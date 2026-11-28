@@ -277,6 +277,15 @@ describe('GitHub Actions OIDC knowledge publisher', () => {
     assert.equal(receipt.runUrl, `https://github.com/${REPO}/actions/runs/123`);
   });
 
+  it('answers 404, not 500, for an unknown validation candidate', async () => {
+    const credential = token(claims({ workflow_ref: `${REPO}/.github/workflows/validate-candidate.yml@refs/heads/main`, event_name: 'workflow_dispatch', run_id: '124' }));
+    const id = '0'.repeat(64);
+    const read = await request('GET', `/knowledge/validation/${id}`, credential);
+    assert.equal(read.statusCode, 404);
+    const recorded = await request('POST', `/knowledge/validation/${id}`, credential, { status: 'failed' });
+    assert.equal(recorded.statusCode, 404);
+  });
+
   it('is disabled when the deployment names no repository', async () => {
     delete process.env.KNOWLEDGE_PUBLISHER_REPOSITORY;
     try {

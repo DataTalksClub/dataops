@@ -130,10 +130,17 @@ export async function handleKnowledgePublisher(
   const path = event.path || '/';
   if (/^\/knowledge\/validation\/[a-f0-9]{64}$/.test(path)) {
     const id = path.split('/').pop()!;
-    if (method === 'GET') return response(200, await validationCandidate(docsKnowledgeStore(), id));
+    const unknownCandidate = () => response(404, { error: 'Unknown knowledge candidate: no immutable candidate exists for this id' });
+    const missing = (error: unknown) => ['NoSuchKey', 'NotFound'].includes((error as Error).name);
+    if (method === 'GET') {
+      try { return response(200, await validationCandidate(docsKnowledgeStore(), id)); }
+      catch (error) { if (missing(error)) return unknownCandidate(); throw error; }
+    }
     if (method === 'POST') {
       const body = JSON.parse(event.body || '{}');
-      await recordValidation(docsKnowledgeStore(), id, { status: body.status, runUrl: `https://github.com/${claims.repository}/actions/runs/${claims.run_id}` });
+      try {
+        await recordValidation(docsKnowledgeStore(), id, { status: body.status, runUrl: `https://github.com/${claims.repository}/actions/runs/${claims.run_id}` });
+      } catch (error) { if (missing(error)) return unknownCandidate(); throw error; }
       return response(200, { recorded: body.status });
     }
   }
