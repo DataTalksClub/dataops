@@ -179,9 +179,7 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
     assert.equal(publicRows((await getCardConsistent(db, card.id))!).length, 1);
   });
 
-  it('an owner calendar Google refuses is named, never a bare 500', async () => {
-    google();
-    const card = await podcastCard('Owner refused');
+  function refuseOwnerCalendar() {
     const refusing = withOwnerAvailability(async () => Response.json({}), true);
     setOwnerCalendarProviderClientsForTests({ readSecret: async () => 'synthetic', fetch: async (input, init) => {
       const url = String(input);
@@ -189,6 +187,42 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
       if (url.endsWith('/freeBusy')) return Response.json({ error: { code: 403, message: 'Request had insufficient authentication scopes.' } }, { status: 403 });
       return refusing(input, init);
     } });
+  }
+
+  it('a live Card-owned invitation at the same slot is not rewritten: the public entry syncs without an owner calendar read', async () => {
+    const provider = google();
+    const card = await podcastCard('Owner unread');
+    const first = await time(card.id, '2026-12-16 12:30', { guestEmails: [GUEST] });
+    assert.equal(first.code, 200, first.raw);
+    const organizerId = first.data.card.eventTime.googleEventIds[HOLD_ORGANIZER];
+    const organizerBefore = structuredClone(provider.events.get(HOLD_ORGANIZER)!.get(organizerId));
+    const notificationsBefore = guestNotifications(provider);
+    refuseOwnerCalendar();
+    try {
+      for (const body of [{ guestEmails: [GUEST] }, {}]) {
+        const rerun = await time(card.id, '2026-12-16 12:30', body);
+        assert.equal(rerun.code, 200, rerun.raw);
+        assert.deepEqual(provider.events.get(HOLD_ORGANIZER)!.get(organizerId), organizerBefore, 'the invitation and its guests are untouched');
+        assert.equal(guestNotifications(provider), notificationsBefore, 'nobody was re-invited');
+        assert.equal(publicEvents(provider).length, 1, 'exactly one public entry');
+        assertSopEntry(publicEvents(provider)[0], 'Owner unread', '2026-12-16T11:30:00.000Z', '2026-12-16T12:30:00.000Z');
+        assert.equal(publicRows(rerun.data.card).length, 1);
+        assert.equal(rerun.data.card.eventTime.googleEventIds[HOLD_ORGANIZER], organizerId);
+        assert.deepEqual(rerun.data.card.guestEmails, [GUEST]);
+      }
+      // A move still books through the owner calendar guard.
+      const moved = await time(card.id, '2026-12-17 12:30');
+      assert.equal(moved.code, 503, moved.raw);
+      assert.equal(moved.data.code, 'owner_calendar_unavailable_or_conflict');
+    } finally {
+      installOwnerAvailabilityFixture();
+    }
+  });
+
+  it('an owner calendar Google refuses is named, never a bare 500', async () => {
+    google();
+    const card = await podcastCard('Owner refused');
+    refuseOwnerCalendar();
     try {
       const refused = await time(card.id, '2026-12-16 12:30', { guestEmails: [GUEST] });
       assert.equal(refused.code, 503, refused.raw);

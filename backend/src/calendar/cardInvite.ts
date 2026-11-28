@@ -493,8 +493,9 @@ export async function syncCardInvite(
 }
 
 /**
- * The public DTC events entry of a Card whose private invitation the event
- * lifecycle owns (`hold_<cardId>`): written, or moved in place, at the real
+ * The public DTC events entry of a Card whose private invitation stays as it
+ * is (the event lifecycle's `hold_<cardId>`, or a live Card-owned invitation
+ * at an unchanged slot): written, or moved in place, at the real
  * event time without reading or writing the invitation, so its guests and
  * their responses stay exactly as they are. The entry is the Card's own
  * listing (`card:<cardId>`), which the lifecycle and a release keep.
@@ -509,7 +510,8 @@ export async function syncCardPublicEntry(
   if (!card.eventTime) throw new CardInviteConflictError('The Card has no event time to place its public entry beside.');
   const listing = card.eventTime.listing;
   const listingKey = listing?.eventKey || `card:${card.id}`;
-  const publicCopyIds: Record<string, string> = Object.fromEntries(Object.entries(listing?.googleEventIds || {})
+  // Without a listing, a Card-owned invitation records its public entry beside the invitation's ids.
+  const publicCopyIds: Record<string, string> = Object.fromEntries(Object.entries(listing?.googleEventIds || card.eventTime.googleEventIds)
     .filter(([calendar]) => calendar === PUBLIC_DTC_EVENTS_CALENDAR));
   // A guest invite Card's description is internal; the public subtitle is the Luma event's own.
   const subtitle = await lumaEventSubtitle(lumaUrl, deps.fetchImpl);

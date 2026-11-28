@@ -1264,6 +1264,24 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
   try {
     const deps = await calendarInviteDeps({}, client);
     const verified = await verifyCardInvites(client, card, deps);
+    // A live Card-owned guest invitation at the same slot and guests is not rewritten: that would
+    // re-notify its guests and re-check an owner calendar for a slot it already holds. Only its
+    // public entry is synced.
+    const current = verified.card;
+    const sameGuests = guests.length > 0 && [...guests].sort().join(',') === [...(current.guestEmails || [])].sort().join(',');
+    const liveInvite = Object.entries(current.eventTime?.googleEventIds || {}).filter(([calendar]) => calendar !== PUBLIC_DTC_EVENTS_CALENDAR);
+    const inviteUnchanged = verified.check.state === 'verified' && !rescheduling && sameGuests && !silentListingCopies
+      && current.eventTime?.sync === 'synced' && current.eventTime.eventKey === `card:${card.id}` && current.eventTime.timeZone === interval.timeZone
+      && liveInvite.length > 0 && liveInvite.every(([calendar, eventId]) => (current.calendarInvites || []).some(invite =>
+        invite.calendar === calendar && invite.eventId === eventId && !invite.staleAt));
+    const publicEntry = inviteUnchanged ? await syncCardPublicEntry(client, current, interval, deps, resolved.actor.id) : null;
+    if (publicEntry) {
+      const projected = await projectCard(new TeamDirectory(client), publicEntry.card, undefined, await getTemplateIdByType(client));
+      return json(publicEntry.sync.state === 'synced' ? 200 : 502, {
+        sync: publicEntry.sync, publicEntry: publicEntry.sync, card: projected, inviteCheck: verified.check, movedTasks: 0,
+        ...(publicEntry.sync.state === 'deferred' ? { error: publicEntry.sync.reason } : {}),
+      });
+    }
     const result = await syncCardInvite(client, verified.card, interval, guests, deps, resolved.actor.id);
     const rescheduleTask = rescheduleChecklist
       ? await ensureEventRescheduleTask(client, {
