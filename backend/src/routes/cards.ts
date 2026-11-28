@@ -12,9 +12,11 @@ import { PutCommand } from '@aws-sdk/lib-dynamodb';
 import { TABLE_ARTIFACTS } from '../db/tableNames';
 import { getGuestIntakeJob, guestIntakeItem } from '../events/guestIntakeStore';
 import { cardEventInterval } from '../calendar/cardEventTime';
-import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, parseCardGuests, syncCardInvite, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
+import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, isSilentLumaEvent, parseCardGuests, syncCardInvite, syncCardPublicEntry, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
 import { lumaUrlForEventCard } from '../calendar/lumaEvents';
-import { addPrivateInviteGuests, HOLD_ORGANIZER } from '../calendar/holdGoogleSync';
+import { addPrivateInviteGuests, HOLD_ORGANIZER, mergeHoldGoogleResults, type HoldGoogleResult } from '../calendar/holdGoogleSync';
+import { PUBLIC_DTC_EVENTS_CALENDAR } from '../calendar/dapierBroker';
+import { OwnerAvailabilityError } from '../calendar/assertOwnerAvailable';
 import { sendCalendarOnlyInvitation, CalendarOnlyInviteError } from '../events/guestIntakeCalendarOnly';
 import { calendarInviteDeps } from './calendarHolds';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
@@ -525,6 +527,8 @@ async function handleCardRoutes(
     };
   } catch (err: unknown) {
     if (err instanceof CardInviteConflictError) return json(409, { error: err.message, code: 'card_invite_conflict' });
+    // The owner calendar guard names its cause (a conflict, or the read Google refused) instead of a bare 500.
+    if (err instanceof OwnerAvailabilityError) return json(err.statusCode, { error: err.message, code: 'owner_calendar_unavailable_or_conflict' });
     if (err instanceof CardNotFoundError) {
       return json(404, { error: 'Card not found', code: 'card_not_found' });
     }
@@ -1179,17 +1183,19 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
     interval = cardEventInterval(body.at, body.duration ?? card.eventTime?.durationMinutes ?? 60, body.tz ?? card.eventTime?.timeZone ?? 'Europe/Berlin');
     const lumaUrl = await lumaUrlForEventCard(client, card);
     const holdLinked = lumaUrl ? await cardHasHoldInvite(client, card) : false;
-    if (lumaUrl && !holdLinked && body.guestEmails !== undefined && body.guestEmails !== null
+    // The same rule syncCardInvite applies: a podcast keeps its guest invitation beside the public entry.
+    const silent = isSilentLumaEvent(lumaUrl, holdLinked, (await getTemplate(client, card.templateId))?.type);
+    if (silent && body.guestEmails !== undefined && body.guestEmails !== null
       && (!Array.isArray(body.guestEmails) || body.guestEmails.length > 0)) {
       throw new Error('Luma event Cards create silent calendar entries and do not send guest invitations');
     }
     if (body.guestEmails !== undefined && body.guestEmails !== null) {
       guests = parseCardGuests(body.guestEmails);
-    } else if (lumaUrl && !holdLinked) {
+    } else if (silent) {
       guests = [];
     } else {
-      // A hold-linked Card keeps its guests even when a Luma promo link
-      // exists, so re-timing never drops a live invite's attendees.
+      // A Card with a guest invitation keeps its guests even when a Luma
+      // promo link exists, so re-timing never drops a live invite's attendees.
       guests = await cardGuests(client, card);
     }
   } catch (error) {
@@ -1198,25 +1204,47 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
   // A Card whose first invitation owns an Event record moves through the Event lifecycle, so the event,
   // the Card anchor and the intake job never drift apart (the Card-invite path knows nothing of the Event).
   const linkedEvent = await getEventRecord(client, `hold_${card.id}`);
-  // A Card that also owns a public listing keeps the Card-invite path, which moves the listing legs with the invitation.
-  if (linkedEvent && !card.eventTime?.listing && (linkedEvent.status === 'proposed' || linkedEvent.status === 'approved')) {
+  // A Card whose listing has silent copies keeps the Card-invite path, which moves those legs with the
+  // invitation; a listing that is only the public entry moves beside the Event here.
+  const silentListingCopies = Object.keys(card.eventTime?.listing?.googleEventIds || {}).some(calendar => calendar !== PUBLIC_DTC_EVENTS_CALENDAR);
+  if (linkedEvent && !silentListingCopies && (linkedEvent.status === 'proposed' || linkedEvent.status === 'approved')) {
     try {
-      const local = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: interval.timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-        .formatToParts(new Date(interval.startIso)).map(p => [p.type, p.value]));
-      const moved = await rescheduleEvent(client, card.id, { date: `${local.year}-${local.month}-${local.day}`, time: `${local.hour}:${local.minute}`, timeZone: interval.timeZone,
-        durationMinutes: interval.durationMinutes, ...(guests.length ? { guestEmails: guests } : {}), actor: resolved.actor.id });
-      const job = card.guestIntake ? await getGuestIntakeJob(client, card.guestIntake.jobId) : null;
-      // Keep the intake job on the same slot so retry never replays the superseded date.
-      if (job && job.status !== 'sent') {
-        await client.send(new PutCommand({ TableName: TABLE_ARTIFACTS, Item: guestIntakeItem({ ...job, requestedDate: moved.event.date, requestedTime: moved.event.time,
-          timeZone: moved.event.timeZone, startIso: moved.event.startIso, updatedAt: new Date().toISOString() }) }));
+      const sameGuests = !guests.length || [...guests].sort().join(',') === [...linkedEvent.guestEmails].sort().join(',');
+      // The same slot and guests is not a reschedule: that would return an approved event to proposed,
+      // reset the guests' responses and re-send the invitation. Only the public entry is synced.
+      const unchanged = linkedEvent.startIso === interval.startIso && linkedEvent.endIso === interval.endIso
+        && linkedEvent.timeZone === interval.timeZone && sameGuests;
+      let moved: Awaited<ReturnType<typeof rescheduleEvent>> | undefined;
+      if (!unchanged) {
+        const local = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: interval.timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+          .formatToParts(new Date(interval.startIso)).map(p => [p.type, p.value]));
+        moved = await rescheduleEvent(client, card.id, { date: `${local.year}-${local.month}-${local.day}`, time: `${local.hour}:${local.minute}`, timeZone: interval.timeZone,
+          durationMinutes: interval.durationMinutes, ...(guests.length ? { guestEmails: guests } : {}), actor: resolved.actor.id });
+        const job = card.guestIntake ? await getGuestIntakeJob(client, card.guestIntake.jobId) : null;
+        // Keep the intake job on the same slot so retry never replays the superseded date.
+        if (job && job.status !== 'sent') {
+          await client.send(new PutCommand({ TableName: TABLE_ARTIFACTS, Item: guestIntakeItem({ ...job, requestedDate: moved.event.date, requestedTime: moved.event.time,
+            timeZone: moved.event.timeZone, startIso: moved.event.startIso, updatedAt: new Date().toISOString() }) }));
+        }
       }
+      // Every Luma-linked Card owns one public DTC events entry at the real event time, beside its invitation.
+      const timed = !moved || moved.sync.state === 'synced' ? await getCardConsistent(client, card.id) : null;
+      const publicEntry = timed ? await syncCardPublicEntry(client, timed, interval, await calendarInviteDeps({}, client), resolved.actor.id) : null;
+      const lifecycleSync: HoldGoogleResult[] = moved ? [moved.sync.state === 'synced' ? { state: 'synced', eventIds: moved.sync.eventIds }
+        : { state: 'deferred', reason: moved.sync.reason || 'The invitation did not sync.', eventIds: moved.sync.eventIds }] : [];
+      const sync = mergeHoldGoogleResults(...lifecycleSync, ...(publicEntry ? [publicEntry.sync] : []));
       const fresh = await getCardConsistent(client, card.id);
-      return json(moved.sync.state === 'synced' ? 200 : 502, { ...moved, card: await projectCard(new TeamDirectory(client), fresh || moved.card, undefined, await getTemplateIdByType(client)),
-        movedTasks: 0, ...(moved.sync.state === 'deferred' ? { error: moved.sync.reason } : {}) });
+      return json(sync.state === 'synced' ? 200 : 502, {
+        ...(moved || { event: linkedEvent }), sync, movedTasks: 0,
+        card: await projectCard(new TeamDirectory(client), fresh || moved?.card || card, undefined, await getTemplateIdByType(client)),
+        ...(publicEntry ? { publicEntry: publicEntry.sync } : {}),
+        ...(sync.state === 'deferred' ? { error: sync.reason } : {}),
+      });
     } catch (error) {
       if (error instanceof EventInputError) return json(422, { error: error.message });
-      if (error instanceof EventConflictError) return json(409, { error: error.message });
+      if (error instanceof EventConflictError || error instanceof CardInviteConflictError) return json(409, { error: error.message });
+      if (error instanceof CardVersionConflictError) return json(409, { error: 'Card invitation changed or is syncing; reload and retry' });
+      if (error instanceof GuestInviteValidationError) return json(502, { error: error.message, code: 'guest_invite_validation_failed', problems: error.problems });
       throw error;
     }
   }
@@ -1236,6 +1264,24 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
   try {
     const deps = await calendarInviteDeps({}, client);
     const verified = await verifyCardInvites(client, card, deps);
+    // A live Card-owned guest invitation at the same slot and guests is not rewritten: that would
+    // re-notify its guests and re-check an owner calendar for a slot it already holds. Only its
+    // public entry is synced.
+    const current = verified.card;
+    const sameGuests = guests.length > 0 && [...guests].sort().join(',') === [...(current.guestEmails || [])].sort().join(',');
+    const liveInvite = Object.entries(current.eventTime?.googleEventIds || {}).filter(([calendar]) => calendar !== PUBLIC_DTC_EVENTS_CALENDAR);
+    const inviteUnchanged = verified.check.state === 'verified' && !rescheduling && sameGuests && !silentListingCopies
+      && current.eventTime?.sync === 'synced' && current.eventTime.eventKey === `card:${card.id}` && current.eventTime.timeZone === interval.timeZone
+      && liveInvite.length > 0 && liveInvite.every(([calendar, eventId]) => (current.calendarInvites || []).some(invite =>
+        invite.calendar === calendar && invite.eventId === eventId && !invite.staleAt));
+    const publicEntry = inviteUnchanged ? await syncCardPublicEntry(client, current, interval, deps, resolved.actor.id) : null;
+    if (publicEntry) {
+      const projected = await projectCard(new TeamDirectory(client), publicEntry.card, undefined, await getTemplateIdByType(client));
+      return json(publicEntry.sync.state === 'synced' ? 200 : 502, {
+        sync: publicEntry.sync, publicEntry: publicEntry.sync, card: projected, inviteCheck: verified.check, movedTasks: 0,
+        ...(publicEntry.sync.state === 'deferred' ? { error: publicEntry.sync.reason } : {}),
+      });
+    }
     const result = await syncCardInvite(client, verified.card, interval, guests, deps, resolved.actor.id);
     const rescheduleTask = rescheduleChecklist
       ? await ensureEventRescheduleTask(client, {

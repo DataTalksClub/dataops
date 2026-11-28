@@ -23,7 +23,14 @@ export async function readOwnerAvailability(run: typeof fetch, token: string, fr
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   async function request(path: string, body?: unknown): Promise<any> {
     const response = await run(`${GOOGLE}${path}`, { headers, signal: AbortSignal.timeout(15000), ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
-    if (!response.ok) throw new Error(`Owner calendar availability returned HTTP ${response.status}; no time can be booked`);
+    if (!response.ok) {
+      // Name the read Google refused and its reason, so a revoked grant or missing scope is fixable from the message.
+      const read = path.startsWith('/freeBusy') ? 'freebusy' : path.startsWith('/users/me/calendarList') ? 'calendar list'
+        : path.startsWith('/calendars/primary') ? 'account' : 'calendar events';
+      let reason = '';
+      try { reason = String((await response.json())?.error?.message || '').replace(/\s+/g, ' ').trim().slice(0, 200); } catch { /* no JSON body */ }
+      throw new Error(`Owner calendar availability returned HTTP ${response.status} on the ${read} read${reason ? ` (${reason})` : ''}; no time can be booked`);
+    }
     return response.json();
   }
   const primary = await request('/calendars/primary');
