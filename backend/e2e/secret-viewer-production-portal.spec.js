@@ -1,0 +1,146 @@
+const net = require('net');
+const path = require('path');
+const { test, expect } = require('@playwright/test');
+const { createDocsCacheRoot } = require('./helpers/docs-content-root');
+const { startOwnedTestServer, stopOwnedTestServer } = require('./helpers/isolated-capability-server');
+
+// The secret viewer on a 390px phone, signed in through the production
+// browser-cookie path, with Chromium's virtual WebAuthn authenticator standing
+// in for Face ID. The stored value is a non-sensitive placeholder.
+const GRACE_ID = '00000000-0000-0000-0000-000000000001';
+const SECRET = 'test.viewer-demo';
+const PLACEHOLDER = 'placeholder-not-a-secret-42';
+const SCREENSHOTS = process.env.SECRET_VIEWER_SCREENSHOT_DIR || '';
+const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
+
+let server;
+let origin;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+async function shot(page, name) {
+  if (SCREENSHOTS) await page.screenshot({ path: path.join(SCREENSHOTS, `${name}.png`), fullPage: true });
+}
+
+async function virtualAuthenticator(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  return { cdp, authenticatorId };
+}
+
+test.describe('secret viewer on a phone', () => {
+  test.beforeAll(async () => {
+    // WebAuthn needs a domain (not an IP) as relying party, and the origin
+    // must be known before the server starts, so pin the port up front.
+    const port = await freePort();
+    origin = `http://localhost:${port}`;
+    server = await startOwnedTestServer({
+      environment: {
+        PORT: String(port),
+        SKIP_AUTH: 'false',
+        WORK_ENGINE_AUTH_MODE: 'portal',
+        AUTH_BASE_URL: 'https://auth.example.test',
+        AUTH_ISSUER: 'https://issuer.example.test/pool',
+        AUTH_CLIENT_ID: 'dataops-client',
+        AUTH_CALLBACK_URL: `${origin}/auth/callback`,
+        AUTH_LOGOUT_URL: `${origin}/`,
+        DTC_CACHE_ROOT: createDocsCacheRoot('secret-viewer-production-portal'),
+        E2E_BROWSER_SESSION_USER_ID: GRACE_ID,
+        E2E_SECRET_VIEWER: '1',
+        SECRET_VIEWER_USER_IDS: GRACE_ID,
+      },
+    });
+  });
+
+  test.afterAll(async () => {
+    await stopOwnedTestServer(server);
+  });
+
+  test('lists names, refuses SSO-only and password-only, reveals with a user-verified passkey, audits, and hides', async ({ browser }) => {
+    const context = await browser.newContext({ ...PHONE, baseURL: origin });
+    const page = await context.newPage();
+    await page.clock.install();
+    await page.goto('/__e2e__/browser-session');
+    const stored = await context.request.put(`/api/secrets/${SECRET}`, { data: { fields: { value: PLACEHOLDER } } });
+    expect(stored.status()).toBe(200);
+
+    const pageResponse = await page.goto('/secrets');
+    expect(pageResponse.headers()['cache-control']).toContain('no-store');
+    expect(await pageResponse.text()).not.toContain(PLACEHOLDER);
+    await expect(page.getByRole('heading', { name: 'Secrets', level: 1 })).toBeVisible();
+    await expect(page.locator('.sv-row__name', { hasText: SECRET })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Set up your passkey' })).toBeVisible();
+    await expect(page.getByRole('button', { name: `Reveal ${SECRET}` })).toBeDisabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await shot(page, '01-list-before-passkey');
+
+    // SSO-only: the signed-in session with no passkey assertion.
+    const ssoOnly = await context.request.post('/api/secret-viewer/reveal', { data: { name: SECRET }, headers: { origin } });
+    expect(ssoOnly.status()).toBe(401);
+    expect((await ssoOnly.json()).code).toBe('passkey_required');
+    expect(await ssoOnly.text()).not.toContain(PLACEHOLDER);
+    // Password-only: a password where the passkey assertion should be.
+    const passwordOnly = await context.request.post('/api/secret-viewer/reveal', { data: { name: SECRET, password: 'placeholder-password' }, headers: { origin } });
+    expect(passwordOnly.status()).toBe(401);
+    expect(await passwordOnly.text()).not.toContain(PLACEHOLDER);
+
+    const { cdp, authenticatorId } = await virtualAuthenticator(page);
+    const { code } = await (await context.request.post('/__e2e__/secret-viewer-setup-code')).json();
+    await page.getByLabel('Setup code').fill(code);
+    await page.getByRole('button', { name: 'Set up passkey' }).click();
+    await expect(page.getByText('Passkey added. You can reveal secrets now.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Your passkeys' })).toBeVisible();
+
+    const options = page.waitForResponse((response) => response.url().endsWith('/api/secret-viewer/reveal/options'));
+    await page.getByRole('button', { name: `Reveal ${SECRET}` }).click();
+    expect((await (await options).json()).publicKey.userVerification).toBe('required');
+    const value = page.locator('.sv-field__value');
+    await expect(value).toHaveText(PLACEHOLDER);
+    await expect(page.getByRole('button', { name: 'Copy' })).toBeVisible();
+    await expect(page.getByText(/Hides in \d+s/)).toBeVisible();
+    expect(page.url()).not.toContain(PLACEHOLDER);
+    await expect(page.locator('.sv-audit__item').first()).toContainText('Revealed');
+    await expect(page.locator('.sv-audit__item').first()).toContainText(SECRET);
+    await expect(page.locator('#sv-audit-list')).not.toContainText(PLACEHOLDER);
+    await shot(page, '02-revealed-with-audit');
+
+    await page.clock.fastForward(31_000);
+    await expect(value).toHaveCount(0);
+    await expect(page.getByText(PLACEHOLDER)).toHaveCount(0);
+    await shot(page, '03-auto-hidden');
+
+    // A passkey that does not verify the user (no Face ID / PIN) is refused.
+    await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified: false });
+    await page.getByRole('button', { name: `Reveal ${SECRET}` }).click();
+    await expect(page.locator('.sv-message--danger')).toBeVisible();
+    await expect(page.locator('.sv-field__value')).toHaveCount(0);
+    await shot(page, '04-unverified-passkey-refused');
+    await context.close();
+  });
+
+  test('bearer credentials never reach the viewer', async ({ playwright }) => {
+    const api = await playwright.request.newContext({ baseURL: origin });
+    const response = await api.get('/api/secret-viewer', { headers: { authorization: 'Bearer not-a-real-token' } });
+    expect(response.status()).toBe(401);
+    await api.dispose();
+  });
+});

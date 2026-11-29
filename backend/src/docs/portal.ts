@@ -20,7 +20,7 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {resolveInteractiveActor} from '../identity/actor';
 import { userDisplayNames } from '../identity/directory';
 import { headerValue } from '../httpHeaders';
-import { authErrorPage, browserAuthConfigured, signInRefusal, browserUser, handleCallback, logout, startLogin, unauthenticatedApi } from '../auth/browserAuth';
+import { authErrorPage, browserAuthConfigured, signInRefusal, browserUser, handleCallback, logout, startLogin, switchAccount, unauthenticatedApi } from '../auth/browserAuth';
 import { RUNTIME_ROOT } from '../runtimePaths';
 import type { LambdaEvent, LambdaResponse } from '../types';
 import { isAnonymousDocumentReviewAsset, isAnonymousDocumentReviewRequest } from '../documents/reviews';
@@ -154,8 +154,31 @@ function serveIndex(entry = 'index.html'): LambdaResponse {
   return fileResponse(readFileSync(index), 'text/html; charset=utf-8');
 }
 
+/**
+ * The secret viewer page carries no values (they arrive only in a verified
+ * POST response), and is never cached, framed, or given a referrer.
+ */
+const SECRET_VIEWER_PAGE_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Cache-Control': 'no-store, max-age=0',
+  Pragma: 'no-cache',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Permissions-Policy': "publickey-credentials-get=(self), publickey-credentials-create=(self), clipboard-write=(self), camera=(), microphone=(), geolocation=()",
+};
+
+function serveSecretViewerPage(): LambdaResponse {
+  const page = serveIndex('src/secrets.html');
+  if (page.statusCode !== 200) return page;
+  return { ...page, headers: SECRET_VIEWER_PAGE_HEADERS };
+}
+
 function serveFrontend(event: LambdaEvent, method: string, path: string): LambdaResponse | null {
   if (method !== 'GET') return null;
+
+  if (path === '/secrets' || path === '/secrets/') return serveSecretViewerPage();
 
   if (/^\/document-review\/[^/]+\/?$/.test(path)) return serveIndex('src/document-review.html');
   if (/^\/contracts\/[^/]+\/?$/.test(path)) return serveIndex('src/contract-sign.html');
@@ -285,6 +308,10 @@ export async function handlePortal(event: LambdaEvent, client: DynamoDBDocumentC
   if (path === '/auth/callback' && method === 'GET') return { response: await handleCallback(event, client), authorized: false };
   if (path === '/auth/error' && method === 'GET') return { response: authErrorPage(signInRefusal(event.queryStringParameters?.reason)), authorized: false };
   if (path === '/logout' && (method === 'GET' || method === 'POST')) return { response: await logout(event, client), authorized: false };
+  if (path === '/auth/switch-account' && method === 'GET') {
+    await logout(event, client);
+    return { response: switchAccount(), authorized: false };
+  }
   // Full portal mode replaces password login with the shared browser sign-in. Docs-domain
   // local development keeps the canonical login reachable.
   if (process.env.WORK_ENGINE_AUTH_MODE === 'portal' && path === '/api/auth/login') {
@@ -317,7 +344,10 @@ export async function handlePortal(event: LambdaEvent, client: DynamoDBDocumentC
     // Existing non-browser bearer clients continue through the router's own
     // server-side session validation, but a bearer token never serves a page.
     if (isDataPath(path) && /^Bearer\s+\S+$/i.test(headerValue(event.headers, 'authorization'))) return { authorized: false };
-    return { response: isDataPath(path) ? unauthenticatedApi() : redirectToLogin(), authorized: false };
+    // Keep the page the visitor opened (a link tapped on a phone, say) so
+    // sign-in returns there instead of the home page. /login re-validates it.
+    const returnTo = method === 'GET' && path !== '/' ? path : '';
+    return { response: isDataPath(path) ? unauthenticatedApi() : redirectToLogin(returnTo), authorized: false };
   }
 
   if ((path === '/work' || path.startsWith('/work/')) && method === 'GET') {

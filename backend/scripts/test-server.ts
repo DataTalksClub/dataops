@@ -13,6 +13,7 @@ import { handler } from '../src/handler';
 import { getClient } from '../src/db/client';
 import { createBrowserSession } from '../src/db/sessions';
 import { createUserWithId } from '../src/db/users';
+import { newEnrollmentCode, storeEnrollmentCode } from '../src/secretViewer/store';
 import { createTemplate, deleteTemplate, updateTemplate } from '../src/db/templates';
 import {
   setBookkeepingArchiveUploaderForTests,
@@ -173,6 +174,26 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('set-cookie', `dataops_session=${e2eBrowserSessionToken}; Path=/; HttpOnly; SameSite=Lax`);
     res.writeHead(303, { location: '/' });
     res.end();
+    return;
+  }
+
+  // Test-only stand-in for the CLI: mint a secret-viewer passkey setup code
+  // for the browser-session user. Off unless E2E_SECRET_VIEWER is set.
+  if (parsed.pathname === '/__e2e__/secret-viewer-setup-code' && req.method === 'POST') {
+    const userId = process.env.E2E_BROWSER_SESSION_USER_ID;
+    if (process.env.E2E_SECRET_VIEWER !== '1' || !userId) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const code = newEnrollmentCode();
+    await storeEnrollmentCode(await getClient(), code, {
+      userId,
+      createdBy: userId,
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    });
+    res.writeHead(201, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ code }));
     return;
   }
 

@@ -168,12 +168,10 @@ export function signInRefusal(value: unknown): SignInRefusal | null {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(REFUSAL_MESSAGES, value) ? value as SignInRefusal : null;
 }
 
-/** Render only on the clean route; callback URLs must never contain this HTML. */
-export function authErrorPage(refusal: SignInRefusal | null = null): LambdaResponse {
-  const message = refusal ? REFUSAL_MESSAGES[refusal] : {
-    title: 'We couldn’t sign you in',
-    text: 'Your sign-in could not be completed. Please try again. If the issue continues, contact the DataOps administrator.',
-  };
+interface SignInPageAction { href: string; label: string; secondary?: boolean }
+
+function signInPage(statusCode: number, title: string, paragraphs: string[], actions: SignInPageAction[]): LambdaResponse {
+  const links = actions.map((action) => `<a href="${action.href}"${action.secondary ? ' class="secondary"' : ''}>${action.label}</a>`).join('');
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -192,10 +190,12 @@ export function authErrorPage(refusal: SignInRefusal | null = null): LambdaRespo
     .brand span { color: #6f6e69; font-size: 12px; }
     .status { width: 44px; height: 44px; display: grid; place-items: center; margin-bottom: 18px; border-radius: 50%; color: #a14225; background: #f8ebe6; font-size: 22px; font-weight: 700; }
     h1 { margin: 0 0 10px; font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; }
-    p { margin: 0; color: #6f6e69; font-size: 14px; line-height: 1.55; }
-    .actions { margin-top: 26px; }
-    a { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; padding: 0 18px; border-radius: 6px; color: #fff; background: #1f6f64; font-size: 14px; font-weight: 650; text-decoration: none; }
+    p { margin: 0 0 10px; color: #6f6e69; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+    a { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; padding: 0 18px; border: 1px solid #1f6f64; border-radius: 6px; color: #fff; background: #1f6f64; font-size: 14px; font-weight: 650; text-decoration: none; }
     a:hover { background: #195c53; }
+    a.secondary { color: #1f6f64; background: #fff; }
+    a.secondary:hover { background: #f7f7f5; }
     a:focus-visible, h1:focus-visible { outline: 3px solid rgb(31 111 100 / 32%); outline-offset: 3px; }
   </style>
 </head>
@@ -203,13 +203,72 @@ export function authErrorPage(refusal: SignInRefusal | null = null): LambdaRespo
   <main class="panel" aria-labelledby="auth-error-title">
     <div class="brand" aria-label="DataOps by DataTalks.Club"><div class="mark" aria-hidden="true">D</div><div><strong>DataOps</strong><span>DataTalks.Club operations workspace</span></div></div>
     <div class="status" aria-hidden="true">!</div>
-    <h1 id="auth-error-title" tabindex="-1" autofocus>${message.title}</h1>
-    <p>${message.text}</p>
-    <div class="actions"><a href="/login">Try signing in again</a></div>
+    <h1 id="auth-error-title" tabindex="-1" autofocus>${title}</h1>
+    ${paragraphs.map((text) => `<p>${text}</p>`).join('\n    ')}
+    ${links ? `<div class="actions">${links}</div>` : ''}
   </main>
 </body>
 </html>`;
-  return { statusCode: 403, headers: ERROR_HEADERS, body: html };
+  return { statusCode, headers: ERROR_HEADERS, body: html };
+}
+
+/**
+ * The shared sign-in keeps its own session on the auth domain, so after a
+ * refusal "Try again" silently signs in as the same Google account again. A
+ * phone signed in to a personal Google account loops there for good unless the
+ * page offers a way to end that session and choose another account.
+ */
+const SWITCH_ACCOUNT_HINT = 'DataOps signs you in with the Google account an admin added (your DataTalks.Club address). If your phone used a different Google account, switch accounts.';
+
+/** Render only on the clean route; callback URLs must never contain this HTML. */
+export function authErrorPage(refusal: SignInRefusal | null = null): LambdaResponse {
+  const message = refusal ? REFUSAL_MESSAGES[refusal] : {
+    title: 'We couldn’t sign you in',
+    text: 'Your sign-in could not be completed. Please try again. If the issue continues, contact the DataOps administrator.',
+  };
+  const switchable = refusal === null || refusal === 'not_added';
+  return signInPage(403, message.title, switchable ? [message.text, SWITCH_ACCOUNT_HINT] : [message.text], [
+    { href: '/login', label: 'Try signing in again' },
+    ...(switchable ? [{ href: '/auth/switch-account', label: 'Use a different Google account', secondary: true }] : []),
+  ]);
+}
+
+/**
+ * Google refuses sign-in inside apps' built-in browsers (Android WebViews,
+ * and iOS in-app views that are not Safari), so a link tapped in a chat app
+ * fails at Google with no way back. Spot those browsers before sending the
+ * visitor to Google and tell them to open the link in their real browser.
+ */
+export function isEmbeddedBrowser(userAgent: string): boolean {
+  if (!userAgent) return false;
+  if (/; wv\)/.test(userAgent)) return true;
+  if (/FBAN|FBAV|Instagram|LinkedInApp|Line\/|GSA\/|MicroMessenger|Snapchat|TikTok|Twitter/i.test(userAgent)) return true;
+  return /\b(iPhone|iPad|iPod)\b/.test(userAgent) && !/Safari\//.test(userAgent);
+}
+
+function embeddedBrowserPage(): LambdaResponse {
+  const origin = browserAuthOrigin() || '';
+  const host = origin ? new URL(origin).host : 'the DataOps address';
+  return signInPage(200, 'Open DataOps in your browser', [
+    'This link opened inside another app’s built-in browser, and Google does not allow signing in there.',
+    `Open the app’s menu and choose <strong>Open in Safari</strong> or <strong>Open in Chrome</strong>, or type <strong>${host}</strong> into your browser.`,
+  ], []);
+}
+
+/** End the shared sign-in session too, then start over at the account choice. */
+export function switchAccount(): LambdaResponse {
+  const config = authConfig();
+  const clear = secureCookie(SESSION_COOKIE, '', 0);
+  if (!browserAuthConfigured()) {
+    return { statusCode: 302, headers: { location: '/login', 'set-cookie': clear, 'cache-control': 'no-store' }, body: '' };
+  }
+  const url = new URL(`${config.baseUrl}/logout`);
+  url.search = new URLSearchParams({ client_id: config.clientId, logout_uri: config.logoutUrl }).toString();
+  return {
+    statusCode: 302,
+    headers: { location: url.toString(), 'set-cookie': clear, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' },
+    body: '',
+  };
 }
 
 function callbackFailure(refusal: SignInRefusal | null = null): LambdaResponse {
@@ -252,6 +311,7 @@ async function consumeTransaction(client: DynamoDBDocumentClient, state: string)
 
 export async function startLogin(event: LambdaEvent, client: DynamoDBDocumentClient, now = new Date()): Promise<LambdaResponse> {
   if (!browserAuthConfigured()) return configurationError();
+  if (isEmbeddedBrowser(headerValue(event.headers, 'user-agent'))) return embeddedBrowserPage();
   const config = authConfig();
   const state = randomValue();
   const binding = randomValue();
@@ -381,6 +441,11 @@ export async function handleCallback(event: LambdaEvent, client: DynamoDBDocumen
   } catch {
     return callbackFailure();
   }
+}
+
+/** The opaque portal session token, for binding step-up challenges to it. */
+export function browserSessionToken(event: LambdaEvent): string {
+  return cookieValue(event, SESSION_COOKIE);
 }
 
 export async function browserUser(event: LambdaEvent, client: DynamoDBDocumentClient, now = new Date()): Promise<User | null> {

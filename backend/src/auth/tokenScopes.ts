@@ -59,7 +59,7 @@ export function isScopedTokenRequestAllowed(
 
   if (isRead && path === '/api/me') return true;
   if (upperMethod === 'DELETE' && path === '/api/tokens/self') return true;
-  if (matchesPrefix(path, '/api/tokens') || matchesPrefix(path, '/api/users') || matchesPrefix(path, '/api/secrets')) {
+  if (matchesPrefix(path, '/api/tokens') || matchesPrefix(path, '/api/users') || matchesPrefix(path, '/api/secrets') || matchesPrefix(path, '/api/secret-viewer')) {
     return false;
   }
 
