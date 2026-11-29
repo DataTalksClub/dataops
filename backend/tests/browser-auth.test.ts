@@ -419,7 +419,7 @@ describe('shared Cognito browser authentication', () => {
     assert.match(api.headers?.['content-type'] || '', /application\/json/);
     const page = await route(event('GET', '/work'), client);
     assert.strictEqual(page.statusCode, 302);
-    assert.strictEqual(page.headers?.location, '/login');
+    assert.strictEqual(page.headers?.location, '/login?return_to=%2Fwork');
   });
 
   it('expires and revokes browser sessions', async () => {

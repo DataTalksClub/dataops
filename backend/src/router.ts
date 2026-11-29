@@ -16,6 +16,7 @@ import { handleOffersRoutes } from './routes/offers';
 import { handleTextTemplateRoutes } from './routes/textTemplates';
 import { handleKbGdocImportRoutes } from './routes/kbGdocImport';
 import { handleSecretRoutes } from './routes/secrets';
+import { SECRET_VIEWER_ENROLLMENT_CODES, handleSecretViewerEnrollmentCodes, handleSecretViewerRoutes } from './routes/secretViewer';
 import { handleFileRoutes } from './routes/files';
 import { handlePublicImageRoutes, isAnonymousPublicImageRequest } from './routes/publicImages';
 import { handleArtifactRoutes } from './routes/artifacts';
@@ -248,6 +249,10 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
       if (!event.headers) event.headers = {};
       event.headers['x-user-id'] = verifiedInteractiveUserId;
     }
+    // The secret viewer accepts only the browser session cookie, so it runs
+    // before the bearer middleware could establish any other identity.
+    const secretViewerResponse = await handleSecretViewerRoutes(reqPath, method, event, client, browserUserId);
+    if (secretViewerResponse) return secretViewerResponse;
     // Portal mode serves no /api/auth routes at all: non-browser clients
     // obtain credentials from the shared issuer, not from this portal.
     if (portalMode && reqPath.startsWith('/api/auth')) {
@@ -528,6 +533,10 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
    }
 
     // ── Team secrets store (admin-only) ─────────────────────────
+
+    if (reqPath === SECRET_VIEWER_ENROLLMENT_CODES) {
+      return handleSecretViewerEnrollmentCodes(method, event, client, browserUserId);
+    }
 
     if (reqPath.startsWith('/api/secrets')) {
       const result = await handleSecretRoutes(reqPath, method, event, client);
