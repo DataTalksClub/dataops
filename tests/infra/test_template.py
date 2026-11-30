@@ -486,6 +486,7 @@ def test_single_backend_lambda_is_wired_to_dataops_tables_and_has_public_url():
               - dynamodb:BatchGetItem
             Resource:
               - !GetAtt DataOpsBookkeepingTable.Arn
+              - !GetAtt DataOpsTasksTable.Arn
         - Statement:""" in backend
     assert "dynamodb:BatchWriteItem" not in backend
     assert "dynamodb:DescribeTable" not in backend
