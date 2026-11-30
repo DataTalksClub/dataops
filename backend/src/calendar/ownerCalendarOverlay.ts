@@ -1,4 +1,4 @@
-import { readOwnerAvailability, isSoftEvent } from './ownerAvailability';
+import { readOwnerAvailability, isSoftEvent, canListOwnerCalendars, type OwnerCalendarAccess } from './ownerAvailability';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { CalendarOverlayConnection, CalendarOverlayItem, CalendarOverlayProjection, CalendarOverlayProvider } from './overlays';
 import {
@@ -203,6 +203,7 @@ export interface DapierConnectionOption {
   provider: string;
   title: string;
   accountId?: string;
+  scopes?: string[];
 }
 
 export interface OwnerCalendarEventContext {
@@ -420,6 +421,7 @@ export async function fetchDapierConnections(config?: OwnerCalendarConfig): Prom
       connectionId: c.connection_id,
       provider: c.provider,
       accountId: c.verified_account_id,
+      scopes: c.granted_scopes?.length ? c.granted_scopes : c.scopes || [],
       title: `${c.connection_id}${c.verified_account_id || c.account_title ? ` (${c.verified_account_id || c.account_title})` : ''}`,
     }));
     return { connections, ...(!connections.length ? { connectionProblem: `No writable Google Calendar connections are available to agent "${config?.agent || DAPIER_AGENT}". A Dapier operator must connect Google Calendar and grant this machine identity and agent the \`use\` operation.` } : {}) };
@@ -454,9 +456,14 @@ export function ownerCalendarOverlay(config?: OwnerCalendarConfig): CalendarOver
       const brokerUrl = (config?.brokerUrl || DAPIER_BASE_URL).replace(/\/$/, '');
       const agent = config?.agent || DAPIER_AGENT;
       let connectionId = (config?.connectionId ?? activeSettings.connectionId).trim();
+      let access: OwnerCalendarAccess = {};
       if (!config?.connectionId) {
         const discovery = await fetchDapierConnections(config);
-        connectionId = discovery.connections.find(c => c.accountId?.toLowerCase() === OWNER_PERSONAL_CALENDAR)?.connectionId || '';
+        // Prefer an owner grant that can enumerate every calendar; otherwise any owner grant reads the primary calendar.
+        const owned = discovery.connections.filter(c => c.accountId?.toLowerCase() === OWNER_PERSONAL_CALENDAR);
+        const owner = owned.find(c => canListOwnerCalendars(c.scopes)) || owned[0];
+        connectionId = owner?.connectionId || '';
+        if (owner) access = { account: owner.accountId, scopes: owner.scopes };
         if (!connectionId) return blank({ state: 'unavailable', reason: discovery.connectionProblem || 'Alexey’s Google Calendar connection is required to check all his calendars.' });
       }
       if (!connectionId) return blank({ state: 'not-configured', reason: `No Dapier calendar connection selected. ${CONNECTION_OPERATOR_HINT}` });
@@ -493,7 +500,7 @@ export function ownerCalendarOverlay(config?: OwnerCalendarConfig): CalendarOver
 
       let events: import('./ownerAvailability').AvailabilityEvent[];
       try {
-        events = await readOwnerAvailability(fetcher, tokenData.access_token, from, to);
+        events = await readOwnerAvailability(fetcher, tokenData.access_token, from, to, { ...access, account: tokenData.provider_account_id || access.account });
       } catch (error) {
         return blank({ state: 'unavailable', reason: error instanceof Error ? error.message : 'Owner freebusy failed; availability is unknown.' });
       }

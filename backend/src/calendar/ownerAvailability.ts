@@ -16,10 +16,30 @@ function bounds(event: AvailabilityEvent): [number, number] {
   return [Date.parse(event.start?.dateTime || `${event.start?.date}T00:00:00Z`), Date.parse(event.end?.dateTime || `${event.end?.date}T00:00:00Z`)];
 }
 
-/** Read every calendar on the owner's account, including hidden calendars and every page.
+/** Google scopes that allow enumerating the account's calendar list (including hidden calendars). */
+const CALENDAR_LIST_SCOPES = new Set([
+  'https://www.googleapis.com/auth/calendar',
+  'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/calendar.calendarlist',
+  'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+]);
+
+/** What the owner connection's grant lets this read do.
+ * `account` is the broker-verified Google account of the token; when absent the
+ * account is read from Google (needs a calendar metadata scope).
+ * `scopes` are the granted scopes; when absent the grant is assumed to allow listing calendars.
+ */
+export type OwnerCalendarAccess = { account?: string; scopes?: string[] };
+
+export function canListOwnerCalendars(scopes?: string[]): boolean {
+  return !scopes || scopes.some(scope => CALENDAR_LIST_SCOPES.has(scope));
+}
+
+/** Read the owner's calendars with every page: all calendars (including hidden) when the grant can
+ * list them, otherwise the primary calendar, which freebusy and owned-event scopes cover.
  * Freebusy closes gaps from private/redacted events; only fully explained busy time can be softened.
  */
-export async function readOwnerAvailability(run: typeof fetch, token: string, from: string, to: string): Promise<AvailabilityEvent[]> {
+export async function readOwnerAvailability(run: typeof fetch, token: string, from: string, to: string, access: OwnerCalendarAccess = {}): Promise<AvailabilityEvent[]> {
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   async function request(path: string, body?: unknown): Promise<any> {
     const response = await run(`${GOOGLE}${path}`, { headers, signal: AbortSignal.timeout(15000), ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
@@ -33,11 +53,12 @@ export async function readOwnerAvailability(run: typeof fetch, token: string, fr
     }
     return response.json();
   }
-  const primary = await request('/calendars/primary');
-  if (primary.id?.toLowerCase() !== OWNER_PERSONAL_CALENDAR) throw new Error('Availability requires Alexey’s Google Calendar connection; the organizer connection cannot enumerate his calendars');
+  // The broker verifies the token's Google account; only ask Google when it did not say.
+  const account = access.account || (await request('/calendars/primary')).id;
+  if (String(account || '').toLowerCase() !== OWNER_PERSONAL_CALENDAR) throw new Error('Availability requires Alexey’s Google Calendar connection; the organizer connection cannot enumerate his calendars');
   const calendars = new Set<string>([OWNER_PERSONAL_CALENDAR]);
   let page: string | undefined;
-  do {
+  if (canListOwnerCalendars(access.scopes)) do {
     const data = await request(`/users/me/calendarList?showHidden=true&maxResults=250${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`);
     if (!Array.isArray(data.items)) throw new Error('Invalid owner calendar list; availability is unknown');
     for (const calendar of data.items) if (!calendar.deleted && calendar.id) calendars.add(calendar.id);

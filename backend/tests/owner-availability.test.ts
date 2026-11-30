@@ -17,12 +17,16 @@ const lunch = { id: 'lunch', summary: 'Lunch', start: { dateTime: '2026-11-26T12
 // The owner calendar is read only from today onward, so the fixture days below
 // must stay ahead of a pinned today, never of the wall clock.
 const clock = { today: '2026-11-24', now: new Date('2026-11-24T12:00:00Z') };
-function fixture(events: Record<string, any[]>, options: { timeout?: boolean; freebusy?: any; paginate?: boolean } = {}) {
+function fixture(events: Record<string, any[]>, options: { timeout?: boolean; freebusy?: any; paginate?: boolean; scopes?: string[] } = {}) {
   const calls: string[] = [];
   const run: typeof fetch = async (input, init) => {
     const url = new URL(String(input)); calls.push(`${init?.method || 'GET'} ${url.pathname}`);
-    if (url.pathname.endsWith('/api/agent/connections')) return Response.json({ connections: [{ connection_id: 'owner', verified_account_id: OWNER, provider: 'google', status: 'connected', agent: DAPIER_AGENT, operations: ['use'], granted_scopes: ['https://www.googleapis.com/auth/calendar'] }] });
+    if (url.pathname.endsWith('/api/agent/connections')) return Response.json({ connections: [{ connection_id: 'owner', verified_account_id: OWNER, provider: 'google', status: 'connected', agent: DAPIER_AGENT, operations: ['use'], granted_scopes: options.scopes || ['https://www.googleapis.com/auth/calendar'] }] });
     if (url.pathname.endsWith('/api/agent/token')) return Response.json({ access_token: 'synthetic' });
+    const metadataDenied = options.scopes && !options.scopes.some(scope => /auth\/calendar(\.readonly)?$/.test(scope));
+    if (metadataDenied && (url.pathname.endsWith('/calendars/primary') || url.pathname.endsWith('/users/me/calendarList'))) {
+      return Response.json({ error: { message: 'Request had insufficient authentication scopes.' } }, { status: 403 });
+    }
     if (url.pathname.endsWith('/calendars/primary')) return Response.json({ id: OWNER });
     if (url.pathname.endsWith('/users/me/calendarList')) {
       if (options.paginate && !url.searchParams.has('pageToken')) return Response.json({ items: [{ id: OWNER }], nextPageToken: 'next' });
@@ -89,6 +93,25 @@ test('unknown freebusy, timeout and per-calendar errors fail closed; an own invi
 });
 
 test('missing agreement and November selection outside a January agreement fail before any data/calendar access', async () => {
-  await assert.rejects(guestEventSlots({} as any, { policy: { enabled: true } } as GuestIntakeJob, {} as EventPolicy), /Record the guest agreement/);
+  await assert.rejects(guestEventSlots({} as any, { policy: { enabled: true } } as GuestIntakeJob, {} as EventPolicy), /Propose a first-contact slot.*or record the guest agreement/);
+  await assert.rejects(guestEventSlots({} as any, { policy: { enabled: true }, requestedDate: '2027-01-10', agreedFrom: '2027-01-01' } as GuestIntakeJob, {} as EventPolicy), /Record the guest agreement/);
   await assert.rejects(guestEventSlots({} as any, { policy: { enabled: true }, requestedDate: '2026-11-26', agreedFrom: '2027-01-01', agreedTo: '2027-01-31' } as GuestIntakeJob, {} as EventPolicy), /outside the guest agreement/);
+});
+
+test('owner grant with only owned-event and freebusy scopes reads the primary calendar without calendar metadata reads', async () => {
+  const scopes = ['https://www.googleapis.com/auth/calendar.events.owned', 'https://www.googleapis.com/auth/calendar.freebusy'];
+  const { calls } = fixture({ [OWNER]: [{ ...lunch, summary: 'Guest call' }] }, { scopes });
+  const day = await ownerCalendarOverlay({ includeAll: true, ...clock }).project('2026-11-26','2026-11-26');
+  assert.equal(day.connection.state, 'connected', day.connection.reason);
+  assert.ok(!calls.some(c => /\/calendars\/primary$|calendarList/.test(c)), 'no calendar metadata read needs calendar.readonly');
+  assert.ok(calls.includes('POST /calendar/v3/freeBusy'));
+  await assert.rejects(assertOwnerAvailable(undefined, '2026-11-26T11:25:00Z', '2026-11-26T12:30:00Z', {}, clock), /Guest call/);
+  await assertOwnerAvailable(undefined, '2026-11-26T14:00:00Z', '2026-11-26T15:00:00Z', {}, clock);
+});
+
+test('without a broker-verified account the owner identity is still read from Google', async () => {
+  const f = fixture({ [OWNER]: [] });
+  await readOwnerAvailability(f.run, 'synthetic', '2026-11-26', '2026-11-26');
+  assert.ok(f.calls.some(c => c.endsWith('/calendars/primary')));
+  await assert.rejects(readOwnerAvailability(f.run, 'synthetic', '2026-11-26', '2026-11-26', { account: 'orin@datatalks.club' }), /requires Alexey/);
 });
