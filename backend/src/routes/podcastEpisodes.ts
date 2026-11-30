@@ -405,28 +405,44 @@ async function resolveEpisodeEventAuthority(client: DynamoDBDocumentClient, epis
   return null;
 }
 
-/** The episode as every response shows it: status, readiness, and hold-owned recording datetime derived on read. */
+type EpisodeEventAuthority = NonNullable<Awaited<ReturnType<typeof resolveEpisodeEventAuthority>>>;
+
+const isActiveEventAuthority = (
+  authority: EpisodeEventAuthority | null,
+): authority is EpisodeEventAuthority =>
+  Boolean(authority && authority.status !== "released" && authority.status !== "expired");
+
+/** The episode as every response shows it: status, readiness, and active hold-owned recording datetime derived on read. */
 const presented = async (client: DynamoDBDocumentClient, episode: PodcastEpisode) => {
   const authority = await resolveEpisodeEventAuthority(client, episode);
+  const activeAuthority = isActiveEventAuthority(authority) ? authority : null;
   const readiness = derivePublicationReadiness(episode.publication);
   return {
     ...episode,
     releaseAssignmentStatus: effectiveReleaseAssignment(episode),
     release: releaseWarnings(episode, readiness.scheduledLocalDate),
     titleQuality: checkTitle(episode.title, episode.guests.map(guest => guest.name)),
-    ...(authority
+    ...(activeAuthority
       ? {
-          recordingDate: authority.date,
-          recordingTime: authority.time,
-          recordingTimeZone: authority.timeZone,
-          recordingStartIso: authority.startIso,
-          recordingEndIso: authority.endIso,
-          recordingEventStatus: authority.status,
-          recordingHoldId: authority.holdId,
+          recordingDate: activeAuthority.date,
+          recordingTime: activeAuthority.time,
+          recordingTimeZone: activeAuthority.timeZone,
+          recordingStartIso: activeAuthority.startIso,
+          recordingEndIso: activeAuthority.endIso,
+          recordingEventStatus: activeAuthority.status,
+          recordingHoldId: activeAuthority.holdId,
         }
-      : episode.recordingDate && !episode.recordingTimeZone
-        ? { recordingTimeZone: "Europe/Berlin" }
-        : {}),
+      : {
+          ...(episode.recordingDate && !episode.recordingTimeZone
+            ? { recordingTimeZone: "Europe/Berlin" }
+            : {}),
+          ...(authority
+            ? {
+                recordingEventStatus: authority.status,
+                recordingHoldId: authority.holdId,
+              }
+            : {}),
+        }),
     status: await derivedStatus(client, episode),
     readiness,
   };
@@ -620,7 +636,7 @@ export async function handlePodcastEpisodeRoutes(
       (Object.hasOwn(changes, "recordingTime") && changes.recordingTime !== existing.recordingTime);
     if (recordingChanged) {
       const authority = await resolveEpisodeEventAuthority(client, existing);
-      if (authority && authority.status !== "released" && authority.status !== "expired") {
+      if (isActiveEventAuthority(authority)) {
         return json(409, {
           error: `Recording date is owned by event hold ${authority.holdId}. Use 'dataops event reschedule ${existing.cardId} --date ${changes.recordingDate || authority.date}' or 'dataops podcast reschedule ${existing.id} --date ${changes.recordingDate || authority.date}' so the calendar hold, Card, and episode move together.`,
           code: "event_hold_owns_date",
@@ -628,6 +644,8 @@ export async function handlePodcastEpisodeRoutes(
           cardId: existing.cardId,
         });
       }
+      changes.recordingStartIso = null;
+      changes.recordingEndIso = null;
     }
     const episodes = await listPodcastEpisodes(client);
     const duplicate = duplicateOf(merged, episodes, id);

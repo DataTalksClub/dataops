@@ -298,6 +298,114 @@ describe("podcast episodes", () => {
     assert.deepEqual(holds.map((h) => h.id), [hold.id]);
   });
 
+  it("uses stored recording datetime for released and expired holds while keeping active holds authoritative", async () => {
+    const template = await createTemplate(client, {
+      name: "Podcast hold authority",
+      type: "podcast",
+      origin: "git",
+      sourcePath: "workflow-templates/podcast.yaml",
+      sourceRevision: "test-hold-authority-sha",
+      taskDefinitions: [{ refId: "prep", description: "Prepare", offsetDays: -1 }],
+    });
+
+    // 1. Released stale hold: PUT updates stored recordingDate/Time, and PUT/GET/list all return the stored values.
+    const releasedCard = await createCard(client, {
+      ...templateLink(template),
+      title: "Synthetic Released Hold",
+      anchorDate: "2027-07-06",
+      stage: "preparation",
+    });
+    const releasedHold = {
+      ...buildHold({ date: "2027-07-06", window: "midday", title: "Synthetic Released Hold", topic: "Synthetic released topic", cardId: releasedCard.id }, "test-operator"),
+      status: "released" as const,
+      releasedAt: "2027-07-01T10:00:00.000Z",
+    };
+    await putCalendarHold(client, releasedHold);
+    const releasedEpisode = data(await invoke("POST", "/api/podcast-episodes", {
+      ...booked,
+      title: "Synthetic Released Hold Episode",
+      recordingDate: "2027-07-06",
+      cardId: releasedCard.id,
+    }));
+    const updatedRes = await invoke("PUT", `/api/podcast-episodes/${releasedEpisode.id}`, {
+      version: releasedEpisode.version,
+      recordingDate: "2027-07-13",
+      recordingTime: "15:00",
+    });
+    assert.equal(updatedRes.statusCode, 200, updatedRes.body);
+    const updated = data(updatedRes);
+    const shown = data(await invoke("GET", `/api/podcast-episodes/${releasedEpisode.id}`));
+    const listed = data(await invoke("GET", "/api/podcast-episodes", undefined, { cardId: releasedCard.id })).items[0];
+    for (const view of [updated, shown, listed]) {
+      assert.equal(view.recordingDate, "2027-07-13");
+      assert.equal(view.recordingTime, "15:00");
+      assert.equal(view.recordingTimeZone, "Europe/Berlin");
+      assert.equal(view.recordingStartIso, undefined);
+      assert.equal(view.recordingEndIso, undefined);
+      assert.equal(view.recordingEventStatus, "released");
+      assert.equal(view.recordingHoldId, releasedHold.id);
+    }
+
+    // 2. Expired stale hold: stored actual date is returned without overlaying stale hold time/ISO timestamps.
+    const expiredCard = await createCard(client, {
+      ...templateLink(template),
+      title: "Synthetic Expired Hold",
+      anchorDate: "2027-07-14",
+      stage: "preparation",
+    });
+    const expiredHold = {
+      ...buildHold({ date: "2027-07-08", window: "midday", title: "Synthetic Expired Hold", topic: "Synthetic expired topic", cardId: expiredCard.id }, "test-operator"),
+      status: "expired" as const,
+      releasedAt: "2027-07-09T10:00:00.000Z",
+    };
+    await putCalendarHold(client, expiredHold);
+    const expiredEpisode = data(await invoke("POST", "/api/podcast-episodes", {
+      ...booked,
+      title: "Synthetic Expired Hold Episode",
+      recordingDate: "2027-07-14",
+      cardId: expiredCard.id,
+    }));
+    const expiredShown = data(await invoke("GET", `/api/podcast-episodes/${expiredEpisode.id}`));
+    assert.equal(expiredShown.recordingDate, "2027-07-14");
+    assert.equal(expiredShown.recordingTime, undefined);
+    assert.equal(expiredShown.recordingTimeZone, "Europe/Berlin");
+    assert.equal(expiredShown.recordingStartIso, undefined);
+    assert.equal(expiredShown.recordingEndIso, undefined);
+    assert.equal(expiredShown.recordingEventStatus, "expired");
+    assert.equal(expiredShown.recordingHoldId, expiredHold.id);
+
+    // 3. Active hold: hold datetime remains authoritative on read and blocks direct recordingDate/Time PUTs.
+    const activeCard = await createCard(client, {
+      ...templateLink(template),
+      title: "Synthetic Active Hold",
+      anchorDate: "2027-07-20",
+      stage: "preparation",
+    });
+    const activeHold = buildHold({ date: "2027-07-20", window: "midday", title: "Synthetic Active Hold", topic: "Synthetic active topic", cardId: activeCard.id }, "test-operator");
+    await putCalendarHold(client, activeHold);
+    const activeEpisode = data(await invoke("POST", "/api/podcast-episodes", {
+      ...booked,
+      title: "Synthetic Active Hold Episode",
+      recordingDate: "2027-07-19",
+      cardId: activeCard.id,
+    }));
+    const activeShown = data(await invoke("GET", `/api/podcast-episodes/${activeEpisode.id}`));
+    assert.equal(activeShown.recordingDate, "2027-07-20");
+    assert.equal(activeShown.recordingTime, "12:30");
+    assert.equal(activeShown.recordingTimeZone, "Europe/Berlin");
+    assert.equal(activeShown.recordingStartIso, activeHold.startIso);
+    assert.equal(activeShown.recordingEndIso, activeHold.endIso);
+    assert.equal(activeShown.recordingEventStatus, "tentative");
+    assert.equal(activeShown.recordingHoldId, activeHold.id);
+
+    const blocked = await invoke("PUT", `/api/podcast-episodes/${activeEpisode.id}`, {
+      version: activeShown.version,
+      recordingDate: "2027-07-22",
+    });
+    assert.equal(blocked.statusCode, 409, blocked.body);
+    assert.equal(data(blocked).code, "event_hold_owns_date");
+  });
+
   it("moves with its Card: a ticked stage Task advances the status", async () => {
     // Synthetic Template whose Tasks mark the episode stages.
     const template = await createTemplate(client, {
