@@ -11,6 +11,7 @@ import { getTaskConsistent } from '../db/tasks';
 import { PutCommand } from '@aws-sdk/lib-dynamodb';
 import { TABLE_ARTIFACTS } from '../db/tableNames';
 import { getGuestIntakeJob, guestIntakeItem } from '../events/guestIntakeStore';
+import { settleSentGuestIntake } from '../events/guestIntakeWorker';
 import { cardEventInterval } from '../calendar/cardEventTime';
 import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, isSilentLumaEvent, parseCardGuests, syncCardInvite, syncCardPublicEntry, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
 import { lumaUrlForEventCard } from '../calendar/lumaEvents';
@@ -427,8 +428,10 @@ async function handleCardRoutes(
       if (!actor.ok) return actor.response;
       const card = await getCardConsistent(client, firstInviteMatch[1]);
       if (!card) return json(404, { error: 'Card not found' });
-      const job = card.guestIntake ? await getGuestIntakeJob(client, card.guestIntake.jobId) : null;
-      if (!job) return json(404, { error: 'This Card has no creation invitation' });
+      const stored = card.guestIntake ? await getGuestIntakeJob(client, card.guestIntake.jobId) : null;
+      if (!stored) return json(404, { error: 'This Card has no creation invitation' });
+      // A delivered invitation (stored Gmail message id) is settled as sent with no stale error; this never sends.
+      const job = await settleSentGuestIntake(client, stored);
       if (!action) {
         let email;
         if (event.queryStringParameters?.preview === '1' && job.docId && job.holdId && job.policy) {

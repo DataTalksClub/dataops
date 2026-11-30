@@ -166,6 +166,40 @@ test('an explicit send on a skipped podcast invitation is leased from the Card s
   const settled = (await getGuestIntakeJob(db, jobId))!;
   assert.equal(settled.status, 'sent'); assert.equal(settled.messageId, sent.messageId);
 });
+test('an already-sent invitation with a stale lastReportedError is settled on read and by the worker without a second send', async () => {
+  const created = await card('podcast', { agreedFrom: undefined, agreedTo: undefined, skipEmail: true, anchorDate: '2031-03-18', time: '12:30', timeZone: 'Europe/Berlin' });
+  const jobId = created.card.guestIntake.jobId;
+  await processGuestIntake(db, jobId);
+  await invoke('POST', `/api/cards/${created.card.id}/guest-intake/send`, {});
+  await processGuestIntake(db, jobId);
+  const sent = (await getGuestIntakeJob(db, jobId))!;
+  assert.equal(sent.status, 'sent', sent.error); assert.ok(sent.messageId);
+  // As on the live Card: delivered by the old backstop, which left the earlier failure on the row.
+  const stale = 'Record the guest agreement with agreedFrom and agreedTo as real YYYY-MM-DD dates before scheduling';
+  await saveGuestIntakeJob(db, { ...sent, lastReportedError: stale });
+  const beforeMails = mails;
+  // The scheduled backstop never sees a sent row; the read-only invitation view settles it.
+  const read = await invoke('GET', `/api/cards/${created.card.id}/guest-intake`);
+  assert.equal(read.statusCode, 200, read.body);
+  const shown = JSON.parse(read.body).invitation;
+  assert.equal(shown.status, 'sent'); assert.equal(shown.messageId, sent.messageId); assert.equal(shown.sentAt, sent.sentAt);
+  assert.equal(shown.lastReportedError, undefined); assert.equal(shown.error, undefined);
+  const stored = (await getGuestIntakeJob(db, jobId))!;
+  assert.equal(stored.lastReportedError, undefined); assert.equal(stored.sentAt, sent.sentAt);
+  // Any status with a stored message id (a stale queued or failed row) is settled as sent by the worker, never resent.
+  for (const status of ['queued', 'failed'] as const) {
+    await saveGuestIntakeJob(db, { ...(await getGuestIntakeJob(db, jobId))!, status, error: 'stale', lastReportedError: stale });
+    assert.equal(await processGuestIntake(db, jobId), true);
+    const settled = (await getGuestIntakeJob(db, jobId))!;
+    assert.equal(settled.status, 'sent'); assert.equal(settled.error, undefined); assert.equal(settled.lastReportedError, undefined);
+    assert.equal(settled.messageId, sent.messageId); assert.equal(settled.sentAt, sent.sentAt);
+    const projected = (await getCardConsistent(db, created.card.id))!.guestIntake!;
+    assert.equal(projected.status, 'sent'); assert.equal(projected.error, undefined);
+  }
+  assert.equal(await processGuestIntake(db, jobId), false);
+  await invoke('GET', `/api/cards/${created.card.id}/guest-intake`);
+  assert.equal(mails, beforeMails);
+});
 test('first contact without a proposed date or an agreement is refused rather than inventing a range', async () => {
   const created = await card('podcast', { agreedFrom: undefined, agreedTo: undefined, skipEmail: true });
   await assert.rejects(processGuestIntake(db, created.card.guestIntake.jobId), /Propose a first-contact slot/);

@@ -4,13 +4,13 @@ import { makeTaskHistoryEvent } from '../routes/taskValidation';
 import { resumeGuestPortalTimeChoices } from './guestIntakePortal';
 import { claimGuestSlotAllocator, releaseAllocator, allocationDates } from './guestIntakeAllocator';
 export { claimGuestSlotAllocator } from './guestIntakeAllocator';
-import { type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_ARTIFACTS } from '../db/tableNames';
 import { getCardConsistent, updateCardAdditive } from '../db/cards';
 import { getTaskConsistent, updateTask, listTasksByCardConsistent } from '../db/tasks';
 import { createSponsorDoc } from '../db/sponsorDocs';
 import { getEventRecord } from './store';
-import { getGuestIntakeJob, saveGuestIntakeJob, claimGuestIntakeJob, releaseGuestIntakeLease, listResumableGuestIntakes, type GuestIntakeJob } from './guestIntakeStore';
+import { guestIntakeKey, getGuestIntakeJob, saveGuestIntakeJob, claimGuestIntakeJob, releaseGuestIntakeLease, listResumableGuestIntakes, type GuestIntakeJob } from './guestIntakeStore';
 import { proposeEvent, rescheduleEvent, retryEventOperation, resolveCardEventPolicy, pollEventCalendarAcceptances } from './service';
 import { guestEventSlots } from './guestIntakeSlots';
 import { loadGuestFirstContact } from './guestFirstContact';
@@ -38,9 +38,30 @@ async function recordFailure(db: DynamoDBDocumentClient, job: GuestIntakeJob, er
   await projectJob(db, job);
   if (task && previousReportedError !== job.error) await updateTask(db, task.id, { currentTask: task, expectedVersion: task.version, patch: { comment: `${job.error}. ${job.retryable ? 'DataOps will resume this same invitation automatically after the issue is fixed.' : 'Delivery outcome requires reconciliation before any retry.'}` }, actorId: job.actorId, triggerKind: 'guest-intake-failed' });
 }
+const needsSentSettle = (job: GuestIntakeJob) => !!job.messageId && (job.status !== 'sent' || job.error !== undefined || job.lastReportedError !== undefined);
+/**
+ * A stored Gmail message id proves the first contact already went out. Settle such a job as sent and drop any stale
+ * error, idempotently and without a lease: this path never sends, so it is safe from a read, the stream, or the backstop.
+ * Returns the settled job; a job without a message id is returned unchanged.
+ */
+export async function settleSentGuestIntake(db: DynamoDBDocumentClient, job: GuestIntakeJob): Promise<GuestIntakeJob> {
+  if (!needsSentSettle(job)) return job;
+  try {
+    await db.send(new UpdateCommand({ TableName: TABLE_ARTIFACTS, Key: guestIntakeKey(job.id),
+      UpdateExpression: 'SET #s = :sent, updatedAt = :now REMOVE #e, lastReportedError, pendingKind',
+      ConditionExpression: 'messageId = :mid', ExpressionAttributeNames: { '#s': 'status', '#e': 'error' },
+      ExpressionAttributeValues: { ':sent': 'sent', ':now': new Date().toISOString(), ':mid': job.messageId } }));
+  } catch (e) { if ((e as Error).name !== 'ConditionalCheckFailedException') throw e; }
+  const settled = (await getGuestIntakeJob(db, job.id)) ?? job;
+  const card = await getCardConsistent(db, settled.cardId);
+  if (card?.guestIntake?.jobId === settled.id && settled.status === 'sent' && (card.guestIntake.status !== 'sent' || card.guestIntake.error)) await projectJob(db, settled);
+  return settled;
+}
 /** Returns true when this call leased the job and worked on it; false when there was nothing for it to do. */
 export async function processGuestIntake(db: DynamoDBDocumentClient, id: string): Promise<boolean> {
   let job = await getGuestIntakeJob(db, id);
+  // Already delivered (any status): only settle the record, never lease or send again.
+  if (job?.messageId) { const changed = needsSentSettle(job); await settleSentGuestIntake(db, job); return changed; }
   if (job && (await getTaskConsistent(db, job.taskId))?.status === 'done') return false;
   if (!job || !APPROVED_GUEST_EVENT_TYPES.has(job.type) || ['sent', 'skipped', 'contact-pending', 'cancelled'].includes(job.status) || job.retryable === false) return false;
   if (!await claimGuestIntakeJob(db, job)) throw new Error('Invitation is already being prepared; retry after its lease');
