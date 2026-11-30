@@ -353,7 +353,7 @@ export async function syncCardInvite(
       }, deps.calendarIds),
     };
   }
-  await assertOwnerAvailable(client, invite?.startIso || interval.startIso, interval.endIso, { ...eventIds, ...listingCopyIds, ...publicCopyIds });
+  await assertOwnerAvailable(client, invite?.startIso || interval.startIso, interval.endIso, { ...eventIds, ...listingCopyIds, ...publicCopyIds }, {}, deps.allowBusyDay === true);
   const reserved = await updateCard(client, card.id, {
     expectedVersion: card.version,
     patch: { eventTime: pending, guestEmails: silentLumaEvent ? [] : guests },

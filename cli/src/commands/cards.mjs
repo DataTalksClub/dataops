@@ -52,9 +52,12 @@ Usage
   dataops cards update <card-id> --count FIELD=N[,FIELD=N] [--apply]
                                                 Change a count (e.g. workshops=3); preview by default
   dataops cards time <card-id> --at "YYYY-MM-DD HH:MM" [--duration 60] [--tz Europe/Berlin]
-      [--guests EMAIL,EMAIL] [--json]            Set the event time. A Luma link adds the public entry on
+      [--guests EMAIL,EMAIL] [--allow-busy-day] [--json]
+                                                Set the event time. A Luma link adds the public entry on
                                                 DTC events (no guests, no Zoom); a Luma Card without a
-                                                hold gets silent copies, other Cards invite guests
+                                                hold gets silent copies, other Cards invite guests.
+                                                An owner calendar conflict refuses the slot unless
+                                                --allow-busy-day (explicit override, as on cards create)
   dataops cards event-slots <card-id> [--apply] [--json]
                                                 A course's event Cards (Q&A, launch, workshops);
                                                 --apply creates and links the missing ones, undated
@@ -630,6 +633,8 @@ export async function time(args, io) {
   if (args.duration !== undefined) body.duration = integer(args.duration, 'duration');
   if (args.tz !== undefined) body.tz = optionalString(args, 'tz');
   if (args.guests !== undefined) body.guestEmails = csv(args.guests);
+  // Same explicit override as cards create: only the flag books over owner calendar conflicts.
+  if (flag(args, 'allowBusyDay')) body.allowBusyDay = true;
   const result = await apiFor(args).post(`/api/cards/${enc(id)}/time`, body);
   if (!args.json) {
     const when = result.card.eventTime || result.event;

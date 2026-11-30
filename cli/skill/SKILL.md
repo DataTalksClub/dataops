@@ -368,7 +368,10 @@ dataops cards invitation CARD_ID --retry-pre-send --date D [--time HH:MM] # fail
 Moving a guest event: `dataops cards time CARD_ID --at "YYYY-MM-DD HH:MM"` on a Card
 that owns an event reschedules that event, the Card anchor date and the intake
 job together, so `--retry-pre-send` never replays the superseded slot. Never
-delete invites or events to realign them.
+delete invites or events to realign them. A slot that overlaps something on the
+owner calendar is refused (409 `owner_calendar_unavailable_or_conflict`); when
+the time is already agreed and the overlap is acceptable (a soft block), pass
+`--allow-busy-day` explicitly, as on `cards create`. It is never the default.
 
 Assigning a day is confirm-first: `dataops cards create ... --guest-email E --date D`
 prints what that day holds and refuses until you pass `--confirm-day`; a day with

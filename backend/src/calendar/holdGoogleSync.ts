@@ -55,6 +55,8 @@ export interface HoldGoogleDeps {
   sendUpdates?: 'all' | 'none';
   /** Pinned clock for the owner-availability check (tests); defaults to the current day. */
   clock?: OwnerAvailabilityClock;
+  /** Explicit cards time --allow-busy-day: book over owner calendar conflicts for this one write. */
+  allowBusyDay?: boolean;
 }
 
 export type HoldGoogleResult =
@@ -210,7 +212,7 @@ async function syncEvents(
     if (calendars.includes('primary') || calendars.includes(HOLD_ORGANIZER)) {
       return deferred('Hold calendars must name personal calendars explicitly; primary is the Orin organizer calendar.');
     }
-    await assertOwnerAvailable(undefined, event.startIso, event.endIso, eventIds, deps.clock);
+    await assertOwnerAvailable(undefined, event.startIso, event.endIso, eventIds, deps.clock, deps.allowBusyDay === true);
     // Stable opaque UID enables recovery after partial writes without leaking the hold id.
     const uid = `${createHash('sha256').update(event.eventKey).digest('hex')}@google.com`;
     const body = eventBody(event);

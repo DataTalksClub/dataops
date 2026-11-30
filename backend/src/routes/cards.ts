@@ -1178,8 +1178,11 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
   if (!mayAdministerCard(resolved.actor, card)) return workAdminForbidden('Administering this Card requires its owner or an admin');
   let interval;
   let guests: string[];
+  let allowBusyDay = false;
   try {
     const body = JSON.parse(rawBody || '{}');
+    if (body.allowBusyDay !== undefined && typeof body.allowBusyDay !== 'boolean') throw new Error('allowBusyDay must be boolean');
+    allowBusyDay = body.allowBusyDay === true;
     interval = cardEventInterval(body.at, body.duration ?? card.eventTime?.durationMinutes ?? 60, body.tz ?? card.eventTime?.timeZone ?? 'Europe/Berlin');
     const lumaUrl = await lumaUrlForEventCard(client, card);
     const holdLinked = lumaUrl ? await cardHasHoldInvite(client, card) : false;
@@ -1219,7 +1222,8 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
         const local = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: interval.timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
           .formatToParts(new Date(interval.startIso)).map(p => [p.type, p.value]));
         moved = await rescheduleEvent(client, card.id, { date: `${local.year}-${local.month}-${local.day}`, time: `${local.hour}:${local.minute}`, timeZone: interval.timeZone,
-          durationMinutes: interval.durationMinutes, ...(guests.length ? { guestEmails: guests } : {}), actor: resolved.actor.id });
+          durationMinutes: interval.durationMinutes, ...(guests.length ? { guestEmails: guests } : {}), actor: resolved.actor.id,
+          ...(allowBusyDay ? { deps: { ...(await calendarInviteDeps({}, client)), allowBusyDay } } : {}) });
         const job = card.guestIntake ? await getGuestIntakeJob(client, card.guestIntake.jobId) : null;
         // Keep the intake job on the same slot so retry never replays the superseded date.
         if (job && job.status !== 'sent') {
@@ -1262,7 +1266,7 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
     }
   }
   try {
-    const deps = await calendarInviteDeps({}, client);
+    const deps = { ...(await calendarInviteDeps({}, client)), ...(allowBusyDay ? { allowBusyDay } : {}) };
     const verified = await verifyCardInvites(client, card, deps);
     // A live Card-owned guest invitation at the same slot and guests is not rewritten: that would
     // re-notify its guests and re-check an owner calendar for a slot it already holds. Only its

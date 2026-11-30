@@ -17,6 +17,7 @@ import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { templateLink } from './helpers/cardTemplate';
 import { LUMA_SUBTITLE, holdGoogleProvider } from './helpers/hold-google';
 import { withOwnerAvailability } from './helpers/owner-availability';
+import { OWNER_PERSONAL_CALENDAR } from '../src/identity/operatingIdentities';
 import { createTaskChecklistFixture } from './helpers/task-checklist-fixture';
 import { handler } from '../src/handler';
 
@@ -214,6 +215,34 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
       const moved = await time(card.id, '2026-12-17 12:30');
       assert.equal(moved.code, 503, moved.raw);
       assert.equal(moved.data.code, 'owner_calendar_unavailable_or_conflict');
+    } finally {
+      installOwnerAvailabilityFixture();
+    }
+  });
+
+  it('an agreed slot on a soft-busy owner day books only with the explicit --allow-busy-day override', async () => {
+    const provider = google();
+    const card = await podcastCard('Busy day override');
+    // The owner's own soft blocks overlap the agreed 17:00-18:00 Berlin slot.
+    const busy = withOwnerAvailability(async () => Response.json({}), true);
+    setOwnerCalendarProviderClientsForTests({ readSecret: async () => 'synthetic', fetch: async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/api/agent/token')) return Response.json({ access_token: 'synthetic' });
+      if (url.endsWith('/freeBusy')) return Response.json({ calendars: { [OWNER_PERSONAL_CALENDAR]: { busy: [
+        { start: '2026-12-16T13:00:00Z', end: '2026-12-16T17:00:00Z' }, { start: '2026-12-16T16:00:00Z', end: '2026-12-16T17:00:00Z' }] } } });
+      if (url.includes('/events')) return Response.json({ items: [] });
+      return busy(input, init);
+    } });
+    try {
+      const refused = await time(card.id, '2026-12-16 17:00', { guestEmails: [GUEST] });
+      assert.equal(refused.code, 409, refused.raw);
+      assert.equal(refused.data.code, 'owner_calendar_unavailable_or_conflict');
+      assert.equal(publicEvents(provider).length, 0, 'the default still refuses before any calendar write');
+      assert.equal((await time(card.id, '2026-12-16 17:00', { guestEmails: [GUEST], allowBusyDay: 'yes' })).code, 400);
+      const booked = await time(card.id, '2026-12-16 17:00', { guestEmails: [GUEST], allowBusyDay: true });
+      assert.equal(booked.code, 200, booked.raw);
+      assert.equal(booked.data.card.eventTime.startIso, '2026-12-16T16:00:00.000Z');
+      assert.ok(booked.data.card.eventTime.googleEventIds[HOLD_ORGANIZER], 'the guest invitation was booked');
     } finally {
       installOwnerAvailabilityFixture();
     }

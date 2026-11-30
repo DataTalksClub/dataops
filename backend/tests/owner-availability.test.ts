@@ -81,6 +81,13 @@ test('booking refreshes freebusy after an earlier free listing; conflict sends n
   assert.ok(!calls.some(c => /^(POST|PATCH|DELETE).*\/events/.test(c)));
 });
 
+test('the explicit allowBusyDay override books over conflicts but never over an unreadable owner calendar', async () => {
+  fixture({ [OWNER]: [] }, { freebusy: { calendars: { [OWNER]: { busy: [{ start: '2026-11-26T11:00:00Z', end: '2026-11-26T12:00:00Z' }] } } } });
+  await assert.rejects(assertOwnerAvailable(undefined, '2026-11-26T11:25:00Z', '2026-11-26T12:30:00Z', {}, clock), /Busy \(freebusy\)/);
+  await assertOwnerAvailable(undefined, '2026-11-26T11:25:00Z', '2026-11-26T12:30:00Z', {}, clock, true);
+  fixture({ [OWNER]: [] }, { timeout: true });
+  await assert.rejects(assertOwnerAvailable(undefined, '2026-11-26T11:25:00Z', '2026-11-26T12:30:00Z', {}, clock, true), /freebusy unavailable/);
+});
 test('unknown freebusy, timeout and per-calendar errors fail closed; an own invite is excluded only by calendar and id', async () => {
   fixture({ [OWNER]: [] }, { timeout: true });
   await assert.rejects(assertOwnerAvailable(undefined, '2026-11-26T11:25:00Z', '2026-11-26T12:30:00Z', {}, clock), /freebusy unavailable/);
