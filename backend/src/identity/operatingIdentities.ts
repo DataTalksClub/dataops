@@ -13,6 +13,23 @@ export const OPERATIONS_SENDER = 'orin@datatalks.club';
 /** The owner's work address. */
 export const OWNER_WORK_EMAIL = 'alexey@datatalks.club';
 
+/**
+ * The owner identities: the accounts with identical owner-only rights in
+ * DataOps. Every owner gate reads this one list, so a gate cannot admit one
+ * owner and refuse the other. Each must still be an admin signed in as a
+ * person, never a scoped API token.
+ */
+export const OWNER_IDENTITIES: readonly string[] = [OWNER_WORK_EMAIL, 'orin@datatalks.club'];
+
+/** The owner identities as one phrase for gate wording, e.g. "a@x or b@x". */
+export const OWNER_IDENTITIES_LABEL = OWNER_IDENTITIES.join(' or ');
+
+/** True when `email` (any case, surrounding whitespace ignored) is one of the owner identities. */
+export function isOwnerEmail(email: string | null | undefined): boolean {
+  const normalized = (email || '').trim().toLowerCase();
+  return OWNER_IDENTITIES.includes(normalized);
+}
+
 /** The owner's personal Google calendar (also an invite attendee). */
 export const OWNER_PERSONAL_CALENDAR = 'alexey.s.grigoriev@gmail.com';
 

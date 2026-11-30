@@ -56,8 +56,9 @@ export const RELAY_TARGET_CONFIG: Record<RelayTarget, { url: string; secret: str
 export const RELAY_CLIENT = 'dtc-newsletter';
 export const DEFAULT_RELAY_AUDIENCE = 'dtc';
 export const RELAY_TIMEOUT_MS = 20_000;
-/** The only test recipient: the owner's own mailbox, fixed on the server. */
+/** The only test recipient: Alexey's own mailbox, fixed on the server whoever sends the test. */
 export const TEST_RECIPIENT = OWNER_WORK_EMAIL;
+export const TEST_RECIPIENTS: readonly string[] = [TEST_RECIPIENT, 'orin@dtcdev.click'];
 /** A schedule must leave Relay time to treat it as future, never as "send now". */
 export const MIN_SCHEDULE_LEAD_MS = 15 * 60_000;
 export const MAX_SCHEDULE_AHEAD_MS = 60 * 86_400_000;
@@ -323,17 +324,15 @@ export interface TestSendOutcome {
   detail: TestSendResult | null;
 }
 
-/**
- * A test email goes to the owner's mailbox only; the recipient is not the
- * caller's choice. A request naming any other address is refused.
- */
+/** Always send to both fixed destinations, regardless of the acting owner. */
 function ownerRecipients(input: unknown): string[] {
-  if (input === undefined || input === null) return [TEST_RECIPIENT];
-  const given = Array.isArray(input) ? input.map((item) => String(item || '').trim().toLowerCase()).filter(Boolean) : null;
-  if (!given || given.some((email) => email !== TEST_RECIPIENT)) {
-    throw new BlocksError(`Test emails go only to the owner's mailbox (${TEST_RECIPIENT}); leave out "emails".`, 400, 'test_recipient_not_owner');
+  if (input !== undefined && input !== null) {
+    const given = Array.isArray(input) ? input.map((item) => String(item || '').trim().toLowerCase()) : null;
+    if (!given || given.some((email) => !TEST_RECIPIENTS.includes(email))) {
+      throw new BlocksError(`Test emails go only to ${TEST_RECIPIENTS.join(' and ')}; leave out "emails".`, 400, 'test_recipient_not_owner');
+    }
   }
-  return [TEST_RECIPIENT];
+  return [...TEST_RECIPIENTS];
 }
 
 function cleanRequestId(input: unknown): string {
@@ -343,7 +342,7 @@ function cleanRequestId(input: unknown): string {
 }
 
 /**
- * Send the approved payload to the owner's mailbox through Relay. The draft
+ * Send the approved payload to TEST_RECIPIENT through Relay. The draft
  * campaign it needs is created (or refreshed) with exactly the approved bytes;
  * nothing is queued.
  */
@@ -482,7 +481,7 @@ export async function recordTestReceipt(
     const test = (await client.send(new GetCommand({ TableName: TABLE_ARTIFACTS, Key: testKey(issue.id, testRequestId), ConsistentRead: true }))).Item;
     const recipients = (test?.emails as string[] | undefined) || [];
     if (!test || test.state !== 'provider_accepted' || test.payloadHash !== approval.payloadHash || test.approvedVersion !== approval.draftVersion
-      || recipients.length !== 1 || recipients[0] !== TEST_RECIPIENT) {
+      || recipients.length !== TEST_RECIPIENTS.length || !TEST_RECIPIENTS.every((email) => recipients.includes(email))) {
       throw new BlocksError(
         'No accepted test send of the current approval to the owner matches this request; send a test of the current email first.',
         409,

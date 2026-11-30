@@ -48,7 +48,8 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     handler = (await import('../src/handler')).handler;
     for (const [name, email, role] of [
       ['owner', 'alexey@datatalks.club', 'admin'],
-      ['agent', 'orin@datatalks.club', 'admin'],
+      ['agent', 'other@datatalks.club', 'admin'],
+      ['orin', 'orin@datatalks.club', 'admin'],
       ['operator', 'valeriia@datatalks.club', 'operator'],
     ] as const) {
       const user = await createUser(client, { email, name, passwordHash: 'x', role });
@@ -330,6 +331,24 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     assert.deepStrictEqual(relay.calls, []);
   });
 
+  it('gives Orin every newsletter owner gate and records the acting identity', async () => {
+    const { issue, draft } = await completeDraft();
+    const approved = await req('POST', `${issue.base}/approve`, { version: draft.version, payloadHash: draft.payloadHash }, { as: 'orin' });
+    assert.strictEqual(approved.status, 200, JSON.stringify(approved.body));
+    assert.strictEqual(approved.body.draft.approval.approvedBy, users.orin.id);
+    const approval = approved.body.draft.approval;
+    const sent = await req('POST', `${issue.base}/test-send`, { requestId: 'orin-test-0001', emails: ['alexey@datatalks.club'] }, { as: 'orin' });
+    assert.strictEqual(sent.status, 200, JSON.stringify(sent.body));
+    assert.deepStrictEqual(sent.body.testSend.emails, ['alexey@datatalks.club', 'orin@dtcdev.click']);
+    const receipt = await req('POST', `${issue.base}/test-receipt`, { version: approval.draftVersion, payloadHash: approval.payloadHash, testRequestId: 'orin-test-0001' }, { as: 'orin' });
+    assert.strictEqual(receipt.status, 200, JSON.stringify(receipt.body));
+    assert.strictEqual(receipt.body.draft.testReceipt.receivedBy, users.orin.id);
+    const scheduled = await req('POST', `${issue.base}/schedule`, { version: receipt.body.draft.version, payloadHash: approval.payloadHash, requestId: 'orin-schedule-0001', scheduledAt: '2027-03-02T09:00:00Z' }, { as: 'orin' });
+    assert.strictEqual(scheduled.status, 200, JSON.stringify(scheduled.body));
+    const revisions = (await req('GET', `${issue.base}/revisions`)).body.revisions;
+    assert.ok(revisions.some((r: any) => r.actorUserId === users.orin.id));
+  });
+
   it('lets only the owner approve the exact reviewed revision; any later edit withdraws the approval', async () => {
     const { issue, draft } = await completeDraft();
     for (const as of ['agent', 'operator']) {
@@ -371,8 +390,8 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     const sent = await req('POST', `${issue.base}/test-send`, { requestId: 'test-send-0001' });
     assert.strictEqual(sent.status, 200, JSON.stringify(sent.body));
     assert.strictEqual(sent.body.testSend.status, 'provider_accepted');
-    assert.deepStrictEqual(sent.body.testSend.emails, ['alexey@datatalks.club'], 'the server picks the owner mailbox');
-    assert.deepStrictEqual(relay.testSends.map((t) => t.emails), [['alexey@datatalks.club']]);
+    assert.deepStrictEqual(sent.body.testSend.emails, ['alexey@datatalks.club', 'orin@dtcdev.click'], 'the server picks the owner mailbox');
+    assert.deepStrictEqual(relay.testSends.map((t) => t.emails), [['alexey@datatalks.club', 'orin@dtcdev.click']]);
     const key = `dataops-newsletter-${issue.number}-${issue.id.slice(0, 12)}`;
     assert.strictEqual(sent.body.testSend.campaignKey, key);
     assert.deepStrictEqual(relay.calls.map((c) => `${c.method} ${c.path}`), [

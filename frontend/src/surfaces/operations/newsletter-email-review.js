@@ -3,7 +3,7 @@
 // Shows the email exactly as DataOps renders it for sending (subject, inbox
 // preview, the whole HTML at desktop or phone width), what still blocks
 // approval, and the owner's steps: approve this exact revision, send a test to
-// the owner's own mailbox, confirm it arrived and looks right, then schedule
+// Alexey and orin@dtcdev.click, confirm it arrived and looks right, then schedule
 // the frozen payload through Relay with one action (default: the next Monday
 // 10:00 Berlin, adjustable in place), or cancel a schedule.
 // Staff-only (the page needs a DataOps session); nothing here edits content.
@@ -179,7 +179,7 @@ export function createNewsletterEmailReview({
     return box;
   }
 
-  /** Step 2: a test to the owner's own mailbox, then the owner confirms it arrived and looks right. */
+  /** Step 2: a test to Alexey and orin@dtcdev.click, then the owner confirms it arrived and looks right. */
   function testStep() {
     const box = el("div", "newsletter-review__step");
     box.dataset.testStep = "";
@@ -201,7 +201,7 @@ export function createNewsletterEmailReview({
         ? `Test sent to ${result.testSend.emails.join(", ")}. When it arrives and looks right, confirm it below.`
         : `The test was not accepted by Relay (${result.testSend.status}).`;
     }, "Sending the test through Relay…"));
-    box.append(el("p", "dk-hint", `Tests go only to ${draft.testRecipient || "the owner"}.`), send);
+    box.append(el("p", "dk-hint", `Tests go only to ${(draft.testRecipients || []).join(" and ")}.`), send);
     if (lastIsCurrent && receipt.state !== "current") {
       if (last.status === "provider_accepted") {
         box.append(el("p", "", `Test sent ${formatWhen(last.at)}. Did it arrive, and does it look right?`));
@@ -312,7 +312,7 @@ export function createNewsletterEmailReview({
 
     const locked = draft.locked;
     if (!draft.canApprove) {
-      panel.append(el("p", "dk-hint", "Only the owner approves, tests and schedules the newsletter, signed in personally."));
+      panel.append(el("p", "dk-hint", "Only Alexey or Orin approves, tests and schedules the newsletter, signed in personally."));
     } else if (state !== "current" && !locked) {
       const form = el("form", "newsletter-review__approve");
       form.dataset.approveForm = "";

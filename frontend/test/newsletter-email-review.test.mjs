@@ -12,7 +12,7 @@ const ISSUE = "/api/newsletter-issues/iss";
 const BASE = `${ISSUE}/draft`;
 const render = (overrides = {}) => ({ subject: "Zoomcamp is back", previewText: "Free course", html: "<html>final</html>", text: "t", payloadHash: "p".repeat(64), problems: [], ...overrides });
 const draft = (overrides = {}) => ({
-  version: 5, locked: false, approval: { state: "none" }, testReceipt: { state: "none" }, lastTest: null, testRecipient: "alexey@datatalks.club",
+  version: 5, locked: false, approval: { state: "none" }, testReceipt: { state: "none" }, lastTest: null, testRecipients: ["alexey@datatalks.club", "orin@dtcdev.click"],
   delivery: null, canApprove: true, relayAudience: "dtc", ...overrides,
 });
 // Friday 27 Nov 2026, 21:40 Berlin.
@@ -88,7 +88,7 @@ test("approval waits for a complete draft, and only the owner gets the controls"
   await operator.page.start();
   assert.ok(!operator.root.querySelector("[data-approve-form]"));
   assert.ok(!operator.root.querySelector("[data-schedule]"));
-  assert.ok(findByText(operator.root, "Only the owner approves, tests and schedules the newsletter, signed in personally."));
+  assert.ok(findByText(operator.root, "Only Alexey or Orin approves, tests and schedules the newsletter, signed in personally."));
 });
 
 test("the default send time is the next Monday 10:00 Berlin, at least 15 minutes ahead, across DST", () => {

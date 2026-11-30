@@ -15,13 +15,13 @@
  *   GET    /draft/revisions             audit history (?block=<id> filters)
  *   POST   /draft/sponsor-sync          {slot}: stage the slot's sponsor doc (local only)
  *   POST   /draft/approve               owner: {version, payloadHash, note?}
- *   POST   /draft/test-send             owner: {requestId}; the test goes to the owner's mailbox only
+ *   POST   /draft/test-send             owner: {requestId}; the test goes to Alexey and orin@dtcdev.click
  *   POST   /draft/test-receipt          owner: {version, payloadHash, testRequestId}: the test email arrived and is right
  *   POST   /draft/schedule              owner: {scheduledAt, payloadHash, version, requestId}; needs a current receipt
  *   POST   /draft/cancel                owner: cancel the Relay schedule
  *   GET    /draft/delivery              delivery status (?refresh=1 reads Relay; owner)
  *
- * Only the owner routes ever send to Relay, and only an approved, frozen
+ * Only the owner identity routes ever send to Relay, and only an approved, frozen
  * payload (../newsletter/relayTransport.ts). The one other Relay call: an
  * edit of a scheduled draft cancels that schedule first, verified with Relay,
  * and fails without changing anything if Relay cannot confirm it.
@@ -32,7 +32,7 @@ import { json, parseJsonObjectEventOrEmpty } from '../http';
 import { headerValue } from '../httpHeaders';
 import { resolveNewsletterIssue, type NewsletterIssue } from '../db/newsletterIssues';
 import { resolveInteractiveActor, type VerifiedActor } from '../identity/actor';
-import { OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
+import { isOwnerEmail, OWNER_IDENTITIES_LABEL } from '../identity/operatingIdentities';
 import {
   BLOCK_TYPES,
   BlockValidationError,
@@ -63,7 +63,7 @@ import {
   RelayError,
   relayAudience,
   scheduleApproved,
-  TEST_RECIPIENT,
+  TEST_RECIPIENTS,
   testSendApproved,
 } from '../newsletter/relayTransport';
 import { docIdFromUrl, syncSponsorSlot } from '../newsletter/sponsorBlocks';
@@ -76,20 +76,21 @@ import { extractMultipartImageBuffer, publicImagePayload } from './publicImages'
 const blockActor = (actor: VerifiedActor): BlockActor => ({ id: actor.id, name: actor.user?.name || actor.user?.email || null });
 
 /**
- * The owner: the workspace owner's own admin account, signed in as a person
- * (browser session or the CLI's personal login), never a scoped API token.
+ * An owner: one of the owner identities (OWNER_IDENTITIES), an admin signed in
+ * as a person (browser session or the CLI's personal login), never a scoped
+ * API token.
  */
 export function isNewsletterOwner(actor: VerifiedActor, event: LambdaEvent): boolean {
   return Boolean(
     actor.isAdmin
       && actor.user
-      && String(actor.user.email || '').toLowerCase() === OWNER_WORK_EMAIL
+      && isOwnerEmail(String(actor.user.email || ''))
       && !headerValue(event.headers, 'x-api-token-id'),
   );
 }
 
 const ownerOnly = () => json(403, {
-  error: `Only the owner (${OWNER_WORK_EMAIL}, signed in personally) can approve, test-send, confirm a test or schedule a newsletter.`,
+  error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can approve, test-send, confirm a test or schedule a newsletter.`,
   code: 'newsletter_owner_required',
 });
 
@@ -167,7 +168,7 @@ export function draftView(set: IssueBlockSet, issue: Pick<NewsletterIssue, 'id' 
     payloadHash: render.payloadHash,
     approval: { state: approvalState(set, render), ...(set.approval || {}) },
     testReceipt: { state: testReceiptState(set, render), ...(set.testReceipt || {}) },
-    testRecipient: TEST_RECIPIENT,
+    testRecipients: [...TEST_RECIPIENTS],
     lastTest: set.lastTest || null,
     delivery: set.delivery || null,
     relayAudience: relayAudience(),
