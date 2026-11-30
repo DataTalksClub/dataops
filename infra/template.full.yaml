@@ -1441,7 +1441,8 @@ Resources:
           SPONSOR_COMMUNICATION_TEMPLATE_SECRET_ARN: !Ref SponsorCommunicationTemplateSecretArn
           SPONSOR_COMMUNICATION_HMAC_SECRET_ARN: !Ref SponsorCommunicationHmacSecretArn
       Events:
-        # The atomic Card creation also persists its intake job. The independent
+        # The atomic Card creation also persists its intake job; an explicit send/retry
+        # re-queues it (MODIFY). The independent
         # ten-minute resume rule recovers jobs even after a stream record expires.
         GuestEventCardCreated:
           Type: DynamoDB
@@ -1454,6 +1455,8 @@ Resources:
             FilterCriteria:
               Filters:
                 - Pattern: '{"eventName":["INSERT"],"dynamodb":{"NewImage":{"guestIntake":{"M":{"jobId":{"S":[{"exists":true}]}}}}}}'
+                # An explicit send/retry re-queues the job on an existing Card.
+                - Pattern: '{"eventName":["MODIFY"],"dynamodb":{"NewImage":{"guestIntake":{"M":{"status":{"S":["queued"]}}}}}}'
         CardBannerJobs:
           Type: SQS
           Properties:

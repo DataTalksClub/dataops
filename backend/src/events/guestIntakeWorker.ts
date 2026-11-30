@@ -38,26 +38,32 @@ async function recordFailure(db: DynamoDBDocumentClient, job: GuestIntakeJob, er
   await projectJob(db, job);
   if (task && previousReportedError !== job.error) await updateTask(db, task.id, { currentTask: task, expectedVersion: task.version, patch: { comment: `${job.error}. ${job.retryable ? 'DataOps will resume this same invitation automatically after the issue is fixed.' : 'Delivery outcome requires reconciliation before any retry.'}` }, actorId: job.actorId, triggerKind: 'guest-intake-failed' });
 }
-export async function processGuestIntake(db: DynamoDBDocumentClient, id: string): Promise<void> {
+/** Returns true when this call leased the job and worked on it; false when there was nothing for it to do. */
+export async function processGuestIntake(db: DynamoDBDocumentClient, id: string): Promise<boolean> {
   let job = await getGuestIntakeJob(db, id);
-  if (job && (await getTaskConsistent(db, job.taskId))?.status === 'done') return;
-  if (!job || !APPROVED_GUEST_EVENT_TYPES.has(job.type) || ['sent', 'skipped', 'contact-pending', 'cancelled'].includes(job.status) || job.retryable === false) return;
+  if (job && (await getTaskConsistent(db, job.taskId))?.status === 'done') return false;
+  if (!job || !APPROVED_GUEST_EVENT_TYPES.has(job.type) || ['sent', 'skipped', 'contact-pending', 'cancelled'].includes(job.status) || job.retryable === false) return false;
   if (!await claimGuestIntakeJob(db, job)) throw new Error('Invitation is already being prepared; retry after its lease');
   job = (await getGuestIntakeJob(db, id))!;
   let allocator = false;
   let dates: string[] = [];
   try {
+    // A stored Gmail message id proves the first contact already went out: settle the job, never send again.
+    if (job.messageId) {
+      job.status = 'sent'; delete job.error; delete job.lastReportedError;
+      await saveGuestIntakeJob(db, job); await projectJob(db, job); return true;
+    }
     const card = await getCardConsistent(db, job.cardId);
     if (!card || card.status === 'archived') {
       job.status = 'cancelled'; job.retryable = false; job.error = 'Invitation cancelled because its Card was archived or removed';
-      await saveGuestIntakeJob(db, job); if (card) await projectJob(db, job); return;
+      await saveGuestIntakeJob(db, job); if (card) await projectJob(db, job); return true;
     }
     if (card.status === 'parked') {
       if (job.status !== 'paused') {
         job.status = 'paused'; job.error = 'Invitation paused while its Card is parked';
         await saveGuestIntakeJob(db, job); await projectJob(db, job);
       }
-      return;
+      return true;
     }
     if (card.anchorDate && job.requestedDate && card.anchorDate !== job.requestedDate) throw new Error('Invitation date differs from the Card date; reconcile the guest agreement before retrying. The old slot was not replayed.');
     if (!job.guestEmail || !job.policy?.enabled) throw new Error('Guest email and enabled event intake policy are required');
@@ -100,7 +106,7 @@ export async function processGuestIntake(db: DynamoDBDocumentClient, id: string)
       validateGuestAgreement(job, event.date);
       if (event.status !== 'proposed' && event.status !== 'approved') {
         job.status = 'cancelled'; job.retryable = false; job.error = 'Invitation cancelled because its linked event was released';
-        await saveGuestIntakeJob(db, job); await projectJob(db, job); return;
+        await saveGuestIntakeJob(db, job); await projectJob(db, job); return true;
       }
       const op = event.operations.at(-1);
       if (op && op.state !== 'complete') {
@@ -119,7 +125,7 @@ export async function processGuestIntake(db: DynamoDBDocumentClient, id: string)
     await saveGuestIntakeJob(db, job);
     if (allocator) { await releaseAllocator(db, id, dates); allocator = false; }
     if (job.skipEmail) {
-      job.status = 'skipped'; await saveGuestIntakeJob(db, job); await projectJob(db, job); return;
+      job.status = 'skipped'; await saveGuestIntakeJob(db, job); await projectJob(db, job); return true;
     }
     const delivery = await deliverGuestFirstContact(db, { type: job.type, templateId: job.policy.emailTemplateId, guestName: job.guestName, topic: job.topic, startIso: event.startIso, guestTimezone: job.guestTimezone,
       formUrl, accessCode: created.accessCode, taskId: job.taskId, holdId: event.id, docId: job.docId, recipient: job.guestEmail, actorId: job.actorId });
@@ -138,7 +144,8 @@ export async function processGuestIntake(db: DynamoDBDocumentClient, id: string)
       if (!manual || !['todo','waiting'].includes(manual.status)) continue;
       await updateTask(db, manual.id, { currentTask: manual, expectedVersion: manual.version, patch: { status: 'done', completedAt: new Date().toISOString(), completedBy: job.actorId, link: proofUrl, comment: `First invitation delivered by intake Task ${job.taskId}; Gmail message ID ${delivery.messageId}; Calendar event ${event.id}.` }, historyEvents: [makeTaskHistoryEvent('completed', manual, { actorId: job.actorId, createdAt: new Date().toISOString(), note: `Automated invitation proof: ${proofUrl}` })], actorId: job.actorId, triggerKind: 'guest-intake-automated-step' });
     }
-    job.status = 'sent'; await saveGuestIntakeJob(db, job); await projectJob(db, job);
+    job.status = 'sent'; delete job.lastReportedError; await saveGuestIntakeJob(db, job); await projectJob(db, job);
+    return true;
   } catch (error) { await recordFailure(db, job, error); throw error; }
   finally { if (allocator) await releaseAllocator(db, id, dates); await releaseGuestIntakeLease(db, job); }
 }
@@ -147,8 +154,11 @@ export async function resumeGuestIntakes(db: DynamoDBDocumentClient) {
   const outcomes: Array<{ id: string; ok: boolean }> = [];
   // Bound each scheduled invocation while prioritizing queued work over retries so one failed job never starves others.
   const priority = (j: GuestIntakeJob) => (j.status === 'queued' || j.status === 'preparing' ? 0 : j.status === 'failed' ? 1 : 2);
-  for (const job of jobs.sort((a,b) => priority(a) - priority(b) || a.updatedAt.localeCompare(b.updatedAt)).slice(0, 5)) {
-    try { await processGuestIntake(db, job.id); outcomes.push({ id: job.id, ok: true }); }
+  // Only jobs that were actually leased count toward the bound: a pending row the worker has nothing to do for
+  // (its Task is done, say) must not take a slot forever and starve newer queued invitations behind it.
+  for (const job of jobs.sort((a,b) => priority(a) - priority(b) || a.updatedAt.localeCompare(b.updatedAt))) {
+    if (outcomes.length >= 5) break;
+    try { if (await processGuestIntake(db, job.id)) outcomes.push({ id: job.id, ok: true }); }
     catch { outcomes.push({ id: job.id, ok: false }); }
   }
   return { checked: outcomes.length, outcomes };

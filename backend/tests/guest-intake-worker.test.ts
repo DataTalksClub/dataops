@@ -136,6 +136,36 @@ test('skip-email podcast first contact with a proposed date and time needs no ag
   const sent = (await getGuestIntakeJob(db, job.id))!;
   assert.equal(sent.status, 'sent', sent.error); assert.equal(sent.holdId, event.id); assert.equal(mails, beforeMails + 1);
 });
+test('an explicit send on a skipped podcast invitation is leased from the Card stream once, clears the stale error, and never sends twice', async () => {
+  const created = await card('podcast', { agreedFrom: undefined, agreedTo: undefined, skipEmail: true, anchorDate: '2031-03-11', time: '12:30', timeZone: 'Europe/Berlin' });
+  const jobId = created.card.guestIntake.jobId;
+  await processGuestIntake(db, jobId);
+  const skipped = (await getGuestIntakeJob(db, jobId))!;
+  assert.equal(skipped.status, 'skipped', skipped.error);
+  // A stale failure from an earlier attempt is still on the row, as on the live Card.
+  await saveGuestIntakeJob(db, { ...skipped, lastReportedError: 'Record the guest agreement with agreedFrom and agreedTo as real YYYY-MM-DD dates before scheduling' });
+  const beforeMails = mails;
+  const send = await invoke('POST', `/api/cards/${created.card.id}/guest-intake/send`, {});
+  assert.equal(send.statusCode, 202, send.body);
+  const queuedCard = (await getCardConsistent(db, created.card.id))!;
+  assert.equal(queuedCard.guestIntake!.status, 'queued');
+  // The re-queue is a MODIFY of the Card; the stream starts the worker without waiting for the backstop.
+  const modify = { Records: [{ eventSource: 'aws:dynamodb', eventName: 'MODIFY', dynamodb: { NewImage: { guestIntake: { M: { jobId: { S: jobId }, status: { S: 'queued' } } } } } }] };
+  await handler(modify);
+  const sent = (await getGuestIntakeJob(db, jobId))!;
+  assert.equal(sent.status, 'sent', sent.error); assert.equal(mails, beforeMails + 1);
+  assert.ok(sent.messageId); assert.equal(sent.lastReportedError, undefined); assert.equal(sent.error, undefined);
+  assert.equal(sent.leaseUntil, 0);
+  assert.equal((await getTaskConsistent(db, sent.taskId))!.podcastFirstContact?.delivery?.messageId, sent.messageId);
+  assert.equal((await getCardConsistent(db, created.card.id))!.guestIntake!.messageId, sent.messageId);
+  // Replayed stream records and a stale queued status never send a second email.
+  await handler(modify);
+  await saveGuestIntakeJob(db, { ...(await getGuestIntakeJob(db, jobId))!, status: 'queued' });
+  await handler(modify);
+  assert.equal(mails, beforeMails + 1);
+  const settled = (await getGuestIntakeJob(db, jobId))!;
+  assert.equal(settled.status, 'sent'); assert.equal(settled.messageId, sent.messageId);
+});
 test('first contact without a proposed date or an agreement is refused rather than inventing a range', async () => {
   const created = await card('podcast', { agreedFrom: undefined, agreedTo: undefined, skipEmail: true });
   await assert.rejects(processGuestIntake(db, created.card.guestIntake.jobId), /Propose a first-contact slot/);

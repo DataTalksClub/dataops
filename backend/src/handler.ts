@@ -475,9 +475,18 @@ async function handler(
   if (Array.isArray(records) && records.length > 0 && records.every(record => record.eventSource === 'aws:dynamodb')) {
     const db = await getClient();
     for (const raw of records) {
-      const record = raw as unknown as { eventName: string; dynamodb?: { NewImage?: { guestIntake?: { M?: { jobId?: { S?: string } } } } } };
-      const jobId = record.dynamodb?.NewImage?.guestIntake?.M?.jobId?.S;
-      if (record.eventName === 'INSERT' && jobId && /^[a-f0-9]{64}$/.test(jobId)) await processGuestIntake(db, jobId);
+      const record = raw as unknown as { eventName: string; dynamodb?: { NewImage?: { guestIntake?: { M?: { jobId?: { S?: string }; status?: { S?: string } } } } } };
+      const intake = record.dynamodb?.NewImage?.guestIntake?.M;
+      const jobId = intake?.jobId?.S;
+      if (!jobId || !/^[a-f0-9]{64}$/.test(jobId)) continue;
+      if (record.eventName === 'INSERT') await processGuestIntake(db, jobId);
+      // An explicit --send or --retry re-queues the job on an existing Card: start it now instead of waiting for the backstop.
+      // The lease and the stored message id keep this single-shot; a failure is recorded on the job and the backstop resumes it,
+      // so it must not block the stream shard behind an endlessly retried record.
+      else if (record.eventName === 'MODIFY' && intake?.status?.S === 'queued') {
+        try { await processGuestIntake(db, jobId); }
+        catch (error) { console.error('guest intake re-queue processing failed', { jobId, error: (error as Error).message }); }
+      }
     }
     return { statusCode: 200, headers: {}, body: '{}' };
   }

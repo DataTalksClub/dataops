@@ -8,6 +8,7 @@ import {
   getGuestIntakeJob, saveGuestIntakeJob, listResumableGuestIntakes, guestIntakeKey, PENDING_INDEX, type GuestIntakeJob,
 } from '../src/events/guestIntakeStore';
 import { resumeGuestPortalTimeChoices } from '../src/events/guestIntakePortal';
+import { resumeGuestIntakes } from '../src/events/guestIntakeWorker';
 import { pollEventCalendarAcceptances } from '../src/events/service';
 import { backfillGuestPendingIndex } from '../scripts/backfill-guest-pending-index';
 
@@ -123,4 +124,16 @@ test('one-off backfill indexes pending rows written before pendingKind existed a
   assert.ok((await listResumableGuestIntakes(db)).some(j => j.id === 'legacy-queued'));
 
   assert.equal((await backfillGuestPendingIndex(db, { apply: true, log: () => {} })).changed, 0, 'idempotent');
+});
+
+test('pending rows the worker has nothing to do for do not starve a newer queued invitation', async () => {
+  // Older pending rows that the worker skips before leasing (here: an unsupported type) used to fill the per-run bound forever.
+  for (let i = 0; i < 6; i++) await db.send(new PutCommand({ TableName: TABLE_ARTIFACTS, Item: { ...guestIntakeKey(`skipped-${i}`), ...job(`skipped-${i}`, { type: 'unsupported', updatedAt: `2000-01-0${i + 1}T00:00:00.000Z` }), pendingKind: 'guest-intake' } }));
+  await saveGuestIntakeJob(db, job('newer-queued'));
+  const result = await resumeGuestIntakes(db);
+  const ids = result.outcomes.map(o => o.id);
+  assert.ok(ids.includes('newer-queued'), `the newer queued job is leased: ${ids.join(',')}`);
+  assert.ok(!ids.some(id => id.startsWith('skipped-')), 'rows the worker skipped do not count toward the bound');
+  // Its Card is missing, so the leased job settles instead of staying queued.
+  assert.equal((await getGuestIntakeJob(db, 'newer-queued'))!.status, 'cancelled');
 });
