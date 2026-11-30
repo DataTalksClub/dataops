@@ -68,7 +68,7 @@ test('builds an issue email in DataOps with a live preview, and approval stays w
     await page.goto(`/newsletter-issues/${issue.id}/preview`);
     await expect(page.locator('[data-email-frame]')).toHaveAttribute('srcdoc', /E2E feature title/);
     await expect(page.locator('[data-envelope]')).toContainText('E2E subject | DataTalks.Club Weekly');
-    await expect(page.locator('[data-review-panel]')).toContainText('Only the owner approves');
+    await expect(page.locator('[data-review-panel]')).toContainText('Only Alexey or Orin approves');
     await expect(page.locator('[data-approve-form]')).toHaveCount(0);
     if (SCREENSHOTS) await page.screenshot({ path: `${SCREENSHOTS}/full-email-1280.png`, fullPage: true });
 
