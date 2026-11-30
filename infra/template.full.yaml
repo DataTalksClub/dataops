@@ -1298,6 +1298,7 @@ Resources:
               - dynamodb:BatchGetItem
             Resource:
               - !GetAtt DataOpsBookkeepingTable.Arn
+              - !GetAtt DataOpsTasksTable.Arn
         - Statement:
             Effect: Allow
             Action:
