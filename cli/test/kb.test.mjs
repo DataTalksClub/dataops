@@ -52,6 +52,14 @@ describe("kb search", () => {
   test("an empty query is a usage error", async () => {
     assert.equal(await run(["kb", "search"], captureIo()), 2);
   });
+
+  test("no matches points at the secrets store for credentials", async () => {
+    fakePortal({ "GET /search": { query: "elevenlabs", results: [] } });
+    const io = captureIo();
+    assert.equal(await run(["kb", "search", "elevenlabs"], io), 0);
+    assert.match(io.text(), /No documents match "elevenlabs"/);
+    assert.match(io.text(), /dataops secrets list elevenlabs/);
+  });
 });
 
 describe("kb recent", () => {

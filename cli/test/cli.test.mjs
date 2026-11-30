@@ -586,6 +586,17 @@ describe("command dispatch", () => {
     assert.match(io.text(), /dataops <command>/);
   });
 
+  test("top-level help leads to API keys in the secrets store", async () => {
+    const io = captureIo();
+    assert.equal(await run(["--help"], io), 0);
+    const text = io.text();
+    const secretsLine = text.split("\n").find((line) => /^\s+secrets\s/.test(line));
+    assert.match(secretsLine, /API keys/);
+    assert.match(secretsLine, /ElevenLabs/);
+    assert.match(text, /^Credentials and API keys$/m);
+    assert.match(text, /Need an API key.*`dataops secrets list <filter>`/);
+  });
+
   test("reports unknown commands on stderr with a non-zero exit", async () => {
     const io = captureIo();
     assert.equal(await run(["nope"], io), 2);
