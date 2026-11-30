@@ -10,6 +10,9 @@ import { createSponsorDoc, getSponsorDoc } from '../src/db/sponsorDocs';
 import { TABLE_ARTIFACTS } from '../src/db/tableNames';
 import { createUser } from '../src/db/users';
 import { setRelayDepsForTests } from '../src/newsletter/relayTransport';
+import { isNewsletterOwner } from '../src/routes/newsletterDraft';
+import type { VerifiedActor } from '../src/identity/actor';
+import type { LambdaEvent } from '../src/types';
 import { humanBearer } from './helpers/human-bearer';
 import { FakeRelay, SECRETS } from './helpers/fake-relay';
 
@@ -28,6 +31,16 @@ const OWN_PROMO = {
   subjectLine: 'Data Engineering Zoomcamp starts soon',
   previewText: 'A free course by DataTalks.Club',
 };
+
+it('shares owner identities while refusing tokens, non-admins and every other identity', () => {
+  for (const email of ['alexey@datatalks.club', 'orin@datatalks.club']) {
+    const actor = { isAdmin: true, user: { email } } as VerifiedActor;
+    assert.strictEqual(isNewsletterOwner(actor, { headers: {} } as LambdaEvent), true);
+    assert.strictEqual(isNewsletterOwner(actor, { headers: { 'X-Api-Token-Id': 'scoped-token' } } as LambdaEvent), false);
+    assert.strictEqual(isNewsletterOwner({ ...actor, isAdmin: false }, { headers: {} } as LambdaEvent), false);
+  }
+  assert.strictEqual(isNewsletterOwner({ isAdmin: true, user: { email: 'other@datatalks.club' } } as VerifiedActor, { headers: {} } as LambdaEvent), false);
+});
 
 describe('Newsletter drafts: built in DataOps, approved by the owner, sent through Relay', () => {
   let client: DynamoDBDocumentClient;
@@ -331,6 +344,16 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     assert.deepStrictEqual(relay.calls, []);
   });
 
+  it('checks owner permissions without needing or touching an issue', async () => {
+    for (const as of ['owner', 'orin', 'agent', 'operator']) {
+      const checked = await req('GET', '/api/newsletter-issues/permissions', undefined, { as });
+      assert.strictEqual(checked.status, 200);
+      for (const allowed of Object.values(checked.body.permissions)) assert.strictEqual(allowed, as === 'owner' || as === 'orin', as);
+      assert.deepStrictEqual(checked.body.testRecipients, ['alexey@datatalks.club', 'orin@dtcdev.click']);
+    }
+    assert.deepStrictEqual(relay.calls, []);
+  });
+
   it('gives Orin every newsletter owner gate and records the acting identity', async () => {
     const { issue, draft } = await completeDraft();
     const approved = await req('POST', `${issue.base}/approve`, { version: draft.version, payloadHash: draft.payloadHash }, { as: 'orin' });
@@ -346,7 +369,11 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     const scheduled = await req('POST', `${issue.base}/schedule`, { version: receipt.body.draft.version, payloadHash: approval.payloadHash, requestId: 'orin-schedule-0001', scheduledAt: '2027-03-02T09:00:00Z' }, { as: 'orin' });
     assert.strictEqual(scheduled.status, 200, JSON.stringify(scheduled.body));
     const revisions = (await req('GET', `${issue.base}/revisions`)).body.revisions;
-    assert.ok(revisions.some((r: any) => r.actorUserId === users.orin.id));
+    for (const origin of ['approve', 'test-send', 'test-receipt', 'schedule']) {
+      assert.ok(revisions.some((r: any) => r.origin === origin && r.actorUserId === users.orin.id), origin);
+    }
+    const cancelled = await req('POST', `${issue.base}/cancel`, {}, { as: 'orin' });
+    assert.strictEqual(cancelled.status, 200, JSON.stringify(cancelled.body));
   });
 
   it('lets only the owner approve the exact reviewed revision; any later edit withdraws the approval', async () => {

@@ -15,7 +15,7 @@ DataOps owns each issue's email: the content blocks, the subject and preview
 text, the rendering and the review. Relay is transport only: once the owner
 approves the exact rendered revision in DataOps, DataOps hands that frozen
 payload (subject, preview text, HTML, plain text) to Relay's existing client
-campaign API, which sends a test to the owner's mailbox; once the owner
+campaign API, which sends a test to both fixed test destinations; once the owner
 confirms that test arrived, the same payload is scheduled. Nothing is imported or pulled
 from Relay, and no block is ever written to Relay.
 
@@ -44,8 +44,8 @@ from Relay, and no block is ever written to Relay.
    that in the history.
 6. **Test send** (owner, approval current): "Send test to me" (or
    `dataops newsletter test-send <issue>`). The frozen payload becomes a Relay
-   draft campaign and Relay sends it to the owner's mailbox
-   (`alexey@datatalks.club`), fixed on the server; a request naming any other
+   draft campaign and Relay sends it to both fixed test destinations
+   (`alexey@datatalks.club` and `orin@dtcdev.click`), fixed on the server; a request naming any other
    address is refused (`400 test_recipient_not_owner`).
 7. **Test receipt** (owner): when the test arrived and looks right, "I received
    the test — it looks right" (or `dataops newsletter test-receipt <issue>
@@ -134,11 +134,13 @@ rewrites to each recipient's Relay unsubscribe page.
 the frozen payload Relay was asked to send (per-recipient links disabled), and
 only while it is scheduled or sent.
 
+Use `dataops newsletter permissions --json` for a read-only check of the signed-in identity, all owner permissions and the fixed test recipients. It calls `GET /api/newsletter-issues/permissions` without loading or changing an issue or contacting Relay.
+
 ### API contract
 
 All routes are under `/api/newsletter-issues/<issue>/draft` and need a DataOps
 identity (`work-read` for reads, `work-write` for writes; API tokens need
-`newsletter:write`). "Owner" means the admin account of `alexey@datatalks.club`
+`newsletter:write`). "Owner" means either admin account, `alexey@datatalks.club` or `orin@datatalks.club`,
 signed in personally (browser session or the CLI's personal login), never a
 scoped API token; others get `403 newsletter_owner_required`.
 
@@ -157,7 +159,7 @@ scoped API token; others get `403 newsletter_owner_required`.
 | GET | `/draft/revisions[?block=<id>]` | | `{revisions}` (block edits, approvals, withdrawals, test sends, test receipts, schedules, cancels) |
 | POST | `/draft/sponsor-sync` | `{slot, dryRun?}` | stage the slot's sponsor doc now (local only) |
 | POST | `/draft/approve` | `{version, payloadHash, note?}` | owner; 409 `draft_changed`, 422 `draft_incomplete` |
-| POST | `/draft/test-send` | `{requestId}` | owner, approval current; sends to the owner's mailbox only (`emails` other than it: 400 `test_recipient_not_owner`); `{testSend: {requestId, ...}, draft}`; a replayed `requestId` returns the first result |
+| POST | `/draft/test-send` | `{requestId}` | owner, approval current; sends to both fixed test destinations only (`emails` outside those two addresses: 400 `test_recipient_not_owner`); `{testSend: {requestId, ...}, draft}`; a replayed `requestId` returns the first result |
 | POST | `/draft/test-receipt` | `{version (approval.draftVersion), payloadHash, testRequestId}` | owner; needs a provider-accepted test of that approval to the owner; `{testReceipt, draft}`; 409 `test_send_required`, `draft_changed`, `approval_required` |
 | POST | `/draft/schedule` | `{scheduledAt (ISO with offset, 15 min to 60 days ahead), payloadHash, version, requestId}` | owner, approval and test receipt current (409 `test_receipt_required`); `{delivery, adopted, replayed, draft}` |
 | POST | `/draft/cancel` | `{}` | owner; `{delivery, draft}`; 409 `relay_campaign_missing` when Relay answers 404 (not proof nothing is pending; the delivery is kept) |
@@ -170,7 +172,7 @@ email scheduled; edits still save, unscheduling first), `blocks` (each with
 approvedByName, approvedAt, draftVersion, payloadHash, note}`, `testReceipt:
 {state: none|current|stale, approvedVersion, payloadHash, testRequestId,
 recipient, receivedAt, receivedByName}`, `lastTest: {requestId, payloadHash,
-approvedVersion, status, at}`, `testRecipient`, `delivery`, `relayAudience`,
+approvedVersion, status, at}`, `testRecipients`, `delivery`, `relayAudience`,
 `webViewUrl`, `canApprove`. Every content-changing route (block add, edit, move,
 delete, subject PUT) of a scheduled draft unschedules it first (step 9).
 
@@ -187,7 +189,7 @@ audience `dtc` (`RELAY_NEWSLETTER_AUDIENCE` overrides it):
 | --- | --- | --- |
 | `GET /api/campaigns/<key>?client&audience` | before every write | |
 | `PUT /api/campaigns/<key>` | test send, schedule | `{client, audience, subject, preview_text, html_body, text_body, scheduled_at?, metadata: {source_system: "dataops-newsletter", dataops_issue_id, dataops_payload_sha256, dataops_draft_version}}` |
-| `POST /api/campaigns/<key>/test-send` | test send | `{client, audience, emails: [owner mailbox]}` |
+| `POST /api/campaigns/<key>/test-send` | test send | `{client, audience, emails: [alexey@datatalks.club, orin@dtcdev.click]}` |
 | `POST /api/campaigns/<key>/queue` | schedule | `{client, audience}`; must answer `scheduled: true` |
 | `POST /api/campaigns/<key>/cancel` | cancel, and edit of a scheduled draft (then `GET` to verify) | `{client, audience}` |
 
@@ -196,7 +198,7 @@ The campaign key is `dataops-newsletter-<number>-<issue-id prefix>`, with
 
 - Nothing reaches Relay before a current owner approval; every call re-renders
   the draft, checks the approval hash, and re-verifies the frozen payload.
-- Test sends go only to the owner's mailbox; nothing is queued before the
+- Test sends go only to both fixed test destinations; nothing is queued before the
   owner recorded a receipt for that exact approved version and payload hash.
 - An edit of a scheduled draft never claims success unless Relay confirmed the
   cancel on a read-back (status `cancelled`; a 404 is unconfirmed, because the

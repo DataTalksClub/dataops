@@ -1393,7 +1393,6 @@ Resources:
           DATAOPS_SECRETS_TABLE: !Ref DataOpsSecretsTable
           DATAOPS_SECRETS_KMS_KEY: !Ref SecretsStoreKey
           # The only account allowed to use the /secrets viewer (Alexey).
-          SECRET_VIEWER_USER_IDS: "00000000-0000-0000-0000-000000000003"
           DATAOPS_PEOPLE_TABLE: !Ref DataOpsPeopleTable
           DATAOPS_BOOKS_TABLE: !Ref DataOpsBooksTable
           DATAOPS_MARKETING_TABLE: !Ref DataOpsMarketingTable

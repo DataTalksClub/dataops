@@ -48,6 +48,7 @@ issue, moving the Card's links onto it; it refuses while the Card holds work
 deleting the issue deletes its Card.
 
 Usage
+  dataops newsletter permissions [--json]       Read-only check of your owner permissions; no issue is touched
   dataops newsletter list [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--status S] [--kind K]
       [--booked true|false]       true: a sponsor is booked; false: the primary slot has none
   dataops newsletter list --card <card-id>     The issue a Card belongs to
@@ -86,13 +87,13 @@ Usage
   dataops newsletter render <issue> [--out email.html] [--text]
   dataops newsletter sponsor-sync <issue> --slot primary|secondary [--dry-run]
   dataops newsletter revisions <issue> [--block <id>] [--diff] [--rev N]
-  dataops newsletter approve <issue> --version N --hash <payload-sha256>        (owner)
-  dataops newsletter test-send <issue>                                          (owner; to the owner's mailbox)
-  dataops newsletter test-receipt <issue> --test <id> --version N --hash <sha>  (owner; the test arrived)
-  dataops newsletter schedule <issue> --at <ISO> --version N --hash <sha> --yes (owner)
+  dataops newsletter approve <issue> --version N --hash <payload-sha256>        (Alexey or Orin)
+  dataops newsletter test-send <issue>                                          (Alexey or Orin; to alexey@datatalks.club and orin@dtcdev.click)
+  dataops newsletter test-receipt <issue> --test <id> --version N --hash <sha>  (Alexey or Orin; the test arrived)
+  dataops newsletter schedule <issue> --at <ISO> --version N --hash <sha> --yes (Alexey or Orin)
   dataops newsletter cancel-schedule <issue> --yes | delivery <issue> [--refresh]
                                   The issue's email, built block by block in DataOps and
-                                  rendered here; the owner approves the exact rendered
+                                  rendered here; Alexey or Orin approves the exact rendered
                                   revision and only that payload goes to Relay.
                                   Details: dataops newsletter draft --help
   dataops newsletter image upload <issue-id> <path>
@@ -936,7 +937,18 @@ export async function image(args, io) {
   return fn({ ...args, _: rest }, io);
 }
 
+async function permissions(args, io) {
+  const result = await apiFor(args).get('/api/newsletter-issues/permissions');
+  if (!args.json) {
+    io.print(`Identity: ${result.identity || 'unknown'}`);
+    io.print(`Newsletter owner permissions: ${result.permissions.approve ? 'allowed' : 'refused'}`);
+    io.print(`Test recipients: ${result.testRecipients.join(' and ')}`);
+  }
+  return result;
+}
+
 export const commands = {
+  permissions,
   list,
   show,
   create,

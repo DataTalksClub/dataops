@@ -56,7 +56,7 @@ export const RELAY_TARGET_CONFIG: Record<RelayTarget, { url: string; secret: str
 export const RELAY_CLIENT = 'dtc-newsletter';
 export const DEFAULT_RELAY_AUDIENCE = 'dtc';
 export const RELAY_TIMEOUT_MS = 20_000;
-/** The only test recipient: Alexey's own mailbox, fixed on the server whoever sends the test. */
+/** Primary recipient recorded on the test receipt; every send also includes the fixed copy below. */
 export const TEST_RECIPIENT = OWNER_WORK_EMAIL;
 export const TEST_RECIPIENTS: readonly string[] = [TEST_RECIPIENT, 'orin@dtcdev.click'];
 /** A schedule must leave Relay time to treat it as future, never as "send now". */

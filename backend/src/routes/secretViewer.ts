@@ -12,7 +12,7 @@
  *    minutes.
  *
  * A session alone (SSO-only), a password, or a passkey tap without user
- * verification is refused. Only the user ids in SECRET_VIEWER_USER_IDS may
+ * verification is refused. Only the shared Alexey or Orin owner identities may
  * use the viewer at all. Values travel only in the POST response to a verified
  * reveal: never in a URL, a log line, the page HTML, or the audit log.
  *
@@ -26,6 +26,7 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { browserAuthConfigured, browserAuthOrigin, browserSessionToken } from '../auth/browserAuth';
 import { getSecret, listSecrets } from '../db/secrets';
 import { getUser } from '../db/users';
+import { isOwnerEmail, OWNER_IDENTITIES_LABEL } from '../identity/operatingIdentities';
 import { headerValue } from '../httpHeaders';
 import { recordRequestError } from '../requestErrorLog';
 import { resolveSecretCipher } from '../secrets/cipher';
@@ -77,10 +78,6 @@ function respond(statusCode: number, body: unknown, extra: Record<string, string
   return { statusCode, headers: { ...NO_STORE_HEADERS, ...extra }, body: JSON.stringify(body) };
 }
 
-/** The user ids allowed to use the viewer. Empty means nobody: fail closed. */
-export function secretViewerOwners(): Set<string> {
-  return new Set((process.env.SECRET_VIEWER_USER_IDS || '').split(',').map((id) => id.trim()).filter(Boolean));
-}
 
 function relyingParty(): RelyingParty | null {
   const origin = browserAuthOrigin();
@@ -150,11 +147,11 @@ async function gate(
   if (!browserUserId || !token) {
     return { ok: false, response: respond(401, { error: 'Sign in with DataTalks.Club SSO in the browser to use the secret viewer', code: 'sso_required' }) };
   }
-  if (!secretViewerOwners().has(browserUserId)) {
-    return { ok: false, response: respond(403, { error: 'Your account is not allowed to view secrets here', code: 'not_owner' }) };
-  }
   const user = await getUser(client, browserUserId);
   if (!user || user.disabled) return { ok: false, response: respond(401, { error: 'Unauthorized', code: 'sso_required' }) };
+  if (user.role !== 'admin' || !isOwnerEmail(user.email)) {
+    return { ok: false, response: respond(403, { error: `Only Alexey or Orin (${OWNER_IDENTITIES_LABEL}) can use the secret viewer`, code: 'not_owner' }) };
+  }
   if (method !== 'GET') {
     const origin = headerValue(event.headers, 'origin');
     if (origin !== rp.origin) return { ok: false, response: respond(403, { error: 'Request did not come from the DataOps page', code: 'bad_origin' }) };
@@ -398,7 +395,8 @@ export async function handleSecretViewerEnrollmentCodes(
   if (!actor || actor.disabled || actor.role !== 'admin') return respond(403, { error: 'Admin access required' });
   const body = parseBody(event) || {};
   const userId = typeof body.userId === 'string' ? body.userId : '';
-  if (!secretViewerOwners().has(userId)) return respond(400, { error: 'userId must be an account allowed to use the secret viewer' });
+  const target = userId ? await getUser(client, userId) : null;
+  if (!target || target.disabled || target.role !== 'admin' || !isOwnerEmail(target.email)) return respond(400, { error: `userId must be Alexey or Orin (${OWNER_IDENTITIES_LABEL})` });
   const code = newEnrollmentCode();
   const expiresAt = new Date(now.getTime() + ENROLLMENT_CODE_SECONDS * 1000).toISOString();
   await storeEnrollmentCode(client, code, { userId, createdBy: actor.id, expiresAt });

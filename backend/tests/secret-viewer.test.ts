@@ -37,7 +37,6 @@ const ENV: Record<string, string> = {
   AUTH_CLIENT_ID: 'dataops-client',
   AUTH_CALLBACK_URL: `${ORIGIN}/auth/callback`,
   AUTH_LOGOUT_URL: `${ORIGIN}/`,
-  SECRET_VIEWER_USER_IDS: OWNER_ID,
 };
 
 // ── A software passkey authenticator (ES256) ─────────────────────────────────
@@ -139,7 +138,7 @@ describe('secret viewer', () => {
   });
 
   beforeEach(async () => {
-    await createUserWithId(client, OWNER_ID, { name: 'Owner', email: 'owner@example.test', role: 'admin' });
+    await createUserWithId(client, OWNER_ID, { name: 'Owner', email: 'alexey@datatalks.club', role: 'admin' });
     await createUserWithId(client, OTHER_ADMIN_ID, { name: 'Other admin', email: 'other@example.test', role: 'admin' });
     await putSecret(client, resolveSecretCipher(), { name: TEST_SECRET, fields: { value: TEST_VALUE }, actorId: OWNER_ID });
     ownerSession = (await createBrowserSession(client, OWNER_ID, { lifetimeSeconds: 3600 })).token;
@@ -308,10 +307,27 @@ describe('secret viewer', () => {
     assert.strictEqual(response.statusCode, 403);
   });
 
-  it('allows only the configured owner', async () => {
+  it('refuses an admin outside the shared owner identities', async () => {
     const response = await invoke(event('GET', '/api/secret-viewer', { cookie: otherSession }));
     assert.strictEqual(response.statusCode, 403);
     assert.strictEqual(body(response).code, 'not_owner');
+  });
+
+  it('admits Orin through SSO and enrollment but still requires a passkey for reveal', async () => {
+    const orinId = 'secret-viewer-orin';
+    await createUserWithId(client, orinId, { name: 'Orin Vale', email: 'orin@datatalks.club', role: 'admin' });
+    const session = (await createBrowserSession(client, orinId, { lifetimeSeconds: 3600 })).token;
+    const index = await invoke(event('GET', '/api/secret-viewer', { cookie: session }));
+    assert.strictEqual(index.statusCode, 200);
+    assert.ok(!index.body.includes(TEST_VALUE));
+    const enrollment = await handleSecretViewerEnrollmentCodes('POST', event('POST', '/api/secret-viewer/enrollment-codes', {
+      body: { userId: orinId }, headers: { 'x-user-id': orinId },
+    }), client, undefined);
+    assert.strictEqual(enrollment.statusCode, 201);
+    const reveal = await invoke(event('POST', '/api/secret-viewer/reveal', { cookie: session, body: { name: TEST_SECRET } }));
+    assert.strictEqual(reveal.statusCode, 401);
+    assert.strictEqual(body(reveal).code, 'passkey_required');
+    assert.ok(!reveal.body.includes(TEST_VALUE));
   });
 
   it('refuses bearer credentials, so API tokens and CLI logins never reach the viewer', async () => {

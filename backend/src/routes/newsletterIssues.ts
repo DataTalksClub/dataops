@@ -85,9 +85,10 @@ import { GmailMessageRouteError, resolveGmailMessageRoute } from '../sponsorDocs
 import { applySponsorRoute, SponsorRouteError } from '../newsletter/sponsorRoute';
 import { ReportSendError, sendIssueReport } from '../newsletter/reportSend';
 import { json, parseJsonObjectEvent } from '../http';
-import { handleNewsletterDraftRoutes, handleNewsletterImageUpload } from './newsletterDraft';
+import { handleNewsletterDraftRoutes, handleNewsletterImageUpload, isNewsletterOwner } from './newsletterDraft';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
 import { deleteBlockSet, getBlockSet } from '../newsletter/blocksStore';
+import { TEST_RECIPIENTS } from '../newsletter/relayTransport';
 import { releaseRemovedSponsorBlocks } from '../newsletter/sponsorBlocks';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -1168,6 +1169,18 @@ export async function handleNewsletterIssueRoutes(
   event: LambdaEvent,
   client: DynamoDBDocumentClient,
 ) {
+  // Read-only authorization preflight: no issue lookup, writes or Relay calls.
+  if (path === '/api/newsletter-issues/permissions') {
+    if (method !== 'GET') return json(405, { error: 'Method not allowed' });
+    const resolved = await resolveInteractiveActor(client, event, 'work-read');
+    if (!resolved.ok) return resolved.response;
+    const allowed = isNewsletterOwner(resolved.actor, event);
+    return json(200, {
+      identity: resolved.actor.user?.email || null,
+      permissions: { approve: allowed, testSend: allowed, testReceipt: allowed, schedule: allowed, cancel: allowed, refreshDelivery: allowed },
+      testRecipients: [...TEST_RECIPIENTS],
+    });
+  }
   const dismiss = path.match(/^\/api\/newsletter-issues\/alerts\/([^/]+)\/dismiss$/);
   if (dismiss) {
     if (method !== 'POST') return json(405, { error: 'Method not allowed' });
