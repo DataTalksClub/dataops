@@ -29,8 +29,9 @@ Usage
       [--guest-email EMAIL] [--guest-person ID | --guest-contact ID] [--guest-name NAME] [--topic TOPIC] [--time HH:MM] [--time-zone IANA_ZONE]
       [--guest-time-zone IANA_ZONE] [--window WINDOW] [--agreed-from DATE --agreed-to DATE] [--skip-email] [--key KEY]
                                                 Podcast, webinar and workshop guest Cards send email
-                                                and a [Proposed] calendar invite automatically. Record the guest agreement with --agreed-from/--agreed-to.
-                                                No booking is made without that date/window.
+                                                and a [Proposed] calendar invite automatically. First contact proposes the slot
+                                                given by --date (and --time); --agreed-from/--agreed-to are optional and, when given,
+                                                bound it. No booking is made without a proposed date or an agreement range.
                                                 --skip-email prepares its event and form without
                                                 contacting the guest. Reuse --key for a safe retry.
                                                 --sponsored marks the event as sponsored (a deal flag; the

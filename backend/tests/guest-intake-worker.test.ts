@@ -117,6 +117,29 @@ test('skip-email creates one private workshop event and one blank form, without 
   assert.equal((await getSponsorDocWithAuthMaterial(db, job.docId!))!.doc.template, 'workshop');
   await processGuestIntake(db, job.id); assert.equal(mails, beforeMails);
 });
+test('skip-email podcast first contact with a proposed date and time needs no agreement dates: [Proposed] hold syncs and the guest form exists', async () => {
+  const created = await card('podcast', { agreedFrom: undefined, agreedTo: undefined, skipEmail: true, anchorDate: '2031-03-04', time: '12:30', timeZone: 'Europe/Berlin' });
+  const beforeMails = mails;
+  await processGuestIntake(db, created.card.guestIntake.jobId);
+  const job = (await getGuestIntakeJob(db, created.card.guestIntake.jobId))!;
+  assert.equal(job.status, 'skipped', job.error); assert.equal(job.agreedFrom, undefined); assert.equal(job.agreedTo, undefined);
+  assert.equal(mails, beforeMails);
+  const event = (await getEventRecord(db, job.holdId!))!;
+  assert.equal(event.status, 'proposed'); assert.equal(event.startIso, '2031-03-04T11:30:00.000Z');
+  assert.match(event.operations[0].desired.summary, /^\[Proposed\] /);
+  assert.ok(Object.keys(event.googleEventIds).length, 'Google Calendar ids are recorded for the hold');
+  assert.equal((await getSponsorDocWithAuthMaterial(db, job.docId!))!.doc.template, 'podcast');
+  // Sending the first contact later still needs no invented agreement range.
+  const send = await invoke('POST', `/api/cards/${created.card.id}/guest-intake/send`, {});
+  assert.equal(send.statusCode, 202, send.body);
+  await processGuestIntake(db, job.id);
+  const sent = (await getGuestIntakeJob(db, job.id))!;
+  assert.equal(sent.status, 'sent', sent.error); assert.equal(sent.holdId, event.id); assert.equal(mails, beforeMails + 1);
+});
+test('first contact without a proposed date or an agreement is refused rather than inventing a range', async () => {
+  const created = await card('podcast', { agreedFrom: undefined, agreedTo: undefined, skipEmail: true });
+  await assert.rejects(processGuestIntake(db, created.card.guestIntake.jobId), /Propose a first-contact slot/);
+});
 test('an ambiguous Gmail timeout preserves one attempted send and blocks automatic resend', async () => {
   const created = await card('webinar'); const beforeMails = mails; failMail = true;
   await assert.rejects(processGuestIntake(db, created.card.guestIntake.jobId), /pending/);
