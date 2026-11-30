@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { KnowledgeStore } from '../src/docs/knowledgeStore';
+import { KnowledgeError, KnowledgeStore } from '../src/docs/knowledgeStore';
 import { KnowledgeValidationError, dispatchValidation, recordValidation, requireKnowledgeValidation, validationCandidate, withValidatedKnowledgePublisher } from '../src/docs/knowledgeValidation';
 import { syntheticKnowledge } from './helpers/knowledge';
 
@@ -122,4 +122,28 @@ test('candidate dispatch uses the existing repository Contents-write grant witho
     return new Response(null, { status: 204 });
   });
   await assert.rejects(() => dispatchValidation(candidate, async () => 'synthetic-test-credential', async () => new Response(null, { status: 403 })), /HTTP 403/);
+});
+
+test('section-less drafts fail fast without dispatching a candidate', async () => {
+  const sop = (body: string) => `---\nid: sop.example\ndoc_type: sop\nstatus: proposed\n---\n# Example\n${body}`;
+  const complete = sop('## Validation\n\nConfirmed.\n\n## Troubleshooting\n\nRetry from the last known-good state.\n\n## References\n\n- `system.example`\n');
+  const { s3, store, publication } = syntheticKnowledge({ 'content/sop.md': complete });
+  let dispatched = 0;
+  const dispatch = async (id: string) => { dispatched++; };
+  // Missing Troubleshooting/References: synchronous rejection naming the
+  // sections, no candidate stored and no workflow dispatched.
+  await assert.rejects(
+    () => requireKnowledgeValidation(store, publication, [{ path: 'content/sop.md', bytes: sop('## Validation\n\nConfirmed.\n') }], 'editor', dispatch),
+    (error: unknown) => {
+      assert.ok(error instanceof KnowledgeError);
+      assert.match((error as Error).message, /content\/sop\.md: Authored-content validation failed: .*empty Troubleshooting section.*empty References section/);
+      return true;
+    },
+  );
+  assert.equal(dispatched, 0);
+  assert.ok(![...s3.objects.keys()].some(key => key.includes('/jobs/knowledge-validation/')));
+  assert.equal((await store.pin()).revision, publication.revision);
+  // The same edit with the required sections dispatches as before.
+  await assert.rejects(() => requireKnowledgeValidation(store, publication, [{ path: 'content/sop.md', bytes: complete + '\nTweak.\n' }], 'editor', dispatch), KnowledgeValidationError);
+  assert.equal(dispatched, 1);
 });

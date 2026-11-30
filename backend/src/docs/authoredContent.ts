@@ -66,6 +66,14 @@ export function authoredContentIssues(path: string, text: string): string[] {
   return issues;
 }
 
+/** Required-section emptiness behind the content-debt gate. A save carrying
+ * these findings can never pass validation, so the dispatch path rejects it
+ * synchronously instead of spending a candidate run and paging on-call for an
+ * expected rejection. */
+export function emptySectionIssues(path: string, text: string): string[] {
+  return authoredContentIssues(path, text).filter(issue => /empty \S+ section/.test(issue));
+}
+
 /** Incomplete draft controls may be saved with a loud warning; sensitive data
  * and unfinished placeholders never enter a new publication. */
 export function blockingAuthoredContentIssues(path: string, text: string): string[] {

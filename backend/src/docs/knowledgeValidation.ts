@@ -7,7 +7,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { readRuntimeSecret } from '../secrets/reader';
-import type { KnowledgeStore, Mutation, Publication } from './knowledgeStore';
+import { emptySectionIssues } from './authoredContent';
+import { KnowledgeError, type KnowledgeStore, type Mutation, type Publication } from './knowledgeStore';
 
 const publisher = new AsyncLocalStorage<boolean>();
 export const withValidatedKnowledgePublisher = <T>(action: () => Promise<T>): Promise<T> => publisher.run(true, action);
@@ -79,6 +80,15 @@ export async function requireKnowledgeValidation(
   }
   const resolved = [...effective].sort(([a], [b]) => a.localeCompare(b))
     .map(([path, base64]) => ({ path, ...(base64 !== undefined ? { base64 } : {}) }));
+  // A draft missing required governance sections can never pass the
+  // content-debt gate. Reject it synchronously with the exact findings
+  // instead of dispatching a candidate that burns a validation run and pages
+  // on-call for an expected rejection.
+  for (const [path, base64] of effective) {
+    if (base64 === undefined || !path.endsWith('.md')) continue;
+    const sections = emptySectionIssues(path, Buffer.from(base64, 'base64').toString('utf8'));
+    if (sections.length) throw new KnowledgeError(`${path}: Authored-content validation failed: ${sections.join('; ')}. Add the required sections and save again.`);
+  }
   const payload = { baseRevision: previous.revision, actor, entries: previous.entries, mutations: resolved };
   const id = hash(JSON.stringify(payload));
   const receipt = await optionalJson<ValidationReceipt>(store, `${prefix(id)}/result.json`);
