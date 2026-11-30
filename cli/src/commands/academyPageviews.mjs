@@ -2,7 +2,7 @@ import { apiFor } from "../session.mjs";
 
 export const summary = "Academy landing visits, signups and conversion per track";
 
-export const help = `dataops academy-pageviews - academy.datatalks.club landing pageviews next to signups
+export const help = `dataops academy-pageviews - https://datatalks.club/academy/ landing pageviews next to signups
 
 Usage
   dataops academy-pageviews [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--by-utm] [--include-tests] [--json]
