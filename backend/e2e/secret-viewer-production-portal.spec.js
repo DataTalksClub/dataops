@@ -7,7 +7,7 @@ const { startOwnedTestServer, stopOwnedTestServer } = require('./helpers/isolate
 // The secret viewer on a 390px phone, signed in through the production
 // browser-cookie path, with Chromium's virtual WebAuthn authenticator standing
 // in for Face ID. The stored value is a non-sensitive placeholder.
-const GRACE_ID = '00000000-0000-0000-0000-000000000001';
+const ALEXEY_ID = '00000000-0000-0000-0000-000000000003';
 const SECRET = 'test.viewer-demo';
 const PLACEHOLDER = 'placeholder-not-a-secret-42';
 const SCREENSHOTS = process.env.SECRET_VIEWER_SCREENSHOT_DIR || '';
@@ -64,9 +64,8 @@ test.describe('secret viewer on a phone', () => {
         AUTH_CALLBACK_URL: `${origin}/auth/callback`,
         AUTH_LOGOUT_URL: `${origin}/`,
         DTC_CACHE_ROOT: createDocsCacheRoot('secret-viewer-production-portal'),
-        E2E_BROWSER_SESSION_USER_ID: GRACE_ID,
+        E2E_BROWSER_SESSION_USER_ID: ALEXEY_ID,
         E2E_SECRET_VIEWER: '1',
-        SECRET_VIEWER_USER_IDS: GRACE_ID,
       },
     });
   });
