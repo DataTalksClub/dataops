@@ -79,7 +79,7 @@ subcommands, flags, and examples.
 | `company` | company/vendor details for sponsor onboarding (admin): `show` (`--section bank|tax|address`), `set` (`--data`), `set-bank`/`delete-bank`, `import --from-file` (dry run unless `--apply`); bank values encrypted in the secrets store, every bank read audited |
 | `team`, `users` | the team directory (ids for `--assignee`/`--owner`) and the workspace default assignee; adding a person: `add-user` (admin; only added people can sign in); a person leaving: `handover`, `reassign`, `disable-user`, `enable-user`, `delete-user` (admin); accounts (admin) |
 | `api` | any other route: `dataops api GET /api/<route>` |
-| `secrets` | team secrets store (admin): `list`, `get` (`--field`, `--out`), `set` (`--field KEY=VALUE`, bare `--field KEY` reads stdin, `--from-file`), `delete`; values encrypted at rest, every access audited |
+| `secrets` | API keys, tokens and shared service logins (admin): `list [filter]` (names + field names, never values), `get` (`--field`, `--out`), `set` (`--field KEY=VALUE`, bare `--field KEY` reads stdin, `--from-file`), `delete`; values encrypted at rest, every access audited |
 | `login`, `logout`, `whoami` | credentials |
 | `agent-guide` | the workflow guide for agents ([skill/SKILL.md](skill/SKILL.md)) |
 

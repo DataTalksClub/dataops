@@ -5,16 +5,20 @@ import { UsageError } from "../errors.mjs";
 import { enc, positional, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
 
-export const summary = "Team secrets store: shared service logins (admin only)";
+export const summary = "API keys, tokens and service logins: ElevenLabs, OpenAI, Google OAuth, Airtable, ... (admin only)";
 
 export const help = `dataops secrets - the team secrets store (admin only)
 
-Service logins shared by the team (e.g. Airtable: username, password, notes,
-URL, TOTP seed). Values are encrypted at rest, returned only to a get of a
-single secret, never shown in lists, and every access is audited.
+The place to look first when you need a credential for a service: API keys
+(e.g. elevenlabs: api_key, openai-*: api_key), bot and deploy tokens, OAuth
+client secrets, and shared service logins (e.g. airtable: username, password,
+url). Values are encrypted at rest, returned only to a get of a single
+secret, never shown in lists, and every access is audited.
 
 Usage
-  dataops secrets list                          Names + field names, never values
+  dataops secrets list [filter]                 Names + field names, never values;
+                                                filter is a case-insensitive substring
+                                                of the name or a field (e.g. eleven, api_key)
   dataops secrets get <name>                    All fields as JSON on stdout
   dataops secrets get <name> --field password   One raw value on stdout (pipe-friendly)
   dataops secrets get <name> --field password --out /tmp/pw
@@ -90,14 +94,17 @@ function readStdinValue(key) {
 
 export async function list(args, io) {
   const result = await apiFor(args).get("/api/secrets");
-  const secrets = result?.secrets || [];
-  if (args.json) return result;
+  const filter = args._.join(" ").trim().toLowerCase();
+  const secrets = (result?.secrets || []).filter((secret) =>
+    !filter || [secret.name, ...(secret.fields || [])].some((text) => String(text || "").toLowerCase().includes(filter)),
+  );
+  if (args.json) return filter ? { ...result, secrets } : result;
   table(io, secrets, [
     ["NAME", (secret) => secret.name],
     ["FIELDS", (secret) => (secret.fields || []).join(",")],
     ["UPDATED", (secret) => String(secret.updatedAt || "").slice(0, 16).replace("T", " ")],
     ["BY", (secret) => secret.updatedBy || ""],
-  ], "No secrets stored.");
+  ], filter ? `No secrets match "${filter}". Run \`dataops secrets list\` to see every name.` : "No secrets stored.");
   return result;
 }
 

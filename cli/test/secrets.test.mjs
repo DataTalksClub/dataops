@@ -41,6 +41,54 @@ describe("CLI secrets", () => {
     } finally { fake_.restore(); }
   });
 
+  const LISTED = {
+    "GET /api/secrets": {
+      status: 200,
+      body: { secrets: [
+        { name: "airtable", fields: ["password", "username"], updatedAt: "2026-10-16T11:00:00Z", updatedBy: "u1" },
+        { name: "elevenlabs", fields: ["api_key"], updatedAt: "2026-10-16T11:00:00Z", updatedBy: "u1" },
+        { name: "openai-extraction", fields: ["api_key"], updatedAt: "2026-10-16T11:00:00Z", updatedBy: "u1" },
+      ] },
+    },
+  };
+
+  test("list <filter> keeps secrets whose name matches, case-insensitively", async () => {
+    const io = captureIo();
+    const fake_ = fake(LISTED);
+    try {
+      assert.equal(await run(["secrets", "list", "ELEVEN"], io), 0);
+      assert.match(io.text(), /elevenlabs\s+api_key/);
+      assert.equal(io.text().includes("airtable"), false);
+      assert.equal(io.text().includes("openai"), false);
+    } finally { fake_.restore(); }
+  });
+
+  test("list <filter> also matches field names, and --json returns only the matches", async () => {
+    const io = captureIo();
+    const fake_ = fake(LISTED);
+    try {
+      assert.equal(await run(["secrets", "list", "api_key", "--json"], io), 0);
+      assert.deepEqual(io.json().secrets.map((secret) => secret.name), ["elevenlabs", "openai-extraction"]);
+    } finally { fake_.restore(); }
+  });
+
+  test("list <filter> with no match says so and how to see everything", async () => {
+    const io = captureIo();
+    const fake_ = fake(LISTED);
+    try {
+      assert.equal(await run(["secrets", "list", "nothing-like-this"], io), 0);
+      assert.match(io.text(), /No secrets match "nothing-like-this"/);
+      assert.match(io.text(), /dataops secrets list/);
+    } finally { fake_.restore(); }
+  });
+
+  test("help describes API keys and the list filter", async () => {
+    const io = captureIo();
+    assert.equal(await run(["secrets", "--help"], io), 0);
+    assert.match(io.text(), /API keys/);
+    assert.match(io.text(), /dataops secrets list \[filter\]/);
+  });
+
   test("get --field prints exactly the value on stdout, notes on stderr", async () => {
     const io = captureIo();
     const fake_ = fake({

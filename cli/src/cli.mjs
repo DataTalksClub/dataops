@@ -167,7 +167,7 @@ export const FAMILIES = {
   logout: { group: "Account", summary: "Revoke this machine's token", help: AUTH_HELP, run: auth.logout },
   whoami: { group: "Account", summary: "Show who the credential acts as", help: AUTH_HELP, run: auth.whoami },
   tokens: { group: "Account", summary: tokens.summary, help: tokens.help, commands: tokens.commands },
-  secrets: { group: "Account", summary: secrets.summary, help: secrets.help, commands: secrets.commands },
+  secrets: { group: "Credentials and API keys", summary: secrets.summary, help: secrets.help, commands: secrets.commands },
   api: { group: "Other", summary: raw.summary, help: raw.help, run: raw.call },
   "agent-guide": {
     group: "Other",
@@ -216,6 +216,7 @@ export function usage() {
     "  6 rejected input   7 server or network unavailable",
     "",
     "Agents: start with `dataops agent-guide`.",
+    "Need an API key, token or login for a service (ElevenLabs, OpenAI, ...)? `dataops secrets list <filter>`, e.g. `dataops secrets list eleven`.",
   );
   return lines.join("\n");
 }

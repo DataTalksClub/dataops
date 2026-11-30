@@ -59,6 +59,8 @@ Usage
 
 Folders and paths may omit the leading "content/". Search runs on the server
 against an index of the current knowledge publication; nothing is downloaded.
+API keys, tokens and service logins are not in the knowledge base; they live
+in the secrets store: dataops secrets list <filter> (e.g. eleven).
 
 Examples
   dataops kb search "sponsor invoice" --type sop --limit 5
@@ -119,7 +121,7 @@ export async function search(args, io) {
   }));
   const output = { query, results };
   if (args.json) return output;
-  printMatches(io, results, `No documents match "${query}".`);
+  printMatches(io, results, `No documents match "${query}". Looking for an API key or login? Try \`dataops secrets list ${query}\`.`);
   return output;
 }
 
