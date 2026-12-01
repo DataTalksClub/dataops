@@ -89,6 +89,9 @@ Usage
   dataops cards template-update <card-id> [--optional-groups a,b|none] [--count FIELD=N] [--apply]
                                                 Review Template and Card option changes
 
+Every <card-id> also accepts a unique short id prefix (8+ characters, e.g. 97587f07);
+an ambiguous prefix is an error listing the matching Cards.
+
 --date is the Card's anchor date: Template Tasks are scheduled relative to it.
 A Template with Tasks anchored to END also needs --end-date (the cohort END
 date); Tasks anchored to END count their offset from it.
@@ -167,10 +170,9 @@ export async function list(args, io) {
 export async function show(args, io) {
   const id = positional(args, 0, "dataops cards show <card-id>");
   const api = apiFor(args);
-  const [{ card }, tasks] = await Promise.all([
-    api.get(`/api/cards/${enc(id)}`),
-    api.get("/api/tasks", { query: { cardId: id } }),
-  ]);
+  // The API resolves a short id prefix; Tasks are then read by the Card's full id.
+  const { card } = await api.get(`/api/cards/${enc(id)}`);
+  const tasks = await api.get("/api/tasks", { query: { cardId: card.id } });
   const result = { card, tasks: Array.isArray(tasks?.tasks) ? tasks.tasks : [] };
   if (args.json) return result;
   fields(io, [

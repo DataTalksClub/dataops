@@ -6,7 +6,7 @@ import { portalRuntimeSecret } from './runtimeSecret';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { handleCardBannerRoutes } from './routes/cardBanners';
-import { handleCardRoutes } from './routes/cards';
+import { handleCardRoutes, resolveCardRoutePath } from './routes/cards';
 import { handleTemplateRoutes } from './routes/templates';
 import { handleRecurringRoutes } from './routes/recurring';
 import { handleAutomationRoutes } from './routes/automations';
@@ -500,9 +500,13 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     // ── Card routes ──────────────────────────────────────────────
 
     if (reqPath.startsWith('/api/cards')) {
-      const bannerResult = await handleCardBannerRoutes(event, client);
+      // Every /api/cards/:id route accepts a unique short id prefix, resolved once here.
+      const cardPath = await resolveCardRoutePath(client, reqPath);
+      if ('response' in cardPath) return cardPath.response;
+      const cardEvent = cardPath.path === reqPath ? event : { ...event, path: cardPath.path };
+      const bannerResult = await handleCardBannerRoutes(cardEvent, client);
       if (bannerResult) return bannerResult;
-      const result = await handleCardRoutes(reqPath, method, event.body || null, event, client);
+      const result = await handleCardRoutes(cardPath.path, method, cardEvent.body || null, cardEvent, client);
       if (result) return result;
     }
 

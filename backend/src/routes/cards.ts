@@ -32,6 +32,7 @@ import {
   updateCard,
   updateCardAdditive,
   listCardsPage,
+  resolveCardIdPrefix,
 } from '../db/cards';
 import { attachLinkedCards, cardBackReferences } from '../cards/taskCardLinkView';
 import { ensureEventSlotCards } from '../cards/eventSlots';
@@ -353,6 +354,38 @@ async function handleBatchTemplateUpdates(
   } catch (error) {
     return updateError(error);
   }
+}
+
+/**
+ * Rewrite `/api/cards/<short-id>/...` to the full Card id. A prefix matching no
+ * Card is the ordinary 404; one matching several Cards is a 409 naming them,
+ * never a silent pick.
+ */
+async function resolveCardRoutePath(
+  client: DynamoDBDocumentClient,
+  path: string,
+): Promise<{ path: string } | { response: LambdaResponse }> {
+  const match = /^\/api\/cards\/([^/]+)(\/.*)?$/.exec(path);
+  if (!match) return { path };
+  let segment: string;
+  try {
+    segment = decodeURIComponent(match[1]);
+  } catch {
+    return { path };
+  }
+  const resolution = await resolveCardIdPrefix(client, segment);
+  if (resolution.kind === 'exact') return { path };
+  if (resolution.kind === 'resolved') return { path: `/api/cards/${resolution.id}${match[2] || ''}` };
+  if (resolution.kind === 'none') return { response: json(404, { error: 'Card not found', code: 'card_not_found' }) };
+  const shown = resolution.matches.slice(0, 5).join(', ');
+  const more = resolution.matches.length > 5 ? ` +${resolution.matches.length - 5} more` : '';
+  return {
+    response: json(409, {
+      error: `Ambiguous Card id prefix "${segment}": ${resolution.matches.length} Cards match (${shown}${more}). Use a longer prefix or the full id.`,
+      code: 'card_id_ambiguous',
+      matches: resolution.matches,
+    }),
+  };
 }
 
 /**
@@ -1170,7 +1203,7 @@ async function handleCardCalendarInvites(
   return json(405, { error: 'Method not allowed' });
 }
 
-export { handleCardRoutes };
+export { handleCardRoutes, resolveCardRoutePath };
 
 async function handleCardTime(method: string, id: string, rawBody: string | null, client: DynamoDBDocumentClient, event: LambdaEvent): Promise<LambdaResponse> {
   if (method !== 'POST') return json(405, { error: 'Method not allowed' });

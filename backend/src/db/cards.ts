@@ -409,6 +409,56 @@ async function listAllCards(client: DynamoDBDocumentClient): Promise<Card[]> {
   return cards;
 }
 
+/**
+ * A short Card id is a unique prefix (8 or more characters) of a full UUID id,
+ * the same rule the CLI applies to Task and CRM ids. Full ids and anything
+ * that is not hex-shaped never trigger a scan.
+ */
+const SHORT_CARD_ID = /^[0-9a-f]{8}[0-9a-f-]{0,27}$/i;
+const FULL_CARD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isShortCardId(id: string): boolean {
+  return SHORT_CARD_ID.test(id) && !FULL_CARD_ID.test(id);
+}
+
+type CardIdResolution =
+  | { kind: 'exact'; id: string }
+  | { kind: 'resolved'; id: string }
+  | { kind: 'none' }
+  | { kind: 'ambiguous'; matches: string[] };
+
+/**
+ * Resolve a Card id that may be a unique short prefix. An existing exact id
+ * always wins; an id that is not short-shaped passes through untouched.
+ */
+async function resolveCardIdPrefix(client: DynamoDBDocumentClient, id: string): Promise<CardIdResolution> {
+  if (!isShortCardId(id)) return { kind: 'exact', id };
+  if (await getCard(client, id)) return { kind: 'exact', id };
+  const needle = id.toLowerCase();
+  const matches = new Set<string>();
+  let exclusiveStartKey: Record<string, unknown> | undefined;
+  do {
+    const result = await client.send(
+      new ScanCommand({
+        TableName: TABLE_CARDS,
+        ProjectionExpression: 'PK, SK',
+        FilterExpression: 'begins_with(PK, :prefix)',
+        ExpressionAttributeValues: { ':prefix': `CARD#${needle}` },
+        ExclusiveStartKey: exclusiveStartKey,
+      })
+    );
+    for (const item of result.Items || []) {
+      const pk = String(item.PK);
+      if (item.SK === pk) matches.add(pk.slice('CARD#'.length));
+    }
+    exclusiveStartKey = result.LastEvaluatedKey as Record<string, unknown> | undefined;
+  } while (exclusiveStartKey);
+  const found = [...matches].sort();
+  if (found.length === 1) return { kind: 'resolved', id: found[0] };
+  if (found.length === 0) return { kind: 'none' };
+  return { kind: 'ambiguous', matches: found };
+}
+
 interface CardPageInput {
   limit?: unknown;
   cursor?: unknown;
@@ -457,6 +507,8 @@ export {
   resumeCard,
   listCardsPage,
   listAllCards,
+  resolveCardIdPrefix,
+  isShortCardId,
   CardVersionConflictError,
   CardNotFoundError,
   CardStatusTransitionError,
@@ -464,4 +516,4 @@ export {
   isActiveCardStage,
   cardKey,
 };
-export type { ActiveCardStage, AdditiveCardPatch, CardMutation, CardPatch };
+export type { ActiveCardStage, AdditiveCardPatch, CardIdResolution, CardMutation, CardPatch };
