@@ -59,8 +59,14 @@ export const RELAY_TIMEOUT_MS = 20_000;
 /** Primary recipient recorded on the test receipt; every send also includes the fixed copy below. */
 export const TEST_RECIPIENT = OWNER_WORK_EMAIL;
 export const TEST_RECIPIENTS: readonly string[] = [TEST_RECIPIENT, 'dev+orin@dtcdev.click'];
-/** A schedule must leave Relay time to treat it as future, never as "send now". */
-export const MIN_SCHEDULE_LEAD_MS = 15 * 60_000;
+/**
+ * The shortest lead DataOps accepts. Relay itself only needs `scheduled_at` to
+ * be in the future when it is queued (a past time would be sent at once), so a
+ * minute leaves room for the save, re-read and queue calls.
+ */
+export const MIN_SCHEDULE_LEAD_MS = 60_000;
+/** Right before queueing, the saved time must still be at least this far ahead, or nothing is queued. */
+export const MIN_QUEUE_LEAD_MS = 15_000;
 export const MAX_SCHEDULE_AHEAD_MS = 60 * 86_400_000;
 
 export function relayTarget(): RelayTarget {
@@ -535,7 +541,7 @@ function cleanScheduledAt(input: unknown): string {
   if (!Number.isFinite(at)) throw new BlocksError('scheduledAt is not a valid timestamp.', 400, 'schedule_invalid');
   const lead = at - deps.now();
   if (lead < MIN_SCHEDULE_LEAD_MS) {
-    throw new BlocksError(`scheduledAt must be at least ${MIN_SCHEDULE_LEAD_MS / 60_000} minutes in the future, so Relay schedules it instead of sending now.`, 400, 'schedule_too_soon');
+    throw new BlocksError(`scheduledAt must be at least ${MIN_SCHEDULE_LEAD_MS / 60_000} minute in the future, so Relay schedules it instead of sending now.`, 400, 'schedule_too_soon');
   }
   if (lead > MAX_SCHEDULE_AHEAD_MS) throw new BlocksError('scheduledAt is more than 60 days ahead.', 400, 'schedule_too_far');
   return new Date(at).toISOString();
@@ -641,7 +647,7 @@ export async function scheduleApproved(
       // Re-read right before queueing: queueing a campaign without its time would send it now.
       const check = await relay.getCampaign(campaignKey);
       if (!check || check.status !== 'draft' || !check.scheduled_at || Date.parse(check.scheduled_at) !== Date.parse(scheduledAt)
-        || !sameHtml(check, payload) || Date.parse(check.scheduled_at) - deps.now() < MIN_SCHEDULE_LEAD_MS / 3) {
+        || !sameHtml(check, payload) || Date.parse(check.scheduled_at) - deps.now() < MIN_QUEUE_LEAD_MS) {
         throw new RelayError(`Relay campaign ${campaignKey} changed before it was queued (status ${check?.status || 'missing'}); it was not queued.`, 409, 'relay_campaign_changed');
       }
       const queued = await relay.queue(campaignKey);

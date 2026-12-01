@@ -91,12 +91,12 @@ test("approval waits for a complete draft, and only the owner gets the controls"
   assert.ok(findByText(operator.root, "Only Alexey or Orin approves, tests and schedules the newsletter, signed in personally."));
 });
 
-test("the default send time is the next Monday 10:00 Berlin, at least 15 minutes ahead, across DST", () => {
+test("the default send time is the next Monday 10:00 Berlin, at least a minute ahead, across DST", () => {
   assert.equal(defaultSendTime(NOW), "2026-11-30T09:00:00.000Z");
   assert.equal(berlinLabel("2026-11-30T09:00:00.000Z"), "Mon 30 Nov, 10:00 Berlin");
-  // Monday 09:50 Berlin: too close, so the following Monday; 09:30 is fine.
-  assert.equal(defaultSendTime(Date.parse("2026-11-30T08:50:00Z")), "2026-12-07T09:00:00.000Z");
-  assert.equal(defaultSendTime(Date.parse("2026-11-30T08:30:00Z")), "2026-11-30T09:00:00.000Z");
+  // Monday 09:59:30 Berlin: too close, so the following Monday; 09:50 is fine.
+  assert.equal(defaultSendTime(Date.parse("2026-11-30T08:59:30Z")), "2026-12-07T09:00:00.000Z");
+  assert.equal(defaultSendTime(Date.parse("2026-11-30T08:50:00Z")), "2026-11-30T09:00:00.000Z");
   // Summer time: 10:00 Berlin is 08:00 UTC; the missing hour of the switch is not a time.
   assert.equal(berlinToIso("2027-03-29", "10:00"), "2027-03-29T08:00:00.000Z");
   assert.equal(berlinToIso("2027-03-22", "10:00"), "2027-03-22T09:00:00.000Z");
@@ -157,10 +157,10 @@ test("one Schedule action, labelled with its time; Change time adjusts it in pla
   const form = root.querySelector("[data-schedule-form]");
   assert.equal(form.querySelector('[name="date"]').value, "2026-11-30");
   assert.equal(form.querySelector('[name="time"]').value, "10:00");
-  form.querySelector('[name="time"]').value = "21:45";
+  form.querySelector('[name="time"]').value = "21:40";
   form.querySelector('[name="date"]').value = "2026-11-27";
   await form.dispatch("submit");
-  assert.match(root.querySelector("[data-review-status]").textContent, /at least 15 minutes/);
+  assert.match(root.querySelector("[data-review-status]").textContent, /at least a minute/);
   form.querySelector('[name="date"]').value = "2026-12-01";
   form.querySelector('[name="time"]').value = "08:30";
   await form.dispatch("submit");

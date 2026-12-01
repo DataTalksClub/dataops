@@ -23,7 +23,7 @@ function requestId(cryptoRef) {
 }
 
 export const SEND_ZONE = "Europe/Berlin";
-const MIN_LEAD_MS = 15 * 60_000;
+const MIN_LEAD_MS = 60_000;
 
 /** Berlin wall-clock parts of an instant. */
 function berlinParts(ms) {
@@ -61,7 +61,7 @@ export function berlinLabel(iso) {
 
 /**
  * The default send time: 10:00 Berlin on the issue's publication date when
- * that is still at least 15 minutes ahead, otherwise on the next Monday that is.
+ * that is still at least a minute ahead, otherwise on the next Monday that is.
  */
 export function defaultSendTime(nowMs, publicationDate = "") {
   const fromIssue = publicationDate ? berlinToIso(publicationDate, "10:00") : "";
@@ -269,7 +269,7 @@ export function createNewsletterEmailReview({
         event.preventDefault();
         const iso = berlinToIso(date.value, time.value);
         if (!iso) return say("Pick a valid date and time (Berlin).", "danger");
-        if (Date.parse(iso) - nowFn() < MIN_LEAD_MS) return say("Pick a time at least 15 minutes from now.", "danger");
+        if (Date.parse(iso) - nowFn() < MIN_LEAD_MS) return say("Pick a time at least a minute from now.", "danger");
         chosenAt = iso;
         changingTime = false;
         paint();

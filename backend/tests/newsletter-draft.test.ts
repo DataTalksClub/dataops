@@ -458,7 +458,11 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     const schedule = (requestId: string, overrides: Record<string, unknown> = {}) => req('POST', `${issue.base}/schedule`, {
       scheduledAt: at, payloadHash: approved.payloadHash, version: approved.version, requestId, ...overrides,
     });
-    assert.strictEqual((await schedule('sched-too-soon', { scheduledAt: new Date(NOW + 5 * 60_000).toISOString() })).body.code, 'schedule_too_soon');
+    const tooSoon = await schedule('sched-too-soon', { scheduledAt: new Date(NOW + 30_000).toISOString() });
+    assert.strictEqual(tooSoon.body.code, 'schedule_too_soon');
+    assert.doesNotMatch(String(tooSoon.body.error), /15 minutes/);
+    // Two minutes ahead passes the lead check and reaches the payload check.
+    assert.strictEqual((await schedule('sched-near', { scheduledAt: new Date(NOW + 2 * 60_000).toISOString(), payloadHash: 'b'.repeat(64) })).body.code, 'payload_not_confirmed');
     assert.strictEqual((await schedule('sched-bad-hash', { payloadHash: 'a'.repeat(64) })).body.code, 'payload_not_confirmed');
     const asAgent = await req('POST', `${issue.base}/schedule`, { scheduledAt: at, payloadHash: approved.payloadHash, version: approved.version, requestId: 'sched-agent-1' }, { as: 'agent' });
     assert.strictEqual(asAgent.status, 403);

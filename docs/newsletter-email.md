@@ -54,7 +54,7 @@ from Relay, and no block is ever written to Relay.
    not a receipt.
 8. **Schedule** (owner, approval and receipt current): one Schedule button,
    labelled with its time: 10:00 Europe/Berlin on the issue's publication date,
-   or on the next Monday when that has passed (at least 15 minutes ahead,
+   or on the next Monday when that has passed (at least a minute ahead,
    DST-correct). "Change time" adjusts the date and time (Berlin) in place.
    The frozen payload is saved with `scheduled_at` and queued; DataOps shows
    the time and status Relay confirmed. Relay's own scheduling options are not
@@ -224,8 +224,11 @@ The campaign key is `dataops-newsletter-<number>-<issue-id prefix>`, with
   DataOps until the schedule is cancelled.
 - Test sends are recorded under their `requestId`; a replay never sends again.
   The receipt is kept on the draft and the test record.
-- A schedule less than 15 minutes ahead is refused, so Relay never treats it as
-  "send now".
+- Any time at least a minute ahead can be scheduled, including a near-immediate
+  send. Relay has no minimum lead of its own; it sends a campaign whose time
+  has already passed at once, so DataOps refuses less than a minute and
+  re-reads the saved time right before queueing, queueing nothing when it is
+  under 15 seconds away.
 
 **Dependency**: Relay's CloudFront WAF blocks request bodies over 8 KB unless
 the request carries its trusted label. The full email HTML is larger, and the
