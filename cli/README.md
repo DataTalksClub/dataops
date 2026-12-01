@@ -42,6 +42,13 @@ issuing and revoking: `dataops logout` revokes the refresh family at the
 issuer and clears the local copy, and the portal's token list pages are gone
 with the API-token store they served.
 
+On Linux, refreshing a stored session requires `flock` from util-linux. The
+empty `credentials.json.refresh-lock` file stays in place so processes sharing
+the credential file always lock the same inode. On other platforms, if a crash
+leaves this file behind, remove it only after confirming all processes using
+that credential file have stopped. Sign in separately on each host so each
+host has its own refresh-token family.
+
 Tokens act as the user who approved them: every permission check behaves
 exactly as it does in the web UI, and task history records that user's name.
 

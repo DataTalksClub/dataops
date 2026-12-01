@@ -1,7 +1,5 @@
-import {
-  closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync,
-  readFileSync, readSync, unlinkSync, writeFileSync,
-} from "node:fs";
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -301,78 +299,61 @@ function hasNewerSession(current, requested) {
 
 /** Serialize refresh-token rotation across processes sharing one credential file. */
 async function withCredentialsLock(credentialsFile, action) {
-  const lockPath = `${credentialsFile}.lock`;
+  const lockPath = `${credentialsFile}.refresh-lock`;
   mkdirSync(path.dirname(credentialsFile), { recursive: true, mode: 0o700 });
-  const deadline = Date.now() + 30_000;
-  let lockFd;
-  while (lockFd === undefined) {
+  if (process.platform === "linux") {
+    const fd = openSync(lockPath, "a", 0o600);
     try {
-      lockFd = openSync(lockPath, "wx", 0o600);
-      writeFileSync(lockFd, JSON.stringify({ pid: process.pid, createdAt: Date.now() }));
+      await acquireLinuxRefreshLock(fd);
+      return await action();
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  // An exclusive marker on platforms without flock. A crash can leave it
+  // behind, but a waiter cannot safely infer that the holder has stopped.
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      closeSync(openSync(lockPath, "wx", 0o600));
+      break;
     } catch (error) {
-      if (lockFd !== undefined) {
-        closeSync(lockFd);
-        lockFd = undefined;
-        try { unlinkSync(lockPath); } catch {}
-      }
       if (error.code !== "EEXIST") throw error;
-      removeDeadRefreshLock(lockPath);
-      if (Date.now() >= deadline) throw new AuthError("Timed out waiting for another DataOps session refresh.");
+      if (Date.now() >= deadline) throw refreshLockTimeout();
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   }
 
-  const lockStat = fstatSync(lockFd);
   try {
     return await action();
   } finally {
-    closeSync(lockFd);
-    try {
-      const currentStat = lstatSync(lockPath);
-      if (currentStat.dev === lockStat.dev && currentStat.ino === lockStat.ino) unlinkSync(lockPath);
-    } catch (error) {
-      if (error.code !== "ENOENT") throw error;
-    }
+    unlinkSync(lockPath);
   }
 }
 
-function removeDeadRefreshLock(lockPath) {
-  let stat;
-  try { stat = lstatSync(lockPath); } catch (error) {
-    if (error.code === "ENOENT") return;
-    throw error;
-  }
-  let lock;
-  try {
-    const fd = openSync(lockPath, "r");
-    try {
-      const buffer = Buffer.alloc(256);
-      const size = readSync(fd, buffer, 0, buffer.length, 0);
-      lock = JSON.parse(buffer.toString("utf8", 0, size));
-    } finally { closeSync(fd); }
-  } catch {
-    if (Date.now() - stat.mtimeMs > 30_000) unlinkIfSameFile(lockPath, stat);
-    return;
-  }
-  if (!Number.isInteger(lock.pid) || !processIsAlive(lock.pid)) unlinkIfSameFile(lockPath, stat);
+function refreshLockTimeout() {
+  return new AuthError("Timed out waiting for another DataOps session refresh.");
 }
 
-function processIsAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-}
-
-function unlinkIfSameFile(filePath, expectedStat) {
-  try {
-    const currentStat = lstatSync(filePath);
-    if (currentStat.dev === expectedStat.dev && currentStat.ino === expectedStat.ino) unlinkSync(filePath);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
+function acquireLinuxRefreshLock(fd) {
+  // flock locks the inherited open file description. The parent keeps it open
+  // through rotation and the credential write. Never unlink the lock inode.
+  return new Promise((resolve, reject) => {
+    const child = spawn("flock", ["-x", "-w", "30", "-E", "75", "3"], {
+      stdio: ["ignore", "ignore", "ignore", fd],
+    });
+    child.once("error", (error) => reject(new AuthError(
+      error.code === "ENOENT"
+        ? "Session refresh on Linux requires flock from util-linux."
+        : `Could not start the session refresh lock: ${error.message}`,
+    )));
+    child.once("close", (code, signal) => {
+      if (code === 0) resolve();
+      else if (code === 75) reject(refreshLockTimeout());
+      else reject(new AuthError(`Could not acquire the session refresh lock (flock: ${signal || code}).`));
+    });
+  });
 }
 
 export async function logout(args, io) {
