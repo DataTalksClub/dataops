@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { cleanTitle, buildEventLines, checkEventsBlock, eventLine, eventsCheckMessage, eventsWindow, FALLBACK_EVENT_LINK, type NewsletterEvent } from '../src/newsletter/eventsList';
+import { mergeEventsBlock, cleanTitle, buildEventLines, checkEventsBlock, eventLine, eventsCheckMessage, eventsWindow, FALLBACK_EVENT_LINK, type NewsletterEvent } from '../src/newsletter/eventsList';
 
 const event = (over: Partial<NewsletterEvent>): NewsletterEvent => ({
   key: 'card:ff4daa7e', kind: 'office-hours', typeLabel: 'Office hours', title: 'Office hours', guests: [],
@@ -16,7 +16,20 @@ describe('newsletter events_list', () => {
   });
 
   it('uses the send date through two weeks later', () => {
-    assert.deepStrictEqual(win, { from: '2026-12-07', to: '2026-12-21' });
+    assert.deepStrictEqual(win, { from: '2026-12-07', to: '2026-12-27' });
+  });
+
+  it('covers the 16 Dec office hours for the 1 Dec issue (#305)', () => {
+    assert.deepStrictEqual(eventsWindow('2026-12-01'), { from: '2026-12-01', to: '2026-12-20' });
+  });
+
+  it('fill keeps hand-added lines that match no DataOps event', () => {
+    const hand = 'Tue, December 15 · 5:00 PM CET · Webinar | Hireable With AI #3 | https://luma.com/h';
+    const merged = mergeEventsBlock(`${hand}\nWed, December 9 · 5:00 PM CET · Office hours | Office hours | https://x`, [event({})]);
+    assert.deepStrictEqual(merged.kept, [hand]);
+    assert.strictEqual(merged.lines.length, 2);
+    assert.match(merged.lines[0], /December 9/);
+    assert.strictEqual(merged.lines[1], hand);
   });
 
   it('formats a line: day, time CET, type, title, link, guest', () => {

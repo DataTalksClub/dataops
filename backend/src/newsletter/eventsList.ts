@@ -165,12 +165,43 @@ export async function loadNewsletterEvents(client: DynamoDBDocumentClient, from:
     .sort((a, b) => a.date.localeCompare(b.date) || String(a.time).localeCompare(String(b.time)) || a.key.localeCompare(b.key));
 }
 
-/** Send date through two weeks later. */
-export const eventsWindow = (sendDate: string) => ({ from: sendDate, to: addDays(sendDate, EVENTS_WINDOW_DAYS) });
+/**
+ * Send date through the end of the week two weeks on: the Sunday of the send
+ * week plus 14 days (14 to 20 days out), so an event on the Wednesday after
+ * next is covered whichever weekday the issue goes out.
+ */
+export function eventsWindow(sendDate: string) {
+  const weekday = new Date(`${sendDate}T12:00:00Z`).getUTCDay();
+  const toSunday = (7 - weekday) % 7;
+  return { from: sendDate, to: addDays(sendDate, toSunday + EVENTS_WINDOW_DAYS) };
+}
 
 /** Events that belong in the block, as lines. */
 export function buildEventLines(events: NewsletterEvent[]): string[] {
   return events.filter((event) => !event.excluded).map((event) => eventLine(event));
+}
+
+/**
+ * The block after a fill: every DataOps event as its line, plus the block's own
+ * lines that match no DataOps event (hand-added webinars and the like), which
+ * are kept rather than dropped. All sorted by day and time.
+ */
+export function mergeEventsBlock(before: string, events: NewsletterEvent[]): { lines: string[]; kept: string[] } {
+  const existing = before.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map(parseBlockLine);
+  const included = events.filter((event) => !event.excluded);
+  const used = new Set<number>();
+  for (const event of included) {
+    const pick = findBlockLine(existing, used, event);
+    if (pick) used.add(pick.index);
+  }
+  const kept = existing.filter((_, index) => !used.has(index));
+  const rank = (line: BlockLine) => `${String(line.month ?? 99).padStart(2, '0')}-${String(line.day ?? 99).padStart(2, '0')} ${line.time || '99:99'}`;
+  const rows = [
+    ...included.map((event) => ({ key: `${event.date.slice(5)} ${event.time || '99:99'}`, line: eventLine(event) })),
+    ...kept.map((line) => ({ key: rank(line), line: line.raw })),
+  ];
+  rows.sort((a, b) => a.key.localeCompare(b.key));
+  return { lines: rows.map((row) => row.line), kept: kept.map((line) => line.raw) };
 }
 
 // ------------------------------------------------------------------ the check
@@ -195,6 +226,18 @@ function parseBlockLine(raw: string): BlockLine {
     day: date && month >= 0 ? Number(date[2]) : null,
     time: time ? `${String(time[3] ? (Number(time[1]) % 12) + (/p/i.test(time[3]) ? 12 : 0) : Number(time[1])).padStart(2, '0')}:${time[2]}` : null,
   };
+}
+
+function findBlockLine(lines: BlockLine[], used: Set<number>, event: NewsletterEvent): { line: BlockLine; index: number } | undefined {
+  const [, month, day] = event.date.split('-').map(Number);
+  const sameTitle = (line: BlockLine) => {
+    const a = norm(line.title);
+    const b = norm(event.title);
+    return Boolean(a) && Boolean(b) && (a === b || a.includes(b) || b.includes(a));
+  };
+  const candidates = lines.map((line, index) => ({ line, index })).filter(({ line, index }) => !used.has(index)
+    && ((!event.lumaMissing && line.url === event.link) || sameTitle(line)));
+  return candidates.find(({ line }) => line.month === month && line.day === day) || candidates[0];
 }
 
 export interface EventsFinding {
@@ -247,14 +290,7 @@ export function checkEventsBlock(eventsText: string | null, events: NewsletterEv
   });
   for (const event of included) {
     const [, month, day] = event.date.split('-').map(Number);
-    const sameTitle = (line: BlockLine) => {
-      const a = norm(line.title);
-      const b = norm(event.title);
-      return Boolean(a) && Boolean(b) && (a === b || a.includes(b) || b.includes(a));
-    };
-    const candidates = lines.map((line, index) => ({ line, index })).filter(({ line, index }) => !used.has(index)
-      && ((!event.lumaMissing && line.url === event.link) || sameTitle(line)));
-    const pick = candidates.find(({ line }) => line.month === month && line.day === day) || candidates[0];
+    const pick = findBlockLine(lines, used, event);
     if (event.lumaMissing) noLuma.push(finding(event, `no Luma link on the Card; ${event.link === FALLBACK_EVENT_LINK ? 'the public events page' : 'its own page'} is used as the link`));
     if (!pick) {
       missing.push(finding(event, 'not in the events_list block'));

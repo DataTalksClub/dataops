@@ -53,7 +53,7 @@ closing and utm tracking.
 
 Upcoming Events: "events fill" writes the events_list block from DataOps (every
 public webinar, workshop, office hours and podcast live stream from the send
-date to two weeks later; one line each: day · time CET · type | title | link |
+date through the end of the week two weeks on; one line each: day · time CET · type | title | link |
 with guest; the Luma link, or a fallback link when Luma is empty). "approve",
 "test-send" and "schedule" run the same check first and refuse, loudly, while an
 event is missing from the block or has another time; --allow-missing-events

@@ -68,7 +68,7 @@ import {
   TEST_RECIPIENTS,
   testSendApproved,
 } from '../newsletter/relayTransport';
-import { buildEventLines, checkEventsBlock, eventsCheckMessage, eventsWindow, loadNewsletterEvents, type EventsCheck } from '../newsletter/eventsList';
+import { mergeEventsBlock, checkEventsBlock, eventsCheckMessage, eventsWindow, loadNewsletterEvents, type EventsCheck } from '../newsletter/eventsList';
 import { docIdFromUrl, syncSponsorSlot } from '../newsletter/sponsorBlocks';
 import { syncStandaloneMarkdownTask } from '../newsletter/markdownTask';
 import { getSponsorDoc } from '../db/sponsorDocs';
@@ -328,15 +328,15 @@ export async function handleNewsletterDraftRoutes(
       if (method !== 'POST') return json(405, { error: 'Method not allowed' });
       const window = eventsWindow(issue.publicationDate);
       const events = await loadNewsletterEvents(client, window.from, window.to);
-      const lines = buildEventLines(events);
       const set = await requireBlockSet(client, issue.id);
       const block = set.blocks.find((item) => item.type === 'events_list');
       const before = block?.data?.events || '';
+      const { lines, kept } = mergeEventsBlock(before, events);
       const after = lines.join('\n');
       const noLuma = events.filter((item) => item.lumaMissing && !item.excluded).map((item) => ({ date: item.date, title: item.title, link: item.link }));
-      const summary = { issueId: issue.id, window, count: lines.length, noLuma, excluded: events.filter((item) => item.excluded).map((item) => ({ date: item.date, title: item.title, reason: item.excluded })), before, after, changed: before !== after };
+      const summary = { issueId: issue.id, window, count: lines.length, kept, noLuma, excluded: events.filter((item) => item.excluded).map((item) => ({ date: item.date, title: item.title, reason: item.excluded })), before, after, changed: before !== after };
       if (body.dryRun === true) return json(200, { ...summary, dryRun: true });
-      if (!lines.length) return json(422, { error: `No public events between ${window.from} and ${window.to}; the block is left as it is.`, code: 'no_events', ...summary });
+      if (!events.some((item) => !item.excluded)) return json(422, { error: `No public events between ${window.from} and ${window.to}; the block is left as it is.`, code: 'no_events', ...summary });
       if (summary.changed) {
         if (block) await editBlock(client, issue.id, block.id, { data: { ...block.data, events: after }, expectedVersion: block.version }, actor, urls);
         else await addBlock(client, issue.id, { type: 'events_list', data: { events: after } }, urls, actor);
