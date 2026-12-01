@@ -76,7 +76,7 @@ test('creation queues a durable job with email alone; one worker sends both chan
   assert.match(mime, /^Cc: alexey@datatalks\.club$/m);
   assert.match(mime, /^Content-Type: text\/html; charset="UTF-8"$/m);
   assert.match(mime, /^Content-Transfer-Encoding: base64$/m);
-  assert.match(decodeMimeBody(mime), /<br>Join us[^<\r\n]+work\?<br>/);
+  assert.match(decodeMimeBody(mime, 'text/html'), / Join us[^<\r\n]+work\? /);
   const event = (await getEventRecord(db, job.holdId!))!;
   assert.equal(event.durationMinutes, 60);
   assert.equal(event.operations[0].desired.startIso, new Date(Date.parse(event.startIso)-5*60000).toISOString()); assert.match(event.operations[0].desired.summary, /^\[Proposed\] /);

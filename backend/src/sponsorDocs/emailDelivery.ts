@@ -20,6 +20,7 @@
  *    `doc.emailDelivery`.
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { randomUUID } from 'node:crypto';
 
 import { isBlockedRecipient, OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
 import {
@@ -116,18 +117,22 @@ function escapeEmailHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function renderEmailLine(line: string): string {
-  return line.split(/(https?:\/\/[^\s<>"']+)/gi).map((part, index) => {
+function renderEmailParagraph(paragraph: string): string {
+  const html = paragraph.split(/(https?:\/\/[^\s<>"']+)/gi).map((part, index) => {
     const escaped = escapeEmailHtml(part);
     return index % 2 === 0 ? escaped : `<a href="${escaped}">${escaped}</a>`;
   }).join('');
+  return `<p>${html}</p>`;
 }
 
-function renderEmailHtml(body: string): string {
-  return body.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/).map((paragraph) => {
-    const lines = paragraph.split('\n').map(renderEmailLine);
-    return `<p>${lines.join('<br>')}</p>`;
-  }).join('\r\n');
+function encodeMimePart(contentType: 'text/plain' | 'text/html', body: string): string {
+  const encoded = Buffer.from(body, 'utf8').toString('base64').match(/.{1,76}/g) ?? [];
+  return [
+    `Content-Type: ${contentType}; charset="UTF-8"`,
+    'Content-Transfer-Encoding: base64',
+    '',
+    ...encoded,
+  ].join('\r\n');
 }
 
 export function buildRawMimeEmail(input: {
@@ -153,20 +158,29 @@ export function buildRawMimeEmail(input: {
   if (ccList.length > 0) {
     headers.push(`Cc: ${ccList.join(', ')}`);
   }
+  const boundary = `dataops-${randomUUID()}`;
   headers.push(
     `Subject: ${sanitizeHeaderValue(input.subject)}`,
     ...(input.inReplyTo
       ? [`In-Reply-To: ${sanitizeHeaderValue(input.inReplyTo)}`, `References: ${sanitizeHeaderValue(input.inReplyTo)}`]
       : []),
     'MIME-Version: 1.0',
-    'Content-Type: text/html; charset="UTF-8"',
-    'Content-Transfer-Encoding: base64',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
   );
   // Gmail can hard-wrap text/plain during outbound delivery even when it
   // preserves the original body in Sent. Use HTML for paragraph boundaries.
-  const body = `${renderEmailHtml(input.body)}\r\n`;
-  const encodedBody = Buffer.from(body, 'utf8').toString('base64').match(/.{1,76}/g)!.join('\r\n');
-  const message = `${headers.join('\r\n')}\r\n\r\n${encodedBody}\r\n`;
+  const paragraphs = input.body.replace(/\r\n?/g, '\n').trim().split(/\n(?:[ \t]*\n)+/)
+    .map(paragraph => paragraph.replace(/[ \t]*\n[ \t]*/g, ' '));
+  const message = [
+    ...headers,
+    '',
+    `--${boundary}`,
+    encodeMimePart('text/plain', paragraphs.join('\r\n\r\n')),
+    `--${boundary}`,
+    encodeMimePart('text/html', paragraphs.map(renderEmailParagraph).join('\r\n')),
+    `--${boundary}--`,
+    '',
+  ].join('\r\n');
   return Buffer.from(message, 'utf-8').toString('base64url');
 }
 
