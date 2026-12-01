@@ -16,7 +16,7 @@ import { createSponsorDoc } from '../src/db/sponsorDocs';
 import { putCalendarHold } from '../src/db/calendarHolds';
 import { buildHold } from '../src/calendar/holds';
 import { templateLink } from './helpers/cardTemplate';
-import { setSponsorDocEmailDepsForTests } from '../src/sponsorDocs/emailDelivery';
+import { buildRawMimeEmail, setSponsorDocEmailDepsForTests } from '../src/sponsorDocs/emailDelivery';
 import {
   PODCAST_FIRST_CONTACT_FROM,
   formatSlotLabel,
@@ -175,14 +175,21 @@ Orin Vale`);
     assert.equal(sends, 1);
     assert.match(mime, /To: guest@example.test/);
     assert.match(mime, /^Cc: alexey@datatalks\.club$/m);
-    assert.match(mime, /^Content-Type: text\/plain; charset="UTF-8"$/m);
+    assert.match(mime, /^Content-Type: text\/html; charset="UTF-8"$/m);
     assert.match(mime, /^Content-Transfer-Encoding: base64$/m);
-    const encodedLines = mime.split('\r\n\r\n')[1].trimEnd().split('\r\n');
-    assert.ok(encodedLines.length > 1);
-    assert.ok(encodedLines.every(line => /^[A-Za-z0-9+/=]{1,76}$/.test(line)));
-    const expectedBody = JSON.parse(preview.body).email.body;
-    assert.ok(expectedBody.split('\n').some((line: string) => line.length > 78));
-    assert.equal(decodeMimeBody(mime), `${expectedBody.replace(/\n/g, '\r\n')}\r\n`);
+    assert.ok(mime.indexOf('Content-Type: text/plain') < mime.indexOf('Content-Type: text/html'));
+    const previewEmail = JSON.parse(preview.body).email;
+    const html = decodeMimeBody(mime, 'text/html');
+    const paragraphs = (previewEmail.body as string).split('\n\n').map(text => text.replace(/\n/g, ' '));
+    assert.ok(paragraphs[1].length > 78);
+    assert.equal(decodeMimeBody(mime), paragraphs.join('\r\n\r\n'));
+    assert.equal(html.split('\r\n').length, paragraphs.length);
+    for (const paragraph of paragraphs.filter(text => text.length > 78 && !text.includes('https://'))) {
+      assert.ok(html.includes(`<p>${paragraph}</p>`));
+    }
+    assert.ok(html.includes(`<a href="${previewEmail.formUrl}">${previewEmail.formUrl}</a>`));
+    assert.ok(html.includes('<p>Best regards, Orin Vale</p>'));
+    assert.doesNotMatch(html, /<br\b/i);
     const saved = (await getTaskConsistent(client, input.taskId))!;
     assert.equal(saved.podcastFirstContact!.state, 'sent');
     assert.equal(saved.podcastFirstContact!.delivery!.messageId, 'synthetic-message');
@@ -192,6 +199,16 @@ Orin Vale`);
     assert.equal(JSON.parse(replay.body).alreadySent, true);
     assert.equal(sends, 1);
     setSponsorDocEmailDepsForTests({});
+  });
+
+  it('escapes template text and preserves link destinations in raw HTML MIME', () => {
+    const raw = buildRawMimeEmail({
+      from: 'orin@datatalks.club', to: 'guest@example.test', subject: 'Test',
+      body: 'Hi <Guest> & team,\r\n\r\nPlease use https://example.test/form?x=1&y=2\nBest,\nOrin',
+    });
+    assert.equal(decodeMimeBody(Buffer.from(raw, 'base64url').toString('utf8'), 'text/html'),
+      '<p>Hi &lt;Guest&gt; &amp; team,</p>\r\n'
+      + '<p>Please use <a href="https://example.test/form?x=1&amp;y=2">https://example.test/form?x=1&amp;y=2</a> Best, Orin</p>');
   });
 
   it('rejects an unrelated guest form before attempting delivery', async () => {
