@@ -120,7 +120,7 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
   async function newIssue(slots: Record<string, unknown> = {}) {
     seq += 1;
     const issue = buildNewsletterIssue(
-      { kind: 'weekly', publicationDate: `2027-03-${String(seq + 1).padStart(2, '0')}`, issueNumber: 800 + seq, status: 'drafting', slots: { primary: {}, secondary: {}, ...slots } },
+      { kind: 'weekly', publicationDate: new Date(Date.UTC(2027, 2, 1 + seq)).toISOString().slice(0, 10), issueNumber: 800 + seq, status: 'drafting', slots: { primary: {}, secondary: {}, ...slots } },
       `draft-test-${seq}`,
     );
     await createNewsletterIssue(client, issue);
