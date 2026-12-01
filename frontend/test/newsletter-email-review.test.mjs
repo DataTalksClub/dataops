@@ -12,7 +12,7 @@ const ISSUE = "/api/newsletter-issues/iss";
 const BASE = `${ISSUE}/draft`;
 const render = (overrides = {}) => ({ subject: "Zoomcamp is back", previewText: "Free course", html: "<html>final</html>", text: "t", payloadHash: "p".repeat(64), problems: [], ...overrides });
 const draft = (overrides = {}) => ({
-  version: 5, locked: false, approval: { state: "none" }, testReceipt: { state: "none" }, lastTest: null, testRecipients: ["alexey@datatalks.club", "orin@dtcdev.click"],
+  version: 5, locked: false, approval: { state: "none" }, testReceipt: { state: "none" }, lastTest: null, testRecipients: ["alexey@datatalks.club", "dev+orin@dtcdev.click"],
   delivery: null, canApprove: true, relayAudience: "dtc", ...overrides,
 });
 // Friday 27 Nov 2026, 21:40 Berlin.

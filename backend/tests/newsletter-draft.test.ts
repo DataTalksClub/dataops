@@ -349,7 +349,7 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
       const checked = await req('GET', '/api/newsletter-issues/permissions', undefined, { as });
       assert.strictEqual(checked.status, 200);
       for (const allowed of Object.values(checked.body.permissions)) assert.strictEqual(allowed, as === 'owner' || as === 'orin', as);
-      assert.deepStrictEqual(checked.body.testRecipients, ['alexey@datatalks.club', 'orin@dtcdev.click']);
+      assert.deepStrictEqual(checked.body.testRecipients, ['alexey@datatalks.club', 'dev+orin@dtcdev.click']);
     }
     assert.deepStrictEqual(relay.calls, []);
   });
@@ -362,7 +362,7 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     const approval = approved.body.draft.approval;
     const sent = await req('POST', `${issue.base}/test-send`, { requestId: 'orin-test-0001', emails: ['alexey@datatalks.club'] }, { as: 'orin' });
     assert.strictEqual(sent.status, 200, JSON.stringify(sent.body));
-    assert.deepStrictEqual(sent.body.testSend.emails, ['alexey@datatalks.club', 'orin@dtcdev.click']);
+    assert.deepStrictEqual(sent.body.testSend.emails, ['alexey@datatalks.club', 'dev+orin@dtcdev.click']);
     const receipt = await req('POST', `${issue.base}/test-receipt`, { version: approval.draftVersion, payloadHash: approval.payloadHash, testRequestId: 'orin-test-0001' }, { as: 'orin' });
     assert.strictEqual(receipt.status, 200, JSON.stringify(receipt.body));
     assert.strictEqual(receipt.body.draft.testReceipt.receivedBy, users.orin.id);
@@ -417,8 +417,8 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     const sent = await req('POST', `${issue.base}/test-send`, { requestId: 'test-send-0001' });
     assert.strictEqual(sent.status, 200, JSON.stringify(sent.body));
     assert.strictEqual(sent.body.testSend.status, 'provider_accepted');
-    assert.deepStrictEqual(sent.body.testSend.emails, ['alexey@datatalks.club', 'orin@dtcdev.click'], 'the server picks the owner mailbox');
-    assert.deepStrictEqual(relay.testSends.map((t) => t.emails), [['alexey@datatalks.club', 'orin@dtcdev.click']]);
+    assert.deepStrictEqual(sent.body.testSend.emails, ['alexey@datatalks.club', 'dev+orin@dtcdev.click'], 'the server picks the owner mailbox');
+    assert.deepStrictEqual(relay.testSends.map((t) => t.emails), [['alexey@datatalks.club', 'dev+orin@dtcdev.click']]);
     const key = `dataops-newsletter-${issue.number}-${issue.id.slice(0, 12)}`;
     assert.strictEqual(sent.body.testSend.campaignKey, key);
     assert.deepStrictEqual(relay.calls.map((c) => `${c.method} ${c.path}`), [

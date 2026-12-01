@@ -15,7 +15,7 @@
  *   GET    /draft/revisions             audit history (?block=<id> filters)
  *   POST   /draft/sponsor-sync          {slot}: stage the slot's sponsor doc (local only)
  *   POST   /draft/approve               owner: {version, payloadHash, note?}
- *   POST   /draft/test-send             owner: {requestId}; the test goes to Alexey and orin@dtcdev.click
+ *   POST   /draft/test-send             owner: {requestId}; the test goes to Alexey and dev+orin@dtcdev.click
  *   POST   /draft/test-receipt          owner: {version, payloadHash, testRequestId}: the test email arrived and is right
  *   POST   /draft/schedule              owner: {scheduledAt, payloadHash, version, requestId}; needs a current receipt
  *   POST   /draft/cancel                owner: cancel the Relay schedule

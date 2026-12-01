@@ -28,7 +28,7 @@ Usage
   dataops newsletter sponsor-sync <issue> --slot primary|secondary [--dry-run]
   dataops newsletter revisions <issue> [--block <id>] [--origin <origin>] [--diff] [--rev N] [--json]
   dataops newsletter approve <issue> --version N --hash <payload-sha256> [--note <text>]
-  dataops newsletter test-send <issue>                          Send the approved email to alexey@datatalks.club and orin@dtcdev.click
+  dataops newsletter test-send <issue>                          Send the approved email to alexey@datatalks.club and dev+orin@dtcdev.click
   dataops newsletter test-receipt <issue> --test <request-id> --version N --hash <payload-sha256>
   dataops newsletter schedule <issue> --at <ISO time with offset> --version N --hash <payload-sha256> --yes
   dataops newsletter cancel-schedule <issue> --yes
@@ -53,7 +53,7 @@ Only Alexey or Orin approves, tests and schedules (signed in personally, not wit
 an API token). "approve" takes the --version and --hash that "render" printed,
 so the approval covers exactly the reviewed email; any later edit withdraws it.
 After approval, "test-send" hands the frozen payload to Relay's campaign API
-(Relay is transport only), which sends it to alexey@datatalks.club and orin@dtcdev.click only. When it
+(Relay is transport only), which sends it to alexey@datatalks.club and dev+orin@dtcdev.click only. When it
 arrives and looks right, "test-receipt" confirms it with the request id
 "test-send" printed and the approved version and hash ("draft" prints them);
 only then does "schedule" queue it. Editing a scheduled draft cancels the
@@ -366,7 +366,7 @@ export async function approve(args, io) {
 export async function testSend(args, io) {
   const usage = "dataops newsletter test-send <issue>";
   const issue = issueArg(args, usage);
-  if (args.to !== undefined) throw new UsageError(`Test emails go only to alexey@datatalks.club and orin@dtcdev.click; --to is not accepted. Usage: ${usage}`);
+  if (args.to !== undefined) throw new UsageError(`Test emails go only to alexey@datatalks.club and dev+orin@dtcdev.click; --to is not accepted. Usage: ${usage}`);
   const result = await apiFor(args).post(draftUrl(issue, "/test-send"), { requestId: `cli-${randomUUID()}` });
   if (args.json) return result;
   const sent = result.testSend;

@@ -58,7 +58,7 @@ export const DEFAULT_RELAY_AUDIENCE = 'dtc';
 export const RELAY_TIMEOUT_MS = 20_000;
 /** Primary recipient recorded on the test receipt; every send also includes the fixed copy below. */
 export const TEST_RECIPIENT = OWNER_WORK_EMAIL;
-export const TEST_RECIPIENTS: readonly string[] = [TEST_RECIPIENT, 'orin@dtcdev.click'];
+export const TEST_RECIPIENTS: readonly string[] = [TEST_RECIPIENT, 'dev+orin@dtcdev.click'];
 /** A schedule must leave Relay time to treat it as future, never as "send now". */
 export const MIN_SCHEDULE_LEAD_MS = 15 * 60_000;
 export const MAX_SCHEDULE_AHEAD_MS = 60 * 86_400_000;

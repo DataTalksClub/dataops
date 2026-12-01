@@ -22,7 +22,7 @@ const draftOf = (blocks = [intro], extra = {}) => ({
 
 describe("newsletter draft CLI", () => {
   test("permissions checks the authenticated server gate without an issue or mutation", async () => {
-    const result = { identity: "orin@datatalks.club", permissions: { approve: true }, testRecipients: ["alexey@datatalks.club", "orin@dtcdev.click"] };
+    const result = { identity: "orin@datatalks.club", permissions: { approve: true }, testRecipients: ["alexey@datatalks.club", "dev+orin@dtcdev.click"] };
     const calls = fakePortal({ "GET /api/newsletter-issues/permissions": () => result });
     const io = captureIo();
     assert.equal(await run(["newsletter", "permissions", "--json"], io), 0);

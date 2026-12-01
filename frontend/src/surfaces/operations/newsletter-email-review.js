@@ -3,7 +3,7 @@
 // Shows the email exactly as DataOps renders it for sending (subject, inbox
 // preview, the whole HTML at desktop or phone width), what still blocks
 // approval, and the owner's steps: approve this exact revision, send a test to
-// Alexey and orin@dtcdev.click, confirm it arrived and looks right, then schedule
+// Alexey and dev+orin@dtcdev.click, confirm it arrived and looks right, then schedule
 // the frozen payload through Relay with one action (default: the next Monday
 // 10:00 Berlin, adjustable in place), or cancel a schedule.
 // Staff-only (the page needs a DataOps session); nothing here edits content.
@@ -179,7 +179,7 @@ export function createNewsletterEmailReview({
     return box;
   }
 
-  /** Step 2: a test to Alexey and orin@dtcdev.click, then the owner confirms it arrived and looks right. */
+  /** Step 2: a test to Alexey and dev+orin@dtcdev.click, then the owner confirms it arrived and looks right. */
   function testStep() {
     const box = el("div", "newsletter-review__step");
     box.dataset.testStep = "";

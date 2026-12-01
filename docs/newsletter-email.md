@@ -45,7 +45,7 @@ from Relay, and no block is ever written to Relay.
 6. **Test send** (owner, approval current): "Send test to me" (or
    `dataops newsletter test-send <issue>`). The frozen payload becomes a Relay
    draft campaign and Relay sends it to both fixed test destinations
-   (`alexey@datatalks.club` and `orin@dtcdev.click`), fixed on the server; a request naming any other
+   (`alexey@datatalks.club` and `dev+orin@dtcdev.click`), fixed on the server; a request naming any other
    address is refused (`400 test_recipient_not_owner`).
 7. **Test receipt** (owner): when the test arrived and looks right, "I received
    the test — it looks right" (or `dataops newsletter test-receipt <issue>
@@ -189,7 +189,7 @@ audience `dtc` (`RELAY_NEWSLETTER_AUDIENCE` overrides it):
 | --- | --- | --- |
 | `GET /api/campaigns/<key>?client&audience` | before every write | |
 | `PUT /api/campaigns/<key>` | test send, schedule | `{client, audience, subject, preview_text, html_body, text_body, scheduled_at?, metadata: {source_system: "dataops-newsletter", dataops_issue_id, dataops_payload_sha256, dataops_draft_version}}` |
-| `POST /api/campaigns/<key>/test-send` | test send | `{client, audience, emails: [alexey@datatalks.club, orin@dtcdev.click]}` |
+| `POST /api/campaigns/<key>/test-send` | test send | `{client, audience, emails: [alexey@datatalks.club, dev+orin@dtcdev.click]}` |
 | `POST /api/campaigns/<key>/queue` | schedule | `{client, audience}`; must answer `scheduled: true` |
 | `POST /api/campaigns/<key>/cancel` | cancel, and edit of a scheduled draft (then `GET` to verify) | `{client, audience}` |
 

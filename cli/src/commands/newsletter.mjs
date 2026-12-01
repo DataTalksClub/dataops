@@ -88,7 +88,7 @@ Usage
   dataops newsletter sponsor-sync <issue> --slot primary|secondary [--dry-run]
   dataops newsletter revisions <issue> [--block <id>] [--diff] [--rev N]
   dataops newsletter approve <issue> --version N --hash <payload-sha256>        (Alexey or Orin)
-  dataops newsletter test-send <issue>                                          (Alexey or Orin; to alexey@datatalks.club and orin@dtcdev.click)
+  dataops newsletter test-send <issue>                                          (Alexey or Orin; to alexey@datatalks.club and dev+orin@dtcdev.click)
   dataops newsletter test-receipt <issue> --test <id> --version N --hash <sha>  (Alexey or Orin; the test arrived)
   dataops newsletter schedule <issue> --at <ISO> --version N --hash <sha> --yes (Alexey or Orin)
   dataops newsletter cancel-schedule <issue> --yes | delivery <issue> [--refresh]
