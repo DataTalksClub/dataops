@@ -95,3 +95,30 @@ export function renderPodcastInterviewQuestions({ el, text, disabled, onEditAnsw
   }
   return list;
 }
+
+export function mountPodcastInterviewEditor({ el, fieldWrap, top, control, busy, draftContent, updateCount, onSourceFieldEdit }) {
+  const preview = el("div", "podcast-interview-preview");
+  const refreshQuestions = () => {
+    const questions = renderPodcastInterviewQuestions({
+      el, text: control.value, disabled: busy,
+      onEditAnswer: (value) => {
+        control.value = value;
+        draftContent.interviewQuestions = value;
+        updateCount(value);
+        onSourceFieldEdit();
+      },
+    });
+    preview.replaceChildren(...(questions ? [questions] : []));
+    return Boolean(questions);
+  };
+  if (!refreshQuestions()) {
+    fieldWrap.append(top, control);
+    return;
+  }
+  const rawEditor = el("details", "podcast-interview-preview__source");
+  rawEditor.append(el("summary", "dk-button dk-button--secondary dk-button--sm", "Edit questions and full text"), top, control);
+  rawEditor.addEventListener("toggle", () => {
+    if (!rawEditor.open) refreshQuestions();
+  });
+  fieldWrap.append(rawEditor, preview);
+}
