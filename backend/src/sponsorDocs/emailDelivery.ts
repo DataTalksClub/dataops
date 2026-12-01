@@ -112,6 +112,24 @@ function sanitizeHeaderValue(value: string): string {
   return String(value || '').replace(/[\r\n]+/g, ' ').trim();
 }
 
+function escapeEmailHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function renderEmailLine(line: string): string {
+  return line.split(/(https?:\/\/[^\s<>"']+)/gi).map((part, index) => {
+    const escaped = escapeEmailHtml(part);
+    return index % 2 === 0 ? escaped : `<a href="${escaped}">${escaped}</a>`;
+  }).join('');
+}
+
+function renderEmailHtml(body: string): string {
+  return body.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n/).map((paragraph) => {
+    const lines = paragraph.split('\n').map(renderEmailLine);
+    return `<p>${lines.join('<br>')}</p>`;
+  }).join('\r\n');
+}
+
 export function buildRawMimeEmail(input: {
   from: string;
   to: string;
@@ -141,12 +159,12 @@ export function buildRawMimeEmail(input: {
       ? [`In-Reply-To: ${sanitizeHeaderValue(input.inReplyTo)}`, `References: ${sanitizeHeaderValue(input.inReplyTo)}`]
       : []),
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Type: text/html; charset="UTF-8"',
     'Content-Transfer-Encoding: base64',
   );
-  // Wrap only the transfer encoding so Gmail receives the original plaintext
-  // line breaks, including paragraphs longer than the MIME line limit.
-  const body = `${input.body.replace(/\r?\n/g, '\r\n')}\r\n`;
+  // Gmail can hard-wrap text/plain during outbound delivery even when it
+  // preserves the original body in Sent. Use HTML for paragraph boundaries.
+  const body = `${renderEmailHtml(input.body)}\r\n`;
   const encodedBody = Buffer.from(body, 'utf8').toString('base64').match(/.{1,76}/g)!.join('\r\n');
   const message = `${headers.join('\r\n')}\r\n\r\n${encodedBody}\r\n`;
   return Buffer.from(message, 'utf-8').toString('base64url');
