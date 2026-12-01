@@ -1332,6 +1332,10 @@ export function sponsorDocTemplateFieldKeys(key: SponsorDocTemplateKey): Set<str
   );
 }
 
+export function cleanPodcastIntroScript(script: string): string {
+  return script.replace(/^\s*DRAFT(?:[ \t]*\(confirm against (?:guest )?bio\)[ \t]*|,[ \t]*confirm against (?:guest )?bio[ \t]*):\s*/i, '');
+}
+
 export function sanitizeTemplateContent(
   key: SponsorDocTemplateKey,
   raw: Record<string, unknown>,
@@ -1374,7 +1378,8 @@ export function sanitizeTemplateContent(
           }
           next[field.key] = trimmed;
         } else {
-          next[field.key] = str.slice(0, 20000);
+          const text = key === 'podcast' && field.key === 'introScript' ? cleanPodcastIntroScript(str) : str;
+          next[field.key] = text.slice(0, 20000);
         }
       }
     }
@@ -1674,10 +1679,11 @@ export function renderSponsorDocMarkdownExport(doc: SponsorDocExportInput): stri
     if (c.interviewQuestions?.trim()) {
       lines.push('', '## Interview Questions', '', c.interviewQuestions.trim());
     }
-    if (c.coldOpen?.trim() || c.introScript?.trim() || c.closingScript?.trim()) {
+    const introScript = cleanPodcastIntroScript(c.introScript || '').trim();
+    if (c.coldOpen?.trim() || introScript || c.closingScript?.trim()) {
       lines.push('', '## Run Sheet');
       if (c.coldOpen?.trim()) lines.push('', '### Cold Open', c.coldOpen.trim());
-      if (c.introScript?.trim()) lines.push('', '### Intro Script', c.introScript.trim());
+      if (introScript) lines.push('', '### Intro Script', introScript);
       if (c.closingScript?.trim()) lines.push('', '### Closing Script', c.closingScript.trim());
     }
     if (c.goal?.trim() || c.audience?.trim() || c.keyMessages?.trim()) {

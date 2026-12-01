@@ -212,6 +212,49 @@ function createHarness(options = {}) {
   return { root, identity, live, controller, calls, history, copied };
 }
 
+test("the guest and host see numbered questions with the original replies under each question", async () => {
+  const interviewQuestions = [
+    "Bring one practical example.", "", "Intro", "We will start with the audience in mind.",
+    "1. What do you work on?", "", "On: Costs", "", "2. What surprised you?",
+    "", "We have several AI features.", "", "3. When do you start measuring?",
+    "", "From the beginning.", "", "We refine the numbers as we scale.",
+    "", "Closing", "4. What is the first step?", "", "Internal mapping: Q4 → next step.",
+  ].join("\n");
+
+  for (const viewerRole of ["sponsor", "staff"]) {
+    const h = createHarness({ docOverrides: { viewerRole, content: { interviewQuestions } } });
+    await h.controller.start();
+    if (viewerRole === "staff") {
+      await h.root.querySelector("#podcast-tab-internal").click();
+    }
+    const view = h.root.querySelector("[data-podcast-interview]");
+    assert.match(view.textContent, /Bring one practical example/);
+    assert.match(view.textContent, /On: Costs/);
+    assert.match(view.textContent, /We will start with the audience in mind/);
+    const answer = (n) => view.querySelector(`[data-podcast-question="${n}"]`).querySelector("[data-podcast-answer]");
+    assert.equal(answer(1).hidden, true);
+    assert.match(answer(2).textContent, /Guest answerWe have several AI features/);
+    assert.match(answer(3).textContent, /From the beginning\.\n\nWe refine/);
+    assert.equal(answer(4).hidden, true);
+    assert.match(view.textContent, /Internal mapping: Q4/);
+
+    if (viewerRole === "sponsor") {
+      const editor = view.querySelector('[data-podcast-question="1"]').querySelector("textarea");
+      editor.value = "My first paragraph.\n\nOne more thought.";
+      await editor.dispatch("input");
+      assert.equal(answer(1).hidden, false);
+      await findByText(h.root, "Save draft", "button").click();
+      await nextTicks();
+      const put = h.calls.find(([, options]) => options.method === "PUT");
+      assert.equal(JSON.parse(put[1].body).content.interviewQuestions,
+        interviewQuestions.replace("1. What do you work on?", `1. What do you work on?\n\n${editor.value}`));
+    } else {
+      assert.equal(view.querySelector("textarea"), null);
+    }
+    h.controller.destroy();
+  }
+});
+
 test("podcast helpers classify docs, split sections, check host content, and sync dakit tabs", () => {
   assert.equal(isPodcastTwoTabDoc({ template: "podcast" }), true);
   assert.equal(isPodcastTwoTabDoc({ template: "podcast-run-sheet" }), false);

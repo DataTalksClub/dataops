@@ -32,6 +32,7 @@ import { appendSponsorDocSelectField } from "./sponsor-doc-select.js";
 import { renderNewsletterSyncNote } from "./sponsor-doc-newsletter-sync.js";
 import { isImageOnlyVisualField, mountSponsorDocVisualControls } from "./sponsor-doc-visual.js";
 import { mountSponsorXThreadEditor } from "./sponsor-doc-x-thread.js";
+import { renderPodcastInterviewQuestions } from "./podcast-interview-questions.js";
 import {
   appendSponsorDocBulletsField,
   parseSponsorBulletItems,
@@ -775,6 +776,32 @@ export function createSponsorDocPage({
           if (fieldErrors[fieldDef.key]) control.setAttribute("aria-invalid", "true");
           if (fieldDef.format === "url" && !imageOnly) control.type = "url";
           fieldWrap.append(top, control);
+
+          if (isTwoTab && fieldDef.key === "interviewQuestions") {
+            const preview = el("div", "podcast-interview-preview");
+            const rawEditor = el("details", "podcast-interview-preview__source");
+            rawEditor.append(el("summary", "dk-button dk-button--secondary dk-button--sm", "Edit questions and full text"));
+            const refreshQuestions = () => {
+              const questions = renderPodcastInterviewQuestions({
+                el, text: control.value, disabled: busy,
+                onEditAnswer: (value) => {
+                  control.value = value;
+                  draftContent.interviewQuestions = value;
+                  updateCount(value);
+                  onSourceFieldEdit();
+                },
+              });
+              preview.replaceChildren(...(questions ? [questions] : []));
+              return Boolean(questions);
+            };
+            if (refreshQuestions()) {
+              rawEditor.append(top, control);
+              fieldWrap.append(rawEditor, preview);
+              rawEditor.addEventListener("toggle", () => {
+                if (!rawEditor.open) refreshQuestions();
+              });
+            }
+          }
 
           const isSocialField = fieldDef.key === "linkedinPost" || fieldDef.key === "twitterPost";
           if (isSocialField) socialFieldControls.set(fieldDef.key, { control, updateCount });

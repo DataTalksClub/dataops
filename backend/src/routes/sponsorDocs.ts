@@ -74,6 +74,7 @@ import {
   hydratePodcastGuestSlotOptions,
   isSponsorDocTemplateKey,
   renderSponsorDocMarkdownExport,
+  cleanPodcastIntroScript,
   speakerContentView,
   speakerTemplateView,
   type SponsorDocTemplateKey,
@@ -388,6 +389,7 @@ export function isAnonymousSponsorDocAsset(method: string, path: string): boolea
     || path === '/src/surfaces/operations/sponsor-doc-event-time.js'
     || path === '/src/surfaces/operations/sponsor-doc-guest-schedule.js'
     || path === '/src/surfaces/operations/sponsor-doc-podcast.js'
+    || path === '/src/surfaces/operations/podcast-interview-questions.js'
     || path === '/src/styles/sponsor-docs.css'
     || path.startsWith('/src/dakit/')
   );
@@ -501,6 +503,9 @@ async function buildDocResponsePayload(
   },
 ) {
   doc = await projectDocumentEvent(client, doc);
+  if (doc.template === 'podcast' && doc.content?.introScript) {
+    doc = { ...doc, content: { ...doc.content, introScript: cleanPodcastIntroScript(doc.content.introScript) } };
+  }
   const base = sponsorDocPortalBaseUrl(event);
   const docPath = sponsorDocPathForTemplate(doc.template);
   const docUrl = `${base}${docPath}/${encodeURIComponent(doc.id)}`;

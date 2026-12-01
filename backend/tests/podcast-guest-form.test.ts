@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { isAnonymousSponsorDocAsset } from '../src/routes/sponsorDocs';
 
 import {
   formatGuestSlotLabel,
@@ -7,11 +8,42 @@ import {
   hydratePodcastGuestSlotOptions,
   humanizePodcastSlotChoice,
   renderSponsorDocMarkdownExport,
+  sanitizeTemplateContent,
   speakerContentView,
   speakerTemplateView,
 } from '../src/sponsorDocs/templates';
 
 describe('podcast guest form (radio slot picker + topics; email stays one slot)', () => {
+  it('serves the shared question renderer to signed-out guests', () => {
+    assert.ok(isAnonymousSponsorDocAsset('GET', '/src/surfaces/operations/podcast-interview-questions.js'));
+  });
+
+  it('strips the two leading intro editor notes while preserving the script and shared questions', () => {
+    const script = 'Welcome to the show.\n\nToday we discuss production costs.\n';
+    const questions = '1. How do you begin?\n\nGuest answer.\n\nMore detail.';
+    for (const prefix of ['DRAFT (confirm against guest bio): ', 'DRAFT, confirm against bio:\n\n']) {
+      const content = { introScript: prefix + script, interviewQuestions: questions };
+      const cleaned = sanitizeTemplateContent('podcast', content);
+      assert.equal(cleaned.introScript, script);
+      assert.equal(cleaned.interviewQuestions, questions);
+      const exportText = renderSponsorDocMarkdownExport({
+        id: 'existing',
+        title: 'Podcast',
+        template: 'podcast',
+        status: 'draft',
+        sponsorName: null,
+        lastEditedAt: '2026-12-01',
+        lastEditedBy: 'staff',
+        content,
+      });
+      assert.ok(exportText.includes(script.trim()));
+      assert.ok(exportText.includes(questions));
+      assert.doesNotMatch(exportText, /confirm against/i);
+    }
+    const meaningfulDraft = script + 'DRAFT, confirm against bio: quoted example';
+    assert.equal(sanitizeTemplateContent('podcast', { introScript: meaningfulDraft }).introScript, meaningfulDraft);
+  });
+
   it('guest materials form orders scheduling first, uses radios, and drops the custom-slot text path', () => {
     const template = getSponsorDocTemplate('podcast');
     assert.equal(template.defaultLinkType, 'Guest materials');

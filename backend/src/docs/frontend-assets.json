@@ -179,6 +179,7 @@
     "src/surfaces/operations/newsletter-email-review.js",
     "src/surfaces/operations/newsletter-editor.js",
     "src/surfaces/operations/newsletter-editor-dom.js",
+    "src/surfaces/operations/podcast-interview-questions.js",
     "src/surfaces/operations/sponsor-doc-newsletter-sync.js",
     "src/surfaces/operations/sponsor-doc-autosave.js",
     "src/surfaces/operations/sponsor-doc-bullets.js",

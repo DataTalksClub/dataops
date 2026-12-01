@@ -3,6 +3,7 @@ import {
   formatGuestEventTime,
   guestEventTimeZone,
 } from "./sponsor-doc-event-time.js";
+import { renderPodcastInterviewQuestions } from "./podcast-interview-questions.js";
 
 const HOST_CONTENT_KEYS = [
   "interviewQuestions",
@@ -300,10 +301,9 @@ function buildRunSheetSection({ el, actionBtn, draftContent, onEditPrep, onEditQ
       : "podcast-host-block";
     const block = el("article", blockClass);
     block.dataset.podcastHostBlock = field.key;
-    block.append(
-      el("h3", "podcast-host-block__title", field.label),
-      el("div", "podcast-host-block__text", text),
-    );
+    const questions = field.key === "interviewQuestions" ? renderPodcastInterviewQuestions({ el, text }) : null;
+    block.append(el("h3", "podcast-host-block__title", field.label),
+      questions || el("div", "podcast-host-block__text", text));
     section.append(block);
   }
 

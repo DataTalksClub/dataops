@@ -955,6 +955,61 @@
   overflow-wrap: anywhere;
 }
 
+.podcast-interview,
+.podcast-interview-preview,
+.podcast-interview__question {
+  display: grid;
+  gap: var(--dk-space-3);
+  min-width: 0;
+}
+
+.podcast-interview__topic {
+  margin: var(--dk-space-3) 0 0;
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-body);
+}
+
+.podcast-interview__question {
+  padding: var(--dk-space-3) var(--dk-space-4);
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+}
+
+.podcast-interview__prompt {
+  margin: 0;
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-body);
+  line-height: var(--dk-leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.podcast-interview__answer {
+  padding: var(--dk-space-3);
+  background: var(--dk-bg-muted);
+  border-inline-start: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-sm);
+}
+
+.podcast-host-runsheet .podcast-interview__question {
+  background: var(--dk-bg-surface);
+}
+
+.podcast-interview__answer-label {
+  margin: 0 0 var(--dk-space-1);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-semibold);
+}
+
+.podcast-interview__edit > textarea,
+.podcast-interview-preview__source > .sponsor-doc-field__top {
+  margin-block-start: var(--dk-space-2);
+}
+
+.podcast-interview-preview__source[open] + .podcast-interview-preview {
+  display: none;
+}
+
 .podcast-host-avoid {
   background-color: var(--dk-warning-bg);
   color: var(--dk-warning-text);
