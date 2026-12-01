@@ -14,6 +14,8 @@
  *   DELETE /draft/blocks/:blockId
  *   GET    /draft/revisions             audit history (?block=<id> filters)
  *   POST   /draft/sponsor-sync          {slot}: stage the slot's sponsor doc (local only)
+ *   GET    /draft/events/check          the events_list block against DataOps' public events (read-only)
+ *   POST   /draft/events/fill           {dryRun?}: write the block from those events (dryRun only shows the diff)
  *   POST   /draft/approve               owner: {version, payloadHash, note?}
  *   POST   /draft/test-send             owner: {requestId}; the test goes to Alexey and dev+orin@dtcdev.click
  *   POST   /draft/test-receipt          owner: {version, payloadHash, testRequestId}: the test email arrived and is right
@@ -66,6 +68,7 @@ import {
   TEST_RECIPIENTS,
   testSendApproved,
 } from '../newsletter/relayTransport';
+import { buildEventLines, checkEventsBlock, eventsCheckMessage, eventsWindow, loadNewsletterEvents, type EventsCheck } from '../newsletter/eventsList';
 import { docIdFromUrl, syncSponsorSlot } from '../newsletter/sponsorBlocks';
 import { syncStandaloneMarkdownTask } from '../newsletter/markdownTask';
 import { getSponsorDoc } from '../db/sponsorDocs';
@@ -220,6 +223,20 @@ function previewInput(body: Record<string, unknown>, set: IssueBlockSet) {
   };
 }
 
+/** Compare the issue's events_list block with DataOps' public events (send date to two weeks later). */
+async function eventsReadiness(client: DynamoDBDocumentClient, issue: NewsletterIssue, set: IssueBlockSet): Promise<EventsCheck> {
+  const window = eventsWindow(issue.publicationDate);
+  const block = set.blocks.find((item) => item.type === 'events_list');
+  return checkEventsBlock(block ? block.data?.events || '' : null, await loadNewsletterEvents(client, window.from, window.to), window);
+}
+
+/** Approve, test-send and schedule refuse an issue whose Upcoming Events block misses events, unless overridden. */
+async function assertEventsReady(client: DynamoDBDocumentClient, issue: NewsletterIssue, body: Record<string, unknown>): Promise<void> {
+  if (body.allowMissingEvents === true) return;
+  const check = await eventsReadiness(client, issue, await requireBlockSet(client, issue.id));
+  if (!check.ok) throw new BlocksError(eventsCheckMessage(check), 422, 'events_list_incomplete', { eventsCheck: check });
+}
+
 export async function handleNewsletterDraftRoutes(
   issueRef: string,
   rest: string,
@@ -302,9 +319,34 @@ export async function handleNewsletterDraftRoutes(
         draft: view(current),
       });
     }
+    if (rest === '/events/check') {
+      if (method !== 'GET') return json(405, { error: 'Method not allowed' });
+      const check = await eventsReadiness(client, issue, await requireBlockSet(client, issue.id));
+      return json(200, { issueId: issue.id, eventsCheck: check, ...(check.ok ? {} : { warning: eventsCheckMessage(check) }) });
+    }
+    if (rest === '/events/fill') {
+      if (method !== 'POST') return json(405, { error: 'Method not allowed' });
+      const window = eventsWindow(issue.publicationDate);
+      const events = await loadNewsletterEvents(client, window.from, window.to);
+      const lines = buildEventLines(events);
+      const set = await requireBlockSet(client, issue.id);
+      const block = set.blocks.find((item) => item.type === 'events_list');
+      const before = block?.data?.events || '';
+      const after = lines.join('\n');
+      const noLuma = events.filter((item) => item.lumaMissing && !item.excluded).map((item) => ({ date: item.date, title: item.title, link: item.link }));
+      const summary = { issueId: issue.id, window, count: lines.length, noLuma, excluded: events.filter((item) => item.excluded).map((item) => ({ date: item.date, title: item.title, reason: item.excluded })), before, after, changed: before !== after };
+      if (body.dryRun === true) return json(200, { ...summary, dryRun: true });
+      if (!lines.length) return json(422, { error: `No public events between ${window.from} and ${window.to}; the block is left as it is.`, code: 'no_events', ...summary });
+      if (summary.changed) {
+        if (block) await editBlock(client, issue.id, block.id, { data: { ...block.data, events: after }, expectedVersion: block.version }, actor, urls);
+        else await addBlock(client, issue.id, { type: 'events_list', data: { events: after } }, urls, actor);
+      }
+      return json(200, { ...summary, dryRun: false, draft: view(await requireBlockSet(client, issue.id)) });
+    }
     if (rest === '/approve' || rest === '/test-send' || rest === '/test-receipt' || rest === '/schedule' || rest === '/cancel') {
       if (method !== 'POST') return json(405, { error: 'Method not allowed' });
       if (!owner) return ownerOnly();
+      if (rest === '/approve' || rest === '/test-send' || rest === '/schedule') await assertEventsReady(client, issue, body);
       if (rest === '/approve') {
         const result = await approveDraft(client, issue.id, { expectedVersion: body.version, payloadHash: body.payloadHash, note: body.note }, actor);
         await syncStandaloneMarkdownTask(client, issue, actor.id, { draftApproved: true });

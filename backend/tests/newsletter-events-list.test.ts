@@ -1,0 +1,55 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert';
+import { buildEventLines, checkEventsBlock, eventLine, eventsCheckMessage, eventsWindow, FALLBACK_EVENT_LINK, type NewsletterEvent } from '../src/newsletter/eventsList';
+
+const event = (over: Partial<NewsletterEvent>): NewsletterEvent => ({
+  key: 'card:ff4daa7e', kind: 'office-hours', typeLabel: 'Office hours', title: 'Office hours', guests: [],
+  date: '2026-12-09', time: '17:00', startIso: '2026-12-09T16:00:00.000Z', link: FALLBACK_EVENT_LINK, lumaMissing: true, href: '/cards?cardId=ff4daa7e', ...over,
+});
+const win = eventsWindow('2026-12-07');
+
+describe('newsletter events_list', () => {
+  it('uses the send date through two weeks later', () => {
+    assert.deepStrictEqual(win, { from: '2026-12-07', to: '2026-12-21' });
+  });
+
+  it('formats a line: day, time CET, type, title, link, guest', () => {
+    const line = eventLine(event({ kind: 'webinar', typeLabel: 'Webinar', title: 'Building data products', link: 'https://luma.com/x', lumaMissing: false, guests: ['Ana', 'Bo'] }));
+    assert.strictEqual(line, 'Wed, Dec 9 · 17:00 CET · Webinar | Building data products | https://luma.com/x | with Ana, Bo');
+    assert.match(eventLine(event({ date: '2026-07-01', time: '18:00', startIso: '2026-07-01T16:00:00.000Z' })), /18:00 CEST/);
+  });
+
+  it('flags the two office hours with an empty Luma link when the block lacks them', () => {
+    const events = [event({}), event({ key: 'card:97587f07', date: '2026-12-16', startIso: '2026-12-16T16:00:00.000Z' })];
+    const check = checkEventsBlock('Mon, Dec 8 · Webinar | Other | https://luma.com/o', events, win);
+    assert.strictEqual(check.ok, false);
+    assert.deepStrictEqual(check.missing.map((m) => m.eventKey), ['card:ff4daa7e', 'card:97587f07']);
+    assert.strictEqual(check.noLuma.length, 2);
+    assert.match(eventsCheckMessage(check), /MISSING 2026-12-09 Office hours.*empty Luma link/);
+  });
+
+  it('matches same-title events by date and reports a different time', () => {
+    const events = [event({}), event({ key: 'card:97587f07', date: '2026-12-16', startIso: '2026-12-16T16:00:00.000Z' })];
+    const block = buildEventLines(events).join('\n');
+    assert.strictEqual(checkEventsBlock(block, events, win).ok, true);
+    const shifted = block.replace('17:00', '18:00');
+    const check = checkEventsBlock(shifted, events, win);
+    assert.strictEqual(check.different.length, 1);
+    assert.strictEqual(check.different[0].eventKey, 'card:ff4daa7e');
+    assert.strictEqual(check.missing.length, 0);
+  });
+
+  it('treats an absent block as everything missing, and no events as ready', () => {
+    assert.strictEqual(checkEventsBlock(null, [event({})], win).hasBlock, false);
+    assert.strictEqual(checkEventsBlock(null, [event({})], win).ok, false);
+    assert.strictEqual(checkEventsBlock(null, [], win).ok, true);
+  });
+
+  it('leaves proposed-time events out of the block but reports them', () => {
+    const proposed = event({ excluded: 'its time is only proposed, not confirmed' });
+    assert.deepStrictEqual(buildEventLines([proposed]), []);
+    const check = checkEventsBlock('', [proposed], win);
+    assert.strictEqual(check.ok, true);
+    assert.strictEqual(check.excluded.length, 1);
+  });
+});

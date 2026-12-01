@@ -27,10 +27,12 @@ Usage
   dataops newsletter render <issue> [--out email.html] [--text] [--editor]
   dataops newsletter sponsor-sync <issue> --slot primary|secondary [--dry-run]
   dataops newsletter revisions <issue> [--block <id>] [--origin <origin>] [--diff] [--rev N] [--json]
-  dataops newsletter approve <issue> --version N --hash <payload-sha256> [--note <text>]
-  dataops newsletter test-send <issue>                          Send the approved email to alexey@datatalks.club and dev+orin@dtcdev.click
+  dataops newsletter events check <issue> [--json]            Compare the Upcoming Events block with DataOps' public events (read-only)
+  dataops newsletter events fill <issue> [--dry-run]          Write the block from those events: diff first, then write
+  dataops newsletter approve <issue> --version N --hash <payload-sha256> [--note <text>] [--allow-missing-events]
+  dataops newsletter test-send <issue> [--allow-missing-events]                          Send the approved email to alexey@datatalks.club and dev+orin@dtcdev.click
   dataops newsletter test-receipt <issue> --test <request-id> --version N --hash <payload-sha256>
-  dataops newsletter schedule <issue> --at <ISO time with offset> --version N --hash <payload-sha256> --yes
+  dataops newsletter schedule <issue> --at <ISO time with offset> --version N --hash <payload-sha256> --yes [--allow-missing-events]
   dataops newsletter cancel-schedule <issue> --yes
   dataops newsletter delivery <issue> [--refresh]
 
@@ -49,6 +51,14 @@ linked doc, a subject over 65 characters (without the weekly suffix), preview
 text over 140, a sponsor title over 12 words, or an own promo without bullets,
 closing and utm tracking.
 
+Upcoming Events: "events fill" writes the events_list block from DataOps (every
+public webinar, workshop, office hours and podcast live stream from the send
+date to two weeks later; one line each: day · time CET · type | title | link |
+with guest; the Luma link, or a fallback link when Luma is empty). "approve",
+"test-send" and "schedule" run the same check first and refuse, loudly, while an
+event is missing from the block or has another time; --allow-missing-events
+overrides it.
+
 Only Alexey or Orin approves, tests and schedules (signed in personally, not with
 an API token). "approve" takes the --version and --hash that "render" printed,
 so the approval covers exactly the reviewed email; any later edit withdraws it.
@@ -61,6 +71,7 @@ schedule in Relay first (verified), or fails and changes nothing. Refusals
 print the server's message and exit non-zero.
 `;
 
+const overrideFlag = (args) => (args.allowMissingEvents ? { allowMissingEvents: true } : {});
 const issueArg = (args, usage) => String(positional(args, 0, usage));
 const draftUrl = (issue, tail = "") => `/api/newsletter-issues/${enc(issue)}/draft${tail}`;
 
@@ -356,7 +367,7 @@ function hashArg(args, usage) {
 export async function approve(args, io) {
   const usage = "dataops newsletter approve <issue> --version N --hash <payload-sha256> [--note <text>]";
   const issue = issueArg(args, usage);
-  const body = { version: versionArg(args, usage), payloadHash: hashArg(args, usage), note: optionalString(args, "note") || "" };
+  const body = { version: versionArg(args, usage), payloadHash: hashArg(args, usage), note: optionalString(args, "note") || "", ...overrideFlag(args) };
   const result = await apiFor(args).post(draftUrl(issue, "/approve"), body);
   if (args.json) return result;
   io.print(`approved version ${result.draft.approval.draftVersion}, payload sha256 ${result.payloadHash}`);
@@ -367,7 +378,7 @@ export async function testSend(args, io) {
   const usage = "dataops newsletter test-send <issue>";
   const issue = issueArg(args, usage);
   if (args.to !== undefined) throw new UsageError(`Test emails go only to alexey@datatalks.club and dev+orin@dtcdev.click; --to is not accepted. Usage: ${usage}`);
-  const result = await apiFor(args).post(draftUrl(issue, "/test-send"), { requestId: `cli-${randomUUID()}` });
+  const result = await apiFor(args).post(draftUrl(issue, "/test-send"), { requestId: `cli-${randomUUID()}`, ...overrideFlag(args) });
   if (args.json) return result;
   const sent = result.testSend;
   io.print(`test send via Relay campaign ${sent.campaignKey}: ${sent.status} (${sent.emails.join(", ")})`);
@@ -395,7 +406,7 @@ export async function schedule(args, io) {
   const issue = issueArg(args, usage);
   const at = optionalString(args, "at");
   if (!at) throw new UsageError(`--at is required, e.g. 2027-01-10T08:00:00Z. Usage: ${usage}`);
-  const body = { scheduledAt: at, version: versionArg(args, usage), payloadHash: hashArg(args, usage), requestId: `cli-${randomUUID()}` };
+  const body = { scheduledAt: at, version: versionArg(args, usage), payloadHash: hashArg(args, usage), requestId: `cli-${randomUUID()}`, ...overrideFlag(args) };
   if (!args.yes) throw new UsageError(`This schedules the approved email in Relay for ${at}; Relay sends it then. Re-run with --yes.`);
   const result = await apiFor(args).post(draftUrl(issue, "/schedule"), body);
   if (args.json) return result;
@@ -420,5 +431,36 @@ export async function delivery(args, io) {
   if (args.json) return result;
   const value = result.delivery;
   io.print(value ? `${value.state}${value.relayStatus ? ` (${value.relayStatus})` : ""} · ${value.campaignKey} · ${value.scheduledAt}${value.error ? ` · ${value.error}` : ""}` : "not handed to Relay");
+  return result;
+}
+
+function printEventsCheck(io, check) {
+  io.print(`Upcoming Events ${check.from} to ${check.to}: ${check.expected} DataOps events, ${check.missing.length} missing, ${check.different.length} different`);
+  for (const item of check.missing) io.print(`MISSING   ${item.date} ${item.typeLabel}: ${item.title}${item.lumaMissing ? " (empty Luma link)" : ""}\n          ${item.expectedLine}`);
+  for (const item of check.different) io.print(`DIFFERENT ${item.date} ${item.typeLabel}: ${item.title}: ${item.problem}`);
+  for (const item of check.noLuma) io.print(`NO LUMA   ${item.date} ${item.typeLabel}: ${item.title}: ${item.problem}`);
+  for (const item of check.excluded) io.print(`EXCLUDED  ${item.date} ${item.typeLabel}: ${item.title}: ${item.problem}`);
+  io.print(check.ok ? "ready: the events_list block matches DataOps" : "NOT READY: run dataops newsletter events fill <issue> --dry-run, then without --dry-run");
+}
+
+export async function eventsCommand(args, io) {
+  const usage = "dataops newsletter events check|fill <issue> [--dry-run]";
+  const action = String(positional(args, 0, usage));
+  const issue = String(positional(args, 1, usage));
+  if (action === "check") {
+    const result = await apiFor(args).get(draftUrl(issue, "/events/check"));
+    if (args.json) return result;
+    printEventsCheck(io, result.eventsCheck);
+    return result;
+  }
+  if (action !== "fill") throw new UsageError(`Unknown events action "${action}". ${usage}`);
+  const result = await apiFor(args).post(draftUrl(issue, "/events/fill"), { dryRun: Boolean(args.dryRun) });
+  if (args.json) return result;
+  io.print(`events fill ${issue}: ${result.count} events ${result.window.from} to ${result.window.to}${result.dryRun ? " (dry run, nothing written)" : ""}`);
+  for (const item of result.noLuma) io.print(`no Luma link: ${item.date} ${item.title} -> fallback ${item.link}`);
+  for (const item of result.excluded) io.print(`left out: ${item.date} ${item.title}: ${item.reason}`);
+  if (!result.changed) io.print("events_list block already matches DataOps; no change");
+  else for (const line of formatLineDiff(result.before, result.after)) io.print(line);
+  if (!result.dryRun && result.changed) io.print("events_list block written; review it, then render and approve");
   return result;
 }

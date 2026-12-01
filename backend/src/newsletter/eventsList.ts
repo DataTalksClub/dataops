@@ -1,0 +1,261 @@
+/**
+ * The Upcoming Events block (`events_list`) from DataOps' own calendar.
+ *
+ * One source of truth for two jobs: `dataops newsletter events fill` writes the
+ * block from the public events (webinars, workshops, office hours and podcast
+ * live streams) between the issue's send date and two weeks later, and the
+ * readiness check that guards approve, test-send and schedule compares the
+ * block with the very same list and names what is missing or has another time.
+ *
+ * A line is `day · time CET · type | title | link | with guest`. The link is the
+ * event's Luma page, or a fallback (the podcast's YouTube/website page, else the
+ * public events page) when Luma is empty. An event without a Luma link is never
+ * skipped: the check lists it.
+ */
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { projectCalendarEntities } from '../calendar/entities';
+import { lumaUrlForEventCard } from '../calendar/lumaEvents';
+import { listAllCards } from '../db/cards';
+import { listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
+import { addDays } from '../podcast/recordingSlots';
+import type { Card } from '../types';
+
+export const EVENTS_WINDOW_DAYS = 14;
+export const FALLBACK_EVENT_LINK = 'https://datatalks.club/events.html';
+const ZONE = 'Europe/Berlin';
+
+const TYPE_LABEL: Record<string, string> = {
+  webinar: 'Webinar',
+  workshop: 'Workshop',
+  'office-hours': 'Office hours',
+  'podcast-recording': 'Podcast live stream',
+};
+
+export interface NewsletterEvent {
+  /** `card:<id>` or `podcast-recording:<id>`. */
+  key: string;
+  kind: string;
+  typeLabel: string;
+  title: string;
+  guests: string[];
+  /** Berlin calendar date, YYYY-MM-DD. */
+  date: string;
+  /** Berlin wall time HH:MM, or null while the event has no confirmed time. */
+  time: string | null;
+  startIso: string | null;
+  link: string;
+  lumaMissing: boolean;
+  /** Why a dated event is left out of the block (a proposed, not yet confirmed time). */
+  excluded?: string;
+  href: string;
+}
+
+const parts = (ms: number, options: Intl.DateTimeFormatOptions) =>
+  Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, hourCycle: 'h23', ...options }).formatToParts(ms).map((p) => [p.type, p.value]));
+
+export function berlinDateOf(iso: string): string {
+  const p = parts(Date.parse(iso), { year: 'numeric', month: '2-digit', day: '2-digit' });
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+export function berlinTimeOf(iso: string): string {
+  const p = parts(Date.parse(iso), { hour: '2-digit', minute: '2-digit' });
+  return `${p.hour}:${p.minute}`;
+}
+
+/** CET in winter, CEST in summer: the label for the Berlin wall time. */
+function zoneLabel(iso: string): string {
+  const ms = Date.parse(iso);
+  const p = parts(ms, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const asUtc = Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`);
+  return asUtc - Math.floor(ms / 60000) * 60000 === 7200000 ? 'CEST' : 'CET';
+}
+
+const DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+
+/** `Tue, Dec 9` for a YYYY-MM-DD date. */
+export function dayLabel(date: string): string {
+  return DAY.format(new Date(`${date}T12:00:00Z`));
+}
+
+/** The line the block expects for `event`. */
+export function eventLine(event: NewsletterEvent): string {
+  const when = [dayLabel(event.date)];
+  if (event.time) when.push(`${event.time} ${event.startIso ? zoneLabel(event.startIso) : 'CET'}`);
+  when.push(event.typeLabel);
+  const fields = [when.join(' · '), event.title.replace(/\|/g, '/'), event.link];
+  if (event.guests.length) fields.push(`with ${event.guests.join(', ').replace(/\|/g, '/')}`);
+  return fields.join(' | ');
+}
+
+function podcastLink(episode: PodcastEpisode): string {
+  return episode.links?.youtube || episode.links?.website || FALLBACK_EVENT_LINK;
+}
+
+/** Public events from `from` to `to` (inclusive): the calendar's event Cards and podcast recordings. */
+export async function loadNewsletterEvents(client: DynamoDBDocumentClient, from: string, to: string): Promise<NewsletterEvent[]> {
+  const [entries, cards, episodes] = await Promise.all([
+    projectCalendarEntities(client, from, to),
+    listAllCards(client),
+    listPodcastEpisodes(client),
+  ]);
+  const cardById = new Map<string, Card>(cards.map((card) => [card.id, card]));
+  const episodeById = new Map(episodes.map((episode) => [episode.id, episode]));
+  const events: NewsletterEvent[] = [];
+  for (const entry of entries) {
+    if (!TYPE_LABEL[entry.kind] || entry.displayDuplicateOf) continue;
+    let title = entry.title;
+    let guests: string[] = [];
+    let luma: string | null = null;
+    let fallback = FALLBACK_EVENT_LINK;
+    if (entry.entity.type === 'card') {
+      const card = cardById.get(entry.entity.id);
+      if (!card || card.status !== 'active') continue;
+      title = card.title || title;
+      guests = card.people || [];
+      luma = await lumaUrlForEventCard(client, card);
+    } else {
+      const episode = episodeById.get(entry.entity.id);
+      if (!episode || entry.kind !== 'podcast-recording') continue;
+      title = episode.title || title;
+      guests = episode.guests.map((guest) => guest.name).filter(Boolean);
+      const card = episode.cardId ? cardById.get(episode.cardId) : undefined;
+      luma = card ? await lumaUrlForEventCard(client, card) : null;
+      fallback = podcastLink(episode);
+    }
+    const date = entry.startsAt ? berlinDateOf(entry.startsAt) : entry.date;
+    events.push({
+      key: entry.id,
+      kind: entry.kind,
+      typeLabel: TYPE_LABEL[entry.kind],
+      title,
+      guests,
+      date,
+      time: entry.startsAt ? berlinTimeOf(entry.startsAt) : null,
+      link: luma || fallback,
+      lumaMissing: !luma,
+      href: entry.href,
+      startIso: entry.startsAt || null,
+      ...(entry.timeStatus === 'proposed' ? { excluded: 'its time is only proposed, not confirmed' } : {}),
+    });
+  }
+  return events
+    .filter((event) => event.date >= from && event.date <= to)
+    .sort((a, b) => a.date.localeCompare(b.date) || String(a.time).localeCompare(String(b.time)) || a.key.localeCompare(b.key));
+}
+
+/** Send date through two weeks later. */
+export const eventsWindow = (sendDate: string) => ({ from: sendDate, to: addDays(sendDate, EVENTS_WINDOW_DAYS) });
+
+/** Events that belong in the block, as lines. */
+export function buildEventLines(events: NewsletterEvent[]): string[] {
+  return events.filter((event) => !event.excluded).map((event) => eventLine(event));
+}
+
+// ------------------------------------------------------------------ the check
+
+const norm = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+interface BlockLine { raw: string; when: string; title: string; url: string; month: number | null; day: number | null; time: string | null }
+
+function parseBlockLine(raw: string): BlockLine {
+  const fields = raw.split('|').map((field) => field.trim());
+  const when = fields[0] || '';
+  const date = /\b([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})\b/.exec(when.replace(/^[A-Za-z]{3,9},?\s+/, ''));
+  const time = /\b(\d{1,2}):(\d{2})\b/.exec(when);
+  const month = date ? MONTHS.indexOf(date[1].toLowerCase()) : -1;
+  return {
+    raw,
+    when,
+    title: fields[1] || '',
+    url: fields[2] || '',
+    month: month >= 0 ? month + 1 : null,
+    day: date && month >= 0 ? Number(date[2]) : null,
+    time: time ? `${time[1].padStart(2, '0')}:${time[2]}` : null,
+  };
+}
+
+export interface EventsFinding {
+  eventKey: string;
+  date: string;
+  title: string;
+  typeLabel: string;
+  expectedLine: string;
+  /** What is wrong; for a different time, what the block says and what DataOps has. */
+  problem: string;
+  lumaMissing: boolean;
+  href: string;
+}
+
+export interface EventsCheck {
+  from: string;
+  to: string;
+  ok: boolean;
+  expected: number;
+  hasBlock: boolean;
+  missing: EventsFinding[];
+  different: EventsFinding[];
+  /** Events with an empty Luma link (listed, never skipped); the fallback link applies. */
+  noLuma: EventsFinding[];
+  /** Dated events left out of the comparison, with the reason. */
+  excluded: EventsFinding[];
+}
+
+/** Compare the `events` text of the block with DataOps' events. */
+export function checkEventsBlock(eventsText: string | null, events: NewsletterEvent[], window: { from: string; to: string }): EventsCheck {
+  const lines = (eventsText || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map(parseBlockLine);
+  const used = new Set<number>();
+  const finding = (event: NewsletterEvent, problem: string): EventsFinding => ({
+    eventKey: event.key,
+    date: event.date,
+    title: event.title,
+    typeLabel: event.typeLabel,
+    expectedLine: eventLine(event),
+    problem,
+    lumaMissing: event.lumaMissing,
+    href: event.href,
+  });
+  const missing: EventsFinding[] = [];
+  const different: EventsFinding[] = [];
+  const noLuma: EventsFinding[] = [];
+  const excluded: EventsFinding[] = [];
+  const included = events.filter((event) => {
+    if (event.excluded) excluded.push(finding(event, event.excluded));
+    return !event.excluded;
+  });
+  for (const event of included) {
+    const [, month, day] = event.date.split('-').map(Number);
+    const sameTitle = (line: BlockLine) => {
+      const a = norm(line.title);
+      const b = norm(event.title);
+      return Boolean(a) && Boolean(b) && (a === b || a.includes(b) || b.includes(a));
+    };
+    const candidates = lines.map((line, index) => ({ line, index })).filter(({ line, index }) => !used.has(index)
+      && ((!event.lumaMissing && line.url === event.link) || sameTitle(line)));
+    const pick = candidates.find(({ line }) => line.month === month && line.day === day) || candidates[0];
+    if (event.lumaMissing) noLuma.push(finding(event, `no Luma link on the Card; ${event.link === FALLBACK_EVENT_LINK ? 'the public events page' : 'its own page'} is used as the link`));
+    if (!pick) {
+      missing.push(finding(event, 'not in the events_list block'));
+      continue;
+    }
+    used.add(pick.index);
+    const { line } = pick;
+    const wrongDay = line.month !== null && line.day !== null && (line.month !== month || line.day !== day);
+    const wrongTime = event.time !== null && line.time !== event.time;
+    if (wrongDay || wrongTime) {
+      different.push(finding(event, `the block says "${line.when}" but DataOps has "${eventLine(event).split(' | ')[0]}"`));
+    }
+  }
+  return { ...window, ok: !missing.length && !different.length, expected: included.length, hasBlock: eventsText !== null, missing, different, noLuma, excluded };
+}
+
+/** The loud message for a failed check (what approve/test-send/schedule refuse with). */
+export function eventsCheckMessage(check: EventsCheck): string {
+  const out = [`!!! UPCOMING EVENTS BLOCK IS NOT READY (${check.from} to ${check.to}) !!!`];
+  if (!check.hasBlock) out.push('The issue has no events_list block.');
+  for (const item of check.missing) out.push(`MISSING ${item.date} ${item.typeLabel}: ${item.title}${item.lumaMissing ? ' (empty Luma link)' : ''} -> ${item.expectedLine}`);
+  for (const item of check.different) out.push(`DIFFERENT ${item.date} ${item.typeLabel}: ${item.title}: ${item.problem}`);
+  out.push('Fix: dataops newsletter events fill <issue> (--dry-run first), or pass --allow-missing-events to proceed anyway.');
+  return out.join('\n');
+}
