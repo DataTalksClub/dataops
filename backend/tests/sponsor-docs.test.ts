@@ -1,3 +1,4 @@
+import { decodeMimeBody } from './helpers/raw-mime';
 import { buildHold } from '../src/calendar/holds';
 import { putCalendarHold } from '../src/db/calendarHolds';
 import { describe, it, before, after } from 'node:test';
@@ -726,11 +727,12 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
       assert.doesNotMatch(sentMessages[0].rawDecoded, /grace@datatalks\.club/i);
       assert.match(sentMessages[0].rawDecoded, /Subject: ClickHouse \+ DataTalks\.Club Newsletter - 11-16-2026/);
       assert.deepEqual(Object.keys(sentMessages[0].sendBody), ['raw'], 'a missing threadId makes Gmail create a new thread');
-      assert.ok(sentMessages[0].rawDecoded.includes(created.doc.shareUrl));
-      assert.ok(sentMessages[0].rawDecoded.includes(created.doc.accessCode));
-      assert.match(sentMessages[0].rawDecoded, /placement is on November 16, 2026/);
-      assert.match(sentMessages[0].rawDecoded, /https:\/\/example\.test\/issue-one/);
-      assert.match(sentMessages[0].rawDecoded, /https:\/\/example\.test\/issue-two/);
+      const deliveredBody = decodeMimeBody(sentMessages[0].rawDecoded);
+      assert.ok(deliveredBody.includes(created.doc.shareUrl));
+      assert.ok(deliveredBody.includes(created.doc.accessCode));
+      assert.match(deliveredBody, /placement is on November 16, 2026/);
+      assert.match(deliveredBody, /https:\/\/example\.test\/issue-one/);
+      assert.match(deliveredBody, /https:\/\/example\.test\/issue-two/);
 
       // Also verify POST /api/sponsor-docs/:id/send-email when gmail.send scope is missing (403)
       let retryConnection = '';
@@ -884,8 +886,9 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
       assert.match(templatedMessages[0].rawDecoded, /Cc: valeriia@datatalks\.club/);
       assert.doesNotMatch(templatedMessages[0].rawDecoded, /grace@datatalks\.club/i);
       assert.match(templatedMessages[0].rawDecoded, /Subject: Acme \+ DataTalks\.Club Newsletter \(Secondary Slot\) - 11-16-2026/);
-      assert.match(templatedMessages[0].rawDecoded, /https:\/\/example\.test\/issue-one/);
-      assert.match(templatedMessages[0].rawDecoded, /https:\/\/example\.test\/issue-two/);
+      const templatedBody = decodeMimeBody(templatedMessages[0].rawDecoded);
+      assert.match(templatedBody, /https:\/\/example\.test\/issue-one/);
+      assert.match(templatedBody, /https:\/\/example\.test\/issue-two/);
       const taskAfterGenericSend = await getTask(client, ownerTask.id);
       assert.match(taskAfterGenericSend?.notesLog?.at(-1)?.text || '', /gmail-msg-generic-template/);
     } finally {

@@ -1,3 +1,4 @@
+import { decodeMimeBody } from './helpers/raw-mime';
 import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -137,12 +138,14 @@ describe('sponsor contracts', () => {
     assert.equal(gmailBodies.length, 2);
     const rawSponsor = Buffer.from(gmailBodies[0].raw, 'base64url').toString();
     assert.ok(rawSponsor.includes('sponsor@example.test'));
-    assert.ok(rawSponsor.includes(payload.signingUrls.sponsor));
-    assert.ok(!rawSponsor.includes(payload.signingUrls.counter));
+    const sponsorBody = decodeMimeBody(rawSponsor);
+    assert.ok(sponsorBody.includes(payload.signingUrls.sponsor));
+    assert.ok(!sponsorBody.includes(payload.signingUrls.counter));
     const rawCounter = Buffer.from(gmailBodies[1].raw, 'base64url').toString();
     assert.ok(rawCounter.includes('alexey@datatalks.club'));
-    assert.ok(rawCounter.includes(payload.signingUrls.counter));
-    assert.ok(!rawCounter.includes(payload.signingUrls.sponsor));
+    const counterBody = decodeMimeBody(rawCounter);
+    assert.ok(counterBody.includes(payload.signingUrls.counter));
+    assert.ok(!counterBody.includes(payload.signingUrls.sponsor));
   });
 
   it('marks viewed through the anonymous signing endpoint and refuses wrong tokens', async () => {
