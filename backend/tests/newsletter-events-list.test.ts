@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { buildEventLines, checkEventsBlock, eventLine, eventsCheckMessage, eventsWindow, FALLBACK_EVENT_LINK, type NewsletterEvent } from '../src/newsletter/eventsList';
+import { cleanTitle, buildEventLines, checkEventsBlock, eventLine, eventsCheckMessage, eventsWindow, FALLBACK_EVENT_LINK, type NewsletterEvent } from '../src/newsletter/eventsList';
 
 const event = (over: Partial<NewsletterEvent>): NewsletterEvent => ({
   key: 'card:ff4daa7e', kind: 'office-hours', typeLabel: 'Office hours', title: 'Office hours', guests: [],
@@ -9,14 +9,20 @@ const event = (over: Partial<NewsletterEvent>): NewsletterEvent => ({
 const win = eventsWindow('2026-12-07');
 
 describe('newsletter events_list', () => {
+  it('reads the 12-hour block lines and cleans card titles', () => {
+    const e = event({ date: '2026-12-09', time: '18:30', startIso: '2026-12-09T17:30:00.000Z', title: 'Live Q&A' });
+    assert.strictEqual(checkEventsBlock('Wed, December 9 · 6:30 PM CET · Office hours | Live Q&A | https://luma.com/x', [e], win).ok, true);
+    assert.strictEqual(cleanTitle('Production AI Agents: Live Q&A with Mikhail Rozhkov, Wednesday 9 December'), 'Production AI Agents: Live Q&A');
+  });
+
   it('uses the send date through two weeks later', () => {
     assert.deepStrictEqual(win, { from: '2026-12-07', to: '2026-12-21' });
   });
 
   it('formats a line: day, time CET, type, title, link, guest', () => {
     const line = eventLine(event({ kind: 'webinar', typeLabel: 'Webinar', title: 'Building data products', link: 'https://luma.com/x', lumaMissing: false, guests: ['Ana', 'Bo'] }));
-    assert.strictEqual(line, 'Wed, Dec 9 · 17:00 CET · Webinar | Building data products | https://luma.com/x | with Ana, Bo');
-    assert.match(eventLine(event({ date: '2026-07-01', time: '18:00', startIso: '2026-07-01T16:00:00.000Z' })), /18:00 CEST/);
+    assert.strictEqual(line, 'Wed, December 9 · 5:00 PM CET · Webinar | Building data products | https://luma.com/x | with Ana, Bo');
+    assert.match(eventLine(event({ date: '2026-07-01', time: '18:00', startIso: '2026-07-01T16:00:00.000Z' })), /6:00 PM CEST/);
   });
 
   it('flags the two office hours with an empty Luma link when the block lacks them', () => {
@@ -32,7 +38,7 @@ describe('newsletter events_list', () => {
     const events = [event({}), event({ key: 'card:97587f07', date: '2026-12-16', startIso: '2026-12-16T16:00:00.000Z' })];
     const block = buildEventLines(events).join('\n');
     assert.strictEqual(checkEventsBlock(block, events, win).ok, true);
-    const shifted = block.replace('17:00', '18:00');
+    const shifted = block.replace('5:00 PM', '6:00 PM');
     const check = checkEventsBlock(shifted, events, win);
     assert.strictEqual(check.different.length, 1);
     assert.strictEqual(check.different[0].eventKey, 'card:ff4daa7e');

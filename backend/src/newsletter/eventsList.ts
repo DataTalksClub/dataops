@@ -16,6 +16,7 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { projectCalendarEntities } from '../calendar/entities';
 import { lumaUrlForEventCard } from '../calendar/lumaEvents';
 import { listAllCards } from '../db/cards';
+import { listPeople } from '../db/people';
 import { listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
 import { addDays } from '../podcast/recordingSlots';
 import type { Card } from '../types';
@@ -71,17 +72,31 @@ function zoneLabel(iso: string): string {
   return asUtc - Math.floor(ms / 60000) * 60000 === 7200000 ? 'CEST' : 'CET';
 }
 
-const DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+const DAY = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'long', day: 'numeric' });
 
-/** `Tue, Dec 9` for a YYYY-MM-DD date. */
+/** `Tue, December 9` for a YYYY-MM-DD date. */
 export function dayLabel(date: string): string {
   return DAY.format(new Date(`${date}T12:00:00Z`));
+}
+
+/** `6:30 PM` for HH:MM. */
+export function clock12(time: string): string {
+  const [h, m] = time.split(':').map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/** The card's title without the date/guest suffix its Card title carries (", Wednesday 9 December", " with X"). */
+export function cleanTitle(title: string): string {
+  return title
+    .replace(/,?\s+(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\s+\d{1,2}\s+[A-Za-z]+\s*$/, '')
+    .replace(/\s+with\s+[^:|]+$/i, '')
+    .trim() || title;
 }
 
 /** The line the block expects for `event`. */
 export function eventLine(event: NewsletterEvent): string {
   const when = [dayLabel(event.date)];
-  if (event.time) when.push(`${event.time} ${event.startIso ? zoneLabel(event.startIso) : 'CET'}`);
+  if (event.time) when.push(`${clock12(event.time)} ${event.startIso ? zoneLabel(event.startIso) : 'CET'}`);
   when.push(event.typeLabel);
   const fields = [when.join(' · '), event.title.replace(/\|/g, '/'), event.link];
   if (event.guests.length) fields.push(`with ${event.guests.join(', ').replace(/\|/g, '/')}`);
@@ -94,16 +109,19 @@ function podcastLink(episode: PodcastEpisode): string {
 
 /** Public events from `from` to `to` (inclusive): the calendar's event Cards and podcast recordings. */
 export async function loadNewsletterEvents(client: DynamoDBDocumentClient, from: string, to: string): Promise<NewsletterEvent[]> {
-  const [entries, cards, episodes] = await Promise.all([
+  const [entries, cards, episodes, people] = await Promise.all([
     projectCalendarEntities(client, from, to),
     listAllCards(client),
     listPodcastEpisodes(client),
+    listPeople(client),
   ]);
+  const personName = new Map(people.map((person) => [person.id, person.name]));
   const cardById = new Map<string, Card>(cards.map((card) => [card.id, card]));
   const episodeById = new Map(episodes.map((episode) => [episode.id, episode]));
   const events: NewsletterEvent[] = [];
   for (const entry of entries) {
     if (!TYPE_LABEL[entry.kind] || entry.displayDuplicateOf) continue;
+    let kind = entry.kind;
     let title = entry.title;
     let guests: string[] = [];
     let luma: string | null = null;
@@ -112,8 +130,11 @@ export async function loadNewsletterEvents(client: DynamoDBDocumentClient, from:
       const card = cardById.get(entry.entity.id);
       if (!card || card.status !== 'active') continue;
       title = card.title || title;
-      guests = card.people || [];
+      guests = (card.people || []).map((person) => personName.get(person) || person);
       luma = await lumaUrlForEventCard(client, card);
+      if (entry.kind === 'webinar' && /office hours/i.test(`${card.title || ''} ${card.description || ''}`)) {
+        kind = 'office-hours';
+      }
     } else {
       const episode = episodeById.get(entry.entity.id);
       if (!episode || entry.kind !== 'podcast-recording') continue;
@@ -126,9 +147,9 @@ export async function loadNewsletterEvents(client: DynamoDBDocumentClient, from:
     const date = entry.startsAt ? berlinDateOf(entry.startsAt) : entry.date;
     events.push({
       key: entry.id,
-      kind: entry.kind,
-      typeLabel: TYPE_LABEL[entry.kind],
-      title,
+      kind,
+      typeLabel: TYPE_LABEL[kind],
+      title: cleanTitle(title),
       guests,
       date,
       time: entry.startsAt ? berlinTimeOf(entry.startsAt) : null,
@@ -163,7 +184,7 @@ function parseBlockLine(raw: string): BlockLine {
   const fields = raw.split('|').map((field) => field.trim());
   const when = fields[0] || '';
   const date = /\b([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})\b/.exec(when.replace(/^[A-Za-z]{3,9},?\s+/, ''));
-  const time = /\b(\d{1,2}):(\d{2})\b/.exec(when);
+  const time = /\b(\d{1,2}):(\d{2})\s*([AaPp][Mm])?/.exec(when);
   const month = date ? MONTHS.indexOf(date[1].toLowerCase()) : -1;
   return {
     raw,
@@ -172,7 +193,7 @@ function parseBlockLine(raw: string): BlockLine {
     url: fields[2] || '',
     month: month >= 0 ? month + 1 : null,
     day: date && month >= 0 ? Number(date[2]) : null,
-    time: time ? `${time[1].padStart(2, '0')}:${time[2]}` : null,
+    time: time ? `${String(time[3] ? (Number(time[1]) % 12) + (/p/i.test(time[3]) ? 12 : 0) : Number(time[1])).padStart(2, '0')}:${time[2]}` : null,
   };
 }
 
