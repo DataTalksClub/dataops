@@ -1209,8 +1209,9 @@
     width: 100%;
   }
 
-  .podcast-doc-tabs-bar .dk-tab {
-    min-height: var(--dk-size-control-lg);
+  .podcast-doc-tabs-bar .dk-tab,
+  [data-podcast-panel="internal"] .dk-tabs--sm .dk-tab {
+    min-height: var(--dk-size-touch);
   }
 
   .podcast-host-snapshot {
