@@ -4,6 +4,7 @@
  * slot's send Tasks; `report/send` replies in that thread and closes the Task;
  * a missing route is an error. All sponsors and addresses are synthetic.
  */
+import { decodeMimeBody } from './helpers/raw-mime';
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
@@ -128,7 +129,7 @@ describe("sponsor email route", () => {
     assert.match(raw, /^Cc: valeriia@datatalks\.club$/m);
     assert.match(raw, /^Subject: Re: Sponsorship document$/m);
     assert.match(raw, /^In-Reply-To: <last@mail\.example>$/m);
-    assert.match(raw, /Hi Sam/);
+    assert.match(decodeMimeBody(raw), /Hi Sam/);
     const task = (await getTask(client, byRef("send-performance-to-sponsor").id))!;
     assert.equal(task.status, "done");
     assert.match(task.comment || "", /Gmail message ID: msg-report/);

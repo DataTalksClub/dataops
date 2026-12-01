@@ -142,9 +142,13 @@ export function buildRawMimeEmail(input: {
       : []),
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset="UTF-8"',
-    'Content-Transfer-Encoding: 8bit',
+    'Content-Transfer-Encoding: base64',
   );
-  const message = `${headers.join('\r\n')}\r\n\r\n${String(input.body || '').replace(/\r?\n/g, '\r\n')}\r\n`;
+  // Wrap only the transfer encoding so Gmail receives the original plaintext
+  // line breaks, including paragraphs longer than the MIME line limit.
+  const body = `${input.body.replace(/\r?\n/g, '\r\n')}\r\n`;
+  const encodedBody = Buffer.from(body, 'utf8').toString('base64').match(/.{1,76}/g)!.join('\r\n');
+  const message = `${headers.join('\r\n')}\r\n\r\n${encodedBody}\r\n`;
   return Buffer.from(message, 'utf-8').toString('base64url');
 }
 

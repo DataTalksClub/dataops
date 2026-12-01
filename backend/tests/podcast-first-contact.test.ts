@@ -1,3 +1,4 @@
+import { decodeMimeBody } from './helpers/raw-mime';
 import { PutCommand } from '@aws-sdk/lib-dynamodb';
 import { TABLE_USERS } from '../src/db/tableNames';
 import { renderGuestFirstContact } from '../src/events/guestFirstContact';
@@ -156,6 +157,8 @@ Orin Vale`);
 
   it('sends through DataOps, records evidence, and replays without another provider send', async () => {
     const input = await invitation();
+    const preview = await staffReq('POST', '/api/podcast-first-contact/send', { ...input, preview: true });
+    assert.equal(preview.statusCode, 200, preview.body);
     let sends = 0;
     let mime = '';
     setSponsorDocEmailDepsForTests({ credential: 'synthetic-credential', fetchImpl: async (url, init) => {
@@ -172,7 +175,14 @@ Orin Vale`);
     assert.equal(sends, 1);
     assert.match(mime, /To: guest@example.test/);
     assert.match(mime, /^Cc: alexey@datatalks\.club$/m);
-    assert.match(mime, /Best regards,\r\nOrin Vale/);
+    assert.match(mime, /^Content-Type: text\/plain; charset="UTF-8"$/m);
+    assert.match(mime, /^Content-Transfer-Encoding: base64$/m);
+    const encodedLines = mime.split('\r\n\r\n')[1].trimEnd().split('\r\n');
+    assert.ok(encodedLines.length > 1);
+    assert.ok(encodedLines.every(line => /^[A-Za-z0-9+/=]{1,76}$/.test(line)));
+    const expectedBody = JSON.parse(preview.body).email.body;
+    assert.ok(expectedBody.split('\n').some((line: string) => line.length > 78));
+    assert.equal(decodeMimeBody(mime), `${expectedBody.replace(/\n/g, '\r\n')}\r\n`);
     const saved = (await getTaskConsistent(client, input.taskId))!;
     assert.equal(saved.podcastFirstContact!.state, 'sent');
     assert.equal(saved.podcastFirstContact!.delivery!.messageId, 'synthetic-message');
