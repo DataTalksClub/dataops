@@ -18,6 +18,22 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
     assert.ok(isAnonymousSponsorDocAsset('GET', '/src/surfaces/operations/podcast-interview-questions.js'));
   });
 
+  it('keeps older staff prep footers out of guest responses without dropping them on a guest save', () => {
+    const interview = 'Bring a real example.\n\nOn: Costs\n1. What changed?\n\nGuest answer.\n\nAnother paragraph.';
+    const footer = '\nInternal mapping: SOP 1 → Q1.\nMust-get: a measurement.\nApproved by host.';
+    const stored = { interviewQuestions: interview + footer };
+    assert.equal(speakerContentView('podcast', stored).interviewQuestions, interview);
+
+    const edited = sanitizeTemplateContent('podcast', {
+      interviewQuestions: interview + '\n\nAnother guest edit.',
+    }, stored, { includeInternal: false });
+    assert.equal(edited.interviewQuestions, interview + '\n\nAnother guest edit.' + footer);
+    assert.equal(speakerContentView('podcast', edited).interviewQuestions, interview + '\n\nAnother guest edit.');
+
+    const guestProse = interview + '\n\nInternal mapping: SOP 1 helps us.\n\nThis remains part of my answer.';
+    assert.equal(speakerContentView('podcast', { interviewQuestions: guestProse }).interviewQuestions, guestProse);
+  });
+
   it('strips the two leading intro editor notes while preserving the script and shared questions', () => {
     const script = 'Welcome to the show.\n\nToday we discuss production costs.\n';
     const questions = '1. How do you begin?\n\nGuest answer.\n\nMore detail.';

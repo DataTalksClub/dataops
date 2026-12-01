@@ -1336,6 +1336,12 @@ export function cleanPodcastIntroScript(script: string): string {
   return script.replace(/^\s*DRAFT(?:[ \t]*\(confirm against (?:guest )?bio\)[ \t]*|,[ \t]*confirm against (?:guest )?bio[ \t]*):\s*/i, '');
 }
 
+// Prep sometimes appended staff mapping notes to the shared questions field.
+// Recognize the complete trailing block so a guest's prose is kept intact.
+function podcastInterviewStaffFooter(questions: string): RegExpExecArray | null {
+  return /(?:^|\r?\n)Internal mapping: SOP \d+[^\r\n]*(?:\r?\n(?:Must-get:|Approved )[^\r\n]*)*\s*$/i.exec(questions);
+}
+
 export function sanitizeTemplateContent(
   key: SponsorDocTemplateKey,
   raw: Record<string, unknown>,
@@ -1379,7 +1385,16 @@ export function sanitizeTemplateContent(
           next[field.key] = trimmed;
         } else {
           const text = key === 'podcast' && field.key === 'introScript' ? cleanPodcastIntroScript(str) : str;
-          next[field.key] = text.slice(0, 20000);
+          const staffFooter = key === 'podcast' && field.key === 'interviewQuestions' && options.includeInternal === false
+            ? podcastInterviewStaffFooter(existing?.interviewQuestions || '')?.[0]
+            : undefined;
+          if (staffFooter) {
+            const separator = staffFooter.startsWith('\n') || staffFooter.startsWith('\r\n') ? '' : '\n';
+            const suffix = separator + staffFooter;
+            next[field.key] = text.slice(0, Math.max(0, 20000 - suffix.length)) + suffix;
+          } else {
+            next[field.key] = text.slice(0, 20000);
+          }
         }
       }
     }
@@ -1396,7 +1411,12 @@ export function speakerContentView(key: SponsorDocTemplateKey, content: Record<s
   const publicKeys = new Set(SPONSOR_DOC_TEMPLATES[key].sections
     .filter((section) => !section.internal)
     .flatMap((section) => section.fields.map((field) => field.key)));
-  return Object.fromEntries(Object.entries(content || {}).filter(([k]) => publicKeys.has(k)));
+  const shared = Object.fromEntries(Object.entries(content || {}).filter(([k]) => publicKeys.has(k)));
+  if (key === 'podcast' && shared.interviewQuestions) {
+    const staffFooter = podcastInterviewStaffFooter(shared.interviewQuestions);
+    if (staffFooter) shared.interviewQuestions = shared.interviewQuestions.slice(0, staffFooter.index);
+  }
+  return shared;
 }
 
 export class SponsorDocValidationError extends Error {
