@@ -66,9 +66,10 @@ export function renderTaskContext(task, view, deps) {
     context.append(cardRow);
   }
 
-  // Work outside a Card names its sponsor relationship or tuition agreement.
+  // Work outside a Card names its sponsor relationship, tuition agreement or plan.
   if (task.subject?.href) {
-    const type = task.subject.type === "tuition-agreement" ? "Tuition agreement"
+    const type = task.subject.type === "plan" ? "Plan"
+      : task.subject.type === "tuition-agreement" ? "Tuition agreement"
       : task.subject.type === "sponsor-company" ? "Sponsor"
       : task.subject.type === "sponsor-person" ? "Person"
       : "Sponsor deal";

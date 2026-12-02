@@ -51,13 +51,6 @@
   min-width: 0;
 }
 
-.mkt-section-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--dk-space-2);
-}
-
 .mkt-table-wrap {
   overflow-x: auto;
 }
@@ -166,20 +159,12 @@
   gap: var(--dk-space-1);
 }
 
-.mkt-legend__dot,
-.mkt-legend__marker {
+.mkt-legend__dot {
   display: inline-block;
   width: 10px;
   height: 10px;
   border-radius: var(--dk-radius-full);
-}
-
-.mkt-legend__dot {
   background: var(--dk-accent-default);
-}
-
-.mkt-legend__marker {
-  background: var(--dk-success-text);
 }
 
 .mkt-legend__line {
@@ -242,17 +227,6 @@
   fill: var(--dk-warning-text);
 }
 
-.mkt-chart__marker-line {
-  stroke: var(--dk-success-text);
-  stroke-opacity: 0.5;
-  stroke-width: 1;
-  stroke-dasharray: 2 2;
-}
-
-.mkt-chart__marker-dot {
-  fill: var(--dk-success-text);
-}
-
 .mkt-chart__hit {
   fill: transparent;
 }
@@ -275,8 +249,7 @@
   pointer-events: none;
 }
 
-.mkt-notes-list,
-.mkt-links-list {
+.mkt-notes-list {
   display: grid;
   gap: var(--dk-space-2);
   margin: 0;
@@ -284,18 +257,13 @@
   list-style: none;
 }
 
-.mkt-note-item,
-.mkt-decision-item {
+.mkt-note-item {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--dk-space-2);
   padding: var(--dk-space-2) 0;
   border-bottom: 1px solid var(--dk-border-default);
-}
-
-.mkt-decision-item {
-  justify-content: space-between;
 }
 
 .mkt-inline-form {
@@ -307,34 +275,6 @@
 
 .mkt-inline-form__grow {
   flex: 1 1 220px;
-}
-
-.mkt-dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--dk-space-3);
-  margin: 0;
-}
-
-.mkt-dl dt {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  margin-bottom: var(--dk-space-1);
-}
-
-.mkt-dl dd {
-  margin: 0;
-}
-
-.mkt-pre {
-  margin: 0;
-  padding: var(--dk-space-3);
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted);
-  white-space: pre-wrap;
-  font-family: inherit;
-  font-size: var(--dk-text-sm);
 }
 
 .mkt-dialog-form {
@@ -359,13 +299,4 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--dk-space-2);
-}
-
-.mkt-utm-result {
-  margin: 0;
-  padding: var(--dk-space-2) var(--dk-space-3);
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted);
-  overflow-x: auto;
 }

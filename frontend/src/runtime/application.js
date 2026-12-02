@@ -34,8 +34,8 @@ import { createWorkDetailSurface } from "../surfaces/work-detail/index.js";
 import { createKnowledgeSurface } from "../surfaces/knowledge/index.js";
 import { createDocumentEditor } from "../surfaces/document-editor/index.js";
 import { createPodcastSurface } from "../surfaces/podcast/index.js";
-import { createMetricsSurface } from "../surfaces/marketing/metrics-surface.js";
-import { createPlansSurface } from "../surfaces/marketing/plans-surface.js";
+import { createMetricsSurface } from "../surfaces/metrics/metrics-surface.js";
+import { createPlansSurface } from "../surfaces/plans/plans-surface.js";
 import { createPromotionSurface } from "../surfaces/promotion.js";
 import { createInboxSurface } from "../surfaces/inbox.js";
 import { createOperatingModelSurface } from "../surfaces/operating-model.js";
@@ -583,7 +583,7 @@ podcastSurface = createPodcastSurface({
   setRouteTitle,
 });
 
-const marketingSurfaceContext = {
+const plansMetricsSurfaceContext = {
   documentList,
   getActiveWorkspaceRoute,
   navigateCanonicalWorkspace,
@@ -592,8 +592,8 @@ const marketingSurfaceContext = {
   todayIsoDate,
   workApiUrl,
 };
-plansSurface = createPlansSurface(marketingSurfaceContext);
-metricsSurface = createMetricsSurface(marketingSurfaceContext);
+plansSurface = createPlansSurface(plansMetricsSurfaceContext);
+metricsSurface = createMetricsSurface(plansMetricsSurfaceContext);
 
 promotionSurface = createPromotionSurface({
   documentList,

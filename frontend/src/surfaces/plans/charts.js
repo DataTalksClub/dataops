@@ -78,9 +78,9 @@ export function sparklineSvg(snapshots, goal) {
 
 /**
  * Full inline SVG chart for the Goal detail page: series line, baseline,
- * target line, and published step markers.
+ * and target line.
  */
-export function goalChartMarkup(snapshots, goal, publishedSteps = []) {
+export function goalChartMarkup(snapshots, goal) {
   const points = sortedSnapshots(snapshots);
   if (!points.length) {
     return html`<div class="mkt-empty">No snapshots recorded for this series yet.</div>`;
@@ -130,23 +130,6 @@ export function goalChartMarkup(snapshots, goal, publishedSteps = []) {
 
   const polyPoints = points.map((p, i) => `${xFor(i).toFixed(1)},${yFor(Number(p.value)).toFixed(1)}`).join(" ");
 
-  // Publish markers for steps whose publishedAt/publishDate falls within the chart dates.
-  const firstDate = String(points[0].periodEnd).slice(0, 10);
-  const lastDate = String(points[points.length - 1].periodEnd).slice(0, 10);
-  const stepMarkers = (publishedSteps || [])
-    .map((step) => {
-      const pubDate = String(step.publishedAt || step.publishDate || "").slice(0, 10);
-      if (!pubDate || pubDate < firstDate || pubDate > lastDate) return "";
-      const idx = points.findIndex((p) => String(p.periodEnd).slice(0, 10) >= pubDate);
-      const x = xFor(idx >= 0 ? idx : points.length - 1);
-      const hover = `Published: ${step.title || step.id} (${pubDate})`;
-      return html`<g class="mkt-chart__marker" data-mkt-hover="${escapeHtml(hover)}">
-        <line class="mkt-chart__marker-line" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${top}" y2="${top + plotH}"/>
-        <circle class="mkt-chart__marker-dot" cx="${x.toFixed(1)}" cy="${top + 6}" r="3.5"><title>${escapeHtml(hover)}</title></circle>
-      </g>`;
-    })
-    .join("");
-
   const marks = points
     .map((p, i) => {
       const cx = xFor(i);
@@ -174,10 +157,9 @@ export function goalChartMarkup(snapshots, goal, publishedSteps = []) {
         ? html`<span class="mkt-legend"><span class="mkt-legend__line mkt-legend__line--baseline"></span>
             Baseline (${escapeHtml(formatNumber(baselineVal, unit))})</span>`
         : ""}
-      ${stepMarkers ? html`<span class="mkt-legend"><span class="mkt-legend__marker"></span>Step published</span>` : ""}
     </figcaption>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(goal?.title || "Goal")} trend chart">
-      ${grid}${baselineLine}${targetLine}${stepMarkers}
+      ${grid}${baselineLine}${targetLine}
       ${points.length > 1 ? html`<polyline class="mkt-chart__line" points="${polyPoints}"/>` : ""}
       ${marks}
     </svg>

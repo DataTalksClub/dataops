@@ -109,8 +109,6 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   "/plans": { view: "plans", tasksSection: "queue", params: [] },
   "/plans/:planId": { view: "plans", tasksSection: "queue", params: [] },
   "/plans/:planId/goals/:goalRef": { view: "plans", tasksSection: "queue", params: [] },
-  // Steps go away with the plan rework; until then they live under Plans.
-  "/plans/steps/:stepId": { view: "plans", tasksSection: "queue", params: [] },
   "/metrics": { view: "metrics", tasksSection: "queue", params: [] },
   // The Content queue: Schedule as an agenda, ?view=month for Month, and
   // ?view=review for the approval feed. Not a /content/review path: the

@@ -50,7 +50,7 @@ describe('one canonical frontend', () => {
 
   it('serves the app shell for the Marketing pages, including the bare /content', () => {
     const shell = serveCanonicalFrontend({ httpMethod: 'GET', path: '/' });
-    for (const requestPath of ['/plans', '/plans/academy', '/plans/academy/goals/nonbrand', '/plans/steps/s-1', '/metrics', '/content']) {
+    for (const requestPath of ['/plans', '/plans/academy', '/plans/academy/goals/nonbrand', '/metrics', '/content']) {
       const response = serveCanonicalFrontend({ httpMethod: 'GET', path: requestPath });
       assert.strictEqual(response?.statusCode, 200, requestPath);
       assert.strictEqual(response?.body, shell?.body, requestPath);

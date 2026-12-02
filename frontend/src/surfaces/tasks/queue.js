@@ -688,16 +688,17 @@ export function createTaskQueue(context) {
   // hand-made ad hoc work. The column heading already says where, so a card
   // cell carries the card's name, not "Card · name".
   function taskOrigin(task, cardsById) {
-    // Work outside a Card opens its sponsor relationship or tuition agreement.
+    // Work outside a Card opens its sponsor relationship, tuition agreement or plan.
     if (task.subject?.href) {
-      const type = task.subject.type === "tuition-agreement" ? "Tuition agreement"
+      const type = task.subject.type === "plan" ? "Plan"
+        : task.subject.type === "tuition-agreement" ? "Tuition agreement"
         : task.subject.type === "sponsor-company" ? "Sponsor"
         : task.subject.type === "sponsor-person" ? "Person"
         : "Sponsor deal";
       const label = task.subject.label || type;
       return {
         label,
-        kind: task.subject.type === "tuition-agreement" ? "tuition" : "sponsor",
+        kind: task.subject.type === "tuition-agreement" ? "tuition" : task.subject.type === "plan" ? "plan" : "sponsor",
         icon: task.subject.type === "tuition-agreement" ? "receipt" : "megaphone",
         type,
         title: `${label} · ${type}`,

@@ -79,7 +79,6 @@ describe("canonical workspace routing", () => {
       "/plans",
       "/plans/:planId",
       "/plans/:planId/goals/:goalRef",
-      "/plans/steps/:stepId",
       "/metrics",
       "/content",
       "/processes",

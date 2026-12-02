@@ -57,13 +57,11 @@ const GOAL_BADGE_TONE = {
   "no-data": "",
 };
 
-const STEP_BADGE_TONE = {
-  planned: "",
-  scheduled: "dk-badge--info",
-  "in-progress": "dk-badge--warning",
-  published: "dk-badge--success",
+const TASK_BADGE_TONE = {
+  todo: "",
+  waiting: "dk-badge--warning",
   done: "dk-badge--success",
-  dropped: "dk-badge--danger",
+  skipped: "dk-badge--info",
 };
 
 const PLAN_BADGE_TONE = {
@@ -76,8 +74,8 @@ const PLAN_BADGE_TONE = {
 export function statusBadge(status, kind = "goal") {
   const value = String(status || "no-data");
   const map =
-    kind === "step"
-      ? STEP_BADGE_TONE
+    kind === "task"
+      ? TASK_BADGE_TONE
       : kind === "plan"
         ? PLAN_BADGE_TONE
         : GOAL_BADGE_TONE;
@@ -86,11 +84,11 @@ export function statusBadge(status, kind = "goal") {
   return html`<span class="dk-badge ${tone}">${escapeHtml(label)}</span>`;
 }
 
-// Marketing reads use collection { items } envelopes and bare detail records.
+// Plan and metrics reads use collection { items } envelopes and bare detail
+// records; the Tasks list uses { tasks }.
 export const normalizePlansPayload = (payload) => payload.items;
 export const normalizePlanPayload = (payload) => payload;
-export const normalizeStepsPayload = (payload) => payload.items;
-export const normalizeStepPayload = (payload) => payload;
+export const normalizeTasksPayload = (payload) => payload.tasks;
 export const normalizeGoalPayload = (payload) => ({
   goal: payload, snapshots: payload.snapshots,
 });

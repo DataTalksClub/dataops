@@ -5,11 +5,11 @@ import { describe, test } from "node:test";
 
 import { parseWorkspaceLocation, WORKSPACE_PATH_BY_VIEW, WORKSPACE_ROUTE_DEFINITIONS } from "../src/core/workspace.js";
 import { SELF_LOADING_VIEWS } from "../src/shell/startup-orchestration.js";
-import { goalChartMarkup, sparklineSvg } from "../src/surfaces/marketing/charts.js";
-import { goalDetailMarkup, stepDetailMarkup } from "../src/surfaces/marketing/detail.js";
-import { createMetricsSurface } from "../src/surfaces/marketing/metrics-surface.js";
-import { createPlansSurface } from "../src/surfaces/marketing/plans-surface.js";
-import { filterStepsByTab, planDetailMarkup, planListMarkup } from "../src/surfaces/marketing/plans.js";
+import { goalChartMarkup, sparklineSvg } from "../src/surfaces/plans/charts.js";
+import { goalDetailMarkup } from "../src/surfaces/plans/goal.js";
+import { createMetricsSurface } from "../src/surfaces/metrics/metrics-surface.js";
+import { createPlansSurface } from "../src/surfaces/plans/plans-surface.js";
+import { planDetailMarkup, planListMarkup } from "../src/surfaces/plans/plans.js";
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
 
 function surfaceHarness(request, route, today = "2026-11-25", create = createPlansSurface) {
@@ -36,7 +36,7 @@ function surfaceHarness(request, route, today = "2026-11-25", create = createPla
   return { root, titles, navigations, surface };
 }
 
-describe("marketing navigation and routes", () => {
+describe("plans and metrics navigation and routes", () => {
   test("index.html places Marketing nav group between Operations and Knowledge with Plans, Content queue and Metrics", () => {
     const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
     const opsIdx = html.indexOf('<h2 class="dk-nav-group__label">Operations</h2>');
@@ -66,7 +66,6 @@ describe("marketing navigation and routes", () => {
       "/plans",
       "/plans/:planId",
       "/plans/:planId/goals/:goalRef",
-      "/plans/steps/:stepId",
     ]) {
       assert.equal(WORKSPACE_ROUTE_DEFINITIONS[pattern]?.view, "plans");
     }
@@ -79,9 +78,7 @@ describe("marketing navigation and routes", () => {
     assert.equal(goalRoute.params.get("planId"), "academy-visibility");
     assert.equal(goalRoute.params.get("goalRef"), "nonbrand-impressions");
 
-    const stepRoute = parseWorkspaceLocation("/plans/steps/s-1a2b3c4d");
-    assert.equal(stepRoute.view, "plans");
-    assert.equal(stepRoute.params.get("stepId"), "s-1a2b3c4d");
+    assert.equal(WORKSPACE_ROUTE_DEFINITIONS["/plans/steps/:stepId"], undefined);
   });
 
   test("the old Marketing and Promotion addresses are gone, not redirected", () => {
@@ -102,15 +99,9 @@ const goal = {
   baseline: { value: 20, date: "2026-11-01", note: "GSC export" },
   target: { value: 100, date: "2027-02-28" }, window: "week",
 };
-const step = {
-  id: "s-12345678", planId: "academy", title: "Refresh guide", version: 4,
-  kind: "refresh", size: "S", status: "planned", ownerId: "orin", goalRefs: ["nonbrand"],
-  targetUrl: "https://datatalks.club/academy/", targetType: "refresh",
-  primaryKeyword: "free data engineering courses", doneCriteria: "Indexed", brief: "Add internal links",
-};
 const plan = {
   id: "academy", title: "Academy Visibility", status: "active", version: 7,
-  ownerId: "marketer", goals: [goal], steps: [step], notesLog: [],
+  ownerId: "marketer", goals: [goal], notesLog: [],
 };
 const page = (root) => root.children[0].children[0].innerHTML;
 
@@ -128,153 +119,110 @@ async function submit(root, selector, data) {
   } finally { globalThis.FormData = original; }
 }
 
-describe("marketing API contract and rendering", () => {
-  test("plan list is uncluttered and shows API goals and snapshot age", () => {
+const planTask = {
+  id: "task-1", description: "Refresh the free courses page", date: "2026-12-02",
+  status: "todo", assigneeId: "marketer", subject: { type: "plan", id: "academy" },
+};
+
+describe("plans and metrics API contract and rendering", () => {
+  test("plan list is uncluttered and shows API goals and snapshot age", async () => {
     const markup = planListMarkup([plan], "2026-11-25");
     assert.match(markup, /Academy Visibility/);
     assert.match(markup, /<h1 class="dk-page-header__title">Plans<\/h1>/);
-    assert.doesNotMatch(markup, /dk-tabs|Weekly review|Sites &amp; links/);
+    assert.doesNotMatch(markup, /dk-tabs|Weekly review|Due this week/);
     assert.match(markup, /href="\/plans\/academy"/);
     assert.match(markup, /<span title="marketer">Unknown user<\/span>/);
     assert.match(markup, /3 days old/);
     assert.match(markup, /at risk/);
-    assert.match(planListMarkup([]), /No marketing plans yet/);
+    assert.match(planListMarkup([]), /No plans yet/);
     assert.match(planListMarkup([], "2026-11-25", "Unavailable"), /Unavailable/);
-  });
 
-  test("plan list counts the current ISO week's steps through one collection read", async () => {
     const calls = [];
-    const otherPlan = { ...plan, id: "authority", title: "Authority" };
     const h = surfaceHarness(async (url) => {
       calls.push(url);
       if (url === "/api/team-members") return { teamMembers: [{ id: "marketer", name: "Mara Marketer", active: true }] };
-      if (url === "/api/marketing/plans") return { items: [plan, { ...otherPlan, ownerId: "59fb73a3-7436-4c1e" }] };
-      assert.equal(url, "/api/marketing/steps?week=2026-W48");
-      return { items: [
-        { ...step, publishDate: "2026-11-23" },
-        { ...step, id: "s-87654321", publishDate: "2026-11-29" },
-      ] };
+      assert.equal(url, "/api/plans");
+      return { items: [plan] };
     }, route("/plans"));
     await h.surface.renderPlansSurface();
-    assert.deepEqual(calls, ["/api/team-members", "/api/marketing/plans", "/api/marketing/steps?week=2026-W48"]);
-    const rows = page(h.root).match(/<tr>[\s\S]*?<\/tr>/g);
-    assert.match(rows[1], /Academy Visibility[\s\S]*class="mkt-num">2<\/td>/);
-    assert.match(rows[2], /Authority[\s\S]*class="mkt-num">0<\/td>/);
-    // Owner ids resolve to team member names; unknown ids never show the raw UUID.
-    assert.match(rows[1], /<td>Mara Marketer<\/td>/);
-    assert.match(rows[2], /<span title="59fb73a3-7436-4c1e">Unknown user<\/span>/);
-    assert.doesNotMatch(rows[2], /<td>59fb73a3/);
+    assert.deepEqual(calls, ["/api/team-members", "/api/plans"]);
+    assert.match(page(h.root), /<td>Mara Marketer<\/td>/);
     assert.deepEqual(h.titles, ["Plans"]);
   });
 
-  test("plan list uses the ISO week year around New Year", async () => {
-    const calls = [];
-    const h = surfaceHarness(async (url) => {
-      calls.push(url);
-      return { items: url === "/api/marketing/plans" ? [plan] : [] };
-    }, route("/plans"), "2027-01-01");
-    await h.surface.renderPlansSurface();
-    assert.deepEqual(calls, ["/api/team-members", "/api/marketing/plans", "/api/marketing/steps?week=2026-W53"]);
-  });
-
-  test("failed step counts keep plans visible, show unknown and can be retried", async () => {
-    let failed = true;
-    const h = surfaceHarness(async (url) => {
-      if (url === "/api/marketing/plans") return { items: [plan] };
-      if (failed) throw new Error("Step service unavailable");
-      return { items: [{ ...step, publishDate: "2026-11-25" }] };
-    }, route("/plans"));
-    await h.surface.renderPlansSurface();
-    assert.match(page(h.root), /Academy Visibility/);
-    assert.match(page(h.root), /Due this week is unavailable\. Step service unavailable/);
-    assert.match(page(h.root), /class="mkt-num">–<\/td>/);
-    assert.doesNotMatch(page(h.root), /class="mkt-num">0<\/td>/);
-    assert.match(page(h.root), /data-mkt-retry/);
-    failed = false;
-    await h.root.children[0].dispatch("click", {
-      target: { closest: (selector) => selector === "[data-mkt-retry]" ? {} : null },
-    });
-    await nextTicks();
-    assert.doesNotMatch(page(h.root), /Due this week is unavailable/);
-    assert.match(page(h.root), /class="mkt-num">1<\/td>/);
-  });
-
-  test("ISO week and month snapshots render real chart points and tables", () => {
+  test("ISO week snapshots render real chart points and tables, with no step markers", () => {
     assert.match(sparklineSvg(snapshots, goal), /mkt-sparkline__line/);
-    const chart = goalChartMarkup(snapshots, goal, [{ ...step, publishedAt: "2026-11-18" }]);
+    const chart = goalChartMarkup(snapshots, goal);
     assert.match(chart, /mkt-chart__baseline/);
     assert.match(chart, /mkt-chart__target/);
-    assert.match(chart, /mkt-chart__marker/);
+    assert.doesNotMatch(chart, /mkt-chart__marker|Step published/);
     assert.match(chart, /11-22/);
     assert.doesNotMatch(chart, /NaN/);
-    assert.match(goalChartMarkup([{ period: "2026-11", value: 20 }], goal), /11-30/);
     assert.match(goalDetailMarkup(plan, goal, snapshots), /2026-11-16 – 2026-11-22/);
     assert.match(goalDetailMarkup(plan, goal, snapshots), /provisional/);
-    assert.match(planDetailMarkup(plan, [step]), /mkt-sparkline__line/);
-    assert.match(planDetailMarkup(plan, [step]), /Refresh guide/);
     assert.match(goalChartMarkup([], goal), /No snapshots/);
-    assert.equal(filterStepsByTab([step], "planned").length, 1);
-    assert.equal(filterStepsByTab([step], "published").length, 0);
   });
 
-  test("step brief and scheduling support card, task, link and existing social rows", () => {
-    const markup = stepDetailMarkup(step, plan);
-    for (const field of ["free data engineering courses", "Indexed", "Add internal links", "linkCardId", "publishTaskId", "template", "assignee"]) {
-      assert.ok(markup.includes(field), field);
-    }
-    assert.match(stepDetailMarkup({ ...step, kind: "social" }, plan), /name="campaignRowId" required/);
-    assert.match(stepDetailMarkup({ ...step, kind: "technical" }, plan), /data-mkt-live-form/);
+  test("plan detail keeps goals and notes and lists the plan's Tasks as Work, without steps", () => {
+    const markup = planDetailMarkup(plan, [planTask, { ...planTask, id: "task-0", status: "done", description: "Done earlier", date: "2026-11-01" }], new Map(), new Map([["marketer", "Mara"]]), "", "2026-12-02");
+    assert.match(markup, /mkt-sparkline__line/);
+    assert.match(markup, /<h2 id="mkt-work-heading"[^>]*>Work<\/h2>/);
+    assert.match(markup, /href="\/tasks\?taskId=task-1"/);
+    assert.ok(markup.indexOf("Refresh the free courses page") < markup.indexOf("Done earlier"), "open work first");
+    assert.match(markup, /data-mkt-add-task-form/);
+    assert.match(markup, /Add task/);
+    assert.match(markup, /Notes Log/);
+    assert.doesNotMatch(markup, /Steps|Add step|data-mkt-step-tab|plans\/steps/);
+    assert.match(planDetailMarkup(plan, []), /No tasks for this plan yet/);
+    assert.match(planDetailMarkup(plan, [], new Map(), new Map(), "Tasks unavailable"), /Tasks unavailable/);
   });
 
-  test("reads canonical collection and bare detail envelopes on every route", async () => {
+  test("reads /api/plans, the plan's Tasks by subject and goal series from /api/metrics", async () => {
     const cases = [
       [route("/plans"), "Academy Visibility"],
-      [route("/plans/academy", { planId: "academy" }), "mkt-sparkline__line"],
+      [route("/plans/academy", { planId: "academy" }), "Refresh the free courses page"],
       [route("/plans/academy/goals/nonbrand", { planId: "academy", goalRef: "nonbrand" }), "mkt-chart__line"],
-      [route("/plans/steps/s-12345678", { stepId: step.id }), "Indexed"],
     ];
     for (const [activeRoute, expected] of cases) {
       const calls = [];
       const { root, surface } = surfaceHarness(async (url) => {
         calls.push(url);
-        if (url === "/api/marketing/plans") return { items: [plan] };
+        if (url === "/api/team-members") return { teamMembers: [] };
+        if (url === "/api/plans") return { items: [plan] };
+        if (url.startsWith("/api/tasks?")) return { tasks: [planTask] };
         if (url.includes("/goals/")) return { ...goal, planId: plan.id, version: plan.version };
-        if (url.startsWith("/api/marketing/steps/")) return step;
-        if (url.startsWith("/api/marketing/steps?")) return { items: [step] };
         return plan;
       }, activeRoute);
       await surface.renderPlansSurface();
       assert.ok(page(root).includes(expected), activeRoute.path);
-      assert.ok(!calls.some((url) => url.startsWith("/api/marketing/review")), activeRoute.path);
+      assert.ok(calls.every((url) => !url.includes("/api/marketing")), activeRoute.path);
+      if (activeRoute.path === "/plans/academy") assert.ok(calls.includes("/api/tasks?subjectType=plan&subjectId=academy"));
     }
   });
 
-  test("plan and step writes send current versions and all schedule options", async () => {
+  test("Add task creates an ad-hoc Task with the plan as subject; notes send the plan version", async () => {
     const writes = [];
     const request = async (url, options) => {
       if (options?.method) { writes.push([url, JSON.parse(options.body)]); return {}; }
-      return url.includes("/steps/") ? step : plan;
+      if (url.startsWith("/api/tasks?")) return { tasks: [] };
+      if (url === "/api/team-members") return { teamMembers: [] };
+      return plan;
     };
     const h = surfaceHarness(request, route("/plans/academy", { planId: plan.id }));
     await h.surface.renderPlansSurface();
     await submit(h.root, "[data-mkt-note-form]", { text: "Checked GSC", ref: "review" });
-    await submit(h.root, "[data-mkt-add-step-form]", { title: "Refresh", kind: "refresh", targetType: "refresh", doneCriteria: "Indexed" });
+    await submit(h.root, "[data-mkt-add-task-form]", { description: "Write the vs article", date: "2026-12-09" });
+    assert.equal(writes[0][0], "/api/plans/academy/notes");
     assert.equal(writes[0][1].version, 7);
-    assert.equal(writes[1][1].version, 7);
-    assert.equal(writes[1][1].targetType, "refresh");
-    const h2 = surfaceHarness(request, route("/plans/steps/s-12345678", { stepId: step.id }));
-    await h2.surface.renderPlansSurface();
-    await submit(h2.root, "[data-mkt-schedule-form]", { publishDate: "2026-12-04", mode: "link", linkCardId: "card-1", publishTaskId: "task-1" });
-    await submit(h2.root, "[data-mkt-live-form]", { date: "2026-12-04", url: step.targetUrl });
-    await submit(h2.root, "[data-mkt-drop-form]", { reason: "Reprioritized" });
-    assert.deepEqual(writes[2][1], { version: 4, publishDate: "2026-12-04", mode: "link", linkCardId: "card-1", publishTaskId: "task-1" });
-    assert.equal(writes[3][1].version, 4);
-    assert.equal(writes[4][1].version, 4);
+    assert.deepEqual(writes[1], ["/api/tasks", {
+      description: "Write the vs article", date: "2026-12-09", subject: { type: "plan", id: "academy" },
+    }]);
   });
 
   test("failed writes preserve the form and display an actionable error", async () => {
-    const h = surfaceHarness(async (_, options) => {
+    const h = surfaceHarness(async (url, options) => {
       if (options?.method) throw new Error("Record changed; reload and retry with version");
+      if (url.startsWith("/api/tasks?")) return { tasks: [] };
       return plan;
     }, route("/plans/academy", { planId: plan.id }));
     await h.surface.renderPlansSurface();
@@ -287,7 +235,7 @@ describe("marketing API contract and rendering", () => {
   test("API errors render retry states and navigation uses the shell", async () => {
     const h = surfaceHarness(async () => { const error = new Error("Not found"); error.status = 404; throw error; }, route("/plans"));
     await h.surface.renderPlansSurface();
-    assert.match(page(h.root), /Marketing API is not available yet/);
+    assert.match(page(h.root), /Not found \(404\)/);
     let prevented = false;
     await h.root.children[0].dispatch("click", {
       button: 0, preventDefault() { prevented = true; },
@@ -297,188 +245,23 @@ describe("marketing API contract and rendering", () => {
     assert.deepEqual(h.navigations, ["/plans/academy"]);
   });
 
-  test("site metrics and backlink audit route renders authority without mixing providers and sorts link buckets", async () => {
-    const writes = [];
-    const sitesPayload = {
-      ahrefsConfigured: false,
-      items: [
-        {
-          domain: "example.org",
-          label: "Main site",
-          version: 1,
-          authority: [
-            {
-              metricKey: "domain_rating",
-              source: "ahrefs-free",
-              provider: "ahrefs",
-              metricVersion: "unexposed",
-              unit: "score",
-              delta: 2,
-              latest: {
-                value: 57,
-                unit: "score",
-                source: "ahrefs-free",
-                period: "2026-11-26",
-                observedAt: "2026-11-26T10:00:00Z",
-                metricVersion: "unexposed",
-                evidenceUrl: "https://ahrefs.com/website-authority-checker/?input=example.org",
-              },
-            },
-          ],
-        },
-        {
-          domain: "sub.example.org",
-          label: "Secondary site",
-          version: 1,
-          authority: [],
-        },
-      ],
-    };
-    const backlinksPayload = {
-      items: [
-        {
-          id: "bl-1",
-          sourceUrl: "https://partner.example/a",
-          targetUrl: "https://example.org/",
-          outreachState: "alexey_sent",
-          owner: "alexey",
-          version: 1,
-          latestCheck: {
-            checkedAt: "2026-11-26T12:00:00Z",
-            bucket: "added_follow",
-            httpStatus: 200,
-            finalUrl: "https://partner.example/a",
-            matchedHref: "https://example.org/",
-            matchedRel: [],
-            matchCount: 1,
-            reason: "Link present (follow)",
-          },
-        },
-        {
-          id: "bl-2",
-          sourceUrl: "https://partner.example/b",
-          targetUrl: "https://example.org/",
-          outreachState: "orin_sent",
-          owner: "orin",
-          version: 1,
-          latestCheck: {
-            checkedAt: "2026-11-26T12:00:00Z",
-            bucket: "unavailable",
-            httpStatus: 403,
-            finalUrl: "https://partner.example/b",
-            matchedHref: null,
-            matchedRel: [],
-            matchCount: 0,
-            reason: "HTTP 403",
-          },
-        },
-      ],
-      summary: { total: 3, added_follow: 1, added_qualified: 1, absent: 0, unavailable: 1, unchecked: 0 },
-      groups: {
-        added_follow: [
-          {
-            id: "bl-1",
-            sourceUrl: "https://partner.example/a",
-            targetUrl: "https://example.org/",
-            outreachState: "alexey_sent",
-            owner: "alexey",
-            version: 1,
-            latestCheck: {
-              checkedAt: "2026-11-26T12:00:00Z",
-              bucket: "added_follow",
-              httpStatus: 200,
-              finalUrl: "https://partner.example/a",
-              matchedHref: "https://example.org/",
-              matchedRel: [],
-              matchCount: 1,
-              reason: "Link present (follow)",
-            },
-          },
-        ],
-        added_qualified: [
-          {
-            id: "bl-3",
-            sourceUrl: "https://staging.example.org/post",
-            targetUrl: "https://example.org/",
-            outreachState: "reciprocal_link",
-            version: 1,
-            latestCheck: {
-              checkedAt: "2026-11-26T12:00:00Z",
-              bucket: "added_qualified",
-              httpStatus: 200,
-              finalUrl: "https://staging.example.org/post",
-              matchedHref: "https://example.org/",
-              matchedRel: [],
-              matchCount: 1,
-              pageNofollow: true,
-              pageNoindex: true,
-              pageRobotsDirectives: ["meta:noindex", "meta:nofollow"],
-              reason: "Link present (page robots meta nofollow; page noindex)",
-            },
-          },
-        ],
-        absent: [],
-        unavailable: [
-          {
-            id: "bl-2",
-            sourceUrl: "https://partner.example/b",
-            targetUrl: "https://example.org/",
-            outreachState: "orin_sent",
-            owner: "orin",
-            version: 1,
-            latestCheck: {
-              checkedAt: "2026-11-26T12:00:00Z",
-              bucket: "unavailable",
-              httpStatus: 403,
-              finalUrl: "https://partner.example/b",
-              matchedHref: null,
-              matchedRel: [],
-              matchCount: 0,
-              reason: "HTTP 403",
-            },
-          },
-        ],
-        unchecked: [],
-      },
-    };
-    const h = surfaceHarness(async (url, options) => {
-      if (options?.method) {
-        writes.push([url, options.method, options.body ? JSON.parse(options.body) : null]);
-        return {};
-      }
-      if (url === "/api/marketing/sites") return sitesPayload;
-      if (url === "/api/marketing/backlinks") return backlinksPayload;
-      return {};
+  test("the Metrics page is a placeholder over the latest snapshot per series", async () => {
+    const calls = [];
+    const h = surfaceHarness(async (url) => {
+      calls.push(url);
+      return { items: [
+        { metricKey: "gsc_nonbrand_clicks", scope: "site", source: "gsc", period: "2026-W46", value: 10, unit: "count" },
+        { metricKey: "gsc_nonbrand_clicks", scope: "site", source: "gsc", period: "2026-W47", value: 12, unit: "count" },
+      ] };
     }, route("/metrics"), "2026-11-25", createMetricsSurface);
     await h.surface.renderMetricsSurface();
-    const htmlOut = page(h.root);
+    assert.deepEqual(calls, ["/api/metrics?from=2026-05-27"]);
+    const markup = page(h.root);
+    assert.match(markup, /Overview coming/);
+    assert.match(markup, /gsc_nonbrand_clicks/);
+    assert.equal((markup.match(/<tr>/g) || []).length, 2, "header plus one latest row");
+    assert.match(markup, /2026-11-22/);
+    assert.doesNotMatch(markup, /backlink|Ahrefs|Tracked/i);
     assert.deepEqual(h.titles, ["Metrics"]);
-    assert.match(htmlOut, /<h1 class="dk-page-header__title">Metrics<\/h1>/);
-    assert.doesNotMatch(htmlOut, /dk-tabs/);
-    assert.match(htmlOut, /<strong>57\/100<\/strong>/);
-    assert.match(htmlOut, /No DR snapshot yet/);
-    assert.match(htmlOut, /Added \(follow\)/);
-    assert.match(htmlOut, /Added \(qualified\)/);
-    assert.match(htmlOut, /page nofollow/);
-    assert.match(htmlOut, /page noindex/);
-    assert.match(htmlOut, /page robots meta nofollow/);
-    assert.match(htmlOut, /Unavailable/);
-    assert.match(htmlOut, /alexey_sent \(alexey\)/);
-
-    await submit(h.root, "[data-mkt-add-site-form]", { domain: "blog.example.org", label: "Blog" });
-    await submit(h.root, "[data-mkt-record-authority-form]", {
-      domain: "example.org",
-      metricKey: "domain_rating",
-      source: "ahrefs-free",
-      period: "2026-12-03",
-      value: "58",
-      metricVersion: "unexposed",
-      evidenceUrl: "https://ahrefs.com/website-authority-checker/?input=example.org",
-    });
-    assert.equal(writes[0][0], "/api/marketing/sites");
-    assert.equal(writes[0][2].domain, "blog.example.org");
-    assert.equal(writes[1][0], "/api/marketing/metrics");
-    assert.equal(writes[1][2].provider, "ahrefs");
-    assert.equal(writes[1][2].value, 58);
   });
 });

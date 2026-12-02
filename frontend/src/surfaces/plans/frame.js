@@ -16,12 +16,12 @@ function isPlainLeftClick(event) {
 
 export function formatApiError(error, fallback) {
   if (error?.status === 404) {
-    return "Marketing API is not available yet (404).";
+    return "Not found (404).";
   }
   return error?.message || fallback;
 }
 
-export function mountMarketingFrame({ doc, documentList, navigateCanonicalWorkspace, reload, onClick, onSubmit }) {
+export function mountPageFrame({ doc, documentList, navigateCanonicalWorkspace, reload, onClick, onSubmit }) {
   documentList.replaceChildren();
   const surface = doc.createElement("section");
   surface.className = "mkt-surface";
