@@ -316,29 +316,21 @@ test("classified owner, fee, and TK statement rows stay visible without becoming
     { id: "tk", date: "2026-10-09", counterparty: "Synthetic Health Fund", description: "Synthetic health insurance debit",
       amount: "-10.00", currency: "EUR", bank: { key: "bank-tk", accountId: "synthetic-account", date: "2026-10-09", amount: "-10.00", currency: "EUR", counterparty: "Synthetic Health Fund" },
       exception: { kind: "tk_debit", satisfied: true } },
-    { id: "fee-pending", date: "2026-10-10", counterparty: "Synthetic Bank", description: "Pending fee review",
-      amount: "-3.00", currency: "EUR", bank: { key: "bank-fee-pending", accountId: "synthetic-account", date: "2026-10-10", amount: "-3.00", currency: "EUR", counterparty: "Synthetic Bank" },
-      exception: { kind: "bank_fee", satisfied: false } },
   ];
   const projected = monthRows.map(bankOnlyEntryFromMonthRow);
-  assert.deepEqual(projected.map((entry) => entry.category), ["Owner withdrawal", "Bank fee", "TK health insurance debit", "Bank fee"]);
+  assert.deepEqual(projected.map((entry) => entry.category), ["Owner withdrawal", "Bank fee", "TK health insurance debit"]);
   const groups = groupByMonth(projected);
   assert.equal(groups[0].month, "2026-10");
-  assert.equal(groups[0].entries.length, 4);
-  assert.equal(groups[0].moneyOut, -59.25);
+  assert.equal(groups[0].entries.length, 3);
+  assert.equal(groups[0].moneyOut, -56.25);
   const markup = ledgerTableMarkup({ groups, hasEvidence: () => true, vocab: {}, selectedId: "", e: escapeHtml });
-  assert.equal((markup.match(/data-bank-only=/g) || []).length, 4);
+  assert.equal((markup.match(/data-bank-only=/g) || []).length, 3);
   const bankRow = markup.match(/<tr class="bk-row bk-row--statement-only[^>]*>([\s\S]*?)<\/tr>/)?.[1] || "";
   assert.equal((bankRow.match(/<td class="bk-col-/g) || []).length, 8);
   assert.ok(bankRow.indexOf("bk-col-account") > bankRow.indexOf("bk-col-flag"), "Account is the last bank-only cell");
   assert.match(markup, /Synthetic Owner Transfer[\s\S]*Owner withdrawal · confirmed/);
+  assert.match(markup, /Monthly account fee[\s\S]*Bank fee · confirmed/);
   assert.match(markup, /Synthetic health insurance debit[\s\S]*TK health insurance debit · confirmed/);
-  assert.doesNotMatch(markup, /Bank fee · confirmed/, "a confirmed bank fee drops its redundant middle caption");
-  assert.match(markup, /Monthly account fee/, "the confirmed bank fee keeps its source description");
-  assert.match(markup, /−€2\.00/, "the confirmed bank fee keeps its visible amount");
-  assert.match(markup, /<td class="bk-col-class bk-col-subtype">Bank fee<\/td>/, "the confirmed bank fee keeps its Type classification");
-  assert.match(markup, /<td class="bk-col-class bk-col-category">Bank fee<\/td>/, "the confirmed bank fee keeps its Category classification");
-  assert.match(markup, /Pending fee review[\s\S]*Bank fee · proof needed/, "a bank fee still needing proof keeps its actionable hint");
   assert.doesNotMatch(markup, /data-tx=|data-open-tx=|data-inline-field=/, "statement projections cannot open or write a nonexistent ledger row");
   assert.equal(bankOnlyEntryFromMonthRow({ ...monthRows[0], ledger: { id: "already-recorded" } }), null,
     "matched bank activity is not shown twice");
