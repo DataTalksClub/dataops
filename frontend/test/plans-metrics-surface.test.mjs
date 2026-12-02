@@ -8,7 +8,7 @@ import { SELF_LOADING_VIEWS } from "../src/shell/startup-orchestration.js";
 import { goalChartMarkup, sparklineSvg } from "../src/surfaces/plans/charts.js";
 import { goalDetailMarkup } from "../src/surfaces/plans/goal.js";
 import { createPlansSurface } from "../src/surfaces/plans/plans-surface.js";
-import { defaultPlanFilter, goalProgressLabel, planDetailMarkup, planListMarkup, workCountsLabel } from "../src/surfaces/plans/plans.js";
+import { defaultPlanFilter, goalProgressLabel, noteRefMarkup, planDetailMarkup, planListMarkup, workCountsLabel } from "../src/surfaces/plans/plans.js";
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
 
 function surfaceHarness(request, route, today = "2026-11-25", create = createPlansSurface) {
@@ -203,6 +203,22 @@ describe("plans and metrics API contract and rendering", () => {
     assert.match(goalDetailMarkup(plan, goal, snapshots), /2026-11-16 – 2026-11-22/);
     assert.match(goalDetailMarkup(plan, goal, snapshots), /provisional/);
     assert.match(goalChartMarkup([], goal), /No snapshots/);
+  });
+
+  test("a note ref is a compact badge: long values truncate with a title, URLs link", () => {
+    assert.equal(noteRefMarkup(""), "");
+    assert.equal(noteRefMarkup("review"), '<span class="dk-badge mkt-note-ref">review</span>');
+    const id = "Sentinel_e4e303ed9a1b4c2d";
+    assert.equal(noteRefMarkup(id), `<span class="dk-badge mkt-note-ref" title="${id}">Sentinel_e4e303…</span>`);
+    const url = "https://example.com/report?a=1&b=2";
+    const link = noteRefMarkup(url);
+    assert.match(link, /^<a class="dk-badge mkt-note-ref" href="https:\/\/example\.com\/report\?a=1&amp;b=2"/);
+    assert.match(link, /title="https:\/\/example\.com\/report\?a=1&amp;b=2"/);
+    assert.match(link, /target="_blank" rel="noopener">https:\/\/example…<\/a>$/);
+    assert.match(noteRefMarkup('<b>"x"</b>'), /&lt;b&gt;/);
+    const markup = planDetailMarkup({ ...plan, notesLog: [{ createdAt: "2026-12-01T10:00:00Z", ref: id, text: "Checked" }] },
+      {}, new Map(), new Map(), "", "2026-12-02");
+    assert.match(markup, /title="Sentinel_e4e303ed9a1b4c2d">Sentinel_e4e303…</);
   });
 
   test("plan detail shows objective, goals, campaigns, tasks (open first), notes and sources", () => {

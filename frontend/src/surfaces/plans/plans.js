@@ -30,6 +30,25 @@ export const PLAN_FILTERS = [
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "30 Nov", with the year when it is not this year's. */
+const NOTE_REF_MAX = 16;
+
+/**
+ * A note's ref as a compact badge: long values (ids, paths) are cut to about
+ * 16 characters with the full value in the title, and a URL becomes a link.
+ */
+export function noteRefMarkup(ref) {
+  const value = String(ref ?? "").trim();
+  if (!value) return "";
+  const chars = Array.from(value);
+  const truncated = chars.length > NOTE_REF_MAX;
+  const label = truncated ? `${chars.slice(0, NOTE_REF_MAX - 1).join("")}…` : value;
+  const title = truncated ? ` title="${escapeHtml(value)}"` : "";
+  if (/^https?:\/\//i.test(value)) {
+    return html`<a class="dk-badge mkt-note-ref" href="${escapeHtml(value)}" title="${escapeHtml(value)}" target="_blank" rel="noopener">${escapeHtml(label)}</a>`;
+  }
+  return html`<span class="dk-badge mkt-note-ref"${title}>${escapeHtml(label)}</span>`;
+}
+
 export function shortDate(value, today = berlinToday()) {
   const iso = String(value || "").slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
@@ -267,7 +286,7 @@ export function planDetailMarkup(plan, work = {}, goalSeriesMap = new Map(), own
     .map(
       (n) => html`<li class="mkt-note-item">
         <span class="mkt-muted mkt-nowrap">${escapeHtml(String(n.createdAt || "").slice(0, 10))}</span>
-        ${n.ref ? html`<span class="dk-badge">${escapeHtml(n.ref)}</span>` : ""}
+        ${noteRefMarkup(n.ref)}
         ${n.authorId ? html`<span class="mkt-muted">${ownerNameMarkup(n.authorId, ownerNames)}:</span>` : ""}
         <span>${escapeHtml(n.text || "")}</span>
       </li>`,
