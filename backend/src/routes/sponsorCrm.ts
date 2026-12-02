@@ -109,9 +109,20 @@ function validateFollowUp(body: Record<string, unknown>): string | null {
   return null;
 }
 
+function normalizeCrmRecordName(kind: string, body: Record<string, unknown>): void {
+  if (kind === 'organization') {
+    if (body.displayName === undefined && body.name !== undefined) body.displayName = body.name;
+    delete body.name;
+  } else if (kind === 'contact') {
+    if (body.name === undefined && body.displayName !== undefined) body.name = body.displayName;
+    delete body.displayName;
+  }
+}
+
 function validateOrganization(body: Record<string, unknown>, partial = false) {
-  if ((!partial && !text(body.displayName, 200)) || (body.displayName !== undefined && !text(body.displayName, 200))) return 'Invalid organization fields';
-  if (body.notes !== undefined && typeof body.notes !== 'string') return 'Invalid organization fields';
+  if (!partial && body.displayName === undefined) return 'Missing required organization field: displayName (or name)';
+  if (body.displayName !== undefined && !text(body.displayName, 200)) return 'Invalid organization field: displayName';
+  if (body.notes !== undefined && typeof body.notes !== 'string') return 'Invalid organization field: notes';
   if (body.domain !== undefined && body.domain !== '' && !registrableDomain(String(body.domain))) return 'Invalid domain';
   if (body.country !== undefined && body.country !== null && body.country !== '' && !/^[A-Za-z]{2}$/.test(String(body.country))) return 'Invalid country';
   if (body.vatId !== undefined && body.vatId !== null && body.vatId !== '') {
@@ -135,7 +146,8 @@ function validateOrganization(body: Record<string, unknown>, partial = false) {
 }
 
 function validateContact(body: Record<string, unknown>, partial = false) {
-  if ((!partial && !text(body.name, 200)) || (body.name !== undefined && !text(body.name, 200))) return 'Invalid contact fields';
+  if (!partial && body.name === undefined) return 'Missing required contact field: name (or displayName)';
+  if (body.name !== undefined && !text(body.name, 200)) return 'Invalid contact field: name';
   if (body.emails !== undefined && (!Array.isArray(body.emails) || body.emails.length < 1 || body.emails.length > 10 || body.emails.some((email) => typeof email !== 'string' || !EMAIL.test(email) || email.length > 254))) return 'Invalid contact channels';
   if (body.organizationId !== undefined && body.organizationId !== null && body.organizationId !== '' && !ID.test(String(body.organizationId))) return 'Invalid organizationId';
   for (const field of ['role', 'notes', 'telegram']) if (body[field] !== undefined && (typeof body[field] !== 'string' || String(body[field]).length > (field === 'notes' ? 2000 : 200))) return `Invalid ${field}`;
@@ -865,6 +877,7 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
 
   if (method === 'POST' && !id) {
     if (!body) return json(400, { error: 'Invalid JSON' });
+    normalizeCrmRecordName(kind, body);
     const error = kind === 'organization' ? validateOrganization(body)
       : kind === 'contact' ? validateContact(body)
       : kind === 'deal' ? validateDeal(body)
@@ -918,6 +931,7 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     const existing = await getCrmRecord(client, kind, id);
     if (!existing) return json(404, { error: 'Not found' });
     if (body.version !== existing.version) return json(409, { error: 'Record was changed; reload and retry' });
+    normalizeCrmRecordName(kind, body);
     const error = kind === 'organization' ? validateOrganization(body, true)
       : kind === 'contact' ? validateContact(body, true)
       : kind === 'deal' ? validateDeal(body, true, existing)

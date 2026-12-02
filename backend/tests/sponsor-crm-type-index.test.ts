@@ -6,9 +6,12 @@ import { DynamoDBDocumentClient, GetCommand, PutCommand, TransactWriteCommand, B
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { backfillSponsorCrmEntityType } from '../scripts/backfill-sponsor-crm-entity-type';
 import { getClient } from '../src/db/client';
+import { createUserWithId } from '../src/db/users';
+import { setDefaultAssignee } from '../src/db/workspaceSettings';
 import { createOrganizationAtomic, listCrmItems, listCrmRecords, withCrmReadSnapshot } from '../src/db/sponsorCrm';
 import { entityTypeOf, entityTypeOfPrefix, stampSponsorCrmWrite } from '../src/db/sponsorCrmTypeIndex';
 import { TABLE_SPONSOR_CRM, TABLE_TASKS } from '../src/db/tableNames';
+import { handler } from '../src/handler';
 
 describe('sponsor CRM type index: stamping', () => {
   it('derives the type from PK for indexed types only', () => {
@@ -44,6 +47,25 @@ describe('sponsor CRM type index: stamping', () => {
     const batch = new BatchWriteCommand({ RequestItems: { [TABLE_SPONSOR_CRM]: [{ PutRequest: { Item: { PK: 'LEAD#1', SK: 'LEAD#1' } } }] } });
     stampSponsorCrmWrite(batch);
     assert.equal(batch.input.RequestItems![TABLE_SPONSOR_CRM][0].PutRequest!.Item!.GSI5PK, 'LEAD');
+  });
+
+  it('stamps commands even when a bundler renames colliding SDK command classes', () => {
+    class RenamedPutCommand extends PutCommand {}
+    Object.defineProperty(RenamedPutCommand, 'name', { value: 'PutCommand63' });
+    class RenamedTransactWriteCommand extends TransactWriteCommand {}
+    Object.defineProperty(RenamedTransactWriteCommand, 'name', { value: 'TransactWriteCommand18' });
+
+    const tx = new RenamedTransactWriteCommand({
+      TransactItems: [{ Put: { TableName: TABLE_SPONSOR_CRM, Item: { PK: 'ORGANIZATION#bundled-1', SK: 'ORGANIZATION#bundled-1' } } }],
+    });
+    assert.equal(tx.constructor.name, 'TransactWriteCommand18');
+    assert.deepEqual(stampSponsorCrmWrite(tx), ['ORGANIZATION']);
+    assert.equal(tx.input.TransactItems![0].Put!.Item!.GSI5PK, 'ORGANIZATION');
+
+    const put = new RenamedPutCommand({ TableName: TABLE_SPONSOR_CRM, Item: { PK: 'CONTACT#bundled-2', SK: 'CONTACT#bundled-2' } });
+    assert.equal(put.constructor.name, 'PutCommand63');
+    assert.deepEqual(stampSponsorCrmWrite(put), ['CONTACT']);
+    assert.equal(put.input.Item!.GSI5PK, 'CONTACT');
   });
 });
 
@@ -118,5 +140,71 @@ describe('sponsor CRM type index: storage', () => {
     });
     await listCrmRecords(observed, 'deal');
     assert.equal(queries.length, 4, 'nothing is memoized outside a scope');
+  });
+
+  it('indexes new companies and people right after create, accepts name/displayName on both, and names bad/missing organization fields', async () => {
+    const actorId = '00000000-0000-0000-0000-000000000002';
+    await createUserWithId(client, actorId, { name: 'CRM Tester', email: 'crm-tester@example.test', role: 'admin' });
+    await setDefaultAssignee(client, { defaultAssigneeId: actorId, expectedVersion: 0 });
+    const invoke = (method: string, reqPath: string, body?: unknown) => {
+      const url = new URL(reqPath, 'http://crm-index-regression.test');
+      return handler({
+        httpMethod: method,
+        path: url.pathname,
+        headers: {},
+        queryStringParameters: Object.fromEntries(url.searchParams),
+        body: body === undefined ? null : JSON.stringify(body),
+      }, {});
+    };
+
+    const missingOrgName = await invoke('POST', '/api/sponsor-crm/organizations', { domain: 'noname.example' });
+    assert.equal(missingOrgName.statusCode, 400);
+    assert.match(JSON.parse(missingOrgName.body).error, /displayName/);
+
+    const badOrgNotes = await invoke('POST', '/api/sponsor-crm/organizations', { name: 'Bad Notes Co', notes: 123 });
+    assert.equal(badOrgNotes.statusCode, 400);
+    assert.match(JSON.parse(badOrgNotes.body).error, /notes/);
+
+    const orgRes = await invoke('POST', '/api/sponsor-crm/organizations', {
+      name: 'Kalshi Regression',
+      domain: 'kalshi-regression.example',
+      follow_up_at: '2026-12-07',
+      follow_up_status: 'open',
+      sourceKey: 'kalshi-regression-org',
+    });
+    assert.equal(orgRes.statusCode, 201);
+    const org = JSON.parse(orgRes.body);
+    assert.equal(org.displayName, 'Kalshi Regression');
+    assert.equal(org.name, undefined);
+
+    const personRes = await invoke('POST', '/api/sponsor-crm/contacts', {
+      displayName: 'David Regression',
+      organizationId: org.id,
+      emails: ['dpiegaro@kalshi-regression.example'],
+      follow_up_at: '2026-12-07',
+      follow_up_status: 'open',
+      sourceKey: 'david-regression-contact',
+    });
+    assert.equal(personRes.statusCode, 201);
+    const person = JSON.parse(personRes.body);
+    assert.equal(person.name, 'David Regression');
+    assert.equal(person.displayName, undefined);
+
+    const companiesByDomain = JSON.parse((await invoke('GET', '/api/sponsor-crm/directory/companies?search=kalshi-regression.example&active=all')).body);
+    assert.ok(companiesByDomain.items.some((item: any) => item.id === org.id), 'company visible in directory search by domain');
+
+    const peopleByEmail = JSON.parse((await invoke('GET', '/api/sponsor-crm/directory/people?search=dpiegaro@kalshi-regression.example&active=all')).body);
+    assert.ok(peopleByEmail.items.some((item: any) => item.id === person.id), 'person visible in directory search by email');
+
+    const orgList = JSON.parse((await invoke('GET', '/api/sponsor-crm/organizations?search=Kalshi%20Regression')).body);
+    assert.ok(orgList.items.some((item: any) => item.id === org.id), 'company visible in sponsors organizations list');
+
+    const followups = JSON.parse((await invoke('GET', '/api/sponsor-crm/followups')).body);
+    assert.ok(followups.records.some((rec: any) => rec.id === org.id && rec.follow_up_at === '2026-12-07'), 'company follow-up visible');
+    assert.ok(followups.records.some((rec: any) => rec.id === person.id && rec.follow_up_at === '2026-12-07'), 'person follow-up visible');
+
+    const allCompanies = JSON.parse((await invoke('GET', '/api/sponsor-crm/directory/companies?limit=100')).body);
+    const shortPrefix = org.id.slice(0, 8);
+    assert.equal(allCompanies.items.filter((item: any) => item.id.startsWith(shortPrefix)).length, 1, 'short-id prefix resolves newly created company');
   });
 });

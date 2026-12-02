@@ -1,4 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import {
+  BatchWriteCommand,
+  DeleteCommand,
+  PutCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+} from '@aws-sdk/lib-dynamodb';
 import { TABLE_SPONSOR_CRM } from './tableNames';
 
 /**
@@ -47,7 +54,7 @@ export function withEntityType<T extends Record<string, unknown>>(item: T): T {
   return { ...item, [ENTITY_TYPE_ATTRIBUTE]: type };
 }
 
-type Command = { constructor: { name: string }; input?: Record<string, any> };
+type Command = { input?: Record<string, any> };
 
 /**
  * Stamp GSI5PK on every whole-item write to the sponsor CRM table. Done once at
@@ -57,7 +64,7 @@ type Command = { constructor: { name: string }; input?: Record<string, any> };
  * Returns the indexed types the command writes, for read-snapshot invalidation.
  */
 export function stampSponsorCrmWrite(command: Command): string[] {
-  const input = command.input;
+  const input = command?.input;
   if (!input) return [];
   const written: string[] = [];
   const stamp = (item: Record<string, unknown>) => {
@@ -69,41 +76,35 @@ export function stampSponsorCrmWrite(command: Command): string[] {
     const type = entityTypeOf(key?.PK);
     if (type) written.push(type);
   };
-  switch (command.constructor.name) {
-    case 'PutCommand':
-      if (input.TableName === TABLE_SPONSOR_CRM && input.Item) input.Item = stamp(input.Item);
-      break;
-    case 'UpdateCommand':
-    case 'DeleteCommand':
-      if (input.TableName === TABLE_SPONSOR_CRM) keyType(input.Key);
-      break;
-    case 'TransactWriteCommand':
-      input.TransactItems = (input.TransactItems || []).map((operation: Record<string, any>) => {
-        if (operation.Put?.TableName === TABLE_SPONSOR_CRM) {
-          return { ...operation, Put: { ...operation.Put, Item: stamp(operation.Put.Item) } };
-        }
-        for (const kind of ['Update', 'Delete'] as const) {
-          if (operation[kind]?.TableName === TABLE_SPONSOR_CRM) keyType(operation[kind].Key);
-        }
-        return operation;
-      });
-      break;
-    case 'BatchWriteCommand': {
-      const requests = input.RequestItems?.[TABLE_SPONSOR_CRM];
-      if (Array.isArray(requests)) {
-        input.RequestItems = {
-          ...input.RequestItems,
-          [TABLE_SPONSOR_CRM]: requests.map((request: Record<string, any>) => {
-            if (request.PutRequest?.Item) return { PutRequest: { Item: stamp(request.PutRequest.Item) } };
-            keyType(request.DeleteRequest?.Key);
-            return request;
-          }),
-        };
+  // Identify commands via instanceof rather than constructor.name: esbuild
+  // renames colliding SDK command classes (e.g. TransactWriteCommand18) in the
+  // Lambda bundle, which would silently skip stamping in production.
+  if (command instanceof PutCommand) {
+    if (input.TableName === TABLE_SPONSOR_CRM && input.Item) input.Item = stamp(input.Item);
+  } else if (command instanceof UpdateCommand || command instanceof DeleteCommand) {
+    if (input.TableName === TABLE_SPONSOR_CRM) keyType(input.Key);
+  } else if (command instanceof TransactWriteCommand) {
+    input.TransactItems = (input.TransactItems || []).map((operation: Record<string, any>) => {
+      if (operation.Put?.TableName === TABLE_SPONSOR_CRM) {
+        return { ...operation, Put: { ...operation.Put, Item: stamp(operation.Put.Item) } };
       }
-      break;
+      for (const kind of ['Update', 'Delete'] as const) {
+        if (operation[kind]?.TableName === TABLE_SPONSOR_CRM) keyType(operation[kind].Key);
+      }
+      return operation;
+    });
+  } else if (command instanceof BatchWriteCommand) {
+    const requests = input.RequestItems?.[TABLE_SPONSOR_CRM];
+    if (Array.isArray(requests)) {
+      input.RequestItems = {
+        ...input.RequestItems,
+        [TABLE_SPONSOR_CRM]: requests.map((request: Record<string, any>) => {
+          if (request.PutRequest?.Item) return { PutRequest: { Item: stamp(request.PutRequest.Item) } };
+          keyType(request.DeleteRequest?.Key);
+          return request;
+        }),
+      };
     }
-    default:
-      break;
   }
   return written;
 }
