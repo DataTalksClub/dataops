@@ -213,6 +213,7 @@
     "src/surfaces/podcast/schedule.js",
     "src/surfaces/podcast/seasons-model.js",
     "src/surfaces/podcast/seasons.js",
+    "src/surfaces/promotion-preview.js",
     "src/surfaces/promotion.js",
     "src/surfaces/split-back-icon.js",
     "src/surfaces/tasks/automations.js",
