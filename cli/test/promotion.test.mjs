@@ -110,3 +110,36 @@ test("promotion import reads Mira's Markdown inventory table", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("promotion show prints body and comments, and comment/comments call the comment endpoints", async () => {
+  const sample = unit({
+    body: "Full post text for X.\nSecond line.",
+    notes: "Inventory note",
+    blockedBy: "Orin",
+    comments: [{ id: "c-1", by: "alexey", at: "2026-12-02T17:10:00Z", body: "Shorten the intro" }],
+  });
+  const calls = fakePortal({
+    "GET /api/promotion/units/u-1": { unit: sample },
+    "POST /api/promotion/units/u-1/comments": ({ body }) => ({
+      unit: { ...sample, comments: [...sample.comments, { id: "c-2", by: "mira", at: "2026-12-02T17:15:00Z", body: body.body }] },
+      comment: { id: "c-2", by: "mira", at: "2026-12-02T17:15:00Z", body: body.body },
+    }),
+    "GET /api/promotion/comments": {
+      comments: [{ unitId: "u-1", unitTitle: "Announcement", occasionKey: "card:c-1", channel: "alexey-x", comment: sample.comments[0] }],
+    },
+  });
+
+  const shown = [];
+  await promotion.show({ _: ["u-1"] }, { print: (line) => shown.push(line) });
+  const shownText = shown.join("\n");
+  assert.match(shownText, /Full post text for X\./);
+  assert.match(shownText, /Shorten the intro/);
+
+  await promotion.comment({ _: ["u-1"], body: "Updated per feedback", json: true }, io);
+  assert.deepEqual(calls[1].body, { body: "Updated per feedback" });
+
+  const listed = [];
+  await promotion.comments({ _: [], occasion: "card:c-1" }, { print: (line) => listed.push(line) });
+  assert.match(listed.join("\n"), /Shorten the intro/);
+  assert.equal(calls[2].query.occasion, "card:c-1");
+});

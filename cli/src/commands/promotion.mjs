@@ -31,6 +31,8 @@ Usage
   dataops promotion delete <unit-id> [--version N] [--json]
   dataops promotion approve <unit-id> [--note TEXT] [--json]      (owner, signed in personally)
   dataops promotion reject <unit-id> [--note TEXT] [--json]       (owner, signed in personally)
+  dataops promotion comment <unit-id> --body TEXT [--json]
+  dataops promotion comments [--occasion KEY] [--unit ID] [--json]
   dataops promotion sync <unit-id> [--status scheduled|published|approved] [--typefully-draft ID] [--typefully-post ID]
       [--typefully-set ID] [--typefully-url URL] [--scheduled-at ISO] [--published-at ISO] [--url URL] [--json]
   dataops promotion sync --file sync.json [--json]
@@ -115,8 +117,12 @@ function unitLine(unit) {
     ["planned", `${unit.plannedDate}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`],
     ["status", unit.status],
     ["origin", `${unit.origin?.type || "custom"}${unit.origin?.ref ? ` ${unit.origin.ref}` : ""}`],
+    ["blocked by", unit.blockedBy],
     ["typefully", unit.typefully ? [unit.typefully.draftId && `draft ${unit.typefully.draftId}`, unit.typefully.postId && `post ${unit.typefully.postId}`].filter(Boolean).join(", ") : ""],
     ["scheduled at", unit.typefully?.scheduledAt],
+    ["rejection", unit.rejection?.note],
+    ["notes", unit.notes],
+    ["body", unit.body],
     ["version", unit.version],
   ];
 }
@@ -189,7 +195,51 @@ export async function channels(args, io) {
 export async function show(args, io) {
   const id = positional(args, 0, "dataops promotion show <unit-id>");
   const result = await apiFor(args).get(`/api/promotion/units/${enc(id)}`);
-  if (!args.json) fields(io, unitLine(result.unit));
+  if (!args.json) {
+    fields(io, unitLine(result.unit));
+    const comments = result.unit?.comments || [];
+    if (comments.length) {
+      io.print("");
+      table(io, comments, [
+        ["AT", (c) => c.at],
+        ["BY", (c) => c.by],
+        ["COMMENT", (c) => c.body],
+      ]);
+    }
+  }
+  return result;
+}
+
+export async function comment(args, io) {
+  const id = positional(args, 0, "dataops promotion comment <unit-id> --body TEXT");
+  const body = optionalString(args, "body");
+  if (!body) throw new UsageError("--body TEXT is required.");
+  const api = apiFor(args);
+  const result = await api.post(`/api/promotion/units/${enc(id)}/comments`, {
+    body,
+    ...(versionArg(args) !== undefined ? { version: versionArg(args) } : {}),
+  });
+  if (!args.json) io.print(`Comment added to ${id} (${result.comment.at}).`);
+  return result;
+}
+
+export async function comments(args, io) {
+  const query = {};
+  const occasion = optionalString(args, "occasion");
+  const unit = optionalString(args, "unit");
+  if (occasion !== undefined) query.occasion = occasion;
+  if (unit !== undefined) query.unitId = unit;
+  const result = await apiFor(args).get("/api/promotion/comments", { query });
+  if (!args.json) {
+    table(io, result.comments || [], [
+      ["AT", (item) => item.comment?.at || ""],
+      ["BY", (item) => item.comment?.by || ""],
+      ["UNIT", (item) => item.unitId],
+      ["CHANNEL", (item) => item.channel],
+      ["TITLE", (item) => item.unitTitle],
+      ["COMMENT", (item) => item.comment?.body || ""],
+    ], "No comments.");
+  }
   return result;
 }
 
@@ -453,6 +503,8 @@ export const commands = {
   delete: remove,
   approve: decide("approve"),
   reject: decide("reject"),
+  comment,
+  comments,
   sync,
   copy,
   occasion,
