@@ -58,7 +58,40 @@ export function resolveAccountName(entry, statementLinks = new Map()) {
   return shortAccountLabel(accountOf(entry));
 }
 
-const sign = (entry) => (entryDirection(entry) === "income" ? 1 : -1);
+// A supplier credit note is a positive contra-expense, never revenue and
+// never a debit match. Posted rows are stored as expense with subtype
+// Refund or a credit-note:<number> source key (see backend
+// finance/summary isRefundRow); pending drafts carry subtype Refund or a
+// credit_note docType in their extraction/facts metadata. Descriptions
+// alone never mark a refund.
+export function isSupplierCreditEntry(entry) {
+  if (String(entry?.subtype || "").trim() === "Refund") return true;
+  if (String(entry?.sourceKey || "").startsWith("credit-note:")) return true;
+  return false;
+}
+
+const normalizeDocType = (value) => String(value || "").trim().toLowerCase().replace(/-/g, "_");
+
+/** Pending draft credit detection: subtype Refund, or a credit_note docType that is not customer income. */
+export function isSupplierCreditInvoice(invoice) {
+  const fields = invoice?.fields || {};
+  if (String(fields.subtype || "").trim() === "Refund") return true;
+  const candidates = [
+    invoice?.extraction?.documentType,
+    invoice?.extraction?.docType,
+    invoice?.docType,
+    invoice?.documentType,
+    invoice?.facts?.docType,
+    invoice?.facts?.documentType,
+  ];
+  const direction = String(
+    invoice?.extraction?.direction || invoice?.facts?.direction || invoice?.direction || "expense",
+  ).toLowerCase();
+  if (direction === "income") return false;
+  return candidates.some((candidate) => normalizeDocType(candidate) === "credit_note");
+}
+
+const sign = (entry) => (entryDirection(entry) === "income" || isSupplierCreditEntry(entry) ? 1 : -1);
 
 // Signed EUR value: the amount itself for EUR records, the recorded
 // conversion otherwise; null when a foreign amount has no EUR value yet.
@@ -403,6 +436,11 @@ export function pendingInvoiceEntry(invoice) {
   if (!invoice || invoice.status !== "pending") return null;
   const fields = invoice.fields || {};
   const receivedDate = cashDate({ transactionDate: invoice.createdAt });
+  // A supplier credit stays contra-expense: entryType expense with the
+  // Refund subtype preserved (or restored from credit_note metadata when
+  // the draft subtype is still empty). Display sign is positive via
+  // isSupplierCreditEntry; descriptions alone never mark a refund.
+  const supplierCredit = isSupplierCreditInvoice(invoice);
   return {
     id: `invoice-draft:${invoice.id}`,
     invoiceDraftId: invoice.id,
@@ -420,7 +458,7 @@ export function pendingInvoiceEntry(invoice) {
     vatEur: fields.vatAmountEur,
     reverseCharge: fields.reverseCharge,
     entryType: "expense",
-    subtype: fields.subtype || "",
+    subtype: supplierCredit ? "Refund" : fields.subtype || "",
     category: fields.category || "",
     statementRef: fields.statementRef || "",
     invoiceNumber: fields.invoiceNumber || "",
@@ -445,6 +483,10 @@ export function groupByMonth(entries) {
         if (entry.pendingInvoiceDraft) continue;
         const value = eurValue(entry);
         if (value === null) unconverted += 1;
+        // Mirror Finance contra-expense totals: a supplier credit is
+        // neither money in nor money out (and never revenue), even when
+        // the refund exceeds the month's expenses.
+        else if (isSupplierCreditEntry(entry)) continue;
         else if (value >= 0) moneyIn += value;
         else moneyOut += value;
       }

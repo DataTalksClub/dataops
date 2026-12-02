@@ -12,6 +12,8 @@ import {
   filtersFromParams,
   groupByMonth,
   inLens,
+  isSupplierCreditEntry,
+  isSupplierCreditInvoice,
   linkedEvidenceDocuments,
   invoiceSourceDocuments,
   ledgerHeadMarkup,
@@ -871,4 +873,218 @@ test("a pending draft without a description says so instead of showing a fallbac
   // The hint is searchable, so drafts that still need a description can be found.
   assert.deepEqual(filterEntries([draft, verified], { q: "no description" }), [draft]);
   assert.deepEqual(filterEntries([draft], { q: "opencode" }), [draft]);
+});
+
+test("pending supplier credit shows a positive suspense amount and stays contra-expense", () => {
+  const draft = pendingInvoiceEntry({
+    id: "synthetic-credit-pending",
+    status: "pending",
+    createdAt: "2026-11-25T10:00:00.000Z",
+    source: { artifactId: "synthetic-artifact-1" },
+    fields: {
+      transactionDate: "2026-11-25",
+      counterparty: "Synthetic Vendor LLC",
+      description: "Credit note: unused time",
+      amount: "100.00",
+      currency: "USD",
+      subtype: "Refund",
+    },
+    extraction: { method: "synthetic", documentType: "credit_note", direction: "expense" },
+  });
+  assert.equal(draft.entryType, "expense", "a supplier credit stays expense classification");
+  assert.equal(draft.subtype, "Refund");
+  assert.equal(isSupplierCreditInvoice({
+    status: "pending",
+    fields: { subtype: "Refund" },
+    extraction: { documentType: "credit_note", direction: "expense" },
+  }), true);
+  assert.equal(isSupplierCreditEntry(draft), true);
+  assert.equal(eurValue(draft), null, "no EUR rate means no EUR value yet");
+  assert.equal(originalValue(draft), 100, "suspense original shows positive");
+  const markup = ledgerRowMarkup(draft, { vocab: {}, e: escapeHtml });
+  assert.match(markup, /\+\$100\.00/, "the pending row shows a positive USD suspense amount");
+  assert.doesNotMatch(markup, /−\$/, "no negative suspense sign");
+  assert.doesNotMatch(markup, /is-income/, "a contra-expense row is not styled as income");
+});
+
+test("a draft credit note with absent subtype is still a positive refund from docType metadata", () => {
+  const draft = pendingInvoiceEntry({
+    id: "synthetic-credit-no-subtype",
+    status: "pending",
+    createdAt: "2026-11-25T10:00:00.000Z",
+    source: { artifactId: "synthetic-artifact-2" },
+    fields: {
+      transactionDate: "2026-11-25",
+      counterparty: "Synthetic Vendor LLC",
+      description: "Credit note for returned seats",
+      amount: "100.00",
+      currency: "USD",
+      amountEur: "86.00",
+    },
+    extraction: { method: "synthetic", documentType: "credit_note", direction: "expense" },
+  });
+  assert.equal(draft.subtype, "Refund", "credit_note metadata restores the Refund subtype");
+  assert.equal(eurValue(draft), 86);
+  assert.equal(originalValue(draft), 100);
+  const markup = ledgerRowMarkup(draft, { vocab: {}, e: escapeHtml });
+  assert.match(markup, /\+€86\.00/);
+  assert.match(markup, /title="Original \+\$100\.00"/);
+});
+
+test("arbitrary refund wording alone never marks a draft as a supplier credit", () => {
+  const draft = pendingInvoiceEntry({
+    id: "synthetic-prose-refund",
+    status: "pending",
+    createdAt: "2026-11-25T10:00:00.000Z",
+    source: { artifactId: "synthetic-artifact-3" },
+    fields: {
+      transactionDate: "2026-11-25",
+      counterparty: "Synthetic Vendor LLC",
+      description: "we will refund you soon for the outage",
+      amount: "40.00",
+      currency: "EUR",
+    },
+    extraction: { method: "synthetic", documentType: "invoice", direction: "expense" },
+  });
+  assert.equal(draft.subtype, "");
+  assert.equal(isSupplierCreditEntry(draft), false);
+  assert.equal(eurValue(draft), -40);
+  const markup = ledgerRowMarkup(draft, { vocab: {}, e: escapeHtml });
+  assert.match(markup, /−€40\.00/);
+});
+
+test("posted supplier credits show positive original, EUR and net amounts", () => {
+  const bySubtype = {
+    id: "synthetic-posted-refund-subtype",
+    transactionDate: "2026-11-20",
+    paidDate: "2026-11-20",
+    counterparty: "Synthetic Vendor LLC",
+    description: "Credit note settlement",
+    amount: "100.00",
+    currency: "USD",
+    amountEur: "86.00",
+    entryType: "expense",
+    subtype: "Refund",
+    category: "Software",
+  };
+  const bySourceKey = {
+    id: "synthetic-posted-refund-key",
+    transactionDate: "2026-11-21",
+    paidDate: "2026-11-21",
+    counterparty: "Synthetic Vendor LLC",
+    description: "Credit note settlement",
+    amount: "50.00",
+    currency: "EUR",
+    entryType: "expense",
+    subtype: "Operations",
+    category: "Software",
+    sourceKey: "credit-note:SYNTH-0001",
+  };
+  const ordinary = {
+    id: "synthetic-posted-debit",
+    transactionDate: "2026-11-22",
+    paidDate: "2026-11-22",
+    counterparty: "Synthetic Vendor LLC",
+    description: "Monthly service",
+    amount: "20.00",
+    currency: "EUR",
+    entryType: "expense",
+    subtype: "Operations",
+    category: "Software",
+  };
+  assert.equal(isSupplierCreditEntry(bySubtype), true);
+  assert.equal(isSupplierCreditEntry(bySourceKey), true);
+  assert.equal(isSupplierCreditEntry(ordinary), false);
+  assert.equal(eurValue(bySubtype), 86);
+  assert.equal(originalValue(bySubtype), 100);
+  assert.equal(netValue(bySubtype, { vatEur: 10 }), 76, "net removes VAT from the positive gross");
+  assert.equal(eurValue(bySourceKey), 50);
+  assert.equal(netValue(bySourceKey, { vatEur: 5 }), 45);
+  assert.equal(eurValue(ordinary), -20, "an ordinary debit stays negative");
+  assert.equal(netValue(ordinary, { vatEur: 5 }), -15);
+  const markup = ledgerTableMarkup({
+    groups: groupByMonth([bySubtype, bySourceKey, ordinary]),
+    hasEvidence: () => false,
+    vocab: {},
+    selectedId: "",
+    financeEntriesById: new Map([
+      ["synthetic-posted-refund-subtype", { vatEur: 10 }],
+      ["synthetic-posted-refund-key", { vatEur: 5 }],
+      ["synthetic-posted-debit", { vatEur: 5 }],
+    ]),
+    e: escapeHtml,
+  });
+  assert.match(markup, /\+€76\.00/);
+  assert.match(markup, /\+€45\.00/);
+  assert.match(markup, /−€15\.00/);
+  assert.match(markup, /title="Original \+\$100\.00"/, "the booked original stays positive too");
+});
+
+test("posted refunds stay out of money in/out totals, even when the refund exceeds expenses", () => {
+  const debit = {
+    id: "synthetic-expense-50",
+    transactionDate: "2026-11-10",
+    paidDate: "2026-11-10",
+    counterparty: "Synthetic Vendor LLC",
+    description: "Monthly service",
+    amount: "50.00",
+    currency: "EUR",
+    entryType: "expense",
+    subtype: "Operations",
+    category: "Software",
+  };
+  const refund = {
+    id: "synthetic-refund-100",
+    transactionDate: "2026-11-11",
+    paidDate: "2026-11-11",
+    counterparty: "Synthetic Vendor LLC",
+    description: "Credit note settlement",
+    amount: "100.00",
+    currency: "EUR",
+    entryType: "expense",
+    subtype: "Refund",
+    category: "Software",
+  };
+  const income = {
+    id: "synthetic-income-200",
+    transactionDate: "2026-11-12",
+    paidDate: "2026-11-12",
+    counterparty: "Synthetic Sponsor",
+    description: "Sponsorship",
+    amount: "200.00",
+    currency: "EUR",
+    entryType: "income",
+    subtype: "Sponsorship",
+    category: "Sponsorship",
+  };
+  const pending = pendingInvoiceEntry({
+    id: "synthetic-pending-credit",
+    status: "pending",
+    createdAt: "2026-11-13T10:00:00.000Z",
+    source: { artifactId: "synthetic-artifact-4" },
+    fields: {
+      transactionDate: "2026-11-13",
+      counterparty: "Synthetic Vendor LLC",
+      amount: "30.00",
+      currency: "EUR",
+      subtype: "Refund",
+    },
+    extraction: { method: "synthetic", documentType: "credit_note", direction: "expense" },
+  });
+  const groups = groupByMonth([debit, refund, income, pending]);
+  assert.equal(groups[0].moneyIn, 200, "only operating income is money in");
+  assert.equal(groups[0].moneyOut, -50, "only the debit is money out; the refund reduces expenses elsewhere");
+  assert.deepEqual(
+    filterEntries([refund], { q: "", account: "", dir: "expense", category: "" }).map((entry) => entry.id),
+    ["synthetic-refund-100"],
+    "a refund filters as expense, never income",
+  );
+  assert.deepEqual(
+    filterEntries([refund], { q: "", account: "", dir: "income", category: "" }),
+    [],
+  );
+  const markup = ledgerTableMarkup({ groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml });
+  assert.match(markup, /Money in <span class="dk-mono">€200\.00<\/span>/);
+  assert.match(markup, /Money out <span class="dk-mono">€50\.00<\/span>/);
+  assert.doesNotMatch(markup, /€100\.00<\/span>.*Money|Money.*€100\.00.*refund/i);
 });
