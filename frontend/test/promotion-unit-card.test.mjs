@@ -72,7 +72,7 @@ async function withClipboard(fn) {
 test("a draft's rail offers Approve, Request changes, Edit; rare actions sit in the ⋯ menu", () => {
   const { render } = setup();
   const card = render(baseUnit(), occasion, { showOccasion: true });
-  assert.deepEqual(railButtons(card), ["Approve", "Request changes", "Edit"]);
+  assert.deepEqual(railButtons(card), ["Approve", "Request changes", "Edit", "Copy link"]);
   assert.match(card.querySelector(".promo-unit__approve").className, /dk-button--primary/);
   assert.deepEqual(menuItems(card), ["Reject", "Copy to…", "Copy unit ID"]);
   // No Comment button: the note input is always there instead.
@@ -84,7 +84,7 @@ test("a draft's rail offers Approve, Request changes, Edit; rare actions sit in 
 test("non-owners only get Edit in the rail and no Reject in the menu", () => {
   const { render } = setup({ owner: false });
   const card = render(baseUnit(), occasion);
-  assert.deepEqual(railButtons(card), ["Edit"]);
+  assert.deepEqual(railButtons(card), ["Edit", "Copy link"]);
   assert.deepEqual(menuItems(card), ["Copy to…", "Copy unit ID"]);
 });
 
@@ -134,7 +134,7 @@ test("changes requested: waiting badge, quoted request, hint and Copy nudge", as
   assert.equal(request.querySelector("blockquote").textContent, "Shorter\nhook please");
   assert.match(request.textContent, /Mira picks this up on her next run\./);
   // Approve still works from here; Request changes does not (already requested).
-  assert.deepEqual(railButtons(card), ["Approve", "Edit"]);
+  assert.deepEqual(railButtons(card), ["Approve", "Edit", "Copy link"]);
   assert.equal(card.querySelector(".promo-unit__diff-toggle"), null);
   assert.deepEqual(menuItems(card), ["Reject", "Copy to…", "Copy nudge", "Copy unit ID"]);
 
@@ -166,7 +166,7 @@ test("revised: badge, quoted request and a Show changes word diff", async () => 
   assert.equal(badges[0], "Revised");
   assert.match(card.querySelector(".promo-unit__request").textContent, /Shorter hook/);
   assert.match(card.querySelector(".promo-unit__request").textContent, /Revised by mira/);
-  assert.deepEqual(railButtons(card), ["Approve", "Request changes", "Edit"]);
+  assert.deepEqual(railButtons(card), ["Approve", "Request changes", "Edit", "Copy link"]);
 
   const toggle = card.querySelector(".promo-unit__diff-toggle");
   assert.equal(toggle.textContent, "Show changes");
@@ -237,7 +237,7 @@ test("a blocked draft is labelled blocked (never awaiting Alexey) and offers Edi
   assert.match(card.querySelector(".promo-unit__badges").textContent, /Draft · blocked/);
   assert.doesNotMatch(card.querySelector(".promo-unit__badges").textContent, /awaiting Alexey/);
   assert.match(card.querySelector(".promo-unit__badges").textContent, /Blocked: waiting on Orin/);
-  assert.deepEqual(railButtons(card), ["Edit"]);
+  assert.deepEqual(railButtons(card), ["Edit", "Copy link"]);
 });
 
 test("a blocked draft's edit form offers Save but no Save and approve", () => {
@@ -277,7 +277,7 @@ test("a revised unit that is still blocked keeps no Approve path", () => {
     }),
     occasion,
   );
-  assert.deepEqual(railButtons(card), ["Edit"]);
+  assert.deepEqual(railButtons(card), ["Edit", "Copy link"]);
 });
 
 test("slop score: unscored draft shows empty state (never 0), scored shows score/time/flagged, stale shows warning badge, no Recalculate button", () => {

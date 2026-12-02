@@ -339,9 +339,6 @@ body[data-workspace-view="promotion"] .document-list {
   position: absolute;
   top: var(--dk-space-4);
   right: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--dk-space-1);
 }
 
 .promo-unit__copy-link {

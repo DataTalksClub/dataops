@@ -218,13 +218,7 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     item("Copy unit ID", async () => {
       actions.notify(await copyText(unit.id, "Unit ID copied", "Could not copy unit ID"));
     });
-    const copyLink = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm promo-unit__copy-link", "Copy link");
-    copyLink.type = "button";
-    copyLink.setAttribute("aria-label", `Copy link to “${unit.title}”`);
-    copyLink.addEventListener("click", async () => {
-      actions.notify(await copyText(unitLink(unit.id), "Link copied", "Could not copy link"));
-    });
-    wrap.append(copyLink, trigger, menu);
+    wrap.append(trigger, menu);
     return wrap;
   }
 
@@ -442,6 +436,14 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     editBtn.setAttribute("aria-expanded", String(editing));
     editBtn.addEventListener("click", () => toggleForm("editingUnitId", unit));
     actionBar.append(editBtn);
+
+    // The unit's own portal URL (?unit=<id>), shareable whatever its occasion.
+    const copyLink = button("Copy link", "dk-button dk-button--secondary dk-button--sm promo-unit__copy-link");
+    copyLink.setAttribute("aria-label", `Copy link to “${unit.title}”`);
+    copyLink.addEventListener("click", async () => {
+      actions.notify(await copyText(unitLink(unit.id), "Link copied", "Could not copy link"));
+    });
+    actionBar.append(copyLink);
 
     const links = el(documentRef, "div", "dk-cluster promo-unit__links");
     const typefully = unit.typefully || {};

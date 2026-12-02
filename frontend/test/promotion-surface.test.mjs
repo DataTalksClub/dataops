@@ -200,7 +200,7 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
   const actionLabels = ["Approve", "Request changes", "Edit", "Comment", "Reject", "Copy to…"];
   assert.deepEqual(main.querySelectorAll("button").filter((b) => actionLabels.includes(b.textContent)), []);
   const railButtons = rail.querySelector(".promo-unit__actions").querySelectorAll("button").map((b) => b.textContent);
-  assert.deepEqual(railButtons, ["Approve", "Request changes", "Edit"]);
+  assert.deepEqual(railButtons, ["Approve", "Request changes", "Edit", "Copy link"]);
   assert.ok(rail.querySelector(".promo-unit__comments"));
 
   // Internal metadata shows as a muted Note in the rail, with no Details disclosure
