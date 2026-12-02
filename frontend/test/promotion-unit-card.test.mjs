@@ -40,7 +40,7 @@ function setup({ owner = true } = {}) {
     saveAndApprove: record("saveAndApprove"),
     submitComment: record("submitComment"),
     openCopyDialog: record("openCopyDialog"),
-    navigateToOccasion: record("navigateToOccasion"),
+    navigateToCampaign: record("navigateToCampaign"),
     notify: (message) => calls.push(["notify", message]),
     repaint: () => {
       repaints += 1;

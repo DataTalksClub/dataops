@@ -112,9 +112,11 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   // Steps go away with the plan rework; until then they live under Plans.
   "/plans/steps/:stepId": { view: "plans", tasksSection: "queue", params: [] },
   "/metrics": { view: "metrics", tasksSection: "queue", params: [] },
-  // The schedule by campaign; ?view=review is the approval feed. Not a
-  // /content/review path: the backend serves knowledge files under /content/.
-  "/content": { view: "content", tasksSection: "queue", params: ["view", "occasion"] },
+  // The Content queue: Schedule as an agenda, ?view=month for Month, and
+  // ?view=review for the approval feed. Not a /content/review path: the
+  // backend serves knowledge files under /content/. ?campaign expands a
+  // milestone; ?day&unit scrolls to and expands a post.
+  "/content": { view: "content", tasksSection: "queue", params: ["view", "campaign", "day", "unit"] },
   "/processes": {
     view: "docs",
     tasksSection: "queue",
@@ -380,6 +382,22 @@ export function compareIsoDate(a, b) {
 export function isBeforeIsoDate(a, b) {
   if (!a || !b) return false;
   return String(a).slice(0, 10) < String(b).slice(0, 10);
+}
+
+export function isoDayDistance(value, today) {
+  const target = parseIsoDateValue(value);
+  const origin = parseIsoDateValue(today);
+  if (!target || !origin) return 0;
+  return Math.round((target.getTime() - origin.getTime()) / 86400000);
+}
+export function formatShortDate(value) {
+  const date = parseIsoDateValue(value);
+  if (!date) return value || "";
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+  }).format(date);
 }
 
 export function formatTaskDateMeta(value, today) {

@@ -9,72 +9,82 @@ Status: design, 2026-12-02. Intake `ba3ffe5a` (Alexey & Mira).
 
 ## Information Architecture
 
-Two views switched by a `.dk-tabs` (`role="tablist"`) in the page toolbar:
+The Content queue lives at `/content` (Marketing nav, badge = posts waiting on Alexey). Two tabs, rendered as links in a `.dk-tabs` so each is deep-linkable and the back button works:
 
-1. **Needs approval** (default view):
-   - Shows only units that are ready for Alexey's decision: `status === "draft"`, not blocked (`!unit.blockedBy`), and with non-empty copy (`Boolean(unit.body?.trim())`).
-   - Units without text or marked `blockedBy` stay out of this queue.
-   - The `awaiting-approval` coverage gap uses the same rule: blocked (`blockedBy`) drafts never count toward it and never appear in Alexey's queue; they stay visible in **By occasion** with their `Blocked: <reason>` badge so Mira can unblock them.
-   - Ordered chronologically by `plannedDate` / `plannedTime`, showing the occasion name and date on each card.
-   - Channel filter (`.dk-select`) in the toolbar.
-   - If zero units await approval, renders a clean `.dk-empty` state ("Nothing awaiting approval").
-2. **By occasion** (full plan):
-   - Occasions grouped into **Upcoming** and **Recent**, with collapsible `.dk-card` sections.
-   - Coverage gaps are summarized per occasion (and filterable via "Only occasions with gaps") instead of a giant banner list at the top.
-   - Toolbar filters: Status (`.dk-select`), Channel (`.dk-select`), "Ready for review only" (`.dk-check`, hides blocked or empty-text units), and "Only occasions with gaps" (`.dk-check`).
-   - Inside each occasion, units render as a `.dk-stack` of **unit cards** (same card component as Needs approval, no 6-column table).
+1. **Schedule** (`/content`, the start page): posts plotted by day, campaigns as milestones.
+2. **Review (N)** (`/content?view=review`): the approval feed. Not `/content/review`: the backend serves knowledge files under `/content/<path>`. N counts revised drafts plus new ready drafts.
+
+The toolbar holds the tabs, the Schedule's `[ Agenda | Month ]` switch (Schedule only), and the **Channel** select. There is no Status select, no "Ready with text only" or "Only campaigns with gaps" checkbox, no page subtitle, and no "Upcoming · N / Recent · N" headers: status shows on every row, and gaps are one strip.
+
+### Schedule
+
+- **Strips** above the agenda, one line:
+  - "N to review →" links to `/content?view=review` (hidden at 0).
+  - "N campaigns have no posts" (campaigns from today on with the `no-posts` gap) filters the agenda to those milestones (`buildAgenda` `gapsOnly: "no-posts"`) and turns into a removable "Campaigns with no posts ×" chip. From Month it switches to the agenda first.
+  - "Show campaigns without promotion (N)" toggles the not-needed campaigns, hidden by default.
+- **Agenda** (default, `frontend/src/surfaces/promotion-agenda.js`): one timeline from today; an "Earlier" button reveals the past 14 days. Each day has one header, week dividers, its campaign milestones, then its posts by time ("any time" first), capped at 8 rows with "Show N more". A post row expands in place into the unit card (`createUnitCardRenderer`); a milestone expands into its gaps, Open Card, Copy all, and its full run of posts (rejected ones struck through). Campaigns without a date sit in a "No date" group at the end.
+- **Month** (`?view=month`, `frontend/src/surfaces/promotion-month.js`): a Monday-start grid with up to 3 post chips per day plus "+N" and a flag per campaign date; on phones, day numbers with a post count and a milestone dot. It holds no cards. Paging refetches `GET /api/promotion/plan?from&to` for the grid's first and last day. Clicking a day opens the agenda at `?day=YYYY-MM-DD`; clicking a chip opens `?day=YYYY-MM-DD&unit=<id>` with that post expanded.
+
+### URL state on `/content`
+
+One `view` param picks what the page shows: none is Schedule as an agenda, `month` is Schedule as Month, `review` is the Review tab. Review and Month never apply at once, so one param is enough.
+
+| Param | Effect |
+| --- | --- |
+| `campaign=<key>` | Expands that milestone and scrolls to it; reveals "Earlier" when the campaign is in the past. |
+| `day=YYYY-MM-DD` | Scrolls to that day in the agenda. |
+| `day=…&unit=<id>` | Also expands that post (and the day's hidden tail when the post is past the 8-row cap) and scrolls to it. |
+| `view=month` | Shows Month. Ignored when `campaign` or `day` is set: those land on the agenda. |
+| `view=review` | Shows the Review tab. |
+
+The old `?occasion=` parameter is gone, with no alias. The unit card's campaign links ("Hireable With AI · Sat 5 Dec", "Also for: …") point at `/content?campaign=<key>`.
+
+### Review
+
+Unchanged: **Revised** (copy changed after a change request, with the request quoted and a "Show changes" diff), **New drafts** (ready drafts with copy, not blocked), then a collapsed **Waiting on Mira** (units in `changes-requested`). The Channel select applies here too. With nothing to approve it shows a `.dk-empty` state.
 
 ## Wireframes
 
-### View 1: Needs approval (desktop & 360px mobile)
+### Schedule, agenda (desktop)
+
+```
+Content queue
+[ Schedule | Review 5 ]   [ Agenda | Month ]   [ Channel v ]
+5 to review →   3 campaigns have no posts   [ ] Show campaigns without promotion (14)
+[ Earlier ]
+WED 2 DEC · TODAY ----------------------------------------------------
+ [Event] Hireable With AI sessions          2 draft · 5 approved  ! late start
+   09:00  in  Alexey LinkedIn  "Tomorrow we open the doors to..."   Hireable   Approved
+   12:30  @   DTC newsletter   "Your seat for Wednesday"            Hireable   Draft
+   +----------------------------------------------+---------------------+
+   |  unit card: preview                          | rail                |
+   +----------------------------------------------+---------------------+
+              Week of 7 Dec
+MON 7 DEC · IN 5 DAYS ------------------------------------------------
+ [Course] ML Zoomcamp launch                No posts  ! no posts, 5 days to go
+```
+
+### Review (desktop & 360px mobile)
 
 ```
 +-------------------------------------------------------------------+
-| Promotion                                                         |
-| Review copy ready for approval, or browse the full plan.          |
+| Content queue                                                     |
 +-------------------------------------------------------------------+
-| [ Needs approval (N) | By occasion ]   [ Channel v ]              |
+| [ Schedule | Review 5 ]   [ Channel v ]                           |
 +-------------------------------------------------------------------+
+| Revised · 1                                                       |
 | +---------------------------------------------------------------+ |
-| | Post: Hireable With AI sessions    | [Draft · awaiting Alexey]| |
+| | Post: Hireable With AI sessions    | [Revised] Draft          | |
 | |                                    | Alexey's X + LinkedIn    | |
 | | +--------------------------------+ | Wed 2 Dec · 09:00        | |
-| | | Post preview for the channel:  | | Hireable With AI (2 Dec) | |
+| | | Post preview for the channel:  | | Hireable With AI · 2 Dec | |
 | | | full text as it will go out,   | | [ Approve              ] | |
-| | | preserving line breaks...      | | [ Edit    ] [ Comment  ] | |
-| | |                                | | [ Reject  ] [ Copy to… ] | |
-| | +--------------------------------+ | Post · Task              | |
-| |                                    | NOTE  needs OK on var. A | |
-| |                                    | Alexey · 2 Dec 17:10 —   | |
-| |                                    |   Make the hook shorter  | |
-| |                                    |                      [⋯] | |
+| | | preserving line breaks...      | | [ Request changes      ] | |
+| | +--------------------------------+ | [ Edit ]             [⋯] | |
+| | [Show changes]                     | Thread · Add a note…     | |
 | +---------------------------------------------------------------+ |
-+-------------------------------------------------------------------+
-```
-
-### View 2: By occasion
-
-```
-+-------------------------------------------------------------------+
-| Promotion                                                         |
-| Review copy ready for approval, or browse the full plan.          |
-+-------------------------------------------------------------------+
-| [ Needs approval (N) | By occasion ]                              |
-| [ Status v ] [ Channel v ] [ ] Ready only  [ ] With gaps only     |
-+-------------------------------------------------------------------+
-| Upcoming · 4                                                      |
-| v Wed 2 Dec (today) · [Event] Hireable With AI sessions  [1 draft]|
-|   [!] Promotion starts on the day; plan needs 10+ days            |
-|   Open Card · Copy all 2 to…                                      |
-|   +-------------------------------------------------------------+ |
-|   | (Unit card — same anatomy as above)                         | |
-|   +-------------------------------------------------------------+ |
-|   +-------------------------------------------------------------+ |
-|   | Alexey's Substack   Thu 3 Dec   [Draft]  [Blocked: Orin]    | |
-|   | Post: Follow-up                                             | |
-|   | (No text yet — waiting for copy.)                           | |
-|   | (rail: Approve · Edit · Comment · Reject · Copy to… · ⋯)    | |
-|   +-------------------------------------------------------------+ |
+| New drafts · 4                                                    |
+| > Waiting on Mira · 2                                             |
 +-------------------------------------------------------------------+
 ```
 
@@ -95,7 +105,7 @@ Main column:
 Rail (`.promo-unit__rail`), top to bottom:
 
 1. **Status**: `.dk-badge` (`Draft · awaiting Alexey`, `Approved · queued`, `Scheduled`, `Published`, `Rejected`), optional `Blocked: <reason>` and `Published without approval` badges, then channel label and planned date/time (`.dk-mono`).
-2. **Context**: in **Needs approval**, the occasion link (`<occasion title> · <date>`); when `unit.covers` is set, a muted `Also for: <links>` line.
+2. **Context**: in **Review** and in agenda rows, the campaign link (`<campaign title> · <date>`, to `/content?campaign=<key>`); when `unit.covers` is set, a muted `Also for: <links>` line.
 3. **Actions** (`.promo-unit__actions`, two-column grid):
    - **Approve** full width (`.dk-button--primary`, owner only when `draft` or `rejected`; demoted to secondary while an inline form is open)
    - **Edit**, **Comment**, **Reject** (owner only when `draft`/`approved`/`scheduled`), **Copy to…** (opens `.dk-dialog`) as `.dk-button--secondary`
@@ -106,8 +116,8 @@ Rail (`.promo-unit__rail`), top to bottom:
 
 ## Dakit Design-Review Checklist Verification
 
-- **No vanity metrics**: Removes the 6-tile `.dk-stat-strip` and the giant top-of-page gap banner list. Leads directly with the actionable queue.
-- **Segmented view switcher**: Uses `.dk-tabs` (`role="tablist"`) for `Needs approval` / `By occasion`.
+- **No vanity metrics**: No stat strip and no gap banner list; one line of strips points at the work.
+- **Segmented view switcher**: `.dk-tabs` route links for `Schedule` / `Review`, and a small `.dk-tabs` for `Agenda` / `Month`.
 - **Spacing**: Uses only `--dk-space-*` and role aliases (`--dk-gap-control`, `--dk-gap-block`, `--dk-gap-section`, `--dk-pad-panel`).
 - **No accent borders**: Uses neutral 1px `--dk-border-default` borders; status uses tinted fills (`--dk-*-bg`) and `.dk-badge--*`.
 - **Mobile-first (360×800)**: Cards stack vertically with zero horizontal scroll; all buttons/selects/inputs scale to `>= 44px` touch targets at `<= 820px` via dakit's responsive rules; dialogs become full-screen sheets at `<= 820px`.

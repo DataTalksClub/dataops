@@ -1,18 +1,32 @@
 // Content queue at /content (docs/promotion-redesign.md):
-// Two views: "Needs approval" at /content?view=review (revised drafts, new ready
-// drafts, and the units waiting on Mira after a change request; see
-// reviewSections) and "By campaign" at /content (full plan grouped by
-// campaign). Units show their real post/email text per platform with Approve,
-// Request changes and Edit, a note input, and Reject and Copy actions in the
-// overflow menu. Each card puts the post
-// preview in the main column and status, actions, notes, and comments in a
-// rail; internal identifiers sit behind the rail's overflow menu.
+// Two tabs, each its own address. Schedule (/content) plots posts by day with
+// campaigns as milestones, as an Agenda (default) or a Month navigator
+// (?view=month); strips at the top point at the review feed and at campaigns
+// with no posts. Review (/content?view=review) lists revised drafts, new ready
+// drafts, and the units waiting on Mira after a change request (see
+// reviewSections). Expanded posts and the review feed use the same unit card
+// (promotion-unit-card.js): post preview in the main column; status, actions,
+// notes and comments in a rail.
+//
+// One `view` param picks the page: none = Schedule as an agenda, "month" =
+// Schedule as Month, "review" = Review. URL state on /content: ?campaign=<key>
+// expands that milestone;
+// ?day=YYYY-MM-DD[&unit=<id>] scrolls to that day and expands the post;
+// ?view=month shows Month (/content/review cannot be used: the backend
+// serves knowledge files under /content/).
 import { createPageHeader } from "./operations-overview.js";
-import { reviewSections } from "./promotion-diff.js";
 import {
-  STATUS_LABEL,
-  STATUS_TONE,
-  createBadge,
+  EARLIER_KEY,
+  DAY_POST_LIMIT,
+  buildAgenda,
+  campaignKey,
+  createAgendaView,
+  dayKey,
+  unitKey,
+} from "./promotion-agenda.js";
+import { reviewSections } from "./promotion-diff.js";
+import { buildMonth, createMonthView } from "./promotion-month.js";
+import {
   createLink,
   createUnitCardRenderer,
   el,
@@ -22,15 +36,11 @@ import {
 
 export { hasUnitCopy };
 
-const STATUS_ORDER = ["draft", "approved", "scheduled", "published", "rejected"];
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const NO_POSTS_GAP = "no-posts";
 
-function daysLabel(days) {
-  if (days === null || days === undefined) return "";
-  if (days === 0) return "today";
-  if (days === 1) return "tomorrow";
-  if (days === -1) return "yesterday";
-  return days > 0 ? `in ${days} days` : `${-days} days ago`;
-}
+// Attribute selector value: the keys are campaign keys and unit ids.
+const attr = (value) => String(value).replace(/["\\]/g, "\\$&");
 
 export function isReadyForApproval(unit) {
   return unit?.status === "draft" && !unit?.blockedBy && hasUnitCopy(unit);
@@ -60,13 +70,22 @@ export function createPromotionSurface(context) {
   let error = "";
   let notice = "";
   let inflight = null;
-  let activeView = "occasions";
+  let activeView = "schedule";
+  let scheduleMode = "agenda";
   let waitingOpen = false;
   let editingUnitId = null;
   let requestingUnitId = null;
   let rejectingUnitId = null;
-  const filters = { status: "", channel: "", readyOnly: false, gapsOnly: false };
-  const openKeys = new Set();
+  let channelFilter = "";
+  let gapFilter = "";
+  let showNotNeeded = false;
+  // Month pages freely: `month` is the page shown, `monthPlan` the /plan
+  // fetched for it once the user pages away from the start month.
+  let month = "";
+  let monthPlan = null;
+  let monthToken = 0;
+  let pendingScroll = null;
+  const expanded = new Set();
 
   const api = (path, options = {}) =>
     request(workApiUrl(`/api/promotion${path}`), {
@@ -212,7 +231,7 @@ export function createPromotionSurface(context) {
       const target = select.value;
       const payload = { unitIds: units.map((unit) => unit.id), toOccasion: target };
       void act(() => api("/units/copy", { method: "POST", body: JSON.stringify(payload) }), `Copied ${units.length} unit${units.length === 1 ? "" : "s"}`).then(() => {
-        navigateCanonicalWorkspace("/content", { occasion: target });
+        navigateCanonicalWorkspace("/content", { campaign: target });
       });
     });
     foot.append(cancel, submit);
@@ -221,14 +240,6 @@ export function createPromotionSurface(context) {
     dialog.showModal?.();
   }
 
-  function unitVisible(unit) {
-    if (filters.status && unit.status !== filters.status) return false;
-    if (filters.channel && unit.channel !== filters.channel) return false;
-    if (filters.readyOnly && (unit.blockedBy || !hasUnitCopy(unit))) return false;
-    return true;
-  }
-
-  const badge = (text, tone) => createBadge(documentRef, text, tone);
   const linkTo = (href, text, external = false) => createLink(documentRef, href, text, external);
 
   const cardActions = {
@@ -239,8 +250,8 @@ export function createPromotionSurface(context) {
     saveAndApprove,
     submitComment,
     openCopyDialog,
-    navigateToOccasion(key) {
-      navigateCanonicalWorkspace("/content", { occasion: key });
+    navigateToCampaign(key) {
+      navigateCanonicalWorkspace("/content", { campaign: key });
     },
     notify(message) {
       notice = message;
@@ -258,41 +269,31 @@ export function createPromotionSurface(context) {
     set rejectingUnitId(value) { rejectingUnitId = value; },
   };
 
-  function occasionSection(occasion, renderUnitCard) {
-    const worst = occasion.gaps.some((gap) => gap.severity === "danger") ? "danger" : occasion.gaps.length ? "warning" : "";
-    const details = el(documentRef, "details", "promo-occasion dk-card");
-    details.id = `occasion-${occasion.key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
-    details.dataset.occasionKey = occasion.key;
-    details.open = openKeys.has(occasion.key);
-    details.addEventListener("toggle", () => {
-      if (details.open) openKeys.add(occasion.key);
-      else openKeys.delete(occasion.key);
+  // A link that navigates in place; modified clicks keep the browser default.
+  function routeLink(className, href, path, params = {}) {
+    const link = el(documentRef, "a", className);
+    link.href = href;
+    link.addEventListener("click", (event) => {
+      if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigateCanonicalWorkspace(path, params);
     });
-    const summary = el(documentRef, "summary", "promo-occasion__summary");
-    const when = el(documentRef, "span", "promo-occasion__when");
-    when.append(el(documentRef, "strong", "", shortDate(occasion.date)), el(documentRef, "span", "dk-muted", daysLabel(occasion.daysToGo)));
-    const title = el(documentRef, "span", "promo-occasion__title");
-    title.append(badge(occasion.kindLabel || occasion.kind), el(documentRef, "strong", "", occasion.title));
-    if (occasion.timeStatus === "proposed") title.append(badge("time proposed", "warning"));
-    const counts = el(documentRef, "span", "promo-occasion__counts");
-    if (occasion.promotion === "not-needed") counts.append(badge("No promotion needed"));
-    for (const status of STATUS_ORDER) {
-      if (occasion.counts[status]) counts.append(badge(`${occasion.counts[status]} ${status}`, STATUS_TONE[status]));
-    }
-    if (!occasion.units.length && occasion.promotion !== "not-needed") counts.append(badge("No units", worst || undefined));
-    summary.append(when, title, counts);
-    details.append(summary);
+    return link;
+  }
 
-    const body = el(documentRef, "div", "promo-occasion__body dk-stack");
-    for (const gap of occasion.gaps) {
+  // The milestone expand: gaps, the not-needed reason, Open Card and Copy all.
+  // The agenda appends the campaign's run of posts after it.
+  function renderCampaignBody(occasion) {
+    const body = el(documentRef, "div", "dk-stack promo-campaign");
+    for (const gap of occasion.gaps || []) {
       const callout = el(documentRef, "div", `dk-callout dk-callout--${gap.severity}`, gap.message);
       callout.setAttribute("role", "status");
       body.append(callout);
     }
     if (occasion.notNeededReason) body.append(el(documentRef, "p", "dk-hint", `No promotion needed: ${occasion.notNeededReason}`));
-    const tools = el(documentRef, "div", "dk-cluster promo-occasion__tools");
+    const tools = el(documentRef, "div", "dk-cluster promo-campaign__tools");
     if (occasion.href) tools.append(linkTo(occasion.href, occasion.cardId ? "Open Card" : "Open"));
-    const live = occasion.units.filter((unit) => unit.status !== "rejected");
+    const live = (occasion.units || []).filter((unit) => unit.status !== "rejected");
     if (live.length > 1) {
       const copyAll = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", `Copy all ${live.length} to…`);
       copyAll.type = "button";
@@ -300,63 +301,39 @@ export function createPromotionSurface(context) {
       tools.append(copyAll);
     }
     if (tools.children.length) body.append(tools);
-
-    const units = occasion.units.filter(unitVisible);
-    if (units.length) {
-      const stack = el(documentRef, "div", "dk-stack promo-unit-list");
-      for (const unit of units) stack.append(renderUnitCard(unit, occasion, { showOccasion: false }));
-      body.append(stack);
-    } else if (occasion.units.length) {
-      body.append(el(documentRef, "p", "dk-hint", "No units match the filters."));
-    } else {
-      body.append(el(documentRef, "p", "dk-hint", "No promo units yet. Mira plans them with `dataops promotion` or a playbook."));
+    if (!(occasion.units || []).length && occasion.promotion !== "not-needed") {
+      body.append(el(documentRef, "p", "dk-hint", "No posts yet. Mira plans them with `dataops promotion` or a playbook."));
     }
-    details.append(body);
-    return details;
+    return body;
   }
 
   function toolbar(channels, reviewCount) {
     const bar = el(documentRef, "div", "dk-toolbar promo-toolbar");
 
+    // Each tab has its own address: /content and /content?view=review.
     const tabs = el(documentRef, "nav", "dk-tabs");
     tabs.setAttribute("aria-label", "Content queue views");
-
-    // Each view has its own address: /content?view=review and /content.
-    function viewLink(view, href) {
-      const link = el(documentRef, "a", "dk-tab");
-      link.href = href;
-      if (activeView === view) link.setAttribute("aria-current", "page");
-      link.addEventListener("click", (event) => {
-        if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        navigateCanonicalWorkspace("/content", view === "review" ? { view } : {});
-      });
-      return link;
-    }
-
-    const reviewTab = viewLink("review", "/content?view=review");
-    reviewTab.append(documentRef.createTextNode("Needs approval "), el(documentRef, "span", "dk-count", String(reviewCount)));
-
-    const occasionsTab = viewLink("occasions", "/content");
-    occasionsTab.textContent = "By campaign";
-
-    tabs.append(reviewTab, occasionsTab);
+    const scheduleTab = routeLink("dk-tab", "/content", "/content");
+    scheduleTab.textContent = "Schedule";
+    const reviewTab = routeLink("dk-tab", "/content?view=review", "/content", { view: "review" });
+    reviewTab.append(documentRef.createTextNode("Review "), el(documentRef, "span", "dk-count", String(reviewCount)));
+    (activeView === "review" ? reviewTab : scheduleTab).setAttribute("aria-current", "page");
+    tabs.append(scheduleTab, reviewTab);
     bar.append(tabs);
 
-    if (activeView === "occasions") {
-      const status = el(documentRef, "select", "dk-select");
-      status.setAttribute("aria-label", "Status");
-      for (const [value, label] of [["", "All statuses"], ...STATUS_ORDER.map((key) => [key, STATUS_LABEL[key]])]) {
-        const option = el(documentRef, "option", "", label);
-        option.value = value;
-        option.selected = filters.status === value;
-        status.append(option);
-      }
-      status.addEventListener("change", () => {
-        filters.status = status.value;
-        paint();
-      });
-      bar.append(status);
+    if (activeView === "schedule") {
+      const modes = el(documentRef, "nav", "dk-tabs dk-tabs--sm promo-modes");
+      modes.setAttribute("aria-label", "Schedule layout");
+      const agendaLink = routeLink("dk-tab", "/content", "/content");
+      agendaLink.textContent = "Agenda";
+      agendaLink.dataset.mode = "agenda";
+      const monthLink = routeLink("dk-tab", "/content?view=month", "/content", { view: "month" });
+      monthLink.textContent = "Month";
+      monthLink.dataset.mode = "month";
+      (scheduleMode === "month" ? monthLink : agendaLink).setAttribute("aria-current", "true");
+      (scheduleMode === "month" ? monthLink : agendaLink).setAttribute("aria-pressed", "true");
+      modes.append(agendaLink, monthLink);
+      bar.append(modes);
     }
 
     const channel = el(documentRef, "select", "dk-select");
@@ -364,41 +341,113 @@ export function createPromotionSurface(context) {
     for (const [value, label] of [["", "All channels"], ...channels.map((item) => [item.id, item.label])]) {
       const option = el(documentRef, "option", "", label);
       option.value = value;
-      option.selected = filters.channel === value;
+      option.selected = channelFilter === value;
       channel.append(option);
     }
     channel.addEventListener("change", () => {
-      filters.channel = channel.value;
+      channelFilter = channel.value;
       paint();
     });
     bar.append(channel);
-
-    if (activeView === "occasions") {
-      const readyLabel = el(documentRef, "label", "dk-check");
-      const readyOnly = el(documentRef, "input");
-      readyOnly.type = "checkbox";
-      readyOnly.checked = filters.readyOnly;
-      readyOnly.addEventListener("change", () => {
-        filters.readyOnly = readyOnly.checked;
-        paint();
-      });
-      readyLabel.append(readyOnly, documentRef.createTextNode(" Ready with text only"));
-
-      const gapsLabel = el(documentRef, "label", "dk-check");
-      const gapsOnly = el(documentRef, "input");
-      gapsOnly.type = "checkbox";
-      gapsOnly.checked = filters.gapsOnly;
-      gapsOnly.addEventListener("change", () => {
-        filters.gapsOnly = gapsOnly.checked;
-        paint();
-      });
-      gapsLabel.append(gapsOnly, documentRef.createTextNode(" Only campaigns with gaps"));
-      const checks = el(documentRef, "div", "dk-cluster promo-toolbar__checks");
-      checks.append(readyLabel, gapsLabel);
-      bar.append(checks);
-    }
-
     return bar;
+  }
+
+  // One line under the toolbar: work waiting on Alexey, campaigns Mira still
+  // has to plan, and the not-needed toggle.
+  function strips(reviewCount, noPostsCount, notNeededCount) {
+    const row = el(documentRef, "div", "dk-cluster promo-strips");
+    if (reviewCount) {
+      const review = routeLink("promo-strip", "/content?view=review", "/content", { view: "review" });
+      review.dataset.strip = "review";
+      review.textContent = `${reviewCount} to review →`;
+      row.append(review);
+    }
+    if (gapFilter) {
+      const chip = el(documentRef, "span", "dk-chip promo-filter-chip");
+      chip.dataset.strip = "gap-filter";
+      chip.append(documentRef.createTextNode("Campaigns with no posts"));
+      const remove = el(documentRef, "button", "promo-filter-chip__remove", "×");
+      remove.type = "button";
+      remove.setAttribute("aria-label", "Show all campaigns");
+      remove.addEventListener("click", () => {
+        gapFilter = "";
+        paint();
+      });
+      chip.append(remove);
+      row.append(chip);
+    } else if (noPostsCount) {
+      const gaps = el(documentRef, "button", "promo-strip promo-strip--warning", `${noPostsCount} campaign${noPostsCount === 1 ? " has" : "s have"} no posts`);
+      gaps.type = "button";
+      gaps.dataset.strip = "no-posts";
+      gaps.addEventListener("click", () => {
+        gapFilter = NO_POSTS_GAP;
+        // The filter narrows the agenda; from Month, go there first.
+        if (scheduleMode === "month") navigateCanonicalWorkspace("/content");
+        else paint();
+      });
+      row.append(gaps);
+    }
+    if (notNeededCount) {
+      const label = el(documentRef, "label", "dk-check promo-strips__toggle");
+      const input = el(documentRef, "input");
+      input.type = "checkbox";
+      input.checked = showNotNeeded;
+      input.dataset.strip = "not-needed";
+      input.addEventListener("change", () => {
+        showNotNeeded = input.checked;
+        paint();
+      });
+      label.append(input, documentRef.createTextNode(` Show campaigns without promotion (${notNeededCount})`));
+      row.append(label);
+    }
+    return row;
+  }
+
+  // The first and last day of a month grid, for /plan?from&to.
+  function monthRange(value) {
+    const weeks = buildMonth(null, value).weeks;
+    return { from: weeks[0][0].date, to: weeks.at(-1)[6].date };
+  }
+
+  async function changeMonth(value) {
+    month = value;
+    const token = ++monthToken;
+    paint();
+    const { from, to } = monthRange(value);
+    try {
+      const fetched = await api(`/plan?from=${from}&to=${to}`);
+      if (token !== monthToken) return;
+      monthPlan = { month: value, plan: fetched };
+    } catch (caught) {
+      if (token !== monthToken) return;
+      notice = `Could not load ${value}: ${caught?.message || "request failed"}`;
+    }
+    paint();
+  }
+
+  function toggle(key) {
+    if (expanded.has(key)) expanded.delete(key);
+    else expanded.add(key);
+    paint();
+  }
+
+  function scheduleView(renderUnitCard) {
+    if (scheduleMode === "month") {
+      const source = monthPlan?.month === month ? monthPlan.plan : plan;
+      return createMonthView(documentRef, {
+        month: buildMonth(source, month, { channel: channelFilter, showNotNeeded }),
+        onSelectDay: (date) => navigateCanonicalWorkspace("/content", { day: date }),
+        onSelectUnit: (unitId, date) => navigateCanonicalWorkspace("/content", { day: date, unit: unitId }),
+        onMonthChange: (value) => void changeMonth(value),
+      });
+    }
+    const agenda = buildAgenda(plan, {
+      channel: channelFilter,
+      showNotNeeded,
+      gapsOnly: gapFilter || false,
+      includePast: expanded.has(EARLIER_KEY),
+    });
+    return createAgendaView(documentRef, { agenda, expanded, renderUnitCard, renderCampaignBody, onToggle: toggle });
   }
 
   function paint() {
@@ -416,13 +465,14 @@ export function createPromotionSurface(context) {
       return;
     }
     if (!plan) {
-      content.append(el(documentRef, "p", "dk-loading", "Loading promotion plan…"));
+      content.append(el(documentRef, "p", "dk-loading", "Loading the content queue…"));
       return;
     }
     const channels = plan.channels || [];
     const renderUnitCard = createUnitCardRenderer({ documentRef, plan, viewer: plan.viewer, actions: cardActions, state: cardState });
-    const sections = reviewSections(plan, { channel: filters.channel });
-    content.append(toolbar(channels, sections.revised.length + sections.fresh.length));
+    const sections = reviewSections(plan, { channel: channelFilter });
+    const reviewCount = sections.revised.length + sections.fresh.length;
+    content.append(toolbar(channels, reviewCount));
 
     if (activeView === "review") {
       const unitList = (items) => {
@@ -430,11 +480,11 @@ export function createPromotionSurface(context) {
         for (const { unit, occasion } of items) list.append(renderUnitCard(unit, occasion, { showOccasion: true }));
         return list;
       };
-      if (!sections.revised.length && !sections.fresh.length) {
+      if (!reviewCount) {
         const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
         empty.append(
           el(documentRef, "p", "dk-empty__title", "Nothing awaiting approval"),
-          el(documentRef, "p", "dk-empty__desc", "All ready drafts with copy have been reviewed. Switch to By campaign to see the full plan."),
+          el(documentRef, "p", "dk-empty__desc", "All ready drafts with copy have been reviewed. The Schedule tab shows the full plan."),
         );
         content.append(empty);
       }
@@ -462,39 +512,47 @@ export function createPromotionSurface(context) {
       return;
     }
 
-    const today = plan.window?.today || "";
-    const shown = plan.occasions.filter((occasion) => {
-      if (filters.gapsOnly && !occasion.gaps.length) return false;
-      if ((filters.status || filters.channel || filters.readyOnly) && !occasion.units.some(unitVisible)) return false;
-      return true;
-    });
-    const upcoming = shown.filter((occasion) => !occasion.date || occasion.date >= today);
-    const recent = shown.filter((occasion) => occasion.date && occasion.date < today).reverse();
-    for (const [label, items] of [["Upcoming", upcoming], ["Recent", recent]]) {
-      if (!items.length) continue;
-      const group = el(documentRef, "section", "dk-stack dk-stack--tight promo-group");
-      group.setAttribute("aria-label", label);
-      group.append(el(documentRef, "h2", "dk-section-header__title", `${label} · ${items.length}`));
-      for (const occasion of items) group.append(occasionSection(occasion, renderUnitCard));
-      content.append(group);
+    const counts = buildAgenda(plan, { gapsOnly: NO_POSTS_GAP });
+    const noPostsCount = counts.days.reduce((total, day) => total + day.milestones.length, counts.undated.length);
+    const row = strips(reviewCount, noPostsCount, counts.notNeededCount);
+    if (row.children.length) content.append(row);
+    const view = scheduleView(renderUnitCard);
+    content.append(view);
+
+    const target = pendingScroll && view.querySelector(pendingScroll);
+    pendingScroll = null;
+    if (target) target.scrollIntoView?.({ block: "start" });
+    else globalThis.scrollTo?.(0, scrollY);
+  }
+
+  // Apply ?campaign, ?day and ?unit once the plan is loaded: expand the
+  // milestone or post, reveal the past or a busy day's tail when the target
+  // sits there, and remember what to scroll to.
+  function applyRouteTarget({ campaign, day, unit }) {
+    const today = plan?.window?.today || "";
+    if (campaign) {
+      expanded.add(campaignKey(campaign));
+      const occasion = (plan?.occasions || []).find((item) => item.key === campaign);
+      if (occasion?.date && today && occasion.date < today) expanded.add(EARLIER_KEY);
+      pendingScroll = `[data-occasion-key="${attr(campaign)}"]`;
+      return;
     }
-    if (!shown.length) {
-      const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
-      empty.append(el(documentRef, "p", "dk-empty__title", "No campaigns match"));
-      content.append(empty);
-    }
-    globalThis.scrollTo?.(0, scrollY);
+    if (!day) return;
+    if (today && day < today) expanded.add(EARLIER_KEY);
+    pendingScroll = `[data-date="${attr(day)}"]`;
+    if (!unit) return;
+    expanded.add(unitKey(unit));
+    const agenda = buildAgenda(plan, { channel: channelFilter, showNotNeeded, gapsOnly: gapFilter || false, includePast: expanded.has(EARLIER_KEY) });
+    const index = agenda.days.find((item) => item.date === day)?.posts.findIndex((post) => post.unit.id === unit) ?? -1;
+    if (index >= DAY_POST_LIMIT) expanded.add(dayKey(day));
+    if (index >= 0) pendingScroll = `[data-unit-id="${attr(unit)}"]`;
   }
 
   async function renderPromotionSurface() {
     documentList.replaceChildren();
     setRouteTitle("Content queue");
     const surface = el(documentRef, "section", "dk-stack promotion-surface");
-    surface.append(createPageHeader({
-      title: "Content queue",
-      subtitle: "Review copy ready for approval, or browse the full plan by campaign.",
-      documentRef,
-    }));
+    surface.append(createPageHeader({ title: "Content queue", documentRef }));
     const status = el(documentRef, "p", "dk-toast promo-status");
     status.dataset.promoStatus = "";
     status.setAttribute("role", "status");
@@ -505,16 +563,23 @@ export function createPromotionSurface(context) {
     dialog.setAttribute("aria-labelledby", "promo-copy-title");
     surface.append(status, content, dialog);
     documentList.append(surface);
+
     const route = getActiveWorkspaceRoute();
-    activeView = route.params.get("view") === "review" ? "review" : "occasions";
-    const requested = route.params.get("occasion");
-    if (requested) openKeys.add(requested);
+    activeView = route.params.get("view") === "review" ? "review" : "schedule";
+    const day = ISO_DAY.test(route.params.get("day") || "") ? route.params.get("day") : "";
+    const target = {
+      campaign: route.params.get("campaign") || "",
+      day,
+      unit: day ? route.params.get("unit") || "" : "",
+    };
+    // A deep link to a day or campaign lands on the agenda.
+    scheduleMode = route.params.get("view") === "month" && !target.campaign && !target.day ? "month" : "agenda";
+    if (target.campaign || target.day) gapFilter = "";
     paint();
     await load();
+    if (!month) month = (plan?.window?.today || new Date().toISOString()).slice(0, 7);
+    if (activeView === "schedule") applyRouteTarget(target);
     paint();
-    if (requested) {
-      documentList.querySelector(`[data-occasion-key="${CSS.escape(requested)}"]`)?.scrollIntoView({ block: "start" });
-    }
   }
 
   return { renderPromotionSurface, refreshPromotionBadge };
