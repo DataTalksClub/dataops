@@ -107,7 +107,7 @@ function fakeDocument() {
   return doc;
 }
 
-test("promotion surface shows full copy in Needs approval, keeps chrome in the rail, keeps internal IDs behind the overflow menu, and supports inline edit and comment", async () => {
+test("promotion surface shows full copy in Needs approval, keeps chrome in the rail, keeps internal IDs behind the overflow menu, and supports inline edit and notes", async () => {
   const doc = fakeDocument();
   const root = doc.createElement("div");
   const requests = [];
@@ -190,10 +190,10 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
   assert.equal(title.tagName, "H3");
   assert.equal(title.textContent, "Post: Hireable With AI sessions");
   // Only the preview's own X | LinkedIn toggle may put buttons in the main column
-  const actionLabels = ["Approve", "Edit", "Comment", "Reject", "Copy to…"];
+  const actionLabels = ["Approve", "Request changes", "Edit", "Comment", "Reject", "Copy to…"];
   assert.deepEqual(main.querySelectorAll("button").filter((b) => actionLabels.includes(b.textContent)), []);
   const railButtons = rail.querySelector(".promo-unit__actions").querySelectorAll("button").map((b) => b.textContent);
-  assert.deepEqual(railButtons, ["Approve", "Edit", "Comment", "Reject", "Copy to…"]);
+  assert.deepEqual(railButtons, ["Approve", "Request changes", "Edit"]);
   assert.ok(rail.querySelector(".promo-unit__comments"));
 
   // No Details section; the internal note shows in the rail
@@ -245,11 +245,9 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
   assert.equal(patchReq.url, "/api/promotion/units/u-ready");
   assert.equal(patchReq.body.body, "Updated post copy");
 
-  // Inline Comment submits POST /comments
-  const commentBtn = root.querySelector(".promo-unit").querySelectorAll("button").find((b) => b.textContent === "Comment");
-  commentBtn.dispatch("click");
-  const commentForm = root.querySelector(".promo-unit__rail").querySelector(".promo-unit__inline-form");
-  commentForm.querySelector("textarea").value = "Looks good after edit";
+  // The "Add a note…" input submits POST /comments
+  const commentForm = root.querySelector(".promo-unit__add-note");
+  commentForm.querySelector("input").value = "Looks good after edit";
   commentForm.dispatch("submit");
   await new Promise((r) => setTimeout(r, 0));
   const commentReq = requests.find((r) => r.url === "/api/promotion/units/u-ready/comments");

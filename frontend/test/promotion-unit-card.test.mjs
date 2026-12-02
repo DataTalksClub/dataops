@@ -1,0 +1,232 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { FakeDocument, findByText } from "./support/fake-dom.mjs";
+import { createUnitCardRenderer, nudgeMessage } from "../src/surfaces/promotion-unit-card.js";
+
+const plan = {
+  channels: [{ id: "alexey-social", label: "Alexey LinkedIn" }],
+  occasions: [{ key: "standalone:1", title: "Hireable With AI", date: "2026-12-02" }],
+};
+const occasion = plan.occasions[0];
+
+function baseUnit(extra = {}) {
+  return {
+    id: "u-1",
+    occasionKey: "standalone:1",
+    channel: "alexey-social",
+    title: "Post: Hireable",
+    body: "Tomorrow we open the doors to the sessions",
+    plannedDate: "2026-12-02",
+    plannedTime: "09:00",
+    status: "draft",
+    version: 3,
+    ...extra,
+  };
+}
+
+function setup({ owner = true } = {}) {
+  const doc = new FakeDocument();
+  const calls = [];
+  const state = { editingUnitId: null, requestingUnitId: null, rejectingUnitId: null };
+  let repaints = 0;
+  const record = (name) => async (...args) => {
+    calls.push([name, ...args]);
+  };
+  const actions = {
+    approve: record("approve"),
+    requestChanges: record("requestChanges"),
+    reject: record("reject"),
+    saveEdit: record("saveEdit"),
+    saveAndApprove: record("saveAndApprove"),
+    submitComment: record("submitComment"),
+    openCopyDialog: record("openCopyDialog"),
+    navigateToOccasion: record("navigateToOccasion"),
+    notify: (message) => calls.push(["notify", message]),
+    repaint: () => {
+      repaints += 1;
+    },
+  };
+  const render = createUnitCardRenderer({ documentRef: doc, plan, viewer: { owner }, actions, state });
+  return { doc, calls, state, render, repaints: () => repaints };
+}
+
+const railButtons = (card) => card.querySelector(".promo-unit__actions").querySelectorAll("button").map((b) => b.textContent);
+const menuItems = (card) => card.querySelector(".promo-unit__more-menu").querySelectorAll("button").map((b) => b.textContent);
+
+async function withClipboard(fn) {
+  const copied = [];
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { clipboard: { writeText: async (text) => copied.push(text) } },
+  });
+  try {
+    await fn();
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, "navigator", descriptor);
+    else delete globalThis.navigator;
+  }
+  return copied;
+}
+
+test("a draft's rail offers Approve, Request changes, Edit; rare actions sit in the ⋯ menu", () => {
+  const { render } = setup();
+  const card = render(baseUnit(), occasion, { showOccasion: true });
+  assert.deepEqual(railButtons(card), ["Approve", "Request changes", "Edit"]);
+  assert.match(card.querySelector(".promo-unit__approve").className, /dk-button--primary/);
+  assert.deepEqual(menuItems(card), ["Reject", "Copy to…", "Copy unit ID"]);
+  // No Comment button: the note input is always there instead.
+  assert.equal(findByText(card, "Comment", "button"), undefined);
+  const note = card.querySelector(".promo-unit__add-note-input");
+  assert.equal(note.placeholder, "Add a note…");
+});
+
+test("non-owners only get Edit in the rail and no Reject in the menu", () => {
+  const { render } = setup({ owner: false });
+  const card = render(baseUnit(), occasion);
+  assert.deepEqual(railButtons(card), ["Edit"]);
+  assert.deepEqual(menuItems(card), ["Copy to…", "Copy unit ID"]);
+});
+
+test("the note input submits a comment without opening a form", async () => {
+  const { render, calls } = setup();
+  const card = render(baseUnit(), occasion);
+  const form = card.querySelector(".promo-unit__add-note");
+  const input = form.querySelector("input");
+  await form.dispatch("submit");
+  assert.deepEqual(calls, []);
+  input.value = "  Nice hook  ";
+  await form.dispatch("submit");
+  assert.equal(calls.length, 1);
+  const [name, unit, body] = calls[0];
+  assert.deepEqual([name, unit.id, body], ["submitComment", "u-1", "Nice hook"]);
+});
+
+test("Request changes opens an inline form that sends the request to Mira", async () => {
+  const { render, calls, state } = setup();
+  const unit = baseUnit();
+  await findByText(render(unit, occasion), "Request changes", "button").dispatch("click");
+  assert.equal(state.requestingUnitId, "u-1");
+
+  const card = render(unit, occasion);
+  // Approve steps back while a form is open.
+  assert.match(card.querySelector(".promo-unit__approve").className, /dk-button--secondary/);
+  const form = card.querySelector(".promo-unit__inline-form--request");
+  assert.match(form.textContent, /What should change\?/);
+  assert.ok(findByText(form, "Send to Mira", "button"));
+  form.querySelector("textarea").value = "Shorter hook";
+  await form.dispatch("submit");
+  assert.deepEqual(calls.at(-1), ["requestChanges", unit, "Shorter hook"]);
+
+  await findByText(form, "Cancel", "button").dispatch("click");
+  assert.equal(state.requestingUnitId, null);
+});
+
+test("changes requested: waiting badge, quoted request, hint and Copy nudge", async () => {
+  const { render, calls } = setup();
+  const unit = baseUnit({
+    status: "changes-requested",
+    changeRequest: { by: "alexey", at: "2026-12-02T09:00:00Z", body: "Shorter\nhook please", previous: { title: "Post: Hireable", body: "Old" } },
+  });
+  const card = render(unit, occasion);
+  assert.match(card.querySelector(".promo-unit__badges").textContent, /Changes requested · waiting on Mira/);
+  const request = card.querySelector(".promo-unit__request");
+  assert.equal(request.querySelector("blockquote").textContent, "Shorter\nhook please");
+  assert.match(request.textContent, /Mira picks this up on her next run\./);
+  // Approve still works from here; Request changes does not (already requested).
+  assert.deepEqual(railButtons(card), ["Approve", "Edit"]);
+  assert.equal(card.querySelector(".promo-unit__diff-toggle"), null);
+  assert.deepEqual(menuItems(card), ["Reject", "Copy to…", "Copy nudge", "Copy unit ID"]);
+
+  const copied = await withClipboard(() => findByText(card, "Copy nudge", "button").dispatch("click"));
+  assert.equal(copied.length, 1);
+  assert.equal(copied[0], nudgeMessage(unit));
+  assert.match(copied[0], /u-1/);
+  assert.match(copied[0], /Shorter hook please/);
+  assert.doesNotMatch(copied[0], /\n/);
+  assert.deepEqual(calls.at(-1), ["notify", "Nudge for Mira copied"]);
+});
+
+test("revised: badge, quoted request and a Show changes word diff", async () => {
+  const { render } = setup();
+  const unit = baseUnit({
+    body: "Tomorrow we open the doors to the sessions",
+    changeRequest: {
+      by: "alexey",
+      at: "2026-12-01T09:00:00Z",
+      body: "Shorter hook",
+      previous: { title: "Post: Hireable", body: "Join us. Tomorrow we open the doors to the sessions" },
+      revisedAt: "2026-12-02T08:00:00Z",
+      revisedBy: "mira",
+    },
+  });
+  const card = render(unit, occasion, { showOccasion: true });
+  assert.match(card.className, /promo-unit--revised/);
+  const badges = card.querySelector(".promo-unit__badges").querySelectorAll(".dk-badge").map((b) => b.textContent);
+  assert.equal(badges[0], "Revised");
+  assert.match(card.querySelector(".promo-unit__request").textContent, /Shorter hook/);
+  assert.match(card.querySelector(".promo-unit__request").textContent, /Revised by mira/);
+  assert.deepEqual(railButtons(card), ["Approve", "Request changes", "Edit"]);
+
+  const toggle = card.querySelector(".promo-unit__diff-toggle");
+  assert.equal(toggle.textContent, "Show changes");
+  assert.equal(card.querySelector(".promo-unit__diff"), null);
+  await toggle.dispatch("click");
+  const diff = card.querySelector(".promo-unit__diff");
+  assert.equal(diff.hidden, false);
+  assert.equal(toggle.textContent, "Hide changes");
+  assert.deepEqual(diff.querySelectorAll(".promo-diff--del").map((n) => n.textContent), ["Join us. "]);
+  assert.equal(diff.querySelectorAll(".promo-diff--add").length, 0);
+  assert.equal(diff.querySelector(".promo-diff--del").tagName, "DEL");
+  await toggle.dispatch("click");
+  assert.equal(diff.hidden, true);
+});
+
+test("a rewrite shows before and after side by side", async () => {
+  const { render } = setup();
+  const unit = baseUnit({
+    body: "Completely different words here now",
+    changeRequest: { by: "alexey", at: "x", body: "Rewrite", previous: { body: "Old copy that was bad" }, revisedAt: "2026-12-02T08:00:00Z" },
+  });
+  const card = render(unit, occasion);
+  await card.querySelector(".promo-unit__diff-toggle").dispatch("click");
+  const diff = card.querySelector(".promo-unit__diff");
+  assert.match(diff.className, /promo-unit__diff--split/);
+  assert.equal(diff.querySelector(".promo-diff--del").textContent, "Old copy that was bad");
+  assert.equal(diff.querySelector(".promo-diff--add").textContent, "Completely different words here now");
+});
+
+test("the edit form offers Save and approve to the owner", async () => {
+  const { render, calls, state } = setup();
+  const unit = baseUnit();
+  state.editingUnitId = "u-1";
+  const card = render(unit, occasion);
+  const form = card.querySelector(".promo-unit__inline-form--edit");
+  assert.deepEqual(form.querySelectorAll("button").map((b) => b.textContent), ["Save and approve", "Save", "Cancel"]);
+  form.querySelector("textarea").value = "New copy";
+  await findByText(form, "Save and approve", "button").dispatch("click");
+  assert.deepEqual(calls.at(-1), ["saveAndApprove", unit, "Post: Hireable", "New copy"]);
+  await form.dispatch("submit");
+  assert.deepEqual(calls.at(-1), ["saveEdit", unit, "Post: Hireable", "New copy"]);
+
+  // Not on a published unit, and not for non-owners.
+  const published = render(baseUnit({ status: "published" }), occasion);
+  assert.equal(findByText(published, "Save and approve", "button"), undefined);
+  const viewer = setup({ owner: false });
+  viewer.state.editingUnitId = "u-1";
+  assert.equal(findByText(viewer.render(unit, occasion), "Save and approve", "button"), undefined);
+});
+
+test("Reject in the ⋯ menu opens the reject form", async () => {
+  const { render, calls, state } = setup();
+  const unit = baseUnit({ status: "approved" });
+  const card = render(unit, occasion);
+  await card.querySelector(".promo-unit__more-trigger").dispatch("click");
+  await findByText(card, "Reject", "button").dispatch("click");
+  assert.equal(state.rejectingUnitId, "u-1");
+  const open = render(unit, occasion);
+  const form = findByText(open, "Confirm reject", "button").closest("form");
+  form.querySelector("input").value = "Off brand";
+  await form.dispatch("submit");
+  assert.deepEqual(calls.at(-1), ["reject", unit, "Off brand"]);
+});

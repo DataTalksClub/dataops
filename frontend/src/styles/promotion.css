@@ -294,6 +294,148 @@ body[data-workspace-view="promotion"] .document-list {
   min-width: 160px;
 }
 
+/* Change request: the quoted ask, tinted by state (fill only, no accent
+   border). Waiting on Mira reads as a warning; a revision reads as info. */
+.promo-unit__request {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-1);
+  padding: var(--dk-space-3);
+  border-radius: var(--dk-radius-md);
+  background: var(--dk-warning-bg);
+}
+
+.promo-unit--revised .promo-unit__request {
+  background: var(--dk-info-bg);
+}
+
+.promo-unit__request-meta {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+  font-family: var(--dk-font-mono);
+}
+
+.promo-unit__request-body {
+  margin: 0;
+  color: var(--dk-text-primary);
+  font-size: var(--dk-text-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.promo-unit__request-hint {
+  margin: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+/* "Show changes": inline word diff, or before/after when most words moved. */
+.promo-unit__changes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--dk-space-2);
+}
+
+.promo-unit__diff {
+  align-self: stretch;
+  max-width: 68ch;
+  padding: var(--dk-space-3);
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+  color: var(--dk-text-primary);
+  font-size: var(--dk-text-md);
+  line-height: var(--dk-leading-relaxed, 1.55);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.promo-unit__diff[hidden] {
+  display: none;
+}
+
+.promo-unit__diff--split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dk-space-3);
+  max-width: none;
+}
+
+@container promo-unit (min-width: 640px) {
+  .promo-unit__diff--split {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.promo-unit__diff-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-1);
+}
+
+.promo-unit__diff-label {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+  font-weight: var(--dk-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.promo-unit__diff-text {
+  padding: var(--dk-space-2);
+  border-radius: var(--dk-radius-sm);
+}
+
+.promo-diff--add {
+  background: var(--dk-success-bg);
+  color: var(--dk-success-text);
+  text-decoration: none;
+}
+
+.promo-diff--del {
+  background: var(--dk-danger-bg);
+  color: var(--dk-danger-text);
+  text-decoration: line-through;
+}
+
+.promo-unit__diff-text.promo-diff--del {
+  text-decoration: none;
+}
+
+.promo-unit__add-note .dk-input {
+  width: 100%;
+}
+
+/* Review feed: Revised, New drafts, then the collapsed Waiting on Mira. */
+.promo-review-section__summary {
+  display: flex;
+  align-items: center;
+  gap: var(--dk-space-2);
+  padding: var(--dk-space-2) 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.promo-review-section__summary::-webkit-details-marker {
+  display: none;
+}
+
+.promo-review-section__summary::before {
+  content: "▸";
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+.promo-review-section--waiting[open] > .promo-review-section__summary::before {
+  transform: rotate(90deg);
+}
+
+.promo-review-section--waiting > .promo-unit-list {
+  margin-top: var(--dk-space-3);
+}
+
 .promo-link {
   font-size: var(--dk-text-sm);
 }
@@ -322,7 +464,8 @@ body[data-workspace-view="promotion"] .document-list {
     padding: var(--dk-pad-panel);
   }
 
-  .promo-unit__note-toggle {
+  .promo-unit__note-toggle,
+  .promo-review-section__summary {
     min-height: var(--dk-size-touch);
   }
 

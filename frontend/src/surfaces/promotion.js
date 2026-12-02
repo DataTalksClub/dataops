@@ -1,8 +1,9 @@
 // Promotion plan at /promotion (docs/promotion-redesign.md):
 // Two views: "Needs approval" (units with copy awaiting Alexey, excluding
-// blocked or empty-text units) and "By campaign" (full plan grouped by
-// campaign). Units show their real post/email text per platform with Approve,
-// inline Edit, Comment, Reject, and Copy actions. Each card puts the post
+// blocked or empty-text units) and "By
+// campaign" (full plan grouped by campaign). Units show their real post/email
+// text per platform with Approve, Request changes and Edit, a note input, and
+// Reject and Copy actions in the overflow menu. Each card puts the post
 // preview in the main column and status, actions, notes, and comments in a
 // rail; internal identifiers sit behind the rail's overflow menu.
 import { createPageHeader } from "./operations-overview.js";
@@ -51,7 +52,7 @@ export function createPromotionSurface(context) {
   let inflight = null;
   let activeView = "review";
   let editingUnitId = null;
-  let commentingUnitId = null;
+  let requestingUnitId = null;
   let rejectingUnitId = null;
   const filters = { status: "", channel: "", readyOnly: false, gapsOnly: false };
   const openKeys = new Set();
@@ -99,7 +100,7 @@ export function createPromotionSurface(context) {
       await action();
       notice = success;
       editingUnitId = null;
-      commentingUnitId = null;
+      requestingUnitId = null;
       rejectingUnitId = null;
     } catch (caught) {
       notice = `Could not complete: ${caught?.message || "request failed"}`;
@@ -119,6 +120,22 @@ export function createPromotionSurface(context) {
       () => api(`/units/${encodeURIComponent(unit.id)}/reject`, { method: "POST", body: JSON.stringify({ version: unit.version, note }) }),
       `Rejected “${unit.title}”`,
     );
+
+  const requestChanges = (unit, body) =>
+    act(
+      () => api(`/units/${encodeURIComponent(unit.id)}/request-changes`, { method: "POST", body: JSON.stringify({ version: unit.version, body }) }),
+      `Sent “${unit.title}” back to Mira`,
+    );
+
+  // Approve the version the PATCH produced; a copy change that auto-approves
+  // (template or copy-bank origin) needs no second step.
+  const saveAndApprove = (unit, title, body) =>
+    act(async () => {
+      const saved = (await api(`/units/${encodeURIComponent(unit.id)}`, { method: "PATCH", body: JSON.stringify({ version: unit.version, title, body }) }))?.unit;
+      if (saved?.status === "approved") return;
+      const version = saved?.version ?? unit.version + 1;
+      await api(`/units/${encodeURIComponent(unit.id)}/approve`, { method: "POST", body: JSON.stringify({ version }) });
+    }, `Saved and approved “${title || unit.title}”`);
 
   const saveEdit = (unit, title, body) =>
     act(
@@ -207,8 +224,10 @@ export function createPromotionSurface(context) {
 
   const cardActions = {
     approve,
+    requestChanges,
     reject: rejectWithNote,
     saveEdit,
+    saveAndApprove,
     submitComment,
     openCopyDialog,
     navigateToOccasion(key) {
@@ -227,8 +246,8 @@ export function createPromotionSurface(context) {
   const cardState = {
     get editingUnitId() { return editingUnitId; },
     set editingUnitId(value) { editingUnitId = value; },
-    get commentingUnitId() { return commentingUnitId; },
-    set commentingUnitId(value) { commentingUnitId = value; },
+    get requestingUnitId() { return requestingUnitId; },
+    set requestingUnitId(value) { requestingUnitId = value; },
     get rejectingUnitId() { return rejectingUnitId; },
     set rejectingUnitId(value) { rejectingUnitId = value; },
   };

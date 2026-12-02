@@ -1,6 +1,7 @@
 /**
- * Promo unit card: one unit's preview, status rail, actions, note, thread,
- * the inline Edit/Comment/Reject forms and the overflow menu.
+ * Promo unit card: one unit's preview, status rail, actions, change request,
+ * note, thread, the inline Edit/Request changes/Reject forms, the "Add a
+ * note…" input and the overflow menu.
  *
  *   const renderUnitCard = createUnitCardRenderer({ documentRef, plan, viewer, actions, state });
  *   const card = renderUnitCard(unit, occasion, { showOccasion });  // HTMLElement
@@ -10,14 +11,31 @@
  * documentRef  Document used to create elements.
  * plan         The `/api/promotion/plan` payload. Uses `plan.channels`
  *              (channel labels) and `plan.occasions` ("Also for" titles).
- * viewer       `plan.viewer`. `viewer.owner` gates Approve and Reject.
+ * viewer       `plan.viewer`. `viewer.owner` gates Approve, Request changes,
+ *              Reject and "Save and approve".
+ *
+ * Rail actions: Approve (primary), Request changes, Edit. The ⋯ menu holds
+ * Reject, Copy to…, Copy nudge (only while changes are requested) and Copy
+ * unit ID. A comment is the "Add a note…" input under the thread.
+ *
+ * Change requests (`unit.changeRequest = { by, at, body, previous: { title,
+ * body }, revisedAt?, revisedBy? }`):
+ *   status "changes-requested"        "Changes requested · waiting on Mira"
+ *                                     badge, the request quoted, a hint.
+ *   status "draft" with `revisedAt`   "Revised" badge, the request quoted, and
+ *                                     a "Show changes" word diff of
+ *                                     `previous.body` against the current body.
  *
  * actions      Callbacks the card invokes; the surface owns requests,
  *              notices and repainting.
  *   approve(unit)                     POST approve. Returns a promise.
+ *   requestChanges(unit, body)        POST request-changes with what should
+ *                                     change; the unit goes to Mira.
  *   reject(unit, note)                POST reject with an optional note.
  *   saveEdit(unit, title, body)       PATCH the unit's title and copy.
- *   submitComment(unit, body)         POST a comment.
+ *   saveAndApprove(unit, title, body) PATCH the copy, then approve the saved
+ *                                     version.
+ *   submitComment(unit, body)         POST a comment (the "Add a note…" input).
  *   openCopyDialog(units, occasion)   Open the "Copy to…" dialog for these
  *                                     units, copying from `occasion`.
  *   navigateToOccasion(occasionKey)   Show that campaign in the plan
@@ -29,12 +47,13 @@
  *              is non-null; the card sets the other two to null when it
  *              opens one, then calls `actions.repaint()`.
  *   editingUnitId      string | null  (get/set)
- *   commentingUnitId   string | null  (get/set)
+ *   requestingUnitId   string | null  (get/set)
  *   rejectingUnitId    string | null  (get/set)
  *
  * Successful actions are expected to clear all three (the surface does this
  * in its `act` wrapper); the card's Cancel buttons clear their own.
  */
+import { changeRatio, diffWords, isRevised } from "./promotion-diff.js";
 import { channelPreviewKind, createPostPreview } from "./promotion-preview.js";
 
 export const STATUS_LABEL = {
@@ -46,6 +65,10 @@ export const STATUS_LABEL = {
   published: "Published",
 };
 export const STATUS_TONE = { draft: "warning", "changes-requested": "warning", approved: "info", rejected: "danger", scheduled: "info", published: "success" };
+
+const APPROVABLE = ["draft", "rejected", "changes-requested"];
+const REQUESTABLE = ["draft", "approved", "scheduled"];
+const FORM_KEYS = ["editingUnitId", "requestingUnitId", "rejectingUnitId"];
 
 export function el(documentRef, tag, className, text = "") {
   const node = documentRef.createElement(tag);
@@ -91,13 +114,45 @@ export function createLink(documentRef, href, text, external = false) {
   return anchor;
 }
 
+/** One line for Alexey to paste into his chat with Mira. */
+export function nudgeMessage(unit) {
+  const request = String(unit?.changeRequest?.body || "").replace(/\s+/g, " ").trim();
+  return `Mira, please revise promo unit ${unit.id}${request ? `: ${request}` : ""} (dataops promotion requests)`;
+}
+
 export function createUnitCardRenderer({ documentRef, plan, viewer, actions, state }) {
   const channels = plan?.channels || [];
   const channelLabel = (id) => channels.find((item) => item.id === id)?.label || id;
   const badge = (text, tone) => createBadge(documentRef, text, tone);
   const linkTo = (href, text, external = false) => createLink(documentRef, href, text, external);
+  const isOwner = Boolean(viewer?.owner);
 
-  function unitOverflowMenu(unit) {
+  function button(text, className = "dk-button dk-button--secondary dk-button--sm") {
+    const node = el(documentRef, "button", className, text);
+    node.type = "button";
+    return node;
+  }
+
+  // Open one inline form (or close it if it is already open for this unit).
+  function toggleForm(key, unit) {
+    const opening = state[key] !== unit.id;
+    for (const other of FORM_KEYS) state[other] = null;
+    if (opening) state[key] = unit.id;
+    actions.repaint();
+  }
+
+  async function copyText(text, success, failure) {
+    const clipboard = globalThis.navigator?.clipboard;
+    if (!clipboard?.writeText) return "Clipboard is unavailable in this browser";
+    try {
+      await clipboard.writeText(text);
+      return success;
+    } catch (caught) {
+      return `${failure}: ${caught?.message || "clipboard blocked"}`;
+    }
+  }
+
+  function unitOverflowMenu(unit, occasion) {
     const wrap = el(documentRef, "div", "promo-unit__more");
     const trigger = el(documentRef, "button", "dk-icon-button dk-icon-button--sm promo-unit__more-trigger", "⋯");
     trigger.type = "button";
@@ -131,26 +186,30 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
       close({ restoreFocus: true });
     });
 
-    const copyId = el(documentRef, "button", "dk-menu__item", "Copy unit ID");
-    copyId.type = "button";
-    copyId.setAttribute("role", "menuitem");
-    copyId.addEventListener("click", async () => {
-      close({ restoreFocus: true });
-      let message;
-      const clipboard = globalThis.navigator?.clipboard;
-      if (!clipboard?.writeText) {
-        message = "Clipboard is unavailable in this browser";
-      } else {
-        try {
-          await clipboard.writeText(unit.id);
-          message = "Unit ID copied";
-        } catch (caught) {
-          message = `Could not copy unit ID: ${caught?.message || "clipboard blocked"}`;
-        }
-      }
-      actions.notify(message);
+    function item(text, onSelect, className = "dk-menu__item") {
+      const node = button(text, className);
+      node.setAttribute("role", "menuitem");
+      node.addEventListener("click", () => {
+        close({ restoreFocus: true });
+        onSelect();
+      });
+      menu.append(node);
+      return node;
+    }
+
+    if (isOwner && unit.status !== "published" && unit.status !== "rejected") {
+      const reject = item("Reject", () => toggleForm("rejectingUnitId", unit), "dk-menu__item promo-unit__menu-reject");
+      reject.setAttribute("aria-expanded", String(state.rejectingUnitId === unit.id));
+    }
+    item("Copy to…", () => actions.openCopyDialog([unit], occasion));
+    if (unit.status === "changes-requested" && unit.changeRequest) {
+      item("Copy nudge", async () => {
+        actions.notify(await copyText(nudgeMessage(unit), "Nudge for Mira copied", "Could not copy nudge"));
+      });
+    }
+    item("Copy unit ID", async () => {
+      actions.notify(await copyText(unit.id, "Unit ID copied", "Could not copy unit ID"));
     });
-    menu.append(copyId);
     wrap.append(trigger, menu);
     return wrap;
   }
@@ -177,8 +236,64 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     return note;
   }
 
+  // The open change request, quoted, with who asked and what happens next.
+  function changeRequestBlock(unit) {
+    const request = unit.changeRequest;
+    const block = el(documentRef, "div", "promo-unit__request");
+    block.append(el(documentRef, "div", "promo-unit__request-meta", `${request.by} asked · ${berlinTimestamp(request.at)}`));
+    block.append(el(documentRef, "blockquote", "promo-unit__request-body", request.body));
+    if (unit.status === "changes-requested") {
+      block.append(el(documentRef, "p", "promo-unit__request-hint", "Mira picks this up on her next run."));
+    } else if (request.revisedAt) {
+      const by = request.revisedBy ? `${request.revisedBy} · ` : "";
+      block.append(el(documentRef, "p", "promo-unit__request-hint", `Revised by ${by}${berlinTimestamp(request.revisedAt)}`));
+    }
+    return block;
+  }
+
+  function diffView(before, after) {
+    const segments = diffWords(before, after);
+    if (changeRatio(segments) > 0.5) {
+      const split = el(documentRef, "div", "promo-unit__diff promo-unit__diff--split");
+      for (const [label, text, op] of [["Before", before, "del"], ["After", after, "add"]]) {
+        const side = el(documentRef, "div", "promo-unit__diff-side");
+        side.append(el(documentRef, "div", "promo-unit__diff-label", label));
+        side.append(el(documentRef, "div", `promo-unit__diff-text promo-diff--${op}`, text || "(no text)"));
+        split.append(side);
+      }
+      return split;
+    }
+    const inline = el(documentRef, "div", "promo-unit__diff");
+    for (const segment of segments) {
+      if (segment.op === "same") inline.append(segment.text);
+      else inline.append(el(documentRef, segment.op === "add" ? "ins" : "del", `promo-diff--${segment.op}`, segment.text));
+    }
+    return inline;
+  }
+
+  // "Show changes": built on first open, then just shown and hidden.
+  function showChangesToggle(unit) {
+    const wrap = el(documentRef, "div", "promo-unit__changes");
+    const toggle = button("Show changes", "dk-button dk-button--secondary dk-button--sm promo-unit__diff-toggle");
+    toggle.setAttribute("aria-expanded", "false");
+    let view = null;
+    toggle.addEventListener("click", () => {
+      const expanded = toggle.getAttribute("aria-expanded") !== "true";
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.textContent = expanded ? "Hide changes" : "Show changes";
+      if (!view) {
+        view = diffView(unit.changeRequest.previous?.body || "", unit.body || "");
+        wrap.append(view);
+      }
+      view.hidden = !expanded;
+    });
+    wrap.append(toggle);
+    return wrap;
+  }
+
   function unitCard(unit, occasion, { showOccasion = false } = {}) {
-    const card = el(documentRef, "article", `dk-card promo-unit promo-unit--${unit.status}`);
+    const revised = isRevised(unit);
+    const card = el(documentRef, "article", `dk-card promo-unit promo-unit--${unit.status}${revised ? " promo-unit--revised" : ""}`);
     card.dataset.unitId = unit.id;
     const layout = el(documentRef, "div", "promo-unit__layout");
     const main = el(documentRef, "div", "promo-unit__main");
@@ -192,18 +307,23 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     const isEmail = channelPreviewKind(unit.channel) === "email";
     main.append(el(documentRef, "h3", `promo-unit__title${isEmail ? " dk-visually-hidden" : ""}`, unit.title));
 
-    if (state.editingUnitId === unit.id) {
+    const editing = state.editingUnitId === unit.id;
+    if (editing) {
       main.append(editForm(unit));
     } else if (hasUnitCopy(unit)) {
       main.append(createPostPreview(documentRef, unit, { channelId: unit.channel, channelLabel: channelLabel(unit.channel) }));
     } else {
       main.append(el(documentRef, "div", "dk-card dk-card--muted promo-unit__empty", "No text yet — waiting for copy."));
     }
+    if (revised && !editing) main.append(showChangesToggle(unit));
 
     // Rail 1. Status badges, channel, date/time
     const head = el(documentRef, "div", "promo-unit__head");
     const badges = el(documentRef, "div", "dk-cluster promo-unit__badges");
-    const statusLabel = unit.status === "approved" && !unit.blockedBy ? "Approved · queued" : STATUS_LABEL[unit.status];
+    if (revised) badges.append(badge("Revised", "info"));
+    let statusLabel = STATUS_LABEL[unit.status];
+    if (unit.status === "approved" && !unit.blockedBy) statusLabel = "Approved · queued";
+    if (unit.status === "changes-requested") statusLabel = "Changes requested · waiting on Mira";
     badges.append(badge(statusLabel || unit.status, STATUS_TONE[unit.status]));
     if (unit.blockedBy) badges.append(badge(`Blocked: ${unit.blockedBy}`, "warning"));
     if (unit.publishedWithoutApproval) badges.append(badge("Published without approval", "danger"));
@@ -238,56 +358,30 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     }
     if (context.children.length) rail.append(context);
 
-    // Rail 3. Actions: Approve leads, secondary actions below, then links
+    // Rail 3. The open change request, quoted
+    if (unit.changeRequest && (unit.status === "changes-requested" || revised)) rail.append(changeRequestBlock(unit));
+
+    // Rail 4. Actions: Approve leads, then Request changes and Edit, then links
     const actionBar = el(documentRef, "div", "promo-unit__actions");
-    const isOwner = Boolean(viewer?.owner);
-    const inlineFormOpen = state.editingUnitId === unit.id || state.commentingUnitId === unit.id || state.rejectingUnitId === unit.id;
-    if (isOwner && (unit.status === "draft" || unit.status === "rejected")) {
-      const ok = el(documentRef, "button", `dk-button ${inlineFormOpen ? "dk-button--secondary" : "dk-button--primary"} dk-button--sm promo-unit__approve`, "Approve");
-      ok.type = "button";
+    const inlineFormOpen = FORM_KEYS.some((key) => state[key] === unit.id);
+    if (isOwner && APPROVABLE.includes(unit.status)) {
+      const ok = button("Approve", `dk-button ${inlineFormOpen ? "dk-button--secondary" : "dk-button--primary"} dk-button--sm promo-unit__approve`);
       ok.addEventListener("click", () => actions.approve(unit));
       actionBar.append(ok);
     }
 
-    const editBtn = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", state.editingUnitId === unit.id ? "Editing…" : "Edit");
-    editBtn.type = "button";
-    editBtn.setAttribute("aria-expanded", String(state.editingUnitId === unit.id));
-    editBtn.addEventListener("click", () => {
-      state.editingUnitId = state.editingUnitId === unit.id ? null : unit.id;
-      state.commentingUnitId = null;
-      state.rejectingUnitId = null;
-      actions.repaint();
-    });
-    actionBar.append(editBtn);
-
-    const commentBtn = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Comment");
-    commentBtn.type = "button";
-    commentBtn.setAttribute("aria-expanded", String(state.commentingUnitId === unit.id));
-    commentBtn.addEventListener("click", () => {
-      state.commentingUnitId = state.commentingUnitId === unit.id ? null : unit.id;
-      state.editingUnitId = null;
-      state.rejectingUnitId = null;
-      actions.repaint();
-    });
-    actionBar.append(commentBtn);
-
-    if (isOwner && ["draft", "approved", "scheduled"].includes(unit.status)) {
-      const no = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Reject");
-      no.type = "button";
-      no.setAttribute("aria-expanded", String(state.rejectingUnitId === unit.id));
-      no.addEventListener("click", () => {
-        state.rejectingUnitId = state.rejectingUnitId === unit.id ? null : unit.id;
-        state.editingUnitId = null;
-        state.commentingUnitId = null;
-        actions.repaint();
-      });
-      actionBar.append(no);
+    if (isOwner && REQUESTABLE.includes(unit.status)) {
+      const requesting = state.requestingUnitId === unit.id;
+      const req = button("Request changes");
+      req.setAttribute("aria-expanded", String(requesting));
+      req.addEventListener("click", () => toggleForm("requestingUnitId", unit));
+      actionBar.append(req);
     }
 
-    const copy = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Copy to…");
-    copy.type = "button";
-    copy.addEventListener("click", () => actions.openCopyDialog([unit], occasion));
-    actionBar.append(copy);
+    const editBtn = button(editing ? "Editing…" : "Edit");
+    editBtn.setAttribute("aria-expanded", String(editing));
+    editBtn.addEventListener("click", () => toggleForm("editingUnitId", unit));
+    actionBar.append(editBtn);
 
     const links = el(documentRef, "div", "dk-cluster promo-unit__links");
     const typefully = unit.typefully || {};
@@ -297,10 +391,10 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     if (links.children.length) actionBar.append(links);
     rail.append(actionBar);
 
-    // Rail 4. Internal note (context for the reviewer, never published)
-    if (unit.notes) rail.append(unitNote(unit.notes));
+    if (state.requestingUnitId === unit.id) rail.append(requestForm(unit));
+    if (state.rejectingUnitId === unit.id) rail.append(rejectForm(unit));
 
-    // Rail 5. Comments & rejection note, then the inline Comment/Reject forms
+    // Rail 5. Comments & rejection note, then the always-present note input
     const comments = unit.comments || [];
     if (comments.length || unit.rejection?.note) {
       const thread = el(documentRef, "div", "dk-stack dk-stack--tight promo-unit__comments");
@@ -313,21 +407,23 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
         thread.append(rej);
       }
       for (const item of comments) {
-        const row = el(documentRef, "div", "promo-unit__comment");
+        const isRequest = item.kind === "change-request";
+        const row = el(documentRef, "div", `promo-unit__comment${isRequest ? " promo-unit__comment--request" : ""}`);
         row.append(
-          el(documentRef, "div", "promo-unit__comment-meta", `${item.by} · ${berlinTimestamp(item.at)}`),
+          el(documentRef, "div", "promo-unit__comment-meta", `${item.by}${isRequest ? " · requested changes" : ""} · ${berlinTimestamp(item.at)}`),
           el(documentRef, "p", "promo-unit__comment-body", item.body),
         );
         thread.append(row);
       }
       rail.append(thread);
     }
+    rail.append(noteInput(unit));
 
-    if (state.commentingUnitId === unit.id) rail.append(commentForm(unit));
-    if (state.rejectingUnitId === unit.id) rail.append(rejectForm(unit));
+    // Rail 6. Internal note (context for the reviewer, never published)
+    if (unit.notes) rail.append(unitNote(unit.notes));
 
-    // Rail 6. Overflow: internal identifiers stay off the card
-    rail.append(unitOverflowMenu(unit));
+    // Rail 7. Overflow: rare actions and internal identifiers stay off the card
+    rail.append(unitOverflowMenu(unit, occasion));
 
     return card;
   }
@@ -349,10 +445,17 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     bodyLabel.append(bodyArea);
 
     const formActions = el(documentRef, "div", "dk-cluster");
-    const saveBtn = el(documentRef, "button", "dk-button dk-button--primary dk-button--sm", "Save");
+    const canApprove = isOwner && APPROVABLE.includes(unit.status);
+    if (canApprove) {
+      const saveApproveBtn = button("Save and approve", "dk-button dk-button--primary dk-button--sm promo-unit__save-approve");
+      saveApproveBtn.addEventListener("click", () => {
+        void actions.saveAndApprove(unit, titleInput.value.trim(), bodyArea.value);
+      });
+      formActions.append(saveApproveBtn);
+    }
+    const saveBtn = el(documentRef, "button", `dk-button ${canApprove ? "dk-button--secondary" : "dk-button--primary"} dk-button--sm`, "Save");
     saveBtn.type = "submit";
-    const cancelBtn = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Cancel");
-    cancelBtn.type = "button";
+    const cancelBtn = button("Cancel");
     cancelBtn.addEventListener("click", () => {
       state.editingUnitId = null;
       actions.repaint();
@@ -366,29 +469,45 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     return form;
   }
 
-  function commentForm(unit) {
-    const form = el(documentRef, "form", "dk-stack dk-stack--tight promo-unit__inline-form");
-    const commentLabel = el(documentRef, "label", "dk-label", "Comment for Mira");
-    const commentArea = el(documentRef, "textarea", "dk-textarea");
-    commentArea.rows = 3;
-    commentArea.required = true;
-    commentArea.placeholder = "Leave feedback, changes requested, or a note…";
-    commentLabel.append(commentArea);
+  function requestForm(unit) {
+    const form = el(documentRef, "form", "dk-stack dk-stack--tight promo-unit__inline-form promo-unit__inline-form--request");
+    const label = el(documentRef, "label", "dk-label", "What should change?");
+    const area = el(documentRef, "textarea", "dk-textarea");
+    area.rows = 3;
+    area.required = true;
+    area.placeholder = "Shorter hook, mention the date, drop the emoji…";
+    label.append(area);
 
     const formActions = el(documentRef, "div", "dk-cluster");
-    const postBtn = el(documentRef, "button", "dk-button dk-button--primary dk-button--sm", "Post comment");
-    postBtn.type = "submit";
-    const cancelBtn = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Cancel");
-    cancelBtn.type = "button";
+    const sendBtn = el(documentRef, "button", "dk-button dk-button--primary dk-button--sm", "Send to Mira");
+    sendBtn.type = "submit";
+    const cancelBtn = button("Cancel");
     cancelBtn.addEventListener("click", () => {
-      state.commentingUnitId = null;
+      state.requestingUnitId = null;
       actions.repaint();
     });
-    formActions.append(postBtn, cancelBtn);
-    form.append(commentLabel, formActions);
+    formActions.append(sendBtn, cancelBtn);
+    form.append(label, formActions);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      const text = commentArea.value.trim();
+      const text = area.value.trim();
+      if (!text) return;
+      void actions.requestChanges(unit, text);
+    });
+    return form;
+  }
+
+  // A comment: a note on the thread that asks nobody to act.
+  function noteInput(unit) {
+    const form = el(documentRef, "form", "promo-unit__add-note");
+    const input = el(documentRef, "input", "dk-input promo-unit__add-note-input");
+    input.type = "text";
+    input.placeholder = "Add a note…";
+    input.setAttribute("aria-label", "Add a note");
+    form.append(input);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
       if (!text) return;
       void actions.submitComment(unit, text);
     });
@@ -406,8 +525,7 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     const formActions = el(documentRef, "div", "dk-cluster");
     const confirmBtn = el(documentRef, "button", "dk-button dk-button--danger dk-button--sm", "Confirm reject");
     confirmBtn.type = "submit";
-    const cancelBtn = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Cancel");
-    cancelBtn.type = "button";
+    const cancelBtn = button("Cancel");
     cancelBtn.addEventListener("click", () => {
       state.rejectingUnitId = null;
       actions.repaint();
