@@ -89,7 +89,7 @@ export function createPromotionSurface(context) {
     const count = promotionGapCount(plan);
     badge.hidden = count === 0;
     badge.textContent = count ? String(count) : "";
-    if (count) badge.setAttribute("aria-label", `${count} promotion coverage gaps`);
+    if (count) badge.setAttribute("aria-label", `${count} content queue coverage gaps`);
     else badge.removeAttribute("aria-label");
   }
 
@@ -101,7 +101,7 @@ export function createPromotionSurface(context) {
         plan = await api("/plan");
         error = "";
       } catch (caught) {
-        error = caught?.message || "Promotion plan is unavailable";
+        error = caught?.message || "Content queue is unavailable";
       } finally {
         inflight = null;
         syncBadge();
@@ -625,7 +625,7 @@ export function createPromotionSurface(context) {
 
     const tabs = el(documentRef, "div", "dk-tabs");
     tabs.setAttribute("role", "tablist");
-    tabs.setAttribute("aria-label", "Promotion views");
+    tabs.setAttribute("aria-label", "Content queue views");
 
     const reviewTab = el(documentRef, "button", "dk-tab");
     reviewTab.type = "button";
@@ -796,10 +796,10 @@ export function createPromotionSurface(context) {
 
   async function renderPromotionSurface() {
     documentList.replaceChildren();
-    setRouteTitle("Promotion");
+    setRouteTitle("Content queue");
     const surface = el(documentRef, "section", "dk-stack promotion-surface");
     surface.append(createPageHeader({
-      title: "Promotion",
+      title: "Content queue",
       subtitle: "Review copy ready for approval, or browse the full plan by campaign.",
       documentRef,
     }));

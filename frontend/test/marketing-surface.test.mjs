@@ -38,7 +38,7 @@ function surfaceHarness(request, route, today = "2026-11-25") {
 }
 
 describe("marketing navigation and routes", () => {
-  test("index.html places Marketing nav group between Operations and Knowledge with Marketing and Promotion", () => {
+  test("index.html places Marketing nav group between Operations and Knowledge with Marketing and Content queue", () => {
     const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
     const opsIdx = html.indexOf('<h2 class="dk-nav-group__label">Operations</h2>');
     const mktIdx = html.indexOf('<h2 class="dk-nav-group__label">Marketing</h2>');
@@ -51,6 +51,7 @@ describe("marketing navigation and routes", () => {
     assert.match(mktGroup, /data-workspace-view="marketing"/);
     assert.match(mktGroup, /href="\/promotion"/);
     assert.match(mktGroup, /data-workspace-view="promotion"/);
+    assert.match(mktGroup, /<span class="dk-nav-item__label">Content queue<\/span>/);
   });
 
   test("registers all marketing routes and marks marketing as self-loading", () => {
