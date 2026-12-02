@@ -7,7 +7,6 @@ import { parseWorkspaceLocation, WORKSPACE_PATH_BY_VIEW, WORKSPACE_ROUTE_DEFINIT
 import { SELF_LOADING_VIEWS } from "../src/shell/startup-orchestration.js";
 import { goalChartMarkup, sparklineSvg } from "../src/surfaces/plans/charts.js";
 import { goalDetailMarkup } from "../src/surfaces/plans/goal.js";
-import { createMetricsSurface } from "../src/surfaces/metrics/metrics-surface.js";
 import { createPlansSurface } from "../src/surfaces/plans/plans-surface.js";
 import { goalProgressLabel, planDetailMarkup, planListMarkup, workCountsLabel } from "../src/surfaces/plans/plans.js";
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
@@ -287,25 +286,5 @@ describe("plans and metrics API contract and rendering", () => {
     });
     assert.ok(prevented);
     assert.deepEqual(h.navigations, ["/plans/academy"]);
-  });
-
-  test("the Metrics page is a placeholder over the latest snapshot per series", async () => {
-    const calls = [];
-    const h = surfaceHarness(async (url) => {
-      calls.push(url);
-      return { items: [
-        { metricKey: "gsc_nonbrand_clicks", scope: "site", source: "gsc", period: "2026-W46", value: 10, unit: "count" },
-        { metricKey: "gsc_nonbrand_clicks", scope: "site", source: "gsc", period: "2026-W47", value: 12, unit: "count" },
-      ] };
-    }, route("/metrics"), "2026-11-25", createMetricsSurface);
-    await h.surface.renderMetricsSurface();
-    assert.deepEqual(calls, ["/api/metrics?from=2026-05-27"]);
-    const markup = page(h.root);
-    assert.match(markup, /Overview coming/);
-    assert.match(markup, /gsc_nonbrand_clicks/);
-    assert.equal((markup.match(/<tr>/g) || []).length, 2, "header plus one latest row");
-    assert.match(markup, /2026-11-22/);
-    assert.doesNotMatch(markup, /backlink|Ahrefs|Tracked/i);
-    assert.deepEqual(h.titles, ["Metrics"]);
   });
 });

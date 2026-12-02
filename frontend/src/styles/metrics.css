@@ -1,0 +1,401 @@
+/* Metrics page (/metrics): headline tiles, area chart cards, the AI-answer
+   grid, watched queries and the Feeds table. Chart marks reuse the .mkt-chart
+   rules from marketing.css; one series per chart, in the accent. */
+
+.mtr-week {
+  margin: 0;
+}
+
+/* Headline tiles */
+
+.mtr-tiles {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.mtr-tile {
+  align-content: start;
+  gap: var(--dk-space-2);
+  padding: var(--dk-space-4);
+}
+
+.mtr-tile__value {
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-xl);
+  font-weight: var(--dk-weight-semibold);
+  line-height: var(--dk-leading-tight);
+}
+
+.mtr-tile__rate {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-regular);
+}
+
+.mtr-tile__none {
+  color: var(--dk-text-faint);
+  font-size: var(--dk-text-lg);
+  font-weight: var(--dk-weight-medium);
+  line-height: var(--dk-leading-tight);
+}
+
+.mtr-tile__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-1) var(--dk-space-2);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+}
+
+.mtr-tile__spark .mkt-sparkline {
+  width: 100%;
+  max-width: 160px;
+  height: 28px;
+}
+
+.mtr-tile__target {
+  font-size: var(--dk-text-xs);
+}
+
+.mtr-tile__engines {
+  display: grid;
+  gap: var(--dk-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mtr-tile__engine {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--dk-space-2);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.mtr-tile__engine-value {
+  color: var(--dk-text-heading);
+  font-weight: var(--dk-weight-semibold);
+}
+
+.mtr-tile .mtr-notice {
+  padding: var(--dk-space-2);
+  font-size: var(--dk-text-xs);
+}
+
+/* Change against last week and run-over-run trend arrows */
+
+.mtr-delta {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+}
+
+.mtr-delta--good,
+.mtr-trend--good {
+  color: var(--dk-success-text);
+}
+
+.mtr-delta--bad,
+.mtr-trend--bad {
+  color: var(--dk-danger-text);
+}
+
+.mtr-delta__vs {
+  color: var(--dk-text-muted);
+}
+
+.mtr-trend {
+  margin-left: var(--dk-space-1);
+  font-size: var(--dk-text-xs);
+}
+
+.mtr-trend--flat {
+  color: var(--dk-text-faint);
+}
+
+.mtr-stale-mark {
+  color: var(--dk-warning-text);
+  font-size: var(--dk-text-xs);
+}
+
+/* Target line label: links to the plan goal that set it */
+
+.mtr-target {
+  color: var(--dk-text-muted);
+  text-decoration: none;
+}
+
+.mtr-target:hover {
+  color: var(--dk-text-link-hover);
+  text-decoration: underline;
+}
+
+.mtr-target--none {
+  color: var(--dk-text-faint);
+}
+
+/* Area cards */
+
+.mtr-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dk-space-4);
+}
+
+.mtr-card {
+  display: grid;
+  align-content: start;
+  gap: var(--dk-space-3);
+  min-width: 0;
+  padding: var(--dk-pad-panel);
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+  background: var(--dk-bg-surface);
+}
+
+.mtr-card--wide {
+  grid-column: 1 / -1;
+}
+
+.mtr-card__head {
+  display: grid;
+  gap: var(--dk-space-1);
+}
+
+.mtr-card__title {
+  margin: 0;
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-md);
+  font-weight: var(--dk-weight-semibold);
+}
+
+.mtr-card__sub,
+.mtr-card__foot {
+  margin: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.mtr-card .mkt-chart {
+  max-width: none;
+}
+
+.mtr-notice {
+  margin: 0;
+  padding: var(--dk-space-3);
+  border-radius: var(--dk-radius-md);
+  background: var(--dk-bg-muted);
+  color: var(--dk-text-body);
+  font-size: var(--dk-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.mtr-notice--stale {
+  background: var(--dk-warning-bg);
+}
+
+.mtr-command {
+  display: block;
+  margin-top: var(--dk-space-1);
+  font-family: var(--dk-font-mono);
+  font-size: var(--dk-text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mtr-chart .mtr-svg--compact {
+  display: none;
+}
+
+/* Lines */
+
+.mtr-line {
+  fill: none;
+  stroke: var(--dk-accent-default);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mtr-line__area {
+  fill: var(--dk-accent-default);
+  opacity: 0.1;
+}
+
+.mtr-line__end {
+  fill: var(--dk-accent-default);
+  stroke: var(--dk-bg-surface);
+  stroke-width: 2;
+}
+
+.mtr-chart__value {
+  fill: var(--dk-text-primary);
+  font-size: var(--dk-text-xs);
+  font-weight: var(--dk-weight-semibold);
+}
+
+.mtr-legend__line {
+  display: inline-block;
+  width: 16px;
+  height: 2px;
+  border-radius: var(--dk-radius-full);
+  background: var(--dk-accent-default);
+}
+
+/* Bars */
+
+.mtr-bar {
+  fill: var(--dk-accent-default);
+  opacity: 0.55;
+}
+
+.mtr-bar--current {
+  opacity: 1;
+}
+
+.mtr-legend__bar {
+  display: inline-block;
+  width: 8px;
+  height: 12px;
+  border-radius: var(--dk-radius-sm);
+  background: var(--dk-accent-default);
+}
+
+/* Funnel */
+
+.mtr-funnel {
+  display: grid;
+  gap: var(--dk-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mtr-funnel__row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: var(--dk-space-3);
+  font-size: var(--dk-text-sm);
+}
+
+.mtr-funnel__label {
+  color: var(--dk-text-muted);
+}
+
+.mtr-funnel__track {
+  display: block;
+  height: 20px;
+}
+
+.mtr-funnel__bar {
+  display: block;
+  min-width: 4px;
+  height: 100%;
+  border-radius: 0 var(--dk-radius-sm) var(--dk-radius-sm) 0;
+  background: var(--dk-accent-default);
+}
+
+.mtr-funnel__value {
+  color: var(--dk-text-heading);
+  font-weight: var(--dk-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tables: AI grid, watched queries, feeds */
+
+.mtr-grid .mkt-num,
+.mtr-queries .mkt-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mtr-grid tbody th,
+.mtr-queries tbody th {
+  color: var(--dk-text-primary);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-medium);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.mtr-feeds__metric {
+  color: var(--dk-text-primary);
+  font-weight: var(--dk-weight-medium);
+}
+
+@media (max-width: 820px) {
+  .mtr-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mtr-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .mtr-tile {
+    padding: var(--dk-space-3);
+  }
+
+  .mtr-tile__value {
+    font-size: var(--dk-text-lg);
+  }
+
+  .mtr-chart .mtr-svg--full {
+    display: none;
+  }
+
+  .mtr-chart .mtr-svg--compact {
+    display: block;
+  }
+
+  .mtr-grid th,
+  .mtr-grid td,
+  .mtr-queries th,
+  .mtr-queries td {
+    padding-inline: var(--dk-space-2);
+  }
+
+  .mtr-grid thead th.mkt-num {
+    white-space: normal;
+  }
+
+  .mtr-grid .mtr-stale-mark {
+    display: block;
+  }
+
+  /* The Feeds table becomes a list: metric name, then feed facts inline. */
+  .mtr-feeds thead {
+    display: none;
+  }
+
+  .mtr-feeds,
+  .mtr-feeds tbody,
+  .mtr-feeds tr,
+  .mtr-feeds td {
+    display: block;
+  }
+
+  .mtr-feeds tr {
+    padding: var(--dk-space-2) 0;
+    border-bottom: 1px solid var(--dk-border-default);
+  }
+
+  .mtr-feeds td {
+    padding: 0;
+    border: 0;
+  }
+
+  .mtr-feeds td:not(.mtr-feeds__metric) {
+    display: inline;
+    color: var(--dk-text-muted);
+    font-size: var(--dk-text-sm);
+  }
+
+  .mtr-feeds td + td + td::before {
+    content: " · ";
+  }
+}
