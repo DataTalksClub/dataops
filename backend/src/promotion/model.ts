@@ -679,6 +679,8 @@ export function coverageGaps(
         : `Promotion starts ${lead === 0 ? 'on the day' : `${lead} day${lead === 1 ? '' : 's'} before`}; plan needs ${leadDays}+ days`,
     });
   }
+  // Intake ba3ffe5a AC7: blocked drafts stay out of Alexey's queue and out
+  // of the awaiting-approval gap; they surface in the coverage view instead.
   const waiting = live.filter((unit) => unit.status === 'draft' && !unit.blockedBy && dayDiff(today, unit.plannedDate) <= APPROVAL_WARNING_DAYS);
   if (waiting.length) {
     gaps.push({
