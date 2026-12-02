@@ -10,6 +10,17 @@ function withUnit(metric) {
   return (metric.series || []).map((point) => ({ ...point, unit: metric.unit }));
 }
 
+// A series that only started recently arrives padded with zero weeks. The
+// plot starts at the first week with a value, but never shows fewer than
+// MIN_SPAN periods, so a young series still reads as a trend.
+const MIN_SPAN = 8;
+
+export function fromFirstValue(series = []) {
+  const first = series.findIndex((point) => Number(point.value) !== 0);
+  if (first <= 0) return series;
+  return series.slice(Math.max(0, Math.min(first, series.length - MIN_SPAN)));
+}
+
 function cardHead(metric) {
   const target = targetLineMarkup(metric);
   return html`<header class="mtr-card__head">
@@ -43,7 +54,7 @@ const SIZES = { half: 520, wide: 1040, compact: 340 };
 const COMPACT_POINTS = 13;
 
 function plotFrame(metric, size) {
-  const all = withUnit(metric).filter((p) => Number.isFinite(Number(p.value)));
+  const all = fromFirstValue(withUnit(metric).filter((p) => Number.isFinite(Number(p.value))));
   const points = size === "compact" ? all.slice(-COMPACT_POINTS) : all;
   const W = SIZES[size];
   const H = size === "compact" ? 180 : 200;

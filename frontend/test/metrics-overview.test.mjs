@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { barChartMarkup, chartCardMarkup, chartForm, lineChartMarkup } from "../src/surfaces/metrics/area-charts.js";
+import { barChartMarkup, chartCardMarkup, chartForm, fromFirstValue, lineChartMarkup } from "../src/surfaces/metrics/area-charts.js";
 import { feedNoticeMarkup, feedsTableMarkup, targetLineMarkup } from "../src/surfaces/metrics/feeds.js";
 import { createMetricsSurface } from "../src/surfaces/metrics/metrics-surface.js";
 import { overviewMarkup, overviewUnavailableMarkup } from "../src/surfaces/metrics/overview.js";
@@ -217,6 +217,21 @@ describe("area charts", () => {
     assert.match(markup, /mtr-svg--full/);
     assert.match(markup, /mtr-svg--compact/);
     assert.match(markup, /data-mkt-hover="2026-W48: 1,388"/);
+  });
+
+  test("a series padded with zero weeks starts at its first value, keeping at least 8 periods", () => {
+    const weeks = (values) => values.map((value, i) => ({ period: `2026-W${String(i + 1).padStart(2, "0")}`, value }));
+    const young = weeks([...Array(23).fill(0), 110, 1253, 1972]);
+    assert.equal(fromFirstValue(young).length, 8);
+    assert.equal(fromFirstValue(young)[0].period, "2026-W19");
+    const older = weeks([0, 0, 5, 0, 7, 9, 4, 3, 8, 6, 2, 1]);
+    assert.equal(fromFirstValue(older)[0].period, "2026-W03");
+    const flat = weeks(Array(12).fill(0));
+    assert.equal(fromFirstValue(flat).length, 12);
+    assert.equal(fromFirstValue(weeks([3, 0, 0])).length, 3);
+    const markup = lineChartMarkup({ label: "Visits", unit: "count", series: young });
+    assert.match(markup, /aria-label="Visits: 8 periods, latest 1,972"/);
+    assert.doesNotMatch(markup, /data-mkt-hover="2026-W18: 0"/);
   });
 
   test("share series label their axis in percent", () => {

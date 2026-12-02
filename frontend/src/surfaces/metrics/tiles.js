@@ -1,6 +1,7 @@
 import { escapeHtml } from "../../core/html.js";
 import { sparklineSvg } from "../plans/charts.js";
 import { formatDelta, formatNumber, html } from "../plans/shared.js";
+import { fromFirstValue } from "./area-charts.js";
 import { feedNoticeMarkup, metricId, targetLineMarkup } from "./feeds.js";
 import { engineOf, trendArrowMarkup } from "./visibility.js";
 
@@ -59,7 +60,7 @@ function metricTile(metric) {
       ? html`<span class="mtr-tile__rate"> · ${escapeHtml(formatRate(conversion))} of visits</span>`
       : ""}</span>
     <span class="mtr-tile__meta">${deltaMarkup(metric)}${stale}</span>
-    <span class="mtr-tile__spark">${sparklineSvg(metric.series, { title: metric.label, target: metric.target || undefined })}</span>
+    <span class="mtr-tile__spark">${sparklineSvg(fromFirstValue(metric.series), { title: metric.label, target: metric.target || undefined })}</span>
     ${target ? html`<span class="mtr-tile__target">${target}</span>` : ""}
   </div>`;
 }
