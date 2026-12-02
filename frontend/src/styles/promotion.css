@@ -145,6 +145,17 @@ body[data-workspace-view="promotion"] .document-list {
   gap: var(--dk-space-2);
 }
 
+/* Room for the overflow menu in the corner; a blocked reason is a sentence
+   and wraps inside the rail. */
+.promo-unit__badges {
+  padding-right: var(--dk-space-7);
+}
+
+.promo-unit__badges .dk-badge {
+  min-width: 0;
+  white-space: normal;
+}
+
 .promo-unit__when {
   display: flex;
   flex-wrap: wrap;
