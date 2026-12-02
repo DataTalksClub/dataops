@@ -99,7 +99,6 @@ function createNavigationHarness(options = {}) {
       calls.push(["restore-filters", [...params]]),
     closeSettingsMenu: () => calls.push(["close-settings"]),
     closeSidebar: () => calls.push(["close-sidebar"]),
-    closeWorkBellPanel: (value) => calls.push(["close-bell", value]),
     docPathFromLocation: () => options.docPath || "",
     documentList,
     documentRef: document,

@@ -303,7 +303,6 @@ export function createOperationsOverview(context) {
         recurrences: "recurrence",
         schedules: "schedule",
         calendar: "calendar item",
-        notifications: "notification",
       }[category] || category;
     return countLabel(count, singular, category);
   }

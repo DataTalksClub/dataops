@@ -83,7 +83,6 @@ try {
         canLeaveCurrentDocument: async () => true,
         cleanPath: (value) => String(value || "").replace(/^\/+|\/+$/g, ""),
         closeSidebar() {},
-        closeWorkBellPanel() {},
         confirmDialog: async () => true,
         escapeHtml,
         fetchBacklinksForCurrentDoc() {},

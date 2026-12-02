@@ -123,12 +123,12 @@ describe("frontend collection loader", () => {
   test("caps the requested page size and reports an invalid collection envelope without marking it loaded", async () => {
     const calls = [];
     const loader = createCollectionLoader({
-      request: async () => ({ notifications: { items: "not-an-array" } }),
+      request: async () => ({ cards: { items: "not-an-array" } }),
       createUrl: (parameters) => {
         calls.push(parameters);
-        return new URL("https://portal.test/api/notifications");
+        return new URL("https://portal.test/api/cards");
       },
-      collection: "notifications",
+      collection: "cards",
       limit: 500,
     });
 
@@ -138,6 +138,6 @@ describe("frontend collection loader", () => {
     assert.equal(failed.limit, 200);
     assert.equal(failed.loaded, false);
     assert.equal(failed.failed, true);
-    assert.equal(failed.error, "notifications collection response was invalid");
+    assert.equal(failed.error, "cards collection response was invalid");
   });
 });

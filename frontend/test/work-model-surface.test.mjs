@@ -154,7 +154,6 @@ function createWorkModelHarness(options = {}) {
     navigations: [],
     openedTasks: [],
     refreshDocuments: 0,
-    workBell: 0,
   };
   const users = options.users || [
     { email: "alexey@example.invalid", id: "alexey", name: "Alexey" },
@@ -248,9 +247,6 @@ function createWorkModelHarness(options = {}) {
     refreshAccountIdentity: async (...args) => calls.accountRefreshes.push(args),
     refreshDocuments: () => {
       calls.refreshDocuments += 1;
-    },
-    refreshWorkBell: () => {
-      calls.workBell += 1;
     },
     request,
     resolveDocReference: (id) => docRegistry.get(id) || null,
@@ -480,7 +476,6 @@ describe("work model production behavior", () => {
     assert.deepEqual(harness.state.workSnapshot.errors, ["Waiting source unavailable"]);
     assert.equal(harness.calls.accountRefreshes.length, 1);
     assert.equal(harness.calls.refreshDocuments, 1);
-    assert.equal(harness.calls.workBell, 1);
     assert.equal(requests.some((url) => url.includes("cardIds=card-1")), true);
   });
 

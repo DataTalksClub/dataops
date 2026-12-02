@@ -7,7 +7,6 @@ import { initializeAppShell } from "../src/shell/bootstrap.js";
 import { queryAppDom } from "../src/shell/dom-bindings.js";
 import { createApiClient, resolveApiBase } from "../src/shell/api.js";
 import { createFeedbackShell } from "../src/shell/feedback.js";
-import { createNotificationsShell } from "../src/shell/notifications.js";
 import { createPreferencesShell } from "../src/shell/preferences.js";
 import {
   FakeDocument,
@@ -206,7 +205,6 @@ function createPreferenceHarness(options = {}) {
   const themeLabel = new FakeElement("span");
   themeLabel.className = "settings-theme-label";
   themeToggleButton.append(themeLabel);
-  const bell = element("mobile-work-bell-button", "button");
   const document = new TestDocument(
     body,
     sidebar,
@@ -215,7 +213,6 @@ function createPreferenceHarness(options = {}) {
     pageShell,
     sidebarExpandButton,
     themeToggleButton,
-    bell,
   );
   attachDocument(document, ...document.roots);
   const media = { matches: Boolean(options.mobile) };
@@ -223,7 +220,6 @@ function createPreferenceHarness(options = {}) {
   const shell = createPreferencesShell({
     body,
     documentRef: document,
-    getMobileWorkBellButton: () => bell,
     HTMLElementClass: FakeElement,
     matchMedia: () => media,
     mobileMenuButton,
@@ -235,7 +231,6 @@ function createPreferenceHarness(options = {}) {
     themeToggleButton,
   });
   return {
-    bell,
     body,
     document,
     media,
@@ -287,77 +282,6 @@ function createFeedbackHarness() {
     },
   });
   return { cleared, document, shell, timers, values };
-}
-
-function createNotificationHarness(options = {}) {
-  const desktop = element("work-bell-button", "button");
-  const desktopCount = new FakeElement("span");
-  desktopCount.className = "work-bell-count";
-  desktop.append(desktopCount);
-  const mobile = element("mobile-work-bell-button", "button");
-  const mobileCount = new FakeElement("span");
-  mobileCount.className = "work-bell-count";
-  mobile.append(mobileCount);
-  const panel = element("work-bell-panel");
-  panel.hidden = true;
-  const body = element("work-bell-body");
-  const close = element("work-bell-read-all", "button");
-  const documentBody = element("body", "body");
-  const document = new TestDocument(
-    documentBody,
-    desktop,
-    mobile,
-    panel,
-    body,
-    close,
-  );
-  attachDocument(document, ...document.roots);
-  const requests = [];
-  const openedTasks = [];
-  const kit = {
-    announce() {},
-    setCount(node, count) { node.textContent = String(count); node.hidden = count === 0; },
-    openPopover() { panel.hidden = false; },
-    closePopovers() { panel.hidden = true; },
-  };
-  const shell = createNotificationsShell({
-    shell: kit,
-    closeSettingsMenu() {},
-    documentRef: document,
-    encodeURIComponentImpl: encodeURIComponent,
-    formatShortDate: (date) => `short:${date}`,
-    formatTaskDateMeta: (date) =>
-      ({ "2026-08-12": "Yesterday", "2026-08-13": "Today", "2026-08-14": "Tomorrow" })[date] || "Later",
-    HTMLElementClass: FakeElement,
-    isoDayDistance: (date) =>
-      Math.round(
-        (new Date(`${date}T00:00:00Z`) - new Date("2026-08-13T00:00:00Z")) /
-          86400000,
-      ),
-    openTaskPanel: (id) => openedTasks.push(id),
-    requestAnimationFrameImpl:
-      options.requestAnimationFrameImpl || ((callback) => callback()),
-    request: async (url, requestOptions = {}) => {
-      const entry = { url: String(url), options: requestOptions };
-      requests.push(entry);
-      return options.request ? options.request(url, requestOptions, entry) : [];
-    },
-    todayIsoDate: () => "2026-08-13",
-    workApiUrl: (path) => new URL(path, "http://portal.test"),
-  });
-  return {
-    body,
-    close,
-    desktop,
-    desktopCount,
-    document,
-    mobile,
-    mobileCount,
-    openedTasks,
-    panel,
-    requests,
-    shell,
-  };
 }
 
 function createBindingDom() {
@@ -645,179 +569,6 @@ describe("runtime and shell production behavior", () => {
 
   });
 
-  test("a follow-up names its task, keeps the waiting context and a mono date in the description", async () => {
-    const harness = createNotificationHarness({
-      request: async () => ({
-        notifications: {
-          items: [{
-            createdAt: new Date().toISOString(),
-            dueAt: "2026-08-02",
-            id: "notification-follow-up",
-            message: "Follow up: Sponsor checklist — waiting for Reply from event host",
-            taskId: "task-9",
-            type: "follow-up-due",
-          }],
-        },
-      }),
-    });
-    await harness.shell.refreshWorkBell();
-    harness.shell.openWorkBellPanel();
-    const item = harness.body.children[1];
-    assert.equal(item.querySelector(".dk-notif-item__link").textContent, "Sponsor checklist");
-    const desc = item.querySelector(".dk-notif-item__desc");
-    assert.equal(desc.textContent, "Waiting for Reply from event host · Due\u00a0short:2026-08-02");
-    assert.equal(desc.querySelector(".dk-mono").textContent, "short:2026-08-02");
-    assert.equal(item.querySelector(".dk-notif-item__time").textContent, "now");
-  });
-
-  test("loads notifications, preserves stale state, and supports open and dismiss actions", async () => {
-    let payload = {
-      notifications: {
-        items: [
-          {
-            createdAt: "2026-08-13T11:00:00Z",
-            dueAt: "2026-08-12",
-            id: "notification-1",
-            message: "Task overdue",
-            taskId: "task-1",
-            type: "task-overdue",
-          },
-          {
-            createdAt: "2026-08-13T10:00:00Z",
-            id: "notification-2",
-            message: "Recurring task generated: Weekly review for 2026-08-13",
-            type: "recurring-due",
-          },
-        ],
-      },
-    };
-    const harness = createNotificationHarness({
-      request: async (_url, options) => {
-        if (options.method === "PUT") return {};
-        return payload;
-      },
-    });
-    await harness.shell.refreshWorkBell();
-    assert.equal(harness.desktopCount.textContent, "2");
-    assert.equal(harness.desktopCount.hidden, false);
-
-    harness.document.activeElement = harness.desktop;
-    harness.shell.openWorkBellPanel();
-    assert.equal(harness.panel.hidden, false);
-    assert.equal(harness.body.children.length, 3);
-    assert.equal(harness.body.children[1].textContent.includes("Due yesterday"), true);
-    assert.equal(
-      harness.body.children[2].textContent.includes("Weekly review"),
-      true,
-    );
-    assert.equal(
-      harness.body.children[1].textContent.includes("for 2026-08-13"),
-      false,
-    );
-
-    const openTask = findByText(harness.body.children[1], "Task overdue", "a");
-    await openTask.click();
-    assert.deepEqual(harness.openedTasks, ["task-1"]);
-    assert.equal(harness.panel.hidden, true);
-
-    harness.shell.openWorkBellPanel();
-    const dismiss = harness.body
-      .querySelectorAll("[data-dismiss-notification]")
-      .find((button) => button.dataset.dismissNotification === "notification-2");
-    await dismiss.click();
-    await nextTicks();
-    assert.equal(harness.desktopCount.textContent, "0");
-    assert.match(harness.requests.at(-1).url, /notification-2\/dismiss$/);
-    assert.equal(harness.requests.at(-1).options.method, "PUT");
-
-    payload = { notifications: { items: [] } };
-    await harness.shell.refreshWorkBell();
-    assert.equal(harness.desktopCount.textContent, "0");
-    harness.shell.openWorkBellPanel();
-    assert.equal(harness.body.textContent.includes("all caught up"), false);
-    assert.match(harness.body.textContent, /Nothing yet/);
-  });
-
-  test("keeps notification failures retryable", async () => {
-    let failDismiss = true;
-    const harness = createNotificationHarness({
-      request: async (_url, options) => {
-        if (options.method === "PUT" && failDismiss) {
-          throw new Error("Dismiss unavailable");
-        }
-        if (options.method === "PUT") return {};
-        return {
-          notifications: { items: [{ id: "notification-1", message: "Review task" }] },
-        };
-      },
-    });
-    await harness.shell.refreshWorkBell();
-    harness.shell.openWorkBellPanel();
-    let dismiss = harness.body.querySelector("[data-dismiss-notification]");
-    await dismiss.click();
-    await nextTicks();
-    assert.equal(harness.body.textContent.includes("Dismiss unavailable"), true);
-    dismiss = harness.body.querySelector("[data-dismiss-notification]");
-    assert.equal(dismiss.focused, true);
-    await harness.shell.refreshWorkBell();
-    dismiss = harness.body.querySelector("[data-dismiss-notification]");
-    assert.equal(dismiss.focused, true);
-    assert.equal(harness.desktopCount.textContent, "1");
-    failDismiss = false;
-    await dismiss.click();
-    await nextTicks();
-    assert.equal(harness.desktopCount.textContent, "0");
-
-    const unavailable = createNotificationHarness({
-      request: async () => {
-        throw new Error("Notifications offline");
-      },
-    });
-    await unavailable.shell.refreshWorkBell();
-    assert.equal(unavailable.desktopCount.hidden, true);
-    unavailable.shell.openWorkBellPanel();
-    assert.match(unavailable.body.textContent, /Couldn.t load notifications/);
-  });
-
-  test("keeps notification pagination reachable after dismissing every visible row", async () => {
-    const payloads = [
-      {
-        notifications: {
-          items: [{ id: "notification-page-1", message: "First page" }],
-          nextCursor: "page-two",
-        },
-      },
-      {
-        notifications: {
-          items: [{ id: "notification-page-2", message: "Second page" }],
-        },
-      },
-    ];
-    const harness = createNotificationHarness({
-      request: async (_url, options) => {
-        if (options.method === "PUT") return {};
-        return payloads.shift();
-      },
-    });
-
-    await harness.shell.refreshWorkBell();
-    harness.shell.openWorkBellPanel();
-    const dismiss = harness.body.querySelector("[data-dismiss-notification]");
-    await dismiss.click();
-    await nextTicks();
-
-    assert.equal(harness.desktopCount.textContent, "0");
-    const loadMore = harness.body.querySelector('[data-load-notifications="next"]');
-    assert.ok(loadMore, "a fully dismissed page must still expose its next page");
-    await loadMore.click();
-    await nextTicks();
-
-    assert.equal(harness.desktopCount.textContent, "1");
-    assert.match(harness.body.textContent, /Second page/);
-    assert.match(harness.requests.at(-1).url, /cursor=page-two/);
-    assert.equal(harness.body.querySelector("[data-load-notifications]"), null);
-  });
-
   test("binds application events to canonical navigation, editor, and keyboard actions", async () => {
     globalThis.CustomEvent = class CustomEvent {
       constructor(type, options = {}) {
@@ -863,7 +614,6 @@ describe("runtime and shell production behavior", () => {
       navigationShell: {
         scheduleCurrentBrowserLocation: () => calls.push(["schedule-route"]),
       },
-      notificationsShell: { isOpen: () => false },
       surfaceBridge: {
         getKnowledgeSurface: () => ({
           handleQuickNavKeydown: (event) => calls.push(["quick-key", event.key]),

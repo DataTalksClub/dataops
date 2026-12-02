@@ -9,7 +9,6 @@ export function createKnowledgeNavigation(context, services) {
     body,
     canLeaveCurrentDocument,
     closeSidebar,
-    closeWorkBellPanel,
     cleanPath,
     docContextReturn,
     docMenuButton,
@@ -511,7 +510,6 @@ export function createKnowledgeNavigation(context, services) {
     setView("library");
     if (options.updateUrl !== false) setFolderUrl(knowledgeState.selectedFolder);
     syncLibraryRouteTitle();
-    closeWorkBellPanel();
     closeSidebar();
   }
 

@@ -131,8 +131,6 @@ body[data-workspace-view="sponsors"] .library-view {
 .crm-directory-row,
 .booking-detail-section .crm-card {
     display: grid;
-  }.sponsor-crm-surface .crm-alert-row {
-    display: flex;
   }.bookkeeping-document-row .row-actions,
 .crm-directory-row .row-actions {
     justify-content: flex-start;
@@ -145,7 +143,6 @@ body[data-workspace-view="sponsors"] .library-view {
      library page-header rule that would keep the header visible. */#document-list .sponsor-crm-surface.has-booking-detail > .crm-header,
 .sponsor-crm-surface.has-booking-detail > .surface-status,
 .sponsor-crm-surface.has-booking-detail > .crm-pipeline,
-.sponsor-crm-surface.has-booking-detail > .crm-alerts,
 .sponsor-crm-surface.has-booking-detail > .crm-directory {
     display: none;
   }.booking-section-nav {
@@ -407,12 +404,6 @@ body[data-workspace-view="sponsors"] .library-view {
     flex: 0 0 auto;
     min-width: 0;
     margin: 0 !important;
-  }
-  /* The folded alerts line follows the stage filters. */
-  .sponsor-crm-surface > .crm-alerts {
-    order: 2;
-    flex: 1 1 100%;
-    min-width: 0;
   }
   .crm-directory,
   .crm-leads,

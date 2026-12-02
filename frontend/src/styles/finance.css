@@ -290,8 +290,7 @@ body[data-workspace-view="sponsors"] .document-list {
 .dialog-fields label[hidden] {
   display: none;
 }.bookkeeping-section,
-.crm-directory,
-.crm-alerts {
+.crm-directory {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--dk-border-default);
@@ -432,8 +431,7 @@ body[data-workspace-view="sponsors"] .document-list {
   padding: 20px;
   background: var(--dk-bg-surface);
 }.bookkeeping-document-row,
-.crm-directory-row,
-.crm-alerts .crm-card {
+.crm-directory-row {
   display: flex;
   min-width: 0;
   align-items: center;
@@ -448,15 +446,13 @@ body[data-workspace-view="sponsors"] .document-list {
 }.bookkeeping-document-row:hover {
   background: var(--dk-bg-hover);
 }.bookkeeping-document-row:last-child,
-.crm-directory-row:last-child,
-.crm-alerts .crm-card:last-child {
+.crm-directory-row:last-child {
   border-bottom: 0;
 }.bookkeeping-document-row strong {
   font-size: var(--dk-text-md);
   color: var(--dk-text-heading);
 }.bookkeeping-document-row p,
-.crm-directory-row p,
-.crm-alerts .crm-card p {
+.crm-directory-row p {
   margin: var(--dk-space-1) 0 0;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
@@ -530,8 +526,7 @@ body[data-workspace-view="sponsors"] .document-list {
 }.crm-pipeline button[aria-pressed="true"] strong {
   background: var(--dk-accent-default);
   color: var(--dk-text-on-accent);
-}[data-crm-orgs],
-[data-crm-alerts] {
+}[data-crm-orgs] {
   min-width: 0;
 }.crm-filters {
   display: grid;
@@ -1167,30 +1162,7 @@ body[data-workspace-view="sponsors"] .document-list {
   display: grid;
   gap: var(--dk-space-2);
 }
-/* Alerts fold into one quiet bar above the board; opened, the list scrolls inside
-   its own box so the board and an open deal never move down the page. */
-.sponsor-crm-surface .crm-alerts {
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-surface);
-  padding: var(--dk-space-2) var(--dk-space-3);
-}
-.sponsor-crm-surface .crm-alerts > summary {
-  cursor: pointer;
-  padding: 0;
-  color: var(--dk-text-heading);
-  font-size: var(--dk-text-sm);
-  font-weight: 500;
-}
-.sponsor-crm-surface .crm-alerts [data-crm-alerts] {
-  margin-top: var(--dk-space-2);
-  max-height: 40vh;
-  overflow: auto;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-}
-/* An open deal or company gets the space: the stage filters and alerts step aside. */
-.sponsor-crm-surface.has-booking-detail > .crm-alerts,
+/* An open deal or company gets the space: the stage filters step aside. */
 .sponsor-crm-surface.has-booking-detail > .crm-pipeline-summary,
 .sponsor-crm-surface.has-booking-detail > .crm-pipeline {
   display: none;
@@ -1478,7 +1450,6 @@ The summary is a tab and carries the active page's name. */
     min-height: auto;
   }
   .sponsor-crm-surface.is-pipeline:not(.has-booking-detail) { gap: var(--dk-space-2); }
-  .sponsor-crm-surface.is-pipeline:not(.has-booking-detail) > .crm-alerts { padding: var(--dk-space-1) var(--dk-space-2); }
   .sponsor-crm-surface.is-pipeline:not(.has-booking-detail) > .crm-layout {
     display: block;
     flex: none;
@@ -1486,7 +1457,6 @@ The summary is a tab and carries the active page's name. */
     overflow: visible;
     order: 3;
   }
-  .sponsor-crm-surface.is-pipeline:not(.has-booking-detail) > .crm-alerts { order: 2; }
   .sponsor-crm-surface.is-pipeline:not(.has-booking-detail) > .crm-pipeline-summary { order: 4; }
   .sponsor-crm-surface.is-pipeline:not(.has-booking-detail) .crm-master { display: block; overflow: visible; }
   .sponsor-crm-surface.is-pipeline:not(.has-booking-detail) .crm-master [data-crm-list-scroll] { overflow: visible; }

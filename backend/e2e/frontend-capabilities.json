@@ -597,61 +597,6 @@
       ]
     },
     {
-      "id": "notifications",
-      "surface": "Notifications",
-      "route": "/ (Notifications panel)",
-      "apiBoundaries": [
-        "/api/notifications",
-        "/api/tasks"
-      ],
-      "roleIds": [
-        "operator",
-        "admin"
-      ],
-      "states": [
-        {
-          "id": "notifications.empty",
-          "kind": "empty",
-          "description": "No notifications renders an honest empty panel and zero counts.",
-          "coverage": {
-            "status": "runtime"
-          }
-        },
-        {
-          "id": "notifications.task-linked",
-          "kind": "ready",
-          "description": "Open task navigates to the exact persisted target.",
-          "coverage": {
-            "status": "runtime"
-          }
-        },
-        {
-          "id": "notifications.dismiss-success",
-          "kind": "ready",
-          "description": "Dismiss removes exactly one notification without navigating.",
-          "coverage": {
-            "status": "runtime"
-          }
-        },
-        {
-          "id": "notifications.dismiss-failure",
-          "kind": "error",
-          "description": "Failed dismissal remains visible and retryable.",
-          "coverage": {
-            "status": "runtime"
-          }
-        },
-        {
-          "id": "notifications.counts-update",
-          "kind": "ready",
-          "description": "Desktop and mobile indicators update after refresh and dismissal.",
-          "coverage": {
-            "status": "runtime"
-          }
-        }
-      ]
-    },
-    {
       "id": "bookkeeping",
       "surface": "Bookkeeping",
       "route": "/bookkeeping",

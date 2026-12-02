@@ -137,14 +137,6 @@ test("saved-view sorts map onto pipeline controls without changing the list endp
   );
 });
 
-test("narrow CRM tabs keep the folded alerts bar full width instead of shrinking to its label", () => {
-  const css = readFileSync(new URL("../src/styles/responsive.css", import.meta.url), "utf8");
-  const rule = css.match(/\.sponsor-crm-surface > \.crm-alerts \{([^}]*)\}/);
-  assert.ok(rule, "responsive.css must style the direct .crm-alerts child of the CRM surface");
-  assert.match(rule[1], /flex:\s*1 1 100%/);
-  assert.match(rule[1], /min-width:\s*0/);
-});
-
 test('pipeline rows show a missing primary contact only where it is actionable', () => {
   const ctx = { escapeHtml, humanSponsorDate: (v) => v, ownerName: () => 'Owner' };
   const early = renderSponsorPipelineList({ items: [{ id: 'a', organizationName: 'A', stage: 'open' }], ...ctx });

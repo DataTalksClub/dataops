@@ -108,7 +108,6 @@ function isExpectedReloadAbort(entry, cardId, taskId) {
   const exactReloadReads = new Set([
     `/api/cards/${encodeURIComponent(cardId)}`,
     ...(taskId ? [`/api/tasks/${encodeURIComponent(taskId)}`] : []),
-    '/api/notifications?limit=100',
   ]);
   if (exactReloadReads.has(`${url.pathname}${url.search}`)) return true;
   // Queue background collection refreshes cut by the deliberate reload. The

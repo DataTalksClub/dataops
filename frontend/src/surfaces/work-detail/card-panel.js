@@ -965,8 +965,6 @@ export function createCardPanel(context) {
     renderCardPanelRetainingDrafts,
   });
 
-  // ---------- Notification bell ----------
-
   return {
     hydrateCardPanel,
     navigateTaskToWorkflow,

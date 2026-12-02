@@ -43,10 +43,6 @@ const accountSource = readFileSync(
   path.join(repoRoot, "frontend/src/shell/account.js"),
   "utf8",
 );
-const notificationsSource = readFileSync(
-  path.join(repoRoot, "frontend/src/shell/notifications.js"),
-  "utf8",
-);
 const navigationSource = readFileSync(
   path.join(repoRoot, "frontend/src/shell/navigation.js"),
   "utf8",
@@ -271,41 +267,6 @@ describe("app shell coordinator characterization", () => {
       functionSource("applyWorkspaceRoute", navigationSource),
       /history:\s*"none"/,
     );
-  });
-
-  test("keeps notification counts, panel states, dismissal, and retryable failures coherent", () => {
-    const refresh = functionSource("refreshWorkBell", notificationsSource);
-    const indicators = functionSource(
-      "syncWorkBellIndicators",
-      notificationsSource,
-    );
-    const panel = functionSource("renderWorkBellPanel", notificationsSource);
-    const dismiss = functionSource(
-      "dismissWorkNotification",
-      notificationsSource,
-    );
-    const loadMore = functionSource(
-      "loadMoreNotifications",
-      notificationsSource,
-    );
-    assert.match(notificationsSource, /import \{ createCollectionLoader \}/);
-    assert.match(
-      notificationsSource,
-      /createCollectionLoader\(\{\s*request,\s*collection: "notifications",/,
-    );
-    assert.match(refresh, /await notificationLoader\.load\(\)/);
-    assert.doesNotMatch(refresh, /\brequest\s*\(/);
-    assert.match(loadMore, /await notificationLoader\.loadMore\(\)/);
-    assert.match(indicators, /shell\.setCount\(workBellCount, count\)/);
-    assert.match(panel, /Couldn.t load notifications/);
-    assert.match(panel, /Nothing yet\./);
-    assert.match(panel, /dismiss\.dataset\.dismissNotification = notification\.id/);
-    assert.match(panel, /Mark read to retry\./);
-    assert.match(dismiss, /\/dismiss`[\s\S]*\{ method: "PUT" \}/);
-    assert.match(dismiss, /locallyDismissedIds\.add\(notification\.id\)/);
-    assert.doesNotMatch(dismiss, /notifications\s*=\s*notifications\.filter/);
-    assert.match(dismiss, /dismissErrors\.set/);
-    assert.match(shellMarkup, /id="work-bell-panel"[^>]+role="dialog"/);
   });
 
   test("retains recoverable entity states, modal focus, and bounded toast lifetimes", () => {

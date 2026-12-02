@@ -122,7 +122,6 @@ function createAccountHarness(options = {}) {
   let allowLeave = options.allowLeave ?? true;
   const shell = createAccountShell({
     canLeaveCurrentDocument: async () => allowLeave,
-    closeNotifications: () => {},
     documentRef: document,
     fetchImpl: async (url, requestOptions) => {
       fetchCalls.push({ url, options: requestOptions });

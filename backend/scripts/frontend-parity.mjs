@@ -21,7 +21,6 @@ const states = [
   'task-proof-waiting-return',
   'workflow-detail',
   'template-projection-readonly',
-  'notifications-dismissed',
   'sponsor-booking-role-safe',
   'docs-search-detail',
   'settings-users-role',
@@ -193,20 +192,6 @@ async function navigateState(page, baseURL, state) {
     await page.locator('.runtime-template-projection').waitFor();
     await page.getByText('workflow-templates/parity-template.yaml').waitFor();
     result.mutation = 'non-mutating-template-projection';
-  } else if (state === 'notifications-dismissed') {
-    await page.goto(`${baseURL}/`);
-    await settle(page);
-    await page.locator('#work-bell-button').click();
-    const items = page.locator('.work-bell-item');
-    await items.first().waitFor();
-    for (let guard = 0; guard < 20; guard += 1) {
-      const remaining = await items.count();
-      if (remaining === 0) break;
-      await items.first().getByRole('button', { name: /Dismiss notification/ }).click();
-      await items.nth(remaining - 1).waitFor({ state: 'detached' });
-    }
-    await page.getByText('No active notifications.').waitFor();
-    result.mutation = 'notification-dismissed';
   } else if (state === 'sponsor-booking-role-safe') {
     await page.goto(`${baseURL}/sponsors/deals/parity-booking`);
     await settle(page);

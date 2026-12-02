@@ -114,18 +114,6 @@ async function routeSponsors(page) {
     notes: "Confirm the public campaign link before scheduling.",
     version: 2,
   };
-  await page.route("**/api/notifications*", (route) => route.fulfill({
-    json: {
-      notifications: {
-        items: [{
-          message: "Sponsor materials need review",
-          dueAt: "2026-09-03",
-          dismissed: false,
-          metadata: { sponsorDealId: booking.id },
-        }],
-      },
-    },
-  }));
   await page.route("**/api/sponsor-crm/**", (route) => {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
@@ -342,13 +330,6 @@ test.describe("Bookkeeping and Sponsors design prototype", () => {
     await expect(page.locator('[data-crm-nav-tab="queue"]')).toHaveCount(0);
     await expect(page.locator("[data-crm-pipeline]")).toContainText("Agreed");
     await expect(page.locator("[data-crm-pipeline]")).not.toContainText("Inquiry");
-    // Alerts load lazily on native expand; the folded line then names the
-    // waiting review. Refold before the design screenshots.
-    await page.locator("[data-crm-alert-summary]").click();
-    await expect(page.locator(".crm-alerts")).toHaveAttribute("open", "");
-    await expect(page.locator("[data-crm-alerts]")).toContainText("Due 3 Sept");
-    await page.locator("[data-crm-alert-summary]").click();
-    await expect(page.locator(".crm-alerts")).not.toHaveAttribute("open", "");
     await page.screenshot({ path: path.join(SCREENSHOTS, "sponsors-pipeline-light.png") });
     await page.locator('[data-crm-bookings] [data-open-deal]').first().click();
     await expect(page.locator("[data-record-title]")).toHaveText("One-off");
@@ -387,7 +368,6 @@ test.describe("Bookkeeping and Sponsors design prototype", () => {
       "color",
       "rgb(240, 246, 252)",
     );
-    await expect(page.locator("[data-crm-alerts]")).toContainText("Due 3 Sept");
     await page.screenshot({ path: path.join(SCREENSHOTS, "sponsors-desktop-dark.png") });
 
     // The read-only exact preview opens from the archive disclosure. It is

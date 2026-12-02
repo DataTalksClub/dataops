@@ -421,7 +421,6 @@ test.describe('canonical frontend capability behavior', () => {
     }
     await expect(page.locator('#tasks-nav-submenu')).toHaveCount(0);
     await expect(page.locator('[data-tasks-section="artifacts"]')).toHaveCount(0);
-    await expect(page.locator('#work-bell-button .work-bell-count')).toBeHidden();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await closeMobileSidebar(page);
@@ -439,31 +438,30 @@ test.describe('canonical frontend capability behavior', () => {
     expect(created.status()).toBe(201);
     const createdTask = await json(created);
     expect(createdTask.id).toBeTruthy();
-    const notificationTitle = unique('Synthetic home notification');
-    const notificationTask = await context.request.post('/api/tasks', { data: {
-      description: notificationTitle,
+    const waitingTitle = unique('Synthetic home waiting task');
+    const waitingTask = await context.request.post('/api/tasks', { data: {
+      description: waitingTitle,
       date: '2026-08-11',
       status: 'waiting',
       assigneeId: ADMIN_ID,
       waitingFor: 'Synthetic reply',
       followUpAt: '2026-08-01T09:00:00.000Z',
-      comment: 'Public-safe queue notification',
+      comment: 'Public-safe queue follow-up',
       instructionDocId: 'sop.synthetic.capability',
     } });
-    expect(notificationTask.status()).toBe(201);
+    expect(waitingTask.status()).toBe(201);
     const cardTitle = unique('Synthetic home workflow');
     expect((await context.request.post('/api/cards', { data: { title: cardTitle, anchorDate: '2026-08-12', templateId: await emptyTemplateId(context.request) } })).status()).toBe(201);
     const populatedWork = freshHomeWork(page);
     const populatedRender = page.evaluate(() => window.__dataopsRefreshWork());
     const [todayResponse, waitingResponse, cardsResponse] = await populatedWork;
     expect((await json(todayResponse)).tasks.some((task) => task.description === title)).toBe(true);
-    expect((await json(waitingResponse)).tasks.some((task) => task.description === notificationTitle)).toBe(true);
+    expect((await json(waitingResponse)).tasks.some((task) => task.description === waitingTitle)).toBe(true);
     expect((await json(cardsResponse)).cards.items.some((card) => card.title === cardTitle)).toBe(true);
     await populatedRender;
         const queueTaskRow = page.locator('.ops-queue-row', { hasText: title });
     await expect(queueTaskRow).toBeVisible();
     await expect(queueTaskRow).toHaveAttribute('aria-label', `Open task ${title}`);
-    await expect(page.locator('#work-bell-button .work-bell-count')).toHaveText('1');
     await page.screenshot({
       path: path.join(ISSUE_161_SCREENSHOTS, 'source-queue-ready-desktop-1440x900.png'),
       fullPage: true,
@@ -478,14 +476,6 @@ test.describe('canonical frontend capability behavior', () => {
     await expect(page.locator('.ops-queue-board')).toBeVisible();
     // Focus returns to the control that opened the Task.
     await expect(queueTaskRow.locator('.ops-queue-main')).toBeFocused();
-    await page.locator('#work-bell-button').click();
-    const bellItem = page.locator('.dk-notif-item', { hasText: notificationTitle });
-    await expect(bellItem).toBeVisible();
-    await bellItem.getByRole('link').click();
-    await expect(page.locator('#task-panel-title')).toHaveText(notificationTitle);
-    await page.locator('#task-panel-close').click();
-    await expect(page.locator('#task-panel')).toBeHidden();
-    await expect(page).toHaveURL(/\/$/);
 
     await setFaults(context.request, [{ method: 'GET', path: '/api/cards', status: 503, remaining: 10 }]);
     const partialWork = Promise.all([
@@ -1478,36 +1468,8 @@ test.describe('canonical frontend capability behavior', () => {
     ]);
   });
 
-  test('capability recovery states stay JSON-safe and reloadable across retained routes', async ({ browser }, testInfo) => {
-    const { context, page } = await portalPage(browser, servers.admin);
-    await page.goto('/');
-    await page.locator('#work-bell-button').click();
-    await expect(page.locator('#work-bell-panel .dk-empty')).toHaveText('Nothing yet.');
-    const notificationTaskResponse = await context.request.post('/api/tasks', { data: {
-      description: unique('Synthetic notification retry'), date: '2026-08-11', status: 'waiting',
-      waitingFor: 'Synthetic reply', followUpAt: '2026-08-01T09:00:00.000Z', comment: 'Public-safe notification recovery',
-    } });
-    expect(notificationTaskResponse.status()).toBe(201);
-    const notificationTaskPayload = await json(notificationTaskResponse);
-    const notificationTask = notificationTaskPayload.task || notificationTaskPayload;
-    const notifications = (await json(await context.request.get('/api/notifications'))).notifications.items;
-    const notification = notifications.find((item) => item.taskId === notificationTask.id);
-    expect(notification).toBeTruthy();
-    await page.reload();
-    await page.locator('#work-bell-button').click();
-    const notificationRow = page.locator('.dk-notif-item', {
-      has: page.locator(`button[data-dismiss-notification="${notification.id}"]`),
-    });
-    await expect(notificationRow).toBeVisible();
-    await setFaults(context.request, [{ method: 'PUT', path: `/api/notifications/${notification.id}/dismiss`, status: 503 }]);
-    await notificationRow.getByRole('button', { name: /Mark read:/ }).click();
-    await expect(notificationRow.getByRole('alert')).toContainText('Mark read to retry');
-    await expect(notificationRow.getByRole('button', { name: /Mark read:/ })).toBeFocused();
-    expect(((await json(await context.request.get('/api/notifications'))).notifications.items).some((item) => item.id === notification.id)).toBe(true);
-    await clearFaults(context.request);
-    await notificationRow.getByRole('button', { name: /Mark read:/ }).click();
-    await expect(notificationRow).toHaveCount(0);
-
+  test('stale and unknown API routes answer JSON 404s, not the HTML shell', async ({ browser }) => {
+    const { context } = await portalPage(browser, servers.admin);
     for (const endpoint of [
       '/api/artifacts/stale-capability',
       '/api/users/stale-capability',
@@ -1524,11 +1486,6 @@ test.describe('canonical frontend capability behavior', () => {
     expect(workUnknown.headers()['content-type']).toContain('application/json');
 
     await context.close();
-    recordCapabilityEvidence(testInfo, [{
-      route: '/ (Notifications panel)',
-      roleId: 'admin',
-      stateIds: ['notifications.empty', 'notifications.dismiss-failure'],
-    }]);
   });
 
   test('Git-authored templates stay read-only while recurring retains admin persistence and role denial', async ({ browser }, testInfo) => {

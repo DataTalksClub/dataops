@@ -49,8 +49,7 @@ body[data-workspace-view="sponsors"] .document-list {
 }.bookkeeping-package-ready {
   border-radius: var(--dk-radius-md);
 }.bookkeeping-section,
-.crm-directory,
-.crm-alerts {
+.crm-directory {
   border-radius: var(--dk-radius-md);
 }.section-header {
   min-width: 0;
@@ -116,13 +115,11 @@ body[data-workspace-view="sponsors"] .document-list {
   padding: 2px 0;
 }.bookkeeping-document-row,
 .crm-directory-row,
-.crm-alerts .crm-card,
 .booking-detail-section .crm-card {
   padding: 14px 18px;
   transition: background-color 120ms ease;
 }.bookkeeping-document-row:hover,
 .crm-directory-row:hover,
-.crm-alerts .crm-card:hover,
 .booking-detail-section .crm-card:hover {
   background: var(--dk-bg-hover);
 }.bookkeeping-document-row > div:first-child,
@@ -159,24 +156,6 @@ body[data-workspace-view="sponsors"] .document-list {
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.2;
-}.sponsor-crm-surface .crm-alerts {
-  overflow: visible;
-}.sponsor-crm-surface .crm-alert-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px 16px;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted);
-  padding: 10px 14px;
-}.sponsor-crm-surface .crm-alert-row p {
-  margin: 0;
-  color: var(--dk-text-muted);
-}.sponsor-crm-surface .crm-alert-row strong {
-  color: var(--dk-text-heading);
-}.sponsor-crm-surface .crm-alert-row button {
-  margin-left: auto;
 }.sponsor-crm-surface .booking-kind {
   margin: 0 0 4px;
   color: var(--dk-text-muted);
@@ -207,18 +186,14 @@ body[data-workspace-view="sponsors"] .document-list {
   margin: 0 0 8px;
   color: var(--dk-text-heading);
   font-size: 13px;
-}.crm-directory .section-header,
-.crm-alerts .section-header {
+}.crm-directory .section-header {
   padding: 16px 18px;
 }.crm-filters {
   padding: 14px 18px;
 }.sponsor-crm-surface .crm-filters {
   grid-template-columns: minmax(0, 1fr);
-}.crm-directory-row .row-actions,
-.crm-alerts .crm-card .row-actions {
+}.crm-directory-row .row-actions {
   flex: 0 0 auto;
-}.sponsor-crm-surface .crm-alert-row:hover {
-  background: var(--dk-bg-hover);
 }.booking-detail-title > p:not([class*="dk-"]):last-child {
   display: flex;
   flex-wrap: wrap;

@@ -7,7 +7,6 @@ export function createNavigationShell(context) {
     canonicalWorkspaceUrl,
     closeSettingsMenu,
     closeSidebar,
-    closeWorkBellPanel,
     documentList,
     documentRef,
     ensureSharedSnapshots,
@@ -83,7 +82,6 @@ export function createNavigationShell(context) {
     activeRoute = null;
     resetTaskPanel();
     resetCardPanel();
-    closeWorkBellPanel({ restoreFocus: false });
   }
 
   function replaceWithWorkQueue() {
@@ -198,7 +196,6 @@ export function createNavigationShell(context) {
     setTaskRouteContextFromRoute(route);
     resetTaskPanel();
     resetCardPanel();
-    closeWorkBellPanel({ restoreFocus: false });
     for (const overlay of documentRef.querySelectorAll(".quick-form-overlay")) {
       overlay.close();
     }

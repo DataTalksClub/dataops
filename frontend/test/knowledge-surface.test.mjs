@@ -270,7 +270,6 @@ function createKnowledgeHarness(options = {}) {
     closeSidebar: () => {
       sidebarCloses += 1;
     },
-    closeWorkBellPanel() {},
     confirmDialog: async () => true,
     documentIdMapUnused: new Map(),
     documentRowTemplate: {

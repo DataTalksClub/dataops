@@ -44,10 +44,6 @@ export function sponsorSurfaceMarkup(humanizeOptionLabel, { escapeHtml = coreEsc
     <section class="crm-pipeline-summary" data-crm-pipeline-summary aria-label="Pipeline stage totals">
       <nav class="crm-pipeline" data-crm-pipeline aria-label="Deal pipeline"></nav>
     </section>
-    <details class="crm-alerts">
-      <summary data-crm-alert-summary>Sponsor alerts</summary>
-      <div data-crm-alerts>Loading alerts…</div>
-    </details>
     <div class="dk-split crm-layout" data-crm-split data-view="list">
       <section class="dk-split__list crm-master" aria-labelledby="crm-list-heading">
         <header class="dk-split__head crm-list-head">

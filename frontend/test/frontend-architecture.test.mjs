@@ -283,7 +283,7 @@ describe("shell ownership contract", () => {
       markup.indexOf('<aside id="sidebar"'),
       markup.indexOf("</aside>"),
     );
-    for (const id of ["sidebar-collapse-button", "work-bell-button", "settings-button"]) {
+    for (const id of ["sidebar-collapse-button", "settings-button"]) {
       assert.ok(sidebar.includes(`id="${id}"`), `${id} belongs to the sidebar`);
     }
     for (const id of ["view-toggle-button", "doc-menu-button"]) {

@@ -165,8 +165,8 @@ Device authorization uses a standalone page outside the workspace shell.
   groups, inbox rows, home attention rows, and callouts use the same 1px even
   `--dk-border-default` (or a status triplet's full perimeter). Status is a
   badge, dot, or timing text; selection is `--dk-accent-soft` fill.
-- The brand row owns the notification bell. The sidebar footer holds the
-  account row and collapse toggle. Help and the Dark mode switch belong in
+- The brand row holds only the brand (and the drawer close button on mobile).
+  The sidebar footer holds the account row and collapse toggle. Help and the Dark mode switch belong in
   the account disclosure; Admin and Users are navigation destinations.
 - Show the authenticated person with an avatar/initials and name on desktop,
   and the same avatar/initials on mobile. Do not use an anonymous settings gear
@@ -200,12 +200,12 @@ Device authorization uses a standalone page outside the workspace shell.
   secondary/cancel actions after it.
 - Home Settings does not expose Process Docs Git/review tools. Those controls
   remain contextual to the knowledge workspace.
-- Collapsing the sidebar keeps every destination, the bell, and the account
-  avatar visible, with a keyboard-operable restore control.
+- Collapsing the sidebar keeps every destination and the account avatar
+  visible, with a keyboard-operable restore control.
 
 ### Mobile
 
-- Use a 48px top bar with navigation, page title, notifications, and account.
+- Use a 48px top bar with navigation, page title, and account.
 - The workspace navigation opens as a modal drawer with a scrim, initial focus,
   Escape handling, focus containment, and focus restoration.
 - Show one page or detail state at a time. Do not put a desktop split view into

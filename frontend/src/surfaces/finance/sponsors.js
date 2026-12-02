@@ -7,11 +7,9 @@ import { createSponsorFinance } from "./sponsor-finance.js";
 import { createSponsorLeads } from "./sponsor-leads.js";
 import { createSponsorNewsletters } from "./sponsor-newsletters.js";
 import { createSponsorMoney } from "./sponsor-money.js";
-import { renderSponsorBookingAlerts } from "./sponsor-alerts.js";
 import { createSponsorCompanyDetail } from "./sponsor-company-detail.js";
 import { sponsorSurfaceMarkup } from "./sponsor-layout.js";
 import { createSponsorPipelineView } from "./sponsor-pipeline.js";
-import { createCollectionLoader } from "../../core/collection-loader.js";
 import { sponsorRecordPath, sponsorsPath } from "../../core/sponsor-routes.js";
 import { html } from "./shared.js";
 import { createSponsorDirectoryPages } from "./sponsor-directory-pages.js";
@@ -78,8 +76,6 @@ export function createSponsorCrmSurface(context) {
   } = context;
 
   let sponsorCommunications = null;
-  // Whether the operator unfolded the alerts; a repaint of the surface keeps it.
-  let alertsOpen = false;
   let surfaceRenderCount = 0;
 
   async function canLeaveFinanceSurface(reason = "navigation") {
@@ -116,11 +112,6 @@ export function createSponsorCrmSurface(context) {
     const surface = document.createElement("section");
     surface.className = "sponsor-crm-surface";
     surface.innerHTML = sponsorSurfaceMarkup(humanizeOptionLabel, { escapeHtml, initialTab });
-    const alertsSection = surface.querySelector(".crm-alerts");
-    alertsSection.open = alertsOpen;
-    alertsSection.addEventListener("toggle", () => {
-      alertsOpen = alertsSection.open;
-    });
     documentList.append(surface);
     surface.querySelector("[data-crm-bookings]").classList.add("crm-funnel");
     setRouteTitle("CRM");
@@ -138,16 +129,6 @@ export function createSponsorCrmSurface(context) {
       contacts = [],
       deals = [];
     let currentView = "pipeline";
-    const notificationLoader = createCollectionLoader({
-      collection: "notifications",
-      createUrl: ({ cursor, limit }) => {
-        const query = new URLSearchParams({ limit: String(limit) });
-        if (cursor) query.set("cursor", cursor);
-        return workApiUrl(`/api/notifications?${query}`);
-      },
-      request,
-    });
-    let notificationState = notificationLoader.getSnapshot();
     const sponsorFinance = createSponsorFinance({
       escapeHtml,
       humanizeOptionLabel,
@@ -526,9 +507,6 @@ export function createSponsorCrmSurface(context) {
       }
     }
 
-    function drawAlerts() {
-      renderSponsorBookingAlerts({ surface, notificationState, escapeHtml });
-    }
     function bindDialogGuard(dialog) {
       return createSponsorDialogGuard({
         dialog,
@@ -577,11 +555,6 @@ export function createSponsorCrmSurface(context) {
     surface.querySelectorAll("[data-pipeline-view],[data-pipeline-sort],[data-pipeline-owner],[data-pipeline-from],[data-pipeline-to]").forEach((input) =>
       input.addEventListener("change", () => pipelineControlsChanged(() => safe(() => runPipelineLoad(), "Could not load pipeline"))),
     );
-    alertsSection.addEventListener("toggle", () => {
-      if (alertsSection.open) safe(async () => {
-        notificationState = await notificationLoader.load(); drawAlerts();
-      }, "Could not load alerts");
-    });
     surface.querySelectorAll("[data-crm-search],[data-crm-status]").forEach((input) =>
       input.addEventListener("input", () => pipelineControlsChanged(schedulePipeline)),
     );
@@ -654,33 +627,6 @@ export function createSponsorCrmSurface(context) {
       }
     };
     surface.querySelector("[data-crm-bookings]").onclick = openFromList;
-    surface.querySelector("[data-crm-alerts]").onclick = (event) => {
-      if (event.target.closest("[data-load-sponsor-alerts]")) {
-        safe(async () => {
-          const pendingPage = notificationLoader.loadMore();
-          notificationState = notificationLoader.getSnapshot();
-          drawAlerts();
-          notificationState = await pendingPage;
-          drawAlerts();
-        }, "Could not load more booking alerts");
-        return;
-      }
-      if (event.target.closest("[data-load-sponsor-alerts-retry]")) {
-        safe(async () => {
-          const pendingPage = notificationLoader.load();
-          notificationState = notificationLoader.getSnapshot();
-          drawAlerts();
-          notificationState = await pendingPage;
-          drawAlerts();
-        }, "Could not load booking alerts");
-        return;
-      }
-      const button = event.target.closest("[data-alert-deal],[data-alert-booking]");
-      const id = button?.dataset.alertDeal || button?.dataset.alertBooking;
-      const companyId = button?.dataset.alertCompany;
-      if (id) directoryPages.openRecord("deal", id);
-      else if (companyId) directoryPages.openRecord("company", companyId);
-    };
     for (const dialog of surface.querySelectorAll("dialog")) {
       const cancel = dialog.querySelector('[value="cancel"],[data-cancel]');
       if (cancel) cancel.onclick = () => {

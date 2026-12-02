@@ -285,7 +285,7 @@ test.describe('issue 156 canonical route and operator parity', () => {
     ]);
   });
 
-  test('keeps relationship, notification, search, and panel close routes synchronized', async ({ page, request }, testInfo) => {
+  test('keeps relationship and panel close routes synchronized', async ({ page, request }, testInfo) => {
     const fixture = await createFixtures(request);
 
     // The Task dialog's Card row opens the Card in its place, over the queue.
@@ -305,105 +305,6 @@ test.describe('issue 156 canonical route and operator parity', () => {
       route: '/cards?cardId=<id>&taskId=<id>',
       roleId: 'admin',
       stateIds: ['workflows.deep-link-return'],
-    }]);
-  });
-
-  test('keeps notification and search navigation synchronized', async ({ page, request }, testInfo) => {
-    const fixture = await createFixtures(request);
-
-    const dueResponse = await request.post('/api/tasks', {
-      data: { description: `Route notification ${fixture.id}`, date: '2026-08-11', status: 'waiting', waitingFor: 'Reply', followUpAt: '2026-08-01T09:00:00.000Z', comment: 'Synthetic notification route evidence' },
-    });
-    expect(dueResponse.ok()).toBe(true);
-    const duePayload = await dueResponse.json();
-    const dueTask = duePayload.task || duePayload;
-    await page.goto('/');
-    await page.locator('#work-bell-button').click();
-    const notice = page.locator('.dk-notif-item', { hasText: dueTask.description });
-    await notice.getByRole('link').click();
-    // The Task opens over Home, where the bell was clicked.
-    await expect(page).toHaveURL(new RegExp(`/\\?taskId=${dueTask.id}$`));
-    await page.locator('#task-panel-close').click();
-    await expect(page).toHaveURL(/\/$/);
-    await page.locator('#work-bell-button').click();
-    await page.keyboard.press('Escape');
-    await expect(page).toHaveURL(/\/$/);
-
-    recordCapabilityEvidence(testInfo, [{
-      route: '/ (Notifications panel)',
-      roleId: 'admin',
-      stateIds: ['notifications.task-linked'],
-    }]);
-  });
-
-  test('keeps desktop and mobile notification counts synchronized across refresh, failure, and retry', async ({ page, request }, testInfo) => {
-    const id = suffix();
-    const createDueTask = async (label) => {
-      const response = await request.post('/api/tasks', {
-        data: {
-          description: `${label} ${id}`,
-          date: '2026-08-11',
-          status: 'waiting',
-          waitingFor: 'Synthetic reply',
-          followUpAt: '2026-08-01T09:00:00.000Z',
-          comment: 'Synthetic notification count evidence',
-        },
-      });
-      expect(response.ok()).toBe(true);
-      const payload = await response.json();
-      return payload.task || payload;
-    };
-    const desktopCount = page.locator('#work-bell-button .work-bell-count');
-    const mobileCount = page.locator('#work-bell-button .work-bell-count');
-
-    const initialTask = await createDueTask('Initial count notification');
-    await page.goto('/');
-    await page.locator('#work-bell-button').click();
-    const initialItem = page.locator('.dk-notif-item', { hasText: initialTask.description });
-    await expect(initialItem).toBeVisible();
-    const initialNotifications = (await (await request.get('/api/notifications')).json()).notifications.items;
-    await expect(desktopCount).toHaveText(String(initialNotifications.length));
-    await expect(mobileCount).toHaveText(String(initialNotifications.length));
-
-    const retryTask = await createDueTask('Retry count notification');
-    const refreshedNotifications = (await (await request.get('/api/notifications')).json()).notifications.items;
-    const retryNotification = refreshedNotifications.find((item) => item.taskId === retryTask.id);
-    expect(retryNotification).toBeTruthy();
-    expect(refreshedNotifications.length).toBe(initialNotifications.length + 1);
-    await page.reload();
-    await page.locator('#work-bell-button').click();
-    const retryItem = page.locator('.dk-notif-item', { hasText: retryTask.description });
-    await expect(retryItem).toBeVisible();
-    await expect(desktopCount).toHaveText(String(refreshedNotifications.length));
-    await expect(mobileCount).toHaveText(String(refreshedNotifications.length));
-
-    await setRouteFaults(request, [{
-      method: 'PUT',
-      path: `/api/notifications/${retryNotification.id}/dismiss`,
-      status: 503,
-    }]);
-    await retryItem.getByRole('button', { name: /Mark read:/ }).click();
-    await expect(retryItem).toBeVisible();
-    await expect(retryItem.getByRole('alert')).toContainText('Mark read to retry');
-    await expect(retryItem.getByRole('button', { name: /Mark read:/ })).toBeFocused();
-    await expect(desktopCount).toHaveText(String(refreshedNotifications.length));
-    await expect(mobileCount).toHaveText(String(refreshedNotifications.length));
-    const afterFailure = (await (await request.get('/api/notifications')).json()).notifications.items;
-    expect(afterFailure.some((item) => item.id === retryNotification.id)).toBe(true);
-    await expect(page.locator('#work-bell-panel')).toBeVisible();
-
-    await clearRouteFaults(request);
-    await retryItem.getByRole('button', { name: /Mark read:/ }).click();
-    await expect(retryItem).toHaveCount(0);
-    const afterSuccess = (await (await request.get('/api/notifications')).json()).notifications.items;
-    expect(afterSuccess.some((item) => item.id === retryNotification.id)).toBe(false);
-    await expect(desktopCount).toHaveText(String(afterSuccess.length));
-    await expect(mobileCount).toHaveText(String(afterSuccess.length));
-    await expect(page.locator('#work-bell-panel')).toBeVisible();
-    recordCapabilityEvidence(testInfo, [{
-      route: '/ (Notifications panel)',
-      roleId: 'admin',
-      stateIds: ['notifications.counts-update'],
     }]);
   });
 
@@ -629,42 +530,6 @@ test.describe('issue 156 canonical route and operator parity', () => {
     await page.goto('/tasks?taskId=missing-mobile-shot');
     await expectNoSeriousA11y(page, '#task-panel');
     await page.screenshot({ path: path.join(SHOTS, 'mobile-entity-not-found-390x844.png') });
-  });
-
-  test('dismisses one notification without leaving its canonical route', async ({ page, request }, testInfo) => {
-    const id = suffix();
-    const dueResponse = await request.post('/api/tasks', {
-      data: { description: `Dismiss notification ${id}`, date: '2026-08-11', status: 'waiting', waitingFor: 'Synthetic reply', followUpAt: '2026-08-01T09:00:00.000Z', comment: 'Synthetic notification evidence' },
-    });
-    expect(dueResponse.ok()).toBe(true);
-    const duePayload = await dueResponse.json();
-    const dueTask = duePayload.task || duePayload;
-    const notifications = (await (await request.get('/api/notifications')).json()).notifications.items;
-    const notification = notifications.find((item) => item.taskId === dueTask.id);
-    expect(notification).toBeTruthy();
-
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/');
-    await page.locator('#work-bell-button').click();
-    const notificationItem = page.locator('.dk-notif-item', { hasText: dueTask.description });
-    await expect(notificationItem.getByRole('button', { name: /Mark read:/ })).toBeVisible();
-    await expectNoSeriousA11y(page, '#work-bell-panel');
-    await page.screenshot({ path: path.join(SHOTS, 'desktop-notification-dismiss-1440x900.png'), fullPage: true });
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator('#work-bell-button').click();
-    await expectNoSeriousA11y(page, '#work-bell-panel');
-    await page.screenshot({ path: path.join(SHOTS, 'mobile-notification-dismiss-390x844.png') });
-    await notificationItem.getByRole('button', { name: /Mark read:/ }).click();
-    await expect(notificationItem).toHaveCount(0);
-    await expect(page.locator('#work-bell-panel')).toBeVisible();
-    const apiAfterDismiss = await (await request.get('/api/notifications')).json();
-    expect(apiAfterDismiss.notifications.items.some((item) => item.id === notification.id)).toBe(false);
-    recordCapabilityEvidence(testInfo, [{
-      route: '/ (Notifications panel)',
-      roleId: 'admin',
-      stateIds: ['notifications.dismiss-success'],
-    }]);
   });
 
   test('isolates referenced and removable recurring deletion outcomes', async ({ page, request }, testInfo) => {

@@ -42,7 +42,6 @@ export function createWorkModel(context) {
     readLocalPreviewContext,
     refreshAccountIdentity,
     refreshDocuments,
-    refreshWorkBell,
     renderInBackground,
     request,
     resolveDocReference,
@@ -680,7 +679,6 @@ export function createWorkModel(context) {
       localContext,
     );
     repaintAfterRefresh(options, previous, state.workSnapshot);
-    refreshWorkBell();
   }
 
   // A Task the server just changed, put straight into the snapshot: a done
@@ -730,7 +728,6 @@ export function createWorkModel(context) {
       { today: todayIsoDate() },
     );
     if (isOperationsWorkspaceVisible()) refreshDocuments();
-    refreshWorkBell();
   }
 
   return {

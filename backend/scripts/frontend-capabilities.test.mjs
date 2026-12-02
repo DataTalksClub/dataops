@@ -54,10 +54,6 @@ const REQUIRED = {
     route: "/recurring",
     states: ["empty", "ready", "pause", "resume", "delete-unreferenced", "delete-referenced-409", "permission-denied", "failure"],
   },
-  notifications: {
-    route: "/ (Notifications panel)",
-    states: ["empty", "task-linked", "dismiss-success", "dismiss-failure", "counts-update"],
-  },
   bookkeeping: {
     route: "/bookkeeping",
     states: ["empty", "configured", "validation", "upload-link", "report", "failure"],
@@ -106,7 +102,6 @@ const REQUIRED_APIS = {
   workflows: ["/api/cards", "/api/tasks", "/api/artifacts"],
   templates: ["/api/templates", "/api/cards"],
   recurring: ["/api/recurring"],
-  notifications: ["/api/notifications", "/api/tasks"],
   bookkeeping: ["/api/bookkeeping/*"],
   sponsors: ["/api/sponsor-crm/*"],
   newsletter: ["/api/newsletter-issues"],
@@ -221,7 +216,6 @@ test("frontend capability matrix has the canonical schema, routes, APIs, roles, 
       (capability) =>
         capability.route.startsWith("/") &&
         capability.id !== "settings" &&
-        capability.id !== "notifications" &&
         capability.id !== "session",
     )
     .map((capability) => capability.route);

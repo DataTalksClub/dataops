@@ -520,7 +520,6 @@ describe("Finance surface boundary", () => {
             ],
           };
         if (path.endsWith("/leads")) return { items: [] };
-        if (path.endsWith("/notifications")) return { notifications: { items: [] } };
         throw new Error(`Unexpected request: ${url}`);
       },
     });
@@ -703,120 +702,6 @@ describe("Finance surface boundary", () => {
     );
   });
 
-  test("keeps sponsor alert failures truthful and retries pages without duplicates", async () => {
-    let notificationRequestCount = 0;
-    let continuationOnline = false;
-    const sponsorAlert = (id, message) => ({
-      id,
-      message,
-      dismissed: false,
-      dueAt: "2026-08-20",
-      metadata: { sponsorDealId: "deal-alert" },
-    });
-    const { document, finance, requests } = createHarness({
-      request: async (url) => {
-        const path = requestPath(url);
-        const query = new URL(url, "http://dataops.test").searchParams;
-        if (path === "/api/notifications") {
-          notificationRequestCount += 1;
-          assert.equal(query.get("limit"), "100");
-          if (notificationRequestCount === 1)
-            throw new Error("Notifications offline");
-          if (!query.get("cursor")) {
-            return {
-              notifications: {
-                items: [
-                  sponsorAlert("alert-a", "First alert"),
-                  sponsorAlert("alert-b", "Second alert"),
-                ],
-                nextCursor: "opaque-notification-cursor",
-              },
-            };
-          }
-          if (!continuationOnline)
-            throw new Error("Notifications continuation offline");
-          return {
-            notifications: {
-              items: [
-                sponsorAlert("alert-a", "Duplicate alert"),
-                sponsorAlert("alert-c", "Third alert"),
-              ],
-            },
-          };
-        }
-        if (path.endsWith("/organizations"))
-          return { items: [{ id: "org-1", displayName: "Sponsor" }] };
-        if (path.endsWith("/contacts")) return { items: [] };
-        if (path.endsWith("/deals"))
-          return {
-            items: [{ id: "deal-alert", organizationId: "org-1", status: "agreed" }],
-          };
-        if (path.endsWith("/leads")) return { items: [] };
-        throw new Error(`Unexpected request: ${url}`);
-      },
-    });
-
-    await finance.renderSponsorCrmSurface();
-    const alertsPanel = document.surface.querySelector(".crm-alerts");
-    alertsPanel.open = true;
-    await alertsPanel.dispatch("toggle");
-    await settle();
-    const alerts = document.surface.querySelector("[data-crm-alerts]");
-    assert.doesNotMatch(alerts.innerHTML, /No active sponsor alerts/);
-    assert.match(alerts.innerHTML, /Sponsor alerts are unavailable:/);
-    assert.match(alerts.innerHTML, /Notifications offline/);
-    assert.match(
-      alerts.innerHTML,
-      /<button type="button" data-load-sponsor-alerts-retry>/,
-    );
-
-    const clickAlertControl = async (selector) => {
-      await alerts.dispatch("click", {
-        target: {
-          closest: (candidate) => (candidate === selector ? {} : null),
-        },
-      });
-      await settle();
-    };
-
-    await clickAlertControl("[data-load-sponsor-alerts-retry]");
-    assert.match(alerts.innerHTML, /First alert/);
-    assert.match(alerts.innerHTML, /Second alert/);
-    assert.match(alerts.innerHTML, /More sponsor alerts are available\./);
-    assert.match(
-      alerts.innerHTML,
-      /<button type="button" data-load-sponsor-alerts>/,
-    );
-    // The folded list's one line counts what waits inside.
-    const summary = document.surface.querySelector("[data-crm-alert-summary]");
-    assert.equal(summary.textContent, "2+ sponsor alerts");
-
-    await clickAlertControl("[data-load-sponsor-alerts]");
-    assert.match(alerts.innerHTML, /First alert/);
-    assert.match(alerts.innerHTML, /Second alert/);
-    assert.match(alerts.innerHTML, /More alerts are available, but loading failed:/);
-    assert.match(alerts.innerHTML, /Notifications continuation offline/);
-
-    continuationOnline = true;
-    await clickAlertControl("[data-load-sponsor-alerts]");
-    const renderedArticleCount = [
-      ...alerts.innerHTML.matchAll(/<article class="crm-card crm-alert-row">/g),
-    ].length;
-    assert.equal(renderedArticleCount, 3);
-    assert.equal(summary.textContent, "3 sponsor alerts");
-    assert.match(alerts.innerHTML, /First alert/);
-    assert.match(alerts.innerHTML, /Second alert/);
-    assert.match(alerts.innerHTML, /Third alert/);
-    assert.doesNotMatch(alerts.innerHTML, /Duplicate alert/);
-    assert.doesNotMatch(alerts.innerHTML, /loading failed|are unavailable/);
-    // A fully loaded alert panel states nothing: the alerts are the evidence.
-    assert.doesNotMatch(alerts.innerHTML, /All notification pages loaded/);
-    const notificationUrls = requests
-      ? []
-      : [];
-    assert.deepEqual(notificationUrls, []);
-  });
-
   test("lists potential leads independently and transitions status for review", async () => {
     let leadsOnline = false;
     const lead = {
@@ -836,8 +721,6 @@ describe("Finance surface boundary", () => {
       request: async (url, options = {}) => {
         const path = requestPath(url);
         const query = new URL(url, "http://dataops.test").searchParams;
-        if (path === "/api/notifications")
-          return { notifications: { items: [] } };
         if (path.endsWith("/organizations"))
           return { items: [{ id: "org-1", displayName: "Sponsor" }] };
         if (path.endsWith("/contacts")) return { items: [] };
@@ -986,7 +869,6 @@ describe("Finance surface boundary", () => {
           };
         if (path.endsWith("/deals")) return { items: [booking] };
         if (path.endsWith("/leads")) return { items: [] };
-        if (path.endsWith("/notifications")) return { notifications: { items: [] } };
         if (path.endsWith("/history")) return { items: [] };
         if (path.endsWith("/directory/companies/org-1"))
           return { id: "org-1", displayName: "Safe Sponsor", relationship: "talking", notes: "", version: 3 };
@@ -1109,7 +991,6 @@ describe("Finance surface boundary", () => {
         if (path.endsWith("/contacts")) return { items: [] };
         if (path.endsWith("/deals")) return { items: [booking] };
         if (path.endsWith("/leads")) return { items: [] };
-        if (path.endsWith("/notifications")) return { notifications: { items: [] } };
         if (path.endsWith("/history")) return { items: [] };
         if (path.includes("/messages")) return { items: [] };
         if (path.endsWith("/directory/companies/org-1"))
@@ -1238,26 +1119,6 @@ describe("Finance surface boundary", () => {
     );
   });
 
-  test("unfolded sponsor alerts stay unfolded when the surface repaints", async () => {
-    const { document, finance } = createHarness({
-      request: async (url) => {
-        const path = requestPath(url);
-        if (path === "/api/notifications") return { notifications: { items: [] } };
-        return { items: [] };
-      },
-    });
-    await finance.renderSponsorCrmSurface();
-    const first = document.surface.querySelector(".crm-alerts");
-    assert.equal(first.open, false, "alerts start folded");
-    first.open = true;
-    await first.dispatch("toggle");
-    await finance.renderSponsorCrmSurface();
-    const sections = document.created.filter((element) => element.tagName === "SECTION");
-    const repainted = sections.at(-1);
-    assert.notEqual(repainted, document.surface);
-    assert.equal(repainted.querySelector(".crm-alerts").open, true);
-  });
-
   test("renders Pipeline, Company, and Leads and Convert hits the leads API", async () => {
     let lead = {
       id: "lead-convert",
@@ -1270,8 +1131,6 @@ describe("Finance surface boundary", () => {
       pipelineRows: [{ id: "deal-1", organizationId: "org-1", organizationName: "Talking Co", stage: "open" }],
       request: async (url, options = {}) => {
         const path = requestPath(url);
-        if (path === "/api/notifications")
-          return { notifications: { items: [] } };
         if (path.endsWith("/organizations"))
           return {
             items: [
@@ -1747,7 +1606,6 @@ describe("CRM directory controllers", () => {
       });
       return { items, total: items.length, nextCursor: null };
     }
-    if (path === "/api/notifications") return { notifications: { items: [] } };
     throw new Error(`Unexpected request: ${url}`);
   }
   const dirRoute = (tab, params) => ({

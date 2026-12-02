@@ -57,25 +57,10 @@ test.afterAll(async () => stopOwnedTestServer(server));
 
 // Sponsors has no list pane of its own: the Pipeline funnel table is the
 // list, and opening a deal replaces the board with the deal's detail.
-// Hundreds of alerts fold into one line, so they never push the deal down
-// the page.
 test('/sponsors: opening a pipeline deal replaces the board with its detail', async ({ page }) => {
   await page.setViewportSize(DESKTOP);
   await setupPageWithAuth(page);
-  const alerts = Array.from({ length: 300 }, (_, index) => ({
-    id: `alert-${index}`, message: `Synthetic sponsor alert ${index}`, dismissed: false, dueAt: '2026-08-20',
-    metadata: { sponsorDealId: `deal-${index}`, sponsorAlertRule: 'performance-follow-up-due' },
-  }));
-  await page.route('**/api/notifications*', (route) => route.fulfill({ json: { notifications: { items: alerts } } }));
   await page.goto(`${server.baseURL}/sponsors`);
-  // Hundreds of alerts fold into one line: native expand loads the page
-  // and names the waiting count, then refolding keeps the board in place.
-  await page.locator('[data-crm-alert-summary]').click();
-  await expect(page.locator('.crm-alerts')).toHaveAttribute('open', '');
-  await expect(page.locator('[data-crm-alerts] article.crm-card')).toHaveCount(300);
-  await expect(page.locator('[data-crm-alert-summary]')).toHaveText('300 sponsor alerts');
-  await page.locator('[data-crm-alert-summary]').click();
-  await expect(page.locator('.crm-alerts')).not.toHaveAttribute('open', '');
   await expect(page.locator('[data-crm-bookings] tbody tr').first()).toBeInViewport();
   await expect(page).toHaveURL(/\/sponsors\/pipeline$/);
   await expect(page.locator('[data-crm-message]')).toBeHidden();
@@ -85,7 +70,6 @@ test('/sponsors: opening a pipeline deal replaces the board with its detail', as
   const title = page.locator('.dk-split__detail .dk-split__title');
   await expect(title).toBeVisible();
   await expect(title).toBeInViewport();
-  await expect(page.locator('.crm-alerts')).toBeHidden();
 });
 
 test('/templates: list and preview share the split and the page stays put', async ({ page }) => {

@@ -260,7 +260,6 @@ function createEditorHarness(options = {}) {
     closeSidebar: () => {
       sidebarCloses += 1;
     },
-    closeWorkBellPanel() {},
     confirmDialog: async (message, confirmOptions) => {
       confirmations.push({ message, options: confirmOptions });
       return options.confirm !== false;

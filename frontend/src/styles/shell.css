@@ -2,7 +2,7 @@
 .dk-main.page-shell { display: block; height: auto; overflow: auto; }
 #main-content .view { overflow: visible; padding: 0; }
 .dk-nav-item__icon svg { width: 20px; height: 20px; }
-.dk-sidebar svg, .dk-topbar svg, .dk-account-menu svg, .dk-notif-panel svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.dk-sidebar svg, .dk-topbar svg, .dk-account-menu svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .dk-nav-group__label { font-weight: var(--dk-weight-semibold); }
 .knowledge-tools { width: 100%; margin: 0; }
 .docs-create-slot { display: contents; }
@@ -42,8 +42,6 @@ body:not([data-workspace-view="docs"]) .knowledge-tools { display: none; }
 .account-scope-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-scope-name strong { font-weight: var(--dk-weight-medium); }
 .account-scope-loading { padding: var(--dk-space-2); font-size: var(--dk-text-sm); color: var(--dk-text-muted); }
-.notification-continuation { padding: var(--dk-space-4); display: grid; gap: var(--dk-space-2); }
-.notification-error { color: var(--dk-danger-text); font-size: var(--dk-text-sm); margin: 0; }
 @media (max-width: 820px) {
   .dk-main.page-shell { padding: var(--dk-space-4); }
 }

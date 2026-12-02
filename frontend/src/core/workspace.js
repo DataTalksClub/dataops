@@ -382,22 +382,6 @@ export function isBeforeIsoDate(a, b) {
   return String(a).slice(0, 10) < String(b).slice(0, 10);
 }
 
-export function isoDayDistance(value, today) {
-  const target = parseIsoDateValue(value);
-  const origin = parseIsoDateValue(today);
-  if (!target || !origin) return 0;
-  return Math.round((target.getTime() - origin.getTime()) / 86400000);
-}
-export function formatShortDate(value) {
-  const date = parseIsoDateValue(value);
-  if (!date) return value || "";
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "UTC",
-    day: "numeric",
-    month: "short",
-  }).format(date);
-}
-
 export function formatTaskDateMeta(value, today) {
   const date = String(value || "").slice(0, 10);
   if (!date) return "";

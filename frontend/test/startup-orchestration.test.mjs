@@ -314,7 +314,6 @@ describe("navigation snapshot ensure", () => {
       canonicalWorkspaceUrl,
       closeSettingsMenu: () => {},
       closeSidebar: () => {},
-      closeWorkBellPanel: () => {},
       docPathFromLocation: () => "",
       documentList,
       documentRef: document,

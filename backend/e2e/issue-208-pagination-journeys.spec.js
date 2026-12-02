@@ -25,23 +25,19 @@ function json(route, status, payload) {
 }
 
 async function captureDesktopAndMobile(page, name) {
-  const notificationsOpen = await page.locator('#work-bell-panel').isVisible();
   await page.setViewportSize(DESKTOP);
-  if (notificationsOpen && !await page.locator('#work-bell-panel').isVisible()) await page.locator('#work-bell-button').click();
   await page.waitForTimeout(200);
   await page.screenshot({
     path: path.join(SHOT_ROOT, `${name}-desktop.png`),
     fullPage: true,
   });
   await page.setViewportSize(MOBILE);
-  if (notificationsOpen && !await page.locator('#work-bell-panel').isVisible()) await page.locator('#work-bell-button').click();
   await page.waitForTimeout(200);
   await page.screenshot({
     path: path.join(SHOT_ROOT, `${name}-mobile.png`),
     fullPage: true,
   });
   await page.setViewportSize(DESKTOP);
-  if (notificationsOpen && !await page.locator('#work-bell-panel').isVisible()) await page.locator('#work-bell-button').click();
 }
 
 async function keyboardRetry(page, control, cursorResponse) {
@@ -206,177 +202,5 @@ test.describe('issue 208 paginated collections', () => {
       'evidence-two.txt',
     ]);
     await captureDesktopAndMobile(page, 'task-files-duplicate-free-recovery');
-  });
-
-  test('Notifications keep rows after a failed next page and retry cleanly', async ({ page }) => {
-    let continuationOnline = false;
-    const notification = (id, message) => ({
-      createdAt:
-        id === 'notification-a'
-          ? '2026-08-25T10:00:00Z'
-          : id === 'notification-c'
-            ? '2026-08-26T11:00:00Z'
-            : '2026-08-26T10:00:00Z',
-      dismissed: false,
-      id,
-      message,
-    });
-    await page.route('**/api/notifications*', async (route) => {
-      const cursor = new URL(route.request().url()).searchParams.get('cursor');
-      if (!cursor) {
-        return json(route, 200, {
-          notifications: {
-            items: [
-              notification('notification-b', 'Notification page one newer'),
-              notification('notification-a', 'Notification page one older'),
-            ],
-            nextCursor: 'opaque-notifications-cursor',
-          },
-        });
-      }
-      if (!continuationOnline) return json(route, 503, { error: 'Notifications continuation offline' });
-      return json(route, 200, {
-        notifications: {
-          items: [
-            notification('notification-a', 'Duplicate older notification'),
-            notification('notification-c', 'Notification page two'),
-          ],
-        },
-      });
-    });
-
-    await page.goto(`${BASE_URL}/`);
-    await page.locator('#work-bell-button').click();
-    const messages = page.locator('.dk-notif-item__link');
-    await expect(messages).toHaveText([
-      'Notification page one newer',
-      'Notification page one older',
-    ]);
-    await expect(page.getByRole('button', { name: 'Load more' })).toBeVisible();
-    await captureDesktopAndMobile(page, 'notifications-more-available');
-
-    await keyboardRetry(
-      page,
-      page.getByRole('button', { name: 'Load more' }),
-      page.waitForResponse((response) =>
-        Boolean(new URL(response.url()).searchParams.get('cursor')),
-      ),
-    );
-    const failure = page.locator('.notification-error');
-    await expect(failure).toContainText('Could not load more notifications');
-    await expect(messages).toHaveText([
-      'Notification page one newer',
-      'Notification page one older',
-    ]);
-    await captureDesktopAndMobile(page, 'notifications-continuation-failure');
-
-    continuationOnline = true;
-    await keyboardRetry(
-      page,
-      page.getByRole('button', { name: 'Retry next page' }),
-      page.waitForResponse((response) =>
-        Boolean(new URL(response.url()).searchParams.get('cursor')),
-      ),
-    );
-    await expect(messages).toHaveText([
-      'Notification page two',
-      'Notification page one newer',
-      'Notification page one older',
-    ]);
-    await expect(page.locator('[data-load-notifications]')).toHaveCount(0);
-    await captureDesktopAndMobile(page, 'notifications-duplicate-free-recovery');
-  });
-
-  test('Sponsor booking alerts preserve pages through a failed continuation', async ({ page }) => {
-    let continuationOnline = false;
-    const alert = (id, message) => ({
-      dismissed: false,
-      dueAt: '2026-08-30',
-      id,
-      message,
-      metadata: { sponsorDealId: 'booking-pagination' },
-    });
-    await page.route('**/api/notifications*', async (route) => {
-      const cursor = new URL(route.request().url()).searchParams.get('cursor');
-      if (!cursor) {
-        return json(route, 200, {
-          notifications: {
-            items: [alert('alert-a', 'Sponsor alert one'), alert('alert-b', 'Sponsor alert two')],
-            nextCursor: 'opaque-sponsor-alerts-cursor',
-          },
-        });
-      }
-      if (!continuationOnline) return json(route, 503, { error: 'Sponsor alerts continuation offline' });
-      return json(route, 200, {
-        notifications: {
-          items: [
-            alert('alert-a', 'Duplicate sponsor alert'),
-            alert('alert-c', 'Sponsor alert three'),
-          ],
-        },
-      });
-    });
-    await page.route('**/api/sponsor-crm/**', async (route) => {
-      const pathname = new URL(route.request().url()).pathname;
-      if (pathname.endsWith('/organizations')) {
-        return json(route, 200, { items: [{ displayName: 'Pagination Sponsor', id: 'sponsor-org' }] });
-      }
-      if (pathname.endsWith('/contacts')) return json(route, 200, { items: [] });
-      if (pathname.endsWith('/leads')) return json(route, 200, { items: [] });
-      if (pathname.endsWith('/deals')) {
-        return json(route, 200, {
-          items: [{
-            id: 'booking-pagination',
-            organizationId: 'sponsor-org',
-            status: 'agreed',
-          }],
-        });
-      }
-      return json(route, 404, { error: 'Unexpected sponsor route' });
-    });
-
-    await page.goto(`${BASE_URL}/sponsors`);
-    // The alert list is folded into one line until opened: native expand
-    // loads the first page, then the line names the waiting count.
-    await page.locator('[data-crm-alert-summary]').click();
-    await expect(page.locator('.crm-alerts')).toHaveAttribute('open', '');
-    const alerts = page.locator('[data-crm-alerts]');
-    const articles = alerts.locator('article.crm-card strong');
-    await expect(articles).toHaveText(['Sponsor alert one', 'Sponsor alert two']);
-    await expect(page.locator('[data-crm-alert-summary]')).toHaveText('2+ sponsor alerts');
-    await expect(alerts).toContainText('More sponsor alerts are available.');
-    await captureDesktopAndMobile(page, 'sponsor-alerts-more-available');
-
-    await keyboardRetry(
-      page,
-      alerts.getByRole('button', { name: 'Load more alerts' }),
-      page.waitForResponse((response) =>
-        Boolean(new URL(response.url()).searchParams.get('cursor')),
-      ),
-    );
-    await expect(alerts.locator('strong[role="alert"]')).toContainText(
-      'More alerts are available, but loading failed',
-    );
-    await expect(articles).toHaveText(['Sponsor alert one', 'Sponsor alert two']);
-    await captureDesktopAndMobile(page, 'sponsor-alerts-continuation-failure');
-
-    continuationOnline = true;
-    await keyboardRetry(
-      page,
-      alerts.getByRole('button', { name: 'Retry next page' }),
-      page.waitForResponse((response) =>
-        Boolean(new URL(response.url()).searchParams.get('cursor')),
-      ),
-    );
-    await expect(articles).toHaveText([
-      'Sponsor alert one',
-      'Sponsor alert two',
-      'Sponsor alert three',
-    ]);
-    // Completion states nothing once every page is loaded: the failure
-    // alert and the Load-more control are the evidence of incompleteness.
-    await expect(alerts.locator('strong[role="alert"]')).toHaveCount(0);
-    await expect(alerts.getByRole('button', { name: 'Load more alerts' })).toHaveCount(0);
-    await captureDesktopAndMobile(page, 'sponsor-alerts-duplicate-free-recovery');
   });
 });

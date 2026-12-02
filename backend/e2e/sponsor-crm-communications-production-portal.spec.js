@@ -96,20 +96,6 @@ test.describe('production sponsor CRM communications portal', () => {
     };
 
     const routeRole = async (page, role) => {
-      await page.route('**/api/notifications*', (route) =>
-        route.fulfill({
-          json: {
-            notifications: {
-              items: [{
-                id: 'alert-1',
-                message: 'Sponsor booking materials are missing 10 days before publication',
-                dueAt: '2026-08-20',
-                dismissed: false,
-                metadata: { sponsorDealId: 'booking-1' },
-              }],
-            },
-          },
-        }));
       await page.route('**/api/sponsor-crm/**', async (route) => {
         const request = route.request();
         const url = new URL(request.url());

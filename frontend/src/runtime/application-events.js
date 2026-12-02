@@ -6,7 +6,6 @@ export function bindApplicationEvents(context) {
     documentRef,
     dom,
     navigationShell,
-    notificationsShell,
     surfaceBridge,
     windowRef,
     workspaceState,
@@ -116,10 +115,6 @@ export function bindApplicationEvents(context) {
         if (event.key === "Escape" && !helpModal.hidden) {
           event.preventDefault();
           helpModal.hidden = true;
-        }
-        if (event.key === "Escape" && notificationsShell.isOpen()) {
-          event.preventDefault();
-          callbacks.closeWorkBellPanel();
         }
         if (event.key === "Escape" && callbacks.isSettingsMenuOpen()) {
           event.preventDefault();

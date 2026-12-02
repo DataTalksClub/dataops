@@ -58,7 +58,6 @@
       <aside id="sidebar" class="dk-sidebar" aria-label="Workspace">
         <div class="dk-sidebar__head">
           <a class="dk-brand" href="/"><span class="dk-brand__tile" aria-hidden="true">D</span><span class="dk-brand__name">DataOps</span></a>
-          <button id="work-bell-button" class="dk-icon-button dk-notif-trigger" type="button" data-dk-popover-trigger="work-bell-panel" aria-expanded="false" aria-controls="work-bell-panel" data-dk-count-label="Notifications" aria-label="Notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span class="dk-count work-bell-count" aria-hidden="true" hidden></span></button>
           <button id="sidebar-close-button" class="dk-icon-button dk-sidebar__close" data-dk-drawer-close type="button" aria-label="Close navigation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
         </div>
         <div class="dk-sidebar__search">
@@ -282,13 +281,6 @@
       </div>
     </div>
 
-    <section id="work-bell-panel" class="dk-menu dk-notif-panel" data-dk-popover hidden role="dialog" aria-labelledby="work-bell-title">
-      <header class="dk-notif-panel__head">
-        <h2 id="work-bell-title" class="dk-notif-panel__title" tabindex="-1" data-dk-autofocus>Notifications</h2>
-        <button id="work-bell-read-all" class="dk-button dk-button--secondary dk-button--sm" type="button" hidden>Mark all read</button>
-      </header>
-      <div id="work-bell-body" class="dk-notif-panel__body"></div>
-    </section>
     <div id="settings-menu" class="dk-menu dk-account-menu" data-dk-popover hidden aria-label="Account">
       <section id="account-identity" class="dk-menu__identity" aria-live="polite"><strong class="dk-menu__name" data-account-actor-name>Identity unavailable</strong><span class="dk-menu__email" data-account-meta>Retry or sign out</span></section>
       <hr class="dk-menu__sep">

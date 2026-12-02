@@ -182,7 +182,6 @@ function createHarness(options = {}) {
     refreshDocuments: async () => {},
     refreshOperationsWorkSnapshot:
       options.refreshOperationsWorkSnapshot || (async () => {}),
-    refreshWorkBell: async () => {},
     renderEntityLoadState: (container, entity) => {
       entityStates.push(entity);
       const marker = new FakeElement("p");

@@ -28,14 +28,12 @@ test.describe("production sponsor CRM portal", () => {
   test.afterAll(async () => {
     await stopOwnedTestServer(server);
   });
-  test("renders clean loading, populated, history, alerts, error and mobile states", async ({
+  test("renders clean loading, populated, history, error and mobile states", async ({
     browser,
   }) => {
     test.setTimeout(60_000);
     const context = await browser.newContext({ baseURL: server.baseURL }),
       page = await context.newPage();
-    let release;
-    const gate = new Promise((resolve) => (release = resolve));
     const organization = {
         id: "org-1",
         displayName: "Synthetic Sponsor",
@@ -534,32 +532,12 @@ test.describe("production sponsor CRM portal", () => {
         });
       },
     );
-    await page.route("**/api/notifications*", async (route) => {
-      await gate;
-      return route.fulfill({
-        json: {
-          notifications: {
-            items: [
-              {
-                id: "alert-1",
-                message:
-                  "Sponsor booking materials are missing 10 days before publication",
-                dueAt: "2026-08-20",
-                dismissed: false,
-                metadata: { sponsorDealId: "booking-1" },
-              },
-            ],
-          },
-        },
-      });
-    });
     await gotoOwnedSponsorPage(page);
     await page.getByRole("link", { name: "CRM" }).click();
     await expect(page.getByText("Loading sponsor CRM…")).toBeVisible();
     await page.screenshot({
       path: ".tmp/sponsor-crm-production-loading.png",
     });
-    release();
     // The Companies directory is server-paged: identity, relationship,
     // primary person, last touch and open deals per row.
     await page.locator('[data-crm-nav-tab="companies"]').click();
@@ -570,8 +548,6 @@ test.describe("production sponsor CRM portal", () => {
       "Synthetic Contact",
     );
     await page.locator('[data-crm-nav-tab="pipeline"]').click();
-    await page.locator("[data-crm-alert-summary]").click();
-    await expect(page.getByText(/materials are missing/)).toBeVisible();
     await page
       .locator(".crm-layout")
       .screenshot({ path: ".tmp/sponsor-crm-production-populated.png" });
@@ -928,9 +904,6 @@ test.describe("production sponsor CRM portal", () => {
         status: 403,
         json: { error: "Synthetic permission denied" },
       }),
-    );
-    await errorPage.route("**/api/notifications*", (route) =>
-      route.fulfill({ json: { notifications: { items: [] } } }),
     );
     await gotoOwnedSponsorPage(errorPage);
     await errorPage.getByRole("link", { name: "CRM" }).click();

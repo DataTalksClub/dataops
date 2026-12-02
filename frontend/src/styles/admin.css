@@ -479,8 +479,7 @@ body[data-workspace-view="calendar"] .document-list {
 .bookkeeping-table-wrap th:last-child,
 .bookkeeping-table-wrap td:last-child {
     padding-inline: 0;
-  }.crm-directory,
-.crm-alerts {
+  }.crm-directory {
     border-radius: var(--dk-radius-md);
   }.booking-detail-section {
     padding: 16px 14px;
@@ -605,7 +604,6 @@ body[data-workspace-view="calendar"] .document-list {
 @media (prefers-reduced-motion: reduce) {.bookkeeping-table-wrap tbody tr,
 .bookkeeping-document-row,
 .crm-directory-row,
-.crm-alerts .crm-card,
 .booking-detail-section .crm-card,
 .calendar-activity,
 .calendar-overlay,
