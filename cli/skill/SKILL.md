@@ -546,7 +546,6 @@ timestamp alongside Typefully IDs.
 dataops tasks list --mine --queue   # the starting point: your open queue
 dataops tasks list --mine --waiting # inspect waiting, including future follow-ups
 dataops tasks list --overdue --json
-dataops notifications list
 ```
 
 The default list and `--queue` show overdue work, follow-ups due today or earlier,

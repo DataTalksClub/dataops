@@ -890,7 +890,7 @@ describe("automations", () => {
         link: null, settings: [],
       },
       {
-        id: "sponsor-booking-alerts", name: "Sponsor booking alerts", runsIn: "Daily job (backend Lambda)",
+        id: "sponsor-communication-suggestions", name: "Sponsor email suggestions", runsIn: "Daily job (backend Lambda)",
         scheduleLabel: "Daily at 08:00 UTC", nextRunAt: "2026-10-17T08:00:00.000Z", lastRun: null, link: null,
         settings: [
           { key: "sponsorMaterialsReminderDays", label: "Materials reminders", kind: "day-list", value: [14, 10, 3] },

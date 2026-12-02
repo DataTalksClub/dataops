@@ -14,11 +14,10 @@ export const summary = "Month-end reconciliation: bank statements, matching, pay
 export const help = `dataops reconcile - month-end reconciliation (the Finance views' command line)
 
 Usage
-  dataops reconcile upload --file statement.pdf|statement.csv [--account finom|revolut] [--period YYYY-MM] [--quiet] [--preview|--replace] [--json]
+  dataops reconcile upload --file statement.pdf|statement.csv [--account finom|revolut] [--period YYYY-MM] [--preview|--replace] [--json]
       Finom and Revolut statements need no flags: the bank comes from the
       file, and its rows are stored as one statement per month, then each
-      month is reconciled and summarised in a finance notification
-      (--quiet skips it, e.g. for history). A file that is no known
+      month is reconciled. A file that is no known
       statement is refused. An overlapping statement returns a difference
       preview without changing active data. --replace explicitly confirms the
       current preview; --preview/--dry-run only previews. Both banks preserve
@@ -26,7 +25,7 @@ Usage
       CSV exports (the Finom statement CSV) are accepted too; they carry no
       IBAN, so pass --account to import them — without it the source is kept
       for review and nothing changes.
-  dataops reconcile import-document <document-id> [--period YYYY-MM] [--quiet] [--preview|--replace] [--json]
+  dataops reconcile import-document <document-id> [--period YYYY-MM] [--preview|--replace] [--json]
       Parse a bank-statement document DataOps already stores (bank detected
       from its content) into per-month statements. The same preview and explicit
       replacement rules apply; --period selects the month to import.
@@ -124,7 +123,7 @@ function periodOr(args) {
 }
 
 async function importStoredStatement(api, documentId, args) {
-  const input = { documentId, ...(args.account ? { account: args.account } : {}), ...(args.period && !args.byMonth ? { period: args.period } : {}), ...(args.quiet ? { notify: false } : {}) };
+  const input = { documentId, ...(args.account ? { account: args.account } : {}), ...(args.period && !args.byMonth ? { period: args.period } : {}) };
   const result = await api.post("/api/reconcile/statements/import", { ...input, ...(args.preview || args.dryRun || args.replace ? { preview: true } : {}) });
   if (args.replace && !args.preview && !args.dryRun) return api.post("/api/reconcile/statements/import", { ...input, replace: true, previewDigest: result.preview.digest });
   return result;
@@ -162,7 +161,7 @@ export async function upload(args, io) {
 }
 
 export async function importDocument(args, io) {
-  const usage = "dataops reconcile import-document <document-id> [--period YYYY-MM] [--quiet] [--preview|--replace] [--json]";
+  const usage = "dataops reconcile import-document <document-id> [--period YYYY-MM] [--preview|--replace] [--json]";
   const documentId = positional(args, 0, usage);
   const result = await importStoredStatement(apiFor(args), documentId, args);
   if (!args.json) printStatementImport(result, io);

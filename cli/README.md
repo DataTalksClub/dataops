@@ -79,7 +79,6 @@ subcommands, flags, and examples.
 | `campaigns` | cohort campaign calendar / social post rows on a cohort Card (or the reusable `--template` rows): `list` (`--channel`, `--status`, `--phase`, `--owner`, `--format`), `show`, `import` (`--file`, `--from-template`, `--replace`), `create`, `update`, `delete` (optimistic `--version`) |
 | `recurring` | schedules that generate Tasks |
 | `automations` | `list` every scheduled or triggered job with its last and next run; `set` the settings they read (admin) |
-| `notifications` | `list`, `dismiss`, `dismiss-all` |
 | `files`, `artifacts` | Task files and artifacts |
 | `sponsors` | CRM records, messages, deal history and finance |
 | `invoices` | bookkeeping invoice drafts |

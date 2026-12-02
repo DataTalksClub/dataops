@@ -49,7 +49,6 @@ export const GUIDE = {
     '/api/users',
     '/api/team-members',
     '/api/resources',
-    '/api/notifications',
     '/api/files',
     '/docs',
     '/search',
