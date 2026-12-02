@@ -1,0 +1,344 @@
+# Promotion plan
+
+Status: design, 2026-12-02. Intake 04a43902 (Alexey via Mira).
+
+The Promotion plan is one view of everything DataTalks.Club, AI Shipping Labs
+and the courses promote. Each **info-occasion** is listed with its **promo
+units** across all channels and their statuses. Alexey approves or rejects
+units in place. Gaps in coverage are visible before they cost an event its
+audience. The motivating failure: a Lightning Lesson on 2026-12-02 had no
+promotion, 11 people registered, and it had to be rescheduled.
+
+This document fixes the data model, how it links to Cards, Tasks, playbooks
+and copy banks, the approval and queue rules, coverage, and the API and CLI
+that Mira uses to keep it in sync with Typefully.
+
+## Vocabulary
+
+- **Info-occasion** (occasion): a reason to promote something on a date. Events
+  (webinar, workshop, podcast live stream, office hours, Open-Source
+  Spotlight, Book of the Week), Maven Lightning Lessons, course and cohort
+  launches, and launches that have no Card at all.
+- **Promo unit** (unit): one piece of promotion on one channel. A post on
+  Alexey's X, a DTC LinkedIn post, a Relay newsletter mention, a Maven
+  broadcast, a Substack issue, a Telegram message, a Slack announcement.
+- **Playbook**: a reusable list of unit steps with day offsets relative to the
+  occasion date ("main announcement 10 days before on Alexey's X, DTC X,
+  Telegram..."). Applying a playbook to an occasion creates its units.
+- **Copy bank**: approved, reusable wording kept in the private
+  `bots-management` repository (per-course `copy-bank/` folders). DataOps
+  stores a *reference* to copy-bank material, never the bank itself, because
+  this repository is public.
+
+## Where occasions come from: Cards first
+
+Alexey asked for the link to Cards to be thought through, so the design starts
+there.
+
+DataOps already knows almost every occasion. Dated events are Cards, and the
+calendar projection (`backend/src/calendar/entities.ts`,
+`projectCalendarEntities`) turns event Cards and podcast episodes into dated
+entries. The Promotion plan does **not** copy that data. An occasion is
+identified by a key that names the entity it is about:
+
+| Key | Occasion | Title and date come from |
+|---|---|---|
+| `card:<cardId>` | An event, LL, course or cohort Card | The Card (title, `anchorDate`, `eventTime`) via the calendar projection |
+| `podcast-episode:<episodeId>` | A podcast live stream | The episode recording date via the calendar projection |
+| `standalone:<uuid>` | A launch or anything else without a Card | The stored occasion record |
+
+Consequences:
+
+1. **Nothing gets lost.** Every upcoming event Card appears in the Promotion
+   plan automatically, with or without a promo plan. An event with no units is
+   exactly the "no promo plan" gap. Nobody has to remember to register an
+   occasion.
+2. **One source of truth for the date.** Rescheduling the Card moves the
+   occasion, and the 10-day coverage rule follows it. A copy of the date would
+   go stale the first time an event moved.
+3. **One occasion per Card.** The key is derived from the Card id, so two plans
+   for the same event cannot exist. The occasion record for a Card key is
+   optional. It is created only when the occasion carries its own metadata
+   (notes, playbook, "no promotion needed").
+4. **Card types.** The occasion list is the calendar projection's event kinds
+   (webinar, workshop, course, maven-ll, office-hours, oss, book-of-the-week,
+   podcast recording) plus Cards of the Templates the projection does not show
+   but that are promoted: `aishl-workshop`, `maven-cohort`,
+   `lightning-lesson-podcast`. These are listed in one constant
+   (`PROMOTABLE_EXTRA_CARD_TYPES`). Podcast *releases* are not occasions; the
+   episode's promotion belongs to its recording or to a standalone occasion.
+5. **Standalone occasions** (`standalone:<uuid>`) cover launches that have no
+   Card. They store their own title, date and kind, and may name a related Card
+   (`cardId`) for navigation. If the launch later gets a Card, its units are
+   moved with the copy operation below and the standalone occasion is deleted.
+
+### Tasks
+
+A unit may link one DataOps Task (`taskId`). Cards already carry promotion
+Tasks from their Templates ("announce in the newsletter", "post the
+reminder"). The link lets a unit and its Task point at each other, so the
+checklist and the plan agree. The link is optional, validated to exist when
+set, and shown in the UI as a link to the Task. The Promotion plan does not
+close Tasks and Tasks do not change unit status. They are two views of related
+work, and coupling their lifecycles would make each harder to reason about.
+
+### Campaign calendar
+
+`/api/campaign-calendar` holds per-cohort campaign rows and a `template`
+pseudo-Card that is, in effect, a course playbook. It overlaps with this model.
+It is not migrated in this change, because Mira's inventory is the
+authoritative list of current promotion and arrives separately. The
+sequencing is:
+
+1. Ship the Promotion plan (this change).
+2. Import Mira's inventory, plus the campaign calendar rows that are still
+   live, as units. The campaign template becomes a playbook.
+3. Delete the campaign calendar entity, routes and CLI in one change.
+   AGENTS.md forbids keeping both, so step 3 is a follow-up intake rather than
+   a permanent second model.
+
+## Data model
+
+All promotion records live in the existing marketing table
+(`DATAOPS_MARKETING_TABLE`) in a single partition, `PK = "PROMO"`. The data is
+small (hundreds of units). One `Query` reads the whole plan, and no new table
+or index is needed. Every record carries `version` for optimistic concurrency.
+
+### Occasion record (`SK = OCCASION#<key>`)
+
+```ts
+interface PromoOccasion {
+  key: string;                 // card:<id> | podcast-episode:<id> | standalone:<uuid>
+  title?: string;              // standalone only
+  date?: string;               // standalone only, YYYY-MM-DD (Berlin)
+  kind?: string;               // standalone only: launch | course | lightning-lesson | event | other
+  cardId?: string;             // standalone only: related Card
+  promotion: 'required' | 'not-needed';
+  notNeededReason?: string;    // required when promotion = not-needed
+  playbookId?: string;         // last playbook applied
+  notes?: string;
+  links?: { label: string; url: string }[];  // e.g. copy-bank folder, Luma page
+  version: number; createdAt: string; updatedAt: string; updatedBy: string;
+}
+```
+
+### Unit record (`SK = UNIT#<id>`)
+
+```ts
+interface PromoUnit {
+  id: string;
+  occasionKey: string;
+  channel: PromoChannel;
+  title: string;               // the angle: "Main announcement", "Reminder"
+  body?: string;               // the copy, or empty while only planned
+  plannedDate: string;         // YYYY-MM-DD (Berlin)
+  plannedTime?: string;        // HH:MM (Berlin), optional
+  status: 'draft' | 'approved' | 'rejected' | 'scheduled' | 'published';
+  origin: { type: 'template' | 'copy-bank' | 'custom'; ref?: string };
+  approval?: { mode: 'auto' | 'manual' | 'imported'; by: string; at: string; note?: string };
+  rejection?: { by: string; at: string; note?: string };
+  publishedWithoutApproval?: boolean;
+  typefully?: {
+    socialSetId?: string; draftId?: string; postId?: string;
+    url?: string; scheduledAt?: string; publishedAt?: string; syncedAt: string;
+  };
+  externalUrl?: string;        // published link for non-Typefully channels
+  taskId?: string;             // linked DataOps Task
+  copiedFrom?: string;         // unit id this unit was copied from
+  version: number; createdAt: string; updatedAt: string; createdBy: string; updatedBy: string;
+}
+```
+
+Channels are a closed vocabulary, so coverage can be counted per channel and
+typos cannot create phantom channels:
+
+| Channel | Meaning | Typefully |
+|---|---|---|
+| `alexey-x`, `alexey-linkedin` | Alexey's personal posts | yes |
+| `dtc-x`, `dtc-linkedin` | DataTalks.Club posts | yes |
+| `alexey-substack` | Alexey's newsletter | no |
+| `dtc-newsletter` | DTC weekly newsletter (Relay) | no |
+| `maven-broadcast` | Maven broadcast email | no |
+| `email` | Other mailings (registrant emails) | no |
+| `telegram` | Telegram announcements | no |
+| `dtc-slack` | DataTalks.Club Slack | no |
+| `youtube-community` | YouTube Community post | no |
+| `other` | Anything else, described in the title | no |
+
+### Playbook record (`SK = PLAYBOOK#<id>`)
+
+```ts
+interface PromoPlaybook {
+  id: string;                  // slug, e.g. course-event
+  name: string;
+  description?: string;
+  sourceRef?: string;          // where the playbook is defined, e.g. bots-management:<path>
+  steps: {
+    key: string;               // stable within the playbook: main-announcement
+    offsetDays: number;        // relative to the occasion date; -10 = ten days before
+    channel: PromoChannel;
+    title: string;
+    copyRef?: string;          // copy-bank reference for the wording
+  }[];
+  version: number; createdAt: string; updatedAt: string;
+}
+```
+
+Playbooks are data, created and updated through the API and CLI, because their
+content (channel plans, copy-bank paths) is operational knowledge that belongs
+with Mira and the private repositories, not in this public code.
+
+## Statuses, approval and the queue
+
+The UI shows one status per unit:
+
+| Status | Shown as | Meaning |
+|---|---|---|
+| `draft` | Draft, awaiting Alexey | Custom copy nobody has approved yet |
+| `approved` | Approved, queued | May be scheduled. This is the queue |
+| `rejected` | Rejected | Alexey said no. Never queued |
+| `scheduled` | Scheduled | Scheduled in Typefully or the channel's own tool |
+| `published` | Published | Happened |
+
+Rules, enforced by the backend and not only by the UI:
+
+1. **Template and copy-bank units are approved on creation.** A unit whose
+   `origin.type` is `template` or `copy-bank` (a `ref` is required) is created
+   `approved` with `approval.mode = auto`. It is in the queue at once. Units
+   created by applying a playbook have origin `template` with
+   `ref = playbook:<id>#<step>` (or the step's `copyRef` as `copy-bank`).
+2. **Custom units start as drafts** and are not queued until approved.
+3. **Only an owner approves or rejects.** An owner is an admin signed in
+   personally as one of the owner identities (the same predicate as newsletter
+   approval: browser session or the CLI's personal login, never a scoped API
+   token). Mira's service token can create, edit and sync units, but cannot
+   approve them.
+4. **Approval is for specific copy.** Changing `title` or `body` of an approved
+   unit withdraws the approval (back to `draft`) and makes its origin `custom`,
+   unless the change itself names a template or copy-bank origin. Re-timing a
+   unit (`plannedDate`, `plannedTime`) keeps the approval.
+5. **Scheduling needs approval.** Moving a unit to `scheduled` is refused with
+   `409 not_approved` unless it is `approved` (or already `scheduled`). This is
+   the gate that keeps unapproved copy out of Typefully's queue.
+6. **Publication is a fact.** `published` is always recorded, because refusing
+   to record something that already went out would hide it. If the unit was
+   never approved, the unit is flagged `publishedWithoutApproval` and the UI
+   shows it.
+7. **Rejecting** works from `draft`, `approved` or `scheduled`. A rejected unit
+   that still has a Typefully schedule is listed as a sync problem so Mira
+   unschedules it.
+
+`GET /api/promotion/queue` returns the approved units that are not scheduled
+yet, ordered by planned date. This is what Mira's sync takes and schedules.
+
+## Coverage and gaps
+
+Coverage is computed on read from the occasions in the window (default: from
+14 days ago to 90 days ahead), so it never goes stale:
+
+| Gap | Rule | Severity |
+|---|---|---|
+| `no-plan` | Upcoming occasion with no unit that is not rejected | danger |
+| `late-start` | The earliest non-rejected unit is planned less than 10 days before the occasion date | warning, or danger when under 3 days |
+| `awaiting-approval` | A draft is planned within the next 3 days | warning |
+| `rejected-but-scheduled` | A rejected unit still has a Typefully schedule | danger |
+
+An occasion marked `promotion = not-needed` (with a reason) has no gaps, so
+internal sessions do not raise alerts. Gaps apply to occasions whose date is
+today or later. Past occasions show their history without alerts.
+
+The gaps are shown in three places. A **Coverage gaps** alert sits at the top
+of the section, the occasion row is highlighted, and the sidebar item carries a
+count badge. `dataops promotion gaps --json` gives Mira the same list to act
+on.
+
+## Copying units between occasions
+
+`POST /api/promotion/units/copy` copies selected units, or all non-rejected
+units of an occasion, to another occasion. Each copy:
+
+- keeps channel, title, body and origin;
+- keeps its offset from the occasion date (a unit 10 days before the source
+  event is planned 10 days before the target event), unless dates are given;
+- drops Typefully ids, publication data and approvals, then applies the
+  creation rule again: template and copy-bank copies are approved, custom copies
+  start as drafts that need Alexey;
+- records `copiedFrom`.
+
+## API
+
+All routes need a signed-in actor (`work-read` for GET, `work-write` for
+writes). Approve and reject also need an owner (rule 3).
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/promotion/plan?from&to` | Occasions in the window with units, coverage gaps, counts by status |
+| `GET /api/promotion/queue` | Approved units waiting to be scheduled |
+| `GET /api/promotion/channels` | The channel vocabulary |
+| `PUT /api/promotion/occasions/{key}` | Create or update an occasion record (standalone or card metadata) |
+| `DELETE /api/promotion/occasions/{key}?version` | Delete a standalone occasion with no units |
+| `POST /api/promotion/occasions/{key}/apply-playbook` | `{playbookId}` create the playbook's units (idempotent per step) |
+| `POST /api/promotion/units` | Create a unit |
+| `GET /api/promotion/units/{id}` | One unit |
+| `PATCH /api/promotion/units/{id}` | Update fields (`version` required) |
+| `DELETE /api/promotion/units/{id}?version` | Delete a unit |
+| `POST /api/promotion/units/{id}/approve` | Owner: approve (`{version, note?}`) |
+| `POST /api/promotion/units/{id}/reject` | Owner: reject (`{version, note?}`) |
+| `POST /api/promotion/units/{id}/sync` | Record Typefully ids and status (`{typefully, status?, externalUrl?}`) |
+| `POST /api/promotion/units/copy` | Copy units to another occasion |
+| `POST /api/promotion/import` | Bulk-create occasions and units from an inventory (`dryRun` supported) |
+| `GET/PUT/DELETE /api/promotion/playbooks[/{id}]` | Manage playbooks |
+
+### Typefully sync
+
+DataOps never calls Typefully. The runtime has no Typefully credential, and the
+repository's Typefully tooling is manual and one-shot by policy
+(`scripts/typefully/README.md`). Mira owns the Typefully session. The sync is a
+push of facts into DataOps:
+
+1. Mira reads `dataops promotion queue --json`.
+2. For each unit she creates or schedules the Typefully draft, then records
+   `dataops promotion sync <unit> --typefully-draft <id> --scheduled-at <iso>
+   --status scheduled`. DataOps refuses `scheduled` for unapproved units.
+3. After publication she records `--status published --typefully-post <id>
+   --url <post url>`.
+4. `dataops promotion sync --file <sync.json>` applies many records at once,
+   matching a unit by `unitId` or by `typefully.draftId`.
+
+Because DataOps only records ids, tests never touch Typefully, and nothing in
+this feature can publish, schedule or email anything.
+
+## Import of Mira's inventory
+
+`POST /api/promotion/import` takes `{occasions: [...], units: [...]}`. A unit
+names its occasion by key (`card:<id>`) or by the `ref` of a standalone
+occasion in the same file. Imported units may carry any status. Historical
+`scheduled` and `published` units get `approval.mode = imported` so the
+history is honest about the approval it never went through. `dryRun: true`
+validates and reports without writing. `dataops promotion import --file
+inventory.json [--dry-run]` wraps it, and the CLI also accepts the Markdown
+table from `inventory-and-spec.md` (a table with columns occasion, date,
+channel, title, status, typefully draft/post, url).
+
+## UI
+
+A **Promotion** item in the Marketing sidebar group opens `/promotion`:
+
+- A **Coverage gaps** alert at the top lists each gap with the occasion and the
+  rule it breaks.
+- Occasions follow in date order, grouped as Upcoming and Recent. Each row shows
+  the kind, title, date, days to go, a link to the Card, and status counts.
+  Gap rows are highlighted.
+- Expanding an occasion lists its units grouped by channel, each with status
+  chip, planned date, origin, Typefully link and Task link. Owners get
+  **Approve** and **Reject** buttons on drafts. Everyone gets **Copy to...**.
+- Filters: status (for example "awaiting Alexey") and channel.
+
+## Testing and safety
+
+- Backend tests run against local DynamoDB. They cover the approval rules
+  (auto-approve, owner-only approve, scheduling gate, withdrawn approval),
+  coverage gaps (no-plan, late-start, not-needed), copy with date shift,
+  playbook application, import and sync.
+- No test or verification step publishes posts, sends email or calls
+  Typefully. The feature has no outbound integration to call.
