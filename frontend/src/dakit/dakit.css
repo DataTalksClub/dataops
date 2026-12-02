@@ -1373,7 +1373,7 @@ code, kbd, samp { font-family: var(--dk-font-mono); font-size: 0.92em; backgroun
 
 /* --- shell ----------------------------------------------------------------- */
 /* Dakit app shell — the contract is docs/shell.md; behaviour is js/shell.js.
-   Sidebar = navigation only: brand row, optional search, nav, one
+   Sidebar = navigation only: brand row (+ bell), optional search, nav, one
    account row. Collapses to a working 56px icon rail. Popovers open beside
    the sidebar column, never over it. Same rules in both themes. */
 
@@ -1690,6 +1690,109 @@ button.dk-brand[aria-expanded="true"] { background: var(--dk-bg-hover); }
 .dk-shell .dk-account-menu { top: auto; bottom: var(--dk-space-2); width: var(--dk-size-menu); }
 .dk-shell .dk-brand-menu { width: var(--dk-size-menu); }
 
+/* --- notification panel ------------------------------------------------------------ */
+
+.dk-shell .dk-notif-panel {
+  width: var(--dk-size-panel);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.dk-notif-panel__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dk-space-2);
+  min-height: 44px;
+  padding: var(--dk-space-1) var(--dk-space-2) var(--dk-space-1) var(--dk-space-4);
+  border-bottom: 1px solid var(--dk-border-default);
+}
+.dk-notif-panel__title { color: var(--dk-text-heading); font-size: var(--dk-text-md); font-weight: var(--dk-weight-semibold); }
+/* Focus lands on the title when the panel opens; it is not a control, so no ring. */
+.dk-notif-panel__title:focus { outline: none; }
+.dk-notif-panel__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.dk-notif-panel__day {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  height: 28px;
+  padding: 0 var(--dk-space-4) var(--dk-space-1);
+  background: var(--dk-bg-surface);
+  color: var(--dk-text-faint);
+  font-size: var(--dk-text-xs);
+  font-weight: var(--dk-weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.dk-notif-panel__new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 32px;
+  border-bottom: 1px solid var(--dk-border-default);
+  background: var(--dk-bg-muted);
+  color: var(--dk-text-link);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-medium);
+}
+.dk-notif-panel__new:hover { background: var(--dk-bg-hover); }
+.dk-notif-panel__foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 var(--dk-space-4);
+  border-top: 1px solid var(--dk-border-default);
+  font-size: var(--dk-text-md);
+}
+.dk-notif-panel__foot a { text-decoration: none; }
+.dk-notif-panel__foot a:hover { text-decoration: underline; }
+.dk-notif-panel__status { padding: var(--dk-space-3) var(--dk-space-4); display: grid; gap: var(--dk-space-3); }
+
+.dk-notif-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  column-gap: var(--dk-space-3);
+  padding: var(--dk-space-3) var(--dk-space-4);
+  border-top: 1px solid var(--dk-border-default);
+  font-size: var(--dk-text-md);
+}
+.dk-notif-panel__day + .dk-notif-item,
+.dk-notif-panel__body > .dk-notif-item:first-child { border-top: 0; }
+.dk-notif-item:hover { background: var(--dk-bg-hover); }
+.dk-notif-item:has(.dk-notif-item__link:focus-visible) { outline: 3px solid var(--dk-focus-ring); outline-offset: -3px; }
+.dk-notif-item__marker { height: 1lh; display: flex; align-items: center; }
+.dk-notif-item__main { min-width: 0; display: grid; }
+.dk-notif-item__link { color: var(--dk-text-primary); font-weight: var(--dk-weight-medium); text-decoration: none; }
+.dk-notif-item__link:hover { color: inherit; }
+.dk-notif-item__link:focus-visible { outline: none; }
+.dk-notif-item__link::after { content: ""; position: absolute; inset: 0; z-index: 0; }
+.dk-notif-item[data-unread="true"] .dk-notif-item__link { color: var(--dk-text-heading); font-weight: var(--dk-weight-semibold); }
+.dk-notif-item__desc { overflow: hidden; color: var(--dk-text-muted); font-size: var(--dk-text-sm); text-overflow: ellipsis; white-space: nowrap; }
+/* Time and the mark-read button share one cell: hover/focus swaps them, so
+   unread and read rows keep the same height. Touch shows both, stacked. */
+.dk-notif-item__side { display: grid; justify-items: end; align-content: start; }
+.dk-notif-item__side > * { grid-area: 1 / 1; }
+.dk-notif-item__time { color: var(--dk-text-faint); font-family: var(--dk-font-mono); font-size: var(--dk-text-xs); line-height: 1lh; white-space: nowrap; }
+.dk-notif-item__read { position: relative; z-index: 1; opacity: 0; }
+.dk-notif-item:not([data-unread="true"]) .dk-notif-item__read { display: none; }
+.dk-notif-item:is(:hover, :focus-within) .dk-notif-item__read { opacity: 1; }
+.dk-notif-item[data-unread="true"]:is(:hover, :focus-within) .dk-notif-item__time { visibility: hidden; }
+@media (pointer: coarse) {
+  .dk-notif-item__side { gap: var(--dk-space-1); }
+  .dk-notif-item__side > * { grid-area: auto; }
+  .dk-notif-item__read { opacity: 1; }
+  .dk-notif-item[data-unread="true"] .dk-notif-item__time { visibility: visible; }
+  /* Two lines so a trailing date ("Due 12 Oct") isn't what the ellipsis eats. */
+  .dk-notif-item__desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+}
+
 /* --- topbar shell (2–3 destinations) ----------------------------------------------- */
 
 .dk-shell--topbar {
@@ -1787,7 +1890,8 @@ button.dk-brand[aria-expanded="true"] { background: var(--dk-bg-hover); }
   .dk-main { padding: var(--dk-space-4); }
 
   .dk-shell [data-dk-popover],
-  .dk-shell .dk-account-menu {
+  .dk-shell .dk-account-menu,
+  .dk-shell .dk-notif-panel {
     z-index: 60;
     top: calc(var(--dk-size-topbar) + var(--dk-space-2));
     bottom: auto;
