@@ -50,7 +50,7 @@ test("promotion create, approve and sync send the API shapes Mira relies on", as
 test("promotion copy and gaps", async () => {
   const calls = fakePortal({
     "POST /api/promotion/units/copy": ({ body }) => ({ created: [unit({ occasionKey: body.toOccasion })] }),
-    "GET /api/promotion/plan": { window: { today: "2026-12-02" }, gaps: [{ code: "no-plan", severity: "danger", occasionKey: "card:ll", title: "LL", date: "2026-12-02", message: "No promo plan" }], occasions: [] },
+    "GET /api/promotion/plan": { window: { today: "2026-12-02" }, gaps: [{ code: "no-posts", severity: "danger", occasionKey: "card:ll", title: "LL", date: "2026-12-02", message: "No posts" }], occasions: [] },
   });
   await promotion.copy({ _: [], from: "card:c-1", to: "card:c-2", json: true }, io);
   assert.deepEqual(calls[0].body, { toOccasion: "card:c-2", fromOccasion: "card:c-1" });
@@ -58,7 +58,7 @@ test("promotion copy and gaps", async () => {
   assert.deepEqual(calls[1].body, { toOccasion: "card:c-2", unitIds: ["u-1", "u-2"], keepDates: true });
   await assert.rejects(() => promotion.copy({ _: [], to: "card:c-2" }, io), /--units ID,ID or --from KEY/);
   const result = await promotion.gaps({ _: [], json: true }, io);
-  assert.equal(result.gaps[0].code, "no-plan");
+  assert.equal(result.gaps[0].code, "no-posts");
 });
 
 test("promotion import reads Mira's Markdown inventory table", async () => {

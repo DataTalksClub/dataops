@@ -629,7 +629,7 @@ export function copyInput(unit: PromoUnit, toKey: string, fromDate: string | nul
 }
 
 export interface CoverageGap {
-  code: 'no-plan' | 'late-start' | 'awaiting-approval' | 'withdrawn-but-scheduled';
+  code: 'no-posts' | 'late-start' | 'awaiting-approval' | 'withdrawn-but-scheduled';
   severity: 'danger' | 'warning';
   message: string;
   unitIds?: string[];
@@ -661,9 +661,9 @@ export function coverageGaps(
   const daysToGo = dayDiff(today, occasion.date);
   if (live.length === 0) {
     gaps.push({
-      code: 'no-plan',
+      code: 'no-posts',
       severity: 'danger',
-      message: `No promo plan, ${daysToGo === 0 ? 'the occasion is today' : `${daysToGo} day${daysToGo === 1 ? '' : 's'} to go`}`,
+      message: `No posts, ${daysToGo === 0 ? 'the occasion is today' : `${daysToGo} day${daysToGo === 1 ? '' : 's'} to go`}`,
     });
     return gaps;
   }

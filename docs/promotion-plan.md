@@ -51,7 +51,7 @@ Consequences:
 
 1. **Nothing gets lost.** Every upcoming event Card appears in the Promotion
    plan automatically, with or without a promo plan. An event with no units is
-   exactly the "no promo plan" gap. Nobody has to remember to register an
+   exactly the "no posts" gap. Nobody has to remember to register an
    occasion.
 2. **One source of truth for the date.** Rescheduling the Card moves the
    occasion, and the 10-day coverage rule follows it. A copy of the date would
@@ -263,7 +263,7 @@ Coverage is computed on read from the occasions in the window (default: from
 
 | Gap | Rule | Severity |
 |---|---|---|
-| `no-plan` | Upcoming occasion with no unit that is not rejected | danger |
+| `no-posts` | Upcoming occasion with no unit that is not rejected | danger |
 | `late-start` | The earliest non-rejected unit is planned less than 10 days before the occasion date, or after the issue date for the Weekly newsletter | warning, or danger when under 3 days |
 | `awaiting-approval` | A draft is planned within the next 3 days | warning |
 | `withdrawn-but-scheduled` | A `rejected` or `changes-requested` unit still has an unpublished Typefully schedule | danger |
@@ -430,7 +430,7 @@ The failures that cost reach, and what the plan adds for each, by priority:
 | 8 | **Results on published units** (impressions, clicks) for sponsor reports | Repeated requests for stats | M |
 
 The current design already covers the "nobody announced it" failure (the
-`no-plan` and `late-start` gaps), reuse (copy between occasions, playbooks,
+`no-posts` and `late-start` gaps), reuse (copy between occasions, playbooks,
 copy-bank references), the queue for Mira's Typefully sync, and recorded
 approvals in place of approvals that lived only in chat.
 
@@ -438,7 +438,7 @@ approvals in place of approvals that lived only in chat.
 
 - Backend tests run against local DynamoDB. They cover the approval rules
   (auto-approve, owner-only approve, scheduling gate, withdrawn approval),
-  coverage gaps (no-plan, late-start, not-needed), copy with date shift,
+  coverage gaps (no-posts, late-start, not-needed), copy with date shift,
   playbook application, import and sync.
 - No test or verification step publishes posts, sends email or calls
   Typefully. The feature has no outbound integration to call.

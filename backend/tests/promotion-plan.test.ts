@@ -71,7 +71,7 @@ describe('Promotion plan', () => {
     occasionKey: 'card:webinar-ok', channel: 'alexey-x', title: 'Announcement', plannedDate: addDays(today, 20), ...fields,
   });
 
-  it('lists every upcoming event Card as an occasion and flags one with no plan', async () => {
+  it('lists every upcoming event Card as an occasion and flags one with no posts', async () => {
     const { status, body } = await call('GET', '/plan');
     assert.equal(status, 200);
     const keys = body.occasions.map((occasion: { key: string }) => occasion.key);
@@ -79,7 +79,7 @@ describe('Promotion plan', () => {
     assert.ok(keys.includes('card:cohort'), 'maven-cohort is promoted though the calendar does not show it');
     assert.ok(!keys.includes('card:webinar-parked'), 'parked Cards are not occasions');
     const ll = body.occasions.find((occasion: { key: string }) => occasion.key === 'card:ll-soon');
-    assert.deepEqual(ll.gaps.map((gap: { code: string }) => gap.code), ['no-plan']);
+    assert.deepEqual(ll.gaps.map((gap: { code: string }) => gap.code), ['no-posts']);
     assert.equal(ll.gaps[0].severity, 'danger');
     assert.ok(body.gaps.some((gap: { occasionKey: string }) => gap.occasionKey === 'card:ll-soon'));
   });
@@ -208,7 +208,7 @@ describe('Promotion plan', () => {
     assert.equal((await call('PUT', '/occasions/card%3Apodcast', { notes: 'Recorded separately' })).status, 201);
     assert.equal((await podcast()).promotion, 'not-needed');
     assert.equal((await call('PUT', '/occasions/card%3Apodcast', { promotion: 'required' })).status, 200);
-    assert.deepEqual((await podcast()).gaps.map((gap: { code: string }) => gap.code), ['no-plan']);
+    assert.deepEqual((await podcast()).gaps.map((gap: { code: string }) => gap.code), ['no-posts']);
   });
 
   it('records a publication that skipped approval, flagged', async () => {
@@ -307,14 +307,14 @@ describe('Promotion plan', () => {
   it('ignores past occasions and rejected units when computing gaps', () => {
     assert.deepEqual(coverageGaps({ date: addDays(today, -1), promotion: 'required' }, [], today), []);
     const rejected = { status: 'rejected', plannedDate: addDays(today, -5) } as PromoUnit;
-    assert.deepEqual(coverageGaps({ date: addDays(today, 5), promotion: 'required' }, [rejected], today).map((gap) => gap.code), ['no-plan']);
+    assert.deepEqual(coverageGaps({ date: addDays(today, 5), promotion: 'required' }, [rejected], today).map((gap) => gap.code), ['no-posts']);
   });
 
   it('accepts a same-day weekly newsletter plan and keeps other coverage checks', () => {
     const occasion = { date: today, promotion: 'required' as const, leadDays: 0 };
     const scheduled = { status: 'scheduled', plannedDate: today } as PromoUnit;
     assert.deepEqual(coverageGaps(occasion, [scheduled], today), []);
-    assert.deepEqual(coverageGaps(occasion, [], today).map((gap) => gap.code), ['no-plan']);
+    assert.deepEqual(coverageGaps(occasion, [], today).map((gap) => gap.code), ['no-posts']);
     assert.deepEqual(coverageGaps(occasion, [{ ...scheduled, plannedDate: addDays(today, 1) }], today).map((gap) => gap.code), ['late-start']);
     assert.deepEqual(coverageGaps(occasion, [{ ...scheduled, status: 'draft' }], today).map((gap) => gap.code), ['awaiting-approval']);
   });
