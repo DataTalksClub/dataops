@@ -228,26 +228,49 @@ body[data-workspace-view="promotion"] .document-list {
   padding-top: var(--dk-space-1);
 }
 
-.promo-unit__details {
-  color: var(--dk-text-muted);
+.promo-unit__note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--dk-space-1);
 }
 
-.promo-unit__details-summary {
+.promo-unit__note-label {
   color: var(--dk-text-muted);
   font-size: var(--dk-text-xs);
   font-weight: var(--dk-weight-semibold);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  cursor: pointer;
 }
 
-.promo-unit__details-body {
+.promo-unit__note-body {
   margin: 0;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
   line-height: var(--dk-leading-normal);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.promo-unit__note-body--clamped {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.promo-unit__note-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dk-text-link);
+  font-size: var(--dk-text-sm);
+  cursor: pointer;
+}
+
+.promo-unit__note-toggle:hover {
+  color: var(--dk-text-link-hover);
 }
 
 .promo-unit__comments {
@@ -481,7 +504,7 @@ body[data-workspace-view="promotion"] .document-list {
     padding: var(--dk-pad-panel);
   }
 
-  .promo-unit__details-summary,
+  .promo-unit__note-toggle,
   .promo-review-section__summary {
     min-height: var(--dk-size-touch);
   }

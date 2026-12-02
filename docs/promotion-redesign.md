@@ -110,7 +110,7 @@ Rail (`.promo-unit__rail`), top to bottom:
    - **Approve** full width (`.dk-button--primary`, owner only when `draft` or `rejected` and not blocked; demoted to secondary while an inline form is open). Blocked drafts offer **Edit** only: nothing to approve until Mira unblocks them.
    - **Edit**, **Comment**, **Reject** (owner only when `draft`/`approved`/`scheduled`), **Copy to…** (opens `.dk-dialog`) as `.dk-button--secondary`
    - External links (`Post`, `Link`, `Task`) under the buttons.
-4. **Details** (`details.promo-unit__details`, when `unit.notes` is set): internal metadata (inventory, source file, template, timing notes) collapsed behind a `Details` summary, closed by default, never shown as card body.
+4. **Note** (`.promo-unit__note`, when `unit.notes` is set): internal metadata (inventory, source file, template, timing notes) as a muted `Note` block, `pre-wrap`, clamped to two lines with a `more`/`less` toggle. No `Details` disclosure: the unit ID is in the ⋯ menu and the blocked reason is the `Blocked:` badge.
 5. **Comments** (when `unit.comments?.length` or `unit.rejection?.note` exists) with author and Europe/Berlin timestamp, followed by the inline Comment / Reject forms when open.
 6. **Overflow** (`.promo-unit__more`): `⋯` `dk-icon-button` (`aria-label="More"`) opening a `dk-menu` with **Copy unit ID**. Origin, unit ID, occasion key, Typefully IDs, and `copiedFrom` are not shown on the card.
 

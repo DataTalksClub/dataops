@@ -249,17 +249,23 @@ test("a blocked draft's edit form offers Save but no Save and approve", () => {
   assert.ok(findByText(card, "Save", "button"));
 });
 
-test("internal notes collapse into a closed Details disclosure, not visible body", () => {
+test("internal notes show as a clamped Note with more/less, never a Details disclosure", () => {
   const { render } = setup();
-  const card = render(baseUnit({ notes: "Inventory HWA-01: Posts file not found\nSource file: not under /workspace/content" }), occasion);
-  const details = card.querySelector(".promo-unit__details");
-  assert.ok(details);
-  assert.equal(details.tagName, "DETAILS");
-  assert.equal(details.open, false);
-  assert.equal(details.querySelector("summary").textContent, "Details");
-  assert.match(details.textContent, /Inventory HWA-01/);
-  // No always-visible note block remains on the card.
-  assert.equal(card.querySelector(".promo-unit__note"), null);
+  const card = render(baseUnit({ notes: "Inventory HWA-01: Posts file not found\nSource file: not under /workspace/content\nTemplate: P" }), occasion);
+  assert.equal(card.querySelector(".promo-unit__details"), null);
+  const note = card.querySelector(".promo-unit__note");
+  assert.equal(note.querySelector(".promo-unit__note-label").textContent, "Note");
+  const body = note.querySelector(".promo-unit__note-body");
+  assert.match(body.textContent, /Inventory HWA-01/);
+  assert.match(body.className, /promo-unit__note-body--clamped/);
+  const toggle = note.querySelector(".promo-unit__note-toggle");
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  toggle.dispatch("click");
+  assert.equal(toggle.textContent, "less");
+  assert.doesNotMatch(body.className, /--clamped/);
+
+  const short = render(baseUnit({ notes: "Template: P" }), occasion);
+  assert.equal(short.querySelector(".promo-unit__note-toggle"), null);
 });
 
 test("a revised unit that is still blocked keeps no Approve path", () => {

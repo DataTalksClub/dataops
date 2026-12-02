@@ -18,8 +18,8 @@
  * Reject, Copy to…, Copy nudge (only while changes are requested) and Copy
  * unit ID. A comment is the "Add a note…" input under the thread. Blocked
  * drafts offer no Approve or Request changes: there is nothing for Alexey
- * to approve until Mira unblocks them. Internal notes live in a collapsed
- * Details disclosure, never as visible card body.
+ * to approve until Mira unblocks them. Internal notes show as a muted Note
+ * clamped to two lines, with more/less for the rest.
  *
  * Change requests (`unit.changeRequest = { by, at, body, previous: { title,
  * body }, revisedAt?, revisedBy? }`):
@@ -217,15 +217,29 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     return wrap;
   }
 
-  // Internal notes (inventory, source, template, timing): collapsed in a
-  // Details disclosure, never shown as card body. Closed by default so
-  // metadata never reads as the content.
-  function unitDetails(text) {
-    const details = el(documentRef, "details", "dk-stack dk-stack--tight promo-unit__details");
-    const summary = el(documentRef, "summary", "promo-unit__details-summary", "Details");
-    details.append(summary);
-    details.append(el(documentRef, "p", "promo-unit__details-body", text));
-    return details;
+  // Internal notes (inventory, source, template, timing): a muted Note,
+  // clamped to two lines so metadata never reads as the content; more/less
+  // shows the rest.
+  function unitNote(text) {
+    const note = el(documentRef, "div", "promo-unit__note");
+    note.append(el(documentRef, "span", "promo-unit__note-label", "Note"));
+    const body = el(documentRef, "p", "promo-unit__note-body", text);
+    note.append(body);
+    // Roughly more than two rail lines: offer a toggle instead of measuring.
+    if (text.length > 80 || text.split("\n").length > 2) {
+      body.className = "promo-unit__note-body promo-unit__note-body--clamped";
+      const toggle = el(documentRef, "button", "promo-unit__note-toggle", "more");
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.addEventListener("click", () => {
+        const expanded = toggle.getAttribute("aria-expanded") !== "true";
+        toggle.setAttribute("aria-expanded", String(expanded));
+        toggle.textContent = expanded ? "less" : "more";
+        body.className = expanded ? "promo-unit__note-body" : "promo-unit__note-body promo-unit__note-body--clamped";
+      });
+      note.append(toggle);
+    }
+    return note;
   }
 
   // The open change request, quoted, with who asked and what happens next.
@@ -416,9 +430,9 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     }
     rail.append(noteInput(unit));
 
-    // Rail 6. Internal note (inventory, source, template context): collapsed
-    // in Details, never published and never shown as the content.
-    if (unit.notes) rail.append(unitDetails(unit.notes));
+    // Rail 6. Internal note (inventory, source, template context): never
+    // published, clamped so it never reads as the content.
+    if (unit.notes) rail.append(unitNote(unit.notes));
 
     // Rail 7. Overflow: rare actions and internal identifiers stay off the card
     rail.append(unitOverflowMenu(unit, occasion));
