@@ -11,6 +11,7 @@ import * as automations from "./commands/automations.mjs";
 import * as bookkeeping from "./commands/bookkeeping.mjs";
 import * as calendar from "./commands/calendar.mjs";
 import * as campaigns from "./commands/campaigns.mjs";
+import * as promotion from "./commands/promotion.mjs";
 import * as cards from "./commands/cards.mjs";
 import * as event from "./commands/event.mjs";
 import * as events from "./commands/events.mjs";
@@ -102,6 +103,7 @@ export const FAMILIES = {
   artifacts: { group: "Work", summary: files.artifactsSummary, help: files.artifactsHelp, commands: files.artifactsCommands },
   kb: { group: "Knowledge", summary: kb.summary, help: kb.help, commands: kb.commands },
   campaigns: { group: "Planning", summary: campaigns.summary, help: campaigns.help, commands: campaigns.commands },
+  promotion: { group: "Planning", summary: promotion.summary, help: promotion.help, commands: promotion.commands },
   event: { group: "Planning", summary: event.summary, help: event.help, commands: event.commands },
   events: { group: "Planning", summary: events.summary, help: events.help, commands: events.commands },
   newsletter: { group: "Planning", summary: newsletter.summary, help: newsletter.help, commands: newsletter.commands },

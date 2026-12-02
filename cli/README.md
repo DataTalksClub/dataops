@@ -75,6 +75,7 @@ subcommands, flags, and examples.
 | `events` | past events archive (Luma descriptions, speakers, recordings): `list` (`--course`, `--date`), `show`, `create`, `update`, `delete`, `import` |
 | `event` | unified Card event lifecycle: `propose`, `approve`, `reschedule`, `update` (silent in-place metadata/Zoom reconciliation with `sendUpdates=none`), `release`, `show`, `retry`, `poll` |
 | `calendar` | read-only events (Cards, podcast episodes, newsletter issues) and open slots |
+| `promotion` | Promotion plan: `plan`, `gaps`, `queue`, `channels`, `show`, `create`, `update`, `delete`, `approve`/`reject` (owner), `sync` (Typefully ids and status, or `--file`), `copy`, `occasion`, `apply-playbook`, `playbooks`, `playbook`, `import` (`--dry-run`) |
 | `campaigns` | cohort campaign calendar / social post rows on a cohort Card (or the reusable `--template` rows): `list` (`--channel`, `--status`, `--phase`, `--owner`, `--format`), `show`, `import` (`--file`, `--from-template`, `--replace`), `create`, `update`, `delete` (optimistic `--version`) |
 | `recurring` | schedules that generate Tasks |
 | `automations` | `list` every scheduled or triggered job with its last and next run; `set` the settings they read (admin) |

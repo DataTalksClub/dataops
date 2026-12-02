@@ -473,6 +473,49 @@ Inspect or update individual rows with `dataops campaigns show <row-id> --json`,
 `dataops campaigns update <row-id> [--status Published|Drafted|Ready|Planned|Skipped] [--owner OWN] [--date YYYY-MM-DD] [--channel CH] [--format FMT] [--version N] --json`,
 and `dataops campaigns delete <row-id> [--version N] --json`.
 
+## Workflow: the Promotion plan (Mira)
+
+The Promotion plan (`/promotion`, design in `docs/promotion-plan.md`) lists
+every info-occasion with its promo units across channels. Occasions are not
+registered: event Cards and podcast live streams appear by themselves as
+`card:<card-id>` or `podcast-episode:<episode-id>`. A launch without a Card
+is a standalone occasion created with `dataops promotion occasion
+standalone:<slug> --title T --date YYYY-MM-DD --kind launch`.
+
+```bash
+dataops promotion gaps --json          # events with no plan, or a plan starting <10 days out
+dataops promotion plan --json          # every occasion, its units, statuses and gaps
+dataops promotion channels             # alexey-x, alexey-linkedin, dtc-x, dtc-linkedin, alexey-substack,
+                                       # dtc-newsletter, maven-broadcast, email, telegram, dtc-slack, ...
+dataops promotion create --occasion card:<id> --channel alexey-linkedin --title "Main announcement"   --date 2026-12-10 --body-file post.md --json                       # custom copy: a draft for Alexey
+dataops promotion create --occasion card:<id> --channel telegram --title Reminder --date 2026-12-18   --origin copy-bank --ref bots-management:context/courses/<course>/copy-bank/telegram/<file>.md --json
+dataops promotion apply-playbook --occasion card:<id> --playbook <playbook-id> --json
+dataops promotion copy --from card:<old-id> --to card:<new-id> --json   # keeps days-before-event
+dataops promotion occasion card:<id> --not-needed "Internal session" --json
+```
+
+Rules the API enforces: template and copy-bank units (`--origin template|copy-bank
+--ref REF`) are approved and queued at once; custom units are drafts until
+Alexey approves them in DataOps. Only an owner signed in personally can
+`approve` or `reject`, so do not try with a service token. Editing an approved
+unit's title or body sends it back to draft.
+
+Typefully sync: DataOps never calls Typefully. Take `dataops promotion queue
+--json` (approved units not yet scheduled), schedule them in Typefully, then
+record the result:
+
+```bash
+dataops promotion sync <unit-id> --typefully-draft <draft-id> --scheduled-at 2026-12-10T09:00:00Z --status scheduled
+dataops promotion sync <unit-id> --typefully-post <post-id> --typefully-url <post-url> --status published
+dataops promotion sync <unit-id> --url <telegram/slack/email link> --status published   # non-Typefully channels
+dataops promotion sync --file sync.json   # {"records": [{"typefully": {"draftId": "..", "postId": ".."}, "status": "published"}]}
+```
+
+`--status scheduled` is refused (409 `not_approved`) for a unit Alexey has not
+approved. A publication is always recorded; one that skipped approval is
+flagged. Import an inventory with `dataops promotion import --file
+inventory.json|inventory-and-spec.md --dry-run`, then without `--dry-run`.
+
 ## What is on my plate
 
 ```bash
