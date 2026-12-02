@@ -8,6 +8,7 @@ import { seriesSnapshots } from "../metrics/series";
 import { validatePlan, validateGoal, type Plan } from "../plans/model";
 import * as store from "../plans/store";
 import { projectGoal, projectPlan } from "../plans/service";
+import { planWork, planWorkSummaries } from "../plans/work";
 
 const planFields = [
   "id",
@@ -59,8 +60,9 @@ export function requestErrorResponse(error: unknown): LambdaResponse {
 
 /**
  * /api/plans: plans, their goals (a goal's series and progress) and the
- * append-only notes log. Work for a plan is ordinary Tasks whose subject is
- * the plan (`GET /api/tasks?subjectType=plan&subjectId=<id>`).
+ * append-only notes log. A plan owns no work list: `GET /api/plans/:id/work`
+ * reads the Cards, campaigns and ad-hoc Tasks linked to it (plans/work.ts),
+ * and each list item carries its work counts.
  */
 export async function handlePlanRoutes(
   path: string,
@@ -85,7 +87,11 @@ export async function handlePlanRoutes(
       const plans = (await store.listPlans(c)).filter(
         (p) => (!q.status || p.status === q.status) && (!q.tag || p.tags.includes(q.tag)),
       );
-      return json(200, { items: await Promise.all(plans.map((p) => projectPlan(c, p))) });
+      const [items, work] = await Promise.all([
+        Promise.all(plans.map((p) => projectPlan(c, p))),
+        planWorkSummaries(c, plans),
+      ]);
+      return json(200, { items: items.map((p) => ({ ...p, work: work.get(p.id) })) });
     }
     if (!id && method === "POST") {
       allowedFields(b, planFields);
@@ -105,6 +111,7 @@ export async function handlePlanRoutes(
     if (!id) return json(405, { error: "Method not allowed" });
     const p = found(await store.getPlan(c, id));
     if (!action && method === "GET") return json(200, await projectPlan(c, p));
+    if (action === "work" && !ref && method === "GET") return json(200, await planWork(c, p));
     if (!action && method === "PATCH") {
       allowedFields(b, planFields.filter((k) => k !== "id"));
       requireVersion(b, p);
