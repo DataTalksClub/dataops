@@ -540,6 +540,31 @@ inventory.json|inventory-and-spec.md --dry-run` and review each row before
 applying the import. Use `scheduledAt` in the inventory to keep the schedule
 timestamp alongside Typefully IDs.
 
+## Workflow: plans and metrics
+
+A **plan** is why and by when: objective, owner, horizon, status, goals (a
+metric series with baseline and target), a notes log and sources. It owns no
+work list. A marketing action is an ordinary ad-hoc Task whose subject is the
+plan; it shows on the plan page under Work and links back to `/plans/<plan>`.
+
+```bash
+dataops plans list --status active
+dataops plans show <plan>
+dataops plans note <plan> --version N --text "Decision ..."
+dataops plans goals add <plan> --version N --ref REF --title T --metric KEY --scope site --source gsc \
+  --baseline deferred --target deferred          # calibrate later with goals update
+dataops tasks create --description "Refresh the free courses page" \
+  --subject-type plan --subject-id <plan> --comment "Brief, done criteria, keyword, target URL"
+dataops tasks list --subject-type plan --subject-id <plan>
+dataops metrics keys                              # the metric vocabulary
+dataops metrics push --file snapshots.json        # {"snapshots": [...]}, 1 to 40, atomic
+dataops metrics list --metric gsc_nonbrand_clicks --from 2026-11-01
+```
+
+A target is set on a plan goal, not on the metric. Series with source
+`dataops` (Academy visits, newsletter clicks) are derived and cannot be pushed.
+Backlinks, domain rating and tracked sites live in bots-management, not here.
+
 ## What is on my plate
 
 ```bash

@@ -76,6 +76,8 @@ subcommands, flags, and examples.
 | `event` | unified Card event lifecycle: `propose`, `approve`, `reschedule`, `update` (silent in-place metadata/Zoom reconciliation with `sendUpdates=none`), `release`, `show`, `retry`, `poll` |
 | `calendar` | read-only events (Cards, podcast episodes, newsletter issues) and open slots |
 | `promotion` | Promotion plan: `plan`, `gaps`, `queue`, `channels`, `show`, `create`, `update`, `delete`, `approve`/`reject` (owner), `sync` (Typefully ids and status, or `--file`), `copy`, `occasion`, `apply-playbook`, `playbooks`, `playbook`, `import` (`--dry-run`) |
+| `plans` | why and by when: `list`, `show`, `create`, `update`, `note`, `goals add` / `show` / `update` / `remove`. A plan's work is ordinary Tasks: `tasks create --subject-type plan --subject-id <plan>`, `tasks list --subject-type plan --subject-id <plan>` |
+| `metrics` | weekly metric series: `keys` (the vocabulary), `push` (one snapshot or `--file`, atomic batch of up to 40), `list` |
 | `campaigns` | cohort campaign calendar / social post rows on a cohort Card (or the reusable `--template` rows): `list` (`--channel`, `--status`, `--phase`, `--owner`, `--format`), `show`, `import` (`--file`, `--from-template`, `--replace`), `create`, `update`, `delete` (optimistic `--version`) |
 | `recurring` | schedules that generate Tasks |
 | `automations` | `list` every scheduled or triggered job with its last and next run; `set` the settings they read (admin) |
