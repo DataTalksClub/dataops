@@ -416,8 +416,21 @@ body[data-workspace-view="promotion"] .document-list {
     width: 100%;
   }
 
-  .promo-modes {
+  /* Schedule | Review and Agenda | Month share one row on a phone, so the
+     first post is not pushed down by three stacked controls. */
+  .promo-toolbar .dk-tabs {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+
+  .promo-toolbar .promo-modes {
+    flex: 0 1 auto;
     margin-left: 0;
+  }
+
+  .promo-toolbar .dk-tab {
+    padding-inline: var(--dk-space-3);
   }
 
   .promo-strip,
