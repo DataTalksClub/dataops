@@ -373,7 +373,7 @@ channel, title, status, typefully draft/post, url).
 ## UI
 
 A **Content queue** item in the Marketing sidebar group opens `/content` (the
-approval feed is `/content/review`):
+approval feed is `/content?view=review`):
 
 - A **Coverage gaps** alert at the top lists each gap with the occasion and the
   rule it breaks.

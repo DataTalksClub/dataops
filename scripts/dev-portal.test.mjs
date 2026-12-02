@@ -14,6 +14,7 @@ import {
   loadLocalDevEnvironment,
   parsePort,
   probePort,
+  PROXY_CHILD_FAMILIES,
   PROXY_FAMILIES,
   readDevConfig,
   rewriteInternalLocation,
@@ -271,6 +272,10 @@ test('matches every proxy family exactly without prefix collisions', () => {
     assert.equal(isProxyPath(`${family}/child`), true, `${family}/child`);
     assert.equal(isProxyPath(`${family}-lookalike`), false, `${family}-lookalike`);
   }
+  for (const family of PROXY_CHILD_FAMILIES) {
+    assert.equal(isProxyPath(family), false, family);
+    assert.equal(isProxyPath(`${family}/child`), true, `${family}/child`);
+  }
   assert.equal(isProxyPath('/@vite/client'), false);
   assert.equal(isProxyPath('/'), false);
 });
@@ -279,7 +284,7 @@ test('classifies deep links, canonical assets, and fail-closed static paths', ()
   for (const pathname of ['/', ...FRONTEND_ASSETS.map((asset) => `/${asset}`)]) {
     assert.equal(classifyBrowserPath(pathname), 'frontend', pathname);
   }
-  for (const pathname of ['/tasks', '/workflows/current', '/content/process/example.md']) {
+  for (const pathname of ['/tasks', '/workflows/current', '/content', '/content/process/example.md']) {
     const expected = pathname.startsWith('/content/') ? 'proxy' : 'app-shell';
     assert.equal(classifyBrowserPath(pathname), expected, pathname);
   }

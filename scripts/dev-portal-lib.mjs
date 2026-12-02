@@ -17,11 +17,14 @@ export const PROXY_FAMILIES = Object.freeze([
   '/health',
   '/search',
   '/git',
-  '/content',
   '/login',
   '/logout',
   '/auth',
 ]);
+
+// Knowledge files are served under /content/<path>. The bare /content is the
+// Content queue page, so only child paths go to the backend.
+export const PROXY_CHILD_FAMILIES = Object.freeze(['/content']);
 
 export const FORBIDDEN_BROWSER_NAMESPACES = Object.freeze([
   'assets',
@@ -210,7 +213,8 @@ export function readDevConfig(env = process.env, cwd = process.cwd()) {
 }
 
 export function isProxyPath(pathname) {
-  return PROXY_FAMILIES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  return PROXY_FAMILIES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
+    || PROXY_CHILD_FAMILIES.some((prefix) => pathname.startsWith(`${prefix}/`));
 }
 
 function extensionOf(pathname) {

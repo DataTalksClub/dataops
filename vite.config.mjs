@@ -91,7 +91,10 @@ export default defineConfig(() => {
         // string. Keep query-bearing API calls (for example /docs?path=…)
         // on the backend instead of falling through to the app shell.
         '^/(?:api|work)(?:/|\\?|$)': proxyOptions(config),
-        '^/(?:docs|images|folders|lint|parse|health|search|git|content)(?:/|\\?|$)': proxyOptions(config),
+        '^/(?:docs|images|folders|lint|parse|health|search|git)(?:/|\\?|$)': proxyOptions(config),
+        // Knowledge files live under /content/<path>; the bare /content is
+        // the Content queue page and stays on the app shell.
+        '^/content/': proxyOptions(config),
         '^/(?:login|logout|auth)(?:/|\\?|$)': proxyOptions(config),
       },
     },

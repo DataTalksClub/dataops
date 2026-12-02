@@ -112,9 +112,9 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   // Steps go away with the plan rework; until then they live under Plans.
   "/plans/steps/:stepId": { view: "plans", tasksSection: "queue", params: [] },
   "/metrics": { view: "metrics", tasksSection: "queue", params: [] },
-  // The schedule by campaign; /content/review is the approval feed.
-  "/content": { view: "content", tasksSection: "queue", params: ["occasion"] },
-  "/content/review": { view: "content", tasksSection: "queue", params: [] },
+  // The schedule by campaign; ?view=review is the approval feed. Not a
+  // /content/review path: the backend serves knowledge files under /content/.
+  "/content": { view: "content", tasksSection: "queue", params: ["view", "occasion"] },
   "/processes": {
     view: "docs",
     tasksSection: "queue",

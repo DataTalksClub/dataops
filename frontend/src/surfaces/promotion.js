@@ -1,5 +1,5 @@
 // Content queue at /content (docs/promotion-redesign.md):
-// Two views: "Needs approval" at /content/review (revised drafts, new ready
+// Two views: "Needs approval" at /content?view=review (revised drafts, new ready
 // drafts, and the units waiting on Mira after a change request; see
 // reviewSections) and "By campaign" at /content (full plan grouped by
 // campaign). Units show their real post/email text per platform with Approve,
@@ -321,7 +321,7 @@ export function createPromotionSurface(context) {
     const tabs = el(documentRef, "nav", "dk-tabs");
     tabs.setAttribute("aria-label", "Content queue views");
 
-    // Each view has its own address: /content/review and /content.
+    // Each view has its own address: /content?view=review and /content.
     function viewLink(view, href) {
       const link = el(documentRef, "a", "dk-tab");
       link.href = href;
@@ -329,12 +329,12 @@ export function createPromotionSurface(context) {
       link.addEventListener("click", (event) => {
         if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        navigateCanonicalWorkspace(href);
+        navigateCanonicalWorkspace("/content", view === "review" ? { view } : {});
       });
       return link;
     }
 
-    const reviewTab = viewLink("review", "/content/review");
+    const reviewTab = viewLink("review", "/content?view=review");
     reviewTab.append(documentRef.createTextNode("Needs approval "), el(documentRef, "span", "dk-count", String(reviewCount)));
 
     const occasionsTab = viewLink("occasions", "/content");
@@ -506,7 +506,7 @@ export function createPromotionSurface(context) {
     surface.append(status, content, dialog);
     documentList.append(surface);
     const route = getActiveWorkspaceRoute();
-    activeView = route.path === "/content/review" ? "review" : "occasions";
+    activeView = route.params.get("view") === "review" ? "review" : "occasions";
     const requested = route.params.get("occasion");
     if (requested) openKeys.add(requested);
     paint();
