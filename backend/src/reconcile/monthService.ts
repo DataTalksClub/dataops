@@ -251,8 +251,11 @@ export function bankRowsFrom(statements: StatementRecord[]): BankTx[] {
   return rows;
 }
 
-const signed = (amount: unknown, entryType: unknown) => {
+const signed = (amount: unknown, entryType: unknown, item?: Record<string, unknown>) => {
   const value = Math.abs(Number(amount || 0));
+  if (String(item?.subtype || "") === "Refund" || String(item?.sourceKey || "").startsWith("credit-note:")) {
+    return value.toFixed(2);
+  }
   return (entryType === "expense" ? -value : value).toFixed(2);
 };
 
@@ -283,9 +286,9 @@ export function ledgerRowsFrom(transactions: Array<Record<string, unknown>>, lin
       return {
         id: String(item.id),
         date: String(item.paidDate || item.transactionDate).slice(0, 10),
-        amount: signed(item.amount, item.entryType),
+        amount: signed(item.amount, item.entryType, item),
         currency: String(item.currency || "EUR").toUpperCase(),
-        ...(item.amountEur ? { amountEur: signed(item.amountEur, item.entryType) } : {}),
+        ...(item.amountEur ? { amountEur: signed(item.amountEur, item.entryType, item) } : {}),
         counterparty: String(item.counterparty || item.description || ""),
         ...(item.description ? { description: String(item.description) } : {}),
         ...(item.category ? { category: String(item.category) } : {}),
@@ -434,6 +437,10 @@ export function receivedInvoiceDocumentsFrom(
     const artifactId = invoice.source?.artifactId || invoice.id;
     const sum = sourceChecksum(invoice.source?.checksum);
     if (sum) seenChecksums.add(sum);
+    const subtype = typeof invoice.fields?.subtype === "string" && invoice.fields.subtype ? String(invoice.fields.subtype) : undefined;
+    const docType = typeof invoice.extraction?.documentType === "string" && invoice.extraction.documentType
+      ? String(invoice.extraction.documentType)
+      : undefined;
     out.push({
       id: invoice.id,
       documentId: artifactId,
@@ -446,6 +453,8 @@ export function receivedInvoiceDocumentsFrom(
       ...(invoice.fields?.description ? { description: String(invoice.fields.description) } : {}),
       ...(invoice.fields?.invoiceNumber ? { invoiceNumber: String(invoice.fields.invoiceNumber) } : {}),
       direction,
+      ...(subtype ? { subtype } : {}),
+      ...(docType ? { docType } : {}),
       ...(invoice.ledgerTransactionId ? { ledgerTransactionId: invoice.ledgerTransactionId } : {}),
       ...(sum ? { sha256: sum } : {}),
       needsReview: Boolean(invoice.extraction?.needsReview) || !Number.isFinite(amount) || amount <= 0 || !/^[A-Z]{3}$/.test(currency) || !counterparty,
@@ -477,6 +486,11 @@ export function receivedInvoiceDocumentsFrom(
     const invoiceNumber = facts.invoiceNumber ?? doc.invoiceNumber;
     const description = facts.description ?? doc.description;
     if (sum) seenChecksums.add(sum);
+    const subtype = typeof facts.subtype === "string" && facts.subtype
+      ? String(facts.subtype)
+      : typeof doc.subtype === "string" && doc.subtype ? String(doc.subtype) : undefined;
+    const rawDocType = extraction?.documentType ?? facts.docType ?? (facts as Record<string, unknown>).documentType ?? doc.documentType ?? (doc as Record<string, unknown>).docType;
+    const docType = typeof rawDocType === "string" && rawDocType ? String(rawDocType) : undefined;
     out.push({
       id: docId,
       documentId: docId,
@@ -488,6 +502,8 @@ export function receivedInvoiceDocumentsFrom(
       ...(description ? { description: String(description) } : {}),
       ...(invoiceNumber ? { invoiceNumber: String(invoiceNumber) } : {}),
       direction,
+      ...(subtype ? { subtype } : {}),
+      ...(docType ? { docType } : {}),
       ...(sum ? { sha256: sum } : {}),
       needsReview: extraction?.needsReview === true || facts.needsReview === true || doc.needsReview === true || !Number.isFinite(amount) || amount <= 0 || !/^[A-Z]{3}$/.test(currency) || !counterparty,
       documents: [{ id: docId }],

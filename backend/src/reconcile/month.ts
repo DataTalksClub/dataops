@@ -104,7 +104,7 @@ export type LedgerDocument = { id: string; label?: string; invoiceId?: string };
 export type LedgerRow = {
   id: string;
   date: string;
-  /** Signed like the bank: income positive, expense negative. */
+  /** Signed like the bank: income positive, expense negative; supplier refunds (subtype Refund) are positive contra-expense. */
   amount: string;
   currency: string;
   amountEur?: string;
@@ -168,11 +168,23 @@ export type ReceivedInvoiceDocumentCandidate = {
   description?: string;
   invoiceNumber?: string;
   direction?: "income" | "expense";
+  /** Supplier refund (credit note) marker: subtype Refund, docType credit_note. Survives normalization. */
+  subtype?: string;
+  docType?: string;
   ledgerTransactionId?: string;
   sha256?: string;
   needsReview?: boolean;
   documents?: LedgerDocument[];
 };
+
+/** A supplier credit note is a positive contra-expense, never revenue and never a debit match. */
+export function isSupplierRefundCandidate(item: { subtype?: unknown; docType?: unknown; direction?: unknown }): boolean {
+  const subtype = String(item.subtype || "").trim().toLowerCase();
+  if (subtype === "refund") return true;
+  const docType = String(item.docType || "").trim().toLowerCase().replace(/-/g, "_");
+  if (docType === "credit_note" && String(item.direction || "").toLowerCase() !== "income") return true;
+  return false;
+}
 
 export type InvoiceCandidateSet = {
   issuedInvoices?: IssuedInvoiceCandidate[];
@@ -444,7 +456,8 @@ export function withInvoiceCandidates(ledger: LedgerRow[], candidates: InvoiceCa
     const currency = String(item.currency || "").trim().toUpperCase();
     const counterparty = String(item.counterparty || "").trim();
     if (!Number.isFinite(dayOf(date)) || !(rawAmount > 0) || !currency || !counterparty || BOGUS_COUNTERPARTY.test(counterparty)) continue;
-    const sign = Number(item.amount) < 0 ? -1 : item.direction === "income" ? 1 : -1;
+    const refund = isSupplierRefundCandidate(item);
+    const sign = refund ? 1 : Number(item.amount) < 0 ? -1 : item.direction === "income" ? 1 : -1;
     const signedAmount = (sign * rawAmount).toFixed(2);
     const rawEur = item.amountEur !== undefined ? Math.abs(amountNumber(item.amountEur)) : 0;
     const signedAmountEur = rawEur > 0 ? (sign * rawEur).toFixed(2) : undefined;
@@ -461,6 +474,7 @@ export function withInvoiceCandidates(ledger: LedgerRow[], candidates: InvoiceCa
       counterparty,
       ...(item.description ? { description: item.description } : {}),
       ...(item.invoiceNumber ? { invoiceNumber: item.invoiceNumber.trim() } : {}),
+      ...(refund ? { subtype: "Refund" } : item.subtype ? { subtype: String(item.subtype) } : {}),
       sourceType: item.invoiceId ? "invoice-document" : "document",
       invoiceCandidate: true,
       ...(item.needsReview ? { needsReview: true } : {}),
