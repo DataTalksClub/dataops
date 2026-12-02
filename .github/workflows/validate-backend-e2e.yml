@@ -36,7 +36,7 @@ jobs:
   browser-e2e:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Validate backend browser flows
-    runs-on: [self-hosted, contabo]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'contabo' && '["self-hosted","contabo"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 45
     env:
       DTC_AUTH_HOME: ${{ github.workspace }}/.tmp/shared-auth

@@ -763,7 +763,7 @@ def test_browser_e2e_is_visible_but_cannot_block_or_queue_deployment():
     assert "timeout-minutes: 45" in e2e_workflow
     # Self-hosted Contabo runner: no sudo, so `--with-deps` (apt) cannot run. The OS
     # libraries are installed on the host once; the job only downloads Chromium.
-    assert "runs-on: [self-hosted, contabo]" in e2e_workflow
+    assert """runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'contabo' && '["self-hosted","contabo"]' || '["ubuntu-24.04"]') }}""" in e2e_workflow
     assert "playwright install chromium" in e2e_workflow
     assert "--with-deps" not in e2e_workflow
     assert "playwright install-deps chromium" in e2e_workflow  # documented host prerequisite

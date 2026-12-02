@@ -47,7 +47,7 @@ jobs:
   checks:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Check DataOps v1 app
-    runs-on: [self-hosted, contabo]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'contabo' && '["self-hosted","contabo"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 60
 
     steps:
@@ -111,7 +111,7 @@ jobs:
     concurrency:
       group: dataops-v1-deploy
       cancel-in-progress: false
-    runs-on: [self-hosted, contabo]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'contabo' && '["self-hosted","contabo"]' || '["ubuntu-24.04"]') }}
     needs: checks
     permissions:
       contents: read
