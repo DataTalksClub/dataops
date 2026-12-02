@@ -217,7 +217,8 @@ describe("plans and metrics API contract and rendering", () => {
     assert.doesNotMatch(unmeasured, /mkt-goal-row__spark|→ no target yet/);
     assert.match(markup, /at risk/);
     assert.match(markup, /href="\/metrics"[^>]*>Metrics →/);
-    assert.match(markup, /Articles: coming with blog planning/);
+    // Articles stay off the page until blog planning ships; no placeholder.
+    assert.doesNotMatch(markup, /Articles/);
     assert.match(markup, /href="\/promotion\?campaign=standalone%3Alaunch"/);
     assert.match(markup, /12 posts · 2 draft/);
     assert.match(markup, /<h2 id="mkt-tasks-heading"[^>]*>Tasks<\/h2>/);

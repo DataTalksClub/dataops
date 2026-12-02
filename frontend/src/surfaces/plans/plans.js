@@ -293,8 +293,6 @@ export function planDetailMarkup(plan, work = {}, goalSeriesMap = new Map(), own
 
     ${section("goals", "Goals", goalsMarkup(plan, goals, goalSeriesMap, today))}
 
-    <p class="mkt-muted">Articles: coming with blog planning.</p>
-
     ${workError ? section("work", "Work", workErrorMarkup) : html`
       ${cards.length ? section("cards", "Cards", cardsMarkup(cards, today)) : ""}
       ${section("campaigns", "Campaigns", campaignsMarkup(campaigns, today))}
