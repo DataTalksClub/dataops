@@ -53,6 +53,22 @@ export function createMarketingSurface(context) {
   } = context;
 
   let generation = 0;
+  let ownerNamesPromise = null;
+
+  // Owner ids resolve to names through the safe team directory, fetched once
+  // per session. A failed read is not cached and degrades to "Unknown user".
+  function loadOwnerNames() {
+    ownerNamesPromise ||= request(workApiUrl("/api/team-members")).then(
+      (directory) => new Map(
+        (directory?.teamMembers || []).filter((member) => member?.id && member.name).map((member) => [member.id, member.name]),
+      ),
+      () => {
+        ownerNamesPromise = null;
+        return new Map();
+      },
+    );
+    return ownerNamesPromise;
+  }
 
   async function renderMarketingSurface() {
     const doc = documentRef || globalThis.document;
@@ -80,6 +96,7 @@ export function createMarketingSurface(context) {
     let currentPlan = null;
     let currentSteps = [];
     let currentGoalSeriesMap = new Map();
+    let currentOwnerNames = new Map();
     let activeStepTab = "all";
     let currentStep = null;
     let currentUtmResult = "";
@@ -103,12 +120,14 @@ export function createMarketingSurface(context) {
     }
 
     async function loadPlanList() {
-      setRouteTitle("Marketing");
+      setRouteTitle("Metrics");
       try {
+        const ownerNamesPending = loadOwnerNames();
         const [plansResult, stepsResult] = await Promise.allSettled([
           request(workApiUrl("/api/marketing/plans")),
           request(workApiUrl("/api/marketing/steps", { week: isoWeek(today) })),
         ]);
+        const ownerNames = await ownerNamesPending;
         if (mine !== generation) return;
         if (plansResult.status === "rejected") throw plansResult.reason;
         const plans = normalizePlansPayload(plansResult.value);
@@ -117,7 +136,7 @@ export function createMarketingSurface(context) {
         const loadError = stepsResult.status === "rejected"
           ? `Due this week is unavailable. ${formatApiError(stepsResult.reason, "Could not load marketing steps.")}`
           : "";
-        body.innerHTML = planListMarkup(plans, today, loadError, dueSteps);
+        body.innerHTML = planListMarkup(plans, today, loadError, dueSteps, ownerNames);
       } catch (error) {
         if (mine !== generation) return;
         body.innerHTML = planListMarkup([], today, formatApiError(error, "Could not load marketing plans."));
@@ -125,7 +144,7 @@ export function createMarketingSurface(context) {
     }
 
     async function loadPlanDetail(planId) {
-      setRouteTitle(`Marketing · ${planId}`);
+      setRouteTitle(`Metrics · ${planId}`);
       try {
         const payload = await request(
           workApiUrl(`/api/marketing/plans/${encodeURIComponent(planId)}`),
@@ -136,7 +155,7 @@ export function createMarketingSurface(context) {
           body.innerHTML = html`<p class="dk-callout dk-callout--warning">Plan not found.</p>`;
           return;
         }
-        setRouteTitle(`Marketing · ${plan.title || plan.id}`);
+        setRouteTitle(`Metrics · ${plan.title || plan.id}`);
 
         let steps = Array.isArray(plan.steps) ? plan.steps : null;
         if (!steps) {
@@ -163,10 +182,14 @@ export function createMarketingSurface(context) {
         }
         if (mine !== generation) return;
 
+        const ownerNames = await loadOwnerNames();
+        if (mine !== generation) return;
+
         currentPlan = plan;
         currentSteps = steps;
         currentGoalSeriesMap = seriesMap;
-        body.innerHTML = planDetailMarkup(plan, steps, seriesMap, activeStepTab);
+        currentOwnerNames = ownerNames;
+        body.innerHTML = planDetailMarkup(plan, steps, seriesMap, activeStepTab, ownerNames);
       } catch (error) {
         if (mine !== generation) return;
         body.innerHTML = html`<div class="dk-callout dk-callout--warning" role="status">
@@ -177,7 +200,7 @@ export function createMarketingSurface(context) {
     }
 
     async function loadGoalDetail(planId, goalRef) {
-      setRouteTitle(`Marketing · ${goalRef}`);
+      setRouteTitle(`Metrics · ${goalRef}`);
       try {
         const [goalResult, planResult, stepsResult] = await Promise.allSettled([
           request(
@@ -228,7 +251,7 @@ export function createMarketingSurface(context) {
           return true;
         });
 
-        setRouteTitle(`Marketing · ${goal.title || goal.ref}`);
+        setRouteTitle(`Metrics · ${goal.title || goal.ref}`);
         body.innerHTML = goalDetailMarkup(plan, goal, snapshots, publishedSteps);
       } catch (error) {
         if (mine !== generation) return;
@@ -240,7 +263,7 @@ export function createMarketingSurface(context) {
     }
 
     async function loadStepDetail(stepId) {
-      setRouteTitle(`Marketing · ${stepId}`);
+      setRouteTitle(`Metrics · ${stepId}`);
       try {
         const payload = await request(
           workApiUrl(`/api/marketing/steps/${encodeURIComponent(stepId)}`),
@@ -263,7 +286,7 @@ export function createMarketingSurface(context) {
           }
         }
         if (mine !== generation) return;
-        setRouteTitle(`Marketing · ${step.title || step.id}`);
+        setRouteTitle(`Metrics · ${step.title || step.id}`);
         body.innerHTML = stepDetailMarkup(step, plan, currentUtmResult);
       } catch (error) {
         if (mine !== generation) return;
@@ -275,7 +298,7 @@ export function createMarketingSurface(context) {
     }
 
     async function loadWeeklyReview() {
-      setRouteTitle("Marketing · Weekly Review");
+      setRouteTitle("Metrics · Weekly review");
       const week = query?.get?.("week") || "";
       try {
         const review = await request(workApiUrl("/api/marketing/review", week ? { week } : {}));
@@ -291,7 +314,7 @@ export function createMarketingSurface(context) {
     }
 
     async function loadMetricsView(statusMessage = currentMetricsStatus) {
-      setRouteTitle("Marketing · Site Metrics & Links");
+      setRouteTitle("Metrics · Sites & links");
       try {
         const [sitesResult, backlinksResult] = await Promise.allSettled([
           request(workApiUrl("/api/marketing/sites")),
@@ -361,6 +384,7 @@ export function createMarketingSurface(context) {
           currentSteps,
           currentGoalSeriesMap,
           activeStepTab,
+          currentOwnerNames,
         );
         return;
       }

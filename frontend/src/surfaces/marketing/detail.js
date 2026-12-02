@@ -29,7 +29,7 @@ export function goalDetailMarkup(plan, goal, snapshots = [], publishedSteps = []
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
         <p class="mkt-trail">
-          <a href="/marketing" data-mkt-nav>Marketing</a> /
+          <a href="/marketing" data-mkt-nav>Metrics</a> /
           ${planId ? html`<a href="/marketing/plans/${encodeURIComponent(planId)}" data-mkt-nav>${escapeHtml(planTitle)}</a> /` : ""}
         </p>
         <h1 class="dk-page-header__title">${escapeHtml(goal?.title || goal?.ref || "Goal")} ${statusBadge(goal?.status || "no-data", "goal")}</h1>
@@ -104,7 +104,7 @@ export function stepDetailMarkup(step, plan = null, utmResult = null) {
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
         <p class="mkt-trail">
-          <a href="/marketing" data-mkt-nav>Marketing</a> /
+          <a href="/marketing" data-mkt-nav>Metrics</a> /
           ${planId ? html`<a href="/marketing/plans/${encodeURIComponent(planId)}" data-mkt-nav>${escapeHtml(planTitle)}</a> /` : ""}
         </p>
         <h1 class="dk-page-header__title">${escapeHtml(step.title || step.id)} ${statusBadge(status, "step")}</h1>

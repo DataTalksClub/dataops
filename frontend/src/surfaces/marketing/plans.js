@@ -5,13 +5,14 @@ import {
   formatNumber,
   html,
   marketingTabsMarkup,
+  ownerNameMarkup,
   seriesKeyForGoal,
   snapshotAgeLabel,
   snapshotRange,
   statusBadge,
 } from "./shared.js";
 
-export function planListMarkup(plans, today = berlinToday(), loadError = "", dueSteps = null) {
+export function planListMarkup(plans, today = berlinToday(), loadError = "", dueSteps = null, ownerNames = new Map()) {
   const dueCounts = dueSteps === null ? null : new Map();
   for (const step of dueSteps || []) {
     dueCounts.set(step.planId, (dueCounts.get(step.planId) || 0) + 1);
@@ -34,7 +35,7 @@ export function planListMarkup(plans, today = berlinToday(), loadError = "", due
       return html`<tr>
         <td><a class="mkt-link" href="/marketing/plans/${encodeURIComponent(plan.id)}" data-mkt-nav>${escapeHtml(plan.title || plan.id)}</a></td>
         <td>${statusBadge(plan.status || "draft", "plan")}</td>
-        <td>${escapeHtml(plan.ownerId || "–")}</td>
+        <td>${ownerNameMarkup(plan.ownerId, ownerNames)}</td>
         <td class="mkt-nowrap">${escapeHtml(horizon)}</td>
         <td><div class="mkt-goal-chips">${chips}</div></td>
         <td class="mkt-num">${escapeHtml(dueLabel)}</td>
@@ -45,7 +46,7 @@ export function planListMarkup(plans, today = berlinToday(), loadError = "", due
 
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
-        <h1 class="dk-page-header__title">Marketing</h1>
+        <h1 class="dk-page-header__title">Metrics</h1>
         ${marketingTabsMarkup("plans")}
       </div>
       <div class="dk-page-header__actions">
@@ -92,7 +93,7 @@ export function filterStepsByTab(steps, activeTab) {
   return list;
 }
 
-export function planDetailMarkup(plan, steps = [], goalSeriesMap = new Map(), activeStepTab = "all") {
+export function planDetailMarkup(plan, steps = [], goalSeriesMap = new Map(), activeStepTab = "all", ownerNames = new Map()) {
   const goals = Array.isArray(plan?.goals) ? plan.goals : [];
   const notes = Array.isArray(plan?.notesLog) ? plan.notesLog : [];
   const tags = Array.isArray(plan?.tags) ? plan.tags : [];
@@ -125,7 +126,7 @@ export function planDetailMarkup(plan, steps = [], goalSeriesMap = new Map(), ac
         <td class="mkt-nowrap">${escapeHtml(step.size || "–")}</td>
         <td class="mkt-nowrap">${escapeHtml(step.kind || "other")}</td>
         <td><a class="mkt-link" href="/marketing/steps/${encodeURIComponent(step.id)}" data-mkt-nav>${escapeHtml(step.title || step.id)}</a></td>
-        <td>${escapeHtml(step.ownerId || "–")}</td>
+        <td>${ownerNameMarkup(step.ownerId, ownerNames)}</td>
         <td class="mkt-nowrap">${escapeHtml(step.publishDate || "–")}</td>
         <td>${statusBadge(status, "step")}</td>
       </tr>`;
@@ -157,10 +158,10 @@ export function planDetailMarkup(plan, steps = [], goalSeriesMap = new Map(), ac
 
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
-        <p class="mkt-trail"><a href="/marketing" data-mkt-nav>Marketing</a> /</p>
+        <p class="mkt-trail"><a href="/marketing" data-mkt-nav>Metrics</a> /</p>
         <h1 class="dk-page-header__title">${escapeHtml(plan.title || plan.id)} ${statusBadge(plan.status || "draft", "plan")}</h1>
         <p class="mkt-meta">
-          ${plan.ownerId ? html`<span>Owner: <strong>${escapeHtml(plan.ownerId)}</strong></span>` : ""}
+          ${plan.ownerId ? html`<span>Owner: <strong>${ownerNameMarkup(plan.ownerId, ownerNames)}</strong></span>` : ""}
           ${horizon ? html`<span>${escapeHtml(horizon)}</span>` : ""}
           ${tags.length ? html`<span>Tags: ${tags.map((t) => html`<span class="dk-badge">${escapeHtml(t)}</span>`).join(" ")}</span>` : ""}
         </p>

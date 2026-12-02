@@ -117,10 +117,19 @@ export function seriesKeyForGoal(goal) {
   return `${goal?.metricKey || ""}|${goal?.scope || ""}|${goal?.source || ""}`;
 }
 
+// An owner id rendered as the team member's display name. An id the team
+// directory does not know reads "Unknown user", never a raw UUID.
+export function ownerNameMarkup(ownerId, ownerNames) {
+  if (!ownerId) return "–";
+  const name = ownerNames?.get(ownerId);
+  if (name) return escapeHtml(name);
+  return html`<span title="${escapeHtml(ownerId)}">Unknown user</span>`;
+}
+
 export function marketingTabsMarkup(activeTab) {
-  return html`<nav class="dk-tabs mkt-tabs" aria-label="Marketing sections">
+  return html`<nav class="dk-tabs mkt-tabs" aria-label="Metrics sections">
     <a class="dk-tab" href="/marketing" data-mkt-nav${activeTab === "plans" ? ' aria-current="page"' : ""}>Plans</a>
-    <a class="dk-tab" href="/marketing/metrics" data-mkt-nav${activeTab === "metrics" ? ' aria-current="page"' : ""}>Site Metrics &amp; Links</a>
-    <a class="dk-tab" href="/marketing/review" data-mkt-nav${activeTab === "review" ? ' aria-current="page"' : ""}>Weekly Review</a>
+    <a class="dk-tab" href="/marketing/metrics" data-mkt-nav${activeTab === "metrics" ? ' aria-current="page"' : ""}>Sites &amp; links</a>
+    <a class="dk-tab" href="/marketing/review" data-mkt-nav${activeTab === "review" ? ' aria-current="page"' : ""}>Weekly review</a>
   </nav>`;
 }

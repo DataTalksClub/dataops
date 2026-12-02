@@ -38,7 +38,7 @@ function surfaceHarness(request, route, today = "2026-11-25") {
 }
 
 describe("marketing navigation and routes", () => {
-  test("index.html places Marketing nav group between Operations and Knowledge with Marketing and Content queue", () => {
+  test("index.html places Marketing nav group between Operations and Knowledge with Metrics and Content queue", () => {
     const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
     const opsIdx = html.indexOf('<h2 class="dk-nav-group__label">Operations</h2>');
     const mktIdx = html.indexOf('<h2 class="dk-nav-group__label">Marketing</h2>');
@@ -52,6 +52,7 @@ describe("marketing navigation and routes", () => {
     assert.match(mktGroup, /href="\/promotion"/);
     assert.match(mktGroup, /data-workspace-view="promotion"/);
     assert.match(mktGroup, /<span class="dk-nav-item__label">Content queue<\/span>/);
+    assert.match(mktGroup, /<span class="dk-nav-item__label">Metrics<\/span>/);
   });
 
   test("registers all marketing routes and marks marketing as self-loading", () => {
@@ -132,6 +133,9 @@ describe("marketing API contract and rendering", () => {
   test("plan list is uncluttered and shows API goals and snapshot age", () => {
     const markup = planListMarkup([plan], "2026-11-25");
     assert.match(markup, /Academy Visibility/);
+    assert.match(markup, /<h1 class="dk-page-header__title">Metrics<\/h1>/);
+    assert.match(markup, />Plans<\/a>[\s\S]*>Sites &amp; links<\/a>[\s\S]*>Weekly review<\/a>/);
+    assert.match(markup, /<span title="marketer">Unknown user<\/span>/);
     assert.match(markup, /3 days old/);
     assert.match(markup, /at risk/);
     assert.match(planListMarkup([]), /No marketing plans yet/);
@@ -143,7 +147,8 @@ describe("marketing API contract and rendering", () => {
     const otherPlan = { ...plan, id: "authority", title: "Authority" };
     const h = surfaceHarness(async (url) => {
       calls.push(url);
-      if (url === "/api/marketing/plans") return { items: [plan, otherPlan] };
+      if (url === "/api/team-members") return { teamMembers: [{ id: "marketer", name: "Mara Marketer", active: true }] };
+      if (url === "/api/marketing/plans") return { items: [plan, { ...otherPlan, ownerId: "59fb73a3-7436-4c1e" }] };
       assert.equal(url, "/api/marketing/steps?week=2026-W48");
       return { items: [
         { ...step, publishDate: "2026-11-23" },
@@ -151,10 +156,15 @@ describe("marketing API contract and rendering", () => {
       ] };
     }, route("/marketing"));
     await h.surface.renderMarketingSurface();
-    assert.deepEqual(calls, ["/api/marketing/plans", "/api/marketing/steps?week=2026-W48"]);
+    assert.deepEqual(calls, ["/api/team-members", "/api/marketing/plans", "/api/marketing/steps?week=2026-W48"]);
     const rows = page(h.root).match(/<tr>[\s\S]*?<\/tr>/g);
     assert.match(rows[1], /Academy Visibility[\s\S]*class="mkt-num">2<\/td>/);
     assert.match(rows[2], /Authority[\s\S]*class="mkt-num">0<\/td>/);
+    // Owner ids resolve to team member names; unknown ids never show the raw UUID.
+    assert.match(rows[1], /<td>Mara Marketer<\/td>/);
+    assert.match(rows[2], /<span title="59fb73a3-7436-4c1e">Unknown user<\/span>/);
+    assert.doesNotMatch(rows[2], /<td>59fb73a3/);
+    assert.deepEqual(h.titles, ["Metrics"]);
   });
 
   test("plan list uses the ISO week year around New Year", async () => {
@@ -164,7 +174,7 @@ describe("marketing API contract and rendering", () => {
       return { items: url === "/api/marketing/plans" ? [plan] : [] };
     }, route("/marketing"), "2027-01-01");
     await h.surface.renderMarketingSurface();
-    assert.deepEqual(calls, ["/api/marketing/plans", "/api/marketing/steps?week=2026-W53"]);
+    assert.deepEqual(calls, ["/api/team-members", "/api/marketing/plans", "/api/marketing/steps?week=2026-W53"]);
   });
 
   test("failed step counts keep plans visible, show unknown and can be retried", async () => {

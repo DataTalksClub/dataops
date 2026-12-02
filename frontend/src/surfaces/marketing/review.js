@@ -60,7 +60,7 @@ export function weeklyReviewMarkup(review, loadError = "") {
 
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
-        <h1 class="dk-page-header__title">Marketing</h1>
+        <h1 class="dk-page-header__title">Metrics</h1>
         ${marketingTabsMarkup("review")}
       </div>
     </header>
