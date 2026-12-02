@@ -7,6 +7,7 @@
  *   PUT    /api/promotion/occasions/{key}        create/update an occasion record
  *   DELETE /api/promotion/occasions/{key}?version
  *   POST   /api/promotion/occasions/{key}/apply-playbook {playbookId}
+ *   GET    /api/promotion/units?occasion&status&channel&from&to   list units
  *   POST   /api/promotion/units                  create a unit
  *   GET    /api/promotion/units/{id}
  *   PATCH  /api/promotion/units/{id}             {version, ...fields}
@@ -209,6 +210,17 @@ async function route(
   }
 
   // ── Units ────────────────────────────────────────────────────
+  if (rest === '/units' && method === 'GET') {
+    const from = query.from ? requireDate(query.from, 'from') : '';
+    const to = query.to ? requireDate(query.to, 'to') : '';
+    const units = (await loadPromotion(client)).units
+      .filter((unit) => !query.occasion || unit.occasionKey === query.occasion)
+      .filter((unit) => !query.status || unit.status === query.status)
+      .filter((unit) => !query.channel || unit.channel === query.channel)
+      .filter((unit) => (!from || unit.plannedDate >= from) && (!to || unit.plannedDate <= to))
+      .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.id.localeCompare(b.id));
+    return json(200, { units });
+  }
   if (rest === '/units' && method === 'POST') {
     const payload = body();
     const input = unitInput(payload);

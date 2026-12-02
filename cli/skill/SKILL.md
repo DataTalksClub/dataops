@@ -485,6 +485,7 @@ standalone:<slug> --title T --date YYYY-MM-DD --kind launch`.
 ```bash
 dataops promotion gaps --json          # events with no plan, or a plan starting <10 days out
 dataops promotion plan --json          # every occasion, its units, statuses and gaps
+dataops promotion units --occasion card:<id> --status draft --json   # units by occasion/status/channel/date
 dataops promotion channels             # alexey-x, alexey-linkedin, dtc-x, dtc-linkedin, alexey-substack,
                                        # dtc-newsletter, maven-broadcast, email, telegram, dtc-slack, ...
 dataops promotion create --occasion card:<id> --channel alexey-linkedin --title "Main announcement"   --date 2026-12-10 --body-file post.md --json                       # custom copy: a draft for Alexey
@@ -493,6 +494,9 @@ dataops promotion apply-playbook --occasion card:<id> --playbook <playbook-id> -
 dataops promotion copy --from card:<old-id> --to card:<new-id> --json   # keeps days-before-event
 dataops promotion occasion card:<id> --not-needed "Internal session" --json
 ```
+
+Keep execution notes out of the copy: `--notes TEXT` and `--blocked-by "Orin: Q&A Luma link"`
+on `create`/`update` never touch the approval; editing `--title` or `--body` does.
 
 Rules the API enforces: template and copy-bank units (`--origin template|copy-bank
 --ref REF`) are approved and queued at once; custom units are drafts until

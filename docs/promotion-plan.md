@@ -144,6 +144,8 @@ interface PromoUnit {
   };
   externalUrl?: string;        // published link for non-Typefully channels
   taskId?: string;             // linked DataOps Task
+  notes?: string;              // working notes for the executor, never part of the approved copy
+  blockedBy?: string;          // what the unit waits on, e.g. "Orin: Q&A Luma link"; shown, not gating
   copiedFrom?: string;         // unit id this unit was copied from
   version: number; createdAt: string; updatedAt: string; createdBy: string; updatedBy: string;
 }
@@ -156,9 +158,11 @@ typos cannot create phantom channels:
 |---|---|---|
 | `alexey-x`, `alexey-linkedin` | Alexey's personal posts | yes |
 | `dtc-x`, `dtc-linkedin` | DataTalks.Club posts | yes |
+| `alexey-social`, `dtc-social` | One Typefully draft in Alexey's or the DTC set that posts to X and LinkedIn together | yes |
 | `alexey-substack` | Alexey's newsletter | no |
 | `dtc-newsletter` | DTC weekly newsletter (Relay) | no |
 | `maven-broadcast` | Maven broadcast email | no |
+| `aishl-newsletter` | AI Shipping Labs newsletter | no |
 | `email` | Other mailings (registrant emails) | no |
 | `telegram` | Telegram announcements | no |
 | `dtc-slack` | DataTalks.Club Slack | no |
@@ -275,6 +279,7 @@ writes). Approve and reject also need an owner (rule 3).
 | `GET /api/promotion/plan?from&to` | Occasions in the window with units, coverage gaps, counts by status |
 | `GET /api/promotion/queue` | Approved units waiting to be scheduled |
 | `GET /api/promotion/channels` | The channel vocabulary |
+| `GET /api/promotion/units?occasion&status&channel&from&to` | Units by filter |
 | `PUT /api/promotion/occasions/{key}` | Create or update an occasion record (standalone or card metadata) |
 | `DELETE /api/promotion/occasions/{key}?version` | Delete a standalone occasion with no units |
 | `POST /api/promotion/occasions/{key}/apply-playbook` | `{playbookId}` create the playbook's units (idempotent per step) |
@@ -333,6 +338,24 @@ A **Promotion** item in the Marketing sidebar group opens `/promotion`:
   chip, planned date, origin, Typefully link and Task link. Owners get
   **Approve** and **Reject** buttons on drafts. Everyone gets **Copy to...**.
 - Filters: status (for example "awaiting Alexey") and channel.
+
+## Follow-ups (Alexey via Mira, 2026-12-02)
+
+- **Copy banks move into DataOps.** Copy banks live in `bots-management`
+  today and units point at them with `origin.ref`. They should move into
+  DataOps gradually, as a section the units pull wording from. The `ref`
+  format then names a DataOps copy-bank entry instead of a repository path,
+  and the import rewrites existing refs.
+- **Campaign rows.** Mira found campaign rows on two Cards (the MediaGen
+  parent and Buildcamp Cohort 5). They are migrated into units, and the
+  campaign calendar is deleted in the follow-up described above.
+- **Typefully snapshots.** The inventory's Typefully ids come from queue
+  snapshots taken on the morning of 2026-12-02. Mira re-syncs them with
+  `dataops promotion sync`. DataOps does not read Typefully itself.
+- **Mira's spec, later items.** Placeholders that re-resolve from the target
+  Card on copy, copy lint against the writing rules, standing rules as data
+  (Maven items only on Alexey's accounts, course Q&As on Luma only), and a
+  low sign-up alert a week before a Lightning Lesson.
 
 ## Testing and safety
 

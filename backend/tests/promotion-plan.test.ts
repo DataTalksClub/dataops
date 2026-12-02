@@ -159,6 +159,18 @@ describe('Promotion plan', () => {
     assert.equal(published.publishedWithoutApproval, undefined);
   });
 
+  it('keeps working notes and blockers apart from the approved copy, and lists units by filter', async () => {
+    const created = (await unit({ origin: { type: 'template', ref: 'playbook:x#notes' }, notes: 'Needs the Luma link', blockedBy: 'Orin: Luma link' })).body.unit as PromoUnit;
+    assert.equal(created.status, 'approved');
+    assert.equal(created.blockedBy, 'Orin: Luma link');
+    const unblocked = await call('PATCH', `/units/${created.id}`, { version: created.version, blockedBy: null, notes: 'Link added' });
+    assert.equal(unblocked.body.unit.status, 'approved', 'notes are not copy: the approval stays');
+    assert.equal(unblocked.body.unit.blockedBy, undefined);
+    const listed = await call('GET', '/units', undefined, { occasion: 'card:webinar-ok', status: 'approved' });
+    assert.ok(listed.body.units.some((item: PromoUnit) => item.id === created.id));
+    assert.ok(listed.body.units.every((item: PromoUnit) => item.occasionKey === 'card:webinar-ok' && item.status === 'approved'));
+  });
+
   it('records a publication that skipped approval, flagged', async () => {
     const custom = (await unit({ title: 'Posted directly' })).body.unit as PromoUnit;
     const res = await call('POST', `/units/${custom.id}/sync`, { status: 'published', externalUrl: 'https://t.me/x/1' });

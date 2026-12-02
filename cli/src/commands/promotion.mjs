@@ -19,12 +19,14 @@ Usage
   dataops promotion plan [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--json]
   dataops promotion gaps [--json]
   dataops promotion queue [--json]
+  dataops promotion units [--occasion KEY] [--status ST] [--channel CH] [--from D] [--to D] [--json]
   dataops promotion channels [--json]
   dataops promotion show <unit-id> [--json]
   dataops promotion create --occasion KEY --channel CH --title TITLE --date YYYY-MM-DD [--time HH:MM]
-      [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL] [--json]
+      [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
+      [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--json]
   dataops promotion update <unit-id> [--channel CH] [--title T] [--body TEXT | --body-file PATH] [--date D] [--time HH:MM]
-      [--occasion KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--version N] [--json]
+      [--occasion KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--version N] [--json]
   dataops promotion delete <unit-id> [--version N] [--json]
   dataops promotion approve <unit-id> [--note TEXT] [--json]      (owner, signed in personally)
   dataops promotion reject <unit-id> [--note TEXT] [--json]       (owner, signed in personally)
@@ -79,7 +81,10 @@ function versionArg(args) {
 
 function unitFields(args) {
   const body = {};
-  const map = [["occasion", "occasionKey"], ["channel", "channel"], ["title", "title"], ["date", "plannedDate"], ["time", "plannedTime"], ["task", "taskId"], ["url", "externalUrl"]];
+  const map = [
+    ["occasion", "occasionKey"], ["channel", "channel"], ["title", "title"], ["date", "plannedDate"], ["time", "plannedTime"],
+    ["task", "taskId"], ["url", "externalUrl"], ["notes", "notes"], ["blockedBy", "blockedBy"],
+  ];
   for (const [flag, key] of map) {
     const value = optionalString(args, flag);
     if (value !== undefined) body[key] = value;
@@ -154,6 +159,17 @@ export async function gaps(args, io) {
 export async function queue(args, io) {
   const result = await apiFor(args).get("/api/promotion/queue");
   if (!args.json) table(io, result.units || [], unitColumns, "The queue is empty.");
+  return result;
+}
+
+export async function units(args, io) {
+  const query = {};
+  for (const name of ["occasion", "status", "channel", "from", "to"]) {
+    const value = optionalString(args, name);
+    if (value !== undefined) query[name] = value;
+  }
+  const result = await apiFor(args).get("/api/promotion/units", { query });
+  if (!args.json) table(io, result.units || [], unitColumns, "No units match.");
   return result;
 }
 
@@ -404,6 +420,7 @@ export const commands = {
   plan,
   gaps,
   queue,
+  units,
   channels,
   show,
   create,

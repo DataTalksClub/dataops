@@ -13,9 +13,12 @@ export const PROMO_CHANNELS = [
   { id: 'alexey-linkedin', label: "Alexey's LinkedIn", typefully: true },
   { id: 'dtc-x', label: 'DTC X', typefully: true },
   { id: 'dtc-linkedin', label: 'DTC LinkedIn', typefully: true },
+  { id: 'alexey-social', label: "Alexey's X + LinkedIn (Typefully set)", typefully: true },
+  { id: 'dtc-social', label: 'DTC X + LinkedIn (Typefully set)', typefully: true },
   { id: 'alexey-substack', label: "Alexey's Substack", typefully: false },
   { id: 'dtc-newsletter', label: 'DTC newsletter (Relay)', typefully: false },
   { id: 'maven-broadcast', label: 'Maven broadcast', typefully: false },
+  { id: 'aishl-newsletter', label: 'AISHL newsletter', typefully: false },
   { id: 'email', label: 'Email', typefully: false },
   { id: 'telegram', label: 'Telegram', typefully: false },
   { id: 'dtc-slack', label: 'DTC Slack', typefully: false },
@@ -87,6 +90,10 @@ export interface PromoUnit {
   typefully?: PromoTypefully;
   externalUrl?: string;
   taskId?: string;
+  /** Working notes for whoever executes the unit; never part of the approved copy. */
+  notes?: string;
+  /** Who or what the unit waits on, e.g. "Orin: Q&A Luma link". Shown, never gating. */
+  blockedBy?: string;
   copiedFrom?: string;
   version: number;
   createdAt: string;
@@ -222,6 +229,8 @@ export interface UnitDraftInput {
   origin: PromoOrigin;
   taskId?: string;
   externalUrl?: string;
+  notes?: string;
+  blockedBy?: string;
 }
 
 /** Validate the fields a caller may set when creating a unit. */
@@ -243,6 +252,8 @@ export function unitInput(body: Dict): UnitDraftInput {
     origin: originOf(body.origin),
     taskId: text(body.taskId, 'taskId', 200),
     externalUrl: text(body.externalUrl, 'externalUrl', 2000),
+    notes: text(body.notes, 'notes', 5000),
+    blockedBy: text(body.blockedBy, 'blockedBy', 300),
   };
 }
 
@@ -295,6 +306,8 @@ export function patchUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string
   }
   if (body.taskId !== undefined) next.taskId = text(body.taskId, 'taskId', 200);
   if (body.externalUrl !== undefined) next.externalUrl = text(body.externalUrl, 'externalUrl', 2000);
+  if (body.notes !== undefined) next.notes = text(body.notes, 'notes', 5000);
+  if (body.blockedBy !== undefined) next.blockedBy = text(body.blockedBy, 'blockedBy', 300);
 
   const copyChanged = COPY_FIELDS.some((field) => (next[field] || '') !== (unit[field] || ''));
   if (body.origin !== undefined) {
