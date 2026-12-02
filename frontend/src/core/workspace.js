@@ -36,6 +36,7 @@ export const WORKSPACE_PATH_BY_VIEW = Object.freeze({
   podcast: "/podcast",
   inbox: "/inbox",
   marketing: "/marketing",
+  promotion: "/promotion",
 });
 
 export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
