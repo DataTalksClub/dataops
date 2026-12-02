@@ -20,6 +20,7 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {resolveInteractiveActor} from '../identity/actor';
 import { userDisplayNames } from '../identity/directory';
 import { headerValue } from '../httpHeaders';
+import { recordRequestActor } from '../apiRequestTelemetry';
 import { authErrorPage, browserAuthConfigured, signInRefusal, browserUser, handleCallback, logout, startLogin, switchAccount, unauthenticatedApi } from '../auth/browserAuth';
 import { RUNTIME_ROOT } from '../runtimePaths';
 import type { LambdaEvent, LambdaResponse } from '../types';
@@ -329,6 +330,7 @@ export async function handlePortal(event: LambdaEvent, client: DynamoDBDocumentC
   // router's bearer middleware; the portal itself has no device-grant page.
   const authEnabled = browserAuthConfigured();
   const user = authEnabled ? await browserUser(event, client) : null;
+  if (user) recordRequestActor('browser');
   if (!user && isDataPath(path) && /^Bearer\s+\S+$/i.test(headerValue(event.headers, 'authorization'))) {
     return { authorized: false };
   }

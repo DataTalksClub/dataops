@@ -120,7 +120,7 @@ describe('5xx API request error log', () => {
     assert.strictEqual(record.method, 'GET');
     assert.strictEqual(record.route, '/api/sponsor-crm/deals/:id/finance/candidates/payments');
     assert.strictEqual(record.path, `/api/sponsor-crm/deals/${dealId}/finance/candidates/payments`);
-    assert.strictEqual(record.routeFamily, 'sponsor_crm');
+    assert.strictEqual(record.feature, 'sponsor-crm/deals');
     assert.strictEqual(record.status, 503);
     assert.strictEqual(record.durationMs, 2133);
     assert.strictEqual(record.errorClass, 'route_handled');

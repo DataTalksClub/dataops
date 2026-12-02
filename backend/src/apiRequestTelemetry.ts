@@ -1,28 +1,24 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 
-import { DOCS_ROUTE_PREFIXES } from './docs/contentApi';
 import { writeEmbeddedMetric } from './embeddedMetrics';
+import usageCatalog from './usageCatalog.json';
 
 export const API_TELEMETRY_NAMESPACE = 'DataOps/PortalAPI';
 
-export type ApiRouteFamily =
-  | 'health_auth_team'
-  | 'tasks'
-  | 'cards'
-  | 'templates'
-  | 'recurring'
-  | 'files'
-  | 'artifacts'
-  | 'users'
-  | 'notifications'
-  | 'calendar_newsletter'
-  | 'bookkeeping'
-  | 'sponsor_crm'
-  | 'email_documents'
-  | 'docs_content_search'
-  | 'operating_model'
-  | 'static_frontend'
-  | 'other';
+/**
+ * Usage telemetry answers "which features does anyone still use, and who".
+ *
+ * Every API request writes one EMF record. Its only metric dimension is
+ * `StatusClass` (a handful of metrics in total); `Feature` and `Actor` ride
+ * along as plain log properties, which cost nothing and are queried with
+ * CloudWatch Logs Insights (`scripts/usage-report.mjs`). Both are bounded:
+ * `Feature` comes from the closed table in `usageCatalog.json`, `Actor` from
+ * the credential channel that authenticated the request, never a user id or
+ * email. See docs/usage-telemetry.md.
+ */
+export const API_REQUEST_EVENT = 'api_request';
+export const VIEW_OPENED_EVENT = 'view_opened';
 
 export type ApiRequestMethod =
   | 'DELETE'
@@ -39,7 +35,8 @@ export type ApiErrorClass = 'route_handled' | 'unhandled_exception';
 export type ApiRequestMetricEmitter = (input: ApiRequestMetricInput) => void;
 
 export interface ApiRequestMetricInput {
-  routeFamily: ApiRouteFamily;
+  feature: string;
+  actor: string;
   method: ApiRequestMethod;
   statusCode: number;
   durationMs: number;
@@ -59,64 +56,97 @@ const REQUEST_METHODS = new Set([
   'PUT',
 ]);
 
-const ROUTE_FAMILIES: ReadonlyArray<readonly [ApiRouteFamily, string]> = [
-  ['email_documents', '/api/v1/intake/email-documents'],
-  ['health_auth_team', '/api/health'],
-  ['health_auth_team', '/api/auth'],
-  ['health_auth_team', '/api/me'],
-  ['health_auth_team', '/api/team-members'],
-  ['health_auth_team', '/api/workspace-settings'],
-  ['tasks', '/api/tasks'],
-  ['tasks', '/api/resources'],
-  ['cards', '/api/cards'],
-  ['templates', '/api/templates'],
-  ['recurring', '/api/recurring'],
-  ['recurring', '/api/automations'],
-  ['files', '/api/files'],
-  ['artifacts', '/api/artifacts'],
-  ['users', '/api/users'],
-  ['notifications', '/api/notifications'],
-  ['calendar_newsletter', '/api/calendar-items'],
-  ['calendar_newsletter', '/api/newsletter-issues'],
-  ['calendar_newsletter', '/api/podcast-episodes'],
-  ['calendar_newsletter', '/api/people'],
-  ['calendar_newsletter', '/api/books'],
-  ['calendar_newsletter', '/api/event-records'],
-  ['bookkeeping', '/api/bookkeeping'],
-  ['recurring', '/api/cron'],
-  ['sponsor_crm', '/api/sponsor-crm'],
-  ['operating_model', '/api/operating-model'],
-];
-
-const ROUTE_FAMILY_VALUES = new Set<string>(
-  ROUTE_FAMILIES.map(([family]) => family).concat('other')
+const API_FEATURES = new Set<string>(usageCatalog.apiFeatures);
+const API_SUBFEATURES = new Map<string, Set<string>>(
+  Object.entries(usageCatalog.apiSubfeatures).map(([feature, subs]) => [feature, new Set(subs)])
 );
+const V1_FEATURES = new Map<string, string>(Object.entries(usageCatalog.v1Features));
+const PAGE_FEATURES = new Map<string, string>(Object.entries(usageCatalog.pageFeatures));
 
-function matchesPrefix(path: string, prefix: string): boolean {
-  return path === prefix || path.startsWith(`${prefix}/`);
+/** Fallback for an `/api/*` path outside the table. */
+export const OTHER_API_FEATURE = 'other';
+/** Fallback for any other path: the frontend shell and its assets. */
+export const FRONTEND_FEATURE = 'frontend';
+
+/** Every value `classifyApiFeature` can return. */
+export const API_FEATURE_VALUES: ReadonlySet<string> = new Set<string>([
+  ...API_FEATURES,
+  ...[...API_SUBFEATURES].flatMap(([feature, subs]) => [...subs].map((sub) => `${feature}/${sub}`)),
+  ...V1_FEATURES.values(),
+  ...PAGE_FEATURES.values(),
+  OTHER_API_FEATURE,
+  FRONTEND_FEATURE,
+]);
+
+/**
+ * The feature a request path belongs to: the first segment after `/api/`
+ * (plus a named second segment for the large sponsor CRM, bookkeeping and
+ * finance areas), looked up in the closed catalog so ids never become values.
+ */
+export function classifyApiFeature(path: unknown): string {
+  const normalized = typeof path === 'string' && path.length > 0 ? path.split('?')[0] : '/';
+  const segments = normalized.split('/').slice(1);
+  if (segments[0] !== 'api') return PAGE_FEATURES.get(segments[0] ?? '') ?? FRONTEND_FEATURE;
+
+  const [first = '', second = '', third = ''] = segments.slice(1);
+  if (first === 'v1') return V1_FEATURES.get(`${second}/${third}`) ?? OTHER_API_FEATURE;
+  if (!API_FEATURES.has(first)) return OTHER_API_FEATURE;
+  return API_SUBFEATURES.get(first)?.has(second) ? `${first}/${second}` : first;
 }
 
-function canonicalClassificationPath(path: unknown): string {
-  return typeof path === 'string' && path.length > 0 ? path : '/';
+// ── Actor ──────────────────────────────────────────────────────────────
+// Who made the call, by credential channel only. Values:
+//   browser        portal session cookie (the web app)
+//   portal-proxy   trusted x-portal-secret identity header
+//   cli            shared-issuer human JWT minted for this API (dataops CLI)
+//   mcp            shared-issuer human JWT minted for the MCP server
+//   token:<label>  admin-issued opaque API token, by its slugged label
+//   service:<id>   deployment service principal (issuer client id, GitHub
+//                  knowledge publisher, machine intake secrets)
+//   anonymous      nothing authenticated
+
+export const ANONYMOUS_ACTOR = 'anonymous';
+const FIXED_ACTORS = new Set(['browser', 'portal-proxy', 'cli', 'mcp', ANONYMOUS_ACTOR]);
+const NAMED_ACTOR = /^(?:token|service):[a-z0-9][a-z0-9-]{0,39}$/;
+
+export function isApiActor(value: unknown): value is string {
+  return typeof value === 'string' && (FIXED_ACTORS.has(value) || NAMED_ACTOR.test(value));
 }
 
-export function classifyApiRouteFamily(path: unknown): ApiRouteFamily {
-  const normalizedPath = canonicalClassificationPath(path);
-  const isApiPath = normalizedPath === '/api'
-    || normalizedPath.startsWith('/api/');
+function actorSlug(raw: string): string {
+  return raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 40).replace(/-+$/, '');
+}
 
-  for (const [family, prefix] of ROUTE_FAMILIES) {
-    if (matchesPrefix(normalizedPath, prefix)) return family;
-  }
+/** An API token's actor: its admin-given label, slugged (`Mira hub` → `token:mira-hub`). */
+export function apiTokenActor(label: unknown): string {
+  return `token:${actorSlug(typeof label === 'string' ? label : '') || 'unlabelled'}`;
+}
 
-  if (
-    DOCS_ROUTE_PREFIXES.some((prefix) => matchesPrefix(normalizedPath, prefix))
-    || matchesPrefix(normalizedPath, '/content')
-  ) {
-    return 'docs_content_search';
-  }
+export function serviceActor(id: unknown): string {
+  return `service:${actorSlug(typeof id === 'string' ? id : '') || 'unknown'}`;
+}
 
-  return isApiPath ? 'other' : 'static_frontend';
+interface RequestActorScope { actor: string }
+
+const actorStorage = new AsyncLocalStorage<RequestActorScope>();
+
+/** Open the per-request scope `recordRequestActor` writes into. */
+export function runWithRequestActorScope<T>(operation: () => Promise<T>): { scope: RequestActorScope; result: Promise<T> } {
+  const scope: RequestActorScope = { actor: ANONYMOUS_ACTOR };
+  return { scope, result: actorStorage.run(scope, operation) };
+}
+
+/**
+ * Called by the auth layer once a credential is verified. Outside an HTTP
+ * request (tests that call the router directly, scripts) it does nothing.
+ */
+export function recordRequestActor(actor: string): void {
+  const scope = actorStorage.getStore();
+  if (scope && isApiActor(actor)) scope.actor = actor;
+}
+
+export function currentRequestActor(): string {
+  return actorStorage.getStore()?.actor ?? ANONYMOUS_ACTOR;
 }
 
 export function apiRequestMethod(method: unknown): ApiRequestMethod {
@@ -153,7 +183,7 @@ export function emitApiRequestMetrics(input: ApiRequestMetricInput): void {
     if (
       !Number.isSafeInteger(timestamp)
       || requestId === null
-      || !ROUTE_FAMILY_VALUES.has(input.routeFamily)
+      || !API_FEATURE_VALUES.has(input.feature)
     ) return;
 
     const record: Record<string, unknown> = {
@@ -161,7 +191,7 @@ export function emitApiRequestMetrics(input: ApiRequestMetricInput): void {
         Timestamp: timestamp,
         CloudWatchMetrics: [{
           Namespace: API_TELEMETRY_NAMESPACE,
-          Dimensions: [['RouteFamily', 'Method', 'StatusClass']],
+          Dimensions: [['StatusClass']],
           Metrics: [
             { Name: 'RequestCount', Unit: 'Count' },
             { Name: 'RequestDurationMs', Unit: 'Milliseconds' },
@@ -169,7 +199,9 @@ export function emitApiRequestMetrics(input: ApiRequestMetricInput): void {
           ],
         }],
       },
-      RouteFamily: input.routeFamily,
+      Event: API_REQUEST_EVENT,
+      Feature: input.feature,
+      Actor: isApiActor(input.actor) ? input.actor : ANONYMOUS_ACTOR,
       Method: input.method,
       StatusClass: statusClass,
       RequestCount: 1,
@@ -184,6 +216,55 @@ export function emitApiRequestMetrics(input: ApiRequestMetricInput): void {
   } catch {
     // Observability must never replace the HTTP business response.
   }
+}
+
+// A view is a frontend workspace route: the frontend sends its route pattern
+// and view id straight from WORKSPACE_ROUTE_DEFINITIONS, so renamed or new
+// routes flow through without a backend list to keep in step. The values are
+// only log properties (never metric dimensions), the route is authenticated
+// and rate-limited, and both are held to a strict shape: a route pattern is
+// lowercase literal segments and `:param` placeholders, never a concrete id.
+const VIEW_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+const ROUTE_SEGMENT = /^(?:[a-z0-9][a-z0-9-]{0,39}|:[A-Za-z][A-Za-z0-9]{0,39})$/;
+const MAX_ROUTE_SEGMENTS = 6;
+
+export function isViewName(value: unknown): value is string {
+  return typeof value === 'string' && VIEW_NAME.test(value);
+}
+
+export function isViewRoute(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.length > 120) return false;
+  if (value === '/') return true;
+  const segments = value.slice(1).split('/');
+  return segments.length <= MAX_ROUTE_SEGMENTS && segments.every((segment) => ROUTE_SEGMENT.test(segment));
+}
+
+/**
+ * One frontend route render. `ViewOpened` has no dimensions (one metric for
+ * 15-month totals); `View`, `Route` and `Actor` are Logs Insights properties.
+ */
+export function emitViewOpened(input: { view: unknown; route: unknown; actor: string; timestamp?: number }): boolean {
+  if (!isViewName(input.view) || !isViewRoute(input.route)) return false;
+  try {
+    writeEmbeddedMetric({
+      _aws: {
+        Timestamp: input.timestamp ?? Date.now(),
+        CloudWatchMetrics: [{
+          Namespace: API_TELEMETRY_NAMESPACE,
+          Dimensions: [[]],
+          Metrics: [{ Name: 'ViewOpened', Unit: 'Count' }],
+        }],
+      },
+      Event: VIEW_OPENED_EVENT,
+      View: input.view,
+      Route: input.route,
+      Actor: isApiActor(input.actor) ? input.actor : ANONYMOUS_ACTOR,
+      ViewOpened: 1,
+    });
+  } catch {
+    // Observability must never replace the HTTP business response.
+  }
+  return true;
 }
 
 export function safeApiRequestId(context: unknown): string {

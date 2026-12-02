@@ -153,6 +153,17 @@ export function scopesInclude(scopes: readonly string[] | null, needed: string):
   return Boolean(scopes && scopes.includes(needed));
 }
 
+/**
+ * True when a human token was minted for the MCP server (it forwards its
+ * caller's token), not for this API directly: usage telemetry tells `mcp`
+ * from `cli` by it.
+ */
+export function isMcpAudienceToken(claims: SharedIssuerClaims): boolean {
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  return !audiences.includes(DATAOPS_API_RESOURCE)
+    && audiences.some((audience) => typeof audience === 'string' && DATAOPS_MCP_RESOURCES.includes(audience));
+}
+
 export function servicePrincipalId(claims: SharedIssuerClaims): string {
   return `service:${claims.client_id}`;
 }

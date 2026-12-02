@@ -59,7 +59,8 @@ import { identityProjection } from './identity/projections';
 import { headerValue } from './httpHeaders';
 import { getUser, getUsersByNormalizedEmail, normalizeEmail } from './db/users';
 import { userDisplayNames } from './identity/directory';
-import { verifySharedIssuerJwt } from './auth/sharedIssuer';
+import { isMcpAudienceToken, verifySharedIssuerJwt } from './auth/sharedIssuer';
+import { apiTokenActor, recordRequestActor, serviceActor } from './apiRequestTelemetry';
 import { getTaskConsistent, TaskVersionConflictError, CardLifecycleConflictError } from './db/tasks';
 import { TaskDependencyError } from './db/taskDependencies';
 import { CardNotFoundError, getCardConsistent } from './db/cards';
@@ -70,6 +71,7 @@ import { isScopedTokenRequestAllowed } from './auth/tokenScopes';
 import { getApiToken, projectApiToken } from './db/apiTokens';
 import { handleSponsorDocRoutes, isAnonymousSponsorDocRequest, redirectLegacySponsorDocPath } from './routes/sponsorDocs';
 import { handleClientErrorRoute, isClientErrorReport } from './routes/clientErrors';
+import { handleViewTelemetryRoute, VIEW_TELEMETRY_PATH } from './routes/usageTelemetry';
 import { handleEmailTemplateRoutes } from './routes/emailTemplates';
 import { handleApiTokenRoutes } from './routes/apiTokens';
 import { handleSponsorContractRoutes, isAnonymousSponsorContractRequest } from './routes/sponsorContracts';
@@ -153,7 +155,9 @@ async function sharedIssuerUserId(client: DynamoDBDocumentClient, token: string)
   const users = await getUsersByNormalizedEmail(client, normalizeEmail(claims.email));
   if (users.length !== 1) return null;
   const user = users[0];
-  return user && !user.disabled ? user.id : null;
+  if (!user || user.disabled) return null;
+  recordRequestActor(isMcpAudienceToken(claims) ? 'mcp' : 'cli');
+  return user.id;
 }
 
 /**
@@ -199,13 +203,16 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     // Machine-to-machine intake has its own rotated secret and must not pass
     // through interactive session or portal authentication.
     if (method === 'POST' && reqPath === '/api/v1/intake/email-documents') {
+      recordRequestActor(serviceActor('email-intake'));
       return await handleEmailDocumentIntake(event, client);
     }
     if (method === 'POST' && reqPath === '/api/v1/intake/leads') {
+      recordRequestActor(serviceActor('lead-intake'));
       return await handleSponsorLeadIntake(event, client);
     }
     // Ad-hoc queue posts authenticate with a per-source token, never a session.
     if (method === 'POST' && reqPath === ADHOC_QUEUE_POST_PATH) {
+      recordRequestActor(serviceActor('queue-intake'));
       return (await handleAdhocQueueRoutes(event, client))!;
     }
 
@@ -236,6 +243,7 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
 
     // ── Auth routes (exempt from middleware) ─────────────────────
     const portalUserId = await portalTrustedUserId(event, client);
+    if (portalUserId && !browserUserId) recordRequestActor('portal-proxy');
     // x-user-id is an internal identity propagation header, never a client
     // credential. Preserve it only in the explicit test auth bypass; all real
     // requests must replace it with an identity established below.
@@ -283,6 +291,7 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
       const apiToken = bearer ? await getApiToken(client, bearer) : null;
       const bearerUserId = apiToken?.userId
         || (bearer && !apiToken ? await sharedIssuerUserId(client, bearer) : null) || '';
+      if (apiToken) recordRequestActor(apiTokenActor(apiToken.label));
       if (bearerUserId) {
         const user = await getUser(client, bearerUserId);
         return user && !user.disabled
@@ -341,6 +350,7 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
         } else if (apiToken) {
           const user = await getUser(client, apiToken.userId);
           if (!user || user.disabled) return jsonResponse(401, { error: 'Unauthorized' });
+          recordRequestActor(apiTokenActor(apiToken.label));
           if (!isScopedTokenRequestAllowed(apiToken.scopes, method, reqPath)) {
             return jsonResponse(403, { error: 'Token does not have scope for this operation', code: 'insufficient_scope' });
           }
@@ -493,6 +503,7 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     }
 
     if (isClientErrorReport(method, reqPath)) return handleClientErrorRoute(event);
+    if (reqPath === VIEW_TELEMETRY_PATH) return handleViewTelemetryRoute(event);
 
     if (reqPath.startsWith('/api/sponsor-docs')) {
       const result = await handleSponsorDocRoutes(reqPath, method, event, client);

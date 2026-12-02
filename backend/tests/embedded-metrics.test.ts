@@ -51,7 +51,8 @@ describe('Embedded metrics', () => {
     const output = captureOutput();
     try {
       emitApiRequestMetrics({
-        routeFamily: 'tasks',
+        feature: 'tasks',
+        actor: 'browser',
         method: 'GET',
         statusCode: 200,
         durationMs: 12,

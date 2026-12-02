@@ -6,9 +6,16 @@ import {
   API_TELEMETRY_NAMESPACE,
   apiRequestMethod,
   apiStatusClass,
-  classifyApiRouteFamily,
+  classifyApiFeature,
+  API_FEATURE_VALUES,
+  apiTokenActor,
+  currentRequestActor,
   emitApiRequestMetrics,
+  isApiActor,
+  recordRequestActor,
+  serviceActor,
 } from '../src/apiRequestTelemetry';
+import { DOCS_ROUTE_PREFIXES } from '../src/docs/contentApi';
 import { handler, withApiRequestTelemetry } from '../src/handler';
 import { setDeploymentTemplateLoaderForTest } from '../src/deploymentSeeds';
 import { parseAuthoredTemplateFiles } from '../src/templates/authoredTemplates';
@@ -85,30 +92,27 @@ function jsonResponse(statusCode: number, body: unknown): LambdaResponse {
   };
 }
 
-const OPERATIONAL_API_ROUTES: ReadonlyArray<readonly [
-  path: string,
-  family: ReturnType<typeof classifyApiRouteFamily>,
-]> = [
+const OPERATIONAL_API_ROUTES: ReadonlyArray<readonly [path: string, feature: string]> = [
   ['/api', 'other'],
   ['/api/artifacts', 'artifacts'],
-  ['/api/auth', 'health_auth_team'],
+  ['/api/auth', 'auth'],
   ['/api/bookkeeping', 'bookkeeping'],
   ['/api/cards', 'cards'],
-  ['/api/cron', 'recurring'],
+  ['/api/cron', 'cron'],
   ['/api/files', 'files'],
-  ['/api/health', 'health_auth_team'],
-  ['/api/me', 'health_auth_team'],
-  ['/api/newsletter-issues', 'calendar_newsletter'],
+  ['/api/health', 'health'],
+  ['/api/me', 'me'],
+  ['/api/newsletter-issues', 'newsletter-issues'],
   ['/api/notifications', 'notifications'],
   ['/api/recurring', 'recurring'],
-  ['/api/sponsor-crm', 'sponsor_crm'],
+  ['/api/sponsor-crm', 'sponsor-crm'],
   ['/api/tasks', 'tasks'],
-  ['/api/team-members', 'health_auth_team'],
+  ['/api/team-members', 'team-members'],
   ['/api/templates', 'templates'],
   ['/api/users', 'users'],
-  ['/api/v1/intake/email-documents', 'email_documents'],
-  ['/api/calendar-items', 'calendar_newsletter'],
-  ['/api/podcast-episodes', 'calendar_newsletter'],
+  ['/api/v1/intake/email-documents', 'intake-email-documents'],
+  ['/api/calendar-items', 'calendar-items'],
+  ['/api/podcast-episodes', 'podcast-episodes'],
 ];
 
 type MetricCollector = ApiRequestMetricInput[] & {
@@ -126,7 +130,8 @@ function collector(): MetricCollector {
 
 function assertEmfRecord(
   record: Record<string, unknown>,
-  expected: Pick<ApiRequestMetricInput, 'routeFamily' | 'method' | 'statusCode'> & {
+  expected: Pick<ApiRequestMetricInput, 'feature' | 'method' | 'statusCode'> & {
+    actor?: string;
     requestId?: string;
     coldStart?: boolean;
     errorClass?: ApiErrorClass;
@@ -142,13 +147,15 @@ function assertEmfRecord(
   };
   const expectedKeys = [
     '_aws',
+    'Actor',
     'ColdStart',
+    'Event',
+    'Feature',
     'HandledApiFailures',
     'Method',
     'RequestCount',
     'RequestDurationMs',
     'RequestId',
-    'RouteFamily',
     'StatusClass',
   ];
   if (expected.errorClass) expectedKeys.push('ErrorClass');
@@ -158,7 +165,7 @@ function assertEmfRecord(
   assert.strictEqual(aws.CloudWatchMetrics[0].Namespace, API_TELEMETRY_NAMESPACE);
   assert.deepStrictEqual(
     aws.CloudWatchMetrics[0].Dimensions,
-    [['RouteFamily', 'Method', 'StatusClass']]
+    [['StatusClass']]
   );
   assert.deepStrictEqual(aws.CloudWatchMetrics[0].Metrics, [
     { Name: 'RequestCount', Unit: 'Count' },
@@ -166,7 +173,9 @@ function assertEmfRecord(
     { Name: 'HandledApiFailures', Unit: 'Count' },
   ]);
   assert.strictEqual(Number.isSafeInteger(aws.Timestamp), true);
-  assert.strictEqual(record.RouteFamily, expected.routeFamily);
+  assert.strictEqual(record.Event, 'api_request');
+  assert.strictEqual(record.Feature, expected.feature);
+  assert.strictEqual(record.Actor, expected.actor ?? 'anonymous');
   assert.strictEqual(record.Method, expected.method);
   assert.strictEqual(record.StatusClass, apiStatusClass(expected.statusCode));
   assert.strictEqual(record.RequestCount, 1);
@@ -221,7 +230,7 @@ describe('portal API request telemetry', () => {
     const records = portalRecords(captured.lines);
     assert.strictEqual(records.length, 1);
     assertEmfRecord(records[0], {
-      routeFamily: 'health_auth_team',
+      feature: 'health',
       method: 'GET',
       statusCode: 200,
       requestId: CONTEXT.awsRequestId,
@@ -281,7 +290,8 @@ describe('portal API request telemetry', () => {
       assert.strictEqual(urlRecords.length, 1);
       for (const record of [...apiRecords, ...urlRecords]) {
         assertEmfRecord(record, {
-          routeFamily: 'email_documents',
+          feature: 'intake-email-documents',
+          actor: 'service:email-intake',
           method: 'POST',
           statusCode: 503,
           requestId: CONTEXT.awsRequestId,
@@ -289,7 +299,7 @@ describe('portal API request telemetry', () => {
         });
         assert.strictEqual(typeof record.ColdStart, 'boolean');
       }
-      for (const key of ['RouteFamily', 'Method', 'StatusClass', 'RequestId', 'ErrorClass']) {
+      for (const key of ['Feature', 'Actor', 'Method', 'StatusClass', 'RequestId', 'ErrorClass']) {
         assert.strictEqual(urlRecords[0][key], apiRecords[0][key]);
       }
 
@@ -353,7 +363,7 @@ describe('portal API request telemetry', () => {
     assert.strictEqual(metrics[0].errorClass, 'unhandled_exception');
     assert.strictEqual(metrics[0].durationMs, 37.25);
     assert.strictEqual(metrics[0].timestamp, 123456789);
-    assert.strictEqual(metrics[0].routeFamily, 'users');
+    assert.strictEqual(metrics[0].feature, 'users');
     assert.ok(!JSON.stringify(metrics).includes(longError));
     assert.ok(!JSON.stringify(metrics).includes('private-user-209'));
   });
@@ -383,7 +393,7 @@ describe('portal API request telemetry', () => {
 
       assert.strictEqual(response.statusCode, expected.statusCode);
       assert.strictEqual(metrics.length, 1);
-      assert.strictEqual(metrics[0].routeFamily, 'tasks');
+      assert.strictEqual(metrics[0].feature, 'tasks');
       assert.strictEqual(metrics[0].statusCode, expected.statusCode);
       assert.strictEqual(metrics[0].durationMs, 43.5);
       assert.strictEqual(metrics[0].timestamp, 42_000_000);
@@ -395,7 +405,8 @@ describe('portal API request telemetry', () => {
     const captured = captureConsoleLog();
     try {
       emitApiRequestMetrics({
-        routeFamily: 'other',
+        feature: 'other',
+        actor: 'anonymous',
         method: 'OTHER',
         statusCode: 204,
         durationMs: -12,
@@ -410,7 +421,7 @@ describe('portal API request telemetry', () => {
     const records = portalRecords(captured.lines);
     assert.strictEqual(records.length, 1);
     assertEmfRecord(records[0], {
-      routeFamily: 'other',
+      feature: 'other',
       method: 'OTHER',
       statusCode: 204,
     });
@@ -418,50 +429,82 @@ describe('portal API request telemetry', () => {
     assert.strictEqual(records[0].RequestDurationMs, 0);
   });
 
-  it('maps parameterized normalized paths to the closed family table', () => {
-    const cases: Array<[string, ReturnType<typeof classifyApiRouteFamily>]> = [
-      ['/api/health', 'health_auth_team'],
-      ['/api/me', 'health_auth_team'],
-      ['/api/team-members/member-one', 'health_auth_team'],
+  it('maps parameterized paths to the closed feature table', () => {
+    const cases: Array<[string, string]> = [
+      ['/api/health', 'health'],
+      ['/api/team-members/member-one', 'team-members'],
       ['/api/tasks/task-one/actions/complete', 'tasks'],
       ['/api/cards/card-two', 'cards'],
-      ['/api/templates/template-three', 'templates'],
-      ['/api/recurring/config-four', 'recurring'],
-      ['/api/cron/run', 'recurring'],
-      ['/api/cron/export', 'recurring'],
-      ['/api/files/file-five', 'files'],
-      ['/api/artifacts/artifact-six', 'artifacts'],
-      ['/api/v1/intake/email-documents', 'email_documents'],
-      ['/api/users/user-ten', 'users'],
-      ['/api/notifications/notification-twelve', 'notifications'],
-      ['/api/calendar-items/event-thirteen', 'calendar_newsletter'],
-      ['/api/newsletter-issues/issue-fourteen', 'calendar_newsletter'],
+      ['/api/cron/run', 'cron'],
+      ['/api/v1/intake/email-documents', 'intake-email-documents'],
+      ['/api/v1/intake/leads', 'intake-leads'],
+      ['/api/v1/queue/items', 'queue-intake'],
+      ['/api/v1/unknown/thing', 'other'],
+      ['/api/sponsor-crm/deals/booking-sixteen/communications', 'sponsor-crm/deals'],
+      ['/api/sponsor-crm/booking-sixteen', 'sponsor-crm'],
+      ['/api/bookkeeping/invoices/abc', 'bookkeeping/invoices'],
       ['/api/bookkeeping/entry-fifteen', 'bookkeeping'],
-      ['/api/sponsor-crm/deals/booking-sixteen/communications', 'sponsor_crm'],
+      ['/api/finance/summary?year=2026', 'finance/summary'],
+      ['/api/marketing/plans/p1', 'marketing'],
+      ['/api/promotion', 'promotion'],
+      ['/api/plans/p1', 'plans'],
+      ['/api/metrics', 'metrics'],
+      ['/api/content-queue/items', 'content-queue'],
+      ['/api/telemetry/view', 'telemetry'],
       ['/api/mailing-exports/export-seventeen', 'other'],
-      ['/docs/document-name-secret-209.md', 'docs_content_search'],
-      ['/search', 'docs_content_search'],
-      ['/content/images/image-eighteen.png', 'docs_content_search'],
-            ['/', 'static_frontend'],
-      ['/work/operator-dashboard', 'static_frontend'],
-      ['/favicon.ico', 'static_frontend'],
-      ['/browser-deep-link', 'static_frontend'],
+      ['/docs/document-name-secret-209.md', 'docs'],
+      ['/search', 'search'],
+      ['/knowledge/validation/abc', 'knowledge'],
+      ['/content/images/image-eighteen.png', 'content'],
+      ['/login', 'sign-in'],
+      ['/', 'frontend'],
+      ['/work/operator-dashboard', 'frontend'],
+      ['/work/api/tasks', 'frontend'],
+      ['/favicon.ico', 'frontend'],
       ['/api', 'other'],
-      ['/api/not-a-route/route-twenty', 'other'],
+      [undefined as unknown as string, 'frontend'],
     ];
-    for (const [path, family] of cases) {
-      assert.strictEqual(classifyApiRouteFamily(path), family);
+    for (const [path, feature] of cases) {
+      assert.strictEqual(classifyApiFeature(path), feature, String(path));
+      assert.ok(API_FEATURE_VALUES.has(feature), feature);
     }
   });
 
-  it('maps every operational API route to its route family', () => {
-    assert.strictEqual(OPERATIONAL_API_ROUTES.length, 20);
-    for (const [path, family] of OPERATIONAL_API_ROUTES) {
-      assert.strictEqual(classifyApiRouteFamily(path), family, path);
+  it('maps every operational API route and docs route prefix to a feature', () => {
+    for (const [path, feature] of OPERATIONAL_API_ROUTES) {
+      assert.strictEqual(classifyApiFeature(path), feature, path);
     }
+    for (const prefix of DOCS_ROUTE_PREFIXES) {
+      assert.notStrictEqual(classifyApiFeature(`${prefix}/x`), 'frontend', prefix);
+    }
+  });
 
-    assert.strictEqual(classifyApiRouteFamily('/work/api/tasks'), 'static_frontend');
-    assert.strictEqual(classifyApiRouteFamily('/work/health'), 'static_frontend');
+  it('classifies actors by credential channel and bounds named actors', () => {
+    assert.strictEqual(apiTokenActor('Mira hub agent'), 'token:mira-hub-agent');
+    assert.strictEqual(apiTokenActor('  Orin / ops!! '), 'token:orin-ops');
+    assert.strictEqual(apiTokenActor(''), 'token:unlabelled');
+    assert.strictEqual(apiTokenActor(undefined), 'token:unlabelled');
+    assert.ok(apiTokenActor('x'.repeat(200)).length <= 'token:'.length + 40);
+    assert.strictEqual(serviceActor('dataops-automation-service'), 'service:dataops-automation-service');
+    for (const actor of ['browser', 'portal-proxy', 'cli', 'mcp', 'anonymous', 'token:mira', 'service:email-intake']) {
+      assert.ok(isApiActor(actor), actor);
+    }
+    for (const actor of ['user-123', 'someone@example.com', 'token:', 'token:Mira', 'service:a b', '']) {
+      assert.ok(!isApiActor(actor), actor);
+    }
+  });
+
+  it('records the actor set by the auth layer and defaults to anonymous', async () => {
+    const metrics = collector();
+    await withApiRequestTelemetry(httpEvent({ path: '/api/tasks' }), CONTEXT, async () => {
+      recordRequestActor('token:mira-hub');
+      recordRequestActor('not an actor');
+      return jsonResponse(200, {});
+    }, { emit: metrics.emit, coldStart: false });
+    await withApiRequestTelemetry(httpEvent({ path: '/api/tasks' }), CONTEXT, async () => jsonResponse(200, {}),
+      { emit: metrics.emit, coldStart: false });
+    assert.deepStrictEqual(metrics.map((metric) => metric.actor), ['token:mira-hub', 'anonymous']);
+    assert.strictEqual(currentRequestActor(), 'anonymous');
   });
 
   it('correlates representative API routes through both HTTP shapes and docs modes', async () => {
@@ -505,8 +548,8 @@ describe('portal API request telemetry', () => {
 
     try {
       const cases = [
-        { path: '/api/health', family: 'health_auth_team', statusCode: 200 },
-        { path: '/api/tasks/task-telemetry-missing-209', family: 'tasks', statusCode: 404 },
+        { path: '/api/health', feature: 'health', statusCode: 200 },
+        { path: '/api/tasks/task-telemetry-missing-209', feature: 'tasks', statusCode: 404 },
       ] as const;
 
       for (const docsEnabled of [false, true]) {
@@ -526,14 +569,14 @@ describe('portal API request telemetry', () => {
             }
             assert.strictEqual(invocation.records.length, 1);
             assertEmfRecord(invocation.records[0], {
-              routeFamily: expected.family,
+              feature: expected.feature,
               method: 'GET',
               statusCode: expected.statusCode,
               requestId: CONTEXT.awsRequestId,
             });
           }
 
-          for (const key of ['RouteFamily', 'Method', 'StatusClass', 'RequestId']) {
+          for (const key of ['Feature', 'Actor', 'Method', 'StatusClass', 'RequestId']) {
             assert.strictEqual(functionUrl.records[0][key], apiGateway.records[0][key]);
           }
         }
@@ -579,7 +622,7 @@ describe('portal API request telemetry', () => {
 
     assert.ok(!response.body.includes('private-object-marker-209'));
     assert.strictEqual(metrics.length, 1);
-    assert.strictEqual(metrics[0].routeFamily, 'tasks');
+    assert.strictEqual(metrics[0].feature, 'tasks');
     const telemetry = JSON.stringify(metrics);
     for (const forbidden of [
       'task-id-private-209',
@@ -712,7 +755,7 @@ describe('portal API request telemetry', () => {
     const records = portalRecords(captured.lines);
     assert.strictEqual(records.length, 1);
     assertEmfRecord(records[0], {
-      routeFamily: 'templates',
+      feature: 'templates',
       method: 'GET',
       statusCode: 200,
       requestId: CONTEXT.awsRequestId,

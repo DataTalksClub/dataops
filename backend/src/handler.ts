@@ -21,8 +21,9 @@ import {
 } from './deploymentSeeds';
 import {
   apiRequestMethod,
-  classifyApiRouteFamily,
+  classifyApiFeature,
   emitApiRequestMetrics,
+  runWithRequestActorScope,
   safeApiRequestId,
 } from './apiRequestTelemetry';
 import type { ApiErrorClass, ApiRequestMetricEmitter } from './apiRequestTelemetry';
@@ -209,14 +210,15 @@ async function withApiRequestTelemetry(
   let failure: unknown;
 
   let response: LambdaResponse;
+  const actorScope = runWithRequestActorScope(() => runWithRequestErrorScope(async () => {
+    try {
+      return await operation();
+    } finally {
+      failure = currentRequestError();
+    }
+  }));
   try {
-    response = await runWithRequestErrorScope(async () => {
-      try {
-        return await operation();
-      } finally {
-        failure = currentRequestError();
-      }
-    });
+    response = await actorScope.result;
   } catch (error) {
     errorClass = 'unhandled_exception';
     // The escaping failure is reported on the 5xx log line below; its raw
@@ -260,13 +262,14 @@ async function withApiRequestTelemetry(
       // The dedicated emitter supplies the real wall clock when an injected
       // timestamp source fails, so the invocation still gets exactly one record.
     }
-    const routeFamily = classifyApiRouteFamily(event.path);
+    const feature = classifyApiFeature(event.path);
+    const actor = actorScope.scope.actor;
     const method = apiRequestMethod(event.httpMethod);
     if (errorClass) {
       logApiRequestFailure({
         method,
         path: event.path,
-        routeFamily,
+        feature,
         statusCode: correlatedResponse.statusCode,
         durationMs,
         requestId,
@@ -277,7 +280,8 @@ async function withApiRequestTelemetry(
       });
     }
     emitMetric({
-      routeFamily,
+      feature,
+      actor,
       method,
       statusCode: correlatedResponse.statusCode,
       durationMs,

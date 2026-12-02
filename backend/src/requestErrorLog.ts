@@ -127,7 +127,7 @@ export function routeTemplate(path: unknown): string {
 export interface ApiRequestFailureInput {
   method: string;
   path: unknown;
-  routeFamily: string;
+  feature: string;
   statusCode: number;
   durationMs: number;
   requestId: string;
@@ -165,7 +165,7 @@ export function logApiRequestFailure(input: ApiRequestFailureInput): void {
       method: input.method,
       route: routeTemplate(input.path),
       path: loggablePath(input.path),
-      routeFamily: input.routeFamily,
+      feature: input.feature,
       status: input.statusCode,
       durationMs: Math.round(Math.max(0, Number.isFinite(input.durationMs) ? input.durationMs : 0)),
       coldStart: input.coldStart,

@@ -1,4 +1,5 @@
 import { recordValidation, validationCandidate, withValidatedKnowledgePublisher } from '../docs/knowledgeValidation';
+import { recordRequestActor, serviceActor } from '../apiRequestTelemetry';
 /**
  * The knowledge repository's GitHub Actions publisher, authenticated by the
  * workflow's own GitHub OIDC token. Nothing is stored: GitHub signs a
@@ -126,6 +127,7 @@ export async function handleKnowledgePublisher(
     console.warn('Knowledge publisher token refused:', (error as Error).message);
     return response(401, { error: 'Unauthorized' });
   }
+  recordRequestActor(serviceActor('knowledge-publisher'));
   const method = (event.httpMethod || 'GET').toUpperCase();
   const path = event.path || '/';
   if (/^\/knowledge\/validation\/[a-f0-9]{64}$/.test(path)) {

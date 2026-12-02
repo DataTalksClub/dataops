@@ -1,6 +1,7 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { LambdaEvent, LambdaResponse } from '../types';
 import { headerValue } from '../httpHeaders';
+import { recordRequestActor, serviceActor } from '../apiRequestTelemetry';
 import {
   serviceClientScopes,
   scopesInclude,
@@ -102,6 +103,7 @@ export async function handleInvoiceReader(
   const cleanPath = path.split('?')[0];
   const method = (event.httpMethod || 'GET').toUpperCase();
   const principal = servicePrincipalId(claims);
+  recordRequestActor(serviceActor(claims.client_id));
 
   const canInvoiceRead = scopesInclude(scopes, 'invoice:read') || scopesInclude(scopes, 'dataops:read');
   const canDataRead = scopesInclude(scopes, 'dataops:read');
