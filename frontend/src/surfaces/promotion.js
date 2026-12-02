@@ -6,7 +6,7 @@ import { createPageHeader } from "./operations-overview.js";
 
 const STATUS_LABEL = {
   draft: "Draft · awaiting Alexey",
-  approved: "Approved · queued",
+  approved: "Approved",
   rejected: "Rejected",
   scheduled: "Scheduled",
   published: "Published",
@@ -188,11 +188,22 @@ export function createPromotionSurface(context) {
     if (unit.origin?.ref) meta.append(el(documentRef, "span", "dk-mono", unit.origin.ref));
     if (unit.copiedFrom) meta.append(el(documentRef, "span", "", "copied"));
     what.append(meta);
+    if (unit.covers?.length) {
+      const coverage = el(documentRef, "p", "promo-unit__meta dk-muted");
+      const primary = unit.occasionKey === occasion.key;
+      coverage.append(el(documentRef, "span", "", primary ? "Also covers" : "Primary occasion"));
+      for (const key of primary ? unit.covers : [unit.occasionKey]) {
+        const title = plan.occasions.find((item) => item.key === key)?.title || key;
+        coverage.append(linkTo(`/promotion?occasion=${encodeURIComponent(key)}`, title));
+      }
+      what.append(coverage);
+    }
     if (unit.blockedBy) what.append(badge(`Blocked: ${unit.blockedBy}`, "warning"));
     if (unit.notes) what.append(el(documentRef, "p", "promo-unit__notes dk-muted", unit.notes));
     row.append(what);
     const status = el(documentRef, "td", "promo-unit__status");
-    status.append(badge(STATUS_LABEL[unit.status] || unit.status, STATUS_TONE[unit.status]));
+    const statusLabel = unit.status === "approved" && !unit.blockedBy ? "Approved · queued" : STATUS_LABEL[unit.status];
+    status.append(badge(statusLabel || unit.status, STATUS_TONE[unit.status]));
     if (unit.publishedWithoutApproval) status.append(badge("Published without approval", "danger"));
     if (unit.rejection?.note) status.append(el(documentRef, "p", "dk-hint", unit.rejection.note));
     row.append(status);
@@ -423,7 +434,7 @@ export function createPromotionSurface(context) {
     const surface = el(documentRef, "section", "promotion-surface");
     surface.append(createPageHeader({
       title: "Promotion plan",
-      subtitle: `Every info-occasion and its promo units across channels. A plan should start ${10}+ days before the date.`,
+      subtitle: "Occasions, planned promotion, and coverage gaps across channels.",
       documentRef,
     }));
     const status = el(documentRef, "p", "dk-toast promo-status");

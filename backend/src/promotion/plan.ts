@@ -16,12 +16,14 @@ import {
   PROMO_CHANNELS,
   PROMOTABLE_EXTRA_CARD_TYPES,
   NON_OCCASION_KINDS,
+  PLAN_LEAD_DAYS,
   UNIT_STATUSES,
   addDays,
   berlinToday,
   coverageGaps,
   dayDiff,
   occasionSubject,
+  unitOccasions,
   type CoverageGap,
   type PromoOccasion,
   type PromoUnit,
@@ -44,7 +46,7 @@ export interface OccasionView {
   timeStatus?: 'proposed' | 'confirmed';
   href: string | null;
   cardId: string | null;
-  promotion: 'required' | 'not-needed';
+  promotion: NonNullable<PromoOccasion['promotion']>;
   notNeededReason?: string;
   record: PromoOccasion | null;
   units: PromoUnit[];
@@ -158,9 +160,11 @@ export async function buildPlan(
   const recordByKey = new Map(records.occasions.map((record) => [record.key, record]));
   const unitsByKey = new Map<string, PromoUnit[]>();
   for (const unit of records.units) {
-    const list = unitsByKey.get(unit.occasionKey) || [];
-    list.push(unit);
-    unitsByKey.set(unit.occasionKey, list);
+    for (const key of unitOccasions(unit)) {
+      const list = unitsByKey.get(key) || [];
+      list.push(unit);
+      unitsByKey.set(key, list);
+    }
   }
 
   const keys = new Set<string>(located.keys());
@@ -190,7 +194,13 @@ export async function buildPlan(
     }
     const visible = located.has(key) || inWindow(where.date) || units.some((unit) => inWindow(unit.plannedDate));
     if (!visible || (where.cancelled && units.length === 0)) continue;
-    const promotion = where.cancelled ? 'not-needed' : record?.promotion || 'required';
+    const defaultReason = where.cancelled
+      ? 'The Card is archived before its date'
+      : (where.kind === 'podcast-recording' || where.kind === 'podcast') && units.every((unit) => unit.status === 'rejected')
+        ? 'Podcast promotion is outside the default plan'
+        : undefined;
+    const promotion = where.cancelled ? 'not-needed' : record?.promotion || (defaultReason ? 'not-needed' : 'required');
+    const notNeededReason = where.cancelled ? defaultReason : record?.notNeededReason || defaultReason;
     const counts = zeroCounts();
     for (const unit of units) counts[unit.status] += 1;
     occasions.push({
@@ -206,25 +216,25 @@ export async function buildPlan(
       href: where.href,
       cardId: where.cardId,
       promotion,
-      ...(where.cancelled ? { notNeededReason: 'The Card is archived before its date' } : record?.notNeededReason ? { notNeededReason: record.notNeededReason } : {}),
+      ...(promotion === 'not-needed' && notNeededReason ? { notNeededReason } : {}),
       record,
       units,
       counts,
-      gaps: coverageGaps({ date: where.date, promotion }, units, today),
+      gaps: coverageGaps({ date: where.date, promotion, leadDays: where.kind === 'newsletter' ? 0 : PLAN_LEAD_DAYS }, units, today),
     });
   }
   occasions.sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')) || a.title.localeCompare(b.title));
 
-  const totals = { ...zeroCounts(), units: 0, occasions: occasions.length, gaps: 0 };
+  const visibleUnits = new Map(occasions.flatMap((occasion) => occasion.units.map((unit) => [unit.id, unit] as const)));
+  const totals = { ...zeroCounts(), units: visibleUnits.size, occasions: occasions.length, gaps: 0 };
+  for (const unit of visibleUnits.values()) totals[unit.status] += 1;
   const gaps: PlanView['gaps'] = [];
   for (const occasion of occasions) {
-    for (const status of UNIT_STATUSES) totals[status] += occasion.counts[status];
-    totals.units += occasion.units.length;
     for (const gap of occasion.gaps) gaps.push({ ...gap, occasionKey: occasion.key, title: occasion.title, date: occasion.date });
   }
   gaps.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'danger' ? -1 : 1) || String(a.date).localeCompare(String(b.date)));
   totals.gaps = gaps.length;
-  return { window: { from, to, today, leadDays: 10 }, channels: PROMO_CHANNELS, occasions, gaps, totals };
+  return { window: { from, to, today, leadDays: PLAN_LEAD_DAYS }, channels: PROMO_CHANNELS, occasions, gaps, totals };
 }
 
 /** The date an occasion is anchored to, or null when it does not exist; used by playbooks, copies and creates. */

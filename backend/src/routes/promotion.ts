@@ -47,6 +47,8 @@ import {
   requireDate,
   syncUnit,
   unitInput,
+  unitOccasions,
+  type PromoOccasion,
   type PromoUnit,
 } from '../promotion/model';
 import { buildPlan, occasionDate } from '../promotion/plan';
@@ -151,7 +153,7 @@ async function route(
   if (rest === '/queue' && method === 'GET') {
     const records = await loadPromotion(client);
     const units = records.units
-      .filter((unit) => unit.status === 'approved')
+      .filter((unit) => unit.status === 'approved' && !unit.blockedBy)
       .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.id.localeCompare(b.id));
     return json(200, { units });
   }
@@ -200,8 +202,8 @@ async function route(
     if (method === 'DELETE') {
       const current = await getOccasion(client, key);
       if (!current) throw notFound(`Occasion record ${key}`);
-      if (records.units.some((unit) => unit.occasionKey === key)) {
-        throw new PromotionError(409, 'occasion_has_units', 'Move or delete the units of this occasion first');
+      if (records.units.some((unit) => unitOccasions(unit).includes(key))) {
+        throw new PromotionError(409, 'occasion_has_units', 'Remove the links to this occasion or delete its units first');
       }
       await deleteOccasion(client, key, versionOf(query.version));
       return json(200, { deleted: key });
@@ -214,7 +216,7 @@ async function route(
     const from = query.from ? requireDate(query.from, 'from') : '';
     const to = query.to ? requireDate(query.to, 'to') : '';
     const units = (await loadPromotion(client)).units
-      .filter((unit) => !query.occasion || unit.occasionKey === query.occasion)
+      .filter((unit) => !query.occasion || unitOccasions(unit).includes(query.occasion))
       .filter((unit) => !query.status || unit.status === query.status)
       .filter((unit) => !query.channel || unit.channel === query.channel)
       .filter((unit) => (!from || unit.plannedDate >= from) && (!to || unit.plannedDate <= to))
@@ -225,7 +227,7 @@ async function route(
     const payload = body();
     const input = unitInput(payload);
     const records = await loadPromotion(client);
-    await assertOccasion(client, input.occasionKey, records);
+    await Promise.all(unitOccasions(input).map((key) => assertOccasion(client, key, records)));
     await assertTask(client, input.taskId);
     const unit = newUnit(randomUUID(), input, actor, now);
     await putUnit(client, unit);
@@ -299,7 +301,12 @@ async function route(
         throw new PromotionError(400, 'status_not_patchable', 'Change status with approve, reject or sync');
       }
       const next = patchUnit(unit, payload, actor, now);
-      if (next.occasionKey !== unit.occasionKey) await assertOccasion(client, next.occasionKey, await loadPromotion(client));
+      const previousKeys = unitOccasions(unit);
+      const addedKeys = unitOccasions(next).filter((key) => !previousKeys.includes(key));
+      if (addedKeys.length) {
+        const records = await loadPromotion(client);
+        await Promise.all(addedKeys.map((key) => assertOccasion(client, key, records)));
+      }
       if (next.taskId !== unit.taskId) await assertTask(client, next.taskId);
       await putUnit(client, next);
       return json(200, { unit: next });
@@ -338,7 +345,7 @@ async function route(
     const dryRun = payload.dryRun === true;
     const records = await loadPromotion(client);
     const refToKey = new Map<string, string>();
-    const occasionWrites = [];
+    const occasionWrites: PromoOccasion[] = [];
     const problems: string[] = [];
     for (const [index, raw] of ((payload.occasions || []) as Dict[]).entries()) {
       try {
@@ -367,14 +374,14 @@ async function route(
         const occasionKey = raw.occasionKey || (raw.occasionRef ? refToKey.get(String(raw.occasionRef)) : undefined);
         if (!occasionKey) throw new PromotionError(400, 'unknown_occasion', `occasionRef ${raw.occasionRef} is not defined in this import`);
         const input = unitInput({ ...raw, occasionKey });
-        if (!occasionWrites.some((item) => item.key === occasionKey) && !(await occasionDate(client, occasionKey, records)).exists) {
-          throw new PromotionError(404, 'unknown_occasion', `Occasion ${occasionKey} does not exist`);
-        }
-        const draftId = raw.typefully?.draftId;
-        if (draftId && records.units.some((unit) => unit.typefully?.draftId === String(draftId))) {
+        const existingKeys = unitOccasions(input).filter((key) => !occasionWrites.some((item) => item.key === key));
+        await Promise.all(existingKeys.map((key) => assertOccasion(client, key, records)));
+        const unit = importedUnit(randomUUID(), input, raw, actor, now);
+        const draftId = unit.typefully?.draftId;
+        if (draftId && [...records.units, ...unitWrites].some((item) => item.typefully?.draftId === draftId)) {
           throw new PromotionError(409, 'duplicate', `Typefully draft ${draftId} is already imported`);
         }
-        unitWrites.push(importedUnit(randomUUID(), input, raw, actor, now));
+        unitWrites.push(unit);
       } catch (error) {
         if (!(error instanceof PromotionError)) throw error;
         problems.push(`units[${index}]: ${error.message}`);
@@ -385,7 +392,13 @@ async function route(
       for (const occasion of occasionWrites) await putOccasion(client, occasion);
       for (const unit of unitWrites) await putUnit(client, unit);
     }
-    return json(dryRun ? 200 : 201, { dryRun, occasions: occasionWrites.length, units: unitWrites.length, occasionKeys: Object.fromEntries(refToKey) });
+    const preview = dryRun ? {
+      occasions: occasionWrites.map(({ key, title, date, kind, version }) => ({ key, title, date, kind, action: version === 1 ? 'create' : 'update' })),
+      units: unitWrites.map(({ occasionKey, covers, channel, title, plannedDate, plannedTime, status, blockedBy, typefully }) => ({
+        occasionKey, covers, channel, title, plannedDate, plannedTime, status, blockedBy, typefully,
+      })),
+    } : undefined;
+    return json(dryRun ? 200 : 201, { dryRun, occasions: occasionWrites.length, units: unitWrites.length, occasionKeys: Object.fromEntries(refToKey), preview });
   }
 
   // ── Playbooks ────────────────────────────────────────────────

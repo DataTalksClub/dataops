@@ -483,7 +483,7 @@ is a standalone occasion created with `dataops promotion occasion
 standalone:<slug> --title T --date YYYY-MM-DD --kind launch`.
 
 ```bash
-dataops promotion gaps --json          # events with no plan, or a plan starting <10 days out
+dataops promotion gaps --json          # missing or late plans and approval alerts
 dataops promotion plan --json          # every occasion, its units, statuses and gaps
 dataops promotion units --occasion card:<id> --status draft --json   # units by occasion/status/channel/date
 dataops promotion channels             # alexey-x, alexey-linkedin, dtc-x, dtc-linkedin, alexey-substack,
@@ -492,6 +492,7 @@ dataops promotion create --occasion card:<id> --channel alexey-linkedin --title 
 dataops promotion create --occasion card:<id> --channel telegram --title Reminder --date 2026-12-18   --origin copy-bank --ref bots-management:context/courses/<course>/copy-bank/telegram/<file>.md --json
 dataops promotion apply-playbook --occasion card:<id> --playbook <playbook-id> --json
 dataops promotion copy --from card:<old-id> --to card:<new-id> --json   # keeps days-before-event
+dataops promotion update <unit-id> --covers card:<additional-id>,card:<another-id> --json
 dataops promotion occasion card:<id> --not-needed "Internal session" --json
 ```
 
@@ -499,13 +500,13 @@ Keep execution notes out of the copy: `--notes TEXT` and `--blocked-by "Orin: Q&
 on `create`/`update` never touch the approval; editing `--title` or `--body` does.
 
 Rules the API enforces: template and copy-bank units (`--origin template|copy-bank
---ref REF`) are approved and queued at once; custom units are drafts until
+--ref REF`) are approved on creation and queued when unblocked. Custom units are drafts until
 Alexey approves them in DataOps. Only an owner signed in personally can
 `approve` or `reject`, so do not try with a service token. Editing an approved
 unit's title or body sends it back to draft.
 
 Typefully sync: DataOps never calls Typefully. Take `dataops promotion queue
---json` (approved units not yet scheduled), schedule them in Typefully, then
+--json` (approved units ready to schedule), schedule them in Typefully, then
 record the result:
 
 ```bash
@@ -518,7 +519,9 @@ dataops promotion sync --file sync.json   # {"records": [{"typefully": {"draftId
 `--status scheduled` is refused (409 `not_approved`) for a unit Alexey has not
 approved. A publication is always recorded; one that skipped approval is
 flagged. Import an inventory with `dataops promotion import --file
-inventory.json|inventory-and-spec.md --dry-run`, then without `--dry-run`.
+inventory.json|inventory-and-spec.md --dry-run` and review each row before
+applying the import. Use `scheduledAt` in the inventory to keep the schedule
+timestamp alongside Typefully IDs.
 
 ## What is on my plate
 

@@ -24,12 +24,13 @@ test("promotion create, approve and sync send the API shapes Mira relies on", as
 
   const created = await promotion.create({
     _: [], occasion: "card:c-1", channel: "telegram", title: "Reminder", date: "2026-12-18",
-    origin: "copy-bank", ref: "bots-management:copy-bank/telegram.md#r", json: true,
+    origin: "copy-bank", ref: "bots-management:copy-bank/telegram.md#r", covers: "card:c-2, card:c-3", json: true,
   }, io);
   assert.equal(created.unit.status, "approved");
   assert.deepEqual(calls[0].body, {
     occasionKey: "card:c-1", channel: "telegram", title: "Reminder", plannedDate: "2026-12-18",
     origin: { type: "copy-bank", ref: "bots-management:copy-bank/telegram.md#r" },
+    covers: ["card:c-2", "card:c-3"],
   });
 
   await promotion.commands.approve({ _: ["u-1"], note: "ok", json: true }, io);
@@ -68,11 +69,11 @@ test("promotion import reads Mira's Markdown inventory table", async () => {
     "",
     "Some spec text.",
     "",
-    "| Occasion | Occasion date | Date | Channel | Title | Status | Typefully draft | URL |",
-    "|---|---|---|---|---|---|---|---|",
-    "| card:abc | | 2026-12-01 | alexey-x | Announcement | published | 77 | https://x.com/a/1 |",
-    "| AI Dev Tools launch | 2026-12-20 | 2026-12-08 | telegram | Launch post | draft | - | |",
-    "| AI Dev Tools launch | 2026-12-20 | 2026-12-12 | dtc-newsletter | Newsletter slot | approved | | https://relay.example/1 |",
+    "| Occasion | Occasion date | Date | Channel | Title | Status | Typefully draft | URL | Scheduled at | Covers |",
+    "|---|---|---|---|---|---|---|---|---|---|",
+    "| card:abc | | 2026-12-01 | alexey-x | Announcement | published | 77 | https://x.com/a/1 | 2026-12-01T10:00:00Z | card:xyz |",
+    "| AI Dev Tools launch | 2026-12-20 | 2026-12-08 | telegram | Launch post | draft | - | | | |",
+    "| AI Dev Tools launch | 2026-12-20 | 2026-12-12 | dtc-newsletter | Newsletter slot | approved | | https://relay.example/1 | | |",
     "",
   ].join("\n"));
   try {
@@ -82,14 +83,29 @@ test("promotion import reads Mira's Markdown inventory table", async () => {
     assert.deepEqual(parsed.units[0], {
       channel: "alexey-x", title: "Announcement", plannedDate: "2026-12-01", status: "published",
       typefully: { draftId: "77", url: "https://x.com/a/1" }, occasionKey: "card:abc",
+      scheduledAt: "2026-12-01T10:00:00Z", covers: ["card:xyz"],
     });
     assert.equal(parsed.units[1].occasionRef, "AI Dev Tools launch");
     assert.equal(parsed.units[2].externalUrl, "https://relay.example/1");
 
-    const calls = fakePortal({ "POST /api/promotion/import": ({ body }) => ({ dryRun: body.dryRun, occasions: body.occasions.length, units: body.units.length }) });
-    const result = await promotion.importInventory({ _: [], file, dryRun: true, json: true }, io);
+    const calls = fakePortal({ "POST /api/promotion/import": ({ body }) => ({
+      dryRun: body.dryRun, occasions: body.occasions.length, units: body.units.length,
+      preview: {
+        occasions: [{ ...body.occasions[0], key: "standalone:launch", action: "create" }],
+        units: body.units.map((unit) => ({
+          ...unit, occasionKey: unit.occasionKey || "standalone:launch",
+          typefully: unit.typefully && { ...unit.typefully, scheduledAt: unit.scheduledAt },
+        })),
+      },
+    }) });
+    const output = [];
+    const result = await promotion.importInventory({ _: [], file, dryRun: true }, { print: (line) => output.push(line) });
     assert.equal(result.dryRun, true);
     assert.equal(calls[0].body.units.length, 3);
+    assert.match(output.join("\n"), /Occasion 1: create standalone:launch.*AI Dev Tools launch/);
+    assert.match(output.join("\n"), /Unit 1: .*published Announcement \(card:abc\)/);
+    assert.ok(output.includes("  Scheduled at: 2026-12-01T10:00:00Z"));
+    assert.match(output.join("\n"), /Unit 3: .*approved Newsletter slot/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

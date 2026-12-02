@@ -9,7 +9,7 @@ export const help = `dataops promotion - the Promotion plan (docs/promotion-plan
 
 Every info-occasion (event Cards, podcast live streams, standalone launches)
 with its promo units across channels. Template and copy-bank units are
-approved and queued on creation; custom units are drafts until an owner
+approved on creation and queued when unblocked; custom units are drafts until an owner
 approves them, and DataOps refuses to mark an unapproved unit scheduled.
 DataOps never calls Typefully: sync records the ids and statuses you push.
 
@@ -17,16 +17,17 @@ Occasion keys: card:<card-id>, podcast-episode:<episode-id>, standalone:<id>
 
 Usage
   dataops promotion plan [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--json]
-  dataops promotion gaps [--json]
+  dataops promotion gaps [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--json]
   dataops promotion queue [--json]
   dataops promotion units [--occasion KEY] [--status ST] [--channel CH] [--from D] [--to D] [--json]
   dataops promotion channels [--json]
   dataops promotion show <unit-id> [--json]
   dataops promotion create --occasion KEY --channel CH --title TITLE --date YYYY-MM-DD [--time HH:MM]
       [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
-      [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--json]
+      [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--json]
   dataops promotion update <unit-id> [--channel CH] [--title T] [--body TEXT | --body-file PATH] [--date D] [--time HH:MM]
-      [--occasion KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--version N] [--json]
+      [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--version N] [--json]
+      --covers replaces the additional occasions. Pass --covers= to clear them.
   dataops promotion delete <unit-id> [--version N] [--json]
   dataops promotion approve <unit-id> [--note TEXT] [--json]      (owner, signed in personally)
   dataops promotion reject <unit-id> [--note TEXT] [--json]       (owner, signed in personally)
@@ -43,9 +44,11 @@ Usage
       playbook.json: {"name", "description", "sourceRef", "steps": [{"key", "offsetDays", "channel", "title", "copyRef"}]}
   dataops promotion import --file inventory.(json|md) [--dry-run] [--json]
       JSON: {"occasions": [{"ref" | "key", "title", "date", "kind"}], "units": [{"occasionRef" | "occasionKey", "channel",
-      "title", "plannedDate", "status", "origin", "body", "typefully": {"draftId", "postId", "url"}}]}
+      "covers": ["KEY"], "title", "plannedDate", "status", "origin", "body", "scheduledAt",
+      "typefully": {"draftId", "socialSetId", "postId", "url"}}]}
       Markdown: the first table whose header has occasion, date, channel, title columns (plus optional status, origin,
-      ref, typefully draft, typefully post, url, body).
+      ref, covers, typefully draft, typefully post, scheduled at, url, body).
+      --dry-run validates and previews each row without saving.
 
 Examples
   dataops promotion gaps --json
@@ -89,6 +92,8 @@ function unitFields(args) {
     const value = optionalString(args, flag);
     if (value !== undefined) body[key] = value;
   }
+  const covers = optionalString(args, "covers");
+  if (covers !== undefined) body.covers = splitList(covers);
   const bodyText = optionalString(args, "body");
   const bodyFile = optionalString(args, "bodyFile");
   if (bodyText !== undefined && bodyFile !== undefined) throw new UsageError("Use --body or --body-file, not both.");
@@ -104,12 +109,14 @@ function unitLine(unit) {
   return [
     ["id", unit.id],
     ["occasion", unit.occasionKey],
+    ["covers", unit.covers?.join(", ")],
     ["channel", unit.channel],
     ["title", unit.title],
     ["planned", `${unit.plannedDate}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`],
     ["status", unit.status],
     ["origin", `${unit.origin?.type || "custom"}${unit.origin?.ref ? ` ${unit.origin.ref}` : ""}`],
     ["typefully", unit.typefully ? [unit.typefully.draftId && `draft ${unit.typefully.draftId}`, unit.typefully.postId && `post ${unit.typefully.postId}`].filter(Boolean).join(", ") : ""],
+    ["scheduled at", unit.typefully?.scheduledAt],
     ["version", unit.version],
   ];
 }
@@ -351,6 +358,8 @@ const HEADER_KEYS = {
   typefully_draft_id: "draftId",
   typefully_post: "postId",
   typefully_post_id: "postId",
+  scheduled_at: "scheduledAt",
+  covers: "covers",
   url: "url",
   link: "url",
   body: "body",
@@ -386,6 +395,8 @@ export function inventoryFromMarkdown(markdown) {
       const unit = { channel: record.channel, title: record.title, plannedDate: record.plannedDate };
       if (record.plannedTime) unit.plannedTime = record.plannedTime;
       if (record.status) unit.status = record.status.toLowerCase();
+      if (record.covers) unit.covers = splitList(record.covers);
+      if (record.scheduledAt) unit.scheduledAt = record.scheduledAt;
       if (record.body) unit.body = record.body.replace(/<br\s*\/?>/gi, "\n");
       if (record.origin || record.ref) unit.origin = { type: (record.origin || "custom").toLowerCase(), ...(record.ref ? { ref: record.ref } : {}) };
       if (record.draftId || record.postId) unit.typefully = { ...(record.draftId ? { draftId: record.draftId } : {}), ...(record.postId ? { postId: record.postId } : {}), ...(record.url ? { url: record.url } : {}) };
@@ -412,7 +423,21 @@ export async function importInventory(args, io) {
   if (!file) throw new UsageError("--file PATH is required.");
   const payload = /\.md$/i.test(file) ? inventoryFromMarkdown(readText(file)) : readJson(file);
   const result = await apiFor(args).post("/api/promotion/import", { ...payload, dryRun: args.dryRun === true });
-  if (!args.json) io.print(`${result.dryRun ? "Dry run: would import" : "Imported"} ${result.occasions} occasions and ${result.units} units.`);
+  if (!args.json) {
+    io.print(`${result.dryRun ? "Dry run: would import" : "Imported"} ${result.occasions} occasions and ${result.units} units.`);
+    if (result.dryRun) {
+      result.preview.occasions.forEach((row, index) => {
+        io.print(`Occasion ${index + 1}: ${row.action} ${row.key} ${[row.date, row.kind, row.title].filter(Boolean).join(" ")}`.trimEnd());
+      });
+      result.preview.units.forEach((row, index) => {
+        io.print(`Unit ${index + 1}: ${[row.plannedDate, row.plannedTime, row.channel, row.status, row.title].filter(Boolean).join(" ")} (${row.occasionKey})`);
+        if (row.covers?.length) io.print(`  Covers: ${row.covers.join(", ")}`);
+        if (row.blockedBy) io.print(`  Blocked by: ${row.blockedBy}`);
+        if (row.typefully?.draftId) io.print(`  Typefully draft: ${row.typefully.draftId}`);
+        if (row.typefully?.scheduledAt) io.print(`  Scheduled at: ${row.typefully.scheduledAt}`);
+      });
+    }
+  }
   return result;
 }
 

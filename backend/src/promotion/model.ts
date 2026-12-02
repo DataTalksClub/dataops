@@ -77,6 +77,7 @@ export interface PromoTypefully {
 export interface PromoUnit {
   id: string;
   occasionKey: string;
+  covers?: string[];
   channel: PromoChannel;
   title: string;
   body?: string;
@@ -92,7 +93,7 @@ export interface PromoUnit {
   taskId?: string;
   /** Working notes for whoever executes the unit; never part of the approved copy. */
   notes?: string;
-  /** Who or what the unit waits on, e.g. "Orin: Q&A Luma link". Shown, never gating. */
+  /** Who or what the unit waits on. Keeps approved copy out of the queue. */
   blockedBy?: string;
   copiedFrom?: string;
   version: number;
@@ -108,7 +109,7 @@ export interface PromoOccasion {
   date?: string;
   kind?: string;
   cardId?: string;
-  promotion: 'required' | 'not-needed';
+  promotion?: 'required' | 'not-needed';
   notNeededReason?: string;
   playbookId?: string;
   notes?: string;
@@ -221,6 +222,7 @@ export function berlinToday(now = new Date()): string {
 
 export interface UnitDraftInput {
   occasionKey: string;
+  covers?: string[];
   channel: PromoChannel;
   title: string;
   body?: string;
@@ -231,6 +233,17 @@ export interface UnitDraftInput {
   externalUrl?: string;
   notes?: string;
   blockedBy?: string;
+}
+
+function additionalOccasions(value: unknown, primary: string): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.every(isOccasionKey)) throw bad('covers must be a list of occasion keys');
+  const keys = [...new Set<string>(value)].filter((key) => key !== primary);
+  return keys.length ? keys : undefined;
+}
+
+export function unitOccasions(unit: Pick<PromoUnit, 'occasionKey' | 'covers'>): string[] {
+  return [unit.occasionKey, ...(unit.covers || [])];
 }
 
 /** Validate the fields a caller may set when creating a unit. */
@@ -244,6 +257,7 @@ export function unitInput(body: Dict): UnitDraftInput {
   if (plannedTime && !TIME.test(plannedTime)) throw bad('plannedTime must be HH:MM');
   return {
     occasionKey: body.occasionKey,
+    covers: additionalOccasions(body.covers, body.occasionKey),
     channel: channelOf(body.channel),
     title,
     body: text(body.body, 'body'),
@@ -303,6 +317,9 @@ export function patchUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string
   if (body.occasionKey !== undefined) {
     if (!isOccasionKey(body.occasionKey)) throw bad('occasionKey is not a valid occasion key');
     next.occasionKey = body.occasionKey;
+  }
+  if (body.covers !== undefined || next.occasionKey !== unit.occasionKey) {
+    next.covers = additionalOccasions(body.covers === undefined ? unit.covers : body.covers, next.occasionKey);
   }
   if (body.taskId !== undefined) next.taskId = text(body.taskId, 'taskId', 200);
   if (body.externalUrl !== undefined) next.externalUrl = text(body.externalUrl, 'externalUrl', 2000);
@@ -396,7 +413,6 @@ export function importedUnit(id: string, input: UnitDraftInput, raw: Dict, actor
   const unit = newUnit(id, input, actor, now);
   const status = raw.status === undefined ? unit.status : raw.status;
   if (!UNIT_STATUSES.includes(status as UnitStatus)) throw bad(`status must be one of: ${UNIT_STATUSES.join(', ')}`);
-  if (status === unit.status) return unit;
   if (status === 'draft') {
     delete unit.approval;
   } else if (status === 'rejected') {
@@ -406,16 +422,24 @@ export function importedUnit(id: string, input: UnitDraftInput, raw: Dict, actor
     unit.approval = { mode: 'imported', by: actor.id || 'import', at: now };
   }
   unit.status = status as UnitStatus;
-  if (raw.typefully && typeof raw.typefully === 'object') {
-    return syncUnit({ ...unit, version: 0 }, { typefully: raw.typefully }, actor, now);
+  const typefully = raw.typefully;
+  if (typefully !== undefined && (!typefully || typeof typefully !== 'object' || Array.isArray(typefully))) {
+    throw bad('typefully must be an object');
   }
-  return unit;
+  const ids = typefully as Dict | undefined;
+  if (raw.scheduledAt !== undefined && ids?.scheduledAt !== undefined && raw.scheduledAt !== ids.scheduledAt) {
+    throw bad('scheduledAt and typefully.scheduledAt must agree');
+  }
+  if (typefully === undefined && raw.scheduledAt === undefined) return unit;
+  return syncUnit({ ...unit, version: 0 }, {
+    typefully: { ...ids, ...(raw.scheduledAt !== undefined ? { scheduledAt: raw.scheduledAt } : {}) },
+  }, actor, now);
 }
 
 export function occasionInput(key: string, body: Dict, current: PromoOccasion | null, actor: Actor, now: string): PromoOccasion {
   const subject = occasionSubject(key);
-  const promotion = body.promotion === undefined ? current?.promotion || 'required' : body.promotion;
-  if (promotion !== 'required' && promotion !== 'not-needed') throw bad('promotion must be required or not-needed');
+  const promotion = body.promotion === undefined ? current?.promotion : body.promotion;
+  if (promotion !== undefined && promotion !== 'required' && promotion !== 'not-needed') throw bad('promotion must be required or not-needed');
   const reason = body.notNeededReason !== undefined ? text(body.notNeededReason, 'notNeededReason', 500) : current?.notNeededReason;
   if (promotion === 'not-needed' && !reason) throw bad('notNeededReason is required when promotion is not-needed');
   const next: PromoOccasion = {
@@ -527,7 +551,7 @@ export interface CoverageGap {
  * occasions from today on raise gaps; history is shown without alerts.
  */
 export function coverageGaps(
-  occasion: { date: string | null; promotion: 'required' | 'not-needed' },
+  occasion: { date: string | null; promotion: 'required' | 'not-needed'; leadDays?: number },
   units: PromoUnit[],
   today: string,
 ): CoverageGap[] {
@@ -554,11 +578,14 @@ export function coverageGaps(
   }
   const firstDate = live.map((unit) => unit.plannedDate).sort()[0];
   const lead = dayDiff(firstDate, occasion.date);
-  if (lead < PLAN_LEAD_DAYS) {
+  const leadDays = occasion.leadDays ?? PLAN_LEAD_DAYS;
+  if (lead < leadDays) {
     gaps.push({
       code: 'late-start',
       severity: lead < LATE_DANGER_DAYS ? 'danger' : 'warning',
-      message: `Promotion starts ${lead <= 0 ? 'on the day' : `${lead} day${lead === 1 ? '' : 's'} before`}; plan needs ${PLAN_LEAD_DAYS}+ days`,
+      message: lead < 0
+        ? `Promotion starts after the occasion; plan needs ${leadDays}+ days of lead time`
+        : `Promotion starts ${lead === 0 ? 'on the day' : `${lead} day${lead === 1 ? '' : 's'} before`}; plan needs ${leadDays}+ days`,
     });
   }
   const waiting = live.filter((unit) => unit.status === 'draft' && dayDiff(today, unit.plannedDate) <= APPROVAL_WARNING_DAYS);

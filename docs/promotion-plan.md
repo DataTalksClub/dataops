@@ -113,7 +113,7 @@ interface PromoOccasion {
   date?: string;               // standalone only, YYYY-MM-DD (Berlin)
   kind?: string;               // standalone only: launch | course | lightning-lesson | event | other
   cardId?: string;             // standalone only: related Card
-  promotion: 'required' | 'not-needed';
+  promotion?: 'required' | 'not-needed'; // explicit override of the plan default
   notNeededReason?: string;    // required when promotion = not-needed
   playbookId?: string;         // last playbook applied
   notes?: string;
@@ -128,6 +128,7 @@ interface PromoOccasion {
 interface PromoUnit {
   id: string;
   occasionKey: string;
+  covers?: string[];           // additional occasions served by this same unit
   channel: PromoChannel;
   title: string;               // the angle: "Main announcement", "Reminder"
   body?: string;               // the copy, or empty while only planned
@@ -145,7 +146,7 @@ interface PromoUnit {
   externalUrl?: string;        // published link for non-Typefully channels
   taskId?: string;             // linked DataOps Task
   notes?: string;              // working notes for the executor, never part of the approved copy
-  blockedBy?: string;          // what the unit waits on, e.g. "Orin: Q&A Luma link"; shown, not gating
+  blockedBy?: string;          // a dependency or supersession reason that keeps the unit out of the queue
   copiedFrom?: string;         // unit id this unit was copied from
   version: number; createdAt: string; updatedAt: string; createdBy: string; updatedBy: string;
 }
@@ -199,7 +200,7 @@ The UI shows one status per unit:
 | Status | Shown as | Meaning |
 |---|---|---|
 | `draft` | Draft, awaiting Alexey | Custom copy nobody has approved yet |
-| `approved` | Approved, queued | May be scheduled. This is the queue |
+| `approved` | Approved | Enters the queue when unblocked |
 | `rejected` | Rejected | Alexey said no. Never queued |
 | `scheduled` | Scheduled | Scheduled in Typefully or the channel's own tool |
 | `published` | Published | Happened |
@@ -208,7 +209,7 @@ Rules, enforced by the backend and not only by the UI:
 
 1. **Template and copy-bank units are approved on creation.** A unit whose
    `origin.type` is `template` or `copy-bank` (a `ref` is required) is created
-   `approved` with `approval.mode = auto`. It is in the queue at once. Units
+   `approved` with `approval.mode = auto`. Units
    created by applying a playbook have origin `template` with
    `ref = playbook:<id>#<step>` (or the step's `copyRef` as `copy-bank`).
 2. **Custom units start as drafts** and are not queued until approved.
@@ -232,8 +233,8 @@ Rules, enforced by the backend and not only by the UI:
    that still has a Typefully schedule is listed as a sync problem so Mira
    unschedules it.
 
-`GET /api/promotion/queue` returns the approved units that are not scheduled
-yet, ordered by planned date. This is what Mira's sync takes and schedules.
+`GET /api/promotion/queue` returns approved, unblocked units ordered by planned
+date. A blocked or superseded unit keeps its approval and leaves the queue.
 
 ## Coverage and gaps
 
@@ -243,13 +244,18 @@ Coverage is computed on read from the occasions in the window (default: from
 | Gap | Rule | Severity |
 |---|---|---|
 | `no-plan` | Upcoming occasion with no unit that is not rejected | danger |
-| `late-start` | The earliest non-rejected unit is planned less than 10 days before the occasion date | warning, or danger when under 3 days |
+| `late-start` | The earliest non-rejected unit is planned less than 10 days before the occasion date, or after the issue date for the Weekly newsletter | warning, or danger when under 3 days |
 | `awaiting-approval` | A draft is planned within the next 3 days | warning |
 | `rejected-but-scheduled` | A rejected unit still has a Typefully schedule | danger |
 
-An occasion marked `promotion = not-needed` (with a reason) has no gaps, so
-internal sessions do not raise alerts. Gaps apply to occasions whose date is
-today or later. Past occasions show their history without alerts.
+A unit counts toward coverage for its primary occasion and each key in
+`covers`. Overall totals and the queue count it once. The CLI sets the
+additional keys with `--covers KEY,KEY` on create or update.
+
+Podcast recordings with no active units default to `not-needed` and can opt
+in with `dataops promotion occasion KEY --required`. A `not-needed` occasion
+still shows a rejected unit with a live Typefully schedule. Coverage gaps
+apply from the current date onward.
 
 The gaps are shown in three places. A **Coverage gaps** alert sits at the top
 of the section, the occasion row is highlighted, and the sidebar item carries a
@@ -277,7 +283,7 @@ writes). Approve and reject also need an owner (rule 3).
 | Method and path | Purpose |
 |---|---|
 | `GET /api/promotion/plan?from&to` | Occasions in the window with units, coverage gaps, counts by status |
-| `GET /api/promotion/queue` | Approved units waiting to be scheduled |
+| `GET /api/promotion/queue` | Approved, unblocked units waiting to be scheduled |
 | `GET /api/promotion/channels` | The channel vocabulary |
 | `GET /api/promotion/units?occasion&status&channel&from&to` | Units by filter |
 | `PUT /api/promotion/occasions/{key}` | Create or update an occasion record (standalone or card metadata) |
@@ -291,7 +297,7 @@ writes). Approve and reject also need an owner (rule 3).
 | `POST /api/promotion/units/{id}/reject` | Owner: reject (`{version, note?}`) |
 | `POST /api/promotion/units/{id}/sync` | Record Typefully ids and status (`{typefully, status?, externalUrl?}`) |
 | `POST /api/promotion/units/copy` | Copy units to another occasion |
-| `POST /api/promotion/import` | Bulk-create occasions and units from an inventory (`dryRun` supported) |
+| `POST /api/promotion/import` | Bulk-create occasions and units, including Typefully schedule timestamps. `dryRun` returns a row-by-row preview |
 | `GET/PUT/DELETE /api/promotion/playbooks[/{id}]` | Manage playbooks |
 
 ### Typefully sync

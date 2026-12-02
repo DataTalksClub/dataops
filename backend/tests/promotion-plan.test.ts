@@ -18,6 +18,7 @@ describe('Promotion plan', () => {
       Item: {
         PK: `CARD#${id}`, SK: `CARD#${id}`, id, version: 1, title: `Card ${id}`, status, stage: 'preparation',
         anchorDate, taskCount: 0, openTaskCount: 0, templateId, templateVersion: 1,
+        ...(templateId === 'tpl-podcast' ? { eventTime: { status: 'confirmed', startIso: `${anchorDate}T10:00:00Z` } } : {}),
         templateDefinitionSnapshot: { taskRefs: [] }, selectedOptionalGroups: [],
         createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
       },
@@ -28,7 +29,10 @@ describe('Promotion plan', () => {
     process.env.SKIP_AUTH = 'true';
     client = await getClient(await startLocal());
     await createTables(client);
-    for (const [id, type, name] of [['tpl-webinar', 'webinar', 'Webinar'], ['tpl-ll', 'maven-ll', 'Maven Lightning Lesson'], ['tpl-cohort', 'maven-cohort', 'Maven Buildcamp Cohort']]) {
+    for (const [id, type, name] of [
+      ['tpl-webinar', 'webinar', 'Webinar'], ['tpl-ll', 'maven-ll', 'Maven Lightning Lesson'],
+      ['tpl-cohort', 'maven-cohort', 'Maven Buildcamp Cohort'], ['tpl-podcast', 'podcast', 'Podcast'],
+    ]) {
       await client.send(new PutCommand({
         TableName: TABLE_TEMPLATES,
         Item: { PK: `TEMPLATE#${id}`, SK: `TEMPLATE#${id}`, id, type, name, version: 1, taskDefinitions: [] },
@@ -39,6 +43,7 @@ describe('Promotion plan', () => {
     await putCard('webinar-ok', 'tpl-webinar', addDays(today, 30));
     await putCard('webinar-internal', 'tpl-webinar', addDays(today, 6));
     await putCard('cohort', 'tpl-cohort', addDays(today, 40));
+    await putCard('podcast', 'tpl-podcast', addDays(today, 20));
     await putCard('webinar-parked', 'tpl-webinar', addDays(today, 8), 'parked');
     await client.send(new PutCommand({
       TableName: TABLE_USERS,
@@ -163,12 +168,47 @@ describe('Promotion plan', () => {
     const created = (await unit({ origin: { type: 'template', ref: 'playbook:x#notes' }, notes: 'Needs the Luma link', blockedBy: 'Orin: Luma link' })).body.unit as PromoUnit;
     assert.equal(created.status, 'approved');
     assert.equal(created.blockedBy, 'Orin: Luma link');
+    assert.ok(!(await call('GET', '/queue')).body.units.some((item: PromoUnit) => item.id === created.id));
     const unblocked = await call('PATCH', `/units/${created.id}`, { version: created.version, blockedBy: null, notes: 'Link added' });
     assert.equal(unblocked.body.unit.status, 'approved', 'notes are not copy: the approval stays');
     assert.equal(unblocked.body.unit.blockedBy, undefined);
+    assert.ok((await call('GET', '/queue')).body.units.some((item: PromoUnit) => item.id === created.id));
     const listed = await call('GET', '/units', undefined, { occasion: 'card:webinar-ok', status: 'approved' });
     assert.ok(listed.body.units.some((item: PromoUnit) => item.id === created.id));
     assert.ok(listed.body.units.every((item: PromoUnit) => item.occasionKey === 'card:webinar-ok' && item.status === 'approved'));
+  });
+
+  it('links one unit to several occasions without duplicating queue entries or plan totals', async () => {
+    const before = (await call('GET', '/plan')).body;
+    assert.equal((await unit({ covers: ['card:missing'] })).status, 404);
+    const linked = await unit({
+      covers: ['card:webinar-ok', 'card:cohort', 'card:cohort'],
+      origin: { type: 'template', ref: 'multi-occasion' },
+    });
+    assert.equal(linked.status, 201);
+    const { id, version, covers } = linked.body.unit;
+    assert.deepEqual(covers, ['card:cohort']);
+    const plan = (await call('GET', '/plan')).body;
+    assert.equal(plan.totals.units, before.totals.units + 1);
+    assert.equal(plan.totals.approved, before.totals.approved + 1);
+    const cohort = plan.occasions.find((item: { key: string }) => item.key === 'card:cohort');
+    assert.deepEqual(cohort.gaps, []);
+    assert.deepEqual(cohort.units.map((item: PromoUnit) => item.id), [id]);
+    assert.equal((await call('GET', '/units', undefined, { occasion: 'card:cohort' })).body.units[0].id, id);
+    assert.equal((await call('GET', '/queue')).body.units.filter((item: PromoUnit) => item.id === id).length, 1);
+    const cleared = await call('PATCH', `/units/${id}`, { version, covers: [] });
+    assert.equal(cleared.status, 200);
+    assert.equal(cleared.body.unit.covers, undefined);
+  });
+
+  it('defaults unplanned podcasts out of coverage and honors an explicit opt-in', async () => {
+    const podcast = async () => (await call('GET', '/plan')).body.occasions.find((item: { key: string }) => item.key === 'card:podcast');
+    assert.equal((await podcast()).promotion, 'not-needed');
+    assert.deepEqual((await podcast()).gaps, []);
+    assert.equal((await call('PUT', '/occasions/card%3Apodcast', { notes: 'Recorded separately' })).status, 201);
+    assert.equal((await podcast()).promotion, 'not-needed');
+    assert.equal((await call('PUT', '/occasions/card%3Apodcast', { promotion: 'required' })).status, 200);
+    assert.deepEqual((await podcast()).gaps.map((gap: { code: string }) => gap.code), ['no-plan']);
   });
 
   it('records a publication that skipped approval, flagged', async () => {
@@ -227,8 +267,9 @@ describe('Promotion plan', () => {
       occasions: [{ ref: 'launch-1', title: 'Course launch', date: addDays(today, 15), kind: 'launch' }],
       units: [
         { occasionRef: 'launch-1', channel: 'alexey-x', title: 'Launch post', plannedDate: addDays(today, -1), status: 'published', typefully: { draftId: 'tf-imp-1', postId: 'p-9' } },
-        { occasionRef: 'launch-1', channel: 'maven-broadcast', title: 'Broadcast', plannedDate: addDays(today, 3) },
-        { occasionKey: 'card:cohort', channel: 'dtc-slack', title: 'Slack', plannedDate: addDays(today, 30), status: 'scheduled' },
+        { occasionRef: 'launch-1', channel: 'maven-broadcast', title: 'Broadcast', plannedDate: addDays(today, 3), typefully: { scheduledAt: '2026-12-10T09:00:00Z' } },
+        { occasionKey: 'card:cohort', channel: 'alexey-social', title: 'Roundup', plannedDate: addDays(today, 30), status: 'scheduled',
+          scheduledAt: '2026-12-10T10:00:00Z', covers: ['card:webinar-ok'], typefully: { draftId: 'tf-imp-2', socialSetId: '188312' } },
       ],
     };
     const bad = await call('POST', '/import', { ...inventory, units: [...inventory.units, { occasionKey: 'card:nope', channel: 'x', title: 'a', plannedDate: today }] });
@@ -237,6 +278,10 @@ describe('Promotion plan', () => {
     const dry = await call('POST', '/import', { ...inventory, dryRun: true });
     assert.equal(dry.status, 200);
     assert.equal(dry.body.units, 3);
+    assert.equal(dry.body.preview.occasions[0].action, 'create');
+    assert.deepEqual(dry.body.preview.units.map((row: { status: string }) => row.status), ['published', 'draft', 'scheduled']);
+    assert.equal(dry.body.preview.units[2].typefully.scheduledAt, '2026-12-10T10:00:00Z');
+    assert.ok(!(await call('GET', '/units')).body.units.some((item: PromoUnit) => item.typefully?.draftId === 'tf-imp-2'));
     const done = await call('POST', '/import', inventory);
     assert.equal(done.status, 201);
     const key = done.body.occasionKeys['launch-1'];
@@ -249,6 +294,12 @@ describe('Promotion plan', () => {
     const published = launch.units.find((item: PromoUnit) => item.status === 'published');
     assert.equal(published.approval.mode, 'imported');
     assert.equal(published.typefully.postId, 'p-9');
+    assert.equal(launch.units.find((item: PromoUnit) => item.status === 'draft').typefully.scheduledAt, '2026-12-10T09:00:00Z');
+    const scheduled = (await call('GET', '/units', undefined, { occasion: 'card:webinar-ok', status: 'scheduled' })).body.units[0];
+    assert.equal(scheduled.version, 1);
+    assert.equal(scheduled.typefully.draftId, 'tf-imp-2');
+    assert.equal(scheduled.typefully.socialSetId, '188312');
+    assert.equal(scheduled.typefully.scheduledAt, '2026-12-10T10:00:00Z');
     const again = await call('POST', '/import', inventory);
     assert.equal(again.status, 400, 'the same Typefully draft is not imported twice');
   });
@@ -257,5 +308,14 @@ describe('Promotion plan', () => {
     assert.deepEqual(coverageGaps({ date: addDays(today, -1), promotion: 'required' }, [], today), []);
     const rejected = { status: 'rejected', plannedDate: addDays(today, -5) } as PromoUnit;
     assert.deepEqual(coverageGaps({ date: addDays(today, 5), promotion: 'required' }, [rejected], today).map((gap) => gap.code), ['no-plan']);
+  });
+
+  it('accepts a same-day weekly newsletter plan and keeps other coverage checks', () => {
+    const occasion = { date: today, promotion: 'required' as const, leadDays: 0 };
+    const scheduled = { status: 'scheduled', plannedDate: today } as PromoUnit;
+    assert.deepEqual(coverageGaps(occasion, [scheduled], today), []);
+    assert.deepEqual(coverageGaps(occasion, [], today).map((gap) => gap.code), ['no-plan']);
+    assert.deepEqual(coverageGaps(occasion, [{ ...scheduled, plannedDate: addDays(today, 1) }], today).map((gap) => gap.code), ['late-start']);
+    assert.deepEqual(coverageGaps(occasion, [{ ...scheduled, status: 'draft' }], today).map((gap) => gap.code), ['awaiting-approval']);
   });
 });
