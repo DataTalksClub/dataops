@@ -556,13 +556,19 @@ dataops plans goals add <plan> --version N --ref REF --title T --metric KEY --sc
 dataops tasks create --description "Refresh the free courses page" \
   --subject-type plan --subject-id <plan> --comment "Brief, done criteria, keyword, target URL"
 dataops tasks list --subject-type plan --subject-id <plan>
+dataops metrics overview --weeks 26               # the Metrics page: latest, change, target, feed status
 dataops metrics keys                              # the metric vocabulary
 dataops metrics push --file snapshots.json        # {"snapshots": [...]}, 1 to 40, atomic
 dataops metrics list --metric gsc_nonbrand_clicks --from 2026-11-01
 ```
 
-A target is set on a plan goal, not on the metric. Series with source
-`dataops` (Academy visits, newsletter clicks) are derived and cannot be pushed.
+A target is set on a plan goal, not on the metric: the overview shows the
+target of the active plan goal on the same series (one active goal per series).
+Series with source `dataops` (Academy visits and signups, newsletter clicks,
+sponsor inquiries) are derived and cannot be pushed. `aeo_named` is a share
+(0 to 1) with scope `panel:<panel>:<engine>`, for example `panel:academy:chatgpt`;
+watched Google queries are `gsc_avg_position` and `gsc_clicks` with scope
+`query:<query>`.
 Backlinks, domain rating and tracked sites live in bots-management, not here.
 
 ## What is on my plate

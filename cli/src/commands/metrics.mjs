@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { UsageError } from "../errors.mjs";
 import { apiFor } from "../session.mjs";
-import { required } from "../format.mjs";
+import { integer, required, table } from "../format.mjs";
 
-export const summary = "Weekly metric snapshots: push, list and the metric vocabulary";
+export const summary = "Weekly metric snapshots: overview, push, list and the metric vocabulary";
 export const help = `dataops metrics - weekly metric series
 
+  overview [--weeks N]                      every adopted metric: latest, change, plan-goal target, feed status
   keys
   push --metric KEY --scope S --source SRC --period YYYY-Www --value N
       [--unit UNIT --note TEXT --observed-at ISO --evidence-url URL --provider P
@@ -13,8 +14,9 @@ export const help = `dataops metrics - weekly metric series
   push --file PATH [--replace --dry-run]     PATH holds { "snapshots": [...] }, 1 to 40, atomic
   list [--metric KEY --scope S --source SRC --metric-version V --from DATE --to DATE]
 
-Series with source "dataops" (academy_visits, newsletter_clicks) are derived on
-read and cannot be pushed. Targets are plan goals: dataops plans goals.
+Series with source "dataops" (academy_visits, academy_signups, newsletter_clicks,
+sponsor_inquiries) are derived on read and cannot be pushed. aeo_named is a share
+(0 to 1) with scope panel:<panel>:<engine>, e.g. panel:academy:chatgpt. Targets are plan goals: dataops plans goals.
 All commands accept --json.
 `;
 const root = "/api/metrics";
@@ -82,4 +84,57 @@ export async function push(a, io) {
   );
 }
 
-export const commands = { keys, list, push };
+const fmt = (value, unit) =>
+  value === null || value === undefined
+    ? "-"
+    : unit === "share"
+      ? `${Math.round(value * 1000) / 10}%`
+      : String(Math.round(value * 100) / 100);
+const signed = (value, unit) => (value === null || value === undefined ? "" : `${value > 0 ? "+" : ""}${fmt(value, unit)}`);
+
+/** Print the overview: one table per area, then the AI-visibility grid and watched queries. */
+export function printOverview(io, o) {
+  io.print(`Metrics ${o.week} · ${o.weeks} weeks ${o.from} to ${o.to}`);
+  for (const area of o.areas) {
+    io.print("");
+    io.print(area.label);
+    table(io, area.metrics, [
+      ["Metric", (m) => `${m.headline ? "* " : ""}${m.label}`],
+      ["Latest", (m) => (m.latest ? `${fmt(m.latest.value, m.unit)} (${m.latest.period})` : "-")],
+      ["Change", (m) => [signed(m.delta, m.unit), m.deltaPct === null ? "" : `${m.deltaPct > 0 ? "+" : ""}${m.deltaPct}%`].filter(Boolean).join(" ")],
+      ["Target", (m) => (m.target ? `${fmt(m.target.value, m.unit)} by ${m.target.date} (${m.target.planId})` : "-")],
+      ["Feed", (m) => `${m.feed.kind} · ${m.feed.owner}`],
+      ["Status", (m) => m.status],
+    ]);
+  }
+  const grid = o.tables.aiVisibility;
+  io.print("");
+  io.print(`${grid.label} (${grid.status})`);
+  table(io, grid.rows, [
+    ["Panel", (r) => r.label],
+    ...grid.engines.map((e, i) => [e.label, (r) => `${fmt(r.cells[i].value, "share")} ${signed(r.cells[i].delta, "share")}`.trim()]),
+  ]);
+  const queries = o.tables.watchedQueries;
+  io.print("");
+  io.print(`${queries.label} (${queries.status})`);
+  table(io, queries.rows, [
+    ["Query", (r) => r.query],
+    ["Position", (r) => (r.position ? `${fmt(r.position.value)} ${signed(r.position.delta)}`.trim() : "-")],
+    ["Clicks", (r) => (r.clicks ? `${fmt(r.clicks.value)} ${signed(r.clicks.delta)}`.trim() : "-")],
+    ["Week", (r) => r.period || "-"],
+  ], "No watched queries pushed yet.");
+  const notes = o.areas.flatMap((a) => a.metrics).filter((m) => m.statusReason);
+  if (notes.length) {
+    io.print("");
+    for (const m of notes) io.print(`${m.label}: ${m.statusReason}`);
+  }
+}
+
+export async function overview(a, io) {
+  const weeks = integer(a.weeks, "weeks");
+  const result = await apiFor(a).get(`${root}/overview`, { query: weeks ? { weeks } : {} });
+  if (!a.json) printOverview(io, result);
+  return result;
+}
+
+export const commands = { overview, keys, list, push };
