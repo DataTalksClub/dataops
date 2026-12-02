@@ -45,7 +45,7 @@
 
 - Keyboard access:
   All controls, cards with click handlers, rows with actions, custom selects,
-  drawer toggles, notification popovers, and panels must be keyboard reachable.
+  drawer toggles, popovers, and panels must be keyboard reachable.
 - Focus:
   Use visible `:focus-visible` rings based on `--do-focus-ring`. Never remove
   outlines without replacement.

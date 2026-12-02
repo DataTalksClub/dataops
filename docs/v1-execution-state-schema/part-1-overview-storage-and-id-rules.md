@@ -14,7 +14,6 @@ This schema is for runtime state:
 - tasks
 - workflow cards
 - reminders
-- notifications
 - runtime template instances
 - file metadata
 - operator identity
@@ -65,7 +64,7 @@ Store in DynamoDB:
 - workflow cards
 - instantiated template metadata
 - recurring task configs
-- reminders and notifications
+- reminders
 - file and artifact metadata
 - audit events
 
@@ -101,7 +100,6 @@ Environment variables:
 - `DATAOPS_USERS_TABLE`
 - `DATAOPS_FILES_TABLE`
 - `DATAOPS_ARTIFACTS_TABLE`
-- `DATAOPS_NOTIFICATIONS_TABLE`
 - `DATAOPS_SESSIONS_TABLE`
 - `DATAOPS_AUDIT_EVENTS_TABLE`
 
@@ -115,7 +113,6 @@ the live `dataops-v1-` tables:
 - `dataops-v1-files`
 - `dataops-v1-artifacts`
 - `dataops-v1-audit-events`
-- `dataops-v1-notifications`
 - `dataops-v1-sessions`
 
 Current implementation reads these environment variables in `backend/` and

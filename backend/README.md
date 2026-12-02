@@ -1,7 +1,7 @@
 # DataOps Backend
 
 Single TypeScript backend for DataTalks.Club operations: tasks, workflow
-cards, recurring work, notifications, files, artifacts, docs content API,
+cards, recurring work, files, artifacts, docs content API,
 search, and portal/auth. There is no built-in assistant; external assistants
 use the same work API as the UI.
 

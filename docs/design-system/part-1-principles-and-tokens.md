@@ -32,7 +32,7 @@ Primary inputs:
 - `frontend/DESIGN.md` for the Notion-like, one-page-at-a-time workspace model.
 - `docs/local-development.md` for local development and verification commands.
 - `frontend/` for the current DataOps docs portal, Operations Home, task and
-  card panels, notifications, document editing, create flow, and dark mode.
+  card panels, document editing, create flow, and dark mode.
 - `work-engine/src/pages/index.html` and `work-engine/src/public/app.js` for
   sign-in, dashboard, task tables, card cards, filters, recurring work,
   notifications, templates, proof links, and follow-up controls.
@@ -225,7 +225,7 @@ Usage rules:
 | --- | --- | --- |
 | `--do-z-base` | `0` | Page content. |
 | `--do-z-sticky` | `10` | Sticky toolbar or mobile top bar. |
-| `--do-z-popover` | `30` | Custom select menu, doc menu, notification dropdown. |
+| `--do-z-popover` | `30` | Custom select menu, doc menu. |
 | `--do-z-panel` | `40` | Task/workflow side panel, assistant review panel. |
 | `--do-z-drawer` | `50` | Mobile sidebar drawer. |
 | `--do-z-modal` | `60` | Modal dialog and scrim. |
@@ -247,7 +247,7 @@ Layer rules:
 | `--do-bp-wide` | `1100px` | Multi-column operational lanes and reserved side panels. |
 | `--do-width-sidebar` | `292px` | Default desktop workspace sidebar. |
 | `--do-width-sidebar-rail` | `44px` | Collapsed sidebar rail. |
-| `--do-width-panel` | `360px` | Task, workflow, notification, and assistant side panels. |
+| `--do-width-panel` | `360px` | Task, workflow, and assistant side panels. |
 | `--do-width-content` | `760px` | Document/editor readable width. |
 | `--do-width-ops` | `1120px` | Operational dashboard max width. |
 

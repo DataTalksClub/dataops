@@ -53,7 +53,7 @@ The deployed stack is still the protected Python docs/full-app Lambda:
   Secrets Manager access.
 - `lambda-functions/template.full.yaml` declares the DataOps execution tables.
   It covers task/card/template/user state, file metadata, artifact metadata,
-  notifications, and sessions.
+  and sessions.
 - Durable execution tables have point-in-time recovery and retain policies.
 - `lambda-functions/template.full.yaml` defines `WorkEngineFunction` as a
   private Node.js Lambda without a Function URL.
@@ -114,7 +114,7 @@ The public portal is a relying party for the shared Cognito service at
 token against the issuer JWKS, maps the verified email to exactly one enabled
 DataOps user, and stores an opaque bounded session in DynamoDB. Browser work
 calls use the HTTP-only same-origin cookie and `/api/me` returns the real local
-user used by role checks, assignments, notifications, and audit fields.
+user used by role checks, assignments, and audit fields.
 
 The historical password form and password-derived cookie are not production
 authentication paths. Existing bearer sessions and route-specific credentials
@@ -132,7 +132,6 @@ Execution data belongs in DynamoDB, not Markdown:
 - workflow cards
 - workflow/runtime templates
 - recurring configs
-- notifications
 - file metadata
 - artifact metadata
 - reminders and follow-up state
@@ -157,7 +156,6 @@ The current work-engine code expects these logical entities:
 - users
 - files metadata
 - artifact metadata
-- notifications
 - sessions
 - audit events
 
@@ -181,7 +179,7 @@ auth model and local tests. It is not the shared production portal session
 source in V1. Production browser sessions are owned by the Python portal. The
 sessions table is tagged as `SessionState` and intentionally does not get the
 same point-in-time recovery requirement as durable execution-state tables such
-as tasks, cards, templates, users, files, and notifications.
+as tasks, cards, templates, users, and files.
 
 `DataOpsArtifactsTable` is durable execution state for artifact metadata only.
 It receives point-in-time recovery and retain policies, and `WorkEngineFunction`
@@ -219,7 +217,6 @@ cards.jsonl
 templates.jsonl
 recurring_configs.jsonl
 files.jsonl
-notifications.jsonl
 artifacts.jsonl
 audit_events.jsonl
 ```

@@ -17,7 +17,6 @@ The schema must support:
 - active cards
 - cards by stage
 - recurring configs due soon
-- unread or due notifications
 - task-linked file/artifact metadata
 - template instantiation by template ID
 - export of every durable entity type
@@ -42,7 +41,6 @@ Postgres tables can map almost directly from the application entities:
 - `templates`
 - `recurring_configs`
 - `files`
-- `notifications`
 - `artifacts`
 - `audit_events`
 

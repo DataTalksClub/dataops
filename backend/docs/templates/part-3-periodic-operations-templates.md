@@ -31,7 +31,7 @@ Runtime notes:
 - The canonical executable template is `content/tasks/templates/tax-report.md` and `work-engine/scripts/seed-templates.ts`.
 - The runtime template keeps 9 stable task refs by splitting Finom and Revolut statement export into separate required-file tasks.
 - Required runtime proof is not stored in Git: month-specific report link, Finom statement file, Revolut statement file, tax ZIP file, accountant upload/share link, and accountant email thread are captured on the generated workflow.
-- Waiting work uses status `waiting` with `waitingFor`, `followUpAt`, and a comment; due follow-ups appear through existing `follow-up-due` notifications.
+- Waiting work uses status `waiting` with `waitingFor`, `followUpAt`, and a comment; due follow-ups return to the Queue.
 - The final cleanup task moves the card to `done` only after proof gates and unresolved waiting follow-ups are clear.
 
 Tasks (9):

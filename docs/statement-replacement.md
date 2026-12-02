@@ -6,7 +6,7 @@ wallet/currency and calendar month. Account identifiers are fingerprinted from
 printed IBAN or account number; a bank name and currency alone do not identify an
 account. Sources without a stable account identifier are retained for review and
 cannot activate another monthly statement. Email intake reports that review in
-its existing issues and finance notification, including recognized tabular bank
+its existing issues, including recognized tabular bank
 sources; those sources are not drafted as invoices. Distinct actual accounts that would collide
 with existing reconciliation operation or balance keys receive an explicit 409
 before activation; their existing selections remain unchanged until those keys

@@ -1,6 +1,6 @@
 > Part 3 of 4 of the [V1 Execution State Schema](../v1-execution-state-schema.md):
-> the supporting-entity tables (users, files, artifacts, notifications,
-> sessions, and audit events). [Part 1](part-1-overview-storage-and-id-rules.md)
+> the supporting-entity tables (users, files, artifacts, sessions, and audit
+> events). [Part 1](part-1-overview-storage-and-id-rules.md)
 > covers the overview, storage boundary, table ownership, and ID rules;
 > [Part 2](part-2-work-entity-tables.md) covers the work-entity tables; [Part 4](part-4-query-migration-and-checklist.md) closes the reference.
 
@@ -91,28 +91,6 @@ status, and type. Dedicated GSIs can be added when production access patterns
 and volume require them.
 
 `status=approved` is the only status that satisfies an artifact proof gate.
-
-## Notifications Table
-
-Notifications cover operator reminders, follow-ups, alerts, and UI inbox items.
-
-Application fields:
-
-- `notification_id`
-- `message`
-- `user_id`
-- `task_id`
-- `card_id`
-- `template_id`
-- `due_at`
-- `dismissed`
-- `created_at`
-- later: `dismissed_at`
-
-Recommended future indexes:
-
-- user/dismissed/due lookup for inbox
-- due notifications for scheduled reminders
 
 ## Sessions Table
 

@@ -70,7 +70,7 @@ Usage rules:
 - Operational page headings should be compact and leave work visible above the
   fold.
 - The desktop toolbar contains global controls such as help, account,
-  notifications, and contextual view toggles.
+  and contextual view toggles.
 - Save, discard, and mutation state live in the form or editor that owns the
   mutation, not in the global toolbar.
 - Disabled toolbar actions should remain visible only when they explain state;
@@ -297,16 +297,16 @@ Usage rules:
   close, return focus, and scroll lock where content behind remains visible.
 - Drawers are modal on mobile. Side panels may be non-modal on wide desktop if
   they reserve space and do not cover primary content.
-- Notification dropdowns and custom selects use popover behavior and must close
+- Custom selects use popover behavior and must close
   when focus leaves or Escape is pressed.
 
 Current mapping:
 
 - Portal: `#confirm-modal`, `#diff-modal`, `#lint-modal`,
   `#git-commit-modal`, `.quick-form-overlay`, `.quick-nav-panel`,
-  `.undo-toast`, `.editor-inline-status`, `.changes-status`, `.task-panel`, `.work-bell-panel`,
+  `.undo-toast`, `.editor-inline-status`, `.changes-status`, `.task-panel`,
   `.doc-menu-popover`, `.custom-select-menu`.
-- Work-engine: notification dropdown, notification page, error banners,
+- Work-engine: error banners,
   `confirm()` for deletion, empty state actions.
 
 ## Current Surface Mapping
@@ -322,7 +322,6 @@ Current mapping:
 | Operations Home | `renderOperationsHome`, `.operations-home`, `.ops-lane` | `do-ops-dashboard`, `do-task-row`, `do-workflow-card`, `do-reminder-chip`. |
 | Task detail | `#task-panel`, `renderTaskPanel` | `do-side-panel`, `do-task-detail-panel`, `do-proof-control`, `do-follow-up-control`. |
 | Workflow detail | `#card-panel`, `renderCardPanel` | `do-workflow-detail-panel`, `do-progress-bar`, `do-stage-badge`, `do-card-link-row`. |
-| Notifications | `#work-bell-button`, `.work-bell-panel` | `do-popover`, `do-notification-row`, `do-badge`. |
 | Modals and toasts | lint, diff, confirm, git commit, quick nav, undo/error toasts | `do-dialog`, `do-toast`, `do-popover`. |
 | Dark mode | `body.dark` token overrides | Canonical dark `--do-*` aliases. |
 
@@ -346,7 +345,6 @@ Portal drift to address:
 | Task route | `renderTasks`, `.task-toolbar`, `.filter-bar`, `.form-section`, task table | `do-filter-group`, `do-task-row`, `do-table`, `do-field-group`. |
 | Card route | `renderCards`, `.card-card`, `renderCardDetail` | `do-workflow-card`, `do-workflow-detail-panel`, `do-card-link-row`. |
 | Recurring route | `renderRecurring`, generation forms, responsive table | `do-field-group`, `do-table`, `do-reminder-chip`. |
-| Notifications | notification dropdown and `renderNotifications` | `do-popover`, `do-notification-row`, `do-empty-state`. |
 | Templates | `renderTemplates`, `.template-card`, `.template-editor` | `do-template-card`, `do-field-group`, `do-task-definition-row`. |
 | Proof and follow-up | required link inputs, waiting badges, follow-up actions | `do-proof-control`, `do-follow-up-control`, `do-status-badge`. |
 

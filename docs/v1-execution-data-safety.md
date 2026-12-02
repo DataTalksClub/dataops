@@ -174,10 +174,9 @@ files.jsonl
 artifacts.jsonl
 audit_events.jsonl
 intake_items.jsonl
-notifications.jsonl
 ```
 
-All 14 JSONL files are required, including when they are empty. The manifest's
+All 13 JSONL files are required, including when they are empty. The manifest's
 `omitted_entities` list describes intentionally excluded categories such as live
 sessions and binary payloads; it is not a way to omit implemented entity files.
 
@@ -312,7 +311,6 @@ Relationship checks:
 - every artifact `task_id`, `card_id`, and `file_id` references an entity
   from the same export or is empty
 - every audit event `actor_id` references an exported entity or is empty
-- every notification relation references an exported entity or is empty
 
 ## Dry-Run Import
 
@@ -345,7 +343,6 @@ The export structure should map cleanly to relational tables:
 - `artifacts.jsonl` to `artifacts`
 - `audit_events.jsonl` to `audit_events`
 - `intake_items.jsonl` to `intake_items`
-- `notifications.jsonl` to `notifications`
 
 The export shouldn't require DynamoDB to read it. A migration script should be
 able to read the archive from disk or S3 and write to Postgres.
@@ -370,7 +367,6 @@ Minimum smoke checks:
 - open a workflow card
 - instantiate a template
 - generate recurring tasks
-- list due notifications
 - list files for a task
 - export again
 

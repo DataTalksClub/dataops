@@ -44,7 +44,6 @@ Store in DynamoDB:
 - runtime workflow cards
 - task instances and follow-up state
 - recurring configs
-- notifications/reminders
 - file and artifact metadata
 - append-only audit events
 
@@ -67,7 +66,6 @@ Required stable IDs:
 - `template_id`
 - `card_id`
 - `task_id`
-- `notification_id`
 - `file_id`
 - `artifact_id`
 - `audit_event_id`
@@ -216,8 +214,7 @@ Fields:
 - `updated_at`
 
 `waiting` tasks require `waiting_for` and `follow_up_at`. They remain active
-and should drive `follow-up-due` notifications when the follow-up timestamp is
-due.
+and return to the Queue when the follow-up timestamp is due.
 
 ## Proof Requirement
 
@@ -242,35 +239,6 @@ Completion semantics:
 - `proof_requirement.type=external-status` requires `external_status`.
 
 A task with missing required proof is not valid in `done` state.
-
-## Reminders And Notifications
-
-V1 uses the existing notification entity for reminders and inbox items.
-
-Types:
-
-- `task-due`
-- `task-overdue`
-- `follow-up-due`
-- `missing-evidence`
-- `recurring-due`
-- `stage-change`
-- `automation-failure`
-
-Fields:
-
-- `notification_id`
-- `notification_type`
-- `message`
-- `user_id`
-- `task_id`
-- `card_id`
-- `template_id`
-- `due_at`
-- `dismissed`
-- `created_at`
-
-`follow-up-due` notifications require `task_id` and `due_at`.
 
 ## Artifact References
 
@@ -362,6 +330,6 @@ Every durable workflow entity must export with:
 - omitted entity markers for entities that are not implemented yet
 
 The V1 portable export includes `templates.jsonl`, `cards.jsonl`,
-`tasks.jsonl`, `notifications.jsonl`, `files.jsonl`, `artifacts.jsonl`, and
+`tasks.jsonl`, `files.jsonl`, `artifacts.jsonl`, and
 `audit_events.jsonl`. Omitted entity markers are
 reserved for durable entities that are not implemented yet.

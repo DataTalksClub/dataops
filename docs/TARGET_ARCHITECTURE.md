@@ -58,7 +58,7 @@ flowchart TB
   subgraph Backend[Portal backend — single TypeScript Lambda]
     Docs[docs domain<br/>content API · S3 knowledge store · SOP engine · search]
     Work[work domain<br/>tasks · cards · templates · recurring · artifacts · files]
-    Plat[platform<br/>auth · notifications · cron · http · db · secrets]
+    Plat[platform<br/>auth · cron · http · db · secrets]
   end
 
   Backend --> Frontend[Static vanilla-JS shell]
@@ -78,7 +78,7 @@ Unchanged from today:
   through immutable S3 manifests and a conditional publication pointer. The Lambda
   caches text by revision; assets are fetched lazily. GitHub is a daily mirror.
 - **DynamoDB holds execution state** (tasks, cards, templates, recurring,
-  artifacts, files, sessions, notifications).
+  artifacts, files, sessions).
 - **The frontend stays static vanilla JS**, served by the backend. No framework.
 - **Runtime secrets live in AWS Secrets Manager**, not GitHub Actions secrets.
 - **Deploy is SAM/CloudFormation via GitHub Actions OIDC.**
@@ -95,7 +95,7 @@ backend/                 # single TS Lambda app  ←  work-engine/ + lambda-func
   src/
     docs/                #   content API, S3 knowledge store, SOP parse/lint, search wiring
     work/                #   tasks, cards, templates, recurring, artifacts, files
-    platform/            #   auth, sessions, notifications, cron, http, db, secrets
+    platform/            #   auth, sessions, cron, http, db, secrets
     router.ts  handler.ts
   scripts/               # seed, export, migration, + sop CLI (Node; replaces scripts/*.py)
   tests/   e2e/          # node:test + Playwright

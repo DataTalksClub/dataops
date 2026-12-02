@@ -38,7 +38,6 @@ Before any restore, make sure both layers are active:
    - `<stack>-artifacts`
    - `<stack>-audit-events`
    - `<stack>-intake`
-   - `<stack>-notifications`
 
    This protects against accidental deletes and bad updates. Ephemeral session
    state is excluded. Separately governed sponsor-CRM, calendar,
@@ -72,7 +71,6 @@ Repeat for each durable execution table:
 - `<stack>-artifacts`
 - `<stack>-audit-events`
 - `<stack>-intake`
-- `<stack>-notifications`
 
 Tag or name backups with the environment, date, and reason.
 
@@ -109,10 +107,9 @@ files.jsonl
 artifacts.jsonl
 audit_events.jsonl
 intake_items.jsonl
-notifications.jsonl
 ```
 
-All 14 JSONL families are required even when a snapshot contains zero records,
+All 13 JSONL families are required even when a snapshot contains zero records,
 so an empty JSONL file is valid. Password hashes and session tokens are redacted.
 The portable export excludes file and artifact binaries; it contains metadata
 only.
@@ -257,7 +254,6 @@ Run this sequence end-to-end before production data becomes critical:
 - Open a workflow card (`GET /api/cards/:id`)
 - Instantiate a workflow template
 - Generate recurring tasks
-- List due notifications (`GET /api/notifications`)
 - List files for a task (`GET /api/files?taskId=<id>`)
 - Export again and compare counts
 

@@ -11,9 +11,6 @@
 The default landing page:
 - Shows all active cards on the left
 - Shows all tasks assigned to the current user on the right
-- Notifications appear above the task list (e.g., "Newsletter card auto-created for Mar 15", "Tax Report card auto-created for February")
-  - Generated when automatic triggers create cards
-  - Dismissible by the user
 - "Assigned to me" filter is on by default - can be toggled off to see everything
 - Tasks ordered by date, with filtering by card, template, tag, etc.
 
@@ -117,8 +114,6 @@ Trello cards have an attachments array. Non-image attachments (non-Trello URLs) 
 Templates with `triggerType: "automatic"` have cards created automatically on a schedule. The `triggerSchedule` (cron expression) defines when to create cards, and `triggerLeadDays` defines how many days before the anchor date the card should be created.
 
 Implementation: AWS EventBridge Scheduler rules that invoke the Lambda on a schedule. For local development, a simple cron runner script that polls and creates cards.
-
-When a card is auto-created, a notification is generated (e.g., "Newsletter card auto-created for Mar 15") that appears on the home dashboard.
 
 ## Users
 
