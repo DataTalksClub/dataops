@@ -298,6 +298,8 @@ describe("canonical workspace routing", () => {
     assert.equal(workspacePath("tasks", "workflows"), "/cards");
     assert.equal(workspacePath("tasks", "templates"), "/templates");
     assert.equal(workspacePath("tasks", "recurring"), "/recurring");
+    assert.equal(WORKSPACE_PATH_BY_VIEW.promotion, "/promotion");
+    assert.equal(workspacePath("promotion"), "/promotion");
     assert.equal(tasksSectionTitle("workflows"), "Cards");
     assert.equal(tasksSectionTitle("templates"), "Templates");
     assert.equal(tasksSectionTitle("recurring"), "Recurring");
