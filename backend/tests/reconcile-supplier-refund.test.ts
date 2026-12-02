@@ -110,6 +110,37 @@ describe('pending supplier refund stays a positive contra-expense', () => {
     assert.equal(closeBlockers(table).length, 1, 'an unpaid refund still blocks close');
   });
 
+  it('keeps a needs-review refund positive with its subtype and never pairs it', () => {
+    const projected = withInvoiceCandidates([], {
+      receivedInvoiceDocuments: [{
+        date: '2026-11-25', amount: '100.00', currency: 'USD', counterparty: 'Veselka Technologies FZCO',
+        invoiceNumber: 'RHODCY5G-0002', direction: 'expense', subtype: 'Refund', docType: 'credit_note',
+        id: 'refund-needs-review-1', documentId: 'artifact-1', invoiceId: 'refund-needs-review-1',
+        needsReview: true, documents: [{ id: 'artifact-1', invoiceId: 'refund-needs-review-1' }],
+      }],
+    });
+    assert.equal(projected.length, 1);
+    assert.equal(projected[0].amount, '100.00');
+    assert.equal(projected[0].subtype, 'Refund');
+    assert.equal(projected[0].needsReview, true);
+    const debit = bank('debit-1', { date: '2026-11-25', amount: '-100.00', currency: 'USD', counterparty: 'Veselka Technologies FZCO' });
+    assert.equal(pairAll([debit], projected, none(), { dateLagDays: 10, fxSpreadPct: 0.03, feeTolerance: 2, namedFxSpreadPct: 0.05, namedMismatchPct: 0.2 }).pairs.size, 0);
+    const table = buildMonthTable({
+      period: '2026-11', bank: [], ledger: [],
+      receivedInvoiceDocuments: [{
+        date: '2026-11-25', amount: '100.00', currency: 'USD', counterparty: 'Veselka Technologies FZCO',
+        invoiceNumber: 'RHODCY5G-0002', direction: 'expense', subtype: 'Refund', docType: 'credit_note',
+        id: 'refund-needs-review-1', documentId: 'artifact-1', invoiceId: 'refund-needs-review-1',
+        needsReview: true, documents: [{ id: 'artifact-1', invoiceId: 'refund-needs-review-1' }],
+      }],
+      decisions: none(), rules: [],
+    });
+    assert.equal(table.rows[0].amount, '100.00');
+    assert.equal(table.rows[0].ledger?.subtype, 'Refund');
+    assert.equal(table.rows[0].status, 'needs-review');
+    assert.equal(closeBlockers(table).length, 1);
+  });
+
   it('keeps booked refund rows positive for parity with pending candidates', () => {
     const [row] = ledgerRowsFrom([{
       id: 'booked-refund-1', transactionDate: '2026-11-25', paidDate: '2026-11-25',
