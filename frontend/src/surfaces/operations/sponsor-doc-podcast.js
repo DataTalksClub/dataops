@@ -7,7 +7,6 @@ import { renderPodcastInterviewQuestions } from "./podcast-interview-questions.j
 
 const HOST_CONTENT_KEYS = [
   "interviewQuestions",
-  "coldOpen",
   "introScript",
   "closingScript",
   "hostNotes",
@@ -21,7 +20,6 @@ const PROFILE_LINK_FIELDS = [
 ];
 
 const RUN_SHEET_FIELDS = [
-  { key: "coldOpen", label: "Cold Open" },
   { key: "introScript", label: "Intro Script" },
   { key: "interviewQuestions", label: "Interview Questions" },
   { key: "topicsToCover", label: "Guest Topics to Cover" },
@@ -301,7 +299,7 @@ function buildRunSheetSection({ el, actionBtn, draftContent, onEditPrep, onEditQ
       : "podcast-host-block";
     const block = el("article", blockClass);
     block.dataset.podcastHostBlock = field.key;
-    const questions = field.key === "interviewQuestions" ? renderPodcastInterviewQuestions({ el, text }) : null;
+    const questions = field.key === "interviewQuestions" ? renderPodcastInterviewQuestions({ el, text, hostView: true }) : null;
     block.append(el("h3", "podcast-host-block__title", field.label),
       questions || el("div", "podcast-host-block__text", text));
     section.append(block);

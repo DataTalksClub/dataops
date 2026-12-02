@@ -73,6 +73,16 @@ export interface SponsorDocTemplateDefinition {
   sections: SponsorDocSectionDefinition[];
 }
 
+// How Alexey actually opens an episode, read from recent DTC transcripts: the
+// standard DataTalks.Club announcement is cut from the recording, so the
+// script starts at the topic. There is no cold open.
+const PODCAST_INTRO_SCRIPT_PLACEHOLDER = [
+  'Read on air right after the DTC announcement (which is cut). Plain spoken words, no source notes.',
+  '"Today we will talk about <topic>. We have a special guest today, <Name>. <Name> is a <role> at <company>, based in <city>. <One or two facts listeners care about>."',
+  'Optional: how we met or why this guest now.',
+  '"Welcome to our interview." Then the first question: career journey so far.',
+].join('\n');
+
 export const LEGACY_PODCAST_DOC_TEMPLATES: readonly SponsorDocTemplateKey[] = [
   'podcast-guest-research',
   'podcast-run-sheet',
@@ -805,23 +815,16 @@ export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemp
       {
         id: 'run-sheet',
         title: '1) Run Sheet',
-        description: 'Prepared flow and host scripts for the live recording. Staff-only: never shown to or exported for the guest.',
+        description: 'Host scripts for the live recording: intro after the cut DTC announcement, and the closing. Staff-only: never shown to or exported for the guest.',
         tab: 'internal',
         internal: true,
         fields: [
           {
-            key: 'coldOpen',
-            label: 'Cold Open (first 10 seconds)',
-            type: 'textarea',
-            rows: 2,
-            placeholder: 'Hook: vivid fact, stat, problem, or provocative question.',
-          },
-          {
             key: 'introScript',
             label: 'Intro Script',
             type: 'textarea',
-            rows: 3,
-            placeholder: 'How to introduce the guest on air.',
+            rows: 4,
+            placeholder: PODCAST_INTRO_SCRIPT_PLACEHOLDER,
           },
           {
             key: 'closingScript',
@@ -1062,18 +1065,11 @@ export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemp
         internal: true,
         fields: [
           {
-            key: 'coldOpen',
-            label: 'Cold Open (first 10 seconds)',
-            type: 'textarea',
-            rows: 2,
-            placeholder: 'Hook: vivid fact, stat, problem, or provocative question.',
-          },
-          {
             key: 'introScript',
             label: 'Intro Script',
             type: 'textarea',
-            rows: 3,
-            placeholder: 'How to introduce the guest on air.',
+            rows: 4,
+            placeholder: PODCAST_INTRO_SCRIPT_PLACEHOLDER,
           },
           {
             key: 'questionBlocks',
@@ -1332,8 +1328,18 @@ export function sponsorDocTemplateFieldKeys(key: SponsorDocTemplateKey): Set<str
   );
 }
 
+// The intro is read aloud, so drafting and provenance labels ("DRAFT, confirm
+// against bio:", "From his speaker kit (verified):") never belong in it.
+const PODCAST_INTRO_LABEL_RE = new RegExp(
+  '^\\s*(?:'
+    + 'DRAFT(?:[ \\t]*\\(confirm against (?:the )?(?:guest )?bio[^)\\r\\n]*\\)|,[ \\t]*confirm against (?:the )?(?:guest )?bio[^:\\r\\n]*)?'
+    + '|From (?:his|her|their|the guest\'s|the) [^:\\r\\n]{1,60}'
+    + ')[ \\t]*:\\s*',
+  'i',
+);
+
 export function cleanPodcastIntroScript(script: string): string {
-  return script.replace(/^\s*DRAFT(?:[ \t]*\(confirm against (?:guest )?bio\)[ \t]*|,[ \t]*confirm against (?:guest )?bio[ \t]*):\s*/i, '');
+  return script.replace(PODCAST_INTRO_LABEL_RE, '');
 }
 
 // Prep sometimes appended staff mapping notes to the shared questions field.
@@ -1349,9 +1355,13 @@ export function sanitizeTemplateContent(
   options: { includeInternal?: boolean } = {},
 ): Record<string, string> {
   const def = SPONSOR_DOC_TEMPLATES[key];
-  const next: Record<string, string> = { ...(existing || defaultContentForTemplate(key)) };
+  const fieldKeys = sponsorDocTemplateFieldKeys(key);
+  // Fields a template no longer defines are dropped from stored content on save.
+  const next: Record<string, string> = Object.fromEntries(
+    Object.entries(existing || defaultContentForTemplate(key)).filter(([field]) => fieldKeys.has(field)),
+  );
   for (const rawKey of Object.keys(raw)) {
-    if (!sponsorDocTemplateFieldKeys(key).has(rawKey)) {
+    if (!fieldKeys.has(rawKey)) {
       // A save that does not follow the document template is rejected, not
       // silently reshaped: deviating content never reaches the document.
       throw new SponsorDocValidationError({
@@ -1700,9 +1710,8 @@ export function renderSponsorDocMarkdownExport(doc: SponsorDocExportInput): stri
       lines.push('', '## Interview Questions', '', c.interviewQuestions.trim());
     }
     const introScript = cleanPodcastIntroScript(c.introScript || '').trim();
-    if (c.coldOpen?.trim() || introScript || c.closingScript?.trim()) {
+    if (introScript || c.closingScript?.trim()) {
       lines.push('', '## Run Sheet');
-      if (c.coldOpen?.trim()) lines.push('', '### Cold Open', c.coldOpen.trim());
       if (introScript) lines.push('', '### Intro Script', introScript);
       if (c.closingScript?.trim()) lines.push('', '### Closing Script', c.closingScript.trim());
     }
@@ -1758,9 +1767,6 @@ export function renderSponsorDocMarkdownExport(doc: SponsorDocExportInput): stri
     lines.push(
       ...formatGuestIdentityExportLines(c),
       `**Recording:** ${valOrPlaceholder(c.recordingDate)} (${valOrPlaceholder(c.durationMinutes, '_[duration]_')} min)`,
-      '',
-      '## Cold Open',
-      valOrPlaceholder(c.coldOpen),
       '',
       '## Intro Script',
       valOrPlaceholder(c.introScript),

@@ -94,7 +94,6 @@ function fullPodcastDefinition() {
         internal: true,
         title: "1) Run Sheet",
         fields: [
-          { key: "coldOpen", label: "Cold Open", type: "textarea", rows: 2 },
           { key: "introScript", label: "Intro Script", type: "textarea", rows: 3 },
           { key: "closingScript", label: "Closing Script", type: "textarea", rows: 3 },
         ],
@@ -228,7 +227,9 @@ test("the guest and host see numbered questions with the original replies under 
       await h.root.querySelector("#podcast-tab-internal").click();
     }
     const view = h.root.querySelector("[data-podcast-interview]");
-    assert.match(view.textContent, /Bring one practical example/);
+    // Guest prep lines before the first block are for the guest, not the host.
+    if (viewerRole === "sponsor") assert.match(view.textContent, /Bring one practical example/);
+    else assert.doesNotMatch(view.textContent, /Bring one practical example/);
     assert.match(view.textContent, /On: Costs/);
     assert.match(view.textContent, /We will start with the audience in mind/);
     const answer = (n) => view.querySelector(`[data-podcast-question="${n}"]`).querySelector("[data-podcast-answer]");
@@ -272,7 +273,8 @@ test("podcast helpers classify docs, split sections, check host content, and syn
 
   assert.equal(hasPodcastHostContent({}), false);
   assert.equal(hasPodcastHostContent({ interviewQuestions: "   \n  " }), false);
-  assert.equal(hasPodcastHostContent({ coldOpen: "Hook!" }), true);
+  assert.equal(hasPodcastHostContent({ coldOpen: "Hook!" }), false);
+  assert.equal(hasPodcastHostContent({ introScript: "Today we will talk about evals." }), true);
   assert.equal(hasPodcastHostContent({ hostNotes: "Timing cue" }), true);
 
   const synced = [];
@@ -306,7 +308,7 @@ test("guest view shows interviewQuestions and blocks tab bar, internal sections,
         guestName: "Julien Khaleghy",
         topicsToCover: "Distributed crawling",
         interviewQuestions: "Q1: How does your browser fleet scale?",
-        coldOpen: "Should never render for guest",
+        introScript: "Should never render for guest",
         hostNotes: "Private host note",
       },
     },
@@ -322,7 +324,7 @@ test("guest view shows interviewQuestions and blocks tab bar, internal sections,
   assert.equal(h.root.querySelector("[data-sponsor-export]"), null);
   assert.equal(h.root.querySelector("[data-podcast-sponsored-badge]"), null);
   assert.equal(h.root.querySelector("#sponsor-field-interviewQuestions").value, "Q1: How does your browser fleet scale?");
-  assert.equal(h.root.querySelector("#sponsor-field-coldOpen"), null);
+  assert.equal(h.root.querySelector("#sponsor-field-introScript"), null);
   assert.equal(h.root.querySelector("#sponsor-field-hostNotes"), null);
   assert.doesNotMatch(h.root.textContent, /Should never render for guest/);
   assert.doesNotMatch(h.root.textContent, /Private host note/);
@@ -377,11 +379,12 @@ test("staff two-tab navigation smart-defaults Host/Edit modes, preserves unsaved
 
   // Internal sections are expanded (no <details>) and exclude interviewQuestions
   assert.equal(emptyH.root.querySelector("#sponsor-field-interviewQuestions"), null);
-  const coldOpenInput = emptyH.root.querySelector("#sponsor-field-coldOpen");
-  assert.ok(coldOpenInput);
+  assert.equal(emptyH.root.querySelector("#sponsor-field-coldOpen"), null);
+  const introInput = emptyH.root.querySelector("#sponsor-field-introScript");
+  assert.ok(introInput);
   assert.ok(emptyH.root.querySelector("#sponsor-field-hostNotes"), "internal-research expanded without details");
-  coldOpenInput.value = "Hook: the first computer program.";
-  await coldOpenInput.dispatch("input");
+  introInput.value = "Today we will talk about the first computer program.";
+  await introInput.dispatch("input");
 
   // Switch back to Guest intake -> unsaved guest edits are still there
   await emptyH.root.querySelector("#podcast-tab-guest").click();
@@ -389,9 +392,9 @@ test("staff two-tab navigation smart-defaults Host/Edit modes, preserves unsaved
   assert.equal(emptyH.root.querySelector("#sponsor-field-guestName").value, "Ada Lovelace (Edited)");
   assert.equal(emptyH.root.querySelector("#sponsor-field-interviewQuestions").value, "1. What inspired the Analytical Engine?");
 
-  // Switch back to Internal -> still in Edit mode and unsaved coldOpen edit is preserved
+  // Switch back to Internal -> still in Edit mode and unsaved intro edit is preserved
   await emptyH.root.querySelector("#podcast-tab-internal").click();
-  assert.equal(emptyH.root.querySelector("#sponsor-field-coldOpen").value, "Hook: the first computer program.");
+  assert.equal(emptyH.root.querySelector("#sponsor-field-introScript").value, "Today we will talk about the first computer program.");
 
   // Save internal changes via PUT
   await findByText(emptyH.root, "Save internal changes", "button").click();
@@ -401,7 +404,8 @@ test("staff two-tab navigation smart-defaults Host/Edit modes, preserves unsaved
   const sent = JSON.parse(putCall[1].body);
   assert.equal(sent.content.guestName, "Ada Lovelace (Edited)");
   assert.equal(sent.content.interviewQuestions, "1. What inspired the Analytical Engine?");
-  assert.equal(sent.content.coldOpen, "Hook: the first computer program.");
+  assert.equal(sent.content.introScript, "Today we will talk about the first computer program.");
+  assert.equal(Object.hasOwn(sent.content, "coldOpen"), false);
   assert.match(emptyH.root.querySelector("[data-sponsor-feedback]").textContent, /Saved draft/);
   emptyH.controller.destroy();
 
@@ -450,7 +454,7 @@ test("Host View renders Guest Snapshot, Run Sheet, Topics to Avoid warning, empt
         websiteUrl: "https://crawl.example.com",
         coldOpen: "What happens when 1B pages fail?",
         introScript: "Welcome Julien!",
-        interviewQuestions: "1. Scale challenges\n2. Browser fleets",
+        interviewQuestions: "Please bring one success, one failure, and any templates you can talk through.\n\n1. Scale challenges?\n2. Browser fleets?",
         topicsToCover: "Headless orchestration",
         topicsToAvoid: "Proprietary client names",
         closingScript: "Thanks for joining!",
@@ -488,7 +492,7 @@ test("Host View renders Guest Snapshot, Run Sheet, Topics to Avoid warning, empt
         websiteUrl: "https://crawl.example.com",
         coldOpen: "What happens when 1B pages fail?",
         introScript: "Welcome Julien!",
-        interviewQuestions: "1. Scale challenges\n2. Browser fleets",
+        interviewQuestions: "Please bring one success, one failure, and any templates you can talk through.\n\n1. Scale challenges?\n2. Browser fleets?",
         topicsToCover: "Headless orchestration",
         topicsToAvoid: "Proprietary client names",
         closingScript: "Thanks for joining!",
@@ -529,10 +533,14 @@ test("Host View renders Guest Snapshot, Run Sheet, Topics to Avoid warning, empt
 
   // Run Sheet blocks + Topics to Avoid warning styling
   assert.match(hostView.textContent, /Rough plan · ~1 hour · Intro 5m · Prepared questions 30–40m · Audience Q&A/);
+  // No cold open, even for documents that still store one; the guest prep
+  // preamble of the shared questions stays on the guest tab only.
+  assert.doesNotMatch(hostView.textContent, /Cold Open|What happens when 1B pages fail\?/);
+  assert.doesNotMatch(hostView.textContent, /Please bring one success/);
+  assert.equal(hostView.querySelector('[data-podcast-host-block="coldOpen"]'), null);
   for (const text of [
-    "What happens when 1B pages fail?",
     "Welcome Julien!",
-    "1. Scale challenges",
+    "1. Scale challenges?",
     "Headless orchestration",
     "Proprietary client names",
     "Thanks for joining!",

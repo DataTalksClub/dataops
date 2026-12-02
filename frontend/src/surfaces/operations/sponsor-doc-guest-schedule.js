@@ -76,7 +76,6 @@ export function renderPodcastQuestionsView({ el, draftContent }) {
   qHead.append(el("h2", "sponsor-doc-section__title", "Episode Questions (Read-only recording view)"));
   qCard.append(qHead);
   const qFields = [
-    ["Cold Open", draftContent.coldOpen],
     ["Intro Script", draftContent.introScript],
     ["Interview Questions", draftContent.interviewQuestions],
     ["Topics to Cover", draftContent.topicsToCover],

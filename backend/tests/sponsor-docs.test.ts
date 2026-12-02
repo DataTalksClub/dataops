@@ -1100,7 +1100,6 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
       cardId: card.id,
     });
     const internalFields: Record<string, string> = {
-      coldOpen: 'PRIVATE-COLD-OPEN',
       introScript: 'PRIVATE-INTRO-SCRIPT',
       closingScript: 'PRIVATE-CLOSING-SCRIPT',
       goal: 'PRIVATE-EPISODE-GOAL',
@@ -1209,7 +1208,6 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
       body: {
         content: {
           currentFocus: 'GUEST-UPDATE',
-          coldOpen: 'HIJACK',
           introScript: 'HIJACK',
           closingScript: 'HIJACK',
           hostNotes: 'HIJACK',

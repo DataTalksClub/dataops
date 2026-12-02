@@ -11,6 +11,7 @@ import {
   sanitizeTemplateContent,
   speakerContentView,
   speakerTemplateView,
+  SponsorDocValidationError,
 } from '../src/sponsorDocs/templates';
 
 describe('podcast guest form (radio slot picker + topics; email stays one slot)', () => {
@@ -37,7 +38,13 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
   it('strips the two leading intro editor notes while preserving the script and shared questions', () => {
     const script = 'Welcome to the show.\n\nToday we discuss production costs.\n';
     const questions = '1. How do you begin?\n\nGuest answer.\n\nMore detail.';
-    for (const prefix of ['DRAFT (confirm against guest bio): ', 'DRAFT, confirm against bio:\n\n']) {
+    for (const prefix of [
+      'DRAFT (confirm against guest bio): ',
+      'DRAFT, confirm against bio:\n\n',
+      'DRAFT, confirm against bio once received: ',
+      'From his speaker kit (verified): ',
+      "From the guest's LinkedIn: ",
+    ]) {
       const content = { introScript: prefix + script, interviewQuestions: questions };
       const cleaned = sanitizeTemplateContent('podcast', content);
       assert.equal(cleaned.introScript, script);
@@ -58,6 +65,24 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
     }
     const meaningfulDraft = script + 'DRAFT, confirm against bio: quoted example';
     assert.equal(sanitizeTemplateContent('podcast', { introScript: meaningfulDraft }).introScript, meaningfulDraft);
+    const spokenFrom = 'From physics to production ML, Miguel builds agents.';
+    assert.equal(sanitizeTemplateContent('podcast', { introScript: spokenFrom }).introScript, spokenFrom);
+  });
+
+  it('has no cold open: the field is rejected, and a stored one is dropped on the next save', () => {
+    for (const key of ['podcast', 'podcast-run-sheet'] as const) {
+      assert.ok(!getSponsorDocTemplate(key).sections.some((section) => section.fields.some((field) => field.key === 'coldOpen')));
+    }
+    assert.throws(() => sanitizeTemplateContent('podcast', { coldOpen: 'Hook' }), SponsorDocValidationError);
+    const stored = { coldOpen: 'Old hook', introScript: 'Today we will talk about evals.' };
+    const saved = sanitizeTemplateContent('podcast', { closingScript: 'Thanks!' }, stored);
+    assert.equal(Object.hasOwn(saved, 'coldOpen'), false);
+    assert.equal(saved.introScript, stored.introScript);
+    const exportText = renderSponsorDocMarkdownExport({
+      id: 'existing', title: 'Podcast', template: 'podcast', status: 'draft', sponsorName: null,
+      lastEditedAt: '2026-12-01', lastEditedBy: 'staff', content: stored,
+    });
+    assert.doesNotMatch(exportText, /cold open|Old hook/i);
   });
 
   it('guest materials form orders scheduling first, uses radios, and drops the custom-slot text path', () => {
@@ -83,7 +108,7 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
     assert.deepEqual(
       internalSections.map((section) => section.fields.map((field) => field.key)),
       [
-        ['coldOpen', 'introScript', 'closingScript'],
+        ['introScript', 'closingScript'],
         ['goal', 'audience', 'keyMessages'],
         ['sourceLinks', 'keyInsights', 'openQuestions', 'hostNotes'],
       ],
@@ -295,7 +320,6 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
       actionableTakeaway: 'Start with idempotency',
       sponsorNotes: 'Happy to answer live questions',
       interviewQuestions: 'SHARED-INTERVIEW-QUESTIONS',
-      coldOpen: 'SECRET-COLD-OPEN',
       introScript: 'SECRET-INTRO-SCRIPT',
       closingScript: 'SECRET-CLOSING-SCRIPT',
       goal: 'SECRET-GOAL',
@@ -314,7 +338,6 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
     assert.equal(guestContent.sponsorNotes, 'Happy to answer live questions');
     assert.equal(guestContent.interviewQuestions, 'SHARED-INTERVIEW-QUESTIONS');
     for (const secretKey of [
-      'coldOpen',
       'introScript',
       'closingScript',
       'goal',
@@ -360,7 +383,7 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
     assert.ok(briefIdx > runSheetIdx);
     assert.ok(researchIdx > briefIdx);
     assert.ok(staffExport.includes('SHARED-INTERVIEW-QUESTIONS'));
-    assert.ok(staffExport.includes('SECRET-COLD-OPEN'));
+    assert.ok(staffExport.includes('SECRET-INTRO-SCRIPT'));
     assert.ok(staffExport.includes('SECRET-GOAL'));
     assert.ok(staffExport.includes('SECRET-HOST-NOTES'));
   });

@@ -166,7 +166,6 @@ test.describe("podcast guest materials form", () => {
         topicsToCover: "Distributed systems & evals",
         topicsToAvoid: "Confidential client contracts",
         linkedinUrl: "https://example.test/linkedin",
-        coldOpen: "SECRET_COLD_OPEN_HOOK",
         introScript: "SECRET_INTRO_SCRIPT",
         interviewQuestions: "SHARED_Q1_ARCHITECTURE\nSHARED_Q2_TRADEOFFS",
         closingScript: "SECRET_CLOSING_SCRIPT",
@@ -194,7 +193,8 @@ test.describe("podcast guest materials form", () => {
     await page.locator('[data-podcast-tab="internal"]').click();
     await expect(page.locator('[data-podcast-panel="internal"]')).toBeVisible();
     await expect(page.locator('[data-podcast-questions-view="readonly"]')).toBeVisible();
-    await expect(page.locator('[data-podcast-host-block="coldOpen"]')).toContainText("SECRET_COLD_OPEN_HOOK");
+    await expect(page.locator('[data-podcast-host-block="introScript"]')).toContainText("SECRET_INTRO_SCRIPT");
+    await expect(page.locator("[data-podcast-host-view], .podcast-host-view")).not.toContainText("Cold Open");
     await expect(page.locator('[data-podcast-host-block="interviewQuestions"]')).toContainText("SHARED_Q1_ARCHITECTURE");
     await expect(page.locator('[data-podcast-host-block="topicsToAvoid"]')).toContainText("Confidential client contracts");
     await expect(page.locator('[data-podcast-host-block="hostNotes"]')).toContainText("SECRET_HOST_TIMING_NOTE");
@@ -202,7 +202,8 @@ test.describe("podcast guest materials form", () => {
 
     await page.locator('[data-podcast-internal-mode="edit"]').click();
     await expect(page.locator("#sponsor-field-interviewQuestions")).toHaveCount(0);
-    await expect(page.locator("#sponsor-field-coldOpen")).toBeVisible();
+    await expect(page.locator("#sponsor-field-introScript")).toBeVisible();
+    await expect(page.locator("#sponsor-field-coldOpen")).toHaveCount(0);
     await expect(page.locator("#sponsor-field-sourceLinks")).toBeVisible();
     await page.locator("#sponsor-field-hostNotes").fill("SECRET_HOST_TIMING_NOTE_UPDATED");
     await page.locator('[data-sponsor-action="save-draft"]').click();
@@ -244,7 +245,6 @@ test.describe("podcast guest materials form", () => {
       );
       const guestDomText = await guestPage.locator("body").innerText();
       for (const secretMarker of [
-        "SECRET_COLD_OPEN_HOOK",
         "SECRET_INTRO_SCRIPT",
         "SECRET_CLOSING_SCRIPT",
         "SECRET_EPISODE_GOAL",

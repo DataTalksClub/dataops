@@ -37,9 +37,13 @@ function parseInterviewQuestions(source) {
   return parts;
 }
 
-export function renderPodcastInterviewQuestions({ el, text, disabled, onEditAnswer }) {
+// The host view skips the guest-facing preamble before the first block
+// ("Rough plan…", "Please bring one success, one failure…"): it is written
+// for the guest's preparation, not for reading during the recording.
+export function renderPodcastInterviewQuestions({ el, text, disabled, onEditAnswer, hostView = false }) {
   const parts = parseInterviewQuestions(text);
   if (!parts) return null;
+  if (hostView) parts.shift();
   const list = el("div", "podcast-interview");
   list.dataset.podcastInterview = "";
   const saveAnswers = () => onEditAnswer(parts.map((part) => {

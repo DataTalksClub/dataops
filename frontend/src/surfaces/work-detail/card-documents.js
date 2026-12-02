@@ -240,7 +240,6 @@ export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
         ]);
         const docContent = docResult.status === 'fulfilled' ? (docResult.value?.doc?.content || {}) : {};
         const preparedFields = [
-          ['Cold open', docContent.coldOpen],
           ['Intro script', docContent.introScript],
           ['Interview questions', docContent.interviewQuestions],
           ['Topics to cover', docContent.topicsToCover],
