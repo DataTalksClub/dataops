@@ -63,6 +63,22 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
       assert.ok(exportText.includes(questions));
       assert.doesNotMatch(exportText, /confirm against/i);
     }
+    for (const prefix of ['From his speaker kit (verified): ', 'DRAFT, confirm against bio once received: ']) {
+      const content = { introScript: prefix + script };
+      assert.equal(sanitizeTemplateContent('podcast-run-sheet', content).introScript, script);
+      const exportText = renderSponsorDocMarkdownExport({
+        id: 'legacy',
+        title: 'Run sheet',
+        template: 'podcast-run-sheet',
+        status: 'draft',
+        sponsorName: null,
+        lastEditedAt: '2026-12-01',
+        lastEditedBy: 'staff',
+        content,
+      });
+      assert.ok(exportText.includes(script.trim()));
+      assert.doesNotMatch(exportText, /speaker kit|confirm against/i);
+    }
     const meaningfulDraft = script + 'DRAFT, confirm against bio: quoted example';
     assert.equal(sanitizeTemplateContent('podcast', { introScript: meaningfulDraft }).introScript, meaningfulDraft);
     const spokenFrom = 'From physics to production ML, Miguel builds agents.';
