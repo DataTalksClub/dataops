@@ -31,7 +31,7 @@ export const STATUS_LABELS = Object.freeze({
 });
 
 export const STATUS_FILTERS = Object.freeze([
-  Object.freeze(["upcoming", "Pipeline"]),
+  Object.freeze(["upcoming", "All stages"]),
   Object.freeze(["booked", "Booked"]),
   Object.freeze(["recorded", "Recorded"]),
   Object.freeze(["edited", "Edited"]),

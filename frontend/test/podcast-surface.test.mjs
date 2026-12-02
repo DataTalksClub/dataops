@@ -169,16 +169,18 @@ function rows(root) {
 }
 
 describe("Podcast surface", () => {
-  test("loads, lists upcoming episodes grouped, and filters with the segmented control", async () => {
+  test("loads, lists upcoming episodes grouped, and filters from one row of stage, season and search", async () => {
     const { surface, documentList, calls } = harness();
     surface.renderPodcastSurface();
     assert.ok(findByText(documentList, "Loading episodes…"));
     await nextTicks(4);
     assert.ok(findByText(documentList, "Podcast", "h1"));
     assert.ok(calls.some(([kind, title]) => kind === "title" && title === "Podcast"));
-    const head = documentList.querySelector(".dk-split__head.dk-collection-header");
-    assert.ok(findByText(head, "Pipeline", "h2"));
-    assert.ok(head.querySelector("[data-dk-create]"), "New episode carries the c shortcut");
+    const header = documentList.querySelector(".dk-page-header");
+    assert.ok(header.querySelector(".dk-page-header__actions [data-dk-create]"), "New episode sits in the page header with the c shortcut");
+    assert.equal(documentList.querySelectorAll("[data-dk-create]").length, 1);
+    assert.equal(documentList.querySelector(".podcast-list .dk-split__head"), null, "the list has no pane header");
+    assert.equal(documentList.querySelector(".podcast-status-filter[role=\"radiogroup\"]"), null, "one tab row only");
     assert.equal(documentList.querySelector(".dk-split").dataset.view, "list");
     assert.equal(documentList.querySelector('[data-podcast-view="pipeline"]').getAttribute("aria-current"), "page");
     assert.equal(documentList.querySelector('[data-podcast-view="seasons"]').href, "/podcast?view=seasons");
@@ -188,9 +190,14 @@ describe("Podcast surface", () => {
     assert.equal(documentList.querySelector(".dk-split").dataset.pane, "closed");
     assert.equal(documentList.querySelector(".dk-split__detail"), null, "no placeholder pane");
 
-    const tabs = documentList.querySelector('.podcast-status-filter[role="radiogroup"]');
-    assert.equal(tabs.querySelector('[data-filter="upcoming"]').getAttribute("aria-checked"), "true");
-    await tabs.querySelector('[data-filter="booked"]').click();
+    const tools = documentList.querySelector(".podcast-tools");
+    const stage = tools.querySelector("select.podcast-status-filter");
+    assert.equal(stage.value, "upcoming");
+    assert.deepEqual(stage.querySelectorAll("option").map((option) => option.textContent),
+      ["All stages", "Booked", "Recorded", "Edited", "Scheduled"]);
+    assert.ok(tools.querySelector(".podcast-season-filter") && tools.querySelector(".podcast-search"), "stage, season and search share one row");
+    stage.value = "booked";
+    await stage.dispatch("change");
     assert.deepEqual(rows(documentList), ["booked-soon", "booked-late"]);
     assert.equal(documentList.querySelector(".podcast-season"), null, "Pipeline does not contain the season register");
 
