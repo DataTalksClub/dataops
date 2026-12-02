@@ -111,10 +111,18 @@ export function dayLabel(iso, today) {
   return `${weekday} ${dayMonth(iso)} · ${relativeDays(dayDiff(today, iso))}`;
 }
 
-/** The copy's first non-empty line, or "" when the unit has no copy. */
+// A set for X and LinkedIn carries both variants in one body, each under a
+// bare heading ("LinkedIn", "X", "X thread 1"). The heading is not the copy.
+const VARIANT_HEADING = /^(?:linkedin|x|twitter)(?:\s+(?:thread|post))?(?:\s+\d+)?\s*:?$/i;
+
+/**
+ * The copy's first non-empty line, or "" when the unit has no copy. A
+ * leading variant heading is skipped so the row shows what the post says.
+ */
 export function firstLine(body) {
   if (typeof body !== "string") return "";
-  return body.split("\n").map((line) => line.trim()).find(Boolean) || "";
+  const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
+  return lines.find((line) => !VARIANT_HEADING.test(line)) || lines[0] || "";
 }
 
 function byTime(a, b) {

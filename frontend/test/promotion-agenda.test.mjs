@@ -5,6 +5,7 @@ import {
   campaignKey,
   createAgendaView,
   dayKey,
+  firstLine,
   DAY_POST_LIMIT,
   EARLIER_KEY,
   runKey,
@@ -329,4 +330,15 @@ test("agenda rows show the blocked reason on blocked units", () => {
   assert.match(stuck.querySelector(".promo-row__status").textContent, /Blocked: no text yet/);
   const ready = rows.find((row) => row.dataset.unitId === "ready");
   assert.doesNotMatch(ready.querySelector(".promo-row__status").textContent, /Blocked/);
+});
+
+test("the row snippet skips a variant heading and shows what the post says", () => {
+  assert.equal(firstLine("LinkedIn\nWhen models touch tabular data, a pipeline can fail silently.\n\nX thread 1\nShort."), "When models touch tabular data, a pipeline can fail silently.");
+  assert.equal(firstLine("X thread 1\nFirst post"), "First post");
+  assert.equal(firstLine("X:\n\nHello"), "Hello");
+  assert.equal(firstLine("LinkedIn"), "LinkedIn", "a body that is only a heading still shows something");
+  assert.equal(firstLine("LinkedIn is where I post most.\nMore"), "LinkedIn is where I post most.");
+  assert.equal(firstLine("\n  Hi everyone,\n"), "Hi everyone,");
+  assert.equal(firstLine(""), "");
+  assert.equal(firstLine(null), "");
 });

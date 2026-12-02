@@ -18,6 +18,7 @@
  *   onMonthChange("YYYY-MM").
  */
 
+import { firstLine } from "./promotion-agenda.js";
 import { channelPreviewKind } from "./promotion-preview.js";
 
 export const MONTH_CHIP_LIMIT = 3;
@@ -57,14 +58,6 @@ export function shiftMonth(month, delta) {
 /** Monday = 0 … Sunday = 6. */
 function mondayIndex(date) {
   return (date.getUTCDay() + 6) % 7;
-}
-
-function firstLine(text) {
-  for (const line of String(text || "").split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed) return trimmed;
-  }
-  return "";
 }
 
 function postLabel(unit) {
