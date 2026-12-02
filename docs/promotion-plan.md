@@ -357,6 +357,38 @@ A **Promotion** item in the Marketing sidebar group opens `/promotion`:
   (Maven items only on Alexey's accounts, course Q&As on Luma only), and a
   low sign-up alert a week before a Lightning Lesson.
 
+## What the content team's workflow adds (analysis, 2026-12-02)
+
+Alexey asked for an analysis of how the DTC content team ran promotion before
+Mira took it over, so the tool suits both Mira and the team when they work
+together. The analysis covered the team's chat history. It records only
+derived requirements here, never messages.
+
+How it ran: requests and approvals went through one chat with Alexey. He
+replied fast (minutes, at most hours), and the approval left no record
+outside that chat. Posts were batched per week and usually scheduled for the
+afternoon. Launches got bursts of posts up to a deadline. Plans lived in
+several tools at once (Typefully, docs, sheets, boards). The stated end state
+was that agents draft, a person reviews, and the result is scheduled.
+
+The failures that cost reach, and what the plan adds for each, by priority:
+
+| # | Addition | Failure it prevents | Size |
+|---|---|---|---|
+| 1 | **Missed-publication gap**: a unit still `scheduled` after its planned time, or `approved` but not scheduled two days before its date | A dropped LinkedIn connection that silently skipped a week of posts; a newsletter whose schedule button was never pressed | S |
+| 2 | **Ready-for-review step and an assignee per unit**: Mira drafts, a person edits and marks the unit ready, and Alexey's filter shows ready units | Drafts with no clear owner or state; the informal "ready" mark on Typefully drafts | S-M |
+| 3 | **Occasion-changed flag**: when the Card's date, time or title changes after approval, the unit goes back for review | Copy scheduled before event details changed, and rescheduled events | S |
+| 4 | **Calendar by channel and week, and undated backlog units**: evergreen posts without an occasion; density warnings (two posts on one account in a day, long silences) | Orphan drafts that never got a day, and same-day clashes | M |
+| 5 | **Follow-up steps after publishing**: tag people on LinkedIn, cross-post to Substack, repost from the other account | Typefully cannot tag on LinkedIn, so tagging and cross-posting were done by hand and sometimes skipped | S-M |
+| 6 | **Recurring series** (weekly newsletter, module and deadline reminders) without a Card for each | Weekly checklist misses | M |
+| 7 | **Sponsor deliverables as occasions**: copy due, sign-off, the "sponsored" label, and the report | Sponsor copy arriving late, and empty slots | M-L |
+| 8 | **Results on published units** (impressions, clicks) for sponsor reports | Repeated requests for stats | M |
+
+The current design already covers the "nobody announced it" failure (the
+`no-plan` and `late-start` gaps), reuse (copy between occasions, playbooks,
+copy-bank references), the queue for Mira's Typefully sync, and recorded
+approvals in place of approvals that lived only in chat.
+
 ## Testing and safety
 
 - Backend tests run against local DynamoDB. They cover the approval rules
