@@ -445,6 +445,28 @@ test("the normal month ledger shows statement debits and credits with missing re
   assert.match(markup, /bk-col-eur bk-amount--positive" title="Original \+\$50\.00">\+€42\.30<\/td>/);
 });
 
+test("an unreceipted debit uses the statement currency and keeps its original amount visible", () => {
+  const entry = bankOnlyEntryFromMonthRow({
+    status: "no-invoice",
+    bank: {
+      key: "missing-foreign-debit",
+      statementId: "foreign-statement",
+      accountId: "revolut",
+      date: "2026-07-14",
+      counterparty: "Example Supplies",
+      amount: "-63.00",
+      currency: "GBP",
+      origAmount: "85.00",
+      origCurrency: "USD",
+    },
+  });
+  const markup = ledgerTableMarkup({ groups: groupByMonth([entry]), vocab: {}, e: escapeHtml });
+  assert.match(markup, /Missing receipt or invoice/);
+  assert.match(markup, /bk-col-eur bk-amount--negative" title="Original −\$85\.00">/);
+  assert.match(markup, /<span class="bk-unconverted" title="Original −\$85\.00">−£63\.00<\/span>/);
+  assert.match(markup, /data-view-bank-statement="foreign-statement"/);
+});
+
 test("the VAT column shows document VAT, a zero rate, and reverse charge distinctly", () => {
   const markup = ledgerTableMarkup({
     groups: groupByMonth(rows), hasEvidence: () => false, vocab: {}, selectedId: "",
