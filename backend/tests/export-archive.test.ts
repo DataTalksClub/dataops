@@ -668,6 +668,7 @@ describe('offsite portable export archives', () => {
     assert.strictEqual(evidence.report.dry_run_import.valid, true);
     assert.strictEqual(evidence.report.dry_run_import.totalRecords, 1);
     assert.strictEqual(evidence.report.dry_run_import.wouldWrite.tasks, 1);
+    assert.ok(!Object.hasOwn(evidence.report.dry_run_import.wouldWrite, 'notifications'));
     assert.strictEqual(evidence.report.target_environment, 'Below Ceiling Drill');
     assert.deepStrictEqual((await fs.readdir(evidence.extractedDir)).sort(), expectedFilenames);
     await fs.access(evidence.evidencePath);
