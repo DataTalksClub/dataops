@@ -80,9 +80,10 @@ test('creation queues a durable job with email alone; one worker sends both chan
   const event = (await getEventRecord(db, job.holdId!))!;
   assert.equal(event.durationMinutes, 60);
   assert.equal(event.operations[0].desired.startIso, new Date(Date.parse(event.startIso)-5*60000).toISOString()); assert.match(event.operations[0].desired.summary, /^\[Proposed\] /);
-  // Podcast invites are canonical (shared builder): the standard DataOps Zoom room, not the Template policy's.
-  assert.equal(event.operations[0].desired.location, 'https://zoom.us/j/94755324762');
-  assert.match(event.operations[0].desired.description, /Zoom link: https:\/\/zoom\.us\/j\/94755324762/);
+  // Podcast invites are canonical (shared builder) and carry the event's own Zoom meeting.
+  assert.match(event.operations[0].desired.location, /^https:\/\/zoom\.us\/j\/\d+$/);
+  assert.equal(event.renderValues.zoomUrl, event.operations[0].desired.location);
+  assert.match(event.operations[0].desired.description, /Zoom link: https:\/\/zoom\.us\/j\/\d+/);
   assert.ok(event.operations[0].desired.attendees.includes(created.body.guestEmail));
   assert.equal(event.operations[0].desired.sendUpdates, 'all');
   assert.match(event.operations[0].desired.description, /Podcast document: https:\/\/\S+code=/); // the guest form link (with its code) rides in the canonical description

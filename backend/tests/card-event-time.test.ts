@@ -9,7 +9,7 @@ test('Card event time supports arbitrary minutes and Berlin winter/summer; invit
   for (const [at, start] of [['2026-11-09 14:30', '2026-11-09T13:30:00.000Z'], ['2026-07-09 14:37', '2026-07-09T12:37:00.000Z']]) {
     const interval = cardEventInterval(at);
     assert.equal(interval.startIso, start);
-    const invite = buildGuestInvite({ eventKey: 'test', title: 'Podcast', guests: ['guest@example.test'], ...interval });
+    const invite = buildGuestInvite({ eventKey: 'test', title: 'Podcast', guests: ['guest@example.test'], zoomUrl: 'https://zoom.us/j/81000000001', ...interval });
     assert.equal(Date.parse(invite.startIso), Date.parse(start) - 300000);
     assert.equal(Date.parse(invite.endIso), Date.parse(start) + 3600000);
   }
@@ -85,7 +85,8 @@ describe('Card-owned invitation lifecycle', () => {
     const event = provider.events.get(HOLD_ORGANIZER)!.get(id);
     assert.equal(event.start.dateTime, '2026-11-09T13:25:00.000Z');
     assert.equal(event.end.dateTime, '2026-11-09T14:30:00.000Z');
-    assert.equal(event.location, HOLD_ZOOM_LOCATION);
+    assert.match(event.location, /^https:\/\/zoom\.us\/j\/\d+$/);
+    assert.equal(first.data.card.eventTime.zoomUrl, event.location);
     assert.ok(event.attendees.some((a: any) => a.email === 'guest@example.test'));
     assert.ok(first.data.card.calendarInvites.find((i: any) => i.eventId === id).url);
     assert.equal((await invoke('GET', `/api/tasks/${task.id}`)).data.status, 'done');

@@ -91,11 +91,11 @@ describe('shared podcast guest-invite builder (Hub intake 0d56721e)', () => {
     const invite = buildGuestInvite({
       eventKey: 'hold_x', eventType: 'podcast', title: 'Podcast conversation with Julien Khaleghy',
       guestTitle: `${GUEST_NAME} at DataTalks.Club Podcast`, documentUrl: DOC, guests: [GUEST],
-      startIso: '2026-12-15T17:00:00.000Z', endIso: '2026-12-15T18:00:00.000Z',
+      startIso: '2026-12-15T17:00:00.000Z', endIso: '2026-12-15T18:00:00.000Z', zoomUrl: 'https://zoom.us/j/81000000007',
     });
     assert.equal(invite.summary, 'Julien Khaleghy at DataTalks.Club Podcast');
-    assert.equal(invite.description, `Zoom link: ${HOLD_ZOOM_LOCATION}\n\nPodcast document: ${DOC}`);
-    assert.equal(invite.location, HOLD_ZOOM_LOCATION);
+    assert.equal(invite.description, `Zoom link: https://zoom.us/j/81000000007\n\nPodcast document: ${DOC}`);
+    assert.equal(invite.location, 'https://zoom.us/j/81000000007');
     assert.deepEqual([...invite.attendees].sort(), [GUEST, OWNER_PERSONAL_CALENDAR, OWNER_WORK_EMAIL].sort());
     assert.deepEqual(invite.calendars, [OWNER_PERSONAL_CALENDAR]);
     assert.equal(invite.startIso, '2026-12-15T16:55:00.000Z');
@@ -107,12 +107,14 @@ describe('shared podcast guest-invite builder (Hub intake 0d56721e)', () => {
     const expected = (proposed: boolean) => {
       const invite = buildGuestInvite({
         eventKey: 'k', eventType: 'podcast', title: 'x', guestTitle: `${GUEST_NAME} at DataTalks.Club Podcast`, documentUrl: DOC,
-        guests: [GUEST], startIso: '2026-12-15T17:00:00.000Z', endIso: '2026-12-15T18:00:00.000Z', proposed,
+        guests: [GUEST], startIso: '2026-12-15T17:00:00.000Z', endIso: '2026-12-15T18:00:00.000Z', proposed, zoomUrl: '<zoom>',
       });
       return { summary: invite.summary, description: invite.description, location: invite.location, attendees: [...invite.attendees].sort() };
     };
+    // Each event owns its own Zoom meeting, so the link is compared by shape, then checked to be unique per event.
+    const unzoom = (text: string) => text.replace(/https:\/\/zoom\.us\/j\/\d+/g, '<zoom>');
     const shape = (live: ReturnType<typeof liveInvite>) => ({
-      summary: live.summary, description: live.description, location: live.location, attendees: live.attendees,
+      summary: live.summary, description: unzoom(live.description), location: unzoom(live.location), attendees: live.attendees,
     });
 
     // 1. confirm-hold / `cards time` path
@@ -148,6 +150,9 @@ describe('shared podcast guest-invite builder (Hub intake 0d56721e)', () => {
       assert.equal(live.personal.description, live.description, `${path}: the personal copy carries the same description`);
     }
     assert.deepEqual(shape(reschedule), expected(true), 'reschedule differs from the canonical proposed invite');
+    const links = [confirmHold, approve, reschedule].map(live => live.location);
+    assert.ok(links.every(link => /^https:\/\/zoom\.us\/j\/\d+$/.test(link) && link !== HOLD_ZOOM_LOCATION), 'every event has its own meeting');
+    assert.equal(new Set(links).size, 3, 'no two events share a Zoom link');
     // Spot-check the bug from the intake: no placeholder title, no raw internal description.
     assert.equal(approve.summary, 'Julien Khaleghy at DataTalks.Club Podcast');
     assert.ok(!/Event:|Topic:|Guest form:/.test(approve.description));

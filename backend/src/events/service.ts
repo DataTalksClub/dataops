@@ -18,6 +18,7 @@ import { redateCardTemplateTasks } from '../cards/redateTemplateTasks';
 import { getTemplate } from '../db/templates';
 import { getPodcastEpisode, listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
 import { calendarInviteDeps } from '../db/calendarHolds';
+import { releaseEventZoom, resolveEventZoom, ZoomMeetingError } from '../zoom/meetings';
 import {
   ensureEventRescheduleTask,
   EVENT_RESCHEDULE_CHECKLIST_ID,
@@ -936,12 +937,29 @@ async function runTransition(
     };
   }
 
-  let planned: EventRecord;
-  try {
-    planned = planEventTransition(holdId, card.id, current, command);
-  } catch (err) {
-    if (err instanceof EventConflictError) throw err;
-    throw new EventInputError(err instanceof Error ? err.message : 'Invalid event transition');
+  const plan = (c: EventCommand): EventRecord => {
+    try {
+      return planEventTransition(holdId, card.id, current, c);
+    } catch (err) {
+      if (err instanceof EventConflictError) throw err;
+      throw new EventInputError(err instanceof Error ? err.message : 'Invalid event transition');
+    }
+  };
+  let planned = plan(command);
+  // Propose/reschedule on a Zoom-enabled event: the planned slot gets its own Zoom meeting
+  // (a moved slot gets a new one, so the link changes) and the plan is redone with its link.
+  // Later transitions keep the recorded link; an event still on the old shared room keeps it.
+  if (!input.dryRun && command.proposal?.policy.zoom.enabled && (!current || planned.version !== current.version)) {
+    try {
+      const zoom = await resolveEventZoom(client, {
+        eventKey: holdId, topic: planned.renderValues.title, startIso: planned.startIso, durationMinutes: planned.durationMinutes,
+        ...(current && current.status !== 'released' && current.renderValues.zoomUrl ? { existingUrl: current.renderValues.zoomUrl } : {}),
+      }, deps);
+      planned = plan({ ...command, zoomUrl: zoom.url });
+    } catch (err) {
+      if (err instanceof ZoomMeetingError) throw new EventInputError(err.message);
+      throw err;
+    }
   }
 
   // Idempotent no-op (e.g. already approved or already released, or repeated operationKey)
@@ -1009,6 +1027,7 @@ async function runTransition(
     deps,
     actor,
   );
+  if (transition === 'release' && reconciled.sync.state === 'synced') await releaseEventZoom(client, planned.id, deps).catch(() => undefined);
   const result = await buildResult(client, planned.id, card.id, reconciled.sync, reconciled.emailReceipts);
   return rescheduleTask ? { ...result, rescheduleTaskId: rescheduleTask.id } : result;
 }

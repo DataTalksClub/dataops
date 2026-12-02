@@ -9,7 +9,7 @@ export function policy(type = 'podcast'): EventPolicy {
     titles: { proposed: `(Proposal) ${type}: {title}`, approved: `${type}: {title}` },
     description: '{topic}', inviteText: '{zoomUrl}',
     guests: { proposal: true, approved: true, requiredEmails: ['internal@example.invalid'], leadMinutes: 5 },
-    zoom: type === 'workshop' ? { enabled: false } : { enabled: true, url: 'https://zoom.us/j/123456789' },
+    zoom: type === 'workshop' ? { enabled: false } : { enabled: true },
     calendarAcceptance: { enabled: true, quorum: 'any' },
     notifications: {
       propose: { calendar: 'all', emails: [] },

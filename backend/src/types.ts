@@ -493,6 +493,8 @@ export interface Card {
     sync: 'syncing' | 'synced' | 'deferred';
     syncStartedAt: string;
     reason?: string;
+    /** This event's own Zoom meeting link (one meeting per event); absent for events still on the old shared room or without Zoom. */
+    zoomUrl?: string;
     generation?: number;
     status?: 'proposed' | 'approved' | 'released';
     /**

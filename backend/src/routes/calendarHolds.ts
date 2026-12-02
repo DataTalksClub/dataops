@@ -6,6 +6,7 @@ import {
   buildHold,
   confirmHoldRecord,
   confirmedTitle,
+  HOLD_ZOOM_LOCATION,
   holdGuestAttendees,
   parseHoldDocumentUrl,
   proposalTitle,
@@ -20,6 +21,7 @@ import {
   HOLD_ORGANIZER,
   updateHoldGoogleEvents,
 } from '../calendar/holdGoogleSync';
+import { getZoomMeeting, resolveEventZoom, ZoomMeetingError } from '../zoom/meetings';
 import { buildGuestInvite, GuestInviteValidationError, validateGuestInviteReadback } from '../calendar/guestInvite';
 import { reportGuestInviteFailure, writeGuestInvite } from '../calendar/guestInviteSync';
 import { PUBLIC_DTC_EVENTS_CALENDAR, resolveHoldGoogleCalendars } from '../calendar/dapierBroker';
@@ -227,10 +229,6 @@ async function confirmRoute(id: string, event: LambdaEvent, client: DynamoDBDocu
   // when mirrors exist, otherwise CREATE. Either way the mirror becomes the
   // guest invite immediately: confirmed title, Zoom location + description,
   // required attendees (never Meet, never deny-listed), window start −5 min.
-  const invite = buildGuestInvite({
-    eventKey: next.id, title: next.title, documentUrl: next.documentUrl, guests: next.guestRef ? [next.guestRef] : [],
-    startIso: next.startIso, endIso: next.endIso,
-  }, deps.calendarIds);
   if (card) {
     try {
       const result = await syncCardInvite(client, card, {
@@ -253,13 +251,24 @@ async function confirmRoute(id: string, event: LambdaEvent, client: DynamoDBDocu
   const inviteEventIds = Object.fromEntries(Object.entries(existing.googleEventIds || {})
     .filter(([calendar]) => calendar !== PUBLIC_DTC_EVENTS_CALENDAR));
   let sync;
-  try { sync = await writeGuestInvite(invite, inviteEventIds, deps); }
-  catch (error) {
-    if (error instanceof GuestInviteValidationError) {
+  try {
+    // Own Zoom meeting per hold; a hold already invited on the old shared room keeps it.
+    const zoomUrl = (await resolveEventZoom(client, {
+      eventKey: next.id, topic: confirmed, startIso: next.startIso, durationMinutes: next.durationMinutes,
+      ...(existing.status === 'confirmed' && Object.keys(inviteEventIds).length ? { existingUrl: HOLD_ZOOM_LOCATION } : {}),
+    }, deps)).url;
+    const invite = buildGuestInvite({
+      eventKey: next.id, title: next.title, documentUrl: next.documentUrl, guests: next.guestRef ? [next.guestRef] : [],
+      startIso: next.startIso, endIso: next.endIso, zoomUrl,
+    }, deps.calendarIds);
+    sync = await writeGuestInvite(invite, inviteEventIds, deps);
+  } catch (error) {
+    // No Zoom meeting means no invite: the hold stays retryable like any deferred Google write.
+    if (error instanceof ZoomMeetingError) sync = { state: 'deferred' as const, reason: error.message, eventIds: inviteEventIds };
+    else if (error instanceof GuestInviteValidationError) {
       await reportGuestInviteFailure(client, error, { actorId: actor(event) });
       return json(502, { error: error.message, code: 'guest_invite_validation_failed', problems: error.problems });
-    }
-    throw error;
+    } else throw error;
   }
   const stored = {
     ...next,
@@ -504,6 +513,7 @@ async function verifyInviteRoute(id: string, event: LambdaEvent, client: DynamoD
   const expected = buildGuestInvite({
     eventKey: hold.id, title: hold.title, guestTitle, documentUrl: hold.documentUrl, guests,
     startIso: hold.startIso, endIso: hold.endIso,
+    zoomUrl: (await getZoomMeeting(client, hold.id))?.joinUrl || card?.eventTime?.zoomUrl || HOLD_ZOOM_LOCATION,
   }, deps.calendarIds);
   const problems = await validateGuestInviteReadback(expected, hold.googleEventIds || {}, deps);
   return json(200, { holdId: hold.id, ok: problems.length === 0, problems, expected, googleWrites: 0, notificationsSent: 0 });

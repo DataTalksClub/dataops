@@ -69,6 +69,11 @@ export function setHoldGoogleFetchForTests(value: typeof fetch | undefined): voi
   if (value) fetcher = value;
 }
 
+/** The fetch every calendar-side call goes through (tests swap it); Zoom calls share it. */
+export function currentCalendarFetch(): typeof fetch {
+  return fetcher;
+}
+
 async function accessToken(deps: HoldGoogleDeps): Promise<{ token: string } | { problem: string }> {
   const {
     brokerUrl = DAPIER_BASE_URL,

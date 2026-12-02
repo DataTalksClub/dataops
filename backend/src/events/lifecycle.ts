@@ -98,6 +98,8 @@ export interface EventCommand {
    * builder instead of the Template's free-text policy.
    */
   guestInvite?: { eventType: string; guestTitle?: string };
+  /** This event's own Zoom meeting link, resolved by the service on propose/reschedule; later transitions keep the recorded one. */
+  zoomUrl?: string;
   approval?: { via: 'calendar-accept'; attendeeEmail: string; acceptedEmails: string[]; generation: number };
 }
 export class EventConflictError extends Error {}
@@ -163,7 +165,7 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
       renderValues: {
         title: proposal.title, topic: proposal.topic, guestNames: proposal.guestNames,
         date: command.date!, time, timeZone: policy.timeZone, documentUrl: proposal.documentUrl,
-        zoomUrl: policy.zoom.enabled ? policy.zoom.url! : '',
+        zoomUrl: policy.zoom.enabled ? command.zoomUrl || '' : '',
       },
       googleEventIds: freshIdentity ? {} : structuredClone(current.googleEventIds),
       previousGoogleEventIds: [ ...structuredClone(current?.previousGoogleEventIds || []), ...(current?.status === 'released' ? [structuredClone(current.googleEventIds)] : []) ],
@@ -178,14 +180,14 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
       topic: command.metadata.topic,
       guestNames: command.metadata.guestNames,
       documentUrl: command.metadata.documentUrl,
-      zoomUrl: next.policy.zoom.enabled ? next.policy.zoom.url! : '',
+      zoomUrl: next.policy.zoom.enabled ? next.renderValues.zoomUrl : '',
     };
   } else {
     next.version++;
     next.status = transition === 'approve' ? 'approved' : 'released';
     next.renderValues = {
       ...next.renderValues,
-      zoomUrl: next.policy.zoom.enabled ? next.policy.zoom.url! : '',
+      zoomUrl: next.policy.zoom.enabled ? next.renderValues.zoomUrl : '',
     };
   }
   if (command.approval) {
@@ -213,7 +215,7 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
     ? buildGuestInvite({
       eventKey: id, eventType: command.guestInvite.eventType, title: renderValues.title, guestTitle: command.guestInvite.guestTitle,
       documentUrl: renderValues.documentUrl, guests: next.guestEmails, startIso: next.startIso, endIso: next.endIso,
-      timeZone: next.timeZone, proposed: !approved, leadMinutes,
+      timeZone: next.timeZone, proposed: !approved, leadMinutes, zoomUrl: renderValues.zoomUrl,
     })
     : null;
   next.operations.push({
@@ -225,7 +227,7 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
       } : {
         summary: render(approved ? policy.titles.approved : policy.titles.proposed),
         description: [render(policy.description), inviteText, guestDetails].filter(Boolean).join('\n\n'),
-        location: policy.zoom.enabled ? policy.zoom.url! : '', attendees,
+        location: renderValues.zoomUrl, attendees,
         startIso: new Date(Date.parse(next.startIso) - leadMinutes * 60000).toISOString(),
         endIso: next.endIso, timeZone: next.timeZone,
       }),

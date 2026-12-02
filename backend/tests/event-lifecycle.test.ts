@@ -12,7 +12,7 @@ const proposal = (type = 'podcast'): NonNullable<EventCommand['proposal']> => ({
   topic: 'Synthetic topic', guestNames: 'Test guest', documentUrl: 'https://example.invalid/outline', guestEmails: ['test@example.invalid'],
 });
 function propose(type = 'podcast') {
-  return planEventTransition('hold-test', 'card-test', null, command('propose', 0, { date: '2030-02-01', window: 'midday', proposal: proposal(type) }));
+  return planEventTransition('hold-test', 'card-test', null, command('propose', 0, { date: '2030-02-01', window: 'midday', proposal: proposal(type), zoomUrl: 'https://zoom.us/j/123456789' }));
 }
 function complete(record: EventRecord): EventRecord {
   record.operations.at(-1)!.state = 'complete';
@@ -37,7 +37,7 @@ test('three template types follow the same full lifecycle with template-derived 
     assert.deepEqual(event.operations.at(-1)!.desired.emails[0].to, ['test@example.invalid']);
     assert.equal(event.operations.at(-1)!.desired.summary, `${type}: Synthetic event`);
     event.googleEventIds = { organizer: 'one', mirror: 'two' };
-    event = planEventTransition(event.id, event.cardId, complete(event), command('reschedule', event.version, { date: '2030-03-01', time: '16:00', proposal: proposal(type) }));
+    event = planEventTransition(event.id, event.cardId, complete(event), command('reschedule', event.version, { date: '2030-03-01', time: '16:00', proposal: proposal(type), zoomUrl: 'https://zoom.us/j/123456789' }));
     assert.equal(event.status, 'proposed'); assert.equal(event.generation, 2);
     assert.equal(event.identityGeneration, 1); assert.equal(event.googleEventIds.organizer, 'one');
     assert.match(event.operations.at(-1)!.desired.summary, /^\(Proposal\)/);
@@ -55,7 +55,7 @@ test('three template types follow the same full lifecycle with template-derived 
 test('pending effects block competing transitions; retry is stable and rejects different intent', () => {
   const event = propose();
   assert.throws(() => planEventTransition(event.id, event.cardId, event, command('approve', event.version)), /pending/);
-  const retry = command('propose', 0, { date: '2030-02-01', window: 'midday', proposal: proposal(), actor: 'retry-worker', now: '2030-01-02T00:00:00Z' });
+  const retry = command('propose', 0, { date: '2030-02-01', window: 'midday', proposal: proposal(), zoomUrl: 'https://zoom.us/j/123456789', actor: 'retry-worker', now: '2030-01-02T00:00:00Z' });
   assert.deepEqual(planEventTransition(event.id, event.cardId, event, retry), event);
   retry.date = '2030-02-02';
   assert.throws(() => planEventTransition(event.id, event.cardId, event, retry), /different input/);
@@ -141,7 +141,6 @@ test('update reconciles title, topic and Zoom metadata in place with sendUpdates
   const p = proposal('podcast');
   p.policy.titles.proposed = '[Proposed] {title}';
   p.policy.inviteText = 'Zoom: {zoomUrl}';
-  p.policy.zoom = { enabled: true, url: 'https://zoom.us/j/94755324762' };
   p.title = 'Finding a Computer Vision Job in Berlin: A Practical Job Search Approach';
   p.topic = 'Finding a Computer Vision Job in Berlin: A Practical Job Search Approach';
   p.guestNames = 'Stacy Sand';
@@ -152,6 +151,7 @@ test('update reconciles title, topic and Zoom metadata in place with sendUpdates
       date: '2026-11-23',
       time: '12:30',
       proposal: p,
+      zoomUrl: 'https://zoom.us/j/94755324762',
     })),
   );
   proposed.googleEventIds = {

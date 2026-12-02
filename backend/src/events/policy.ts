@@ -71,7 +71,8 @@ export function eventPolicyIssues(raw: unknown): string[] {
   if (!Array.isArray(guests.requiredEmails) || guests.requiredEmails.length > 20 || guests.requiredEmails.some(v => typeof v !== 'string' || !EMAIL.test(v))) fail('guests.requiredEmails', 'must contain at most 20 email addresses');
   const zoom = object(p.zoom, 'zoom', ['enabled', 'url']);
   boolean(zoom.enabled, 'zoom.enabled');
-  if (zoom.enabled === true || zoom.url !== undefined) {
+  // `url` is the old shared room: tolerated on stored policies, never used for a new meeting.
+  if (zoom.url !== undefined) {
     try {
       const url = new URL(String(zoom.url));
       if (url.protocol !== 'https:' || url.username || url.password || !(url.hostname === 'zoom.us' || url.hostname.endsWith('.zoom.us'))) throw new Error();

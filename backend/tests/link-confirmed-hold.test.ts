@@ -22,7 +22,7 @@ function fixture() {
   let failTransaction = false;
   const client = { send: async (command: any) => {
     const name=command.constructor.name, input=command.input;
-    if (name === 'GetCommand') return { Item: input.TableName === TABLE_CARDS ? card : input.TableName === TABLE_CALENDAR ? (input.Key.PK === `CALHOLD#${hold.id}` ? hold : prior) : undefined };
+    if (name === 'GetCommand') return { Item: input.TableName === TABLE_CARDS ? card : input.TableName === TABLE_CALENDAR ? (input.Key.PK === `ZOOMMTG#${hold.id}` ? undefined : input.Key.PK === `CALHOLD#${hold.id}` ? hold : prior) : undefined };
     if (name === 'ScanCommand') return { Items: input.TableName === TABLE_CALENDAR ? [hold, prior] : input.TableName === TABLE_PODCAST_EPISODES ? [episode] : [] };
     if (name === 'QueryCommand') return { Items: input.TableName === TABLE_PODCAST_EPISODES ? [episode] : [] };
     if (name === 'TransactWriteCommand') {

@@ -409,8 +409,7 @@ describe("calendar holds (web parity + tentative proposal + 7d TTL)", () => {
     // Deny-list: valeriia is never added, not even as the guestRef.
     assert.deepEqual(holdGuestAttendees("valeriia@datatalks.club"), [...HOLD_REQUIRED_ATTENDEES]);
     assert.ok(!HOLD_REQUIRED_ATTENDEES.some((a) => HOLD_ATTENDEE_DENY_LIST.includes(a)));
-    assert.match(confirmedHoldDescription(), /Zoom link:/);
-    assert.ok(confirmedHoldDescription().includes("Zoom link: https://zoom.us/j/94755324762"));
+    assert.ok(confirmedHoldDescription("https://zoom.us/j/81000000001").includes("Zoom link: https://zoom.us/j/81000000001"));
   });
 
   it("invite window: start = slot start − 5 min, end = slot end (12:30–13:30 → 12:25–13:30)", () => {
@@ -422,9 +421,10 @@ describe("calendar holds (web parity + tentative proposal + 7d TTL)", () => {
       title: "(Proposal) Podcast recording",
       startIso: midday.startIso,
       endIso: midday.endIso,
+      zoomUrl: "https://zoom.us/j/81000000001",
     });
     assert.equal(invite.summary, "Podcast recording");
-    assert.equal(invite.location, HOLD_ZOOM_LOCATION);
+    assert.equal(invite.location, "https://zoom.us/j/81000000001");
     assert.equal(invite.startIso, "2026-11-16T11:25:00.000Z");
     assert.equal(invite.endIso, "2026-11-16T12:30:00.000Z");
   });

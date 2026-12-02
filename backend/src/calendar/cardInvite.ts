@@ -17,7 +17,8 @@ import { redateCardTemplateTasks } from '../cards/redateTemplateTasks';
 import { todayIn } from '../relativeDates';
 import { buildGuestInvite, GuestInviteValidationError, type GuestInvite } from './guestInvite';
 import { reportGuestInviteFailure, writeGuestInvite } from './guestInviteSync';
-import { confirmedTitle, isPodcastInviteTitle, parseHoldDocumentUrl, podcastInviteTitle, HOLD_ATTENDEE_DENY_LIST, type CalendarHold } from './holds';
+import { resolveEventZoom, ZoomMeetingError } from '../zoom/meetings';
+import { confirmedTitle, HOLD_ZOOM_LOCATION, inviteStartIso, isPodcastInviteTitle, parseHoldDocumentUrl, podcastInviteTitle, HOLD_ATTENDEE_DENY_LIST, type CalendarHold } from './holds';
 import { listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
 import { recordTemplateTypes } from '../cards/cardTitlePattern';
 import { deleteHoldGoogleEvents, fetchGoogleEvent, findGoneGoogleEvents, mergeHoldGoogleResults, syncLumaCalendarEvents, syncSilentGoogleCopies, type HoldGoogleDeps, type HoldGoogleResult } from './holdGoogleSync';
@@ -346,14 +347,28 @@ export async function syncCardInvite(
         || parseHoldDocumentUrl(linkedHold?.documentUrl) || cardDocument;
       documentUrl = await resolveGuestDocumentUrlWithCode(client, documentUrl);
     } catch { throw new CardInviteInputError('The guest document must be an HTTPS URL.'); }
-    invite = {
-      ...buildGuestInvite({
-        eventKey, eventType: template?.type, title: inviteTitle, guestTitle: podcastTitle, documentUrl, guests,
-        startIso: interval.startIso, endIso: interval.endIso, timeZone: interval.timeZone,
-      }, deps.calendarIds),
-    };
   }
-  await assertOwnerAvailable(client, invite?.startIso || interval.startIso, interval.endIso, { ...eventIds, ...listingCopyIds, ...publicCopyIds }, {}, deps.allowBusyDay === true);
+  await assertOwnerAvailable(client, inviteStartIso(interval.startIso), interval.endIso, { ...eventIds, ...listingCopyIds, ...publicCopyIds }, {}, deps.allowBusyDay === true);
+  // Every guest invite owns its own Zoom meeting; a time change makes a new one (new link).
+  // An event already invited on the old shared room keeps it until it is migrated on purpose.
+  let zoom: { url: string; meetingId?: string } | undefined;
+  // Without a meeting there is no invite to write: that leg defers like any Google outage and a rerun retries it.
+  let zoomProblem: string | undefined;
+  if (!silentLumaEvent) {
+    // A synced or confirmed invite from before per-meeting Zoom has no meeting of its own; a Proposal block has no invite yet.
+    const invitedBefore = card.eventTime?.sync === 'synced' || linkedHold?.status === 'confirmed';
+    const existingUrl = card.eventTime?.zoomUrl || (invitedBefore && Object.keys(eventIds).length ? HOLD_ZOOM_LOCATION : undefined);
+    try {
+      zoom = await resolveEventZoom(client, { eventKey, topic: inviteTitle, startIso: interval.startIso, durationMinutes: interval.durationMinutes, existingUrl }, deps);
+      invite = buildGuestInvite({
+        eventKey, eventType: template?.type, title: inviteTitle, guestTitle: podcastTitle, documentUrl, guests, zoomUrl: zoom.url,
+        startIso: interval.startIso, endIso: interval.endIso, timeZone: interval.timeZone,
+      }, deps.calendarIds);
+    } catch (error) {
+      if (!(error instanceof ZoomMeetingError)) throw error;
+      zoomProblem = error.message;
+    }
+  }
   const reserved = await updateCard(client, card.id, {
     expectedVersion: card.version,
     patch: { eventTime: pending, guestEmails: silentLumaEvent ? [] : guests },
@@ -405,7 +420,9 @@ export async function syncCardInvite(
       legs.push(copies);
       listingLegs.push(copies);
     }
-    legs.push(await (silentLumaEvent ? syncSilentGoogleCopies(lumaEvent, deps, personalCopyIds) : writeGuestInvite(invite!, eventIds, deps)));
+    legs.push(await (silentLumaEvent ? syncSilentGoogleCopies(lumaEvent, deps, personalCopyIds)
+      : zoomProblem ? Promise.resolve<HoldGoogleResult>({ state: 'deferred', reason: zoomProblem, eventIds: { ...eventIds } })
+        : writeGuestInvite(invite!, eventIds, deps)));
   } catch (error) {
     if (error instanceof GuestInviteValidationError) await reportGuestInviteFailure(client, error, { cardId: card.id, actorId });
     throw error;
@@ -448,7 +465,7 @@ export async function syncCardInvite(
     return {
       calendarInvites: invites,
       eventTime: {
-        ...pending, googleEventIds: invitation.eventIds, sync: sync.state, ...(sync.state === 'deferred' ? { reason: sync.reason } : {}),
+        ...pending, googleEventIds: invitation.eventIds, sync: sync.state, ...(zoom ? { zoomUrl: zoom.url } : {}), ...(sync.state === 'deferred' ? { reason: sync.reason } : {}),
         ...(listing ? { listing: { ...listing, googleEventIds: listingEventIds } } : {}),
       },
     };

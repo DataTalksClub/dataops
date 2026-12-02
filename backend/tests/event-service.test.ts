@@ -1,6 +1,7 @@
 import { installOwnerAvailabilityFixture } from './helpers/owner-availability';
 installOwnerAvailabilityFixture();
 import { after, before, describe, it } from 'node:test';
+import { zoomFake } from './helpers/zoom-fake';
 import assert from 'node:assert/strict';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { handler } from '../src/handler';
@@ -56,7 +57,7 @@ function buildTemplatePolicy(kind: 'podcast' | 'webinar' | 'workshop'): EventPol
         requiredEmails: ['host@example.invalid'],
         leadMinutes: 5,
       },
-      zoom: { enabled: true, url: 'https://zoom.us/j/999111222' },
+      zoom: { enabled: true },
       calendarAcceptance: { enabled: true, quorum: 'any' },
       notifications: {
         propose: {
@@ -114,7 +115,7 @@ function buildTemplatePolicy(kind: 'podcast' | 'webinar' | 'workshop'): EventPol
         requiredEmails: ['events@example.invalid'],
         leadMinutes: 10,
       },
-      zoom: { enabled: true, url: 'https://zoom.us/j/888333444' },
+      zoom: { enabled: true },
       calendarAcceptance: { enabled: true, quorum: 'all' },
       notifications: {
         propose: { calendar: 'all', emails: [] },
@@ -172,12 +173,15 @@ function createMockGoogleCalendar() {
   for (const cal of DEFAULT_HOLD_GOOGLE_CALENDARS) ensureCal(cal);
 
   const calls: Array<{ method: string; url: string; body?: any }> = [];
+  const zoom = zoomFake();
   let seq = 1;
 
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const urlStr = String(input);
     const method = (init?.method || 'GET').toUpperCase();
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const zoomResponse = zoom.handle(new URL(urlStr), method, body);
+    if (zoomResponse) return zoomResponse;
     calls.push({ method, url: urlStr, body });
 
     if (urlStr.endsWith('/api/agent/token')) {
@@ -269,6 +273,7 @@ function createMockGoogleCalendar() {
   return {
     calendars,
     calls,
+    zoomMeetings: zoom.meetings,
     fetchImpl,
     getOrganizerEvent(eventId: string) {
       return ensureCal(HOLD_ORGANIZER).get(eventId);
@@ -484,8 +489,8 @@ describe('Unified Event Lifecycle Service & API (AC3, AC4, AC5, AC7, AC8, AC9)',
       assert.ok(evId, `Google event created on ${cal}`);
       const gEv = googleMock.calendars.get(cal)!.get(evId);
       assert.equal(gEv.summary, '[Proposed] Podcast: Ian Whitestone - Agentic Data Stack');
-      assert.equal(gEv.location, 'https://zoom.us/j/999111222');
-      assert.match(gEv.description, /Zoom: https:\/\/zoom\.us\/j\/999111222/);
+      assert.match(gEv.location, /^https:\/\/zoom\.us\/j\/\d+$/);
+      assert.match(gEv.description, /Zoom: https:\/\/zoom\.us\/j\/\d+/);
     }
     // Proposal transition email sent to guest
     assert.equal(sentEmails.length, 1);
@@ -539,8 +544,8 @@ describe('Unified Event Lifecycle Service & API (AC3, AC4, AC5, AC7, AC8, AC9)',
       const evId = approved.event.googleEventIds[cal];
       const gEv = googleMock.calendars.get(cal)!.get(evId);
       assert.equal(gEv.summary, 'Podcast: Ian Whitestone - Agentic Data Stack');
-      assert.equal(gEv.location, 'https://zoom.us/j/999111222');
-      assert.match(gEv.description, /https:\/\/zoom\.us\/j\/999111222/);
+      assert.match(gEv.location, /^https:\/\/zoom\.us\/j\/\d+$/);
+      assert.match(gEv.description, /https:\/\/zoom\.us\/j\/\d+/);
     }
     // Approve transition email sent
     assert.equal(sentEmails.length, 2);
@@ -581,8 +586,8 @@ describe('Unified Event Lifecycle Service & API (AC3, AC4, AC5, AC7, AC8, AC9)',
       const evId = rescheduled.event.googleEventIds[cal];
       const gEv = googleMock.calendars.get(cal)!.get(evId);
       assert.equal(gEv.summary, '[Proposed] Podcast: Ian Whitestone - Agentic Data Stack');
-      assert.equal(gEv.location, 'https://zoom.us/j/999111222');
-      assert.match(gEv.description, /Zoom: https:\/\/zoom\.us\/j\/999111222/);
+      assert.match(gEv.location, /^https:\/\/zoom\.us\/j\/\d+$/);
+      assert.match(gEv.description, /Zoom: https:\/\/zoom\.us\/j\/\d+/);
     }
     // Card, Episode, and linked Docs all reflect 2026-12-01 12:30 (tentative)
     assert.equal((await getCardConsistent(client, card.id))?.anchorDate, '2026-12-01');
@@ -691,7 +696,7 @@ describe('Unified Event Lifecycle Service & API (AC3, AC4, AC5, AC7, AC8, AC9)',
     // Verify Google event switched to confirmed title + Zoom link + webinar 10-min lead time
     const orgEvAfterAccept = googleMock.getOrganizerEvent(orgId);
     assert.equal(orgEvAfterAccept.summary, 'Webinar: Streaming Lakehouse in Practice');
-    assert.equal(orgEvAfterAccept.location, 'https://zoom.us/j/888333444');
+    assert.match(orgEvAfterAccept.location, /^https:\/\/zoom\.us\/j\/\d+$/);
     // Webinar approve email sent
     assert.equal(sentEmails.length, 1);
     assert.equal(sentEmails[0].subject, 'Webinar confirmed: Streaming Lakehouse in Practice');
@@ -793,7 +798,7 @@ describe('Unified Event Lifecycle Service & API (AC3, AC4, AC5, AC7, AC8, AC9)',
       const evId = initialGoogleIds[cal];
       const gEv = googleMock.calendars.get(cal)!.get(evId);
       gEv.location = '';
-      gEv.description = String(gEv.description).replace('Zoom: https://zoom.us/j/999111222', 'Zoom: ');
+      gEv.description = String(gEv.description).replace(/Zoom: https:\/\/zoom\.us\/j\/\d+/, 'Zoom: ');
     }
     googleMock.setAttendeeResponse(initialGoogleIds[HOLD_ORGANIZER], 'guest@example.invalid', 'tentative');
 
@@ -835,9 +840,9 @@ describe('Unified Event Lifecycle Service & API (AC3, AC4, AC5, AC7, AC8, AC9)',
       const evId = updated.event.googleEventIds[cal];
       const gEv = googleMock.calendars.get(cal)!.get(evId);
       assert.equal(gEv.summary, '[Proposed] Podcast: Finding a Job in Computer Vision');
-      assert.equal(gEv.location, 'https://zoom.us/j/999111222');
+      assert.match(gEv.location, /^https:\/\/zoom\.us\/j\/\d+$/);
       assert.match(gEv.description, /Topic: Finding a Job in Computer Vision/);
-      assert.match(gEv.description, /Zoom: https:\/\/zoom\.us\/j\/999111222/);
+      assert.match(gEv.description, /Zoom: https:\/\/zoom\.us\/j\/\d+/);
       assert.match(gEv.description, /Access code: 1111-2222-3333-4444/);
     }
     const orgEv = googleMock.getOrganizerEvent(initialGoogleIds[HOLD_ORGANIZER]);

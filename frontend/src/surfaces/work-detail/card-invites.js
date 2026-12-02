@@ -194,6 +194,20 @@ export function renderCardEventTime({ request, workApiUrl, reload }, card) {
   head.append(statusBadge);
   section.append(head);
 
+  // Each event owns its own Zoom meeting; its join link sits on the Card beside the time.
+  const zoomUrl = card.eventTime?.zoomUrl;
+  if (zoomUrl && /^https:\/\/([a-z0-9-]+\.)?zoom\.us\//.test(zoomUrl)) {
+    const zoomRow = document.createElement("p");
+    zoomRow.className = "card-event-zoom";
+    const zoomLink = document.createElement("a");
+    zoomLink.href = zoomUrl;
+    zoomLink.target = "_blank";
+    zoomLink.rel = "noopener noreferrer";
+    zoomLink.textContent = zoomUrl;
+    zoomRow.append("Zoom: ", zoomLink);
+    section.append(zoomRow);
+  }
+
   const grid = document.createElement("div");
   grid.className = "card-event-time__grid";
 

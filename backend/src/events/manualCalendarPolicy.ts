@@ -1,4 +1,4 @@
-import { HOLD_INVITE_LEAD_MINUTES, HOLD_REQUIRED_ATTENDEES, HOLD_ZOOM_LOCATION } from '../calendar/holds';
+import { HOLD_INVITE_LEAD_MINUTES, HOLD_REQUIRED_ATTENDEES } from '../calendar/holds';
 import type { EventPolicy } from './policy';
 /** Explicit manual blocker policy. No event-type inference or first-contact email is involved. */
 export function manualCalendarPolicy(duration: unknown, timeZone = 'Europe/Berlin'): EventPolicy {
@@ -8,6 +8,6 @@ export function manualCalendarPolicy(duration: unknown, timeZone = 'Europe/Berli
     titles: { proposed: '[Proposed] {title}', approved: '{title}' },
     description: 'Event: {date} at {time} {timeZone}\nGuest: {guestNames}\nGuest form: {documentUrl}', inviteText: 'Zoom: {zoomUrl}',
     guests: { proposal: true, approved: true, requiredEmails: [...HOLD_REQUIRED_ATTENDEES], leadMinutes: HOLD_INVITE_LEAD_MINUTES },
-    zoom: { enabled: true, url: HOLD_ZOOM_LOCATION }, calendarAcceptance: { enabled: true, quorum: 'any' },
+    zoom: { enabled: true }, calendarAcceptance: { enabled: true, quorum: 'any' },
     notifications: { propose: { calendar: 'all', emails: [] }, approve: { calendar: 'all', emails: [] }, reschedule: { calendar: 'all', emails: [] }, release: { calendar: 'all', emails: [] } } };
 }

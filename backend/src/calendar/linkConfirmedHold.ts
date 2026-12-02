@@ -6,6 +6,7 @@ import type { PodcastEpisode } from '../db/podcastEpisodes';
 import { adoptEventDate, calendarInviteUrl, closeCardInviteTasks, parseCardGuests } from './cardInvite';
 import { ensureCardQnaForDatedEvent } from '../qna/service';
 import { HOLD_ZOOM_LOCATION, HOLD_ATTENDEE_DENY_LIST } from './holds';
+import { getZoomMeeting } from '../zoom/meetings';
 import { buildGuestInvite } from './guestInvite';
 import { fetchGoogleEvent, HOLD_ORGANIZER, type HoldGoogleDeps } from './holdGoogleSync';
 import { PUBLIC_DTC_EVENTS_CALENDAR } from './dapierBroker';
@@ -57,7 +58,8 @@ export async function linkConfirmedHold(
   ] as const) if (requested !== undefined && requested !== actual) throw new HoldLinkError(`${label} changed; reread before linking`);
   const eventIds = hold.googleEventIds || {};
   if (!eventIds[HOLD_ORGANIZER] || eventIds[PUBLIC_DTC_EVENTS_CALENDAR]) throw new HoldLinkError('The hold must own a private organizer invitation and no public calendar entry');
-  const expectedInvite = buildGuestInvite({ eventKey: hold.id, title: hold.title, documentUrl: hold.documentUrl, guests: hold.guestRef ? [hold.guestRef] : [], startIso: hold.startIso, endIso: hold.endIso });
+  const zoomUrl = (await getZoomMeeting(client, hold.id))?.joinUrl || HOLD_ZOOM_LOCATION;
+  const expectedInvite = buildGuestInvite({ eventKey: hold.id, title: hold.title, documentUrl: hold.documentUrl, guests: hold.guestRef ? [hold.guestRef] : [], startIso: hold.startIso, endIso: hold.endIso, zoomUrl });
   for (const [calendar, eventId] of Object.entries(eventIds)) {
     const read = await fetchGoogleEvent(eventId, calendar, deps);
     if (read.state !== 'ok') throw new HoldLinkError(read.state === 'gone' ? 'A linked Google event is gone' : read.reason, 422);
@@ -65,7 +67,7 @@ export async function linkConfirmedHold(
     if (event.id !== eventId || Date.parse(event.start?.dateTime || '') !== Date.parse(expectedInvite.startIso)
       || Date.parse(event.end?.dateTime || '') !== Date.parse(expectedInvite.endIso)) throw new HoldLinkError('Google event identity or interval differs from the confirmed hold');
     if (calendar === HOLD_ORGANIZER) {
-      if (event.organizer?.email?.toLowerCase() !== HOLD_ORGANIZER || event.location !== HOLD_ZOOM_LOCATION
+      if (event.organizer?.email?.toLowerCase() !== HOLD_ORGANIZER || event.location !== zoomUrl
         || !expectedInvite.attendees.every(email => event.attendees?.some(a => a.email?.toLowerCase() === email))
         || guests.some(email => event.attendees?.some(a => a.email?.toLowerCase() === email && a.responseStatus === 'declined'))
         || /^\(Proposal\)|^\[Proposed\]|^Proposed -/i.test(event.summary || '')

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { PUBLIC_DTC_EVENTS_CALENDAR } from '../../src/calendar/dapierBroker';
 import { HOLD_ORGANIZER } from '../../src/calendar/holdGoogleSync';
+import { zoomFake } from './zoom-fake';
 
 /** The subtitle the fake Luma event page carries for every event (`<subtitle> - <speakers>`). */
 export const LUMA_SUBTITLE = 'Public subtitle - Guest Speaker';
@@ -11,6 +12,7 @@ export function holdGoogleProvider() {
   const events = new Map<string, Map<string, any>>();
   const calls: Array<{ url: URL; method: string; body?: any }> = [];
   let sequence = 0;
+  const zoom = zoomFake();
   const state = { account: HOLD_ORGANIZER, failCalendar: '', loseInviteResponse: false, lumaStatus: 200 };
   const fetchImpl = (async (input: any, init: any = {}) => {
     const url = new URL(String(input));
@@ -19,6 +21,8 @@ export function holdGoogleProvider() {
     if (/^(luma\.com|lu\.ma)$/.test(url.hostname)) {
       return new Response(state.lumaStatus === 200 ? LUMA_PAGE : 'not found', { status: state.lumaStatus });
     }
+    const zoomResponse = zoom.handle(url, method, init.body ? JSON.parse(init.body) : undefined);
+    if (zoomResponse) return zoomResponse;
     const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ url, method, body });
     if (url.pathname === '/api/agent/token') return Response.json({ access_token: 'test-google' });
@@ -81,5 +85,5 @@ export function holdGoogleProvider() {
     if (method === 'DELETE') { store.delete(id!); return new Response(null, { status: 204 }); }
     throw new Error(`unexpected ${method}`);
   }) as typeof fetch;
-  return { events, calls, state, fetchImpl };
+  return { events, calls, state, fetchImpl, zoomMeetings: zoom.meetings, zoomCalls: zoom.calls };
 }

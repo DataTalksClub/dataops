@@ -5,7 +5,6 @@ import {
   HOLD_INVITE_LEAD_MINUTES,
   HOLD_PROPOSAL_PREFIX,
   HOLD_TIME_ZONE,
-  HOLD_ZOOM_LOCATION,
   confirmedHoldDescription,
   confirmedTitle,
   holdGuestAttendees,
@@ -29,6 +28,8 @@ export interface GuestInviteInput {
   title: string;
   /** Resolved "<Guest> at DataTalks.Club Podcast" title; wins over `title`. */
   guestTitle?: string;
+  /** This event's own Zoom meeting link. */
+  zoomUrl: string;
   documentUrl?: string;
   /** Guest email addresses. The required Alexey addresses are always added. */
   guests: string[];
@@ -67,8 +68,8 @@ export function buildGuestInvite(input: GuestInviteInput, calendarIds?: string[]
   return {
     eventKey: input.eventKey,
     summary: input.proposed ? `${HOLD_PROPOSAL_PREFIX}${title}` : title,
-    description: confirmedHoldDescription(input.documentUrl, title, input.eventType),
-    location: HOLD_ZOOM_LOCATION,
+    description: confirmedHoldDescription(input.zoomUrl, input.documentUrl, title, input.eventType),
+    location: input.zoomUrl,
     attendees: input.withGuests === false
       ? []
       : [...new Set(input.guests.flatMap(guest => holdGuestAttendees(guest)))],

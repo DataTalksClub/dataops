@@ -35,6 +35,7 @@ export const HOLD_DEFAULT_TTL_DAYS = 7;
  * Google Calendar counts as the time confirmation; proposals stay
  * attendee-free.
  */
+/** The old shared room: only events created before per-meeting Zoom keep it; new events get their own meeting. */
 export const HOLD_ZOOM_LOCATION = 'https://zoom.us/j/94755324762';
 export const HOLD_REQUIRED_ATTENDEES: readonly string[] = [OWNER_WORK_EMAIL, OWNER_PERSONAL_CALENDAR];
 export const HOLD_ATTENDEE_DENY_LIST: readonly string[] = [SPONSOR_DOC_REVIEWER];
@@ -75,9 +76,9 @@ export function holdDocumentLabel(eventType?: string, title = ''): string {
 }
 
 /** Only guest-facing meeting information belongs in Google descriptions. */
-export function confirmedHoldDescription(documentUrl?: string, title = '', eventType?: string): string {
+export function confirmedHoldDescription(zoomUrl: string, documentUrl?: string, title = '', eventType?: string): string {
   documentUrl = parseHoldDocumentUrl(documentUrl);
-  return `Zoom link: ${HOLD_ZOOM_LOCATION}` + (documentUrl
+  return `Zoom link: ${zoomUrl}` + (documentUrl
     ? `\n\n${holdDocumentLabel(eventType, title)}: ${documentUrl}` : '');
 }
 

@@ -104,7 +104,7 @@ describe('public DTC events entry beside a guest invitation', () => {
     assert.equal(entry.id, ids[PUBLIC_DTC_EVENTS_CALENDAR]);
     assert.notEqual(ids[PUBLIC_DTC_EVENTS_CALENDAR], ids[HOLD_ORGANIZER]);
     const organizer = provider.events.get(HOLD_ORGANIZER)!.get(ids[HOLD_ORGANIZER]);
-    assert.equal(organizer.location, HOLD_ZOOM_LOCATION);
+    assert.match(organizer.location, /^https:\/\/zoom\.us\/j\/\d+$/);
     assert.ok(organizer.attendees.some((attendee: { email: string }) => attendee.email === 'guest@example.test'));
     assert.ok(!organizer.attendees.some((attendee: { email: string }) => attendee.email === PUBLIC_DTC_EVENTS_CALENDAR));
     assert.deepEqual(Object.keys(ids), [PUBLIC_DTC_EVENTS_CALENDAR, HOLD_ORGANIZER, ...DEFAULT_HOLD_GOOGLE_CALENDARS]);

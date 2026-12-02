@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { HOLD_ORGANIZER } from '../../src/calendar/holdGoogleSync';
 import { DEFAULT_HOLD_GOOGLE_CALENDARS } from '../../src/calendar/dapierBroker';
+import { zoomFake } from './zoom-fake';
 export function createMockGoogleCalendar() {
   const calendars = new Map<string, Map<string, any>>();
   const ensureCal = (calId: string) => {
@@ -11,12 +12,15 @@ export function createMockGoogleCalendar() {
   for (const cal of DEFAULT_HOLD_GOOGLE_CALENDARS) ensureCal(cal);
 
   const calls: Array<{ method: string; url: string; body?: any }> = [];
+  const zoom = zoomFake();
   let seq = 1;
 
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const urlStr = String(input);
     const method = (init?.method || 'GET').toUpperCase();
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const zoomResponse = zoom.handle(new URL(urlStr), method, body);
+    if (zoomResponse) return zoomResponse;
     calls.push({ method, url: urlStr, body });
 
     if (urlStr.endsWith('/api/agent/token')) {
@@ -108,6 +112,7 @@ export function createMockGoogleCalendar() {
   return {
     calendars,
     calls,
+    zoomMeetings: zoom.meetings,
     fetchImpl,
     getOrganizerEvent(eventId: string) {
       return ensureCal(HOLD_ORGANIZER).get(eventId);

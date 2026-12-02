@@ -65,6 +65,7 @@ function projectedTime(event: EventRecord, sync: 'syncing' | 'synced', at: strin
     startIso: event.startIso, endIso: event.endIso, timeZone: event.timeZone,
     durationMinutes: event.durationMinutes, googleEventIds: event.googleEventIds,
     sync, syncStartedAt: at,
+    ...(event.renderValues.zoomUrl ? { zoomUrl: event.renderValues.zoomUrl } : {}),
     ...(listing ? { listing } : {}),
   };
 }

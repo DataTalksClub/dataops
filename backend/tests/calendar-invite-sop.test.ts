@@ -86,9 +86,11 @@ describe('calendar invite SOP contract', () => {
     assert.equal(invites[0].body.guestsCanModify, true);
     for (const store of google.events.values()) for (const event of store.values()) {
       assert.equal(event.summary, input.title);
-      assert.equal(event.description, `Zoom link: ${HOLD_ZOOM_LOCATION}\n\nPodcast document: ${input.documentUrl}`);
+      assert.match(event.description, /^Zoom link: https:\/\/zoom\.us\/j\/\d+\n\nPodcast document: /);
+      assert.ok(event.description.endsWith(`Podcast document: ${input.documentUrl}`));
       assert.doesNotMatch(event.description, /DataOps|hold_|tentative|confirmed/);
-      assert.equal(event.location, HOLD_ZOOM_LOCATION);
+      assert.match(event.location, /^https:\/\/zoom\.us\/j\/\d+$/);
+      assert.notEqual(event.location, HOLD_ZOOM_LOCATION, 'a new hold never gets the shared room');
       assert.equal(event.start.dateTime, '2026-11-03T11:25:00.000Z');
       assert.equal(event.end.dateTime, hold.endIso);
       assert.equal(event.start.timeZone, 'Europe/Berlin');
@@ -99,7 +101,7 @@ describe('calendar invite SOP contract', () => {
     await invoke('POST', `/api/calendar-holds/${hold.id}/release`);
     assert.ok([...google.events.values()].every((store) => store.size === 0));
     assert.equal(google.calls.filter((c) => c.method === 'DELETE' && c.url.searchParams.get('sendUpdates') === 'all').length, 1);
-    assert.ok(google.calls.filter((c) => c.url.pathname === '/api/agent/token').every((c) =>
+    assert.ok(google.calls.filter((c) => c.url.pathname === '/api/agent/token' && c.body.connection_id !== 'zoom-api').every((c) =>
       c.body.connection_id === 'orin-selected' && c.body.agent === 'personal-scheduler'));
   });
 
@@ -148,7 +150,8 @@ describe('calendar invite SOP contract', () => {
     const result = await invoke('POST', `/api/calendar-holds/${hold.id}/confirm`);
     assert.equal(result.hold.googleSync.state, 'synced');
     assert.ok(reads >= 1); // the write mints a token; the Google read-back validation mints another
-    assert.equal(google.calls[0].body.connection_id, 'orin-selected');
+    assert.equal(google.calls.find((c) => c.body?.connection_id !== 'zoom-api')!.body.connection_id, 'orin-selected');
+    assert.ok(google.calls.some((c) => c.body?.connection_id === 'zoom-api'), 'the meeting is made through the Zoom connection');
     assert.deepEqual(await getCalendarHold(client, hold.id), result.hold);
   });
 
@@ -165,7 +168,7 @@ describe('calendar invite SOP contract', () => {
     const result = await invoke('POST', `/api/calendar-holds/${hold.id}/confirm`);
     assert.equal(result.hold.googleSync.state, 'deferred');
     assert.match(result.hold.googleSync.reason, /organizer reconciliation/);
-    assert.equal(google.calls.length, 0);
+    assert.equal(google.calls.filter((c) => c.body?.connection_id !== 'zoom-api').length, 0);
   });
 
   it('confirmation accepts the guest later and includes only the named guest document from its Card', async () => {
@@ -206,7 +209,8 @@ describe('calendar invite SOP contract', () => {
     const result = await invoke('POST', `/api/calendar-holds/${hold.id}/confirm`);
     assert.equal(result.status, 200, JSON.stringify(result));
     for (const store of google.events.values()) for (const event of store.values()) {
-      assert.equal(event.description, `Zoom link: ${HOLD_ZOOM_LOCATION}\n\nWorkshop document: ${dataopsDoc}`);
+      assert.match(event.description, /^Zoom link: https:\/\/zoom\.us\/j\/\d+\n\nWorkshop document: /);
+      assert.ok(event.description.endsWith(`Workshop document: ${dataopsDoc}`));
     }
   });
 
