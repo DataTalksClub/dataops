@@ -29,7 +29,7 @@ import { handler } from '../src/handler';
 
 const LUMA = 'https://luma.com/listing-takeover-webinar';
 const STREAM = 'https://www.youtube.com/datatalksclub';
-const ZOOM = 'https://zoom.us/j/975318642';
+const ZOOM_LINK = /^https:\/\/zoom\.us\/j\/\d+$/;
 const [ALEXEY_PERSONAL] = DEFAULT_HOLD_GOOGLE_CALENDARS;
 const ALEXEY_OPS = 'alexey-ops@example.invalid';
 const SPEAKER = 'speaker@example.invalid';
@@ -39,7 +39,7 @@ const POLICY: EventPolicy = {
   titles: { proposed: '[Proposed] {title}', approved: '{title}' },
   description: '{topic}\n\nEvent page: {documentUrl}', inviteText: 'Zoom: {zoomUrl}',
   guests: { proposal: true, approved: true, requiredEmails: [ALEXEY_PERSONAL, ALEXEY_OPS], leadMinutes: 5 },
-  zoom: { enabled: true, url: ZOOM },
+  zoom: { enabled: true },
   calendarAcceptance: { enabled: true, quorum: 'any' },
   notifications: {
     propose: { calendar: 'all', emails: [] }, approve: { calendar: 'all', emails: [] },
@@ -104,7 +104,7 @@ describe('private invitation beside a silent Luma listing', () => {
     assert.equal(entry.location, STREAM);
     assert.ok(!('conferenceData' in entry), 'a listing entry has no meeting');
     assert.deepEqual(withoutOrganizerAttendee(entry.attendees || [], calendar), [], 'no speaker or Alexey address was added');
-    assert.ok(!JSON.stringify(entry).includes(ZOOM), 'the Zoom room never reaches a listing entry');
+    assert.ok(!/zoom\.us/.test(JSON.stringify(entry)), 'a Zoom room never reaches a listing entry');
   }
 
   it('a Card with only a silent listing answers event show with its listing and the propose command, not a 404', async () => {
@@ -139,7 +139,7 @@ describe('private invitation beside a silent Luma listing', () => {
     assert.deepEqual(run.data.listing, { eventKey: `card:${card.id}`, googleEventIds: listingIds });
     const planned = run.data.event.operations.at(-1).desired;
     assert.equal(planned.summary, '[Proposed] Dry run');
-    assert.equal(planned.location, ZOOM, 'the template Zoom room');
+    assert.match(planned.location, /new Zoom meeting is created/, 'the plan says a meeting is made on apply, none is made now');
     assert.deepEqual([...planned.attendees].sort(), [SPEAKER, ALEXEY_OPS, ALEXEY_PERSONAL].sort());
     assert.ok(!planned.attendees.includes(PUBLIC_DTC_EVENTS_CALENDAR), 'the public calendar is never a guest');
     assert.equal(planned.startIso, '2026-12-01T15:55:00.000Z', 'the 5-minute join lead before 17:00 Berlin');
@@ -178,7 +178,7 @@ describe('private invitation beside a silent Luma listing', () => {
     const organizer = event(provider, HOLD_ORGANIZER, inviteIds[HOLD_ORGANIZER]);
     assert.equal(organizer.organizer.email, HOLD_ORGANIZER, 'organized by Orin');
     assert.equal(organizer.summary, '[Proposed] Takeover');
-    assert.equal(organizer.location, ZOOM);
+    assert.match(organizer.location, ZOOM_LINK);
     assert.ok(!('conferenceData' in organizer), 'never Google Meet');
     assert.deepEqual([...organizer.attendees.map((a: { email: string }) => a.email.toLowerCase())].sort(), [SPEAKER, ALEXEY_OPS, ALEXEY_PERSONAL].sort());
     assert.ok(!JSON.stringify(organizer).includes(PUBLIC_DTC_EVENTS_CALENDAR), 'the public calendar is not a guest');
@@ -367,7 +367,7 @@ describe('private invitation beside a silent Luma listing', () => {
     assert.equal(proposed.code, 201, proposed.raw);
     const stored = (await getCardConsistent(db, card.id))!;
     assert.equal(stored.eventTime!.listing!.googleEventIds[ALEXEY_PERSONAL], copyId, 'the link is kept; a later cards time recreates the copy');
-    assert.equal(event(provider, ALEXEY_PERSONAL, proposed.data.event.googleEventIds[ALEXEY_PERSONAL]).location, ZOOM);
+    assert.equal(event(provider, ALEXEY_PERSONAL, proposed.data.event.googleEventIds[ALEXEY_PERSONAL]).location, proposed.data.event.renderValues.zoomUrl);
   });
 
   it('real conflicts stay refusals with a message that names the cause', async () => {

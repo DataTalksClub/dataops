@@ -949,7 +949,10 @@ async function runTransition(
   // Propose/reschedule on a Zoom-enabled event: the planned slot gets its own Zoom meeting
   // (a moved slot gets a new one, so the link changes) and the plan is redone with its link.
   // Later transitions keep the recorded link; an event still on the old shared room keeps it.
-  if (!input.dryRun && command.proposal?.policy.zoom.enabled && (!current || planned.version !== current.version)) {
+  if (input.dryRun && command.proposal?.policy.zoom.enabled) {
+    // A dry run makes no meeting; the plan says so where the link will go.
+    planned = plan({ ...command, zoomUrl: '(a new Zoom meeting is created for this event when applied)' });
+  } else if (command.proposal?.policy.zoom.enabled && (!current || planned.version !== current.version)) {
     try {
       const zoom = await resolveEventZoom(client, {
         eventKey: holdId, topic: planned.renderValues.title, startIso: planned.startIso, durationMinutes: planned.durationMinutes,
