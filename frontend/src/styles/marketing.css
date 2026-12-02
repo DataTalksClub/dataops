@@ -399,6 +399,32 @@
   flex: 0 0 auto;
 }
 
+/* On a phone a goal is two lines: its title, then progress, state and the
+   link to Metrics on one baseline. */
+@media (max-width: 640px) {
+  .mkt-goal-row {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .mkt-goal-row .mkt-work-row__title {
+    grid-column: 1 / -1;
+  }
+
+  .mkt-goal-row > .mkt-link:last-child {
+    grid-column: -2 / -1;
+    justify-self: end;
+  }
+
+  /* Links are touch-height on a phone; centre their text in that height so
+     it shares a baseline with the rest of the row. */
+  .mkt-work-row .mkt-link {
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
 .mkt-overdue {
   color: var(--dk-danger-text);
   font-size: var(--dk-text-sm);

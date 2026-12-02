@@ -163,10 +163,16 @@ function goalsMarkup(plan, goals, goalSeriesMap, today) {
       const target = g.target
         ? `${formatNumber(g.target.value, unit)}${g.target.date ? ` by ${shortDate(g.target.date, today)}` : ""}`
         : "no target yet";
+      // A goal with neither a value nor a target has no progress to draw:
+      // one quiet phrase instead of "– → no target yet" and an empty line.
+      const measured = g.value !== null && g.value !== undefined;
+      const progress = measured || g.target
+        ? html`<span class="mkt-num mkt-nowrap">${escapeHtml(formatNumber(g.value, unit))} → ${escapeHtml(target)}</span>`
+        : html`<span class="mkt-muted mkt-nowrap">No target yet</span>`;
       return html`<li class="mkt-work-row mkt-goal-row">
         <a class="mkt-link mkt-work-row__title" href="/plans/${encodeURIComponent(plan.id)}/goals/${encodeURIComponent(g.ref)}" data-mkt-nav>${escapeHtml(g.title || g.ref)}</a>
-        <span class="mkt-num mkt-nowrap">${escapeHtml(formatNumber(g.value, unit))} → ${escapeHtml(target)}</span>
-        <span class="mkt-goal-row__spark">${sparklineSvg(series, g)}</span>
+        ${progress}
+        ${series.length ? html`<span class="mkt-goal-row__spark">${sparklineSvg(series, g)}</span>` : ""}
         ${statusBadge(g.status || "no-data", "goal")}
         <a class="mkt-link mkt-nowrap" href="/metrics" data-mkt-nav>Metrics →</a>
       </li>`;

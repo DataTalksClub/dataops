@@ -212,6 +212,9 @@ describe("plans and metrics API contract and rendering", () => {
     assert.match(markup, /Objective:<\/strong> One useful article a week/);
     assert.match(markup, /mkt-sparkline__line/);
     assert.match(markup, /33 → 100 by 28 Feb 2027/);
+    const unmeasured = planDetailMarkup({ ...plan, goals: [{ ref: "g", title: "Clicks", status: "no-data", value: null, target: null }] }, {}, new Map(), new Map(), "", "2026-11-25");
+    assert.match(unmeasured, /<span class="mkt-muted mkt-nowrap">No target yet<\/span>/);
+    assert.doesNotMatch(unmeasured, /mkt-goal-row__spark|→ no target yet/);
     assert.match(markup, /at risk/);
     assert.match(markup, /href="\/metrics"[^>]*>Metrics →/);
     assert.match(markup, /Articles: coming with blog planning/);
