@@ -1,45 +1,19 @@
-/* Promotion plan: occasions with their promo units. Dakit owns badges,
-   callouts, tables and buttons; this file lays out the occasion rows and
-   marks the ones with coverage gaps. */
+/* Promotion plan: Needs approval queue and By occasion plan.
+   Dakit owns cards, tabs, badges, callouts, inputs, and buttons; this file
+   lays out the unit card anatomy and responsive behavior. */
 body[data-workspace-view="promotion"] .document-list {
   width: 100%;
-  max-width: none;
-  margin: 0;
-}
-
-.promotion-surface,
-.promo-content,
-.promo-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--dk-space-4);
-  min-width: 0;
-}
-
-.promo-group {
-  gap: var(--dk-space-2);
+  max-width: var(--dk-size-measure);
+  margin: 0 auto;
 }
 
 .promo-status:empty {
   display: none;
 }
 
-.promo-filters {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--dk-space-3);
-}
-
-.promo-filters .dk-select {
+.promo-toolbar .dk-select {
   width: auto;
-  min-width: 200px;
-}
-
-.promo-gaps__list {
-  margin: var(--dk-space-2) 0 0;
-  padding-left: var(--dk-space-5);
+  min-width: 180px;
 }
 
 .promo-occasion {
@@ -47,20 +21,12 @@ body[data-workspace-view="promotion"] .document-list {
   overflow: hidden;
 }
 
-.promo-occasion--danger {
-  background: var(--dk-danger-bg);
-}
-
-.promo-occasion--warning {
-  background: var(--dk-warning-bg);
-}
-
 .promo-occasion__summary {
   display: grid;
   grid-template-columns: minmax(120px, auto) minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--dk-space-3);
-  padding: var(--dk-space-3) var(--dk-space-4);
+  gap: var(--dk-gap-control);
+  padding: var(--dk-space-3) var(--dk-pad-panel);
   cursor: pointer;
 }
 
@@ -70,11 +36,7 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-occasion__title,
-.promo-occasion__counts,
-.promo-occasion__tools,
-.promo-unit__meta,
-.promo-unit__actions,
-.promo-unit__links {
+.promo-occasion__counts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -86,72 +48,158 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-occasion__body {
+  padding: var(--dk-space-3) var(--dk-pad-panel) var(--dk-pad-panel);
+  border-top: 1px solid var(--dk-border-default);
+}
+
+.promo-unit {
+  padding: var(--dk-pad-panel);
+}
+
+.promo-unit__head {
   display: flex;
-  flex-direction: column;
-  gap: var(--dk-space-3);
-  padding: 0 var(--dk-space-4) var(--dk-space-4);
-  background: var(--dk-bg-surface);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dk-space-2) var(--dk-gap-control);
 }
 
-.promo-occasion--danger .promo-occasion__body,
-.promo-occasion--warning .promo-occasion__body {
-  padding-top: var(--dk-space-3);
-}
-
-.promo-units {
-  width: 100%;
-}
-
-.promo-units td {
-  vertical-align: top;
+.promo-unit__channel {
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-semibold);
 }
 
 .promo-unit__date {
-  white-space: nowrap;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
 }
 
-.promo-unit__body,
-.promo-unit__meta,
-.promo-unit__notes {
-  margin: var(--dk-space-1) 0 0;
+.promo-unit__occasion {
+  margin: 0;
   font-size: var(--dk-text-sm);
+}
+
+.promo-unit__title {
+  margin: 0;
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-lg);
+  font-weight: var(--dk-weight-semibold);
+}
+
+.promo-unit--rejected .promo-unit__title {
+  text-decoration: line-through;
+}
+
+.promo-unit__copy {
+  max-width: 68ch;
+  color: var(--dk-text-primary);
+  font-size: var(--dk-text-body);
+  line-height: var(--dk-leading-relaxed, 1.55);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.promo-unit__empty {
+  padding: var(--dk-space-3) var(--dk-pad-panel);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-md);
+}
+
+.promo-unit__comments {
+  padding: var(--dk-space-3);
+  border-radius: var(--dk-radius-md);
+  background: var(--dk-bg-muted);
+}
+
+.promo-unit__comment-meta {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+  font-family: var(--dk-font-mono);
+}
+
+.promo-unit__comment-body {
+  margin: var(--dk-space-1) 0 0;
+  color: var(--dk-text-primary);
+  font-size: var(--dk-text-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.promo-unit__inline-form {
+  padding-top: var(--dk-space-3);
+  border-top: 1px solid var(--dk-border-default);
+}
+
+.promo-unit__details {
+  padding-top: var(--dk-space-2);
+  border-top: 1px solid var(--dk-border-default);
+}
+
+.promo-unit__details-summary {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  cursor: pointer;
+}
+
+.promo-unit__meta-list {
+  display: grid;
+  gap: var(--dk-space-2);
+  margin: var(--dk-space-3) 0 0;
+  font-size: var(--dk-text-sm);
+}
+
+.promo-unit__meta-row {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
+  gap: var(--dk-space-1) var(--dk-gap-control);
+}
+
+.promo-unit__meta-row dt {
+  color: var(--dk-text-muted);
+}
+
+.promo-unit__meta-row dd {
+  margin: 0;
+  color: var(--dk-text-primary);
+  overflow-wrap: anywhere;
 }
 
 .promo-unit__notes {
   white-space: pre-line;
 }
 
-.promo-unit--rejected .promo-unit__what {
-  text-decoration: line-through;
+.promo-link {
+  font-size: var(--dk-text-sm);
 }
 
-.promo-copy {
-  display: flex;
-  flex-direction: column;
-  gap: var(--dk-space-3);
-  min-width: min(480px, 80vw);
-}
+@media (max-width: 820px) {
+  .promo-toolbar .dk-select {
+    width: 100%;
+  }
 
-@media (max-width: 760px) {
   .promo-occasion__summary {
     grid-template-columns: minmax(0, 1fr);
+    min-height: var(--dk-size-touch);
   }
 
   .promo-occasion__counts {
     justify-content: flex-start;
   }
 
-  .promo-units thead {
-    display: none;
+  .promo-unit__details-summary {
+    display: flex;
+    align-items: center;
+    min-height: var(--dk-size-touch);
   }
 
-  .promo-units tr,
-  .promo-units td {
-    display: block;
+  .promo-unit__meta-row {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .promo-units tr {
-    padding: var(--dk-space-2) 0;
-    border-bottom: 1px solid var(--dk-border-default);
+  .promo-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--dk-size-touch);
   }
 }
