@@ -157,6 +157,7 @@ function createNavigationHarness(options = {}) {
     showLibrary: (value) => calls.push(["show-library", value]),
     showWorkspaceSurface: async (value) => calls.push(["show-home", value]),
     workspaceRouteFor: (path, params) => workspaceRouteFor(path, params, location),
+    reportViewOpened: options.reportViewOpened || (() => {}),
   });
   return {
     active,
@@ -183,6 +184,17 @@ function createNavigationHarness(options = {}) {
 }
 
 describe("canonical navigation shell behavior", () => {
+  test("each route render reports one view open, not re-renders or dialog changes", async () => {
+    const reported = [];
+    const harness = createNavigationHarness({ pathname: "/sponsors/deals/deal-1", reportViewOpened: (route) => reported.push(route.path) });
+    await harness.shell.initializeRouting(Promise.resolve());
+    assert.deepEqual(reported, ["/sponsors/deals/deal-1"]);
+    await harness.shell.navigateCanonicalWorkspace("/sponsors/deals/deal-1", { card: "card-1" }).ready;
+    assert.deepEqual(reported, ["/sponsors/deals/deal-1"]);
+    await harness.shell.navigateCanonicalWorkspace("/calendar").ready;
+    assert.deepEqual(reported, ["/sponsors/deals/deal-1", "/calendar"]);
+  });
+
   test("direct workspace paths open without rewriting or waiting for the document catalog", async () => {
     for (const [pattern, definition] of Object.entries(WORKSPACE_ROUTE_DEFINITIONS)) {
       if (definition.canonicalPath) continue;

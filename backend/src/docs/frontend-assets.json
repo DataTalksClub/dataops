@@ -23,6 +23,7 @@
     "src/core/task-dependencies.js",
     "src/core/task-display.js",
     "src/core/task-proof.js",
+    "src/core/view-telemetry.js",
     "src/core/work-model.js",
     "src/core/workspace.js",
     "src/dakit/avatar.js",

@@ -1,4 +1,5 @@
 import { modalParamNames } from "../core/route-patterns.js";
+import { reportViewOpened as defaultReportViewOpened } from "../core/view-telemetry.js";
 
 export function createNavigationShell(context) {
   const {
@@ -42,6 +43,7 @@ export function createNavigationShell(context) {
     showLibrary,
     workspaceRouteFor,
   } = context;
+  const reportViewOpened = context.reportViewOpened || defaultReportViewOpened;
   let pendingLegacyRoute = null;
   let activeRouteToken = 0;
   let activeRoute = null;
@@ -188,6 +190,7 @@ export function createNavigationShell(context) {
 
   function commitWorkspaceRoute(route, token, options = {}) {
     activeRoute = route;
+    reportViewOpened(route);
     pendingLegacyRoute = { ...route, token };
     workspaceEntityState = null;
     if (route.view === "tasks") setActiveTasksSection(route.tasksSection);
