@@ -240,6 +240,7 @@ export function createAgendaView(documentRef, options = {}) {
     line.append(el(documentRef, "span", "promo-row__campaign", occasion?.title || ""));
     const status = el(documentRef, "span", "promo-row__status");
     status.append(createBadge(documentRef, STATUS_SHORT[unit.status] || unit.status, STATUS_TONE[unit.status]));
+    if (unit.blockedBy) status.append(createBadge(documentRef, `Blocked: ${unit.blockedBy}`, "warning"));
     line.append(status);
     wrap.append(line);
     if (open && renderUnitCard) {

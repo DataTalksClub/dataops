@@ -318,3 +318,15 @@ test("agenda view shows a No date group and an empty state", () => {
   const empty = createAgendaView(doc, { agenda: buildAgenda(plan([])), onToggle() {} });
   assert.ok(empty.querySelector(".promo-agenda__empty"));
 });
+
+test("agenda rows show the blocked reason on blocked units", () => {
+  const p = plan([occasion("Hireable", { units: [unit({ id: "ready", plannedTime: "09:00" }), unit({ id: "stuck", plannedTime: "15:00", body: "", blockedBy: "no text yet" })] })]);
+  const agenda = buildAgenda(p);
+  const doc = fakeDocument();
+  const view = createAgendaView(doc, { agenda, expanded: new Set(), renderUnitCard: () => assert.fail("collapsed"), renderCampaignBody: () => null, onToggle() {} });
+  const rows = view.querySelectorAll(".promo-row");
+  const stuck = rows.find((row) => row.dataset.unitId === "stuck");
+  assert.match(stuck.querySelector(".promo-row__status").textContent, /Blocked: no text yet/);
+  const ready = rows.find((row) => row.dataset.unitId === "ready");
+  assert.doesNotMatch(ready.querySelector(".promo-row__status").textContent, /Blocked/);
+});

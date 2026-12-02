@@ -15,7 +15,9 @@
  * reviewSections(plan, { channel }) → { revised, fresh, waiting }
  *   Each entry is `{ unit, occasion }`, one per unit even when the unit covers
  *   several campaigns.
- *   revised  drafts Mira revised after a change request, newest first
+ *   revised  revised drafts Mira can act on: status draft, a change request
+ *            with revisedAt, real copy, and NOT blocked (blocked drafts stay
+ *            out of Alexey's queue even after a revision), newest first
  *   fresh    other ready drafts (copy, not blocked), by planned date then time
  *   waiting  changes-requested units, oldest request first
  */
@@ -114,7 +116,9 @@ export function reviewSections(plan, { channel = "" } = {}) {
       if (seen.has(unit.id)) continue;
       if (channel && unit.channel !== channel) continue;
       seen.add(unit.id);
-      if (isRevised(unit)) revised.push({ unit, occasion });
+      // Blocked drafts never enter the review feed: not as Revised, not as
+      // New drafts. A revision does not lift the block; Mira unblocks first.
+      if (isRevised(unit) && !unit.blockedBy && hasCopy(unit)) revised.push({ unit, occasion });
       else if (unit.status === "draft" && !unit.blockedBy && hasCopy(unit)) fresh.push({ unit, occasion });
       else if (unit.status === "changes-requested") waiting.push({ unit, occasion });
     }

@@ -203,9 +203,13 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
   assert.deepEqual(railButtons, ["Approve", "Request changes", "Edit"]);
   assert.ok(rail.querySelector(".promo-unit__comments"));
 
-  // No Details section; the internal note shows in the rail
-  assert.equal(cards[0].querySelector(".promo-unit__details"), null);
-  assert.match(rail.querySelector(".promo-unit__note").textContent, /Inventory HWA-01: internal note/);
+  // Internal metadata collapses into a closed Details disclosure, never body
+  const details = cards[0].querySelector(".promo-unit__details");
+  assert.ok(details);
+  assert.equal(details.open, false);
+  assert.equal(details.querySelector("summary").textContent, "Details");
+  assert.match(details.textContent, /Inventory HWA-01: internal note/);
+  assert.equal(rail.querySelector(".promo-unit__note"), null);
 
   // Internal identifiers stay off the card; the overflow menu copies the unit ID
   assert.doesNotMatch(cards[0].textContent, /u-ready/);

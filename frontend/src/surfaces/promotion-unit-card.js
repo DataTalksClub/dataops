@@ -16,7 +16,10 @@
  *
  * Rail actions: Approve (primary), Request changes, Edit. The ⋯ menu holds
  * Reject, Copy to…, Copy nudge (only while changes are requested) and Copy
- * unit ID. A comment is the "Add a note…" input under the thread.
+ * unit ID. A comment is the "Add a note…" input under the thread. Blocked
+ * drafts offer no Approve or Request changes: there is nothing for Alexey
+ * to approve until Mira unblocks them. Internal notes live in a collapsed
+ * Details disclosure, never as visible card body.
  *
  * Change requests (`unit.changeRequest = { by, at, body, previous: { title,
  * body }, revisedAt?, revisedBy? }`):
@@ -214,26 +217,15 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     return wrap;
   }
 
-  function unitNote(text) {
-    const note = el(documentRef, "div", "promo-unit__note");
-    note.append(el(documentRef, "div", "promo-unit__note-label", "Note"));
-    const body = el(documentRef, "p", "promo-unit__note-body", text);
-    note.append(body);
-    // Roughly more than three rail lines: offer a toggle instead of measuring.
-    if (text.length > 120 || text.split("\n").length > 3) {
-      body.className = "promo-unit__note-body promo-unit__note-body--clamped";
-      const toggle = el(documentRef, "button", "promo-unit__note-toggle", "more");
-      toggle.type = "button";
-      toggle.setAttribute("aria-expanded", "false");
-      toggle.addEventListener("click", () => {
-        const expanded = toggle.getAttribute("aria-expanded") !== "true";
-        toggle.setAttribute("aria-expanded", String(expanded));
-        toggle.textContent = expanded ? "less" : "more";
-        body.className = expanded ? "promo-unit__note-body" : "promo-unit__note-body promo-unit__note-body--clamped";
-      });
-      note.append(toggle);
-    }
-    return note;
+  // Internal notes (inventory, source, template, timing): collapsed in a
+  // Details disclosure, never shown as card body. Closed by default so
+  // metadata never reads as the content.
+  function unitDetails(text) {
+    const details = el(documentRef, "details", "dk-stack dk-stack--tight promo-unit__details");
+    const summary = el(documentRef, "summary", "promo-unit__details-summary", "Details");
+    details.append(summary);
+    details.append(el(documentRef, "p", "promo-unit__details-body", text));
+    return details;
   }
 
   // The open change request, quoted, with who asked and what happens next.
@@ -322,6 +314,9 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     const badges = el(documentRef, "div", "dk-cluster promo-unit__badges");
     if (revised) badges.append(badge("Revised", "info"));
     let statusLabel = STATUS_LABEL[unit.status];
+    // A blocked draft waits on Mira, not on Alexey: never label it as
+    // awaiting him, and the Blocked badge below carries the reason.
+    if (unit.status === "draft" && unit.blockedBy) statusLabel = "Draft · blocked";
     if (unit.status === "approved" && !unit.blockedBy) statusLabel = "Approved · queued";
     if (unit.status === "changes-requested") statusLabel = "Changes requested · waiting on Mira";
     badges.append(badge(statusLabel || unit.status, STATUS_TONE[unit.status]));
@@ -361,16 +356,18 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     // Rail 3. The open change request, quoted
     if (unit.changeRequest && (unit.status === "changes-requested" || revised)) rail.append(changeRequestBlock(unit));
 
-    // Rail 4. Actions: Approve leads, then Request changes and Edit, then links
+    // Rail 4. Actions: Approve leads, then Request changes and Edit, then links.
+    // Blocked drafts offer Edit only: approving or requesting changes on a
+    // unit with no actionable copy would put it back in Alexey's queue.
     const actionBar = el(documentRef, "div", "promo-unit__actions");
     const inlineFormOpen = FORM_KEYS.some((key) => state[key] === unit.id);
-    if (isOwner && APPROVABLE.includes(unit.status)) {
+    if (isOwner && !unit.blockedBy && APPROVABLE.includes(unit.status)) {
       const ok = button("Approve", `dk-button ${inlineFormOpen ? "dk-button--secondary" : "dk-button--primary"} dk-button--sm promo-unit__approve`);
       ok.addEventListener("click", () => actions.approve(unit));
       actionBar.append(ok);
     }
 
-    if (isOwner && REQUESTABLE.includes(unit.status)) {
+    if (isOwner && !unit.blockedBy && REQUESTABLE.includes(unit.status)) {
       const requesting = state.requestingUnitId === unit.id;
       const req = button("Request changes");
       req.setAttribute("aria-expanded", String(requesting));
@@ -419,8 +416,9 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     }
     rail.append(noteInput(unit));
 
-    // Rail 6. Internal note (context for the reviewer, never published)
-    if (unit.notes) rail.append(unitNote(unit.notes));
+    // Rail 6. Internal note (inventory, source, template context): collapsed
+    // in Details, never published and never shown as the content.
+    if (unit.notes) rail.append(unitDetails(unit.notes));
 
     // Rail 7. Overflow: rare actions and internal identifiers stay off the card
     rail.append(unitOverflowMenu(unit, occasion));
@@ -445,7 +443,7 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     bodyLabel.append(bodyArea);
 
     const formActions = el(documentRef, "div", "dk-cluster");
-    const canApprove = isOwner && APPROVABLE.includes(unit.status);
+    const canApprove = isOwner && !unit.blockedBy && APPROVABLE.includes(unit.status);
     if (canApprove) {
       const saveApproveBtn = button("Save and approve", "dk-button dk-button--primary dk-button--sm promo-unit__save-approve");
       saveApproveBtn.addEventListener("click", () => {

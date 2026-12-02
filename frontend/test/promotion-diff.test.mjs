@@ -51,6 +51,10 @@ test("reviewSections splits revised, fresh and waiting, dedupes and filters by c
           shared,
           unit("w-2", { status: "changes-requested", changeRequest: { at: "2026-12-02T09:00:00Z", body: "b" } }),
           unit("blocked", { blockedBy: "Orin" }),
+          // A revision does not lift a block: blocked or empty revised
+          // drafts stay out of the review feed entirely.
+          unit("blocked-revised", { blockedBy: "waiting on Orin", changeRequest: { at: "2026-12-01T08:00:00Z", body: "x", revisedAt: "2026-12-02T11:00:00Z" } }),
+          unit("empty-revised", { body: "  ", changeRequest: { at: "2026-12-01T08:00:00Z", body: "x", revisedAt: "2026-12-02T11:00:00Z" } }),
           unit("empty", { body: "  " }),
           unit("approved", { status: "approved" }),
         ],
@@ -71,6 +75,10 @@ test("reviewSections splits revised, fresh and waiting, dedupes and filters by c
   assert.deepEqual(ids(sections.revised), ["r-new", "r-old"]);
   assert.deepEqual(ids(sections.fresh), ["f-shared", "f-early", "f-late"]);
   assert.deepEqual(ids(sections.waiting), ["w-1", "w-2"]);
+  for (const group of Object.values(sections)) {
+    assert.ok(!ids(group).includes("blocked-revised"), "blocked revised stays out of review");
+    assert.ok(!ids(group).includes("empty-revised"), "empty revised stays out of review");
+  }
   assert.equal(sections.fresh[0].occasion.key, "a");
   assert.ok(ids(reviewSections(plan).fresh).includes("other-channel"));
   assert.deepEqual(reviewSections(null), { revised: [], fresh: [], waiting: [] });

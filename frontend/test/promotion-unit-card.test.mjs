@@ -230,3 +230,46 @@ test("Reject in the ⋯ menu opens the reject form", async () => {
   await form.dispatch("submit");
   assert.deepEqual(calls.at(-1), ["reject", unit, "Off brand"]);
 });
+
+test("a blocked draft is labelled blocked (never awaiting Alexey) and offers Edit only", () => {
+  const { render } = setup();
+  const card = render(baseUnit({ blockedBy: "waiting on Orin" }), occasion, { showOccasion: true });
+  assert.match(card.querySelector(".promo-unit__badges").textContent, /Draft · blocked/);
+  assert.doesNotMatch(card.querySelector(".promo-unit__badges").textContent, /awaiting Alexey/);
+  assert.match(card.querySelector(".promo-unit__badges").textContent, /Blocked: waiting on Orin/);
+  assert.deepEqual(railButtons(card), ["Edit"]);
+});
+
+test("a blocked draft's edit form offers Save but no Save and approve", () => {
+  const { render, state } = setup();
+  const unit = baseUnit({ blockedBy: "no copy yet" });
+  state.editingUnitId = "u-1";
+  const card = render(unit, occasion);
+  assert.equal(findByText(card, "Save and approve", "button"), undefined);
+  assert.ok(findByText(card, "Save", "button"));
+});
+
+test("internal notes collapse into a closed Details disclosure, not visible body", () => {
+  const { render } = setup();
+  const card = render(baseUnit({ notes: "Inventory HWA-01: Posts file not found\nSource file: not under /workspace/content" }), occasion);
+  const details = card.querySelector(".promo-unit__details");
+  assert.ok(details);
+  assert.equal(details.tagName, "DETAILS");
+  assert.equal(details.open, false);
+  assert.equal(details.querySelector("summary").textContent, "Details");
+  assert.match(details.textContent, /Inventory HWA-01/);
+  // No always-visible note block remains on the card.
+  assert.equal(card.querySelector(".promo-unit__note"), null);
+});
+
+test("a revised unit that is still blocked keeps no Approve path", () => {
+  const { render } = setup();
+  const card = render(
+    baseUnit({
+      blockedBy: "waiting on Orin",
+      changeRequest: { by: "alexey", at: "2026-12-01T09:00:00Z", body: "Shorter hook", previous: { title: "t", body: "Old" }, revisedAt: "2026-12-02T08:00:00Z" },
+    }),
+    occasion,
+  );
+  assert.deepEqual(railButtons(card), ["Edit"]);
+});
