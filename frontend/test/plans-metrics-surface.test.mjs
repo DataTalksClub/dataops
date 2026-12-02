@@ -9,7 +9,7 @@ import { goalChartMarkup, sparklineSvg } from "../src/surfaces/plans/charts.js";
 import { goalDetailMarkup } from "../src/surfaces/plans/goal.js";
 import { createMetricsSurface } from "../src/surfaces/metrics/metrics-surface.js";
 import { createPlansSurface } from "../src/surfaces/plans/plans-surface.js";
-import { planDetailMarkup, planListMarkup } from "../src/surfaces/plans/plans.js";
+import { goalProgressLabel, planDetailMarkup, planListMarkup, workCountsLabel } from "../src/surfaces/plans/plans.js";
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
 
 function surfaceHarness(request, route, today = "2026-11-25", create = createPlansSurface) {
@@ -101,7 +101,8 @@ const goal = {
 };
 const plan = {
   id: "academy", title: "Academy Visibility", status: "active", version: 7,
-  ownerId: "marketer", goals: [goal], notesLog: [],
+  ownerId: "marketer", goals: [goal], notesLog: [], startDate: "2026-11-30", endDate: "2027-01-24",
+  work: { cards: 0, campaigns: 1, posts: 14, openTasks: 2 },
 };
 const page = (root) => root.children[0].children[0].innerHTML;
 
@@ -121,33 +122,55 @@ async function submit(root, selector, data) {
 
 const planTask = {
   id: "task-1", description: "Refresh the free courses page", date: "2026-12-02",
-  status: "todo", assigneeId: "marketer", subject: { type: "plan", id: "academy" },
+  status: "todo", assigneeId: "marketer",
 };
+const campaign = {
+  key: "standalone:launch", title: "ML Zoomcamp launch", date: "2026-12-07",
+  counts: { draft: 2, "changes-requested": 0, approved: 9, rejected: 1, scheduled: 1, published: 0 },
+};
+const planWork = { cards: [], campaigns: [campaign], tasks: [planTask] };
 
 describe("plans and metrics API contract and rendering", () => {
-  test("plan list is uncluttered and shows API goals and snapshot age", async () => {
-    const markup = planListMarkup([plan], "2026-11-25");
+  test("plan list rows show owner, horizon, goal progress and work counts under status tabs", async () => {
+    const markup = planListMarkup([plan, { ...plan, id: "draft-plan", title: "Draft plan", status: "draft" }], "2026-11-25");
     assert.match(markup, /Academy Visibility/);
+    assert.doesNotMatch(markup, /href="\/plans\/draft-plan"/, "Active is the default tab");
     assert.match(markup, /<h1 class="dk-page-header__title">Plans<\/h1>/);
-    assert.doesNotMatch(markup, /dk-tabs|Weekly review|Due this week/);
+    assert.match(markup, /data-mkt-plan-filter="active"\s+aria-pressed="true">Active <span class="dk-count">1<\/span>/);
+    assert.match(markup, /data-mkt-plan-filter="draft"\s+aria-pressed="false">Draft <span class="dk-count">1<\/span>/);
+    assert.match(markup, />Done <span class="dk-count">0<\/span>/);
     assert.match(markup, /href="\/plans\/academy"/);
     assert.match(markup, /<span title="marketer">Unknown user<\/span>/);
-    assert.match(markup, /3 days old/);
-    assert.match(markup, /at risk/);
-    assert.match(planListMarkup([]), /No plans yet/);
+    assert.match(markup, /30 Nov–24 Jan 2027/);
+    assert.match(markup, /1 goal: at risk/);
+    assert.match(markup, /1 campaign · 14 posts · 2 open tasks/);
+    assert.match(planListMarkup([plan], "2026-11-25", "", new Map(), "draft"), /No draft plans[\s\S]*New plan/);
+    assert.match(planListMarkup([], "2026-11-25"), /No active plans[\s\S]*--status active/);
+    assert.match(planListMarkup([], "2026-11-25", "", new Map(), "done"), /No finished plans/);
     assert.match(planListMarkup([], "2026-11-25", "Unavailable"), /Unavailable/);
+
+    assert.equal(goalProgressLabel([]), "no goals");
+    assert.equal(goalProgressLabel([{ status: "no-data" }, { status: "no-data" }, {}]), "3 goals: 0 on track, 3 no data");
+    assert.equal(goalProgressLabel([{ status: "on-track" }]), "1 goal: on track");
+    assert.equal(workCountsLabel({ cards: 4, campaigns: 0, posts: 0, openTasks: 1 }), "4 cards · 0 campaigns · 1 open task");
 
     const calls = [];
     const h = surfaceHarness(async (url) => {
       calls.push(url);
       if (url === "/api/team-members") return { teamMembers: [{ id: "marketer", name: "Mara Marketer", active: true }] };
       assert.equal(url, "/api/plans");
-      return { items: [plan] };
+      return { items: [plan, { ...plan, id: "done-plan", title: "Finished plan", status: "done" }] };
     }, route("/plans"));
     await h.surface.renderPlansSurface();
     assert.deepEqual(calls, ["/api/team-members", "/api/plans"]);
-    assert.match(page(h.root), /<td>Mara Marketer<\/td>/);
+    assert.match(page(h.root), /<span>Mara Marketer<\/span>/);
     assert.deepEqual(h.titles, ["Plans"]);
+    await h.root.children[0].dispatch("click", {
+      target: { closest: (selector) => selector === "[data-mkt-plan-filter]" ? { getAttribute: () => "done" } : null },
+    });
+    assert.match(page(h.root), /Finished plan/);
+    assert.doesNotMatch(page(h.root), /href="\/plans\/academy"/);
+    assert.equal(calls.length, 2, "switching tabs does not refetch");
   });
 
   test("ISO week snapshots render real chart points and tables, with no step markers", () => {
@@ -163,21 +186,42 @@ describe("plans and metrics API contract and rendering", () => {
     assert.match(goalChartMarkup([], goal), /No snapshots/);
   });
 
-  test("plan detail keeps goals and notes and lists the plan's Tasks as Work, without steps", () => {
-    const markup = planDetailMarkup(plan, [planTask, { ...planTask, id: "task-0", status: "done", description: "Done earlier", date: "2026-11-01" }], new Map(), new Map([["marketer", "Mara"]]), "", "2026-12-02");
+  test("plan detail shows objective, goals, campaigns, tasks (open first), notes and sources", () => {
+    const work = { ...planWork, tasks: [planTask, { ...planTask, id: "task-0", status: "done", description: "Done earlier", date: "2026-11-01" }] };
+    const markup = planDetailMarkup({ ...plan, objective: "One useful article a week", sources: [{ name: "Research", url: "https://example.com/r" }] },
+      work, new Map(), new Map([["marketer", "Mara"]]), "", "2026-12-02");
+    assert.match(markup, /Objective:<\/strong> One useful article a week/);
     assert.match(markup, /mkt-sparkline__line/);
-    assert.match(markup, /<h2 id="mkt-work-heading"[^>]*>Work<\/h2>/);
+    assert.match(markup, /33 → 100 by 28 Feb 2027/);
+    assert.match(markup, /at risk/);
+    assert.match(markup, /href="\/metrics"[^>]*>Metrics →/);
+    assert.match(markup, /Articles: coming with blog planning/);
+    assert.match(markup, /href="\/content\?campaign=standalone%3Alaunch"/);
+    assert.match(markup, /12 posts · 2 draft/);
+    assert.match(markup, /<h2 id="mkt-tasks-heading"[^>]*>Tasks<\/h2>/);
     assert.match(markup, /href="\/tasks\?taskId=task-1"/);
     assert.ok(markup.indexOf("Refresh the free courses page") < markup.indexOf("Done earlier"), "open work first");
+    assert.match(markup, /1 closed task/);
     assert.match(markup, /data-mkt-add-task-form/);
     assert.match(markup, /Add task/);
-    assert.match(markup, /Notes Log/);
+    assert.match(markup, /<h2 id="mkt-notes-heading"[^>]*>Notes<\/h2>/);
+    assert.match(markup, /href="https:\/\/example.com\/r"/);
     assert.doesNotMatch(markup, /Steps|Add step|data-mkt-step-tab|plans\/steps/);
-    assert.match(planDetailMarkup(plan, []), /No tasks for this plan yet/);
-    assert.match(planDetailMarkup(plan, [], new Map(), new Map(), "Tasks unavailable"), /Tasks unavailable/);
+
+    const empty = planDetailMarkup({ ...plan, goals: [] }, { cards: [], campaigns: [], tasks: [] });
+    assert.match(empty, /No objective yet[\s\S]*--objective/);
+    assert.match(empty, /No goals yet[\s\S]*dataops plans goals add academy --version 7/);
+    assert.match(empty, /No campaigns linked yet/);
+    assert.match(empty, /No tasks yet\. Add the next action below/);
+    assert.match(empty, /No notes yet/);
+    assert.match(empty, /No sources yet[\s\S]*--source NAME=URL/);
+    assert.doesNotMatch(empty, /mkt-cards-heading/);
+    assert.match(planDetailMarkup(plan, {}, new Map(), new Map(), "Work unavailable"), /Work unavailable/);
+    const withCards = planDetailMarkup(plan, { ...planWork, cards: [{ id: "c1", title: "Teaching kit", templateId: "t", anchorDate: "2027-01-12", stage: "Draft" }] }, new Map(), new Map(), "", "2026-12-02");
+    assert.match(withCards, /href="\/cards\?cardId=c1"[^>]*>Teaching kit/);
   });
 
-  test("reads /api/plans, the plan's Tasks by subject and goal series from /api/metrics", async () => {
+  test("reads /api/plans, the plan's linked work and goal series from /api/metrics", async () => {
     const cases = [
       [route("/plans"), "Academy Visibility"],
       [route("/plans/academy", { planId: "academy" }), "Refresh the free courses page"],
@@ -189,14 +233,14 @@ describe("plans and metrics API contract and rendering", () => {
         calls.push(url);
         if (url === "/api/team-members") return { teamMembers: [] };
         if (url === "/api/plans") return { items: [plan] };
-        if (url.startsWith("/api/tasks?")) return { tasks: [planTask] };
+        if (url.endsWith("/work")) return planWork;
         if (url.includes("/goals/")) return { ...goal, planId: plan.id, version: plan.version };
         return plan;
       }, activeRoute);
       await surface.renderPlansSurface();
       assert.ok(page(root).includes(expected), activeRoute.path);
       assert.ok(calls.every((url) => !url.includes("/api/marketing")), activeRoute.path);
-      if (activeRoute.path === "/plans/academy") assert.ok(calls.includes("/api/tasks?subjectType=plan&subjectId=academy"));
+      if (activeRoute.path === "/plans/academy") assert.ok(calls.includes("/api/plans/academy/work"));
     }
   });
 
@@ -204,7 +248,7 @@ describe("plans and metrics API contract and rendering", () => {
     const writes = [];
     const request = async (url, options) => {
       if (options?.method) { writes.push([url, JSON.parse(options.body)]); return {}; }
-      if (url.startsWith("/api/tasks?")) return { tasks: [] };
+      if (url.endsWith("/work")) return { cards: [], campaigns: [], tasks: [] };
       if (url === "/api/team-members") return { teamMembers: [] };
       return plan;
     };
@@ -222,7 +266,7 @@ describe("plans and metrics API contract and rendering", () => {
   test("failed writes preserve the form and display an actionable error", async () => {
     const h = surfaceHarness(async (url, options) => {
       if (options?.method) throw new Error("Record changed; reload and retry with version");
-      if (url.startsWith("/api/tasks?")) return { tasks: [] };
+      if (url.endsWith("/work")) return { cards: [], campaigns: [], tasks: [] };
       return plan;
     }, route("/plans/academy", { planId: plan.id }));
     await h.surface.renderPlansSurface();

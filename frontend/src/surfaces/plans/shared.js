@@ -38,30 +38,12 @@ export function formatDelta(delta, unit = "") {
   return `${prefix}${formatNumber(Math.abs(num), unit)}`;
 }
 
-export function snapshotAgeLabel(dateStr, today = berlinToday()) {
-  if (!dateStr) return "no data";
-  const d1 = new Date(`${String(dateStr).slice(0, 10)}T00:00:00Z`);
-  const d2 = new Date(`${String(today).slice(0, 10)}T00:00:00Z`);
-  if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) return String(dateStr);
-  const days = Math.round((d2.getTime() - d1.getTime()) / 86400000);
-  if (days <= 0) return "today";
-  if (days === 1) return "1 day old";
-  return `${days} days old`;
-}
-
 const GOAL_BADGE_TONE = {
   "on-track": "dk-badge--success",
   "at-risk": "dk-badge--warning",
   "off-track": "dk-badge--danger",
   "off-track-2w": "dk-badge--danger",
   "no-data": "",
-};
-
-const TASK_BADGE_TONE = {
-  todo: "",
-  waiting: "dk-badge--warning",
-  done: "dk-badge--success",
-  skipped: "dk-badge--info",
 };
 
 const PLAN_BADGE_TONE = {
@@ -73,22 +55,16 @@ const PLAN_BADGE_TONE = {
 
 export function statusBadge(status, kind = "goal") {
   const value = String(status || "no-data");
-  const map =
-    kind === "task"
-      ? TASK_BADGE_TONE
-      : kind === "plan"
-        ? PLAN_BADGE_TONE
-        : GOAL_BADGE_TONE;
+  const map = kind === "plan" ? PLAN_BADGE_TONE : GOAL_BADGE_TONE;
   const tone = map[value] || "";
   const label = value.replace(/-/g, " ");
   return html`<span class="dk-badge ${tone}">${escapeHtml(label)}</span>`;
 }
 
 // Plan and metrics reads use collection { items } envelopes and bare detail
-// records; the Tasks list uses { tasks }.
+// records.
 export const normalizePlansPayload = (payload) => payload.items;
 export const normalizePlanPayload = (payload) => payload;
-export const normalizeTasksPayload = (payload) => payload.tasks;
 export const normalizeGoalPayload = (payload) => ({
   goal: payload, snapshots: payload.snapshots,
 });

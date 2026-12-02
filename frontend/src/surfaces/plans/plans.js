@@ -6,36 +6,105 @@ import {
   html,
   ownerNameMarkup,
   seriesKeyForGoal,
-  snapshotAgeLabel,
-  snapshotRange,
   statusBadge,
 } from "./shared.js";
 
-const TASK_DONE = new Set(["done", "skipped"]);
+// The Plans list (/plans) and one plan (/plans/:planId). A plan owns no work
+// list: its Cards, campaigns and ad-hoc Tasks link to it and come from
+// GET /api/plans/:id/work; list rows carry their counts as `work`.
 
-export function planListMarkup(plans, today = berlinToday(), loadError = "", ownerNames = new Map()) {
-  const rows = (plans || [])
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const OPEN = new Set(["todo", "waiting"]);
+const GOAL_STATES = [
+  ["on-track", "on track"],
+  ["at-risk", "at risk"],
+  ["off-track", "off track"],
+  ["no-data", "no data"],
+];
+export const PLAN_FILTERS = [
+  ["active", "Active"],
+  ["draft", "Draft"],
+  ["done", "Done"],
+];
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "30 Nov", with the year when it is not this year's. */
+export function shortDate(value, today = berlinToday()) {
+  const iso = String(value || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
+  const label = `${Number(iso.slice(8))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
+  return iso.slice(0, 4) === String(today).slice(0, 4) ? label : `${label} ${iso.slice(0, 4)}`;
+}
+
+export function horizonLabel(plan, today = berlinToday()) {
+  const from = shortDate(plan?.startDate, today);
+  const to = shortDate(plan?.endDate, today);
+  if (from && to) return `${from}–${to}`;
+  if (to) return `until ${to}`;
+  if (from) return `from ${from}`;
+  return "no dates";
+}
+
+/** "3 goals: 0 on track, 3 no data"; one goal reads "1 goal: on track". */
+export function goalProgressLabel(goals = []) {
+  if (!goals.length) return "no goals";
+  const counts = new Map(GOAL_STATES.map(([key]) => [key, 0]));
+  for (const g of goals) {
+    const key = counts.has(g.status) ? g.status : g.status === "off-track-2w" ? "off-track" : "no-data";
+    counts.set(key, counts.get(key) + 1);
+  }
+  if (goals.length === 1) return `1 goal: ${GOAL_STATES.find(([key]) => counts.get(key))[1]}`;
+  const parts = GOAL_STATES.filter(([key]) => key === "on-track" || counts.get(key)).map(([key, label]) => `${counts.get(key)} ${label}`);
+  return `${goals.length} goals: ${parts.join(", ")}`;
+}
+
+/** "2 cards · 1 campaign · 14 posts · 1 open task" from a list row's `work` counts. */
+export function workCountsLabel(work) {
+  if (!work) return "";
+  return [
+    work.cards ? plural(work.cards, "card") : "",
+    plural(work.campaigns || 0, "campaign"),
+    work.posts ? plural(work.posts, "post") : "",
+    plural(work.openTasks || 0, "open task"),
+  ].filter(Boolean).join(" · ");
+}
+
+/** The list tab a plan belongs to; a paused plan stays with the active ones. */
+const filterOf = (plan) => (plan.status === "draft" || plan.status === "done" ? plan.status : "active");
+
+const EMPTY_LIST = {
+  active: html`<p>No active plans.</p>
+    <p class="mkt-muted">Plans start as drafts. Open one under Draft and activate it with
+    <code>dataops plans update &lt;plan&gt; --version N --status active</code>, or create one with New plan.</p>`,
+  draft: html`<p>No draft plans.</p>
+    <p class="mkt-muted">Create one with New plan: give it a title, an objective and dates, then add goals.</p>`,
+  done: html`<p>No finished plans.</p>
+    <p class="mkt-muted">Close a plan when its horizon ends with
+    <code>dataops plans update &lt;plan&gt; --version N --status done</code>.</p>`,
+};
+
+export function planListMarkup(plans, today = berlinToday(), loadError = "", ownerNames = new Map(), filter = "active") {
+  const all = plans || [];
+  const shown = all.filter((plan) => filterOf(plan) === filter);
+  const tabs = PLAN_FILTERS.map(([key, label]) => html`<button type="button" class="dk-tab" data-mkt-plan-filter="${key}"
+      aria-pressed="${key === filter}">${label} <span class="dk-count">${all.filter((p) => filterOf(p) === key).length}</span></button>`).join("");
+  const rows = shown
     .map((plan) => {
       const goals = Array.isArray(plan.goals) ? plan.goals : [];
-      const chips = goals.length
-        ? goals
-            .map(
-              (g) =>
-                html`<span class="mkt-goal-chip">${escapeHtml(g.title || g.ref)} ${statusBadge(g.status || "no-data", "goal")}</span>`,
-            )
-            .join("")
-        : html`<span class="mkt-muted">No goals yet</span>`;
-      const lastSnap = goals.flatMap((g) => g.snapshots || [])
-        .map((s) => snapshotRange(s).to).sort().at(-1);
-      const horizon = [plan.startDate, plan.endDate].filter(Boolean).join(" – ") || "–";
-      return html`<tr>
-        <td><a class="mkt-link" href="/plans/${encodeURIComponent(plan.id)}" data-mkt-nav>${escapeHtml(plan.title || plan.id)}</a></td>
-        <td>${statusBadge(plan.status || "draft", "plan")}</td>
-        <td>${ownerNameMarkup(plan.ownerId, ownerNames)}</td>
-        <td class="mkt-nowrap">${escapeHtml(horizon)}</td>
-        <td><div class="mkt-goal-chips">${chips}</div></td>
-        <td class="mkt-nowrap mkt-muted">${escapeHtml(snapshotAgeLabel(lastSnap, today))}</td>
-      </tr>`;
+      const work = workCountsLabel(plan.work);
+      return html`<li class="mkt-plan-row">
+        <div class="mkt-plan-row__head">
+          <a class="mkt-link mkt-plan-row__title" href="/plans/${encodeURIComponent(plan.id)}" data-mkt-nav>${escapeHtml(plan.title || plan.id)}</a>
+          ${plan.status === "paused" ? statusBadge("paused", "plan") : ""}
+        </div>
+        <p class="mkt-plan-row__meta">
+          <span>${ownerNameMarkup(plan.ownerId, ownerNames)}</span>
+          <span class="mkt-nowrap">${escapeHtml(horizonLabel(plan, today))}</span>
+          <span>${escapeHtml(goalProgressLabel(goals))}</span>
+        </p>
+        ${work ? html`<p class="mkt-plan-row__work">${escapeHtml(work)}</p>` : ""}
+      </li>`;
     })
     .join("");
 
@@ -47,77 +116,143 @@ export function planListMarkup(plans, today = berlinToday(), loadError = "", own
         <button type="button" class="dk-button dk-button--primary dk-button--sm" data-mkt-open-new-plan>+ New plan</button>
       </div>
     </header>
+    <div class="dk-tabs dk-tabs--sm mkt-plan-filters" role="group" aria-label="Plan status">${tabs}</div>
     ${loadError
       ? html`<div class="dk-callout dk-callout--warning" role="status">
           ${escapeHtml(loadError)}
           <button type="button" class="dk-button dk-button--secondary dk-button--sm" data-mkt-retry>Retry</button>
         </div>`
-      : ""}
-    ${rows
-      ? html`<div class="mkt-table-wrap"><table class="dk-table mkt-table">
-          <thead>
-            <tr>
-              <th scope="col">Plan</th>
-              <th scope="col">Status</th>
-              <th scope="col">Owner</th>
-              <th scope="col">Horizon</th>
-              <th scope="col">Goals</th>
-              <th scope="col">Data</th>
-            </tr>
-          </thead>
-          <tbody>${rows}</tbody>
-        </table></div>`
-      : html`<div class="mkt-empty">
-          <p>No plans yet.</p>
-          <p class="mkt-muted">Create a plan to set goals; its work is Tasks linked to it.</p>
-        </div>`}
+      : rows
+        ? html`<ul class="mkt-plan-list">${rows}</ul>`
+        : html`<div class="mkt-empty">${EMPTY_LIST[filter] || EMPTY_LIST.active}</div>`}
     ${newPlanDialogMarkup()}`;
 }
 
-export function planDetailMarkup(plan, tasks = [], goalSeriesMap = new Map(), ownerNames = new Map(), tasksError = "", today = berlinToday()) {
+function section(id, title, body, action = "") {
+  return html`<section class="mkt-section" aria-labelledby="mkt-${id}-heading">
+    <header class="dk-section-header">
+      <h2 id="mkt-${id}-heading" class="dk-section-header__title">${title}</h2>
+      ${action}
+    </header>
+    ${body}
+  </section>`;
+}
+
+const hint = (text) => html`<p class="mkt-muted mkt-hint">${text}</p>`;
+
+function goalsMarkup(plan, goals, goalSeriesMap, today) {
+  if (!goals.length) {
+    const command = `dataops plans goals add ${escapeHtml(plan.id)} --version ${escapeHtml(plan.version)}`
+      + " --ref REF --title TITLE --metric KEY --scope S --source SRC --baseline deferred --target deferred";
+    return hint(html`No goals yet. Add one with <code>${command}</code>; set the baseline and target once the metric has data.`);
+  }
+  const rows = goals
+    .map((g) => {
+      const series = g.snapshots || g.series || goalSeriesMap.get(seriesKeyForGoal(g)) || [];
+      const unit = g.unit || (series.length ? series[series.length - 1].unit : "");
+      const target = g.target
+        ? `${formatNumber(g.target.value, unit)}${g.target.date ? ` by ${shortDate(g.target.date, today)}` : ""}`
+        : "no target yet";
+      return html`<li class="mkt-work-row mkt-goal-row">
+        <a class="mkt-link mkt-work-row__title" href="/plans/${encodeURIComponent(plan.id)}/goals/${encodeURIComponent(g.ref)}" data-mkt-nav>${escapeHtml(g.title || g.ref)}</a>
+        <span class="mkt-num mkt-nowrap">${escapeHtml(formatNumber(g.value, unit))} → ${escapeHtml(target)}</span>
+        <span class="mkt-goal-row__spark">${sparklineSvg(series, g)}</span>
+        ${statusBadge(g.status || "no-data", "goal")}
+        <a class="mkt-link mkt-nowrap" href="/metrics" data-mkt-nav>Metrics →</a>
+      </li>`;
+    })
+    .join("");
+  return html`<ul class="mkt-work-list">${rows}</ul>`;
+}
+
+const postCount = (counts = {}) => Object.entries(counts).reduce((n, [status, v]) => n + (status === "rejected" ? 0 : Number(v) || 0), 0);
+
+function campaignsMarkup(campaigns, today) {
+  if (!campaigns.length) {
+    return hint("No campaigns linked yet. A campaign links here when its Card is set to this plan; "
+      + "a standalone or podcast campaign takes the plan on its own record. Its posts are then counted on this page.");
+  }
+  const rows = campaigns
+    .map((o) => {
+      const posts = postCount(o.counts);
+      const drafts = (o.counts?.draft || 0) + (o.counts?.["changes-requested"] || 0);
+      const href = `/content?campaign=${encodeURIComponent(o.key)}`;
+      return html`<li class="mkt-work-row">
+        <span class="mkt-work-row__date mkt-nowrap">${escapeHtml(shortDate(o.date, today) || "no date")}</span>
+        <a class="mkt-link mkt-work-row__title" href="${escapeHtml(href)}" data-mkt-nav>${escapeHtml(o.title || o.key)}</a>
+        <span class="mkt-muted">${posts
+          ? escapeHtml([plural(posts, "post"), drafts ? `${drafts} draft` : ""].filter(Boolean).join(" · "))
+          : html`<span class="dk-badge dk-badge--warning">no posts</span>`}</span>
+        <a class="mkt-link mkt-nowrap" href="${escapeHtml(href)}" data-mkt-nav>Content queue →</a>
+      </li>`;
+    })
+    .join("");
+  return html`<ul class="mkt-work-list">${rows}</ul>`;
+}
+
+function cardsMarkup(cards, today) {
+  const rows = cards
+    .map((card) => html`<li class="mkt-work-row">
+      <span class="mkt-work-row__date mkt-nowrap">${escapeHtml(shortDate(card.anchorDate, today) || "no date")}</span>
+      <a class="mkt-link mkt-work-row__title" href="/cards?cardId=${encodeURIComponent(card.id)}" data-mkt-nav>${escapeHtml(card.title || card.id)}</a>
+      <span class="mkt-muted">${escapeHtml(card.stage || "no open task")}</span>
+    </li>`)
+    .join("");
+  return html`<ul class="mkt-work-list">${rows}</ul>`;
+}
+
+function taskRow(task, ownerNames, today) {
+  const done = !OPEN.has(task.status);
+  const overdue = !done && task.date && task.date < today;
+  return html`<li class="mkt-work-row${done ? " is-done" : ""}">
+    <span class="mkt-work-row__mark" aria-hidden="true">${done ? "☑" : "☐"}</span>
+    <a class="mkt-link mkt-work-row__title" href="/tasks?taskId=${encodeURIComponent(task.id)}" data-mkt-nav>${escapeHtml(task.description || task.id)}</a>
+    <span class="mkt-muted">${task.assigneeId ? ownerNameMarkup(task.assigneeId, ownerNames) : "Unassigned"}</span>
+    <span class="mkt-nowrap ${overdue ? "mkt-overdue" : "mkt-muted"}">${done ? escapeHtml(task.status) : `due ${escapeHtml(shortDate(task.date, today) || "–")}`}</span>
+  </li>`;
+}
+
+function tasksMarkup(tasks, ownerNames, today) {
+  const open = tasks.filter((t) => OPEN.has(t.status));
+  const closed = tasks.filter((t) => !OPEN.has(t.status));
+  return html`${open.length
+      ? html`<ul class="mkt-work-list">${open.map((t) => taskRow(t, ownerNames, today)).join("")}</ul>`
+      : hint(closed.length
+        ? "No open tasks. Add the next action below."
+        : "No tasks yet. Add the next action below; it goes to the Queue like any other Task, linked to this plan.")}
+    ${closed.length
+      ? html`<details class="mkt-done-tasks">
+          <summary class="mkt-muted">${escapeHtml(plural(closed.length, "closed task"))}</summary>
+          <ul class="mkt-work-list">${closed.map((t) => taskRow(t, ownerNames, today)).join("")}</ul>
+        </details>`
+      : ""}
+    <form class="mkt-inline-form" data-mkt-add-task-form>
+      <input type="text" class="dk-input mkt-inline-form__grow" name="description" placeholder="What needs doing?" aria-label="Task description" required maxlength="500">
+      <input type="date" class="dk-input" name="date" value="${escapeHtml(today)}" aria-label="Due date" required>
+      <button type="submit" class="dk-button dk-button--secondary dk-button--sm">Add task</button>
+    </form>`;
+}
+
+export function planDetailMarkup(plan, work = {}, goalSeriesMap = new Map(), ownerNames = new Map(), workError = "", today = berlinToday()) {
   const goals = Array.isArray(plan?.goals) ? plan.goals : [];
   const notes = Array.isArray(plan?.notesLog) ? plan.notesLog : [];
   const tags = Array.isArray(plan?.tags) ? plan.tags : [];
   const sources = Array.isArray(plan?.sources) ? plan.sources : [];
-  const horizon = [plan?.startDate, plan?.endDate].filter(Boolean).join(" to ");
-
-  const goalRows = goals
-    .map((g) => {
-      const series = g.snapshots || g.series || goalSeriesMap.get(seriesKeyForGoal(g)) || [];
-      const latestVal = g.value;
-      const unit = g.unit || (series.length ? series[series.length - 1].unit : "");
-      const targetStr = g.target
-        ? `${formatNumber(g.target.value, unit)}${g.target.date ? ` by ${g.target.date}` : ""}`
-        : "–";
-      return html`<tr>
-        <td><a class="mkt-link" href="/plans/${encodeURIComponent(plan.id)}/goals/${encodeURIComponent(g.ref)}" data-mkt-nav>${escapeHtml(g.title || g.ref)}</a></td>
-        <td class="mkt-sparkline-cell">${sparklineSvg(series, g)}</td>
-        <td class="mkt-num">${escapeHtml(formatNumber(latestVal, unit))}</td>
-        <td class="mkt-num mkt-nowrap">${escapeHtml(targetStr)}</td>
-        <td>${statusBadge(g.status || "no-data", "goal")}</td>
-      </tr>`;
-    })
-    .join("");
-
-  const ordered = [...(tasks || [])].sort((x, y) =>
-    Number(TASK_DONE.has(x.status)) - Number(TASK_DONE.has(y.status))
-    || String(x.date || "").localeCompare(String(y.date || ""))
-    || String(x.id).localeCompare(String(y.id)));
-  const taskRows = ordered
-    .map((task) => html`<tr>
-        <td><a class="mkt-link" href="/tasks?taskId=${encodeURIComponent(task.id)}" data-mkt-nav>${escapeHtml(task.description || task.id)}</a></td>
-        <td>${task.assigneeId ? ownerNameMarkup(task.assigneeId, ownerNames) : html`<span class="mkt-muted">Unassigned</span>`}</td>
-        <td class="mkt-nowrap">${escapeHtml(task.date || "–")}</td>
-        <td>${statusBadge(task.status || "todo", "task")}</td>
-      </tr>`)
-    .join("");
+  const cards = work?.cards || [];
+  const campaigns = work?.campaigns || [];
+  const tasks = work?.tasks || [];
+  const update = `dataops plans update ${escapeHtml(plan.id)} --version ${escapeHtml(plan.version)}`;
+  const workErrorMarkup = html`<div class="dk-callout dk-callout--warning" role="status">
+      ${escapeHtml(workError)}
+      <button type="button" class="dk-button dk-button--secondary dk-button--sm" data-mkt-retry>Retry</button>
+    </div>`;
 
   const noteRows = notes
     .map(
       (n) => html`<li class="mkt-note-item">
         <span class="mkt-muted mkt-nowrap">${escapeHtml(String(n.createdAt || "").slice(0, 10))}</span>
         ${n.ref ? html`<span class="dk-badge">${escapeHtml(n.ref)}</span>` : ""}
-        ${n.authorId ? html`<span class="mkt-muted">${escapeHtml(n.authorId)}:</span>` : ""}
+        ${n.authorId ? html`<span class="mkt-muted">${ownerNameMarkup(n.authorId, ownerNames)}:</span>` : ""}
         <span>${escapeHtml(n.text || "")}</span>
       </li>`,
     )
@@ -126,81 +261,45 @@ export function planDetailMarkup(plan, tasks = [], goalSeriesMap = new Map(), ow
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
         <p class="mkt-trail"><a href="/plans" data-mkt-nav>Plans</a> /</p>
-        <h1 class="dk-page-header__title">${escapeHtml(plan.title || plan.id)} ${statusBadge(plan.status || "draft", "plan")}</h1>
+        <h1 class="dk-page-header__title">${escapeHtml(plan.title || plan.id)}</h1>
         <p class="mkt-meta">
-          ${plan.ownerId ? html`<span>Owner: <strong>${ownerNameMarkup(plan.ownerId, ownerNames)}</strong></span>` : ""}
-          ${horizon ? html`<span>${escapeHtml(horizon)}</span>` : ""}
-          ${tags.length ? html`<span>Tags: ${tags.map((t) => html`<span class="dk-badge">${escapeHtml(t)}</span>`).join(" ")}</span>` : ""}
+          ${statusBadge(plan.status || "draft", "plan")}
+          <span>${ownerNameMarkup(plan.ownerId, ownerNames)}</span>
+          <span class="mkt-nowrap">${escapeHtml(horizonLabel(plan, today))}</span>
+          ${tags.map((t) => html`<span class="dk-badge">${escapeHtml(t)}</span>`).join(" ")}
         </p>
-        ${plan.objective ? html`<p class="mkt-objective">${escapeHtml(plan.objective)}</p>` : ""}
-        ${sources.length
-          ? html`<p class="mkt-meta">Sources: ${sources
-              .map((s) => html`<a class="mkt-link" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${escapeHtml(s.name || s.url)}</a>`)
-              .join(" · ")}</p>`
-          : ""}
       </div>
     </header>
 
-    <section class="mkt-section" aria-labelledby="mkt-goals-heading">
-      <header class="dk-section-header">
-        <h2 id="mkt-goals-heading" class="dk-section-header__title">Goals</h2>
-      </header>
-      ${goalRows
-        ? html`<div class="mkt-table-wrap"><table class="dk-table mkt-table">
-            <thead>
-              <tr>
-                <th scope="col">Goal</th>
-                <th scope="col">Trend</th>
-                <th scope="col" class="mkt-num">Last</th>
-                <th scope="col" class="mkt-num">Target</th>
-                <th scope="col">Status</th>
-              </tr>
-            </thead>
-            <tbody>${goalRows}</tbody>
-          </table></div>`
-        : html`<p class="mkt-muted">No goals defined for this plan yet.</p>`}
-    </section>
+    ${plan.objective
+      ? html`<p class="mkt-objective"><strong>Objective:</strong> ${escapeHtml(plan.objective)}</p>`
+      : hint(html`No objective yet. Say what success looks like with <code>${update} --objective TEXT</code>.`)}
 
-    <section class="mkt-section" aria-labelledby="mkt-work-heading">
-      <header class="dk-section-header">
-        <h2 id="mkt-work-heading" class="dk-section-header__title">Work</h2>
-      </header>
-      ${tasksError
-        ? html`<div class="dk-callout dk-callout--warning" role="status">
-            ${escapeHtml(tasksError)}
-            <button type="button" class="dk-button dk-button--secondary dk-button--sm" data-mkt-retry>Retry</button>
-          </div>`
-        : taskRows
-          ? html`<div class="mkt-table-wrap"><table class="dk-table mkt-table">
-              <thead>
-                <tr>
-                  <th scope="col">Task</th>
-                  <th scope="col">Assignee</th>
-                  <th scope="col">Due</th>
-                  <th scope="col">Status</th>
-                </tr>
-              </thead>
-              <tbody>${taskRows}</tbody>
-            </table></div>`
-          : html`<p class="mkt-muted">No tasks for this plan yet.</p>`}
-      <form class="mkt-inline-form" data-mkt-add-task-form>
-        <input type="text" class="dk-input mkt-inline-form__grow" name="description" placeholder="What needs doing?" aria-label="Task description" required maxlength="500">
-        <input type="date" class="dk-input" name="date" value="${escapeHtml(today)}" aria-label="Due date" required>
-        <button type="submit" class="dk-button dk-button--secondary dk-button--sm">Add task</button>
-      </form>
-    </section>
+    ${section("goals", "Goals", goalsMarkup(plan, goals, goalSeriesMap, today))}
 
-    <section class="mkt-section" aria-labelledby="mkt-notes-heading">
-      <header class="dk-section-header">
-        <h2 id="mkt-notes-heading" class="dk-section-header__title">Notes Log</h2>
-      </header>
-      ${noteRows ? html`<ul class="mkt-notes-list">${noteRows}</ul>` : html`<p class="mkt-muted">No notes yet.</p>`}
+    <p class="mkt-muted">Articles: coming with blog planning.</p>
+
+    ${workError ? section("work", "Work", workErrorMarkup) : html`
+      ${cards.length ? section("cards", "Cards", cardsMarkup(cards, today)) : ""}
+      ${section("campaigns", "Campaigns", campaignsMarkup(campaigns, today))}
+      ${section("tasks", "Tasks", tasksMarkup(tasks, ownerNames, today))}`}
+
+    ${section("notes", "Notes", html`${noteRows
+      ? html`<ul class="mkt-notes-list">${noteRows}</ul>`
+      : hint("No notes yet. Log decisions and what you saw in the numbers each week, so the next review starts from them.")}
       <form class="mkt-inline-form" data-mkt-note-form>
         <input type="text" class="dk-input" name="ref" placeholder="Ref (e.g. t390u)" aria-label="Request ref">
         <input type="text" class="dk-input mkt-inline-form__grow" name="text" placeholder="Add a note…" aria-label="Note text" required>
         <button type="submit" class="dk-button dk-button--secondary dk-button--sm">Add note</button>
-      </form>
-    </section>
+      </form>`)}
+
+    ${section("sources", "Sources", sources.length
+      ? html`<ul class="mkt-work-list">${sources
+          .map((s) => html`<li class="mkt-work-row">
+            <a class="mkt-link mkt-work-row__title" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${escapeHtml(s.name || s.url)}</a>
+          </li>`)
+          .join("")}</ul>`
+      : hint(html`No sources yet. Link the research behind this plan with <code>${update} --source NAME=URL</code>.`))}
 `;
 }
 

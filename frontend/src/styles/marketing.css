@@ -277,6 +277,11 @@
   flex: 1 1 220px;
 }
 
+.mkt-inline-form > .dk-input:not(.mkt-inline-form__grow) {
+  flex: 0 1 auto;
+  width: auto;
+}
+
 .mkt-dialog-form {
   display: grid;
   gap: var(--dk-space-3);
@@ -299,4 +304,117 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--dk-space-2);
+}
+
+.mkt-plan-filters {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.mkt-plan-list,
+.mkt-work-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mkt-plan-row {
+  display: grid;
+  gap: var(--dk-space-1);
+  padding: var(--dk-space-3) 0;
+  border-bottom: 1px solid var(--dk-border-default);
+  min-width: 0;
+}
+
+.mkt-plan-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-2);
+}
+
+.mkt-plan-row__title {
+  font-weight: var(--dk-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.mkt-plan-row__meta,
+.mkt-plan-row__work {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dk-space-1) var(--dk-space-3);
+  margin: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.mkt-plan-row__meta {
+  column-gap: var(--dk-space-2);
+}
+
+.mkt-plan-row__meta > span + span::before {
+  content: "·";
+  margin-right: var(--dk-space-2);
+}
+
+.mkt-work-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-1) var(--dk-space-3);
+  padding: var(--dk-space-2) 0;
+  border-bottom: 1px solid var(--dk-border-default);
+  min-width: 0;
+}
+
+.mkt-work-row__title {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mkt-work-row__date {
+  flex: 0 0 auto;
+  min-width: 6ch;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.mkt-work-row__mark {
+  color: var(--dk-text-muted);
+}
+
+.mkt-work-row.is-done .mkt-work-row__title {
+  color: var(--dk-text-muted);
+  text-decoration: line-through;
+}
+
+.mkt-goal-row .mkt-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.mkt-goal-row__spark {
+  flex: 0 0 auto;
+}
+
+.mkt-overdue {
+  color: var(--dk-danger-text);
+  font-size: var(--dk-text-sm);
+}
+
+.mkt-hint {
+  margin: 0;
+  max-width: 72ch;
+}
+
+.mkt-hint code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mkt-done-tasks summary {
+  cursor: pointer;
+  padding: var(--dk-space-2) 0;
 }

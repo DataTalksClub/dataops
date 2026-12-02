@@ -9,12 +9,12 @@ import {
   normalizePlanPayload,
   normalizePlansPayload,
   normalizeSnapshotsPayload,
-  normalizeTasksPayload,
   seriesKeyForGoal,
 } from "./shared.js";
 
-// Plans at /plans: the plan list, a plan with its goals, its work (Tasks whose
-// subject is the plan) and notes, and one goal's series.
+// Plans at /plans: the plan list filtered by status, a plan with its goals,
+// its linked work (GET /api/plans/:id/work: Cards, campaigns and Tasks whose
+// subject is the plan), notes and sources, and one goal's series.
 export function createPlansSurface(context) {
   const {
     documentList,
@@ -29,6 +29,8 @@ export function createPlansSurface(context) {
 
   let generation = 0;
   let ownerNamesPromise = null;
+  // The list's status tab survives reloads within the session.
+  let planFilter = "active";
 
   // Owner ids resolve to names through the safe team directory, fetched once
   // per session. A failed read is not cached and degrades to "Unknown user".
@@ -70,6 +72,7 @@ export function createPlansSurface(context) {
     const mine = ++generation;
 
     let currentPlan = null;
+    let listState = null;
 
     const { body, surface } = mountPageFrame({
       doc,
@@ -94,10 +97,11 @@ export function createPlansSurface(context) {
         const plans = normalizePlansPayload(await request(workApiUrl("/api/plans")));
         const ownerNames = await ownerNamesPending;
         if (mine !== generation) return;
-        body.innerHTML = planListMarkup(plans, today, "", ownerNames);
+        listState = { plans, ownerNames };
+        body.innerHTML = planListMarkup(plans, today, "", ownerNames, planFilter);
       } catch (error) {
         if (mine !== generation) return;
-        body.innerHTML = planListMarkup([], today, formatApiError(error, "Could not load plans."));
+        body.innerHTML = planListMarkup([], today, formatApiError(error, "Could not load plans."), new Map(), planFilter);
       }
     }
 
@@ -115,15 +119,13 @@ export function createPlansSurface(context) {
         }
         setRouteTitle(`Plans · ${plan.title || plan.id}`);
 
-        // The plan's work: ordinary Tasks whose subject is this plan.
-        let tasks = [];
-        let tasksError = "";
+        // The work linked to this plan: Cards, campaigns and subject Tasks.
+        let work = {};
+        let workError = "";
         try {
-          tasks = normalizeTasksPayload(await request(
-            workApiUrl("/api/tasks", { subjectType: "plan", subjectId: plan.id }),
-          ));
+          work = await request(workApiUrl(`/api/plans/${encodeURIComponent(plan.id)}/work`));
         } catch (error) {
-          tasksError = formatApiError(error, "Could not load this plan's tasks.");
+          workError = formatApiError(error, "Could not load this plan's work.");
         }
         if (mine !== generation) return;
 
@@ -143,7 +145,7 @@ export function createPlansSurface(context) {
         if (mine !== generation) return;
 
         currentPlan = plan;
-        body.innerHTML = planDetailMarkup(plan, tasks, seriesMap, ownerNames, tasksError, today);
+        body.innerHTML = planDetailMarkup(plan, work, seriesMap, ownerNames, workError, today);
       } catch (error) {
         if (mine !== generation) return;
         body.innerHTML = retryCallout(formatApiError(error, "Could not load plan."));
@@ -209,6 +211,12 @@ export function createPlansSurface(context) {
     function onClick(event) {
       if (event.target.closest?.("[data-mkt-open-new-plan]")) {
         surface.querySelector("[data-mkt-new-plan-dialog]")?.showModal?.();
+        return;
+      }
+      const tab = event.target.closest?.("[data-mkt-plan-filter]");
+      if (tab && listState) {
+        planFilter = tab.getAttribute("data-mkt-plan-filter");
+        body.innerHTML = planListMarkup(listState.plans, today, "", listState.ownerNames, planFilter);
       }
     }
 
