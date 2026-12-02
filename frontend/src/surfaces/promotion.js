@@ -313,8 +313,9 @@ export function createPromotionSurface(context) {
     // 6. Action bar
     const actions = el(documentRef, "div", "dk-cluster promo-unit__actions");
     const isOwner = Boolean(plan?.viewer?.owner);
+    const inlineFormOpen = editingUnitId === unit.id || commentingUnitId === unit.id || rejectingUnitId === unit.id;
     if (isOwner && (unit.status === "draft" || unit.status === "rejected")) {
-      const ok = el(documentRef, "button", "dk-button dk-button--primary dk-button--sm", "Approve");
+      const ok = el(documentRef, "button", `dk-button ${inlineFormOpen ? "dk-button--secondary" : "dk-button--primary"} dk-button--sm`, "Approve");
       ok.type = "button";
       ok.addEventListener("click", () => approve(unit));
       actions.append(ok);
@@ -623,7 +624,9 @@ export function createPromotionSurface(context) {
         paint();
       });
       gapsLabel.append(gapsOnly, documentRef.createTextNode(" Only occasions with gaps"));
-      bar.append(readyLabel, gapsLabel);
+      const checks = el(documentRef, "div", "dk-cluster promo-toolbar__checks");
+      checks.append(readyLabel, gapsLabel);
+      bar.append(checks);
     }
 
     return bar;

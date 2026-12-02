@@ -189,9 +189,13 @@ test("promotion surface shows full copy in Needs approval, hides metadata in col
   // Existing comment is visible
   assert.match(cards[0].querySelector(".promo-unit__comments").textContent, /Tighten CTA/);
 
-  // Inline Edit submits PATCH
+  // Inline Edit submits PATCH and demotes Approve to secondary while open
+  const approveBefore = cards[0].querySelectorAll("button").find((b) => b.textContent === "Approve");
+  assert.match(approveBefore.className, /dk-button--primary/);
   const editBtn = cards[0].querySelectorAll("button").find((b) => b.textContent === "Edit");
   editBtn.dispatch("click");
+  const approveWhileEditing = root.querySelector(".promo-unit").querySelectorAll("button").find((b) => b.textContent === "Approve");
+  assert.match(approveWhileEditing.className, /dk-button--secondary/);
   const editorForm = root.querySelector(".promo-unit__inline-form");
   const textarea = editorForm.querySelector("textarea");
   textarea.value = "Updated post copy";

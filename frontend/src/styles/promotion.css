@@ -23,11 +23,28 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-occasion__summary {
   display: grid;
-  grid-template-columns: minmax(120px, auto) minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(120px, auto) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--dk-gap-control);
   padding: var(--dk-space-3) var(--dk-pad-panel);
   cursor: pointer;
+  list-style: none;
+}
+
+.promo-occasion__summary::-webkit-details-marker {
+  display: none;
+}
+
+.promo-occasion__summary::before {
+  content: "▸";
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+.promo-occasion[open] > .promo-occasion__summary::before {
+  transform: rotate(90deg);
 }
 
 .promo-occasion__when {
@@ -137,9 +154,29 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-unit__details-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dk-space-2);
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
   cursor: pointer;
+  list-style: none;
+}
+
+.promo-unit__details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.promo-unit__details-summary::before {
+  content: "▸";
+  display: inline-block;
+  font-size: var(--dk-text-xs);
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+
+.promo-unit__details[open] > .promo-unit__details-summary::before {
+  transform: rotate(90deg);
 }
 
 .promo-unit__meta-list {
@@ -179,8 +216,14 @@ body[data-workspace-view="promotion"] .document-list {
   }
 
   .promo-occasion__summary {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr);
     min-height: var(--dk-size-touch);
+  }
+
+  .promo-occasion__when,
+  .promo-occasion__title,
+  .promo-occasion__counts {
+    grid-column: 2;
   }
 
   .promo-occasion__counts {
@@ -188,8 +231,6 @@ body[data-workspace-view="promotion"] .document-list {
   }
 
   .promo-unit__details-summary {
-    display: flex;
-    align-items: center;
     min-height: var(--dk-size-touch);
   }
 
