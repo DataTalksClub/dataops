@@ -475,7 +475,7 @@ and `dataops campaigns delete <row-id> [--version N] --json`.
 
 ## Workflow: the Content queue (Mira)
 
-The Content queue (`/promotion`, design in `docs/promotion-plan.md`) lists
+The Content queue (`/content`, design in `docs/promotion-plan.md`) lists
 every info-occasion with its promo units across channels. Occasions are not
 registered: event Cards and podcast live streams appear by themselves as
 `card:<card-id>` or `podcast-episode:<episode-id>`. A launch without a Card
