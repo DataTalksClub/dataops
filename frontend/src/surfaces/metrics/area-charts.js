@@ -11,9 +11,10 @@ function withUnit(metric) {
 }
 
 function cardHead(metric) {
+  const target = targetLineMarkup(metric);
   return html`<header class="mtr-card__head">
     <h3 class="mtr-card__title">${escapeHtml(metric.label || metric.metricKey)}</h3>
-    <p class="mtr-card__sub">${targetLineMarkup(metric)}</p>
+    ${target ? html`<p class="mtr-card__sub">${target}</p>` : ""}
   </header>`;
 }
 

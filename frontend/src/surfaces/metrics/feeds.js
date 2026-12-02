@@ -50,14 +50,13 @@ export function feedNoticeMarkup(item) {
 }
 
 /**
- * "target 1,500 · Academy discovery →" linking to the plan goal that set it,
- * or the way to set one when no active plan goal covers the series.
+ * "target 1,500 · Academy discovery →" linking to the plan goal that set it.
+ * A series no active plan goal covers shows nothing: the page subtitle says
+ * once where targets come from.
  */
 export function targetLineMarkup(metric) {
   const target = metric.target;
-  if (!target || !Number.isFinite(Number(target.value))) {
-    return html`<a class="mtr-target mtr-target--none" href="/plans" data-mkt-nav>No target · Set a goal on a plan</a>`;
-  }
+  if (!target || !Number.isFinite(Number(target.value))) return "";
   const href = target.goalRef
     ? `/plans/${encodeURIComponent(target.planId)}/goals/${encodeURIComponent(target.goalRef)}`
     : `/plans/${encodeURIComponent(target.planId)}`;

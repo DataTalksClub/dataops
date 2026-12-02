@@ -130,10 +130,6 @@
   text-decoration: underline;
 }
 
-.mtr-target--none {
-  color: var(--dk-text-faint);
-}
-
 /* Area cards */
 
 .mtr-cards {

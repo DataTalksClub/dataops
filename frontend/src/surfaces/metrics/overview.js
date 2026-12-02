@@ -24,7 +24,7 @@ function headerMarkup(overview) {
   return html`<header class="dk-page-header">
     <div class="dk-page-header__main">
       <h1 class="dk-page-header__title">Metrics</h1>
-      <p class="dk-page-header__subtitle">The weekly numbers. Targets come from goals on <a class="mkt-link" href="/plans" data-mkt-nav>plans</a>.</p>
+      <p class="dk-page-header__subtitle">The weekly numbers. A target appears on a chart once a goal on a <a class="mkt-link" href="/plans" data-mkt-nav>plan</a> sets one.</p>
     </div>
     ${meta ? html`<p class="dk-page-header__meta mtr-week">${escapeHtml(meta)}</p>` : ""}
   </header>`;

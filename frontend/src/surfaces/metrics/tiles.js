@@ -49,6 +49,7 @@ function metricTile(metric) {
     </div>`;
   }
   const conversion = conversionOf(metric);
+  const target = targetLineMarkup(metric);
   const stale = metric.status === "stale"
     ? html`<span class="dk-badge dk-badge--warning" title="Last value ${escapeHtml(metric.latest.period)}">stale · ${escapeHtml(metric.latest.period)}</span>`
     : "";
@@ -59,7 +60,7 @@ function metricTile(metric) {
       : ""}</span>
     <span class="mtr-tile__meta">${deltaMarkup(metric)}${stale}</span>
     <span class="mtr-tile__spark">${sparklineSvg(metric.series, { title: metric.label, target: metric.target || undefined })}</span>
-    <span class="mtr-tile__target">${targetLineMarkup(metric)}</span>
+    ${target ? html`<span class="mtr-tile__target">${target}</span>` : ""}
   </div>`;
 }
 

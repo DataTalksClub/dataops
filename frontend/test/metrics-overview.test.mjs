@@ -93,7 +93,7 @@ describe("headline tiles", () => {
     assert.match(markup, /mtr-delta--good"><span aria-hidden="true">▲<\/span> \+14 \(\+29%\)/);
     assert.match(markup, /class="mkt-sparkline"/);
     assert.match(markup, /Sponsor inquiries, 4 weeks/);
-    assert.match(markup, /No target · Set a goal on a plan/);
+    assert.doesNotMatch(markup, /No target/);
   });
 
   test("collapse a headline group into one tile, one row per engine", () => {
@@ -198,10 +198,12 @@ describe("targets come from plan goals", () => {
     assert.match(markup, />target 50% · Plan one →</);
   });
 
-  test("no target links to plans with the fix", () => {
-    const markup = targetLineMarkup({ target: null });
-    assert.match(markup, /href="\/plans"/);
-    assert.match(markup, /Set a goal on a plan/);
+  test("a series without a target shows no target line; the subtitle says where targets come from", () => {
+    assert.equal(targetLineMarkup({ target: null }), "");
+    const overview = overviewFixture();
+    find(overview, "academy_visits").target = null;
+    assert.doesNotMatch(chartCardMarkup(find(overview, "academy_visits")), /mtr-card__sub/);
+    assert.match(overviewMarkup(overview), /A target appears on a chart once a goal on a <a class="mkt-link" href="\/plans" data-mkt-nav>plan<\/a> sets one\./);
   });
 });
 
