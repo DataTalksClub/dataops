@@ -119,7 +119,9 @@
 
 .promo-row__line {
   display: grid;
-  grid-template-columns: auto 72px 32px minmax(96px, 160px) minmax(0, 1fr) minmax(0, 160px) auto;
+  /* Every row is its own grid, so the columns only line up down the list
+     when their tracks are fixed: the copy is the one track that flexes. */
+  grid-template-columns: auto 72px 32px 160px minmax(0, 1fr) 176px minmax(124px, auto);
   grid-template-areas: "caret time icon channel copy campaign status";
   align-items: center;
   column-gap: var(--dk-space-3);
@@ -132,7 +134,7 @@
 /* Inside a campaign expand the time carries its date ("2 Dec · 09:00"). */
 @container promo-agenda (min-width: 721px) {
   .promo-milestone__run .promo-row__line {
-    grid-template-columns: auto 128px 32px minmax(96px, 160px) minmax(0, 1fr) minmax(0, 160px) auto;
+    grid-template-columns: auto 128px 32px 160px minmax(0, 1fr) 176px minmax(124px, auto);
   }
 }
 

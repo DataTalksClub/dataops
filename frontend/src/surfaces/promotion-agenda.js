@@ -125,6 +125,12 @@ export function firstLine(body) {
   return lines.find((line) => !VARIANT_HEADING.test(line)) || lines[0] || "";
 }
 
+/** "Alexey's X + LinkedIn (Typefully set)" → "Alexey's X + LinkedIn". */
+export function shortChannelLabel(label) {
+  const text = String(label || "");
+  return text.replace(/\s*\([^()]*\)\s*$/, "") || text;
+}
+
 function byTime(a, b) {
   const at = a.unit.plannedTime || "";
   const bt = b.unit.plannedTime || "";
@@ -242,7 +248,11 @@ export function createAgendaView(documentRef, options = {}) {
     const icon = el(documentRef, "span", `promo-row__icon promo-row__icon--${kind}`, CHANNEL_GLYPH[kind] || CHANNEL_GLYPH.plain);
     icon.setAttribute("aria-label", CHANNEL_KIND_NAME[kind] || CHANNEL_KIND_NAME.plain);
     icon.setAttribute("role", "img");
-    line.append(icon, el(documentRef, "span", "promo-row__channel", item.channelLabel));
+    // The row names the account; a trailing qualifier ("(Typefully set)")
+    // stays in the tooltip and on the open card.
+    const channel = el(documentRef, "span", "promo-row__channel", shortChannelLabel(item.channelLabel));
+    channel.setAttribute("title", item.channelLabel);
+    line.append(icon, channel);
     const text = firstLine(unit.body);
     line.append(el(documentRef, "span", `promo-row__copy${text ? "" : " promo-row__copy--empty"}`, text || "(No text yet)"));
     line.append(el(documentRef, "span", "promo-row__campaign", occasion?.title || ""));

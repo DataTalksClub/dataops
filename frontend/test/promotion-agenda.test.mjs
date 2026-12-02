@@ -9,6 +9,7 @@ import {
   DAY_POST_LIMIT,
   EARLIER_KEY,
   runKey,
+  shortChannelLabel,
   unitKey,
   weekStartOf,
 } from "../src/surfaces/promotion-agenda.js";
@@ -341,4 +342,12 @@ test("the row snippet skips a variant heading and shows what the post says", () 
   assert.equal(firstLine("\n  Hi everyone,\n"), "Hi everyone,");
   assert.equal(firstLine(""), "");
   assert.equal(firstLine(null), "");
+});
+
+test("a row names the channel without its trailing qualifier", () => {
+  assert.equal(shortChannelLabel("Alexey's X + LinkedIn (Typefully set)"), "Alexey's X + LinkedIn");
+  assert.equal(shortChannelLabel("DTC newsletter (Relay)"), "DTC newsletter");
+  assert.equal(shortChannelLabel("DTC Slack"), "DTC Slack");
+  assert.equal(shortChannelLabel("(internal)"), "(internal)");
+  assert.equal(shortChannelLabel(undefined), "");
 });
