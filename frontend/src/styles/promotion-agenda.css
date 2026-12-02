@@ -129,6 +129,13 @@
   grid-area: caret;
 }
 
+/* Inside a campaign expand the time carries its date ("2 Dec · 09:00"). */
+@container promo-agenda (min-width: 721px) {
+  .promo-milestone__run .promo-row__line {
+    grid-template-columns: auto 128px 32px minmax(96px, 160px) minmax(0, 1fr) minmax(0, 160px) auto;
+  }
+}
+
 .promo-row__time {
   grid-area: time;
   color: var(--dk-text-muted);
