@@ -177,7 +177,7 @@ export type ReceivedInvoiceDocumentCandidate = {
   documents?: LedgerDocument[];
 };
 
-/** A supplier credit note is a positive contra-expense, never revenue and never a debit match. */
+/** A supplier credit note is a positive contra-expense, never revenue and never a debit match. Without payment evidence it stays payment-proof-missing and blocks close. */
 export function isSupplierRefundCandidate(item: { subtype?: unknown; docType?: unknown; direction?: unknown }): boolean {
   const subtype = String(item.subtype || "").trim().toLowerCase();
   if (subtype === "refund") return true;
