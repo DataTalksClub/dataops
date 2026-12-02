@@ -39,12 +39,13 @@ import { channelPreviewKind, createPostPreview } from "./promotion-preview.js";
 
 export const STATUS_LABEL = {
   draft: "Draft · awaiting Alexey",
+  "changes-requested": "Changes requested",
   approved: "Approved",
   rejected: "Rejected",
   scheduled: "Scheduled",
   published: "Published",
 };
-export const STATUS_TONE = { draft: "warning", approved: "info", rejected: "danger", scheduled: "info", published: "success" };
+export const STATUS_TONE = { draft: "warning", "changes-requested": "warning", approved: "info", rejected: "danger", scheduled: "info", published: "success" };
 
 export function el(documentRef, tag, className, text = "") {
   const node = documentRef.createElement(tag);
