@@ -433,6 +433,9 @@ export function createPromotionSurface(context) {
 
   function scheduleView(renderUnitCard) {
     if (scheduleMode === "month") {
+      // load() paints as soon as the plan arrives, before the route handler
+      // has picked a month: open on the plan's current month.
+      if (!month) month = (plan?.window?.today || new Date().toISOString()).slice(0, 7);
       const source = monthPlan?.month === month ? monthPlan.plan : plan;
       return createMonthView(documentRef, {
         month: buildMonth(source, month, { channel: channelFilter, showNotNeeded }),
