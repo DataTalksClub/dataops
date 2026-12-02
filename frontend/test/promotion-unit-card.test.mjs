@@ -279,3 +279,52 @@ test("a revised unit that is still blocked keeps no Approve path", () => {
   );
   assert.deepEqual(railButtons(card), ["Edit"]);
 });
+
+test("slop score: unscored draft shows empty state (never 0), scored shows score/time/flagged, stale shows warning badge, no Recalculate button", () => {
+  const { render } = setup();
+
+  const unscored = render(baseUnit(), occasion);
+  const empty = unscored.querySelector(".promo-unit__slop--empty");
+  assert.ok(empty);
+  assert.match(empty.textContent, /not scored yet/i);
+  assert.doesNotMatch(empty.textContent, /\b0(\.0+)?\b/);
+  assert.equal(unscored.querySelectorAll("button").find((b) => /recalculate/i.test(b.textContent)), undefined);
+
+  const publishedUnscored = render(baseUnit({ status: "published" }), occasion);
+  assert.equal(publishedUnscored.querySelector(".promo-unit__slop"), null);
+
+  const scored = render(baseUnit({
+    slopScore: {
+      score: 0.41,
+      band: "ai-edited",
+      threshold: 0.18,
+      pass: false,
+      flaggedPhrases: ["em-dash ×2", "vocab ×1"],
+      scoredAt: "2026-12-02T19:30:00Z",
+      textHash: "abc",
+      stale: false,
+    },
+  }), occasion);
+  const slop = scored.querySelector(".promo-unit__slop");
+  assert.ok(slop);
+  assert.match(slop.querySelector(".promo-unit__slop-head").textContent, /Slop 0\.41/);
+  assert.doesNotMatch(slop.textContent, /stale/i);
+  assert.match(slop.querySelector(".promo-unit__slop-meta").textContent, /Scored .*2 Dec.*ai-edited/);
+  assert.match(slop.querySelector(".promo-unit__slop-flagged").textContent, /Flagged: em-dash ×2, vocab ×1/);
+  assert.equal(scored.querySelectorAll("button").find((b) => /recalculate/i.test(b.textContent)), undefined);
+
+  const stale = render(baseUnit({
+    slopScore: {
+      score: 0.12,
+      band: "human",
+      threshold: 0.18,
+      pass: true,
+      scoredAt: "2026-12-02T19:30:00Z",
+      textHash: "abc",
+      stale: true,
+    },
+  }), occasion);
+  assert.match(stale.querySelector(".promo-unit__slop").className, /promo-unit__slop--stale/);
+  assert.match(stale.querySelector(".promo-unit__slop-head").textContent, /Stale, edited since scoring/);
+  assert.equal(stale.querySelector(".promo-unit__slop-flagged"), null);
+});

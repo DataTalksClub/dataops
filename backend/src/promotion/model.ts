@@ -8,6 +8,8 @@
  * them, or by `standalone:<uuid>` for launches without a Card.
  */
 
+import { createHash } from 'node:crypto';
+
 export const PROMO_CHANNELS = [
   { id: 'alexey-x', label: "Alexey's X", typefully: true },
   { id: 'alexey-linkedin', label: "Alexey's LinkedIn", typefully: true },
@@ -97,6 +99,36 @@ export interface PromoChangeRequest {
   revisedBy?: string;
 }
 
+/** Standing pre-publish slop-detect gate threshold (voi-slop-detect-380M). */
+export const DEFAULT_SLOP_THRESHOLD = 0.18;
+
+export interface PromoSlopScore {
+  /** Model score in [0, 1] (0 human … 1 model). */
+  score: number;
+  /** Mean chunk score in [0, 1]. */
+  meanScore?: number;
+  /** Band from slop-detect ("human", "ai-edited", "ai-generated"). */
+  band?: string;
+  /** Gate threshold used (default 0.18). */
+  threshold: number;
+  /** Whether the draft passed the gate (score < threshold and no hard tells). */
+  pass: boolean;
+  /** Hard tells matched (fail the gate). */
+  hardTells?: Record<string, number>;
+  /** Soft tells matched (advisory). */
+  softTells?: Record<string, number>;
+  /** Flagged phrases/tells for display. */
+  flaggedPhrases?: string[];
+  /** ISO timestamp when scored. */
+  scoredAt: string;
+  /** Actor who recorded the score. */
+  scoredBy?: string;
+  /** SHA-256 hex digest of the draft copy (title + body) when scored. */
+  textHash: string;
+  /** True when the unit's current copy differs from the scored textHash. */
+  stale?: boolean;
+}
+
 export interface PromoUnit {
   id: string;
   occasionKey: string;
@@ -111,6 +143,7 @@ export interface PromoUnit {
   approval?: PromoApproval;
   rejection?: { by: string; at: string; note?: string };
   changeRequest?: PromoChangeRequest;
+  slopScore?: PromoSlopScore;
   publishedWithoutApproval?: boolean;
   typefully?: PromoTypefully;
   externalUrl?: string;
@@ -371,7 +404,106 @@ export function patchUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string
       delete next.approval;
     }
   }
+  if (next.slopScore) {
+    const stale = next.slopScore.textHash !== copyTextHash(next);
+    next.slopScore = strip({ ...next.slopScore, stale });
+  }
   return touch(next, actor, now);
+}
+
+/** Deterministic SHA-256 digest of a unit's copy (title + body) for stale-score detection. */
+export function copyTextHash(unit: Pick<PromoUnit, 'title' | 'body'>): string {
+  const normalized = `${(unit.title || '').trim()}\n\n${(unit.body || '').trim()}`;
+  return createHash('sha256').update(normalized, 'utf8').digest('hex');
+}
+
+function parseTellsMap(value: unknown, field: string): Record<string, number> | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) throw bad(`${field} must be an object of {phrase: count}`);
+  const out: Record<string, number> = {};
+  for (const [key, rawCount] of Object.entries(value as Dict)) {
+    const label = key.trim();
+    if (!label || label.length > 100) throw bad(`${field} keys must be 1-100 characters`);
+    const count = Number(rawCount);
+    if (!Number.isInteger(count) || count < 1) throw bad(`${field}.${label} must be a positive integer`);
+    out[label] = count;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+function defaultFlaggedPhrases(
+  hardTells: Record<string, number> | undefined,
+  softTells: Record<string, number> | undefined,
+): string[] | undefined {
+  const items: string[] = [];
+  for (const [k, v] of Object.entries(hardTells || {})) items.push(`${k} ×${v}`);
+  for (const [k, v] of Object.entries(softTells || {})) items.push(`${k} ×${v}`);
+  return items.length ? items : undefined;
+}
+
+/** Record a slop-detect score on a unit without changing its copy or approval state. */
+export function recordSlopScore(unit: PromoUnit, body: Dict, actor: Actor, now: string): PromoUnit {
+  const score = Number(body.score);
+  if (!Number.isFinite(score) || score < 0 || score > 1) {
+    throw bad('score must be a number between 0 and 1');
+  }
+  let meanScore: number | undefined;
+  if (body.meanScore !== undefined && body.meanScore !== null) {
+    meanScore = Number(body.meanScore);
+    if (!Number.isFinite(meanScore) || meanScore < 0 || meanScore > 1) {
+      throw bad('meanScore must be a number between 0 and 1');
+    }
+  }
+  const threshold = body.threshold === undefined || body.threshold === null ? DEFAULT_SLOP_THRESHOLD : Number(body.threshold);
+  if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1) {
+    throw bad('threshold must be a number in (0, 1]');
+  }
+  const band = text(body.band, 'band', 40);
+  const hardTells = parseTellsMap(body.hardTells, 'hardTells');
+  const softTells = parseTellsMap(body.softTells, 'softTells');
+  let flaggedPhrases: string[] | undefined;
+  if (body.flaggedPhrases !== undefined && body.flaggedPhrases !== null) {
+    if (!Array.isArray(body.flaggedPhrases)) throw bad('flaggedPhrases must be a list of strings');
+    if (body.flaggedPhrases.length > 50) throw bad('flaggedPhrases may contain at most 50 entries');
+    const cleaned = body.flaggedPhrases
+      .map((item, index) => text(item, `flaggedPhrases[${index}]`, 200))
+      .filter((item): item is string => Boolean(item));
+    flaggedPhrases = cleaned.length ? cleaned : undefined;
+  } else {
+    flaggedPhrases = defaultFlaggedPhrases(hardTells, softTells);
+  }
+  let pass: boolean;
+  if (body.pass !== undefined && body.pass !== null) {
+    if (typeof body.pass !== 'boolean') throw bad('pass must be a boolean');
+    pass = body.pass;
+  } else {
+    pass = score < threshold && !hardTells;
+  }
+  let scoredAt = now;
+  if (body.scoredAt !== undefined && body.scoredAt !== null) {
+    const rawAt = text(body.scoredAt, 'scoredAt', 64);
+    if (!rawAt || Number.isNaN(Date.parse(rawAt))) throw bad('scoredAt must be a valid ISO timestamp');
+    scoredAt = rawAt;
+  }
+  const currentHash = copyTextHash(unit);
+  const textHash = text(body.textHash, 'textHash', 128) || currentHash;
+  const stale = textHash !== currentHash;
+
+  const slopScore: PromoSlopScore = strip({
+    score: Math.round(score * 10000) / 10000,
+    ...(meanScore !== undefined ? { meanScore: Math.round(meanScore * 10000) / 10000 } : {}),
+    band,
+    threshold,
+    pass,
+    hardTells,
+    softTells,
+    flaggedPhrases,
+    scoredAt,
+    scoredBy: actor.id || 'system',
+    textHash,
+    stale,
+  });
+  return touch({ ...unit, slopScore }, actor, now);
 }
 
 function touch(unit: PromoUnit, actor: Actor, now: string): PromoUnit {

@@ -1,4 +1,8 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import path from "node:path";
 import { UsageError } from "../errors.mjs";
 import { enc, fields, list as splitList, optionalString, positional, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
@@ -40,6 +44,10 @@ Usage
       then add --note as a comment reply.
   dataops promotion comment <unit-id> --body TEXT [--json]
   dataops promotion comments [--occasion KEY] [--unit ID] [--json]
+  dataops promotion score <unit-id> [--threshold N] [--slop-detect PATH] [--dry-run] [--json]
+  dataops promotion score --pending [--stale-only] [--threshold N] [--slop-detect PATH] [--dry-run] [--json]
+      Score English draft copy with slop-detect (voi-slop-detect-380M, default threshold 0.18)
+      and store score, flagged phrases, scored-at, and text hash on the draft. Non-English drafts are skipped.
   dataops promotion sync <unit-id> [--status scheduled|published|approved] [--typefully-draft ID] [--typefully-post ID]
       [--typefully-set ID] [--typefully-url URL] [--scheduled-at ISO] [--published-at ISO] [--url URL] [--json]
   dataops promotion sync --file sync.json [--json]
@@ -132,6 +140,7 @@ function unitLine(unit) {
     ["rejection", unit.rejection?.note],
     ["change request", unit.changeRequest ? `${unit.changeRequest.body} (${unit.changeRequest.by}, ${unit.changeRequest.at}${unit.changeRequest.revisedAt ? `; revised ${unit.changeRequest.revisedAt}` : ""})` : ""],
     ["notes", unit.notes],
+    ["slop score", unit.slopScore ? `${unit.slopScore.score.toFixed(3)} (${unit.slopScore.pass ? "pass" : "fail"}${unit.slopScore.band ? `, ${unit.slopScore.band}` : ""}${unit.slopScore.stale ? ", stale" : ""}; scored ${unit.slopScore.scoredAt}${unit.slopScore.flaggedPhrases?.length ? `; flagged: ${unit.slopScore.flaggedPhrases.join(", ")}` : ""})` : ""],
     ["body", unit.body],
     ["version", unit.version],
   ];
@@ -550,6 +559,202 @@ export async function importInventory(args, io) {
   return result;
 }
 
+const EMAIL_CHANNELS = new Set([
+  "alexey-substack",
+  "dtc-newsletter",
+  "maven-broadcast",
+  "aishl-newsletter",
+  "email",
+]);
+
+/** Deterministic SHA-256 digest matching backend copyTextHash(unit). */
+export function copyTextHash(unit) {
+  const normalized = `${String(unit?.title || "").trim()}\n\n${String(unit?.body || "").trim()}`;
+  return createHash("sha256").update(normalized, "utf8").digest("hex");
+}
+
+/** Exact draft text passed to slop-detect: subject+body for email, body for social/other. */
+export function scoreTextForUnit(unit) {
+  const body = String(unit?.body || "").trim();
+  if (!body) return "";
+  if (EMAIL_CHANNELS.has(unit?.channel)) {
+    const title = String(unit?.title || "").trim();
+    return title ? `${title}\n\n${body}` : body;
+  }
+  return body;
+}
+
+/** Detect Russian/mixed Cyrillic text so the English-only model does not gate it. */
+export function isNonEnglishText(text) {
+  const value = String(text || "");
+  const cyrillic = (value.match(/[\u0400-\u04FF]/g) || []).length;
+  if (cyrillic === 0) return false;
+  const letters = (value.match(/\p{L}/gu) || []).length;
+  return cyrillic >= 20 || (letters > 0 && cyrillic / letters >= 0.1);
+}
+
+export function formatFlaggedPhrases(hardTells, softTells) {
+  const phrases = [];
+  for (const [label, count] of Object.entries(hardTells || {})) {
+    if (count > 0) phrases.push(`${label} ×${count}`);
+  }
+  for (const [label, count] of Object.entries(softTells || {})) {
+    if (count > 0) phrases.push(`${label} ×${count}`);
+  }
+  return phrases;
+}
+
+export function resolveSlopDetectBin(explicit) {
+  if (explicit) return explicit;
+  if (process.env.SLOP_DETECT_BIN) return process.env.SLOP_DETECT_BIN;
+  const local = path.join(homedir(), ".local", "bin", "slop-detect");
+  if (existsSync(local)) return local;
+  return "slop-detect";
+}
+
+function runSlopDetect(items, { bin, threshold }) {
+  const dir = mkdtempSync(path.join(tmpdir(), "dataops-slop-"));
+  try {
+    const files = items.map((item, index) => {
+      const file = path.join(dir, `${index}.txt`);
+      writeFileSync(file, item.text, "utf8");
+      return file;
+    });
+    const cliArgs = ["--json"];
+    if (threshold !== undefined) cliArgs.push("--threshold", String(threshold));
+    cliArgs.push(...files);
+    const proc = spawnSync(bin, cliArgs, { encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
+    if (proc.error) {
+      if (proc.error.code === "ENOENT") {
+        throw new UsageError(`slop-detect binary not found at "${bin}". Install bots-management tools/slop-detect or pass --slop-detect PATH.`);
+      }
+      throw new UsageError(`Failed to run slop-detect: ${proc.error.message}`);
+    }
+    if (proc.status !== 0 && proc.status !== 1) {
+      const detail = (proc.stderr || proc.stdout || "").trim() || `exit code ${proc.status}`;
+      throw new UsageError(`slop-detect failed: ${detail}`);
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(proc.stdout);
+    } catch (error) {
+      throw new UsageError(`slop-detect returned invalid JSON: ${error.message}`);
+    }
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    if (list.length !== items.length) {
+      throw new UsageError(`slop-detect returned ${list.length} result(s) for ${items.length} draft(s).`);
+    }
+    return list;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export async function score(args, io) {
+  const id = args._[0] ? String(args._[0]) : undefined;
+  const pending = args.pending === true;
+  if (Boolean(id) === pending) {
+    throw new UsageError("Give either <unit-id> or --pending (not both).");
+  }
+  let threshold;
+  if (args.threshold !== undefined) {
+    threshold = Number(args.threshold);
+    if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1) {
+      throw new UsageError("--threshold must be a number in (0, 1].");
+    }
+  }
+  const dryRun = args.dryRun === true;
+  const staleOnly = args.staleOnly === true;
+  const bin = resolveSlopDetectBin(optionalString(args, "slopDetect"));
+  const api = apiFor(args);
+
+  let targets;
+  if (id) {
+    const res = await api.get(`/api/promotion/units/${enc(id)}`);
+    targets = [res.unit];
+  } else {
+    const res = await api.get("/api/promotion/units", { query: { status: "draft" } });
+    targets = (res.units || []).filter((u) => !staleOnly || !u.slopScore || u.slopScore.stale);
+  }
+
+  const toScore = [];
+  const results = [];
+  for (const unit of targets) {
+    const text = scoreTextForUnit(unit);
+    if (!text) {
+      results.push({ unitId: unit.id, title: unit.title, skipped: true, reason: "no-copy" });
+      continue;
+    }
+    if (isNonEnglishText(text)) {
+      results.push({ unitId: unit.id, title: unit.title, skipped: true, reason: "non-english" });
+      continue;
+    }
+    toScore.push({ unit, text });
+  }
+
+  if (toScore.length) {
+    const rawScores = runSlopDetect(toScore, { bin, threshold });
+    for (let i = 0; i < toScore.length; i += 1) {
+      const { unit } = toScore[i];
+      const raw = rawScores[i];
+      const flaggedPhrases = formatFlaggedPhrases(raw.hard_tells, raw.soft_tells);
+      const payload = {
+        version: unit.version,
+        score: raw.score,
+        meanScore: raw.mean_score,
+        band: raw.band,
+        threshold: raw.threshold,
+        pass: raw.pass,
+        hardTells: raw.hard_tells,
+        softTells: raw.soft_tells,
+        flaggedPhrases,
+        textHash: copyTextHash(unit),
+      };
+      if (dryRun) {
+        results.push({ unitId: unit.id, title: unit.title, dryRun: true, slopScore: payload });
+      } else {
+        const saved = await api.post(`/api/promotion/units/${enc(unit.id)}/slop-score`, payload);
+        results.push({ unitId: unit.id, title: unit.title, unit: saved.unit, slopScore: saved.unit.slopScore });
+      }
+    }
+  }
+
+  if (!args.json) {
+    if (id) {
+      const item = results[0];
+      if (item.skipped) {
+        io.print(`Skipped ${item.unitId} (${item.reason}).`);
+      } else {
+        const s = item.slopScore;
+        fields(io, [
+          ["id", item.unitId],
+          ["title", item.title],
+          ["score", `${Number(s.score).toFixed(3)} (${s.pass ? "pass" : "fail"}, threshold ${s.threshold})`],
+          ["band", s.band],
+          ["flagged", s.flaggedPhrases?.length ? s.flaggedPhrases.join(", ") : "none"],
+          ["scored at", s.scoredAt || (dryRun ? "(dry-run)" : "")],
+        ]);
+      }
+    } else {
+      table(io, results, [
+        ["ID", (r) => r.unitId],
+        ["SCORE", (r) => (r.skipped ? "-" : Number(r.slopScore.score).toFixed(3))],
+        ["GATE", (r) => (r.skipped ? `skip:${r.reason}` : r.slopScore.pass ? "pass" : "fail")],
+        ["BAND", (r) => (r.skipped ? "" : r.slopScore.band || "")],
+        ["FLAGGED", (r) => (r.skipped ? "" : (r.slopScore.flaggedPhrases || []).join(", "))],
+        ["TITLE", (r) => r.title],
+      ], "No pending drafts to score.");
+    }
+  }
+
+  if (id) return results[0];
+  return {
+    scored: results.filter((r) => !r.skipped).length,
+    skipped: results.filter((r) => r.skipped).length,
+    results,
+  };
+}
+
 export const commands = {
   plan,
   gaps,
@@ -567,6 +772,7 @@ export const commands = {
   revise,
   comment,
   comments,
+  score,
   sync,
   copy,
   occasion,

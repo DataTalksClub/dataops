@@ -488,4 +488,87 @@ describe('Promotion plan', () => {
     assert.deepEqual(coverageGaps(occasion, [held], today).map((gap) => gap.code), ['withdrawn-but-scheduled']);
     assert.deepEqual(coverageGaps(occasion, [{ ...held, status: 'approved' }], today), []);
   });
+
+  describe('slop score', () => {
+    it('records a slop score with flagged phrases, detects stale edits, and clears stale when reverted', async () => {
+      const created = await unit({ title: 'Slop draft', body: 'This is a human-written announcement.', origin: { type: 'custom' } });
+      assert.equal(created.status, 201);
+      const draft = created.body.unit as PromoUnit;
+      assert.equal(draft.slopScore, undefined);
+
+      const scored = await call('POST', `/units/${draft.id}/slop-score`, {
+        version: draft.version,
+        score: 0.2456,
+        meanScore: 0.21,
+        band: 'ai-edited',
+        threshold: 0.18,
+        pass: false,
+        hardTells: { 'em-dash': 2 },
+        softTells: { vocab: 1 },
+        flaggedPhrases: ['em-dash ×2', 'vocab ×1'],
+      });
+      assert.equal(scored.status, 200);
+      assert.equal(scored.body.unit.status, 'draft');
+      assert.equal(scored.body.unit.slopScore.score, 0.2456);
+      assert.equal(scored.body.unit.slopScore.threshold, 0.18);
+      assert.equal(scored.body.unit.slopScore.pass, false);
+      assert.equal(scored.body.unit.slopScore.band, 'ai-edited');
+      assert.deepEqual(scored.body.unit.slopScore.flaggedPhrases, ['em-dash ×2', 'vocab ×1']);
+      assert.equal(scored.body.unit.slopScore.stale, false);
+      assert.ok(scored.body.unit.slopScore.scoredAt);
+      assert.ok(scored.body.unit.slopScore.textHash);
+
+      // Non-copy patch keeps score fresh.
+      const reTimed = await call('PATCH', `/units/${draft.id}`, {
+        version: scored.body.unit.version,
+        notes: 'Internal note only',
+      });
+      assert.equal(reTimed.status, 200);
+      assert.equal(reTimed.body.unit.slopScore.stale, false);
+
+      // Copy edit marks the stored score stale.
+      const edited = await call('PATCH', `/units/${draft.id}`, {
+        version: reTimed.body.unit.version,
+        body: 'Edited copy after scoring.',
+      });
+      assert.equal(edited.status, 200);
+      assert.equal(edited.body.unit.slopScore.stale, true);
+      assert.equal(edited.body.unit.slopScore.score, 0.2456);
+
+      // Reverting to the exact scored copy clears stale.
+      const reverted = await call('PATCH', `/units/${draft.id}`, {
+        version: edited.body.unit.version,
+        body: 'This is a human-written announcement.',
+      });
+      assert.equal(reverted.status, 200);
+      assert.equal(reverted.body.unit.slopScore.stale, false);
+
+      // Re-scoring after edit clears stale and updates score.
+      const editedAgain = await call('PATCH', `/units/${draft.id}`, {
+        version: reverted.body.unit.version,
+        body: 'Fresh rewrite.',
+      });
+      assert.equal(editedAgain.body.unit.slopScore.stale, true);
+      const rescored = await call('POST', `/units/${draft.id}/slop-score`, {
+        version: editedAgain.body.unit.version,
+        score: 0.06,
+        band: 'human',
+        pass: true,
+      });
+      assert.equal(rescored.status, 200);
+      assert.equal(rescored.body.unit.slopScore.score, 0.06);
+      assert.equal(rescored.body.unit.slopScore.pass, true);
+      assert.equal(rescored.body.unit.slopScore.stale, false);
+      assert.equal(rescored.body.unit.slopScore.flaggedPhrases, undefined);
+    });
+
+    it('rejects out-of-range scores and version conflicts', async () => {
+      const created = await unit({ title: 'Bad score', body: 'Hello', origin: { type: 'custom' } });
+      const draft = created.body.unit as PromoUnit;
+      const badScore = await call('POST', `/units/${draft.id}/slop-score`, { version: draft.version, score: 1.5 });
+      assert.equal(badScore.status, 400);
+      const conflict = await call('POST', `/units/${draft.id}/slop-score`, { version: draft.version + 9, score: 0.1 });
+      assert.equal(conflict.status, 409);
+    });
+  });
 });

@@ -253,6 +253,40 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     return note;
   }
 
+  // Stored slop-detect score (CLI-computed in phase 1; no Recalculate button).
+  function slopScoreBlock(unit) {
+    const slop = unit.slopScore;
+    if (!slop) {
+      if (unit.status !== "draft" && unit.status !== "changes-requested") return null;
+      const empty = el(documentRef, "div", "promo-unit__slop promo-unit__slop--empty");
+      empty.append(el(documentRef, "span", "promo-unit__slop-empty", "Slop score: not scored yet"));
+      return empty;
+    }
+    const block = el(documentRef, "div", `promo-unit__slop${slop.stale ? " promo-unit__slop--stale" : ""}`);
+    const head = el(documentRef, "div", "dk-cluster promo-unit__slop-head");
+    const scoreValue = Number(slop.score);
+    const scoreText = Number.isFinite(scoreValue) ? `Slop ${scoreValue.toFixed(2)}` : "Slop";
+    const scoreTone = slop.stale ? "" : slop.pass ? "success" : "danger";
+    const scoreBadge = badge(scoreText, scoreTone);
+    scoreBadge.className += " dk-mono";
+    head.append(scoreBadge);
+    if (slop.stale) head.append(badge("Stale, edited since scoring", "warning"));
+    block.append(head);
+
+    const metaParts = [];
+    if (slop.scoredAt) metaParts.push(`Scored ${berlinTimestamp(slop.scoredAt)}`);
+    if (slop.band) metaParts.push(slop.band);
+    if (metaParts.length) {
+      block.append(el(documentRef, "div", "promo-unit__slop-meta", metaParts.join(" · ")));
+    }
+
+    const flagged = Array.isArray(slop.flaggedPhrases) ? slop.flaggedPhrases.filter(Boolean) : [];
+    if (flagged.length) {
+      block.append(el(documentRef, "p", "promo-unit__slop-flagged", `Flagged: ${flagged.join(", ")}`));
+    }
+    return block;
+  }
+
   // The open change request, quoted, with who asked and what happens next.
   function changeRequestBlock(unit) {
     const request = unit.changeRequest;
@@ -377,6 +411,10 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
       context.append(covers);
     }
     if (context.children.length) rail.append(context);
+
+    // Rail 2b. Stored slop score (or unscored empty state for drafts)
+    const slopBlock = slopScoreBlock(unit);
+    if (slopBlock) rail.append(slopBlock);
 
     // Rail 3. The open change request, quoted
     if (unit.changeRequest && (unit.status === "changes-requested" || revised)) rail.append(changeRequestBlock(unit));

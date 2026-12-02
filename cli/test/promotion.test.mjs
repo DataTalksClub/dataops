@@ -204,3 +204,70 @@ test("promotion revise refuses a unit that has no open change request", async ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("promotion score runs slop-detect for one unit or --pending and skips non-English/empty drafts", async () => {
+  const { chmodSync } = await import("node:fs");
+  const dir = mkdtempSync(path.join(tmpdir(), "dataops-slop-test-"));
+  const fakeBin = path.join(dir, "fake-slop-detect");
+  writeFileSync(fakeBin, [
+    "#!/usr/bin/env node",
+    "const fs = require('node:fs');",
+    "const args = process.argv.slice(2);",
+    "let threshold = 0.18;",
+    "const files = [];",
+    "for (let i = 0; i < args.length; i++) {",
+    "  if (args[i] === '--json') continue;",
+    "  if (args[i] === '--threshold') { threshold = Number(args[++i]); continue; }",
+    "  files.push(args[i]);",
+    "}",
+    "const out = files.map((f) => {",
+    "  const text = fs.readFileSync(f, 'utf8');",
+    "  const hasDash = text.includes('—');",
+    "  const score = hasDash ? 0.42 : 0.08;",
+    "  const hard_tells = hasDash ? { 'em-dash': 1 } : {};",
+    "  const soft_tells = text.includes('delve') ? { vocab: 1 } : {};",
+    "  const pass = score < threshold && Object.keys(hard_tells).length === 0;",
+    "  return { name: f, score, mean_score: score, chunks: 1, band: score < 0.18 ? 'human' : 'ai-edited', threshold, hard_tells, soft_tells, pass, reasons: pass ? [] : ['failed'] };",
+    "});",
+    "process.stdout.write(JSON.stringify(out.length === 1 ? out[0] : out));",
+    "process.exit(out.every((r) => r.pass) ? 0 : 1);",
+  ].join("\n"));
+  chmodSync(fakeBin, 0o755);
+
+  const enUnit = unit({ id: "u-en", title: "Launch post", body: "We are launching a new course — delve into ML.", version: 2 });
+  const okUnit = unit({ id: "u-ok", title: "Simple post", body: "Join us live on Thursday at 17:00 CET.", version: 1 });
+  const ruUnit = unit({ id: "u-ru", title: "Пост", body: "Привет! Приходите на наш вебинар по машинному обучению в четверг.", version: 1 });
+  const emptyUnit = unit({ id: "u-empty", title: "Empty", body: "", version: 1 });
+
+  const calls = fakePortal({
+    "GET /api/promotion/units/u-en": { unit: enUnit },
+    "GET /api/promotion/units": { units: [enUnit, okUnit, ruUnit, emptyUnit] },
+    "POST /api/promotion/units/u-en/slop-score": ({ body }) => ({
+      unit: { ...enUnit, version: enUnit.version + 1, slopScore: { ...body, scoredAt: "2026-12-02T21:00:00Z", stale: false } },
+    }),
+    "POST /api/promotion/units/u-ok/slop-score": ({ body }) => ({
+      unit: { ...okUnit, version: okUnit.version + 1, slopScore: { ...body, scoredAt: "2026-12-02T21:00:00Z", stale: false } },
+    }),
+  });
+
+  try {
+    await assert.rejects(() => promotion.score({ _: [] }, io), /Give either <unit-id> or --pending/);
+    await assert.rejects(() => promotion.score({ _: ["u-en"], pending: true }, io), /Give either <unit-id> or --pending/);
+
+    const single = await promotion.score({ _: ["u-en"], slopDetect: fakeBin, json: true }, io);
+    assert.equal(single.unitId, "u-en");
+    assert.equal(single.slopScore.score, 0.42);
+    assert.equal(single.slopScore.pass, false);
+    assert.deepEqual(single.slopScore.flaggedPhrases, ["em-dash ×1", "vocab ×1"]);
+    assert.equal(calls[1].body.textHash, promotion.copyTextHash(enUnit));
+
+    const batch = await promotion.score({ _: [], pending: true, slopDetect: fakeBin, json: true }, io);
+    assert.equal(batch.scored, 2);
+    assert.equal(batch.skipped, 2);
+    assert.equal(batch.results.find((r) => r.unitId === "u-ru").reason, "non-english");
+    assert.equal(batch.results.find((r) => r.unitId === "u-empty").reason, "no-copy");
+    assert.equal(batch.results.find((r) => r.unitId === "u-ok").slopScore.pass, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

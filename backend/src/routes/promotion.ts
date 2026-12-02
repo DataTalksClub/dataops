@@ -17,6 +17,7 @@
  *   POST   /api/promotion/units/{id}/reject      owner only {version, note?}
  *   POST   /api/promotion/units/{id}/request-changes owner only {version, body}
  *   POST   /api/promotion/units/{id}/sync        {version?, typefully?, status?, externalUrl?}
+ *   POST   /api/promotion/units/{id}/slop-score  {version?, score, threshold?, pass?, band?, hardTells?, softTells?, flaggedPhrases?, textHash?}
  *   POST   /api/promotion/units/copy             {unitIds? | fromOccasion, toOccasion}
  *   POST   /api/promotion/sync                   {records: [{unitId | typefully.draftId, ...}]}
  *   POST   /api/promotion/import                 {occasions, units, dryRun?}
@@ -46,6 +47,7 @@ import {
   playbookInput,
   playbookRef,
   playbookStepInput,
+  recordSlopScore,
   rejectUnit,
   requestChanges,
   requireDate,
@@ -319,7 +321,7 @@ async function route(
     }
     return json(results.every((result) => result.ok) ? 200 : 207, { results });
   }
-  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/sync|\/comments)?$/.exec(rest);
+  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/sync|\/comments|\/slop-score)?$/.exec(rest);
   if (unitMatch) {
     const id = decodeURIComponent(unitMatch[1]);
     const action = unitMatch[2];
@@ -361,6 +363,12 @@ async function route(
       if (action === '/sync') {
         const unit = await requireUnit(client, id, payload.version);
         const next = syncUnit(unit, payload, actor, now);
+        await putUnit(client, next);
+        return json(200, { unit: next });
+      }
+      if (action === '/slop-score') {
+        const unit = await requireUnit(client, id, payload.version);
+        const next = recordSlopScore(unit, payload, actor, now);
         await putUnit(client, next);
         return json(200, { unit: next });
       }
