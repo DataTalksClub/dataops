@@ -5,6 +5,7 @@ import {
   accountOf,
   resolveAccountName,
   accountsOf,
+  bankOnlyEntriesFromMonthViews,
   bankOnlyEntryFromMonthRow,
   displayRowCount,
   eurValue,
@@ -344,6 +345,76 @@ test("classified owner, fee, and TK statement rows stay visible without becoming
     "matched bank activity is not shown twice");
   assert.equal(bankOnlyEntryFromMonthRow({ ...monthRows[1], ledger: { id: "recorded-fee" } }), null,
     "a fee already represented by its canonical ledger row is not projected twice");
+});
+
+test("the normal month ledger shows statement debits and credits with missing receipts", () => {
+  const debit = {
+    date: "2026-07-14", status: "no-invoice", description: "", documents: [],
+    bank: { key: "missing-debit", statementId: "source-statement", accountId: "finom",
+      date: "2026-07-12", counterparty: "Example Supplies", amount: "-72.50", currency: "EUR" },
+  };
+  const credit = {
+    date: "2026-07-13", status: "no-invoice", description: "Marketplace payout", documents: [],
+    bank: { key: "missing-credit", statementId: "other-statement", accountId: "revolut",
+      date: "2026-07-13", counterparty: "Example Marketplace", amount: "42.30", currency: "EUR",
+      origAmount: "50.00", origCurrency: "USD" },
+  };
+  const existing = { ...rows[0], paidDate: "2026-07-13" };
+  const canonical = { ...existing, sourceKey: "statement:already-shown" };
+  const rowWithKey = (key, extra = {}) => ({ ...debit, ...extra, bank: { ...debit.bank, key } });
+  const views = [{ rows: [
+    debit,
+    credit,
+    rowWithKey("already-shown"),
+    rowWithKey("paired-ledger", { ledger: { id: "real-ledger" } }),
+    rowWithKey("paired-invoice", { status: "matched", ledger: { invoiceCandidate: true } }),
+    rowWithKey("with-evidence", { documents: [{ id: "receipt-1" }] }),
+    rowWithKey("needs-review", { status: "needs-review" }),
+    rowWithKey("excluded-exception", { status: "matched", exception: { kind: "internal_transfer", satisfied: true } }),
+  ] }, { rows: [debit] }];
+  const projected = bankOnlyEntriesFromMonthViews(views, [canonical]);
+  assert.deepEqual(projected.map(({ bankKey }) => bankKey), ["missing-debit", "missing-credit"]);
+  const [unreceiptedDebit, unreceiptedCredit] = projected;
+  assert.equal(unreceiptedDebit.transactionDate, "2026-07-12");
+  assert.equal(unreceiptedDebit.description, "");
+  assert.equal(eurValue(unreceiptedDebit), -72.5);
+  assert.equal(originalValue(unreceiptedCredit), 50);
+  assert.equal(eurValue(unreceiptedCredit), 42.3);
+  for (const entry of projected) {
+    for (const field of ["id", "paidDate", "category", "subtype", "reconciliationState", "invoiceId"]) {
+      assert.equal(entry[field], undefined, field);
+    }
+  }
+  const unconverted = bankOnlyEntryFromMonthRow({
+    ...credit, bank: { ...credit.bank, amount: "50.00", currency: "USD", origAmount: undefined, origCurrency: undefined },
+  });
+  assert.equal(originalValue(unconverted), 50);
+  assert.equal(eurValue(unconverted), null);
+  const month = "2026-07";
+  const scoped = monthlyLedgerEntries([canonical, ...projected].filter((entry) => inLens(entry, month)), month, new Map());
+  assert.equal(displayRowCount(scoped), 3);
+  assert.deepEqual(accountsOf(projected), ["Finom EUR", "Revolut Business EUR"]);
+  const query = filtersFromParams(new URLSearchParams("q=missing+receipt&account=Finom+EUR&dir=expense"));
+  assert.deepEqual(filterEntries(scoped, query), [unreceiptedDebit]);
+  assert.deepEqual(filterEntries(scoped, filtersFromParams(new URLSearchParams("q=marketplace+payout&dir=income"))),
+    [unreceiptedCredit]);
+  assert.deepEqual(filterEntries(projected, { ...query, category: "Infrastructure" }), []);
+  const groups = groupByMonth(scoped);
+  assert.equal(groups[0].moneyIn, 0);
+  assert.equal(groups[0].moneyOut, -86);
+  assert.equal(groupByMonth([unconverted])[0].unconverted, 0);
+  const markup = ledgerTableMarkup({ groups, vocab: {}, e: escapeHtml });
+  const debitMarkup = markup.match(/data-bank-only="missing-debit">([\s\S]*?)<\/tr>/)[1];
+  assert.match(debitMarkup, /datetime="2026-07-12"/);
+  assert.match(debitMarkup, /Example Supplies/);
+  assert.match(debitMarkup, /Missing receipt or invoice/);
+  assert.match(debitMarkup, /−€72\.50/);
+  assert.match(debitMarkup, /data-view-bank-statement="source-statement"/);
+  assert.match(debitMarkup, /Finom EUR — open statement/);
+  assert.doesNotMatch(debitMarkup, /data-tx=|data-open-tx=|data-inline-field=|no invoice needed|proof needed/);
+  assert.match(markup, /Marketplace payout/);
+  assert.match(markup, /title="Original \+\$50\.00"/);
+  assert.match(markup, /\+€42\.30/);
 });
 
 test("the VAT column shows document VAT, a zero rate, and reverse charge distinctly", () => {

@@ -6,9 +6,10 @@ import {
   documentGroupsMarkup,
 } from "./bookkeeping-views.js";
 import { createBookkeepingReports } from "./bookkeeping-reporting.js";
+import { createBookkeepingEvidence, openPrivateDownload } from "./bookkeeping-evidence.js";
 import {
   accountsOf,
-  bankOnlyEntryFromMonthRow,
+  bankOnlyEntriesFromMonthViews,
   CLASSIFICATION_FIELDS,
   createBookkeepingRouter,
   displayRowCount,
@@ -17,7 +18,6 @@ import {
   filtersFromParams,
   groupByMonth,
   inLens,
-  INVOICE_SOURCE_PREFIX,
   invoiceSourceDocuments,
   ledgerClickAction,
   linkedEvidenceDocuments,
@@ -121,6 +121,7 @@ export function createBookkeepingSurface(context) {
         },
         ...options,
       });
+    const { viewDocument, viewBankStatement } = createBookkeepingEvidence({ api, request, workApiUrl });
     const financeSummary = createBookkeepingFinance({
       loadYear: (year) => request(workApiUrl(`/api/finance/summary?year=${encodeURIComponent(year)}`)),
       getLens: () => lens,
@@ -147,24 +148,23 @@ export function createBookkeepingSurface(context) {
         status.textContent = `${fallback}: ${error.message}`;
       }
     }
-    function openPrivateDownload(url) {
-      const link = document.createElement("a");
-      link.href = url;
-      link.target = "_blank";
-      link.rel = "noopener";
-      link.click();
-    }
 
     const router = createBookkeepingRouter({
       locationRef,
       historyRef,
       getRoute: () => ({ lens, defaultLens, filters, tx: selectedId, view, invoice: selectedInvoiceId }),
       setRoute: (route) => {
+        const previousLens = lens;
         lens = route.lens || defaultLens || lens;
         filters = route.filters;
         view = route.view;
         selectedInvoiceId = route.invoice;
         selectedId = route.tx;
+        if (lens !== previousLens) {
+          bankOnlyEntries = [];
+          void refreshBankOnlyRows();
+          void loadStatementLinks();
+        }
       },
       render: () => {
         navigation.refresh();
@@ -370,12 +370,11 @@ export function createBookkeepingSurface(context) {
         const views = await Promise.all(reconciliationPeriods().map(async (period) => {
           if (reconciliationCache.has(period)) return reconciliationCache.get(period);
           const view = await request(workApiUrl(`/api/reconcile/months/${encodeURIComponent(period)}`));
-          reconciliationCache.set(period, view);
+          if (generation === reconciliationGeneration) reconciliationCache.set(period, view);
           return view;
         }));
         if (generation !== reconciliationGeneration || requestedLens !== lens) return;
-        bankOnlyEntries = views.flatMap((view) => Array.isArray(view?.rows) ? view.rows : [])
-          .map(bankOnlyEntryFromMonthRow).filter(Boolean);
+        bankOnlyEntries = bankOnlyEntriesFromMonthViews(views, entries);
         renderFilterOptions();
         renderLedger();
       } catch {
@@ -383,8 +382,13 @@ export function createBookkeepingSurface(context) {
         bankOnlyEntries = [];
         renderFilterOptions();
         renderLedger();
-        status.textContent = "Bank statement classifications are temporarily unavailable.";
+        status.textContent = "Bank statement lines are temporarily unavailable.";
       }
+    }
+    function refreshReconciliation() {
+      reconciliationCache.clear();
+      void refreshBankOnlyRows();
+      void loadStatementLinks();
     }
     function selectedEntry() {
       return entries.find((entry) => entry.id === selectedId) || null;
@@ -501,26 +505,6 @@ export function createBookkeepingSurface(context) {
         });
       return prepared.outcome;
     }
-    // Opening the tab before the signed URL arrives keeps it a direct result
-    // of the click, so pop-up blockers let it through.
-    async function viewDocument(id) {
-      const tab = globalThis.open?.("", "_blank");
-      try {
-        const fromInvoice = String(id).startsWith(INVOICE_SOURCE_PREFIX);
-        const result = fromInvoice
-          ? await api(`/invoices/${encodeURIComponent(String(id).slice(INVOICE_SOURCE_PREFIX.length))}/document`)
-          : await api(`/documents/${encodeURIComponent(id)}/download?disposition=inline`);
-        const url = fromInvoice ? result.url : result.downloadUrl;
-        if (tab) {
-          tab.opener = null;
-          tab.location.href = url;
-        } else openPrivateDownload(url);
-      } catch (error) {
-        tab?.close?.();
-        throw error;
-      }
-    }
-
     // ---- secondary views --------------------------------------------------
     function documentMonth(d) {
       if (/^\d{4}-\d{2}$/.test(String(d.statementMonth || "")))
@@ -589,7 +573,6 @@ export function createBookkeepingSurface(context) {
         ]);
       documents = docResult.items || [];
       links = linkResult.items || [];
-      reconciliationCache.clear();
       suggestions.clear();
       accounts = accountResult.items || [];
       reports = reportResult.items || [];
@@ -608,7 +591,7 @@ export function createBookkeepingSurface(context) {
         if (entry) transactionModal.render(entry);
       }
       if (view === "package") renderPackageReview();
-      void refreshBankOnlyRows();
+      refreshReconciliation();
     }
     function applyInvoiceItems(items) {
       invoiceDrafts = (Array.isArray(items) ? items : []).filter((item) => item.status === "pending");
@@ -620,6 +603,7 @@ export function createBookkeepingSurface(context) {
         entries = txResult.items || [];
         applyInvoiceItems(invResult.items || []);
         renderAll();
+        refreshReconciliation();
       }).catch(() => {});
     }
 
@@ -637,6 +621,7 @@ export function createBookkeepingSurface(context) {
       getAttached: hasInvoice,
       openDocument: (id) => viewDocument(id),
       refreshEvidence,
+      onStatementLinked: refreshReconciliation,
       saveField,
       onTransactionUpdated: () => {
         renderFilterOptions();
@@ -680,6 +665,11 @@ export function createBookkeepingSurface(context) {
     ledger.addEventListener("click", (event) => {
       const action = ledgerClickAction(event.target);
       if (!action) return;
+      if (action.action === "statement") {
+        event.preventDefault();
+        safeAction(() => viewBankStatement(action.id), "Could not open the statement");
+        return;
+      }
       if (action.action === "document") {
         event.preventDefault();
         safeAction(() => viewDocument(action.id), "Could not open the file");
@@ -975,7 +965,6 @@ export function createBookkeepingSurface(context) {
       if (linked && !inLens(linked, lens)) lens = monthOf(linked) || lens;
       renderAll();
       await refreshEvidence();
-      void loadStatementLinks();
       if (draftLinked) {
         const draftId = String(selectedId).slice("invoice-draft:".length);
         selectedId = "";

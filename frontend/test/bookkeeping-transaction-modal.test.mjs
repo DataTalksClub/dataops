@@ -11,6 +11,7 @@ function dialogStub() {
     open: false,
     innerHTML: "",
     addEventListener: (name, listener) => listeners.set(name, listener),
+    click(target) { listeners.get("click")?.({ target }); },
     showModal() { this.open = true; },
     close() { this.open = false; listeners.get("close")?.(); },
     querySelector(selector) { return selector === "[data-suggestions]" ? suggestionHost : null; },
@@ -61,4 +62,38 @@ test("transaction modal renders one dialog with summary, invoice state, and stat
   assert.match(dialog.innerHTML, /No invoice/);
   assert.match(dialog.innerHTML, /Not matched to a statement/);
   assert.equal(monthCalls.length, 1, "the selected date window stays in September");
+});
+
+test("the ledger is notified after a statement candidate is paired", async () => {
+  const dialog = dialogStub();
+  const transaction = { id: "tx-1", transactionDate: "2026-09-12", entryType: "expense", amount: "32.00", currency: "EUR" };
+  const bank = { key: "bank-1", statementId: "statement-1", accountId: "finom", date: "2026-09-12", amount: "-32.00", currency: "EUR" };
+  const operations = [];
+  dialog.querySelector = (selector) => selector === "[data-statement-candidate]" ? { value: bank.key } : null;
+  const controller = createBookkeepingTransactionModal({
+    dialog,
+    request: async (url, options) => {
+      if (url.endsWith("/pair")) {
+        assert.deepEqual(JSON.parse(options.body), { bankKey: bank.key, transactionId: transaction.id });
+        operations.push("pair");
+        return {};
+      }
+      return { period: "2026-09", rows: [{ bank, status: "no-invoice" }] };
+    },
+    workApiUrl: (url) => url,
+    escapeHtml,
+    formatAmount: String,
+    suggestions: { show() {} },
+    getSelectedId: () => transaction.id,
+    getEntry: () => transaction,
+    getAttached: () => [],
+    onStatementLinked: () => operations.push("refresh"),
+    safeAction: async (action) => action(),
+    setStatus() {},
+  });
+  controller.render(transaction);
+  await new Promise((resolve) => setImmediate(resolve));
+  dialog.click({ closest: (selector) => selector === "[data-link-statement-row]" ? {} : null });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(operations, ["pair", "refresh"]);
 });

@@ -18,6 +18,7 @@ export function createBookkeepingTransactionModal({
   getAttached,
   openDocument,
   refreshEvidence,
+  onStatementLinked,
   saveField,
   onTransactionUpdated,
   safeAction,
@@ -99,6 +100,7 @@ export function createBookkeepingTransactionModal({
       const candidate = (statementContexts.get(id)?.statementCandidates || []).find((row) => row.bankKey === candidateKey);
       if (!candidate) return;
       await pairTransactionWithStatementRow(id, candidate, { request, workApiUrl });
+      onStatementLinked?.();
       statementContexts.delete(id);
       render(getEntry(id));
       setStatus("Linked to the statement line.");

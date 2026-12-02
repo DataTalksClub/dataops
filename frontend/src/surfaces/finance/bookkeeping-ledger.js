@@ -7,6 +7,7 @@ import { sponsorRecordPath } from "../../core/sponsor-routes.js";
 import { html } from "./shared.js";
 import { cashDate, entryDirection, formatAmount, ledgerDate, monthLabel, monthOf } from "./bookkeeping-format.js";
 import { bookkeepingVendorPresentation } from "./bookkeeping-vendors.js";
+import { accountLabel } from "./bookkeeping-statement.js";
 
 // Query parameters the bookkeeping route keeps in the URL.
 export const LEDGER_PARAMS = ["month", "q", "account", "dir", "category", "tx", "view", "invoice"];
@@ -53,6 +54,7 @@ export function shortAccountLabel(ref) {
 // name when the transaction is paired with a bank line, else the short
 // label for its statement reference.
 export function resolveAccountName(entry, statementLinks = new Map()) {
+  if (entry?.missingReceipt) return entry.statementRef;
   const link = statementLinks instanceof Map ? statementLinks.get(String(entry?.id || "")) : null;
   if (link?.accountName) return link.accountName;
   return shortAccountLabel(accountOf(entry));
@@ -295,6 +297,8 @@ export function ledgerClickAction(target) {
   if (!target?.closest) return null;
   const documentId = target.closest("[data-view-document]")?.dataset.viewDocument;
   if (documentId) return { action: "document", id: documentId };
+  const statementId = target.closest("[data-view-bank-statement]")?.dataset.viewBankStatement;
+  if (statementId) return { action: "statement", id: statementId };
   if (target.closest("[data-clear-filters]")) return { action: "clear-filters" };
   // Both the counterparty link and the invoice-count icon open the line
   // item: anchors (allocation children) as well as buttons.
@@ -319,34 +323,63 @@ const BANK_ONLY_EXCEPTION_LABELS = {
   tax_refund: "Tax refund",
 };
 
-/** Project classified, unmatched statement lines into the internal ledger view. */
+const MISSING_RECEIPT_LABEL = "Missing receipt or invoice";
+
+/** Project unmatched statement lines for display in Bookkeeping. */
 export function bankOnlyEntryFromMonthRow(row) {
   const bank = row?.bank;
   const kind = String(row?.exception?.kind || "");
-  const label = BANK_ONLY_EXCEPTION_LABELS[kind];
-  if (!bank || row.ledger || !label || !bank.key) return null;
-  const date = String(row.date || bank.date || "").slice(0, 10);
-  const amount = Number(bank.amount ?? row.amount);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(amount)) return null;
+  const label = Object.hasOwn(BANK_ONLY_EXCEPTION_LABELS, kind) ? BANK_ONLY_EXCEPTION_LABELS[kind] : "";
+  const missingReceipt = row?.status === "no-invoice" && !row.exception;
+  if (!bank?.key || row.ledger || row.documents?.length || (!label && !missingReceipt)) return null;
+  const date = String(bank.date || row.date || "").slice(0, 10);
+  const bankAmount = bank.amount ?? row.amount;
+  const amount = Number(bankAmount);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !filled(bankAmount) || !Number.isFinite(amount)) return null;
+  const currency = String(bank.currency || row.currency || "").toUpperCase();
+  if (missingReceipt && !/^[A-Z]{3}$/.test(currency)) return null;
+  const hasOriginal = missingReceipt && /^[A-Z]{3}$/.test(bank.origCurrency)
+    && filled(bank.origAmount) && Number.isFinite(Number(bank.origAmount));
   return {
-    id: `bank-only:${bank.key}`,
-    sourceKey: `bank-only:${bank.key}`,
     transactionDate: date,
-    paidDate: date,
-    amount: String(Math.abs(amount)),
-    currency: String(bank.currency || row.currency || "EUR"),
+    amount: String(hasOriginal ? Math.abs(Number(bank.origAmount)) : Math.abs(amount)),
+    currency: hasOriginal ? bank.origCurrency : currency || "EUR",
     entryType: amount < 0 ? "expense" : "income",
-    counterparty: String(row.counterparty || bank.counterparty || label),
+    counterparty: String(bank.counterparty || row.counterparty || label),
     description: String(row.description || bank.reference || label),
-    statementRef: String(bank.wallet || bank.accountId || ""),
-    subtype: label,
-    category: label,
+    statementRef: missingReceipt
+      ? accountLabel(bank.accountId, currency, bank.wallet)
+      : String(bank.wallet || bank.accountId || ""),
     period: date.slice(0, 7),
     reconciliationOnly: true,
-    bankKey: String(bank.key || ""),
-    reconciliationLabel: label,
-    reconciliationState: row.exception.satisfied ? "confirmed" : "proof needed",
+    bankKey: String(bank.key),
+    ...(missingReceipt ? {
+      missingReceipt,
+      statementId: bank.statementId,
+      ...(hasOriginal && currency === "EUR" ? { amountEur: String(Math.abs(amount)) } : {}),
+      ...(hasOriginal ? { statementAmount: Math.abs(amount), statementCurrency: currency } : {}),
+    } : {
+      id: `bank-only:${bank.key}`,
+      subtype: label,
+      category: label,
+      reconciliationLabel: label,
+      reconciliationState: row.exception.satisfied ? "confirmed" : "proof needed",
+    }),
   };
+}
+
+export function bankOnlyEntriesFromMonthViews(views, entries) {
+  const sourceKeys = new Set(entries.map((entry) => entry.sourceKey));
+  const projections = new Map();
+  for (const view of views) {
+    for (const row of view?.rows || []) {
+      const entry = bankOnlyEntryFromMonthRow(row);
+      if (entry && !sourceKeys.has(`statement:${entry.bankKey}`)) {
+        projections.set(entry.bankKey, entry);
+      }
+    }
+  }
+  return [...projections.values()];
 }
 
 export function filterEntries(entries, filters, { accountNameOf = resolveAccountName } = {}) {
@@ -360,7 +393,8 @@ export function filterEntries(entries, filters, { accountNameOf = resolveAccount
       const haystack = [
         entry.counterparty, presentation.canonicalCounterparty, rowDescription(entry, presentation),
         entry.description, entry.statementRef, entry.subtype,
-        entry.category, entry.period, entry.comment, entry.amount, entry.amountEur,
+        entry.category, entry.period, entry.comment, entry.amount, entry.amountEur, entry.statementAmount,
+        entry.missingReceipt ? MISSING_RECEIPT_LABEL : "",
       ].join(" ").toLowerCase();
       if (!haystack.includes(query)) return false;
     }
@@ -370,7 +404,7 @@ export function filterEntries(entries, filters, { accountNameOf = resolveAccount
 
 const byDateAsc = (a, b) =>
   cashDate(a).localeCompare(cashDate(b)) ||
-  String(a.sourceKey || a.id).localeCompare(String(b.sourceKey || b.id), undefined, { numeric: true });
+  String(a.sourceKey || a.id || a.bankKey).localeCompare(String(b.sourceKey || b.id || b.bankKey), undefined, { numeric: true });
 
 export function displayRowCount(entries = []) {
   return entries.reduce((count, entry) => {
@@ -442,7 +476,7 @@ export function groupByMonth(entries) {
       const sorted = [...rows].sort(byDateAsc);
       let moneyIn = 0, moneyOut = 0, unconverted = 0;
       for (const entry of sorted) {
-        if (entry.pendingInvoiceDraft) continue;
+        if (entry.pendingInvoiceDraft || entry.missingReceipt) continue;
         const value = eurValue(entry);
         if (value === null) unconverted += 1;
         else if (value >= 0) moneyIn += value;
@@ -532,11 +566,14 @@ function invoiceCellMarkup(documents, hasAttachedFlag, e, txId) {
 // Account cell: bank icon (opens the statement when matched), a muted bank
 // icon with the account name in the tooltip when there is only a label, and
 // a dash when there is nothing.
-function accountCellMarkup(account, accountDoc, e) {
+function accountCellMarkup(account, accountDoc, e, statementId) {
   const title = accountDoc?.statementPeriod ? `${account} — open ${accountDoc.statementPeriod} statement` : account;
   if (accountDoc?.statementDocumentId)
     return html`<button type="button" class="dk-icon-button dk-icon-button--sm bk-cell-icon bk-account-view" data-view-document="${e(accountDoc.statementDocumentId)}"
         aria-label="${e(title)}" title="${e(title)}">${icon.bank}</button>`;
+  if (statementId)
+    return html`<button type="button" class="dk-icon-button dk-icon-button--sm bk-cell-icon bk-account-view" data-view-bank-statement="${e(statementId)}"
+        aria-label="${e(account)} — open statement" title="${e(account)} — open statement">${icon.bank}</button>`;
   if (account)
     return html`<span class="bk-cell-icon bk-cell-icon--quiet" title="${e(account)}" aria-label="${e(account)}">${icon.bank}</span>`;
   return html`<span class="bk-cell-icon bk-cell-icon--empty" aria-label="No account" title="No account">—</span>`;
@@ -607,7 +644,15 @@ function bankOnlyRowMarkup(entry, e) {
   const original = originalValue(entry);
   const originalText = original === null ? "" : signedAmount(original, entry.currency);
   const missingEur = eur === null;
-  const status = `${entry.reconciliationLabel} · ${entry.reconciliationState}`;
+  const status = entry.missingReceipt ? MISSING_RECEIPT_LABEL : `${entry.reconciliationLabel} · ${entry.reconciliationState}`;
+  const description = entry.description;
+  const statementText = entry.statementCurrency && entry.statementCurrency !== "EUR"
+    ? signedAmount(sign(entry) * entry.statementAmount, entry.statementCurrency) : "";
+  const shownAmount = eur === null ? statementText || originalText : signedAmount(eur, "EUR");
+  const moneyTitle = [
+    originalText && (eur !== null || statementText) ? `Original ${originalText}` : "",
+    eur !== null && statementText ? `Statement ${statementText}` : "",
+  ].filter(Boolean).join(" · ");
   // A confirmed bank fee already shows its source description plus Type/Category
   // columns; the generated middle caption is redundant. Proof-needed hints stay
   // actionable, as do other confirmed statement kinds.
@@ -617,18 +662,20 @@ function bankOnlyRowMarkup(entry, e) {
       <td class="bk-col-who">
         <span class="bk-who">
           <span class="bk-who__name">${e(entry.counterparty)}</span>
-          <span class="bk-who__what" title="${e(entry.description)}">${e(entry.description)}</span>
+          ${description ? html`<span class="bk-who__what" title="${e(description)}">${e(description)}</span>` : ""}
           ${hideStatus ? "" : html`<span class="bk-who__what bk-statement-status">${e(status)}</span>`}
         </span>
       </td>
-      <td class="bk-col-money bk-col-eur${missingEur ? " is-unconverted" : ""}"${!missingEur && originalText ? ` title="Original ${e(originalText)}"` : ""}>${missingEur
-        ? html`<span class="bk-unconverted" title="No EUR value recorded for this statement row">${e(originalText || "EUR?")}</span>`
-        : e(signedAmount(eur, "EUR"))}</td>
+      <td class="bk-col-money bk-col-eur${missingEur ? " is-unconverted" : ""}"${moneyTitle ? ` title="${e(moneyTitle)}"` : ""}>${missingEur
+        ? html`<span class="bk-unconverted" title="${e(moneyTitle || "No EUR value recorded for this statement row")}">${e(shownAmount || "EUR?")}</span>`
+        : e(shownAmount)}</td>
       <td class="bk-col-vat">—</td>
       ${CLASSIFICATION_FIELDS.map(({ field }) => html`<td class="bk-col-class bk-col-${field}">${e(entry[field] || "")}</td>`).join("")}
-      <td class="bk-col-flag"><span class="bk-cell-icon bk-cell-icon--quiet"
-        title="Bank statement line, no invoice needed" aria-label="Bank statement line">${icon.bank}</span></td>
-      <td class="bk-col-account">${accountCellMarkup(accountOf(entry), null, e)}</td>
+      <td class="bk-col-flag">${entry.missingReceipt
+        ? html`<span class="bk-cell-icon bk-cell-icon--missing" title="${MISSING_RECEIPT_LABEL}" aria-label="${MISSING_RECEIPT_LABEL}">${icon.missing}</span>`
+        : html`<span class="bk-cell-icon bk-cell-icon--quiet"
+          title="Bank statement line, no invoice needed" aria-label="Bank statement line">${icon.bank}</span>`}</td>
+      <td class="bk-col-account">${accountCellMarkup(entry.missingReceipt ? resolveAccountName(entry) : accountOf(entry), null, e, entry.statementId)}</td>
     </tr>`;
 }
 
