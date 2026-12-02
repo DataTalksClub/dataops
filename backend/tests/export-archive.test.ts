@@ -19,7 +19,7 @@ import {
   writePortableExportArchive,
   writeRestoreEvidence,
 } from '../src/export/archive';
-import { setPortableExportClockForTests } from '../src/export/portable';
+import { ENTITY_SPECS, setPortableExportClockForTests } from '../src/export/portable';
 import { validatePortableExport } from '../src/export/portableValidate';
 
 function projectTmpDir(name: string): string {
@@ -628,6 +628,7 @@ describe('offsite portable export archives', () => {
     const archivePath = result.archiveUri.replace(/^file:\/\//, '');
     const archive = await fs.readFile(archivePath);
     const inflated = zlib.gunzipSync(archive);
+    const expectedFilenames = ['manifest.json', ...ENTITY_SPECS.map((spec) => spec.filename)].sort();
     const filenames = ['manifest.json', ...Object.values(result.manifest.entity_files)];
     const memberSizes = await Promise.all(filenames.map(async (filename) => {
       const stats = await fs.stat(path.join(result.outputDir, filename));
@@ -642,7 +643,9 @@ describe('offsite portable export archives', () => {
       maxAggregatePayloadBytes: aggregateSize + 1,
     };
 
-    assert.strictEqual(filenames.length, 14);
+    assert.deepStrictEqual(filenames.slice().sort(), expectedFilenames);
+    assert.ok(!filenames.includes('notifications.jsonl'));
+    assert.ok(!Object.hasOwn(result.manifest.entity_files, 'notifications'));
     assert.ok(limits.maxCompressedArchiveBytes < DEFAULT_ARCHIVE_EXTRACTION_LIMITS.maxCompressedArchiveBytes);
     assert.ok(limits.maxInflatedArchiveBytes < DEFAULT_ARCHIVE_EXTRACTION_LIMITS.maxInflatedArchiveBytes);
     assert.ok(limits.maxMembers < DEFAULT_ARCHIVE_EXTRACTION_LIMITS.maxMembers);
@@ -666,7 +669,7 @@ describe('offsite portable export archives', () => {
     assert.strictEqual(evidence.report.dry_run_import.totalRecords, 1);
     assert.strictEqual(evidence.report.dry_run_import.wouldWrite.tasks, 1);
     assert.strictEqual(evidence.report.target_environment, 'Below Ceiling Drill');
-    assert.strictEqual((await fs.readdir(evidence.extractedDir)).length, 14);
+    assert.deepStrictEqual((await fs.readdir(evidence.extractedDir)).sort(), expectedFilenames);
     await fs.access(evidence.evidencePath);
   });
 });
