@@ -23,6 +23,24 @@ body[data-workspace-view="promotion"] .document-list {
   font-size: var(--dk-text-sm);
 }
 
+.promo-strips__label-short {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .promo-strips {
+    column-gap: var(--dk-space-4);
+  }
+
+  .promo-strips__label-long {
+    display: none;
+  }
+
+  .promo-strips__label-short {
+    display: inline;
+  }
+}
+
 /* Agenda | Month sits with the Channel select at the toolbar's end. */
 .promo-modes {
   margin-left: auto;

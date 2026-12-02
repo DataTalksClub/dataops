@@ -397,7 +397,12 @@ export function createPromotionSurface(context) {
         showNotNeeded = input.checked;
         paint();
       });
-      label.append(input, documentRef.createTextNode(` Show campaigns without promotion (${notNeededCount})`));
+      // A phone swaps in the short label so the strips stay on one row.
+      label.append(
+        input,
+        el(documentRef, "span", "promo-strips__label-long", `Show campaigns without promotion (${notNeededCount})`),
+        el(documentRef, "span", "promo-strips__label-short", `Show unpromoted (${notNeededCount})`),
+      );
       row.append(label);
     }
     return row;

@@ -523,7 +523,9 @@ test("Schedule strips: to review links to Review, no posts filters with a remova
   assert.equal(root.querySelector("[data-strip=\"gap-filter\"]"), null);
 
   const toggle = root.querySelector("[data-strip=\"not-needed\"]");
-  assert.match(root.querySelector(".promo-strips__toggle").textContent, /Show campaigns without promotion \(1\)/);
+  assert.equal(root.querySelector(".promo-strips__label-long").textContent, "Show campaigns without promotion (1)");
+  // A phone shows the short label instead (CSS swaps the spans).
+  assert.equal(root.querySelector(".promo-strips__label-short").textContent, "Show unpromoted (1)");
   toggle.checked = true;
   toggle.dispatch("change");
   assert.deepEqual(milestoneKeys(root), ["launch", "course", "quiet"]);
