@@ -78,6 +78,7 @@
     "src/styles/period-nav.css",
     "src/styles/planner.css",
     "src/styles/podcast.css",
+    "src/styles/promotion-preview.css",
     "src/styles/promotion.css",
     "src/styles/refinements.css",
     "src/styles/responsive.css",

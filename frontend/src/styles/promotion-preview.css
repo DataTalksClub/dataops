@@ -1,0 +1,348 @@
+/* Promotion channel previews (surfaces/promotion-preview.js).
+   Each promo unit's copy is set inside chrome that resembles its channel:
+   an X post, a LinkedIn post, both side by side for a Typefully set, an
+   email, or a chat message. Surfaces, text and borders stay on dakit roles
+   so both themes work; the platform shows only as a small glyph. */
+.promo-preview {
+  width: 100%;
+  max-width: 560px;
+  min-width: 0;
+  color: var(--dk-text-primary);
+  font-family: var(--dk-font-sans);
+}
+
+.promo-preview--email {
+  max-width: 680px;
+}
+
+/* Shared text treatment. Scoped under .promo-preview so it outranks the
+   plain .promo-unit__copy rule in promotion.css. */
+.promo-preview .promo-preview__text {
+  max-width: none;
+  margin: 0;
+  color: var(--dk-text-primary);
+  font-size: var(--dk-text-body);
+  line-height: var(--dk-leading-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.promo-preview__link {
+  color: var(--dk-text-link);
+  text-decoration: none;
+}
+
+.promo-preview__link:hover {
+  color: var(--dk-text-link-hover);
+  text-decoration: underline;
+}
+
+.promo-preview__placeholder {
+  border-radius: var(--dk-radius-sm);
+  background: var(--dk-warning-bg);
+  color: var(--dk-warning-text);
+  font-weight: var(--dk-weight-semibold);
+  cursor: help;
+}
+
+/* Feed post card (X and LinkedIn). */
+.promo-preview__post {
+  display: grid;
+  gap: var(--dk-space-2);
+  padding: var(--dk-space-3) var(--dk-space-4);
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-bg-surface);
+}
+
+.promo-preview__head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--dk-space-2);
+  min-width: 0;
+}
+
+.promo-preview__avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--dk-radius-full);
+  background: var(--dk-bg-muted);
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-xs);
+  font-weight: var(--dk-weight-bold);
+  letter-spacing: 0.02em;
+}
+
+.promo-preview__who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: var(--dk-leading-tight);
+}
+
+.promo-preview__name {
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-bold);
+}
+
+.promo-preview__headline,
+.promo-preview__meta {
+  overflow: hidden;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.promo-preview__glyph {
+  flex: none;
+  margin-left: auto;
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-lg);
+  font-weight: var(--dk-weight-bold);
+  line-height: 1;
+}
+
+.promo-preview__glyph--linkedin {
+  padding: var(--dk-space-1);
+  border-radius: var(--dk-radius-sm);
+  background: var(--dk-info-bg);
+  color: var(--dk-info-text);
+  font-size: var(--dk-text-xs);
+}
+
+.promo-preview__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dk-space-3);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-md);
+}
+
+.promo-preview__actions {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: space-between;
+  max-width: 320px;
+  gap: var(--dk-space-3);
+}
+
+.promo-preview__action {
+  user-select: none;
+}
+
+/* X: name and handle share a line; text is X-sized. */
+.promo-preview__post--x .promo-preview__who {
+  flex-flow: row wrap;
+  align-items: baseline;
+  column-gap: var(--dk-space-1);
+}
+
+.promo-preview .promo-preview__text--x {
+  font-size: calc((var(--dk-text-body) + var(--dk-text-lg)) / 2);
+  line-height: 1.35;
+}
+
+.promo-preview__counter {
+  flex: none;
+  padding: 0 var(--dk-space-2);
+  border-radius: var(--dk-radius-full);
+  font-size: var(--dk-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.promo-preview__counter--over {
+  background: var(--dk-danger-bg);
+  color: var(--dk-danger-text);
+  font-weight: var(--dk-weight-semibold);
+}
+
+/* LinkedIn: larger avatar, headline line, divider above the actions. */
+.promo-preview__post--linkedin .promo-preview__avatar {
+  width: 48px;
+  height: 48px;
+}
+
+.promo-preview .promo-preview__text--linkedin {
+  line-height: 1.43;
+}
+
+.promo-preview__post--linkedin .promo-preview__foot {
+  padding-top: var(--dk-space-2);
+  border-top: 1px solid var(--dk-border-default);
+}
+
+.promo-preview__post--linkedin .promo-preview__actions {
+  max-width: none;
+}
+
+/* Where LinkedIn cuts the post behind "…see more". The marker holds no
+   text, so the copy's text is unchanged; the label is generated content. */
+.promo-preview__fold {
+  display: block;
+  position: relative;
+  height: 0;
+  margin: var(--dk-space-3) 0;
+  border-top: 1px dashed var(--dk-border-strong);
+}
+
+.promo-preview__fold::after {
+  content: "see more fold";
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0 var(--dk-space-1);
+  background: var(--dk-bg-surface);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+  font-weight: var(--dk-weight-regular);
+  line-height: 1;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+
+/* Typefully set: X and LinkedIn side by side when there is room, otherwise
+   one at a time behind a segmented toggle. */
+.promo-preview--social {
+  max-width: 1136px;
+  container: promo-preview / inline-size;
+}
+
+.promo-preview__toggle {
+  margin-bottom: var(--dk-space-2);
+}
+
+.promo-preview__panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dk-space-4);
+  align-items: start;
+}
+
+.promo-preview__pane {
+  min-width: 0;
+  max-width: 560px;
+}
+
+.promo-preview--show-x .promo-preview__pane--linkedin,
+.promo-preview--show-linkedin .promo-preview__pane--x {
+  display: none;
+}
+
+@container promo-preview (min-width: 900px) {
+  .promo-preview__toggle {
+    display: none;
+  }
+
+  .promo-preview__panes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .promo-preview--social .promo-preview__pane--x,
+  .promo-preview--social .promo-preview__pane--linkedin {
+    display: block;
+  }
+}
+
+/* Email and newsletter. */
+.promo-preview__mail {
+  overflow: hidden;
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-bg-surface);
+}
+
+.promo-preview__mail-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--dk-space-1) var(--dk-space-3);
+  margin: 0;
+  padding: var(--dk-space-3) var(--dk-space-4);
+  border-bottom: 1px solid var(--dk-border-default);
+  background: var(--dk-bg-muted);
+  font-size: var(--dk-text-md);
+}
+
+.promo-preview__mail-label {
+  color: var(--dk-text-muted);
+}
+
+.promo-preview__mail-value {
+  min-width: 0;
+  margin: 0;
+  color: var(--dk-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.promo-preview__mail-subject {
+  color: var(--dk-text-heading);
+  font-weight: var(--dk-weight-semibold);
+}
+
+.promo-preview__mail-body {
+  padding: var(--dk-space-5) var(--dk-space-6);
+}
+
+.promo-preview .promo-preview__text--email {
+  max-width: 65ch;
+  font-size: var(--dk-text-lg);
+  line-height: 1.65;
+}
+
+/* Chat message (Telegram, Slack, YouTube Community). */
+.promo-preview__bubble {
+  display: grid;
+  gap: var(--dk-space-1);
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--dk-space-2) var(--dk-space-3);
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-lg) var(--dk-radius-lg) var(--dk-radius-lg) var(--dk-radius-sm);
+  background: var(--dk-bg-muted);
+}
+
+.promo-preview__bubble-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--dk-space-2);
+}
+
+.promo-preview__bubble .promo-preview__name {
+  color: var(--dk-text-link);
+  font-size: var(--dk-text-md);
+  font-weight: var(--dk-weight-semibold);
+}
+
+.promo-preview__platform {
+  color: var(--dk-text-faint);
+  font-size: var(--dk-text-xs);
+}
+
+.promo-preview__time {
+  justify-self: end;
+  color: var(--dk-text-faint);
+  font-size: var(--dk-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Plain: just the copy. */
+.promo-preview .promo-preview__text--plain {
+  max-width: 68ch;
+  line-height: 1.55;
+}
+
+@media (max-width: 480px) {
+  .promo-preview__post {
+    padding: var(--dk-space-3);
+  }
+
+  .promo-preview__mail-body {
+    padding: var(--dk-space-4);
+  }
+}
