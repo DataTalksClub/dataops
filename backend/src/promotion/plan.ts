@@ -1,0 +1,247 @@
+/**
+ * The Promotion plan view: every info-occasion in a window with its promo
+ * units and coverage gaps. Occasions are derived, not registered: event Cards
+ * and podcast live streams come from the calendar projection, the promoted
+ * Templates the projection does not show come from their Cards, and
+ * standalone occasions come from their own records. See
+ * docs/promotion-plan.md.
+ */
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { projectCalendarEntities } from '../calendar/entities';
+import { listAllCards } from '../db/cards';
+import { listPodcastEpisodes } from '../db/podcastEpisodes';
+import { listTemplates } from '../db/templates';
+import type { Card } from '../types';
+import {
+  PROMO_CHANNELS,
+  PROMOTABLE_EXTRA_CARD_TYPES,
+  NON_OCCASION_KINDS,
+  UNIT_STATUSES,
+  addDays,
+  berlinToday,
+  coverageGaps,
+  dayDiff,
+  occasionSubject,
+  type CoverageGap,
+  type PromoOccasion,
+  type PromoUnit,
+  type UnitStatus,
+} from './model';
+import { loadPromotion, type PromotionRecords } from './store';
+
+export const DEFAULT_PAST_DAYS = 14;
+export const DEFAULT_FUTURE_DAYS = 90;
+
+export interface OccasionView {
+  key: string;
+  subject: { type: 'card' | 'podcast-episode' | 'standalone'; id: string };
+  kind: string;
+  kindLabel: string;
+  title: string;
+  date: string | null;
+  daysToGo: number | null;
+  startsAt?: string;
+  timeStatus?: 'proposed' | 'confirmed';
+  href: string | null;
+  cardId: string | null;
+  promotion: 'required' | 'not-needed';
+  notNeededReason?: string;
+  record: PromoOccasion | null;
+  units: PromoUnit[];
+  counts: Record<UnitStatus, number>;
+  gaps: CoverageGap[];
+}
+
+export interface PlanView {
+  window: { from: string; to: string; today: string; leadDays: number };
+  channels: typeof PROMO_CHANNELS;
+  occasions: OccasionView[];
+  gaps: Array<CoverageGap & { occasionKey: string; title: string; date: string | null }>;
+  totals: Record<UnitStatus, number> & { units: number; occasions: number; gaps: number };
+}
+
+interface Located {
+  kind: string;
+  kindLabel: string;
+  title: string;
+  date: string | null;
+  startsAt?: string;
+  timeStatus?: 'proposed' | 'confirmed';
+  href: string | null;
+  cardId: string | null;
+  cancelled?: boolean;
+}
+
+const cardHref = (id: string) => `/cards?cardId=${encodeURIComponent(id)}`;
+
+/** Every known dated occasion keyed by occasion key, plus a resolver for any Card. */
+async function locateOccasions(client: DynamoDBDocumentClient, from: string, to: string) {
+  const [entries, cards, templates, episodes] = await Promise.all([
+    projectCalendarEntities(client, from, to),
+    listAllCards(client),
+    listTemplates(client),
+    listPodcastEpisodes(client),
+  ]);
+  const templateById = new Map(templates.map((template) => [template.id, template]));
+  const cardById = new Map(cards.map((card) => [card.id, card]));
+  const episodeCard = new Map(episodes.filter((episode) => episode.cardId).map((episode) => [episode.id, episode.cardId!]));
+  const located = new Map<string, Located>();
+
+  for (const entry of entries) {
+    if (NON_OCCASION_KINDS.has(entry.kind) || entry.displayDuplicateOf) continue;
+    if (entry.status === 'parked') continue;
+    // An occasion with a Card is always keyed by the Card, even when the
+    // calendar shows it through its podcast episode.
+    const cardId = entry.entity.type === 'card' ? entry.entity.id : episodeCard.get(entry.entity.id) || null;
+    const key = cardId ? `card:${cardId}` : `podcast-episode:${entry.entity.id}`;
+    if (located.has(key)) continue;
+    located.set(key, {
+      kind: entry.kind,
+      kindLabel: entry.kindLabel,
+      title: entry.title,
+      date: entry.date,
+      ...(entry.startsAt ? { startsAt: entry.startsAt } : {}),
+      ...(entry.timeStatus ? { timeStatus: entry.timeStatus } : {}),
+      href: cardId ? cardHref(cardId) : entry.href,
+      cardId,
+      cancelled: entry.status === 'archived' && entry.date >= berlinToday(),
+    });
+  }
+
+  const extraTypes = new Set<string>(PROMOTABLE_EXTRA_CARD_TYPES);
+  for (const card of cards) {
+    const template = templateById.get(card.templateId);
+    if (!template || !extraTypes.has(String(template.type)) || !card.anchorDate || card.status === 'parked') continue;
+    const date = String(card.anchorDate).slice(0, 10);
+    if (date < from || date > to || located.has(`card:${card.id}`)) continue;
+    located.set(`card:${card.id}`, fromCard(card, String(template.type), template.name));
+  }
+
+  function resolveCard(id: string): Located | null {
+    const card = cardById.get(id);
+    if (!card) return null;
+    const template = templateById.get(card.templateId);
+    return fromCard(card, String(template?.type || 'card'), template?.name || 'Card');
+  }
+  return { located, resolveCard };
+}
+
+function fromCard(card: Card, type: string, typeName: string): Located {
+  return {
+    kind: type,
+    kindLabel: typeName,
+    title: card.title || typeName,
+    date: card.anchorDate ? String(card.anchorDate).slice(0, 10) : null,
+    ...(card.eventTime?.startIso && card.eventTime.status !== 'released' ? { startsAt: card.eventTime.startIso } : {}),
+    href: cardHref(card.id),
+    cardId: card.id,
+  };
+}
+
+const zeroCounts = () => Object.fromEntries(UNIT_STATUSES.map((status) => [status, 0])) as Record<UnitStatus, number>;
+
+const byPlan = (a: PromoUnit, b: PromoUnit) =>
+  a.plannedDate.localeCompare(b.plannedDate) || String(a.plannedTime || '').localeCompare(String(b.plannedTime || '')) ||
+  a.channel.localeCompare(b.channel) || a.id.localeCompare(b.id);
+
+export async function buildPlan(
+  client: DynamoDBDocumentClient,
+  options: { from?: string; to?: string; today?: string; records?: PromotionRecords } = {},
+): Promise<PlanView> {
+  const today = options.today || berlinToday();
+  const from = options.from || addDays(today, -DEFAULT_PAST_DAYS);
+  const to = options.to || addDays(today, DEFAULT_FUTURE_DAYS);
+  const [records, { located, resolveCard }] = await Promise.all([
+    options.records ? Promise.resolve(options.records) : loadPromotion(client),
+    locateOccasions(client, from, to),
+  ]);
+  const recordByKey = new Map(records.occasions.map((record) => [record.key, record]));
+  const unitsByKey = new Map<string, PromoUnit[]>();
+  for (const unit of records.units) {
+    const list = unitsByKey.get(unit.occasionKey) || [];
+    list.push(unit);
+    unitsByKey.set(unit.occasionKey, list);
+  }
+
+  const keys = new Set<string>(located.keys());
+  for (const record of records.occasions) keys.add(record.key);
+  for (const key of unitsByKey.keys()) keys.add(key);
+
+  const inWindow = (date: string | null | undefined) => Boolean(date && date >= from && date <= to);
+  const occasions: OccasionView[] = [];
+  for (const key of keys) {
+    const subject = occasionSubject(key);
+    const record = recordByKey.get(key) || null;
+    const units = (unitsByKey.get(key) || []).slice().sort(byPlan);
+    let where: Located | null = located.get(key) || null;
+    if (!where && subject.type === 'card') where = resolveCard(subject.id);
+    if (!where && subject.type === 'standalone' && record) {
+      where = {
+        kind: record.kind || 'launch',
+        kindLabel: (record.kind || 'launch').replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase()),
+        title: record.title || key,
+        date: record.date || null,
+        href: record.cardId ? cardHref(record.cardId) : null,
+        cardId: record.cardId || null,
+      };
+    }
+    if (!where) {
+      where = { kind: subject.type, kindLabel: 'Missing', title: `${key} (no longer exists)`, date: null, href: null, cardId: null };
+    }
+    const visible = located.has(key) || inWindow(where.date) || units.some((unit) => inWindow(unit.plannedDate));
+    if (!visible || (where.cancelled && units.length === 0)) continue;
+    const promotion = where.cancelled ? 'not-needed' : record?.promotion || 'required';
+    const counts = zeroCounts();
+    for (const unit of units) counts[unit.status] += 1;
+    occasions.push({
+      key,
+      subject,
+      kind: where.kind,
+      kindLabel: where.kindLabel,
+      title: where.title,
+      date: where.date,
+      daysToGo: where.date ? dayDiff(today, where.date) : null,
+      ...(where.startsAt ? { startsAt: where.startsAt } : {}),
+      ...(where.timeStatus ? { timeStatus: where.timeStatus } : {}),
+      href: where.href,
+      cardId: where.cardId,
+      promotion,
+      ...(where.cancelled ? { notNeededReason: 'The Card is archived before its date' } : record?.notNeededReason ? { notNeededReason: record.notNeededReason } : {}),
+      record,
+      units,
+      counts,
+      gaps: coverageGaps({ date: where.date, promotion }, units, today),
+    });
+  }
+  occasions.sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')) || a.title.localeCompare(b.title));
+
+  const totals = { ...zeroCounts(), units: 0, occasions: occasions.length, gaps: 0 };
+  const gaps: PlanView['gaps'] = [];
+  for (const occasion of occasions) {
+    for (const status of UNIT_STATUSES) totals[status] += occasion.counts[status];
+    totals.units += occasion.units.length;
+    for (const gap of occasion.gaps) gaps.push({ ...gap, occasionKey: occasion.key, title: occasion.title, date: occasion.date });
+  }
+  gaps.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'danger' ? -1 : 1) || String(a.date).localeCompare(String(b.date)));
+  totals.gaps = gaps.length;
+  return { window: { from, to, today, leadDays: 10 }, channels: PROMO_CHANNELS, occasions, gaps, totals };
+}
+
+/** The date an occasion is anchored to, or null when it does not exist; used by playbooks, copies and creates. */
+export async function occasionDate(
+  client: DynamoDBDocumentClient,
+  key: string,
+  records: PromotionRecords,
+): Promise<{ exists: boolean; date: string | null }> {
+  const subject = occasionSubject(key);
+  if (subject.type === 'standalone') {
+    const record = records.occasions.find((item) => item.key === key);
+    return { exists: Boolean(record), date: record?.date || null };
+  }
+  if (subject.type === 'card') {
+    const card = (await listAllCards(client)).find((item) => item.id === subject.id);
+    return { exists: Boolean(card), date: card?.anchorDate ? String(card.anchorDate).slice(0, 10) : null };
+  }
+  const episode = (await listPodcastEpisodes(client)).find((item) => item.id === subject.id);
+  return { exists: Boolean(episode), date: episode?.recordingDate ? String(episode.recordingDate).slice(0, 10) : null };
+}

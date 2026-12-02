@@ -1,0 +1,409 @@
+/**
+ * Promotion plan API (docs/promotion-plan.md).
+ *
+ *   GET    /api/promotion/plan?from&to           occasions, units, coverage gaps
+ *   GET    /api/promotion/queue                  approved units not yet scheduled
+ *   GET    /api/promotion/channels               channel vocabulary
+ *   PUT    /api/promotion/occasions/{key}        create/update an occasion record
+ *   DELETE /api/promotion/occasions/{key}?version
+ *   POST   /api/promotion/occasions/{key}/apply-playbook {playbookId}
+ *   POST   /api/promotion/units                  create a unit
+ *   GET    /api/promotion/units/{id}
+ *   PATCH  /api/promotion/units/{id}             {version, ...fields}
+ *   DELETE /api/promotion/units/{id}?version
+ *   POST   /api/promotion/units/{id}/approve     owner only {version, note?}
+ *   POST   /api/promotion/units/{id}/reject      owner only {version, note?}
+ *   POST   /api/promotion/units/{id}/sync        {version?, typefully?, status?, externalUrl?}
+ *   POST   /api/promotion/units/copy             {unitIds? | fromOccasion, toOccasion}
+ *   POST   /api/promotion/sync                   {records: [{unitId | typefully.draftId, ...}]}
+ *   POST   /api/promotion/import                 {occasions, units, dryRun?}
+ *   GET    /api/promotion/playbooks, PUT/DELETE /api/promotion/playbooks/{id}
+ *
+ * DataOps never calls Typefully: sync records ids and statuses Mira pushes.
+ */
+import { randomUUID } from 'node:crypto';
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { getTask } from '../db/tasks';
+import { headerValue } from '../httpHeaders';
+import { noStoreJson as json, parseJsonEvent as parseBody } from '../http';
+import { resolveInteractiveActor, type VerifiedActor } from '../identity/actor';
+import { isOwnerEmail, OWNER_IDENTITIES_LABEL } from '../identity/operatingIdentities';
+import type { LambdaEvent, LambdaResponse } from '../types';
+import {
+  PROMO_CHANNELS,
+  PromotionError,
+  approveUnit,
+  copyInput,
+  importedUnit,
+  isOccasionKey,
+  newUnit,
+  occasionInput,
+  patchUnit,
+  playbookInput,
+  playbookRef,
+  playbookStepInput,
+  rejectUnit,
+  requireDate,
+  syncUnit,
+  unitInput,
+  type PromoUnit,
+} from '../promotion/model';
+import { buildPlan, occasionDate } from '../promotion/plan';
+import {
+  deleteOccasion,
+  deletePlaybook,
+  deleteUnit,
+  getOccasion,
+  getPlaybook,
+  getUnit,
+  loadPromotion,
+  putOccasion,
+  putPlaybook,
+  putUnit,
+} from '../promotion/store';
+
+type Dict = Record<string, any>;
+
+/**
+ * An owner approves: an owner identity signed in personally as an admin
+ * (browser session or the CLI's personal login), never a scoped API token.
+ * The same rule as newsletter approval.
+ */
+export function isPromotionOwner(actor: VerifiedActor, event: LambdaEvent): boolean {
+  if (actor.testBypass) return true;
+  return Boolean(
+    actor.isAdmin && actor.user && isOwnerEmail(String(actor.user.email || '')) && !headerValue(event.headers, 'x-api-token-id'),
+  );
+}
+
+const notFound = (what: string) => new PromotionError(404, 'not_found', `${what} not found`);
+
+function versionOf(value: unknown): number {
+  const version = Number(value);
+  if (!Number.isInteger(version) || version < 1) throw new PromotionError(400, 'version_required', 'version is required');
+  return version;
+}
+
+async function requireUnit(client: DynamoDBDocumentClient, id: string, version?: unknown): Promise<PromoUnit> {
+  const unit = await getUnit(client, id);
+  if (!unit) throw notFound(`Promo unit ${id}`);
+  if (version !== undefined && unit.version !== versionOf(version)) {
+    throw new PromotionError(409, 'version_conflict', `Promo unit ${id} is at version ${unit.version}; reload and try again`);
+  }
+  return unit;
+}
+
+async function assertTask(client: DynamoDBDocumentClient, taskId: string | undefined) {
+  if (taskId && !(await getTask(client, taskId))) throw new PromotionError(400, 'unknown_task', `Task ${taskId} does not exist`);
+}
+
+async function assertOccasion(client: DynamoDBDocumentClient, key: string, records: Awaited<ReturnType<typeof loadPromotion>>) {
+  const found = await occasionDate(client, key, records);
+  if (!found.exists) throw new PromotionError(404, 'unknown_occasion', `Occasion ${key} does not exist`);
+  return found.date;
+}
+
+export async function handlePromotionRoutes(
+  reqPath: string,
+  method: string,
+  event: LambdaEvent,
+  client: DynamoDBDocumentClient,
+): Promise<LambdaResponse | null> {
+  if (reqPath !== '/api/promotion' && !reqPath.startsWith('/api/promotion/')) return null;
+  const actorResult = await resolveInteractiveActor(client, event, method === 'GET' ? 'work-read' : 'work-write');
+  if (!actorResult.ok) return actorResult.response;
+  const actor = actorResult.actor;
+  const rest = reqPath.slice('/api/promotion'.length).replace(/\/$/, '');
+  const query = event.queryStringParameters || {};
+  try {
+    return await route(rest, method, event, client, actor, query);
+  } catch (error) {
+    if (error instanceof PromotionError) return json(error.status, { error: error.message, code: error.code });
+    throw error;
+  }
+}
+
+async function route(
+  rest: string,
+  method: string,
+  event: LambdaEvent,
+  client: DynamoDBDocumentClient,
+  actor: VerifiedActor,
+  query: Record<string, string | undefined>,
+): Promise<LambdaResponse> {
+  const now = new Date().toISOString();
+  const body = (): Dict => {
+    const parsed = parseBody(event);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new PromotionError(400, 'invalid_body', 'A JSON object body is required');
+    }
+    return parsed as Dict;
+  };
+
+  if (rest === '/plan' && method === 'GET') {
+    const from = query.from ? requireDate(query.from, 'from') : undefined;
+    const to = query.to ? requireDate(query.to, 'to') : undefined;
+    const plan = await buildPlan(client, { from, to });
+    return json(200, { ...plan, viewer: { owner: isPromotionOwner(actor, event) } });
+  }
+  if (rest === '/channels' && method === 'GET') return json(200, { channels: PROMO_CHANNELS });
+  if (rest === '/queue' && method === 'GET') {
+    const records = await loadPromotion(client);
+    const units = records.units
+      .filter((unit) => unit.status === 'approved')
+      .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.id.localeCompare(b.id));
+    return json(200, { units });
+  }
+
+  // ── Occasions ────────────────────────────────────────────────
+  const occasionMatch = /^\/occasions\/([^/]+)(\/apply-playbook)?$/.exec(rest);
+  if (occasionMatch) {
+    const key = decodeURIComponent(occasionMatch[1]);
+    if (!isOccasionKey(key)) throw new PromotionError(400, 'invalid_occasion', 'Occasion key must be card:<id>, podcast-episode:<id> or standalone:<id>');
+    const records = await loadPromotion(client);
+    if (occasionMatch[2]) {
+      if (method !== 'POST') return json(405, { error: 'Method not allowed' });
+      const payload = body();
+      const playbook = await getPlaybook(client, String(payload.playbookId || ''));
+      if (!playbook) throw notFound(`Playbook ${payload.playbookId}`);
+      const date = await assertOccasion(client, key, records);
+      if (!date) throw new PromotionError(409, 'occasion_undated', `Occasion ${key} has no date to plan from`);
+      const done = new Set(records.units.filter((unit) => unit.occasionKey === key).map((unit) => unit.origin.ref));
+      const created: PromoUnit[] = [];
+      const skipped: string[] = [];
+      for (const step of playbook.steps) {
+        const input = playbookStepInput(playbook, step, key, date);
+        if (done.has(input.origin.ref) || done.has(playbookRef(playbook.id, step.key))) {
+          skipped.push(step.key);
+          continue;
+        }
+        const unit = newUnit(randomUUID(), input, actor, now);
+        await putUnit(client, unit);
+        created.push(unit);
+      }
+      const current = await getOccasion(client, key);
+      await putOccasion(client, occasionInput(key, { playbookId: playbook.id }, current, actor, now));
+      return json(201, { created, skipped });
+    }
+    if (method === 'PUT') {
+      const payload = body();
+      const current = await getOccasion(client, key);
+      if (current && payload.version !== undefined && versionOf(payload.version) !== current.version) {
+        throw new PromotionError(409, 'version_conflict', `Occasion ${key} is at version ${current.version}`);
+      }
+      if (!key.startsWith('standalone:')) await assertOccasion(client, key, records);
+      const next = occasionInput(key, payload, current, actor, now);
+      await putOccasion(client, next);
+      return json(current ? 200 : 201, { occasion: next });
+    }
+    if (method === 'DELETE') {
+      const current = await getOccasion(client, key);
+      if (!current) throw notFound(`Occasion record ${key}`);
+      if (records.units.some((unit) => unit.occasionKey === key)) {
+        throw new PromotionError(409, 'occasion_has_units', 'Move or delete the units of this occasion first');
+      }
+      await deleteOccasion(client, key, versionOf(query.version));
+      return json(200, { deleted: key });
+    }
+    return json(405, { error: 'Method not allowed' });
+  }
+
+  // ── Units ────────────────────────────────────────────────────
+  if (rest === '/units' && method === 'POST') {
+    const payload = body();
+    const input = unitInput(payload);
+    const records = await loadPromotion(client);
+    await assertOccasion(client, input.occasionKey, records);
+    await assertTask(client, input.taskId);
+    const unit = newUnit(randomUUID(), input, actor, now);
+    await putUnit(client, unit);
+    return json(201, { unit });
+  }
+  if (rest === '/units/copy' && method === 'POST') {
+    const payload = body();
+    const toKey = String(payload.toOccasion || '');
+    if (!isOccasionKey(toKey)) throw new PromotionError(400, 'invalid_occasion', 'toOccasion must be an occasion key');
+    const records = await loadPromotion(client);
+    const toDate = await assertOccasion(client, toKey, records);
+    let sources: PromoUnit[];
+    if (Array.isArray(payload.unitIds) && payload.unitIds.length) {
+      sources = payload.unitIds.map((id: unknown) => {
+        const unit = records.units.find((item) => item.id === id);
+        if (!unit) throw notFound(`Promo unit ${id}`);
+        return unit;
+      });
+    } else if (isOccasionKey(payload.fromOccasion)) {
+      sources = records.units.filter((unit) => unit.occasionKey === payload.fromOccasion && unit.status !== 'rejected');
+    } else {
+      throw new PromotionError(400, 'nothing_to_copy', 'Give unitIds or fromOccasion');
+    }
+    const fromDates = new Map<string, string | null>();
+    const created: PromoUnit[] = [];
+    for (const source of sources) {
+      if (!fromDates.has(source.occasionKey)) fromDates.set(source.occasionKey, (await occasionDate(client, source.occasionKey, records)).date);
+      const shift = payload.keepDates === true ? null : fromDates.get(source.occasionKey) || null;
+      const unit = newUnit(randomUUID(), copyInput(source, toKey, shift, toDate), actor, now, source.id);
+      await putUnit(client, unit);
+      created.push(unit);
+    }
+    return json(201, { created });
+  }
+  if (rest === '/sync' && method === 'POST') {
+    const payload = body();
+    if (!Array.isArray(payload.records)) throw new PromotionError(400, 'invalid_body', 'records must be a list');
+    const records = await loadPromotion(client);
+    const results: Dict[] = [];
+    for (const [index, record] of (payload.records as Dict[]).entries()) {
+      const draftId = record?.typefully?.draftId;
+      const unit = record?.unitId
+        ? records.units.find((item) => item.id === record.unitId)
+        : draftId
+          ? records.units.find((item) => item.typefully?.draftId === String(draftId))
+          : undefined;
+      if (!unit) {
+        results.push({ index, ok: false, error: `No unit for ${record?.unitId || `Typefully draft ${draftId}` || 'record'}` });
+        continue;
+      }
+      try {
+        const next = syncUnit(unit, record, actor, now);
+        await putUnit(client, next);
+        results.push({ index, ok: true, unitId: unit.id, status: next.status, publishedWithoutApproval: Boolean(next.publishedWithoutApproval) });
+      } catch (error) {
+        if (!(error instanceof PromotionError)) throw error;
+        results.push({ index, ok: false, unitId: unit.id, code: error.code, error: error.message });
+      }
+    }
+    return json(results.every((result) => result.ok) ? 200 : 207, { results });
+  }
+  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/sync)?$/.exec(rest);
+  if (unitMatch) {
+    const id = decodeURIComponent(unitMatch[1]);
+    const action = unitMatch[2];
+    if (!action && method === 'GET') return json(200, { unit: await requireUnit(client, id) });
+    if (!action && method === 'PATCH') {
+      const payload = body();
+      const unit = await requireUnit(client, id, payload.version ?? '');
+      if (payload.status !== undefined) {
+        throw new PromotionError(400, 'status_not_patchable', 'Change status with approve, reject or sync');
+      }
+      const next = patchUnit(unit, payload, actor, now);
+      if (next.occasionKey !== unit.occasionKey) await assertOccasion(client, next.occasionKey, await loadPromotion(client));
+      if (next.taskId !== unit.taskId) await assertTask(client, next.taskId);
+      await putUnit(client, next);
+      return json(200, { unit: next });
+    }
+    if (!action && method === 'DELETE') {
+      const unit = await requireUnit(client, id, query.version ?? '');
+      await deleteUnit(client, unit.id, unit.version);
+      return json(200, { deleted: unit.id });
+    }
+    if (action && method === 'POST') {
+      const payload = body();
+      if (action === '/sync') {
+        const unit = await requireUnit(client, id, payload.version);
+        const next = syncUnit(unit, payload, actor, now);
+        await putUnit(client, next);
+        return json(200, { unit: next });
+      }
+      if (!isPromotionOwner(actor, event)) {
+        return json(403, {
+          error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can approve or reject promo units.`,
+          code: 'promotion_owner_required',
+        });
+      }
+      const unit = await requireUnit(client, id, payload.version ?? '');
+      const note = typeof payload.note === 'string' && payload.note.trim() ? payload.note.trim().slice(0, 1000) : undefined;
+      const next = action === '/approve' ? approveUnit(unit, actor, now, note) : rejectUnit(unit, actor, now, note);
+      await putUnit(client, next);
+      return json(200, { unit: next });
+    }
+    return json(405, { error: 'Method not allowed' });
+  }
+
+  // ── Import ───────────────────────────────────────────────────
+  if (rest === '/import' && method === 'POST') {
+    const payload = body();
+    const dryRun = payload.dryRun === true;
+    const records = await loadPromotion(client);
+    const refToKey = new Map<string, string>();
+    const occasionWrites = [];
+    const problems: string[] = [];
+    for (const [index, raw] of ((payload.occasions || []) as Dict[]).entries()) {
+      try {
+        const existing = raw.key ? records.occasions.find((item) => item.key === raw.key) : raw.ref
+          ? records.occasions.find((item) => item.notes?.includes(`import-ref:${raw.ref}`) && item.key.startsWith('standalone:'))
+          : undefined;
+        const key = raw.key ? String(raw.key) : existing?.key || `standalone:${randomUUID()}`;
+        if (!isOccasionKey(key)) throw new PromotionError(400, 'invalid_occasion', `Occasion key ${key} is invalid`);
+        if (raw.ref) refToKey.set(String(raw.ref), key);
+        if (!key.startsWith('standalone:') && !(await occasionDate(client, key, records)).exists) {
+          throw new PromotionError(404, 'unknown_occasion', `Occasion ${key} does not exist`);
+        }
+        const fields = { ...raw };
+        delete fields.key;
+        delete fields.ref;
+        if (raw.ref && key.startsWith('standalone:')) fields.notes = [raw.notes, `import-ref:${raw.ref}`].filter(Boolean).join('\n');
+        occasionWrites.push(occasionInput(key, fields, existing || null, actor, now));
+      } catch (error) {
+        if (!(error instanceof PromotionError)) throw error;
+        problems.push(`occasions[${index}]: ${error.message}`);
+      }
+    }
+    const unitWrites: PromoUnit[] = [];
+    for (const [index, raw] of ((payload.units || []) as Dict[]).entries()) {
+      try {
+        const occasionKey = raw.occasionKey || (raw.occasionRef ? refToKey.get(String(raw.occasionRef)) : undefined);
+        if (!occasionKey) throw new PromotionError(400, 'unknown_occasion', `occasionRef ${raw.occasionRef} is not defined in this import`);
+        const input = unitInput({ ...raw, occasionKey });
+        if (!occasionWrites.some((item) => item.key === occasionKey) && !(await occasionDate(client, occasionKey, records)).exists) {
+          throw new PromotionError(404, 'unknown_occasion', `Occasion ${occasionKey} does not exist`);
+        }
+        const draftId = raw.typefully?.draftId;
+        if (draftId && records.units.some((unit) => unit.typefully?.draftId === String(draftId))) {
+          throw new PromotionError(409, 'duplicate', `Typefully draft ${draftId} is already imported`);
+        }
+        unitWrites.push(importedUnit(randomUUID(), input, raw, actor, now));
+      } catch (error) {
+        if (!(error instanceof PromotionError)) throw error;
+        problems.push(`units[${index}]: ${error.message}`);
+      }
+    }
+    if (problems.length) return json(400, { error: 'The import has problems; nothing was written', code: 'import_invalid', problems });
+    if (!dryRun) {
+      for (const occasion of occasionWrites) await putOccasion(client, occasion);
+      for (const unit of unitWrites) await putUnit(client, unit);
+    }
+    return json(dryRun ? 200 : 201, { dryRun, occasions: occasionWrites.length, units: unitWrites.length, occasionKeys: Object.fromEntries(refToKey) });
+  }
+
+  // ── Playbooks ────────────────────────────────────────────────
+  if (rest === '/playbooks' && method === 'GET') {
+    const records = await loadPromotion(client);
+    return json(200, { playbooks: records.playbooks.sort((a, b) => a.id.localeCompare(b.id)) });
+  }
+  const playbookMatch = /^\/playbooks\/([^/]+)$/.exec(rest);
+  if (playbookMatch) {
+    const id = decodeURIComponent(playbookMatch[1]);
+    const current = await getPlaybook(client, id);
+    if (method === 'GET') {
+      if (!current) throw notFound(`Playbook ${id}`);
+      return json(200, { playbook: current });
+    }
+    if (method === 'PUT') {
+      const payload = body();
+      if (current && payload.version !== undefined && versionOf(payload.version) !== current.version) {
+        throw new PromotionError(409, 'version_conflict', `Playbook ${id} is at version ${current.version}`);
+      }
+      const next = playbookInput(id, payload, current, now);
+      await putPlaybook(client, next);
+      return json(current ? 200 : 201, { playbook: next });
+    }
+    if (method === 'DELETE') {
+      if (!current) throw notFound(`Playbook ${id}`);
+      await deletePlaybook(client, id, versionOf(query.version));
+      return json(200, { deleted: id });
+    }
+    return json(405, { error: 'Method not allowed' });
+  }
+  return json(404, { error: 'Not found' });
+}

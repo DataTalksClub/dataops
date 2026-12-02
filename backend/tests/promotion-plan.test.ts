@@ -1,0 +1,249 @@
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { getClient } from '../src/db/client';
+import { TABLE_CARDS, TABLE_TEMPLATES, TABLE_USERS } from '../src/db/tableNames';
+import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
+import { handlePromotionRoutes } from '../src/routes/promotion';
+import { addDays, berlinToday, coverageGaps, type PromoUnit } from '../src/promotion/model';
+
+const today = berlinToday();
+
+describe('Promotion plan', () => {
+  let client: DynamoDBDocumentClient;
+
+  async function putCard(id: string, templateId: string, anchorDate: string, status = 'active') {
+    await client.send(new PutCommand({
+      TableName: TABLE_CARDS,
+      Item: {
+        PK: `CARD#${id}`, SK: `CARD#${id}`, id, version: 1, title: `Card ${id}`, status, stage: 'preparation',
+        anchorDate, taskCount: 0, openTaskCount: 0, templateId, templateVersion: 1,
+        templateDefinitionSnapshot: { taskRefs: [] }, selectedOptionalGroups: [],
+        createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+    }));
+  }
+
+  before(async () => {
+    process.env.SKIP_AUTH = 'true';
+    client = await getClient(await startLocal());
+    await createTables(client);
+    for (const [id, type, name] of [['tpl-webinar', 'webinar', 'Webinar'], ['tpl-ll', 'maven-ll', 'Maven Lightning Lesson'], ['tpl-cohort', 'maven-cohort', 'Maven Buildcamp Cohort']]) {
+      await client.send(new PutCommand({
+        TableName: TABLE_TEMPLATES,
+        Item: { PK: `TEMPLATE#${id}`, SK: `TEMPLATE#${id}`, id, type, name, version: 1, taskDefinitions: [] },
+      }));
+    }
+    await putCard('ll-soon', 'tpl-ll', addDays(today, 2));
+    await putCard('webinar-late', 'tpl-webinar', addDays(today, 20));
+    await putCard('webinar-ok', 'tpl-webinar', addDays(today, 30));
+    await putCard('webinar-internal', 'tpl-webinar', addDays(today, 6));
+    await putCard('cohort', 'tpl-cohort', addDays(today, 40));
+    await putCard('webinar-parked', 'tpl-webinar', addDays(today, 8), 'parked');
+    await client.send(new PutCommand({
+      TableName: TABLE_USERS,
+      Item: { PK: 'USER#mira', SK: 'USER#mira', id: 'mira', email: 'mira@example.com', role: 'operator', disabled: false },
+    }));
+  });
+
+  after(async () => {
+    await stopLocal();
+  });
+
+  async function call(method: string, suffix: string, body?: unknown, query?: Record<string, string>, headers?: Record<string, string>) {
+    const res = await handlePromotionRoutes(`/api/promotion${suffix}`, method, {
+      httpMethod: method,
+      path: `/api/promotion${suffix}`,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      queryStringParameters: query,
+      headers,
+    }, client);
+    assert.ok(res);
+    return { status: res.statusCode, body: JSON.parse(res.body) };
+  }
+
+  const unit = (fields: Record<string, unknown>) => call('POST', '/units', {
+    occasionKey: 'card:webinar-ok', channel: 'alexey-x', title: 'Announcement', plannedDate: addDays(today, 20), ...fields,
+  });
+
+  it('lists every upcoming event Card as an occasion and flags one with no plan', async () => {
+    const { status, body } = await call('GET', '/plan');
+    assert.equal(status, 200);
+    const keys = body.occasions.map((occasion: { key: string }) => occasion.key);
+    assert.ok(keys.includes('card:ll-soon'), 'Lightning Lesson from the calendar projection');
+    assert.ok(keys.includes('card:cohort'), 'maven-cohort is promoted though the calendar does not show it');
+    assert.ok(!keys.includes('card:webinar-parked'), 'parked Cards are not occasions');
+    const ll = body.occasions.find((occasion: { key: string }) => occasion.key === 'card:ll-soon');
+    assert.deepEqual(ll.gaps.map((gap: { code: string }) => gap.code), ['no-plan']);
+    assert.equal(ll.gaps[0].severity, 'danger');
+    assert.ok(body.gaps.some((gap: { occasionKey: string }) => gap.occasionKey === 'card:ll-soon'));
+  });
+
+  it('flags a plan that starts less than 10 days before the event, and clears it at 10', async () => {
+    const created = await call('POST', '/units', {
+      occasionKey: 'card:webinar-late', channel: 'dtc-x', title: 'Reminder', plannedDate: addDays(today, 16),
+      origin: { type: 'template', ref: 'playbook:general#reminder' },
+    });
+    assert.equal(created.status, 201);
+    let plan = (await call('GET', '/plan')).body;
+    let occasion = plan.occasions.find((item: { key: string }) => item.key === 'card:webinar-late');
+    assert.deepEqual(occasion.gaps.map((gap: { code: string }) => gap.code), ['late-start']);
+    await call('POST', '/units', {
+      occasionKey: 'card:webinar-late', channel: 'dtc-linkedin', title: 'Announcement', plannedDate: addDays(today, 10),
+      origin: { type: 'template', ref: 'playbook:general#announcement' },
+    });
+    plan = (await call('GET', '/plan')).body;
+    occasion = plan.occasions.find((item: { key: string }) => item.key === 'card:webinar-late');
+    assert.deepEqual(occasion.gaps, []);
+  });
+
+  it('marks an occasion as not needing promotion only with a reason', async () => {
+    assert.equal((await call('PUT', '/occasions/card%3Awebinar-internal', { promotion: 'not-needed' })).status, 400);
+    const res = await call('PUT', '/occasions/card%3Awebinar-internal', { promotion: 'not-needed', notNeededReason: 'Internal session' });
+    assert.equal(res.status, 201);
+    const plan = (await call('GET', '/plan')).body;
+    const occasion = plan.occasions.find((item: { key: string }) => item.key === 'card:webinar-internal');
+    assert.equal(occasion.promotion, 'not-needed');
+    assert.deepEqual(occasion.gaps, []);
+    assert.equal((await call('PUT', '/occasions/card%3Awebinar-internal', { title: 'x' })).status, 400, 'Card title is not editable here');
+  });
+
+  it('auto-approves template and copy-bank units into the queue; custom units wait for an owner', async () => {
+    const template = await unit({ origin: { type: 'copy-bank', ref: 'bots-management:context/courses/x/copy-bank/social/phrases.md#H1' } });
+    assert.equal(template.body.unit.status, 'approved');
+    assert.equal(template.body.unit.approval.mode, 'auto');
+    assert.equal((await unit({ origin: { type: 'template' } })).status, 400, 'a template origin needs a ref');
+
+    const custom = (await unit({ title: 'Custom angle', body: 'Hello' })).body.unit as PromoUnit;
+    assert.equal(custom.status, 'draft');
+    const queue = (await call('GET', '/queue')).body.units.map((item: PromoUnit) => item.id);
+    assert.ok(queue.includes(template.body.unit.id));
+    assert.ok(!queue.includes(custom.id), 'a draft is not queued');
+
+    const refused = await call('POST', `/units/${custom.id}/sync`, { status: 'scheduled', typefully: { draftId: 'tf-1' } });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.code, 'not_approved');
+
+    const notOwner = await call('POST', `/units/${custom.id}/approve`, { version: custom.version }, undefined, { 'x-user-id': 'mira' });
+    assert.equal(notOwner.status, 403);
+    assert.equal(notOwner.body.code, 'promotion_owner_required');
+
+    const approved = await call('POST', `/units/${custom.id}/approve`, { version: custom.version, note: 'ok' });
+    assert.equal(approved.status, 200);
+    assert.equal(approved.body.unit.status, 'approved');
+    assert.equal(approved.body.unit.approval.mode, 'manual');
+
+    // Changing the approved copy withdraws the approval; re-timing does not.
+    const retimed = await call('PATCH', `/units/${custom.id}`, { version: approved.body.unit.version, plannedDate: addDays(today, 19) });
+    assert.equal(retimed.body.unit.status, 'approved');
+    const edited = await call('PATCH', `/units/${custom.id}`, { version: retimed.body.unit.version, body: 'Hello again' });
+    assert.equal(edited.body.unit.status, 'draft');
+    assert.equal(edited.body.unit.approval, undefined);
+    assert.equal((await call('PATCH', `/units/${custom.id}`, { version: edited.body.unit.version, status: 'approved' })).status, 400);
+
+    const reapproved = await call('POST', `/units/${custom.id}/approve`, { version: edited.body.unit.version });
+    const scheduled = await call('POST', `/units/${custom.id}/sync`, {
+      status: 'scheduled', typefully: { draftId: 'tf-1', scheduledAt: `${addDays(today, 19)}T09:00:00Z` },
+    });
+    assert.equal(scheduled.status, 200);
+    assert.equal(scheduled.body.unit.status, 'scheduled');
+    assert.equal(scheduled.body.unit.version, reapproved.body.unit.version + 1);
+    assert.ok(!(await call('GET', '/queue')).body.units.some((item: PromoUnit) => item.id === custom.id), 'scheduled leaves the queue');
+
+    // Bulk sync by Typefully draft id records publication.
+    const bulk = await call('POST', '/sync', { records: [{ typefully: { draftId: 'tf-1', postId: 'p-1', url: 'https://x.com/p/1' }, status: 'published' }] });
+    assert.equal(bulk.status, 200);
+    const published = (await call('GET', `/units/${custom.id}`)).body.unit;
+    assert.equal(published.status, 'published');
+    assert.equal(published.typefully.postId, 'p-1');
+    assert.equal(published.publishedWithoutApproval, undefined);
+  });
+
+  it('records a publication that skipped approval, flagged', async () => {
+    const custom = (await unit({ title: 'Posted directly' })).body.unit as PromoUnit;
+    const res = await call('POST', `/units/${custom.id}/sync`, { status: 'published', externalUrl: 'https://t.me/x/1' });
+    assert.equal(res.body.unit.status, 'published');
+    assert.equal(res.body.unit.publishedWithoutApproval, true);
+  });
+
+  it('rejects a unit and alerts while Typefully still holds its schedule', async () => {
+    const template = (await unit({ origin: { type: 'template', ref: 'playbook:x#y' } })).body.unit as PromoUnit;
+    const scheduled = (await call('POST', `/units/${template.id}/sync`, { status: 'scheduled', typefully: { draftId: 'tf-2', scheduledAt: '2030-01-01T00:00:00Z' } })).body.unit;
+    const rejected = await call('POST', `/units/${template.id}/reject`, { version: scheduled.version, note: 'Wrong angle' });
+    assert.equal(rejected.body.unit.status, 'rejected');
+    const plan = (await call('GET', '/plan')).body;
+    assert.ok(plan.gaps.some((gap: { code: string; unitIds?: string[] }) => gap.code === 'rejected-but-scheduled' && gap.unitIds?.includes(template.id)));
+  });
+
+  it('copies units to another occasion keeping their offset and resetting approval', async () => {
+    const source = (await call('POST', '/units', {
+      occasionKey: 'card:webinar-ok', channel: 'telegram', title: 'Copy me', plannedDate: addDays(today, 30 - 10), body: 'Text',
+    })).body.unit as PromoUnit;
+    await call('POST', `/units/${source.id}/approve`, { version: source.version });
+    const res = await call('POST', '/units/copy', { unitIds: [source.id], toOccasion: 'card:cohort' });
+    assert.equal(res.status, 201);
+    const [copy] = res.body.created;
+    assert.equal(copy.occasionKey, 'card:cohort');
+    assert.equal(copy.plannedDate, addDays(today, 40 - 10), 'ten days before the target, as before the source');
+    assert.equal(copy.status, 'draft', 'custom copy needs approval again');
+    assert.equal(copy.copiedFrom, source.id);
+    assert.equal(copy.typefully, undefined);
+  });
+
+  it('applies a playbook once per step, as auto-approved template units', async () => {
+    const put = await call('PUT', '/playbooks/general-event', {
+      name: 'General event',
+      steps: [
+        { key: 'announcement', offsetDays: -10, channel: 'alexey-linkedin', title: 'Main announcement' },
+        { key: 'reminder', offsetDays: -2, channel: 'telegram', title: 'Reminder', copyRef: 'bots-management:telegram.md#reminder' },
+      ],
+    });
+    assert.equal(put.status, 201);
+    const first = await call('POST', '/occasions/card%3All-soon/apply-playbook', { playbookId: 'general-event' });
+    assert.equal(first.status, 201);
+    assert.equal(first.body.created.length, 2);
+    assert.ok(first.body.created.every((item: PromoUnit) => item.status === 'approved'));
+    assert.equal(first.body.created[0].plannedDate, addDays(today, 2 - 10));
+    assert.equal(first.body.created[1].origin.type, 'copy-bank');
+    const second = await call('POST', '/occasions/card%3All-soon/apply-playbook', { playbookId: 'general-event' });
+    assert.equal(second.body.created.length, 0);
+    assert.deepEqual(second.body.skipped, ['announcement', 'reminder']);
+  });
+
+  it('imports an inventory with standalone occasions, honest about past approvals', async () => {
+    const inventory = {
+      occasions: [{ ref: 'launch-1', title: 'Course launch', date: addDays(today, 15), kind: 'launch' }],
+      units: [
+        { occasionRef: 'launch-1', channel: 'alexey-x', title: 'Launch post', plannedDate: addDays(today, -1), status: 'published', typefully: { draftId: 'tf-imp-1', postId: 'p-9' } },
+        { occasionRef: 'launch-1', channel: 'maven-broadcast', title: 'Broadcast', plannedDate: addDays(today, 3) },
+        { occasionKey: 'card:cohort', channel: 'dtc-slack', title: 'Slack', plannedDate: addDays(today, 30), status: 'scheduled' },
+      ],
+    };
+    const bad = await call('POST', '/import', { ...inventory, units: [...inventory.units, { occasionKey: 'card:nope', channel: 'x', title: 'a', plannedDate: today }] });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.problems.length, 1);
+    const dry = await call('POST', '/import', { ...inventory, dryRun: true });
+    assert.equal(dry.status, 200);
+    assert.equal(dry.body.units, 3);
+    const done = await call('POST', '/import', inventory);
+    assert.equal(done.status, 201);
+    const key = done.body.occasionKeys['launch-1'];
+    assert.match(key, /^standalone:/);
+    const plan = (await call('GET', '/plan')).body;
+    const launch = plan.occasions.find((item: { key: string }) => item.key === key);
+    assert.equal(launch.title, 'Course launch');
+    assert.equal(launch.counts.published, 1);
+    assert.equal(launch.counts.draft, 1);
+    const published = launch.units.find((item: PromoUnit) => item.status === 'published');
+    assert.equal(published.approval.mode, 'imported');
+    assert.equal(published.typefully.postId, 'p-9');
+    const again = await call('POST', '/import', inventory);
+    assert.equal(again.status, 400, 'the same Typefully draft is not imported twice');
+  });
+
+  it('ignores past occasions and rejected units when computing gaps', () => {
+    assert.deepEqual(coverageGaps({ date: addDays(today, -1), promotion: 'required' }, [], today), []);
+    const rejected = { status: 'rejected', plannedDate: addDays(today, -5) } as PromoUnit;
+    assert.deepEqual(coverageGaps({ date: addDays(today, 5), promotion: 'required' }, [rejected], today).map((gap) => gap.code), ['no-plan']);
+  });
+});

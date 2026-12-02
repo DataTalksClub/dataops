@@ -1,0 +1,566 @@
+/**
+ * The Promotion plan model (docs/promotion-plan.md): info-occasions, promo
+ * units across channels, playbooks, and the rules that decide what may be
+ * queued. Pure functions only; storage is ./store.ts, assembly ./plan.ts.
+ *
+ * An occasion is named by the entity it is about (`card:<id>`,
+ * `podcast-episode:<id>`) so event Cards appear without anyone registering
+ * them, or by `standalone:<uuid>` for launches without a Card.
+ */
+
+export const PROMO_CHANNELS = [
+  { id: 'alexey-x', label: "Alexey's X", typefully: true },
+  { id: 'alexey-linkedin', label: "Alexey's LinkedIn", typefully: true },
+  { id: 'dtc-x', label: 'DTC X', typefully: true },
+  { id: 'dtc-linkedin', label: 'DTC LinkedIn', typefully: true },
+  { id: 'alexey-substack', label: "Alexey's Substack", typefully: false },
+  { id: 'dtc-newsletter', label: 'DTC newsletter (Relay)', typefully: false },
+  { id: 'maven-broadcast', label: 'Maven broadcast', typefully: false },
+  { id: 'email', label: 'Email', typefully: false },
+  { id: 'telegram', label: 'Telegram', typefully: false },
+  { id: 'dtc-slack', label: 'DTC Slack', typefully: false },
+  { id: 'youtube-community', label: 'YouTube Community', typefully: false },
+  { id: 'other', label: 'Other', typefully: false },
+] as const;
+
+export type PromoChannel = (typeof PROMO_CHANNELS)[number]['id'];
+const CHANNEL_IDS = new Set<string>(PROMO_CHANNELS.map((channel) => channel.id));
+
+export const UNIT_STATUSES = ['draft', 'approved', 'rejected', 'scheduled', 'published'] as const;
+export type UnitStatus = (typeof UNIT_STATUSES)[number];
+
+export const ORIGIN_TYPES = ['template', 'copy-bank', 'custom'] as const;
+export type OriginType = (typeof ORIGIN_TYPES)[number];
+
+export const OCCASION_KINDS = ['launch', 'course', 'lightning-lesson', 'event', 'other'] as const;
+
+/** A plan must start this many days before the occasion (Alexey, 2026-12-02). */
+export const PLAN_LEAD_DAYS = 10;
+/** A late start closer than this is a danger, not a warning. */
+export const LATE_DANGER_DAYS = 3;
+/** Drafts planned this close still wait for Alexey: warn. */
+export const APPROVAL_WARNING_DAYS = 3;
+
+/**
+ * Templates whose Cards are promoted but which the calendar projection does
+ * not show. The projection's own event kinds are occasions already.
+ */
+export const PROMOTABLE_EXTRA_CARD_TYPES = ['aishl-workshop', 'maven-cohort', 'lightning-lesson-podcast'] as const;
+/** Calendar projection kinds that are not occasions. */
+export const NON_OCCASION_KINDS = new Set(['podcast-release']);
+
+export interface PromoOrigin {
+  type: OriginType;
+  ref?: string;
+}
+
+export interface PromoApproval {
+  mode: 'auto' | 'manual' | 'imported';
+  by: string;
+  at: string;
+  note?: string;
+}
+
+export interface PromoTypefully {
+  socialSetId?: string;
+  draftId?: string;
+  postId?: string;
+  url?: string;
+  scheduledAt?: string;
+  publishedAt?: string;
+  syncedAt: string;
+}
+
+export interface PromoUnit {
+  id: string;
+  occasionKey: string;
+  channel: PromoChannel;
+  title: string;
+  body?: string;
+  plannedDate: string;
+  plannedTime?: string;
+  status: UnitStatus;
+  origin: PromoOrigin;
+  approval?: PromoApproval;
+  rejection?: { by: string; at: string; note?: string };
+  publishedWithoutApproval?: boolean;
+  typefully?: PromoTypefully;
+  externalUrl?: string;
+  taskId?: string;
+  copiedFrom?: string;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: string;
+  updatedBy: string;
+}
+
+export interface PromoOccasion {
+  key: string;
+  title?: string;
+  date?: string;
+  kind?: string;
+  cardId?: string;
+  promotion: 'required' | 'not-needed';
+  notNeededReason?: string;
+  playbookId?: string;
+  notes?: string;
+  links?: { label: string; url: string }[];
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface PlaybookStep {
+  key: string;
+  offsetDays: number;
+  channel: PromoChannel;
+  title: string;
+  copyRef?: string;
+}
+
+export interface PromoPlaybook {
+  id: string;
+  name: string;
+  description?: string;
+  sourceRef?: string;
+  steps: PlaybookStep[];
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export class PromotionError extends Error {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PromotionError';
+  }
+}
+
+const bad = (message: string, code = 'invalid') => new PromotionError(400, code, message);
+
+type Dict = Record<string, unknown>;
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^\d{2}:\d{2}$/;
+const OCCASION_KEY = /^(card|podcast-episode|standalone):[A-Za-z0-9._-]+$/;
+const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+export function isOccasionKey(value: unknown): value is string {
+  return typeof value === 'string' && OCCASION_KEY.test(value);
+}
+
+export function occasionSubject(key: string): { type: 'card' | 'podcast-episode' | 'standalone'; id: string } {
+  const at = key.indexOf(':');
+  return { type: key.slice(0, at) as 'card' | 'podcast-episode' | 'standalone', id: key.slice(at + 1) };
+}
+
+function text(value: unknown, field: string, max = 20000): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw bad(`${field} must be a string`);
+  const trimmed = value.trim();
+  if (trimmed.length > max) throw bad(`${field} is longer than ${max} characters`);
+  return trimmed || undefined;
+}
+
+export function requireDate(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !DATE.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) {
+    throw bad(`${field} must be a date YYYY-MM-DD`);
+  }
+  return value;
+}
+
+export function channelOf(value: unknown): PromoChannel {
+  if (typeof value !== 'string' || !CHANNEL_IDS.has(value)) {
+    throw bad(`channel must be one of: ${[...CHANNEL_IDS].join(', ')}`, 'invalid_channel');
+  }
+  return value as PromoChannel;
+}
+
+export function originOf(value: unknown): PromoOrigin {
+  if (value === undefined || value === null) return { type: 'custom' };
+  const raw = (typeof value === 'string' ? { type: value } : value) as Dict;
+  if (typeof raw !== 'object' || !ORIGIN_TYPES.includes(raw.type as OriginType)) {
+    throw bad(`origin.type must be one of: ${ORIGIN_TYPES.join(', ')}`);
+  }
+  const ref = text(raw.ref, 'origin.ref', 500);
+  if (raw.type !== 'custom' && !ref) {
+    throw bad('A template or copy-bank origin needs origin.ref naming the template or copy-bank entry');
+  }
+  return { type: raw.type as OriginType, ...(ref ? { ref } : {}) };
+}
+
+/** Template and copy-bank copy counts as approved the moment it is planned. */
+export const isAutoApproved = (origin: PromoOrigin) => origin.type !== 'custom';
+
+export function addDays(date: string, days: number): string {
+  const ms = Date.parse(`${date}T00:00:00Z`) + days * 86400000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function dayDiff(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+}
+
+/** Today in Europe/Berlin, the date every DataOps plan is anchored to. */
+export function berlinToday(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(now);
+}
+
+export interface UnitDraftInput {
+  occasionKey: string;
+  channel: PromoChannel;
+  title: string;
+  body?: string;
+  plannedDate: string;
+  plannedTime?: string;
+  origin: PromoOrigin;
+  taskId?: string;
+  externalUrl?: string;
+}
+
+/** Validate the fields a caller may set when creating a unit. */
+export function unitInput(body: Dict): UnitDraftInput {
+  if (!isOccasionKey(body.occasionKey)) {
+    throw bad('occasionKey must be card:<id>, podcast-episode:<id> or standalone:<id>');
+  }
+  const title = text(body.title, 'title', 300);
+  if (!title) throw bad('title is required');
+  const plannedTime = text(body.plannedTime, 'plannedTime', 5);
+  if (plannedTime && !TIME.test(plannedTime)) throw bad('plannedTime must be HH:MM');
+  return {
+    occasionKey: body.occasionKey,
+    channel: channelOf(body.channel),
+    title,
+    body: text(body.body, 'body'),
+    plannedDate: requireDate(body.plannedDate, 'plannedDate'),
+    ...(plannedTime ? { plannedTime } : {}),
+    origin: originOf(body.origin),
+    taskId: text(body.taskId, 'taskId', 200),
+    externalUrl: text(body.externalUrl, 'externalUrl', 2000),
+  };
+}
+
+export interface Actor {
+  id: string;
+}
+
+/** A new unit: template and copy-bank units are approved and queued at once. */
+export function newUnit(id: string, input: UnitDraftInput, actor: Actor, now: string, copiedFrom?: string): PromoUnit {
+  const auto = isAutoApproved(input.origin);
+  return strip({
+    id,
+    ...input,
+    status: auto ? 'approved' : 'draft',
+    ...(auto ? { approval: { mode: 'auto', by: actor.id || 'system', at: now } } : {}),
+    ...(copiedFrom ? { copiedFrom } : {}),
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    createdBy: actor.id || 'system',
+    updatedBy: actor.id || 'system',
+  } as PromoUnit);
+}
+
+const COPY_FIELDS = ['title', 'body'] as const;
+
+/**
+ * Apply a field patch. Changing the copy (title or body) withdraws an approval,
+ * because Alexey approved that copy; re-timing keeps it. A patch that names a
+ * template or copy-bank origin is approved again on its own terms.
+ */
+export function patchUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string): PromoUnit {
+  const next: PromoUnit = { ...unit };
+  if (body.channel !== undefined) next.channel = channelOf(body.channel);
+  if (body.title !== undefined) {
+    const title = text(body.title, 'title', 300);
+    if (!title) throw bad('title cannot be empty');
+    next.title = title;
+  }
+  if (body.body !== undefined) next.body = text(body.body, 'body');
+  if (body.plannedDate !== undefined) next.plannedDate = requireDate(body.plannedDate, 'plannedDate');
+  if (body.plannedTime !== undefined) {
+    const time = text(body.plannedTime, 'plannedTime', 5);
+    if (time && !TIME.test(time)) throw bad('plannedTime must be HH:MM');
+    next.plannedTime = time;
+  }
+  if (body.occasionKey !== undefined) {
+    if (!isOccasionKey(body.occasionKey)) throw bad('occasionKey is not a valid occasion key');
+    next.occasionKey = body.occasionKey;
+  }
+  if (body.taskId !== undefined) next.taskId = text(body.taskId, 'taskId', 200);
+  if (body.externalUrl !== undefined) next.externalUrl = text(body.externalUrl, 'externalUrl', 2000);
+
+  const copyChanged = COPY_FIELDS.some((field) => (next[field] || '') !== (unit[field] || ''));
+  if (body.origin !== undefined) {
+    next.origin = originOf(body.origin);
+  } else if (copyChanged) {
+    next.origin = { type: 'custom' };
+  }
+  if ((copyChanged || body.origin !== undefined) && (unit.status === 'approved' || unit.status === 'draft')) {
+    if (isAutoApproved(next.origin)) {
+      next.status = 'approved';
+      next.approval = { mode: 'auto', by: actor.id || 'system', at: now };
+    } else if (copyChanged || unit.approval?.mode === 'auto') {
+      next.status = 'draft';
+      delete next.approval;
+    }
+  }
+  return touch(next, actor, now);
+}
+
+function touch(unit: PromoUnit, actor: Actor, now: string): PromoUnit {
+  return strip({ ...unit, version: unit.version + 1, updatedAt: now, updatedBy: actor.id || 'system' });
+}
+
+export function approveUnit(unit: PromoUnit, actor: Actor, now: string, note?: string): PromoUnit {
+  if (unit.status !== 'draft' && unit.status !== 'rejected') {
+    throw new PromotionError(409, 'not_awaiting_approval', `This unit is ${unit.status}; only a draft or rejected unit can be approved`);
+  }
+  const next: PromoUnit = { ...unit, status: 'approved', approval: { mode: 'manual', by: actor.id, at: now, ...(note ? { note } : {}) } };
+  delete next.rejection;
+  return touch(next, actor, now);
+}
+
+export function rejectUnit(unit: PromoUnit, actor: Actor, now: string, note?: string): PromoUnit {
+  if (unit.status === 'published' || unit.status === 'rejected') {
+    throw new PromotionError(409, 'cannot_reject', `This unit is already ${unit.status}`);
+  }
+  const next: PromoUnit = { ...unit, status: 'rejected', rejection: { by: actor.id, at: now, ...(note ? { note } : {}) } };
+  delete next.approval;
+  return touch(next, actor, now);
+}
+
+const isApproved = (unit: PromoUnit) => unit.status === 'approved' || unit.status === 'scheduled';
+
+/**
+ * Record what Typefully (or the channel's own tool) says about a unit.
+ * Scheduling needs approval: that is the gate that keeps unapproved copy out
+ * of the queue. Publication is a fact and is always recorded, flagged when
+ * the unit was never approved.
+ */
+export function syncUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string): PromoUnit {
+  const next: PromoUnit = { ...unit };
+  if (body.typefully !== undefined) {
+    if (!body.typefully || typeof body.typefully !== 'object') throw bad('typefully must be an object');
+    const raw = body.typefully as Dict;
+    const merged: PromoTypefully = { ...(unit.typefully || {}), syncedAt: now };
+    for (const field of ['socialSetId', 'draftId', 'postId', 'url', 'scheduledAt', 'publishedAt'] as const) {
+      if (raw[field] !== undefined) merged[field] = text(raw[field], `typefully.${field}`, 2000);
+    }
+    next.typefully = strip(merged);
+  }
+  if (body.externalUrl !== undefined) next.externalUrl = text(body.externalUrl, 'externalUrl', 2000);
+  if (body.plannedDate !== undefined) next.plannedDate = requireDate(body.plannedDate, 'plannedDate');
+  if (body.status !== undefined) {
+    const status = body.status;
+    if (status === 'scheduled') {
+      if (!isApproved(unit)) {
+        throw new PromotionError(409, 'not_approved', `Unit ${unit.id} is ${unit.status}; only an approved unit can be scheduled`);
+      }
+      next.status = 'scheduled';
+    } else if (status === 'published') {
+      if (unit.status !== 'published' && !isApproved(unit)) next.publishedWithoutApproval = true;
+      next.status = 'published';
+    } else if (status === 'approved') {
+      // Unscheduled again (the Typefully schedule was removed).
+      if (unit.status !== 'scheduled') throw new PromotionError(409, 'invalid_transition', 'Only a scheduled unit can go back to approved by sync');
+      next.status = 'approved';
+    } else {
+      throw bad('sync status must be scheduled, published or approved');
+    }
+  }
+  return touch(next, actor, now);
+}
+
+/** An imported unit keeps the status the inventory gives it, honestly marked. */
+export function importedUnit(id: string, input: UnitDraftInput, raw: Dict, actor: Actor, now: string): PromoUnit {
+  const unit = newUnit(id, input, actor, now);
+  const status = raw.status === undefined ? unit.status : raw.status;
+  if (!UNIT_STATUSES.includes(status as UnitStatus)) throw bad(`status must be one of: ${UNIT_STATUSES.join(', ')}`);
+  if (status === unit.status) return unit;
+  if (status === 'draft') {
+    delete unit.approval;
+  } else if (status === 'rejected') {
+    delete unit.approval;
+    unit.rejection = { by: actor.id || 'import', at: now, note: 'Imported as rejected' };
+  } else if (!unit.approval) {
+    unit.approval = { mode: 'imported', by: actor.id || 'import', at: now };
+  }
+  unit.status = status as UnitStatus;
+  if (raw.typefully && typeof raw.typefully === 'object') {
+    return syncUnit({ ...unit, version: 0 }, { typefully: raw.typefully }, actor, now);
+  }
+  return unit;
+}
+
+export function occasionInput(key: string, body: Dict, current: PromoOccasion | null, actor: Actor, now: string): PromoOccasion {
+  const subject = occasionSubject(key);
+  const promotion = body.promotion === undefined ? current?.promotion || 'required' : body.promotion;
+  if (promotion !== 'required' && promotion !== 'not-needed') throw bad('promotion must be required or not-needed');
+  const reason = body.notNeededReason !== undefined ? text(body.notNeededReason, 'notNeededReason', 500) : current?.notNeededReason;
+  if (promotion === 'not-needed' && !reason) throw bad('notNeededReason is required when promotion is not-needed');
+  const next: PromoOccasion = {
+    ...(current || { key, version: 0, createdAt: now }),
+    key,
+    promotion,
+    notNeededReason: promotion === 'not-needed' ? reason : undefined,
+    updatedAt: now,
+    updatedBy: actor.id || 'system',
+  } as PromoOccasion;
+  for (const field of ['notes', 'playbookId'] as const) {
+    if (body[field] !== undefined) next[field] = text(body[field], field, 5000);
+  }
+  if (body.links !== undefined) {
+    if (!Array.isArray(body.links)) throw bad('links must be a list of {label, url}');
+    next.links = body.links.map((link: Dict, index: number) => {
+      const url = text(link?.url, `links[${index}].url`, 2000);
+      if (!url) throw bad(`links[${index}].url is required`);
+      return { label: text(link?.label, `links[${index}].label`, 200) || url, url };
+    });
+  }
+  if (subject.type === 'standalone') {
+    if (body.title !== undefined) next.title = text(body.title, 'title', 300);
+    if (body.date !== undefined) next.date = requireDate(body.date, 'date');
+    if (body.kind !== undefined) {
+      if (!OCCASION_KINDS.includes(body.kind as (typeof OCCASION_KINDS)[number])) {
+        throw bad(`kind must be one of: ${OCCASION_KINDS.join(', ')}`);
+      }
+      next.kind = body.kind as string;
+    }
+    if (body.cardId !== undefined) next.cardId = text(body.cardId, 'cardId', 200);
+    if (!next.title) throw bad('A standalone occasion needs a title');
+    if (!next.date) throw bad('A standalone occasion needs a date');
+    next.kind = next.kind || 'launch';
+  } else if (['title', 'date', 'kind', 'cardId'].some((field) => body[field] !== undefined)) {
+    throw bad(`The title and date of ${key} come from the ${subject.type === 'card' ? 'Card' : 'podcast episode'}; change them there`);
+  }
+  next.version = (current?.version || 0) + 1;
+  return strip(next);
+}
+
+export function playbookInput(id: string, body: Dict, current: PromoPlaybook | null, now: string): PromoPlaybook {
+  if (!SLUG.test(id)) throw bad('Playbook id must be a lowercase slug');
+  const name = text(body.name, 'name', 200) || current?.name;
+  if (!name) throw bad('name is required');
+  const rawSteps = body.steps === undefined ? current?.steps : body.steps;
+  if (!Array.isArray(rawSteps) || rawSteps.length === 0) throw bad('steps must be a non-empty list');
+  const keys = new Set<string>();
+  const steps = rawSteps.map((raw: Dict, index: number) => {
+    const key = text(raw?.key, `steps[${index}].key`, 64);
+    if (!key || !SLUG.test(key)) throw bad(`steps[${index}].key must be a lowercase slug`);
+    if (keys.has(key)) throw bad(`steps[${index}].key ${key} is used twice`);
+    keys.add(key);
+    const offsetDays = Number(raw?.offsetDays);
+    if (!Number.isInteger(offsetDays) || Math.abs(offsetDays) > 365) throw bad(`steps[${index}].offsetDays must be a whole number of days`);
+    const title = text(raw?.title, `steps[${index}].title`, 300);
+    if (!title) throw bad(`steps[${index}].title is required`);
+    const copyRef = text(raw?.copyRef, `steps[${index}].copyRef`, 500);
+    return strip({ key, offsetDays, channel: channelOf(raw?.channel), title, copyRef });
+  });
+  return strip({
+    id,
+    name,
+    description: body.description !== undefined ? text(body.description, 'description', 2000) : current?.description,
+    sourceRef: body.sourceRef !== undefined ? text(body.sourceRef, 'sourceRef', 500) : current?.sourceRef,
+    steps,
+    version: (current?.version || 0) + 1,
+    createdAt: current?.createdAt || now,
+    updatedAt: now,
+  }) as PromoPlaybook;
+}
+
+/** The unit a playbook step creates on an occasion dated `date`. */
+export function playbookStepInput(playbook: PromoPlaybook, step: PlaybookStep, occasionKey: string, date: string): UnitDraftInput {
+  return {
+    occasionKey,
+    channel: step.channel,
+    title: step.title,
+    plannedDate: addDays(date, step.offsetDays),
+    origin: step.copyRef ? { type: 'copy-bank', ref: step.copyRef } : { type: 'template', ref: playbookRef(playbook.id, step.key) },
+  };
+}
+
+export const playbookRef = (playbookId: string, stepKey: string) => `playbook:${playbookId}#${stepKey}`;
+
+/** The copy of `unit` on another occasion, keeping its offset from the occasion date. */
+export function copyInput(unit: PromoUnit, toKey: string, fromDate: string | null, toDate: string | null): UnitDraftInput {
+  const plannedDate = fromDate && toDate ? addDays(toDate, dayDiff(fromDate, unit.plannedDate)) : unit.plannedDate;
+  return strip({
+    occasionKey: toKey,
+    channel: unit.channel,
+    title: unit.title,
+    body: unit.body,
+    plannedDate,
+    plannedTime: unit.plannedTime,
+    origin: unit.origin,
+  }) as UnitDraftInput;
+}
+
+export interface CoverageGap {
+  code: 'no-plan' | 'late-start' | 'awaiting-approval' | 'rejected-but-scheduled';
+  severity: 'danger' | 'warning';
+  message: string;
+  unitIds?: string[];
+}
+
+/**
+ * Coverage of one occasion, computed on read so it never goes stale. Only
+ * occasions from today on raise gaps; history is shown without alerts.
+ */
+export function coverageGaps(
+  occasion: { date: string | null; promotion: 'required' | 'not-needed' },
+  units: PromoUnit[],
+  today: string,
+): CoverageGap[] {
+  const gaps: CoverageGap[] = [];
+  const live = units.filter((unit) => unit.status !== 'rejected');
+  const zombies = units.filter((unit) => unit.status === 'rejected' && unit.typefully?.scheduledAt && !unit.typefully.publishedAt);
+  if (zombies.length) {
+    gaps.push({
+      code: 'rejected-but-scheduled',
+      severity: 'danger',
+      message: `${zombies.length} rejected unit${zombies.length === 1 ? ' is' : 's are'} still scheduled in Typefully`,
+      unitIds: zombies.map((unit) => unit.id),
+    });
+  }
+  if (!occasion.date || occasion.date < today || occasion.promotion === 'not-needed') return gaps;
+  const daysToGo = dayDiff(today, occasion.date);
+  if (live.length === 0) {
+    gaps.push({
+      code: 'no-plan',
+      severity: 'danger',
+      message: `No promo plan, ${daysToGo === 0 ? 'the occasion is today' : `${daysToGo} day${daysToGo === 1 ? '' : 's'} to go`}`,
+    });
+    return gaps;
+  }
+  const firstDate = live.map((unit) => unit.plannedDate).sort()[0];
+  const lead = dayDiff(firstDate, occasion.date);
+  if (lead < PLAN_LEAD_DAYS) {
+    gaps.push({
+      code: 'late-start',
+      severity: lead < LATE_DANGER_DAYS ? 'danger' : 'warning',
+      message: `Promotion starts ${lead <= 0 ? 'on the day' : `${lead} day${lead === 1 ? '' : 's'} before`}; plan needs ${PLAN_LEAD_DAYS}+ days`,
+    });
+  }
+  const waiting = live.filter((unit) => unit.status === 'draft' && dayDiff(today, unit.plannedDate) <= APPROVAL_WARNING_DAYS);
+  if (waiting.length) {
+    gaps.push({
+      code: 'awaiting-approval',
+      severity: 'warning',
+      message: `${waiting.length} draft${waiting.length === 1 ? '' : 's'} due within ${APPROVAL_WARNING_DAYS} days still await Alexey`,
+      unitIds: waiting.map((unit) => unit.id),
+    });
+  }
+  return gaps;
+}
+
+/** Drop undefined fields so a record can be written as a DynamoDB item. */
+export function strip<T>(value: T): T {
+  return Object.fromEntries(Object.entries(value as Dict).filter(([, field]) => field !== undefined)) as T;
+}
