@@ -134,10 +134,16 @@ interface PromoUnit {
   body?: string;               // the copy, or empty while only planned
   plannedDate: string;         // YYYY-MM-DD (Berlin)
   plannedTime?: string;        // HH:MM (Berlin), optional
-  status: 'draft' | 'approved' | 'rejected' | 'scheduled' | 'published';
+  status: 'draft' | 'changes-requested' | 'approved' | 'rejected' | 'scheduled' | 'published';
   origin: { type: 'template' | 'copy-bank' | 'custom'; ref?: string };
   approval?: { mode: 'auto' | 'manual' | 'imported'; by: string; at: string; note?: string };
   rejection?: { by: string; at: string; note?: string };
+  changeRequest?: {            // the owner's open request for new copy
+    by: string; at: string; body: string;
+    previous: { title: string; body?: string };   // the copy the request was made against
+    revisedAt?: string; revisedBy?: string;       // stamped when the copy changes
+  };
+  comments?: { id: string; by: string; at: string; body: string; kind?: 'change-request' }[];
   publishedWithoutApproval?: boolean;
   typefully?: {
     socialSetId?: string; draftId?: string; postId?: string;
@@ -199,7 +205,8 @@ The UI shows one status per unit:
 
 | Status | Shown as | Meaning |
 |---|---|---|
-| `draft` | Draft, awaiting Alexey | Custom copy nobody has approved yet |
+| `draft` | Draft, awaiting Alexey | Custom copy nobody has approved yet. With `changeRequest.revisedAt` set it is a revision ("Revised") |
+| `changes-requested` | Changes requested | Alexey asked for new copy. Mira's to-do; never queued |
 | `approved` | Approved | Enters the queue when unblocked |
 | `rejected` | Rejected | Alexey said no. Never queued |
 | `scheduled` | Scheduled | Scheduled in Typefully or the channel's own tool |
@@ -229,9 +236,22 @@ Rules, enforced by the backend and not only by the UI:
    to record something that already went out would hide it. If the unit was
    never approved, the unit is flagged `publishedWithoutApproval` and the UI
    shows it.
-7. **Rejecting** works from `draft`, `approved` or `scheduled`. A rejected unit
-   that still has a Typefully schedule is listed as a sync problem so Mira
-   unschedules it.
+7. **Rejecting** works from `draft`, `changes-requested`, `approved` or
+   `scheduled`. A rejected unit that still has a Typefully schedule is listed
+   as a sync problem so Mira unschedules it.
+8. **Requesting changes** (owner only, same rule as approve) works from
+   `draft`, `approved` or `scheduled` and needs a `body` saying what should
+   change. The unit becomes `changes-requested`, any approval is withdrawn,
+   `changeRequest` records the request with the current copy as `previous`,
+   and the text is appended to `comments` with `kind: 'change-request'` so the
+   history survives. A new request on a revised draft replaces the old one.
+9. **Revising.** A `title` or `body` change on a `changes-requested` unit sets
+   it back to `draft` and stamps `changeRequest.revisedAt` and `revisedBy`.
+   Other edits leave it `changes-requested`. Approving it (allowed straight
+   from `changes-requested`) or rejecting it clears `changeRequest`.
+
+`GET /api/promotion/requests` returns the `changes-requested` units, oldest
+request first: Mira's to-do list.
 
 `GET /api/promotion/queue` returns approved, unblocked units ordered by planned
 date. A blocked or superseded unit keeps its approval and leaves the queue.
@@ -246,7 +266,7 @@ Coverage is computed on read from the occasions in the window (default: from
 | `no-plan` | Upcoming occasion with no unit that is not rejected | danger |
 | `late-start` | The earliest non-rejected unit is planned less than 10 days before the occasion date, or after the issue date for the Weekly newsletter | warning, or danger when under 3 days |
 | `awaiting-approval` | A draft is planned within the next 3 days | warning |
-| `rejected-but-scheduled` | A rejected unit still has a Typefully schedule | danger |
+| `withdrawn-but-scheduled` | A `rejected` or `changes-requested` unit still has an unpublished Typefully schedule | danger |
 
 A unit counts toward coverage for its primary occasion and each key in
 `covers`. Overall totals and the queue count it once. The CLI sets the
@@ -254,7 +274,7 @@ additional keys with `--covers KEY,KEY` on create or update.
 
 Podcast recordings with no active units default to `not-needed` and can opt
 in with `dataops promotion occasion KEY --required`. A `not-needed` occasion
-still shows a rejected unit with a live Typefully schedule. Coverage gaps
+still shows a withdrawn unit with a live Typefully schedule. Coverage gaps
 apply from the current date onward.
 
 The gaps are shown in three places. A **Coverage gaps** alert sits at the top
@@ -278,12 +298,13 @@ units of an occasion, to another occasion. Each copy:
 ## API
 
 All routes need a signed-in actor (`work-read` for GET, `work-write` for
-writes). Approve and reject also need an owner (rule 3).
+writes). Approve, reject and request changes also need an owner (rule 3).
 
 | Method and path | Purpose |
 |---|---|
 | `GET /api/promotion/plan?from&to` | Occasions in the window with units, coverage gaps, counts by status |
 | `GET /api/promotion/queue` | Approved, unblocked units waiting to be scheduled |
+| `GET /api/promotion/requests` | `{units}`: `changes-requested` units, oldest request first |
 | `GET /api/promotion/channels` | The channel vocabulary |
 | `GET /api/promotion/units?occasion&status&channel&from&to` | Units by filter |
 | `PUT /api/promotion/occasions/{key}` | Create or update an occasion record (standalone or card metadata) |
@@ -295,6 +316,7 @@ writes). Approve and reject also need an owner (rule 3).
 | `DELETE /api/promotion/units/{id}?version` | Delete a unit |
 | `POST /api/promotion/units/{id}/approve` | Owner: approve (`{version, note?}`) |
 | `POST /api/promotion/units/{id}/reject` | Owner: reject (`{version, note?}`) |
+| `POST /api/promotion/units/{id}/request-changes` | Owner: request changes (`{version, body}` → `{unit}`) |
 | `POST /api/promotion/units/{id}/sync` | Record Typefully ids and status (`{typefully, status?, externalUrl?}`) |
 | `POST /api/promotion/units/copy` | Copy units to another occasion |
 | `POST /api/promotion/import` | Bulk-create occasions and units, including Typefully schedule timestamps. `dryRun` returns a row-by-row preview |

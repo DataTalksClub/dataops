@@ -3,6 +3,7 @@
  *
  *   GET    /api/promotion/plan?from&to           occasions, units, coverage gaps
  *   GET    /api/promotion/queue                  approved units not yet scheduled
+ *   GET    /api/promotion/requests               changes-requested units, oldest request first
  *   GET    /api/promotion/channels               channel vocabulary
  *   PUT    /api/promotion/occasions/{key}        create/update an occasion record
  *   DELETE /api/promotion/occasions/{key}?version
@@ -14,6 +15,7 @@
  *   DELETE /api/promotion/units/{id}?version
  *   POST   /api/promotion/units/{id}/approve     owner only {version, note?}
  *   POST   /api/promotion/units/{id}/reject      owner only {version, note?}
+ *   POST   /api/promotion/units/{id}/request-changes owner only {version, body}
  *   POST   /api/promotion/units/{id}/sync        {version?, typefully?, status?, externalUrl?}
  *   POST   /api/promotion/units/copy             {unitIds? | fromOccasion, toOccasion}
  *   POST   /api/promotion/sync                   {records: [{unitId | typefully.draftId, ...}]}
@@ -45,6 +47,7 @@ import {
   playbookRef,
   playbookStepInput,
   rejectUnit,
+  requestChanges,
   requireDate,
   syncUnit,
   unitInput,
@@ -175,6 +178,13 @@ async function route(
     const units = records.units
       .filter((unit) => unit.status === 'approved' && !unit.blockedBy)
       .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.id.localeCompare(b.id));
+    return json(200, { units });
+  }
+  if (rest === '/requests' && method === 'GET') {
+    const records = await loadPromotion(client);
+    const units = records.units
+      .filter((unit) => unit.status === 'changes-requested')
+      .sort((a, b) => String(a.changeRequest?.at).localeCompare(String(b.changeRequest?.at)) || a.id.localeCompare(b.id));
     return json(200, { units });
   }
 
@@ -309,7 +319,7 @@ async function route(
     }
     return json(results.every((result) => result.ok) ? 200 : 207, { results });
   }
-  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/sync|\/comments)?$/.exec(rest);
+  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/sync|\/comments)?$/.exec(rest);
   if (unitMatch) {
     const id = decodeURIComponent(unitMatch[1]);
     const action = unitMatch[2];
@@ -322,7 +332,7 @@ async function route(
       const payload = body();
       const unit = await requireUnit(client, id, payload.version ?? '');
       if (payload.status !== undefined) {
-        throw new PromotionError(400, 'status_not_patchable', 'Change status with approve, reject or sync');
+        throw new PromotionError(400, 'status_not_patchable', 'Change status with approve, reject, request-changes or sync');
       }
       const next = patchUnit(unit, payload, actor, now);
       const previousKeys = unitOccasions(unit);
@@ -356,13 +366,17 @@ async function route(
       }
       if (!isPromotionOwner(actor, event)) {
         return json(403, {
-          error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can approve or reject promo units.`,
+          error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can approve, reject or request changes on promo units.`,
           code: 'promotion_owner_required',
         });
       }
       const unit = await requireUnit(client, id, payload.version ?? '');
       const note = typeof payload.note === 'string' && payload.note.trim() ? payload.note.trim().slice(0, 1000) : undefined;
-      const next = action === '/approve' ? approveUnit(unit, actor, now, note) : rejectUnit(unit, actor, now, note);
+      const next = action === '/approve'
+        ? approveUnit(unit, actor, now, note)
+        : action === '/reject'
+          ? rejectUnit(unit, actor, now, note)
+          : requestChanges(unit, payload.body, actor, now, randomUUID());
       await putUnit(client, next);
       return json(200, { unit: next });
     }

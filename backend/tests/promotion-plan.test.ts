@@ -224,7 +224,7 @@ describe('Promotion plan', () => {
     const rejected = await call('POST', `/units/${template.id}/reject`, { version: scheduled.version, note: 'Wrong angle' });
     assert.equal(rejected.body.unit.status, 'rejected');
     const plan = (await call('GET', '/plan')).body;
-    assert.ok(plan.gaps.some((gap: { code: string; unitIds?: string[] }) => gap.code === 'rejected-but-scheduled' && gap.unitIds?.includes(template.id)));
+    assert.ok(plan.gaps.some((gap: { code: string; unitIds?: string[] }) => gap.code === 'withdrawn-but-scheduled' && gap.unitIds?.includes(template.id)));
   });
 
   it('copies units to another occasion keeping their offset and resetting approval', async () => {
@@ -362,5 +362,126 @@ describe('Promotion plan', () => {
     assert.equal(allComments.body.comments.length, 1);
     assert.equal(allComments.body.comments[0].unitId, unit.id);
     assert.equal(allComments.body.comments[0].comment.body, 'Make the hook shorter for X');
+  });
+
+  describe('change requests', () => {
+    const custom = async (title: string, plannedDate = addDays(today, 25)) =>
+      (await unit({ title, body: `${title} copy`, plannedDate })).body.unit as PromoUnit;
+    const request = (target: PromoUnit, body: unknown, headers?: Record<string, string>) =>
+      call('POST', `/units/${target.id}/request-changes`, { version: target.version, body }, undefined, headers);
+    const requestIds = async () => (await call('GET', '/requests')).body.units.map((item: PromoUnit) => item.id);
+
+    it('moves a draft to changes-requested, records the request and the copy it was made against', async () => {
+      const draft = await custom('Hook');
+      const notOwner = await request(draft, 'Shorter', { 'x-user-id': 'mira' });
+      assert.equal(notOwner.status, 403);
+      assert.equal(notOwner.body.code, 'promotion_owner_required');
+      assert.equal((await request(draft, '   ')).status, 400);
+      assert.equal((await call('POST', `/units/${draft.id}/request-changes`, { body: 'x' })).status, 400, 'version is required');
+
+      const res = await request(draft, 'Cut the hook to nine words');
+      assert.equal(res.status, 200);
+      const requested = res.body.unit as PromoUnit;
+      assert.equal(requested.status, 'changes-requested');
+      assert.equal(requested.version, draft.version + 1);
+      assert.equal(requested.changeRequest?.body, 'Cut the hook to nine words');
+      assert.ok(requested.changeRequest?.at);
+      assert.deepEqual(requested.changeRequest?.previous, { title: 'Hook', body: 'Hook copy' });
+      assert.equal(requested.changeRequest?.revisedAt, undefined);
+      const [comment] = requested.comments || [];
+      assert.equal(comment.kind, 'change-request');
+      assert.equal(comment.body, 'Cut the hook to nine words');
+      assert.ok((await requestIds()).includes(draft.id));
+      assert.equal((await request(requested, 'Again')).status, 409, 'not from changes-requested itself');
+    });
+
+    it('refuses to schedule a changes-requested unit and keeps it out of the queue', async () => {
+      const requested = (await request(await custom('Gate'), 'Fix the date')).body.unit as PromoUnit;
+      const refused = await call('POST', `/units/${requested.id}/sync`, { status: 'scheduled', typefully: { draftId: 'tf-cr-1' } });
+      assert.equal(refused.status, 409);
+      assert.equal(refused.body.code, 'not_approved');
+      assert.ok(!(await call('GET', '/queue')).body.units.some((item: PromoUnit) => item.id === requested.id));
+    });
+
+    it('a revision of the copy goes back to draft stamped as revised; re-timing does not', async () => {
+      const requested = (await request(await custom('Revise me'), 'New angle')).body.unit as PromoUnit;
+      const retimed = (await call('PATCH', `/units/${requested.id}`, { version: requested.version, plannedTime: '10:00', notes: 'n' })).body.unit as PromoUnit;
+      assert.equal(retimed.status, 'changes-requested');
+      assert.equal(retimed.changeRequest?.revisedAt, undefined);
+      const revised = await call('PATCH', `/units/${requested.id}`, { version: retimed.version, body: 'A new angle' }, undefined, { 'x-user-id': 'mira' });
+      assert.equal(revised.status, 200);
+      assert.equal(revised.body.unit.status, 'draft');
+      assert.ok(revised.body.unit.changeRequest.revisedAt);
+      assert.equal(revised.body.unit.changeRequest.revisedBy, 'mira');
+      assert.equal(revised.body.unit.changeRequest.body, 'New angle');
+      assert.deepEqual(revised.body.unit.changeRequest.previous, { title: 'Revise me', body: 'Revise me copy' });
+      assert.ok(!(await requestIds()).includes(requested.id), 'a revised unit leaves the to-do list');
+
+      // A new request on the revision replaces the old one, against the current copy.
+      const again = await request(revised.body.unit, 'Still too long');
+      assert.equal(again.status, 200);
+      assert.equal(again.body.unit.changeRequest.body, 'Still too long');
+      assert.equal(again.body.unit.changeRequest.revisedAt, undefined);
+      assert.deepEqual(again.body.unit.changeRequest.previous, { title: 'Revise me', body: 'A new angle' });
+      assert.equal(again.body.unit.comments.filter((item: { kind?: string }) => item.kind === 'change-request').length, 2);
+    });
+
+    it('approve is allowed straight from changes-requested and clears the request; so does reject', async () => {
+      const requested = (await request(await custom('Approve me'), 'Tweak')).body.unit as PromoUnit;
+      const approved = await call('POST', `/units/${requested.id}/approve`, { version: requested.version });
+      assert.equal(approved.status, 200);
+      assert.equal(approved.body.unit.status, 'approved');
+      assert.equal(approved.body.unit.changeRequest, undefined);
+      assert.equal(approved.body.unit.comments.length, 1, 'the thread keeps the request');
+
+      const other = (await request(await custom('Reject me'), 'Tweak')).body.unit as PromoUnit;
+      const rejected = await call('POST', `/units/${other.id}/reject`, { version: other.version });
+      assert.equal(rejected.body.unit.status, 'rejected');
+      assert.equal(rejected.body.unit.changeRequest, undefined);
+      assert.equal((await request(rejected.body.unit, 'Revive')).status, 409, 'not from rejected');
+    });
+
+    it('withdraws approval from approved and scheduled units and flags a live schedule', async () => {
+      const draft = await custom('Approved first');
+      const approved = (await call('POST', `/units/${draft.id}/approve`, { version: draft.version })).body.unit as PromoUnit;
+      const fromApproved = (await request(approved, 'Change the CTA')).body.unit as PromoUnit;
+      assert.equal(fromApproved.status, 'changes-requested');
+      assert.equal(fromApproved.approval, undefined);
+
+      const template = (await unit({ origin: { type: 'template', ref: 'playbook:x#cr' } })).body.unit as PromoUnit;
+      const scheduled = (await call('POST', `/units/${template.id}/sync`, {
+        status: 'scheduled', typefully: { draftId: 'tf-cr-2', scheduledAt: '2030-01-01T00:00:00Z' },
+      })).body.unit as PromoUnit;
+      const fromScheduled = (await request(scheduled, 'Wrong link')).body.unit as PromoUnit;
+      assert.equal(fromScheduled.status, 'changes-requested');
+      assert.equal(fromScheduled.approval, undefined);
+      assert.deepEqual(fromScheduled.changeRequest?.previous, { title: 'Announcement' });
+      const plan = (await call('GET', '/plan')).body;
+      assert.ok(plan.gaps.some((gap: { code: string; unitIds?: string[] }) => gap.code === 'withdrawn-but-scheduled' && gap.unitIds?.includes(template.id)));
+      assert.ok(plan.totals['changes-requested'] >= 1);
+
+      const published = (await call('POST', `/units/${draft.id}/sync`, { status: 'published', externalUrl: 'https://x.com/p/cr' })).body.unit as PromoUnit;
+      assert.equal(published.publishedWithoutApproval, true);
+      assert.equal((await request(published, 'Too late')).status, 409, 'not from published');
+    });
+
+    it('lists open requests oldest first', async () => {
+      const first = (await request(await custom('First request'), 'One')).body.unit as PromoUnit;
+      const second = (await request(await custom('Second request'), 'Two')).body.unit as PromoUnit;
+      const res = await call('GET', '/requests');
+      assert.equal(res.status, 200);
+      const units = res.body.units as PromoUnit[];
+      assert.ok(units.every((item) => item.status === 'changes-requested'));
+      const ats = units.map((item) => item.changeRequest!.at);
+      assert.deepEqual(ats, [...ats].sort());
+      assert.ok(units.findIndex((item) => item.id === first.id) < units.findIndex((item) => item.id === second.id));
+    });
+  });
+
+  it('gaps a changes-requested unit that Typefully still holds, like a rejected one', () => {
+    const occasion = { date: addDays(today, 30), promotion: 'required' as const };
+    const held = { id: 'u-held', status: 'changes-requested', plannedDate: addDays(today, 10), typefully: { scheduledAt: '2030-01-01T00:00:00Z', syncedAt: today } } as PromoUnit;
+    assert.deepEqual(coverageGaps(occasion, [held], today).map((gap) => gap.code), ['withdrawn-but-scheduled']);
+    assert.deepEqual(coverageGaps(occasion, [{ ...held, status: 'approved' }], today), []);
   });
 });

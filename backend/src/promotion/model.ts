@@ -29,7 +29,7 @@ export const PROMO_CHANNELS = [
 export type PromoChannel = (typeof PROMO_CHANNELS)[number]['id'];
 const CHANNEL_IDS = new Set<string>(PROMO_CHANNELS.map((channel) => channel.id));
 
-export const UNIT_STATUSES = ['draft', 'approved', 'rejected', 'scheduled', 'published'] as const;
+export const UNIT_STATUSES = ['draft', 'changes-requested', 'approved', 'rejected', 'scheduled', 'published'] as const;
 export type UnitStatus = (typeof UNIT_STATUSES)[number];
 
 export const ORIGIN_TYPES = ['template', 'copy-bank', 'custom'] as const;
@@ -79,6 +79,22 @@ export interface PromoComment {
   by: string;
   at: string;
   body: string;
+  /** Set on the thread entry an owner's change request leaves behind. */
+  kind?: 'change-request';
+}
+
+/**
+ * An owner's open request for new copy. `previous` is the copy the request
+ * was made against, so the revision can be diffed; `revisedAt`/`revisedBy`
+ * are stamped when the copy changes and the unit goes back to draft.
+ */
+export interface PromoChangeRequest {
+  by: string;
+  at: string;
+  body: string;
+  previous: { title: string; body?: string };
+  revisedAt?: string;
+  revisedBy?: string;
 }
 
 export interface PromoUnit {
@@ -94,6 +110,7 @@ export interface PromoUnit {
   origin: PromoOrigin;
   approval?: PromoApproval;
   rejection?: { by: string; at: string; note?: string };
+  changeRequest?: PromoChangeRequest;
   publishedWithoutApproval?: boolean;
   typefully?: PromoTypefully;
   externalUrl?: string;
@@ -340,7 +357,12 @@ export function patchUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string
   } else if (copyChanged) {
     next.origin = { type: 'custom' };
   }
-  if ((copyChanged || body.origin !== undefined) && (unit.status === 'approved' || unit.status === 'draft')) {
+  if (copyChanged && unit.status === 'changes-requested') {
+    // The revision the owner asked for: back to draft for him to look at again.
+    next.status = 'draft';
+    delete next.approval;
+    next.changeRequest = { ...unit.changeRequest!, revisedAt: now, revisedBy: actor.id || 'system' };
+  } else if ((copyChanged || body.origin !== undefined) && (unit.status === 'approved' || unit.status === 'draft')) {
     if (isAutoApproved(next.origin)) {
       next.status = 'approved';
       next.approval = { mode: 'auto', by: actor.id || 'system', at: now };
@@ -357,11 +379,16 @@ function touch(unit: PromoUnit, actor: Actor, now: string): PromoUnit {
 }
 
 export function approveUnit(unit: PromoUnit, actor: Actor, now: string, note?: string): PromoUnit {
-  if (unit.status !== 'draft' && unit.status !== 'rejected') {
-    throw new PromotionError(409, 'not_awaiting_approval', `This unit is ${unit.status}; only a draft or rejected unit can be approved`);
+  if (unit.status !== 'draft' && unit.status !== 'rejected' && unit.status !== 'changes-requested') {
+    throw new PromotionError(
+      409,
+      'not_awaiting_approval',
+      `This unit is ${unit.status}; only a draft, changes-requested or rejected unit can be approved`,
+    );
   }
   const next: PromoUnit = { ...unit, status: 'approved', approval: { mode: 'manual', by: actor.id, at: now, ...(note ? { note } : {}) } };
   delete next.rejection;
+  delete next.changeRequest;
   return touch(next, actor, now);
 }
 
@@ -370,6 +397,42 @@ export function rejectUnit(unit: PromoUnit, actor: Actor, now: string, note?: st
     throw new PromotionError(409, 'cannot_reject', `This unit is already ${unit.status}`);
   }
   const next: PromoUnit = { ...unit, status: 'rejected', rejection: { by: actor.id, at: now, ...(note ? { note } : {}) } };
+  delete next.approval;
+  delete next.changeRequest;
+  return touch(next, actor, now);
+}
+
+const REQUESTABLE: UnitStatus[] = ['draft', 'approved', 'scheduled'];
+
+/**
+ * An owner asks for new copy. The unit leaves the approval feed for Mira's
+ * to-do list (`changes-requested`), any approval is withdrawn, and the request
+ * replaces an earlier one with the current copy as `previous`. The text is
+ * also left on the thread so the history survives the request being cleared.
+ */
+export function requestChanges(
+  unit: PromoUnit,
+  rawBody: unknown,
+  actor: Actor,
+  now: string,
+  commentId: string,
+): PromoUnit {
+  if (!REQUESTABLE.includes(unit.status)) {
+    throw new PromotionError(
+      409,
+      'cannot_request_changes',
+      `This unit is ${unit.status}; changes can be requested on a draft, approved or scheduled unit`,
+    );
+  }
+  const body = text(rawBody, 'body', 5000);
+  if (!body) throw bad('body is required: say what should change');
+  const by = actor.id || 'system';
+  const next: PromoUnit = {
+    ...unit,
+    status: 'changes-requested',
+    changeRequest: { by, at: now, body, previous: strip({ title: unit.title, body: unit.body }) },
+    comments: [...(unit.comments || []), { id: commentId, by, at: now, body, kind: 'change-request' }],
+  };
   delete next.approval;
   return touch(next, actor, now);
 }
@@ -437,7 +500,8 @@ export function syncUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string)
 export function importedUnit(id: string, input: UnitDraftInput, raw: Dict, actor: Actor, now: string): PromoUnit {
   const unit = newUnit(id, input, actor, now);
   const status = raw.status === undefined ? unit.status : raw.status;
-  if (!UNIT_STATUSES.includes(status as UnitStatus)) throw bad(`status must be one of: ${UNIT_STATUSES.join(', ')}`);
+  const importable: readonly UnitStatus[] = UNIT_STATUSES.filter((value) => value !== 'changes-requested');
+  if (!importable.includes(status as UnitStatus)) throw bad(`status must be one of: ${importable.join(', ')}`);
   if (status === 'draft') {
     delete unit.approval;
   } else if (status === 'rejected') {
@@ -565,7 +629,7 @@ export function copyInput(unit: PromoUnit, toKey: string, fromDate: string | nul
 }
 
 export interface CoverageGap {
-  code: 'no-plan' | 'late-start' | 'awaiting-approval' | 'rejected-but-scheduled';
+  code: 'no-plan' | 'late-start' | 'awaiting-approval' | 'withdrawn-but-scheduled';
   severity: 'danger' | 'warning';
   message: string;
   unitIds?: string[];
@@ -582,12 +646,14 @@ export function coverageGaps(
 ): CoverageGap[] {
   const gaps: CoverageGap[] = [];
   const live = units.filter((unit) => unit.status !== 'rejected');
-  const zombies = units.filter((unit) => unit.status === 'rejected' && unit.typefully?.scheduledAt && !unit.typefully.publishedAt);
+  const zombies = units.filter(
+    (unit) => (unit.status === 'rejected' || unit.status === 'changes-requested') && unit.typefully?.scheduledAt && !unit.typefully.publishedAt,
+  );
   if (zombies.length) {
     gaps.push({
-      code: 'rejected-but-scheduled',
+      code: 'withdrawn-but-scheduled',
       severity: 'danger',
-      message: `${zombies.length} rejected unit${zombies.length === 1 ? ' is' : 's are'} still scheduled in Typefully`,
+      message: `${zombies.length} rejected or changes-requested unit${zombies.length === 1 ? ' is' : 's are'} still scheduled in Typefully`,
       unitIds: zombies.map((unit) => unit.id),
     });
   }
