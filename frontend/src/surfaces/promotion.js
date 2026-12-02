@@ -33,8 +33,14 @@ export function isReadyForApproval(unit) {
   return unit?.status === "draft" && !unit?.blockedBy && hasUnitCopy(unit);
 }
 
-export function promotionGapCount(plan) {
-  return (plan?.gaps || []).filter((gap) => gap.severity === "danger").length;
+// The nav badge counts posts waiting on Alexey (ready drafts with copy), not
+// coverage gaps: gaps are Mira's work and show inside the page.
+export function promotionReviewCount(plan) {
+  const ids = new Set();
+  for (const occasion of plan?.occasions || []) {
+    for (const unit of occasion.units || []) if (isReadyForApproval(unit)) ids.add(unit.id);
+  }
+  return ids.size;
 }
 
 export function createPromotionSurface(context) {
@@ -59,10 +65,10 @@ export function createPromotionSurface(context) {
   function syncBadge() {
     const badge = documentRef.querySelector("#promotion-nav-count");
     if (!badge) return;
-    const count = promotionGapCount(plan);
+    const count = promotionReviewCount(plan);
     badge.hidden = count === 0;
     badge.textContent = count ? String(count) : "";
-    if (count) badge.setAttribute("aria-label", `${count} content queue coverage gaps`);
+    if (count) badge.setAttribute("aria-label", `${count} posts waiting for approval`);
     else badge.removeAttribute("aria-label");
   }
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createPromotionSurface, hasUnitCopy, isReadyForApproval } from "../src/surfaces/promotion.js";
+import { createPromotionSurface, hasUnitCopy, isReadyForApproval, promotionReviewCount } from "../src/surfaces/promotion.js";
 
 test("isReadyForApproval excludes blocked units and units without copy", () => {
   assert.equal(isReadyForApproval({ status: "draft", body: "Hello world" }), true);
@@ -265,4 +265,17 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
   const occCards = root.querySelectorAll(".promo-unit");
   assert.equal(occCards.length, 2);
   assert.match(occCards[1].querySelector(".promo-unit__empty").textContent, /No text yet/);
+});
+
+test("nav badge counts ready drafts once each, not coverage gaps", () => {
+  const ready = { id: "a", status: "draft", body: "Copy" };
+  const plan = {
+    gaps: [{ severity: "danger" }, { severity: "danger" }],
+    occasions: [
+      { units: [ready, { id: "b", status: "draft" }, { id: "c", status: "approved", body: "x" }] },
+      { units: [ready, { id: "d", status: "draft", body: "y", blockedBy: "Orin" }] },
+    ],
+  };
+  assert.equal(promotionReviewCount(plan), 1);
+  assert.equal(promotionReviewCount(null), 0);
 });

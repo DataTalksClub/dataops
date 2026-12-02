@@ -933,8 +933,8 @@ initializeAppShell({
 // The inbox badge carries the persistent unprocessed count, so it refreshes
 // once at startup even when the operator never opens the inbox.
 inboxSurface.refreshInboxBadge();
-// The promotion badge counts coverage gaps (an event with no plan, or a plan
-// starting under 10 days out), so they show before anyone opens the section.
+// The Content queue badge counts posts waiting for Alexey's approval, so they
+// show before anyone opens the section.
 promotionSurface.refreshPromotionBadge();
 
 // Refresh "Saved · 2 min ago" every minute so the relative time stays current.
