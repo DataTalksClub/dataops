@@ -189,7 +189,7 @@ export function createPromotionSurface(context) {
     if (unit.copiedFrom) meta.append(el(documentRef, "span", "", "copied"));
     what.append(meta);
     if (unit.blockedBy) what.append(badge(`Blocked: ${unit.blockedBy}`, "warning"));
-    if (unit.notes) what.append(el(documentRef, "p", "promo-unit__meta dk-muted", unit.notes));
+    if (unit.notes) what.append(el(documentRef, "p", "promo-unit__notes dk-muted", unit.notes));
     row.append(what);
     const status = el(documentRef, "td", "promo-unit__status");
     status.append(badge(STATUS_LABEL[unit.status] || unit.status, STATUS_TONE[unit.status]));
