@@ -80,7 +80,7 @@ describe("canonical workspace routing", () => {
       "/plans/:planId",
       "/plans/:planId/goals/:goalRef",
       "/metrics",
-      "/content",
+      "/promotion",
       "/processes",
       "/admin",
       "/users",
@@ -297,11 +297,11 @@ describe("canonical workspace routing", () => {
     assert.equal(workspacePath("tasks", "templates"), "/templates");
     assert.equal(workspacePath("tasks", "recurring"), "/recurring");
     assert.equal(WORKSPACE_PATH_BY_VIEW.plans, "/plans");
-    assert.equal(WORKSPACE_PATH_BY_VIEW.content, "/content");
+    assert.equal(WORKSPACE_PATH_BY_VIEW.promotion, "/promotion");
     assert.equal(WORKSPACE_PATH_BY_VIEW.metrics, "/metrics");
-    assert.equal(workspacePath("content"), "/content");
+    assert.equal(workspacePath("promotion"), "/promotion");
     assert.equal(WORKSPACE_PATH_BY_VIEW.marketing, undefined);
-    assert.equal(WORKSPACE_PATH_BY_VIEW.promotion, undefined);
+    assert.equal(WORKSPACE_PATH_BY_VIEW.content, undefined);
     assert.equal(tasksSectionTitle("workflows"), "Cards");
     assert.equal(tasksSectionTitle("templates"), "Templates");
     assert.equal(tasksSectionTitle("recurring"), "Recurring");

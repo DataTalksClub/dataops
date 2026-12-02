@@ -1,18 +1,18 @@
-// Content queue at /content (docs/promotion-redesign.md):
-// Two tabs, each its own address. Schedule (/content) plots posts by day with
+// Promotion at /promotion (docs/promotion-redesign.md):
+// Two tabs, each its own address. Schedule (/promotion) plots posts by day with
 // campaigns as milestones, as an Agenda (default) or a Month navigator
 // (?view=month); strips at the top point at the review feed and at campaigns
-// with no posts. Review (/content?view=review) lists revised drafts, new ready
+// with no posts. Review (/promotion?view=review) lists revised drafts, new ready
 // drafts, and the units waiting on Mira after a change request (see
 // reviewSections). Expanded posts and the review feed use the same unit card
 // (promotion-unit-card.js): post preview in the main column; status, actions,
 // notes and comments in a rail.
 //
 // One `view` param picks the page: none = Schedule as an agenda, "month" =
-// Schedule as Month, "review" = Review. URL state on /content: ?campaign=<key>
+// Schedule as Month, "review" = Review. URL state on /promotion: ?campaign=<key>
 // expands that milestone;
 // ?day=YYYY-MM-DD[&unit=<id>] scrolls to that day and expands the post;
-// ?view=month shows Month (/content/review cannot be used: the backend
+// ?view=month shows Month (/promotion/review cannot be used: the backend
 // serves knowledge files under /content/).
 import { createPageHeader } from "./operations-overview.js";
 import {
@@ -94,7 +94,7 @@ export function createPromotionSurface(context) {
     });
 
   function syncBadge() {
-    const badge = documentRef.querySelector("#content-nav-count");
+    const badge = documentRef.querySelector("#promotion-nav-count");
     if (!badge) return;
     const count = promotionReviewCount(plan);
     badge.hidden = count === 0;
@@ -111,7 +111,7 @@ export function createPromotionSurface(context) {
         plan = await api("/plan");
         error = "";
       } catch (caught) {
-        error = caught?.message || "Content queue is unavailable";
+        error = caught?.message || "Promotion is unavailable";
       } finally {
         inflight = null;
         syncBadge();
@@ -231,7 +231,7 @@ export function createPromotionSurface(context) {
       const target = select.value;
       const payload = { unitIds: units.map((unit) => unit.id), toOccasion: target };
       void act(() => api("/units/copy", { method: "POST", body: JSON.stringify(payload) }), `Copied ${units.length} unit${units.length === 1 ? "" : "s"}`).then(() => {
-        navigateCanonicalWorkspace("/content", { campaign: target });
+        navigateCanonicalWorkspace("/promotion", { campaign: target });
       });
     });
     foot.append(cancel, submit);
@@ -251,7 +251,7 @@ export function createPromotionSurface(context) {
     submitComment,
     openCopyDialog,
     navigateToCampaign(key) {
-      navigateCanonicalWorkspace("/content", { campaign: key });
+      navigateCanonicalWorkspace("/promotion", { campaign: key });
     },
     notify(message) {
       notice = message;
@@ -310,12 +310,12 @@ export function createPromotionSurface(context) {
   function toolbar(channels, reviewCount) {
     const bar = el(documentRef, "div", "dk-toolbar promo-toolbar");
 
-    // Each tab has its own address: /content and /content?view=review.
+    // Each tab has its own address: /promotion and /promotion?view=review.
     const tabs = el(documentRef, "nav", "dk-tabs");
-    tabs.setAttribute("aria-label", "Content queue views");
-    const scheduleTab = routeLink("dk-tab", "/content", "/content");
+    tabs.setAttribute("aria-label", "Promotion views");
+    const scheduleTab = routeLink("dk-tab", "/promotion", "/promotion");
     scheduleTab.textContent = "Schedule";
-    const reviewTab = routeLink("dk-tab", "/content?view=review", "/content", { view: "review" });
+    const reviewTab = routeLink("dk-tab", "/promotion?view=review", "/promotion", { view: "review" });
     reviewTab.append(documentRef.createTextNode("Review "), el(documentRef, "span", "dk-count", String(reviewCount)));
     (activeView === "review" ? reviewTab : scheduleTab).setAttribute("aria-current", "page");
     tabs.append(scheduleTab, reviewTab);
@@ -324,10 +324,10 @@ export function createPromotionSurface(context) {
     if (activeView === "schedule") {
       const modes = el(documentRef, "nav", "dk-tabs dk-tabs--sm promo-modes");
       modes.setAttribute("aria-label", "Schedule layout");
-      const agendaLink = routeLink("dk-tab", "/content", "/content");
+      const agendaLink = routeLink("dk-tab", "/promotion", "/promotion");
       agendaLink.textContent = "Agenda";
       agendaLink.dataset.mode = "agenda";
-      const monthLink = routeLink("dk-tab", "/content?view=month", "/content", { view: "month" });
+      const monthLink = routeLink("dk-tab", "/promotion?view=month", "/promotion", { view: "month" });
       monthLink.textContent = "Month";
       monthLink.dataset.mode = "month";
       (scheduleMode === "month" ? monthLink : agendaLink).setAttribute("aria-current", "true");
@@ -357,7 +357,7 @@ export function createPromotionSurface(context) {
   function strips(reviewCount, noPostsCount, notNeededCount) {
     const row = el(documentRef, "div", "dk-cluster promo-strips");
     if (reviewCount) {
-      const review = routeLink("promo-strip", "/content?view=review", "/content", { view: "review" });
+      const review = routeLink("promo-strip", "/promotion?view=review", "/promotion", { view: "review" });
       review.dataset.strip = "review";
       review.textContent = `${reviewCount} to review →`;
       row.append(review);
@@ -382,7 +382,7 @@ export function createPromotionSurface(context) {
       gaps.addEventListener("click", () => {
         gapFilter = NO_POSTS_GAP;
         // The filter narrows the agenda; from Month, go there first.
-        if (scheduleMode === "month") navigateCanonicalWorkspace("/content");
+        if (scheduleMode === "month") navigateCanonicalWorkspace("/promotion");
         else paint();
       });
       row.append(gaps);
@@ -439,8 +439,8 @@ export function createPromotionSurface(context) {
       const source = monthPlan?.month === month ? monthPlan.plan : plan;
       return createMonthView(documentRef, {
         month: buildMonth(source, month, { channel: channelFilter, showNotNeeded }),
-        onSelectDay: (date) => navigateCanonicalWorkspace("/content", { day: date }),
-        onSelectUnit: (unitId, date) => navigateCanonicalWorkspace("/content", { day: date, unit: unitId }),
+        onSelectDay: (date) => navigateCanonicalWorkspace("/promotion", { day: date }),
+        onSelectUnit: (unitId, date) => navigateCanonicalWorkspace("/promotion", { day: date, unit: unitId }),
         onMonthChange: (value) => void changeMonth(value),
       });
     }
@@ -553,9 +553,9 @@ export function createPromotionSurface(context) {
 
   async function renderPromotionSurface() {
     documentList.replaceChildren();
-    setRouteTitle("Content queue");
+    setRouteTitle("Promotion");
     const surface = el(documentRef, "section", "dk-stack promotion-surface");
-    surface.append(createPageHeader({ title: "Content queue", documentRef }));
+    surface.append(createPageHeader({ title: "Promotion", documentRef }));
     const status = el(documentRef, "p", "dk-toast promo-status");
     status.dataset.promoStatus = "";
     status.setAttribute("role", "status");

@@ -9,23 +9,23 @@ Status: design, 2026-12-02. Intake `ba3ffe5a` (Alexey & Mira).
 
 ## Information Architecture
 
-The Content queue lives at `/content` (Marketing nav, badge = posts waiting on Alexey). Two tabs, rendered as links in a `.dk-tabs` so each is deep-linkable and the back button works:
+Promotion lives at `/promotion` (Marketing nav, badge = posts waiting on Alexey). Two tabs, rendered as links in a `.dk-tabs` so each is deep-linkable and the back button works:
 
-1. **Schedule** (`/content`, the start page): posts plotted by day, campaigns as milestones.
-2. **Review (N)** (`/content?view=review`): the approval feed. Not `/content/review`: the backend serves knowledge files under `/content/<path>`. N counts revised drafts plus new ready drafts.
+1. **Schedule** (`/promotion`, the start page): posts plotted by day, campaigns as milestones.
+2. **Review (N)** (`/promotion?view=review`): the approval feed. Not `/promotion/review`: the backend serves knowledge files under `/content/<path>`. N counts revised drafts plus new ready drafts.
 
 The toolbar holds the tabs, the Schedule's `[ Agenda | Month ]` switch (Schedule only), and the **Channel** select. There is no Status select, no "Ready with text only" or "Only campaigns with gaps" checkbox, no page subtitle, and no "Upcoming · N / Recent · N" headers: status shows on every row, and gaps are one strip.
 
 ### Schedule
 
 - **Strips** above the agenda, one line:
-  - "N to review →" links to `/content?view=review` (hidden at 0).
+  - "N to review →" links to `/promotion?view=review` (hidden at 0).
   - "N campaigns have no posts" (campaigns from today on with the `no-posts` gap) filters the agenda to those milestones (`buildAgenda` `gapsOnly: "no-posts"`) and turns into a removable "Campaigns with no posts ×" chip. From Month it switches to the agenda first.
   - "Show campaigns without promotion (N)" toggles the not-needed campaigns, hidden by default.
 - **Agenda** (default, `frontend/src/surfaces/promotion-agenda.js`): one timeline from today; an "Earlier" button reveals the past 14 days. Each day has one header, week dividers, its campaign milestones, then its posts by time ("any time" first), capped at 8 rows with "Show N more". A post row expands in place into the unit card (`createUnitCardRenderer`); a milestone expands into its gaps, Open Card, Copy all, and its full run of posts (rejected ones struck through). Campaigns without a date sit in a "No date" group at the end.
 - **Month** (`?view=month`, `frontend/src/surfaces/promotion-month.js`): a Monday-start grid with up to 3 post chips per day plus "+N" and a flag per campaign date; on phones, day numbers with a post count and a milestone dot. It holds no cards. Paging refetches `GET /api/promotion/plan?from&to` for the grid's first and last day. Clicking a day opens the agenda at `?day=YYYY-MM-DD`; clicking a chip opens `?day=YYYY-MM-DD&unit=<id>` with that post expanded.
 
-### URL state on `/content`
+### URL state on `/promotion`
 
 One `view` param picks what the page shows: none is Schedule as an agenda, `month` is Schedule as Month, `review` is the Review tab. Review and Month never apply at once, so one param is enough.
 
@@ -37,7 +37,7 @@ One `view` param picks what the page shows: none is Schedule as an agenda, `mont
 | `view=month` | Shows Month. Ignored when `campaign` or `day` is set: those land on the agenda. |
 | `view=review` | Shows the Review tab. |
 
-The old `?occasion=` parameter is gone, with no alias. The unit card's campaign links ("Hireable With AI · Sat 5 Dec", "Also for: …") point at `/content?campaign=<key>`.
+The old `?occasion=` parameter is gone, with no alias. The unit card's campaign links ("Hireable With AI · Sat 5 Dec", "Also for: …") point at `/promotion?campaign=<key>`.
 
 ### Review
 
@@ -48,7 +48,7 @@ Unchanged: **Revised** (copy changed after a change request, with the request qu
 ### Schedule, agenda (desktop)
 
 ```
-Content queue
+Promotion
 [ Schedule | Review 5 ]   [ Agenda | Month ]   [ Channel v ]
 5 to review →   3 campaigns have no posts   [ ] Show campaigns without promotion (14)
 [ Earlier ]
@@ -68,7 +68,7 @@ MON 7 DEC · IN 5 DAYS ------------------------------------------------
 
 ```
 +-------------------------------------------------------------------+
-| Content queue                                                     |
+| Promotion                                                         |
 +-------------------------------------------------------------------+
 | [ Schedule | Review 5 ]   [ Channel v ]                           |
 +-------------------------------------------------------------------+
@@ -98,7 +98,7 @@ the preview (separated by a `border-top`).
 Main column:
 
 1. **Internal title**: unit title as a small muted `h3.promo-unit__title` (`--dk-text-sm`, `--dk-text-muted`). It is never published, so it stays quiet. For email channels the preview shows the title as the subject and the label becomes `dk-visually-hidden`.
-2. **Post preview** (`createPostPreview` from `promotion-preview.js`, root `.promo-preview`, containing exactly one `.promo-unit__copy`): the channel-shaped rendering of `unit.body`, never truncated.
+2. **Post preview** (`createPostPreview` from `promotion-preview.js`, root `.promo-preview`): the channel-shaped rendering of `unit.body`, never truncated.
    - When `unit.body` is empty/missing: calm muted box (`dk-card--muted .promo-unit__empty`) reading `"No text yet — waiting for copy."`
    - While editing, the inline Edit form (title input + `<textarea class="dk-textarea">` + Save/Cancel) replaces the preview.
 

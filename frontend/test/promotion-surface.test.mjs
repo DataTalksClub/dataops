@@ -158,7 +158,7 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
     ],
   };
 
-  let activeRoute = { path: "/content", params: new URLSearchParams({ view: "review" }) };
+  let activeRoute = { path: "/promotion", params: new URLSearchParams({ view: "review" }) };
   const navigations = [];
   const surface = createPromotionSurface({
     documentList: root,
@@ -265,15 +265,15 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
   assert.equal(commentReq.method, "POST");
   assert.equal(commentReq.body.body, "Looks good after edit");
 
-  // The tabs are links: /content is Schedule, /content?view=review is Review.
+  // The tabs are links: /promotion is Schedule, /promotion?view=review is Review.
   const tabs = root.querySelectorAll(".dk-tab");
   assert.equal(tabs[0].textContent, "Schedule");
-  assert.equal(tabs[0].href, "/content");
-  assert.equal(tabs[1].href, "/content?view=review");
+  assert.equal(tabs[0].href, "/promotion");
+  assert.equal(tabs[1].href, "/promotion?view=review");
   assert.equal(tabs[1].getAttribute("aria-current"), "page");
   assert.equal(tabs[0].getAttribute("aria-current"), null);
   tabs[0].dispatch("click");
-  assert.deepEqual(navigations, ["/content"]);
+  assert.deepEqual(navigations, ["/promotion"]);
   await surface.renderPromotionSurface();
   // Schedule is the agenda; a post row expands into the full unit card.
   assert.ok(root.querySelector(".promo-agenda"));
@@ -341,7 +341,7 @@ test("Needs approval lists Revised, New drafts, then a collapsed Waiting on Mira
   const surface = createPromotionSurface({
     documentList: root,
     documentRef: doc,
-    getActiveWorkspaceRoute: () => ({ path: "/content", params: new URLSearchParams({ view: "review" }) }),
+    getActiveWorkspaceRoute: () => ({ path: "/promotion", params: new URLSearchParams({ view: "review" }) }),
     navigateCanonicalWorkspace: () => {},
     setRouteTitle: () => {},
     workApiUrl: (p) => p,
@@ -466,16 +466,16 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 const milestoneKeys = (root) => root.querySelectorAll(".promo-milestone").map((node) => node.dataset.occasionKey);
 
 test("Schedule: Schedule | Review tabs, Agenda | Month, only the Channel filter, no subtitle or Upcoming/Recent headers", async () => {
-  const { root, surface } = mountSchedule("/content");
+  const { root, surface } = mountSchedule("/promotion");
   await surface.renderPromotionSurface();
 
   const tabs = root.querySelector("nav").querySelectorAll(".dk-tab");
-  assert.deepEqual(tabs.map((tab) => tab.href), ["/content", "/content?view=review"]);
+  assert.deepEqual(tabs.map((tab) => tab.href), ["/promotion", "/promotion?view=review"]);
   assert.equal(tabs[0].getAttribute("aria-current"), "page");
   assert.equal(tabs[1].textContent, "Review 1");
 
   const modes = root.querySelector(".promo-modes").querySelectorAll(".dk-tab");
-  assert.deepEqual(modes.map((mode) => [mode.textContent, mode.href]), [["Agenda", "/content"], ["Month", "/content?view=month"]]);
+  assert.deepEqual(modes.map((mode) => [mode.textContent, mode.href]), [["Agenda", "/promotion"], ["Month", "/promotion?view=month"]]);
   assert.equal(modes[0].getAttribute("aria-pressed"), "true");
 
   const selects = root.querySelectorAll("select");
@@ -496,14 +496,14 @@ test("Schedule: Schedule | Review tabs, Agenda | Month, only the Channel filter,
 });
 
 test("Schedule strips: to review links to Review, no posts filters with a removable chip, and the not-needed toggle", async () => {
-  const { root, surface, navigations } = mountSchedule("/content");
+  const { root, surface, navigations } = mountSchedule("/promotion");
   await surface.renderPromotionSurface();
 
   const review = root.querySelector("[data-strip=\"review\"]");
   assert.equal(review.textContent, "1 to review →");
-  assert.equal(review.href, "/content?view=review");
+  assert.equal(review.href, "/promotion?view=review");
   review.dispatch("click");
-  assert.deepEqual(navigations.at(-1), { path: "/content", params: { view: "review" } });
+  assert.deepEqual(navigations.at(-1), { path: "/promotion", params: { view: "review" } });
   await surface.renderPromotionSurface();
   assert.equal(root.querySelector(".promo-strips"), null);
   assert.equal(root.querySelector(".promo-modes"), null);
@@ -530,7 +530,7 @@ test("Schedule strips: to review links to Review, no posts filters with a remova
 });
 
 test("Month: ?view=month selects it, paging refetches /plan?from&to, and a chip opens the agenda at that day with the unit expanded", async () => {
-  const { root, surface, requests, navigations, scrolled } = mountSchedule("/content", { view: "month" });
+  const { root, surface, requests, navigations, scrolled } = mountSchedule("/promotion", { view: "month" });
   await surface.renderPromotionSurface();
   assert.equal(root.querySelector(".promo-agenda"), null);
   assert.equal(root.querySelector(".promo-month").dataset.month, "2026-12");
@@ -547,10 +547,10 @@ test("Month: ?view=month selects it, paging refetches /plan?from&to, and a chip 
   assert.equal(root.querySelector(".promo-month").dataset.month, "2026-12");
 
   root.querySelector("[data-date=\"2026-12-07\"]").dispatch("click");
-  assert.deepEqual(navigations.at(-1), { path: "/content", params: { day: "2026-12-07" } });
+  assert.deepEqual(navigations.at(-1), { path: "/promotion", params: { day: "2026-12-07" } });
 
   root.querySelector(".promo-month").querySelector("[data-unit-id=\"u1\"]").dispatch("click");
-  assert.deepEqual(navigations.at(-1), { path: "/content", params: { day: "2026-12-03", unit: "u1" } });
+  assert.deepEqual(navigations.at(-1), { path: "/promotion", params: { day: "2026-12-03", unit: "u1" } });
   await surface.renderPromotionSurface();
   assert.equal(root.querySelector(".promo-month"), null);
   const row = root.querySelector(".promo-agenda").querySelector("[data-unit-id=\"u1\"]");
@@ -560,11 +560,11 @@ test("Month: ?view=month selects it, paging refetches /plan?from&to, and a chip 
 
   // The Agenda link goes back to the plain address.
   root.querySelector(".promo-modes").querySelectorAll(".dk-tab")[0].dispatch("click");
-  assert.deepEqual(navigations.at(-1), { path: "/content", params: {} });
+  assert.deepEqual(navigations.at(-1), { path: "/promotion", params: {} });
 });
 
 test("?campaign expands that milestone (revealing the past when needed) and scrolls to it; ?occasion is not read", async () => {
-  const { root, surface, scrolled } = mountSchedule("/content", { campaign: "past" });
+  const { root, surface, scrolled } = mountSchedule("/promotion", { campaign: "past" });
   await surface.renderPromotionSurface();
   const milestone = root.querySelector("[data-occasion-key=\"past\"]");
   assert.match(milestone.className, /promo-milestone--open/);
@@ -572,14 +572,14 @@ test("?campaign expands that milestone (revealing the past when needed) and scro
   assert.match(root.querySelector(".promo-agenda__earlier").textContent, /Hide earlier/);
   assert.match(milestone.textContent, /Copy for u-past/);
 
-  const legacy = mountSchedule("/content", { occasion: "launch" });
+  const legacy = mountSchedule("/promotion", { occasion: "launch" });
   await legacy.surface.renderPromotionSurface();
   assert.equal(legacy.root.querySelector(".promo-milestone--open"), null);
   assert.equal(legacy.root.querySelector(".promo-row--open"), null);
 });
 
 test("?day without a unit scrolls to that day", async () => {
-  const { root, surface, scrolled } = mountSchedule("/content", { day: "2026-12-04" });
+  const { root, surface, scrolled } = mountSchedule("/promotion", { day: "2026-12-04" });
   await surface.renderPromotionSurface();
   assert.equal(scrolled.at(-1), root.querySelector(".promo-agenda").querySelector("[data-date=\"2026-12-04\"]"));
   assert.equal(root.querySelector(".promo-row--open"), null);

@@ -36,7 +36,7 @@ export const WORKSPACE_PATH_BY_VIEW = Object.freeze({
   podcast: "/podcast",
   inbox: "/inbox",
   plans: "/plans",
-  content: "/content",
+  promotion: "/promotion",
   metrics: "/metrics",
 });
 
@@ -110,11 +110,11 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   "/plans/:planId": { view: "plans", tasksSection: "queue", params: [] },
   "/plans/:planId/goals/:goalRef": { view: "plans", tasksSection: "queue", params: [] },
   "/metrics": { view: "metrics", tasksSection: "queue", params: [] },
-  // The Content queue: Schedule as an agenda, ?view=month for Month, and
-  // ?view=review for the approval feed. Not a /content/review path: the
+  // Promotion: Schedule as an agenda, ?view=month for Month, and
+  // ?view=review for the approval feed. Not a /promotion/review path: the
   // backend serves knowledge files under /content/. ?campaign expands a
   // milestone; ?day&unit scrolls to and expands a post.
-  "/content": { view: "content", tasksSection: "queue", params: ["view", "campaign", "day", "unit"] },
+  "/promotion": { view: "promotion", tasksSection: "queue", params: ["view", "campaign", "day", "unit"] },
   "/processes": {
     view: "docs",
     tasksSection: "queue",

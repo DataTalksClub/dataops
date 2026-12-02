@@ -49,11 +49,11 @@ describe("plans and metrics navigation and routes", () => {
       .map(([, href, view, label]) => [href, view, label]);
     assert.deepEqual(navItems, [
       ["/plans", "plans", "Plans"],
-      ["/content", "content", "Content queue"],
+      ["/promotion", "promotion", "Promotion"],
       ["/metrics", "metrics", "Metrics"],
     ]);
-    assert.match(mktGroup, /id="content-nav-count"/);
-    assert.doesNotMatch(html, /href="\/(marketing|promotion)"/);
+    assert.match(mktGroup, /id="promotion-nav-count"/);
+    assert.doesNotMatch(html, /href="\/(marketing|content)"/);
   });
 
   test("registers the Plans and Metrics routes and marks both as self-loading", () => {
@@ -81,7 +81,7 @@ describe("plans and metrics navigation and routes", () => {
   });
 
   test("the old Marketing and Promotion addresses are gone, not redirected", () => {
-    for (const path of ["/marketing", "/marketing/plans/a", "/marketing/review", "/marketing/metrics", "/promotion"]) {
+    for (const path of ["/marketing", "/marketing/plans/a", "/marketing/review", "/marketing/metrics", "/content"]) {
       assert.equal(parseWorkspaceLocation(path).invalid, true, path);
     }
   });
@@ -218,7 +218,7 @@ describe("plans and metrics API contract and rendering", () => {
     assert.match(markup, /at risk/);
     assert.match(markup, /href="\/metrics"[^>]*>Metrics →/);
     assert.match(markup, /Articles: coming with blog planning/);
-    assert.match(markup, /href="\/content\?campaign=standalone%3Alaunch"/);
+    assert.match(markup, /href="\/promotion\?campaign=standalone%3Alaunch"/);
     assert.match(markup, /12 posts · 2 draft/);
     assert.match(markup, /<h2 id="mkt-tasks-heading"[^>]*>Tasks<\/h2>/);
     assert.match(markup, /href="\/tasks\?taskId=task-1"/);

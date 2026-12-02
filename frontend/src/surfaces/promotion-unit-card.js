@@ -333,7 +333,7 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     const context = el(documentRef, "div", "promo-unit__context");
     if (showOccasion && occasion) {
       const occLine = el(documentRef, "p", "promo-unit__occasion");
-      const occLink = linkTo(`/content?campaign=${encodeURIComponent(occasion.key)}`, `${occasion.title} · ${shortDate(occasion.date)}`);
+      const occLink = linkTo(`/promotion?campaign=${encodeURIComponent(occasion.key)}`, `${occasion.title} · ${shortDate(occasion.date)}`);
       occLink.addEventListener("click", (event) => {
         event.preventDefault();
         actions.navigateToCampaign(occasion.key);
@@ -347,7 +347,7 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
       unit.covers.forEach((key, index) => {
         const title = plan.occasions.find((item) => item.key === key)?.title || key;
         if (index) covers.append(", ");
-        covers.append(linkTo(`/content?campaign=${encodeURIComponent(key)}`, title));
+        covers.append(linkTo(`/promotion?campaign=${encodeURIComponent(key)}`, title));
       });
       context.append(covers);
     }

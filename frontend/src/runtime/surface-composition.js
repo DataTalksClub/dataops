@@ -173,7 +173,7 @@ export function createSurfaceComposition(context) {
     if (view === "inbox") return getRenderInboxSurface()();
     if (view === "plans") return getRenderPlansSurface()();
     if (view === "metrics") return getRenderMetricsSurface()();
-    if (view === "content") return getRenderContentQueueSurface()();
+    if (view === "promotion") return getRenderContentQueueSurface()();
     if (view === "podcast") return getRenderPodcastSurface()();
     return getRenderTasksSurface()(documents, "queue");
   }
