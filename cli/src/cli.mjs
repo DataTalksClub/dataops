@@ -22,7 +22,8 @@ import * as kb from "./commands/kb.mjs";
 import * as newsletter from "./commands/newsletter.mjs";
 import * as queue from "./commands/queue.mjs";
 import * as people from "./commands/people.mjs";
-import * as marketing from "./commands/marketing.mjs";
+import * as plans from "./commands/plans.mjs";
+import * as metrics from "./commands/metrics.mjs";
 import * as books from "./commands/books.mjs";
 import * as company from "./commands/company.mjs";
 import * as offers from "./commands/offers.mjs";
@@ -109,7 +110,8 @@ export const FAMILIES = {
   webinar: { group: "Planning", summary: "Webinar speaker materials", help: sponsorDocs.webinarDocHelp, commands: { doc: sponsorDocs.domainDocCommand("webinar") } },
   workshop: { group: "Planning", summary: "Workshop document", help: sponsorDocs.workshopDocHelp, commands: { doc: sponsorDocs.domainDocCommand("workshop") } },
   speakers: { group: "Planning", summary: speakers.summary, help: speakers.help, commands: speakers.commands },
-  marketing: { group: "Planning", summary: marketing.summary, help: marketing.help, commands: marketing.commands },
+  plans: { group: "Planning", summary: plans.summary, help: plans.help, commands: plans.commands },
+  metrics: { group: "Planning", summary: metrics.summary, help: metrics.help, commands: metrics.commands },
   books: { group: "Planning", summary: books.summary, help: books.help, commands: books.commands },
   calendar: {
     group: "Planning",

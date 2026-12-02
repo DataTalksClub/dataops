@@ -61,6 +61,21 @@ describe("tasks", () => {
     assert.equal(calls[0].body.date, "2026-10-20");
   });
 
+  test("marketing actions are ad-hoc Tasks whose subject is a plan, listed by subject", async () => {
+    const calls = fakePortal({
+      "POST /api/tasks": ({ body }) => task({ id: "plan-task", ...body }),
+      "GET /api/tasks": ({ query }) => ({ tasks: [task({ id: "plan-task", subject: { type: "plan", id: query.subjectId } })] }),
+    });
+    assert.equal(await run(["tasks", "create", "--description", "Refresh the free courses page", "--subject-type", "plan", "--subject-id", "zoomcamp-organic-search-content", "--comment", "Brief", "--json"], captureIo()), 0);
+    assert.deepEqual(calls[0].body.subject, { type: "plan", id: "zoomcamp-organic-search-content" });
+    assert.equal(calls[0].body.comment, "Brief");
+    assert.equal(await run(["tasks", "list", "--subject-type", "plan", "--subject-id", "zoomcamp-organic-search-content", "--json"], captureIo()), 0);
+    assert.equal(calls.at(-1).query.subjectType, "plan");
+    assert.equal(calls.at(-1).query.subjectId, "zoomcamp-organic-search-content");
+    assert.equal(calls.at(-1).query.target_url, undefined);
+    assert.equal(await run(["tasks", "list", "--subject-type", "plan", "--json"], captureIo()), 2);
+  });
+
   test("existing work can acquire or clear a subject with optimistic versions", async () => {
     const calls = fakePortal({
       "GET /api/tasks/t-1": task({ id: "t-1", version: 7 }),

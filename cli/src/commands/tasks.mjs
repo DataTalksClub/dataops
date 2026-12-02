@@ -17,12 +17,12 @@ Usage
   dataops tasks batches [view] [filters]
   dataops tasks show <task-id>               A unique 8+ character id prefix works
   dataops tasks create --description D [--date YYYY-MM-DD] [--card ID] [--assignee ID|me]
-      [--subject-type sponsor-deal|sponsor-company|sponsor-person|tuition-agreement --subject-id ID]
+      [--subject-type sponsor-deal|sponsor-company|sponsor-person|tuition-agreement|plan --subject-id ID]
       [--comment C] [--link URL] [--tags a,b] [--required-link-name NAME] [--instruction-doc DOC-ID]
       [--checklist KB-CHECKLIST-ID] [--item "text"]... [--requires youtube,luma] [--browser required|headless] [--depends-on ID,ID]
       [--proof-requirement url|file|artifact|comment|external-status [--proof-label L] [--proof-optional]]
   dataops tasks update <task-id> [--description D] [--date D] [--comment C] [--link URL]
-      [--subject-type sponsor-deal|sponsor-company|sponsor-person|tuition-agreement --subject-id ID | --clear-subject]
+      [--subject-type sponsor-deal|sponsor-company|sponsor-person|tuition-agreement|plan --subject-id ID | --clear-subject]
       [--at "2026-10-23 19:00" --tz Europe/Berlin | --at +7d | --at none]
       [--external-status S] [--tags a,b] [--card ID|none] [--instruction-doc DOC-ID]
       [--requires a,b|none] [--browser required|headless|none] [--depends-on ID,ID|none]
@@ -56,6 +56,7 @@ List views (default: --queue)
   --today      Due today          --overdue    Open and past due     --waiting   All waiting, including future follow-ups
   --status S   todo|waiting|done|skipped       --date D    One day     --from D --to D   A range
   --card ID    Every Task of a Card
+  --subject-type T --subject-id ID   Every Task about one record, e.g. --subject-type plan --subject-id <plan>
   --batches    Group Tasks due on the same day for the same Card/subject into one sitting
                (also \`dataops tasks batches [view] [filters]\`)
   --owner me|team|unassigned|<member>, or --mine for --owner me
@@ -91,9 +92,6 @@ Dependencies
                            the same with depends_on.
 
 Required resources (ids from \`dataops resources list\`)
-  --target-url URL        Filter Tasks by their Marketing step target URL
-  --primary-keyword TEXT  Filter Tasks by their Marketing step keyword
-  --done-criteria TEXT    Filter Tasks by their Marketing step completion criteria
   --requires a,b           Only Tasks that need at least one of these
   --exclude-requires a,b   Drop Tasks that need any of these
   --can-do a,b             Only Tasks whose every requirement is in this set: what you have
@@ -475,17 +473,20 @@ export async function list(args, io) {
   const card = optionalString(args, "card");
   const resources = requiresQuery(args);
   const browser = browserQuery(args);
-  const marketing = {target_url: optionalString(args, 'targetUrl'), primary_keyword: optionalString(args, 'primaryKeyword'), done_criteria: optionalString(args, 'doneCriteria')};
+  const subjectType = optionalString(args, "subjectType");
+  const subjectId = optionalString(args, "subjectId");
+  if (Boolean(subjectType) !== Boolean(subjectId)) throw new UsageError("--subject-type and --subject-id go together.");
+  const subject = subjectType ? { subjectType, subjectId } : {};
   const limit = args.limit !== undefined ? integer(args.limit, "limit") : undefined;
   const cursor = optionalString(args, "cursor");
 
   let tasks;
   let view;
   let nextCursor;
-  if (date || from || status || card) {
+  if (date || from || status || card || subjectType) {
     view = "filter";
     const query = {
-      owner, cardId: card, status, date, startDate: from, endDate: to, ...resources, ...browser, ...marketing,
+      owner, cardId: card, status, date, startDate: from, endDate: to, ...subject, ...resources, ...browser,
       ...(limit !== undefined ? { limit } : {}),
       ...(cursor !== undefined ? { cursor } : {}),
     };
@@ -518,7 +519,7 @@ export async function list(args, io) {
       const rows = [];
       let next;
       do {
-        const page = await api.get("/api/tasks", { query: { ...query, owner, ...resources, ...browser, ...marketing, ...(next ? { cursor: next } : {}) } });
+        const page = await api.get("/api/tasks", { query: { ...query, owner, ...resources, ...browser, ...(next ? { cursor: next } : {}) } });
         rows.push(...tasksOf(page));
         next = page?.nextCursor;
       } while (next);
@@ -706,7 +707,7 @@ function writableFields(args) {
   } else if (args.subjectType !== undefined || args.subjectId !== undefined) {
     const type = required(args, "subjectType", "subject-type");
     const id = required(args, "subjectId", "subject-id");
-    if (!["sponsor-deal", "sponsor-company", "sponsor-person", "tuition-agreement"].includes(type)) throw new UsageError("--subject-type must be sponsor-deal, sponsor-company, sponsor-person or tuition-agreement.");
+    if (!["sponsor-deal", "sponsor-company", "sponsor-person", "tuition-agreement", "plan"].includes(type)) throw new UsageError("--subject-type must be sponsor-deal, sponsor-company, sponsor-person, tuition-agreement or plan.");
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id)) throw new UsageError("--subject-id must be a record id.");
     if (args.card && args.card !== "none") throw new UsageError("A Task has a Card or a subject, not both.");
     body.subject = { type, id };
