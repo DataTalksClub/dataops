@@ -277,3 +277,91 @@ test("nav badge counts ready drafts once each, not coverage gaps", () => {
   assert.equal(promotionReviewCount(plan), 1);
   assert.equal(promotionReviewCount(null), 0);
 });
+
+test("Needs approval lists Revised, New drafts, then a collapsed Waiting on Mira; request changes and save-and-approve hit the API", async () => {
+  const doc = fakeDocument();
+  const root = doc.createElement("div");
+  const requests = [];
+  const unit = (id, extra) => ({
+    id,
+    occasionKey: "standalone:1",
+    channel: "alexey-social",
+    title: `Post ${id}`,
+    body: `Copy for ${id}`,
+    plannedDate: "2026-12-04",
+    status: "draft",
+    origin: { type: "custom" },
+    version: 2,
+    ...extra,
+  });
+  const plan = {
+    window: { today: "2026-12-02" },
+    viewer: { owner: true },
+    channels: [{ id: "alexey-social", label: "Alexey LinkedIn" }],
+    gaps: [],
+    occasions: [
+      {
+        key: "standalone:1",
+        title: "Hireable With AI",
+        date: "2026-12-05",
+        daysToGo: 3,
+        kind: "launch",
+        promotion: "required",
+        gaps: [],
+        counts: {},
+        units: [
+          unit("fresh"),
+          unit("revised", { changeRequest: { by: "alexey", at: "2026-12-01T08:00:00Z", body: "Shorter", previous: { body: "Long old copy" }, revisedAt: "2026-12-02T08:00:00Z" } }),
+          unit("waiting", { status: "changes-requested", changeRequest: { by: "alexey", at: "2026-12-01T09:00:00Z", body: "Mention the date", previous: { body: "x" } } }),
+        ],
+      },
+    ],
+  };
+  const surface = createPromotionSurface({
+    documentList: root,
+    documentRef: doc,
+    setRouteTitle: () => {},
+    workApiUrl: (p) => p,
+    request: async (url, options = {}) => {
+      requests.push({ url, method: options.method || "GET", body: options.body ? JSON.parse(options.body) : undefined });
+      if (url === "/api/promotion/plan") return plan;
+      if (options.method === "PATCH") return { unit: { ...plan.occasions[0].units[0], version: 3, status: "draft" } };
+      return { unit: plan.occasions[0].units[0] };
+    },
+  });
+  await surface.renderPromotionSurface();
+
+  const sections = root.querySelectorAll("[data-review-section]");
+  assert.deepEqual(sections.map((section) => section.dataset.reviewSection), ["revised", "fresh", "waiting"]);
+  assert.equal(sections[0].querySelector("h2").textContent, "Revised · 1");
+  assert.equal(sections[1].querySelector("h2").textContent, "New drafts · 1");
+  assert.equal(sections[2].tagName, "DETAILS");
+  assert.equal(sections[2].open, false);
+  assert.equal(sections[2].querySelector("h2").textContent, "Waiting on Mira · 1");
+  assert.equal(sections[0].querySelector(".promo-unit").dataset.unitId, "revised");
+  assert.equal(sections[2].querySelector(".promo-unit").dataset.unitId, "waiting");
+  // The tab counts work waiting on Alexey: revised plus new drafts.
+  assert.equal(root.querySelector(".dk-tab").querySelector(".dk-count").textContent, "2");
+
+  // Request changes: the inline form POSTs {version, body}.
+  const freshCard = () => root.querySelector("[data-review-section=\"fresh\"]").querySelector(".promo-unit");
+  freshCard().querySelectorAll("button").find((b) => b.textContent === "Request changes").dispatch("click");
+  const requestForm = freshCard().querySelector(".promo-unit__inline-form--request");
+  requestForm.querySelector("textarea").value = "Shorter hook";
+  requestForm.dispatch("submit");
+  await new Promise((r) => setTimeout(r, 0));
+  const requestReq = requests.find((r) => r.url === "/api/promotion/units/fresh/request-changes");
+  assert.equal(requestReq.method, "POST");
+  assert.deepEqual(requestReq.body, { version: 2, body: "Shorter hook" });
+
+  // Save and approve: PATCH, then approve the version the PATCH returned.
+  freshCard().querySelectorAll("button").find((b) => b.textContent === "Edit").dispatch("click");
+  const editForm = freshCard().querySelector(".promo-unit__inline-form--edit");
+  editForm.querySelector("textarea").value = "Better copy";
+  editForm.querySelectorAll("button").find((b) => b.textContent === "Save and approve").dispatch("click");
+  await new Promise((r) => setTimeout(r, 0));
+  const tail = requests.slice(-3).map((r) => `${r.method} ${r.url}`);
+  assert.deepEqual(tail, ["PATCH /api/promotion/units/fresh", "POST /api/promotion/units/fresh/approve", "GET /api/promotion/plan"]);
+  assert.equal(requests.at(-3).body.body, "Better copy");
+  assert.deepEqual(requests.at(-2).body, { version: 3 });
+});

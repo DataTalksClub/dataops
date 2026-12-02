@@ -1,12 +1,13 @@
 // Promotion plan at /promotion (docs/promotion-redesign.md):
-// Two views: "Needs approval" (units with copy awaiting Alexey, excluding
-// blocked or empty-text units) and "By
+// Two views: "Needs approval" (revised drafts, new ready drafts, and the
+// units waiting on Mira after a change request; see reviewSections) and "By
 // campaign" (full plan grouped by campaign). Units show their real post/email
 // text per platform with Approve, Request changes and Edit, a note input, and
 // Reject and Copy actions in the overflow menu. Each card puts the post
 // preview in the main column and status, actions, notes, and comments in a
 // rail; internal identifiers sit behind the rail's overflow menu.
 import { createPageHeader } from "./operations-overview.js";
+import { reviewSections } from "./promotion-diff.js";
 import {
   STATUS_LABEL,
   STATUS_TONE,
@@ -51,6 +52,7 @@ export function createPromotionSurface(context) {
   let notice = "";
   let inflight = null;
   let activeView = "review";
+  let waitingOpen = false;
   let editingUnitId = null;
   let requestingUnitId = null;
   let rejectingUnitId = null;
@@ -397,26 +399,6 @@ export function createPromotionSurface(context) {
     return bar;
   }
 
-  function reviewQueueUnits() {
-    const seen = new Set();
-    const items = [];
-    for (const occasion of plan.occasions || []) {
-      for (const unit of occasion.units || []) {
-        if (seen.has(unit.id)) continue;
-        if (!isReadyForApproval(unit)) continue;
-        if (filters.channel && unit.channel !== filters.channel) continue;
-        seen.add(unit.id);
-        items.push({ unit, occasion });
-      }
-    }
-    return items.sort(
-      (a, b) =>
-        a.unit.plannedDate.localeCompare(b.unit.plannedDate) ||
-        String(a.unit.plannedTime || "").localeCompare(String(b.unit.plannedTime || "")) ||
-        a.unit.id.localeCompare(b.unit.id),
-    );
-  }
-
   function paint() {
     const surface = documentList.querySelector(".promotion-surface");
     if (!surface) return;
@@ -437,23 +419,42 @@ export function createPromotionSurface(context) {
     }
     const channels = plan.channels || [];
     const renderUnitCard = createUnitCardRenderer({ documentRef, plan, viewer: plan.viewer, actions: cardActions, state: cardState });
-    const allReviewItems = reviewQueueUnits();
-    content.append(toolbar(channels, allReviewItems.length));
+    const sections = reviewSections(plan, { channel: filters.channel });
+    content.append(toolbar(channels, sections.revised.length + sections.fresh.length));
 
     if (activeView === "review") {
-      if (!allReviewItems.length) {
+      const unitList = (items) => {
+        const list = el(documentRef, "div", "dk-stack promo-unit-list");
+        for (const { unit, occasion } of items) list.append(renderUnitCard(unit, occasion, { showOccasion: true }));
+        return list;
+      };
+      if (!sections.revised.length && !sections.fresh.length) {
         const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
         empty.append(
           el(documentRef, "p", "dk-empty__title", "Nothing awaiting approval"),
           el(documentRef, "p", "dk-empty__desc", "All ready drafts with copy have been reviewed. Switch to By campaign to see the full plan."),
         );
         content.append(empty);
-      } else {
-        const list = el(documentRef, "div", "dk-stack promo-unit-list");
-        for (const { unit, occasion } of allReviewItems) {
-          list.append(renderUnitCard(unit, occasion, { showOccasion: true }));
-        }
-        content.append(list);
+      }
+      for (const [key, label, items] of [["revised", "Revised", sections.revised], ["fresh", "New drafts", sections.fresh]]) {
+        if (!items.length) continue;
+        const group = el(documentRef, "section", "dk-stack dk-stack--tight promo-review-section");
+        group.dataset.reviewSection = key;
+        group.setAttribute("aria-label", label);
+        group.append(el(documentRef, "h2", "dk-section-header__title", `${label} · ${items.length}`), unitList(items));
+        content.append(group);
+      }
+      if (sections.waiting.length) {
+        const waiting = el(documentRef, "details", "promo-review-section promo-review-section--waiting");
+        waiting.dataset.reviewSection = "waiting";
+        waiting.open = waitingOpen;
+        waiting.addEventListener("toggle", () => {
+          waitingOpen = waiting.open;
+        });
+        const summary = el(documentRef, "summary", "promo-review-section__summary");
+        summary.append(el(documentRef, "h2", "dk-section-header__title", `Waiting on Mira · ${sections.waiting.length}`));
+        waiting.append(summary, unitList(sections.waiting));
+        content.append(waiting);
       }
       globalThis.scrollTo?.(0, scrollY);
       return;
