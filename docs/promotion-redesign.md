@@ -14,6 +14,7 @@ Two views switched by a `.dk-tabs` (`role="tablist"`) in the page toolbar:
 1. **Needs approval** (default view):
    - Shows only units that are ready for Alexey's decision: `status === "draft"`, not blocked (`!unit.blockedBy`), and with non-empty copy (`Boolean(unit.body?.trim())`).
    - Units without text or marked `blockedBy` stay out of this queue.
+   - The `awaiting-approval` coverage gap uses the same rule: blocked (`blockedBy`) drafts never count toward it and never appear in Alexey's queue; they stay visible in **By occasion** with their `Blocked: <reason>` badge and Details row so Mira can unblock them.
    - Ordered chronologically by `plannedDate` / `plannedTime`, showing the occasion name and date on each card.
    - Channel filter (`.dk-select`) in the toolbar.
    - If zero units await approval, renders a clean `.dk-empty` state ("Nothing awaiting approval").

@@ -319,6 +319,15 @@ describe('Promotion plan', () => {
     assert.deepEqual(coverageGaps(occasion, [{ ...scheduled, status: 'draft' }], today).map((gap) => gap.code), ['awaiting-approval']);
   });
 
+  it('excludes blocked drafts from the awaiting-approval gap', () => {
+    const occasion = { date: addDays(today, 12), promotion: 'required' as const };
+    const draft = { id: 'u-ready', status: 'draft', plannedDate: addDays(today, 2), body: 'Real copy' } as PromoUnit;
+    const blocked = { id: 'u-blocked', ...draft, blockedBy: 'no text yet: Mira drafting' } as PromoUnit;
+    assert.deepEqual(coverageGaps(occasion, [draft], today).map((gap) => gap.code), ['awaiting-approval']);
+    assert.deepEqual(coverageGaps(occasion, [blocked], today).map((gap) => gap.code), []);
+    assert.deepEqual(coverageGaps(occasion, [draft, blocked], today)[0].unitIds, ['u-ready']);
+  });
+
   it('stores and lists comments on promo units without altering approval status', async () => {
     const created = await call('POST', '/units', {
       occasionKey: 'card:webinar-ok',

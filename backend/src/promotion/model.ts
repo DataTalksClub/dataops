@@ -613,7 +613,7 @@ export function coverageGaps(
         : `Promotion starts ${lead === 0 ? 'on the day' : `${lead} day${lead === 1 ? '' : 's'} before`}; plan needs ${leadDays}+ days`,
     });
   }
-  const waiting = live.filter((unit) => unit.status === 'draft' && dayDiff(today, unit.plannedDate) <= APPROVAL_WARNING_DAYS);
+  const waiting = live.filter((unit) => unit.status === 'draft' && !unit.blockedBy && dayDiff(today, unit.plannedDate) <= APPROVAL_WARNING_DAYS);
   if (waiting.length) {
     gaps.push({
       code: 'awaiting-approval',
