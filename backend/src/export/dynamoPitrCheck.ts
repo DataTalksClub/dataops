@@ -13,11 +13,10 @@ import { DATAOPS_TABLES, TABLE_SESSIONS } from '../db/tableNames';
  * (`DataOps/DynamoBackup` / `PitrDisabledTables`) for dashboards.
  *
  * When a breach is detected (any table with PITR unexpectedly disabled, or all
- * tables unreadable), the scheduled handler raises one undismissed
- * `automation-failure` portal notification and publishes an alarm message to
+ * tables unreadable), the scheduled handler publishes an alarm message to
  * the shared operator SNS alarm topic (`DYNAMO_PITR_ALERT_TOPIC_ARN`, which
- * triggers `AlarmNotifyFunction` -> SES email to `dev@dtcdev.click`), and
- * auto-dismisses the notification once the guard is green again.
+ * triggers `AlarmNotifyFunction` -> SES email to `dev@dtcdev.click`) on every
+ * breaching run.
  *
  * The sessions table is a deliberate exception: it holds TTL-expired
  * ephemeral login state, not durable execution state (enforced by

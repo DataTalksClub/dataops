@@ -118,7 +118,7 @@ export async function handleReconcileRoutes(
       if (currency !== undefined && !CURRENCY.test(currency)) return json(400, { error: "currency must be a 3-letter ISO code" });
       const source = await documentBytes(client, { documentId });
       try {
-        const result = await importStatement(client, source.bytes, { documentId, contentType: source.contentType, ...(source.filename ? { filename: source.filename } : {}) }, { ...(currency ? { currency } : {}), notify: body.notify !== false,
+        const result = await importStatement(client, source.bytes, { documentId, contentType: source.contentType, ...(source.filename ? { filename: source.filename } : {}) }, { ...(currency ? { currency } : {}),
           preview: body.preview === true, replace: body.replace === true,
           ...(typeof body.previewDigest === "string" ? { previewDigest: body.previewDigest } : {}),
           ...(body.account ? { expectedAccount: String(body.account) as StatementAccount } : {}),

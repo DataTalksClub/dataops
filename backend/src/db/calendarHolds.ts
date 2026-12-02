@@ -14,7 +14,6 @@ import {
 } from '../calendar/holdGoogleSync';
 import { getCalendarOverlaySettings } from './calendar';
 import { getCardConsistent } from './cards';
-import { createNotification, listAllNotifications } from './notifications';
 import { createTask, getTask } from './tasks';
 import { resolveDefaultAssigneeId } from './workspaceSettings';
 import { berlinDate } from '../sponsorFinance/core';
@@ -158,7 +157,6 @@ export interface ExpireCalendarHoldFollowUp {
   expiredAt: string;
   note: string;
   taskId?: string;
-  notificationId?: string;
 }
 
 export interface ExpireCalendarHoldsResult {
@@ -179,7 +177,7 @@ const EXPIRY_FOLLOW_UP_NOTE =
 
 /**
  * Release every tentative hold whose TTL has passed, cancel its Google
- * (Proposal) events, and surface a follow-up Task + Notification for Orin.
+ * (Proposal) events, and surface a follow-up Task for Orin.
  * Sends no email and touches no guest channel.
  */
 export async function expireCalendarHolds(
@@ -220,7 +218,6 @@ export async function expireCalendarHolds(
   const deps = options.googleDeps ?? await calendarInviteDeps({}, client);
   const dueDate = berlinDate(new Date(now));
   const assigneeId = await resolveDefaultAssigneeId(client);
-  const existingNotifications = await listAllNotifications(client);
   const expired: CalendarHold[] = [];
   const followUps: ExpireCalendarHoldFollowUp[] = [];
 
@@ -255,26 +252,6 @@ export async function expireCalendarHolds(
       });
     }
 
-    let notification = existingNotifications.find(
-      (n) => n.type === 'follow-up-due' && n.taskId === task!.id,
-    );
-    if (!notification) {
-      notification = await createNotification(client, {
-        type: 'follow-up-due',
-        message: `Tentative calendar hold "${next.title}" (${next.date}) expired and was released — Orin follow-up needed (no guest email sent)`,
-        taskId: task.id,
-        ...(task.cardId ? { cardId: task.cardId } : {}),
-        dueAt: dueDate,
-        metadata: {
-          holdId: next.id,
-          holdTitle: next.title,
-          holdDate: next.date,
-          expiredAt,
-        },
-      });
-      existingNotifications.push(notification);
-    }
-
     followUps.push({
       holdId: next.id,
       title: next.title,
@@ -282,7 +259,6 @@ export async function expireCalendarHolds(
       expiredAt,
       note: EXPIRY_FOLLOW_UP_NOTE,
       taskId: task.id,
-      notificationId: notification.id,
     });
   }
 

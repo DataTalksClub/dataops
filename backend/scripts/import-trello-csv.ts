@@ -43,7 +43,6 @@ import { extractTitleLinks } from '../src/taskMaterials';
 import type { TaskMaterial, Template, User } from '../src/types';
 import { templateLinkage } from '../src/templates/cardTemplateProjection';
 import { createArtifact, getArtifact } from '../src/db/artifacts';
-import { createDueFollowUpNotifications } from '../src/db/notifications';
 import { createRecurringConfig, listRecurringConfigs } from '../src/db/recurring';
 import { inferRequires } from './required-resource-inference';
 
@@ -850,7 +849,6 @@ interface TrelloActiveCardStats {
   unsupportedProofInferences: number;
   duplicateSourceIds: number;
   loomWalkthroughs: number;
-  followUpNotificationsCreated: number;
 }
 
 interface TrelloActiveCardReport {
@@ -891,7 +889,6 @@ const DEFAULT_TRELLO_ACTIVE_STATS: TrelloActiveCardStats = {
   unsupportedProofInferences: 0,
   duplicateSourceIds: 0,
   loomWalkthroughs: 0,
-  followUpNotificationsCreated: 0,
 };
 
 function emptyTrelloActiveCardReport(): TrelloActiveCardReport {
@@ -1290,11 +1287,6 @@ async function migrateTrelloActiveCards(
   linkTrelloPlansToTemplates(report.plans, templates);
   if (client) {
     for (const plan of report.plans) await createTrelloActiveCardPlan(client, plan, report);
-  }
-
-  if (client) {
-    const notifications = await createDueFollowUpNotifications(client);
-    report.stats.followUpNotificationsCreated = notifications.length;
   }
 
   return report;

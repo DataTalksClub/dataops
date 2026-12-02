@@ -6,7 +6,6 @@ import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
 import { createUserWithId } from '../src/db/users';
 import { setDefaultAssignee } from '../src/db/workspaceSettings';
-import { listAllNotifications } from '../src/db/notifications';
 
 const GRACE_USER_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -104,8 +103,6 @@ describe('sponsor cold contacts', () => {
     const second = data(await invoke('POST', '/api/sponsor-crm/cold/remind', { today: TODAY }));
     assert.ok(!second.created.some((item: any) => item.organizationId === org.id), 'an open reminder must not duplicate');
     assert.ok(second.skipped.includes(org.id));
-    const notes = await listAllNotifications(client);
-    assert.ok(notes.some((note) => (note.metadata as any)?.coldTaskId === created.taskId), 'a cold-contact notification accompanies the Task');
   });
 
   it('lets an admin tune the per-stage thresholds', async () => {

@@ -296,20 +296,3 @@ export function mapIntakeItem(item: Record<string, unknown>): JsonRecord {
   });
 }
 
-export function mapNotification(item: Record<string, unknown>): JsonRecord {
-  return stripEmpty({
-    notification_id: optionalString(item.id),
-    notification_type: optionalString(item.type),
-    message: optionalString(item.message),
-    user_id: optionalString(item.userId),
-    task_id: optionalString(item.taskId),
-    intake_item_id: optionalString(item.intakeItemId),
-    card_id: optionalString(item.cardId),
-    template_id: optionalString(item.templateId),
-    recurring_config_id: optionalString(item.recurringConfigId),
-    metadata: optionalJsonStringOrObject(item.metadata),
-    due_at: optionalString(item.dueAt),
-    dismissed: optionalBoolean(item.dismissed),
-    created_at: optionalString(item.createdAt),
-  });
-}

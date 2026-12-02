@@ -17,14 +17,6 @@ export type ProofRequirementType = 'url' | 'file' | 'artifact' | 'comment' | 'ex
  * browserRequirement.ts).
  */
 export type BrowserRequirement = 'required' | 'headless';
-export type NotificationType =
-  | 'task-due'
-  | 'task-overdue'
-  | 'follow-up-due'
-  | 'missing-evidence'
-  | 'recurring-due'
-  | 'stage-change'
-  | 'automation-failure';
 export type WorkflowStage = 'preparation' | 'announced' | 'after-event' | 'done' | string;
 
 export interface ProofRequirement {
@@ -909,23 +901,6 @@ export interface ApiTokenSummary {
   expiresAt: string;
   lastUsedAt: string | null;
   ttl?: number;
-}
-
-// --- Notification ---
-
-export interface Notification {
-  id: string;
-  message: string;
-  type?: NotificationType | string;
-  taskId?: string;
-  cardId?: string;
-  templateId?: string;
-  recurringConfigId?: string;
-  metadata?: Record<string, unknown>;
-  userId?: string;
-  dueAt?: string;
-  dismissed: boolean;
-  createdAt: string;
 }
 
 // --- Lambda ---

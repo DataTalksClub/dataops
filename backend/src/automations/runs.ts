@@ -2,7 +2,7 @@
  * The last run of each automation that records one: when it ran, whether it
  * succeeded, and a one-line summary. One item per automation in the Users
  * table, next to the workspace settings record, overwritten on every run;
- * history lives in notifications and logs, not here.
+ * history lives in logs, not here.
  */
 
 import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';

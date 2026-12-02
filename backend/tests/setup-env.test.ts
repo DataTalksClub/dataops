@@ -19,7 +19,6 @@ function runSetupProbe(env: Record<string, string>): Record<string, unknown> {
         artifacts: mod.TABLE_ARTIFACTS,
         auditEvents: mod.TABLE_AUDIT_EVENTS,
         intake: mod.TABLE_INTAKE,
-        notifications: mod.TABLE_NOTIFICATIONS,
         sessions: mod.TABLE_SESSIONS,
         bookkeeping: mod.TABLE_BOOKKEEPING,
         sponsorCrm: mod.TABLE_SPONSOR_CRM,
@@ -59,7 +58,6 @@ describe('DynamoDB table setup environment', () => {
     assert.strictEqual(setup.artifacts, 'dataops-v1-artifacts');
     assert.strictEqual(setup.auditEvents, 'dataops-v1-audit-events');
     assert.strictEqual(setup.intake, 'dataops-v1-intake');
-    assert.strictEqual(setup.notifications, 'dataops-v1-notifications');
     assert.strictEqual(setup.sessions, 'dataops-v1-sessions');
     assert.strictEqual(setup.bookkeeping, 'dataops-v1-bookkeeping');
     assert.strictEqual(setup.sponsorCrm, 'dataops-v1-sponsor-crm');
@@ -81,7 +79,6 @@ describe('DynamoDB table setup environment', () => {
       DATAOPS_ARTIFACTS_TABLE: 'prod-artifacts',
       DATAOPS_AUDIT_EVENTS_TABLE: 'prod-audit-events',
       DATAOPS_INTAKE_TABLE: 'prod-intake',
-      DATAOPS_NOTIFICATIONS_TABLE: 'prod-notifications',
       DATAOPS_SESSIONS_TABLE: 'prod-sessions',
     });
 
@@ -93,7 +90,6 @@ describe('DynamoDB table setup environment', () => {
     assert.strictEqual(setup.artifacts, 'prod-artifacts');
     assert.strictEqual(setup.auditEvents, 'prod-audit-events');
     assert.strictEqual(setup.intake, 'prod-intake');
-    assert.strictEqual(setup.notifications, 'prod-notifications');
     assert.strictEqual(setup.sessions, 'prod-sessions');
   });
 
@@ -108,7 +104,6 @@ describe('DynamoDB table setup environment', () => {
     assert.strictEqual(setup.artifacts, 'custom-env-artifacts');
     assert.strictEqual(setup.auditEvents, 'custom-env-audit-events');
     assert.strictEqual(setup.intake, 'custom-env-intake');
-    assert.strictEqual(setup.notifications, 'custom-env-notifications');
     assert.strictEqual(setup.sessions, 'custom-env-sessions');
     assert.strictEqual(setup.bookkeeping, 'custom-env-bookkeeping');
     assert.strictEqual(setup.sponsorCrm, 'custom-env-sponsor-crm');

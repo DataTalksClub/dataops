@@ -21,7 +21,6 @@ import {
   VALID_INTAKE_PRIORITIES,
   VALID_INTAKE_SOURCES,
   VALID_INTAKE_STATUSES,
-  VALID_NOTIFICATION_TYPES,
   VALID_TASK_STATUSES,
   collectIds,
   isRfc3339Instant,
@@ -171,7 +170,6 @@ export async function validatePortableExport(exportDir: string): Promise<Validat
   const artifactIds = collectIds(recordsByEntity.artifacts || [], 'artifact_id', 'artifacts', errors);
   collectIds(recordsByEntity.audit_events || [], 'audit_event_id', 'audit_events', errors);
   const intakeItemIds = collectIds(recordsByEntity.intake_items || [], 'intake_item_id', 'intake_items', errors);
-  collectIds(recordsByEntity.notifications || [], 'notification_id', 'notifications', errors);
   const taskFileIds = new Set(
     (recordsByEntity.files || [])
       .map((file) => file.task_id)
@@ -506,37 +504,6 @@ export async function validatePortableExport(exportDir: string): Promise<Validat
     validateNoSecretPayload(item, errors, context);
   }
 
-  const reminderKeys = new Set<string>();
-  for (const [index, notification] of (recordsByEntity.notifications || []).entries()) {
-    const context = `notifications[${index}]`;
-    const notificationType = optionalEnum(notification, 'notification_type', VALID_NOTIFICATION_TYPES, errors, context);
-    requireString(notification, 'message', errors, context);
-    if (notificationType === 'follow-up-due') {
-      const taskId = optionalStringField(notification, 'task_id', errors, context);
-      const intakeItemId = optionalStringField(notification, 'intake_item_id', errors, context);
-      if (!taskId && !intakeItemId) {
-        errors.push(`${context} follow-up-due requires task_id or intake_item_id`);
-      }
-      validateDateOrTimestampField(notification, 'due_at', errors, context, true);
-      if ((taskId || intakeItemId) && typeof notification.due_at === 'string') {
-        const key = `${taskId ? `task:${taskId}` : `intake:${intakeItemId}`}#${notification.due_at}`;
-        if (reminderKeys.has(key)) errors.push(`${context} duplicates follow-up reminder key: ${key}`);
-        reminderKeys.add(key);
-      }
-    } else {
-      validateDateOrTimestampField(notification, 'due_at', errors, context);
-    }
-    validateDateOrTimestampField(notification, 'created_at', errors, context);
-    optionalReference(notification, 'user_id', userIds, errors, context);
-    optionalReference(notification, 'task_id', taskIds, errors, context);
-    optionalReference(notification, 'intake_item_id', intakeItemIds, errors, context);
-    optionalReference(notification, 'card_id', cardIds, errors, context);
-    optionalReference(notification, 'template_id', templateIds, errors, context);
-    optionalReference(notification, 'recurring_config_id', recurringConfigIds, errors, context);
-    optionalStringOrObjectField(notification, 'metadata', errors, context);
-    validateNoSecretPayload(notification, errors, context);
-  }
-
   const manifestRedactions = new Set(manifest.redactions || []);
   for (const redaction of REDACTIONS) {
     if (!manifestRedactions.has(redaction)) {
@@ -571,7 +538,6 @@ export interface DryRunImportResult {
     blockedIntakeItems: number;
     standaloneBlockedIntakeItems: number;
     linkedWaitingTasks: number;
-    intakeFollowUpNotifications: number;
   };
 }
 
@@ -616,7 +582,6 @@ export async function dryRunImport(exportDir: string): Promise<DryRunImportResul
 
   const intakeRecords = recordsByEntity.intake_items || [];
   const taskRecords = recordsByEntity.tasks || [];
-  const notificationRecords = recordsByEntity.notifications || [];
   const blockedIntakeItems = intakeRecords.filter((item) => item.status === 'blocked').length;
   const standaloneBlockedIntakeItems = intakeRecords.filter((item) => (
     item.status === 'blocked'
@@ -632,10 +597,6 @@ export async function dryRunImport(exportDir: string): Promise<DryRunImportResul
     && typeof task.task_id === 'string'
     && linkedWaitingTaskIds.has(task.task_id)
   )).length;
-  const intakeFollowUpNotifications = notificationRecords.filter((notification) => (
-    notification.notification_type === 'follow-up-due'
-    && typeof notification.intake_item_id === 'string'
-  )).length;
 
   return {
     valid: validation.valid,
@@ -650,7 +611,6 @@ export async function dryRunImport(exportDir: string): Promise<DryRunImportResul
       blockedIntakeItems,
       standaloneBlockedIntakeItems,
       linkedWaitingTasks,
-      intakeFollowUpNotifications,
     },
   };
 }

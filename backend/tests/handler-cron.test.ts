@@ -182,10 +182,9 @@ describe('handler - EventBridge scheduled events', () => {
     const liveBody = JSON.parse((liveRes as { body: string }).body);
     assert.strictEqual(liveBody.dryRun, false);
     assert.ok(liveBody.expired.some((h: { id: string }) => h.id === expiredHold.id));
-    assert.ok(liveBody.followUps.some((f: { holdId: string; taskId: string; notificationId: string }) =>
+    assert.ok(liveBody.followUps.some((f: { holdId: string; taskId: string }) =>
       f.holdId === expiredHold.id
-      && f.taskId === `calendar-hold-expired-${expiredHold.id}`
-      && Boolean(f.notificationId)));
+      && f.taskId === `calendar-hold-expired-${expiredHold.id}`));
     assert.match(liveBody.note, /no guest email/i);
 
     const archiveDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dataops-handler-hold-export-'));

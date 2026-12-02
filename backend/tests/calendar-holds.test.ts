@@ -9,7 +9,6 @@ import { setCalendarHoldGoogleDepsForTests } from "../src/routes/calendarHolds";
 import { setDapierBrokerClientsForTests, DEFAULT_HOLD_GOOGLE_CALENDARS, PUBLIC_DTC_EVENTS_CALENDAR, resolveHoldGoogleCalendars } from "../src/calendar/dapierBroker";
 import { getCalendarHold, putCalendarHold } from "../src/db/calendarHolds";
 import { getTask } from "../src/db/tasks";
-import { getNotification } from "../src/db/notifications";
 import { saveCalendarOverlaySettings } from "../src/db/calendar";
 import {
   berlinOffsetSuffix,
@@ -197,16 +196,11 @@ describe("calendar holds (web parity + tentative proposal + 7d TTL)", () => {
     assert.match(followUps[0].note, /Orin follow-up/i);
     assert.match(note + followUps[0].note, /no guest email/i);
     assert.ok(followUps[0].taskId, "follow-up Task id recorded");
-    assert.ok(followUps[0].notificationId, "follow-up Notification id recorded");
     const followUpTask = await getTask(client, followUps[0].taskId);
     assert.ok(followUpTask, "follow-up Task persisted in DynamoDB");
     assert.equal(followUpTask!.source, "calendar-hold-expiry");
     assert.equal(followUpTask!.status, "todo");
     assert.match(followUpTask!.description, /Stale proposal/);
-    const followUpNotification = await getNotification(client, followUps[0].notificationId);
-    assert.ok(followUpNotification, "follow-up Notification persisted in DynamoDB");
-    assert.equal(followUpNotification!.type, "follow-up-due");
-    assert.equal(followUpNotification!.taskId, followUpTask!.id);
   });
 
   it("scheduled expiry releases expired tentative hold + Google Proposal events, leaves unexpired and confirmed untouched, and is idempotent on re-run", async () => {
@@ -298,7 +292,6 @@ describe("calendar holds (web parity + tentative proposal + 7d TTL)", () => {
       assert.equal(followUp.holdId, expiredHold.id);
       assert.match(followUp.note, /do not auto-email the guest/i);
       assert.ok(followUp.taskId);
-      assert.ok(followUp.notificationId);
 
       // Expired tentative is released in DataOps and Google (with sendUpdates=none on all calendars).
       const afterExpired = await getCalendarHold(client, expiredHold.id);

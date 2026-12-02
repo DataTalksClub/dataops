@@ -2,14 +2,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { handler } from '../src/handler';
 import { getClient } from '../src/db/client';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { createCard } from '../src/db/cards';
 import { createSponsorDoc } from '../src/db/sponsorDocs';
-import { listUndismissedNotifications } from '../src/db/notifications';
 import { putEmptyTemplate, templateLink } from './helpers/cardTemplate';
 import {
   assertGuestPhoto,
@@ -137,14 +136,17 @@ describe('guest photo rule: shorter side at least 800 px', () => {
 
   it('rejects a too-small guest form photo upload with the guest-facing message and no ops alert', async () => {
     const created = await guestDoc('webinar');
-    const small = await upload(created.doc.id, created.accessCode, png(128, 128), 'photoUrl');
+    const consoleError = mock.method(console, 'error', () => {});
+    const small = await upload(created.doc.id, created.accessCode, png(128, 128), 'photoUrl').finally(() => consoleError.mock.restore());
     assert.equal(small.statusCode, 400, small.body);
     const body = JSON.parse(small.body);
     assert.equal(body.code, 'guest_photo_too_small');
     assert.ok(body.error.startsWith(GUEST_PHOTO_TOO_SMALL_MESSAGE), body.error);
     assert.match(body.error, /128 × 128/);
-    const notifications = await listUndismissedNotifications(await getClient());
-    assert.ok(!notifications.some(n => n.metadata?.docId === created.doc.id), 'a guest photo rejection is not an upload failure alert');
+    assert.ok(
+      !consoleError.mock.calls.some(call => String(call.arguments[0]).includes('sponsor_image_upload_failed')),
+      'a guest photo rejection is not an upload failure alert',
+    );
 
     const ok = await upload(created.doc.id, created.accessCode, png(800, 1000), 'photoUrl');
     assert.equal(ok.statusCode, 201, ok.body);

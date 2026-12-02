@@ -140,6 +140,3 @@ export function matchesOf(view: Pick<MonthView, "period" | "rows">): MatchesView
     matched, unmatchedBank, invoicesWithoutBank,
   };
 }
-
-export const matchCountsText = (counts: MatchesView["counts"]) =>
-  `${counts.matched} bank rows matched to invoices (${counts.autoMatched} automatically, ${counts.needsReview} to review), ${counts.unmatchedBank} bank rows unmatched, ${counts.invoicesWithoutBank} invoices without a bank row.`;

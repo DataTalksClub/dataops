@@ -23,7 +23,6 @@ import { handleArtifactRoutes } from './routes/artifacts';
 import { handleDocsRoutes, isDocsDomainEnabled, isDocsRoute } from './docs';
 import { handlePortal, serveCanonicalFrontend, servePortalContentAsset } from './docs/portal';
 import { handleEmailDocumentIntake } from './routes/emailDocuments';
-import { handleNotificationRoutes } from './routes/notifications';
 import { handleCronRoutes } from './routes/cron';
 import { handleBookkeepingRoutes } from './routes/bookkeeping';
 import { handleFinanceRoutes } from './routes/finance';
@@ -580,23 +579,6 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     if (reqPath === '/api/kb/import-gdoc') {
       const result = await handleKbGdocImportRoutes(reqPath, method, event, client);
       if (result) return result;
-    }
-
-    // ── Notification routes ─────────────────────────────────────
-
-    if (reqPath.startsWith('/api/notifications')) {
-      const rawUserId = event.headers?.['x-user-id'] || undefined;
-      if (rawUserId === 'portal-admin') {
-        // The trusted portal placeholder keeps its deliberately unscoped
-        // operator read and admin dismissal authority.
-        const result = await handleNotificationRoutes(reqPath, method, event.body || null, event.queryStringParameters || null, undefined, true);
-        if (result) return result;
-      } else {
-        const viewer = await resolveInteractiveActor(client, event, method === 'GET' ? 'work-read' : 'work-write');
-        if (!viewer.ok) return viewer.response;
-        const result = await handleNotificationRoutes(reqPath, method, event.body || null, event.queryStringParameters || null, viewer.actor.id, viewer.actor.isAdmin);
-        if (result) return result;
-      }
     }
 
     // ── Cron routes ───────────────────────────────────────────────

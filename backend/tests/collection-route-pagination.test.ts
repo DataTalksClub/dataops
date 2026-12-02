@@ -7,11 +7,6 @@ import { route } from '../src/router';
 import { createCard } from '../src/db/cards';
 import { templateLink } from './helpers/cardTemplate';
 import { createFile } from '../src/db/files';
-import {
-  createNotification,
-  listAllNotifications,
-  listUndismissedNotifications,
-} from '../src/db/notifications';
 import { createTask } from '../src/db/tasks';
 import { createUserWithId } from '../src/db/users';
 import { TABLE_TASKS } from '../src/db/tableNames';
@@ -113,16 +108,6 @@ function fileData(index: number): Record<string, unknown> {
   };
 }
 
-function notificationData(index: number, overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  const id = `notification-${String(index).padStart(3, '0')}`;
-  return {
-    message: `Synthetic notification ${id}`,
-    dismissed: index % 5 === 0,
-    createdAt: new Date(Date.UTC(2026, 7, 1, 0, index)).toISOString(),
-    ...overrides,
-  };
-}
-
 function ceilingTask(id: string, sequence: number): Record<string, unknown> {
   return {
     id,
@@ -140,7 +125,7 @@ type CollectionRow = Record<string, unknown>;
 
 async function collectPages(
   path: string,
-  envelopeKey: 'cards' | 'files' | 'notifications',
+  envelopeKey: 'cards' | 'files',
   query: Record<string, string>,
   inspect?: (body: Record<string, unknown>, page: CollectionRow[]) => void,
 ): Promise<CollectionRow[]> {
@@ -266,47 +251,6 @@ describe('collection route pagination', () => {
     const taskFiles = await collectPages('/api/files', 'files', { taskId: 'files-task', limit: '4' });
     assert.deepStrictEqual(ids(taskFiles), ids(files.filter((file) => file.taskId === 'files-task')));
   });
-
-  it('paginates default and all Notifications in their nested envelope', async () => {
-    const notifications: CollectionRow[] = [];
-    for (let index = 0; index < 36; index += 1) {
-      notifications.push(await createNotification(client, notificationData(index)));
-    }
-
-    const defaultNotifications = await collectPages(
-      '/api/notifications',
-      'notifications',
-      { limit: '3' },
-    );
-    assert.strictEqual(defaultNotifications.length, 28);
-    assert.ok(defaultNotifications.every((notification) => notification.dismissed === false));
-
-    const allNotifications = await collectPages(
-      '/api/notifications',
-      'notifications',
-      { all: 'true', limit: '4' },
-    );
-    assert.strictEqual(allNotifications.length, 36);
-    assert.deepStrictEqual(ids(allNotifications), ids(notifications));
-  });
-
-  it('dismisses all Notifications across bounded physical scan pages', async () => {
-    const padding = 'synthetic notification padding '.repeat(2_000);
-    const total = 36;
-    const active = Array.from({ length: total }, (_, index) => index).filter((index) => index % 4 !== 0).length;
-    for (let index = 0; index < total; index += 1) {
-      await createNotification(client, notificationData(index, {
-        message: padding,
-        dismissed: index % 4 === 0,
-      }));
-    }
-
-    const response = await request('PUT', '/api/notifications/dismiss-all');
-    assert.strictEqual(response.statusCode, 200);
-    assert.deepStrictEqual(JSON.parse(response.body), { count: active });
-    assert.strictEqual((await listUndismissedNotifications(client)).length, 0);
-    assert.strictEqual((await listAllNotifications(client)).length, total);
-  });
 });
 
 describe('collection route pagination rejection envelopes', () => {
@@ -319,7 +263,7 @@ describe('collection route pagination rejection envelopes', () => {
       error: 'Invalid pagination input',
       code: 'invalid_pagination_input',
     };
-    const paths = ['/api/cards', '/api/files', '/api/notifications'];
+    const paths = ['/api/cards', '/api/files'];
 
     for (const path of paths) {
       for (const query of [{ cursor: 'not a cursor' }, { limit: '0' }]) {

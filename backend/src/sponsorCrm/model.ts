@@ -102,14 +102,3 @@ export function relationshipTag(
   if (live || (organization.lastOutboundAt && quietDays <= 90)) return 'talking';
   return 'prospect';
 }
-
-export function dealIsComplete(
-  deal: Record<string, unknown>,
-  facts: DealMoneyFacts | undefined,
-  deliverables: Array<Record<string, unknown>>,
-): boolean {
-  if (String(deal.status || '') === 'lost') return true;
-  const money = facts?.invoiceState === 'not-required' ? 'paid' : deriveMoney(facts);
-  const fulfillment = deriveFulfillment(deliverables);
-  return money === 'paid' && (fulfillment === 'delivered' || fulfillment === 'none');
-}

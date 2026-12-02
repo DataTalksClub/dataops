@@ -8,7 +8,6 @@ import { CopyObjectCommand, GetObjectCommand, HeadObjectCommand, type S3Client }
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
 import { createUserWithId } from '../src/db/users';
-import { listUndismissedNotifications } from '../src/db/notifications';
 import { resetEmailDocumentIntakeStateForTests, setEmailDocumentIntakeClientsForTests } from '../src/routes/emailDocuments';
 import { setStatementIntakeStorageForTests } from '../src/reconcile/statementIntake';
 
@@ -101,10 +100,6 @@ describe('bank statements sent to the invoice intake address', () => {
     assert.equal(month.rows.length, 0);
     const balances = JSON.parse((await handler({ httpMethod: 'GET', path: '/api/reconcile/balances', headers: { 'x-user-id': OPERATOR }, queryStringParameters: { account: 'finom' } }, {})).body);
     assert.deepEqual(balances.items, []);
-    const notifications = await listUndismissedNotifications(await getClient());
-    const summaries = notifications.filter((item) => item.type === 'reconcile-month');
-    assert.equal(summaries.length, 2);
-    assert.ok(summaries.every((item) => /Statement requires review/.test(String(item.message))));
 
     // Sending the same mail again changes nothing.
     const replay = await handler({

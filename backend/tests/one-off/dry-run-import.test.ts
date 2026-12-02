@@ -11,7 +11,6 @@ import { createTables } from '../../scripts/local-dynamodb';
 import { createCard } from '../../src/db/cards';
 import { templateLink } from '../helpers/cardTemplate';
 import { createIntakeItem } from '../../src/db/intake';
-import { createNotification } from '../../src/db/notifications';
 import { createTask } from '../../src/db/tasks';
 import { createTemplate } from '../../src/db/templates';
 import { createUser } from '../../src/db/users';
@@ -79,12 +78,6 @@ describe('dry-run import', () => {
       waitingFor: 'Guest',
       followUpAt: '2026-06-27',
     });
-    await createNotification(client, {
-      type: 'follow-up-due',
-      message: 'Intake follow-up due: Dry-run blocked intake',
-      intakeItemId: 'dry-run-blocked-intake',
-      dueAt: '2026-06-27',
-    });
 
     await writePortableExport(client, exportDir, {
       generatedAt: '2026-06-27T00:00:00.000Z',
@@ -101,13 +94,11 @@ describe('dry-run import', () => {
     assert.strictEqual(result.wouldWrite.users, 1);
     assert.strictEqual(result.wouldWrite.tasks, 1);
     assert.strictEqual(result.wouldWrite.intake_items, 2);
-    assert.strictEqual(result.wouldWrite.notifications, 1);
     assert.strictEqual(result.wouldWrite.cards, 1);
     assert.strictEqual(result.wouldWrite.templates, 1);
     assert.strictEqual(result.followUpSummary.blockedIntakeItems, 1);
     assert.strictEqual(result.followUpSummary.standaloneBlockedIntakeItems, 1);
     assert.strictEqual(result.followUpSummary.linkedWaitingTasks, 1);
-    assert.strictEqual(result.followUpSummary.intakeFollowUpNotifications, 1);
     assert.ok(result.totalRecords >= 4, `expected >= 4 records, got ${result.totalRecords}`);
   });
 
@@ -162,7 +153,7 @@ describe('dry-run import', () => {
     assert.match(tasksJsonl, /"follow_up_at":"2026-06-27"/);
   });
 
-  it('reports invalid waiting and reminder records before import', async () => {
+  it('reports invalid waiting records before import', async () => {
     const brokenDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dataops-dryrun-invalid-state-'));
     try {
       await fs.cp(exportDir, brokenDir, { recursive: true });
@@ -176,25 +167,13 @@ describe('dry-run import', () => {
         }) + '\n',
         'utf8'
       );
-      await fs.writeFile(
-        path.join(brokenDir, 'notifications.jsonl'),
-        JSON.stringify({
-          notification_id: 'notification-invalid-type',
-          notification_type: 'not-a-real-reminder',
-          message: 'Unknown type',
-          created_at: '2026-06-27T00:00:00.000Z',
-        }) + '\n',
-        'utf8'
-      );
 
       const result = await dryRunImport(brokenDir);
 
       assert.strictEqual(result.valid, false);
       assert.strictEqual(result.wouldWrite.tasks, 1);
-      assert.strictEqual(result.wouldWrite.notifications, 1);
       assert.ok(result.errors.some((e) => e.includes('tasks[0] missing required string field waiting_for')));
       assert.ok(result.errors.some((e) => e.includes('tasks[0] field date must be a YYYY-MM-DD date')));
-      assert.ok(result.errors.some((e) => e.includes('notifications[0] field notification_type has unknown value: not-a-real-reminder')));
     } finally {
       await fs.rm(brokenDir, { recursive: true, force: true });
     }

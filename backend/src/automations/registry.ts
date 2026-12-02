@@ -107,19 +107,9 @@ export const AUTOMATIONS: readonly AutomationDefinition[] = Object.freeze([
     }],
   },
   {
-    id: 'sponsor-booking-alerts',
-    name: 'Sponsor booking alerts',
-    description: 'Notifies about agreed deals without a primary contact, missing or overdue sponsor materials, incomplete newsletter workflows and due performance follow-ups.',
-    runsIn: DAILY_JOB,
-    infraSchedule: 'BackendFunctionDailyBackendCron',
-    schedule: DAILY_JOB_SCHEDULE,
-    runSource: 'recorded',
-    settings: SPONSOR_REMINDER_SETTINGS,
-  },
-  {
     id: 'sponsor-finance-alerts',
     name: 'Sponsor finance alerts',
-    description: 'Notifies when a sponsor invoice is missing or due after delivery, a payment is overdue, a deal waits on us, or a payment needs reconciling.',
+    description: 'Creates and resolves the sponsor invoice tasks and overdue-payment follow-up tasks in the Queue.',
     runsIn: DAILY_JOB,
     infraSchedule: 'BackendFunctionDailyBackendCron',
     schedule: DAILY_JOB_SCHEDULE,
@@ -139,7 +129,7 @@ export const AUTOMATIONS: readonly AutomationDefinition[] = Object.freeze([
   {
     id: 'calendar-hold-expiry',
     name: 'Calendar hold expiry',
-    description: 'Releases tentative calendar holds whose 7-day TTL has passed, deletes their Google (Proposal) blocks, and surfaces a follow-up task and notification for Orin without emailing the guest.',
+    description: 'Releases tentative calendar holds whose 7-day TTL has passed, deletes their Google (Proposal) blocks, and surfaces a follow-up task for Orin without emailing the guest.',
     runsIn: DAILY_JOB,
     infraSchedule: 'BackendFunctionDailyBackendCron',
     schedule: DAILY_JOB_SCHEDULE,
@@ -171,7 +161,7 @@ export const AUTOMATIONS: readonly AutomationDefinition[] = Object.freeze([
   {
     id: 'dynamo-pitr-check',
     name: 'DynamoDB PITR guard',
-    description: 'Verifies point-in-time recovery is on for every DataOps and Dapier table, raises an automation-failure notification, and emails dev@dtcdev.click via the shared operator alarm topic when it is not.',
+    description: 'Verifies point-in-time recovery is on for every DataOps and Dapier table, and emails dev@dtcdev.click via the shared operator alarm topic when it is not.',
     runsIn: 'Backend Lambda',
     system: true,
     infraSchedule: 'BackendFunctionDailyDynamoPitrCheck',

@@ -6,14 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert';
 import { PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM } from '../src/db/tableNames';
+import { TABLE_SPONSOR_CRM } from '../src/db/tableNames';
 import { handler } from '../src/handler';
 import { createTables } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
 import { startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { humanBearer } from './helpers/human-bearer';
-import { evaluateSponsorBookingAlerts } from '../src/sponsorCrm/alerts';
-import { listAllNotifications } from '../src/db/notifications';
 import { createOrganizationAtomic, deterministicCrmId, listBookingHistory } from '../src/db/sponsorCrm';
 const GRACE_USER_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -193,70 +191,6 @@ describe('sponsor CRM', () => {
     assert.equal(conflict.statusCode, 409);
   });
 
-  it('evaluates deterministic alerts and resolves cleared conditions', async () => {
-    const organization = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Alert Sponsor', sourceKey: 'alert-org' }));
-    const deal = data(await invoke('POST', '/api/sponsor-crm/deals', { organizationId: organization.id, status: 'agreed', sourceKey: 'alert-deal' }));
-    const slot = data(await invoke('POST', '/api/sponsor-crm/deliverables', { dealId: deal.id, channel: 'secondary', plannedPublicationDate: '2026-07-15', materialDeadline: '2026-07-04', sourceKey: 'alert-slot' }));
-    const first = await evaluateSponsorBookingAlerts(client, '2026-07-05');
-    const second = await evaluateSponsorBookingAlerts(client, '2026-07-05');
-    assert.ok(first.created.length >= 1);
-    assert.equal(second.created.length, 0);
-    const notifications = await listAllNotifications(client);
-    assert.ok(notifications.some((n) => (n.metadata as any)?.sponsorDeliverableId === slot.id));
-    const updated = data(await invoke('PUT', `/api/sponsor-crm/deliverables/${slot.id}`, { version: slot.version, artifactUrls: ['https://example.invalid/material.pdf'] }));
-    assert.equal(updated.artifactUrls.length, 1);
-    const confirmed = await invoke('POST', `/api/sponsor-crm/deliverables/${slot.id}/readiness`, { version: updated.version, materialVersion: 2, action: 'confirm', criterion: 'materials-approved', checkId: 'approval', link: 'https://example.invalid/review' }, { 'x-user-id': GRACE_USER_ID });
-    assert.equal(confirmed.statusCode, 200, confirmed.body);
-    const resolved = await evaluateSponsorBookingAlerts(client, '2026-07-05');
-    assert.ok(resolved.resolved >= 1);
-  });
-
-  it('raises alerts only for live deals and resolves them once a deal is lost or paid and delivered', async () => {
-    const previous = process.env.SPONSOR_FINANCE_ENABLED;
-    process.env.SPONSOR_FINANCE_ENABLED = 'true';
-    try {
-      const organization = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Live Alert Sponsor', sourceKey: 'live-alert-org' }));
-      const make = async (key: string) => {
-        const deal = data(await invoke('POST', '/api/sponsor-crm/deals', { organizationId: organization.id, status: 'agreed', sourceKey: `live-alert-${key}` }));
-        await invoke('POST', '/api/sponsor-crm/deliverables', { dealId: deal.id, channel: 'main', plannedPublicationDate: '2026-06-01', publishedAt: '2026-06-01T00:00:00Z', sourceKey: `live-alert-${key}-slot` });
-        return deal;
-      };
-      const [live, lost, finished] = [await make('live'), await make('lost'), await make('finished')];
-      await evaluateSponsorBookingAlerts(client, '2026-07-01');
-      const activeFor = async (dealId: string) => (await listAllNotifications(client))
-        .filter((item) => !item.dismissed && (item.metadata as any)?.sponsorDealId === dealId)
-        .map((item) => (item.metadata as any).sponsorAlertRule).sort();
-      const raised = ['agreed-missing-primary-contact', 'newsletter-workflow-incomplete', 'performance-follow-up-due'];
-      for (const deal of [live, lost, finished]) assert.deepEqual(await activeFor(deal.id), raised);
-
-      await invoke('PUT', `/api/sponsor-crm/deals/${lost.id}`, { version: lost.version, status: 'lost', lostReason: 'timing' });
-      const financeItem = {
-        PK: `SPONSOR_FINANCE#${finished.id}`, SK: `SPONSOR_FINANCE#${finished.id}`, id: finished.id, recordType: 'sponsor-finance',
-        dealId: finished.id, version: 4, invoiceRequirement: 'required', amountDue: '900', currency: 'EUR', taxMode: 'included',
-        invoiceNumber: 'SYN-LIVE', issuedOn: '2026-05-01', sentOn: '2026-05-01', dueOn: '2026-06-01', paymentLinkIds: [], recordedPaymentIds: [] as string[],
-        actorId: 'admin-1', createdAt: '2026-05-01T00:00:00.000Z', updatedAt: '2026-05-01T00:00:00.000Z',
-      };
-      const paymentId = 'verified-finished-payment';
-      await client.send(new PutCommand({ TableName: TABLE_BOOKKEEPING, Item: {
-        PK: `BOOKKEEPING#${paymentId}`, SK: `BOOKKEEPING#${paymentId}`, id: paymentId,
-        paidDate: '2026-05-20', transactionDate: '2026-05-20', amount: '900', currency: 'EUR',
-        createdAt: '2026-05-20T00:00:00.000Z', updatedAt: '2026-05-20T00:00:00.000Z',
-      } }));
-      await client.send(new PutCommand({ TableName: TABLE_SPONSOR_CRM, Item: {
-        ...financeItem, paymentLinkIds: [`SPONSOR_FINANCE_LINK#${finished.id}#transaction#${paymentId}`],
-      } }));
-      assert.equal(data(await invoke('GET', `/api/sponsor-crm/deals/${finished.id}?today=2026-07-01`)).money, 'paid');
-
-      await evaluateSponsorBookingAlerts(client, '2026-07-01');
-      assert.deepEqual(await activeFor(live.id), raised);
-      assert.deepEqual(await activeFor(lost.id), []);
-      assert.deepEqual(await activeFor(finished.id), []);
-    } finally {
-      if (previous === undefined) delete process.env.SPONSOR_FINANCE_ENABLED;
-      else process.env.SPONSOR_FINANCE_ENABLED = previous;
-    }
-  });
-
   it('rejects invalid references, dates, enums and unsafe artifact URLs', async () => {
     assert.equal((await invoke('POST', '/api/sponsor-crm/deals', { organizationId: 'missing', status: 'bad' })).statusCode, 400);
     const organization = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Validation Sponsor', sourceKey: 'validation-org' }));
@@ -402,31 +336,6 @@ describe('sponsor CRM', () => {
     const detached = data(await invoke('DELETE', `/api/sponsor-crm/deliverables/${slot.id}/schedule-link`, { version: attached.version }, auth));
     assert.equal(detached.scheduleEntryId, undefined);
     process.env.SKIP_AUTH = 'true';
-  });
-
-  it('covers every alert rule and recreates an occurrence after resolution', async () => {
-    const organization = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Rule Sponsor', sourceKey: 'rule-org' }));
-    const deal = data(await invoke('POST', '/api/sponsor-crm/deals', { organizationId: organization.id, status: 'agreed', sourceKey: 'rule-deal' }));
-    const make = async (sourceKey: string, publication: string, extra: any = {}) => data(await invoke('POST', '/api/sponsor-crm/deliverables', { dealId: deal.id, channel: 'main', plannedPublicationDate: publication, sourceKey, ...extra }));
-    const fourteen = await make('rule-14', '2026-07-15');
-    const ten = await make('rule-10', '2026-07-11');
-    await make('rule-3', '2026-07-04');
-    await make('rule-workflow', '2026-08-01', { scheduleEntryId: 'slot-workflow' });
-    await make('rule-performance', '2026-06-24', { publishedAt: '2026-06-24', cardId: 'card', requiredLinkUrl: 'https://example.invalid/campaign' });
-    await evaluateSponsorBookingAlerts(client, '2026-07-01');
-    let notifications = await listAllNotifications(client);
-    const codes = new Set(notifications.map((item) => (item.metadata as any)?.sponsorAlertRule));
-    for (const code of ['materials-missing-14d', 'materials-missing-10d', 'materials-missing-3d', 'agreed-missing-primary-contact', 'newsletter-workflow-incomplete', 'performance-follow-up-due']) {
-      assert.ok(codes.has(code), code);
-    }
-    const cleared = data(await invoke('POST', `/api/sponsor-crm/deliverables/${ten.id}/readiness`, { version: ten.version, materialVersion: 1, action: 'confirm', criterion: 'materials-approved', checkId: 'approval', link: 'https://example.invalid/review' }, { 'x-user-id': GRACE_USER_ID }));
-    await evaluateSponsorBookingAlerts(client, '2026-07-01');
-    const recurring = data(await invoke('PUT', `/api/sponsor-crm/deliverables/${ten.id}`, { version: cleared.version, artifactUrls: [] }));
-    assert.deepEqual(recurring.artifactUrls, []);
-    await evaluateSponsorBookingAlerts(client, '2026-07-01');
-    notifications = await listAllNotifications(client);
-    assert.equal(notifications.filter((item) => (item.metadata as any)?.sponsorDeliverableId === ten.id && (item.metadata as any)?.sponsorAlertRule === 'materials-missing-10d').length, 2);
-    assert.ok(fourteen);
   });
 
   it('imports a sanitized snapshot of companies, deals, deliverables and mail activity', async () => {

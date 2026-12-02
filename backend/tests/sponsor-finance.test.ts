@@ -11,7 +11,7 @@ import {
   scaledMoney,
 } from '../src/sponsorFinance/core';
 import { handleSponsorFinanceRoutes } from '../src/routes/sponsorFinance';
-import { ENTITY_SPECS, OMITTED_ENTITIES } from '../src/export/portable';
+import { OMITTED_ENTITIES } from '../src/export/portable';
 import { classifyFinance, listFinanceCandidates, validateEvidence, validateWaitingOn } from '../src/sponsorFinance/repository';
 import { deriveFollowUp, deriveStates } from '../src/sponsorFinance/followUp';
 import {
@@ -200,12 +200,6 @@ describe('sponsor finance contracts', () => {
       'sponsor_finance_receipts',
       'sponsor_finance_alerts',
     ]) assert.ok(OMITTED_ENTITIES.includes(name), name);
-    const notifications = ENTITY_SPECS.find((spec) => spec.name === 'notifications')!;
-    assert.equal(notifications.filter?.({
-      type: 'sponsor-finance',
-      metadata: { financeFingerprint: 'opaque' },
-    }), false);
-    assert.equal(notifications.filter?.({ type: 'follow-up-due', metadata: {} }), true);
   });
 
   it('reports an unprovable transaction result as an explicit redacted unknown outcome', async () => {

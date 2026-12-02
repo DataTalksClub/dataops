@@ -28,15 +28,6 @@ const VALID_TASK_HISTORY_ACTIONS = new Set([
   'checklist-item-checked',
   'checklist-item-unchecked',
 ]);
-export const VALID_NOTIFICATION_TYPES = new Set([
-  'task-due',
-  'task-overdue',
-  'follow-up-due',
-  'missing-evidence',
-  'recurring-due',
-  'stage-change',
-  'automation-failure',
-]);
 const VALID_PROOF_REQUIREMENT_TYPES = new Set(['url', 'file', 'artifact', 'comment', 'external-status']);
 export const VALID_BROWSER_REQUIREMENTS = new Set(['required', 'headless']);
 export const VALID_ARTIFACT_TYPES = new Set(['podcast-doc', 'transcript', 'recording', 'report', 'invoice', 'event-page', 'assistant-output', 'external-link', 'other']);

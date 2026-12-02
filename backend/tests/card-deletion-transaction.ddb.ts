@@ -35,7 +35,6 @@ import {
   TABLE_FILES,
   TABLE_INTAKE,
   TABLE_NEWSLETTER_SLOTS,
-  TABLE_NOTIFICATIONS,
   TABLE_SPONSOR_CRM,
   TABLE_TASKS,
 } from '../src/db/tableNames';
@@ -78,7 +77,6 @@ const SIMPLE_TABLES: CreateTableCommandInput[] = [
   TABLE_NEWSLETTER_SLOTS,
   TABLE_ARTIFACTS,
   TABLE_INTAKE,
-  TABLE_NOTIFICATIONS,
   TABLE_FILES,
   TABLE_CALENDAR,
   TABLE_SPONSOR_CRM,
@@ -183,12 +181,6 @@ test('admin Card deletion is one transaction on official DynamoDB Local', { time
     PK: 'INTAKE#in-1', SK: 'INTAKE#in-1', id: 'in-1', cardIds: [card.id, keeper.id], taskIds: [second.id, kept.id],
     updatedAt: '2031-01-01T00:00:00.000Z',
   } }));
-  await client.send(new PutCommand({ TableName: TABLE_NOTIFICATIONS, Item: {
-    PK: 'NOTIFICATION#n-1', SK: 'NOTIFICATION#n-1', id: 'n-1', taskId: first.id, cardId: card.id,
-  } }));
-  await client.send(new PutCommand({ TableName: TABLE_NOTIFICATIONS, Item: {
-    PK: 'NOTIFICATION#n-2', SK: 'NOTIFICATION#n-2', id: 'n-2', taskId: kept.id, cardId: keeper.id,
-  } }));
 
   const current = (await getCardConsistent(client, card.id))!;
 
@@ -215,7 +207,6 @@ test('admin Card deletion is one transaction on official DynamoDB Local', { time
   assert.ok(await row(client, TABLE_TASKS, `TASK#${second.id}`), 'a cancelled deletion keeps every Task');
   assert.equal((await row(client, TABLE_NEWSLETTER_SLOTS, `ISSUE#${issue.id}`))?.cardId, card.id);
   assert.equal((await row(client, TABLE_ARTIFACTS, 'ARTIFACT#art-1'))?.cardId, card.id);
-  assert.ok(await row(client, TABLE_NOTIFICATIONS, 'NOTIFICATION#n-1'));
 
   const result = await deleteCardCascade(client, card.id, current.version, 'synthetic-admin', owner);
   assert.ok(transactWrites >= 2, 'both attempts used TransactWriteCommand');
@@ -223,7 +214,6 @@ test('admin Card deletion is one transaction on official DynamoDB Local', { time
   assert.deepEqual(result.unlinked, {
     artifacts: ['art-1'],
     intakeItems: ['in-1'],
-    notifications: ['n-1'],
   });
 
   assert.equal(await row(client, TABLE_CARDS, `CARD#${card.id}`), undefined);
@@ -237,8 +227,6 @@ test('admin Card deletion is one transaction on official DynamoDB Local', { time
   const intake = (await row(client, TABLE_INTAKE, 'INTAKE#in-1'))!;
   assert.deepEqual(intake.cardIds, [keeper.id]);
   assert.deepEqual(intake.taskIds, [kept.id]);
-  assert.equal(await row(client, TABLE_NOTIFICATIONS, 'NOTIFICATION#n-1'), undefined);
-  assert.ok(await row(client, TABLE_NOTIFICATIONS, 'NOTIFICATION#n-2'));
 
   const audits = ((await client.send(new ScanCommand({ TableName: TABLE_AUDIT_EVENTS, ConsistentRead: true }))).Items || []) as Dict[];
   const audit = audits.find(({ action }) => action === 'card-deleted');

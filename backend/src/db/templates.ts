@@ -11,7 +11,6 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
   TABLE_CALENDAR,
   TABLE_CARDS,
-  TABLE_NOTIFICATIONS,
   TABLE_TASKS,
   TABLE_TEMPLATES,
 } from './tableNames';
@@ -784,10 +783,10 @@ async function templatesInUse(client: DynamoDBDocumentClient, ids: string[]): Pr
       : `#templateId IN (${placeholders.join(', ')})`;
 
     // Workflow Template ids can be held directly by Cards and Tasks, or by
-    // calendar and notification records created from them. Scan every owning
+    // calendar records created from them. Scan every owning
     // entity table; a filtered Scan must follow LastEvaluatedKey because its
     // limit/page boundary counts evaluated rows, not matching rows.
-    for (const TableName of [TABLE_CARDS, TABLE_TASKS, TABLE_CALENDAR, TABLE_NOTIFICATIONS]) {
+    for (const TableName of [TABLE_CARDS, TABLE_TASKS, TABLE_CALENDAR]) {
       let exclusiveStartKey: Record<string, unknown> | undefined;
       do {
         const result = await client.send(new ScanCommand({
@@ -815,7 +814,7 @@ async function templatesInUse(client: DynamoDBDocumentClient, ids: string[]): Pr
 
 async function templateInUse(client: DynamoDBDocumentClient, id: string): Promise<boolean> {
   // Workflow Template ids can be held directly by Cards and Tasks, or by
-  // calendar and notification records created from them. Scan every owning
+  // calendar records created from them. Scan every owning
   // entity table; a filtered Scan must follow LastEvaluatedKey because its
   // limit/page boundary counts evaluated rows, not matching rows.
   return (await templatesInUse(client, [id])).has(id);
@@ -826,7 +825,7 @@ async function templateInUse(client: DynamoDBDocumentClient, id: string): Promis
  * Only canonical `origin === 'custom'` templates with a matching
  * `(expectedVersion, revision)` pair and zero referencing Cards may be
  * deleted; Git-origin or unclassified rows fail closed. Any live Card, Task,
- * Calendar record or notification that cites the Template prevents deletion.
+ * or Calendar record that cites the Template prevents deletion.
  */
 async function deleteCustomTemplate(
   client: DynamoDBDocumentClient,

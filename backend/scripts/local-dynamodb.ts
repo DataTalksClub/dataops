@@ -21,7 +21,6 @@ import {
   TABLE_ARTIFACTS,
   TABLE_AUDIT_EVENTS,
   TABLE_INTAKE,
-  TABLE_NOTIFICATIONS,
   TABLE_SESSIONS,
   TABLE_BOOKKEEPING,
   TABLE_SPONSOR_CRM,
@@ -242,18 +241,6 @@ async function createTables(client: DynamoDBDocumentClient): Promise<void> {
       BillingMode: 'PAY_PER_REQUEST' as const,
     },
     {
-      TableName: TABLE_NOTIFICATIONS,
-      KeySchema: [
-        { AttributeName: 'PK', KeyType: 'HASH' as const },
-        { AttributeName: 'SK', KeyType: 'RANGE' as const },
-      ],
-      AttributeDefinitions: [
-        { AttributeName: 'PK', AttributeType: 'S' as const },
-        { AttributeName: 'SK', AttributeType: 'S' as const },
-      ],
-      BillingMode: 'PAY_PER_REQUEST' as const,
-    },
-    {
       TableName: TABLE_AUDIT_EVENTS,
       KeySchema: [
         { AttributeName: 'PK', KeyType: 'HASH' as const },
@@ -388,7 +375,6 @@ async function deleteTables(client: DynamoDBDocumentClient): Promise<void> {
       TABLE_AUDIT_EVENTS,
     TABLE_SECRETS,
     TABLE_INTAKE,
-    TABLE_NOTIFICATIONS,
     TABLE_SESSIONS,
     TABLE_BOOKKEEPING,
     TABLE_SPONSOR_CRM,
@@ -434,7 +420,6 @@ export {
   TABLE_ARTIFACTS,
   TABLE_AUDIT_EVENTS,
   TABLE_INTAKE,
-  TABLE_NOTIFICATIONS,
   TABLE_SESSIONS,
   TABLE_BOOKKEEPING,
   TABLE_SPONSOR_CRM,

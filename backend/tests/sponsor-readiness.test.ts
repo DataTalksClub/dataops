@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { before, after, test } from 'node:test';
 import { changeReadiness, readinessView, hasValidMaterialConfirmation, advanceForMaterialChange, READINESS_CRITERIA } from '../src/sponsorCrm/readiness';
 import { communicationCandidates, evaluateCommunicationSuggestions } from '../src/sponsorCommunications/suggestions';
-import { evaluateSponsorBookingAlerts } from '../src/sponsorCrm/alerts';
-import { listAllNotifications } from '../src/db/notifications';
 import { handler } from '../src/handler';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
@@ -66,7 +64,7 @@ before(async () => { const port = await startLocal(); client = await getClient(p
 after(stopLocal);
 const invoke = (method: string, path: string, body?: unknown) => handler({ httpMethod: method, path, headers: { 'x-user-id': 'readiness-reviewer' }, body: body === undefined ? null : JSON.stringify(body) }, {});
 const data = (response: any) => JSON.parse(response.body);
-test('existing CRM API stores version-guarded checks atomically and reminder alerts resume after change', async () => {
+test('existing CRM API stores version-guarded checks atomically and a material change invalidates them', async () => {
   const org = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Synthetic readiness' }));
   const deal = data(await invoke('POST', '/api/sponsor-crm/deals', { organizationId: org.id, status: 'agreed' }));
   const slot = data(await invoke('POST', '/api/sponsor-crm/deliverables', { dealId: deal.id, channel: 'main', plannedPublicationDate: '2026-11-14', materialDeadline: '2026-11-10', artifactUrls: ['https://example.test/copy'] }));
@@ -83,20 +81,13 @@ test('existing CRM API stores version-guarded checks atomically and reminder ale
   }
   assert.equal((await invoke('POST', `${path}/readiness`, { ...confirmation, checkId: 'stale', version: oldVersion })).statusCode, 409);
   assert.equal((await invoke('PUT', path, { version: view.version, readiness: {} })).statusCode, 400);
-  await evaluateSponsorBookingAlerts(client, '2026-11-11');
-  const activeMaterials = async () => (await listAllNotifications(client)).filter(n => !n.dismissed && (n.metadata as any)?.sponsorDeliverableId === slot.id && String((n.metadata as any)?.sponsorAlertRule).startsWith('materials-'));
-  assert.equal((await activeMaterials()).length, 0);
   response = await invoke('PUT', path, { version: view.version, artifactUrls: ['https://example.test/new-copy'] });
   assert.equal(response.statusCode, 200, response.body);
   view = data(await invoke('GET', `${path}/readiness`));
   assert.equal(view.materialVersion, 2); assert.ok(view.checks.every((c: any) => c.status === 'invalidated'));
-  await evaluateSponsorBookingAlerts(client, '2026-11-11');
-  assert.equal((await activeMaterials()).length, 2);
   response = await invoke('POST', `${path}/readiness`, { ...confirmation, checkId: 'reconfirm', materialVersion: 2, version: view.version });
   assert.equal(response.statusCode, 200, response.body);
   view = data(response);
-  await evaluateSponsorBookingAlerts(client, '2026-11-11');
-  assert.equal((await activeMaterials()).length, 0);
   response = await invoke('POST', `${path}/readiness`, { action: 'material-change', materialVersion: 2, version: view.version });
   assert.equal(data(response).materialVersion, 3);
 });

@@ -200,7 +200,7 @@ describe('API — Auth', () => {
       it(`is rejected for ${label} on /api/me and protected routes`, async () => {
         const session = await createBrowserSession(client, userId, { lifetimeSeconds: 3600 });
         assert.ok(await getSession(client, session.token), 'the browser session itself is valid');
-        for (const path of ['/api/me', '/api/notifications', '/api/files', '/api/cards', '/api/bookkeeping/transactions']) {
+        for (const path of ['/api/me', '/api/files', '/api/cards', '/api/bookkeeping/transactions']) {
           const res = await invoke('GET', path, undefined, session.token);
           assert.strictEqual(res.statusCode, 401, `${path} must refuse a session bearer`);
         }
@@ -259,66 +259,5 @@ describe('API — Auth', () => {
       assert.strictEqual(res.statusCode, 200);
       assert.ok(res.headers?.['Content-Type']?.includes('text/html'));
     });
-  });
-});
-
-describe('Per-user notifications', () => {
-  let client: DynamoDBDocumentClient;
-
-  before(async () => {
-    const port = await startLocal();
-    client = await getClient(port);
-    await createTables(client);
-  });
-
-  after(async () => {
-    await stopLocal();
-  });
-
-  it('listUndismissedNotifications filters by userId when provided', async () => {
-    const { createNotification, listUndismissedNotifications } = await import('../src/db/notifications');
-
-    const graceId = 'grace-id-001';
-    const valeriiId = 'valeriia-id-002';
-
-    // Create one notification for Grace
-    const graceNotif = await createNotification(client, {
-      message: 'Grace-specific notification',
-      userId: graceId,
-    });
-
-    // Create one notification for Valeriia
-    const valeriaNotif = await createNotification(client, {
-      message: 'Valeriia-specific notification',
-      userId: valeriiId,
-    });
-
-    // Create a global notification (no userId)
-    const globalNotif = await createNotification(client, {
-      message: 'Global notification (no userId)',
-    });
-
-    // Grace should see her notification and global
-    const graceNotifs = await listUndismissedNotifications(client, graceId);
-    const graceIds = graceNotifs.map((n) => n.id);
-    assert.ok(graceIds.includes(graceNotif.id), 'Grace should see her notification');
-    assert.ok(graceIds.includes(globalNotif.id), 'Grace should see global notification');
-    assert.ok(!graceIds.includes(valeriaNotif.id), 'Grace should NOT see Valeriia notification');
-
-    // Valeriia should see her notification and global
-    const valeriaNotifs = await listUndismissedNotifications(client, valeriiId);
-    const valeriaIds = valeriaNotifs.map((n) => n.id);
-    assert.ok(valeriaIds.includes(valeriaNotif.id), 'Valeriia should see her notification');
-    assert.ok(valeriaIds.includes(globalNotif.id), 'Valeriia should see global notification');
-    assert.ok(!valeriaIds.includes(graceNotif.id), 'Valeriia should NOT see Grace notification');
-  });
-
-  it('listUndismissedNotifications returns all when no userId provided', async () => {
-    const { createNotification, listUndismissedNotifications } = await import('../src/db/notifications');
-
-    // All notifications from this test share the same DB
-    const notifs = await listUndismissedNotifications(client);
-    // Should include all 3 from previous test
-    assert.ok(notifs.length >= 3, 'should return all notifications when no userId filter');
   });
 });

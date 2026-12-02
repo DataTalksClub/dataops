@@ -56,7 +56,6 @@ import { resolveInteractiveActor } from '../identity/actor';
 import { TeamDirectory } from '../identity/directory';
 import { projectCard } from '../identity/projections';
 import { recordRequestError } from '../requestErrorLog';
-import { createNotification } from '../db/notifications';
 import { newsletterSyncForDoc, summarizeSyncResults, syncSponsorDoc } from '../newsletter/sponsorBlocks';
 import { dataImageHost } from './newsletterDraft';
 import { BlocksError } from '../newsletter/blocksErrors';
@@ -1419,19 +1418,11 @@ export async function handleSponsorDocRoutes(
             event: 'sponsor_image_upload_failed',
             level: 'ERROR',
             docId,
+            docTitle,
             code: err.code,
             statusCode: err.statusCode,
             message: err.message,
           }));
-          try {
-            await createNotification(client, {
-              type: 'sponsor-image-upload-failed',
-              message: `Sponsor image upload failed for "${docTitle}" (${docId}): ${err.message}`,
-              metadata: { docId, code: err.code, statusCode: err.statusCode },
-            });
-          } catch (notifyErr) {
-            console.error('Failed to persist sponsor image upload alert notification:', notifyErr);
-          }
         }
         throw err;
       }

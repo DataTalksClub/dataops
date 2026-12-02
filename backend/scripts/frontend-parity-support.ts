@@ -6,7 +6,6 @@ export {
   TABLE_TEMPLATES,
   TABLE_ARTIFACTS,
   TABLE_INTAKE,
-  TABLE_NOTIFICATIONS,
   TABLE_SPONSOR_CRM,
 } from '../src/db/tableNames';
 

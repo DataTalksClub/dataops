@@ -7,14 +7,13 @@ import { startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { createTables } from '../scripts/local-dynamodb';
 import { createCardFromTemplate, createTemplate, listTemplates, updateTemplate } from '../src/db/templates';
 import { listAllCards } from '../src/db/cards';
-import { listUndismissedNotifications } from '../src/db/notifications';
 import { createRecurringConfig, updateRecurringConfig } from '../src/db/recurring';
 import { deleteTask, getTask, listTasksByCard, listTasksByDate } from '../src/db/tasks';
 import { runCron, formatAnchorDate } from '../src/cron/runner';
 import { buildHold } from '../src/calendar/holds';
 import { getCalendarHold, putCalendarHold, setCalendarHoldGoogleDepsForTests } from '../src/db/calendarHolds';
 import { saveCalendarOverlaySettings } from '../src/db/calendar';
-import { TABLE_NOTIFICATIONS, TABLE_TASKS } from '../src/db/tableNames';
+import { TABLE_TASKS } from '../src/db/tableNames';
 import { getAutomationRuns } from '../src/automations/runs';
 
 /** Captures the EMF records the pass writes, so tests can read the metric it emits. */
@@ -533,9 +532,6 @@ describe('Cron runner', () => {
     assert.strictEqual(cards.length, 1);
     const recoveredTasks = await listTasksByCard(client, card.id);
     assert.strictEqual(recoveredTasks.length, 2);
-
-    const notifications = await listUndismissedNotifications(client);
-    assert.ok(notifications.some((notification) => notification.type === 'automation-failure' && notification.cardId === card.id));
   });
 
   it('is idempotent -- no duplicates on second call', async () => {
@@ -553,34 +549,6 @@ describe('Cron runner', () => {
     // Card count should not increase
     const cardsAfter = await listAllCards(client);
     assert.strictEqual(cardsAfter.length, countBefore);
-  });
-
-  it('does not create routine notification noise when card is auto-created', async () => {
-    // Create a new template to get a fresh card
-    const template = await createTemplate(client, {
-      name: 'Social Media Weekly',
-      type: 'social',
-      triggerType: 'automatic',
-      triggerSchedule: '0 9 * * 5', // Every Friday
-      triggerLeadDays: 7,
-      taskDefinitions: [
-        { refId: 'post', description: 'Create posts', offsetDays: -2 },
-      ],
-    });
-
-    // Run cron on a Friday (2026-03-06 is a Friday)
-    const friday = new Date('2026-03-06T09:00:00Z');
-    const result = await runCron(client, friday);
-
-    assert.strictEqual(result.created.length, 1);
-
-    // Verify no routine notification was created
-    const notifications = await listUndismissedNotifications(client);
-    const notification = notifications.find(
-      (n) => n.cardId === result.created[0]
-    );
-
-    assert.strictEqual(notification, undefined, 'Routine card auto-creation should not generate notification noise');
   });
 
   it('skips templates without automatic trigger', async () => {
@@ -707,11 +675,6 @@ describe('Cron runner', () => {
 
   for (const failing of [
     {
-      key: 'bookingAlerts' as const,
-      name: 'sponsor booking alerts',
-      date: new Date('2044-02-01T09:00:00Z'),
-    },
-    {
       key: 'financeAlerts' as const,
       name: 'sponsor finance alerts',
       date: new Date('2044-02-02T09:00:00Z'),
@@ -729,7 +692,6 @@ describe('Cron runner', () => {
       console.error = (...values: unknown[]) => logs.push(values.map(String).join(' '));
       try {
         const evaluators = {
-          bookingAlerts: async () => { calls.push('bookingAlerts'); },
           financeAlerts: async () => { calls.push('financeAlerts'); },
           communicationSuggestions: async () => { calls.push('communicationSuggestions'); },
         };
@@ -741,22 +703,13 @@ describe('Cron runner', () => {
         const result = await runCron(client, failing.date, evaluators);
 
         assert.deepEqual(calls, [
-          'bookingAlerts',
           'financeAlerts',
           'communicationSuggestions',
         ]);
         assert.equal(result.failures, 1);
         assert.ok(
-          logs.includes(`Sponsor automation evaluator failed: ${failing.name}`),
+          logs.includes(`Cron step failed: Sponsor automation evaluator failed: ${failing.name} for ${failing.date.toISOString().slice(0, 10)}`),
           `missing exact evaluator log for ${failing.name}`,
-        );
-        const notifications = await listUndismissedNotifications(client);
-        assert.ok(
-          notifications.some((notification) =>
-            notification.type === 'automation-failure'
-            && notification.message ===
-              `Sponsor automation evaluator failed: ${failing.name} for ${failing.date.toISOString().slice(0, 10)}`),
-          `missing exact evaluator notification for ${failing.name}`,
         );
       } finally {
         console.error = originalError;
@@ -764,10 +717,10 @@ describe('Cron runner', () => {
     });
   }
 
-  it('keeps running later steps when a step fails and its failure notification cannot be written', async () => {
+  it('keeps running later steps when a step fails', async () => {
     const template = await createTemplate(client, {
-      name: 'Survives notification outage',
-      type: 'notification-outage',
+      name: 'Survives a failed step',
+      type: 'failed-step',
       triggerType: 'automatic',
       triggerSchedule: '0 9 7 * *',
       taskDefinitions: [{ refId: 'only', description: 'Only step', offsetDays: 0 }],
@@ -777,7 +730,6 @@ describe('Cron runner', () => {
       get(target, property, receiver) {
         if (property !== 'send') return Reflect.get(target, property, receiver);
         return async (command: { constructor: { name: string }; input: { TableName?: string } }) => {
-          if (command.input.TableName === TABLE_NOTIFICATIONS) throw new Error('injected notification outage');
           if (!recurringScanFailed && command.constructor.name === 'ScanCommand' && command.input.TableName === TABLE_TASKS) {
             recurringScanFailed = true;
             throw new Error('injected recurring failure');
@@ -792,7 +744,6 @@ describe('Cron runner', () => {
     let result;
     try {
       result = await runCron(outage, new Date('2045-03-07T09:00:00Z'), {
-        bookingAlerts: async () => {},
         financeAlerts: async () => {},
         communicationSuggestions: async () => {},
       });
@@ -802,11 +753,10 @@ describe('Cron runner', () => {
 
     assert.ok(recurringScanFailed, 'the recurring step must have failed');
     assert.equal(result.recurring.failures, 1);
-    // Both recurring and due-task-notifications fail under the injected TABLE_NOTIFICATIONS outage.
-    assert.equal(result.failures, 2);
-    assert.ok(logs.some((line) => line.startsWith(
-      'Cron failure notification failed: Recurring task generation failed for 2045-03-07: injected recurring failure',
-    )));
+    assert.equal(result.failures, 1);
+    assert.ok(logs.includes(
+      'Cron step failed: Recurring task generation failed for 2045-03-07: injected recurring failure',
+    ));
     const card = (await listAllCards(client)).find((candidate) => candidate.templateId === template.id);
     assert.ok(card, 'the automatic template step still ran after the failed recurring step');
     assert.ok(result.created.includes(card.id));
@@ -873,7 +823,6 @@ describe('Cron runner', () => {
       assert.strictEqual(first.calendarHolds.followUps[0].holdId, expiredHold.id);
       assert.match(first.calendarHolds.followUps[0].note, /do not auto-email the guest/i);
       assert.ok(first.calendarHolds.followUps[0].taskId);
-      assert.ok(first.calendarHolds.followUps[0].notificationId);
 
       // DataOps hold + Google (Proposal) events released; never sends guest email.
       const afterExpired = await getCalendarHold(client, expiredHold.id);
@@ -889,12 +838,10 @@ describe('Cron runner', () => {
       assert.strictEqual((await getCalendarHold(client, unexpiredHold.id))?.status, 'tentative');
       assert.strictEqual((await getCalendarHold(client, confirmedHold.id))?.status, 'confirmed');
 
-      // Follow-up Task + Notification persisted for Orin.
+      // Follow-up Task persisted for Orin.
       const followUpTask = await getTask(client, first.calendarHolds.followUps[0].taskId!);
       assert.ok(followUpTask);
       assert.strictEqual(followUpTask!.source, 'calendar-hold-expiry');
-      const notifications = await listUndismissedNotifications(client);
-      assert.ok(notifications.some((n) => n.id === first.calendarHolds.followUps[0].notificationId && n.taskId === followUpTask!.id));
 
       // Idempotent re-run: nothing expired or duplicated on second pass.
       const second = await runCron(client, passAt);

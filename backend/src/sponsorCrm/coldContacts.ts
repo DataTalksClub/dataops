@@ -12,14 +12,13 @@
  * entry per relationship stage) unless the caller passes an explicit
  * `--days` override. Reminders are ordinary Tasks with a `sponsor-company`
  * subject — one open cold-contact Task per organization, never duplicates —
- * plus a notification, so re-engagement happens before contacts go cold.
+ * so re-engagement happens before contacts go cold.
  */
 import { createHash } from 'crypto';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import type { CrmRecord } from '../db/sponsorCrm';
 import { createCrmRecord, getCrmRecord, updateContactAtomic, updateOrganizationAtomic } from '../db/sponsorCrm';
-import { createNotification } from '../db/notifications';
 import { createTask, listTasksByStatus } from '../db/tasks';
 import { loadAssignmentPolicy } from '../db/workspaceSettings';
 import { dayDiff, realDate, relationshipTag } from './model';
@@ -174,7 +173,7 @@ function coldTaskDescription(orgName: string, stale: ColdEntry[]): string {
 }
 
 /**
- * Create one follow-up Task (plus notification) per cold organization that
+ * Create one follow-up Task per cold organization that
  * has none open. Idempotent: organizations with an open cold-contact Task
  * are reported as skipped, never duplicated.
  */
@@ -209,18 +208,6 @@ export async function remindColdEntries(
       assigneeId: policy.assigneeFor(input.actorId),
       createdBy: input.actorId,
     }, { actorId: input.actorId, triggerKind: 'sponsor-cold-contact' });
-    await createNotification(client, {
-      type: 'sponsor-cold-contact',
-      message: `Sponsor contact going cold: ${String(organization.displayName || organizationId)}`,
-      dueAt: input.today,
-      metadata: {
-        sponsorCompanyId: organizationId,
-        sponsorAlertRule: 'cold-contact-due',
-        sponsorAlertFingerprint: `cold-contact#${organizationId}#${input.today}`,
-        coldTaskId: task.id,
-        href: `/sponsors/companies/${encodeURIComponent(organizationId)}`,
-      },
-    });
     created.push({ organizationId, taskId: task.id });
   }
   return { created, skipped };

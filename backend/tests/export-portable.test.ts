@@ -14,7 +14,6 @@ import {
   TABLE_CARDS,
   TABLE_FILES,
   TABLE_INTAKE,
-  TABLE_NOTIFICATIONS,
   TABLE_TASKS,
   TABLE_TEMPLATES,
   TABLE_USERS,
@@ -26,7 +25,6 @@ import { templateLink } from './helpers/cardTemplate';
 import { createArtifact } from '../src/db/artifacts';
 import { createFile } from '../src/db/files';
 import { createIntakeItemIfAbsent } from '../src/db/intake';
-import { createNotification } from '../src/db/notifications';
 import { createRecurringConfig } from '../src/db/recurring';
 import { createTask, updateTask } from '../src/db/tasks';
 import { createTemplate, updateTemplate } from '../src/db/templates';
@@ -314,33 +312,6 @@ describe('portable execution data export', () => {
         createdAt: '2026-06-20T11:02:00.000Z',
       },
     }));
-    await createNotification(client, {
-      type: 'follow-up-due',
-      message: 'Follow up with guest',
-      userId: user.id,
-      taskId: task.id,
-      cardId: card.id,
-      templateId: template.id,
-      dueAt: '2026-06-21T09:00:00.000Z',
-    });
-    await createNotification(client, {
-      type: 'follow-up-due',
-      message: 'Intake follow-up due: Blocked intake follow-up',
-      userId: user.id,
-      intakeItemId: blockedIntake.id,
-      dueAt: '2026-06-21T09:00:00.000Z',
-      metadata: { kind: 'intake-follow-up-due' },
-    });
-    await createNotification(client, {
-      type: 'recurring-due',
-      message: 'Recurring task generated: Weekly community backup',
-      userId: user.id,
-      taskId: recurringTask.id,
-      recurringConfigId: recurringConfig.id,
-      dueAt: '2026-06-23',
-      metadata: { recurringConfigId: recurringConfig.id },
-    });
-
     const result = await writePortableExport(client, exportDir, {
       generatedAt: '2026-06-27T00:00:00.000Z',
       sourceEnvironment: 'test',
@@ -359,7 +330,7 @@ describe('portable execution data export', () => {
     assert.strictEqual(result.manifest.entity_counts.artifacts, 1);
     assert.strictEqual(result.manifest.entity_counts.audit_events, 2);
     assert.strictEqual(result.manifest.entity_counts.intake_items, 2);
-    assert.strictEqual(result.manifest.entity_counts.notifications, 3);
+    assert.ok(!Object.hasOwn(result.manifest.entity_counts, 'notifications'));
     assert.ok(result.manifest.redactions.includes('users.password_hash'));
     assert.ok(result.manifest.omitted_entities.includes('sessions'));
     assert.ok(!result.manifest.omitted_entities.includes('artifacts'));
@@ -432,13 +403,6 @@ describe('portable execution data export', () => {
     assert.match(recurringConfigsJsonl, /"required_link_name":"Backup folder"/);
     assert.match(recurringConfigsJsonl, /"requires_file":true/);
     assert.match(recurringConfigsJsonl, /"tags":\["community","backup"\]/);
-
-    const notificationsJsonl = await fs.readFile(path.join(exportDir, 'notifications.jsonl'), 'utf8');
-    assert.match(notificationsJsonl, /"notification_type":"follow-up-due"/);
-    assert.match(notificationsJsonl, /"notification_type":"recurring-due"/);
-    assert.match(notificationsJsonl, /"intake_item_id":"intake-export-blocked"/);
-    assert.match(notificationsJsonl, /"recurring_config_id"/);
-    assert.match(notificationsJsonl, /"due_at":"2026-06-21T09:00:00.000Z"/);
 
     const filesJsonl = await fs.readFile(path.join(exportDir, 'files.jsonl'), 'utf8');
     assert.match(filesJsonl, /"storage_uri":"uploads\/.*\/proof.txt"/);
@@ -627,7 +591,7 @@ describe('portable execution data export', () => {
     }
   });
 
-  it('validates waiting tasks and notification types for restore safety', async () => {
+  it('validates waiting tasks for restore safety', async () => {
     const brokenDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dataops-export-validation-'));
     try {
       await fs.cp(exportDir, brokenDir, { recursive: true });
@@ -717,35 +681,6 @@ describe('portable execution data export', () => {
         'utf8'
       );
       await fs.writeFile(
-        path.join(brokenDir, 'notifications.jsonl'),
-        JSON.stringify({
-          notification_id: 'notification-broken-type',
-          notification_type: 'unknown-reminder',
-          message: 'Unknown reminder type',
-          created_at: '2026-06-27T00:00:00.000Z',
-        }) + '\n'
-        + JSON.stringify({
-          notification_id: 'notification-followup-broken',
-          notification_type: 'follow-up-due',
-          message: 'Missing due date',
-          task_id: 'task-waiting-broken',
-          created_at: '2026-06-27T00:00:00.000Z',
-        }) + '\n',
-        'utf8'
-      );
-      await fs.appendFile(
-        path.join(brokenDir, 'notifications.jsonl'),
-        JSON.stringify({
-          notification_id: 'notification-followup-invalid-date',
-          notification_type: 'follow-up-due',
-          message: 'Invalid due date',
-          task_id: 'task-waiting-broken',
-          due_at: 'not-a-date',
-          created_at: '2026-06-27T00:00:00.000Z',
-        }) + '\n',
-        'utf8'
-      );
-      await fs.writeFile(
         path.join(brokenDir, 'artifacts.jsonl'),
         JSON.stringify({
           artifact_id: 'artifact-invalid',
@@ -803,9 +738,6 @@ describe('portable execution data export', () => {
       assert.ok(validation.errors.some((error) => error.includes('recurring_configs[0] field proof_requirement.type must be one of')));
       assert.ok(validation.errors.some((error) => error.includes('recurring_configs[0] field requires_file must be a boolean when present')));
       assert.ok(validation.errors.some((error) => error.includes('recurring_configs[0] field tags must be an array of strings when present')));
-      assert.ok(validation.errors.some((error) => error.includes('notifications[0] field notification_type has unknown value: unknown-reminder')));
-      assert.ok(validation.errors.some((error) => error.includes('notifications[1] missing required string field due_at')));
-      assert.ok(validation.errors.some((error) => error.includes('notifications[2] field due_at must be a parseable date or timestamp')));
       assert.ok(validation.errors.some((error) => error.includes('artifacts[0] field type has unknown value: bad-type')));
       assert.ok(validation.errors.some((error) => error.includes('artifacts[0] field status has unknown value: bad-status')));
       assert.ok(validation.errors.some((error) => error.includes('artifacts[0] field data_class has unknown value: secret')));
@@ -918,6 +850,24 @@ describe('portable export timestamp anchoring', () => {
     await stopLocal();
   });
 
+  /** An audit event that carries a TTL, so export expiry filtering applies to it. */
+  async function putExpiringAuditEvent(id: string, summary: string, expiresAt: string): Promise<void> {
+    await client.send(new PutCommand({
+      TableName: TABLE_AUDIT_EVENTS,
+      Item: {
+        PK: `AUDIT_EVENT#${id}`,
+        SK: `AUDIT_EVENT#${id}`,
+        id,
+        actorId: anchorUserId,
+        action: 'artifact-reviewed',
+        summary,
+        metadata: { taskId: anchorTaskId },
+        createdAt: '2026-06-20T11:02:00.000Z',
+        expiresAt,
+      },
+    }));
+  }
+
   it('captures one automatic instant before expiration filtering and manifest generation', async () => {
     const snapshotMs = Date.now();
     let currentTime = snapshotMs;
@@ -929,14 +879,7 @@ describe('portable export timestamp anchoring', () => {
       return instant;
     });
 
-    await createNotification(client, {
-      type: 'follow-up-due',
-      message: 'Live at the single export anchor',
-      userId: anchorUserId,
-      taskId: anchorTaskId,
-      dueAt: '2026-08-25T11:59:00.000Z',
-      expiresAt: new Date(snapshotMs + 1_000).toISOString(),
-    });
+    await putExpiringAuditEvent('audit-single-anchor', 'Live at the single export anchor', new Date(snapshotMs + 1_000).toISOString());
 
     const originalSend = client.send.bind(client) as (...args: unknown[]) => Promise<unknown>;
     let scanCount = 0;
@@ -946,7 +889,7 @@ describe('portable export timestamp anchoring', () => {
       if (command instanceof ScanCommand) {
         scanCount += 1;
       }
-      if (command instanceof ScanCommand && command.input.TableName === TABLE_NOTIFICATIONS) {
+      if (command instanceof ScanCommand && command.input.TableName === TABLE_AUDIT_EVENTS) {
         // Make a later entity family occur after the fixture's real expiry.
         await new Promise((resolve) => setTimeout(resolve, 2_000));
         delayedScanTime = Date.now();
@@ -959,16 +902,15 @@ describe('portable export timestamp anchoring', () => {
       const result = await writePortableExport(client, outputDir, {
         sourceEnvironment: 'test',
       });
-      const notificationsPath = path.join(outputDir, 'notifications.jsonl');
-      const records = (await fs.readFile(notificationsPath, 'utf8'))
+      const auditEventsPath = path.join(outputDir, 'audit_events.jsonl');
+      const records = (await fs.readFile(auditEventsPath, 'utf8'))
         .trimEnd()
         .split('\n')
         .map((line) => JSON.parse(line));
 
       assert.strictEqual(clockCalls, 1);
       assert.strictEqual(result.manifest.generated_at, new Date(snapshotMs).toISOString());
-      assert.strictEqual(result.manifest.entity_counts.notifications, 1);
-      assert.ok(records.some((record) => record.message === 'Live at the single export anchor'));
+      assert.ok(records.some((record) => record.summary === 'Live at the single export anchor'));
       assert.ok(
         scanCount >= ENTITY_SPECS.length,
         `expected at least ${ENTITY_SPECS.length} scans, received ${scanCount}`,
@@ -995,14 +937,7 @@ describe('portable export timestamp anchoring', () => {
     for (const [index, testCase] of cases.entries()) {
       const expiryMs = Date.parse(canonicalInstant) + 1000;
       const testCaseAnchorMs = Date.parse(testCase.expected || canonicalInstant);
-      await createNotification(client, {
-        type: 'follow-up-due',
-        message: testCase.message,
-        userId: anchorUserId,
-        taskId: anchorTaskId,
-        dueAt: new Date(Date.parse(canonicalInstant) + index).toISOString(),
-        expiresAt: new Date(testCaseAnchorMs + 1_000).toISOString(),
-      });
+      await putExpiringAuditEvent(`audit-explicit-anchor-${index}`, testCase.message, new Date(testCaseAnchorMs + 1_000).toISOString());
 
       const outputDir = projectTmpDir(`explicit-anchor-${index}`);
       try {
@@ -1010,13 +945,13 @@ describe('portable export timestamp anchoring', () => {
           generatedAt: testCase.input,
           sourceEnvironment: 'test',
         });
-        const notifications = (await fs.readFile(path.join(outputDir, 'notifications.jsonl'), 'utf8'))
+        const auditEvents = (await fs.readFile(path.join(outputDir, 'audit_events.jsonl'), 'utf8'))
           .trimEnd()
           .split('\n')
           .map((line) => JSON.parse(line));
 
         assert.strictEqual(result.manifest.generated_at, testCase.expected || canonicalInstant);
-        assert.ok(notifications.some((record) => record.message === testCase.message));
+        assert.ok(auditEvents.some((record) => record.summary === testCase.message));
         const validation = await validatePortableExport(outputDir);
         assert.deepStrictEqual(validation.errors, []);
         assert.strictEqual(validation.valid, true);
@@ -1095,7 +1030,7 @@ describe('portable export timestamp anchoring', () => {
       'manifest.json',
       ...ENTITY_SPECS.map((spec) => spec.filename),
     ];
-    assert.strictEqual(ENTITY_SPECS.length, 14);
+    assert.strictEqual(ENTITY_SPECS.length, 13);
     assert.strictEqual(new Set(expectedFiles).size, expectedFiles.length);
 
     const durableTableSuffixBySourceName = new Map<string, string>([
@@ -1108,7 +1043,6 @@ describe('portable export timestamp anchoring', () => {
       [TABLE_ARTIFACTS, 'artifacts'],
       [TABLE_AUDIT_EVENTS, 'audit-events'],
       [TABLE_INTAKE, 'intake'],
-      [TABLE_NOTIFICATIONS, 'notifications'],
     ]);
     const expectedDurableTables = [
       'bookkeeping',
@@ -1120,7 +1054,6 @@ describe('portable export timestamp anchoring', () => {
       'artifacts',
       'audit-events',
       'intake',
-      'notifications',
     ];
     const actualDurableTables = [
       ...new Set(ENTITY_SPECS.map((spec) => {

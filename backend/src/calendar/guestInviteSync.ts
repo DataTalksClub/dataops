@@ -1,5 +1,4 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { createNotification } from '../db/notifications';
 import { listTasksByCardConsistent, updateTask } from '../db/tasks';
 import { taskRequiresCalendarInvite } from '../routes/taskValidation';
 import {
@@ -37,9 +36,8 @@ export async function writeGuestInvite(
 }
 
 /**
- * Loud failure for an invite that did not read back canonical: notify Orin
- * through the DataOps notification path and mark the Card's open invite Tasks
- * failed (a Task comment — there is no separate failed status — keeps them
+ * Loud failure for an invite that did not read back canonical: log it and
+ * mark the Card's open invite Tasks failed (a Task comment — there is no separate failed status — keeps them
  * open). Reporting never throws; the caller still throws the validation error.
  */
 export async function reportGuestInviteFailure(
@@ -47,16 +45,7 @@ export async function reportGuestInviteFailure(
   error: GuestInviteValidationError,
   context: { cardId?: string; actorId: string },
 ): Promise<void> {
-  try {
-    await createNotification(client, {
-      type: 'automation-failure',
-      message: `Guest calendar invite FAILED validation: ${error.message}`,
-      ...(context.cardId ? { cardId: context.cardId } : {}),
-      metadata: { guard: 'guest-invite-readback', eventKey: error.eventKey, problems: error.problems, recipient: 'orin' },
-    });
-  } catch (err) {
-    console.error(`Guest invite failure notification failed: ${(err as Error)?.message || 'unknown error'}`);
-  }
+  console.error(`Guest calendar invite FAILED validation${context.cardId ? ` for card ${context.cardId}` : ''}: ${error.message}`);
   if (!context.cardId) return;
   try {
     for (const task of await listTasksByCardConsistent(client, context.cardId)) {

@@ -109,10 +109,10 @@ describe('reconcile API', () => {
         documentType: 'bank-statement', status: 'active', contentType: 'application/pdf',
         originalFilename: 'synthetic-finom-october.pdf', byteSize: objectBytes.length, sha256: 'a'.repeat(64), s3Key: 'documents/synthetic-finom-october',
       })).item;
-      const importPdf = () => call('POST', '/api/reconcile/statements/import', { documentId: document.id, notify: false });
+      const importPdf = () => call('POST', '/api/reconcile/statements/import', { documentId: document.id });
       const beforeWrongMonth = JSON.parse((await call('GET', '/api/reconcile/statements')).body).items;
       const wrongMonth = await call('POST', '/api/reconcile/statements/import', {
-        documentId: document.id, period: '2026-09', preview: true, notify: false,
+        documentId: document.id, period: '2026-09', preview: true,
       });
       assert.equal(wrongMonth.statusCode, 400, wrongMonth.body);
       assert.match(JSON.parse(wrongMonth.body).error, /do not cover the selected month/);
@@ -179,7 +179,7 @@ describe('reconcile API', () => {
       })).item;
 
       // A CSV prints no IBAN: without an explicit account the source stays at review and nothing is written.
-      const review = await call('POST', '/api/reconcile/statements/import', { documentId: document.id, notify: false });
+      const review = await call('POST', '/api/reconcile/statements/import', { documentId: document.id });
       assert.equal(review.statusCode, 422, review.body);
       assert.match(JSON.parse(review.body).error, /stable bank account identifier/);
       const beforeReview = JSON.parse((await call('GET', '/api/reconcile/statements')).body).items;
@@ -195,7 +195,7 @@ describe('reconcile API', () => {
       assert.match(JSON.parse(mismatched.body).error, /CSV contains a finom statement, not the selected revolut account/);
 
       // Naming the account stands in for the missing header identity; the rows become finom bank rows.
-      const first = await call('POST', '/api/reconcile/statements/import', { documentId: document.id, account: 'finom', notify: false });
+      const first = await call('POST', '/api/reconcile/statements/import', { documentId: document.id, account: 'finom' });
       assert.equal(first.statusCode, 201, first.body);
       const firstBody = JSON.parse(first.body);
       assert.equal(firstBody.account, 'finom');
@@ -206,7 +206,7 @@ describe('reconcile API', () => {
       statementIds.push(firstBody.statements[0].id);
 
       // Re-uploading the same file replays to the same statement id: identical preview, no change until --replace.
-      const replay = async (options: Record<string, unknown>) => call('POST', '/api/reconcile/statements/import', { documentId: document.id, account: 'finom', notify: false, ...options });
+      const replay = async (options: Record<string, unknown>) => call('POST', '/api/reconcile/statements/import', { documentId: document.id, account: 'finom', ...options });
       const preview = await replay({});
       assert.equal(preview.statusCode, 200, preview.body);
       assert.equal(JSON.parse(preview.body).committed, false);
@@ -235,7 +235,7 @@ describe('reconcile API', () => {
         documentType: 'bank-statement', status: 'active', contentType: 'text/csv', accountId: 'auto', statementMonth: '2029-10',
         originalFilename: 'finom_2029-10_extra.csv', byteSize: objectBytes.length, sha256: '2'.repeat(64), s3Key: 'documents/finom-csv-2',
       })).item;
-      const secondImport = await call('POST', '/api/reconcile/statements/import', { documentId: second.id, account: 'finom', notify: false });
+      const secondImport = await call('POST', '/api/reconcile/statements/import', { documentId: second.id, account: 'finom' });
       assert.equal(secondImport.statusCode, 201, secondImport.body);
       statementIds.push(JSON.parse(secondImport.body).statements[0].id);
       const month = JSON.parse((await invoke('GET', '/api/reconcile/months/2029-10', undefined, AUTH)).body);
@@ -248,7 +248,7 @@ describe('reconcile API', () => {
         documentType: 'bank-statement', status: 'active', contentType: 'text/csv', accountId: 'auto', statementMonth: '2029-10',
         originalFilename: 'notes.csv', byteSize: objectBytes.length, sha256: '3'.repeat(64), s3Key: 'documents/notes-csv',
       })).item;
-      const refused = await call('POST', '/api/reconcile/statements/import', { documentId: unknown.id, account: 'finom', notify: false });
+      const refused = await call('POST', '/api/reconcile/statements/import', { documentId: unknown.id, account: 'finom' });
       assert.equal(refused.statusCode, 422, refused.body);
       assert.match(JSON.parse(refused.body).error, /notes\.csv/);
       assert.match(JSON.parse(refused.body).error, /CSV is not a recognized/);

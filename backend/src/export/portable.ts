@@ -11,7 +11,6 @@ import {
   TABLE_AUDIT_EVENTS,
   TABLE_FILES,
   TABLE_INTAKE,
-  TABLE_NOTIFICATIONS,
   TABLE_TASKS,
   TABLE_TEMPLATES,
   TABLE_USERS,
@@ -23,7 +22,6 @@ import {
   mapCard,
   mapFile,
   mapIntakeItem,
-  mapNotification,
   mapRecurringConfig,
   mapTask,
   mapTemplate,
@@ -83,8 +81,7 @@ type ExportEntityName =
   | 'files'
   | 'artifacts'
   | 'audit_events'
-  | 'intake_items'
-  | 'notifications';
+  | 'intake_items';
 
 const SCHEMA_VERSION = 'dataops.execution.v1';
 const EXPORT_FORMAT_VERSION = 1;
@@ -181,17 +178,6 @@ const ENTITY_SPECS: EntitySpec[] = [
     tableName: TABLE_INTAKE,
     prefix: 'INTAKE#',
     map: mapIntakeItem,
-  },
-  {
-    name: 'notifications',
-    filename: 'notifications.jsonl',
-    tableName: TABLE_NOTIFICATIONS,
-    prefix: 'NOTIFICATION#',
-    filter: (item) => (
-      item.type !== 'sponsor-finance'
-      && !(item.metadata as Record<string, unknown> | undefined)?.financeFingerprint
-    ),
-    map: mapNotification,
   },
 ];
 async function scanByPrefix(

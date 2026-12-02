@@ -3,12 +3,10 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { createCardFromTemplate, listTemplates, instantiateTemplate } from '../db/templates';
 import { eventFormatCardCreationError } from '../cards/eventFormats';
 import { listAllCards } from '../db/cards';
-import { createDueTaskNotifications, createNotification } from '../db/notifications';
 import { generateRecurringTasks } from '../db/recurring';
 import { emitRecurringCronMetrics } from './recurringMetrics';
 import { addCivilDays, moveWeekendToMonday, parseCronExpression, scheduleDatesOccurringOn } from './cronMatch';
 import type { Template, Card } from '../types';
-import { evaluateSponsorBookingAlerts } from '../sponsorCrm/alerts';
 import { evaluateSponsorFinanceAlerts } from '../sponsorFinance/alerts';
 import { berlinDate } from '../sponsorFinance/core';
 import { evaluateCommunicationSuggestions } from '../sponsorCommunications/suggestions';
@@ -42,13 +40,11 @@ export interface CronRunnerResult {
 }
 
 export interface SponsorAutomationEvaluators {
-  bookingAlerts: (client: DynamoDBDocumentClient, today: string) => Promise<unknown>;
   financeAlerts: (client: DynamoDBDocumentClient, today: string) => Promise<unknown>;
   communicationSuggestions: (client: DynamoDBDocumentClient, today: string) => Promise<unknown>;
 }
 
 const defaultSponsorAutomationEvaluators: SponsorAutomationEvaluators = {
-  bookingAlerts: evaluateSponsorBookingAlerts,
   financeAlerts: evaluateSponsorFinanceAlerts,
   communicationSuggestions: evaluateCommunicationSuggestions,
 };
@@ -64,19 +60,9 @@ function countsSummary(result: unknown): string {
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
-type FailureNotification = Parameters<typeof createNotification>[1];
-
-/**
- * Report a failure without throwing. The outage that failed a step often fails
- * the notification write too, and an error escaping here would skip every
- * later step of the pass.
- */
-async function notifyFailure(client: DynamoDBDocumentClient, notification: FailureNotification): Promise<void> {
-  try {
-    await createNotification(client, notification);
-  } catch (err: unknown) {
-    console.error(`Cron failure notification failed: ${notification.message}: ${(err as Error)?.message || 'unknown error'}`);
-  }
+/** Report a failure to the function log; the automation run records the count. */
+function logFailure(message: string): void {
+  console.error(`Cron step failed: ${message}`);
 }
 
 /**
@@ -85,16 +71,15 @@ async function notifyFailure(client: DynamoDBDocumentClient, notification: Failu
  * so one failing step cannot stop the steps after it.
  */
 async function runStep(
-  client: DynamoDBDocumentClient,
   step: () => Promise<void>,
-  failed: (message: string) => FailureNotification,
+  failed: (message: string) => string,
 ): Promise<string | null> {
   try {
     await step();
     return null;
   } catch (err: unknown) {
     const message = (err as Error)?.message || 'unknown error';
-    await notifyFailure(client, failed(message));
+    logFailure(failed(message));
     return message;
   }
 }
@@ -136,19 +121,6 @@ async function ensureAutomaticCard(
 
   if (duplicate) {
     const recoveredTasks = await instantiateTemplate(client, template.id, duplicate.id, anchorDate);
-    if (recoveredTasks.length > 0) {
-      await createNotification(client, {
-        type: 'automation-failure',
-        message: `${template.name} workflow run was missing ${recoveredTasks.length} task(s); cron recovered them for ${formatAnchorDate(anchorDate)}`,
-        cardId: duplicate.id,
-        templateId: template.id,
-        dueAt: anchorDate,
-        metadata: {
-          recoveredTaskIds: recoveredTasks.map((task) => task.id),
-          anchorDate,
-        },
-      });
-    }
     return { created: null, recovered: recoveredTasks.length };
   }
 
@@ -156,13 +128,7 @@ async function ensureAutomaticCard(
   // non-Git Template claiming an event format never instantiates a Card.
   const formatError = eventFormatCardCreationError(template, `${template.name} - ${formatAnchorDate(anchorDate)}`);
   if (formatError) {
-    await createNotification(client, {
-      type: 'automation-failure',
-      message: `${template.name} run skipped for ${formatAnchorDate(anchorDate)}: ${formatError}`,
-      templateId: template.id,
-      dueAt: anchorDate,
-      metadata: { anchorDate, templateId: template.id, templateType: template.type || '' },
-    });
+    logFailure(`${template.name} run skipped for ${formatAnchorDate(anchorDate)}: ${formatError}`);
     return { created: null, recovered: 0 };
   }
 
@@ -225,29 +191,21 @@ async function runCron(
   let recurringFailures = 0;
 
   const sponsorAutomations = [
-    ['sponsor-booking-alerts', 'sponsor booking alerts', sponsorEvaluators.bookingAlerts],
     ['sponsor-finance-alerts', 'sponsor finance alerts', sponsorEvaluators.financeAlerts],
     ['sponsor-communication-suggestions', 'sponsor communication suggestions', sponsorEvaluators.communicationSuggestions],
   ] as const;
   for (const [automationId, name, evaluate] of sponsorAutomations) {
-    const error = await runStep(client, async () => {
+    const error = await runStep(async () => {
       const result = await evaluate(client, todayDate);
       await recordAutomationRun(client, automationId, { ok: true, summary: countsSummary(result) }, today);
-    }, () => {
-      console.error(`Sponsor automation evaluator failed: ${name}`);
-      return {
-        type: 'automation-failure',
-        message: `Sponsor automation evaluator failed: ${name} for ${todayDate}`,
-        dueAt: todayDate,
-      };
-    });
+    }, () => `Sponsor automation evaluator failed: ${name} for ${todayDate}`);
     if (error !== null) {
       failures++;
       await recordAutomationRun(client, automationId, { ok: false, summary: `Failed: ${error}` }, today);
     }
   }
 
-  const recurringError = await runStep(client, async () => {
+  const recurringError = await runStep(async () => {
     const recurringResult = await generateRecurringTasks(client, todayDate, todayDate);
     recurringSkipped = recurringResult.skipped;
     recurringFailures = recurringResult.failures;
@@ -255,11 +213,7 @@ async function runCron(
     for (const task of recurringResult.generated) {
       recurringGenerated.push(task.id);
     }
-  }, (message) => ({
-    type: 'automation-failure',
-    message: `Recurring task generation failed for ${todayDate}: ${message}`,
-    dueAt: todayDate,
-  }));
+  }, (message) => `Recurring task generation failed for ${todayDate}: ${message}`);
   if (recurringError !== null) {
     failures++;
     recurringFailures++;
@@ -278,23 +232,15 @@ async function runCron(
 
   // Newsletter issue Cards come due a set number of days before the issue.
   const newsletterCards: CronRunnerResult['newsletterCards'] = { created: [], failures: [] };
-  const newsletterError = await runStep(client, async () => {
+  const newsletterError = await runStep(async () => {
     const run = await createDueIssueCards(client, todayDate);
     newsletterCards.created = run.created;
     newsletterCards.failures = run.failures;
     failures += run.failures.length;
     for (const failure of run.failures) {
-      await notifyFailure(client, {
-        type: 'automation-failure',
-        message: `Newsletter Card for ${failure.label} was not created on ${todayDate}: ${failure.error}`,
-        dueAt: todayDate,
-      });
+      logFailure(`Newsletter Card for ${failure.label} was not created on ${todayDate}: ${failure.error}`);
     }
-  }, (message) => ({
-    type: 'automation-failure',
-    message: `Newsletter Card creation failed for ${todayDate}: ${message}`,
-    dueAt: todayDate,
-  }));
+  }, (message) => `Newsletter Card creation failed for ${todayDate}: ${message}`);
   if (newsletterError !== null) {
     failures++;
     newsletterCards.failures.push({ issueId: '', label: 'newsletter issues', error: newsletterError });
@@ -308,7 +254,7 @@ async function runCron(
   }, today);
 
   for (const template of autoTemplates) {
-    const templateError = await runStep(client, async () => {
+    const templateError = await runStep(async () => {
       // 3. The anchors whose Cards come due today. A schedule date on a
       // Saturday or Sunday occurs on the following Monday, so weekend passes
       // create nothing and Monday's pass handles the weekend's dates too.
@@ -336,16 +282,7 @@ async function runCron(
           recovered += outcome.recovered;
         }
       }
-    }, (message) => ({
-      type: 'automation-failure',
-      message: `Automatic template generation failed for ${template.name} (${template.id}) on ${todayDate}: ${message}`,
-      templateId: template.id,
-      dueAt: todayDate,
-      metadata: {
-        templateId: template.id,
-        date: todayDate,
-      },
-    }));
+    }, (message) => `Automatic template generation failed for ${template.name} (${template.id}) on ${todayDate}: ${message}`);
     if (templateError !== null) {
       failures++;
       templateFailures++;
@@ -364,13 +301,9 @@ async function runCron(
   // Sponsor draft and review hygiene used to ride the send worker's recovery
   // tick. Nothing sends anymore, but abandoned drafts and expired one-time
   // reviews still need to be marked so the history reads honestly.
-  const hygieneError = await runStep(client, async () => {
+  const hygieneError = await runStep(async () => {
     await reconcileAbandonedSponsorPayloads(client, today.toISOString());
-  }, (message) => ({
-    type: 'automation-failure',
-    message: `Sponsor draft hygiene failed for ${todayDate}: ${message}`,
-    dueAt: todayDate,
-  }));
+  }, (message) => `Sponsor draft hygiene failed for ${todayDate}: ${message}`);
   if (hygieneError !== null) failures++;
 
   // Release tentative calendar holds whose TTL (default 7 days) has passed,
@@ -378,29 +311,16 @@ async function runCron(
   // sending guest email.
   const calendarHolds: CronRunnerResult['calendarHolds'] = { expired: [], followUps: [] };
   let calendarHoldFailures = 0;
-  const holdError = await runStep(client, async () => {
+  const holdError = await runStep(async () => {
     const expiredRun = await expireCalendarHolds(client, today.toISOString());
     calendarHolds.expired = expiredRun.expired.map((hold) => hold.id);
     calendarHolds.followUps = expiredRun.followUps;
-  }, (message) => ({
-    type: 'automation-failure',
-    message: `Calendar hold expiry failed for ${todayDate}: ${message}`,
-    dueAt: todayDate,
-  }));
+  }, (message) => `Calendar hold expiry failed for ${todayDate}: ${message}`);
   if (holdError !== null) {
     failures++;
     calendarHoldFailures++;
   }
 
-  const activeCardIds = new Set(allCards.filter((card) => card.status === 'active').map((card) => card.id));
-  const dueTaskError = await runStep(client, async () => {
-    await createDueTaskNotifications(client, { todayDate, activeCardIds });
-  }, (message) => ({
-    type: 'automation-failure',
-    message: `Due task notifications failed for ${todayDate}: ${message}`,
-    dueAt: todayDate,
-  }));
-  if (dueTaskError !== null) failures++;
   await recordAutomationRun(client, 'calendar-hold-expiry', {
     ok: calendarHoldFailures === 0,
     summary: [

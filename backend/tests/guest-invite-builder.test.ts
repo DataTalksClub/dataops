@@ -1,5 +1,5 @@
 import { installOwnerAvailabilityFixture } from './helpers/owner-availability';
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { handler } from '../src/handler';
@@ -10,7 +10,6 @@ import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { createTemplate } from '../src/db/templates';
 import { createCard, getCardConsistent } from '../src/db/cards';
 import { createTask, getTask } from '../src/db/tasks';
-import { listUndismissedNotifications } from '../src/db/notifications';
 import { saveCalendarOverlaySettings } from '../src/db/calendar';
 import { setCalendarHoldGoogleDepsForTests } from '../src/db/calendarHolds';
 import { getEventRecord } from '../src/events/store';
@@ -180,15 +179,16 @@ describe('shared podcast guest-invite builder (Hub intake 0d56721e)', () => {
     } as any);
     await proposeEvent(client, card.id, { date: '2026-12-15', time: '18:00', guestEmails: [GUEST], deps: failing, actor: 'test-operator' });
     tamper = true;
-    const before = (await listUndismissedNotifications(client)).length;
-    await assert.rejects(
-      approveEvent(client, card.id, { deps: failing, actor: 'test-operator' }),
-      (error: unknown) => error instanceof GuestInviteValidationError && error.problems.some(p => /title is/.test(p)) && error.problems.some(p => /description differs/.test(p)),
-    );
-    const notifications = (await listUndismissedNotifications(client)).filter(x => x.metadata?.guard === 'guest-invite-readback');
-    assert.ok(notifications.length >= 1 && (await listUndismissedNotifications(client)).length > before);
-    assert.equal(notifications.at(-1)!.type, 'automation-failure');
-    assert.match(notifications.at(-1)!.message, /FAILED validation/);
+    const consoleError = mock.method(console, 'error', () => {});
+    try {
+      await assert.rejects(
+        approveEvent(client, card.id, { deps: failing, actor: 'test-operator' }),
+        (error: unknown) => error instanceof GuestInviteValidationError && error.problems.some(p => /title is/.test(p)) && error.problems.some(p => /description differs/.test(p)),
+      );
+      assert.ok(consoleError.mock.calls.some(call => /Guest calendar invite FAILED validation/.test(String(call.arguments[0]))));
+    } finally {
+      consoleError.mock.restore();
+    }
     const failedTask = (await getTask(client, task.id))!;
     assert.equal(failedTask.status, 'todo', 'the invite Task is not completed');
     assert.ok(JSON.stringify(failedTask).includes('FAILED: the Google Calendar invite does not match'));

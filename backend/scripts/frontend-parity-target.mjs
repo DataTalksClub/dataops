@@ -77,7 +77,6 @@ const tables = {
   templates: fixtureSupport.TABLE_TEMPLATES,
   artifacts: fixtureSupport.TABLE_ARTIFACTS,
   intake: fixtureSupport.TABLE_INTAKE,
-  notifications: fixtureSupport.TABLE_NOTIFICATIONS,
   sponsor: fixtureSupport.TABLE_SPONSOR_CRM,
 };
 
@@ -147,10 +146,6 @@ async function resetFixtures() {
     sourceDocIds: ['sop.synthetic.parity'], taskDefinitions: [{ refId: '1', description: 'Verify synthetic proof', offsetDays: 0, proofRequirement: { required: true, type: 'comment', label: 'Synthetic note' } }],
     createdAt: fixedNow, updatedAt: fixedNow,
   };
-  const notification = {
-    PK: 'NOTIFICATION#parity-notification', SK: 'NOTIFICATION#parity-notification', id: 'parity-notification', type: 'follow-up-due',
-    message: 'Synthetic task follow-up is due', taskId: task.id, cardId: card.id, dueAt: fixedNow, dismissed: false, createdAt: fixedNow,
-  };
   const organization = {
     PK: 'ORGANIZATION#parity-organization', SK: 'ORGANIZATION#parity-organization', id: 'parity-organization', displayName: 'Synthetic Learning Co',
     sourceKey: 'issue-159-parity-organization', version: 1, createdAt: fixedNow, updatedAt: fixedNow,
@@ -165,7 +160,7 @@ async function resetFixtures() {
   await Promise.all([
     put(tables.cards, card), put(tables.cards, returnCard), put(tables.tasks, task), put(tables.intake, intake),
     put(tables.artifacts, artifact), put(tables.templates, template),
-    put(tables.notifications, notification), put(tables.sponsor, organization), put(tables.sponsor, booking),
+    put(tables.sponsor, organization), put(tables.sponsor, booking),
   ]);
 }
 await resetFixtures();

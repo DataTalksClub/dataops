@@ -11,7 +11,7 @@
  * calls Relay, creates no invoice, deal or outreach. Like any content change it
  * withdraws the owner's approval, so the email Relay later receives is always
  * one the owner approved after the last doc change. Every failure is recorded
- * on the draft, returned to the doc page and raised as a notification.
+ * on the draft, returned to the doc page and logged.
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
@@ -30,7 +30,6 @@ import { byPosition, renumber, type SponsorSlotKind } from './blocksLayout';
 import { BlockSetVersionConflict, getBlockSet, putBlockSet } from './blocksStore';
 import { commitContent, type BlockActor, type NewRevision } from './blocksEdit';
 import { listNewsletterIssues, type NewsletterIssue } from '../db/newsletterIssues';
-import { createNotification } from '../db/notifications';
 import type { SponsorDoc } from '../db/sponsorDocs';
 
 export const SUBJECT_SUFFIX = ' | DataTalks.Club Weekly';
@@ -169,15 +168,6 @@ export async function syncSponsorSlot(
     if (!options.dryRun) {
       await recordStatus(client, issue.id, slot, { at, ok: false, error: message, docId: doc.id }).catch(() => undefined);
       console.error(JSON.stringify({ event: 'newsletter_sponsor_stage_failed', level: 'ERROR', issueId: issue.id, slot, docId: doc.id, message }));
-      try {
-        await createNotification(client, {
-          type: 'newsletter-sponsor-sync-failed',
-          message: `Sponsor doc "${doc.title || doc.id}" was not staged into newsletter issue ${label} (${slot} slot): ${message}`,
-          metadata: { docId: doc.id, issueId: issue.id, slot },
-        });
-      } catch (notifyError) {
-        console.error('Failed to persist newsletter sponsor staging alert notification:', notifyError);
-      }
     }
     return { ...base, status: 'failed', message };
   };
@@ -276,13 +266,6 @@ export async function syncSponsorDoc(
     return results;
   } catch (error) {
     console.error(JSON.stringify({ event: 'newsletter_sponsor_stage_crashed', level: 'ERROR', docId: doc.id, message: (error as Error).message }));
-    try {
-      await createNotification(client, {
-        type: 'newsletter-sponsor-sync-failed',
-        message: `Sponsor doc "${doc.title || doc.id}" could not be staged into the newsletter draft: ${(error as Error).message}`,
-        metadata: { docId: doc.id },
-      });
-    } catch { /* already logged above */ }
     return [{ status: 'failed', message: (error as Error).message, issueId: '', slot: 'primary', at: new Date().toISOString() }];
   }
 }
@@ -314,13 +297,6 @@ export async function releaseRemovedSponsorBlocks(
   } catch (error) {
     const message = (error as Error).message;
     console.error(JSON.stringify({ event: 'newsletter_sponsor_release_failed', level: 'ERROR', issueId: before.id, message }));
-    try {
-      await createNotification(client, {
-        type: 'newsletter-sponsor-sync-failed',
-        message: `Removing the secondary sponsor block of newsletter issue ${before.issueNumber ? `#${before.issueNumber}` : before.id} failed: ${message}`,
-        metadata: { issueId: before.id, slot: 'secondary' },
-      });
-    } catch { /* logged above */ }
     return { status: 'failed', message, issueId: before.id, slot: 'secondary', at };
   }
 }

@@ -1081,7 +1081,7 @@ export async function assertMonthOpen(client: DynamoDBDocumentClient, period: st
   if (record.state === "closed") throw new MonthClosedError(period);
 }
 
-/** Short text summary of a month, for the month card and notifications. */
+/** Short text summary of a month, for the month card. */
 export function monthSummary(view: MonthView): string {
   const c = view.counters;
   return [

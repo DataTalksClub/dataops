@@ -141,7 +141,6 @@ describe('GET /api/automations', () => {
   it('shows the last run the daily job records for each of its parts', async () => {
     const quiet = async () => ({ created: 0, resolved: 0 });
     await runCron(client, new Date('2026-10-16T08:00:00Z'), {
-      bookingAlerts: quiet,
       financeAlerts: async () => { throw new Error('finance offline'); },
       communicationSuggestions: quiet,
     });
@@ -156,7 +155,7 @@ describe('GET /api/automations', () => {
     );
     assert.strictEqual(byId.get('automatic-template-cards')!.lastRun?.summary, '0 cards created');
     assert.strictEqual(byId.get('calendar-hold-expiry')!.lastRun?.summary, '0 holds expired');
-    assert.strictEqual(byId.get('sponsor-booking-alerts')!.lastRun?.summary, 'created 0, resolved 0');
+    assert.strictEqual(byId.get('sponsor-communication-suggestions')!.lastRun?.summary, 'created 0, resolved 0');
     assert.deepStrictEqual(
       { ok: byId.get('sponsor-finance-alerts')!.lastRun?.ok, summary: byId.get('sponsor-finance-alerts')!.lastRun?.summary },
       { ok: false, summary: 'Failed: finance offline' },
@@ -179,9 +178,9 @@ describe('GET /api/automations', () => {
 
   it('shows the sponsor reminder timing an admin sets on /api/workspace-settings', async () => {
     const before = JSON.parse((await invoke(sessions.admin)).body);
-    const alerts = before.automations.find((automation: { id: string }) => automation.id === 'sponsor-booking-alerts');
+    const reminders = before.automations.find((automation: { id: string }) => automation.id === 'sponsor-communication-suggestions');
     assert.deepStrictEqual(
-      alerts.settings.map(({ key, value }: { key: string; value: unknown }) => ({ key, value })),
+      reminders.settings.map(({ key, value }: { key: string; value: unknown }) => ({ key, value })),
       [{ key: 'sponsorMaterialsReminderDays', value: [14, 10, 3] }, { key: 'sponsorFollowUpDays', value: 7 }],
     );
     for (const body of [

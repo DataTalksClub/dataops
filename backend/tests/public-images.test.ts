@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { deflateSync } from 'node:zlib';
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, after, mock } from 'node:test';
 import assert from 'node:assert';
 import { handler } from '../src/handler';
 import { getClient } from '../src/db/client';
@@ -10,7 +10,6 @@ import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { createUser } from '../src/db/users';
 import { createCard } from '../src/db/cards';
 import { createSponsorDoc } from '../src/db/sponsorDocs';
-import { listUndismissedNotifications } from '../src/db/notifications';
 import { humanBearer } from './helpers/human-bearer';
 import { putEmptyTemplate, templateLink } from './helpers/cardTemplate';
 import { detectPublicImageFormat, validatePublicImage } from '../src/publicImages';
@@ -258,24 +257,27 @@ describe('Shared durable public image hosting (/api/public-images and /api/spons
       SponsorDocValidationError,
     );
 
-    // Truncated PNG (missing IEND) fails loudly with 400 and records an alert notification
+    // Truncated PNG (missing IEND) fails loudly with 400 and logs an upload-failure alert
     const truncatedPng = largePng.subarray(0, 300_000);
     const truncMp = buildMultipartImage('truncated.png', truncatedPng);
+    const consoleError = mock.method(console, 'error', () => {});
     const truncRes = await handler({
       httpMethod: 'POST',
       path: `/api/sponsor-docs/${created.doc.id}/images`,
       headers: { 'x-sponsor-doc-code': created.accessCode, 'content-type': truncMp.contentType },
       body: truncMp.bodyBase64,
       isBase64Encoded: true,
-    } as any, {});
+    } as any, {}).finally(() => consoleError.mock.restore());
     assert.equal(truncRes.statusCode, 400, truncRes.body);
     const truncBody = JSON.parse(truncRes.body);
     assert.equal(truncBody.code, 'undecodable_image');
 
-    const notifications = await listUndismissedNotifications(client);
     assert.ok(
-      notifications.some((n) => n.type === 'sponsor-image-upload-failed' && n.metadata?.docId === created.doc.id),
-      'Expected sponsor-image-upload-failed notification to be created',
+      consoleError.mock.calls.some((call) => {
+        const line = String(call.arguments[0]);
+        return line.includes('"event":"sponsor_image_upload_failed"') && line.includes(created.doc.id);
+      }),
+      'Expected a sponsor_image_upload_failed error log line',
     );
 
     // Bad-dimension PNG (0x100) fails loudly with 400 invalid_image_dimensions

@@ -8,7 +8,7 @@ import { createCard, getCard } from '../src/db/cards';
 import { templateLink } from './helpers/cardTemplate';
 import { createFile } from '../src/db/files';
 import { buildNewsletterIssue, issueItem, getNewsletterIssue } from '../src/db/newsletterIssues';
-import { TABLE_ARTIFACTS, TABLE_AUDIT_EVENTS, TABLE_NEWSLETTER_SLOTS, TABLE_NOTIFICATIONS } from '../src/db/tableNames';
+import { TABLE_ARTIFACTS, TABLE_AUDIT_EVENTS, TABLE_NEWSLETTER_SLOTS } from '../src/db/tableNames';
 import { createTask, getTask } from '../src/db/tasks';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
@@ -59,15 +59,12 @@ describe('DELETE /api/cards/:id', () => {
     return issue;
   }
 
-  it('deletes the Card with its Tasks, unlinks artifacts, drops notifications, and audits it', async () => {
+  it('deletes the Card with its Tasks, unlinks artifacts, and audits it', async () => {
     const { card, first, second } = await seed('Synthetic duplicate card');
     const other = await createCard(client, { ...templateLink(), title: 'Synthetic other card', anchorDate: '2031-02-02' });
     const otherTask = await createTask(client, { description: 'Other', date: '2031-02-02', cardId: other.id });
     await client.send(new PutCommand({ TableName: TABLE_ARTIFACTS, Item: {
       PK: 'ARTIFACT#synthetic-art', SK: 'ARTIFACT#synthetic-art', id: 'synthetic-art', taskId: second.id, title: 'Draft',
-    } }));
-    await client.send(new PutCommand({ TableName: TABLE_NOTIFICATIONS, Item: {
-      PK: 'NOTIFICATION#synthetic-n', SK: 'NOTIFICATION#synthetic-n', id: 'synthetic-n', taskId: first.id,
     } }));
 
     const res = await remove(card.id, { expectedVersion: card.version });
@@ -77,7 +74,6 @@ describe('DELETE /api/cards/:id', () => {
     assert.strictEqual(deleted.title, 'Synthetic duplicate card');
     assert.deepStrictEqual(new Set(deleted.deletedTaskIds), new Set([first.id, second.id]));
     assert.deepStrictEqual(deleted.unlinked.artifacts, ['synthetic-art']);
-    assert.deepStrictEqual(deleted.unlinked.notifications, ['synthetic-n']);
 
     assert.strictEqual(await getCard(client, card.id), null);
     assert.strictEqual(await getTask(client, first.id), null);
@@ -87,10 +83,6 @@ describe('DELETE /api/cards/:id', () => {
       TableName: TABLE_ARTIFACTS, Key: { PK: 'ARTIFACT#synthetic-art', SK: 'ARTIFACT#synthetic-art' },
     }))).Item!;
     assert.strictEqual(artifact.taskId, undefined);
-    const notification = (await client.send(new GetCommand({
-      TableName: TABLE_NOTIFICATIONS, Key: { PK: 'NOTIFICATION#synthetic-n', SK: 'NOTIFICATION#synthetic-n' },
-    }))).Item;
-    assert.strictEqual(notification, undefined);
 
     const audits = (await client.send(new ScanCommand({ TableName: TABLE_AUDIT_EVENTS }))).Items || [];
     const audit = audits.find(({ id }) => id === deleted.auditEventId)!;

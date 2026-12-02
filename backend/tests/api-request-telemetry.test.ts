@@ -103,7 +103,6 @@ const OPERATIONAL_API_ROUTES: ReadonlyArray<readonly [path: string, feature: str
   ['/api/health', 'health'],
   ['/api/me', 'me'],
   ['/api/newsletter-issues', 'newsletter-issues'],
-  ['/api/notifications', 'notifications'],
   ['/api/recurring', 'recurring'],
   ['/api/sponsor-crm', 'sponsor-crm'],
   ['/api/tasks', 'tasks'],

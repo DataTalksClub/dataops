@@ -10,7 +10,6 @@ import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { getArtifact, updateArtifact } from "../db/artifacts";
 import { getIntakeItem } from "../db/intake";
-import { createNotification } from "../db/notifications";
 import { pdfText } from "../invoices/extract";
 import {
   csvHeaders,
@@ -27,7 +26,7 @@ import { detectPdfStatementAccount, parseFinomPdfText, parseRevolutPdfText } fro
 import type { StatementRecord } from "./service";
 import { prepareStatementImport, StatementIdentityReviewError, type StatementImportOptions } from "./statementImport";
 import { buildMonths, monthSummary } from "./monthService";
-import { autoMatchMonths, matchCountsText, matchesOf, type AutoMatchResult, type MatchesView } from "./autoMatch";
+import { autoMatchMonths, matchesOf, type AutoMatchResult, type MatchesView } from "./autoMatch";
 
 export type StatementSource = { documentId?: string; artifactId?: string; filename?: string; contentType: string };
 
@@ -172,7 +171,7 @@ async function storeParsedStatement(
   account: StatementAccount,
   layout: string,
   parsed: ParsedStatement,
-  options: { currency?: string; notify?: boolean } & StatementImportOptions = {},
+  options: { currency?: string } & StatementImportOptions = {},
 ): Promise<ImportedStatement> {
   const plan = await prepareStatementImport(client, source, account, parsed, options);
   const { statements, skippedClosedMonths } = plan;
@@ -184,14 +183,6 @@ async function storeParsedStatement(
   const views = touched.length ? await buildMonths(client, touched) : [];
   const matches = views.map((view) => ({ period: view.period, ...matchesOf(view).counts }));
   const summaries = views.map(monthSummary);
-  if (options.notify && views.length) {
-    const latest = views[views.length - 1];
-    await createNotification(client, {
-      type: "reconcile-month",
-      message: `${account} statement imported (${parsed.rows.length} rows, ${touched.join(", ")}). ${summaries.at(-1)} ${matchCountsText(matches[matches.length - 1])}`,
-      metadata: { period: latest.period, account, statements: statements.map((statement) => statement.id), counters: latest.counters, matches: matches[matches.length - 1], autoMatched: autoMatch.attached, blockers: latest.blockers, audience: "finance-operator" },
-    });
-  }
   return { account, layout, statements, skippedClosedMonths, parsed, summaries, autoMatch, matches, preview: plan.preview, committed: true };
 }
 
@@ -199,7 +190,7 @@ export async function importStatement(
   client: DynamoDBDocumentClient,
   bytes: Buffer,
   source: StatementSource,
-  options: { currency?: string; notify?: boolean } & StatementImportOptions = {},
+  options: { currency?: string } & StatementImportOptions = {},
 ): Promise<ImportedStatement> {
   const recognized = await recognizeStatement(bytes, source.contentType, { ...options, filename: source.filename });
   return storeParsedStatement(client, source, recognized.account, recognized.layout, recognized.parsed, options);
@@ -209,7 +200,7 @@ async function importEmailStatement(
   client: DynamoDBDocumentClient,
   bytes: Buffer,
   source: StatementSource,
-  options: { currency?: string; notify?: boolean } & StatementImportOptions = {},
+  options: { currency?: string } & StatementImportOptions = {},
 ): Promise<ImportedStatement> {
   const recognized = await recognizeStatement(bytes, source.contentType, options);
   return storeParsedStatement(client, source, recognized.account, recognized.layout, recognized.parsed, options);
@@ -262,11 +253,10 @@ export async function processStatementIntake(client: DynamoDBDocumentClient, int
       continue;
     }
     try {
-      const result = await importEmailStatement(client, content.bytes, { artifactId: artifact.id, contentType: content.contentType, ...(content.filename ? { filename: content.filename } : {}) }, { notify: true });
+      const result = await importEmailStatement(client, content.bytes, { artifactId: artifact.id, contentType: content.contentType, ...(content.filename ? { filename: content.filename } : {}) });
       if (!result.committed) {
         issues.push(`${label}: ${result.preview?.message || "Statement requires review"} No active statement changed.`);
         await updateArtifact(client, artifact.id, { metadata: { ...(artifact.metadata || {}), reconcileStatement: { account: result.account, statements: [], pendingReview: true, preview: result.preview } } });
-        await createNotification(client, { type: "reconcile-month", message: `Statement requires review: ${label}. ${result.preview?.message || "No active statement changed."}`, metadata: { artifactId: artifact.id, audience: "finance-operator", pendingReview: true } });
         continue;
       }
       imported.push(result);
@@ -276,7 +266,6 @@ export async function processStatementIntake(client: DynamoDBDocumentClient, int
       if (error instanceof StatementIdentityReviewError) {
         issues.push(`${label}: ${error.message}`);
         await updateArtifact(client, artifact.id, { metadata: { ...(artifact.metadata || {}), reconcileStatement: { account: error.account, statements: [], pendingReview: true, reason: error.message } } });
-        await createNotification(client, { type: "reconcile-month", message: `Statement requires review: ${label}. ${error.message}`, metadata: { artifactId: artifact.id, audience: "finance-operator", pendingReview: true } });
         continue;
       }
       if (error instanceof UnrecognizedStatementError || error instanceof ParseError) {

@@ -21,7 +21,6 @@ import {
   TABLE_CARDS,
   TABLE_FILES,
   TABLE_INTAKE,
-  TABLE_NOTIFICATIONS,
   TABLE_SPONSOR_CRM,
   TABLE_TASKS,
 } from './tableNames';
@@ -29,8 +28,8 @@ import { listTasksByCard } from './tasks';
 
 /**
  * Admin Card deletion: one transaction deletes the Card and every Task it
- * contains, clears the soft links other rows hold to them, deletes the derived
- * notifications about them, and records an audit event.
+ * contains, clears the soft links other rows hold to them, and records an
+ * audit event.
  *
  * Rows that carry evidence of their own (uploaded files, sponsor
  * deliverables) are not silently rewritten: while any of them points
@@ -48,7 +47,6 @@ type Dict = Record<string, unknown>;
 interface CardDeletionUnlinked {
   artifacts: string[];
   intakeItems: string[];
-  notifications: string[];
 }
 
 interface CardDeletionAuditEvent {
@@ -225,11 +223,10 @@ async function loadDeletionPlan(
   const pointsHere = (row: Dict) => row.cardId === card.id
     || (typeof row.taskId === 'string' && taskIds.has(row.taskId));
 
-  const [blocking, artifacts, intake, notifications] = await Promise.all([
+  const [blocking, artifacts, intake] = await Promise.all([
     cardBlockingReferences(client, card, tasks, owner),
     scanAll(client, TABLE_ARTIFACTS, 'ARTIFACT#'),
     scanAll(client, TABLE_INTAKE, 'INTAKE#'),
-    scanAll(client, TABLE_NOTIFICATIONS, 'NOTIFICATION#'),
   ]);
   if (Object.values(blocking).some((ids) => ids.length > 0)) {
     throw new CardDeletionBlockedError(card.id, blocking);
@@ -240,7 +237,6 @@ async function loadDeletionPlan(
   const unlinked: CardDeletionUnlinked = {
     artifacts: [],
     intakeItems: [],
-    notifications: [],
   };
 
   writes.push({
@@ -336,22 +332,6 @@ async function loadDeletionPlan(
       },
       holds: (current) => Boolean(current) && (str(current!.updatedAt) === seenUpdatedAt),
       after: (current) => ({ ...current, cardIds: nextCardIds, taskIds: nextTaskIds, updatedAt: now }),
-    });
-  }
-
-  for (const row of notifications.filter(pointsHere)) {
-    unlinked.notifications.push(String(row.id));
-    writes.push({
-      tableName: TABLE_NOTIFICATIONS,
-      key: rowKey(row),
-      item: {
-        Delete: {
-          TableName: TABLE_NOTIFICATIONS,
-          Key: rowKey(row),
-        },
-      },
-      holds: () => true,
-      after: () => null,
     });
   }
 

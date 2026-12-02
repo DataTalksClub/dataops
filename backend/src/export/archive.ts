@@ -107,7 +107,6 @@ const RESTORE_SMOKE_CHECKS = [
   'Open workflow card',
   'Instantiate workflow template',
   'Generate recurring tasks',
-  'List due notifications',
   'List files for task',
   'Export target data and compare counts',
 ];

@@ -155,7 +155,7 @@ async function updateRecurringConfig(client: DynamoDBDocumentClient, id: string,
 /**
  * Delete a paused schedule that has generated history. The row stays as a
  * tombstone holding the schedule's name and settings, so every Task,
- * notification and run that cites it still resolves to what generated it; it
+ * and run that cites it still resolves to what generated it; it
  * is gone from every list, lookup and daily pass.
  */
 async function tombstoneRecurringConfig(client: DynamoDBDocumentClient, id: string): Promise<void> {

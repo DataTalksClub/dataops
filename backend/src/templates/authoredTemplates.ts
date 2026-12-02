@@ -351,7 +351,7 @@ export async function reconcileAuthoredTemplates(
   }
 
   // Check the entire stale set before any deletion or type-guard write. A
-  // removed source with any live Card, Task, Calendar record, or notification
+  // removed source with any live Card, Task, or Calendar record
   // reference stops the sync before it can prune a subset of the templates.
   if (staleGitTemplates.length > 0) {
     const inUse = await templatesInUse(client, staleGitTemplates.map((template) => template.id));
