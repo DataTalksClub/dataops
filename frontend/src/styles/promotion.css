@@ -26,9 +26,15 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-filters {
   display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--dk-space-3);
+}
+
+.promo-filters .dk-select {
+  width: auto;
+  min-width: 200px;
 }
 
 .promo-gaps__list {

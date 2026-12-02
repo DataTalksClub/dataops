@@ -45,7 +45,7 @@ export function createPromotionSurface(context) {
   let plan = null;
   let error = "";
   let notice = "";
-  let loading = false;
+  let inflight = null;
   const filters = { status: "", channel: "", gapsOnly: false };
   const openKeys = new Set();
 
@@ -65,22 +65,26 @@ export function createPromotionSurface(context) {
     else badge.removeAttribute("aria-label");
   }
 
-  async function load() {
-    if (loading) return;
-    loading = true;
-    try {
-      plan = await api("/plan");
-      error = "";
-    } catch (caught) {
-      error = caught?.message || "Promotion plan is unavailable";
-    } finally {
-      loading = false;
-      syncBadge();
-    }
+  // One request in flight at a time: the startup badge refresh and the page
+  // render share it, so the page never waits on a load it skipped.
+  function load() {
+    inflight ||= (async () => {
+      try {
+        plan = await api("/plan");
+        error = "";
+      } catch (caught) {
+        error = caught?.message || "Promotion plan is unavailable";
+      } finally {
+        inflight = null;
+        syncBadge();
+      }
+    })();
+    return inflight;
   }
 
   async function refreshPromotionBadge() {
     await load();
+    paint();
   }
 
   async function act(action, success) {
@@ -113,7 +117,12 @@ export function createPromotionSurface(context) {
     form.method = "dialog";
     const heading = el(documentRef, "h3", "", units.length === 1 ? `Copy “${units[0].title}”` : `Copy ${units.length} units from ${fromOccasion.title}`);
     heading.id = "promo-copy-title";
-    const hint = el(documentRef, "p", "dk-hint", "Copies keep their days before the occasion. Custom copy goes back to Alexey for approval; template and copy-bank units are queued.");
+    const hint = el(
+      documentRef,
+      "p",
+      "dk-hint",
+      "Copies keep their days before the occasion. Custom copy goes back to Alexey for approval; template and copy-bank units are queued.",
+    );
     const label = el(documentRef, "label", "dk-label", "Copy to");
     const select = el(documentRef, "select", "dk-select");
     select.name = "target";
