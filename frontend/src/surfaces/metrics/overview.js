@@ -1,14 +1,15 @@
 import { escapeHtml } from "../../core/html.js";
 import { html, snapshotRange } from "../plans/shared.js";
-import { chartCardMarkup } from "./area-charts.js";
+import { chartCardMarkup, hasData } from "./area-charts.js";
 import { feedsTableMarkup, shortDate } from "./feeds.js";
 import { headlineTilesMarkup } from "./tiles.js";
 import { aiVisibilityGridMarkup, newestPeriod, watchedQueriesMarkup } from "./visibility.js";
 
 // The Metrics page, built from GET /api/metrics/overview: headline tiles,
 // one section per area, the AI-visibility grid and watched queries (from
-// `tables`) in the search area, and the Feeds table. No tabs; targets come
-// from plan goals.
+// `tables`) in the search area, and the Feeds table. Series with no data get
+// one "Waiting for feeds" line per area instead of an empty card each. No
+// tabs; targets come from plan goals.
 
 const CHART_FORMS = new Set(["line", "funnel"]);
 
@@ -30,22 +31,62 @@ function headerMarkup(overview) {
   </header>`;
 }
 
+// Series that share a headline group (the AI-answer share per engine) read
+// as one name with a count: "AI answers naming us ×3".
+function waitingNames(metrics) {
+  const names = [];
+  const grouped = new Map();
+  for (const metric of metrics) {
+    const label = metric.label || metric.metricKey;
+    if (!metric.group) {
+      names.push({ label, count: 1 });
+    } else if (grouped.has(metric.group)) {
+      grouped.get(metric.group).count += 1;
+    } else {
+      const entry = { label: String(label).split(" · ")[0], full: label, count: 1 };
+      grouped.set(metric.group, entry);
+      names.push(entry);
+    }
+  }
+  return names.map((n) => (n.count > 1 ? `${n.label} ×${n.count}` : n.full || n.label));
+}
+
+/**
+ * One quiet line for every series and table in an area that has no data
+ * yet, pointing at the Feeds table where each one's fix lives.
+ */
+function waitingMarkup(waiting) {
+  if (!waiting.length) return "";
+  return html`<p class="mtr-waiting" data-mtr-waiting="${waiting.length}">
+    <span class="mtr-waiting__lead">Waiting for ${waiting.length === 1 ? "a feed" : `feeds (${waiting.length})`}:</span>
+    ${escapeHtml(waitingNames(waiting).join(" · "))}
+    <a class="mkt-link mkt-nowrap" href="#mtr-feeds" data-mtr-jump="mtr-feeds">See Feeds ↓</a>
+  </p>`;
+}
+
 function areaMarkup(area, overview) {
-  const metrics = area.metrics || [];
-  const cards = metrics.filter((m) => CHART_FORMS.has(m.form)).map((m) => chartCardMarkup(m));
+  const charted = (area.metrics || []).filter((m) => CHART_FORMS.has(m.form));
+  const cards = charted.map((m) => chartCardMarkup(m));
+  const waiting = charted.filter((m) => !hasData(m));
   if (area.key === "search") {
-    cards.push(aiVisibilityGridMarkup(overview.tables?.aiVisibility), watchedQueriesMarkup(overview.tables?.watchedQueries));
+    const { aiVisibility, watchedQueries } = overview.tables || {};
+    for (const [table, markup] of [[aiVisibility, aiVisibilityGridMarkup], [watchedQueries, watchedQueriesMarkup]]) {
+      if (!table) continue;
+      if (table.status === "no-data") waiting.push(table);
+      else cards.push(markup(table));
+    }
   }
   // An area whose only series are headline tiles (sponsor inquiries) has
   // nothing more to plot; its numbers live in the tile row and Feeds table.
   const shown = cards.filter(Boolean);
-  if (!shown.length) return "";
+  if (!shown.length && !waiting.length) return "";
   const id = `mtr-area-${escapeHtml(area.key || "area")}`;
   return html`<section class="mkt-section mtr-area" aria-labelledby="${id}" data-mtr-area="${escapeHtml(area.key || "")}">
     <header class="dk-section-header">
       <h2 id="${id}" class="dk-section-header__title">${escapeHtml(area.label || area.key)}</h2>
     </header>
-    <div class="mtr-cards">${shown.join("")}</div>
+    ${shown.length ? html`<div class="mtr-cards">${shown.join("")}</div>` : ""}
+    ${waitingMarkup(waiting)}
   </section>`;
 }
 

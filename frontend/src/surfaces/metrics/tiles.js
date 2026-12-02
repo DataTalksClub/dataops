@@ -2,12 +2,15 @@ import { escapeHtml } from "../../core/html.js";
 import { sparklineSvg } from "../plans/charts.js";
 import { formatDelta, formatNumber, html } from "../plans/shared.js";
 import { fromFirstValue } from "./area-charts.js";
-import { feedNoticeMarkup, metricId, targetLineMarkup } from "./feeds.js";
+import { metricId, targetLineMarkup } from "./feeds.js";
 import { engineOf, trendArrowMarkup } from "./visibility.js";
 
 // The headline row: one tile per headline metric with its value, the change
 // against last week, a sparkline and the plan-goal target. Headlines sharing
 // a `group` (the AI-answer shares per engine) collapse into one tile.
+
+// A headline with no data is one quiet line; the fix lives in the Feeds table.
+const WAITING_LINK = html`<a class="mtr-tile__meta mtr-tile__waiting" href="#mtr-feeds" data-mtr-jump="mtr-feeds">Waiting for its feed ↓</a>`;
 
 function deltaMarkup(metric) {
   const delta = Number(metric.delta);
@@ -40,13 +43,10 @@ function formatRate(rate) {
 function metricTile(metric) {
   const label = escapeHtml(metric.label || metric.metricKey);
   if (metric.status === "no-data" || !metric.latest) {
-    const hasChart = ["line", "bar", "funnel"].includes(metric.form);
     return html`<div class="dk-stat mtr-tile mtr-tile--empty" data-mtr-tile="${escapeHtml(metricId(metric))}">
       <span class="dk-stat__label">${label}</span>
       <span class="mtr-tile__none">No data</span>
-      ${hasChart
-        ? html`<span class="mtr-tile__meta">Feed missing: ${escapeHtml(metric.feed?.owner || metric.feed?.kind || "no feed")}. The fix is in the chart below.</span>`
-        : feedNoticeMarkup(metric)}
+      ${WAITING_LINK}
     </div>`;
   }
   const conversion = conversionOf(metric);
@@ -81,11 +81,11 @@ function groupTile(metrics, overview) {
       </li>`)
     .join("");
   const allEmpty = metrics.every((m) => m.status === "no-data" || !m.latest);
-  return html`<div class="dk-stat mtr-tile" data-mtr-tile="${escapeHtml(metrics[0].group)}">
+  return html`<div class="dk-stat mtr-tile${allEmpty ? " mtr-tile--empty" : ""}" data-mtr-tile="${escapeHtml(metrics[0].group)}">
     <span class="dk-stat__label">AI answers name us</span>
     ${allEmpty
       ? html`<span class="mtr-tile__none">No data</span>
-        <span class="mtr-tile__meta">Feed missing: ${escapeHtml(metrics[0].feed?.owner || "no feed")}. The fix is in the charts below.</span>`
+        ${WAITING_LINK}`
       : html`<ul class="mtr-tile__engines">${rows}</ul>
         <span class="mtr-tile__meta">Academy panel, non-brand prompts</span>`}
   </div>`;

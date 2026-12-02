@@ -17,7 +17,14 @@ export function createMetricsSurface(context) {
       documentList,
       navigateCanonicalWorkspace,
       reload: () => load(),
-      onClick() {},
+      // "See Feeds" scrolls to the table; a real fragment navigation would
+      // re-route the page.
+      onClick(event) {
+        const jump = event.target.closest?.("[data-mtr-jump]");
+        if (!jump) return;
+        event.preventDefault();
+        doc.getElementById?.(jump.getAttribute("data-mtr-jump"))?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      },
       async onSubmit() {},
     });
 

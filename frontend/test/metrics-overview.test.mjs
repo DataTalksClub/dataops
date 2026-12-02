@@ -103,31 +103,27 @@ describe("headline tiles", () => {
     assert.match(markup, /Google AI Overview<\/span>\s*<span class="mtr-tile__engine-value">3%<span class="mtr-trend mtr-trend--bad"/);
   });
 
-  test("a headline group with no data names its feed once, not one series' command", () => {
+  test("a headline group with no data is one quiet line pointing at Feeds", () => {
     const overview = overviewFixture();
     for (const m of overview.areas.flatMap((a) => a.metrics).filter((m) => m.group === "aeo-named")) {
       Object.assign(m, { status: "no-data", latest: null, series: [], statusReason: "No data yet. Push by hand: dataops metrics push --metric aeo_named" });
     }
     const markup = headlineTilesMarkup(overview);
     const tile = markup.slice(markup.indexOf('data-mtr-tile="aeo-named"'));
-    assert.match(tile, /mtr-tile__none">No data[\s\S]*Feed missing: bots-management AI visibility cron. The fix is in the charts below./);
-    assert.doesNotMatch(tile.slice(0, tile.indexOf("</div>")), /mtr-command/);
+    assert.match(tile, /mtr-tile__none">No data<\/span>\s*<a class="mtr-tile__meta mtr-tile__waiting" href="#mtr-feeds" data-mtr-jump="mtr-feeds">Waiting for its feed/);
+    assert.doesNotMatch(tile.slice(0, tile.indexOf("</div>")), /mtr-command|Push by hand/);
   });
 
-  test("a headline with no data says the feed is missing", () => {
-    const markup = headlineTilesMarkup(overviewFixture());
-    assert.match(markup, /Google clicks, non-brand<\/span>\s*<span class="mtr-tile__none">No data/);
-    assert.match(markup, /Feed missing: bots-management Search Console cron/);
-  });
-
-  test("a tile-only headline without data carries the full fix", () => {
+  test("a headline with no data never carries a push command", () => {
     const overview = overviewFixture();
     Object.assign(find(overview, "sponsor_inquiries"), {
       status: "no-data", latest: null, series: [],
       statusReason: "No data yet. Computed from sponsor CRM deals; none recorded in this range.",
     });
     const markup = headlineTilesMarkup(overview);
-    assert.match(markup, /<strong>No data yet.<\/strong> Computed from sponsor CRM deals; none recorded in this range./);
+    assert.match(markup, /Google clicks, non-brand<\/span>\s*<span class="mtr-tile__none">No data<\/span>\s*<a class="mtr-tile__meta mtr-tile__waiting"/);
+    assert.match(markup, /Sponsor inquiries, 4 weeks<\/span>\s*<span class="mtr-tile__none">No data/);
+    assert.doesNotMatch(markup, /mtr-notice|mtr-command|No data yet/);
   });
 
   test("a stale headline is badged with its last period", () => {
@@ -171,11 +167,35 @@ describe("empty and stale states name the feed and the fix", () => {
     assert.match(feedNoticeMarkup({ status: "stale", latest: { period: "2026-W40" }, feed: {} }), /Last value 2026-W40./);
   });
 
-  test("a chart card with no data shows the notice instead of a plot", () => {
-    const markup = chartCardMarkup(find(overviewFixture(), "gsc_nonbrand_impressions"));
-    assert.match(markup, /No data yet/);
-    assert.doesNotMatch(markup, /<svg/);
-    assert.match(markup, /target 100 by 27 Feb · Academy discovery →/);
+  test("a series with no data gets no chart card", () => {
+    assert.equal(chartCardMarkup(find(overviewFixture(), "gsc_nonbrand_impressions")), "");
+  });
+
+  test("an area lists its no-data series and tables once, pointing at Feeds", () => {
+    const overview = overviewFixture();
+    for (const m of overview.areas.flatMap((a) => a.metrics).filter((m) => m.group === "aeo-named")) {
+      Object.assign(m, { status: "no-data", latest: null, series: [] });
+    }
+    const markup = overviewMarkup(overview);
+    const search = markup.slice(markup.indexOf('data-mtr-area="search"'), markup.indexOf('id="mtr-feeds"'));
+    const waiting = /<p class="mtr-waiting" data-mtr-waiting="(\d+)">([\s\S]*?)<\/p>/.exec(search);
+    assert.ok(waiting, "the search area has a waiting line");
+    assert.equal((search.match(/class="mtr-waiting"/g) || []).length, 1);
+    assert.match(waiting[2], /Waiting for feeds \(\d+\):/);
+    assert.match(waiting[2], /Google clicks, non-brand · AI answers naming us ×3 · /);
+    assert.match(waiting[2], /Academy non-brand impressions, 28 days/);
+    assert.match(waiting[2], /· Watched Google queries\s/);
+    assert.match(waiting[2], /href="#mtr-feeds" data-mtr-jump="mtr-feeds">See Feeds/);
+    assert.doesNotMatch(search, /data-mtr-table="watched-queries"|data-mtr-state="no-data"/);
+    assert.match(search, /data-mtr-table="ai-visibility"/, "a table with data keeps its card");
+    // The fix for each one lives in the Feeds table.
+    assert.match(markup.slice(markup.indexOf('id="mtr-feeds"')), /Watched Google queries<\/td>[\s\S]*?<code class="mtr-command">dataops metrics push --file snapshots.json --replace/);
+  });
+
+  test("an area with nothing waiting has no waiting line", () => {
+    const markup = overviewMarkup(overviewFixture());
+    const funnel = markup.slice(markup.indexOf('data-mtr-area="funnel"'), markup.indexOf('data-mtr-area="audience"'));
+    assert.doesNotMatch(funnel, /mtr-waiting/);
   });
 
   test("a stale chart keeps its plot under the notice", () => {

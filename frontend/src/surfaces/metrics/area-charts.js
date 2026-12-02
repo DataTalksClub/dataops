@@ -248,19 +248,26 @@ export function chartForm(metric) {
   return metric.form;
 }
 
-/** One chart card for a metric, or its feed notice when there is nothing to plot. */
+/** Whether a series has anything to plot. */
+export function hasData(metric) {
+  return metric.status !== "no-data" && (metric.series || []).length > 0;
+}
+
+/**
+ * One chart card for a metric. A series with nothing to plot gets no card:
+ * the area lists it once under "Waiting for feeds" and the Feeds table
+ * carries the fix.
+ */
 export function chartCardMarkup(metric) {
+  if (!hasData(metric)) return "";
   const form = chartForm(metric);
-  const hasData = metric.status !== "no-data" && (metric.series || []).length > 0;
   let body = "";
-  if (hasData) {
-    if (form === "bar") body = barChartMarkup(metric);
-    else if (form === "funnel") {
-      body = funnelMarkup(metric)
-        || html`<p class="mtr-notice">No landing visits recorded for ${escapeHtml(metric.latest?.period || "this week")}, so there is no funnel.</p>`;
-    } else {
-      body = lineChartMarkup(metric);
-    }
+  if (form === "bar") body = barChartMarkup(metric);
+  else if (form === "funnel") {
+    body = funnelMarkup(metric)
+      || html`<p class="mtr-notice">No landing visits recorded for ${escapeHtml(metric.latest?.period || "this week")}, so there is no funnel.</p>`;
+  } else {
+    body = lineChartMarkup(metric);
   }
   const title = form === "funnel" ? `${metric.label || metric.metricKey}: visits → signups` : null;
   const wide = form === "bar" ? " mtr-card--wide" : "";

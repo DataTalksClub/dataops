@@ -78,9 +78,13 @@
   font-weight: var(--dk-weight-semibold);
 }
 
-.mtr-tile .mtr-notice {
-  padding: var(--dk-space-2);
-  font-size: var(--dk-text-xs);
+.mtr-tile__waiting {
+  text-decoration: none;
+}
+
+.mtr-tile__waiting:hover {
+  color: var(--dk-text-link-hover);
+  text-decoration: underline;
 }
 
 /* Change against last week and run-over-run trend arrows */
@@ -174,6 +178,18 @@
 
 .mtr-card .mkt-chart {
   max-width: none;
+}
+
+/* Every series in an area with no data yet, on one line. */
+.mtr-waiting {
+  margin: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.mtr-waiting__lead {
+  color: var(--dk-text-body);
+  font-weight: var(--dk-weight-medium);
 }
 
 .mtr-notice {
