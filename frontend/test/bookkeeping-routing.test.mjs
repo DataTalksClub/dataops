@@ -41,6 +41,13 @@ function matchesPart(element, part) {
   return true;
 }
 
+test("statement evidence opens from a bank row without routing to a ledger transaction", () => {
+  const row = node("tr", { bankOnly: "bank-1" });
+  assert.equal(ledgerClickAction(node("td", {}, row)), null);
+  const button = node("button", { viewBankStatement: "statement-1" }, row);
+  assert.deepEqual(ledgerClickAction(node("svg", {}, button)), { action: "statement", id: "statement-1" });
+});
+
 test("the route keeps the list context next to the open item", () => {
   const route = readBookkeepingRoute("?month=2026-11&q=veselka&dir=expense&tx=abc&view=&invoice=");
   assert.equal(route.lens, "2026-11");
