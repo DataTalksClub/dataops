@@ -110,13 +110,13 @@
     return open;
   }
 
-  // The account trigger lives in the sidebar on desktop and in the mobile bar
-  // on phones. It is moved, never cloned, so its id stays singular.
+  // Bell + account trigger live in the sidebar on desktop and in the mobile bar
+  // on phones. They are moved, never cloned, so ids and counts stay singular.
   function placeTriggers(shell) {
     const slot = shell.querySelector(".dk-topbar__end");
     if (!slot) return;
     const mobile = isMobile();
-    for (const el of shell.querySelectorAll(".dk-sidebar .dk-account-trigger, .dk-topbar .dk-account-trigger")) {
+    for (const el of shell.querySelectorAll(".dk-sidebar .dk-notif-trigger, .dk-sidebar .dk-account-trigger, .dk-topbar .dk-notif-trigger, .dk-topbar .dk-account-trigger")) {
       if (mobile && !slot.contains(el)) {
         const mark = document.createComment("dk-trigger");
         el.before(mark);
