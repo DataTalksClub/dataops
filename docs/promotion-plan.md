@@ -338,6 +338,23 @@ push of facts into DataOps:
 4. `dataops promotion sync --file <sync.json>` applies many records at once,
    matching a unit by `unitId` or by `typefully.draftId`.
 
+### Change requests (Mira)
+
+Alexey's "Request changes" is Mira's to-do list. She pulls it at the start of
+every run; DataOps has no push channel to her yet.
+
+1. `dataops promotion requests --json` lists the `changes-requested` units,
+   oldest request first, each with `changeRequest.body` and the current copy.
+2. For each one she writes new copy and runs `dataops promotion revise <unit>
+   --body-file new.md [--title T] [--note TEXT]`. That patches the copy (the
+   unit returns to `draft` with `changeRequest.revisedAt`, shown as "Revised")
+   and posts `--note` as a comment reply.
+3. If the unit was scheduled, she removes the Typefully schedule and records
+   `dataops promotion sync <unit> --scheduled-at=`, which clears the
+   `withdrawn-but-scheduled` gap.
+
+The owner side is `dataops promotion request-changes <unit> --body TEXT`.
+
 Because DataOps only records ids, tests never touch Typefully, and nothing in
 this feature can publish, schedule or email anything.
 

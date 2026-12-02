@@ -482,6 +482,22 @@ registered: event Cards and podcast live streams appear by themselves as
 is a standalone occasion created with `dataops promotion occasion
 standalone:<slug> --title T --date YYYY-MM-DD --kind launch`.
 
+Start every run with Alexey's change requests, before anything else:
+
+```bash
+dataops promotion requests --json      # changes-requested units, oldest first: changeRequest.body says what to fix
+dataops promotion revise <unit-id> --body-file new.md [--title "New title"] --note "What changed"
+```
+
+Revise each listed unit: read `changeRequest.body` and the current `title`/`body`,
+write the new copy, and run `revise`. It replaces the copy (the unit returns to
+draft as "Revised" for Alexey to approve again) and posts `--note` as a reply on
+its thread. A request on a scheduled unit withdraws its approval while Typefully
+still holds the post (the `withdrawn-but-scheduled` gap): remove the schedule in
+Typefully, record it with `dataops promotion sync <unit-id> --scheduled-at=`, and
+schedule again only after Alexey approves the revision. You cannot approve your
+own revision.
+
 ```bash
 dataops promotion gaps --json          # missing or late plans and approval alerts
 dataops promotion plan --json          # every occasion, its units, statuses and gaps
@@ -502,8 +518,9 @@ on `create`/`update` never touch the approval; editing `--title` or `--body` doe
 Rules the API enforces: template and copy-bank units (`--origin template|copy-bank
 --ref REF`) are approved on creation and queued when unblocked. Custom units are drafts until
 Alexey approves them in DataOps. Only an owner signed in personally can
-`approve` or `reject`, so do not try with a service token. Editing an approved
-unit's title or body sends it back to draft.
+`approve`, `reject` or `request-changes`, so do not try with a service token.
+Editing an approved unit's title or body sends it back to draft. A
+`changes-requested` unit cannot be scheduled (409 `not_approved`).
 
 Typefully sync: DataOps never calls Typefully. Take `dataops promotion queue
 --json` (approved units ready to schedule), schedule them in Typefully, then

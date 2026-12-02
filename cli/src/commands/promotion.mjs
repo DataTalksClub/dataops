@@ -31,6 +31,13 @@ Usage
   dataops promotion delete <unit-id> [--version N] [--json]
   dataops promotion approve <unit-id> [--note TEXT] [--json]      (owner, signed in personally)
   dataops promotion reject <unit-id> [--note TEXT] [--json]       (owner, signed in personally)
+  dataops promotion request-changes <unit-id> --body TEXT [--json] (owner, signed in personally)
+      Sends the unit back for new copy: status changes-requested, approval withdrawn.
+  dataops promotion requests [--json]
+      Open change requests, oldest first, with the request and the current copy. Mira's to-do list.
+  dataops promotion revise <unit-id> --body-file PATH [--title T] [--note TEXT] [--json]
+      Replace the copy of a changes-requested unit (it returns to draft as "Revised" for Alexey),
+      then add --note as a comment reply.
   dataops promotion comment <unit-id> --body TEXT [--json]
   dataops promotion comments [--occasion KEY] [--unit ID] [--json]
   dataops promotion sync <unit-id> [--status scheduled|published|approved] [--typefully-draft ID] [--typefully-post ID]
@@ -54,6 +61,8 @@ Usage
 
 Examples
   dataops promotion gaps --json
+  dataops promotion requests --json
+  dataops promotion revise 1b2c --body-file new.md --note "Cut the hook to nine words"
   dataops promotion create --occasion card:6f1c --channel alexey-linkedin --title "Main announcement" --date 2026-12-10 --body-file post.md
   dataops promotion create --occasion card:6f1c --channel telegram --title Reminder --date 2026-12-18 --origin copy-bank --ref bots-management:context/courses/llm-zoomcamp/copy-bank/telegram/reminder.md
   dataops promotion sync 1b2c --typefully-draft 8812 --scheduled-at 2026-12-10T09:00:00Z --status scheduled
@@ -121,6 +130,7 @@ function unitLine(unit) {
     ["typefully", unit.typefully ? [unit.typefully.draftId && `draft ${unit.typefully.draftId}`, unit.typefully.postId && `post ${unit.typefully.postId}`].filter(Boolean).join(", ") : ""],
     ["scheduled at", unit.typefully?.scheduledAt],
     ["rejection", unit.rejection?.note],
+    ["change request", unit.changeRequest ? `${unit.changeRequest.body} (${unit.changeRequest.by}, ${unit.changeRequest.at}${unit.changeRequest.revisedAt ? `; revised ${unit.changeRequest.revisedAt}` : ""})` : ""],
     ["notes", unit.notes],
     ["body", unit.body],
     ["version", unit.version],
@@ -286,6 +296,55 @@ function decide(action) {
     if (!args.json) fields(io, unitLine(result.unit));
     return result;
   };
+}
+
+export async function requestChangesCommand(args, io) {
+  const id = positional(args, 0, "dataops promotion request-changes <unit-id> --body TEXT");
+  const body = optionalString(args, "body");
+  if (!body) throw new UsageError("--body TEXT is required: say what should change.");
+  const api = apiFor(args);
+  const result = await api.post(`/api/promotion/units/${enc(id)}/request-changes`, { version: await currentVersion(api, id, args), body });
+  if (!args.json) fields(io, unitLine(result.unit));
+  return result;
+}
+
+export async function requests(args, io) {
+  const result = await apiFor(args).get("/api/promotion/requests");
+  if (!args.json) {
+    table(io, result.units || [], [
+      ["ID", (u) => u.id],
+      ["REQUESTED", (u) => u.changeRequest?.at || ""],
+      ["BY", (u) => u.changeRequest?.by || ""],
+      ["DATE", (u) => u.plannedDate],
+      ["CHANNEL", (u) => u.channel],
+      ["TITLE", (u) => u.title],
+      ["REQUEST", (u) => u.changeRequest?.body || ""],
+    ], "No open change requests.");
+  }
+  return result;
+}
+
+export async function revise(args, io) {
+  const id = positional(args, 0, "dataops promotion revise <unit-id> --body-file PATH [--title T] [--note TEXT]");
+  const bodyFile = optionalString(args, "bodyFile");
+  if (!bodyFile) throw new UsageError("--body-file PATH is required.");
+  const patch = { body: readText(bodyFile) };
+  const title = optionalString(args, "title");
+  if (title !== undefined) patch.title = title;
+  const api = apiFor(args);
+  const current = (await api.get(`/api/promotion/units/${enc(id)}`)).unit;
+  if (current.status !== "changes-requested") {
+    throw new UsageError(`Unit ${id} is ${current.status}, not changes-requested; use dataops promotion update to edit it.`);
+  }
+  const result = await api.patch(`/api/promotion/units/${enc(id)}`, { ...patch, version: current.version });
+  const note = optionalString(args, "note");
+  if (note) {
+    const replied = await api.post(`/api/promotion/units/${enc(id)}/comments`, { body: note, version: result.unit.version });
+    result.unit = replied.unit;
+    result.comment = replied.comment;
+  }
+  if (!args.json) fields(io, unitLine(result.unit));
+  return result;
 }
 
 export async function sync(args, io) {
@@ -503,6 +562,9 @@ export const commands = {
   delete: remove,
   approve: decide("approve"),
   reject: decide("reject"),
+  "request-changes": requestChangesCommand,
+  requests,
+  revise,
   comment,
   comments,
   sync,

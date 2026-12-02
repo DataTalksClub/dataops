@@ -143,3 +143,64 @@ test("promotion show prints body and comments, and comment/comments call the com
   assert.match(listed.join("\n"), /Shorten the intro/);
   assert.equal(calls[2].query.occasion, "card:c-1");
 });
+
+test("promotion request-changes, requests and revise drive the change-request round trip", async () => {
+  const request = { by: "alexey", at: "2026-12-02T10:00:00Z", body: "Cut the hook", previous: { title: "Announcement", body: "Old copy" } };
+  const requested = unit({ status: "changes-requested", body: "Old copy", changeRequest: request, version: 4 });
+  const calls = fakePortal({
+    "GET /api/promotion/units/u-1": { unit: requested },
+    "POST /api/promotion/units/u-1/request-changes": ({ body }) => ({ unit: { ...requested, version: body.version + 1 } }),
+    "GET /api/promotion/requests": { units: [requested] },
+    "PATCH /api/promotion/units/u-1": ({ body }) => ({
+      unit: { ...requested, ...body, status: "draft", changeRequest: { ...request, revisedAt: "2026-12-02T11:00:00Z", revisedBy: "mira" }, version: 5 },
+    }),
+    "POST /api/promotion/units/u-1/comments": ({ body }) => ({
+      unit: { ...requested, status: "draft", version: 6 },
+      comment: { id: "c-9", by: "mira", at: "2026-12-02T11:00:01Z", body: body.body },
+    }),
+  });
+
+  await promotion.commands["request-changes"]({ _: ["u-1"], body: "Cut the hook", json: true }, io);
+  assert.equal(calls[0].method, "GET", "request-changes reads the current version first");
+  assert.deepEqual(calls[1].body, { version: 4, body: "Cut the hook" });
+  await assert.rejects(() => promotion.commands["request-changes"]({ _: ["u-1"] }, io), /--body TEXT is required/);
+
+  const output = [];
+  const listed = await promotion.commands.requests({ _: [] }, { print: (line) => output.push(line) });
+  assert.equal(listed.units[0].id, "u-1");
+  assert.match(output.join("\n"), /Cut the hook/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "dataops-promotion-revise-"));
+  const file = path.join(dir, "new.md");
+  writeFileSync(file, "New copy\n");
+  try {
+    const before = calls.length;
+    const revised = await promotion.commands.revise({ _: ["u-1"], bodyFile: file, title: "Shorter", note: "Cut to nine words", json: true }, io);
+    const [read, patch, reply] = calls.slice(before);
+    assert.equal(read.method, "GET");
+    assert.deepEqual(patch.body, { body: "New copy\n", title: "Shorter", version: 4 });
+    assert.deepEqual(reply.body, { body: "Cut to nine words", version: 5 });
+    assert.equal(revised.comment.body, "Cut to nine words");
+    assert.equal(revised.unit.version, 6);
+
+    const noNote = calls.length;
+    await promotion.commands.revise({ _: ["u-1"], bodyFile: file, json: true }, io);
+    assert.equal(calls.length - noNote, 2, "no reply without --note");
+    await assert.rejects(() => promotion.commands.revise({ _: ["u-1"], json: true }, io), /--body-file PATH is required/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("promotion revise refuses a unit that has no open change request", async () => {
+  const calls = fakePortal({ "GET /api/promotion/units/u-1": { unit: unit({ status: "approved" }) } });
+  const dir = mkdtempSync(path.join(tmpdir(), "dataops-promotion-revise-"));
+  const file = path.join(dir, "new.md");
+  writeFileSync(file, "New copy\n");
+  try {
+    await assert.rejects(() => promotion.commands.revise({ _: ["u-1"], bodyFile: file, json: true }, io), /approved, not changes-requested/);
+    assert.equal(calls.length, 1, "nothing is patched");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

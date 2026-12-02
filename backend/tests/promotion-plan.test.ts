@@ -459,6 +459,10 @@ describe('Promotion plan', () => {
       const plan = (await call('GET', '/plan')).body;
       assert.ok(plan.gaps.some((gap: { code: string; unitIds?: string[] }) => gap.code === 'withdrawn-but-scheduled' && gap.unitIds?.includes(template.id)));
       assert.ok(plan.totals['changes-requested'] >= 1);
+      const unscheduled = await call('POST', `/units/${template.id}/sync`, { version: fromScheduled.version, typefully: { scheduledAt: '' } });
+      assert.equal(unscheduled.body.unit.status, 'changes-requested');
+      assert.equal(unscheduled.body.unit.typefully.scheduledAt, undefined);
+      assert.ok(!(await call('GET', '/plan')).body.gaps.some((gap: { unitIds?: string[] }) => gap.unitIds?.includes(template.id)), 'clearing the schedule clears the gap');
 
       const published = (await call('POST', `/units/${draft.id}/sync`, { status: 'published', externalUrl: 'https://x.com/p/cr' })).body.unit as PromoUnit;
       assert.equal(published.publishedWithoutApproval, true);
