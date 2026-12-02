@@ -12,6 +12,10 @@
 // Schedule as Month, "review" = Review. URL state on /promotion: ?campaign=<key>
 // expands that milestone;
 // ?day=YYYY-MM-DD[&unit=<id>] scrolls to that day and expands the post;
+// ?unit=<id> alone is a unit's own link (Copy link on every card): no day
+// needed, any occasion type, standalone included. The post expands in the
+// agenda (or is found in Review); a unit the agenda does not list (undated,
+// rejected, older than the window) is pinned above it as a card.
 // ?view=month shows Month (/promotion/review cannot be used: the backend
 // serves knowledge files under /content/).
 import { createPageHeader } from "./operations-overview.js";
@@ -85,6 +89,8 @@ export function createPromotionSurface(context) {
   let monthPlan = null;
   let monthToken = 0;
   let pendingScroll = null;
+  let linkedUnitId = "";
+  let linkedPinned = false;
   const expanded = new Set();
 
   const api = (path, options = {}) =>
@@ -478,6 +484,12 @@ export function createPromotionSurface(context) {
     }
     const channels = plan.channels || [];
     const renderUnitCard = createUnitCardRenderer({ documentRef, plan, viewer: plan.viewer, actions: cardActions, state: cardState });
+    const markLinked = () => {
+      if (!linkedUnitId) return;
+      for (const card of content.querySelectorAll(`[data-unit-id="${attr(linkedUnitId)}"]`)) {
+        if (card.tagName === "ARTICLE") card.className += " promo-linked";
+      }
+    };
     const sections = reviewSections(plan, { channel: channelFilter });
     const reviewCount = sections.revised.length + sections.fresh.length;
     content.append(toolbar(channels, reviewCount));
@@ -516,7 +528,12 @@ export function createPromotionSurface(context) {
         waiting.append(summary, unitList(sections.waiting));
         content.append(waiting);
       }
-      globalThis.scrollTo?.(0, scrollY);
+      markLinked();
+      const reviewTarget = pendingScroll && content.querySelector(pendingScroll);
+      if (pendingScroll && !reviewTarget) cardActions.notify("That post is not awaiting review. Open the Schedule tab to see it.");
+      pendingScroll = null;
+      if (reviewTarget) reviewTarget.scrollIntoView?.({ block: "start" });
+      else globalThis.scrollTo?.(0, scrollY);
       return;
     }
 
@@ -524,10 +541,28 @@ export function createPromotionSurface(context) {
     const noPostsCount = counts.days.reduce((total, day) => total + day.milestones.length, counts.undated.length);
     const row = strips(reviewCount, noPostsCount, counts.notNeededCount);
     if (row.children.length) content.append(row);
+    if (linkedPinned) {
+      const found = findUnit(linkedUnitId);
+      const pinned = el(documentRef, "section", "dk-stack dk-stack--tight promo-linked-pin");
+      pinned.setAttribute("aria-label", "Linked post");
+      if (found) {
+        pinned.append(
+          el(documentRef, "p", "dk-hint promo-linked-note", "Opened from a link. This post is not on the dated schedule below."),
+          renderUnitCard(found.unit, found.occasion, { showOccasion: true }),
+        );
+        pendingScroll = `[data-unit-id="${attr(linkedUnitId)}"]`;
+      } else {
+        const gone = el(documentRef, "div", "dk-callout dk-callout--warning", "That post was not found. It may have been removed, or the link is wrong.");
+        gone.setAttribute("role", "status");
+        pinned.append(gone);
+      }
+      content.append(pinned);
+    }
     const view = scheduleView(renderUnitCard);
     content.append(view);
+    markLinked();
 
-    const target = pendingScroll && view.querySelector(pendingScroll);
+    const target = pendingScroll && content.querySelector(pendingScroll);
     pendingScroll = null;
     if (target) target.scrollIntoView?.({ block: "start" });
     else globalThis.scrollTo?.(0, scrollY);
@@ -536,6 +571,31 @@ export function createPromotionSurface(context) {
   // Apply ?campaign, ?day and ?unit once the plan is loaded: expand the
   // milestone or post, reveal the past or a busy day's tail when the target
   // sits there, and remember what to scroll to.
+  function findUnit(id) {
+    for (const occasion of plan?.occasions || []) {
+      const unit = (occasion.units || []).find((item) => item.id === id);
+      if (unit) return { unit, occasion: (plan.occasions || []).find((item) => item.key === unit.occasionKey) || occasion };
+    }
+    return null;
+  }
+
+  // ?unit=<id> with no day: find the unit's day in the agenda and expand it
+  // there; otherwise pin it above the agenda so the link always lands.
+  function applyUnitLink(unit) {
+    const today = plan?.window?.today || "";
+    const agenda = buildAgenda(plan, { includePast: true });
+    for (const day of agenda.days) {
+      const index = day.posts.findIndex((post) => post.unit.id === unit);
+      if (index < 0) continue;
+      if (today && day.date < today) expanded.add(EARLIER_KEY);
+      expanded.add(unitKey(unit));
+      if (index >= DAY_POST_LIMIT) expanded.add(dayKey(day.date));
+      pendingScroll = `[data-unit-id="${attr(unit)}"]`;
+      return;
+    }
+    linkedPinned = true;
+  }
+
   function applyRouteTarget({ campaign, day, unit }) {
     const today = plan?.window?.today || "";
     if (campaign) {
@@ -545,7 +605,10 @@ export function createPromotionSurface(context) {
       pendingScroll = `[data-occasion-key="${attr(campaign)}"]`;
       return;
     }
-    if (!day) return;
+    if (!day) {
+      if (unit) applyUnitLink(unit);
+      return;
+    }
     if (today && day < today) expanded.add(EARLIER_KEY);
     pendingScroll = `[data-date="${attr(day)}"]`;
     if (!unit) return;
@@ -578,15 +641,18 @@ export function createPromotionSurface(context) {
     const target = {
       campaign: route.params.get("campaign") || "",
       day,
-      unit: day ? route.params.get("unit") || "" : "",
+      unit: route.params.get("unit") || "",
     };
+    linkedUnitId = target.unit;
+    linkedPinned = false;
     // A deep link to a day or campaign lands on the agenda.
-    scheduleMode = route.params.get("view") === "month" && !target.campaign && !target.day ? "month" : "agenda";
-    if (target.campaign || target.day) gapFilter = "";
+    scheduleMode = route.params.get("view") === "month" && !target.campaign && !target.day && !target.unit ? "month" : "agenda";
+    if (target.campaign || target.day || target.unit) gapFilter = "";
     paint();
     await load();
     if (!month) month = (plan?.window?.today || new Date().toISOString()).slice(0, 7);
     if (activeView === "schedule") applyRouteTarget(target);
+    else if (target.unit) pendingScroll = `[data-unit-id="${attr(target.unit)}"]`;
     paint();
   }
 

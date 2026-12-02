@@ -309,6 +309,24 @@ body[data-workspace-view="promotion"] .document-list {
   position: absolute;
   top: var(--dk-space-4);
   right: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--dk-space-1);
+}
+
+.promo-unit__copy-link {
+  min-height: var(--dk-size-touch);
+}
+
+/* A unit opened from its own link: ring it so the eye lands on it. */
+.promo-linked {
+  outline: 2px solid var(--dk-focus-ring, currentColor);
+  outline-offset: 2px;
+  scroll-margin-top: var(--dk-space-4);
+}
+
+.promo-linked-note {
+  margin: 0;
 }
 
 @container promo-unit (min-width: 840px) {

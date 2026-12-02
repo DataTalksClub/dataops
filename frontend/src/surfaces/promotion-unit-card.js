@@ -117,6 +117,11 @@ export function createLink(documentRef, href, text, external = false) {
   return anchor;
 }
 
+/** The portal URL that opens this unit directly, whatever its occasion or day. */
+export function unitLink(unitId) {
+  return `${globalThis.location?.origin || ""}/promotion?unit=${encodeURIComponent(unitId)}`;
+}
+
 /** One line for Alexey to paste into his chat with Mira. */
 export function nudgeMessage(unit) {
   const request = String(unit?.changeRequest?.body || "").replace(/\s+/g, " ").trim();
@@ -213,7 +218,13 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     item("Copy unit ID", async () => {
       actions.notify(await copyText(unit.id, "Unit ID copied", "Could not copy unit ID"));
     });
-    wrap.append(trigger, menu);
+    const copyLink = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm promo-unit__copy-link", "Copy link");
+    copyLink.type = "button";
+    copyLink.setAttribute("aria-label", `Copy link to “${unit.title}”`);
+    copyLink.addEventListener("click", async () => {
+      actions.notify(await copyText(unitLink(unit.id), "Link copied", "Could not copy link"));
+    });
+    wrap.append(copyLink, trigger, menu);
     return wrap;
   }
 

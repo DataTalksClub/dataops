@@ -211,7 +211,7 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
   assert.doesNotMatch(cards[0].textContent, /u-ready/);
   assert.doesNotMatch(cards[0].textContent, /standalone:1/);
   const more = rail.querySelector(".promo-unit__more");
-  const moreTrigger = more.querySelector("button");
+  const moreTrigger = more.querySelector(".promo-unit__more-trigger");
   assert.equal(moreTrigger.getAttribute("aria-label"), "More");
   const menu = more.querySelector(".dk-menu");
   assert.equal(menu.hidden, true);
@@ -429,10 +429,11 @@ function schedulePlan() {
   };
 }
 
-function mountSchedule(path, params = {}) {
+function mountSchedule(path, params = {}, mutate = () => {}) {
   const doc = fakeDocument();
   const root = doc.createElement("div");
   const plan = schedulePlan();
+  mutate(plan);
   const requests = [];
   const navigations = [];
   const scrolled = [];
@@ -581,4 +582,48 @@ test("?day without a unit scrolls to that day", async () => {
   await surface.renderPromotionSurface();
   assert.equal(scrolled.at(-1), root.querySelector(".promo-agenda").querySelector("[data-date=\"2026-12-04\"]"));
   assert.equal(root.querySelector(".promo-row--open"), null);
+});
+
+test("?unit alone (no day) expands that post in the agenda and scrolls to it", async () => {
+  const { root, surface, scrolled } = mountSchedule("/promotion", { unit: "u2" });
+  await surface.renderPromotionSurface();
+  const open = root.querySelector(".promo-row--open");
+  assert.equal(open.dataset.unitId, "u2");
+  assert.equal(scrolled.at(-1), open);
+  assert.equal(root.querySelector(".promo-linked-pin"), null);
+});
+
+test("?unit reveals a past post under Earlier", async () => {
+  const { root, surface, scrolled } = mountSchedule("/promotion", { unit: "u-past" });
+  await surface.renderPromotionSurface();
+  assert.equal(root.querySelector(".promo-row--open").dataset.unitId, "u-past");
+  assert.equal(scrolled.at(-1).dataset.unitId, "u-past");
+});
+
+test("?unit for a standalone occasion's undated unit pins it above the agenda", async () => {
+  const withStandalone = (plan) => {
+    plan.occasions.push({
+      key: "standalone:speaker-topics",
+      title: "Speaker topics",
+      date: null,
+      kind: "standalone",
+      kindLabel: "Standalone",
+      promotion: "required",
+      gaps: [],
+      counts: {},
+      units: [{ id: "u-solo", occasionKey: "standalone:speaker-topics", channel: "li", title: "Solo post", body: "Solo copy", status: "draft", version: 1, origin: { type: "custom" } }],
+    });
+  };
+  const { root, surface, scrolled } = mountSchedule("/promotion", { unit: "u-solo" }, withStandalone);
+  await surface.renderPromotionSurface();
+  const pin = root.querySelector(".promo-linked-pin");
+  assert.match(pin.textContent, /Solo copy/);
+  assert.equal(scrolled.at(-1).dataset.unitId, "u-solo");
+  assert.match(pin.querySelector(".promo-unit__copy-link").textContent, /Copy link/);
+});
+
+test("?unit for an unknown id shows a not-found note instead of failing silently", async () => {
+  const { root, surface } = mountSchedule("/promotion", { unit: "nope" });
+  await surface.renderPromotionSurface();
+  assert.match(root.querySelector(".promo-linked-pin").textContent, /not found/);
 });
