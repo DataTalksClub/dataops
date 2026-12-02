@@ -608,13 +608,17 @@ function bankOnlyRowMarkup(entry, e) {
   const originalText = original === null ? "" : signedAmount(original, entry.currency);
   const missingEur = eur === null;
   const status = `${entry.reconciliationLabel} · ${entry.reconciliationState}`;
+  // A confirmed bank fee already shows its source description plus Type/Category
+  // columns; the generated middle caption is redundant. Proof-needed hints stay
+  // actionable, as do other confirmed statement kinds.
+  const hideStatus = entry.reconciliationLabel === "Bank fee" && entry.reconciliationState === "confirmed";
   return html`<tr class="bk-row bk-row--statement-only${direction === "income" ? " is-income" : ""}" data-bank-only="${e(entry.bankKey)}">
       <td class="bk-col-date">${dateCell(entry, e)}</td>
       <td class="bk-col-who">
         <span class="bk-who">
           <span class="bk-who__name">${e(entry.counterparty)}</span>
           <span class="bk-who__what" title="${e(entry.description)}">${e(entry.description)}</span>
-          <span class="bk-who__what bk-statement-status">${e(status)}</span>
+          ${hideStatus ? "" : html`<span class="bk-who__what bk-statement-status">${e(status)}</span>`}
         </span>
       </td>
       <td class="bk-col-money bk-col-eur${missingEur ? " is-unconverted" : ""}"${!missingEur && originalText ? ` title="Original ${e(originalText)}"` : ""}>${missingEur
