@@ -41,7 +41,7 @@ The old `?occasion=` parameter is gone, with no alias. The unit card's campaign 
 
 ### Review
 
-Unchanged: **Revised** (copy changed after a change request, with the request quoted and a "Show changes" diff), **New drafts** (ready drafts with copy, not blocked), then a collapsed **Waiting on Mira** (units in `changes-requested`). The Channel select applies here too. With nothing to approve it shows a `.dk-empty` state.
+Unchanged: **Revised** (copy changed after a change request, with the request quoted and a "Show changes" diff; blocked and empty units never enter Revised even after a revision), **New drafts** (ready drafts with copy, not blocked), then a collapsed **Waiting on Mira** (units in `changes-requested`). The Channel select applies here too. With nothing to approve it shows a `.dk-empty` state.
 
 ## Wireframes
 
@@ -104,13 +104,13 @@ Main column:
 
 Rail (`.promo-unit__rail`), top to bottom:
 
-1. **Status**: `.dk-badge` (`Draft · awaiting Alexey`, `Approved · queued`, `Scheduled`, `Published`, `Rejected`), optional `Blocked: <reason>` and `Published without approval` badges, then channel label and planned date/time (`.dk-mono`).
+1. **Status**: `.dk-badge` (`Draft · awaiting Alexey`, `Approved · queued`, `Scheduled`, `Published`, `Rejected`; `Draft · blocked` when `blockedBy` is set, never "awaiting Alexey"), optional `Blocked: <reason>` and `Published without approval` badges, then channel label and planned date/time (`.dk-mono`).
 2. **Context**: in **Review** and in agenda rows, the campaign link (`<campaign title> · <date>`, to `/content?campaign=<key>`); when `unit.covers` is set, a muted `Also for: <links>` line.
 3. **Actions** (`.promo-unit__actions`, two-column grid):
-   - **Approve** full width (`.dk-button--primary`, owner only when `draft` or `rejected`; demoted to secondary while an inline form is open)
+   - **Approve** full width (`.dk-button--primary`, owner only when `draft` or `rejected` and not blocked; demoted to secondary while an inline form is open). Blocked drafts offer **Edit** only: nothing to approve until Mira unblocks them.
    - **Edit**, **Comment**, **Reject** (owner only when `draft`/`approved`/`scheduled`), **Copy to…** (opens `.dk-dialog`) as `.dk-button--secondary`
    - External links (`Post`, `Link`, `Task`) under the buttons.
-4. **Note** (`.promo-unit__note`, when `unit.notes` is set): muted `Note` block, `pre-wrap`, clamped to 3 lines with a `more`/`less` toggle for long notes.
+4. **Details** (`details.promo-unit__details`, when `unit.notes` is set): internal metadata (inventory, source file, template, timing notes) collapsed behind a `Details` summary, closed by default, never shown as card body.
 5. **Comments** (when `unit.comments?.length` or `unit.rejection?.note` exists) with author and Europe/Berlin timestamp, followed by the inline Comment / Reject forms when open.
 6. **Overflow** (`.promo-unit__more`): `⋯` `dk-icon-button` (`aria-label="More"`) opening a `dk-menu` with **Copy unit ID**. Origin, unit ID, occasion key, Typefully IDs, and `copiedFrom` are not shown on the card.
 
