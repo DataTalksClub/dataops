@@ -8,7 +8,7 @@ import { SELF_LOADING_VIEWS } from "../src/shell/startup-orchestration.js";
 import { goalChartMarkup, sparklineSvg } from "../src/surfaces/plans/charts.js";
 import { goalDetailMarkup } from "../src/surfaces/plans/goal.js";
 import { createPlansSurface } from "../src/surfaces/plans/plans-surface.js";
-import { goalProgressLabel, planDetailMarkup, planListMarkup, workCountsLabel } from "../src/surfaces/plans/plans.js";
+import { defaultPlanFilter, goalProgressLabel, planDetailMarkup, planListMarkup, workCountsLabel } from "../src/surfaces/plans/plans.js";
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
 
 function surfaceHarness(request, route, today = "2026-11-25", create = createPlansSurface) {
@@ -130,6 +130,26 @@ const campaign = {
 const planWork = { cards: [], campaigns: [campaign], tasks: [planTask] };
 
 describe("plans and metrics API contract and rendering", () => {
+  test("the plan list opens on the first tab that has a plan", async () => {
+    const draft = { ...plan, id: "draft-plan", title: "Draft plan", status: "draft" };
+    assert.equal(defaultPlanFilter([plan, draft]), "active");
+    assert.equal(defaultPlanFilter([{ ...plan, status: "paused" }]), "active");
+    assert.equal(defaultPlanFilter([draft]), "draft");
+    assert.equal(defaultPlanFilter([{ ...plan, status: "done" }]), "done");
+    assert.equal(defaultPlanFilter([]), "active");
+
+    const h = surfaceHarness(async (url) => (url === "/api/team-members" ? { teamMembers: [] } : { items: [draft] }), route("/plans"));
+    await h.surface.renderPlansSurface();
+    assert.match(page(h.root), /data-mkt-plan-filter="draft"\s+aria-pressed="true">Draft <span class="dk-count">1<\/span>/);
+    assert.match(page(h.root), /href="\/plans\/draft-plan"/);
+    assert.doesNotMatch(page(h.root), /No active plans/);
+    // A tab the reader picks wins over the default.
+    await h.root.children[0].dispatch("click", {
+      target: { closest: (selector) => selector === "[data-mkt-plan-filter]" ? { getAttribute: () => "active" } : null },
+    });
+    assert.match(page(h.root), /No active plans/);
+  });
+
   test("plan list rows show owner, horizon, goal progress and work counts under status tabs", async () => {
     const markup = planListMarkup([plan, { ...plan, id: "draft-plan", title: "Draft plan", status: "draft" }], "2026-11-25");
     assert.match(markup, /Academy Visibility/);

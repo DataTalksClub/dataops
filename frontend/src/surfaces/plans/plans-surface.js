@@ -1,7 +1,7 @@
 import { escapeHtml } from "../../core/html.js";
 import { goalDetailMarkup } from "./goal.js";
 import { formatApiError, mountPageFrame } from "./frame.js";
-import { planDetailMarkup, planListMarkup } from "./plans.js";
+import { defaultPlanFilter, planDetailMarkup, planListMarkup } from "./plans.js";
 import {
   berlinToday,
   html,
@@ -29,8 +29,9 @@ export function createPlansSurface(context) {
 
   let generation = 0;
   let ownerNamesPromise = null;
-  // The list's status tab survives reloads within the session.
-  let planFilter = "active";
+  // The list's status tab survives reloads within the session. Until one is
+  // picked, the list opens on the first tab that has a plan.
+  let planFilter = null;
 
   // Owner ids resolve to names through the safe team directory, fetched once
   // per session. A failed read is not cached and degrades to "Unknown user".
@@ -98,10 +99,10 @@ export function createPlansSurface(context) {
         const ownerNames = await ownerNamesPending;
         if (mine !== generation) return;
         listState = { plans, ownerNames };
-        body.innerHTML = planListMarkup(plans, today, "", ownerNames, planFilter);
+        body.innerHTML = planListMarkup(plans, today, "", ownerNames, planFilter || defaultPlanFilter(plans));
       } catch (error) {
         if (mine !== generation) return;
-        body.innerHTML = planListMarkup([], today, formatApiError(error, "Could not load plans."), new Map(), planFilter);
+        body.innerHTML = planListMarkup([], today, formatApiError(error, "Could not load plans."), new Map(), planFilter || "active");
       }
     }
 

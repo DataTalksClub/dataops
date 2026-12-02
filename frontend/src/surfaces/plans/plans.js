@@ -84,6 +84,16 @@ const EMPTY_LIST = {
     <code>dataops plans update &lt;plan&gt; --version N --status done</code>.</p>`,
 };
 
+/**
+ * The tab the list opens on: Active, unless nothing is active yet, in which
+ * case the first tab that has a plan. A page whose only plan is a draft
+ * should not open on "No active plans".
+ */
+export function defaultPlanFilter(plans = []) {
+  const present = new Set((plans || []).map(filterOf));
+  return PLAN_FILTERS.map(([key]) => key).find((key) => present.has(key)) || "active";
+}
+
 export function planListMarkup(plans, today = berlinToday(), loadError = "", ownerNames = new Map(), filter = "active") {
   const all = plans || [];
   const shown = all.filter((plan) => filterOf(plan) === filter);
