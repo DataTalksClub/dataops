@@ -4,6 +4,7 @@ import {
   channelPreviewKind,
   createPostPreview,
   linkedInFoldIndex,
+  isVariantHeading,
   splitSocialBody,
   tokenizeBody,
   xCharacterCount,
@@ -132,7 +133,7 @@ test("social preview splits X and LinkedIn variants so each tab shows its outgoi
   const split = splitSocialBody(body);
   assert.equal(split.hasVariants, true);
   assert.equal(split.linkedin, "LinkedIn-only line with https://example.com/a");
-  assert.equal(split.x, "X-only line");
+  assert.deepEqual(split.xPosts, ["X-only line"]);
 
   const preview = createPostPreview(doc, unit(body), { channelId: "alexey-social", channelLabel: "Typefully set" });
   const copies = preview.querySelectorAll(".promo-unit__copy");
@@ -144,8 +145,46 @@ test("social preview splits X and LinkedIn variants so each tab shows its outgoi
 
   const plain = splitSocialBody(BODY);
   assert.equal(plain.hasVariants, false);
-  assert.equal(plain.x, BODY);
+  assert.deepEqual(plain.xPosts, [BODY]);
   assert.equal(plain.linkedin, BODY);
+});
+
+test("variant headings follow the Typefully set convention, qualifiers included", () => {
+  for (const line of ["LinkedIn", "X", "Twitter:", "Threads", "Substack", "X thread 1", "X 1/3", "X reminder 2/2", "LinkedIn (day-of reminder)"]) {
+    assert.ok(isVariantHeading(line), line);
+  }
+  for (const line of ["X is changing", "1/4", "LinkedIn post about GPUs went viral", ""]) assert.ok(!isVariantHeading(line), line);
+});
+
+test("an X thread renders one bubble per tweet with its own counter", () => {
+  // Per-tweet headings ("X 1/2") and a single X heading whose tweets end in
+  // "n/m" counter lines both split into tweets; other platforms drop out.
+  const headed = ["LinkedIn", "Long LinkedIn post", "", "X 1/2", "First tweet", "", "1/2", "", "X 2/2", "Second tweet", "", "2/2"].join("\n");
+  assert.deepEqual(splitSocialBody(headed).xPosts, ["First tweet\n\n1/2", "Second tweet\n\n2/2"]);
+  const counted = ["LinkedIn", "Post", "", "X", "One", "", "1/3", "", "Two", "", "2/3", "", "Three", "", "3/3", "", "Threads", "Threads copy", "", "Substack", "Note"].join("\n");
+  const split = splitSocialBody(counted);
+  assert.deepEqual(split.xPosts, ["One\n\n1/3", "Two\n\n2/3", "Three\n\n3/3"]);
+  assert.equal(split.linkedin, "Post");
+
+  const preview = createPostPreview(doc, unit(counted), { channelId: "dtc-social", channelLabel: "Typefully set" });
+  const tweets = preview.querySelector(".promo-preview__pane--x").querySelectorAll(".promo-preview__post--x");
+  assert.equal(tweets.length, 3);
+  assert.deepEqual(
+    tweets.map((tweet) => tweet.querySelector(".promo-unit__copy").textContent),
+    split.xPosts,
+  );
+  assert.deepEqual(
+    tweets.map((tweet) => tweet.querySelector(".promo-preview__counter").textContent),
+    split.xPosts.map((post) => `${post.length} / 280`),
+  );
+  assert.equal(preview.querySelector(".promo-preview__pane--linkedin").querySelector(".promo-unit__copy").textContent, "Post");
+});
+
+test("a set without one platform says so instead of showing the other's copy", () => {
+  const preview = createPostPreview(doc, unit(["X", "Only X"].join("\n")), { channelId: "alexey-social" });
+  assert.equal(preview.querySelector(".promo-preview__pane--x").querySelector(".promo-unit__copy").textContent, "Only X");
+  assert.equal(preview.querySelector(".promo-preview__pane--linkedin").querySelector(".promo-unit__copy"), null);
+  assert.match(preview.querySelector(".promo-preview__missing").textContent, /no LinkedIn variant/);
 });
 
 test("tokens reproduce the body and wrap URLs and placeholders", () => {

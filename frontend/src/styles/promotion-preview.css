@@ -229,6 +229,18 @@
   max-width: 560px;
 }
 
+/* An X thread: one post per tweet, stacked like the thread reads on X. */
+.promo-preview__thread {
+  display: grid;
+  gap: var(--dk-space-2);
+}
+
+.promo-preview__missing {
+  margin: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
 .promo-preview--show-x .promo-preview__pane--linkedin,
 .promo-preview--show-linkedin .promo-preview__pane--x {
   display: none;

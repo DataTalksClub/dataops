@@ -46,7 +46,7 @@
  *   onToggle            (key) → void. The caller flips the key in `expanded`
  *                       (re-running buildAgenda for EARLIER_KEY) and repaints.
  */
-import { channelPreviewKind } from "./promotion-preview.js";
+import { channelPreviewKind, isVariantHeading } from "./promotion-preview.js";
 import { createBadge, el, STATUS_TONE } from "./promotion-unit-card.js";
 
 export const DAY_POST_LIMIT = 8;
@@ -111,10 +111,6 @@ export function dayLabel(iso, today) {
   return `${weekday} ${dayMonth(iso)} · ${relativeDays(dayDiff(today, iso))}`;
 }
 
-// A set for X and LinkedIn carries both variants in one body, each under a
-// bare heading ("LinkedIn", "X", "X thread 1"). The heading is not the copy.
-const VARIANT_HEADING = /^(?:linkedin|x|twitter)(?:\s+(?:thread|post))?(?:\s+\d+)?\s*:?$/i;
-
 /**
  * The copy's first non-empty line, or "" when the unit has no copy. A
  * leading variant heading is skipped so the row shows what the post says.
@@ -122,7 +118,7 @@ const VARIANT_HEADING = /^(?:linkedin|x|twitter)(?:\s+(?:thread|post))?(?:\s+\d+
 export function firstLine(body) {
   if (typeof body !== "string") return "";
   const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
-  return lines.find((line) => !VARIANT_HEADING.test(line)) || lines[0] || "";
+  return lines.find((line) => !isVariantHeading(line)) || lines[0] || "";
 }
 
 /** "Alexey's X + LinkedIn (Typefully set)" → "Alexey's X + LinkedIn". */

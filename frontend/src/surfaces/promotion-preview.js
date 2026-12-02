@@ -3,10 +3,11 @@
  * that resembles where it will be published (an X post, a LinkedIn post, an
  * email, a chat message), so the owner can judge it in context.
  *
- * A set for X and LinkedIn carries both variants in one body, each under a
- * bare heading ("LinkedIn", "X", "X thread 1"). The social preview splits the
- * body on those headings so each tab shows only its platform's outgoing text;
- * single-platform previews show the whole body. Links, placeholder marks and
+ * A Typefully set carries each platform's variant in one body, each under a
+ * short heading ("LinkedIn", "X", "X 1/3", "Threads"). The social preview
+ * splits the body on those headings so each tab shows only its platform's
+ * outgoing text, an X thread as one bubble per tweet; single-platform
+ * previews show the whole body. Links, placeholder marks and
  * the LinkedIn fold marker only wrap or sit between text; they never add text.
  * Body text is only ever inserted as text nodes, never as HTML.
  */
@@ -126,53 +127,83 @@ export function linkedInFoldIndex(body) {
   return code >= 0xd800 && code <= 0xdbff ? LINKEDIN_FOLD_CHARS - 1 : LINKEDIN_FOLD_CHARS;
 }
 
-// A social body carries both variants in one text, each under a bare heading
-// ("LinkedIn", "X", "X thread 1", "Twitter:"). The heading is not the copy.
-const VARIANT_HEADING = /^(?:linkedin|x|twitter)(?:\s+(?:thread|post))?(?:\s+\d+)?\s*:?$/i;
+// A Typefully set carries every platform's variant in one body, each under a
+// short heading line: "LinkedIn", "X", "Threads", "Substack", optionally
+// qualified ("X thread 1", "X 1/3", "X reminder 1/2", "LinkedIn (day-of
+// reminder)"). The heading is not the copy.
+const VARIANT_PLATFORMS = {
+  linkedin: "linkedin",
+  x: "x",
+  twitter: "x",
+  threads: "threads",
+  substack: "substack",
+  bluesky: "bluesky",
+  mastodon: "mastodon",
+};
+const VARIANT_HEADING =
+  /^(linkedin|x|twitter|threads|substack|bluesky|mastodon)(?:\s+(?:thread|post|tweet|reminder))?(?:\s+\d+(?:\s*\/\s*\d+)?)?(?:\s*\([^()\n]{1,40}\))?\s*:?$/i;
+// A tweet in a single-heading X thread ends with its "2/4" counter line.
+const THREAD_COUNTER = /^\d+\s*\/\s*\d+$/;
 
-function platformOfHeading(line) {
-  if (/^linkedin/i.test(line)) return "linkedin";
-  if (/^(?:x|twitter)/i.test(line)) return "x";
-  return null;
+/** The platform a variant heading line names ("x", "linkedin", …), or null. */
+export function variantHeadingPlatform(line) {
+  const match = VARIANT_HEADING.exec(String(line ?? "").trim());
+  return match ? VARIANT_PLATFORMS[match[1].toLowerCase()] : null;
+}
+
+export function isVariantHeading(line) {
+  return variantHeadingPlatform(line) !== null;
+}
+
+function splitThread(content) {
+  const posts = [];
+  let current = [];
+  const flush = () => {
+    const post = current.join("\n").trim();
+    if (post) posts.push(post);
+    current = [];
+  };
+  for (const line of content.split("\n")) {
+    current.push(line);
+    if (THREAD_COUNTER.test(line.trim())) flush();
+  }
+  flush();
+  return posts;
 }
 
 /**
- * Split a social body into per-platform outgoing text.
- * → { x, linkedin, hasVariants }
- * When both headings are present each side holds only its platform's text
- * (headings stripped, surrounding blank lines trimmed). Otherwise both sides
- * are the whole body and hasVariants is false.
+ * Split a Typefully set body into per-platform outgoing text.
+ * → { xPosts: string[], linkedin: string | null, hasVariants }
+ * xPosts holds one entry per tweet: each X heading starts a tweet, and inside
+ * one X section a "n/m" counter line ends a tweet. Headings and surrounding
+ * blank lines are stripped; other platforms' variants (Threads, Substack) are
+ * dropped. A platform the set does not carry is empty (or null). Without
+ * any X or LinkedIn heading the whole body stands for both platforms and
+ * hasVariants is false.
  */
 export function splitSocialBody(body) {
   const text = String(body ?? "");
-  const lines = text.split("\n");
   const sections = [];
   let current = null;
-  for (const line of lines) {
-    const platform = VARIANT_HEADING.test(line.trim()) ? platformOfHeading(line.trim()) : null;
+  for (const line of text.split("\n")) {
+    const platform = variantHeadingPlatform(line);
     if (platform) {
       current = { platform, lines: [] };
       sections.push(current);
-      continue;
+    } else if (current) {
+      current.lines.push(line);
     }
-    if (!current) {
-      current = { platform: null, lines: [] };
-      sections.push(current);
-    }
-    current.lines.push(line);
   }
-  const byPlatform = {};
+  const xPosts = [];
+  const linkedInParts = [];
   for (const section of sections) {
     const content = section.lines.join("\n").trim();
-    if (!section.platform) continue;
-    byPlatform[section.platform] = byPlatform[section.platform]
-      ? `${byPlatform[section.platform]}\n\n${content}`.trim()
-      : content;
+    if (section.platform === "x") xPosts.push(...splitThread(content));
+    if (section.platform === "linkedin" && content) linkedInParts.push(content);
   }
-  if (byPlatform.x && byPlatform.linkedin) {
-    return { x: byPlatform.x, linkedin: byPlatform.linkedin, hasVariants: true };
-  }
-  return { x: text, linkedin: text, hasVariants: false };
+  const hasVariants = sections.some((section) => section.platform === "x" || section.platform === "linkedin");
+  if (!hasVariants) return { xPosts: [text], linkedin: text, hasVariants: false };
+  return { xPosts, linkedin: linkedInParts.length ? linkedInParts.join("\n\n") : null, hasVariants: true };
 }
 
 function shortDate(iso) {
@@ -327,11 +358,23 @@ function socialPreview(documentRef, root, unit, channelId) {
   const linkedInPane = el(documentRef, "div", "promo-preview__pane promo-preview__pane--linkedin");
   // A social body holds both variants under bare headings. Each tab shows
   // only its platform's outgoing text, so Alexey judges what will go out.
+  // An X thread is one bubble per tweet, each with its own counter.
   const split = splitSocialBody(unit?.body);
-  const xUnit = { ...unit, body: split.x };
-  const linkedInUnit = { ...unit, body: split.linkedin };
-  xPane.append(xPost(documentRef, xUnit, channelId, { isCopy: true }));
-  linkedInPane.append(linkedInPost(documentRef, linkedInUnit, channelId, { isCopy: true }));
+  if (split.xPosts.length > 1) {
+    const thread = el(documentRef, "div", "promo-preview__thread");
+    thread.setAttribute("aria-label", `X thread, ${split.xPosts.length} posts`);
+    for (const body of split.xPosts) thread.append(xPost(documentRef, { ...unit, body }, channelId, { isCopy: true }));
+    xPane.append(thread);
+  } else if (split.xPosts.length === 1) {
+    xPane.append(xPost(documentRef, { ...unit, body: split.xPosts[0] }, channelId, { isCopy: true }));
+  } else {
+    xPane.append(el(documentRef, "p", "promo-preview__missing", "This set has no X variant."));
+  }
+  if (split.linkedin !== null) {
+    linkedInPane.append(linkedInPost(documentRef, { ...unit, body: split.linkedin }, channelId, { isCopy: true }));
+  } else {
+    linkedInPane.append(el(documentRef, "p", "promo-preview__missing", "This set has no LinkedIn variant."));
+  }
   panes.append(xPane, linkedInPane);
 
   const buttons = [
