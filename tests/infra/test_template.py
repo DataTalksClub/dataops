@@ -158,7 +158,6 @@ def test_dataops_execution_tables_have_retention_pitr_and_tags():
         "DataOpsUsersTable",
         "DataOpsFilesTable",
         "DataOpsArtifactsTable",
-        "DataOpsNotificationsTable",
     ]
 
     for table in durable_tables:
@@ -384,7 +383,6 @@ def test_dataops_table_outputs_are_available_for_backend_env_wiring():
         "DataOpsUsersTableName",
         "DataOpsFilesTableName",
         "DataOpsArtifactsTableName",
-        "DataOpsNotificationsTableName",
         "DataOpsSessionsTableName",
         "DataOpsExportArchiveBucketName",
         "DataOpsExportArchivePrefix",
@@ -470,7 +468,6 @@ def test_single_backend_lambda_is_wired_to_dataops_tables_and_has_public_url():
     assert "DATAOPS_USERS_TABLE:" not in backend
     assert "DATAOPS_FILES_TABLE:" not in backend
     assert "DATAOPS_ARTIFACTS_TABLE:" not in backend
-    assert "DATAOPS_NOTIFICATIONS_TABLE:" not in backend
     assert "DATAOPS_SESSIONS_TABLE:" not in backend
     assert "DATAOPS_EXPORT_ARCHIVE_BUCKET: !Ref DataOpsExportArchiveBucket" in backend
     assert "DATAOPS_EXPORT_ARCHIVE_PREFIX: !Ref ExportArchivePrefix" in backend

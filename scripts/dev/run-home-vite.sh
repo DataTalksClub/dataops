@@ -81,7 +81,6 @@ export DATAOPS_FILES_TABLE=dataops-v1-files
 export DATAOPS_ARTIFACTS_TABLE=dataops-v1-artifacts
 export DATAOPS_AUDIT_EVENTS_TABLE=dataops-v1-audit-events
 export DATAOPS_INTAKE_TABLE=dataops-v1-intake
-export DATAOPS_NOTIFICATIONS_TABLE=dataops-v1-notifications
 export DATAOPS_SESSIONS_TABLE=dataops-v1-sessions
 export DATAOPS_BOOKKEEPING_TABLE=dataops-v1-bookkeeping
 export DATAOPS_SPONSOR_CRM_TABLE=dataops-v1-sponsor-crm

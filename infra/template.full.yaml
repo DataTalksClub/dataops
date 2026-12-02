@@ -917,36 +917,6 @@ Resources:
         - Key: DataClass
           Value: ExecutionState
 
-  DataOpsNotificationsTable:
-    Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      TableName: !Sub ${AWS::StackName}-notifications
-      BillingMode: PAY_PER_REQUEST
-      DeletionProtectionEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-      PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
-      AttributeDefinitions:
-        - AttributeName: PK
-          AttributeType: S
-        - AttributeName: SK
-          AttributeType: S
-      KeySchema:
-        - AttributeName: PK
-          KeyType: HASH
-        - AttributeName: SK
-          KeyType: RANGE
-      Tags:
-        - Key: Project
-          Value: DataOps
-        - Key: App
-          Value: DataOpsV1
-        - Key: DataClass
-          Value: ExecutionState
-
   DataOpsSecretsTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -1222,7 +1192,6 @@ Resources:
               - !GetAtt DataOpsSecretsTable.Arn
               - !GetAtt DataOpsIntakeTable.Arn
               - !Sub ${DataOpsIntakeTable.Arn}/index/*
-              - !GetAtt DataOpsNotificationsTable.Arn
               - !GetAtt DataOpsSessionsTable.Arn
               - !GetAtt DataOpsBookkeepingTable.Arn
               - !GetAtt DataOpsSponsorCrmTable.Arn
@@ -1254,7 +1223,6 @@ Resources:
               - !GetAtt DataOpsAuditEventsTable.Arn
               - !GetAtt DataOpsSecretsTable.Arn
               - !GetAtt DataOpsIntakeTable.Arn
-              - !GetAtt DataOpsNotificationsTable.Arn
               - !GetAtt DataOpsSessionsTable.Arn
               - !GetAtt DataOpsBookkeepingTable.Arn
               - !GetAtt DataOpsSponsorCrmTable.Arn
@@ -1893,9 +1861,6 @@ Outputs:
   DataOpsIntakeTableName:
     Description: DynamoDB table for raw operational intake metadata
     Value: !Ref DataOpsIntakeTable
-  DataOpsNotificationsTableName:
-    Description: DynamoDB table for reminders and notifications
-    Value: !Ref DataOpsNotificationsTable
   DataOpsSessionsTableName:
     Description: DynamoDB table for session state
     Value: !Ref DataOpsSessionsTable

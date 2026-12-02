@@ -416,7 +416,7 @@ jobs:
             activeCount: .activeCount,
             expiredCount: (.expired | length),
             expiredHoldIds: [.expired[].id],
-            followUps: [.followUps[] | {holdId: .holdId, taskId: .taskId, notificationId: .notificationId, expiredAt: .expiredAt}],
+            followUps: [.followUps[] | {holdId: .holdId, taskId: .taskId, expiredAt: .expiredAt}],
             note: .note
           }' "$live_response"
           echo "Scheduled calendar hold expiry verified."
