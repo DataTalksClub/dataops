@@ -13,10 +13,6 @@
   min-width: 0;
 }
 
-.mkt-tabs {
-  margin-top: var(--dk-space-2);
-}
-
 .mkt-trail {
   margin: 0 0 var(--dk-space-1);
   color: var(--dk-text-muted);
@@ -280,7 +276,6 @@
 }
 
 .mkt-notes-list,
-.mkt-work-list,
 .mkt-links-list {
   display: grid;
   gap: var(--dk-space-2);
@@ -340,39 +335,6 @@
   white-space: pre-wrap;
   font-family: inherit;
   font-size: var(--dk-text-sm);
-}
-
-.mkt-grid-3 {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--dk-space-3);
-}
-
-.mkt-card {
-  padding: var(--dk-space-3);
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-surface);
-}
-
-.mkt-card h3 {
-  margin: 0 0 var(--dk-space-2);
-  font-size: var(--dk-text-md);
-  color: var(--dk-text-heading);
-}
-
-.mkt-capacity-line {
-  margin: 0;
-  padding: var(--dk-space-2) var(--dk-space-3);
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted);
-  font-size: var(--dk-text-sm);
-}
-
-.mkt-capacity-line.is-over-limit {
-  background: var(--dk-warning-bg);
-  color: var(--dk-warning-text);
 }
 
 .mkt-dialog-form {

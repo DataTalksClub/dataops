@@ -35,7 +35,8 @@ import { createWorkDetailSurface } from "../surfaces/work-detail/index.js";
 import { createKnowledgeSurface } from "../surfaces/knowledge/index.js";
 import { createDocumentEditor } from "../surfaces/document-editor/index.js";
 import { createPodcastSurface } from "../surfaces/podcast/index.js";
-import { createMarketingSurface } from "../surfaces/marketing/index.js";
+import { createMetricsSurface } from "../surfaces/marketing/metrics-surface.js";
+import { createPlansSurface } from "../surfaces/marketing/plans-surface.js";
 import { createPromotionSurface } from "../surfaces/promotion.js";
 import { createInboxSurface } from "../surfaces/inbox.js";
 import { createOperatingModelSurface } from "../surfaces/operating-model.js";
@@ -55,7 +56,8 @@ import { createSurfaceBridge, createSurfaceComposition } from "./surface-composi
 let knowledgeSurface;
 let documentEditorSurface;
 let podcastSurface;
-let marketingSurface;
+let plansSurface;
+let metricsSurface;
 let promotionSurface;
 let inboxSurface;
 let operatingModelSurface;
@@ -169,8 +171,9 @@ const {
   getRenderCalendarSurface: () => renderCalendarSurface,
   getRenderDocsSurface: () => renderDocsSurface,
   getRenderInboxSurface: () => inboxSurface?.renderInbox || (() => undefined),
-  getRenderMarketingSurface: () => marketingSurface?.renderMarketingSurface || (() => undefined),
-  getRenderPromotionSurface: () => promotionSurface?.renderPromotionSurface || (() => undefined),
+  getRenderPlansSurface: () => plansSurface?.renderPlansSurface || (() => undefined),
+  getRenderMetricsSurface: () => metricsSurface?.renderMetricsSurface || (() => undefined),
+  getRenderContentQueueSurface: () => promotionSurface?.renderPromotionSurface || (() => undefined),
   getRenderNewsletterSurface: () => renderNewsletterSurface,
   getRenderOperatingModel: () => operatingModelSurface?.renderOperatingModel || (() => undefined),
   getRenderPodcastSurface: () =>
@@ -596,8 +599,7 @@ podcastSurface = createPodcastSurface({
   setRouteTitle,
 });
 
-marketingSurface = createMarketingSurface({
-  apiUrl,
+const marketingSurfaceContext = {
   documentList,
   getActiveWorkspaceRoute,
   navigateCanonicalWorkspace,
@@ -605,10 +607,14 @@ marketingSurface = createMarketingSurface({
   setRouteTitle,
   todayIsoDate,
   workApiUrl,
-});
+};
+plansSurface = createPlansSurface(marketingSurfaceContext);
+metricsSurface = createMetricsSurface(marketingSurfaceContext);
 
 promotionSurface = createPromotionSurface({
   documentList,
+  getActiveWorkspaceRoute,
+  navigateCanonicalWorkspace,
   request,
   setRouteTitle,
   workApiUrl,

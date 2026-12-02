@@ -1,9 +1,10 @@
-// Promotion plan at /promotion (docs/promotion-redesign.md):
-// Two views: "Needs approval" (revised drafts, new ready drafts, and the
-// units waiting on Mira after a change request; see reviewSections) and "By
-// campaign" (full plan grouped by campaign). Units show their real post/email
-// text per platform with Approve, Request changes and Edit, a note input, and
-// Reject and Copy actions in the overflow menu. Each card puts the post
+// Content queue at /content (docs/promotion-redesign.md):
+// Two views: "Needs approval" at /content/review (revised drafts, new ready
+// drafts, and the units waiting on Mira after a change request; see
+// reviewSections) and "By campaign" at /content (full plan grouped by
+// campaign). Units show their real post/email text per platform with Approve,
+// Request changes and Edit, a note input, and Reject and Copy actions in the
+// overflow menu. Each card puts the post
 // preview in the main column and status, actions, notes, and comments in a
 // rail; internal identifiers sit behind the rail's overflow menu.
 import { createPageHeader } from "./operations-overview.js";
@@ -46,12 +47,20 @@ export function promotionReviewCount(plan) {
 }
 
 export function createPromotionSurface(context) {
-  const { documentList, documentRef = document, request, setRouteTitle, workApiUrl } = context;
+  const {
+    documentList,
+    documentRef = document,
+    getActiveWorkspaceRoute,
+    navigateCanonicalWorkspace,
+    request,
+    setRouteTitle,
+    workApiUrl,
+  } = context;
   let plan = null;
   let error = "";
   let notice = "";
   let inflight = null;
-  let activeView = "review";
+  let activeView = "occasions";
   let waitingOpen = false;
   let editingUnitId = null;
   let requestingUnitId = null;
@@ -66,7 +75,7 @@ export function createPromotionSurface(context) {
     });
 
   function syncBadge() {
-    const badge = documentRef.querySelector("#promotion-nav-count");
+    const badge = documentRef.querySelector("#content-nav-count");
     if (!badge) return;
     const count = promotionReviewCount(plan);
     badge.hidden = count === 0;
@@ -203,9 +212,7 @@ export function createPromotionSurface(context) {
       const target = select.value;
       const payload = { unitIds: units.map((unit) => unit.id), toOccasion: target };
       void act(() => api("/units/copy", { method: "POST", body: JSON.stringify(payload) }), `Copied ${units.length} unit${units.length === 1 ? "" : "s"}`).then(() => {
-        activeView = "occasions";
-        openKeys.add(target);
-        paint();
+        navigateCanonicalWorkspace("/content", { occasion: target });
       });
     });
     foot.append(cancel, submit);
@@ -233,10 +240,7 @@ export function createPromotionSurface(context) {
     submitComment,
     openCopyDialog,
     navigateToOccasion(key) {
-      activeView = "occasions";
-      openKeys.add(key);
-      paint();
-      documentList.querySelector(`[data-occasion-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "start" });
+      navigateCanonicalWorkspace("/content", { occasion: key });
     },
     notify(message) {
       notice = message;
@@ -314,29 +318,27 @@ export function createPromotionSurface(context) {
   function toolbar(channels, reviewCount) {
     const bar = el(documentRef, "div", "dk-toolbar promo-toolbar");
 
-    const tabs = el(documentRef, "div", "dk-tabs");
-    tabs.setAttribute("role", "tablist");
+    const tabs = el(documentRef, "nav", "dk-tabs");
     tabs.setAttribute("aria-label", "Content queue views");
 
-    const reviewTab = el(documentRef, "button", "dk-tab");
-    reviewTab.type = "button";
-    reviewTab.setAttribute("role", "tab");
-    reviewTab.setAttribute("aria-selected", String(activeView === "review"));
-    reviewTab.append(documentRef.createTextNode("Needs approval "), el(documentRef, "span", "dk-count", String(reviewCount)));
-    reviewTab.addEventListener("click", () => {
-      activeView = "review";
-      paint();
-    });
+    // Each view has its own address: /content/review and /content.
+    function viewLink(view, href) {
+      const link = el(documentRef, "a", "dk-tab");
+      link.href = href;
+      if (activeView === view) link.setAttribute("aria-current", "page");
+      link.addEventListener("click", (event) => {
+        if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        navigateCanonicalWorkspace(href);
+      });
+      return link;
+    }
 
-    const occasionsTab = el(documentRef, "button", "dk-tab");
-    occasionsTab.type = "button";
-    occasionsTab.setAttribute("role", "tab");
-    occasionsTab.setAttribute("aria-selected", String(activeView === "occasions"));
+    const reviewTab = viewLink("review", "/content/review");
+    reviewTab.append(documentRef.createTextNode("Needs approval "), el(documentRef, "span", "dk-count", String(reviewCount)));
+
+    const occasionsTab = viewLink("occasions", "/content");
     occasionsTab.textContent = "By campaign";
-    occasionsTab.addEventListener("click", () => {
-      activeView = "occasions";
-      paint();
-    });
 
     tabs.append(reviewTab, occasionsTab);
     bar.append(tabs);
@@ -503,11 +505,10 @@ export function createPromotionSurface(context) {
     dialog.setAttribute("aria-labelledby", "promo-copy-title");
     surface.append(status, content, dialog);
     documentList.append(surface);
-    const requested = new URLSearchParams(globalThis.location?.search || "").get("occasion");
-    if (requested) {
-      activeView = "occasions";
-      openKeys.add(requested);
-    }
+    const route = getActiveWorkspaceRoute();
+    activeView = route.path === "/content/review" ? "review" : "occasions";
+    const requested = route.params.get("occasion");
+    if (requested) openKeys.add(requested);
     paint();
     await load();
     paint();

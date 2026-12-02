@@ -35,8 +35,9 @@ export const WORKSPACE_PATH_BY_VIEW = Object.freeze({
   calendar: "/calendar",
   podcast: "/podcast",
   inbox: "/inbox",
-  marketing: "/marketing",
-  promotion: "/promotion",
+  plans: "/plans",
+  content: "/content",
+  metrics: "/metrics",
 });
 
 export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
@@ -105,13 +106,15 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   "/podcast": { view: "podcast", tasksSection: "queue", params: ["view"] },
   "/podcast/schedule": { view: "podcast", tasksSection: "queue", params: [] },
   "/podcast/:episodeId": { view: "podcast", tasksSection: "queue", params: ["view"] },
-  "/marketing": { view: "marketing", tasksSection: "queue", params: [] },
-  "/marketing/plans/:planId": { view: "marketing", tasksSection: "queue", params: [] },
-  "/marketing/plans/:planId/goals/:goalRef": { view: "marketing", tasksSection: "queue", params: [] },
-  "/marketing/steps/:stepId": { view: "marketing", tasksSection: "queue", params: [] },
-  "/marketing/review": { view: "marketing", tasksSection: "queue", params: ["week"] },
-  "/marketing/metrics": { view: "marketing", tasksSection: "queue", params: [] },
-  "/promotion": { view: "promotion", tasksSection: "queue", params: ["occasion"] },
+  "/plans": { view: "plans", tasksSection: "queue", params: [] },
+  "/plans/:planId": { view: "plans", tasksSection: "queue", params: [] },
+  "/plans/:planId/goals/:goalRef": { view: "plans", tasksSection: "queue", params: [] },
+  // Steps go away with the plan rework; until then they live under Plans.
+  "/plans/steps/:stepId": { view: "plans", tasksSection: "queue", params: [] },
+  "/metrics": { view: "metrics", tasksSection: "queue", params: [] },
+  // The schedule by campaign; /content/review is the approval feed.
+  "/content": { view: "content", tasksSection: "queue", params: ["occasion"] },
+  "/content/review": { view: "content", tasksSection: "queue", params: [] },
   "/processes": {
     view: "docs",
     tasksSection: "queue",

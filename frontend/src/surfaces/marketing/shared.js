@@ -125,11 +125,3 @@ export function ownerNameMarkup(ownerId, ownerNames) {
   if (name) return escapeHtml(name);
   return html`<span title="${escapeHtml(ownerId)}">Unknown user</span>`;
 }
-
-export function marketingTabsMarkup(activeTab) {
-  return html`<nav class="dk-tabs mkt-tabs" aria-label="Metrics sections">
-    <a class="dk-tab" href="/marketing" data-mkt-nav${activeTab === "plans" ? ' aria-current="page"' : ""}>Plans</a>
-    <a class="dk-tab" href="/marketing/metrics" data-mkt-nav${activeTab === "metrics" ? ' aria-current="page"' : ""}>Sites &amp; links</a>
-    <a class="dk-tab" href="/marketing/review" data-mkt-nav${activeTab === "review" ? ' aria-current="page"' : ""}>Weekly review</a>
-  </nav>`;
-}

@@ -341,7 +341,7 @@ describe("marketing contract", () => {
     assert.ok(visible.some((t: any) => t.id === scheduled.body.taskId));
     assert.equal(
       visible.find((t: any) => t.id === scheduled.body.taskId).subject.href,
-      `/marketing/steps/${s.id}`,
+      `/plans/steps/${s.id}`,
     );
     const utm = await request("GET", `/steps/${s.id}/utm`, undefined, {
       source: "linkedin",

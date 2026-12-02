@@ -7,18 +7,17 @@ import { parseWorkspaceLocation, WORKSPACE_PATH_BY_VIEW, WORKSPACE_ROUTE_DEFINIT
 import { SELF_LOADING_VIEWS } from "../src/shell/startup-orchestration.js";
 import { goalChartMarkup, sparklineSvg } from "../src/surfaces/marketing/charts.js";
 import { goalDetailMarkup, stepDetailMarkup } from "../src/surfaces/marketing/detail.js";
-import { createMarketingSurface } from "../src/surfaces/marketing/index.js";
+import { createMetricsSurface } from "../src/surfaces/marketing/metrics-surface.js";
+import { createPlansSurface } from "../src/surfaces/marketing/plans-surface.js";
 import { filterStepsByTab, planDetailMarkup, planListMarkup } from "../src/surfaces/marketing/plans.js";
-import { ALEXEY_WEEKLY_REVIEW_LIMIT, weeklyReviewMarkup } from "../src/surfaces/marketing/review.js";
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
 
-function surfaceHarness(request, route, today = "2026-11-25") {
+function surfaceHarness(request, route, today = "2026-11-25", create = createPlansSurface) {
   const root = new FakeElement("main");
   const documentRef = new FakeDocument(root);
   const titles = [];
   const navigations = [];
-  const surface = createMarketingSurface({
-    apiUrl: (p) => p,
+  const surface = create({
     documentList: root,
     documentRef,
     getActiveWorkspaceRoute: () => route,
@@ -38,7 +37,7 @@ function surfaceHarness(request, route, today = "2026-11-25") {
 }
 
 describe("marketing navigation and routes", () => {
-  test("index.html places Marketing nav group between Operations and Knowledge with Metrics and Content queue", () => {
+  test("index.html places Marketing nav group between Operations and Knowledge with Plans, Content queue and Metrics", () => {
     const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
     const opsIdx = html.indexOf('<h2 class="dk-nav-group__label">Operations</h2>');
     const mktIdx = html.indexOf('<h2 class="dk-nav-group__label">Marketing</h2>');
@@ -46,40 +45,49 @@ describe("marketing navigation and routes", () => {
     assert.ok(opsIdx > 0 && mktIdx > opsIdx && knowIdx > mktIdx);
     const mktGroup = html.slice(mktIdx, knowIdx);
     const items = mktGroup.match(/class="dk-nav-item\b/g) || [];
-    assert.equal(items.length, 2);
-    assert.match(mktGroup, /href="\/marketing"/);
-    assert.match(mktGroup, /data-workspace-view="marketing"/);
-    assert.match(mktGroup, /href="\/promotion"/);
-    assert.match(mktGroup, /data-workspace-view="promotion"/);
-    assert.match(mktGroup, /<span class="dk-nav-item__label">Content queue<\/span>/);
-    assert.match(mktGroup, /<span class="dk-nav-item__label">Metrics<\/span>/);
+    assert.equal(items.length, 3);
+    const navItems = [...mktGroup.matchAll(/href="([^"]+)" data-workspace-view="([^"]+)">[\s\S]*?<span class="dk-nav-item__label">([^<]+)<\/span>/g)]
+      .map(([, href, view, label]) => [href, view, label]);
+    assert.deepEqual(navItems, [
+      ["/plans", "plans", "Plans"],
+      ["/content", "content", "Content queue"],
+      ["/metrics", "metrics", "Metrics"],
+    ]);
+    assert.match(mktGroup, /id="content-nav-count"/);
+    assert.doesNotMatch(html, /href="\/(marketing|promotion)"/);
   });
 
-  test("registers all marketing routes and marks marketing as self-loading", () => {
-    assert.equal(WORKSPACE_PATH_BY_VIEW.marketing, "/marketing");
-    assert.ok(SELF_LOADING_VIEWS.has("marketing"));
+  test("registers the Plans and Metrics routes and marks both as self-loading", () => {
+    assert.equal(WORKSPACE_PATH_BY_VIEW.plans, "/plans");
+    assert.equal(WORKSPACE_PATH_BY_VIEW.metrics, "/metrics");
+    assert.ok(SELF_LOADING_VIEWS.has("plans"));
+    assert.ok(SELF_LOADING_VIEWS.has("metrics"));
     for (const pattern of [
-      "/marketing",
-      "/marketing/plans/:planId",
-      "/marketing/plans/:planId/goals/:goalRef",
-      "/marketing/steps/:stepId",
-      "/marketing/review",
+      "/plans",
+      "/plans/:planId",
+      "/plans/:planId/goals/:goalRef",
+      "/plans/steps/:stepId",
     ]) {
-      assert.equal(WORKSPACE_ROUTE_DEFINITIONS[pattern]?.view, "marketing");
+      assert.equal(WORKSPACE_ROUTE_DEFINITIONS[pattern]?.view, "plans");
     }
-    const planRoute = parseWorkspaceLocation("/marketing/plans/academy-visibility");
-    assert.equal(planRoute.view, "marketing");
+    assert.equal(WORKSPACE_ROUTE_DEFINITIONS["/metrics"]?.view, "metrics");
+    const planRoute = parseWorkspaceLocation("/plans/academy-visibility");
+    assert.equal(planRoute.view, "plans");
     assert.equal(planRoute.params.get("planId"), "academy-visibility");
 
-    const goalRoute = parseWorkspaceLocation("/marketing/plans/academy-visibility/goals/nonbrand-impressions");
+    const goalRoute = parseWorkspaceLocation("/plans/academy-visibility/goals/nonbrand-impressions");
     assert.equal(goalRoute.params.get("planId"), "academy-visibility");
     assert.equal(goalRoute.params.get("goalRef"), "nonbrand-impressions");
 
-    const stepRoute = parseWorkspaceLocation("/marketing/steps/s-1a2b3c4d");
+    const stepRoute = parseWorkspaceLocation("/plans/steps/s-1a2b3c4d");
+    assert.equal(stepRoute.view, "plans");
     assert.equal(stepRoute.params.get("stepId"), "s-1a2b3c4d");
+  });
 
-    const reviewRoute = parseWorkspaceLocation("/marketing/review?week=2026-W49");
-    assert.equal(reviewRoute.params.get("week"), "2026-W49");
+  test("the old Marketing and Promotion addresses are gone, not redirected", () => {
+    for (const path of ["/marketing", "/marketing/plans/a", "/marketing/review", "/marketing/metrics", "/promotion"]) {
+      assert.equal(parseWorkspaceLocation(path).invalid, true, path);
+    }
   });
 });
 
@@ -104,15 +112,6 @@ const plan = {
   id: "academy", title: "Academy Visibility", status: "active", version: 7,
   ownerId: "marketer", goals: [goal], steps: [step], notesLog: [],
 };
-const review = {
-  week: "2026-W48", from: "2026-11-23", to: "2026-11-29", plans: [plan],
-  missing: [{ metricKey: "bing_clicks", source: "manual" }],
-  shipped: [{ ...step, title: "Shipped guide" }], due: [], overdue: [step],
-  idle: ["authority"], stale: [step],
-  capacity: { items: [
-    { week: "2026-W48", small: 2, large: 1, reviews: 3, limit: 2, warning: true },
-  ], weeklyLimit: 2 },
-};
 const page = (root) => root.children[0].children[0].innerHTML;
 
 function route(path, params = {}) {
@@ -133,8 +132,9 @@ describe("marketing API contract and rendering", () => {
   test("plan list is uncluttered and shows API goals and snapshot age", () => {
     const markup = planListMarkup([plan], "2026-11-25");
     assert.match(markup, /Academy Visibility/);
-    assert.match(markup, /<h1 class="dk-page-header__title">Metrics<\/h1>/);
-    assert.match(markup, />Plans<\/a>[\s\S]*>Sites &amp; links<\/a>[\s\S]*>Weekly review<\/a>/);
+    assert.match(markup, /<h1 class="dk-page-header__title">Plans<\/h1>/);
+    assert.doesNotMatch(markup, /dk-tabs|Weekly review|Sites &amp; links/);
+    assert.match(markup, /href="\/plans\/academy"/);
     assert.match(markup, /<span title="marketer">Unknown user<\/span>/);
     assert.match(markup, /3 days old/);
     assert.match(markup, /at risk/);
@@ -154,8 +154,8 @@ describe("marketing API contract and rendering", () => {
         { ...step, publishDate: "2026-11-23" },
         { ...step, id: "s-87654321", publishDate: "2026-11-29" },
       ] };
-    }, route("/marketing"));
-    await h.surface.renderMarketingSurface();
+    }, route("/plans"));
+    await h.surface.renderPlansSurface();
     assert.deepEqual(calls, ["/api/team-members", "/api/marketing/plans", "/api/marketing/steps?week=2026-W48"]);
     const rows = page(h.root).match(/<tr>[\s\S]*?<\/tr>/g);
     assert.match(rows[1], /Academy Visibility[\s\S]*class="mkt-num">2<\/td>/);
@@ -164,7 +164,7 @@ describe("marketing API contract and rendering", () => {
     assert.match(rows[1], /<td>Mara Marketer<\/td>/);
     assert.match(rows[2], /<span title="59fb73a3-7436-4c1e">Unknown user<\/span>/);
     assert.doesNotMatch(rows[2], /<td>59fb73a3/);
-    assert.deepEqual(h.titles, ["Metrics"]);
+    assert.deepEqual(h.titles, ["Plans"]);
   });
 
   test("plan list uses the ISO week year around New Year", async () => {
@@ -172,8 +172,8 @@ describe("marketing API contract and rendering", () => {
     const h = surfaceHarness(async (url) => {
       calls.push(url);
       return { items: url === "/api/marketing/plans" ? [plan] : [] };
-    }, route("/marketing"), "2027-01-01");
-    await h.surface.renderMarketingSurface();
+    }, route("/plans"), "2027-01-01");
+    await h.surface.renderPlansSurface();
     assert.deepEqual(calls, ["/api/team-members", "/api/marketing/plans", "/api/marketing/steps?week=2026-W53"]);
   });
 
@@ -183,8 +183,8 @@ describe("marketing API contract and rendering", () => {
       if (url === "/api/marketing/plans") return { items: [plan] };
       if (failed) throw new Error("Step service unavailable");
       return { items: [{ ...step, publishDate: "2026-11-25" }] };
-    }, route("/marketing"));
-    await h.surface.renderMarketingSurface();
+    }, route("/plans"));
+    await h.surface.renderPlansSurface();
     assert.match(page(h.root), /Academy Visibility/);
     assert.match(page(h.root), /Due this week is unavailable\. Step service unavailable/);
     assert.match(page(h.root), /class="mkt-num">–<\/td>/);
@@ -226,23 +226,12 @@ describe("marketing API contract and rendering", () => {
     assert.match(stepDetailMarkup({ ...step, kind: "technical" }, plan), /data-mkt-live-form/);
   });
 
-  test("review consumes nested plan goals, work lists and weekly capacity", () => {
-    assert.equal(ALEXEY_WEEKLY_REVIEW_LIMIT, 2);
-    const markup = weeklyReviewMarkup(review);
-    for (const text of ["Non-brand impressions", "bing_clicks", "Shipped guide", "Refresh guide", "authority", "weekly limit 2 — over capacity", "2026-11-23 to 2026-11-29"]) {
-      assert.ok(markup.includes(text), text);
-    }
-    assert.match(markup, /is-over-limit/);
-    assert.match(markup, /33/);
-  });
-
   test("reads canonical collection and bare detail envelopes on every route", async () => {
     const cases = [
-      [route("/marketing"), "Academy Visibility"],
-      [route("/marketing/plans/academy", { planId: "academy" }), "mkt-sparkline__line"],
-      [route("/marketing/plans/academy/goals/nonbrand", { planId: "academy", goalRef: "nonbrand" }), "mkt-chart__line"],
-      [route("/marketing/steps/s-12345678", { stepId: step.id }), "Indexed"],
-      [route("/marketing/review", { week: "2026-W48" }), "weekly limit 2 — over capacity"],
+      [route("/plans"), "Academy Visibility"],
+      [route("/plans/academy", { planId: "academy" }), "mkt-sparkline__line"],
+      [route("/plans/academy/goals/nonbrand", { planId: "academy", goalRef: "nonbrand" }), "mkt-chart__line"],
+      [route("/plans/steps/s-12345678", { stepId: step.id }), "Indexed"],
     ];
     for (const [activeRoute, expected] of cases) {
       const calls = [];
@@ -252,14 +241,11 @@ describe("marketing API contract and rendering", () => {
         if (url.includes("/goals/")) return { ...goal, planId: plan.id, version: plan.version };
         if (url.startsWith("/api/marketing/steps/")) return step;
         if (url.startsWith("/api/marketing/steps?")) return { items: [step] };
-        if (url.startsWith("/api/marketing/review?")) return review;
         return plan;
       }, activeRoute);
-      await surface.renderMarketingSurface();
+      await surface.renderPlansSurface();
       assert.ok(page(root).includes(expected), activeRoute.path);
-      if (activeRoute.path === "/marketing/review") {
-        assert.deepEqual(calls, ["/api/marketing/review?week=2026-W48"]);
-      }
+      assert.ok(!calls.some((url) => url.startsWith("/api/marketing/review")), activeRoute.path);
     }
   });
 
@@ -269,15 +255,15 @@ describe("marketing API contract and rendering", () => {
       if (options?.method) { writes.push([url, JSON.parse(options.body)]); return {}; }
       return url.includes("/steps/") ? step : plan;
     };
-    const h = surfaceHarness(request, route("/marketing/plans/academy", { planId: plan.id }));
-    await h.surface.renderMarketingSurface();
+    const h = surfaceHarness(request, route("/plans/academy", { planId: plan.id }));
+    await h.surface.renderPlansSurface();
     await submit(h.root, "[data-mkt-note-form]", { text: "Checked GSC", ref: "review" });
     await submit(h.root, "[data-mkt-add-step-form]", { title: "Refresh", kind: "refresh", targetType: "refresh", doneCriteria: "Indexed" });
     assert.equal(writes[0][1].version, 7);
     assert.equal(writes[1][1].version, 7);
     assert.equal(writes[1][1].targetType, "refresh");
-    const h2 = surfaceHarness(request, route("/marketing/steps/s-12345678", { stepId: step.id }));
-    await h2.surface.renderMarketingSurface();
+    const h2 = surfaceHarness(request, route("/plans/steps/s-12345678", { stepId: step.id }));
+    await h2.surface.renderPlansSurface();
     await submit(h2.root, "[data-mkt-schedule-form]", { publishDate: "2026-12-04", mode: "link", linkCardId: "card-1", publishTaskId: "task-1" });
     await submit(h2.root, "[data-mkt-live-form]", { date: "2026-12-04", url: step.targetUrl });
     await submit(h2.root, "[data-mkt-drop-form]", { reason: "Reprioritized" });
@@ -290,8 +276,8 @@ describe("marketing API contract and rendering", () => {
     const h = surfaceHarness(async (_, options) => {
       if (options?.method) throw new Error("Record changed; reload and retry with version");
       return plan;
-    }, route("/marketing/plans/academy", { planId: plan.id }));
-    await h.surface.renderMarketingSurface();
+    }, route("/plans/academy", { planId: plan.id }));
+    await h.surface.renderPlansSurface();
     await submit(h.root, "[data-mkt-note-form]", { text: "Keep this note" });
     assert.match(page(h.root), /Academy Visibility/);
     const notice = h.root.children[0].children[0].children.at(-1);
@@ -299,16 +285,16 @@ describe("marketing API contract and rendering", () => {
   });
 
   test("API errors render retry states and navigation uses the shell", async () => {
-    const h = surfaceHarness(async () => { const error = new Error("Not found"); error.status = 404; throw error; }, route("/marketing"));
-    await h.surface.renderMarketingSurface();
+    const h = surfaceHarness(async () => { const error = new Error("Not found"); error.status = 404; throw error; }, route("/plans"));
+    await h.surface.renderPlansSurface();
     assert.match(page(h.root), /Marketing API is not available yet/);
     let prevented = false;
     await h.root.children[0].dispatch("click", {
       button: 0, preventDefault() { prevented = true; },
-      target: { closest: (selector) => selector === "a[data-mkt-nav]" ? { getAttribute: () => "/marketing/review" } : null },
+      target: { closest: (selector) => selector === "a[data-mkt-nav]" ? { getAttribute: () => "/plans/academy" } : null },
     });
     assert.ok(prevented);
-    assert.deepEqual(h.navigations, ["/marketing/review"]);
+    assert.deepEqual(h.navigations, ["/plans/academy"]);
   });
 
   test("site metrics and backlink audit route renders authority without mixing providers and sorts link buckets", async () => {
@@ -463,9 +449,12 @@ describe("marketing API contract and rendering", () => {
       if (url === "/api/marketing/sites") return sitesPayload;
       if (url === "/api/marketing/backlinks") return backlinksPayload;
       return {};
-    }, route("/marketing/metrics"));
-    await h.surface.renderMarketingSurface();
+    }, route("/metrics"), "2026-11-25", createMetricsSurface);
+    await h.surface.renderMetricsSurface();
     const htmlOut = page(h.root);
+    assert.deepEqual(h.titles, ["Metrics"]);
+    assert.match(htmlOut, /<h1 class="dk-page-header__title">Metrics<\/h1>/);
+    assert.doesNotMatch(htmlOut, /dk-tabs/);
     assert.match(htmlOut, /<strong>57\/100<\/strong>/);
     assert.match(htmlOut, /No DR snapshot yet/);
     assert.match(htmlOut, /Added \(follow\)/);

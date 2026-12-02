@@ -4,7 +4,6 @@ import {
   formatDelta,
   formatNumber,
   html,
-  marketingTabsMarkup,
 } from "./shared.js";
 
 const BUCKET_META = [
@@ -185,7 +184,6 @@ export function metricsSurfaceMarkup(
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
         <h1 class="dk-page-header__title">Metrics</h1>
-        ${marketingTabsMarkup("metrics")}
       </div>
       <div class="dk-page-header__actions">
         <button type="button" class="dk-button dk-button--secondary dk-button--sm" data-mkt-open-add-site>+ Add site</button>

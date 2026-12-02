@@ -4,7 +4,6 @@ import {
   berlinToday,
   formatNumber,
   html,
-  marketingTabsMarkup,
   ownerNameMarkup,
   seriesKeyForGoal,
   snapshotAgeLabel,
@@ -33,7 +32,7 @@ export function planListMarkup(plans, today = berlinToday(), loadError = "", due
         .map((s) => snapshotRange(s).to).sort().at(-1);
       const horizon = [plan.startDate, plan.endDate].filter(Boolean).join(" – ") || "–";
       return html`<tr>
-        <td><a class="mkt-link" href="/marketing/plans/${encodeURIComponent(plan.id)}" data-mkt-nav>${escapeHtml(plan.title || plan.id)}</a></td>
+        <td><a class="mkt-link" href="/plans/${encodeURIComponent(plan.id)}" data-mkt-nav>${escapeHtml(plan.title || plan.id)}</a></td>
         <td>${statusBadge(plan.status || "draft", "plan")}</td>
         <td>${ownerNameMarkup(plan.ownerId, ownerNames)}</td>
         <td class="mkt-nowrap">${escapeHtml(horizon)}</td>
@@ -46,8 +45,7 @@ export function planListMarkup(plans, today = berlinToday(), loadError = "", due
 
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
-        <h1 class="dk-page-header__title">Metrics</h1>
-        ${marketingTabsMarkup("plans")}
+        <h1 class="dk-page-header__title">Plans</h1>
       </div>
       <div class="dk-page-header__actions">
         <button type="button" class="dk-button dk-button--primary dk-button--sm" data-mkt-open-new-plan>+ New plan</button>
@@ -109,7 +107,7 @@ export function planDetailMarkup(plan, steps = [], goalSeriesMap = new Map(), ac
         ? `${formatNumber(g.target.value, unit)}${g.target.date ? ` by ${g.target.date}` : ""}`
         : "–";
       return html`<tr>
-        <td><a class="mkt-link" href="/marketing/plans/${encodeURIComponent(plan.id)}/goals/${encodeURIComponent(g.ref)}" data-mkt-nav>${escapeHtml(g.title || g.ref)}</a></td>
+        <td><a class="mkt-link" href="/plans/${encodeURIComponent(plan.id)}/goals/${encodeURIComponent(g.ref)}" data-mkt-nav>${escapeHtml(g.title || g.ref)}</a></td>
         <td class="mkt-sparkline-cell">${sparklineSvg(series, g)}</td>
         <td class="mkt-num">${escapeHtml(formatNumber(latestVal, unit))}</td>
         <td class="mkt-num mkt-nowrap">${escapeHtml(targetStr)}</td>
@@ -125,7 +123,7 @@ export function planDetailMarkup(plan, steps = [], goalSeriesMap = new Map(), ac
       return html`<tr>
         <td class="mkt-nowrap">${escapeHtml(step.size || "–")}</td>
         <td class="mkt-nowrap">${escapeHtml(step.kind || "other")}</td>
-        <td><a class="mkt-link" href="/marketing/steps/${encodeURIComponent(step.id)}" data-mkt-nav>${escapeHtml(step.title || step.id)}</a></td>
+        <td><a class="mkt-link" href="/plans/steps/${encodeURIComponent(step.id)}" data-mkt-nav>${escapeHtml(step.title || step.id)}</a></td>
         <td>${ownerNameMarkup(step.ownerId, ownerNames)}</td>
         <td class="mkt-nowrap">${escapeHtml(step.publishDate || "–")}</td>
         <td>${statusBadge(status, "step")}</td>
@@ -158,7 +156,7 @@ export function planDetailMarkup(plan, steps = [], goalSeriesMap = new Map(), ac
 
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
-        <p class="mkt-trail"><a href="/marketing" data-mkt-nav>Metrics</a> /</p>
+        <p class="mkt-trail"><a href="/plans" data-mkt-nav>Plans</a> /</p>
         <h1 class="dk-page-header__title">${escapeHtml(plan.title || plan.id)} ${statusBadge(plan.status || "draft", "plan")}</h1>
         <p class="mkt-meta">
           ${plan.ownerId ? html`<span>Owner: <strong>${ownerNameMarkup(plan.ownerId, ownerNames)}</strong></span>` : ""}

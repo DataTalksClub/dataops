@@ -158,9 +158,16 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
     ],
   };
 
+  let activeRoute = { path: "/content/review", params: new URLSearchParams() };
+  const navigations = [];
   const surface = createPromotionSurface({
     documentList: root,
     documentRef: doc,
+    getActiveWorkspaceRoute: () => activeRoute,
+    navigateCanonicalWorkspace: (path) => {
+      navigations.push(path);
+      activeRoute = { path, params: new URLSearchParams() };
+    },
     setRouteTitle: () => {},
     workApiUrl: (p) => p,
     request: async (url, options = {}) => {
@@ -255,9 +262,15 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
   assert.equal(commentReq.body.body, "Looks good after edit");
 
   // Switching to By campaign shows both units and u-empty shows "No text yet"
+  // The views are links: /content/review is Needs approval, /content is By campaign.
   const tabs = root.querySelectorAll(".dk-tab");
+  assert.equal(tabs[0].href, "/content/review");
+  assert.equal(tabs[0].getAttribute("aria-current"), "page");
   assert.equal(tabs[1].textContent, "By campaign");
-  tabs[1].dispatch("click");
+  assert.equal(tabs[1].href, "/content");
+  await tabs[1].dispatch("click");
+  assert.deepEqual(navigations, ["/content"]);
+  await surface.renderPromotionSurface();
   const occasionDetails = root.querySelector(".promo-occasion");
   occasionDetails.open = true;
   const occCards = root.querySelectorAll(".promo-unit");
@@ -320,6 +333,8 @@ test("Needs approval lists Revised, New drafts, then a collapsed Waiting on Mira
   const surface = createPromotionSurface({
     documentList: root,
     documentRef: doc,
+    getActiveWorkspaceRoute: () => ({ path: "/content/review", params: new URLSearchParams() }),
+    navigateCanonicalWorkspace: () => {},
     setRouteTitle: () => {},
     workApiUrl: (p) => p,
     request: async (url, options = {}) => {

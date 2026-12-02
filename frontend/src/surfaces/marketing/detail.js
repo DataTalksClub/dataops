@@ -29,8 +29,8 @@ export function goalDetailMarkup(plan, goal, snapshots = [], publishedSteps = []
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
         <p class="mkt-trail">
-          <a href="/marketing" data-mkt-nav>Metrics</a> /
-          ${planId ? html`<a href="/marketing/plans/${encodeURIComponent(planId)}" data-mkt-nav>${escapeHtml(planTitle)}</a> /` : ""}
+          <a href="/plans" data-mkt-nav>Plans</a> /
+          ${planId ? html`<a href="/plans/${encodeURIComponent(planId)}" data-mkt-nav>${escapeHtml(planTitle)}</a> /` : ""}
         </p>
         <h1 class="dk-page-header__title">${escapeHtml(goal?.title || goal?.ref || "Goal")} ${statusBadge(goal?.status || "no-data", "goal")}</h1>
         <p class="mkt-meta">
@@ -104,8 +104,8 @@ export function stepDetailMarkup(step, plan = null, utmResult = null) {
   return html`<header class="dk-page-header">
       <div class="dk-page-header__main">
         <p class="mkt-trail">
-          <a href="/marketing" data-mkt-nav>Metrics</a> /
-          ${planId ? html`<a href="/marketing/plans/${encodeURIComponent(planId)}" data-mkt-nav>${escapeHtml(planTitle)}</a> /` : ""}
+          <a href="/plans" data-mkt-nav>Plans</a> /
+          ${planId ? html`<a href="/plans/${encodeURIComponent(planId)}" data-mkt-nav>${escapeHtml(planTitle)}</a> /` : ""}
         </p>
         <h1 class="dk-page-header__title">${escapeHtml(step.title || step.id)} ${statusBadge(status, "step")}</h1>
         <p class="mkt-meta">
@@ -143,7 +143,7 @@ export function stepDetailMarkup(step, plan = null, utmResult = null) {
           <dd>${goalRefs.length
             ? goalRefs
                 .map((ref) => {
-                  const href = `/marketing/plans/${encodeURIComponent(planId)}/goals/${encodeURIComponent(ref)}`;
+                  const href = `/plans/${encodeURIComponent(planId)}/goals/${encodeURIComponent(ref)}`;
                   return html`<a class="dk-badge mkt-link" href="${href}" data-mkt-nav>${escapeHtml(ref)}</a>`;
                 })
                 .join(" ")

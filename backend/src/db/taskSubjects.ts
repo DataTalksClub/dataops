@@ -27,7 +27,7 @@ function isSubjectType(value: unknown): value is TaskSubjectType {
 }
 
 function subjectHref(subject: TaskSubject): string {
-  if (subject.type === 'marketing-step') return `/marketing/steps/${encodeURIComponent(subject.id.split(':').at(-1)!)}`;
+  if (subject.type === 'marketing-step') return `/plans/steps/${encodeURIComponent(subject.id.split(':').at(-1)!)}`;
   if (subject.type === 'tuition-agreement') return `/bookkeeping?view=tuition&agreement=${encodeURIComponent(subject.id)}`;
   if (subject.type === 'sponsor-person') return `/sponsors/people?search=${encodeURIComponent(subject.id)}`;
   const family = subject.type === 'sponsor-deal' ? 'deals' : 'companies';
