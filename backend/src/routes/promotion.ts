@@ -33,6 +33,7 @@ import type { LambdaEvent, LambdaResponse } from '../types';
 import {
   PROMO_CHANNELS,
   PromotionError,
+  addComment,
   approveUnit,
   copyInput,
   importedUnit,
@@ -150,6 +151,25 @@ async function route(
     return json(200, { ...plan, viewer: { owner: isPromotionOwner(actor, event) } });
   }
   if (rest === '/channels' && method === 'GET') return json(200, { channels: PROMO_CHANNELS });
+  if (rest === '/comments' && method === 'GET') {
+    const records = await loadPromotion(client);
+    const items = records.units
+      .filter((unit) => !query.unitId || unit.id === query.unitId)
+      .filter((unit) => !query.occasion || unitOccasions(unit).includes(query.occasion))
+      .flatMap((unit) =>
+        (unit.comments || []).map((comment) => ({
+          unitId: unit.id,
+          unitTitle: unit.title,
+          occasionKey: unit.occasionKey,
+          channel: unit.channel,
+          plannedDate: unit.plannedDate,
+          status: unit.status,
+          comment,
+        })),
+      )
+      .sort((a, b) => b.comment.at.localeCompare(a.comment.at) || a.unitId.localeCompare(b.unitId));
+    return json(200, { comments: items });
+  }
   if (rest === '/queue' && method === 'GET') {
     const records = await loadPromotion(client);
     const units = records.units
@@ -289,11 +309,15 @@ async function route(
     }
     return json(results.every((result) => result.ok) ? 200 : 207, { results });
   }
-  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/sync)?$/.exec(rest);
+  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/sync|\/comments)?$/.exec(rest);
   if (unitMatch) {
     const id = decodeURIComponent(unitMatch[1]);
     const action = unitMatch[2];
     if (!action && method === 'GET') return json(200, { unit: await requireUnit(client, id) });
+    if (action === '/comments' && method === 'GET') {
+      const unit = await requireUnit(client, id);
+      return json(200, { comments: unit.comments || [] });
+    }
     if (!action && method === 'PATCH') {
       const payload = body();
       const unit = await requireUnit(client, id, payload.version ?? '');
@@ -318,6 +342,12 @@ async function route(
     }
     if (action && method === 'POST') {
       const payload = body();
+      if (action === '/comments') {
+        const unit = await requireUnit(client, id, payload.version);
+        const { unit: next, comment } = addComment(unit, payload.body, actor, now, randomUUID());
+        await putUnit(client, next);
+        return json(201, { unit: next, comment });
+      }
       if (action === '/sync') {
         const unit = await requireUnit(client, id, payload.version);
         const next = syncUnit(unit, payload, actor, now);

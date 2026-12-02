@@ -318,4 +318,40 @@ describe('Promotion plan', () => {
     assert.deepEqual(coverageGaps(occasion, [{ ...scheduled, plannedDate: addDays(today, 1) }], today).map((gap) => gap.code), ['late-start']);
     assert.deepEqual(coverageGaps(occasion, [{ ...scheduled, status: 'draft' }], today).map((gap) => gap.code), ['awaiting-approval']);
   });
+
+  it('stores and lists comments on promo units without altering approval status', async () => {
+    const created = await call('POST', '/units', {
+      occasionKey: 'card:webinar-ok',
+      channel: 'alexey-x',
+      title: 'Post with comments',
+      body: 'Original post copy',
+      plannedDate: addDays(today, 5),
+      origin: { type: 'custom' },
+    });
+    assert.equal(created.status, 201);
+    const unit = created.body.unit as PromoUnit;
+
+    const empty = await call('POST', `/units/${unit.id}/comments`, { body: '   ' });
+    assert.equal(empty.status, 400);
+
+    const commented = await call('POST', `/units/${unit.id}/comments`, {
+      version: unit.version,
+      body: 'Make the hook shorter for X',
+    });
+    assert.equal(commented.status, 201);
+    assert.equal(commented.body.unit.status, 'draft');
+    assert.equal(commented.body.unit.version, unit.version + 1);
+    assert.equal(commented.body.unit.comments.length, 1);
+    assert.equal(commented.body.comment.body, 'Make the hook shorter for X');
+
+    const unitComments = await call('GET', `/units/${unit.id}/comments`);
+    assert.equal(unitComments.status, 200);
+    assert.equal(unitComments.body.comments.length, 1);
+
+    const allComments = await call('GET', '/comments', undefined, { occasion: 'card:webinar-ok' });
+    assert.equal(allComments.status, 200);
+    assert.equal(allComments.body.comments.length, 1);
+    assert.equal(allComments.body.comments[0].unitId, unit.id);
+    assert.equal(allComments.body.comments[0].comment.body, 'Make the hook shorter for X');
+  });
 });

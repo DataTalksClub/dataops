@@ -74,6 +74,13 @@ export interface PromoTypefully {
   syncedAt: string;
 }
 
+export interface PromoComment {
+  id: string;
+  by: string;
+  at: string;
+  body: string;
+}
+
 export interface PromoUnit {
   id: string;
   occasionKey: string;
@@ -95,6 +102,7 @@ export interface PromoUnit {
   notes?: string;
   /** Who or what the unit waits on. Keeps approved copy out of the queue. */
   blockedBy?: string;
+  comments?: PromoComment[];
   copiedFrom?: string;
   version: number;
   createdAt: string;
@@ -364,6 +372,23 @@ export function rejectUnit(unit: PromoUnit, actor: Actor, now: string, note?: st
   const next: PromoUnit = { ...unit, status: 'rejected', rejection: { by: actor.id, at: now, ...(note ? { note } : {}) } };
   delete next.approval;
   return touch(next, actor, now);
+}
+
+/** Append an operator/owner comment to a promo unit without changing its approval status. */
+export function addComment(unit: PromoUnit, rawBody: unknown, actor: Actor, now: string, id: string): { unit: PromoUnit; comment: PromoComment } {
+  const body = text(rawBody, 'comment', 5000);
+  if (!body) throw bad('comment body is required');
+  const comment: PromoComment = {
+    id,
+    by: actor.id || 'system',
+    at: now,
+    body,
+  };
+  const next: PromoUnit = {
+    ...unit,
+    comments: [...(unit.comments || []), comment],
+  };
+  return { unit: touch(next, actor, now), comment };
 }
 
 const isApproved = (unit: PromoUnit) => unit.status === 'approved' || unit.status === 'scheduled';
