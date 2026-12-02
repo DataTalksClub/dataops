@@ -43,7 +43,8 @@
         "gsc"
       ],
       "scopes": [
-        "queryset:"
+        "queryset:",
+        "query:"
       ],
       "period": "week",
       "direction": "down",
@@ -51,17 +52,31 @@
       "brandFilter": false
     },
     {
-      "key": "aeo_named",
+      "key": "gsc_clicks",
       "unit": "count",
+      "sources": [
+        "gsc"
+      ],
+      "scopes": [
+        "query:"
+      ],
+      "period": "week",
+      "direction": "up",
+      "label": "Gsc clicks",
+      "brandFilter": false
+    },
+    {
+      "key": "aeo_named",
+      "unit": "share",
       "sources": [
         "aeo-panel"
       ],
       "scopes": [
-        "engine:"
+        "panel:"
       ],
       "period": "week",
       "direction": "up",
-      "label": "Aeo named",
+      "label": "AI answers naming us",
       "brandFilter": false
     },
     {
@@ -84,6 +99,21 @@
       "brandFilter": false
     },
     {
+      "key": "academy_signups",
+      "unit": "count",
+      "sources": [
+        "dataops"
+      ],
+      "scopes": [
+        "site",
+        "track:"
+      ],
+      "period": "week",
+      "direction": "up",
+      "label": "Academy signups",
+      "brandFilter": false
+    },
+    {
       "key": "newsletter_clicks",
       "unit": "count",
       "sources": [
@@ -103,7 +133,7 @@
       "key": "sponsor_inquiries",
       "unit": "count",
       "sources": [
-        "manual"
+        "dataops"
       ],
       "scopes": [
         "site"
@@ -113,5 +143,247 @@
       "label": "Sponsor inquiries",
       "brandFilter": false
     }
-  ]
+  ],
+  "overview": {
+    "areas": [
+      {
+        "key": "funnel",
+        "label": "Funnel"
+      },
+      {
+        "key": "audience",
+        "label": "Audience"
+      },
+      {
+        "key": "search",
+        "label": "Search and AI visibility"
+      },
+      {
+        "key": "revenue",
+        "label": "Revenue"
+      }
+    ],
+    "metrics": [
+      {
+        "metricKey": "academy_visits",
+        "scope": "site",
+        "source": "dataops",
+        "label": "Academy landing visits",
+        "area": "funnel",
+        "form": "line",
+        "headline": false,
+        "window": "week",
+        "feed": {
+          "kind": "derived",
+          "owner": "DataOps",
+          "cadence": "computed on read",
+          "command": "dataops metrics list --metric academy_visits --scope site --source dataops",
+          "basis": "Academy landing pageviews"
+        }
+      },
+      {
+        "metricKey": "academy_signups",
+        "scope": "site",
+        "source": "dataops",
+        "label": "Academy signups",
+        "area": "funnel",
+        "form": "funnel",
+        "headline": true,
+        "window": "week",
+        "feed": {
+          "kind": "derived",
+          "owner": "DataOps",
+          "cadence": "computed on read",
+          "command": "dataops metrics list --metric academy_signups --scope site --source dataops",
+          "basis": "Academy leads"
+        }
+      },
+      {
+        "metricKey": "newsletter_clicks",
+        "scope": "site",
+        "source": "dataops",
+        "label": "Newsletter clicks per issue",
+        "area": "audience",
+        "form": "line",
+        "headline": false,
+        "window": "week",
+        "feed": {
+          "kind": "derived",
+          "owner": "DataOps",
+          "cadence": "computed on read",
+          "command": "dataops metrics list --metric newsletter_clicks --scope site --source dataops",
+          "basis": "newsletter issue statistics"
+        }
+      },
+      {
+        "metricKey": "gsc_nonbrand_clicks",
+        "scope": "site",
+        "source": "gsc",
+        "label": "Google clicks, non-brand",
+        "area": "search",
+        "form": "line",
+        "headline": true,
+        "window": "week",
+        "feed": {
+          "kind": "push",
+          "owner": "bots-management Search Console cron",
+          "cadence": "weekly, Monday 09:00 Berlin",
+          "command": "dataops metrics push --file snapshots.json --replace"
+        }
+      },
+      {
+        "metricKey": "aeo_named",
+        "scope": "panel:academy:chatgpt",
+        "source": "aeo-panel",
+        "label": "AI answers naming us · ChatGPT",
+        "area": "search",
+        "form": "line",
+        "headline": true,
+        "window": "week",
+        "group": "aeo-named",
+        "feed": {
+          "kind": "push",
+          "owner": "bots-management AI visibility cron",
+          "cadence": "weekly, Monday 08:30 Berlin",
+          "command": "dataops metrics push --file snapshots.json --replace"
+        }
+      },
+      {
+        "metricKey": "aeo_named",
+        "scope": "panel:academy:perplexity",
+        "source": "aeo-panel",
+        "label": "AI answers naming us · Perplexity",
+        "area": "search",
+        "form": "line",
+        "headline": true,
+        "window": "week",
+        "group": "aeo-named",
+        "feed": {
+          "kind": "push",
+          "owner": "bots-management AI visibility cron",
+          "cadence": "weekly, Monday 08:30 Berlin",
+          "command": "dataops metrics push --file snapshots.json --replace"
+        }
+      },
+      {
+        "metricKey": "aeo_named",
+        "scope": "panel:academy:google-aio",
+        "source": "aeo-panel",
+        "label": "AI answers naming us · Google AI Overview",
+        "area": "search",
+        "form": "line",
+        "headline": true,
+        "window": "week",
+        "group": "aeo-named",
+        "feed": {
+          "kind": "push",
+          "owner": "bots-management AI visibility cron",
+          "cadence": "weekly, Monday 08:30 Berlin",
+          "command": "dataops metrics push --file snapshots.json --replace"
+        }
+      },
+      {
+        "metricKey": "gsc_nonbrand_impressions",
+        "scope": "prefix:https://datatalks.club/academy/",
+        "source": "gsc",
+        "label": "Academy non-brand impressions, 28 days",
+        "area": "search",
+        "form": "line",
+        "headline": false,
+        "window": "rolling28",
+        "feed": {
+          "kind": "push",
+          "owner": "bots-management Search Console cron",
+          "cadence": "weekly, Monday 09:00 Berlin",
+          "command": "dataops metrics push --file snapshots.json --replace"
+        }
+      },
+      {
+        "metricKey": "gsc_nonbrand_clicks",
+        "scope": "queryset:de-courses",
+        "source": "gsc",
+        "label": "DE Zoomcamp non-brand clicks",
+        "area": "search",
+        "form": "line",
+        "headline": false,
+        "window": "week",
+        "feed": {
+          "kind": "push",
+          "owner": "bots-management Search Console cron",
+          "cadence": "weekly, Monday 09:00 Berlin",
+          "command": "dataops metrics push --file snapshots.json --replace"
+        }
+      },
+      {
+        "metricKey": "sponsor_inquiries",
+        "scope": "site",
+        "source": "dataops",
+        "label": "Sponsor inquiries, 4 weeks",
+        "area": "revenue",
+        "form": "tile",
+        "headline": true,
+        "window": "rolling28",
+        "feed": {
+          "kind": "derived",
+          "owner": "DataOps",
+          "cadence": "computed on read",
+          "command": "dataops metrics list --metric sponsor_inquiries --scope site --source dataops",
+          "basis": "sponsor CRM deals"
+        }
+      }
+    ],
+    "tables": {
+      "aiVisibility": {
+        "label": "Named in AI answers",
+        "metricKey": "aeo_named",
+        "source": "aeo-panel",
+        "panels": [
+          {
+            "key": "academy",
+            "label": "Academy"
+          },
+          {
+            "key": "zoomcamp",
+            "label": "Zoomcamp"
+          },
+          {
+            "key": "speaker",
+            "label": "Speaker"
+          }
+        ],
+        "engines": [
+          {
+            "key": "chatgpt",
+            "label": "ChatGPT"
+          },
+          {
+            "key": "perplexity",
+            "label": "Perplexity"
+          },
+          {
+            "key": "google-aio",
+            "label": "Google AI Overview"
+          }
+        ],
+        "feed": {
+          "kind": "push",
+          "owner": "bots-management AI visibility cron",
+          "cadence": "weekly, Monday 08:30 Berlin",
+          "command": "dataops metrics push --file snapshots.json --replace"
+        }
+      },
+      "watchedQueries": {
+        "label": "Watched Google queries",
+        "source": "gsc",
+        "position": "gsc_avg_position",
+        "clicks": "gsc_clicks",
+        "feed": {
+          "kind": "push",
+          "owner": "bots-management Search Console cron",
+          "cadence": "weekly, Monday 09:00 Berlin",
+          "command": "dataops metrics push --file snapshots.json --replace"
+        }
+      }
+    }
+  }
 }

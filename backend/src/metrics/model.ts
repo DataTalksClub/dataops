@@ -131,10 +131,8 @@ export function validateSnapshot(s: Snapshot) {
     s.unit === m.unit && Number.isFinite(s.value) && s.value >= 0,
     "Invalid value or unit",
   );
-  requireThat(
-    m.unit !== "count" || m.key.startsWith("aeo_") || Number.isInteger(s.value),
-    "Count must be integer",
-  );
+  requireThat(m.unit !== "count" || Number.isInteger(s.value), "Count must be integer");
+  requireThat(m.unit !== "share" || s.value <= 1, "Share must be between 0 and 1");
   requireThat(
     s.provisional === undefined || typeof s.provisional === "boolean",
     "Invalid provisional",

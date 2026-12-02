@@ -6,6 +6,7 @@ import { metric, requireThat, validSeries, vocabulary } from "../metrics/model";
 import { seriesSnapshots } from "../metrics/series";
 import { listSnapshots, pushSnapshots, seriesKey } from "../metrics/store";
 import { listPlans } from "../plans/store";
+import { buildOverview } from "../metrics/overview";
 import { requestErrorResponse } from "./plans";
 
 /**
@@ -13,6 +14,7 @@ import { requestErrorResponse } from "./plans";
  * to 40) and series reads. `dataops` series are derived on read.
  *
  *   GET  /api/metrics/vocabulary
+ *   GET  /api/metrics/overview[?weeks=26]   every adopted metric, see metrics/overview.ts
  *   GET  /api/metrics[?metricKey&scope&source&metricVersion&from&to]
  *   POST /api/metrics          one snapshot (+ replace, dryRun)
  *   POST /api/metrics/batch    { snapshots: [...], replace, dryRun }
@@ -31,6 +33,11 @@ export async function handleMetricsRoutes(
   if (parts.length > 1) return json(404, { error: "Not found" });
   try {
     if (id === "vocabulary" && method === "GET") return json(200, vocabulary);
+    if (id === "overview" && method === "GET") {
+      const weeks = q.weeks === undefined ? 26 : Number(q.weeks);
+      requireThat(Number.isInteger(weeks) && weeks >= 1 && weeks <= 104, "weeks must be an integer from 1 to 104");
+      return json(200, await buildOverview(c, { weeks }));
+    }
     if (method === "POST" && (!id || id === "batch")) {
       const b = parseJsonObjectEventOrEmpty(event);
       requireThat(b, "Invalid JSON");
