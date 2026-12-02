@@ -444,7 +444,7 @@ describe('portal API request telemetry', () => {
       ['/api/bookkeeping/invoices/abc', 'bookkeeping/invoices'],
       ['/api/bookkeeping/entry-fifteen', 'bookkeeping'],
       ['/api/finance/summary?year=2026', 'finance/summary'],
-      ['/api/marketing/plans/p1', 'marketing'],
+      ['/api/marketing/plans/p1', 'other'],
       ['/api/promotion', 'promotion'],
       ['/api/plans/p1', 'plans'],
       ['/api/metrics', 'metrics'],

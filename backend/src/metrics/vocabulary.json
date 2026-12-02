@@ -1,0 +1,117 @@
+{
+  "brandQueryRegex": "(?i)(datatalks|data ?talks|zoomcamp|zoom camp|alexey grigorev|grigorev|dtc academy)",
+  "brandDefinitionSince": "2026-11-25",
+  "metrics": [
+    {
+      "key": "gsc_nonbrand_clicks",
+      "unit": "count",
+      "sources": [
+        "gsc"
+      ],
+      "scopes": [
+        "site",
+        "prefix:",
+        "page:",
+        "queryset:"
+      ],
+      "period": "week",
+      "direction": "up",
+      "label": "Gsc nonbrand clicks",
+      "brandFilter": true
+    },
+    {
+      "key": "gsc_nonbrand_impressions",
+      "unit": "count",
+      "sources": [
+        "gsc"
+      ],
+      "scopes": [
+        "site",
+        "prefix:",
+        "page:",
+        "queryset:"
+      ],
+      "period": "week",
+      "direction": "up",
+      "label": "Gsc nonbrand impressions",
+      "brandFilter": true
+    },
+    {
+      "key": "gsc_avg_position",
+      "unit": "position",
+      "sources": [
+        "gsc"
+      ],
+      "scopes": [
+        "queryset:"
+      ],
+      "period": "week",
+      "direction": "down",
+      "label": "Gsc avg position",
+      "brandFilter": false
+    },
+    {
+      "key": "aeo_named",
+      "unit": "count",
+      "sources": [
+        "aeo-panel"
+      ],
+      "scopes": [
+        "engine:"
+      ],
+      "period": "week",
+      "direction": "up",
+      "label": "Aeo named",
+      "brandFilter": false
+    },
+    {
+      "key": "academy_visits",
+      "unit": "count",
+      "sources": [
+        "dataops"
+      ],
+      "scopes": [
+        "site",
+        "track:",
+        "page:",
+        "prefix:",
+        "utm_content:",
+        "utm_campaign:"
+      ],
+      "period": "week",
+      "direction": "up",
+      "label": "Academy visits",
+      "brandFilter": false
+    },
+    {
+      "key": "newsletter_clicks",
+      "unit": "count",
+      "sources": [
+        "dataops"
+      ],
+      "scopes": [
+        "site",
+        "issue:",
+        "card:"
+      ],
+      "period": "week",
+      "direction": "up",
+      "label": "Newsletter clicks",
+      "brandFilter": false
+    },
+    {
+      "key": "sponsor_inquiries",
+      "unit": "count",
+      "sources": [
+        "manual"
+      ],
+      "scopes": [
+        "site"
+      ],
+      "period": "week",
+      "direction": "up",
+      "label": "Sponsor inquiries",
+      "brandFilter": false
+    }
+  ]
+}

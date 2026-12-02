@@ -36,7 +36,7 @@ describe('view-open beacon', () => {
   beforeEach(() => resetViewTelemetryBudgetsForTest());
 
   it('accepts only view ids and route patterns, never concrete ids or paths', () => {
-    for (const route of ['/', '/tasks', '/sponsors/deals/:dealId', '/marketing/plans/:planId/goals/:goalRef', '/content/review']) {
+    for (const route of ['/', '/tasks', '/sponsors/deals/:dealId', '/plans/:planId/goals/:goalRef', '/content/review']) {
       assert.ok(isViewRoute(route), route);
     }
     for (const route of ['', 'tasks', '/Tasks', '/sponsors/deals/0b9d2c1e 6f43', '/a?x=1', '/a/b/c/d/e/f/g', '/docs/some.md', '//', `/${'a'.repeat(50)}`, 42]) {

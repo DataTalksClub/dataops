@@ -4,8 +4,6 @@ import { resolveInteractiveActor, workAdminForbidden } from '../identity/actor';
 import { TeamDirectory } from '../identity/directory';
 import { projectTask, projectTasks } from '../identity/projections';
 import { attachPrerequisites, normalizeDependsOn } from '../db/taskDependencies';
-import { listSteps as listMarketingSteps } from '../db/marketing';
-import { filterSteps as filterMarketingSteps } from '../marketing/service';
 import { attachSubjects, parseTaskSubject } from '../db/taskSubjects';
 import {
   matchesOwnerFilter,
@@ -611,9 +609,18 @@ export async function handleTaskRoutes(
       throw err;
     }
 
-    if (!date && !startDate && !endDate && !cardId && !cardIds && !status && !ownerFilter) {
+    // `subjectType` + `subjectId` select the Tasks about one record (a sponsor
+    // deal, a plan, ...). With no other source filter they read every status.
+    if ((params.subjectType === undefined) !== (params.subjectId === undefined)) {
+      return jsonResponse(400, { error: 'subjectType and subjectId must be given together' });
+    }
+    const subjectFilter = params.subjectType !== undefined
+      ? { type: String(params.subjectType), id: String(params.subjectId) }
+      : null;
+
+    if (!date && !startDate && !endDate && !cardId && !cardIds && !status && !ownerFilter && !subjectFilter) {
       return jsonResponse(400, {
-        error: 'At least one filter is required: owner, date, startDate+endDate, cardId, cardIds, or status',
+        error: 'At least one filter is required: owner, date, startDate+endDate, cardId, cardIds, status, or subjectType+subjectId',
       });
     }
 
@@ -627,6 +634,7 @@ export async function handleTaskRoutes(
         endDate,
         status,
         owner: ownerFilter,
+        subject: subjectFilter,
         requires: requiresFilter,
         blocked: blockedFilter,
         browser: browserFilter,
@@ -664,13 +672,9 @@ export async function handleTaskRoutes(
     }
 
     async function matchingListTasks(tasks: Task[]): Promise<{ tasks: Task[]; prereqsAttached: boolean }> {
-      const hasMarketingFilter = ['target_url', 'primary_keyword', 'done_criteria'].some((key) => params[key]);
-      const matchingSteps = hasMarketingFilter ? filterMarketingSteps(await listMarketingSteps(client), Object.fromEntries(['target_url', 'primary_keyword', 'done_criteria'].map(key => [key, params[key]]))) : null;
-      const marketingTaskIds = new Set(matchingSteps?.map((step) => step.taskId).filter(Boolean));
-      const marketingCardIds = new Set(matchingSteps?.map((step) => step.cardId).filter(Boolean));
       const cardIdSet = cardIds ? new Set(cardIds) : null;
       const visible = tasks.filter((task) => (
-        (!matchingSteps || marketingTaskIds.has(task.id) || marketingCardIds.has(task.cardId))
+        (!subjectFilter || (task.subject?.type === subjectFilter.type && task.subject?.id === subjectFilter.id))
         && (!date || task.date === date)
         && (!startDate || task.date >= startDate)
         && (!endDate || task.date <= endDate)
@@ -787,6 +791,12 @@ export async function handleTaskRoutes(
 
     if (status) {
       return await ownerListResponse(() => listTasksByStatus(client, status!));
+    }
+
+    if (subjectFilter && !ownerFilter) {
+      return await ownerListResponse(async () => (
+        await Promise.all(['todo', 'waiting', 'done', 'skipped'].map((value) => listTasksByStatus(client, value)))
+      ).flat());
     }
 
     if (ownerFilter) {

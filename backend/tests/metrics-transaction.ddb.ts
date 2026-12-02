@@ -15,7 +15,7 @@ import {
 // Never resolve a live table name or use ambient AWS credentials in a test.
 const endpoint = process.env.DYNAMODB_ENDPOINT || "";
 assert.match(endpoint, /^http:\/\/127\.0\.0\.1:\d+$/);
-process.env.DATAOPS_MARKETING_TABLE = `MarketingTransactionTest${process.pid}`;
+process.env.DATAOPS_MARKETING_TABLE = `MetricsTransactionTest${process.pid}`;
 const table = process.env.DATAOPS_MARKETING_TABLE;
 const raw = new DynamoDBClient({
   endpoint,
@@ -27,8 +27,8 @@ const client = DynamoDBDocumentClient.from(raw);
 test("real DynamoDB snapshot and latest-index transaction: identical concurrent retries and atomic cancellation", async () => {
   const { disableLocalTransactionEmulation } = await import("../src/db/client");
   disableLocalTransactionEmulation();
-  const { pushSnapshots, getMarketingRow, snapshotKey, seriesKey } =
-    await import("../src/db/marketing");
+  const { pushSnapshots, getMetricsRow, snapshotKey, seriesKey } =
+    await import("../src/metrics/store");
   await raw.send(
     new CreateTableCommand({
       TableName: table,
@@ -40,14 +40,6 @@ test("real DynamoDB snapshot and latest-index transaction: identical concurrent 
       AttributeDefinitions: [
         { AttributeName: "PK", AttributeType: "S" },
         { AttributeName: "SK", AttributeType: "S" },
-        { AttributeName: "stepId", AttributeType: "S" },
-      ],
-      GlobalSecondaryIndexes: [
-        {
-          IndexName: "GSI-StepId",
-          KeySchema: [{ AttributeName: "stepId", KeyType: "HASH" }],
-          Projection: { ProjectionType: "ALL" },
-        },
       ],
     }),
   );
@@ -57,9 +49,9 @@ test("real DynamoDB snapshot and latest-index transaction: identical concurrent 
       { TableName: table },
     );
     const s = {
-      metricKey: "bing_clicks",
+      metricKey: "gsc_nonbrand_clicks",
       scope: "site",
-      source: "manual",
+      source: "gsc",
       period: "2026-W48",
       value: 12,
       unit: "count",
@@ -77,7 +69,7 @@ test("real DynamoDB snapshot and latest-index transaction: identical concurrent 
       1,
     );
     assert.equal(
-      (await getMarketingRow(client, { PK: "METRICS", SK: seriesKey(s) }))
+      (await getMetricsRow(client, { PK: "METRICS", SK: seriesKey(s) }))
         ?.value,
       12,
     );
@@ -98,12 +90,12 @@ test("real DynamoDB snapshot and latest-index transaction: identical concurrent 
       (e: any) => e.name === "TransactionCanceledException",
     );
     assert.equal(
-      await getMarketingRow(client, snapshotKey(next)),
+      await getMetricsRow(client, snapshotKey(next)),
       undefined,
       "no snapshot commits when its latest-value index condition fails",
     );
     assert.equal(
-      (await getMarketingRow(client, { PK: "METRICS", SK: seriesKey(s) }))
+      (await getMetricsRow(client, { PK: "METRICS", SK: seriesKey(s) }))
         ?.value,
       12,
     );
