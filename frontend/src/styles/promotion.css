@@ -111,9 +111,14 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-unit__body,
-.promo-unit__meta {
+.promo-unit__meta,
+.promo-unit__notes {
   margin: var(--dk-space-1) 0 0;
   font-size: var(--dk-text-sm);
+}
+
+.promo-unit__notes {
+  white-space: pre-line;
 }
 
 .promo-unit--rejected .promo-unit__what {
