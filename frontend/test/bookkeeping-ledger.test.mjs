@@ -171,24 +171,49 @@ test("the table renders one compact row per transaction without changing stored 
   const markup = ledgerTableMarkup({ groups: groupByMonth(rows), hasEvidence: (id) => id === "a", vocab, selectedId: "b", e: escapeHtml });
   assert.equal((markup.match(/class="bk-row/g) || []).length, 4);
   assert.match(markup, /−\$100\.00/);
-  assert.match(markup, /−€86\.00/);
-  assert.match(markup, /\+€2,000\.00/);
+  assert.match(markup, /bk-col-eur bk-amount--negative"[^>]*>−€86\.00<\/td>/);
+  assert.match(markup, /bk-col-eur bk-amount--positive">\+€2,000\.00<\/td>/);
   assert.match(markup, /title="Original −\$100\.00"/, "hovering the EUR value reveals the original amount");
   assert.doesNotMatch(markup, /bk-col-original/, "the Original column is gone");
   assert.match(markup, /Net<\/th>\s*<th[^>]*class="[^"]*bk-col-vat[^"]*"[^>]*>VAT/, "VAT sits right after net");
   assert.match(markup, /<span class="bk-unconverted" title="No EUR value recorded yet/);
-  assert.match(markup, /bk-col-eur is-unconverted/);
+  assert.match(markup, /bk-col-eur bk-amount--negative"><span class="bk-unconverted"/);
   assert.match(markup, />−\$15\.00<\/span>/, "a row without EUR shows its original value highlighted");
   assert.match(markup, /<time datetime="2026-09-07">/, "the cash date is primary when transaction and paid dates differ");
   assert.equal((markup.match(/class="bk-date__paid"/g) || []).length, 0);
-  assert.match(markup, /class="bk-row is-uncategorised is-income"\s+data-tx="b" aria-selected="true"/);
+  assert.match(markup, /class="bk-row is-uncategorised"\s+data-tx="b" aria-selected="true"/);
   assert.match(markup, /<option value="Infrastructure" selected>/);
   assert.match(markup, /No invoice/);
   assert.match(markup, /Invoice<\/th>/);
-  assert.match(markup, /Money out <span class="dk-mono">€86\.00<\/span>/, "the month totals row closes the table with money out");
-  assert.match(markup, /Money in <span class="dk-mono">€2,000\.00<\/span>/);
+  assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€86\.00<\/span>/, "the month totals row closes the table with money out");
+  assert.match(markup, /Money in <span class="dk-mono bk-amount--positive">€2,000\.00<\/span>/);
   assert.doesNotMatch(markup, /Net total|Net <span/, "no net total, per the earlier rule");
   assert.equal(JSON.stringify(rows), before);
+});
+
+test("amounts use their displayed sign for refunds, bank rows and foreign currency fallback", () => {
+  const base = { transactionDate: "2026-09-10", entryType: "expense", currency: "EUR", counterparty: "Synthetic Vendor" };
+  const entries = [
+    { ...base, id: "refund", amount: "-25" },
+    { ...base, id: "bank", amount: "12", reconciliationOnly: true, bankKey: "bank-1",
+      description: "Synthetic transfer", reconciliationLabel: "Transfer", reconciliationState: "proof needed" },
+    { ...base, id: "foreign-refund", amount: "-18", currency: "USD" },
+    { ...base, id: "unavailable", amount: "", currency: "USD" },
+    { ...base, id: "zero", amount: "0" },
+  ];
+  const markup = ledgerTableMarkup({
+    groups: groupByMonth(entries),
+    financeMonthTotals: () => ({ moneyIn: 0, moneyOut: 0 }),
+    vocab: {},
+    e: escapeHtml,
+  });
+  assert.match(markup, /bk-col-eur bk-amount--positive">\+€25\.00<\/td>/, "a contra-expense refund is positive");
+  assert.match(markup, /Transfer · proof needed[\s\S]*?bk-col-eur bk-amount--negative">−€12\.00<\/td>/);
+  assert.match(markup, /bk-col-eur bk-amount--positive"><span[^>]*>\+\$18\.00<\/span>/);
+  assert.match(markup, /bk-col-eur"><span[^>]*>EUR\?<\/span>/);
+  assert.match(markup, /bk-col-eur">\+€0\.00<\/td>/);
+  assert.match(markup, /Money in <span class="dk-mono">€0\.00<\/span>/);
+  assert.match(markup, /Money out <span class="dk-mono">€0\.00<\/span>/);
 });
 
 test("allocated invoices replace the aggregate row while totals and payment drill-through remain singular", () => {
@@ -238,7 +263,7 @@ test("allocated invoices replace the aggregate row while totals and payment dril
   assert.equal((markup.match(/class="bk-row/g) || []).length, 3, "the main table shows only the three invoice rows");
   assert.match(markup, /class="bk-month__count dk-mono">3<\/span>/, "the visible row count follows expanded rows");
   assert.doesNotMatch(markup, /Synthetic Card Settlement/, "the opaque payment total is not a fourth monetary row");
-  assert.match(markup, /Money out <span class="dk-mono">€123\.00<\/span>/, "the month total still counts the payment once");
+  assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€123\.00<\/span>/, "the month total still counts the payment once");
   assert.match(markup, /Synthetic Compute GmbH[\s\S]*Dedicated cluster[\s\S]*−€100\.00/);
   assert.match(markup, /Synthetic Domain Ltd[\s\S]*Domain renewal[\s\S]*−€20\.00/);
   assert.match(markup, /Synthetic Mail BV[\s\S]*Email service[\s\S]*−€3\.00/);
@@ -259,6 +284,7 @@ test("allocated invoices replace the aggregate row while totals and payment dril
   assert.equal(childRows.length, 3);
   for (const row of childRows) {
     assert.equal((row.match(/<td class="bk-col-/g) || []).length, 8);
+    assert.match(row, /bk-col-eur bk-amount--negative">−€/);
     assert.ok(row.indexOf("bk-col-account") > row.indexOf("bk-col-flag"), "Account is the last allocation cell");
   }
   assert.match(markup, /aria-label="Open original payment for Synthetic Compute GmbH"/);
@@ -305,7 +331,7 @@ test("allocated invoice Net and VAT use each child's VAT rather than the payment
     { net: "−€3.00", vat: "—" },
   ]);
   assert.equal(payment.allocations[0].paidDate, "2026-09-30", "the stored invoice date remains untouched by projection");
-  assert.match(markup, /Money out <span class="dk-mono">€146\.00<\/span>/, "the original payment remains the sole month-total source");
+  assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€146\.00<\/span>/, "the original payment remains the sole month-total source");
 });
 
 test("classified owner, fee, and TK statement rows stay visible without becoming editable ledger records", () => {
@@ -410,13 +436,13 @@ test("the normal month ledger shows statement debits and credits with missing re
   assert.match(debitMarkup, /datetime="2026-07-12"/);
   assert.match(debitMarkup, /Example Supplies/);
   assert.match(debitMarkup, /Missing receipt or invoice/);
-  assert.match(debitMarkup, /−€72\.50/);
+  assert.match(debitMarkup, /bk-col-eur bk-amount--negative">−€72\.50<\/td>/);
   assert.match(debitMarkup, /data-view-bank-statement="source-statement"/);
   assert.match(debitMarkup, /Finom EUR — open statement/);
   assert.doesNotMatch(debitMarkup, /data-tx=|data-open-tx=|data-inline-field=|no invoice needed|proof needed/);
   assert.match(markup, /Marketplace payout/);
   assert.match(markup, /title="Original \+\$50\.00"/);
-  assert.match(markup, /\+€42\.30/);
+  assert.match(markup, /bk-col-eur bk-amount--positive" title="Original \+\$50\.00">\+€42\.30<\/td>/);
 });
 
 test("the VAT column shows document VAT, a zero rate, and reverse charge distinctly", () => {
@@ -637,7 +663,7 @@ test("monthly tax partition keeps consulting fees and allocation totals in the o
   assert.match(ordinaryMarkup, /Synthetic Compliance Advisor/);
   assert.doesNotMatch(ordinaryMarkup, /Synthetic Tax Office|Synthetic Refund Office|Synthetic Health Fund/);
   assert.equal((ordinaryMarkup.match(/bk-row--allocation-child/g) || []).length, 2);
-  assert.match(ordinaryMarkup, /Money out <span class="dk-mono">€80\.00<\/span>/);
+  assert.match(ordinaryMarkup, /Money out <span class="dk-mono bk-amount--negative">€80\.00<\/span>/);
 
   const taxMarkup = mandatoryPaymentsMarkup(financeEntries, month, escapeHtml);
   assert.equal((taxMarkup.match(/<tr>/g) || []).length, 4, "one row per classified exception plus the table header");
@@ -787,16 +813,16 @@ test("the month totals row shows the finance summary figures, not the visible-ro
   });
   const total = markup.match(/<tr class="bk-month__totals-row">[\s\S]*?<\/tr>/)[0];
   assert.match(total, /data-month-total="2026-10" data-finance-total/);
-  assert.match(total, /Money in <span class="dk-mono">€4,700\.00<\/span>/);
-  assert.match(total, /Money out <span class="dk-mono">€3,620\.94<\/span>/);
+  assert.match(total, /Money in <span class="dk-mono bk-amount--positive">€4,700\.00<\/span>/);
+  assert.match(total, /Money out <span class="dk-mono bk-amount--negative">€3,620\.94<\/span>/);
   assert.doesNotMatch(total, /€2,000\.00|€86\.00/, "row sums never leak into the finance-sourced totals row");
   assert.doesNotMatch(total, /\bNet\b/, "no net total in the month totals row");
 
   // Before the year summary loads, the row falls back to the visible-row sums.
   const fallback = ledgerTableMarkup({ groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml });
   assert.doesNotMatch(fallback, /data-finance-total/);
-  assert.match(fallback, /Money in <span class="dk-mono">€2,000\.00<\/span>/);
-  assert.match(fallback, /Money out <span class="dk-mono">€86\.00<\/span>/);
+  assert.match(fallback, /Money in <span class="dk-mono bk-amount--positive">€2,000\.00<\/span>/);
+  assert.match(fallback, /Money out <span class="dk-mono bk-amount--negative">€86\.00<\/span>/);
 
   // A single-month lens names the month in the period navigator, so the
   // in-table month group head stays out of every section.
@@ -901,6 +927,8 @@ test("pending invoice drafts render in their month with Pending review status an
   assert.match(markup, /data-pending-invoice="inv-pending-1"/);
   assert.match(markup, /data-open-invoice-review="inv-pending-1"/);
   assert.match(markup, /Pending review/);
+  assert.match(markup, /bk-col-eur bk-amount--negative">−€8\.57<\/td>/);
+  assert.doesNotMatch(markup, /dk-badge--warning/);
   assert.match(markup, /Contabo GmbH/);
   assert.match(markup, /data-view-document="invoice:inv-pending-1"/);
   assert.doesNotMatch(markup, /data-id="invoice-draft:inv-pending-1"/, "draft rows have no inline classification select");
@@ -973,9 +1001,9 @@ test("pending supplier credit shows a positive suspense amount and stays contra-
   assert.equal(eurValue(draft), null, "no EUR rate means no EUR value yet");
   assert.equal(originalValue(draft), 100, "suspense original shows positive");
   const markup = ledgerRowMarkup(draft, { vocab: {}, e: escapeHtml });
-  assert.match(markup, /\+\$100\.00/, "the pending row shows a positive USD suspense amount");
+  assert.match(markup, /bk-col-eur bk-amount--positive"><span[^>]*>\+\$100\.00<\/span>/,
+    "the pending supplier credit gets the positive palette even without a EUR conversion");
   assert.doesNotMatch(markup, /−\$/, "no negative suspense sign");
-  assert.doesNotMatch(markup, /is-income/, "a contra-expense row is not styled as income");
 });
 
 test("a draft credit note with absent subtype is still a positive refund from docType metadata", () => {
@@ -1155,7 +1183,7 @@ test("posted refunds stay out of money in/out totals, even when the refund excee
     [],
   );
   const markup = ledgerTableMarkup({ groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml });
-  assert.match(markup, /Money in <span class="dk-mono">€200\.00<\/span>/);
-  assert.match(markup, /Money out <span class="dk-mono">€50\.00<\/span>/);
+  assert.match(markup, /Money in <span class="dk-mono bk-amount--positive">€200\.00<\/span>/);
+  assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€50\.00<\/span>/);
   assert.doesNotMatch(markup, /€100\.00<\/span>.*Money|Money.*€100\.00.*refund/i);
 });

@@ -95,22 +95,23 @@ export function isSupplierCreditInvoice(invoice) {
 
 const sign = (entry) => (entryDirection(entry) === "income" || isSupplierCreditEntry(entry) ? 1 : -1);
 
-// Signed EUR value: the amount itself for EUR records, the recorded
-// conversion otherwise; null when a foreign amount has no EUR value yet.
-export function eurValue(entry) {
-  const currency = String(entry?.currency || "EUR").toUpperCase();
-  const raw = currency === "EUR" ? entry?.amount : entry?.amountEur;
+function signedValue(entry, raw) {
   if (raw === null || raw === undefined || String(raw).trim() === "") return null;
   const value = Number(raw);
   return Number.isFinite(value) ? sign(entry) * value : null;
 }
 
+// Signed EUR value: the amount itself for EUR records, the recorded
+// conversion otherwise; null when a foreign amount has no EUR value yet.
+export function eurValue(entry) {
+  const currency = String(entry?.currency || "EUR").toUpperCase();
+  return signedValue(entry, currency === "EUR" ? entry?.amount : entry?.amountEur);
+}
+
 // Signed original-currency value, only for non-EUR records.
 export function originalValue(entry) {
   const currency = String(entry?.currency || "EUR").toUpperCase();
-  if (currency === "EUR") return null;
-  const value = Number(entry?.amount);
-  return Number.isFinite(value) ? sign(entry) * value : null;
+  return currency === "EUR" ? null : signedValue(entry, entry?.amount);
 }
 
 // Signed net EUR value: the gross amount minus VAT, in the transaction's
@@ -534,6 +535,20 @@ function signedAmount(value, currency) {
   return value < 0 ? `−${text}` : `+${text}`;
 }
 
+function amountClass(value) {
+  if (!Number.isFinite(value) || value === 0) return "";
+  return value > 0 ? " bk-amount--positive" : " bk-amount--negative";
+}
+
+function ledgerAmountCellMarkup(entry, eur, missingTitle, e) {
+  const original = originalValue(entry);
+  const originalText = signedAmount(original, entry.currency);
+  const originalTitle = eur !== null && originalText ? ` title="Original ${e(originalText)}"` : "";
+  return html`<td class="bk-col-money bk-col-eur${amountClass(eur ?? original)}"${originalTitle}>${eur === null
+    ? html`<span class="bk-unconverted" title="${e(missingTitle)}">${e(originalText || "EUR?")}</span>`
+    : e(signedAmount(eur, "EUR"))}</td>`;
+}
+
 export function vatPresentation(entry) {
   if (!entry) return "";
   const eurVat = entry.vatEur !== null && entry.vatEur !== undefined && String(entry.vatEur).trim() !== ""
@@ -630,11 +645,7 @@ function sponsorDealLink(entry, counterparty, e) {
 
 export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, vocab, selectedId, financeEntry, statementLinks = new Map(), e }) {
   const isDraft = Boolean(entry.pendingInvoiceDraft);
-  const direction = entryDirection(entry);
   const net = netValue(entry, financeEntry);
-  const original = originalValue(entry);
-  const originalText = original === null ? "" : signedAmount(original, entry.currency);
-  const missingEur = net === null;
   const flagged = !isDraft && needsCategory(entry);
   const presentation = bookkeepingVendorPresentation(entry);
   const counterparty = String(entry.counterparty || "").trim() || presentation.canonicalCounterparty;
@@ -648,7 +659,7 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
   const accountDoc = statementLinks instanceof Map ? statementLinks.get(String(entry.id || "")) : null;
   const dealLink = sponsorDealLink(entry, counterparty, e);
   const draftStatus = isDraft
-    ? html`<span class="dk-badge dk-badge--warning bk-draft-status"
+    ? html`<span class="dk-badge bk-draft-status"
         title="Unverified invoice draft — click to open invoice review">${icon.pending}<span>Pending review</span></span>`
     : "";
   const whoAnchor = isDraft
@@ -661,13 +672,11 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
   const whoCell = dealLink || draftStatus
     ? html`<div class="bk-who-cell">${whoAnchor}${draftStatus}${dealLink}</div>`
     : whoAnchor;
-  return html`<tr class="bk-row${isDraft ? " bk-row--pending-draft" : ""}${flagged ? " is-uncategorised" : ""}${direction === "income" ? " is-income" : ""}"
+  return html`<tr class="bk-row${isDraft ? " bk-row--pending-draft" : ""}${flagged ? " is-uncategorised" : ""}"
       ${isDraft ? `data-pending-invoice="${e(entry.invoiceDraftId)}"` : `data-tx="${e(entry.id)}"`}${!isDraft && entry.id === selectedId ? ' aria-selected="true"' : ""}>
       <td class="bk-col-date">${dateCell(entry, e)}</td>
       <td class="bk-col-who">${whoCell}</td>
-      <td class="bk-col-money bk-col-eur${missingEur ? " is-unconverted" : ""}"${!missingEur && originalText ? ` title="Original ${e(originalText)}"` : ""}>${missingEur
-        ? html`<span class="bk-unconverted" title="No EUR value recorded yet — convert it before the report">${e(originalText || "EUR?")}</span>`
-        : e(signedAmount(net, "EUR"))}</td>
+      ${ledgerAmountCellMarkup(entry, net, "No EUR value recorded yet — convert it before the report", e)}
       <td class="bk-col-vat"${vat ? ` title="${e(vatTitle(isDraft ? entry : financeEntry, vat))}"` : ""}>${e(vat || "—")}</td>
       ${CLASSIFICATION_FIELDS.map(({ field, label }) => isDraft
         ? html`<td class="bk-col-class bk-col-${field}">${e(entry[field] || "—")}</td>`
@@ -681,15 +690,14 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
 }
 
 function bankOnlyRowMarkup(entry, e) {
-  const direction = entryDirection(entry);
   const eur = eurValue(entry);
   const original = originalValue(entry);
-  const originalText = original === null ? "" : signedAmount(original, entry.currency);
-  const missingEur = eur === null;
+  const originalText = signedAmount(original, entry.currency);
   const status = entry.missingReceipt ? MISSING_RECEIPT_LABEL : `${entry.reconciliationLabel} · ${entry.reconciliationState}`;
   const description = entry.description;
-  const statementText = entry.statementCurrency && entry.statementCurrency !== "EUR"
-    ? signedAmount(sign(entry) * entry.statementAmount, entry.statementCurrency) : "";
+  const statementValue = entry.statementCurrency && entry.statementCurrency !== "EUR"
+    ? signedValue(entry, entry.statementAmount) : null;
+  const statementText = signedAmount(statementValue, entry.statementCurrency);
   const shownAmount = eur === null ? statementText || originalText : signedAmount(eur, "EUR");
   const moneyTitle = [
     originalText && (eur !== null || statementText) ? `Original ${originalText}` : "",
@@ -699,7 +707,7 @@ function bankOnlyRowMarkup(entry, e) {
   // columns; the generated middle caption is redundant. Proof-needed hints stay
   // actionable, as do other confirmed statement kinds.
   const hideStatus = entry.reconciliationLabel === "Bank fee" && entry.reconciliationState === "confirmed";
-  return html`<tr class="bk-row bk-row--statement-only${direction === "income" ? " is-income" : ""}" data-bank-only="${e(entry.bankKey)}">
+  return html`<tr class="bk-row bk-row--statement-only" data-bank-only="${e(entry.bankKey)}">
       <td class="bk-col-date">${dateCell(entry, e)}</td>
       <td class="bk-col-who">
         <span class="bk-who">
@@ -708,7 +716,7 @@ function bankOnlyRowMarkup(entry, e) {
           ${hideStatus ? "" : html`<span class="bk-who__what bk-statement-status">${e(status)}</span>`}
         </span>
       </td>
-      <td class="bk-col-money bk-col-eur${missingEur ? " is-unconverted" : ""}"${moneyTitle ? ` title="${e(moneyTitle)}"` : ""}>${missingEur
+      <td class="bk-col-money bk-col-eur${amountClass(eur ?? statementValue ?? original)}"${moneyTitle ? ` title="${e(moneyTitle)}"` : ""}>${eur === null
         ? html`<span class="bk-unconverted" title="${e(moneyTitle || "No EUR value recorded for this statement row")}">${e(shownAmount || "EUR?")}</span>`
         : e(shownAmount)}</td>
       <td class="bk-col-vat">—</td>
@@ -739,8 +747,6 @@ function allocationChildMarkup(entry, allocation, { getAllocationDocument = () =
     entryType: entry.entryType,
   };
   const net = netValue(child, { vatEur });
-  const original = originalValue(child);
-  const originalText = original === null ? "" : signedAmount(original, child.currency);
   const vat = vatPresentation(child);
   const document = getAllocationDocument(entry, allocation);
   const accountName = resolveAccountName(entry, statementLinks);
@@ -756,9 +762,7 @@ function allocationChildMarkup(entry, allocation, { getAllocationDocument = () =
   return html`<tr class="bk-row bk-row--allocation-child" data-allocation-parent="${e(entry.id)}" data-allocation-document="${e(allocation.documentId || "")}">
       <td class="bk-col-date">${dateCell(child, e)}</td>
       <td class="bk-col-who">${dealLink ? html`<div class="bk-who-cell">${paymentLink}${dealLink}</div>` : paymentLink}</td>
-      <td class="bk-col-money bk-col-eur${net === null ? " is-unconverted" : ""}"${net !== null && originalText ? ` title="Original ${e(originalText)}"` : ""}>${net === null
-        ? html`<span class="bk-unconverted" title="No EUR value recorded for this invoice allocation">${e(originalText || "EUR?")}</span>`
-        : e(signedAmount(net, "EUR"))}</td>
+      ${ledgerAmountCellMarkup(child, net, "No EUR value recorded for this invoice allocation", e)}
       <td class="bk-col-vat"${vat ? ` title="${e(vatTitle(child, vat))}"` : ""}>${e(vat || "—")}</td>
       ${CLASSIFICATION_FIELDS.map(({ field }) => html`<td class="bk-col-class bk-col-${field}">${e(allocation[field] || "")}</td>`).join("")}
       <td class="bk-col-flag">${pdfAction}</td>
@@ -790,14 +794,16 @@ const COLUMN_COUNT = 8;
 export function monthTotalsRowMarkup(group, financeTotals, e) {
   const moneyIn = Number(financeTotals?.moneyIn ?? group.moneyIn);
   const moneyOut = Math.abs(Number(financeTotals?.moneyOut ?? group.moneyOut));
+  const moneyInText = formatAmount(Number.isFinite(moneyIn) ? moneyIn : null, "EUR");
+  const moneyOutText = formatAmount(Number.isFinite(moneyOut) ? moneyOut : null, "EUR");
   return html`<tr class="bk-month__totals-row">
       <th colspan="${COLUMN_COUNT}" scope="rowgroup" data-month-total="${e(group.month)}"${financeTotals ? " data-finance-total" : ""}>
         <span class="bk-month__totals-inner">
           <span class="bk-month__totals-label">Total</span>
           <span class="bk-month__totals-figures">
-            <span class="bk-month__totals-figure">Money in <span class="dk-mono">${e(formatAmount(moneyIn, "EUR"))}</span></span>
-            <span class="bk-month__totals-figure">Money out <span class="dk-mono">${e(formatAmount(moneyOut, "EUR"))}</span></span>
-            ${group.unconverted ? html`<span class="bk-total is-missing">${group.unconverted} without EUR</span>` : ""}
+            <span class="bk-month__totals-figure">Money in <span class="dk-mono${amountClass(moneyIn)}">${e(moneyInText)}</span></span>
+            <span class="bk-month__totals-figure">Money out <span class="dk-mono${amountClass(-moneyOut)}">${e(moneyOutText)}</span></span>
+            ${group.unconverted ? html`<span>${group.unconverted} without EUR</span>` : ""}
           </span>
         </span>
       </th>
