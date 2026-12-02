@@ -103,6 +103,17 @@ describe("headline tiles", () => {
     assert.match(markup, /Google AI Overview<\/span>\s*<span class="mtr-tile__engine-value">3%<span class="mtr-trend mtr-trend--bad"/);
   });
 
+  test("a headline group with no data names its feed once, not one series' command", () => {
+    const overview = overviewFixture();
+    for (const m of overview.areas.flatMap((a) => a.metrics).filter((m) => m.group === "aeo-named")) {
+      Object.assign(m, { status: "no-data", latest: null, series: [], statusReason: "No data yet. Push by hand: dataops metrics push --metric aeo_named" });
+    }
+    const markup = headlineTilesMarkup(overview);
+    const tile = markup.slice(markup.indexOf('data-mtr-tile="aeo-named"'));
+    assert.match(tile, /mtr-tile__none">No data[\s\S]*Feed missing: bots-management AI visibility cron. The fix is in the charts below./);
+    assert.doesNotMatch(tile.slice(0, tile.indexOf("</div>")), /mtr-command/);
+  });
+
   test("a headline with no data says the feed is missing", () => {
     const markup = headlineTilesMarkup(overviewFixture());
     assert.match(markup, /Google clicks, non-brand<\/span>\s*<span class="mtr-tile__none">No data/);

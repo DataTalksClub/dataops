@@ -81,8 +81,11 @@ function groupTile(metrics, overview) {
   const allEmpty = metrics.every((m) => m.status === "no-data" || !m.latest);
   return html`<div class="dk-stat mtr-tile" data-mtr-tile="${escapeHtml(metrics[0].group)}">
     <span class="dk-stat__label">AI answers name us</span>
-    ${allEmpty ? feedNoticeMarkup(metrics[0]) : html`<ul class="mtr-tile__engines">${rows}</ul>`}
-    <span class="mtr-tile__meta">Academy panel, non-brand prompts</span>
+    ${allEmpty
+      ? html`<span class="mtr-tile__none">No data</span>
+        <span class="mtr-tile__meta">Feed missing: ${escapeHtml(metrics[0].feed?.owner || "no feed")}. The fix is in the charts below.</span>`
+      : html`<ul class="mtr-tile__engines">${rows}</ul>
+        <span class="mtr-tile__meta">Academy panel, non-brand prompts</span>`}
   </div>`;
 }
 
