@@ -258,7 +258,14 @@ export function createAgendaView(documentRef, options = {}) {
     line.append(el(documentRef, "span", "promo-row__campaign", occasion?.title || ""));
     const status = el(documentRef, "span", "promo-row__status");
     status.append(createBadge(documentRef, STATUS_SHORT[unit.status] || unit.status, STATUS_TONE[unit.status]));
-    if (unit.blockedBy) status.append(createBadge(documentRef, `Blocked: ${unit.blockedBy}`, "warning"));
+    if (unit.blockedBy) {
+      // The row says the post is blocked; the reason is a sentence, so it
+      // stays in the tooltip (and on the open card) to keep the columns even.
+      const blocked = createBadge(documentRef, "Blocked", "warning");
+      blocked.setAttribute("title", `Blocked: ${unit.blockedBy}`);
+      blocked.append(el(documentRef, "span", "dk-visually-hidden", `: ${unit.blockedBy}`));
+      status.append(blocked);
+    }
     line.append(status);
     wrap.append(line);
     if (open && renderUnitCard) {
