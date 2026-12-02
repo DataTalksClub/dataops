@@ -318,10 +318,9 @@ body[data-workspace-view="promotion"] .document-list {
   min-height: var(--dk-size-touch);
 }
 
-/* A unit opened from its own link: ring it so the eye lands on it. */
+/* A unit opened from its own link: tint it so the eye lands on it. */
 .promo-linked {
-  outline: 2px solid var(--dk-focus-ring, currentColor);
-  outline-offset: 2px;
+  background: var(--dk-info-bg);
   scroll-margin-top: var(--dk-space-4);
 }
 
