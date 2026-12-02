@@ -3,9 +3,11 @@
  * that resembles where it will be published (an X post, a LinkedIn post, an
  * email, a chat message), so the owner can judge it in context.
  *
- * Invariant: the returned element contains exactly one `.promo-unit__copy`
- * whose textContent equals `unit.body`. Links, placeholder marks and the
- * LinkedIn fold marker only wrap or sit between text; they never add text.
+ * A set for X and LinkedIn carries both variants in one body, each under a
+ * bare heading ("LinkedIn", "X", "X thread 1"). The social preview splits the
+ * body on those headings so each tab shows only its platform's outgoing text;
+ * single-platform previews show the whole body. Links, placeholder marks and
+ * the LinkedIn fold marker only wrap or sit between text; they never add text.
  * Body text is only ever inserted as text nodes, never as HTML.
  */
 
@@ -122,6 +124,55 @@ export function linkedInFoldIndex(body) {
   }
   const code = text.charCodeAt(LINKEDIN_FOLD_CHARS - 1);
   return code >= 0xd800 && code <= 0xdbff ? LINKEDIN_FOLD_CHARS - 1 : LINKEDIN_FOLD_CHARS;
+}
+
+// A social body carries both variants in one text, each under a bare heading
+// ("LinkedIn", "X", "X thread 1", "Twitter:"). The heading is not the copy.
+const VARIANT_HEADING = /^(?:linkedin|x|twitter)(?:\s+(?:thread|post))?(?:\s+\d+)?\s*:?$/i;
+
+function platformOfHeading(line) {
+  if (/^linkedin/i.test(line)) return "linkedin";
+  if (/^(?:x|twitter)/i.test(line)) return "x";
+  return null;
+}
+
+/**
+ * Split a social body into per-platform outgoing text.
+ * → { x, linkedin, hasVariants }
+ * When both headings are present each side holds only its platform's text
+ * (headings stripped, surrounding blank lines trimmed). Otherwise both sides
+ * are the whole body and hasVariants is false.
+ */
+export function splitSocialBody(body) {
+  const text = String(body ?? "");
+  const lines = text.split("\n");
+  const sections = [];
+  let current = null;
+  for (const line of lines) {
+    const platform = VARIANT_HEADING.test(line.trim()) ? platformOfHeading(line.trim()) : null;
+    if (platform) {
+      current = { platform, lines: [] };
+      sections.push(current);
+      continue;
+    }
+    if (!current) {
+      current = { platform: null, lines: [] };
+      sections.push(current);
+    }
+    current.lines.push(line);
+  }
+  const byPlatform = {};
+  for (const section of sections) {
+    const content = section.lines.join("\n").trim();
+    if (!section.platform) continue;
+    byPlatform[section.platform] = byPlatform[section.platform]
+      ? `${byPlatform[section.platform]}\n\n${content}`.trim()
+      : content;
+  }
+  if (byPlatform.x && byPlatform.linkedin) {
+    return { x: byPlatform.x, linkedin: byPlatform.linkedin, hasVariants: true };
+  }
+  return { x: text, linkedin: text, hasVariants: false };
 }
 
 function shortDate(iso) {
@@ -274,8 +325,13 @@ function socialPreview(documentRef, root, unit, channelId) {
   const panes = el(documentRef, "div", "promo-preview__panes");
   const xPane = el(documentRef, "div", "promo-preview__pane promo-preview__pane--x");
   const linkedInPane = el(documentRef, "div", "promo-preview__pane promo-preview__pane--linkedin");
-  xPane.append(xPost(documentRef, unit, channelId, { isCopy: true }));
-  linkedInPane.append(linkedInPost(documentRef, unit, channelId, { isCopy: false }));
+  // A social body holds both variants under bare headings. Each tab shows
+  // only its platform's outgoing text, so Alexey judges what will go out.
+  const split = splitSocialBody(unit?.body);
+  const xUnit = { ...unit, body: split.x };
+  const linkedInUnit = { ...unit, body: split.linkedin };
+  xPane.append(xPost(documentRef, xUnit, channelId, { isCopy: true }));
+  linkedInPane.append(linkedInPost(documentRef, linkedInUnit, channelId, { isCopy: true }));
   panes.append(xPane, linkedInPane);
 
   const buttons = [

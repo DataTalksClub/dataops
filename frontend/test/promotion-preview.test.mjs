@@ -4,6 +4,7 @@ import {
   channelPreviewKind,
   createPostPreview,
   linkedInFoldIndex,
+  splitSocialBody,
   tokenizeBody,
   xCharacterCount,
 } from "../src/surfaces/promotion-preview.js";
@@ -106,16 +107,45 @@ test("channelPreviewKind maps every promo channel and falls back to plain", () =
   assert.equal(channelPreviewKind(undefined), "plain");
 });
 
-test("every kind keeps exactly one .promo-unit__copy whose text equals the body", () => {
+test("every kind keeps its copy text; social splits per-platform variants", () => {
   for (const [channelId, kind] of Object.entries(CHANNELS)) {
     const preview = createPostPreview(doc, unit(), { channelId, channelLabel: channelId });
     const classes = preview.className.split(/\s+/);
     assert.ok(classes.includes("promo-preview"), channelId);
     assert.ok(classes.includes(`promo-preview--${kind}`), channelId);
     const copies = preview.querySelectorAll(".promo-unit__copy");
+    if (kind === "social") {
+      // One copy per platform tab; a body without variant headings shows the
+      // whole body in both tabs.
+      assert.equal(copies.length, 2, `${channelId} renders one copy per platform`);
+      assert.equal(copies[0].textContent, BODY, `${channelId} X copy is the body`);
+      assert.equal(copies[1].textContent, BODY, `${channelId} LinkedIn copy is the body`);
+      continue;
+    }
     assert.equal(copies.length, 1, `${channelId} renders one copy element`);
     assert.equal(copies[0].textContent, BODY, `${channelId} copy text is the body`);
   }
+});
+
+test("social preview splits X and LinkedIn variants so each tab shows its outgoing text", () => {
+  const body = ["LinkedIn", "LinkedIn-only line with https://example.com/a", "", "X", "X-only line"].join("\n");
+  const split = splitSocialBody(body);
+  assert.equal(split.hasVariants, true);
+  assert.equal(split.linkedin, "LinkedIn-only line with https://example.com/a");
+  assert.equal(split.x, "X-only line");
+
+  const preview = createPostPreview(doc, unit(body), { channelId: "alexey-social", channelLabel: "Typefully set" });
+  const copies = preview.querySelectorAll(".promo-unit__copy");
+  assert.equal(copies.length, 2);
+  assert.equal(copies[0].textContent, "X-only line");
+  assert.equal(copies[1].textContent, "LinkedIn-only line with https://example.com/a");
+  // The X counter counts only X's outgoing text, not the combined draft.
+  assert.equal(preview.querySelector(".promo-preview__counter").textContent, `${"X-only line".length} / 280`);
+
+  const plain = splitSocialBody(BODY);
+  assert.equal(plain.hasVariants, false);
+  assert.equal(plain.x, BODY);
+  assert.equal(plain.linkedin, BODY);
 });
 
 test("tokens reproduce the body and wrap URLs and placeholders", () => {
@@ -209,7 +239,7 @@ test("social preview renders X and LinkedIn panes with a toggle that switches by
   assert.ok(preview.querySelector(".promo-preview__pane--x .promo-preview__post--x") || preview.querySelector(".promo-preview__post--x"));
   assert.ok(preview.querySelector(".promo-preview__post--linkedin"));
   assert.equal(preview.querySelectorAll(".promo-preview__text").length, 2);
-  assert.equal(preview.querySelectorAll(".promo-unit__copy").length, 1);
+  assert.equal(preview.querySelectorAll(".promo-unit__copy").length, 2);
   assert.ok(preview.className.includes("promo-preview--show-x"));
 
   const [xButton, linkedInButton] = preview.querySelectorAll("button");
