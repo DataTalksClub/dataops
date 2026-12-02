@@ -90,6 +90,7 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-unit__rail {
+  position: relative;
   gap: var(--dk-space-4);
   padding-top: var(--dk-space-5);
   border-top: 1px solid var(--dk-border-default);
@@ -250,16 +251,24 @@ body[data-workspace-view="promotion"] .document-list {
   border-top: 0;
 }
 
+/* The overflow menu sits in the rail's top corner, level with the status,
+   so it is next to the actions it extends instead of alone under the card. */
 .promo-unit__more {
-  position: relative;
-  align-self: flex-end;
-  margin-top: auto;
+  position: absolute;
+  top: var(--dk-space-4);
+  right: 0;
+}
+
+@container promo-unit (min-width: 840px) {
+  .promo-unit__more {
+    top: calc(-1 * var(--dk-space-1));
+  }
 }
 
 .promo-unit__more-menu {
   position: absolute;
   right: 0;
-  bottom: calc(100% + var(--dk-space-1));
+  top: calc(100% + var(--dk-space-1));
   z-index: 20;
   width: max-content;
   min-width: 160px;
