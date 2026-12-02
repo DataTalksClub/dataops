@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -113,5 +114,23 @@ describe("dakit adoption contract", () => {
       styles,
       /--attention-waiting:\s*var\(--dk-text-faint\)/,
     );
+  });
+
+  test("the vendored dakit files match lock while notification UI stays removed", () => {
+    const output = execFileSync(
+      process.execPath,
+      ["frontend/src/dakit/sync.mjs", "--check", "--dest", "frontend/src/dakit"],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+    assert.match(output, /files match lock/);
+
+    const html = read("frontend/index.html");
+    for (const retired of ["work-bell-button", "work-bell-panel", "dk-notif-trigger", "dk-notif-panel"]) {
+      assert.equal(
+        html.includes(retired),
+        false,
+        `frontend/index.html must not restore retired notification markup (${retired})`,
+      );
+    }
   });
 });
