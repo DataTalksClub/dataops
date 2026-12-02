@@ -112,13 +112,14 @@
   vertical-align: middle;
   white-space: nowrap;
 }
+.bk-month { --dk-focus-ring: var(--dk-text-muted); }
 .bk-row { cursor: pointer; }
+.bk-row--pending-draft td { background: var(--dk-bg-muted); }
+.bk-row[aria-selected="true"] td {
+  border-bottom-color: var(--dk-border-strong);
+  background: var(--dk-bg-muted);
+}
 .bk-row:hover td { background: var(--dk-bg-hover); }
-.bk-row[aria-selected="true"] td { background: var(--dk-accent-soft); }
-/* Uncategorised rows carry a warning tint; the colour is never the only
-   signal, the blank Type/Category cells say the same. */
-.bk-row.is-uncategorised td { background: var(--dk-warning-bg); }
-.bk-row.is-uncategorised:hover td { background: var(--dk-bg-hover); }
 
 .bk-month__head th {
   position: sticky;
@@ -133,7 +134,6 @@
 }
 .bk-month__title { color: var(--dk-text-heading); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-semibold); }
 .bk-month__count { margin-left: var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-xs); font-weight: var(--dk-weight-regular); }
-.bk-total.is-missing { color: var(--dk-warning-text); }
 
 /* One totals row closes each month: the Finance overview's money in and
    money out for that month (no net), so the table bottom matches /finance.
@@ -198,28 +198,26 @@ tr.bk-month__totals-row > th {
   padding: 0 var(--dk-space-2);
   border: 1px solid var(--dk-border-default);
   border-radius: var(--dk-radius-full);
-  color: var(--dk-text-link);
+  color: var(--dk-text-primary);
   font-size: var(--dk-text-xs);
   font-weight: var(--dk-weight-medium);
   line-height: 1.4;
   text-decoration: none;
   white-space: nowrap;
 }
-.bk-who__deal:hover { background: var(--dk-accent-soft); color: var(--dk-text-link-hover); text-decoration: none; }
+.bk-who__deal:hover { background: var(--dk-bg-surface); text-decoration: underline; }
 .bk-who__deal:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 1px; }
-.bk-draft-status { flex: none; display: inline-flex; align-items: center; gap: var(--dk-space-1); white-space: nowrap; }
+.bk-draft-status { flex: none; border-color: var(--dk-border-default); color: var(--dk-text-muted); }
 .bk-draft-status svg { width: 12px; height: 12px; flex: none; }
-.bk-row--pending-draft td { background: var(--dk-bg-muted); }
-.bk-row--pending-draft:hover td { background: var(--dk-bg-hover); }
 .bk-col-money { width: 7.5em; overflow: hidden; font-variant-numeric: tabular-nums; text-align: right; }
 .bk-table th.bk-col-money { text-align: right; }
 /* VAT can squeeze: the amount keeps an ellipsis instead of forcing the table
    past the viewport on narrow or zoomed screens. */
-.bk-col-vat { min-width: 4em; max-width: 8em; overflow: hidden; color: var(--dk-text-muted); font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
-.bk-col-eur.is-unconverted { color: var(--dk-warning-text); }
+.bk-table td.bk-col-vat { min-width: 4em; max-width: 8em; overflow: hidden; color: var(--dk-text-muted); font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
 .bk-unconverted { font-weight: var(--dk-weight-semibold); }
-.bk-col-eur { color: var(--dk-text-heading); }
-.is-income .bk-col-eur { color: var(--dk-success-text); }
+.bk-table .bk-amount--positive { color: var(--dk-success-text); }
+/* The stronger danger token keeps small amounts readable on hovered rows in dark mode. */
+.bk-table .bk-amount--negative { color: var(--dk-danger-hover); }
 .bk-col-account { color: var(--dk-text-muted); }
 /* Invoice and account actions are compact icons; the full names they carry
    (filename, account, statement period) live in the tooltip. */
@@ -236,11 +234,6 @@ tr.bk-month__totals-row > th {
 }
 .bookkeeping-surface .bk-col-subtype .bk-inline-select { width: 8.5em; }
 .bookkeeping-surface .bk-col-category .bk-inline-select { width: 10.5em; }
-.bk-flag { display: inline-flex; color: var(--dk-text-faint); }
-.bk-flag svg { width: 14px; height: 14px; }
-.bk-no-invoice { color: var(--dk-text-muted); font-size: var(--dk-text-xs); white-space: nowrap; }
-.bk-invoice-icon { display: inline-flex; color: var(--dk-accent-default); }
-.bk-invoice-icon svg { width: 14px; height: 14px; }
 
 .bk-period-vat { padding: var(--dk-space-4) var(--dk-space-3); border-top: 1px solid var(--dk-border-default); }
 .bk-period-vat h2 { margin: 0 0 var(--dk-space-2); color: var(--dk-text-heading); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-semibold); }
@@ -499,14 +492,9 @@ tr.bk-month__totals-row > th {
 .bk-cell-icon svg { width: 16px; height: 16px; flex: none; }
 button.bk-cell-icon,
 a.bk-cell-icon { cursor: pointer; }
-button.bk-cell-icon:hover,
-a.bk-cell-icon:hover { background: var(--dk-bg-hover); color: var(--dk-text-primary); }
+.bookkeeping-surface .bk-table :is(button, a).bk-cell-icon:hover { background: var(--dk-bg-surface); color: var(--dk-text-primary); }
 button.bk-cell-icon:focus-visible,
 a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 1px; }
-.bk-cell-icon--invoice { color: var(--dk-accent-default); }
-.bk-cell-icon--missing { color: var(--dk-warning-text); opacity: 0.75; }
-.bk-cell-icon--quiet,
-.bk-cell-icon--empty { color: var(--dk-text-faint); }
 .bk-cell-icon__count {
   position: absolute;
   top: -2px;
@@ -515,8 +503,8 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
   height: 14px;
   padding: 0 var(--dk-space-1);
   border-radius: 7px;
-  background: var(--dk-accent-default);
-  color: var(--dk-text-on-accent, var(--dk-bg-surface));
+  background: var(--dk-bg-raised);
+  color: var(--dk-text-primary);
   font-size: var(--dk-text-xs);
   font-weight: var(--dk-weight-semibold);
   line-height: 14px;
