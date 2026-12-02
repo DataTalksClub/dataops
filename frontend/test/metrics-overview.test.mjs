@@ -315,17 +315,34 @@ describe("search and AI visibility", () => {
 });
 
 describe("feeds table", () => {
-  test("lists every series and both tables with feed kind, owner, last value and status", () => {
+  test("lists every series and both tables with who feeds it, last value and status", () => {
     const overview = overviewFixture();
     const markup = overviewMarkup(overview);
     const feeds = markup.slice(markup.indexOf('id="mtr-feeds"'));
     const all = overview.areas.flatMap((a) => a.metrics);
     assert.equal((feeds.match(/data-mtr-feed=/g) || []).length, all.length + 2);
-    assert.match(feeds, /Google clicks, non-brand<\/td>\s*<td data-label="Feed">push<\/td>[\s\S]*?never<\/td>\s*<td data-label="Status"><span class="dk-badge ">missing/);
-    assert.match(feeds, /Academy landing visits<\/td>\s*<td data-label="Feed">derived[\s\S]*?2026-W48 <span class="mkt-muted">· 1,388[\s\S]*?dk-badge--success">ok/);
+    assert.match(feeds, /Google clicks, non-brand<\/td>\s*<td data-label="Fed by">bots-management Search Console cron[\s\S]*?never<\/td>\s*<td data-label="Status"><span class="dk-badge ">missing/);
+    assert.match(feeds, /Academy landing visits<\/td>\s*<td data-label="Fed by">DataOps[\s\S]*?2026-W48 <span class="mkt-muted">· 1,388[\s\S]*?dk-badge--success">ok/);
     assert.match(feeds, /DE Zoomcamp non-brand clicks[\s\S]*?2026-W45[\s\S]*?dk-badge--warning">stale/);
     assert.match(feeds, /Named in AI answers<\/td>[\s\S]*?2026-W48<\/td>/);
     assert.match(feeds, /Watched Google queries<\/td>[\s\S]*?never/);
+  });
+
+  test("missing feeds lead, then stale, then ok", () => {
+    const markup = overviewMarkup(overviewFixture());
+    const statuses = [...markup.matchAll(/data-mtr-feed-status="([^"]*)"/g)].map((m) => m[1]);
+    const rank = { "no-data": 0, stale: 1, ok: 2 };
+    assert.ok(statuses.includes("no-data") && statuses.includes("stale") && statuses.includes("ok"));
+    assert.deepEqual(statuses, [...statuses].sort((a, b) => rank[a] - rank[b]));
+  });
+
+  test("a missing or stale feed folds its fix under the row; an ok feed is one line", () => {
+    const overview = overviewFixture();
+    const markup = feedsTableMarkup(overview.areas.flatMap((a) => a.metrics));
+    const row = (label) => markup.slice(markup.indexOf(`${label}</td>`)).split("data-mtr-feed=")[0];
+    assert.match(row("Google clicks, non-brand"), /<details>\s*<summary>How to fill it<\/summary>[\s\S]*<code class="mtr-command">dataops metrics push --metric gsc_nonbrand_clicks --scope site/);
+    assert.match(row("DE Zoomcamp non-brand clicks"), /<summary>Why it is stale<\/summary>[\s\S]*Last value 2026-W45, 2 weeks old\./);
+    assert.doesNotMatch(row("Academy landing visits"), /<details>/);
   });
 
   test("an overview without series explains how to add one", () => {

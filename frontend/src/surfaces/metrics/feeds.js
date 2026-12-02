@@ -1,9 +1,9 @@
 import { escapeHtml } from "../../core/html.js";
 import { formatNumber, html, snapshotRange } from "../plans/shared.js";
 
-// Feed state for the Metrics page: the empty and stale notices every chart
-// shows instead of a plot, the plan-goal target line, and the Feeds table.
-// Each notice names the feed and the fix, so a dead feed reads as a task.
+// Feed state for the Metrics page: the notice that names a feed and its fix
+// (beside a stale chart, and under a missing or stale row of the Feeds
+// table), the plan-goal target line, and the Feeds table itself.
 
 export function metricId(metric) {
   return [metric.metricKey, metric.scope, metric.source].join("|");
@@ -85,34 +85,48 @@ function feedStatusBadge(metric) {
   return html`<span class="dk-badge ${tone}">${escapeHtml(label)}</span>`;
 }
 
-/** One row per series: who feeds it, when it last arrived, and its state. */
+// Feeds that need attention come first: missing, then stale, then ok.
+const STATUS_ORDER = { "no-data": 0, stale: 1 };
+
+/**
+ * One row per series: who feeds it, when it last arrived, and its state.
+ * Missing and stale feeds lead, each with its fix (the API's sentence and the
+ * push command) folded under the row; an ok feed is a single line.
+ */
 export function feedsTableMarkup(metrics) {
   if (!metrics.length) {
     return html`<p class="mkt-muted">No series are registered yet.</p>`;
   }
+  const rank = (metric) => STATUS_ORDER[metric.status] ?? 2;
   const rows = metrics
-    .map((metric) => {
+    .map((metric, index) => ({ metric, index }))
+    .sort((a, b) => rank(a.metric) - rank(b.metric) || a.index - b.index)
+    .map(({ metric }) => {
       const feed = metric.feed || {};
       const latest = metric.latest;
-      return html`<tr data-mtr-feed="${escapeHtml(metricId(metric))}">
+      const fix = feedNoticeMarkup(metric);
+      return html`<tr data-mtr-feed="${escapeHtml(metricId(metric))}" data-mtr-feed-status="${escapeHtml(metric.status || "")}"${fix ? ' class="mtr-feeds__row--has-fix"' : ""}>
         <td class="mtr-feeds__metric">${escapeHtml(metric.label || metric.metricKey)}</td>
-        <td data-label="Feed">${escapeHtml(feed.kind || "–")}</td>
-        <td data-label="Owner">${escapeHtml(feed.owner || "–")}${feed.cadence ? html` <span class="mkt-muted">· ${escapeHtml(feed.cadence)}</span>` : ""}</td>
+        <td data-label="Fed by">${escapeHtml(feed.owner || feed.kind || "–")}${feed.cadence ? html` <span class="mkt-muted">· ${escapeHtml(feed.cadence)}</span>` : ""}</td>
         <td data-label="Last value" class="mkt-nowrap">${latest
           ? html`${escapeHtml(latest.period)}${latest.value === undefined
             ? ""
             : html` <span class="mkt-muted">· ${escapeHtml(formatNumber(latest.value, metric.unit))}</span>`}`
           : "never"}</td>
         <td data-label="Status">${feedStatusBadge(metric)}</td>
-      </tr>`;
+      </tr>${fix
+        ? html`<tr class="mtr-feeds__fix"><td colspan="4"><details>
+            <summary>${metric.status === "stale" ? "Why it is stale" : "How to fill it"}</summary>
+            ${fix}
+          </details></td></tr>`
+        : ""}`;
     })
     .join("");
   return html`<div class="mkt-table-wrap"><table class="dk-table mtr-feeds">
     <thead>
       <tr>
         <th scope="col">Metric</th>
-        <th scope="col">Feed</th>
-        <th scope="col">Owner</th>
+        <th scope="col">Fed by</th>
         <th scope="col">Last value</th>
         <th scope="col">Status</th>
       </tr>

@@ -321,6 +321,40 @@
   font-weight: var(--dk-weight-medium);
 }
 
+.mtr-feeds td {
+  padding-block: var(--dk-space-2);
+  font-size: var(--dk-text-sm);
+}
+
+/* A missing or stale feed carries its fix in a folded row under it. */
+.mtr-feeds .mtr-feeds__row--has-fix td {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.mtr-feeds .mtr-feeds__fix td {
+  padding-top: 0;
+}
+
+.mtr-feeds__fix summary {
+  width: max-content;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+  cursor: pointer;
+}
+
+.mtr-feeds__fix summary:hover {
+  color: var(--dk-text-link-hover);
+}
+
+.mtr-feeds__fix .mtr-notice {
+  margin-top: var(--dk-space-2);
+}
+
+.mtr-feeds tbody tr.mtr-feeds__fix:hover td {
+  background: transparent;
+}
+
 @media (max-width: 820px) {
   .mtr-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -378,6 +412,15 @@
   .mtr-feeds tr {
     padding: var(--dk-space-2) 0;
     border-bottom: 1px solid var(--dk-border-default);
+  }
+
+  .mtr-feeds tr.mtr-feeds__row--has-fix {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .mtr-feeds tr.mtr-feeds__fix {
+    padding-top: 0;
   }
 
   .mtr-feeds td {
