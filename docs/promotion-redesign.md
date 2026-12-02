@@ -14,7 +14,7 @@ Two views switched by a `.dk-tabs` (`role="tablist"`) in the page toolbar:
 1. **Needs approval** (default view):
    - Shows only units that are ready for Alexey's decision: `status === "draft"`, not blocked (`!unit.blockedBy`), and with non-empty copy (`Boolean(unit.body?.trim())`).
    - Units without text or marked `blockedBy` stay out of this queue.
-   - The `awaiting-approval` coverage gap uses the same rule: blocked (`blockedBy`) drafts never count toward it and never appear in Alexey's queue; they stay visible in **By occasion** with their `Blocked: <reason>` badge and Details row so Mira can unblock them.
+   - The `awaiting-approval` coverage gap uses the same rule: blocked (`blockedBy`) drafts never count toward it and never appear in Alexey's queue; they stay visible in **By occasion** with their `Blocked: <reason>` badge so Mira can unblock them.
    - Ordered chronologically by `plannedDate` / `plannedTime`, showing the occasion name and date on each card.
    - Channel filter (`.dk-select`) in the toolbar.
    - If zero units await approval, renders a clean `.dk-empty` state ("Nothing awaiting approval").
@@ -36,17 +36,18 @@ Two views switched by a `.dk-tabs` (`role="tablist"`) in the page toolbar:
 | [ Needs approval (N) | By occasion ]   [ Channel v ]              |
 +-------------------------------------------------------------------+
 | +---------------------------------------------------------------+ |
-| | Alexey's X + LinkedIn   Wed 2 Dec · 09:00   [Draft · awaiting]| |
-| | Hireable With AI sessions (Wed 2 Dec)                         | |
-| | Post: Hireable With AI sessions                               | |
-| |                                                               | |
-| | Full post text as it will go out, preserving line breaks...   | |
-| |                                                               | |
-| | Comments (1):                                                 | |
-| |   Alexey · 2 Dec 17:10 — Make the hook shorter                | |
-| |                                                               | |
-| | [ Approve ]  [ Edit ]  [ Comment ]  [ Reject ]  [ Copy to… ]  | |
-| | > Details                                                     | |
+| | Post: Hireable With AI sessions    | [Draft · awaiting Alexey]| |
+| |                                    | Alexey's X + LinkedIn    | |
+| | +--------------------------------+ | Wed 2 Dec · 09:00        | |
+| | | Post preview for the channel:  | | Hireable With AI (2 Dec) | |
+| | | full text as it will go out,   | | [ Approve              ] | |
+| | | preserving line breaks...      | | [ Edit    ] [ Comment  ] | |
+| | |                                | | [ Reject  ] [ Copy to… ] | |
+| | +--------------------------------+ | Post · Task              | |
+| |                                    | NOTE  needs OK on var. A | |
+| |                                    | Alexey · 2 Dec 17:10 —   | |
+| |                                    |   Make the hook shorter  | |
+| |                                    |                      [⋯] | |
 | +---------------------------------------------------------------+ |
 +-------------------------------------------------------------------+
 ```
@@ -72,30 +73,36 @@ Two views switched by a `.dk-tabs` (`role="tablist"`) in the page toolbar:
 |   | Alexey's Substack   Thu 3 Dec   [Draft]  [Blocked: Orin]    | |
 |   | Post: Follow-up                                             | |
 |   | (No text yet — waiting for copy.)                           | |
-|   | [ Approve ]  [ Edit ]  [ Comment ]  [ Reject ]  [ Copy to…] | |
-|   | > Details                                                   | |
+|   | (rail: Approve · Edit · Comment · Reject · Copy to… · ⋯)    | |
 |   +-------------------------------------------------------------+ |
 +-------------------------------------------------------------------+
 ```
 
 ### Unit Card Anatomy
 
-1. **Meta header** (`.dk-cluster`): Channel badge/label, planned date & time (`.dk-mono` for time/date), status `.dk-badge` (`Draft · awaiting Alexey`, `Approved · queued`, `Scheduled`, `Published`, `Rejected`), and optional `Blocked: <reason>` badge. In **Needs approval**, an occasion link (`<occasion title> · <date>`) sits directly under the header.
-2. **Title**: Unit title (`h3`, `--dk-text-lg`, `--dk-weight-semibold`).
-3. **Content block**:
-   - When `unit.body` is non-empty: full post/email text (`white-space: pre-wrap`, `overflow-wrap: anywhere`, `--dk-text-body`, max measure ~68ch). Never truncated.
-   - When `unit.body` is empty/missing: calm muted box (`dk-card--muted`) reading `"No text yet — waiting for copy."`
-4. **Comments** (shown when `unit.comments?.length` or `unit.rejection?.note` exists):
-   - Compact list of comments with author, Europe/Berlin timestamp (`.dk-mono`), and comment text.
-5. **Action bar** (`.dk-cluster`):
-   - **Approve** (`.dk-button--primary .dk-button--sm`, owner only when `draft` or `rejected`)
-   - **Edit** (`.dk-button--secondary .dk-button--sm`, opens inline `<textarea class="dk-textarea">` + title input + Save/Cancel)
-   - **Comment** (`.dk-button--secondary .dk-button--sm`, opens inline `<textarea class="dk-textarea">` + Post comment/Cancel)
-   - **Reject** (`.dk-button--secondary .dk-button--sm`, owner only when `draft`/`approved`/`scheduled`, opens inline note input + Confirm reject/Cancel — no `window.prompt`)
-   - **Copy to…** (`.dk-button--secondary .dk-button--sm`, opens `.dk-dialog`)
-   - External links (`Post`, `Link`, `Task`) at the end.
-6. **Collapsed Details (`<details class="promo-unit__details">`)**:
-   - Closed by default. Contains internal metadata only: `origin` (`template` / `copy-bank` / `custom` + `origin.ref`), `unit.notes` (inventory notes, source file, template, timing notes), `unit.id` (`.dk-mono`), `occasionKey` (`.dk-mono`), `typefully.draftId` / `typefully.postId` (`.dk-mono`), `blockedBy`, `copiedFrom`, and `updatedAt` / `updatedBy`.
+The card is two columns: the post preview is the main column and everything
+else sits in a right rail (280px, separated by a neutral 1px `border-left`).
+The card is a CSS container; below 840px of card width the rail stacks under
+the preview (separated by a `border-top`).
+
+Main column:
+
+1. **Internal title**: unit title as a small muted `h3.promo-unit__title` (`--dk-text-sm`, `--dk-text-muted`). It is never published, so it stays quiet. For email channels the preview shows the title as the subject and the label becomes `dk-visually-hidden`.
+2. **Post preview** (`createPostPreview` from `promotion-preview.js`, root `.promo-preview`, containing exactly one `.promo-unit__copy`): the channel-shaped rendering of `unit.body`, never truncated.
+   - When `unit.body` is empty/missing: calm muted box (`dk-card--muted .promo-unit__empty`) reading `"No text yet — waiting for copy."`
+   - While editing, the inline Edit form (title input + `<textarea class="dk-textarea">` + Save/Cancel) replaces the preview.
+
+Rail (`.promo-unit__rail`), top to bottom:
+
+1. **Status**: `.dk-badge` (`Draft · awaiting Alexey`, `Approved · queued`, `Scheduled`, `Published`, `Rejected`), optional `Blocked: <reason>` and `Published without approval` badges, then channel label and planned date/time (`.dk-mono`).
+2. **Context**: in **Needs approval**, the occasion link (`<occasion title> · <date>`); when `unit.covers` is set, a muted `Also for: <links>` line.
+3. **Actions** (`.promo-unit__actions`, two-column grid):
+   - **Approve** full width (`.dk-button--primary`, owner only when `draft` or `rejected`; demoted to secondary while an inline form is open)
+   - **Edit**, **Comment**, **Reject** (owner only when `draft`/`approved`/`scheduled`), **Copy to…** (opens `.dk-dialog`) as `.dk-button--secondary`
+   - External links (`Post`, `Link`, `Task`) under the buttons.
+4. **Note** (`.promo-unit__note`, when `unit.notes` is set): muted `Note` block, `pre-wrap`, clamped to 3 lines with a `more`/`less` toggle for long notes.
+5. **Comments** (when `unit.comments?.length` or `unit.rejection?.note` exists) with author and Europe/Berlin timestamp, followed by the inline Comment / Reject forms when open.
+6. **Overflow** (`.promo-unit__more`): `⋯` `dk-icon-button` (`aria-label="More"`) opening a `dk-menu` with **Copy unit ID**. Origin, unit ID, occasion key, Typefully IDs, and `copiedFrom` are not shown on the card.
 
 ## Dakit Design-Review Checklist Verification
 
@@ -104,7 +111,7 @@ Two views switched by a `.dk-tabs` (`role="tablist"`) in the page toolbar:
 - **Spacing**: Uses only `--dk-space-*` and role aliases (`--dk-gap-control`, `--dk-gap-block`, `--dk-gap-section`, `--dk-pad-panel`).
 - **No accent borders**: Uses neutral 1px `--dk-border-default` borders; status uses tinted fills (`--dk-*-bg`) and `.dk-badge--*`.
 - **Mobile-first (360×800)**: Cards stack vertically with zero horizontal scroll; all buttons/selects/inputs scale to `>= 44px` touch targets at `<= 820px` via dakit's responsive rules; dialogs become full-screen sheets at `<= 820px`.
-- **Data display**: `.dk-mono` for IDs, timings, Typefully draft/post IDs; Europe/Berlin timezone for comment timestamps.
+- **Data display**: `.dk-mono` for dates and timings; internal IDs stay off the card; Europe/Berlin timezone for comment timestamps.
 
 ## Backend & CLI Contract
 

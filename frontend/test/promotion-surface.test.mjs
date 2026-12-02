@@ -107,7 +107,7 @@ function fakeDocument() {
   return doc;
 }
 
-test("promotion surface shows full copy in Needs approval, hides metadata in collapsed details, and supports inline edit and comment", async () => {
+test("promotion surface shows full copy in Needs approval, keeps chrome in the rail, keeps internal IDs behind the overflow menu, and supports inline edit and comment", async () => {
   const doc = fakeDocument();
   const root = doc.createElement("div");
   const requests = [];
@@ -181,22 +181,60 @@ test("promotion surface shows full copy in Needs approval, hides metadata in col
   const copy = cards[0].querySelector(".promo-unit__copy");
   assert.equal(copy.textContent, longBody);
 
-  // Internal metadata is inside collapsed <details>
-  const details = cards[0].querySelector(".promo-unit__details");
-  assert.equal(details.open, false);
-  assert.match(details.textContent, /Inventory HWA-01: internal note/);
+  // Two-column anatomy: muted internal title + preview in main, chrome in rail
+  const main = cards[0].querySelector(".promo-unit__main");
+  const rail = cards[0].querySelector(".promo-unit__rail");
+  assert.ok(main.querySelector(".promo-preview"));
+  assert.equal(main.querySelector(".promo-unit__copy"), copy);
+  const title = main.querySelector(".promo-unit__title");
+  assert.equal(title.tagName, "H3");
+  assert.equal(title.textContent, "Post: Hireable With AI sessions");
+  assert.equal(main.querySelector("button"), null);
+  const railButtons = rail.querySelector(".promo-unit__actions").querySelectorAll("button").map((b) => b.textContent);
+  assert.deepEqual(railButtons, ["Approve", "Edit", "Comment", "Reject", "Copy to…"]);
+  assert.ok(rail.querySelector(".promo-unit__comments"));
+
+  // No Details section; the internal note shows in the rail
+  assert.equal(cards[0].querySelector(".promo-unit__details"), null);
+  assert.match(rail.querySelector(".promo-unit__note").textContent, /Inventory HWA-01: internal note/);
+
+  // Internal identifiers stay off the card; the overflow menu copies the unit ID
+  assert.doesNotMatch(cards[0].textContent, /u-ready/);
+  assert.doesNotMatch(cards[0].textContent, /standalone:1/);
+  const more = rail.querySelector(".promo-unit__more");
+  const moreTrigger = more.querySelector("button");
+  assert.equal(moreTrigger.getAttribute("aria-label"), "More");
+  const menu = more.querySelector(".dk-menu");
+  assert.equal(menu.hidden, true);
+  moreTrigger.dispatch("click");
+  assert.equal(menu.hidden, false);
+  const copied = [];
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { clipboard: { writeText: async (text) => copied.push(text) } },
+  });
+  try {
+    menu.querySelectorAll("button").find((b) => b.textContent === "Copy unit ID").dispatch("click");
+    await new Promise((r) => setTimeout(r, 0));
+  } finally {
+    if (navigatorDescriptor) Object.defineProperty(globalThis, "navigator", navigatorDescriptor);
+    else delete globalThis.navigator;
+  }
+  assert.deepEqual(copied, ["u-ready"]);
 
   // Existing comment is visible
-  assert.match(cards[0].querySelector(".promo-unit__comments").textContent, /Tighten CTA/);
+  assert.match(root.querySelector(".promo-unit__comments").textContent, /Tighten CTA/);
 
   // Inline Edit submits PATCH and demotes Approve to secondary while open
-  const approveBefore = cards[0].querySelectorAll("button").find((b) => b.textContent === "Approve");
+  const approveBefore = root.querySelector(".promo-unit").querySelectorAll("button").find((b) => b.textContent === "Approve");
   assert.match(approveBefore.className, /dk-button--primary/);
-  const editBtn = cards[0].querySelectorAll("button").find((b) => b.textContent === "Edit");
+  const editBtn = root.querySelector(".promo-unit").querySelectorAll("button").find((b) => b.textContent === "Edit");
   editBtn.dispatch("click");
   const approveWhileEditing = root.querySelector(".promo-unit").querySelectorAll("button").find((b) => b.textContent === "Approve");
   assert.match(approveWhileEditing.className, /dk-button--secondary/);
-  const editorForm = root.querySelector(".promo-unit__inline-form");
+  const editorForm = root.querySelector(".promo-unit__main").querySelector(".promo-unit__inline-form");
+  assert.equal(root.querySelector(".promo-unit__main").querySelector(".promo-preview"), null);
   const textarea = editorForm.querySelector("textarea");
   textarea.value = "Updated post copy";
   editorForm.dispatch("submit");
@@ -208,7 +246,7 @@ test("promotion surface shows full copy in Needs approval, hides metadata in col
   // Inline Comment submits POST /comments
   const commentBtn = root.querySelector(".promo-unit").querySelectorAll("button").find((b) => b.textContent === "Comment");
   commentBtn.dispatch("click");
-  const commentForm = root.querySelector(".promo-unit__inline-form");
+  const commentForm = root.querySelector(".promo-unit__rail").querySelector(".promo-unit__inline-form");
   commentForm.querySelector("textarea").value = "Looks good after edit";
   commentForm.dispatch("submit");
   await new Promise((r) => setTimeout(r, 0));
