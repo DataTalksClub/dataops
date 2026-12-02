@@ -36,6 +36,7 @@ import { createKnowledgeSurface } from "../surfaces/knowledge/index.js";
 import { createDocumentEditor } from "../surfaces/document-editor/index.js";
 import { createPodcastSurface } from "../surfaces/podcast/index.js";
 import { createMarketingSurface } from "../surfaces/marketing/index.js";
+import { createPromotionSurface } from "../surfaces/promotion.js";
 import { createInboxSurface } from "../surfaces/inbox.js";
 import { createOperatingModelSurface } from "../surfaces/operating-model.js";
 import { createApiClient, resolveApiBase } from "../shell/api.js";
@@ -55,6 +56,7 @@ let knowledgeSurface;
 let documentEditorSurface;
 let podcastSurface;
 let marketingSurface;
+let promotionSurface;
 let inboxSurface;
 let operatingModelSurface;
 let navigationShell;
@@ -168,6 +170,7 @@ const {
   getRenderDocsSurface: () => renderDocsSurface,
   getRenderInboxSurface: () => inboxSurface?.renderInbox || (() => undefined),
   getRenderMarketingSurface: () => marketingSurface?.renderMarketingSurface || (() => undefined),
+  getRenderPromotionSurface: () => promotionSurface?.renderPromotionSurface || (() => undefined),
   getRenderNewsletterSurface: () => renderNewsletterSurface,
   getRenderOperatingModel: () => operatingModelSurface?.renderOperatingModel || (() => undefined),
   getRenderPodcastSurface: () =>
@@ -604,6 +607,13 @@ marketingSurface = createMarketingSurface({
   workApiUrl,
 });
 
+promotionSurface = createPromotionSurface({
+  documentList,
+  request,
+  setRouteTitle,
+  workApiUrl,
+});
+
 inboxSurface = createInboxSurface({
   apiUrl,
   documentList,
@@ -923,6 +933,9 @@ initializeAppShell({
 // The inbox badge carries the persistent unprocessed count, so it refreshes
 // once at startup even when the operator never opens the inbox.
 inboxSurface.refreshInboxBadge();
+// The promotion badge counts coverage gaps (an event with no plan, or a plan
+// starting under 10 days out), so they show before anyone opens the section.
+promotionSurface.refreshPromotionBadge();
 
 // Refresh "Saved · 2 min ago" every minute so the relative time stays current.
 setInterval(() => {

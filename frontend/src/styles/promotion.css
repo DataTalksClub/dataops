@@ -1,0 +1,146 @@
+/* Promotion plan: occasions with their promo units. Dakit owns badges,
+   callouts, tables and buttons; this file lays out the occasion rows and
+   marks the ones with coverage gaps. */
+body[data-workspace-view="promotion"] .document-list {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+.promotion-surface,
+.promo-content,
+.promo-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-4);
+  min-width: 0;
+}
+
+.promo-group {
+  gap: var(--dk-space-2);
+}
+
+.promo-status:empty {
+  display: none;
+}
+
+.promo-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-3);
+}
+
+.promo-gaps__list {
+  margin: var(--dk-space-2) 0 0;
+  padding-left: var(--dk-space-5);
+}
+
+.promo-occasion {
+  padding: 0;
+  overflow: hidden;
+}
+
+.promo-occasion--danger {
+  background: var(--dk-danger-bg);
+}
+
+.promo-occasion--warning {
+  background: var(--dk-warning-bg);
+}
+
+.promo-occasion__summary {
+  display: grid;
+  grid-template-columns: minmax(120px, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--dk-space-3);
+  padding: var(--dk-space-3) var(--dk-space-4);
+  cursor: pointer;
+}
+
+.promo-occasion__when {
+  display: flex;
+  flex-direction: column;
+}
+
+.promo-occasion__title,
+.promo-occasion__counts,
+.promo-occasion__tools,
+.promo-unit__meta,
+.promo-unit__actions,
+.promo-unit__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-2);
+}
+
+.promo-occasion__counts {
+  justify-content: flex-end;
+}
+
+.promo-occasion__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-3);
+  padding: 0 var(--dk-space-4) var(--dk-space-4);
+  background: var(--dk-bg-surface);
+}
+
+.promo-occasion--danger .promo-occasion__body,
+.promo-occasion--warning .promo-occasion__body {
+  padding-top: var(--dk-space-3);
+}
+
+.promo-units {
+  width: 100%;
+}
+
+.promo-units td {
+  vertical-align: top;
+}
+
+.promo-unit__date {
+  white-space: nowrap;
+}
+
+.promo-unit__body,
+.promo-unit__meta {
+  margin: var(--dk-space-1) 0 0;
+  font-size: var(--dk-text-sm);
+}
+
+.promo-unit--rejected .promo-unit__what {
+  text-decoration: line-through;
+}
+
+.promo-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-3);
+  min-width: min(480px, 80vw);
+}
+
+@media (max-width: 760px) {
+  .promo-occasion__summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .promo-occasion__counts {
+    justify-content: flex-start;
+  }
+
+  .promo-units thead {
+    display: none;
+  }
+
+  .promo-units tr,
+  .promo-units td {
+    display: block;
+  }
+
+  .promo-units tr {
+    padding: var(--dk-space-2) 0;
+    border-bottom: 1px solid var(--dk-border-default);
+  }
+}

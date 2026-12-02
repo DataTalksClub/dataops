@@ -110,6 +110,7 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   "/marketing/steps/:stepId": { view: "marketing", tasksSection: "queue", params: [] },
   "/marketing/review": { view: "marketing", tasksSection: "queue", params: ["week"] },
   "/marketing/metrics": { view: "marketing", tasksSection: "queue", params: [] },
+  "/promotion": { view: "promotion", tasksSection: "queue", params: ["occasion"] },
   "/processes": {
     view: "docs",
     tasksSection: "queue",

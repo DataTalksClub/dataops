@@ -82,6 +82,7 @@ describe("canonical workspace routing", () => {
       "/marketing/steps/:stepId",
       "/marketing/review",
       "/marketing/metrics",
+      "/promotion",
       "/processes",
       "/admin",
       "/users",

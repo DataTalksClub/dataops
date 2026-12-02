@@ -81,6 +81,7 @@ describe("dakit adoption contract", () => {
         "/src/styles/inbox.css",
         "/src/styles/bookkeeping.css",
         "/src/styles/marketing.css",
+        "/src/styles/promotion.css",
       ],
       "index.html must load the dakit tokens, then the dakit bundle, then the app stylesheets in slice order",
     );
