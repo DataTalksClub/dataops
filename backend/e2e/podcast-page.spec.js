@@ -102,11 +102,16 @@ test('podcast list opens an episode in place, deep-links it, and creates its car
   await expect(rows.nth(1)).toContainText('S25E3');
 
   // The list is the Pipeline lane: published episodes live on the seasons overview.
-  await page.getByRole('radio', { name: 'Edited' }).click();
+  const stage = page.getByRole('combobox', { name: 'Filter episodes by stage' });
+  await stage.selectOption({ label: 'Edited' });
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('S25E3');
-  await page.getByRole('radio', { name: 'Pipeline' }).click();
+  await stage.selectOption({ label: 'All stages' });
   await expect(rows).toHaveCount(3);
+  // The list is page content: no pane header, no inner scroll box.
+  await expect(page.locator('.podcast-header').getByRole('button', { name: /New episode/ })).toBeVisible();
+  await expect(page.locator('.podcast-list .dk-split__head')).toHaveCount(0);
+  expect(await page.locator('.podcast-list-scroll').evaluate((node) => getComputedStyle(node).overflowY)).toBe('visible');
   await page.getByRole('searchbox', { name: 'Search episodes by guest or title' }).fill('cy');
   await expect(rows).toHaveCount(1);
   await page.getByRole('searchbox', { name: 'Search episodes by guest or title' }).fill('');
@@ -204,6 +209,12 @@ test('a phone shows the list, then the deep-linked episode with Back', async ({ 
   await expect(detail).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await shoot(page, 'mobile-list');
+  // At 360px the filter row wraps (search drops to its own line) and nothing is cut off.
+  await page.setViewportSize({ width: 360, height: 780 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  const searchBox = await page.locator('.podcast-search').boundingBox();
+  expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(360);
+  await page.setViewportSize(MOBILE);
 
   await page.goto(`${server.baseURL}/podcast/${episodes.edited.id}`);
   await expect(detail).toBeVisible();

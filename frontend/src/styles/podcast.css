@@ -21,10 +21,58 @@ body[data-workspace-view="podcast"] .document-list {
   color: var(--dk-text-muted);
 }
 
-.podcast-tools { display: grid; gap: var(--dk-space-2); }
-.podcast-tools-row { display: flex; gap: var(--dk-space-2); min-width: 0; }
-.podcast-tools-row .podcast-season-filter { flex: none; width: auto; }
-.podcast-tools-row .podcast-search { flex: 1 1 auto; min-width: 0; }
+/* The podcast reads as page content: title + New episode, view tabs, one
+   filter row, then the list. The list grows with its rows and the main
+   content area scrolls; it is never a second, fixed-height scroll box.
+   Main drops its top padding (the surface restores it) so the sticky group
+   labels lock flush at the top edge with no band for rows to peek through. */
+body[data-workspace-view="podcast"] .dk-main.page-shell:has(.podcast-surface) { padding-top: 0; }
+.podcast-surface { padding-top: var(--dk-space-6); }
+.dk-main.page-shell:has(.podcast-split:not([hidden])),
+#library-view:has(.podcast-split:not([hidden])),
+#document-list:has(.podcast-split:not([hidden])),
+.podcast-surface:has(> .podcast-split) {
+  flex: none;
+  min-height: auto;
+}
+.dk-split.podcast-split {
+  flex: none;
+  align-items: start;
+  column-gap: var(--dk-gap-block);
+  min-height: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.podcast-split > .dk-split__list { border-right: 0; }
+/* The resize grip sits in the middle of the column gap. */
+.podcast-split .dk-split__handle { right: calc(var(--dk-gap-block) / -2); }
+.podcast-split .podcast-list-scroll { flex: none; overflow: visible; }
+.podcast-split > .dk-split__detail {
+  overflow: hidden;
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+  background: var(--dk-bg-surface);
+}
+/* Beside the list, the open episode stays in view while the list scrolls. */
+@media (min-width: 821px) {
+  .podcast-split > .dk-split__detail {
+    position: sticky;
+    top: 0;
+    max-height: calc(100dvh - var(--dk-space-6));
+  }
+}
+
+.podcast-tools.dk-split__tools {
+  flex-wrap: wrap;
+  gap: var(--dk-space-2);
+  padding: 0 0 var(--dk-space-3);
+  border-bottom: 0;
+}
+.podcast-tools .podcast-status-filter,
+.podcast-tools .podcast-season-filter { flex: 0 1 auto; width: auto; min-width: 0; }
+.podcast-tools .podcast-search { flex: 1 1 12rem; min-width: 0; }
 
 .podcast-group__label {
   position: sticky;
@@ -40,12 +88,12 @@ body[data-workspace-view="podcast"] .document-list {
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
+.podcast-group:first-child > .podcast-group__label { border-top: 1px solid var(--dk-border-default); }
 .podcast-group .dk-split__items { margin: 0; padding: 0; list-style: none; }
 
 /* Nothing open: the list takes the full width and the grip has nothing to
    resize. An open episode brings the detail pane in beside it. */
 .podcast-split[data-pane="closed"] { grid-template-columns: minmax(0, 1fr); }
-.podcast-split[data-pane="closed"] > .dk-split__list { border-right: 0; }
 .podcast-split[data-pane="closed"] .dk-split__handle { display: none; }
 
 .podcast-row { text-decoration: none; }
@@ -237,6 +285,7 @@ a.podcast-cell:focus-visible { outline: 3px solid var(--dk-focus-ring); outline-
 }
 
 @media (max-width: 820px) {
+  .podcast-surface { padding-top: var(--dk-space-4); }
   .podcast-detail-close { display: none; }
   .podcast-form-pair { grid-template-columns: minmax(0, 1fr); }
   .podcast-status-controls { margin-left: 0; }

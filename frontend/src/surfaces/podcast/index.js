@@ -42,7 +42,6 @@ export function createPodcastSurface(context) {
     notice: null,
   };
   let inFlight = null;
-  let listScrollTop = 0;
 
   function routeEpisodeId() {
     return getActiveWorkspaceRoute()?.params?.get("episodeId") || "";
@@ -168,7 +167,7 @@ export function createPodcastSurface(context) {
       create: (body) => request(apiUrl("/api/podcast-episodes"), { method: "POST", body: JSON.stringify(body) }),
       onCreated(created) {
         replaceEpisode({ ...created, card: null });
-        if (!matchesStatusFilter(created, state.filter)) state.filter = "all";
+        if (!matchesStatusFilter(created, state.filter)) state.filter = "upcoming";
         state.season = "";
         state.query = "";
         state.notice = "Episode created.";
@@ -203,33 +202,21 @@ export function createPodcastSurface(context) {
     search.value = state.query;
     search.addEventListener("input", () => {
       state.query = search.value;
-      listScrollTop = 0;
       renderPodcastSurface({ focusSearch: true });
     });
     return search;
   }
 
+  // One filter row: stage, season, then search taking the remaining width.
   function renderFilters(tools) {
-    const tabs = element(documentRef, "div", "dk-tabs dk-tabs--sm podcast-status-filter");
-    tabs.setAttribute("role", "radiogroup");
-    tabs.setAttribute("aria-label", "Filter episodes by status");
-    tabs.id = "podcast-status-filter";
-    for (const [value, label] of STATUS_FILTERS) {
-      const tab = element(documentRef, "button", "dk-tab", label);
-      tab.type = "button";
-      tab.setAttribute("role", "radio");
-      tab.dataset.filter = value;
-      const checked = value === state.filter;
-      tab.setAttribute("aria-checked", String(checked));
-      tab.tabIndex = checked ? 0 : -1;
-      tab.addEventListener("click", () => {
-        if (state.filter === value) return;
-        state.filter = value;
-        listScrollTop = 0;
-        renderPodcastSurface({ focusFilter: value });
-      });
-      tabs.append(tab);
-    }
+    const stage = select(documentRef, "stage", STATUS_FILTERS, state.filter);
+    stage.classList.add("podcast-status-filter");
+    stage.id = "podcast-status-filter";
+    stage.setAttribute("aria-label", "Filter episodes by stage");
+    stage.addEventListener("change", () => {
+      state.filter = stage.value;
+      renderPodcastSurface({ focusSelector: ".podcast-status-filter" });
+    });
     const seasons = seasonsOf(state.episodes);
     const season = select(
       documentRef,
@@ -241,12 +228,9 @@ export function createPodcastSurface(context) {
     season.setAttribute("aria-label", "Filter episodes by season");
     season.addEventListener("change", () => {
       state.season = season.value;
-      listScrollTop = 0;
-      renderPodcastSurface();
+      renderPodcastSurface({ focusSelector: ".podcast-season-filter" });
     });
-    const row = element(documentRef, "div", "podcast-tools-row");
-    row.append(season, searchInput());
-    tools.append(tabs, row);
+    tools.append(stage, season, searchInput());
   }
 
   function renderRow(episode, selectedId, flag = null) {
@@ -296,32 +280,23 @@ export function createPodcastSurface(context) {
   }
 
   function renderList(selectedId, view, grid) {
+    // No pane header: the view tab names the list and New episode sits in
+    // the page header, so the pane opens straight on its filter row.
     const pane = element(documentRef, "section", "dk-split__list podcast-list");
-    pane.setAttribute("aria-labelledby", "podcast-episodes-title");
-    const header = globalThis.dakitCollection.header({
-      title: view === "seasons" ? "Seasons / Episodes" : "Pipeline",
-      titleId: "podcast-episodes-title",
-      className: "dk-split__head podcast-list-head",
-      create: createButton(),
-      document: documentRef,
-    });
-    header.querySelector("h2")?.classList.add("dk-split__title");
-    pane.append(header);
+    pane.setAttribute("aria-label", view === "seasons" ? "Seasons / Episodes" : "Pipeline");
     const tools = element(documentRef, "div", "dk-split__tools podcast-tools");
     if (view === "seasons") tools.append(searchInput());
     else renderFilters(tools);
     pane.append(tools);
+    // The list grows with its rows and the page scrolls (podcast.css).
     const scroll = element(documentRef, "div", "dk-split__scroll podcast-list-scroll");
-    scroll.addEventListener("scroll", () => {
-      listScrollTop = scroll.scrollTop;
-    });
     if (view === "seasons") {
       scroll.classList.add("podcast-seasons-scroll");
       renderSeasonsOverview(scroll, {
         documentRef, grid, query: state.query, selectedId, onSelect: selectEpisode, renderRow,
       });
       pane.append(scroll, element(documentRef, "div", "dk-split__handle"));
-      return { pane, scroll };
+      return pane;
     }
     const pipelineEpisodes = state.episodes.filter(
       (episode) => episode.status !== "published" && episode.status !== "cancelled",
@@ -347,7 +322,7 @@ export function createPodcastSurface(context) {
       scroll.append(section);
     }
     pane.append(scroll, element(documentRef, "div", "dk-split__handle"));
-    return { pane, scroll };
+    return pane;
   }
 
   // Pipeline and Seasons / Episodes keep the open episode; Schedule is its own page.
@@ -369,7 +344,6 @@ export function createPodcastSurface(context) {
         event.preventDefault();
         if (view === current) return;
         state.editingId = "";
-        listScrollTop = 0;
         navigateCanonicalWorkspace(path, params);
       });
       nav.append(tab);
@@ -400,13 +374,7 @@ export function createPodcastSurface(context) {
 
   function renderEmptyRegister(root) {
     const panel = element(documentRef, "section", "podcast-empty-register");
-    panel.setAttribute("aria-labelledby", "podcast-episodes-title");
-    panel.append(globalThis.dakitCollection.header({
-      title: "Episodes",
-      titleId: "podcast-episodes-title",
-      create: createButton(),
-      document: documentRef,
-    }));
+    panel.setAttribute("aria-label", "Episodes");
     panel.append(emptyState(
       documentRef,
       "No episodes yet",
@@ -425,7 +393,7 @@ export function createPodcastSurface(context) {
 
     const root = element(documentRef, "div", "podcast-surface dk-fill");
     const schedule = isScheduleRoute();
-    root.append(createPageHeader({ title: "Podcast", className: "podcast-header", documentRef }));
+    root.append(createPageHeader({ title: "Podcast", className: "podcast-header", actions: [createButton()], documentRef }));
     root.append(renderViewTabs(schedule));
     if (state.error && !state.loaded) {
       renderUnavailable(root);
@@ -465,7 +433,7 @@ export function createPodcastSurface(context) {
     split.dataset.view = routeId ? "detail" : "list";
     // The list takes the page until an episode opens beside it.
     split.dataset.pane = routeId ? "open" : "closed";
-    const { pane: list, scroll } = renderList(selected?.id || "", view, grid);
+    const list = renderList(selected?.id || "", view, grid);
     split.append(list);
     let detail = null;
     if (routeId) {
@@ -484,7 +452,6 @@ export function createPodcastSurface(context) {
     state.notice = null;
     root.append(split);
     documentList.replaceChildren(root);
-    scroll.scrollTop = listScrollTop;
 
     const kit = getSplit();
     if (options.opened) kit?.show?.(split, "detail");
@@ -496,9 +463,7 @@ export function createPodcastSurface(context) {
       search?.focus?.();
       search?.setSelectionRange?.(state.query.length, state.query.length);
     }
-    if (options.focusFilter) {
-      root.querySelector(`.podcast-status-filter [data-filter="${options.focusFilter}"]`)?.focus?.();
-    }
+    if (options.focusSelector) root.querySelector(options.focusSelector)?.focus?.();
   }
 
   return { refreshPodcastEpisodes, renderPodcastSurface };
