@@ -189,7 +189,9 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
   const title = main.querySelector(".promo-unit__title");
   assert.equal(title.tagName, "H3");
   assert.equal(title.textContent, "Post: Hireable With AI sessions");
-  assert.equal(main.querySelector("button"), null);
+  // Only the preview's own X | LinkedIn toggle may put buttons in the main column
+  const actionLabels = ["Approve", "Edit", "Comment", "Reject", "Copy to…"];
+  assert.deepEqual(main.querySelectorAll("button").filter((b) => actionLabels.includes(b.textContent)), []);
   const railButtons = rail.querySelector(".promo-unit__actions").querySelectorAll("button").map((b) => b.textContent);
   assert.deepEqual(railButtons, ["Approve", "Edit", "Comment", "Reject", "Copy to…"]);
   assert.ok(rail.querySelector(".promo-unit__comments"));
