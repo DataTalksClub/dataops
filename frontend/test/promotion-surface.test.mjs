@@ -256,8 +256,9 @@ test("promotion surface shows full copy in Needs approval, keeps chrome in the r
   assert.equal(commentReq.method, "POST");
   assert.equal(commentReq.body.body, "Looks good after edit");
 
-  // Switching to By occasion shows both units and u-empty shows "No text yet"
+  // Switching to By campaign shows both units and u-empty shows "No text yet"
   const tabs = root.querySelectorAll(".dk-tab");
+  assert.equal(tabs[1].textContent, "By campaign");
   tabs[1].dispatch("click");
   const occasionDetails = root.querySelector(".promo-occasion");
   occasionDetails.open = true;

@@ -1,7 +1,7 @@
 // Promotion plan at /promotion (docs/promotion-redesign.md):
 // Two views: "Needs approval" (units with copy awaiting Alexey, excluding
-// blocked or empty-text units) and "By occasion" (full plan grouped by
-// occasion). Units show their real post/email text per platform with Approve,
+// blocked or empty-text units) and "By campaign" (full plan grouped by
+// campaign). Units show their real post/email text per platform with Approve,
 // inline Edit, Comment, Reject, and Copy actions. Each card puts the post
 // preview in the main column and status, actions, notes, and comments in a
 // rail; internal identifiers sit behind the rail's overflow menu.
@@ -178,7 +178,7 @@ export function createPromotionSurface(context) {
       documentRef,
       "p",
       "dk-hint",
-      "Copies keep their days before the occasion. Custom copy goes back to Alexey for approval; template and copy-bank units are queued.",
+      "Copies keep their days before the campaign. Custom copy goes back to Alexey for approval; template and copy-bank units are queued.",
     );
     const field = el(documentRef, "div");
     const label = el(documentRef, "label", "dk-label", "Copy to");
@@ -641,7 +641,7 @@ export function createPromotionSurface(context) {
     occasionsTab.type = "button";
     occasionsTab.setAttribute("role", "tab");
     occasionsTab.setAttribute("aria-selected", String(activeView === "occasions"));
-    occasionsTab.textContent = "By occasion";
+    occasionsTab.textContent = "By campaign";
     occasionsTab.addEventListener("click", () => {
       activeView = "occasions";
       paint();
@@ -699,7 +699,7 @@ export function createPromotionSurface(context) {
         filters.gapsOnly = gapsOnly.checked;
         paint();
       });
-      gapsLabel.append(gapsOnly, documentRef.createTextNode(" Only occasions with gaps"));
+      gapsLabel.append(gapsOnly, documentRef.createTextNode(" Only campaigns with gaps"));
       const checks = el(documentRef, "div", "dk-cluster promo-toolbar__checks");
       checks.append(readyLabel, gapsLabel);
       bar.append(checks);
@@ -756,7 +756,7 @@ export function createPromotionSurface(context) {
         const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
         empty.append(
           el(documentRef, "p", "dk-empty__title", "Nothing awaiting approval"),
-          el(documentRef, "p", "dk-empty__desc", "All ready drafts with copy have been reviewed. Switch to By occasion to see the full plan."),
+          el(documentRef, "p", "dk-empty__desc", "All ready drafts with copy have been reviewed. Switch to By campaign to see the full plan."),
         );
         content.append(empty);
       } else {
@@ -788,7 +788,7 @@ export function createPromotionSurface(context) {
     }
     if (!shown.length) {
       const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
-      empty.append(el(documentRef, "p", "dk-empty__title", "No occasions match"));
+      empty.append(el(documentRef, "p", "dk-empty__title", "No campaigns match"));
       content.append(empty);
     }
     globalThis.scrollTo?.(0, scrollY);
@@ -800,7 +800,7 @@ export function createPromotionSurface(context) {
     const surface = el(documentRef, "section", "dk-stack promotion-surface");
     surface.append(createPageHeader({
       title: "Promotion",
-      subtitle: "Review copy ready for approval, or browse the full plan by occasion.",
+      subtitle: "Review copy ready for approval, or browse the full plan by campaign.",
       documentRef,
     }));
     const status = el(documentRef, "p", "dk-toast promo-status");
