@@ -1394,7 +1394,7 @@ export function sanitizeTemplateContent(
           }
           next[field.key] = trimmed;
         } else {
-          const text = key === 'podcast' && field.key === 'introScript' ? cleanPodcastIntroScript(str) : str;
+          const text = (key === 'podcast' || key === 'podcast-run-sheet') && field.key === 'introScript' ? cleanPodcastIntroScript(str) : str;
           const staffFooter = key === 'podcast' && field.key === 'interviewQuestions' && options.includeInternal === false
             ? podcastInterviewStaffFooter(existing?.interviewQuestions || '')?.[0]
             : undefined;
@@ -1769,7 +1769,7 @@ export function renderSponsorDocMarkdownExport(doc: SponsorDocExportInput): stri
       `**Recording:** ${valOrPlaceholder(c.recordingDate)} (${valOrPlaceholder(c.durationMinutes, '_[duration]_')} min)`,
       '',
       '## Intro Script',
-      valOrPlaceholder(c.introScript),
+      valOrPlaceholder(cleanPodcastIntroScript(c.introScript || '').trim()),
       '',
       '## Question Blocks',
       valOrPlaceholder(c.questionBlocks),
