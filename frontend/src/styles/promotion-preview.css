@@ -161,15 +161,21 @@
   fill: currentColor;
 }
 
+/* Platform marks: one outline family, 16px in tabs, 14px in queue rows. */
 svg.promo-plogo {
   display: block;
   width: 16px;
   height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 svg.promo-plogo--sm {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
 }
 
 /* LinkedIn feed post */

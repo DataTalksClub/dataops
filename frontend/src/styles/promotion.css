@@ -154,6 +154,7 @@ body[data-workspace-view="promotion"] .document-list {
   flex: none;
   align-items: center;
   gap: var(--dk-space-1);
+  color: var(--dk-text-muted);
 }
 
 .promo-queue__camp {
@@ -204,12 +205,15 @@ body[data-workspace-view="promotion"] .document-list {
   white-space: nowrap;
 }
 
+/* The account marker sits in the same 14px box as the platform marks, in
+   greyscale so the row reads as one monochrome set. */
 .promo-queue__acct.promo-post__avatar,
 .promo-desk__acct.promo-post__avatar {
   display: inline-block;
-  width: 16px;
-  height: 16px;
-  vertical-align: -3px;
+  width: 14px;
+  height: 14px;
+  filter: grayscale(1);
+  vertical-align: -2px;
 }
 
 .promo-desk__acct.promo-post__avatar {

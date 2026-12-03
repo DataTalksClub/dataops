@@ -121,70 +121,21 @@ export const GMAIL_ICONS = {
   ],
 };
 
+/**
+ * Platform marks for queue rows and destination tabs: one outline family on
+ * a 24px grid, a 1.75 stroke with round caps and joins, currentColor, so
+ * LinkedIn, X, email, Slack, Telegram and documents read as one set.
+ */
+const line = (d) => ["path", { d }];
+
 export const LOGOS = {
-  li: [
-    ["path", {
-      fill: "currentColor",
-      d: [
-        "M20.45 20.45h-3.55v-5.57c0-1.33-.03-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.48-.9",
-        " 1.64-1.85 3.37-1.85 3.6 0 4.27 2.37 4.27 5.46v6.28zM5.34 7.43a2.06 2.06 0 1 1 0-4.13 2.06 2.06 0 0 1 0 4.13zM",
-        "7.12 20.45H3.56V9h3.56v11.45zM22.22 0H1.77C.79 0 0 .77 0 1.73v20.54C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77",
-        " 1.78-1.73V1.73C24 .77 23.2 0 22.22 0z",
-      ].join(""),
-    }],
-  ],
-  x: [
-    ["path", {
-      fill: "currentColor",
-      d: [
-        "M18.24 2.25h3.31l-7.23 8.26 8.5 11.24h-6.65l-5.21-6.82-5.97 6.82H1.68l7.73-8.84L1.25 2.25h6.83l4.71 6.23zm-1.1",
-        "6 17.52h1.83L7.08 4.13H5.12z",
-      ].join(""),
-    }],
-  ],
-  mail: [
-    ["rect", {
-      x: "3",
-      y: "5",
-      width: "18",
-      height: "14",
-      rx: "2",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "1.8",
-    }],
-    ["path", {
-      d: "m3 7 9 6 9-6",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "1.8",
-    }],
-  ],
-  chat: [
-    ["path", {
-      d: "M9 3 7 21M17 3l-2 18M4 8.5h17M3 15.5h17",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "1.8",
-      "stroke-linecap": "round",
-    }],
-  ],
-  telegram: [
-    ["path", {
-      d: "M21 4 3 11.5l6 2.2M21 4l-3 16-9-6.3M21 4 9 13.7V19l3-3.4",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "1.8",
-      "stroke-linejoin": "round",
-    }],
-  ],
-  doc: [
-    ["path", {
-      d: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "1.8",
-      "stroke-linejoin": "round",
-    }],
-  ],
+  // LinkedIn as the plain "in" letterform, no filled square.
+  li: [line("M5.5 9.5V19.5M5.5 5v.01M10.5 19.5v-10M10.5 14a4.25 4.25 0 0 1 8.5 0v5.5")],
+  // The X mark: the long stroke as an outlined bar, the short one as a line.
+  x: [line("M4.5 4.5h4L19.5 19.5h-4zM19 4.5l-6 6.8M5 19.5l6-6.8")],
+  mail: [["rect", { x: "3.5", y: "5.5", width: "17", height: "13", rx: "2" }], line("m4 7 8 6 8-6")],
+  // Slack's channel sign.
+  chat: [line("M9.5 4 8 20M16 4l-1.5 16M4.5 9h15M4 15h15")],
+  telegram: [line("M20.5 4 3.5 11l6 2.5M20.5 4 17.5 20l-8-6.5M20.5 4l-11 9.5V19l3-3.3")],
+  doc: [line("M6.5 3.5h7.5l4 4v13h-11.5zM14 3.5v4h4M9.5 12h5M9.5 16h5")],
 };
