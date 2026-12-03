@@ -503,6 +503,32 @@ lists them: draft, rewrite with the request it answered, edit, restore). To go
 back to an earlier copy, run `dataops promotion restore <unit-id> <n>`; it adds
 a new version and withdraws an approval like any copy change.
 
+A short video (one vertical video for TikTok, Instagram Reels and YouTube
+Shorts) is one unit on channel `alexey-shorts`. Its body has a caption section
+per platform, each under a heading line, and the YouTube section starts with a
+`Title:` line (100 characters at most):
+
+```text
+TikTok
+<caption, up to 2,200 characters, hashtags included>
+
+Instagram
+<caption, up to 2,200 characters>
+
+YouTube
+Title: <Shorts title>
+<description>
+```
+
+Create it like any unit, then attach the video file; Alexey cannot approve a
+short without one, and a different video withdraws his approval. Nothing posts
+shorts automatically: after posting by hand, record each platform's link.
+
+```bash
+dataops promotion attach-video <unit-id> clip.mp4 --json   # .mp4/.mov/.webm up to 1 GB, straight to storage
+dataops promotion mark-published <unit-id> --platform tiktok --link https://www.tiktok.com/@.../video/... --json
+```
+
 ```bash
 dataops promotion gaps --json          # missing or late plans and approval alerts
 dataops promotion plan --json          # every occasion, its units, statuses and gaps

@@ -6,6 +6,7 @@ import path from "node:path";
 import { UsageError } from "../errors.mjs";
 import { enc, fields, list as splitList, optionalString, positional, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
+import { attachVideo } from "../videoUpload.mjs";
 
 export const summary = "Promotion plan: occasions, promo units, approvals, Typefully sync";
 
@@ -31,6 +32,13 @@ Usage
       The unit, its comments and its copy versions (newest last).
   dataops promotion restore <unit-id> <n> [--version N] [--json]
       Make version n the current copy again, as a new version (approval is withdrawn as for any copy change).
+  dataops promotion attach-video <unit-id> <file> [--no-probe] [--version N] [--json]
+      Upload an .mp4, .mov or .webm (up to 1 GB) as the video of an alexey-shorts unit, straight to storage.
+      With ffprobe/ffmpeg installed it also records the duration and size and uploads a poster frame (--no-probe skips).
+      A different video withdraws an approval.
+  dataops promotion mark-published <unit-id> --platform tiktok|instagram|youtube --link URL [--json]
+      Record where one platform of an alexey-shorts unit was posted by hand (--link= clears it).
+      The unit is published once all three platforms have a link.
   dataops promotion create --occasion KEY --channel CH --title TITLE --date YYYY-MM-DD [--time HH:MM]
       [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
       [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--target "#course-mediagen"] [--json]
@@ -153,6 +161,8 @@ function unitLine(unit) {
     ["origin", `${unit.origin?.type || "custom"}${unit.origin?.ref ? ` ${unit.origin.ref}` : ""}`],
     ["target", unit.target],
     ["blocked by", unit.blockedBy],
+    ["video", unit.media ? `${unit.media.name} (${(unit.media.size / 1024 ** 2).toFixed(1)} MB${unit.media.durationSec ? `, ${unit.media.durationSec}s` : ""}${unit.media.width ? `, ${unit.media.width}×${unit.media.height}` : ""})` : ""],
+    ["published", unit.publishedUrls ? Object.entries(unit.publishedUrls).map(([platform, url]) => `${platform} ${url}`).join(", ") : ""],
     ["typefully", unit.typefully ? [unit.typefully.draftId && `draft ${unit.typefully.draftId}`, unit.typefully.postId && `post ${unit.typefully.postId}`].filter(Boolean).join(", ") : ""],
     ["scheduled at", unit.typefully?.scheduledAt],
     ["rejection", unit.rejection?.note],
@@ -276,6 +286,46 @@ export async function restore(args, io) {
     const latest = result.unit.versions[result.unit.versions.length - 1];
     io.print(`Restored v${n} of ${id} as v${latest.n}; status ${result.unit.status}.`);
   }
+  return result;
+}
+
+export async function attachVideoCommand(args, io) {
+  const usage = "dataops promotion attach-video <unit-id> <file>";
+  const id = positional(args, 0, usage);
+  const file = positional(args, 1, usage);
+  const steps = { poster: "Uploading the poster frame…", video: "Uploading the video…", attach: "Attaching it…" };
+  const result = await attachVideo(apiFor(args), id, file, {
+    probe: args.noProbe !== true,
+    version: versionArg(args),
+    onProgress: (step) => { if (!args.json) io.print(steps[step]); },
+  });
+  if (!args.json) {
+    const media = result.unit.media;
+    const facts = [
+      `${(media.size / 1024 ** 2).toFixed(1)} MB`,
+      media.durationSec && `${media.durationSec}s`,
+      media.width && media.height && `${media.width}×${media.height}`,
+      media.posterKey && "poster frame",
+    ].filter(Boolean).join(", ");
+    io.print(`Attached ${media.name} to ${id} (${facts}); status ${result.unit.status}.`);
+  }
+  return result;
+}
+
+const SHORT_PLATFORMS = ["tiktok", "instagram", "youtube"];
+
+export async function markPublished(args, io) {
+  // --link, not --url: --url names the portal for every command.
+  const id = positional(args, 0, "dataops promotion mark-published <unit-id> --platform tiktok|instagram|youtube --link URL");
+  const platform = optionalString(args, "platform");
+  if (!SHORT_PLATFORMS.includes(platform)) throw new UsageError(`--platform must be one of: ${SHORT_PLATFORMS.join(", ")}.`);
+  const url = args.link === true ? undefined : args.link;
+  if (url === undefined) throw new UsageError("--link URL is required (pass --link= to clear it).");
+  const version = versionArg(args);
+  const result = await apiFor(args).post(`/api/promotion/units/${enc(id)}/published`, {
+    platform, url: String(url), ...(version !== undefined ? { version } : {}),
+  });
+  if (!args.json) io.print(`${url ? `Recorded the ${platform} post` : `Cleared the ${platform} link`} on ${id}; status ${result.unit.status}.`);
   return result;
 }
 
@@ -966,6 +1016,8 @@ export const commands = {
   channels,
   show,
   restore,
+  "attach-video": attachVideoCommand,
+  "mark-published": markPublished,
   create,
   update,
   delete: remove,
