@@ -57,22 +57,22 @@ test("a blocked draft says why, keeps Approve for the owner and offers Clear blo
   assert.match(body.querySelector(".promo-desk__state").textContent, /Blocked: Waiting on the event link/);
   assert.ok(foot.querySelector('[data-act="approve"]'));
   await body.querySelector('[data-act="clear-blocker"]').click();
-  assert.equal(calls[0][0], "clearBlocker");
+  assert.ok(calls.some((call) => call[0] === "clearBlocker"));
 });
 
 test("an approved post offers Request changes and Edit, not Approve or Reject", () => {
   const { foot } = detail(unit({ status: "approved" }));
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["request", "edit", "skip"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "request", "edit", "skip"]);
 });
 
 test("a published post links to the post and cannot be edited", () => {
   const { foot } = detail(unit({ status: "published", externalUrl: "https://example.com/p/1" }));
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["skip"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "skip"]);
   assert.equal(foot.querySelector("a").href, "https://example.com/p/1");
 });
 
 test("a post with no text yet says so and can only be rejected", () => {
   const { body, foot } = detail(unit({ body: "" }));
   assert.match(body.textContent, /No text yet/);
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["reject", "skip"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "reject", "skip"]);
 });

@@ -88,8 +88,6 @@ test("the queue shows siblings as one row with destination tabs; Approve approve
   assert.equal(root.querySelector(".promo-desk").dataset.unitId, "tg");
   assert.match(root.querySelector(".promo-desk__what").textContent, /Slack · channel not set \+ Telegram · chat not set/);
   await doc.dispatch("keydown", { key: "a", target: { tagName: "BODY" } });
-  assert.match(root.querySelector("[data-promo-toast]").textContent, /Approved 2 posts\./);
-  await new Promise((resolve) => setTimeout(resolve, 40));
   const sent = requests.filter((r) => r.method === "POST").map((r) => r.url).sort();
   assert.deepEqual(sent, ["/api/promotion/units/slack/approve", "/api/promotion/units/tg/approve"]);
 });

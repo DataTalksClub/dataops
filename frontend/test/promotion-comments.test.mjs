@@ -59,7 +59,7 @@ test("quotes sit in the composer as removable chips, each with its own note, and
 
   // Nothing to send yet: no note anywhere.
   await foot.querySelector('[data-act="send-request"]').click();
-  assert.equal(calls.length, 0);
+  assert.equal(calls.filter((call) => call[0] === "requestChanges").length, 0);
 
   const notes = foot.querySelectorAll(".promo-desk__qnote");
   notes[0].value = "Start with the result instead";
@@ -108,7 +108,7 @@ test("Enter sends the request chat style; Shift+Enter is a new line", async () =
   assert.equal(text.title, "Enter to send, Shift+Enter for a new line");
   text.value = "Shorter, please";
   await text.dispatch("keydown", { key: "Enter", shiftKey: true });
-  assert.equal(calls.length, 0);
+  assert.equal(calls.filter((call) => call[0] === "requestChanges").length, 0);
   await text.dispatch("keydown", { key: "Enter" });
   assert.deepEqual(calls.at(-1).slice(0, 1).concat(calls.at(-1).slice(2)), ["requestChanges", "Shorter, please"]);
 

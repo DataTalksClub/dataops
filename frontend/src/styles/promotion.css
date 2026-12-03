@@ -216,6 +216,20 @@ body[data-workspace-view="promotion"] .document-list {
   margin-right: var(--dk-space-2);
 }
 
+.dk-button.promo-desk__back {
+  gap: var(--dk-space-1);
+  padding-left: var(--dk-space-1);
+}
+
+.promo-desk__back svg {
+  width: 16px;
+  height: 16px;
+}
+
+.promo-desk__back:disabled {
+  opacity: 0.4;
+}
+
 .promo-queue__mailkind {
   font-weight: var(--dk-weight-medium);
 }

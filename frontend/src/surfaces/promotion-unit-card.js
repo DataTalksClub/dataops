@@ -44,6 +44,7 @@
  *   approve(unit) reject(unit) requestChanges(unit, text)
  *   save(unit, body, { approve }) restore(unit, n) clearBlocker(unit)
  *   setCollapsed(on)   the "Show collapsed" check (saved to the person's preferences)
+ *   back() canGoBack() reopen the post acted on last (the bar's Back button, Z)
  *   repaint()
  *
  * Versions come from `unit.versions` ({ n, kind, at, by, body, note?, from? },
@@ -114,6 +115,9 @@ function versionTitle(version) {
 
 const APPROVABLE = ["draft", "rejected", "changes-requested"];
 const REQUESTABLE = ["draft", "approved", "scheduled"];
+const BACK_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+  + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
 const SEND_HINT = "Enter to send, Shift+Enter for a new line";
 const MARKDOWN_PHRASE = "Remove the markdown, it shows as typed";
 const QUICK_PHRASES = ["Shorter", "Fix the opening line", "Less salesy, more concrete", "Wrong date or link", "Sounds AI-written"];
@@ -467,6 +471,16 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       }
       return bar;
     }
+    // Back to the post acted on last: always in place, so the bar never shifts.
+    const back = el(documentRef, "button", "dk-button promo-desk__reject promo-desk__back");
+    back.type = "button";
+    back.dataset.act = "back";
+    back.title = "Back to the last post (Z)";
+    back.innerHTML = BACK_ICON;
+    back.append("Back");
+    back.disabled = !actions.canGoBack?.();
+    back.addEventListener("click", () => actions.back());
+    bar.append(back);
     if (owner && APPROVABLE.includes(unit.status) && copy) {
       const approve = button("Approve", "dk-button--primary", "approve", "A", () => actions.approve(unit));
       if (group) approve.title = `Approve all ${group.length} posts (A)`;

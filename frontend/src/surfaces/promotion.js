@@ -13,16 +13,15 @@
 // announcement (Slack + email + Telegram, promotion-siblings.js) are one row
 // with a tab per destination; Approve, Request changes and Reject act on all.
 //
-// Approve, Request changes, Reject and Save and approve move on to the next
-// post at once and show an Undo toast; the request is sent when the toast
-// times out, when the next action starts, or when the page is hidden, so
-// Undo never has to reverse an approval that already reached Typefully.
+// Approve, Request changes, Reject and Save and approve go to the server at
+// once and move on to the next post; a toast appears only when a call fails.
+// "Back" (Z) reopens the post acted on last, as a stack.
 //
 // URL state: ?post=<unitId> opens that post (the Campaigns page links here,
 // any status), ?campaign=<occasionKey> (or "none") filters the queue.
 //
 // Keys (hints only in tooltips): A approve, R request changes, E edit,
-// X reject, J/K next/previous, 1/2 platform, D diff, Z undo, Esc closes,
+// X reject, J/K next/previous, 1/2 platform, D diff, Z back, Esc closes,
 // C comments on the text selected in the card (promotion-comments.js).
 import { SPLIT_BACK_ICON } from "./split-back-icon.js";
 import { accountLabel, avatarFor, mailShortLabel, platformLogo, platformsFor, splitSocialBody } from "./promotion-preview.js";
@@ -34,7 +33,7 @@ import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } 
 export { hasUnitCopy };
 
 export const CONTENT_PATH = "/content";
-const UNDO_MS = 6000;
+const TOAST_MS = 6000;
 const PREFERENCES_PATH = "/api/me/preferences";
 const SHOW_COLLAPSED = "contentQueue.showCollapsed";
 const SAVE_PREFERENCE_MS = 600;
@@ -227,7 +226,6 @@ export function createPromotionSurface(context) {
     request,
     setRouteTitle,
     workApiUrl,
-    undoMs = UNDO_MS,
   } = context;
   let plan = null;
   let error = "";
@@ -237,7 +235,8 @@ export function createPromotionSurface(context) {
   let view = "detail";
   let onlyMine = false;
   let showPublished = false;
-  let pending = null;
+  // Posts acted on, most recent last: Back walks down it.
+  const backStack = [];
   let toastTimer = null;
   const hidden = new Set();
   const ui = {
@@ -308,7 +307,7 @@ export function createPromotionSurface(context) {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ [SHOW_COLLAPSED]: on }),
-      }).catch?.(() => toast("Could not save the Show collapsed setting.", { tone: "danger" }));
+      }).catch?.(() => toast("Could not save the Show collapsed setting."));
     }, SAVE_PREFERENCE_MS);
   }
 
@@ -320,29 +319,18 @@ export function createPromotionSurface(context) {
   const surface = () => documentList.querySelector(".promo-queue");
 
   // ---------- toast ----------
-  function toast(message, { undo = false, tone = "" } = {}) {
+  // Only failures: a call that went wrong must say so.
+  function toast(message, { tone = "danger" } = {}) {
     const node = surface()?.querySelector("[data-promo-toast]");
     if (!node) return;
-    node.className = `dk-toast promo-toast${tone ? ` dk-toast--${tone}` : ""}`;
+    node.className = `dk-toast promo-toast dk-toast--${tone}`;
     node.replaceChildren(el(documentRef, "span", "dk-toast__message", message));
-    if (undo) {
-      const button = el(documentRef, "button", "dk-button dk-button--sm dk-button--secondary", "Undo");
-      button.type = "button";
-      button.title = "Undo (Z)";
-      button.dataset.act = "undo";
-      button.addEventListener("click", () => undoPending());
-      node.append(button);
-    }
     node.hidden = false;
     globalThis.clearTimeout(toastTimer);
     toastTimer = globalThis.setTimeout(() => {
       node.hidden = true;
-    }, undoMs);
+    }, TOAST_MS);
   }
-  const hideToast = () => {
-    const node = surface()?.querySelector("[data-promo-toast]");
-    if (node) node.hidden = true;
-  };
 
   // ---------- actions ----------
   const resetForms = () => {
@@ -353,33 +341,6 @@ export function createPromotionSurface(context) {
     ui.quotes = [];
   };
 
-  async function commit() {
-    const job = pending;
-    if (!job) return;
-    pending = null;
-    globalThis.clearTimeout(job.timer);
-    try {
-      await job.run();
-    } catch (caught) {
-      toast(`Could not ${job.verb} “${job.title}”: ${caught?.message || "request failed"}`, { tone: "danger" });
-    }
-    for (const id of job.unitIds) hidden.delete(id);
-    await load();
-    paint();
-  }
-
-  function undoPending() {
-    const job = pending;
-    if (!job) return;
-    pending = null;
-    globalThis.clearTimeout(job.timer);
-    for (const id of job.unitIds) hidden.delete(id);
-    current = job.unitIds[0];
-    hideToast();
-    syncBadge();
-    paint({ reveal: true });
-  }
-
   /** Every unit of the row this unit belongs to (its siblings), `unit` itself in its place. */
   function rowUnits(unit) {
     const rows = [...queueGroups(plan, { campaign, hidden }).items, ...upcomingGroups(plan, { campaign, hidden }).groups.flatMap((day) => day.items)];
@@ -387,68 +348,64 @@ export function createPromotionSurface(context) {
     return row ? row.siblings.map((item) => (item.id === unit.id ? unit : item)) : [unit];
   }
 
-  /** Take the posts out of the queue now, send the requests after the undo window. */
-  function later(units, { verb, message, run }) {
-    if (pending) void commit();
+  /** Send the action for every unit of the row now and move on to the next post in the queue. */
+  async function act(units, { verb, run }) {
     const ids = units.map((unit) => unit.id);
     const { items } = queueGroups(plan, { campaign, hidden });
     const index = items.findIndex(({ siblings }) => siblings.some((item) => ids.includes(item.id)));
     const next = index >= 0 ? items[index + 1] || items[index - 1] : null;
+    backStack.push(ids[0]);
     for (const id of ids) hidden.add(id);
     resetForms();
     if (index >= 0 || ids.includes(current)) current = next?.unit.id || "";
-    const runAll = () => Promise.all(units.map((unit) => run(unit)));
-    pending = { unitIds: ids, title: units[0].title, verb, run: runAll, timer: globalThis.setTimeout(() => void commit(), undoMs) };
     syncBadge();
     paint({ reveal: true });
-    toast(message, { undo: true });
+    try {
+      await Promise.all(units.map((unit) => run(unit)));
+    } catch (caught) {
+      toast(`Could not ${verb} “${units[0].title}”: ${caught?.message || "request failed"}`);
+    }
+    for (const id of ids) hidden.delete(id);
+    await load();
+    paint();
   }
 
-  async function now(unit, { verb, message, run }) {
-    if (pending) await commit();
+  /** Reopen the post acted on last. */
+  function back() {
+    const id = backStack.pop();
+    if (id) select(id);
+  }
+
+  async function now(unit, { verb, run }) {
     try {
       await run();
       resetForms();
       await load();
       paint();
-      toast(message);
       return true;
     } catch (caught) {
-      toast(`Could not ${verb} “${unit.title}”: ${caught?.message || "request failed"}`, { tone: "danger" });
+      toast(`Could not ${verb} “${unit.title}”: ${caught?.message || "request failed"}`);
       return false;
     }
   }
 
   const actions = {
-    approve: (unit, message = "Approved.") => {
-      const units = rowUnits(unit);
-      later(units, {
-        verb: "approve",
-        message: units.length > 1 ? message.replace(/\.$/, ` ${units.length} posts.`) : message,
-        run: (item) => post(unitPath(item, "/approve"), { version: item.version }),
-      });
-    },
-    reject: (unit) => {
-      const units = rowUnits(unit);
-      later(units, {
-        verb: "reject",
-        message: units.length > 1 ? `Rejected ${units.length} posts. They will not go out.` : "Rejected. It will not go out.",
-        run: (item) => post(unitPath(item, "/reject"), { version: item.version }),
-      });
-    },
-    requestChanges: (unit, body) => {
-      const units = rowUnits(unit);
-      later(units, {
-        verb: "send",
-        message: units.length > 1 ? `Sent ${units.length} posts to Mira.` : "Sent to Mira.",
-        run: (item) => post(unitPath(item, "/request-changes"), { version: item.version, body }),
-      });
-    },
+    approve: (unit) => act(rowUnits(unit), {
+      verb: "approve",
+      run: (item) => post(unitPath(item, "/approve"), { version: item.version }),
+    }),
+    reject: (unit) => act(rowUnits(unit), {
+      verb: "reject",
+      run: (item) => post(unitPath(item, "/reject"), { version: item.version }),
+    }),
+    requestChanges: (unit, body) => act(rowUnits(unit), {
+      verb: "send",
+      run: (item) => post(unitPath(item, "/request-changes"), { version: item.version, body }),
+    }),
     async save(unit, body, { approve = false } = {}) {
       let saved = null;
       const ok = await now(unit, {
         verb: "save",
-        message: approve ? "Saved." : "Saved your edit.",
         run: async () => {
           saved = (await api(unitPath(unit), { method: "PATCH", body: JSON.stringify({ version: unit.version, body }) }))?.unit;
           delete ui.version[unit.id];
@@ -458,11 +415,10 @@ export function createPromotionSurface(context) {
       // A copy change that auto-approves (template or copy-bank origin) needs no second step.
       if (!ok || !approve || saved?.status === "approved" || saved?.status === "scheduled") return;
       const fresh = planUnits(plan).find(({ unit: item }) => item.id === unit.id)?.unit || { ...unit, version: saved?.version ?? unit.version + 1 };
-      actions.approve(fresh, "Saved and approved.");
+      actions.approve(fresh);
     },
     restore: (unit, n) => now(unit, {
       verb: "restore",
-      message: `Restored v${n}.`,
       run: async () => {
         await post(unitPath(unit, "/restore"), { n, version: unit.version });
         delete ui.version[unit.id];
@@ -471,7 +427,6 @@ export function createPromotionSurface(context) {
     }),
     clearBlocker: (unit) => now(unit, {
       verb: "clear the blocker on",
-      message: "Cleared the blocker.",
       run: () => api(unitPath(unit), { method: "PATCH", body: JSON.stringify({ version: unit.version, blockedBy: null }) }),
     }),
     skip: () => {
@@ -483,6 +438,8 @@ export function createPromotionSurface(context) {
     },
     repaint: () => paint(),
     setCollapsed,
+    back,
+    canGoBack: () => backStack.length > 0,
   };
 
   // ---------- URL ----------
@@ -902,9 +859,9 @@ export function createPromotionSurface(context) {
       }
       return;
     }
-    if (key === "z" && pending) {
+    if (key === "z" && backStack.length) {
       event.preventDefault?.();
-      undoPending();
+      back();
       return;
     }
     if (ui.editing) return;
@@ -936,13 +893,8 @@ export function createPromotionSurface(context) {
     }
   }
   documentRef.addEventListener?.("keydown", onKey);
-  // Send a waiting action before the page goes away.
-  globalThis.addEventListener?.("pagehide", () => {
-    if (pending) void commit();
-  });
 
   async function renderPromotionSurface() {
-    if (pending) void commit();
     documentList.replaceChildren();
     setRouteTitle("Content queue");
     const root = el(documentRef, "section", "promo-queue dk-fill");

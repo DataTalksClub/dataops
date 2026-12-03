@@ -89,7 +89,7 @@ test("lead text names the distance to the event", () => {
   assert.equal(leadText({ plannedDate: "2026-12-12" }, { kind: "other", date: "2026-12-09" }), "");
 });
 
-function mount({ plan = makePlan(), params = {}, owner = true, preferences = undefined } = {}) {
+function mount({ plan = makePlan(), params = {}, owner = true, preferences = undefined, failPosts = false } = {}) {
   plan.viewer = { owner };
   const root = new FakeElement("div");
   const doc = new FakeDocument(root);
@@ -106,6 +106,7 @@ function mount({ plan = makePlan(), params = {}, owner = true, preferences = und
       requests.push({ url, method: options.method || "GET", body: options.body ? JSON.parse(options.body) : undefined });
       if (url === "/api/promotion/plan") return plan;
       if (url === "/api/me/preferences" && !options.method) return { preferences };
+      if (failPosts && options.method === "POST") throw new Error("version_conflict");
       return { unit: {} };
     },
   });
@@ -171,41 +172,39 @@ test("the campaign combobox filters as you type and picks with the keyboard", as
   assert.equal(queued(root).length, 4);
 });
 
-test("Approve moves on at once with Undo, and sends after the undo window", async () => {
+test("Approve goes to the server at once and moves on, with no toast", async () => {
   const { root, doc, surface, requests } = mount();
   await surface.renderPromotionSurface();
+  assert.equal(root.querySelector('[data-act="back"]').disabled, true);
   await press(doc, "a");
   assert.equal(selected(root), "soon");
-  assert.equal(queued(root).length, 3);
+  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/revised/approve", method: "POST", body: { version: 1 } }]);
+  assert.equal(root.querySelector("[data-promo-toast]").hidden, true);
+  assert.equal(root.querySelector('[data-act="undo"]'), null);
+});
+
+test("Back (Z or the bar button) reopens the posts acted on, last first", async () => {
+  const { root, doc, surface } = mount();
+  await surface.renderPromotionSurface();
+  await press(doc, "x"); // revised
+  await press(doc, "a"); // soon
+  assert.equal(selected(root), "week");
+  await press(doc, "z");
+  assert.equal(selected(root), "soon");
+  const back = root.querySelector('[data-act="back"]');
+  assert.equal(back.title, "Back to the last post (Z)");
+  await back.click();
+  assert.equal(selected(root), "revised");
+  assert.equal(root.querySelector('[data-act="back"]').disabled, true);
+});
+
+test("a failed action says so in a toast", async () => {
+  const { root, doc, surface } = mount({ failPosts: true });
+  await surface.renderPromotionSurface();
+  await press(doc, "a");
   const toast = root.querySelector("[data-promo-toast]");
   assert.equal(toast.hidden, false);
-  assert.match(toast.textContent, /Approved\./);
-  assert.ok(toast.querySelector('[data-act="undo"]'));
-  assert.deepEqual(mutations(requests), []);
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  await nextTicks(4);
-  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/revised/approve", method: "POST", body: { version: 1 } }]);
-});
-
-test("Undo (Z) puts the post back and sends nothing", async () => {
-  const { root, doc, surface, requests } = mount();
-  await surface.renderPromotionSurface();
-  await press(doc, "x");
-  assert.equal(selected(root), "soon");
-  await press(doc, "z");
-  assert.equal(selected(root), "revised");
-  assert.equal(queued(root).length, 4);
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  assert.deepEqual(mutations(requests), []);
-});
-
-test("a second action sends the first one right away", async () => {
-  const { doc, surface, requests } = mount();
-  await surface.renderPromotionSurface();
-  await press(doc, "a");
-  await press(doc, "a");
-  await nextTicks(4);
-  assert.deepEqual(mutations(requests).map((r) => r.url), ["/api/promotion/units/revised/approve"]);
+  assert.match(toast.textContent, /Could not approve “Post revised”: version_conflict/);
 });
 
 test("J and K step through the queue", async () => {
@@ -240,13 +239,13 @@ test("the bar: Approve, Request changes, Edit, Reject and Show collapsed; non-ow
   const { root, surface } = mount();
   await surface.renderPromotionSurface();
   const foot = root.querySelector(".promo-queue__foot");
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["approve", "request", "edit", "reject", "skip"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "approve", "request", "edit", "reject", "skip"]);
   assert.ok(foot.querySelector('[data-act="collapsed"]'));
   assert.equal(foot.querySelector('[data-act="approve"]').title, "Approve (A)");
 
   const other = mount({ owner: false });
   await other.surface.renderPromotionSurface();
-  assert.deepEqual(other.root.querySelector(".promo-queue__foot").querySelectorAll("button").map((b) => b.dataset.act), ["edit", "skip"]);
+  assert.deepEqual(other.root.querySelector(".promo-queue__foot").querySelectorAll("button").map((b) => b.dataset.act), ["back", "edit", "skip"]);
 });
 
 test("Edit swaps the bar for Save and approve / Save / Cancel; Save writes the body", async () => {
