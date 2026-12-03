@@ -6,7 +6,7 @@
  * created anywhere is instantiated from a Template and gets the same
  * validation, ownership rule, Template projection, and title parsing.
  */
-import { ensureCardQnaQuietly, isQnaEventType } from '../qna/service';
+import { ensureCardQnaQuietly, ensureCourseQnaQuietly, isCourseType, isQnaEventType, resolveParentCourseCard } from '../qna/service';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { prepareGuestIntake } from '../events/guestIntakeCreate';
@@ -375,10 +375,23 @@ export async function createCardFromInput(
       body.counts as Record<string, number> | undefined,
       intake?.tasks,
     );
-    // Dated podcast, webinar and workshop Cards get their audience Q&A room now; undated Cards get one once dated.
-    const withQna = isQnaEventType(template.type) && card.anchorDate
-      ? await ensureCardQnaQuietly(client, card)
-      : card;
+    // Dated course Cards hold one shared Q&A room; dated event Cards get their
+    // own room unless they are a course stream (pre-course Q&A, launch stream
+    // or an explicit Parent cohort Card link), which reuses the parent course
+    // room. Undated Cards get one once dated.
+    let withQna = card;
+    if (card.anchorDate) {
+      if (isCourseType(template.type)) {
+        withQna = await ensureCourseQnaQuietly(client, card);
+      } else if (isQnaEventType(template.type)) {
+        const parent = await resolveParentCourseCard(client, card).catch(() => null);
+        if (parent) {
+          await ensureCourseQnaQuietly(client, parent);
+        } else {
+          withQna = await ensureCardQnaQuietly(client, card);
+        }
+      }
+    }
     return { ok: true, card: withQna, tasks, template };
   } catch (error) {
     if (intake) {
