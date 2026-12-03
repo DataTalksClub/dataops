@@ -285,6 +285,25 @@
     "src/surfaces/work-detail/task-requires.js",
     "src/surfaces/work-detail/webinar-materials.js",
     "src/surfaces/work-detail/work-dialogs.js",
-    "src/template-placeholders.js"
+    "src/template-placeholders.js",
+    "src/visual-lab.html",
+    "src/visual-lab-page.js",
+    "src/visuals/assets.js",
+    "src/visuals/brands.js",
+    "src/visuals/export.js",
+    "src/visuals/icons.js",
+    "src/visuals/index.js",
+    "src/visuals/lint.js",
+    "src/visuals/markup.js",
+    "src/visuals/page-runtime.js",
+    "src/visuals/resource.js",
+    "src/visuals/slides.js",
+    "src/visuals/styles.js",
+    "src/visuals/fonts/inter-latin-wght-normal.woff2",
+    "src/visuals/fonts/jetbrains-mono-latin-500-normal.woff2",
+    "src/visuals/fonts/ubuntu-latin-400-normal.woff2",
+    "src/visuals/fonts/ubuntu-latin-500-normal.woff2",
+    "src/visuals/fonts/ubuntu-latin-700-normal.woff2",
+    "src/visuals/fonts/ubuntu-mono-latin-400-normal.woff2"
   ]
 }

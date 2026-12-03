@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>Visual Lab · DataTalks.Club</title>
+  <script>
+    (() => { let theme; try { theme = localStorage.getItem('dakit-theme'); } catch {}
+      document.documentElement.dataset.theme = theme === 'dark' || theme === 'light' ? theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; })();
+  </script>
+  <link rel="stylesheet" href="/src/dakit/dakit.css">
+</head>
+<body class="dk-auth-page">
+  <header class="dk-auth-page__bar">
+    <a class="dk-brand" href="/"><span class="dk-brand__name">DataTalks.Club · Visual Lab</span></a>
+    <span id="visual-lab-status" class="dk-auth-page__identity" role="status">Loading…</span>
+  </header>
+  <main class="dk-auth-page__main dk-stack">
+    <form id="visual-lab-form" class="dk-stack dk-stack--tight" aria-label="Visual JSON">
+      <div class="dk-toolbar">
+        <label>Brand <select id="visual-lab-brand" class="dk-select"></select></label>
+        <label><input id="visual-lab-square" type="checkbox"> Square carousel</label>
+        <div class="dk-toolbar__end">
+          <button class="dk-button dk-button--primary" type="submit">Render</button>
+          <button id="visual-lab-png" class="dk-button dk-button--secondary" type="button" disabled>Download PNG</button>
+          <button id="visual-lab-pdf" class="dk-button dk-button--secondary" type="button" disabled>Download PDF</button>
+        </div>
+      </div>
+      <textarea id="visual-lab-json" class="dk-textarea" rows="14" spellcheck="false" aria-label="Visual JSON"></textarea>
+    </form>
+    <ul id="visual-lab-issues" class="dk-stack dk-stack--tight" aria-label="QA issues"></ul>
+    <iframe id="visual-lab-frame" title="Visual preview" width="1100" height="1400"></iframe>
+  </main>
+  <div id="dk-live" class="dk-visually-hidden" aria-live="polite"></div>
+  <script type="module" src="/src/visual-lab-page.js"></script>
+</body>
+</html>
