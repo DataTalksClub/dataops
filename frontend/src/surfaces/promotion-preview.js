@@ -26,8 +26,12 @@
  *     "Fill before it goes out: [CODE]"), only when there is a problem.
  *   platformLogo(doc, kind, { small } = {}) -> `svg.promo-plogo` for
  *     'li' | 'x' | 'mail' | 'chat' (tabs and queue marks; currentColor).
- *   splitSocialBody, xCharacterCount, tokenizeBody, channelPreviewKind,
- *     isVariantHeading: text helpers, unchanged.
+ *   postSections(body) -> { li, x: [...] }: the outgoing text per platform.
+ *   splitSocialBody, xCharacterCount, tokenizeBody (now also LinkedIn
+ *     `@[Name](urn:li:…)` mentions), isVariantHeading: text helpers.
+ *   createPostPreview, channelPreviewKind: the old unit-card preview, kept
+ *     only until promotion-unit-card.js switches to createPostCard; delete
+ *     them (and the legacy CSS section) in that change.
  *
  * promotion-composer.js (in-place editors)
  *   createDraft(unit, version?) -> { li: string, x: string[] }: one shared
@@ -43,21 +47,15 @@
  *     textarea per post, character ring, × remove, "+ Add post"); mail
  *     and chat a textarea in place of the body. Swap the card for it;
  *     typing writes into `draft`. Esc calls onCancel, Cmd/Ctrl+Enter
- *     calls onSubmit; keydown inside does not bubble to page shortcuts.
+ *     calls onSubmit(body); keydown inside does not bubble to page
+ *     shortcuts. The desk focuses it with focus() once it is mounted.
+ *   promotion-composer.js is not in backend/src/docs/frontend-assets.json
+ *   yet: an unreachable manifest module fails the deploy, so its entry lands
+ *   in the same commit as its first importer (promotion-unit-card.js).
  */
-/**
- * Channel previews for promo units: each unit's copy rendered inside chrome
- * that resembles where it will be published (an X post, a LinkedIn post, an
- * email, a chat message), so the owner can judge it in context.
- *
- * A Typefully set carries each platform's variant in one body, each under a
- * short heading ("LinkedIn", "X", "X 1/3", "Threads"). The social preview
- * splits the body on those headings so each tab shows only its platform's
- * outgoing text, an X thread as one bubble per tweet; single-platform
- * previews show the whole body. Links, placeholder marks and
- * the LinkedIn fold marker only wrap or sit between text; they never add text.
- * Body text is only ever inserted as text nodes, never as HTML.
- */
+
+import { AVATAR_ALEXEY, AVATAR_DTC } from "./promotion-avatars.js";
+import { GMAIL_ICONS, LI_ICONS, LOGOS, X_ICONS } from "./promotion-icons.js";
 
 const KIND_BY_CHANNEL = {
   "alexey-x": "x",
@@ -100,7 +98,8 @@ const IDENTITIES = {
 };
 
 const PLACEHOLDER_TITLE = "Placeholder — fill before approving";
-const TOKEN_PATTERN = /(https?:\/\/[^\s<>"'`]+)|(\[[A-Z0-9_ -]+\]|\{\{[^}]+\}\})/g;
+const TOKEN_PATTERN =
+  /(https?:\/\/[^\s<>"'`]+)|(\[[A-Z0-9_ -]+\]|\{\{[^}]+\}\})|(@\[([^\]]+)\]\(urn:li:[^)]+\))/g;
 const URL_TRAILING = ".,;:!?'\")]}";
 
 export function channelPreviewKind(channelId) {
@@ -129,7 +128,8 @@ function trimUrl(url) {
 }
 
 /**
- * Split body text into text, link and placeholder tokens. Concatenating the
+ * Split body text into text, link, placeholder and LinkedIn mention
+ * (`@[Name](urn:li:…)`, with `name`) tokens. Concatenating the
  * tokens' `text` reproduces the body exactly.
  */
 export function tokenizeBody(body) {
@@ -141,20 +141,27 @@ export function tokenizeBody(body) {
   };
   for (const match of text.matchAll(TOKEN_PATTERN)) {
     const start = match.index;
-    const raw = match[1] ? trimUrl(match[1]) : match[2];
+    const raw = match[1] ? trimUrl(match[1]) : match[2] || match[3];
     if (!raw) continue;
     push("text", cursor, start);
-    push(match[1] ? "link" : "placeholder", start, start + raw.length);
+    push(match[1] ? "link" : match[2] ? "placeholder" : "mention", start, start + raw.length);
+    if (match[3]) tokens[tokens.length - 1].name = match[4];
     cursor = start + raw.length;
   }
   push("text", cursor, text.length);
   return tokens;
 }
 
-/** Characters X counts against the limit: code points, with each URL at 23. */
+/** Characters X counts against the limit: code points, each URL at 23, a mention as "@name". */
 export function xCharacterCount(body) {
   return tokenizeBody(body).reduce(
-    (total, token) => total + (token.type === "link" ? X_URL_WEIGHT : Array.from(token.text).length),
+    (total, token) =>
+      total +
+      (token.type === "link"
+        ? X_URL_WEIGHT
+        : token.type === "mention"
+          ? Array.from(token.name).length + 1
+          : Array.from(token.text).length),
     0,
   );
 }
@@ -253,11 +260,139 @@ export function splitSocialBody(body) {
   return { xPosts, linkedin: linkedInParts.length ? linkedInParts.join("\n\n") : null, hasVariants: true };
 }
 
-function shortDate(iso) {
-  if (!iso) return "Unscheduled";
-  const date = new Date(`${iso}T12:00:00Z`);
-  if (Number.isNaN(date.getTime())) return String(iso);
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+// ---------------------------------------------------------------------------
+// Post cards: faithful platform replicas for the Content queue desk.
+// ---------------------------------------------------------------------------
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** What each channel publishes as, who posts it, and the label a chat tab uses. */
+const CHANNEL_META = {
+  "alexey-social": { kind: "social", who: "alexey" },
+  "dtc-social": { kind: "social", who: "dtc" },
+  "alexey-x": { kind: "x", who: "alexey" },
+  "dtc-x": { kind: "x", who: "dtc" },
+  "alexey-linkedin": { kind: "li", who: "alexey" },
+  "dtc-linkedin": { kind: "li", who: "dtc" },
+  "alexey-substack": { kind: "mail", who: "alexey" },
+  "dtc-newsletter": { kind: "mail", who: "dtc" },
+  "aishl-newsletter": { kind: "mail", who: "aishl" },
+  "maven-broadcast": { kind: "mail", who: "maven" },
+  email: { kind: "mail", who: "alexey" },
+  "dtc-slack": { kind: "chat", who: "alexey", label: "Slack", room: "# announcements" },
+  telegram: { kind: "chat", who: "dtc", label: "Telegram", room: "DataTalks.Club" },
+  "youtube-community": { kind: "chat", who: "dtc", label: "YouTube Community", room: "Community" },
+  "alexey-threads": { kind: "chat", who: "alexey", label: "Threads", room: "Threads" },
+  "alexey-substack-notes": { kind: "chat", who: "alexey", label: "Substack Notes", room: "Substack Notes" },
+  other: { kind: "chat", who: "alexey", label: "Other", room: "Other" },
+};
+
+const PEOPLE = {
+  alexey: {
+    name: "Alexey Grigorev",
+    avatar: AVATAR_ALEXEY,
+    handle: "@Al_Grigor",
+    headline: "Founder of DataTalks.Club | AI Engineering Buildcamp",
+    degree: "You",
+    address: "hello@datatalks.club",
+  },
+  dtc: {
+    name: "DataTalks.Club",
+    avatar: AVATAR_DTC,
+    handle: "@DataTalksClub",
+    headline: "68,412 followers",
+    org: true,
+    address: "newsletter@datatalks.club",
+  },
+  aishl: {
+    name: "AI Shipping Labs",
+    avatar: AVATAR_DTC,
+    handle: "@aishippinglabs",
+    headline: "",
+    org: true,
+    address: "hello@aishippinglabs.com",
+  },
+  maven: {
+    name: "Alexey Grigorev via Maven",
+    avatar: AVATAR_ALEXEY,
+    handle: "",
+    headline: "",
+    address: "no-reply@maven.com",
+  },
+};
+
+/** LinkedIn's post limit. */
+export const LINKEDIN_LIMIT = 3000;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function channelMeta(channelId) {
+  return CHANNEL_META[channelId] || CHANNEL_META.other;
+}
+
+export function personFor(unit) {
+  return PEOPLE[channelMeta(unit?.channel).who] || PEOPLE.alexey;
+}
+
+/** Platforms this post goes to, in tab order: [[platform, label], ...]. */
+export function platformsFor(unit) {
+  const meta = channelMeta(unit?.channel);
+  if (meta.kind === "social") return [["li", "LinkedIn"], ["x", "X"]];
+  if (meta.kind === "li") return [["li", "LinkedIn"]];
+  if (meta.kind === "x") return [["x", "X"]];
+  if (meta.kind === "mail") return [["mail", "Email"]];
+  return [["chat", meta.label]];
+}
+
+/** The channel's publishing shape: 'social' | 'li' | 'x' | 'mail' | 'chat'. */
+export function channelKind(channelId) {
+  return channelMeta(channelId).kind;
+}
+
+function bodyOf(unit, version) {
+  return String(version?.body ?? unit?.body ?? "");
+}
+
+/**
+ * The outgoing text per platform: LinkedIn's text and X's posts (one entry
+ * per tweet). A set without one platform's variant shows the other's copy.
+ */
+export function postSections(body) {
+  const split = splitSocialBody(body);
+  const x = split.xPosts.length ? split.xPosts : [split.linkedin ?? ""];
+  return { li: split.linkedin ?? split.xPosts.join("\n\n"), x };
+}
+
+/** A mail body may open with a "Subject: …" line; the rest is what readers see. */
+export function splitMailSubject(body) {
+  const match = /^Subject:[ \t]*(.+)\n+/.exec(String(body ?? ""));
+  return match ? { subject: match[1], rest: body.slice(match[0].length) } : { subject: null, rest: String(body ?? "") };
+}
+
+/**
+ * Where the feed cuts the post, as a character offset, or null when it shows
+ * in full. LinkedIn shows about three lines (or ~210 characters), X cuts a
+ * long post at 280. A cut that would hide only a few characters is skipped.
+ */
+export function feedFoldIndex(text, platform) {
+  const value = String(text ?? "");
+  if (platform === "li") {
+    let index = -1;
+    let lines = 0;
+    while (lines < 3 && (index = value.indexOf("\n", index + 1)) >= 0) lines += 1;
+    const byLines = lines >= 3 && index >= 0 ? index : Infinity;
+    const at = Math.min(LINKEDIN_FOLD_CHARS, byLines);
+    return value.length > at + 20 ? at : null;
+  }
+  if (platform === "x") return value.length > X_LIMIT ? X_LIMIT : null;
+  return null;
+}
+
+/** Whether the collapsed feed view of this post hides anything. */
+export function foldsAt(unit, platform, version) {
+  const sections = postSections(bodyOf(unit, version));
+  if (platform === "li") return feedFoldIndex(sections.li, "li") !== null;
+  if (platform === "x") return sections.x.length === 1 && feedFoldIndex(sections.x[0], "x") !== null;
+  return false;
 }
 
 function el(documentRef, tag, className, text) {
@@ -265,6 +400,347 @@ function el(documentRef, tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+function svg(documentRef, shapes, className, viewBox = "0 0 24 24") {
+  const root = documentRef.createElementNS(SVG_NS, "svg");
+  root.setAttribute("viewBox", viewBox);
+  root.setAttribute("aria-hidden", "true");
+  root.setAttribute("focusable", "false");
+  if (className) root.setAttribute("class", className);
+  for (const [tag, attrs] of shapes) {
+    const shape = documentRef.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attrs)) shape.setAttribute(name, value);
+    root.append(shape);
+  }
+  return root;
+}
+
+function glyph(documentRef, d, className = "promo-icf", viewBox) {
+  return svg(documentRef, [["path", { d }]], className, viewBox);
+}
+
+/** A platform's logo mark (currentColor) for tabs and queue rows. */
+export function platformLogo(documentRef, kind, { small = false } = {}) {
+  return svg(documentRef, LOGOS[kind] || LOGOS.chat, `promo-plogo${small ? " promo-plogo--sm" : ""}`);
+}
+
+export function avatarFor(documentRef, unit, className = "") {
+  const person = personFor(unit);
+  const img = el(documentRef, "img", `promo-post__avatar${person.org ? " promo-post__avatar--org" : ""}${className ? ` ${className}` : ""}`);
+  img.setAttribute("src", person.avatar);
+  img.setAttribute("alt", "");
+  return img;
+}
+
+function shortUrl(url) {
+  const text = url.replace(/^https?:\/\/(www\.)?/, "");
+  return text.length > 26 ? `${text.slice(0, 25)}…` : text;
+}
+
+function postTokenNode(documentRef, token, { shortLinks }) {
+  if (token.type === "link") {
+    const link = el(documentRef, "a", "promo-post__link", shortLinks ? shortUrl(token.text) : token.text);
+    link.setAttribute("href", token.text);
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener");
+    link.addEventListener("click", (event) => event.stopPropagation?.());
+    return link;
+  }
+  if (token.type === "placeholder") {
+    const mark = el(documentRef, "mark", "promo-post__placeholder", token.text);
+    mark.setAttribute("title", "Placeholder: fill it before this goes out");
+    return mark;
+  }
+  if (token.type === "mention") {
+    const name = token.name === "DataTalksClub" ? "DataTalks.Club" : token.name;
+    return el(documentRef, "span", "promo-post__mention", shortLinks ? `@${name.replace(/[^\w]/g, "")}` : name);
+  }
+  return documentRef.createTextNode(token.text);
+}
+
+/**
+ * Post text with links, mentions and placeholders. With `foldAt` it shows
+ * the part the feed shows, then a platform-styled "more" button that
+ * expands the text in place.
+ */
+export function postText(documentRef, text, { foldAt = null, more = "…more", block = false, shortLinks = false } = {}) {
+  const node = el(documentRef, "div", "promo-post__text");
+  const paint = (limit) => {
+    node.textContent = "";
+    let left = limit ?? Infinity;
+    for (const token of tokenizeBody(text)) {
+      if (left <= 0) break;
+      if (token.type === "text" && token.text.length > left) {
+        const cut = token.text.lastIndexOf(" ", left);
+        node.append(documentRef.createTextNode(token.text.slice(0, cut > 0 ? cut : left).replace(/\s+$/, "")));
+      } else {
+        node.append(postTokenNode(documentRef, token, { shortLinks }));
+      }
+      left -= token.text.length;
+    }
+    if (limit === null) return;
+    if (block) node.append(el(documentRef, "br"));
+    const button = el(documentRef, "button", "promo-post__more", more);
+    button.setAttribute("type", "button");
+    button.addEventListener("click", (event) => {
+      event.stopPropagation?.();
+      paint(null);
+    });
+    node.append(button);
+  };
+  paint(foldAt);
+  return node;
+}
+
+function linkedInHead(documentRef, unit) {
+  const person = personFor(unit);
+  const head = el(documentRef, "div", "promo-li__head");
+  const who = el(documentRef, "div", "promo-li__who");
+  const name = el(documentRef, "div", "promo-li__name");
+  name.append(el(documentRef, "b", "", person.name));
+  if (person.degree) name.append(el(documentRef, "span", "promo-li__degree", ` • ${person.degree}`));
+  who.append(name);
+  if (person.headline) who.append(el(documentRef, "span", "promo-li__sub", person.headline));
+  const age = el(documentRef, "span", "promo-li__sub", "8d • ");
+  age.append(glyph(documentRef, LI_ICONS.globe, "promo-icf promo-li__globe", "0 0 16 16"));
+  who.append(age);
+  const menu = el(documentRef, "span", "promo-li__menu");
+  menu.append(glyph(documentRef, LI_ICONS.more));
+  head.append(avatarFor(documentRef, unit), who, menu);
+  return head;
+}
+
+function linkedInReactions(documentRef) {
+  const row = el(documentRef, "div", "promo-li__react");
+  const bubbles = el(documentRef, "span", "promo-li__rx");
+  for (const kind of ["like", "love", "clap"]) bubbles.append(el(documentRef, "i", `promo-li__rx-${kind}`));
+  row.append(bubbles, el(documentRef, "span", "", "128"), el(documentRef, "span", "promo-post__spacer"), el(documentRef, "span", "", "14 comments • 6 reposts"));
+  return row;
+}
+
+function linkedInFoot(documentRef) {
+  const foot = el(documentRef, "div", "promo-li__foot");
+  for (const [icon, label] of [["like", "Like"], ["comment", "Comment"], ["repost", "Repost"], ["send", "Send"]]) {
+    const action = el(documentRef, "span", "promo-li__action");
+    action.append(glyph(documentRef, LI_ICONS[icon]), documentRef.createTextNode(label));
+    foot.append(action);
+  }
+  return foot;
+}
+
+/**
+ * A LinkedIn feed post. `textNode` and `reactNode` replace the post text and
+ * the reactions row (the composer swaps in its textarea and count).
+ */
+export function renderLinkedIn(documentRef, unit, text, { collapsed = true, textNode = null, reactNode = null } = {}) {
+  const post = el(documentRef, "div", "promo-post promo-li");
+  post.setAttribute("aria-label", "LinkedIn post");
+  post.append(
+    linkedInHead(documentRef, unit),
+    textNode || postText(documentRef, text, { foldAt: collapsed ? feedFoldIndex(text, "li") : null, more: "…more" }),
+    reactNode || linkedInReactions(documentRef),
+    linkedInFoot(documentRef),
+  );
+  return post;
+}
+
+function xDate(iso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso ?? ""));
+  return match ? `${MONTHS[Number(match[2]) - 1]} ${Number(match[3])}` : "";
+}
+
+function xHead(documentRef, unit) {
+  const person = personFor(unit);
+  const head = el(documentRef, "div", "promo-x__head");
+  const meta = [person.handle, xDate(unit?.plannedDate)].filter(Boolean).join(" · ");
+  const menu = el(documentRef, "span", "promo-x__menu");
+  menu.append(glyph(documentRef, X_ICONS.more));
+  head.append(
+    el(documentRef, "b", "", person.name),
+    glyph(documentRef, X_ICONS.verified, "promo-icf promo-x__check"),
+    el(documentRef, "span", "promo-x__meta", meta),
+    menu,
+  );
+  return head;
+}
+
+function xFoot(documentRef) {
+  const foot = el(documentRef, "div", "promo-x__foot");
+  for (const [icon, count] of [["reply", "4"], ["repost", "12"], ["like", "87"], ["views", "9.2K"]]) {
+    const action = el(documentRef, "span", "promo-x__action");
+    action.append(glyph(documentRef, X_ICONS[icon]), documentRef.createTextNode(count));
+    foot.append(action);
+  }
+  const end = el(documentRef, "span", "promo-x__action promo-x__end");
+  end.append(glyph(documentRef, X_ICONS.bookmark), glyph(documentRef, X_ICONS.share));
+  foot.append(end);
+  return foot;
+}
+
+/** One post of an X timeline; `main` holds what sits right of the avatar. */
+export function xTweetFrame(documentRef, unit, main, { last = true } = {}) {
+  const tweet = el(documentRef, "article", "promo-x__tweet");
+  if (!last) tweet.append(el(documentRef, "span", "promo-x__line"));
+  const column = el(documentRef, "div", "promo-x__main");
+  column.append(...main);
+  tweet.append(avatarFor(documentRef, unit), column);
+  return tweet;
+}
+
+/** An X post, or a thread of posts joined by the connector line. */
+export function renderX(documentRef, unit, tweets, { collapsed = true } = {}) {
+  const post = el(documentRef, "div", `promo-post promo-x${tweets.length > 1 ? " promo-x--thread" : ""}`);
+  post.setAttribute("aria-label", tweets.length > 1 ? `X thread, ${tweets.length} posts` : "X post");
+  tweets.forEach((tweet, index) => {
+    const foldAt = tweets.length === 1 && collapsed ? feedFoldIndex(tweet, "x") : null;
+    const text = postText(documentRef, tweet, { foldAt, more: "Show more", block: true, shortLinks: true });
+    post.append(xTweetFrame(documentRef, unit, [xHead(documentRef, unit), text, xFoot(documentRef)], { last: index === tweets.length - 1 }));
+  });
+  return post;
+}
+
+/** A chat message (Slack and the other chat-like channels). */
+export function renderChat(documentRef, unit, body, { textNode = null } = {}) {
+  const meta = channelMeta(unit?.channel);
+  const person = personFor(unit);
+  const post = el(documentRef, "div", "promo-post promo-chat");
+  post.setAttribute("aria-label", `${meta.label} message`);
+  const message = el(documentRef, "div", "promo-chat__message");
+  const column = el(documentRef, "div", "promo-chat__main");
+  const head = el(documentRef, "div", "promo-chat__head");
+  head.append(el(documentRef, "b", "", person.name), el(documentRef, "span", "", unit?.plannedTime || "9:00 AM"));
+  column.append(head, textNode || postText(documentRef, body));
+  message.append(avatarFor(documentRef, unit), column);
+  post.append(el(documentRef, "div", "promo-chat__room", meta.room), message);
+  return post;
+}
+
+function gmailIcon(documentRef, kind) {
+  const icon = el(documentRef, "span", "promo-mail__icon");
+  icon.append(svg(documentRef, GMAIL_ICONS[kind]));
+  return icon;
+}
+
+const SUBJECT_PREFIX = /^(Email|Newsletter|Issue|Teaser|Article block|Broadcast)[^:]*:\s*/i;
+
+/** The Gmail reading view of an email. `textNode` replaces the message body. */
+export function renderMail(documentRef, unit, body, { textNode = null } = {}) {
+  const person = personFor(unit);
+  const { subject, rest } = splitMailSubject(body);
+  const post = el(documentRef, "div", "promo-post promo-mail");
+  post.setAttribute("aria-label", "Email");
+
+  const subjectRow = el(documentRef, "div", "promo-mail__subject");
+  const chip = el(documentRef, "span", "promo-mail__chip", "Inbox");
+  chip.append(el(documentRef, "i", "", "×"));
+  subjectRow.append(
+    el(documentRef, "h4", "", subject || String(unit?.title || "").replace(SUBJECT_PREFIX, "") || "(no subject)"),
+    chip,
+    el(documentRef, "span", "promo-post__spacer"),
+    gmailIcon(documentRef, "print"),
+  );
+
+  const from = el(documentRef, "div", "promo-mail__from");
+  const who = el(documentRef, "div", "promo-mail__who");
+  const line = el(documentRef, "div");
+  line.append(el(documentRef, "b", "", person.name), el(documentRef, "span", "promo-mail__address", ` <${person.address}>`));
+  who.append(line, el(documentRef, "div", "promo-mail__to", "to me ▾"));
+  const meta = el(documentRef, "div", "promo-mail__meta");
+  const when = [xDate(unit?.plannedDate), unit?.plannedTime || "09:00"].filter(Boolean).join(", ");
+  meta.append(el(documentRef, "span", "promo-mail__when", when), gmailIcon(documentRef, "star"), gmailIcon(documentRef, "reply"), gmailIcon(documentRef, "more"));
+  from.append(avatarFor(documentRef, unit), who, meta);
+
+  const content = el(documentRef, "div", "promo-mail__body");
+  content.append(textNode || postText(documentRef, rest));
+
+  const actions = el(documentRef, "div", "promo-mail__actions");
+  for (const [icon, label] of [["reply", "Reply"], ["fwd", "Forward"]]) {
+    const pill = el(documentRef, "span", "promo-mail__button");
+    pill.append(gmailIcon(documentRef, icon), documentRef.createTextNode(label));
+    actions.append(pill);
+  }
+  post.append(subjectRow, from, content, actions);
+  return post;
+}
+
+/** The flex row a replica sits in; the desk prepends its version rail. */
+export function postStage(documentRef, platform, replica) {
+  const stage = el(documentRef, "div", `promo-stage promo-stage--${platform}`);
+  stage.setAttribute("data-platform", platform);
+  stage.append(replica);
+  return stage;
+}
+
+/** The post as it will look on `platform`, inside its stage. */
+export function createPostCard(documentRef, unit, { platform, collapsed = true, version } = {}) {
+  const shown = platform || platformsFor(unit)[0][0];
+  const body = bodyOf(unit, version);
+  let replica;
+  if (shown === "li") replica = renderLinkedIn(documentRef, unit, postSections(body).li, { collapsed });
+  else if (shown === "x") replica = renderX(documentRef, unit, postSections(body).x, { collapsed });
+  else if (shown === "mail") replica = renderMail(documentRef, unit, body);
+  else replica = renderChat(documentRef, unit, body);
+  return postStage(documentRef, shown, replica);
+}
+
+function placeholdersIn(text) {
+  return [...new Set(tokenizeBody(text).filter((token) => token.type === "placeholder").map((token) => token.text))];
+}
+
+/**
+ * The quiet note under the post: characters over the platform's limit and
+ * unfilled placeholders. Null when nothing needs attention.
+ */
+export function countIssues(documentRef, unit, platform, version) {
+  const body = bodyOf(unit, version);
+  const sections = postSections(body);
+  const parts = [];
+  let over = false;
+  if (platform === "li") {
+    const count = Array.from(sections.li).length;
+    over = count > LINKEDIN_LIMIT;
+    parts.push(el(documentRef, "span", over ? "is-over" : "", `${count.toLocaleString("en")} / 3,000 characters`));
+  } else if (platform === "x") {
+    const counts = sections.x.map(xCharacterCount);
+    over = counts.some((count) => count > X_LIMIT);
+    if (counts.length > 1) {
+      const line = el(documentRef, "span", "", `Thread of ${counts.length} · `);
+      counts.forEach((count, index) => {
+        if (index) line.append(documentRef.createTextNode(", "));
+        line.append(el(documentRef, "span", count > X_LIMIT ? "is-over" : "", String(count)));
+      });
+      line.append(documentRef.createTextNode(` / ${X_LIMIT}`));
+      parts.push(line);
+    } else {
+      const count = counts[0];
+      parts.push(el(documentRef, "span", over ? "is-over" : "", `${count} / ${X_LIMIT}${over ? " · long post, needs Premium" : ""}`));
+    }
+  } else {
+    parts.push(el(documentRef, "span", "", `${Array.from(body).length.toLocaleString("en")} characters`));
+  }
+  const text = platform === "li" ? sections.li : platform === "x" ? sections.x.join("\n") : body;
+  const placeholders = placeholdersIn(text);
+  if (placeholders.length) parts.push(el(documentRef, "span", "is-warn", `Fill before it goes out: ${placeholders.join(", ")}`));
+  if (!over && !placeholders.length) return null;
+  const note = el(documentRef, "div", "promo-count-note");
+  parts.forEach((part, index) => {
+    if (index) note.append(el(documentRef, "span", "promo-count-note__sep", " · "));
+    note.append(part);
+  });
+  return note;
+}
+
+// ---------------------------------------------------------------------------
+// Legacy unit-card preview, still used by promotion-unit-card.js. Delete
+// this section (and its CSS) when the desk stops importing createPostPreview.
+// ---------------------------------------------------------------------------
+
+function shortDate(iso) {
+  if (!iso) return "Unscheduled";
+  const date = new Date(`${iso}T12:00:00Z`);
+  if (Number.isNaN(date.getTime())) return String(iso);
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 function tokenNode(documentRef, token) {
@@ -331,7 +807,7 @@ function avatar(documentRef, identity) {
   return node;
 }
 
-function glyph(documentRef, kind, text) {
+function legacyGlyph(documentRef, kind, text) {
   const node = el(documentRef, "span", `promo-preview__glyph promo-preview__glyph--${kind}`, text);
   node.setAttribute("aria-hidden", "true");
   return node;
@@ -369,7 +845,7 @@ function xPost(documentRef, unit, channelId, { isCopy }) {
     el(documentRef, "span", "promo-preview__name", identity.name),
     el(documentRef, "span", "promo-preview__meta", `${identity.handle} · ${shortDate(unit.plannedDate)}`),
   );
-  head.append(avatar(documentRef, identity), who, glyph(documentRef, "x", "𝕏"));
+  head.append(avatar(documentRef, identity), who, legacyGlyph(documentRef, "x", "𝕏"));
   const foot = el(documentRef, "footer", "promo-preview__foot");
   foot.append(actions(documentRef, ["↩", "⇄", "♡", "▥"]), xCounter(documentRef, unit.body));
   post.append(head, textBlock(documentRef, unit.body, copyClass(isCopy, "x")), foot);
@@ -386,7 +862,7 @@ function linkedInPost(documentRef, unit, channelId, { isCopy }) {
     el(documentRef, "span", "promo-preview__headline", identity.headline),
     el(documentRef, "span", "promo-preview__meta", `${shortDate(unit.plannedDate)} · 🌐`),
   );
-  head.append(avatar(documentRef, identity), who, glyph(documentRef, "linkedin", "in"));
+  head.append(avatar(documentRef, identity), who, legacyGlyph(documentRef, "linkedin", "in"));
   const text = textBlock(documentRef, unit.body, copyClass(isCopy, "linkedin"), {
     foldAt: linkedInFoldIndex(unit.body),
   });
