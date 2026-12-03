@@ -68,12 +68,15 @@ function clean(item: Record<string, unknown> | undefined): CalendarHold | null {
     };
     const rawStatus = String(data.status || 'proposed');
     const mappedStatus: CalendarHoldStatus =
-      rawStatus === 'approved' ? 'confirmed' : rawStatus === 'proposed' ? 'tentative' : 'released';
+      rawStatus === 'approved' ? 'confirmed'
+        : rawStatus === 'proposed' ? 'tentative'
+        : rawStatus === 'confirmed' || rawStatus === 'tentative' || rawStatus === 'expired' ? rawStatus
+        : 'released';
     const win =
       Object.entries(policy.windows || {}).find(([, t]) => t === data.time)?.[0] || 'midday';
     const title = rv.title || String(data.title || 'Event');
     const googleTitle =
-      rawStatus === 'approved'
+      mappedStatus === 'confirmed'
         ? (policy.titles?.approved || '{title}').replace(/\{title\}/g, title)
         : (policy.titles?.proposed || '(Proposal) {title}').replace(/\{title\}/g, title);
     const guestEmails = Array.isArray(data.guestEmails) ? (data.guestEmails as string[]) : [];

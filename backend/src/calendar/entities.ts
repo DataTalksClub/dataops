@@ -1,9 +1,12 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { listAllCards } from '../db/cards';
+import { listCalendarHolds } from '../db/calendarHolds';
 import { listTemplates } from '../db/templates';
 import { listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
 import { liveBackReferences } from '../db/taskCardLinks';
 import type { Card, Template } from '../types';
+import type { CalendarHold } from './holds';
+import { formatBerlinDate } from './ownerCalendarOverlay';
 
 /**
  * One calendar entry. The calendar stores nothing of its own: every entry is a
@@ -73,17 +76,18 @@ export function cardCalendarEntry(card: Card, template: Template): CalendarEntry
   };
 }
 
-export function podcastCalendarEntries(episode: PodcastEpisode, linkedCard?: Card): CalendarEntry[] {
+export function podcastCalendarEntries(episode: PodcastEpisode, linkedCard?: Card, activeHold?: CalendarHold): CalendarEntry[] {
   if (episode.status === 'cancelled') return [];
   const title = withPeople(episode.title || 'Podcast', episode.guests.map((guest) => guest.name));
   const cardEventTime = linkedCard?.eventTime && linkedCard.eventTime.status !== 'released'
     ? linkedCard.eventTime
     : undefined;
-  const recordingHoldId = episode.recordingHoldId || cardEventTime?.eventKey;
-  const recordingStartsAt = episode.recordingStartIso || cardEventTime?.startIso;
-  const recordingEndsAt = episode.recordingEndIso || cardEventTime?.endIso;
-  const recordingRawStatus = episode.recordingEventStatus || cardEventTime?.status;
-  const recordingTimeStatus = recordingRawStatus === 'proposed'
+  const recordingDate = activeHold ? formatBerlinDate(activeHold.startIso) : episode.recordingDate;
+  const recordingHoldId = activeHold?.id || episode.recordingHoldId || cardEventTime?.eventKey;
+  const recordingStartsAt = activeHold?.startIso || episode.recordingStartIso || cardEventTime?.startIso;
+  const recordingEndsAt = activeHold?.endIso || episode.recordingEndIso || cardEventTime?.endIso;
+  const recordingRawStatus = activeHold?.status || episode.recordingEventStatus || cardEventTime?.status;
+  const recordingTimeStatus = recordingRawStatus === 'proposed' || recordingRawStatus === 'tentative'
     ? 'proposed'
     : (recordingRawStatus || recordingStartsAt ? 'confirmed' : undefined);
   const entry = (kind: 'podcast-recording' | 'podcast-release', kindLabel: string, date: string): CalendarEntry => ({
@@ -109,7 +113,7 @@ export function podcastCalendarEntries(episode: PodcastEpisode, linkedCard?: Car
       : {}),
   });
   return [
-    ...(episode.recordingDate ? [entry('podcast-recording', 'Podcast recording', episode.recordingDate)] : []),
+    ...(recordingDate ? [entry('podcast-recording', 'Podcast recording', recordingDate)] : []),
     ...(episode.releaseDate ? [entry('podcast-release', 'Podcast release', episode.releaseDate)] : []),
   ];
 }
@@ -145,19 +149,30 @@ export function markCourseLaunchDuplicates(
 }
 
 export async function projectCalendarEntities(client: DynamoDBDocumentClient, from: string, to: string): Promise<CalendarEntry[]> {
-  const [cards, templates, episodes] = await Promise.all([
+  const [cards, templates, episodes, holds] = await Promise.all([
     listAllCards(client),
     listTemplates(client),
     listPodcastEpisodes(client),
+    // A rescheduled hold outside this range can supersede an episode date inside it.
+    listCalendarHolds(client, { activeOnly: true }),
   ]);
   const templateById = new Map(templates.map((template) => [template.id, template]));
   const cardById = new Map(cards.map((card) => [card.id, card]));
-  const podcastCardIdsWithEpisodeRecording = new Set(
-    episodes
-      .filter((episode) => episode.status !== 'cancelled' && episode.cardId && episode.recordingDate)
-      .map((episode) => episode.cardId!),
-  );
   const entries: CalendarEntry[] = [];
+  const activeHoldById = new Map(holds.map((hold) => [hold.id, hold]));
+  const podcastCardIdsWithEpisodeRecording = new Set<string>();
+  for (const episode of episodes) {
+    const card = episode.cardId ? cardById.get(episode.cardId) : undefined;
+    const cardHoldId = card?.eventTime?.status !== 'released' ? card?.eventTime?.eventKey : undefined;
+    const activeHold = [cardHoldId, episode.recordingHoldId]
+      .map((id) => id ? activeHoldById.get(id) : undefined)
+      .find((hold) => hold && (!hold.cardId || !episode.cardId || hold.cardId === episode.cardId));
+    const projected = podcastCalendarEntries(episode, card, activeHold);
+    if (episode.cardId && projected.some((entry) => entry.kind === 'podcast-recording')) {
+      podcastCardIdsWithEpisodeRecording.add(episode.cardId);
+    }
+    entries.push(...projected);
+  }
   for (const card of cards) {
     const template = templateById.get(card.templateId);
     if (!template || !card.anchorDate) continue;
@@ -169,9 +184,6 @@ export async function projectCalendarEntities(client: DynamoDBDocumentClient, fr
       !podcastCardIdsWithEpisodeRecording.has(card.id);
     if (!isEventCard && !isUnlinkedPodcastCard) continue;
     entries.push(cardCalendarEntry(card, template));
-  }
-  for (const episode of episodes) {
-    entries.push(...podcastCalendarEntries(episode, episode.cardId ? cardById.get(episode.cardId) : undefined));
   }
   const linkRefs = cards
     .filter((target) => templateById.get(target.templateId)?.type === 'webinar'
