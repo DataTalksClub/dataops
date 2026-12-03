@@ -78,10 +78,10 @@ body[data-workspace-view="promotion"] .document-list {
   font-weight: var(--dk-weight-semibold);
 }
 
-/* One list: "Needs you", then "Coming up" by day, then "Recently published". */
-.promo-queue__listhead .promo-queue__only {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
+/* One list: "Needs you" alone, or under "All" followed by "Coming up" by day
+   and "Recently published". The view switch sits at the head's right edge. */
+.promo-queue__views {
+  margin-left: auto;
 }
 
 .promo-queue__section {
@@ -119,9 +119,48 @@ body[data-workspace-view="promotion"] .document-list {
   color: var(--dk-text-primary);
 }
 
-.promo-queue__hint {
-  color: var(--dk-text-muted);
+/* A row waiting on Alexey among the rest ("All"), or one Mira rewrote. */
+.promo-queue__dot {
+  background: var(--dk-accent-default);
+}
+
+/* "Needs you" groups by campaign: one slim line, the name gives way first
+   and the count and first due date never wrap. */
+.promo-queue__group--campaign {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dk-space-2);
+  padding-top: var(--dk-space-3);
+}
+
+.promo-queue__groupname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.promo-queue__groupcount,
+.promo-queue__due {
+  flex: none;
   font-weight: var(--dk-weight-regular);
+  white-space: nowrap;
+}
+
+.promo-queue__due {
+  margin-left: auto;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+}
+
+/* Within a day of "Coming up": a campaign's run of posts under a tiny label. */
+.promo-queue__runlabel {
+  padding: var(--dk-space-2) var(--dk-space-4) 0;
+  overflow: hidden;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .promo-queue__item .dk-split__name {

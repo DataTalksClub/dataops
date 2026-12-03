@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
 import {
+  allGroups,
   campaignOptions,
   createPromotionSurface,
   goingOutThisWeek,
@@ -9,7 +10,6 @@ import {
   promotionReviewCount,
   queueGroups,
   unitStatus,
-  upcomingGroups,
 } from "../src/surfaces/promotion.js";
 
 const TODAY = "2026-12-03"; // a Thursday; Sunday is 2026-12-06
@@ -53,24 +53,67 @@ function makePlan(units = null) {
   };
 }
 
-test("the queue holds ready drafts only, revised first, then by date, in groups", () => {
+test("the queue holds ready drafts only, one group per campaign by date, No campaign last", () => {
   const plan = makePlan();
-  const { groups, items } = queueGroups(plan);
-  assert.deepEqual(items.map(({ unit: u }) => u.id), ["revised", "soon", "week", "later"]);
-  assert.deepEqual(groups.map((g) => [g.label, g.items.map(({ unit: u }) => u.id)]), [
-    ["Back from Mira, check again", ["revised"]],
-    ["Today and tomorrow", ["soon"]],
-    ["This week", ["week"]],
-    ["Later", ["later"]],
+  const { groups, items, headed } = queueGroups(plan);
+  assert.deepEqual(items.map(({ unit: u }) => u.id), ["soon", "revised", "later", "week"]);
+  assert.deepEqual(groups.map((g) => [g.key, g.label, g.count, g.due, g.items.map(({ unit: u }) => u.id)]), [
+    ["card:ws", "Prompt Injection", 3, "2026-12-04", ["soon", "revised", "later"]],
+    ["none", "No campaign", 1, "2026-12-05", ["week"]],
   ]);
-  assert.equal(groups[0].hint, "You asked for changes; Mira rewrote these");
+  assert.equal(headed, true);
   assert.equal(promotionReviewCount(plan), 4);
+});
+
+function twoCampaigns(extra = []) {
+  const plan = makePlan([
+    unit("ws-1", { plannedDate: "2026-12-06", plannedTime: "10:00" }),
+    unit("ws-2", { plannedDate: "2026-12-12" }),
+    unit("ws-0", { plannedDate: "2026-12-06", plannedTime: "08:00" }),
+    unit("loose", { plannedDate: "2026-12-04", occasionKey: "standalone:x" }),
+    unit("dd-1", { plannedDate: "2026-12-07", occasionKey: "card:dd" }),
+    unit("dd-2", { plannedDate: "2026-12-08", occasionKey: "card:dd" }),
+    ...extra,
+  ]);
+  const units = [...plan.occasions[0].units, ...plan.occasions[1].units];
+  plan.occasions.push({ key: "card:dd", kind: "course", title: "Data Engineering Zoomcamp", date: "2027-01-12", units: [] });
+  const dd = [
+    unit("dd-1", { plannedDate: "2026-12-07", occasionKey: "card:dd" }),
+    unit("dd-2", { plannedDate: "2026-12-08", occasionKey: "card:dd" }),
+    ...extra,
+  ].filter((u) => u.occasionKey === "card:dd");
+  plan.occasions[2].units = dd;
+  assert.ok(units.length);
+  return plan;
+}
+
+test("campaign groups go by their most urgent post, posts by time; No campaign stays last", () => {
+  const { groups, items } = queueGroups(twoCampaigns());
+  assert.deepEqual(groups.map((g) => g.key), ["card:ws", "card:dd", "none"]);
+  assert.deepEqual(items.map(({ unit: u }) => u.id), ["ws-0", "ws-1", "ws-2", "dd-1", "dd-2", "loose"]);
+  assert.equal(groups[0].due, "2026-12-06");
+});
+
+test("one campaign left, or the filter set: no group heads", () => {
+  assert.equal(queueGroups(twoCampaigns(), { campaign: "card:dd" }).headed, false);
+  assert.equal(queueGroups(makePlan([unit("a"), unit("b", { plannedDate: "2026-12-04" })])).headed, false);
+  assert.equal(queueGroups(makePlan([unit("a", { occasionKey: "standalone:x" })])).headed, false);
+});
+
+test("a pinned group keeps its place while its posts are approved", () => {
+  const plan = twoCampaigns();
+  const pinned = new Map();
+  queueGroups(plan, { pinned });
+  const hidden = new Set(["ws-0", "ws-1"]);
+  // ws-2 (12 Dec) is now later than dd-1 (7 Dec), but the group stays first.
+  assert.deepEqual(queueGroups(plan, { hidden, pinned }).groups.map((g) => g.key), ["card:ws", "card:dd", "none"]);
+  assert.deepEqual(queueGroups(plan, { hidden }).groups.map((g) => g.key), ["card:dd", "card:ws", "none"]);
 });
 
 test("the campaign filter narrows the queue; an occasion of kind other is no campaign", () => {
   const plan = makePlan();
   assert.deepEqual(queueGroups(plan, { campaign: "none" }).items.map(({ unit: u }) => u.id), ["week"]);
-  assert.deepEqual(queueGroups(plan, { campaign: "card:ws" }).items.map(({ unit: u }) => u.id), ["revised", "soon", "later"]);
+  assert.deepEqual(queueGroups(plan, { campaign: "card:ws" }).items.map(({ unit: u }) => u.id), ["soon", "revised", "later"]);
   assert.deepEqual(campaignOptions(plan), [
     { key: "card:ws", name: "Prompt Injection", date: "2026-12-09", count: 3 },
     { key: "none", name: "No campaign", date: "", count: 1 },
@@ -121,21 +164,30 @@ const press = (doc, key) => doc.dispatch("keydown", { key, target: { tagName: "B
 // The Typefully sync runs on load for owners; it is not one of the post actions under test.
 const mutations = (requests) => requests.filter((r) => r.method !== "GET" && r.url !== "/api/promotion/typefully/sync");
 
-test("the page header, the grouped list and the detail head", async () => {
+test("the page header, the campaign groups and the detail head", async () => {
   const { root, surface } = mount();
   await surface.renderPromotionSurface();
   assert.equal(root.querySelector(".dk-page-header__title").textContent, "Content queue");
   assert.match(root.querySelector(".promo-queue__subtitle").textContent, /^4 to review · 3 going out this week/);
   assert.ok(root.querySelector(".promo-queue__subtitle .promo-campaign-filter__input"));
-  assert.deepEqual(root.querySelectorAll(".promo-queue__group").map((g) => g.dataset.group), ["revised", "soon", "week", "later", "day-2026-12-05", "day-2026-12-08"]);
-  assert.deepEqual(root.querySelectorAll(".promo-queue__section").map((g) => g.textContent), ["Needs you4", "Coming up"]);
-  assert.equal(selected(root), "revised");
+  // "Needs you" is the default view: the queue alone, one slim head per campaign.
+  assert.deepEqual(root.querySelectorAll(".promo-queue__group").map((g) => g.dataset.group), ["campaign-card:ws", "campaign-none"]);
+  const head = root.querySelector(".promo-queue__group--campaign");
+  assert.equal(head.querySelector(".promo-queue__groupname").title, "Prompt Injection");
+  assert.equal(head.querySelector(".promo-queue__groupcount").textContent, "3");
+  assert.equal(head.querySelector(".promo-queue__due").textContent, "Due Fri 4 Dec");
+  // Rows under a head do not repeat the campaign; a rewritten post says so.
+  assert.equal(root.querySelector(".promo-queue__camp"), null);
+  assert.match(queued(root)[1].querySelector(".promo-queue__status").textContent, /Rewritten/);
+  assert.deepEqual(root.querySelectorAll(".promo-queue__section"), []);
+  assert.deepEqual(queued(root).map((n) => n.dataset.id), ["soon", "revised", "later", "week"]);
+  assert.equal(selected(root), "soon");
   assert.equal(root.querySelector(".promo-queue__title").textContent, "Prompt Injection");
-  assert.match(root.querySelector(".promo-queue__ctx").textContent, /Thu 10 Dec, 15:00/);
+  assert.match(root.querySelector(".promo-queue__ctx").textContent, /Fri 4 Dec, 09:00/);
   // A long name is cut with an ellipsis; the tooltips keep the full text.
   assert.equal(root.querySelector(".promo-queue__title").title, "Prompt Injection");
-  assert.equal(root.querySelector(".promo-queue__lead").textContent, "1 day after the workshop");
-  assert.equal(root.querySelector(".promo-queue__lead").title, "1 day after the workshop");
+  assert.equal(root.querySelector(".promo-queue__lead").textContent, "5 days before the workshop");
+  assert.equal(root.querySelector(".promo-queue__lead").title, "5 days before the workshop");
   assert.equal(root.querySelector(".promo-queue__pos").textContent, "1 of 4");
   // No schedule views and no tabs in the header.
   assert.equal(root.querySelector(".promo-modes"), null);
@@ -169,7 +221,7 @@ test("?campaign= preselects the filter", async () => {
 });
 
 test("the campaign combobox filters as you type and picks with the keyboard", async () => {
-  const { root, surface } = mount();
+  const { root, surface } = mount({ preferences: { "contentQueue.view": "all" } });
   await surface.renderPromotionSurface();
   const input = root.querySelector(".promo-campaign-filter__input");
   await input.dispatch("focus");
@@ -180,7 +232,9 @@ test("the campaign combobox filters as you type and picks with the keyboard", as
   assert.equal(options.length, 1);
   assert.match(options[0].textContent, /Prompt Injection.*Wed 9 Dec · 3/);
   await input.dispatch("keydown", { key: "Enter" });
-  assert.deepEqual(queued(root).map((n) => n.dataset.id), ["revised", "soon", "later"]);
+  // One campaign: no group heads, the rows keep their campaign name.
+  assert.deepEqual(queued(root).map((n) => n.dataset.id), ["soon", "revised", "later"]);
+  assert.equal(root.querySelector(".promo-queue__group--campaign"), null);
   assert.deepEqual(quiet(root).map((n) => n.dataset.id), ["approved", "blocked", "empty"]);
   // Esc resets to all campaigns.
   await root.querySelector(".promo-campaign-filter__input").dispatch("keydown", { key: "Escape" });
@@ -192,8 +246,8 @@ test("Approve goes to the server at once and moves on, with no toast", async () 
   await surface.renderPromotionSurface();
   assert.equal(root.querySelector('[data-act="back"]').disabled, true);
   await press(doc, "a");
-  assert.equal(selected(root), "soon");
-  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/revised/approve", method: "POST", body: { version: 1 } }]);
+  assert.equal(selected(root), "revised");
+  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/soon/approve", method: "POST", body: { version: 1 } }]);
   assert.equal(root.querySelector("[data-promo-toast]").hidden, true);
   assert.equal(root.querySelector('[data-act="undo"]'), null);
 });
@@ -201,15 +255,15 @@ test("Approve goes to the server at once and moves on, with no toast", async () 
 test("Back (Z or the bar button) reopens the posts acted on, last first", async () => {
   const { root, doc, surface } = mount();
   await surface.renderPromotionSurface();
-  await press(doc, "x"); // revised
-  await press(doc, "a"); // soon
-  assert.equal(selected(root), "week");
+  await press(doc, "x"); // soon
+  await press(doc, "a"); // revised
+  assert.equal(selected(root), "later");
   await press(doc, "z");
-  assert.equal(selected(root), "soon");
+  assert.equal(selected(root), "revised");
   const back = root.querySelector('[data-act="back"]');
   assert.equal(back.title, "Back to the last post (Z)");
   await back.click();
-  assert.equal(selected(root), "revised");
+  assert.equal(selected(root), "soon");
   assert.equal(root.querySelector('[data-act="back"]').disabled, true);
 });
 
@@ -219,17 +273,43 @@ test("a failed action says so in a toast", async () => {
   await press(doc, "a");
   const toast = root.querySelector("[data-promo-toast]");
   assert.equal(toast.hidden, false);
-  assert.match(toast.textContent, /Could not approve “Post revised”: version_conflict/);
+  assert.match(toast.textContent, /Could not approve “Post soon”: version_conflict/);
 });
 
 test("J and K step through the queue", async () => {
   const { root, doc, surface } = mount();
   await surface.renderPromotionSurface();
   await press(doc, "j");
-  assert.equal(selected(root), "soon");
+  assert.equal(selected(root), "revised");
   await press(doc, "k");
   await press(doc, "k");
+  assert.equal(selected(root), "week");
+});
+
+test("after the last post of a campaign the desk moves to the next group; N of M follows", async () => {
+  const { root, doc, surface, requests } = mount();
+  await surface.renderPromotionSurface();
+  await press(doc, "j");
+  await press(doc, "j");
   assert.equal(selected(root), "later");
+  assert.equal(root.querySelector(".promo-queue__pos").textContent, "3 of 4");
+  await press(doc, "a");
+  assert.equal(selected(root), "week");
+  assert.equal(root.querySelector(".promo-queue__pos").textContent, "3 of 3");
+  assert.deepEqual(mutations(requests).map((r) => r.url), ["/api/promotion/units/later/approve"]);
+  await press(doc, "z");
+  assert.equal(selected(root), "later");
+});
+
+test("Skip goes to the next post in the campaign, then the next campaign", async () => {
+  const { root, surface } = mount({ plan: twoCampaigns() });
+  await surface.renderPromotionSurface();
+  const order = [];
+  for (let step = 0; step < 4; step += 1) {
+    order.push(selected(root));
+    await root.querySelector('.promo-queue__foot [data-act="skip"]').click();
+  }
+  assert.deepEqual(order, ["ws-0", "ws-1", "ws-2", "dd-1"]);
 });
 
 test("Request changes turns the bottom bar into a composer with quick phrases; Send for review goes to Mira", async () => {
@@ -244,10 +324,10 @@ test("Request changes turns the bottom bar into a composer with quick phrases; S
   await chips[0].click();
   assert.equal(form.querySelector("textarea").value, "Shorter.");
   await form.querySelector('[data-act="send-request"]').click();
-  assert.equal(selected(root), "soon");
+  assert.equal(selected(root), "revised");
   await new Promise((resolve) => setTimeout(resolve, 40));
   await nextTicks(4);
-  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/revised/request-changes", method: "POST", body: { version: 1, body: "Shorter." } }]);
+  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/soon/request-changes", method: "POST", body: { version: 1, body: "Shorter." } }]);
 });
 
 test("the bar: Approve, Request changes, Edit, Reject and Show collapsed; non-owners only edit", async () => {
@@ -274,7 +354,7 @@ test("Edit swaps the bar for Save and approve / Save / Cancel; Save writes the b
   await nextTicks(4);
   const patch = mutations(requests)[0];
   assert.equal(patch.method, "PATCH");
-  assert.equal(patch.url, "/api/promotion/units/revised");
+  assert.equal(patch.url, "/api/promotion/units/soon");
   assert.equal(patch.body.version, 1);
   assert.equal(typeof patch.body.body, "string");
 });
@@ -283,10 +363,10 @@ test("versions: newest on top, a note dot, Diff disabled on v1, restore posts n"
   const versions = [
     { n: 1, kind: "draft", at: "2026-12-01T10:00:00Z", by: "m", body: "First.\n\nKeep." },
     { n: 2, kind: "edit", at: "2026-12-02T10:00:00Z", by: "a", body: "Second.\n\nKeep." },
-    { n: 3, kind: "rewrite", at: "2026-12-03T10:00:00Z", by: "m", body: "Copy for revised", note: "Shorter" },
+    { n: 3, kind: "rewrite", at: "2026-12-03T10:00:00Z", by: "m", body: "Copy for soon", note: "Shorter" },
   ];
   const plan = makePlan();
-  plan.occasions[0].units.find((u) => u.id === "revised").versions = versions;
+  plan.occasions[0].units.find((u) => u.id === "soon").versions = versions;
   const { root, doc, surface, requests } = mount({ plan });
   await surface.renderPromotionSurface();
   const rail = () => root.querySelector(".promo-vrail");
@@ -305,7 +385,7 @@ test("versions: newest on top, a note dot, Diff disabled on v1, restore posts n"
   assert.equal(rail().querySelector('[data-act="diff"]').disabled, true);
   await root.querySelector('[data-act="restore"]').click();
   await nextTicks(4);
-  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/revised/restore", method: "POST", body: { n: 1, version: 1 } }]);
+  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/soon/restore", method: "POST", body: { n: 1, version: 1 } }]);
 });
 
 test("a post with one version keeps the empty version column", async () => {
@@ -340,15 +420,64 @@ function widePlan() {
   ]);
 }
 
-test("everything else coming up is grouped by day; recent published posts sit apart", () => {
-  const { groups, published } = upcomingGroups(widePlan());
+test("inside a day, a campaign's posts sit together under one tiny label", async () => {
+  const plan = twoCampaigns([
+    unit("a1", { status: "approved", plannedDate: "2026-12-09", plannedTime: "09:00" }),
+    unit("b1", { status: "approved", plannedDate: "2026-12-09", plannedTime: "10:00", occasionKey: "card:dd" }),
+    unit("a2", { status: "approved", plannedDate: "2026-12-09", plannedTime: "11:00" }),
+    unit("b2", { status: "approved", plannedDate: "2026-12-09", plannedTime: "12:00", occasionKey: "card:dd" }),
+    unit("c1", { status: "approved", plannedDate: "2026-12-09", plannedTime: "13:00", occasionKey: "standalone:x" }),
+  ]);
+  const day = allGroups(plan).groups.find((g) => g.key === "2026-12-09");
+  assert.deepEqual(day.items.map(({ unit: u }) => u.id), ["a1", "a2", "b1", "b2", "c1"]);
+  const { root, surface } = mount({ plan, preferences: { "contentQueue.view": "all" } });
+  await surface.renderPromotionSurface();
+  const head = root.querySelector('[data-group="day-2026-12-09"]');
+  const siblings = head.parentElement.children;
+  const list = siblings[siblings.indexOf(head) + 1];
+  const labels = list.querySelectorAll(".promo-queue__runlabel");
+  assert.deepEqual(labels.map((n) => n.textContent), ["Prompt Injection", "Data Engineering Zoomcamp"]);
+  const row = (id) => quiet(root).find((n) => n.dataset.id === id);
+  assert.equal(row("a1").querySelector(".promo-queue__camp"), null);
+  assert.equal(row("c1").querySelector(".promo-queue__camp").textContent, "No campaign");
+});
+
+test("All is one list by day: late posts top Today, then Tomorrow and on; recent published posts sit apart", () => {
+  const plan = widePlan();
+  plan.occasions[0].units.push(
+    unit("late-review", { plannedDate: "2026-12-01" }),
+    unit("late-approved", { status: "approved", plannedDate: "2026-12-02", plannedTime: "09:00" }),
+  );
+  const { groups, published } = allGroups(plan);
   assert.deepEqual(groups.map((g) => [g.label, g.items.map(({ unit: u }) => u.id)]), [
-    ["Today", ["today"]],
+    ["Today", ["late-review", "late-approved", "today"]],
     ["Tomorrow", ["tomorrow"]],
+    ["Tue 8 Dec", ["review"]],
     ["Thu 10 Dec", ["mira", "orin"]],
   ]);
   assert.deepEqual(published.map(({ unit: u }) => u.id), ["fresh"]);
-  assert.deepEqual(upcomingGroups(widePlan(), { campaign: "none" }).groups.map((g) => g.label), ["Tomorrow"]);
+  assert.deepEqual(allGroups(widePlan(), { campaign: "none" }).groups.map((g) => g.label), ["Tomorrow"]);
+});
+
+test("All opens at the top on today: late rows say so, queue rows say Needs you", async () => {
+  const plan = widePlan();
+  plan.occasions[0].units.push(unit("late-approved", { status: "approved", plannedDate: "2026-12-01" }));
+  const { root, surface } = mount({ plan, preferences: { "contentQueue.view": "all" } });
+  await surface.renderPromotionSurface();
+  const rows = root.querySelectorAll(".promo-queue__item");
+  assert.deepEqual(rows.slice(0, 2).map((n) => n.dataset.id), ["late-approved", "today"]);
+  assert.equal(rows[0].querySelector(".promo-queue__late").title, "2 days late");
+  assert.equal(rows[1].querySelector(".promo-queue__late"), null);
+  assert.equal(root.querySelector(".promo-queue__group").dataset.group, `day-${TODAY}`);
+  assert.match(queued(root)[0].querySelector(".promo-queue__status--you").textContent, /Needs you/);
+  assert.equal(root.querySelector(".promo-queue__list .dk-split__scroll").scrollTop, 0);
+});
+
+test("Needs you puts today's and late posts first, in the most urgent group", () => {
+  const plan = twoCampaigns([unit("dd-late", { plannedDate: "2026-12-01", occasionKey: "card:dd" }), unit("dd-today", { plannedDate: TODAY, occasionKey: "card:dd" })]);
+  const { groups, items } = queueGroups(plan);
+  assert.equal(groups[0].key, "card:dd");
+  assert.deepEqual(items.slice(0, 3).map(({ unit: u }) => u.id), ["dd-late", "dd-today", "dd-1"]);
 });
 
 test("a row not waiting on Alexey says where it stands", () => {
@@ -363,28 +492,49 @@ test("a row not waiting on Alexey says where it stands", () => {
   assert.equal(unitStatus(unit("a", { status: "published" })).word, "Published");
 });
 
-test("one list: Needs you, then the rest; Only what needs me hides the rest", async () => {
-  const { root, surface } = mount({ plan: widePlan() });
+test("Needs you | All: All shows the queue, then the rest; the choice is saved on the profile", async () => {
+  const { root, surface, requests } = mount({ plan: widePlan() });
   await surface.renderPromotionSurface();
+  const tabs = () => root.querySelectorAll(".promo-queue__views .dk-tab");
+  assert.equal(root.querySelector(".promo-queue__views").getAttribute("role"), "radiogroup");
+  assert.deepEqual(tabs().map((t) => [t.textContent, t.getAttribute("aria-checked")]), [["Needs you1", "true"], ["All6", "false"]]);
+  assert.equal(root.querySelector('[data-act="only-mine"]'), null);
   assert.deepEqual(queued(root).map((n) => n.dataset.id), ["review"]);
-  assert.deepEqual(quiet(root).map((n) => n.dataset.id), ["today", "tomorrow", "mira", "orin"]);
+  assert.deepEqual(quiet(root), []);
+  await tabs()[1].click();
+  assert.equal(tabs()[1].getAttribute("aria-checked"), "true");
+  // No separate queue block: queue rows sit in their day and say so.
+  assert.deepEqual(root.querySelectorAll(".promo-queue__section").map((g) => g.dataset.section), ["published"]);
+  assert.deepEqual(root.querySelectorAll(".promo-queue__item").map((n) => n.dataset.id), ["today", "tomorrow", "review", "mira", "orin"]);
+  assert.deepEqual(queued(root).map((n) => n.dataset.id), ["review"]);
+  assert.equal(root.querySelector(".promo-queue__group--campaign"), null);
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  assert.deepEqual(mutations(requests), [{ url: "/api/me/preferences", method: "PATCH", body: { "contentQueue.view": "all" } }]);
   assert.match(quiet(root)[3].querySelector(".promo-queue__status").textContent, /Waiting on Orin/);
   // Recently published is collapsed until opened.
   const toggle = root.querySelector('[data-section="published"]');
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
   await toggle.click();
   assert.deepEqual(quiet(root).map((n) => n.dataset.id), ["today", "tomorrow", "mira", "orin", "fresh"]);
-  const only = root.querySelector('[data-act="only-mine"]');
-  only.checked = true;
-  await only.dispatch("change");
+  await tabs()[0].click();
   assert.deepEqual(quiet(root), []);
   assert.deepEqual(queued(root).map((n) => n.dataset.id), ["review"]);
   // The subtitle still counts the review queue only.
   assert.match(root.querySelector(".promo-queue__subtitle").textContent, /^1 to review/);
 });
 
+test("the saved view opens; with nothing to review the list opens on All", async () => {
+  const saved = mount({ plan: widePlan(), preferences: { "contentQueue.view": "all" } });
+  await saved.surface.renderPromotionSurface();
+  assert.equal(saved.root.querySelector('.promo-queue__views [data-view="all"]').getAttribute("aria-checked"), "true");
+  const empty = mount({ plan: makePlan([unit("done", { status: "approved" })]), preferences: { "contentQueue.view": "needs-you" } });
+  await empty.surface.renderPromotionSurface();
+  assert.equal(empty.root.querySelector('.promo-queue__views [data-view="all"]').getAttribute("aria-checked"), "true");
+  assert.deepEqual(quiet(empty.root).map((n) => n.dataset.id), ["done"]);
+});
+
 test("any other row opens read-only; J/K and N of M walk the queue only", async () => {
-  const { root, doc, surface } = mount({ plan: widePlan() });
+  const { root, doc, surface } = mount({ plan: widePlan(), preferences: { "contentQueue.view": "all" } });
   await surface.renderPromotionSurface();
   await quiet(root).find((n) => n.dataset.id === "today").dispatch("click", { button: 0, preventDefault() {} });
   assert.equal(root.querySelector(".promo-desk").dataset.unitId, "today");

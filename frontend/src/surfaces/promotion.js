@@ -3,12 +3,15 @@
 // A page header ("N to review · M going out this week" and a campaign filter
 // that autocompletes), then a dk-split: one list on the left and the post in
 // focus on the right (promotion-unit-card.js) with its action bar pinned to
-// the bottom of the pane. The list opens with "Needs you" (the review queue,
-// grouped "Back from Mira, check again", "Today and tomorrow", "This week",
-// "Later"), then everything else coming up by day (approved, scheduled, with
-// Mira, blocked) with a status dot and word, then a collapsed "Recently
-// published" (last 7 days). "Only what needs me" hides all but the queue.
-// J/K, auto-advance and "N of M" walk the queue only; any other row opens
+// the bottom of the pane. A segmented "Needs you N | All M" in the list head
+// (saved on the profile as contentQueue.view) picks the list. "Needs you" is
+// the review queue, one group per campaign, most urgent first, "No campaign"
+// last; no group heads when one campaign is left or the filter picks one.
+// "All" puts that queue first, then everything else coming up by day
+// (approved, scheduled, with Mira, blocked) with a status dot and word and a
+// campaign's posts together within the day, then a collapsed "Recently
+// published" (last 7 days). J/K, auto-advance and "N of M" walk the queue in group
+// order, so the desk finishes a campaign first; any other row opens
 // read-only with the bar actions its status allows. Sibling units of one
 // announcement (Slack + email + Telegram, promotion-siblings.js) are one row
 // with a tab per destination; Approve, Request changes and Reject act on all.
@@ -39,6 +42,8 @@ export const CONTENT_PATH = "/content";
 const TOAST_MS = 6000;
 const PREFERENCES_PATH = "/api/me/preferences";
 const SHOW_COLLAPSED = "contentQueue.showCollapsed";
+const LIST_VIEW = "contentQueue.view";
+const LIST_VIEWS = ["needs-you", "all"];
 const SAVE_PREFERENCE_MS = 600;
 const NO_CAMPAIGN = "none";
 const CHEVRON_NEXT =
@@ -92,41 +97,66 @@ export function promotionReviewCount(plan) {
 const inCampaign = (campaign) => ({ occasion }) =>
   !campaign || (campaign === NO_CAMPAIGN ? !campaignOf(occasion) : campaignOf(occasion)?.key === campaign);
 
-/** The queue under a campaign filter, in groups. `items` is the flat order. */
-export function queueGroups(plan, { campaign = "", hidden } = {}) {
-  const today = plan?.window?.today || new Date().toISOString().slice(0, 10);
-  const sunday = sundayOf(today);
-  const tomorrow = addDays(today, 1);
-  const items = bundleSiblings(reviewItems(plan, { hidden }).filter(inCampaign(campaign)));
-  const defs = [
-    { key: "revised", label: "Back from Mira, check again", hint: "You asked for changes; Mira rewrote these", test: ({ unit }) => isRevised(unit) },
-    { key: "soon", label: "Today and tomorrow", test: ({ unit }) => (unit.plannedDate || "") <= tomorrow },
-    { key: "week", label: "This week", test: ({ unit }) => (unit.plannedDate || "") <= sunday },
-    { key: "later", label: "Later", test: () => true },
-  ];
-  const groups = defs.map(({ test, ...def }) => ({ ...def, test, items: [] }));
-  for (const item of items) groups.find((group) => group.test(item)).items.push(item);
-  const shown = groups.filter((group) => group.items.length).map(({ test, ...group }) => group);
-  return { groups: shown, items: shown.flatMap((group) => group.items) };
+// Undated posts sort after dated ones: they have no deadline yet.
+const whenKey = ({ unit }) => `${unit.plannedDate || "9999-12-31"} ${unit.plannedTime || "00:00"}`;
+const bySchedule = (a, b) => whenKey(a).localeCompare(whenKey(b)) || String(a.unit.id).localeCompare(String(b.unit.id));
+
+/**
+ * The queue under a campaign filter, one group per campaign: { key, label,
+ * count, due, items }. Groups go by their most urgent post, posts inside a
+ * group by planned date and time, and "No campaign" comes last. `items` is
+ * the flat order J/K, "N of M" and auto-advance walk, so the desk finishes a
+ * campaign before it moves to the next. `headed` is false when there is one
+ * group or the filter picks a campaign: then the list needs no group heads.
+ *
+ * `pinned` (a Map kept by the surface) remembers each group's most urgent
+ * time, so a group stays in place while its posts are approved one by one
+ * and auto-advance never skips the group that came next.
+ */
+export function queueGroups(plan, { campaign = "", hidden, pinned = null } = {}) {
+  const items = bundleSiblings(reviewItems(plan, { hidden }).filter(inCampaign(campaign)).sort(bySchedule));
+  const byKey = new Map();
+  for (const item of items) {
+    const camp = campaignOf(item.occasion);
+    const key = camp ? camp.key : NO_CAMPAIGN;
+    if (!byKey.has(key)) byKey.set(key, { key, label: camp ? camp.title || camp.key : "No campaign", items: [] });
+    byKey.get(key).items.push(item);
+  }
+  const groups = [...byKey.values()].map((group) => {
+    let rank = whenKey(group.items[0]);
+    if (pinned) {
+      if (pinned.has(group.key) && pinned.get(group.key) < rank) rank = pinned.get(group.key);
+      pinned.set(group.key, rank);
+    }
+    return { ...group, rank, count: group.items.length, due: group.items.find(({ unit }) => unit.plannedDate)?.unit.plannedDate || "" };
+  });
+  groups.sort((a, b) => (a.key === NO_CAMPAIGN) - (b.key === NO_CAMPAIGN) || a.rank.localeCompare(b.rank) || a.key.localeCompare(b.key));
+  const shown = groups.map(({ rank, ...group }) => group);
+  return { groups: shown, items: shown.flatMap((group) => group.items), headed: shown.length > 1 && !campaign };
 }
 
 const RECENT_DAYS = 7;
 
 /**
- * Everything else in the plan that is not waiting on Alexey, under the same
- * campaign filter: unpublished posts by day ({ key: date, label: "Today" |
- * "Tomorrow" | "Thu 10 Dec" | "No date", items }) in date order, and the
- * posts published in the last 7 days, newest first. Rejected posts and
- * internal notes (channel "other") are left out.
+ * The "All" list under the same campaign filter: every post by day ({ key,
+ * label: "Today" | "Tomorrow" | "Thu 10 Dec" | "No date", items }), today
+ * first, and the posts published in the last 7 days, newest first. Posts
+ * waiting on Alexey sit in their day like the rest (the row marks them).
+ * Unpublished posts whose day has passed go to the top of Today. Rejected
+ * posts and internal notes (channel "other") are left out.
  */
-export function upcomingGroups(plan, { campaign = "", hidden = new Set() } = {}) {
+export function allGroups(plan, { campaign = "", hidden = new Set() } = {}) {
   const today = plan?.window?.today || new Date().toISOString().slice(0, 10);
   const tomorrow = addDays(today, 1);
   const since = addDays(today, -RECENT_DAYS);
-  const rest = bundleSiblings(planUnits(plan)
-    .filter(({ unit }) => unit.channel !== "other" && unit.status !== "rejected" && !needsReview(unit) && !hidden.has(unit.id))
-    .filter(inCampaign(campaign))
-    .sort(byWhen));
+  const live = planUnits(plan)
+    .filter(({ unit }) => unit.channel !== "other" && unit.status !== "rejected" && !hidden.has(unit.id))
+    .filter(inCampaign(campaign));
+  // Siblings bundle within the queue and within the rest, never across: a row has one status.
+  const rest = [
+    ...bundleSiblings(live.filter(({ unit }) => needsReview(unit)).sort(byWhen)),
+    ...bundleSiblings(live.filter(({ unit }) => !needsReview(unit)).sort(byWhen)),
+  ].sort(byWhen);
   const days = new Map();
   const published = [];
   for (const item of rest) {
@@ -136,12 +166,23 @@ export function upcomingGroups(plan, { campaign = "", hidden = new Set() } = {})
       if (day >= since) published.push(item);
       continue;
     }
-    const key = unit.plannedDate || "";
+    const key = unit.plannedDate && unit.plannedDate < today ? today : unit.plannedDate || "";
     if (!days.has(key)) {
       const label = !key ? "No date" : key === today ? "Today" : key === tomorrow ? "Tomorrow" : shortDate(key);
       days.set(key, { key: key || "none", label, items: [] });
     }
     days.get(key).items.push(item);
+  }
+  // Inside a day, a campaign's posts sit together, at the place of its first
+  // post; late posts stay above the day's own.
+  for (const day of days.values()) {
+    const first = new Map();
+    const runKey = (item) => `${(item.unit.plannedDate || "") < today ? "late" : "day"}|${campaignOf(item.occasion)?.key || NO_CAMPAIGN}`;
+    day.items.forEach((item, index) => {
+      if (!first.has(runKey(item))) first.set(runKey(item), index);
+    });
+    const at = (item) => first.get(runKey(item));
+    day.items = day.items.map((item, index) => ({ item, index })).sort((a, b) => at(a.item) - at(b.item) || a.index - b.index).map(({ item }) => item);
   }
   const groups = [...days.values()].sort((a, b) => (a.key === "none") - (b.key === "none") || a.key.localeCompare(b.key));
   return { groups, published: published.reverse() };
@@ -237,12 +278,16 @@ export function createPromotionSurface(context) {
   let current = "";
   let campaign = "";
   let view = "detail";
-  let onlyMine = false;
+  // The list: "needs-you" (the review queue only) or "all"; saved on the profile.
+  let listView = "needs-you";
+  let viewPicked = false;
   let showPublished = false;
   // Posts acted on, most recent last: Back walks down it.
   const backStack = [];
   let toastTimer = null;
   const hidden = new Set();
+  // Each campaign group's most urgent time this session (see queueGroups).
+  const pinned = new Map();
   const ui = {
     platform: {}, version: {}, diff: {}, sibling: {}, collapsed: true, editing: null, draft: null,
     requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false,
@@ -292,28 +337,41 @@ export function createPromotionSurface(context) {
     return inflight;
   }
 
-  // "Show collapsed" lives on the person's profile, so the default follows them.
+  // "Show collapsed" and the list view live on the person's profile, so the defaults follow them.
   async function loadPreferences() {
     try {
       const saved = (await request(workApiUrl(PREFERENCES_PATH)))?.preferences;
       if (typeof saved?.[SHOW_COLLAPSED] === "boolean") ui.collapsed = saved[SHOW_COLLAPSED];
+      if (LIST_VIEWS.includes(saved?.[LIST_VIEW])) listView = saved[LIST_VIEW];
     } catch {
-      // Keep the default; the page works without saved preferences.
+      // Keep the defaults; the page works without saved preferences.
     }
   }
-  let preferenceTimer = null;
-  function setCollapsed(on) {
-    ui.collapsed = on;
-    paint();
-    globalThis.clearTimeout(preferenceTimer);
-    preferenceTimer = globalThis.setTimeout(() => {
+  const preferenceTimers = {};
+  function savePreference(key, value, label) {
+    globalThis.clearTimeout(preferenceTimers[key]);
+    preferenceTimers[key] = globalThis.setTimeout(() => {
       request(workApiUrl(PREFERENCES_PATH), {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ [SHOW_COLLAPSED]: on }),
-      }).catch?.(() => toast("Could not save the Show collapsed setting."));
+        body: JSON.stringify({ [key]: value }),
+      }).catch?.(() => toast(`Could not save the ${label} setting.`));
     }, SAVE_PREFERENCE_MS);
   }
+  function setCollapsed(on) {
+    ui.collapsed = on;
+    paint();
+    savePreference(SHOW_COLLAPSED, on, "Show collapsed");
+  }
+  function setListView(value) {
+    listView = value;
+    viewPicked = true;
+    paint({ top: true });
+    savePreference(LIST_VIEW, value, "list view");
+  }
+  // "Needs you" unless the person picked "All", or there is nothing to review
+  // and they have not asked for the empty "Needs you" list this session.
+  const shownView = (count) => (listView === "all" || (!count && !viewPicked) ? "all" : "needs-you");
 
   async function refreshPromotionBadge() {
     await load();
@@ -347,7 +405,7 @@ export function createPromotionSurface(context) {
 
   /** Every unit of the row this unit belongs to (its siblings), `unit` itself in its place. */
   function rowUnits(unit) {
-    const rows = [...queueGroups(plan, { campaign, hidden }).items, ...upcomingGroups(plan, { campaign, hidden }).groups.flatMap((day) => day.items)];
+    const rows = [...queueGroups(plan, { campaign, hidden, pinned }).items, ...allGroups(plan, { campaign, hidden }).groups.flatMap((day) => day.items)];
     const row = rows.find(({ siblings }) => siblings.some((item) => item.id === unit.id));
     return row ? row.siblings.map((item) => (item.id === unit.id ? unit : item)) : [unit];
   }
@@ -355,7 +413,7 @@ export function createPromotionSurface(context) {
   /** Send the action for every unit of the row now and move on to the next post in the queue. */
   async function act(units, { verb, run }) {
     const ids = units.map((unit) => unit.id);
-    const { items } = queueGroups(plan, { campaign, hidden });
+    const { items } = queueGroups(plan, { campaign, hidden, pinned });
     const index = items.findIndex(({ siblings }) => siblings.some((item) => ids.includes(item.id)));
     const next = index >= 0 ? items[index + 1] || items[index - 1] : null;
     backStack.push(ids[0]);
@@ -440,7 +498,7 @@ export function createPromotionSurface(context) {
     }),
     skip: () => {
       // Skip: leave this post as it is and move on to the next one in the queue.
-      const { items } = queueGroups(plan, { campaign, hidden });
+      const { items } = queueGroups(plan, { campaign, hidden, pinned });
       if (!items.length) return;
       const index = items.findIndex(({ unit }) => unit.id === current);
       select(items[(index + 1 + items.length) % items.length].unit.id);
@@ -607,7 +665,11 @@ export function createPromotionSurface(context) {
   }
 
   // ---------- the split ----------
-  function itemRow({ unit, occasion, siblings }, { quiet = false } = {}) {
+  /**
+   * One row. `quiet`: not waiting on Alexey (a status dot and word). `mark`:
+   * a queue row among the rest ("All"), so it says "Needs you".
+   */
+  function itemRow({ unit, occasion, siblings }, { quiet = false, showCamp = true, mark = false } = {}) {
     const row = el(documentRef, "li");
     const link = el(documentRef, "a", `dk-split__item promo-queue__item${quiet ? " promo-queue__item--quiet" : ""}`);
     link.href = `${CONTENT_PATH}?post=${encodeURIComponent(unit.id)}`;
@@ -627,6 +689,11 @@ export function createPromotionSurface(context) {
       word.append(el(documentRef, "span", `dk-dot dk-dot--${status.tone}`), status.word);
       if (status.title) word.title = status.title;
       meta.append(word);
+    } else if (mark || isRevised(unit)) {
+      const word = el(documentRef, "span", "promo-queue__status promo-queue__status--you");
+      word.append(el(documentRef, "span", "dk-dot promo-queue__dot"), isRevised(unit) ? "Rewritten" : "Needs you");
+      word.title = isRevised(unit) ? "You asked for changes; Mira rewrote this" : "Waiting for your review";
+      meta.append(word);
     }
     const marks = el(documentRef, "span", "promo-queue__plat");
     const platforms = platformsFor(unit);
@@ -645,71 +712,107 @@ export function createPromotionSurface(context) {
     } else if (mail) marks.append(el(documentRef, "span", "promo-queue__mailkind", mail));
     else for (const [kind] of platforms) marks.append(platformLogo(documentRef, kind, { small: true }));
     const camp = campaignOf(occasion);
-    meta.append(
-      marks,
-      el(documentRef, "span", "dk-mono", `${shortDate(unit.plannedDate).replace(/ \w+$/, "")}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`),
-      el(documentRef, "span", "promo-queue__camp", camp ? camp.title : "No campaign"),
-    );
+    meta.append(marks, el(documentRef, "span", "dk-mono", `${shortDate(unit.plannedDate).replace(/ \w+$/, "")}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`));
+    const today = plan?.window?.today;
+    const late = today && unit.plannedDate && unit.status !== "published" ? dayDiff(today, unit.plannedDate) : 0;
+    if (late > 0) {
+      const lateNode = el(documentRef, "span", "promo-queue__late", "late");
+      lateNode.title = `${plural(late, "day")} late`;
+      meta.append(lateNode);
+    }
+    if (showCamp) meta.append(el(documentRef, "span", "promo-queue__camp", camp ? camp.title : "No campaign"));
     link.append(name, meta);
     row.append(link);
     return row;
   }
 
-  function group(key, label, items, { hint = "", quiet = false } = {}) {
-    const head = el(documentRef, "div", "promo-queue__group");
-    head.dataset.group = key;
-    head.append(el(documentRef, "span", "", label));
-    if (hint) head.append(el(documentRef, "span", "promo-queue__hint", hint));
+  const campKey = (item) => campaignOf(item.occasion)?.key || NO_CAMPAIGN;
+  const campName = (item) => campaignOf(item.occasion)?.title || "No campaign";
+
+  /** A campaign group of the review queue: a slim head (name, count, first due date) over its rows. */
+  function campaignGroup({ key, label, count, due, items }) {
+    const head = el(documentRef, "div", "promo-queue__group promo-queue__group--campaign");
+    head.dataset.group = `campaign-${key}`;
+    const name = el(documentRef, "span", "promo-queue__groupname", label);
+    name.title = label;
+    head.append(name, el(documentRef, "span", "dk-split__count promo-queue__groupcount", String(count)));
+    if (due) head.append(el(documentRef, "span", "dk-mono promo-queue__due", `Due ${shortDate(due)}`));
     const list = el(documentRef, "ul", "dk-split__items");
-    for (const item of items) list.append(itemRow(item, { quiet }));
+    for (const item of items) list.append(itemRow(item, { showCamp: false }));
     return [head, list];
   }
 
-  function section(key, label, count) {
-    const head = el(documentRef, "h3", "promo-queue__section");
-    head.dataset.section = key;
-    head.append(label);
-    if (count !== null) head.append(el(documentRef, "span", "dk-split__count", String(count)));
-    return head;
+  /**
+   * A day of "All". Two or more posts of one campaign in a row get a tiny
+   * campaign label above them instead of the name on every row.
+   */
+  function dayGroup(key, label, items) {
+    const head = el(documentRef, "div", "promo-queue__group");
+    head.dataset.group = key;
+    head.append(el(documentRef, "span", "", label));
+    const list = el(documentRef, "ul", "dk-split__items");
+    items.forEach((item, index) => {
+      const run = (other) => other && campKey(other) === campKey(item);
+      const inRun = run(items[index - 1]) || run(items[index + 1]);
+      if (inRun && !run(items[index - 1])) {
+        const tag = el(documentRef, "li", "promo-queue__runlabel", campName(item));
+        tag.title = campName(item);
+        tag.dataset.campaign = campKey(item);
+        list.append(tag);
+      }
+      const waiting = needsReview(item.unit);
+      list.append(itemRow(item, { quiet: !waiting, mark: waiting, showCamp: !inRun }));
+    });
+    return [head, list];
   }
 
-  function listPane(groups, total) {
+  function listPane(groups, total, headed) {
     const pane = el(documentRef, "section", "dk-split__list promo-queue__list");
     pane.setAttribute("aria-label", "Content");
     const head = el(documentRef, "header", "dk-split__head promo-queue__listhead");
-    const filter = el(documentRef, "label", "dk-check promo-queue__only");
-    const box = el(documentRef, "input");
-    box.type = "checkbox";
-    box.dataset.act = "only-mine";
-    box.checked = onlyMine;
-    box.addEventListener("change", () => {
-      onlyMine = box.checked;
-      paint();
-    });
-    filter.append(box, el(documentRef, "span", "", "Only what needs me"));
-    head.append(el(documentRef, "h2", "dk-split__title", "Content"), filter);
+    const all = allGroups(plan, { campaign, hidden });
+    const shown = shownView(total);
+    const everything = all.groups.reduce((sum, day) => sum + day.items.length, 0) + all.published.length;
+    // dakit segmented control as a radiogroup (docs/segmented.md).
+    const tabs = el(documentRef, "div", "dk-tabs dk-tabs--sm promo-queue__views");
+    tabs.setAttribute("role", "radiogroup");
+    tabs.setAttribute("aria-label", "Show");
+    for (const [value, label, count] of [["needs-you", "Needs you", total], ["all", "All", everything]]) {
+      const tab = el(documentRef, "button", "dk-tab", label);
+      tab.append(el(documentRef, "span", "dk-count", String(count)));
+      tab.type = "button";
+      tab.setAttribute("role", "radio");
+      tab.setAttribute("aria-checked", String(shown === value));
+      tab.dataset.view = value;
+      tab.addEventListener("click", () => {
+        if (shown !== value) setListView(value);
+      });
+      tabs.append(tab);
+    }
+    head.append(el(documentRef, "h2", "dk-split__title", "Content"), tabs);
     const scroll = el(documentRef, "div", "dk-split__scroll");
 
-    scroll.append(section("review", "Needs you", total));
-    for (const item of groups) scroll.append(...group(item.key, item.label, item.items, { hint: item.hint }));
-    if (!total) {
-      const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
-      empty.append(el(documentRef, "p", "dk-empty__title", "All reviewed"), el(documentRef, "p", "dk-empty__desc", "New drafts from Mira land here."));
-      scroll.append(empty);
-    }
-
-    if (!onlyMine) {
-      const upcoming = upcomingGroups(plan, { campaign, hidden });
-      if (upcoming.groups.length) {
-        scroll.append(section("upcoming", "Coming up", null));
-        for (const day of upcoming.groups) scroll.append(...group(`day-${day.key}`, day.label, day.items, { quiet: true }));
+    if (shown === "needs-you") {
+      // The review queue alone, by campaign; the most urgent group is on top.
+      if (headed) for (const item of groups) scroll.append(...campaignGroup(item));
+      else if (total) {
+        const list = el(documentRef, "ul", "dk-split__items");
+        for (const item of groups.flatMap((one) => one.items)) list.append(itemRow(item));
+        scroll.append(list);
+      } else {
+        const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
+        empty.append(el(documentRef, "p", "dk-empty__title", "All reviewed"), el(documentRef, "p", "dk-empty__desc", "New drafts from Mira land here."));
+        scroll.append(empty);
       }
-      if (upcoming.published.length) {
+    } else {
+      // Everything by day, today (and anything late) first; queue rows say "Needs you".
+      for (const day of all.groups) scroll.append(...dayGroup(`day-${day.key}`, day.label, day.items));
+      if (all.published.length) {
         const toggle = el(documentRef, "button", "promo-queue__section promo-queue__toggle");
         toggle.type = "button";
         toggle.dataset.section = "published";
         toggle.setAttribute("aria-expanded", String(showPublished));
-        toggle.append(`${showPublished ? "▾" : "▸"} Recently published`, el(documentRef, "span", "dk-split__count", String(upcoming.published.length)));
+        toggle.append(`${showPublished ? "▾" : "▸"} Recently published`, el(documentRef, "span", "dk-split__count", String(all.published.length)));
         toggle.addEventListener("click", () => {
           showPublished = !showPublished;
           paint();
@@ -717,7 +820,7 @@ export function createPromotionSurface(context) {
         scroll.append(toggle);
         if (showPublished) {
           const list = el(documentRef, "ul", "dk-split__items");
-          for (const item of upcoming.published) list.append(itemRow(item, { quiet: true }));
+          for (const item of all.published) list.append(itemRow(item, { quiet: true }));
           scroll.append(list);
         }
       }
@@ -796,7 +899,8 @@ export function createPromotionSurface(context) {
     return pane;
   }
 
-  function paint({ reveal = false } = {}) {
+  // `top`: the list starts at its top (load, a view switch); `reveal`: scroll the row in focus into view.
+  function paint({ reveal = false, top = false } = {}) {
     const root = surface();
     if (!root) return;
     const content = root.querySelector("[data-promo-content]");
@@ -814,8 +918,8 @@ export function createPromotionSurface(context) {
       content.replaceChildren(el(documentRef, "p", "dk-loading", "Loading the content queue…"));
       return;
     }
-    const { groups, items } = queueGroups(plan, { campaign, hidden });
-    const rows = [...items, ...upcomingGroups(plan, { campaign, hidden }).groups.flatMap((day) => day.items)];
+    const { groups, items, headed } = queueGroups(plan, { campaign, hidden, pinned });
+    const rows = [...items, ...allGroups(plan, { campaign, hidden }).groups.flatMap((day) => day.items)];
     let found = null;
     if (current && !hidden.has(current)) {
       found = rows.find(({ siblings }) => siblings.some((item) => item.id === current));
@@ -836,10 +940,10 @@ export function createPromotionSurface(context) {
     writeUrl();
     const split = el(documentRef, "div", "dk-split promo-queue__split");
     split.dataset.view = found ? view : "list";
-    split.append(listPane(groups, items.length), detailPane(found, items));
+    split.append(listPane(groups, items.length, headed), detailPane(found, items));
     content.replaceChildren(header(reviewItems(plan, { hidden }).length), split);
     const list = content.querySelector(".promo-queue__list .dk-split__scroll");
-    if (list) list.scrollTop = listScroll;
+    if (list) list.scrollTop = top ? 0 : listScroll;
     const scroll = content.querySelector(".promo-queue__scroll");
     if (scroll && shownBefore === current) scroll.scrollTop = detailScroll;
     if (reveal) content.querySelector(".promo-queue__item[aria-current]")?.scrollIntoView?.({ block: "nearest" });
@@ -885,7 +989,7 @@ export function createPromotionSurface(context) {
       return;
     }
     if (ui.editing) return;
-    const { items } = queueGroups(plan, { campaign, hidden });
+    const { items } = queueGroups(plan, { campaign, hidden, pinned });
     const index = items.findIndex(({ unit }) => unit.id === current);
     if ((key === "j" || key === "k") && items.length) {
       event.preventDefault?.();
@@ -930,12 +1034,19 @@ export function createPromotionSurface(context) {
 
     const route = getActiveWorkspaceRoute();
     current = route.params.get("post") || "";
+    const linked = Boolean(current);
     campaign = route.params.get("campaign") || "";
     view = "detail";
     resetForms();
     paint();
     await Promise.all([load(), loadPreferences()]);
-    paint({ reveal: true });
+    // A link to a post that is not waiting on the person opens "All" (not saved), so its row shows.
+    if (current && plan && !reviewItems(plan).some(({ unit }) => unit.id === current)) {
+      listView = "all";
+      viewPicked = true;
+    }
+    // The list opens at its top on the most urgent post; only a linked post is scrolled to.
+    paint({ reveal: linked, top: !linked });
   }
 
   return { renderPromotionSurface, refreshPromotionBadge };
