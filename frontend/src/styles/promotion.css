@@ -1,601 +1,569 @@
-/* Content queue: Schedule (agenda, month) and the Review feed.
-   Dakit owns cards, tabs, badges, callouts, inputs, and buttons; this file
-   lays out the unit card anatomy and responsive behavior. */
+/* Content queue (/content): the review desk. A page header with the campaign
+   filter, then a dakit list–detail split: the grouped queue on the left, the
+   post in focus on the right with its action bar pinned to the pane's foot.
+   The post replicas themselves are promotion-preview.css. */
 body[data-workspace-view="promotion"] .document-list {
   width: 100%;
-  max-width: var(--dk-size-content-max);
-  margin: 0 auto;
-}
-
-.promo-status:empty {
-  display: none;
-}
-
-.promo-toolbar .dk-select {
-  width: auto;
-  min-width: 180px;
-}
-
-/* Schedule strips: one quiet line of pointers above the agenda. */
-.promo-strips {
-  align-items: center;
-  gap: var(--dk-space-2) var(--dk-space-5);
-  font-size: var(--dk-text-sm);
-}
-
-.promo-strips__label-short {
-  display: none;
-}
-
-@media (max-width: 560px) {
-  .promo-strips {
-    column-gap: var(--dk-space-4);
-  }
-
-  .promo-strips__label-long {
-    display: none;
-  }
-
-  .promo-strips__label-short {
-    display: inline;
-  }
-}
-
-/* Agenda | Month sits with the Channel select at the toolbar's end. */
-.promo-modes {
-  margin-left: auto;
-}
-
-.promo-strip {
-  display: inline-flex;
-  align-items: center;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--dk-text-link);
-  font: inherit;
-  font-weight: var(--dk-weight-medium);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.promo-strip:hover {
-  text-decoration: underline;
-}
-
-.promo-strip--warning {
-  color: var(--dk-warning-text);
-}
-
-.promo-filter-chip__remove {
-  padding: 0 var(--dk-space-1);
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.promo-campaign__tools {
-  align-items: center;
-}
-
-/* Unit card: the post preview is the focus (main column); status, actions,
-   note, and comments live in a rail. The card is the container so the rail
-   folds under the preview whenever the card itself is narrow, whether it sits
-   in the review queue or inside an expanded agenda row. */
-.promo-unit {
-  container: promo-unit / inline-size;
-  padding: var(--dk-space-6);
-}
-
-.promo-unit__layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--dk-space-6);
-}
-
-.promo-unit__main,
-.promo-unit__rail {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.promo-unit__main {
-  gap: var(--dk-space-3);
-}
-
-.promo-unit__rail {
-  position: relative;
-  gap: var(--dk-space-4);
-  padding-top: var(--dk-space-5);
-  border-top: 1px solid var(--dk-border-default);
-}
-
-@container promo-unit (min-width: 840px) {
-  .promo-unit__layout {
-    grid-template-columns: minmax(0, 1fr) 280px;
-    gap: var(--dk-space-7);
-  }
-
-  .promo-unit__rail {
-    padding-top: 0;
-    padding-left: var(--dk-space-6);
-    border-top: 0;
-    border-left: 1px solid var(--dk-border-default);
-  }
-}
-
-/* Internal label, never published: small and quiet so the post leads. */
-.promo-unit__title {
+  max-width: none;
   margin: 0;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-medium);
-  line-height: var(--dk-leading-normal);
-  overflow-wrap: anywhere;
 }
 
-.promo-unit--rejected .promo-unit__title {
-  text-decoration: line-through;
+.promo-queue,
+.promo-queue__content {
+  gap: var(--dk-gap-block);
 }
 
-.promo-unit__copy {
-  max-width: 68ch;
-  color: var(--dk-text-primary);
-  font-size: var(--dk-text-body);
-  line-height: var(--dk-leading-relaxed, 1.55);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.promo-unit__empty {
-  padding: var(--dk-space-6) var(--dk-pad-panel);
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-md);
-}
-
-.promo-unit__head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--dk-space-2);
-}
-
-/* Room for the overflow menu in the corner; a long status badge wraps
-   inside the rail instead of running under it. */
-.promo-unit__badges {
-  padding-right: var(--dk-space-7);
-}
-
-.promo-unit__badges .dk-badge {
-  min-width: 0;
-  white-space: normal;
-}
-
-.promo-unit__when {
+/* Header: "N to review · M going out this week [campaign ▾]" on one line. */
+.promo-queue__subtitle {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--dk-space-1) var(--dk-space-2);
+  align-items: center;
+  gap: var(--dk-space-2) var(--dk-space-3);
 }
 
-.promo-unit__channel {
+.promo-campaign-filter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.promo-campaign-filter__input.dk-input {
+  width: 260px;
+  max-width: 100%;
+  height: var(--dk-size-control-sm);
+  min-height: 0;
+  padding-right: var(--dk-space-8);
+  font-size: var(--dk-text-sm);
+}
+
+.promo-campaign-filter__clear {
+  position: absolute;
+  right: 2px;
+}
+
+.promo-campaign-filter__popup {
+  top: calc(100% + var(--dk-space-1));
+  width: 380px;
+  max-width: calc(100vw - var(--dk-space-8));
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.promo-campaign-filter__popup .dk-tag-input__option {
+  justify-content: space-between;
+  gap: var(--dk-space-3);
+  cursor: pointer;
+}
+
+.promo-campaign-filter__meta {
+  flex: none;
+  color: var(--dk-text-muted);
+  font-family: var(--dk-font-mono);
+  font-size: var(--dk-text-sm);
+  white-space: nowrap;
+}
+
+/* The queue list. */
+.promo-queue__split {
+  --dk-split-list: 340px;
+}
+
+.promo-queue__group {
+  display: grid;
+  gap: var(--dk-space-1);
+  padding: var(--dk-space-4) var(--dk-space-4) var(--dk-space-2);
+  border-bottom: 1px solid var(--dk-border-default);
   color: var(--dk-text-heading);
   font-size: var(--dk-text-sm);
   font-weight: var(--dk-weight-semibold);
 }
 
-.promo-unit__date {
+.promo-queue__hint {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-regular);
 }
 
-.promo-unit__occasion,
-.promo-unit__covers {
-  margin: 0;
-  font-size: var(--dk-text-sm);
-  overflow-wrap: anywhere;
+.promo-queue__item .dk-split__name {
+  display: block;
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-regular);
+  line-height: 1.45;
 }
 
-.promo-unit__context {
-  display: flex;
-  flex-direction: column;
-  gap: var(--dk-space-1);
+.promo-queue__item[aria-current="true"] .dk-split__name {
+  font-weight: var(--dk-weight-regular);
 }
 
-/* Blocker: why the unit is held back, and the way out. The reason is a
-   sentence in a rail that is narrow, so Clear sits under it at the width of
-   the rail's other buttons rather than beside it. */
-.promo-unit__blocker {
-  flex-direction: column;
-  gap: var(--dk-space-2);
-}
-
-.promo-unit__blocker-reason,
-.promo-unit__blocker-hint,
-.promo-unit__blocker .dk-callout__title {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.promo-unit__blocker-hint {
-  font-size: var(--dk-text-sm);
-}
-
-.promo-unit__blocker .dk-callout__actions,
-.promo-unit__blocker .dk-button {
-  width: 100%;
-}
-
-.promo-unit__covers {
-  color: var(--dk-text-muted);
-}
-
-.promo-unit__slop {
-  display: flex;
-  flex-direction: column;
-  gap: var(--dk-space-1);
-}
-
-.promo-unit__slop-head {
-  gap: var(--dk-space-2);
-}
-
-.promo-unit__slop-head .dk-badge {
-  min-width: 0;
-  white-space: normal;
-}
-
-.promo-unit__slop-meta,
-.promo-unit__slop-empty {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  line-height: var(--dk-leading-normal);
-}
-
-.promo-unit__slop-flagged {
-  margin: 0;
-  color: var(--dk-text-primary);
-  font-size: var(--dk-text-xs);
-  line-height: var(--dk-leading-normal);
-  overflow-wrap: anywhere;
-}
-
-.promo-unit__actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--dk-space-2);
-}
-
-.promo-unit__actions > .dk-button {
-  width: 100%;
-}
-
-.promo-unit__approve,
-.promo-unit__links {
-  grid-column: 1 / -1;
-}
-
-.promo-unit__links {
-  padding-top: var(--dk-space-1);
-}
-
-.promo-unit__note {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--dk-space-1);
-}
-
-.promo-unit__note-label {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.promo-unit__note-body {
-  margin: 0;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  line-height: var(--dk-leading-normal);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.promo-unit__note-body--clamped {
+.promo-queue__text {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
-.promo-unit__note-toggle {
+.promo-queue__meta {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.promo-queue__plat {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--dk-space-1);
+}
+
+.promo-queue__camp {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The detail head: campaign, date and lead time, position, arrows. */
+.promo-queue__head {
+  flex-wrap: nowrap;
+}
+
+.promo-queue__title.dk-split__title {
+  flex: 0 0 auto;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.promo-queue__ctx {
+  display: flex;
+  flex: 1 1 0;
+  gap: var(--dk-space-3);
+  min-width: 0;
+  margin: 0 0 0 var(--dk-space-3);
+  overflow: hidden;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  white-space: nowrap;
+}
+
+.promo-queue__when {
+  color: var(--dk-text-primary);
+}
+
+.promo-queue__late {
+  color: var(--dk-warning-text);
+}
+
+.promo-queue__pos {
+  color: var(--dk-text-muted);
+  font-family: var(--dk-font-mono);
+  font-size: var(--dk-text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The post in focus. The version column (36px + gap) sits left of the card,
+   so tabs, notes and the bar indent by the same amount and line up with it. */
+.promo-desk {
+  --promo-rail: calc(32px + var(--dk-space-3));
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-3);
+  padding-bottom: var(--dk-space-8);
+}
+
+.promo-desk__state {
+  display: flex;
+  align-items: center;
+  gap: var(--dk-space-2);
+  margin: 0;
+  padding-left: var(--promo-rail);
+  color: var(--dk-text-muted);
+}
+
+.promo-desk__tools {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding-left: var(--promo-rail);
+}
+
+.promo-desk__tab .promo-plogo {
+  width: 16px;
+  height: 16px;
+}
+
+.promo-vrail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--dk-space-1);
+  width: 32px;
+}
+
+.promo-vrail__n,
+.promo-vrail__diff {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-sm);
+  background: none;
+  color: var(--dk-text-muted);
+  font: var(--dk-text-sm) var(--dk-font-mono);
+  cursor: pointer;
+}
+
+.promo-vrail__n:hover,
+.promo-vrail__diff:hover:not(:disabled) {
+  background: var(--dk-bg-hover);
+  color: var(--dk-text-primary);
+}
+
+.promo-vrail__n[aria-current="true"] {
+  border-color: transparent;
+  background: var(--dk-accent-soft);
+  color: var(--dk-accent-default);
+  font-weight: var(--dk-weight-semibold);
+}
+
+/* A version made from your change-request note: a tiny dot, the note is in the tooltip. */
+.promo-vrail__n--note::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.6;
+}
+
+.promo-vrail__diff {
+  margin-top: var(--dk-space-2);
+  font-family: var(--dk-font-sans);
+}
+
+.promo-vrail__diff[aria-pressed="true"] {
+  background: var(--dk-bg-muted);
+  color: var(--dk-text-primary);
+}
+
+.promo-vrail__diff:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.promo-desk__diff {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--dk-space-3);
+}
+
+.promo-desk__vcap,
+.promo-desk__notes,
+.promo-desk__request {
+  margin: 0;
+  padding-left: var(--promo-rail);
+}
+
+.promo-desk__vcap {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.promo-desk__restore {
   padding: 0;
   border: 0;
   background: none;
   color: var(--dk-text-link);
+  font: inherit;
+  cursor: pointer;
+}
+
+.promo-desk__restore:hover {
+  text-decoration: underline;
+}
+
+.promo-desk__notes {
+  margin-top: var(--dk-space-4);
+  color: var(--dk-text-muted);
+  font-family: var(--dk-font-mono);
+  font-size: var(--dk-text-sm);
+}
+
+.promo-desk__request {
+  display: grid;
+  gap: var(--dk-space-2);
+  max-width: calc(560px + var(--promo-rail));
+}
+
+.promo-desk__quick,
+.promo-desk__request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dk-space-2);
+}
+
+.promo-desk__quick .dk-chip {
+  font: inherit;
   font-size: var(--dk-text-sm);
   cursor: pointer;
 }
 
-.promo-unit__note-toggle:hover {
-  color: var(--dk-text-link-hover);
-}
-
-.promo-unit__comments {
-  padding: var(--dk-space-3);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted);
-}
-
-.promo-unit__comment-meta {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-family: var(--dk-font-mono);
-}
-
-.promo-unit__comment-body {
-  margin: var(--dk-space-1) 0 0;
+.promo-desk__quick .dk-chip:hover {
+  border-color: var(--dk-border-control-hover);
   color: var(--dk-text-primary);
-  font-size: var(--dk-text-md);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
-.promo-unit__inline-form {
-  padding-top: var(--dk-space-3);
-  border-top: 1px solid var(--dk-border-default);
+/* The bar pinned to the bottom of the pane. */
+.promo-queue__foot.dk-split__foot {
+  padding: var(--dk-space-3) var(--dk-space-4);
+  background: var(--dk-bg-surface);
 }
 
-.promo-unit__inline-form--edit {
-  padding-top: 0;
-  border-top: 0;
-}
-
-/* The overflow menu sits in the rail's top corner, level with the status,
-   so it is next to the actions it extends instead of alone under the card. */
-.promo-unit__more {
-  position: absolute;
-  top: var(--dk-space-4);
-  right: 0;
-}
-
-.promo-unit__copy-link {
-  /* Intake 4d4ba20f mobile-friendly: full-width copy link holds at 390px. */
-  grid-column: 1 / -1;
-  min-height: var(--dk-size-touch);
-}
-
-/* A unit opened from its own link: tint it so the eye lands on it. */
-.promo-linked {
-  background: var(--dk-info-bg);
-  scroll-margin-top: var(--dk-space-4);
-}
-
-.promo-linked-note {
-  margin: 0;
-}
-
-@container promo-unit (min-width: 840px) {
-  .promo-unit__more {
-    top: calc(-1 * var(--dk-space-1));
-  }
-}
-
-/* A stacked rail (the card itself is narrow) carries a full-size overflow
-   trigger: clear the whole head (badges and the channel/date line), not
-   just the badge row, so a short badge line never slides under it. */
-@container promo-unit (max-width: 839px) {
-  .promo-unit__head {
-    padding-right: calc(var(--dk-size-touch) + var(--dk-space-2));
-  }
-
-  .promo-unit__badges {
-    padding-right: 0;
-  }
-}
-
-.promo-unit__more-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + var(--dk-space-1));
-  z-index: 20;
-  width: max-content;
-  min-width: 160px;
-}
-
-/* Change request: the quoted ask, tinted by state (fill only, no accent
-   border). Waiting on Mira reads as a warning; a revision reads as info. */
-.promo-unit__request {
+.promo-desk__bar {
   display: flex;
-  flex-direction: column;
-  gap: var(--dk-space-1);
-  padding: var(--dk-space-3);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-warning-bg);
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--dk-space-2);
+  min-width: 0;
+  padding-left: calc(var(--dk-pad-panel) - var(--dk-space-4) + 32px + var(--dk-space-3));
 }
 
-.promo-unit--revised .promo-unit__request {
-  background: var(--dk-info-bg);
-}
-
-.promo-unit__request-meta {
+.dk-button.promo-desk__reject {
+  border-color: transparent;
+  background: none;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-family: var(--dk-font-mono);
 }
 
-.promo-unit__request-body {
-  margin: 0;
-  color: var(--dk-text-primary);
-  font-size: var(--dk-text-md);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.dk-button.promo-desk__reject:hover {
+  background: var(--dk-danger-bg);
+  color: var(--dk-danger-text);
 }
 
-.promo-unit__request-hint {
-  margin: 0;
+.promo-desk__spacer {
+  flex: 1 1 auto;
+}
+
+.promo-desk__hint {
+  margin-left: auto;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
 }
 
-/* "Show changes": inline word diff, or before/after when most words moved. */
-.promo-unit__changes {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--dk-space-2);
-}
-
-.promo-unit__diff {
-  align-self: stretch;
-  max-width: 68ch;
-  padding: var(--dk-space-3);
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  color: var(--dk-text-primary);
-  font-size: var(--dk-text-md);
-  line-height: var(--dk-leading-relaxed, 1.55);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.promo-unit__diff[hidden] {
-  display: none;
-}
-
-.promo-unit__diff--split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--dk-space-3);
-  max-width: none;
-}
-
-@container promo-unit (min-width: 640px) {
-  .promo-unit__diff--split {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-.promo-unit__diff-side {
-  display: flex;
-  flex-direction: column;
-  gap: var(--dk-space-1);
-}
-
-.promo-unit__diff-label {
+.promo-desk__collapse {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: var(--dk-text-sm);
+  white-space: nowrap;
 }
 
-.promo-unit__diff-text {
-  padding: var(--dk-space-2);
+/* Nothing folds: the check keeps its place but is not shown. */
+.promo-desk__collapse--off {
+  visibility: hidden;
+}
+
+/* Side-by-side diff. */
+.promo-diff {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--dk-space-2);
+  min-width: 0;
+}
+
+.promo-diff__summary {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.promo-diff__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--dk-space-2) var(--dk-space-3);
+}
+
+.promo-diff__head {
+  padding: 0 var(--dk-space-3);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.promo-diff__p {
+  padding: var(--dk-space-2) var(--dk-space-3);
   border-radius: var(--dk-radius-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
-.promo-diff--add {
+.promo-diff__p--old,
+.promo-diff__p--new {
+  background: var(--dk-bg-muted);
+}
+
+.promo-diff__p--same {
+  color: var(--dk-text-faint);
+}
+
+.promo-diff del {
+  border-radius: 2px;
+  background: var(--dk-danger-bg);
+  color: var(--dk-danger-text);
+  text-decoration: none;
+}
+
+.promo-diff ins {
+  border-radius: 2px;
   background: var(--dk-success-bg);
   color: var(--dk-success-text);
   text-decoration: none;
 }
 
-.promo-diff--del {
-  background: var(--dk-danger-bg);
-  color: var(--dk-danger-text);
-  text-decoration: line-through;
-}
-
-.promo-unit__diff-text.promo-diff--del {
-  text-decoration: none;
-}
-
-.promo-unit__add-note .dk-input {
-  width: 100%;
-}
-
-/* Review feed: Revised, New drafts, then the collapsed Waiting on Mira. */
-.promo-review-section__summary {
-  display: flex;
-  align-items: center;
-  gap: var(--dk-space-2);
-  padding: var(--dk-space-2) 0;
-  cursor: pointer;
-  list-style: none;
-}
-
-.promo-review-section__summary::-webkit-details-marker {
+.promo-toast[hidden] {
   display: none;
 }
 
-.promo-review-section__summary::before {
-  content: "▸";
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  line-height: 1;
-  transition: transform 0.15s ease;
-}
-
-.promo-review-section--waiting[open] > .promo-review-section__summary::before {
-  transform: rotate(90deg);
-}
-
-.promo-review-section--waiting > .promo-unit-list {
-  margin-top: var(--dk-space-3);
-}
-
-.promo-link {
-  font-size: var(--dk-text-sm);
-}
-
+/* Phone: one pane at a time, the bar fixed to the bottom of the screen, the
+   versions a row above the card, the diff as stacked pairs. */
 @media (max-width: 820px) {
-  .promo-toolbar .dk-select {
+  .promo-queue__split.dk-split {
+    border: 0;
+    background: none;
+  }
+
+  .promo-queue__list .dk-split__scroll {
+    border: 1px solid var(--dk-border-default);
+    border-radius: var(--dk-radius-md);
+  }
+
+  .promo-queue__head {
+    flex-wrap: wrap;
+    padding-inline: 0;
+    background: none;
+  }
+
+  .promo-queue__head .dk-split__back {
+    margin-right: auto;
+  }
+
+  .promo-queue__title.dk-split__title {
+    flex-basis: 100%;
+    order: 5;
+    white-space: normal;
+  }
+
+  .promo-queue__ctx {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    order: 6;
+    margin: 0;
+    white-space: normal;
+  }
+
+  .promo-queue__detail > .promo-queue__scroll {
+    padding: var(--dk-space-3) 0 0;
+  }
+
+  .promo-desk {
+    --promo-rail: 0px;
+    padding-bottom: 96px;
+  }
+
+  .promo-desk > .promo-stage:has(> .promo-vrail:not(.promo-vrail--empty)),
+  .promo-desk__diff {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .promo-desk > .promo-stage > .promo-post {
+    flex: 1 1 auto;
+    max-width: none;
+  }
+
+  .promo-queue__header .dk-page-header__actions {
+    display: none;
+  }
+
+  .promo-vrail {
+    flex-direction: row;
+    width: auto;
+  }
+
+  .promo-vrail--empty {
+    display: none;
+  }
+
+  .promo-vrail__diff {
+    width: auto;
+    margin: 0 0 0 var(--dk-space-2);
+    padding: 0 var(--dk-space-2);
+  }
+
+  .promo-queue__foot.dk-split__foot {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 40;
+    padding-bottom: calc(var(--dk-space-3) + env(safe-area-inset-bottom));
+  }
+
+  .promo-desk__bar {
+    padding-left: 0;
+  }
+
+  .promo-desk__bar .dk-button {
+    flex: 1 1 auto;
+    padding: 0 var(--dk-space-2);
+  }
+
+  .promo-desk__bar .promo-desk__reject {
+    flex: 0 0 auto;
+  }
+
+  .promo-desk__spacer,
+  .promo-desk__hint {
+    display: none;
+  }
+
+  .promo-desk__collapse {
+    display: none;
+  }
+
+  .promo-toast {
+    bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .promo-diff__grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--dk-space-1);
+  }
+
+  .promo-diff__head,
+  .promo-diff__p--dup {
+    display: none;
+  }
+
+  .promo-diff__p[data-v]:not([data-v=""])::before {
+    content: attr(data-v);
+    display: block;
+    color: var(--dk-text-faint);
+    font-size: var(--dk-text-sm);
+  }
+
+  .promo-diff__p--new {
+    margin-bottom: var(--dk-space-3);
+  }
+
+  .promo-campaign-filter__input.dk-input {
     width: 100%;
   }
 
-  /* Schedule | Review and Agenda | Month share one row on a phone, so the
-     first post is not pushed down by three stacked controls. */
-  .promo-toolbar .dk-tabs {
-    flex: 1 1 0;
-    width: auto;
-    min-width: 0;
-  }
-
-  .promo-toolbar .promo-modes {
-    flex: 0 1 auto;
-    margin-left: 0;
-  }
-
-  .promo-toolbar .dk-tab {
-    padding-inline: var(--dk-space-3);
-  }
-
-  .promo-strip,
-  .promo-strips__toggle,
-  .promo-filter-chip__remove {
-    min-height: var(--dk-size-touch);
-  }
-
-  .promo-unit {
-    padding: var(--dk-pad-panel);
-  }
-
-  .promo-unit__note-toggle,
-  .promo-review-section__summary {
-    min-height: var(--dk-size-touch);
-  }
-
-  .promo-link {
-    display: inline-flex;
-    align-items: center;
-    min-height: var(--dk-size-touch);
+  .promo-campaign-filter {
+    flex: 1 1 100%;
   }
 }
 
