@@ -38,19 +38,28 @@ describe('API: /api/me/preferences', () => {
   it('returns the defaults before anything is saved', async () => {
     const res = await invoke('GET');
     assert.strictEqual(res.statusCode, 200);
-    assert.deepStrictEqual(JSON.parse(res.body), { preferences: { 'contentQueue.showCollapsed': true } });
+    assert.deepStrictEqual(JSON.parse(res.body), { preferences: { 'contentQueue.showCollapsed': true, 'contentQueue.view': 'needs-you' } });
   });
 
   it('saves a preference on the person\'s own user record', async () => {
     const res = await invoke('PATCH', { 'contentQueue.showCollapsed': false });
     assert.strictEqual(res.statusCode, 200);
-    assert.deepStrictEqual(JSON.parse(res.body), { preferences: { 'contentQueue.showCollapsed': false } });
+    assert.deepStrictEqual(JSON.parse(res.body), { preferences: { 'contentQueue.showCollapsed': false, 'contentQueue.view': 'needs-you' } });
     assert.deepStrictEqual((await getUser(client, ALEXEY))?.preferences, { 'contentQueue.showCollapsed': false });
     const again = await invoke('GET');
     assert.strictEqual(JSON.parse(again.body).preferences['contentQueue.showCollapsed'], false);
     // Someone else's default is untouched.
     const other = await invoke('GET', undefined, OTHER);
     assert.strictEqual(JSON.parse(other.body).preferences['contentQueue.showCollapsed'], true);
+  });
+
+  it('saves a choice from its list', async () => {
+    const res = await invoke('PATCH', { 'contentQueue.view': 'all' });
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(JSON.parse(res.body).preferences['contentQueue.view'], 'all');
+    const outside = await invoke('PATCH', { 'contentQueue.view': 'mine' });
+    assert.strictEqual(outside.statusCode, 400);
+    assert.match(JSON.parse(outside.body).error, /must be one of needs-you, all/);
   });
 
   it('refuses unknown keys and wrong types', async () => {

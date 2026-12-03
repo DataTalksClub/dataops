@@ -4,7 +4,8 @@
  *
  * GET returns every known preference, a stored value or its default.
  * PATCH takes `{ key: value }` for keys in {@link PREFERENCES} only (400 on
- * an unknown key or a value of the wrong type) and returns the full set.
+ * an unknown key, a value of the wrong type, or a choice outside the list)
+ * and returns the full set.
  */
 
 import { getClient } from '../db/client';
@@ -15,15 +16,24 @@ import type { LambdaEvent, LambdaResponse, User } from '../types';
 
 export const ME_PREFERENCES_PATH = '/api/me/preferences';
 
-/** The allowlist: each preference's type and default. */
-export const PREFERENCES: Record<string, { type: 'boolean'; default: boolean }> = {
+type Preference =
+  | { type: 'boolean'; default: boolean }
+  | { type: 'string'; choices: readonly string[]; default: string };
+
+/** The allowlist: each preference's type, choices and default. */
+export const PREFERENCES: Record<string, Preference> = {
   'contentQueue.showCollapsed': { type: 'boolean', default: true },
+  // The content queue list: only the posts waiting on the person, or everything.
+  'contentQueue.view': { type: 'string', choices: ['needs-you', 'all'], default: 'needs-you' },
 };
+
+const valid = (spec: Preference, value: unknown): boolean =>
+  typeof value === spec.type && (spec.type !== 'string' || spec.choices.includes(value as string));
 
 export function preferencesOf(user: User | null): Record<string, unknown> {
   const stored = user?.preferences || {};
   return Object.fromEntries(
-    Object.entries(PREFERENCES).map(([key, spec]) => [key, typeof stored[key] === spec.type ? stored[key] : spec.default]),
+    Object.entries(PREFERENCES).map(([key, spec]) => [key, valid(spec, stored[key]) ? stored[key] : spec.default]),
   );
 }
 
@@ -42,7 +52,9 @@ export async function handleMePreferencesRoutes(path: string, method: string, ev
   for (const [key, value] of Object.entries(body)) {
     const spec = PREFERENCES[key];
     if (!spec) return json(400, { error: `${key} is not a known preference` });
-    if (typeof value !== spec.type) return json(400, { error: `${key} must be a ${spec.type}` });
+    if (!valid(spec, value)) {
+      return json(400, { error: `${key} must be ${spec.type === 'string' ? `one of ${spec.choices.join(', ')}` : `a ${spec.type}`}` });
+    }
   }
   const saved = await updateUserPreferences(client, user.id, { ...(user.preferences || {}), ...body });
   if (!saved) return json(404, { error: 'User not found' });
