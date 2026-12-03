@@ -26,7 +26,9 @@ export { hasUnitCopy };
 export const CONTENT_PATH = "/content";
 const UNDO_MS = 6000;
 const NO_CAMPAIGN = "none";
-const CHEVRON_NEXT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+const CHEVRON_NEXT =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
+  + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
 
 const addDays = (iso, n) => {
   const date = new Date(`${iso}T12:00:00Z`);
