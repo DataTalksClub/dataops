@@ -3,8 +3,7 @@
 // else sits behind a disclosure. A finished year shows actuals only (assessed
 // per Bescheid, paid, refunded) and never an estimate; the running year adds a
 // rough planning estimate. Every figure comes from GET /api/finance/summary,
-// the payload Bookkeeping month totals and `dataops finance summary` also use,
-// so the three cannot disagree. Pure markup helpers are exported for tests.
+// which also powers `dataops finance summary`. Pure markup helpers are exported for tests.
 import { html } from "./shared.js";
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -87,7 +86,7 @@ export function headlineMarkup(summary, e) {
     <p class="fin-cashline" data-fin-cash>Money in <strong>${formatEur(t.moneyIn)}</strong>
       <span aria-hidden="true">·</span> Money out <strong>${formatEur(t.moneyOut)}</strong>
       <span aria-hidden="true">·</span> Net cash <strong>${formatEur(t.net, { sign: true })}</strong>
-      <span class="fin-muted">EUR, same totals as Bookkeeping</span></p></div>`;
+      <span class="fin-muted">EUR, including taxes and owner pay</span></p></div>`;
 }
 
 const taxRow = (label, cells, attr = "") => html`<tr${attr ? ` ${attr}` : ""}><th scope="row">${label}</th>${cells
@@ -263,8 +262,8 @@ export function cashChartMarkup(months, e) {
 }
 
 /**
- * One row per month that has happened: money in and out (the Bookkeeping
- * totals), profit, one combined taxes figure and the owner's withdrawals. The
+ * One row per month that has happened: money in and out, profit, one combined
+ * taxes figure and the owner's withdrawals. The
  * split of taxes by type appears once, under the year total.
  */
 export function monthTableMarkup(summary, e, today = "9999-12-31") {
