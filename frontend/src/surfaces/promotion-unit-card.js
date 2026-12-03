@@ -2,7 +2,13 @@
  * The post in focus on the Content queue (promotion.js): everything in the
  * detail pane under its head.
  *
- *   const { body, foot } = createUnitDetail(documentRef, { unit, viewer, ui, actions });
+ *   const { body, foot } = createUnitDetail(documentRef, { unit, siblings, viewer, ui, actions });
+ *
+ * siblings  The units of one announcement shown as one row (Slack + email +
+ *           Telegram, promotion-siblings.js), `unit` being the tab shown.
+ *           They get a destination tab each in place of the platform tabs;
+ *           Approve, Request changes and Reject act on all of them (the
+ *           surface resolves the row), Edit edits the shown one.
  *
  * body  The scroller content: platform tabs (logo icons, one per platform the
  *       post goes to; a single-platform post keeps the empty row so nothing
@@ -24,6 +30,7 @@
  *   collapsed          boolean, the "Show collapsed" check (default true)
  *   editing            unit id in edit mode, or null
  *   draft              the shared LinkedIn + X draft while editing
+ *   sibling[leadId]    the sibling unit id whose tab is shown
  *   requesting         unit id with the Request changes form open, or null
  *   requestText        the composer's general note
  *   quotes             pending inline comments [{ block, start, end, text, note }]
@@ -47,6 +54,7 @@ import { avatarFor, countIssues, createPostCard, describeUnit, foldsAt, platform
 import { detectMarkdown } from "./promotion-markdown.js";
 import { createDraft, createEditor } from "./promotion-composer.js";
 import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-comments.js";
+import { destinationParts, siblingLogo } from "./promotion-siblings.js";
 
 export function el(documentRef, tag, className, text = "") {
   const node = documentRef.createElement(tag);
@@ -121,7 +129,8 @@ function stateText(unit) {
   return null;
 }
 
-export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
+export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer, ui, actions }) {
+  const group = siblings.length > 1 ? siblings : null;
   const owner = Boolean(viewer?.owner);
   const button = (label, className, act, key, onClick) => {
     const node = el(documentRef, "button", `dk-button ${className}`, label);
@@ -158,8 +167,8 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
   // "Post on LinkedIn + X · Alexey", "LinkedIn article · Alexey", "Slack · channel not set".
   const what = el(documentRef, "p", "promo-desk__what");
   what.append(avatarFor(documentRef, unit, "promo-desk__acct"));
-  describeUnit(unit).forEach((part, at) => {
-    if (at) what.append(" · ");
+  (group ? destinationParts(group) : describeUnit(unit)).forEach((part, at) => {
+    if (at) what.append(part.sep || " · ");
     what.append(part.warn ? el(documentRef, "span", "promo-desk__missing", part.text) : part.text);
   });
   body.append(what);
@@ -179,7 +188,29 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
 
   // Platform tabs: logos only, shown in the detail header so the card starts right under it.
   const tools = el(documentRef, "div", "promo-desk__tools");
-  if (platforms.length > 1 && copy) {
+  if (group) {
+    // One announcement, several destinations: a tab per sibling unit.
+    const tabs = el(documentRef, "div", "dk-tabs dk-tabs--sm promo-desk__tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "Destination");
+    group.forEach((item, index) => {
+      const label = platformsFor(item)[0][1];
+      const tab = el(documentRef, "button", "dk-tab promo-desk__tab");
+      tab.type = "button";
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-label", label);
+      tab.title = `${label} (${index + 1})`;
+      tab.dataset.plat = item.id;
+      tab.setAttribute("aria-selected", String(item.id === unit.id));
+      tab.append(platformLogo(documentRef, siblingLogo(item)));
+      tab.addEventListener("click", () => {
+        (ui.sibling ||= {})[group[0].id] = item.id;
+        actions.repaint();
+      });
+      tabs.append(tab);
+    });
+    tools.append(tabs);
+  } else if (platforms.length > 1 && copy) {
     const tabs = el(documentRef, "div", "dk-tabs dk-tabs--sm promo-desk__tabs");
     tabs.setAttribute("role", "tablist");
     tabs.setAttribute("aria-label", "Platform");
@@ -436,7 +467,9 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
       return bar;
     }
     if (owner && APPROVABLE.includes(unit.status) && copy) {
-      bar.append(button("Approve", "dk-button--primary", "approve", "A", () => actions.approve(unit)));
+      const approve = button("Approve", "dk-button--primary", "approve", "A", () => actions.approve(unit));
+      if (group) approve.title = `Approve all ${group.length} posts (A)`;
+      bar.append(approve);
     }
     if (owner && REQUESTABLE.includes(unit.status) && copy) {
       const request = button("Request changes", "dk-button--secondary", "request", "R", () => {
@@ -457,7 +490,9 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
       }));
     }
     if (owner && unit.status === "draft") {
-      bar.append(button("Reject", "promo-desk__reject", "reject", "X", () => actions.reject(unit)));
+      const reject = button("Reject", "promo-desk__reject", "reject", "X", () => actions.reject(unit));
+      if (group) reject.title = `Reject all ${group.length} posts (X)`;
+      bar.append(reject);
     }
     bar.append(button("Skip", "promo-desk__reject", "skip", "J", () => actions.skip(unit)));
     const published = unit.externalUrl || unit.typefully?.url;

@@ -9,7 +9,9 @@
 // Mira, blocked) with a status dot and word, then a collapsed "Recently
 // published" (last 7 days). "Only what needs me" hides all but the queue.
 // J/K, auto-advance and "N of M" walk the queue only; any other row opens
-// read-only with the bar actions its status allows.
+// read-only with the bar actions its status allows. Sibling units of one
+// announcement (Slack + email + Telegram, promotion-siblings.js) are one row
+// with a tab per destination; Approve, Request changes and Reject act on all.
 //
 // Approve, Request changes, Reject and Save and approve move on to the next
 // post at once and show an Undo toast; the request is sent when the toast
@@ -26,6 +28,7 @@ import { SPLIT_BACK_ICON } from "./split-back-icon.js";
 import { accountLabel, avatarFor, mailShortLabel, platformLogo, platformsFor, splitSocialBody } from "./promotion-preview.js";
 import { createTypefullySync } from "./promotion-typefully-sync.js";
 import { createQuoteButton } from "./promotion-comments.js";
+import { bundleSiblings, siblingLogo } from "./promotion-siblings.js";
 import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
 
 export { hasUnitCopy };
@@ -89,7 +92,7 @@ export function queueGroups(plan, { campaign = "", hidden } = {}) {
   const today = plan?.window?.today || new Date().toISOString().slice(0, 10);
   const sunday = sundayOf(today);
   const tomorrow = addDays(today, 1);
-  const items = reviewItems(plan, { hidden }).filter(inCampaign(campaign));
+  const items = bundleSiblings(reviewItems(plan, { hidden }).filter(inCampaign(campaign)));
   const defs = [
     { key: "revised", label: "Back from Mira, check again", hint: "You asked for changes; Mira rewrote these", test: ({ unit }) => isRevised(unit) },
     { key: "soon", label: "Today and tomorrow", test: ({ unit }) => (unit.plannedDate || "") <= tomorrow },
@@ -115,10 +118,10 @@ export function upcomingGroups(plan, { campaign = "", hidden = new Set() } = {})
   const today = plan?.window?.today || new Date().toISOString().slice(0, 10);
   const tomorrow = addDays(today, 1);
   const since = addDays(today, -RECENT_DAYS);
-  const rest = planUnits(plan)
+  const rest = bundleSiblings(planUnits(plan)
     .filter(({ unit }) => unit.channel !== "other" && unit.status !== "rejected" && !needsReview(unit) && !hidden.has(unit.id))
     .filter(inCampaign(campaign))
-    .sort(byWhen);
+    .sort(byWhen));
   const days = new Map();
   const published = [];
   for (const item of rest) {
@@ -234,7 +237,10 @@ export function createPromotionSurface(context) {
   let pending = null;
   let toastTimer = null;
   const hidden = new Set();
-  const ui = { platform: {}, version: {}, diff: {}, collapsed: true, editing: null, draft: null, requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false };
+  const ui = {
+    platform: {}, version: {}, diff: {}, sibling: {}, collapsed: true, editing: null, draft: null,
+    requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false,
+  };
 
   const api = (path, options = {}) =>
     request(workApiUrl(`/api/promotion${path}`), {
@@ -331,7 +337,7 @@ export function createPromotionSurface(context) {
     } catch (caught) {
       toast(`Could not ${job.verb} “${job.title}”: ${caught?.message || "request failed"}`, { tone: "danger" });
     }
-    hidden.delete(job.unitId);
+    for (const id of job.unitIds) hidden.delete(id);
     await load();
     paint();
   }
@@ -341,23 +347,32 @@ export function createPromotionSurface(context) {
     if (!job) return;
     pending = null;
     globalThis.clearTimeout(job.timer);
-    hidden.delete(job.unitId);
-    current = job.unitId;
+    for (const id of job.unitIds) hidden.delete(id);
+    current = job.unitIds[0];
     hideToast();
     syncBadge();
     paint({ reveal: true });
   }
 
-  /** Take the post out of the queue now, send the request after the undo window. */
-  function later(unit, { verb, message, run }) {
+  /** Every unit of the row this unit belongs to (its siblings), `unit` itself in its place. */
+  function rowUnits(unit) {
+    const rows = [...queueGroups(plan, { campaign, hidden }).items, ...upcomingGroups(plan, { campaign, hidden }).groups.flatMap((day) => day.items)];
+    const row = rows.find(({ siblings }) => siblings.some((item) => item.id === unit.id));
+    return row ? row.siblings.map((item) => (item.id === unit.id ? unit : item)) : [unit];
+  }
+
+  /** Take the posts out of the queue now, send the requests after the undo window. */
+  function later(units, { verb, message, run }) {
     if (pending) void commit();
+    const ids = units.map((unit) => unit.id);
     const { items } = queueGroups(plan, { campaign, hidden });
-    const index = items.findIndex(({ unit: item }) => item.id === unit.id);
+    const index = items.findIndex(({ siblings }) => siblings.some((item) => ids.includes(item.id)));
     const next = index >= 0 ? items[index + 1] || items[index - 1] : null;
-    hidden.add(unit.id);
+    for (const id of ids) hidden.add(id);
     resetForms();
-    if (index >= 0 || current === unit.id) current = next?.unit.id || "";
-    pending = { unitId: unit.id, title: unit.title, verb, run, timer: globalThis.setTimeout(() => void commit(), undoMs) };
+    if (index >= 0 || ids.includes(current)) current = next?.unit.id || "";
+    const runAll = () => Promise.all(units.map((unit) => run(unit)));
+    pending = { unitIds: ids, title: units[0].title, verb, run: runAll, timer: globalThis.setTimeout(() => void commit(), undoMs) };
     syncBadge();
     paint({ reveal: true });
     toast(message, { undo: true });
@@ -379,21 +394,30 @@ export function createPromotionSurface(context) {
   }
 
   const actions = {
-    approve: (unit, message = "Approved.") => later(unit, {
-      verb: "approve",
-      message,
-      run: () => post(unitPath(unit, "/approve"), { version: unit.version }),
-    }),
-    reject: (unit) => later(unit, {
-      verb: "reject",
-      message: "Rejected. It will not go out.",
-      run: () => post(unitPath(unit, "/reject"), { version: unit.version }),
-    }),
-    requestChanges: (unit, body) => later(unit, {
-      verb: "send",
-      message: "Sent to Mira.",
-      run: () => post(unitPath(unit, "/request-changes"), { version: unit.version, body }),
-    }),
+    approve: (unit, message = "Approved.") => {
+      const units = rowUnits(unit);
+      later(units, {
+        verb: "approve",
+        message: units.length > 1 ? message.replace(/\.$/, ` ${units.length} posts.`) : message,
+        run: (item) => post(unitPath(item, "/approve"), { version: item.version }),
+      });
+    },
+    reject: (unit) => {
+      const units = rowUnits(unit);
+      later(units, {
+        verb: "reject",
+        message: units.length > 1 ? `Rejected ${units.length} posts. They will not go out.` : "Rejected. It will not go out.",
+        run: (item) => post(unitPath(item, "/reject"), { version: item.version }),
+      });
+    },
+    requestChanges: (unit, body) => {
+      const units = rowUnits(unit);
+      later(units, {
+        verb: "send",
+        message: units.length > 1 ? `Sent ${units.length} posts to Mira.` : "Sent to Mira.",
+        run: (item) => post(unitPath(item, "/request-changes"), { version: item.version, body }),
+      });
+    },
     async save(unit, body, { approve = false } = {}) {
       let saved = null;
       const ok = await now(unit, {
@@ -432,6 +456,7 @@ export function createPromotionSurface(context) {
       select(items[(index + 1 + items.length) % items.length].unit.id);
     },
     repaint: () => paint(),
+    rowSize: (unit) => rowUnits(unit).length,
   };
 
   // ---------- URL ----------
@@ -586,7 +611,7 @@ export function createPromotionSurface(context) {
   }
 
   // ---------- the split ----------
-  function itemRow({ unit, occasion }, { quiet = false } = {}) {
+  function itemRow({ unit, occasion, siblings }, { quiet = false } = {}) {
     const row = el(documentRef, "li");
     const link = el(documentRef, "a", `dk-split__item promo-queue__item${quiet ? " promo-queue__item--quiet" : ""}`);
     link.href = `${CONTENT_PATH}?post=${encodeURIComponent(unit.id)}`;
@@ -614,7 +639,14 @@ export function createPromotionSurface(context) {
     marks.append(avatarFor(documentRef, unit, "promo-queue__acct"));
     // Emails say which one they are ("Maven", "AISHL", "Newsletter", "Email"), not a bare envelope.
     const mail = platforms[0][0] === "mail" ? mailShortLabel(unit) : null;
-    if (mail) marks.append(el(documentRef, "span", "promo-queue__mailkind", mail));
+    if (siblings.length > 1) {
+      // One announcement to several places: a mark per destination.
+      marks.title = `${siblings.map((item) => platformsFor(item)[0][1]).join(" + ")} · ${accountLabel(unit)}`;
+      for (const item of siblings) {
+        const kind = platformsFor(item)[0][0] === "mail" ? null : siblingLogo(item);
+        marks.append(kind ? platformLogo(documentRef, kind, { small: true }) : el(documentRef, "span", "promo-queue__mailkind", mailShortLabel(item)));
+      }
+    } else if (mail) marks.append(el(documentRef, "span", "promo-queue__mailkind", mail));
     else for (const [kind] of platforms) marks.append(platformLogo(documentRef, kind, { small: true }));
     const camp = campaignOf(occasion);
     meta.append(
@@ -721,7 +753,9 @@ export function createPromotionSurface(context) {
       pane.append(head, empty);
       return pane;
     }
-    const { unit, occasion } = found;
+    const { occasion, siblings } = found;
+    // A row of siblings shows the destination tab picked, or its first unit.
+    const unit = siblings.find((item) => item.id === ui.sibling[found.unit.id]) || found.unit;
     const camp = campaignOf(occasion);
     const title = el(documentRef, "h2", "dk-split__title promo-queue__title", camp ? camp.title : "No campaign");
     title.tabIndex = -1;
@@ -732,7 +766,7 @@ export function createPromotionSurface(context) {
     const today = plan?.window?.today;
     const late = today && unit.plannedDate ? dayDiff(today, unit.plannedDate) : 0;
     if (late > 0 && !["published", "rejected"].includes(unit.status)) ctx.append(el(documentRef, "span", "promo-queue__late", `${plural(late, "day")} late`));
-    const index = items.findIndex(({ unit: item }) => item.id === unit.id);
+    const index = items.findIndex(({ unit: item }) => item.id === found.unit.id);
     const position = el(documentRef, "span", "promo-queue__pos", index >= 0 ? `${index + 1} of ${items.length}` : "Not in the queue");
     const step = (delta) => {
       if (!items.length) return;
@@ -749,7 +783,7 @@ export function createPromotionSurface(context) {
       button.addEventListener("click", () => step(delta));
       return button;
     };
-    const detail = createUnitDetail(documentRef, { unit, viewer: plan?.viewer, ui, actions });
+    const detail = createUnitDetail(documentRef, { unit, siblings, viewer: plan?.viewer, ui, actions });
     head.append(title, ctx, detail.tabs, position, arrow("Previous (K)", SPLIT_BACK_ICON, -1), arrow("Next (J)", CHEVRON_NEXT, 1));
     const scroll = el(documentRef, "div", "dk-split__scroll promo-queue__scroll");
     scroll.append(detail.body);
@@ -778,8 +812,20 @@ export function createPromotionSurface(context) {
       return;
     }
     const { groups, items } = queueGroups(plan, { campaign, hidden });
-    const all = planUnits(plan);
-    let found = current && !hidden.has(current) ? all.find(({ unit }) => unit.id === current) : null;
+    const rows = [...items, ...upcomingGroups(plan, { campaign, hidden }).groups.flatMap((day) => day.items)];
+    let found = null;
+    if (current && !hidden.has(current)) {
+      found = rows.find(({ siblings }) => siblings.some((item) => item.id === current));
+      if (found && found.unit.id !== current) {
+        // A deep link to a sibling opens its row on that destination's tab.
+        ui.sibling[found.unit.id] = current;
+        current = found.unit.id;
+      }
+      if (!found) {
+        const single = planUnits(plan).find(({ unit }) => unit.id === current);
+        found = single ? { ...single, siblings: [single.unit] } : null;
+      }
+    }
     if (!found) {
       found = items[0] || null;
       current = found?.unit.id || "";

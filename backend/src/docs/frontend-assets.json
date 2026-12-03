@@ -231,6 +231,7 @@
     "src/surfaces/promotion-icons.js",
     "src/surfaces/promotion-markdown.js",
     "src/surfaces/promotion-preview.js",
+    "src/surfaces/promotion-siblings.js",
     "src/surfaces/promotion-typefully-sync.js",
     "src/surfaces/promotion-unit-card.js",
     "src/surfaces/promotion.js",
