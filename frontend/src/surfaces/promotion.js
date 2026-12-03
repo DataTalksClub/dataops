@@ -29,6 +29,7 @@ import { createTypefullySync } from "./promotion-typefully-sync.js";
 import { createQuoteButton } from "./promotion-comments.js";
 import { bundleSiblings, siblingLogo } from "./promotion-siblings.js";
 import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
+import { createVideoDetail, isShortVideo, shortExcerpt } from "./promotion-video.js";
 
 export { hasUnitCopy };
 
@@ -213,6 +214,7 @@ export function leadText(unit, occasion) {
 
 /** A short single-line excerpt of what the post says. */
 export function excerpt(unit, max = 160) {
+  if (isShortVideo(unit)) return shortExcerpt(unit, max);
   const parts = splitSocialBody(unit.body || "");
   const text = String(parts.linkedin || parts.xPosts?.[0] || unit.body || unit.title || "").replace(/\s*\n+\s*/g, " ").trim();
   return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
@@ -440,6 +442,10 @@ export function createPromotionSurface(context) {
     setCollapsed,
     back,
     canGoBack: () => backStack.length > 0,
+    reload: async () => {
+      await load();
+      paint();
+    },
   };
 
   // ---------- URL ----------
@@ -766,7 +772,9 @@ export function createPromotionSurface(context) {
       button.addEventListener("click", () => step(delta));
       return button;
     };
-    const detail = createUnitDetail(documentRef, { unit, siblings, viewer: plan?.viewer, ui, actions });
+    const detail = isShortVideo(unit)
+      ? createVideoDetail(documentRef, { unit, viewer: plan?.viewer, ui, actions, api })
+      : createUnitDetail(documentRef, { unit, siblings, viewer: plan?.viewer, ui, actions });
     head.append(title, ctx, detail.tabs, position, arrow("Previous (K)", SPLIT_BACK_ICON, -1), arrow("Next (J)", CHEVRON_NEXT, 1));
     const scroll = el(documentRef, "div", "dk-split__scroll promo-queue__scroll");
     scroll.append(detail.body);

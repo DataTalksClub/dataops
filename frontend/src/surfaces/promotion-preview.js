@@ -55,6 +55,7 @@ import { AVATAR_ALEXEY, AVATAR_DTC } from "./promotion-avatars.js";
 import { GMAIL_ICONS, LI_ICONS, LOGOS, X_ICONS } from "./promotion-icons.js";
 import { detectMarkdown, markdownSummary, onlySoft, splitByMarkdown } from "./promotion-markdown.js";
 import { renderDocument } from "./promotion-document.js";
+import { SHORT_PLATFORMS } from "./promotion-video-card.js";
 
 /** X's post limit; a URL counts as 23 characters however long it is. */
 export const X_LIMIT = 280;
@@ -236,6 +237,7 @@ const CHANNEL_META = {
   "youtube-community": { kind: "chat", who: "dtc", label: "YouTube Community", room: "Community" },
   "alexey-threads": { kind: "chat", who: "alexey", label: "Threads", room: "Threads" },
   "alexey-substack-notes": { kind: "chat", who: "alexey", label: "Substack Notes", room: "Substack Notes" },
+  "alexey-shorts": { kind: "video", who: "alexey", label: "Short video" },
   other: { kind: "chat", who: "alexey", label: "Other", room: "Other" },
 };
 
@@ -393,6 +395,7 @@ export function platformsFor(unit) {
   if (meta.kind === "li") return [["li", "LinkedIn"]];
   if (meta.kind === "x") return [["x", "X"]];
   if (meta.kind === "mail") return [["mail", "Email"]];
+  if (meta.kind === "video") return SHORT_PLATFORMS; // promotion-video.js owns these units
   return [["chat", meta.label]];
 }
 

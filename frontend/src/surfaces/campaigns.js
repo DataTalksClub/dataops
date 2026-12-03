@@ -39,7 +39,7 @@ const CURRENT_PAGE_SIZE = 100;
 
 const NEW_POST_CHANNELS = [
   "alexey-social", "dtc-social", "alexey-x", "alexey-linkedin", "dtc-x", "dtc-linkedin",
-  "dtc-newsletter", "alexey-substack", "dtc-slack", "telegram", "youtube-community", "email",
+  "dtc-newsletter", "alexey-substack", "dtc-slack", "telegram", "youtube-community", "email", "alexey-shorts",
 ];
 
 export const campaignPath = (key) => `/campaigns/${encodeURIComponent(key)}`;

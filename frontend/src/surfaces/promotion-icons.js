@@ -138,4 +138,8 @@ export const LOGOS = {
   chat: [line("M9.5 4 8 20M16 4l-1.5 16M4.5 9h15M4 15h15")],
   telegram: [line("M20.5 4 3.5 11l6 2.5M20.5 4 17.5 20l-8-6.5M20.5 4l-11 9.5V19l3-3.3")],
   doc: [line("M6.5 3.5h7.5l4 4v13h-11.5zM14 3.5v4h4M9.5 12h5M9.5 16h5")],
+  // Short videos (promotion-video.js): the TikTok note, the Instagram camera, the YouTube play button.
+  tiktok: [line("M14.5 3.5v11.25a3.75 3.75 0 1 1-3.75-3.75M14.5 3.5c.3 2.6 2.2 4.4 5 4.6")],
+  instagram: [["rect", { x: "3.5", y: "3.5", width: "17", height: "17", rx: "5" }], ["circle", { cx: "12", cy: "12", r: "3.75" }], line("M17 7v.01")],
+  youtube: [["rect", { x: "2.5", y: "5.5", width: "19", height: "13", rx: "4" }], line("M10 9.5v5l4.5-2.5z")],
 };

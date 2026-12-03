@@ -1,0 +1,576 @@
+/* Short videos on the Content queue (surfaces/promotion-video.js and
+   promotion-video-card.js): a vertical phone frame per platform playing the
+   real video under that platform's chrome, the drop zone while there is no
+   video, and the publishing side panel.
+   The phone's screen is black and its chrome white in both themes, as on a
+   real phone; everything outside the phone stays on dakit roles.
+   --------------------------------------------------------------------------- */
+.promo-video__row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--dk-space-6);
+  min-width: 0;
+}
+
+.promo-video__what,
+.promo-video__state {
+  margin-left: 0;
+  padding-left: 0;
+}
+
+/* ---------- the phone ---------- */
+.promo-phone {
+  --promo-phone-w: 296px;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--promo-phone-w);
+  overflow: hidden;
+  border: 1px solid var(--dk-border-strong);
+  border-radius: 28px;
+  background: black;
+  color: white;
+  box-shadow: var(--dk-shadow-overlay);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.promo-phone__screen {
+  position: relative;
+  aspect-ratio: 9 / 16;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.promo-phone__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: black;
+}
+
+.promo-phone__scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to bottom, var(--dk-bg-backdrop), transparent 18%),
+    linear-gradient(to top, var(--dk-bg-backdrop), transparent 42%);
+  pointer-events: none;
+}
+
+.promo-phone__play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 56px;
+  height: 56px;
+  opacity: 0.85;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.promo-phone__screen:hover .promo-phone__play {
+  opacity: 0;
+}
+
+.promo-phone__play .promo-phone__icon {
+  width: 100%;
+  height: 100%;
+}
+
+.promo-phone__icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+
+.promo-phone__icon--sm {
+  width: 12px;
+  height: 12px;
+}
+
+.promo-phone__top {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--dk-space-4);
+  padding: var(--dk-space-4) var(--dk-space-4) 0;
+  font-size: var(--dk-text-lg);
+}
+
+.promo-phone__top .promo-phone__icon {
+  width: 22px;
+  height: 22px;
+}
+
+.promo-phone__top--center {
+  justify-content: center;
+}
+
+.promo-phone__top--end {
+  justify-content: flex-end;
+}
+
+.promo-phone__top-end {
+  position: absolute;
+  right: var(--dk-space-4);
+}
+
+.promo-phone__tab {
+  opacity: 0.7;
+  font-size: var(--dk-text-body);
+  font-weight: 600;
+}
+
+.promo-phone__tab.is-current {
+  opacity: 1;
+  text-decoration: underline 2px;
+  text-underline-offset: 8px;
+}
+
+.promo-phone__title {
+  font-size: var(--dk-text-xl);
+}
+
+/* The right rail: avatar, counts, the spinning disc / audio square. */
+.promo-phone__rail {
+  position: absolute;
+  right: var(--dk-space-2);
+  bottom: var(--dk-space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--dk-space-4);
+  width: 48px;
+}
+
+.promo-phone__rail-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--dk-space-1);
+  font-size: var(--dk-text-xs);
+  font-weight: 600;
+}
+
+.promo-phone__dislike .promo-phone__icon {
+  transform: rotate(180deg);
+}
+
+.promo-phone__avatar {
+  display: block;
+  width: 40px;
+  height: 40px;
+  border: 1px solid white;
+  border-radius: var(--dk-radius-full);
+  object-fit: cover;
+}
+
+.promo-phone__avatar--sm {
+  width: 28px;
+  height: 28px;
+}
+
+.promo-phone__follow {
+  position: relative;
+  padding-bottom: var(--dk-space-2);
+}
+
+.promo-phone__badge {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--dk-radius-full);
+  background: var(--dk-danger-text);
+  color: white;
+  font-size: var(--dk-text-sm);
+  line-height: 1;
+  transform: translateX(-50%);
+}
+
+.promo-phone__disc,
+.promo-phone__audio {
+  padding: var(--dk-space-2);
+  border-radius: var(--dk-radius-full);
+  background: var(--dk-bg-backdrop);
+}
+
+.promo-phone__disc .promo-phone__avatar,
+.promo-phone__audio .promo-phone__avatar {
+  width: 24px;
+  height: 24px;
+}
+
+.promo-phone__disc {
+  animation: promo-phone-spin 6s linear infinite;
+}
+
+.promo-phone__audio {
+  padding: 0;
+  border-radius: var(--dk-radius-md);
+}
+
+.promo-phone__audio .promo-phone__avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--dk-radius-md);
+}
+
+@keyframes promo-phone-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-phone__disc { animation: none; }
+}
+
+/* Bottom left: who, the caption, the sound. */
+.promo-phone__info {
+  position: absolute;
+  right: 64px;
+  bottom: var(--dk-space-4);
+  left: var(--dk-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-1);
+  font-size: var(--dk-text-sm);
+  line-height: 1.35;
+}
+
+.promo-phone__handle {
+  font-size: var(--dk-text-md);
+}
+
+.promo-phone__who {
+  display: flex;
+  align-items: center;
+  gap: var(--dk-space-2);
+  font-size: var(--dk-text-md);
+}
+
+.promo-phone__pill {
+  padding: 0 var(--dk-space-2);
+  border: 1px solid white;
+  border-radius: var(--dk-radius-md);
+  font-size: var(--dk-text-sm);
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.promo-phone__pill--solid {
+  border-color: white;
+  border-radius: var(--dk-radius-full);
+  background: white;
+  color: black;
+}
+
+.promo-phone__caption {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.promo-phone__caption.is-open {
+  display: block;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.promo-phone__caption--title {
+  font-size: var(--dk-text-body);
+  font-weight: 600;
+}
+
+.promo-phone__more {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.promo-phone__caption-text + .promo-phone__more::before {
+  content: " ";
+}
+
+.promo-phone__sound {
+  display: flex;
+  align-items: center;
+  gap: var(--dk-space-1);
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--dk-text-xs);
+  white-space: nowrap;
+}
+
+.promo-phone__sound-toggle {
+  position: absolute;
+  top: 48px;
+  right: var(--dk-space-3);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dk-radius-full);
+  background: var(--dk-bg-backdrop);
+  color: white;
+  cursor: pointer;
+}
+
+.promo-phone__sound-toggle .promo-phone__icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* The app's tab bar under the video. */
+.promo-phone__nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  height: 52px;
+  padding: 0 var(--dk-space-2);
+  font-size: var(--dk-text-xs);
+}
+
+.promo-phone__nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--dk-space-1);
+  opacity: 0.7;
+}
+
+.promo-phone__nav-item.is-current {
+  opacity: 1;
+}
+
+.promo-phone__nav-item .promo-phone__icon {
+  width: 22px;
+  height: 22px;
+}
+
+.promo-phone__create .promo-phone__icon {
+  width: 36px;
+  height: 24px;
+  border-radius: var(--dk-radius-md);
+  background: white;
+  color: black;
+}
+
+.promo-phone--instagram .promo-phone__create .promo-phone__icon {
+  width: 22px;
+  height: 22px;
+  border: 1px solid white;
+  background: none;
+  color: white;
+}
+
+/* ---------- the drop zone ---------- */
+.promo-vdrop {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dk-space-2);
+  box-sizing: border-box;
+  width: 296px;
+  aspect-ratio: 9 / 17.6;
+  padding: var(--dk-space-6);
+  border: 1px dashed var(--dk-border-strong);
+  border-radius: 28px;
+  background: var(--dk-bg-muted);
+  color: var(--dk-text-muted);
+  text-align: center;
+}
+
+.promo-vdrop.is-over {
+  background: var(--dk-accent-soft);
+}
+
+.promo-vdrop__icon {
+  width: 40px;
+  height: 40px;
+  color: var(--dk-text-faint);
+}
+
+.promo-vdrop__title {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--dk-text-primary);
+  font-weight: 600;
+}
+
+.promo-vdrop__hint,
+.promo-vdrop__amount {
+  margin: 0;
+  font-size: var(--dk-text-sm);
+}
+
+.promo-vdrop__bar {
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--dk-radius-full);
+  background: var(--dk-bg-inset);
+}
+
+.promo-vdrop__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dk-accent-default);
+  transition: width 0.2s ease;
+}
+
+.promo-vdrop__error {
+  margin: var(--dk-space-2) 0;
+  text-align: left;
+}
+
+/* ---------- the side panel ---------- */
+.promo-video__side {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: column;
+  gap: var(--dk-space-5);
+  min-width: 0;
+  max-width: 420px;
+}
+
+.promo-video__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-2);
+}
+
+.promo-video__heading {
+  margin: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  font-weight: 600;
+}
+
+.promo-video__file,
+.promo-video__facts,
+.promo-video__caption,
+.promo-video__title-line,
+.promo-video__steps,
+.promo-video__published {
+  margin: 0;
+}
+
+.promo-video__file {
+  overflow-wrap: anywhere;
+}
+
+.promo-video__facts,
+.promo-video__steps {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.promo-video__title-line {
+  font-weight: 600;
+}
+
+.promo-video__caption {
+  max-height: 240px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.promo-video__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dk-space-2);
+}
+
+.promo-video__mark {
+  display: flex;
+  gap: var(--dk-space-2);
+}
+
+.promo-video__mark .dk-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.promo-video__published {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-1);
+}
+
+.promo-video__link {
+  overflow: hidden;
+  max-width: 260px;
+  color: var(--dk-text-link);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.promo-video__error {
+  margin: 0;
+  color: var(--dk-danger-text);
+  font-size: var(--dk-text-sm);
+}
+
+/* Editing the captions */
+.promo-video__editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-4);
+}
+
+.promo-video__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-1);
+}
+
+.promo-video__field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.promo-video__count {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.promo-video__count.is-over {
+  color: var(--dk-danger-text);
+}
+
+@media (max-width: 820px) {
+  .promo-video__row {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .promo-video__side {
+    flex-basis: auto;
+    width: 100%;
+    max-width: none;
+  }
+}
