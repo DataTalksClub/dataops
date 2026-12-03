@@ -180,4 +180,27 @@ describe('Promotion playbook coverage and campaigns', () => {
     ], today);
     assert.deepEqual(gaps.find((gap) => gap.code === 'target-missing')?.unitIds, ['tg', 'news']);
   });
+
+  it('keeps an optional format per unit from the fixed list, settable on create and PATCH', async () => {
+    const created = await call('POST', '/units', {
+      occasionKey: 'card:later', channel: 'alexey-linkedin', title: 'Long read', body: 'Hi', plannedDate: addDays(today, 12), format: 'article',
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.unit.format, 'article');
+    const bad = await call('POST', '/units', {
+      occasionKey: 'card:later', channel: 'alexey-linkedin', title: 'X', plannedDate: addDays(today, 12), format: 'carousel',
+    });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.code, 'invalid_format');
+    const plain = (await call('POST', '/units', { occasionKey: 'card:later', channel: 'alexey-x', title: 'Thread', plannedDate: addDays(today, 12) })).body.unit;
+    assert.equal(plain.format, undefined, 'no format unless given; no default');
+    const patched = await call('PATCH', `/units/${plain.id}`, { version: plain.version, format: 'thread' });
+    assert.equal(patched.body.unit.format, 'thread');
+    assert.equal(patched.body.unit.status, 'draft');
+    assert.equal(patched.body.unit.versions.length, 1, 'a format change is not a copy change');
+    assert.equal((await call('GET', `/units/${plain.id}`)).body.unit.format, 'thread');
+    assert.equal((await call('PATCH', `/units/${plain.id}`, { version: patched.body.unit.version, format: 'reel' })).status, 400);
+    const cleared = await call('PATCH', `/units/${plain.id}`, { version: patched.body.unit.version, format: null });
+    assert.equal(cleared.body.unit.format, undefined);
+  });
 });

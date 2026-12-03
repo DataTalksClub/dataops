@@ -284,7 +284,6 @@ export function unitTarget(unit) {
 
 // Long-form pieces get the generic document card, not a feed replica.
 const LONG_FORM_TITLE = /^(linkedin article|substack (?:post|article)|blog post|article|essay|long-?read)\s*:\s*/i;
-const FORMAT_LABELS = { article: "Article", "linkedin-article": "LinkedIn article", "blog-post": "Blog post", "substack-post": "Substack post" };
 const LONG_FORM_CHARS = 3000;
 
 function titleCase(text) {
@@ -295,17 +294,21 @@ function titleCase(text) {
 /**
  * The content type when it is not a plain post, email or message:
  * { kind: 'article', label, title } or null. An explicit `unit.format`
- * wins ('post' means a plain post); otherwise a title prefix ("LinkedIn
- * article:", "Blog post:", "Substack post:", "Article:"), or a very long
- * body with markdown headings on a social channel.
+ * (post | article | thread | email | message | video) wins: only 'article'
+ * is long-form, labelled by its title prefix or "LinkedIn article" on a
+ * LinkedIn channel; any other format is the channel's own replica. Without
+ * one: a title prefix ("LinkedIn article:", "Blog post:", "Substack post:",
+ * "Article:"), or a very long body with markdown headings on a social channel.
  */
 export function contentFormat(unit) {
   const title = String(unit?.title ?? "");
   const match = LONG_FORM_TITLE.exec(title);
   const bare = match ? title.slice(match[0].length) : title;
   if (unit?.format) {
-    if (unit.format === "post") return null;
-    return { kind: "article", label: FORMAT_LABELS[unit.format] || titleCase(String(unit.format).replace(/-/g, " ")), title: bare };
+    if (unit.format !== "article") return null;
+    const linkedIn = ["social", "li"].includes(channelMeta(unit.channel).kind);
+    const label = match ? titleCase(match[1]) : linkedIn ? "LinkedIn article" : "Article";
+    return { kind: "article", label, title: bare };
   }
   if (match) return { kind: "article", label: titleCase(match[1]), title: bare };
   const body = String(unit?.body ?? "");

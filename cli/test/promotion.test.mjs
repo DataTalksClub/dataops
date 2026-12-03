@@ -419,3 +419,18 @@ test("promotion create and update send --target, and show prints it", async () =
   await promotion.show({ _: ["u-1"] }, { print: (line) => printed.push(line) });
   assert.match(printed.join("\n"), /#course-mediagen/);
 });
+
+test("promotion create and update send --format, and show prints it", async () => {
+  const calls = fakePortal({
+    "POST /api/promotion/units": ({ body }) => ({ unit: unit({ ...body, version: 1 }) }),
+    "GET /api/promotion/units/u-1": { unit: unit({ channel: "alexey-linkedin", format: "article" }) },
+    "PATCH /api/promotion/units/u-1": ({ body }) => ({ unit: unit({ ...body }) }),
+  });
+  await promotion.create({ _: [], occasion: "card:c-1", channel: "alexey-linkedin", title: "Long read", date: "2026-12-18", format: "article", json: true }, io);
+  assert.equal(calls[0].body.format, "article");
+  await promotion.update({ _: ["u-1"], format: "", version: "3", json: true }, io);
+  assert.deepEqual(calls[1].body, { format: "", version: 3 }, "--format= clears it");
+  const printed = [];
+  await promotion.show({ _: ["u-1"] }, { print: (line) => printed.push(line) });
+  assert.match(printed.join("\n"), /format:\s+article/);
+});

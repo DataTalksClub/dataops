@@ -215,6 +215,11 @@ export interface PromoUnit {
   blockedBy?: string;
   /** Where the post goes on a channel with several places: Slack channel, email audience, Telegram chat. */
   target?: string;
+  /**
+   * What kind of piece it is (post, article, thread, email, message, video).
+   * Optional; without it the desk guesses from the channel and the title.
+   */
+  format?: UnitFormat;
   /** The video of an `alexey-shorts` unit. */
   media?: PromoMedia;
   /** Where each platform of an `alexey-shorts` unit was published by hand. */
@@ -347,6 +352,19 @@ export function channelOf(value: unknown): PromoChannel {
   return value as PromoChannel;
 }
 
+/** What kind of piece a unit is, when the channel alone does not say (a LinkedIn post or article). */
+export const UNIT_FORMATS = ['post', 'article', 'thread', 'email', 'message', 'video'] as const;
+export type UnitFormat = typeof UNIT_FORMATS[number];
+
+/** An optional format: absent, null or '' means none (on PATCH it clears the field). */
+function formatOf(value: unknown): UnitFormat | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string' || !(UNIT_FORMATS as readonly string[]).includes(value)) {
+    throw bad(`format must be one of: ${UNIT_FORMATS.join(', ')}`, 'invalid_format');
+  }
+  return value as UnitFormat;
+}
+
 export function originOf(value: unknown): PromoOrigin {
   if (value === undefined || value === null) return { type: 'custom' };
   const raw = (typeof value === 'string' ? { type: value } : value) as Dict;
@@ -391,6 +409,7 @@ export interface UnitDraftInput {
   notes?: string;
   blockedBy?: string;
   target?: string;
+  format?: UnitFormat;
 }
 
 /** Channels whose posts need a `target` (Slack channel, email audience or list, Telegram chat). */
@@ -431,6 +450,7 @@ export function unitInput(body: Dict): UnitDraftInput {
     notes: text(body.notes, 'notes', 5000),
     blockedBy: text(body.blockedBy, 'blockedBy', 300),
     target: text(body.target, 'target', TARGET_MAX),
+    format: formatOf(body.format),
   };
 }
 
@@ -496,6 +516,7 @@ export function patchUnit(
   if (body.notes !== undefined) next.notes = text(body.notes, 'notes', 5000);
   if (body.blockedBy !== undefined) next.blockedBy = text(body.blockedBy, 'blockedBy', 300);
   if (body.target !== undefined) next.target = text(body.target, 'target', TARGET_MAX);
+  if (body.format !== undefined) next.format = formatOf(body.format);
 
   const copyChanged = COPY_FIELDS.some((field) => (next[field] || '') !== (unit[field] || ''));
   if (body.origin !== undefined) {
@@ -1091,6 +1112,7 @@ export function copyInput(unit: PromoUnit, toKey: string, fromDate: string | nul
     plannedDate,
     plannedTime: unit.plannedTime,
     origin: unit.origin,
+    format: unit.format,
   }) as UnitDraftInput;
 }
 

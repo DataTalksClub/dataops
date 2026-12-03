@@ -41,12 +41,15 @@ Usage
       The unit is published once all three platforms have a link.
   dataops promotion create --occasion KEY --channel CH --title TITLE --date YYYY-MM-DD [--time HH:MM]
       [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
-      [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--target "#course-mediagen"] [--json]
+      [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--target "#course-mediagen"]
+      [--format post|article|thread|email|message|video] [--json]
   dataops promotion update <unit-id> [--channel CH] [--title T] [--body TEXT | --body-file PATH] [--date D] [--time HH:MM]
-      [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--target TEXT] [--version N] [--json]
+      [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--target TEXT] [--format F] [--version N] [--json]
       --covers replaces the additional occasions. Pass --covers= to clear them.
       --target says where a Slack, email, newsletter or Telegram post goes: "#course-mediagen", "AISHL members".
       Without one the plan shows a target-missing gap. Pass --target= to clear it.
+      --format says what kind of piece it is: post, article, thread, email, message or video (optional; --format= clears it).
+      The Content queue shows an article as a document; without a format it guesses from the channel and title.
   dataops promotion delete <unit-id> [--version N] [--json]
   dataops promotion approve <unit-id> [--note TEXT] [--json]      (owner, signed in personally)
   dataops promotion reject <unit-id> [--note TEXT] [--json]       (owner, signed in personally)
@@ -137,7 +140,7 @@ function unitFields(args) {
   const map = [
     ["occasion", "occasionKey"], ["channel", "channel"], ["title", "title"], ["date", "plannedDate"], ["time", "plannedTime"],
     ["task", "taskId"], ["url", "externalUrl"], ["notes", "notes"], ["blockedBy", "blockedBy"],
-    ["target", "target"],
+    ["target", "target"], ["format", "format"],
   ];
   for (const [flag, key] of map) {
     const value = optionalString(args, flag);
@@ -167,6 +170,7 @@ function unitLine(unit) {
     ["status", unit.status],
     ["origin", `${unit.origin?.type || "custom"}${unit.origin?.ref ? ` ${unit.origin.ref}` : ""}`],
     ["target", unit.target],
+    ["format", unit.format],
     ["blocked by", unit.blockedBy],
     ["video", unit.media ? `${unit.media.name} (${(unit.media.size / 1024 ** 2).toFixed(1)} MB${unit.media.durationSec ? `, ${unit.media.durationSec}s` : ""}${unit.media.width ? `, ${unit.media.width}×${unit.media.height}` : ""})` : ""],
     ["published", unit.publishedUrls ? Object.entries(unit.publishedUrls).map(([platform, url]) => `${platform} ${url}`).join(", ") : ""],

@@ -17,7 +17,15 @@ test("long-form pieces are recognised by format, title prefix or a long body wit
   assert.equal(contentFormat(unit({ title: "Blog post: How I ship" })).label, "Blog post");
   assert.equal(contentFormat(unit({ title: "Substack post: Weekly" })).label, "Substack post");
   assert.equal(contentFormat(unit({ format: "post", title: "Article: still a post" })), null);
-  assert.equal(contentFormat(unit({ format: "blog-post" })).label, "Blog post");
+  assert.deepEqual(contentFormat(unit({ format: "article", title: "Eight topics" })), { kind: "article", label: "LinkedIn article", title: "Eight topics" });
+  assert.equal(contentFormat(unit({ format: "article", channel: "alexey-substack", title: "Substack post: Weekly" })).label, "Substack post");
+  assert.equal(contentFormat(unit({ format: "article", channel: "alexey-substack", title: "Weekly" })).label, "Article");
+  for (const format of ["thread", "email", "message", "video"]) {
+    assert.equal(contentFormat(unit({ format, title: "LinkedIn article: not one" })), null, `${format} is the channel's replica`);
+  }
+  assert.equal(contentFormat(unit({ format: "post", body: `# Heading\n\n${"word ".repeat(700)}` })), null, "format beats the long-body guess");
+  assert.deepEqual(platformsFor(unit({ format: "article" })), [["doc", "LinkedIn article"]]);
+  assert.deepEqual(platformsFor(unit({ format: "post" })), [["li", "LinkedIn"], ["x", "X"]]);
   assert.equal(contentFormat(unit({ body: `# Heading\n\n${"word ".repeat(700)}` })).label, "Article");
   assert.equal(contentFormat(unit({ body: "word ".repeat(700) })), null);
   assert.equal(contentFormat(unit({ title: "Teaser: the article" })), null);

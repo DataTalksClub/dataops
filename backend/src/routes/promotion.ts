@@ -985,8 +985,8 @@ async function route(
     }
     const preview = dryRun ? {
       occasions: occasionWrites.map(({ key, title, date, kind, version }) => ({ key, title, date, kind, action: version === 1 ? 'create' : 'update' })),
-      units: unitWrites.map(({ occasionKey, covers, channel, title, plannedDate, plannedTime, status, blockedBy, target, typefully }) => ({
-        occasionKey, covers, channel, title, plannedDate, plannedTime, status, blockedBy, target, typefully,
+      units: unitWrites.map(({ occasionKey, covers, channel, title, plannedDate, plannedTime, status, blockedBy, target, format, typefully }) => ({
+        occasionKey, covers, channel, title, plannedDate, plannedTime, status, blockedBy, target, format, typefully,
       })),
     } : undefined;
     return json(dryRun ? 200 : 201, { dryRun, occasions: occasionWrites.length, units: unitWrites.length, occasionKeys: Object.fromEntries(refToKey), preview });

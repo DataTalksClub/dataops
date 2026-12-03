@@ -142,6 +142,7 @@ interface PromoUnit {
     by: string; at: string; body: string;
     previous: { title: string; body?: string };   // the copy the request was made against
     revisedAt?: string; revisedBy?: string;       // stamped when the copy changes
+    withdrawnAt?: string; withdrawnBy?: string;   // stamped when an owner reopens the unit before a rewrite
   };
   comments?: { id: string; by: string; at: string; body: string; kind?: 'change-request' }[];
   publishedWithoutApproval?: boolean;
@@ -154,6 +155,7 @@ interface PromoUnit {
   notes?: string;              // working notes for the executor, never part of the approved copy
   blockedBy?: string;          // who or what the unit waits on; keeps it out of the queue, never hides Approve (rule 10)
   target?: string;             // where it goes: Slack channel "#course-mediagen", email audience "AISHL members", Telegram chat
+  format?: 'post' | 'article' | 'thread' | 'email' | 'message' | 'video'; // what kind of piece; optional, no default
   copiedFrom?: string;         // unit id this unit was copied from
   media?: {                    // alexey-shorts: the video, in the task-files bucket under promotion-media/<unitId>/
     key: string; name: string; contentType: string; size: number;
@@ -309,6 +311,16 @@ Coverage is computed on read from the occasions in the window (default: from
 or PATCH (`dataops promotion create|update --target TEXT`, `--target=` clears
 it). There is no per-channel vocabulary yet, and nothing guesses a target for
 existing units: they show the gap until someone sets one.
+
+`format` is optional and one of `post`, `article`, `thread`, `email`,
+`message`, `video` (anything else is 400 `invalid_format`), set on create or
+PATCH (`dataops promotion create|update --format F`; `--format=` or `null`
+clears it) and returned on the unit. It changes neither the copy history nor
+the approval. The Content queue reads it before guessing: `article` gets the
+document card ("LinkedIn article" on a LinkedIn channel, or the title prefix's
+label), any other format the channel's own replica. Without it the desk falls
+back to the title prefix and long-body heuristics. Existing units are not
+backfilled.
 
 A unit counts toward coverage for its primary occasion and each key in
 `covers`. Overall totals and the queue count it once. The CLI sets the
