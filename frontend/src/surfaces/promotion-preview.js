@@ -1,4 +1,51 @@
 /**
+ * API (agreed with the Content queue desk, promotion.js). Body text is only
+ * ever inserted as text nodes, never as HTML.
+ *
+ * promotion-preview.js
+ *   platformsFor(unit) -> [[platform, label], ...] in tab order, where
+ *     platform is 'li' | 'x' | 'mail' | 'chat'. A *-social channel gives
+ *     [['li','LinkedIn'],['x','X']]; *-linkedin [['li','LinkedIn']];
+ *     *-x [['x','X']]; newsletters/email [['mail','Email']]; dtc-slack
+ *     [['chat','Slack']]; telegram [['chat','Telegram']]; anything else
+ *     [['chat', <channel label>]].
+ *   createPostCard(doc, unit, { platform, collapsed = true, version })
+ *     -> HTMLElement `div.promo-stage[data-platform]`: a flex row holding
+ *     one faithful platform replica (LinkedIn post, X post or thread,
+ *     Slack message, Gmail reading view). LinkedIn/X are 560px wide, mail
+ *     and chat fill the width. `version: {body}` renders that version's
+ *     body instead of unit.body. `collapsed` cuts the text where the feed
+ *     does (LinkedIn ~3 lines/210 chars, a single long X post at 280) with
+ *     a clickable "…more" / "Show more" that expands in place. The desk
+ *     prepends its version rail into the returned element (it is a flex
+ *     row, items aligned to the top), so the rail hugs the card's left edge.
+ *   foldsAt(unit, platform, version?) -> boolean: whether the collapsed
+ *     view hides anything (drives the "Show collapsed" checkbox).
+ *   countIssues(doc, unit, platform, version?) -> HTMLElement | null: the
+ *     quiet bottom note ("333 / 280 · long post, needs Premium",
+ *     "Fill before it goes out: [CODE]"), only when there is a problem.
+ *   platformLogo(doc, kind, { small } = {}) -> `svg.promo-plogo` for
+ *     'li' | 'x' | 'mail' | 'chat' (tabs and queue marks; currentColor).
+ *   splitSocialBody, xCharacterCount, tokenizeBody, channelPreviewKind,
+ *     isVariantHeading: text helpers, unchanged.
+ *
+ * promotion-composer.js (in-place editors)
+ *   createDraft(unit, version?) -> { li: string, x: string[] }: one shared
+ *     draft per post; keep it while the user switches LinkedIn/X tabs.
+ *   composeBody(unit, draft) -> string: the body Save writes. A social set
+ *     is recomposed with "LinkedIn" / "X" / "X thread N" sections as Mira
+ *     writes them (one section when LinkedIn and a single tweet agree).
+ *   createEditor(doc, unit, { platform, draft, onSubmit, onCancel })
+ *     -> { element, getBody(), focus() }. `element` is a stage built like
+ *     createPostCard's (same chrome and size) with only the text replaced
+ *     by editors: LinkedIn a textarea with identical metrics and an
+ *     "n / 3,000" count in the reactions row; X the thread composer (one
+ *     textarea per post, character ring, × remove, "+ Add post"); mail
+ *     and chat a textarea in place of the body. Swap the card for it;
+ *     typing writes into `draft`. Esc calls onCancel, Cmd/Ctrl+Enter
+ *     calls onSubmit; keydown inside does not bubble to page shortcuts.
+ */
+/**
  * Channel previews for promo units: each unit's copy rendered inside chrome
  * that resembles where it will be published (an X post, a LinkedIn post, an
  * email, a chat message), so the owner can judge it in context.
