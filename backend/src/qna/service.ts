@@ -7,17 +7,17 @@ import type { Card, CardQna, CardQnaQuestion } from '../types';
 import { createQnaClient, type QnaClient } from './client';
 
 /** Event formats that get an audience Q&A room (sponsorship is only a flag). */
-export const QNA_EVENT_TYPES = ['podcast', 'webinar', 'workshop'] as const;
+export const QNA_EVENT_TYPES = ['podcast', 'webinar', 'workshop', 'office-hours'] as const;
 
 /** Template type of a course cohort Card: it holds one Q&A room shared by all its streams. */
 export const QNA_COURSE_TYPE = 'course';
 
 /**
  * Course `link_card` task refs that are carried out by a course-stream event
- * Card (the pre-course Q&A and the launch stream). Workshop slots keep their
- * own rooms: promotional workshops stay standalone.
+ * Card (the pre-course Q&A, the launch stream and office-hours streams).
+ * Workshop slots keep their own rooms: promotional workshops stay standalone.
  */
-export const COURSE_STREAM_TASK_REFS = ['pre-course-qa', 'launch-stream'] as const;
+export const COURSE_STREAM_TASK_REFS = ['pre-course-qa', 'launch-stream', 'office-hours'] as const;
 
 /** Card link on a stream Card pointing at its parent cohort Card. */
 export const PARENT_COHORT_LINK_NAME = 'Parent cohort Card';
@@ -131,12 +131,12 @@ function cardIdFromParentCohortUrl(url: string): string | null {
 
 /**
  * The parent course Card when this Card is a course stream: either linked
- * from a course Card's `pre-course-qa`/`launch-stream` Task (`linkedFrom`
+ * from a course Card's `pre-course-qa`/`launch-stream`/`office-hours` Task (`linkedFrom`
  * confirmed against the live Task), or carrying an explicit `Parent cohort
  * Card` link to a course Card. Creation, dating and linking happen in any
  * order, so this is resolved live at each Q&A operation; scope is never
  * inferred from title keywords, and standalone webinars, podcasts,
- * workshops and promotional workshop Cards never match.
+ * workshops, office-hours and promotional workshop Cards never match.
  */
 export async function resolveParentCourseCard(db: DynamoDBDocumentClient, card: Card): Promise<Card | null> {
   for (const reference of card.linkedFrom || []) {
@@ -169,6 +169,23 @@ export async function resolveParentCourseCard(db: DynamoDBDocumentClient, card: 
   } catch {
     return null;
   }
+}
+
+/**
+ * The shared course Q&A room for Card detail display: the parent course
+ * Card's room (stored or backfilled Course Q&A link) when this Card is a
+ * course stream, otherwise null. Read-only: never creates rooms and never
+ * writes onto either Card.
+ */
+export async function resolveSharedCourseQna(
+  db: DynamoDBDocumentClient,
+  card: Card,
+): Promise<{ room: CardQna; courseCardId: string } | null> {
+  const parent = await resolveParentCourseCard(db, card).catch(() => null);
+  if (!parent) return null;
+  const room = parent.qna ?? adoptableCourseQna(parent);
+  if (!room) return null;
+  return { room, courseCardId: parent.id };
 }
 
 /** Create the Card's Q&A room once; the room's idempotency key is the Card id, so retries return the same room. */

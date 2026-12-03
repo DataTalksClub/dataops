@@ -47,7 +47,7 @@ export async function handleCardQnaRoute(
   if (!actor.testBypass && !actor.isAdmin && !(actor.id && card.ownerId === actor.id)) {
     return workAdminForbidden('Managing the Q&A requires the Card owner or an admin');
   }
-  if (!(await cardHasQnaCardType(client, card))) return json(422, { error: 'Only podcast, webinar, workshop and course Cards have a Q&A', code: 'qna_not_event_card' });
+  if (!(await cardHasQnaCardType(client, card))) return json(422, { error: 'Only podcast, webinar, workshop, office-hours and course Cards have a Q&A', code: 'qna_not_event_card' });
   const updated = action === 'close' ? await closeCardQna(client, card) : await ensureCardQna(client, card);
   return json(200, { qna: updated.qna });
 }

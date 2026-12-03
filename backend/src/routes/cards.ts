@@ -37,7 +37,7 @@ import {
 import { attachLinkedCards, cardBackReferences } from '../cards/taskCardLinkView';
 import { ensureEventSlotCards } from '../cards/eventSlots';
 import { buildFormatAuditReport } from '../cards/formatAudit';
-import { ensureCardQnaForDatedEvent } from '../qna/service';
+import { ensureCardQnaForDatedEvent, resolveSharedCourseQna } from '../qna/service';
 import { handleCardQnaRoute } from './cardQna';
 import { redateCardTemplateTasks } from '../cards/redateTemplateTasks';
 import {
@@ -766,7 +766,17 @@ async function handleSingle(
     const tasks = await listTasksByCard(client, card.id);
     const projected = await projectCard(new TeamDirectory(client), card, tasks, templateIdByType);
     const linkedFrom = await cardBackReferences(client, card);
-    return json(200, { card: { ...projected, linkedFrom } });
+    // Course streams display the parent course room: new stream Cards have no
+    // own room, and legacy stream Cards keep their stale per-child room in
+    // storage while the UI shows the shared parent URL.
+    const shared = await resolveSharedCourseQna(client, card).catch(() => null);
+    return json(200, {
+      card: {
+        ...projected,
+        linkedFrom,
+        ...(shared ? { sharedQna: shared.room, sharedQnaCourseCardId: shared.courseCardId } : {}),
+      },
+    });
   }
 
   if (method === 'PUT') {

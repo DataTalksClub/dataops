@@ -499,11 +499,21 @@ export interface Card {
   };
   tags?: string[];
   /**
-   * The audience Q&A room of an event Card (podcast, webinar, workshop) on
-   * qna.dtcdev.click. `questions` is the permanent copy saved when the room
-   * was closed by the "Close Q&A and save all audience questions" step.
+   * The audience Q&A room of an event Card (podcast, webinar, workshop,
+   * office-hours) on qna.dtcdev.click. `questions` is the permanent copy
+   * saved when the room was closed by the "Close Q&A and save all audience
+   * questions" step.
    */
   qna?: CardQna;
+  /**
+   * Display-only shared course room for a course stream Card (pre-course Q&A,
+   * launch and office-hours streams): the parent course Card's room from
+   * GET /api/cards/:id. Never persisted; the child's own legacy room stays
+   * in `qna` storage untouched.
+   */
+  sharedQna?: CardQna;
+  /** Parent course Card id behind `sharedQna`. */
+  sharedQnaCourseCardId?: string;
   /**
    * Administrative owner of the Card. Optional: existing and system-created
    * Cards without an explicit owner are honestly unassigned and are never
