@@ -166,7 +166,7 @@ typos cannot create phantom channels:
 | `alexey-x`, `alexey-linkedin` | Alexey's personal posts | yes |
 | `dtc-x`, `dtc-linkedin` | DataTalks.Club posts | yes |
 | `alexey-social`, `dtc-social` | One Typefully draft in Alexey's or the DTC set that posts to X and LinkedIn together | yes |
-| `alexey-threads`, `alexey-substack-notes` | Alexey?s Threads and Substack Notes | yes |
+| `alexey-threads`, `alexey-substack-notes` | Alexey's Threads and Substack Notes | yes |
 | `alexey-substack` | Alexey's newsletter | no |
 | `dtc-newsletter` | DTC weekly newsletter (Relay) | no |
 | `maven-broadcast` | Maven broadcast email | no |
@@ -325,7 +325,7 @@ writes). Approve, reject and request changes also need an owner (rule 3).
 
 ### Typefully sync
 
-An owner?s approval creates a Typefully draft for supported channels with copy and no blocker. With a future planned date and time in Europe/Berlin, DataOps schedules the draft and records its ID and scheduled time. Without a time it creates an unscheduled draft. An owner can edit the copy of an approved unit and update its DataOps-managed draft. Withdrawing approval clears a DataOps-managed schedule.
+An owner's approval creates a Typefully draft for supported channels with copy and no blocker. With a future planned date and time in Europe/Berlin, DataOps schedules the draft and records its ID and scheduled time. Without a time it creates an unscheduled draft. An owner can edit the copy of an approved unit and update its DataOps-managed draft. Withdrawing approval clears a DataOps-managed schedule.
 
 Mira can still record facts about drafts she manages by hand:
 

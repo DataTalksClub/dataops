@@ -136,7 +136,7 @@ export function createPromotionSurface(context) {
       const result = await action();
       const draft = result?.unit?.typefully;
       notice = result?.unit?.status === "scheduled" && draft?.draftId && draft.managedDraftId === draft.draftId
-        ? `Scheduled in Typefully: ?${result.unit.title}?`
+        ? `Scheduled "${result.unit.title}" in Typefully`
         : success;
       editingUnitId = null;
       requestingUnitId = null;
