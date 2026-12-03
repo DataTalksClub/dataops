@@ -224,6 +224,7 @@
     "src/surfaces/podcast/seasons-model.js",
     "src/surfaces/podcast/seasons.js",
     "src/surfaces/promotion-avatars.js",
+    "src/surfaces/promotion-comments.js",
     "src/surfaces/promotion-composer.js",
     "src/surfaces/promotion-diff.js",
     "src/surfaces/promotion-icons.js",

@@ -15,10 +15,12 @@
 // any status), ?campaign=<occasionKey> (or "none") filters the queue.
 //
 // Keys (hints only in tooltips): A approve, R request changes, E edit,
-// X reject, J/K next/previous, 1/2 platform, D diff, Z undo, Esc closes.
+// X reject, J/K next/previous, 1/2 platform, D diff, Z undo, Esc closes,
+// C comments on the text selected in the card (promotion-comments.js).
 import { SPLIT_BACK_ICON } from "./split-back-icon.js";
 import { platformLogo, platformsFor, splitSocialBody } from "./promotion-preview.js";
 import { createTypefullySync } from "./promotion-typefully-sync.js";
+import { createQuoteButton } from "./promotion-comments.js";
 import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
 
 export { hasUnitCopy };
@@ -172,7 +174,7 @@ export function createPromotionSurface(context) {
   let pending = null;
   let toastTimer = null;
   const hidden = new Set();
-  const ui = { platform: {}, version: {}, diff: {}, collapsed: true, editing: null, draft: null, requesting: null, requestText: "" };
+  const ui = { platform: {}, version: {}, diff: {}, collapsed: true, editing: null, draft: null, requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false };
 
   const api = (path, options = {}) =>
     request(workApiUrl(`/api/promotion${path}`), {
@@ -256,6 +258,7 @@ export function createPromotionSurface(context) {
     ui.draft = null;
     ui.requesting = null;
     ui.requestText = "";
+    ui.quotes = [];
   };
 
   async function commit() {
@@ -670,6 +673,19 @@ export function createPromotionSurface(context) {
     if (reveal) content.querySelector(".promo-queue__item[aria-current]")?.scrollIntoView?.({ block: "nearest" });
   }
 
+  // ---------- inline comments ----------
+  const quoteButton = createQuoteButton(documentRef, {
+    findStage: () => (ui.editing ? null : surface()?.querySelector(".promo-desk .promo-stage")),
+    onQuote: (quote) => {
+      const unitId = surface()?.querySelector(".promo-desk")?.dataset.unitId;
+      if (!unitId || !surface()?.querySelector('[data-act="request"], [data-act="send-request"]')) return;
+      ui.quotes.push({ ...quote, note: "" });
+      ui.requesting = unitId;
+      ui.focusQuote = true;
+      paint();
+    },
+  });
+
   // ---------- keyboard ----------
   function onKey(event) {
     const root = surface();
@@ -706,6 +722,11 @@ export function createPromotionSurface(context) {
       select(items[(from + delta + items.length) % items.length].unit.id);
       return;
     }
+    if (key === "c" && quoteButton.current()) {
+      event.preventDefault?.();
+      quoteButton.element.click();
+      return;
+    }
     if (key === "a") press("approve");
     else if (key === "r") press("request");
     else if (key === "e") press("edit");
@@ -736,7 +757,8 @@ export function createPromotionSurface(context) {
     toastNode.dataset.promoToast = "";
     toastNode.setAttribute("role", "status");
     toastNode.hidden = true;
-    root.append(content, toastNode, typefullySync.dialog);
+    quoteButton.hide();
+    root.append(content, toastNode, typefullySync.dialog, quoteButton.element);
     documentList.append(root);
 
     const route = getActiveWorkspaceRoute();

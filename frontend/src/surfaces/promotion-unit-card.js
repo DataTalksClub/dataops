@@ -25,6 +25,13 @@
  *   editing            unit id in edit mode, or null
  *   draft              the shared LinkedIn + X draft while editing
  *   requesting         unit id with the Request changes form open, or null
+ *   requestText        the composer's general note
+ *   quotes             pending inline comments [{ block, start, end, text, note }]
+ *                      on the card as shown; they belong to `quotesKey`
+ *                      (post, platform, version) and are dropped as soon as
+ *                      any of those changes or the card is not shown
+ *   quotesKey          see quotes
+ *   focusQuote         true once a quote was added: its note takes the focus
  *
  * actions
  *   approve(unit) reject(unit) requestChanges(unit, text)
@@ -38,6 +45,7 @@
 import { createVersionDiff } from "./promotion-diff.js";
 import { countIssues, createPostCard, foldsAt, platformLogo, platformsFor } from "./promotion-preview.js";
 import { createDraft, createEditor } from "./promotion-composer.js";
+import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-comments.js";
 
 export function el(documentRef, tag, className, text = "") {
   const node = documentRef.createElement(tag);
@@ -131,6 +139,15 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
   const platform = platforms.some(([kind]) => kind === ui.platform[unit.id]) ? ui.platform[unit.id] : platforms[0][0];
   const asVersion = viewed === latest ? undefined : { body: viewed.body };
   const copy = hasUnitCopy(unit);
+
+  // Inline comments live on the card as shown: another post, platform or
+  // version (or the editor/diff taking the card's place) drops them.
+  const quotesKey = !editing && !showDiff && copy ? `${unit.id}|${platform}|${viewed.n}` : "";
+  if (ui.quotesKey !== quotesKey) {
+    ui.quotes = [];
+    ui.quotesKey = quotesKey;
+  }
+  ui.quotes ||= [];
 
   const body = el(documentRef, "div", "promo-desk");
   body.dataset.unitId = unit.id;
@@ -240,6 +257,7 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     body.append(main);
   } else {
     const card = createPostCard(documentRef, unit, { platform, collapsed: ui.collapsed, version: asVersion });
+    markQuotes(documentRef, card, ui.quotes);
     card.prepend(rail());
     body.append(card);
   }
@@ -265,14 +283,19 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     }
   }
 
-  // Request changes: the only comment path. It takes over the bottom bar like a chat composer.
+  // Request changes: the only comment path. It takes over the bottom bar like a
+  // chat composer. Inline comments (quotes selected in the card) sit above the
+  // input as removable chips, each with its own note line.
   function requestBar(bar) {
     bar.classList?.add("promo-desk__bar--request");
+    const quotes = ui.quotes;
     const text = el(documentRef, "textarea", "dk-textarea promo-desk__ask");
     text.rows = 1;
-    text.placeholder = "What should Mira change?";
-    text.setAttribute("aria-label", "What should Mira change?");
+    const ask = quotes.length ? "Anything else for Mira?" : "What should Mira change?";
+    text.placeholder = ask;
+    text.setAttribute("aria-label", ask);
     text.value = ui.requestText || "";
+    let lastField = text;
     const fit = () => {
       text.style.height = "auto";
       text.style.height = `${Math.min(text.scrollHeight || 0, 160)}px`;
@@ -281,30 +304,80 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
       ui.requestText = text.value;
       fit();
     });
+    text.addEventListener("focus", () => {
+      lastField = text;
+    });
+    const notes = [];
     const send = () => {
-      const value = text.value.trim();
-      if (value) actions.requestChanges(unit, value);
-      else text.focus();
+      const noted = text.value.trim() || quotes.some((quote) => String(quote.note || "").trim());
+      if (noted) actions.requestChanges(unit, formatRequestBody(quotes, text.value));
+      else (notes[0] || text).focus();
     };
     const cancel = () => {
       ui.requesting = null;
       ui.requestText = "";
+      ui.quotes = [];
       actions.repaint();
     };
-    text.addEventListener("keydown", (event) => {
+    const keys = (event) => {
       event.stopPropagation?.();
       if (event.key === "Escape") cancel();
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) send();
+    };
+    text.addEventListener("keydown", keys);
+
+    const list = el(documentRef, "div", "promo-desk__quotes");
+    quotes.forEach((quote, index) => {
+      const row = el(documentRef, "div", "promo-desk__quote");
+      const chip = el(documentRef, "span", "dk-chip promo-desk__qchip");
+      chip.title = quote.text;
+      chip.append(el(documentRef, "span", "promo-desk__qtext", quoteChipText(quote.text)));
+      const remove = el(documentRef, "button", "promo-desk__qremove", "×");
+      remove.type = "button";
+      remove.dataset.act = "remove-quote";
+      remove.setAttribute("aria-label", "Remove this quote");
+      remove.addEventListener("click", () => {
+        quotes.splice(index, 1);
+        actions.repaint();
+      });
+      chip.append(remove);
+      const note = el(documentRef, "input", "dk-input promo-desk__qnote");
+      note.type = "text";
+      note.placeholder = "What should change here?";
+      note.setAttribute("aria-label", `Note on ${quoteChipText(quote.text)}`);
+      note.value = quote.note || "";
+      note.addEventListener("input", () => {
+        quote.note = note.value;
+      });
+      note.addEventListener("focus", () => {
+        lastField = note;
+      });
+      note.addEventListener("keydown", (event) => {
+        keys(event);
+        if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
+          event.preventDefault?.();
+          (notes[index + 1] || text).focus();
+        }
+      });
+      notes.push(note);
+      row.append(chip, note);
+      list.append(row);
     });
+
     const quick = el(documentRef, "div", "promo-desk__quick");
     for (const phrase of QUICK_PHRASES) {
       const add = el(documentRef, "button", "promo-desk__phrase", phrase);
       add.type = "button";
       add.addEventListener("click", () => {
-        text.value = `${text.value ? text.value.replace(/\s*$/, " ") : ""}${phrase}.`;
-        ui.requestText = text.value;
-        fit();
-        text.focus();
+        const field = lastField;
+        field.value = `${field.value ? field.value.replace(/\s*$/, " ") : ""}${phrase}.`;
+        if (field === text) {
+          ui.requestText = text.value;
+          fit();
+        } else {
+          quotes[notes.indexOf(field)].note = field.value;
+        }
+        field.focus();
       });
       quick.append(add);
     }
@@ -314,10 +387,15 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
       button("Send for review", "dk-button--primary", "send-request", "⌘↵", send),
       button("Cancel", "dk-button--secondary", "cancel-request", "Esc", cancel),
     );
-    bar.append(quick, row);
+    bar.append(quick);
+    if (quotes.length) bar.append(list);
+    bar.append(row);
+    // A quote just added hands its note the focus; otherwise the general note.
+    const target = ui.focusQuote && notes.length ? notes.at(-1) : text;
+    ui.focusQuote = false;
     globalThis.setTimeout?.(() => {
       fit();
-      text.focus?.({ preventScroll: true });
+      target.focus?.({ preventScroll: true });
     }, 0);
     return bar;
   }
