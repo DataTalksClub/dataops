@@ -54,6 +54,7 @@
 import { AVATAR_ALEXEY, AVATAR_DTC } from "./promotion-avatars.js";
 import { GMAIL_ICONS, LI_ICONS, LOGOS, X_ICONS } from "./promotion-icons.js";
 import { detectMarkdown, markdownSummary, onlySoft, splitByMarkdown } from "./promotion-markdown.js";
+import { renderDocument } from "./promotion-document.js";
 
 /** X's post limit; a URL counts as 23 characters however long it is. */
 export const X_LIMIT = 280;
@@ -230,13 +231,116 @@ const CHANNEL_META = {
   "aishl-newsletter": { kind: "mail", who: "aishl" },
   "maven-broadcast": { kind: "mail", who: "maven" },
   email: { kind: "mail", who: "alexey" },
-  "dtc-slack": { kind: "chat", who: "alexey", label: "Slack", room: "# announcements" },
-  telegram: { kind: "chat", who: "dtc", label: "Telegram", room: "DataTalks.Club" },
+  "dtc-slack": { kind: "chat", who: "alexey", label: "Slack" },
+  telegram: { kind: "chat", who: "dtc", label: "Telegram" },
   "youtube-community": { kind: "chat", who: "dtc", label: "YouTube Community", room: "Community" },
   "alexey-threads": { kind: "chat", who: "alexey", label: "Threads", room: "Threads" },
   "alexey-substack-notes": { kind: "chat", who: "alexey", label: "Substack Notes", room: "Substack Notes" },
   other: { kind: "chat", who: "alexey", label: "Other", room: "Other" },
 };
+
+// Channels whose posts only make sense with a `target` (Slack channel,
+// email audience, Telegram chat): without one we say so, never guess.
+const TARGET_NEEDED = {
+  "dtc-slack": "channel not set",
+  telegram: "chat not set",
+  email: "audience not set",
+  "maven-broadcast": "audience not set",
+};
+
+// Which email it is: the short word for queue rows, the name for the
+// "what it is" line, and the list a newsletter goes to when no target says otherwise.
+const MAIL_KINDS = {
+  "dtc-newsletter": { short: "Newsletter", name: "DataTalks.Club newsletter", audience: "DataTalks.Club newsletter" },
+  "aishl-newsletter": { short: "AISHL", name: "AISHL newsletter", audience: "AISHL members" },
+  "alexey-substack": { short: "Substack", name: "Substack", audience: "Substack subscribers" },
+  "maven-broadcast": { short: "Maven", name: "Maven" },
+  email: { short: "Email" },
+};
+
+/** The word a queue row shows for an email in place of a bare envelope: "Maven", "AISHL", … */
+export function mailShortLabel(unit) {
+  return MAIL_KINDS[unit?.channel]?.short || null;
+}
+
+const WHO_SHORT = { alexey: "Alexey", dtc: "DTC", aishl: "AISHL", maven: "Alexey" };
+
+/** The account a post goes out from, short: "Alexey" or "DTC" (AISHL for its newsletter). */
+export function accountLabel(unit) {
+  return WHO_SHORT[channelMeta(unit?.channel).who] || "Alexey";
+}
+
+/** Where the post goes: its `target`, or the warning when it needs one and has none. */
+export function unitTarget(unit) {
+  const target = String(unit?.target ?? "").trim();
+  if (target) return { text: unit?.channel === "dtc-slack" && !target.startsWith("#") ? `#${target}` : target, missing: false };
+  const audience = MAIL_KINDS[unit?.channel]?.audience;
+  if (audience) return { text: audience, missing: false };
+  const missing = TARGET_NEEDED[unit?.channel];
+  return missing ? { text: missing, missing: true } : null;
+}
+
+// Long-form pieces get the generic document card, not a feed replica.
+const LONG_FORM_TITLE = /^(linkedin article|substack (?:post|article)|blog post|article|essay|long-?read)\s*:\s*/i;
+const FORMAT_LABELS = { article: "Article", "linkedin-article": "LinkedIn article", "blog-post": "Blog post", "substack-post": "Substack post" };
+const LONG_FORM_CHARS = 3000;
+
+function titleCase(text) {
+  const lower = text.toLowerCase().replace(/^linkedin/, "LinkedIn").replace(/^substack/, "Substack");
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
+/**
+ * The content type when it is not a plain post, email or message:
+ * { kind: 'article', label, title } or null. An explicit `unit.format`
+ * wins ('post' means a plain post); otherwise a title prefix ("LinkedIn
+ * article:", "Blog post:", "Substack post:", "Article:"), or a very long
+ * body with markdown headings on a social channel.
+ */
+export function contentFormat(unit) {
+  const title = String(unit?.title ?? "");
+  const match = LONG_FORM_TITLE.exec(title);
+  const bare = match ? title.slice(match[0].length) : title;
+  if (unit?.format) {
+    if (unit.format === "post") return null;
+    return { kind: "article", label: FORMAT_LABELS[unit.format] || titleCase(String(unit.format).replace(/-/g, " ")), title: bare };
+  }
+  if (match) return { kind: "article", label: titleCase(match[1]), title: bare };
+  const body = String(unit?.body ?? "");
+  const social = ["social", "li", "x"].includes(channelMeta(unit?.channel).kind);
+  if (social && body.length > LONG_FORM_CHARS && /^#{1,3}[ \t]+\S/m.test(body)) return { kind: "article", label: "Article", title };
+  return null;
+}
+
+/** The publishing shape of this unit: 'doc' for long-form, else its channel's kind. */
+export function unitKind(unit) {
+  return contentFormat(unit) ? "doc" : channelMeta(unit?.channel).kind;
+}
+
+/**
+ * One quiet line saying what the post is and where it goes, as parts
+ * [{ text, warn? }]: "LinkedIn article · Alexey", "Post on LinkedIn + X ·
+ * Alexey", "Email · AI Shipping Labs list", "Slack · #announcements".
+ */
+export function describeUnit(unit) {
+  const meta = channelMeta(unit?.channel);
+  const who = WHO_SHORT[meta.who] || "Alexey";
+  const format = contentFormat(unit);
+  if (format) return [{ text: format.label }, { text: who }];
+  const target = unitTarget(unit);
+  const where = target ? { text: target.text, warn: target.missing } : { text: who };
+  if (meta.kind === "social") return [{ text: "Post on LinkedIn + X" }, { text: who }];
+  if (meta.kind === "li") return [{ text: "Post on LinkedIn" }, { text: who }];
+  if (meta.kind === "x") return [{ text: "Post on X" }, { text: who }];
+  if (meta.kind === "mail") {
+    const mail = MAIL_KINDS[unit?.channel] || {};
+    const own = String(unit?.target ?? "").trim();
+    // A newsletter is named by its list; Maven and plain emails by their audience.
+    if (mail.audience && !own) return [{ text: "Email" }, { text: mail.name }];
+    return [{ text: "Email" }, ...(mail.name ? [{ text: mail.name.replace(/ newsletter$/, "") }] : []), where];
+  }
+  return [{ text: meta.label }, where];
+}
 
 const PEOPLE = {
   alexey: {
@@ -245,7 +349,6 @@ const PEOPLE = {
     handle: "@Al_Grigor",
     headline: "Founder of DataTalks.Club | AI Engineering Buildcamp",
     degree: "You",
-    address: "hello@datatalks.club",
   },
   dtc: {
     name: "DataTalks.Club",
@@ -253,7 +356,6 @@ const PEOPLE = {
     handle: "@DataTalksClub",
     headline: "68,412 followers",
     org: true,
-    address: "newsletter@datatalks.club",
   },
   aishl: {
     name: "AI Shipping Labs",
@@ -261,14 +363,12 @@ const PEOPLE = {
     handle: "@aishippinglabs",
     headline: "",
     org: true,
-    address: "hello@aishippinglabs.com",
   },
   maven: {
     name: "Alexey Grigorev via Maven",
     avatar: AVATAR_ALEXEY,
     handle: "",
     headline: "",
-    address: "no-reply@maven.com",
   },
 };
 
@@ -286,6 +386,8 @@ export function personFor(unit) {
 
 /** Platforms this post goes to, in tab order: [[platform, label], ...]. */
 export function platformsFor(unit) {
+  const format = contentFormat(unit);
+  if (format) return [["doc", format.label]];
   const meta = channelMeta(unit?.channel);
   if (meta.kind === "social") return [["li", "LinkedIn"], ["x", "X"]];
   if (meta.kind === "li") return [["li", "LinkedIn"]];
@@ -389,7 +491,7 @@ function shortUrl(url) {
   return text.length > 26 ? `${text.slice(0, 25)}…` : text;
 }
 
-function postTokenNode(documentRef, token, { shortLinks }) {
+export function postTokenNode(documentRef, token, { shortLinks }) {
   if (token.type === "link") {
     const link = el(documentRef, "a", "promo-post__link", shortLinks ? shortUrl(token.text) : token.text);
     link.setAttribute("href", token.text);
@@ -574,7 +676,9 @@ export function renderChat(documentRef, unit, body, { textNode = null } = {}) {
   head.append(el(documentRef, "b", "", person.name), el(documentRef, "span", "", unit?.plannedTime || "9:00 AM"));
   column.append(head, textNode || postText(documentRef, body));
   message.append(avatarFor(documentRef, unit), column);
-  post.append(el(documentRef, "div", "promo-chat__room", meta.room), message);
+  const target = unitTarget(unit);
+  const room = el(documentRef, "div", `promo-chat__room${target?.missing ? " is-missing" : ""}`, target ? target.text : meta.room);
+  post.append(room, message);
   return post;
 }
 
@@ -606,8 +710,10 @@ export function renderMail(documentRef, unit, body, { textNode = null } = {}) {
   const from = el(documentRef, "div", "promo-mail__from");
   const who = el(documentRef, "div", "promo-mail__who");
   const line = el(documentRef, "div");
-  line.append(el(documentRef, "b", "", person.name), el(documentRef, "span", "promo-mail__address", ` <${person.address}>`));
-  who.append(line, el(documentRef, "div", "promo-mail__to", "to me ▾"));
+  line.append(el(documentRef, "b", "", person.name));
+  const target = unitTarget(unit);
+  const to = !target ? "to me ▾" : target.missing ? `to: ${target.text}` : `to ${target.text} ▾`;
+  who.append(line, el(documentRef, "div", `promo-mail__to${target?.missing ? " is-missing" : ""}`, to));
   const meta = el(documentRef, "div", "promo-mail__meta");
   const when = [xDate(unit?.plannedDate), unit?.plannedTime || "09:00"].filter(Boolean).join(", ");
   meta.append(el(documentRef, "span", "promo-mail__when", when), gmailIcon(documentRef, "star"), gmailIcon(documentRef, "reply"), gmailIcon(documentRef, "more"));
@@ -642,6 +748,10 @@ export function createPostCard(documentRef, unit, { platform, collapsed = true, 
   if (shown === "li") replica = renderLinkedIn(documentRef, unit, postSections(body).li, { collapsed });
   else if (shown === "x") replica = renderX(documentRef, unit, postSections(body).x, { collapsed });
   else if (shown === "mail") replica = renderMail(documentRef, unit, body);
+  else if (shown === "doc") {
+    const format = contentFormat(unit);
+    replica = renderDocument(documentRef, { title: format?.title || unit?.title, body, label: format?.label });
+  }
   else replica = renderChat(documentRef, unit, body);
   return postStage(documentRef, shown, replica);
 }

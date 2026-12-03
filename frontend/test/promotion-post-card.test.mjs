@@ -153,7 +153,7 @@ test("email renders as a Gmail reading view with the subject line lifted out", (
   assert.equal(stage.getAttribute("data-platform"), "mail");
   assert.equal(stage.querySelector("h4").textContent, "Early bird ends Monday");
   assert.equal(stage.querySelector(".promo-post__text").textContent, "Hey there,\n\nUse [CODE].");
-  assert.match(stage.textContent, /Alexey Grigorev via Maven <no-reply@maven\.com>/);
+  assert.match(stage.textContent, /Alexey Grigorev via Mavento: audience not set/);
   assert.match(stage.textContent, /Reply.*Forward/);
   const noSubject = createPostCard(doc, unit("email", "Hi"), {});
   assert.equal(noSubject.querySelector("h4").textContent, "Early bird");
@@ -161,7 +161,7 @@ test("email renders as a Gmail reading view with the subject line lifted out", (
 
 test("Slack renders as a message in its channel", () => {
   const stage = createPostCard(doc, unit("dtc-slack", "Hi everyone"), {});
-  assert.match(stage.textContent, /# announcements/);
+  assert.match(stage.textContent, /channel not set/);
   assert.match(stage.textContent, /Alexey Grigorev15:00Hi everyone/);
 });
 

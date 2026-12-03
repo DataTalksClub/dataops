@@ -48,6 +48,75 @@
   color: var(--dk-warning-text);
 }
 
+/* A Slack channel or email audience the post still needs. */
+.promo-chat__room.is-missing,
+.promo-mail__to.is-missing {
+  color: var(--dk-warning-text);
+}
+
+/* The generic card for long-form pieces: a calm document, not a replica. */
+.promo-doc {
+  padding: var(--dk-space-5) var(--dk-space-6);
+  border-radius: var(--dk-radius-md);
+  font-size: var(--dk-text-body);
+  line-height: 1.6;
+}
+
+.promo-doc__title {
+  margin: 0 0 var(--dk-space-4);
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-xl);
+  font-weight: var(--dk-weight-semibold);
+  line-height: 1.3;
+}
+
+.promo-doc__body.promo-post__text {
+  white-space: normal;
+}
+
+.promo-doc__body p {
+  margin: 0 0 var(--dk-space-3);
+  white-space: pre-line;
+}
+
+.promo-doc__body h3,
+.promo-doc__body h4,
+.promo-doc__body h5,
+.promo-doc__body h6 {
+  margin: var(--dk-space-5) 0 var(--dk-space-2);
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-lg);
+  font-weight: var(--dk-weight-semibold);
+}
+
+.promo-doc__body ul,
+.promo-doc__body ol {
+  margin: 0 0 var(--dk-space-3);
+  padding-left: var(--dk-space-5);
+}
+
+.promo-doc__body li + li {
+  margin-top: var(--dk-space-1);
+}
+
+.promo-doc__body code,
+.promo-doc__body pre {
+  border-radius: var(--dk-radius-sm);
+  background: var(--dk-bg-muted);
+  font-family: var(--dk-font-mono);
+  font-size: var(--dk-text-md);
+}
+
+.promo-doc__body pre {
+  margin: 0 0 var(--dk-space-3);
+  padding: var(--dk-space-3);
+  white-space: pre-wrap;
+}
+
+.promo-doc .promo-composer__text {
+  min-height: 320px;
+}
+
 /* Markdown the platform shows as typed; list markers only get an underline. */
 .promo-post__md {
   border-radius: 2px;
@@ -462,7 +531,6 @@ svg.promo-x__check {
   font-weight: var(--dk-weight-bold);
 }
 
-.promo-mail__address,
 .promo-mail__to {
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);

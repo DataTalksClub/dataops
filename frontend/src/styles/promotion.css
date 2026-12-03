@@ -154,6 +154,35 @@ body[data-workspace-view="promotion"] .document-list {
   color: var(--dk-warning-text);
 }
 
+.promo-desk__what {
+  margin: 0 0 var(--dk-space-2) calc(32px + var(--dk-space-3));
+  overflow: hidden;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.promo-queue__acct.promo-post__avatar,
+.promo-desk__acct.promo-post__avatar {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+}
+
+.promo-desk__acct.promo-post__avatar {
+  margin-right: var(--dk-space-2);
+}
+
+.promo-queue__mailkind {
+  font-weight: var(--dk-weight-medium);
+}
+
+.promo-desk__missing {
+  color: var(--dk-warning-text);
+}
+
 .promo-queue__pos {
   color: var(--dk-text-muted);
   font-family: var(--dk-font-mono);
@@ -582,6 +611,10 @@ body[data-workspace-view="promotion"] .document-list {
 
   .promo-queue__header .dk-page-header__actions {
     display: none;
+  }
+
+  .promo-desk__what {
+    margin-left: 0;
   }
 
   .promo-vrail {

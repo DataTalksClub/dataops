@@ -18,7 +18,7 @@
 // X reject, J/K next/previous, 1/2 platform, D diff, Z undo, Esc closes,
 // C comments on the text selected in the card (promotion-comments.js).
 import { SPLIT_BACK_ICON } from "./split-back-icon.js";
-import { platformLogo, platformsFor, splitSocialBody } from "./promotion-preview.js";
+import { accountLabel, avatarFor, mailShortLabel, platformLogo, platformsFor, splitSocialBody } from "./promotion-preview.js";
 import { createTypefullySync } from "./promotion-typefully-sync.js";
 import { createQuoteButton } from "./promotion-comments.js";
 import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
@@ -552,8 +552,13 @@ export function createPromotionSurface(context) {
         const meta = el(documentRef, "span", "dk-split__meta promo-queue__meta");
         const marks = el(documentRef, "span", "promo-queue__plat");
         const platforms = platformsFor(unit);
-        marks.title = platforms.map(([, label]) => label).join(" + ");
-        for (const [kind] of platforms) marks.append(platformLogo(documentRef, kind, { small: true }));
+        marks.title = `${platforms.map(([, label]) => label).join(" + ")} · ${accountLabel(unit)}`;
+        // Which account: Alexey's photo or the DTC logo.
+        marks.append(avatarFor(documentRef, unit, "promo-queue__acct"));
+        // Emails say which one they are ("Maven", "AISHL", "Newsletter", "Email"), not a bare envelope.
+        const mail = platforms[0][0] === "mail" ? mailShortLabel(unit) : null;
+        if (mail) marks.append(el(documentRef, "span", "promo-queue__mailkind", mail));
+        else for (const [kind] of platforms) marks.append(platformLogo(documentRef, kind, { small: true }));
         const camp = campaignOf(occasion);
         meta.append(
           marks,

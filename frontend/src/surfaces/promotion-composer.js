@@ -13,16 +13,18 @@
 import {
   LINKEDIN_LIMIT,
   X_LIMIT,
-  channelKind,
+  contentFormat,
   postSections,
   postStage,
   renderChat,
   renderLinkedIn,
   renderMail,
   splitMailSubject,
+  unitKind,
   xCharacterCount,
   xTweetFrame,
 } from "./promotion-preview.js";
+import { renderDocument } from "./promotion-document.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 /** Circumference of the ring's r=8.5 circle. */
@@ -31,12 +33,12 @@ const RING_LENGTH = 53.4;
 /** The editable state of a post: LinkedIn (or the whole body) and X's posts. */
 export function createDraft(unit, version) {
   const body = String(version?.body ?? unit?.body ?? "");
-  const kind = channelKind(unit?.channel);
+  const kind = unitKind(unit);
   if (kind === "mail") {
     const { subject, rest } = splitMailSubject(body);
     return { li: rest, x: [], subject };
   }
-  if (kind === "chat") return { li: body, x: [] };
+  if (kind === "chat" || kind === "doc") return { li: body, x: [] };
   const sections = postSections(body);
   return { li: sections.li, x: sections.x.slice() };
 }
@@ -47,7 +49,7 @@ export function createDraft(unit, version) {
  * sections, as Mira writes them.
  */
 export function composeBody(unit, draft) {
-  const kind = channelKind(unit?.channel);
+  const kind = unitKind(unit);
   const li = String(draft?.li ?? "");
   const tweets = (draft?.x || []).map((tweet) => String(tweet).trim()).filter(Boolean);
   const xSections = () =>
@@ -177,8 +179,8 @@ export function createEditor(documentRef, unit, { platform, draft, onSubmit, onC
     };
     paint();
   } else {
-    const label = platform === "li" ? "LinkedIn post text" : platform === "mail" ? "Email text" : "Message text";
-    const placeholder = platform === "li" ? "What do you want to talk about?" : "Write the message";
+    const label = { li: "LinkedIn post text", mail: "Email text", doc: "Article text" }[platform] || "Message text";
+    const placeholder = platform === "li" ? "What do you want to talk about?" : platform === "doc" ? "Write the article" : "Write the message";
     const field = textarea(draft.li, label, placeholder);
     if (platform === "li") {
       const react = el(documentRef, "div", "promo-li__react");
@@ -199,9 +201,11 @@ export function createEditor(documentRef, unit, { platform, draft, onSubmit, onC
       field.addEventListener("input", () => {
         draft.li = field.value;
       });
-      replica = platform === "mail"
-        ? renderMail(documentRef, unit, composeBody(unit, draft), { textNode: field })
-        : renderChat(documentRef, unit, draft.li, { textNode: field });
+      if (platform === "mail") replica = renderMail(documentRef, unit, composeBody(unit, draft), { textNode: field });
+      else if (platform === "doc") {
+        const format = contentFormat(unit);
+        replica = renderDocument(documentRef, { title: format?.title || unit?.title, label: format?.label, textNode: field });
+      } else replica = renderChat(documentRef, unit, draft.li, { textNode: field });
     }
     schedule(() => fit(field));
   }

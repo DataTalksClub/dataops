@@ -43,7 +43,7 @@
  * current body.
  */
 import { createVersionDiff } from "./promotion-diff.js";
-import { countIssues, createPostCard, foldsAt, platformLogo, platformsFor, postSections } from "./promotion-preview.js";
+import { avatarFor, countIssues, createPostCard, describeUnit, foldsAt, platformLogo, platformsFor, postSections } from "./promotion-preview.js";
 import { detectMarkdown } from "./promotion-markdown.js";
 import { createDraft, createEditor } from "./promotion-composer.js";
 import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-comments.js";
@@ -153,6 +153,15 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
 
   const body = el(documentRef, "div", "promo-desk");
   body.dataset.unitId = unit.id;
+  // What it is and where it goes, one quiet line above the card:
+  // "Post on LinkedIn + X · Alexey", "LinkedIn article · Alexey", "Slack · channel not set".
+  const what = el(documentRef, "p", "promo-desk__what");
+  what.append(avatarFor(documentRef, unit, "promo-desk__acct"));
+  describeUnit(unit).forEach((part, at) => {
+    if (at) what.append(" · ");
+    what.append(part.warn ? el(documentRef, "span", "promo-desk__missing", part.text) : part.text);
+  });
+  body.append(what);
   const state = needsReview(unit) ? null : stateText(unit);
   if (state) {
     const line = el(documentRef, "p", "promo-desk__state");

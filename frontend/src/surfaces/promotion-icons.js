@@ -169,4 +169,13 @@ export const LOGOS = {
       "stroke-linecap": "round",
     }],
   ],
+  doc: [
+    ["path", {
+      d: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "1.8",
+      "stroke-linejoin": "round",
+    }],
+  ],
 };

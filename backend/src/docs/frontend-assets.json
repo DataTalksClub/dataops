@@ -227,6 +227,7 @@
     "src/surfaces/promotion-comments.js",
     "src/surfaces/promotion-composer.js",
     "src/surfaces/promotion-diff.js",
+    "src/surfaces/promotion-document.js",
     "src/surfaces/promotion-icons.js",
     "src/surfaces/promotion-markdown.js",
     "src/surfaces/promotion-preview.js",
