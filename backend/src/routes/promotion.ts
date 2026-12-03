@@ -2,6 +2,8 @@
  * Promotion plan API (docs/promotion-plan.md).
  *
  *   GET    /api/promotion/plan?from&to           occasions, units, coverage gaps
+ *   GET    /api/promotion/campaigns?scope=current|archive&page&pageSize   campaigns, paginated
+ *   GET    /api/promotion/campaigns/{key}        one campaign, whatever its date
  *   GET    /api/promotion/queue                  approved units not yet scheduled
  *   GET    /api/promotion/requests               changes-requested units, oldest request first
  *   GET    /api/promotion/channels               channel vocabulary
@@ -64,7 +66,14 @@ import {
   type PromoOccasion,
   type PromoUnit,
 } from '../promotion/model';
-import { buildPlan, occasionDate } from '../promotion/plan';
+import {
+  CAMPAIGN_MAX_PAGE_SIZE,
+  CAMPAIGN_PAGE_SIZE,
+  buildCampaign,
+  buildCampaigns,
+  buildPlan,
+  occasionDate,
+} from '../promotion/plan';
 import {
   TYPEFULLY_SOCIAL_SETS,
   managedTypefully,
@@ -112,6 +121,13 @@ function versionOf(value: unknown): number {
   const version = Number(value);
   if (!Number.isInteger(version) || version < 1) throw new PromotionError(400, 'version_required', 'version is required');
   return version;
+}
+
+function positiveInt(value: string | undefined, field: string, fallback: number): number {
+  if (value === undefined || value === '') return fallback;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1) throw new PromotionError(400, 'invalid_query', `${field} must be a positive whole number`);
+  return number;
 }
 
 async function requireUnit(client: DynamoDBDocumentClient, id: string, version?: unknown): Promise<PromoUnit> {
@@ -495,6 +511,22 @@ async function route(
     const to = query.to ? requireDate(query.to, 'to') : undefined;
     const plan = await buildPlan(client, { from, to });
     return json(200, { ...plan, viewer: { owner: isPromotionOwner(actor, event) } });
+  }
+  if (rest === '/campaigns' && method === 'GET') {
+    const scope = query.scope === undefined ? 'current' : query.scope;
+    if (scope !== 'current' && scope !== 'archive') throw new PromotionError(400, 'invalid_scope', 'scope must be current or archive');
+    const page = positiveInt(query.page, 'page', 1);
+    const pageSize = Math.min(positiveInt(query.pageSize, 'pageSize', CAMPAIGN_PAGE_SIZE), CAMPAIGN_MAX_PAGE_SIZE);
+    const result = await buildCampaigns(client, { scope, page, pageSize });
+    return json(200, { ...result, viewer: { owner: isPromotionOwner(actor, event) } });
+  }
+  const campaignMatch = /^\/campaigns\/([^/]+)$/.exec(rest);
+  if (campaignMatch && method === 'GET') {
+    const key = decodeURIComponent(campaignMatch[1]);
+    if (!isOccasionKey(key)) throw new PromotionError(400, 'invalid_occasion', 'Campaign key must be card:<id>, podcast-episode:<id> or standalone:<id>');
+    const campaign = await buildCampaign(client, key);
+    if (!campaign) throw notFound(`Campaign ${key}`);
+    return json(200, { campaign, viewer: { owner: isPromotionOwner(actor, event) } });
   }
   if (rest === '/channels' && method === 'GET') return json(200, { channels: PROMO_CHANNELS });
   if (rest === '/comments' && method === 'GET') {

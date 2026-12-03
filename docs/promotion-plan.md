@@ -356,6 +356,8 @@ writes). Approve, reject and request changes also need an owner (rule 3).
 | Method and path | Purpose |
 |---|---|
 | `GET /api/promotion/plan?from&to` | Occasions in the window with units, coverage gaps, counts by status |
+| `GET /api/promotion/campaigns?scope=current\|archive&page=1&pageSize=20` | `{campaigns, total, page, pageSize, counts: {current, archive}}`. A campaign is a dated occasion that is promoted or has posts, with its units, `playbook`, `coverage` and `summary: {posts, toReview, blocked}`. `current` (dated today or later) is ordered by `coverage.dueInDays`, then date; `archive` newest first. `pageSize` is at most 100 |
+| `GET /api/promotion/campaigns/{key}` | `{campaign}`: one campaign by occasion key, whatever its date |
 | `GET /api/promotion/queue` | Approved, unblocked units waiting to be scheduled |
 | `GET /api/promotion/requests` | `{units}`: `changes-requested` units, oldest request first |
 | `GET /api/promotion/channels` | The channel vocabulary |

@@ -268,3 +268,82 @@ export async function occasionDate(
   return { exists: Boolean(episode), date: episode?.recordingDate ? String(episode.recordingDate).slice(0, 10) : null };
 }
 
+/** How far back the archive and ahead the current campaigns reach. */
+export const CAMPAIGN_PAST_DAYS = 730;
+export const CAMPAIGN_FUTURE_DAYS = 365;
+export const CAMPAIGN_PAGE_SIZE = 20;
+export const CAMPAIGN_MAX_PAGE_SIZE = 100;
+
+export interface CampaignView extends OccasionView {
+  /** Non-rejected posts, drafts waiting for an owner, and posts waiting on a blocker. */
+  summary: { posts: number; toReview: number; blocked: number };
+}
+
+export interface CampaignPage {
+  campaigns: CampaignView[];
+  total: number;
+  page: number;
+  pageSize: number;
+  counts: { current: number; archive: number };
+}
+
+function campaignOf(occasion: OccasionView): CampaignView {
+  const live = occasion.units.filter((unit) => unit.status !== 'rejected');
+  return {
+    ...occasion,
+    summary: {
+      posts: live.length,
+      toReview: live.filter((unit) => unit.status === 'draft' && !unit.blockedBy).length,
+      blocked: live.filter((unit) => unit.blockedBy && unit.status !== 'published').length,
+    },
+  };
+}
+
+/** A dated occasion that is promoted or has posts: a campaign. */
+const isCampaign = (occasion: OccasionView) =>
+  Boolean(occasion.date) && (occasion.promotion === 'required' || occasion.units.length > 0);
+
+/**
+ * Campaigns, one page at a time. Current campaigns (dated today or later) are
+ * ordered by how soon the next missing playbook post is due, then by date;
+ * the archive (dated before today) newest first.
+ */
+export async function buildCampaigns(
+  client: DynamoDBDocumentClient,
+  options: { scope: 'current' | 'archive'; page: number; pageSize: number; today?: string },
+): Promise<CampaignPage> {
+  const today = options.today || berlinToday();
+  const plan = await buildPlan(client, {
+    from: addDays(today, -CAMPAIGN_PAST_DAYS),
+    to: addDays(today, CAMPAIGN_FUTURE_DAYS),
+    today,
+  });
+  const campaigns = plan.occasions.filter(isCampaign);
+  const current = campaigns
+    .filter((occasion) => occasion.date! >= today)
+    .sort((a, b) =>
+      (a.coverage?.dueInDays ?? Infinity) - (b.coverage?.dueInDays ?? Infinity) ||
+      a.date!.localeCompare(b.date!) || a.title.localeCompare(b.title));
+  const archive = campaigns
+    .filter((occasion) => occasion.date! < today)
+    .sort((a, b) => b.date!.localeCompare(a.date!) || a.title.localeCompare(b.title));
+  const list = options.scope === 'current' ? current : archive;
+  const start = (options.page - 1) * options.pageSize;
+  return {
+    campaigns: list.slice(start, start + options.pageSize).map(campaignOf),
+    total: list.length,
+    page: options.page,
+    pageSize: options.pageSize,
+    counts: { current: current.length, archive: archive.length },
+  };
+}
+
+/** One campaign by occasion key, whatever its date; null when it does not exist. */
+export async function buildCampaign(client: DynamoDBDocumentClient, key: string, today = berlinToday()): Promise<CampaignView | null> {
+  const records = await loadPromotion(client);
+  const { exists, date } = await occasionDate(client, key, records);
+  if (!exists || !date) return null;
+  const plan = await buildPlan(client, { from: date, to: date, today, records });
+  const occasion = plan.occasions.find((item) => item.key === key);
+  return occasion ? campaignOf(occasion) : null;
+}

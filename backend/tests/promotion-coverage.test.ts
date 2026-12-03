@@ -18,7 +18,7 @@ const steps = [
   { key: 'recap-alexey-social', offsetDays: 2, channel: 'alexey-social', title: 'Event recap' },
 ];
 
-describe('Promotion playbook coverage', () => {
+describe('Promotion playbook coverage and campaigns', () => {
   let client: DynamoDBDocumentClient;
 
   async function putCard(id: string, anchorDate: string) {
@@ -114,5 +114,37 @@ describe('Promotion playbook coverage', () => {
     assert.equal(general.playbook.id, 'general-event');
     const named = body.occasions.find((item: { key: string }) => item.key === 'standalone:launch-course');
     assert.equal(named.playbook.id, 'course-event');
+  });
+
+  it('lists current campaigns by the next due playbook post, and pages the archive newest first', async () => {
+    const current = (await call('GET', '/campaigns')).body;
+    assert.deepEqual(current.campaigns.map((item: { key: string }) => item.key), [
+      'card:soon', 'card:later', 'standalone:launch-general', 'standalone:launch-course',
+    ]);
+    assert.deepEqual(current.counts, { current: 4, archive: 1 });
+    assert.equal(current.total, 4);
+    assert.deepEqual(current.campaigns[0].summary, { posts: 2, toReview: 1, blocked: 1 });
+    assert.ok(Array.isArray(current.campaigns[0].units));
+
+    const paged = (await call('GET', '/campaigns', undefined, { scope: 'current', page: '2', pageSize: '1' })).body;
+    assert.deepEqual(paged.campaigns.map((item: { key: string }) => item.key), ['card:later']);
+    assert.equal(paged.page, 2);
+    assert.equal(paged.pageSize, 1);
+
+    const archive = (await call('GET', '/campaigns', undefined, { scope: 'archive' })).body;
+    assert.deepEqual(archive.campaigns.map((item: { key: string }) => item.key), ['card:past']);
+    assert.equal(archive.campaigns[0].coverage.planned, 1);
+    assert.equal(archive.campaigns[0].coverage.missed, 3);
+    assert.equal(archive.campaigns[0].coverage.next, null);
+    assert.equal((await call('GET', '/campaigns', undefined, { scope: 'old' })).status, 400);
+    assert.equal((await call('GET', '/campaigns', undefined, { page: '0' })).status, 400);
+  });
+
+  it('reads one campaign by key, whatever its date', async () => {
+    const past = await call('GET', '/campaigns/card%3Apast');
+    assert.equal(past.status, 200);
+    assert.equal(past.body.campaign.key, 'card:past');
+    assert.equal(past.body.campaign.units.length, 1);
+    assert.equal((await call('GET', '/campaigns/card%3Anope')).status, 404);
   });
 });
