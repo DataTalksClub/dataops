@@ -642,15 +642,18 @@ export async function typefullySync(args, io) {
   for (const item of result.skipped || []) io.print(`Skipped draft ${item.draftId}: unit ${item.unitId} changed during sync; run again.`);
   if (result.missing?.length) io.print(`${result.missing.length} linked draft${result.missing.length === 1 ? " is" : "s are"} gone from Typefully.`);
   const picked = [];
-  if (review.length) io.print("\nTo review:");
-  for (const [index, draft] of review.entries()) {
-    io.print(`\n${index + 1} of ${review.length}  ${draftLine(draft)}`);
-    const choices = [draft.unitId, ...(draft.alternatives || []).map((item) => item.unitId)].filter(Boolean);
+  // Drafts with a guess are asked one at a time; the rest (no likely post, or a
+  // leftover copy of a linked post) are one question.
+  const guessed = review.filter((draft) => draft.unitId);
+  const rest = review.filter((draft) => !draft.unitId);
+  if (guessed.length) io.print("\nTo review:");
+  for (const [index, draft] of guessed.entries()) {
+    io.print(`\n${index + 1} of ${guessed.length}  ${draftLine(draft)}`);
+    const choices = [draft.unitId, ...(draft.alternatives || []).map((item) => item.unitId)];
     const scores = [draft.score, ...(draft.alternatives || []).map((item) => item.score)];
     choices.forEach((unitId, i) => io.print(`  ${i + 1}) ${syncUnitLine(units.get(unitId), scores[i])}`));
-    if (!choices.length) io.print("  No likely post in DataOps.");
     if (args.pick === true) {
-      const answer = String(await askLine(io, `${choices.length ? `Same post: 1-${choices.length}, ` : ""}i = not in DataOps (ignore), Enter = skip: `)).trim().toLowerCase();
+      const answer = String(await askLine(io, `Same post: 1-${choices.length}, i = not in DataOps (ignore), Enter = skip: `)).trim().toLowerCase();
       if (answer === "i") {
         await api.put(ignoredPath(draft));
         io.print(`Ignored draft ${draft.draftId}.`);
@@ -658,8 +661,25 @@ export async function typefullySync(args, io) {
         picked.push(await linkPick(api, io, { draftId: draft.draftId, unitId: choices[Number(answer) - 1], socialSetId: draft.socialSetId }, false));
       }
     } else {
-      if (choices.length) io.print(`  link:   dataops promotion typefully-sync --link ${draft.draftId}:${choices[0]}`);
+      io.print(`  link:   dataops promotion typefully-sync --link ${draft.draftId}:${choices[0]}`);
       io.print(`  ignore: dataops promotion typefully-sync --ignore ${draft.socialSetId}:${draft.draftId}`);
+    }
+  }
+  if (rest.length) {
+    io.print(`\n${rest.length} draft${rest.length === 1 ? " has" : "s have"} no matching post here:`);
+    for (const draft of rest) {
+      const twin = draft.duplicateOf ? units.get(draft.duplicateOf) : null;
+      io.print(`  ${draftLine(draft)}${twin ? ` · leftover copy of "${twin.title}"` : ""}`);
+    }
+    const all = rest.map((draft) => `${draft.socialSetId}:${draft.draftId}`).join(",");
+    if (args.pick === true) {
+      const answer = String(await askLine(io, `Ignore all ${rest.length} (not in DataOps)? y/N: `)).trim().toLowerCase();
+      if (answer === "y" || answer === "yes") {
+        for (const draft of rest) await api.put(ignoredPath(draft));
+        io.print(`Ignored ${rest.length} draft${rest.length === 1 ? "" : "s"}.`);
+      }
+    } else {
+      io.print(`  ignore all: dataops promotion typefully-sync --ignore ${all}`);
     }
   }
   return args.pick === true ? { ...result, picked } : result;

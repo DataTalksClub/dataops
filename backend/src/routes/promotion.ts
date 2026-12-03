@@ -315,7 +315,7 @@ async function syncTypefullyDrafts(
     }
   }
 
-  const referenced = new Set(drafts.flatMap((draft) => [draft.unitId, ...draft.alternatives.map((item) => item.unitId)]).filter(Boolean));
+  const referenced = new Set(drafts.flatMap((draft) => [draft.unitId, draft.duplicateOf, ...draft.alternatives.map((item) => item.unitId)]).filter(Boolean));
   const pool = new Set(socialSetIds.flatMap((setId) => linkableUnits(records.units, setId).map((unit) => unit.id)));
   const units = records.units
     .filter((unit) => referenced.has(unit.id) || pool.has(unit.id))

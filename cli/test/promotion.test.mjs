@@ -334,19 +334,19 @@ test("promotion typefully-sync links confident pairs, lists the rest one at a ti
   const text = output.join("\n");
   assert.match(text, /linked 1 draft automatically · 42 already linked · 2 to review · 3 ignored/);
   assert.match(text, /41 → u-1 {2}alexey-x {2}2026-11-16 {2}Clear · Evals in CI {2}\(97% same\)/);
-  assert.match(text, /1 of 2 {2}\[188312\] draft 42/);
+  assert.match(text, /1 of 1 {2}\[188312\] draft 42/);
   assert.match(text, /2\) u-8 /);
   assert.match(text, /dataops promotion typefully-sync --link 42:u-7/);
-  assert.match(text, /No likely post in DataOps/);
-  assert.match(text, /dataops promotion typefully-sync --ignore 188312:43/);
+  assert.match(text, /1 draft has no matching post here:\n  \[188312\] draft 43/);
+  assert.match(text, /ignore all: dataops promotion typefully-sync --ignore 188312:43/);
 
   const dry = await promotion.typefullySync({ _: [], dryRun: true, set: "188312", json: true }, io);
   assert.equal(dry.applied, false);
   assert.equal(calls[1].method, "GET");
   assert.deepEqual(calls[1].query, { set: "188312" });
 
-  // --pick: "2" links the alternative, "i" ignores the orphan.
-  const answers = ["2", "i"];
+  // --pick: "2" links the alternative, "y" ignores every draft with no matching post.
+  const answers = ["2", "y"];
   const picked = await promotion.typefullySync({ _: [], pick: true }, { print() {}, ask: async () => answers.shift() });
   assert.equal(picked.picked.length, 1);
   assert.deepEqual(calls[3].body, { draftId: "42", unitId: "u-8", socialSetId: "188312" });

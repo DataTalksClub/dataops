@@ -961,11 +961,17 @@ describe('Promotion plan', () => {
     assert.equal((await call('PUT', '/typefully/ignored/188312/4004', undefined, undefined, { 'x-user-id': 'mira' }, openTypefully)).status, 403);
     assert.deepEqual((await call('PUT', '/typefully/ignored/188312/4004', undefined, undefined, undefined, openTypefully)).body, { socialSetId: '188312', draftId: '4004', ignored: true });
     assert.equal((await call('PUT', '/typefully/ignored/999/4004', undefined, undefined, undefined, openTypefully)).body.code, 'invalid_social_set');
+    // A second copy of an already-linked post is a leftover: no guess, flagged as a duplicate.
+    drafts[182343].push(draft(4006, { linkedin: [clearCopy] }));
     const rerun = await call('POST', '/typefully/sync', {}, undefined, undefined, openTypefully);
+    assert.deepEqual(
+      { state: byId(rerun.body, '4006').state, unitId: byId(rerun.body, '4006').unitId, duplicateOf: (byId(rerun.body, '4006') as Draft & { duplicateOf?: string }).duplicateOf },
+      { state: 'review', unitId: null, duplicateOf: clear.id },
+    );
     assert.equal(byId(rerun.body, '4001').state, 'linked');
     assert.equal(byId(rerun.body, '4002').state, 'linked');
     assert.equal(byId(rerun.body, '4004').state, 'ignored');
-    assert.deepEqual({ ...rerun.body.counts, missing: 0 }, { autoLinked: 0, alreadyLinked: 2, toReview: 2, ignored: 1, missing: 0 });
+    assert.deepEqual({ ...rerun.body.counts, missing: 0 }, { autoLinked: 0, alreadyLinked: 2, toReview: 3, ignored: 1, missing: 0 });
     await call('DELETE', '/typefully/ignored/188312/4004', undefined, undefined, undefined, openTypefully);
     assert.equal(byId((await call('GET', '/typefully/sync', undefined, undefined, undefined, openTypefully)).body, '4004').state, 'review');
     assert.deepEqual(writes, [], 'sync, link and ignore never write to Typefully');

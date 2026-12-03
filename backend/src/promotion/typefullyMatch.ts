@@ -7,17 +7,24 @@
  * draft has enabled, the normalized post text is nearly the same (word-trigram
  * Dice >= AUTO_LINK_SCORE), no other unit comes close (margin), the pair is
  * mutual (the unit's best draft is this draft), and a scheduled draft is within
- * AUTO_LINK_DAYS of the unit's planned date. The thresholds were tuned on the
- * production drafts: the already-linked pairs are the ground truth.
+ * AUTO_LINK_DAYS of the unit's planned date, and no post already linked to
+ * another draft has the same copy (that draft is then a leftover copy:
+ * duplicateOf).
+ *
+ * Tuned on the production drafts (Dec 2026): a reworded post that is the same
+ * slot scores 0.3 to 0.7, while two different posts cut from one template (two
+ * Lightning Lesson announcements) reach 0.38 with each other, so auto-linking
+ * starts at 0.5 with a 0.15 margin. Unrelated posts of one campaign stay under
+ * 0.2, so a guess below SUGGEST_SCORE is not shown at all.
  */
 import type { PromoChannel, PromoUnit } from './model';
 import { typefullyTarget, type TypefullyDraftRecord } from './typefully';
 
-export const AUTO_LINK_SCORE = 0.9;
-export const AUTO_LINK_MARGIN = 0.2;
+export const AUTO_LINK_SCORE = 0.5;
+export const AUTO_LINK_MARGIN = 0.15;
 export const AUTO_LINK_DAYS = 3;
 /** Below this a unit is not worth showing as the best guess. */
-export const SUGGEST_SCORE = 0.08;
+export const SUGGEST_SCORE = 0.2;
 
 export interface TypefullyIgnored {
   socialSetId: string;
@@ -46,6 +53,8 @@ export interface SyncDraftMatch extends SyncDraft {
   score: number | null;
   /** Other likely units for a review draft, best first (never includes unitId). */
   alternatives: Array<{ unitId: string; score: number }>;
+  /** A review draft with the same copy as a post already linked to another draft: a leftover copy. */
+  duplicateOf?: string;
 }
 
 const berlinDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -101,12 +110,17 @@ export function bodyVariants(body: string): { all: string; byPlatform: Record<st
   return { all: all.join('\n').trim(), byPlatform: out };
 }
 
-/** Lowercase words and URLs; punctuation, emoji, thread counters ("2/4") and case do not count. */
+/**
+ * Lowercase words and URLs; punctuation, emoji, thread counters ("2/4"), URL
+ * query strings (utm tags) and bracketed placeholders ("[REAL NUMBER]",
+ * "[CONFIRM: date]") do not count.
+ */
 export function matchWords(text: string): string[] {
   return String(text || '')
     .normalize('NFKC')
     .toLowerCase()
-    .replace(/https?:\/\/(?:www\.)?([^\s)>\]]+)/g, (_, rest: string) => ` url:${rest.replace(/[.,;:!?/]+$/, '')} `)
+    .replace(/https?:\/\/(?:www\.)?([^\s)>\]?#]+)[^\s)>\]]*/g, (_, rest: string) => ` url:${rest.replace(/[.,;:!?/]+$/, '')} `)
+    .replace(/\[[^[\]\n]{1,200}\]/g, ' ')
     .replace(/(^|\n)\s*\d+\s*\/\s*\d+\s*(?=\n|$)/g, ' ')
     .match(/url:\S+|[\p{L}\p{N}]+/gu) || [];
 }
@@ -196,10 +210,15 @@ export function matchTypefullyDrafts(
   units: PromoUnit[],
   draftsBySet: Array<{ socialSetId: string; drafts: SyncDraft[] }>,
   ignored: Set<string>,
+  { score: minScore = AUTO_LINK_SCORE, margin = AUTO_LINK_MARGIN, days = AUTO_LINK_DAYS } = {},
 ): SyncDraftMatch[] {
   const out: SyncDraftMatch[] = [];
   for (const { socialSetId, drafts } of draftsBySet) {
     const pool = linkableUnits(units, socialSetId).map(prepareUnit);
+    // Posts already linked can take no draft, but one that matches as well blocks an auto-link.
+    const linkedPool = units
+      .filter((unit) => typefullyTarget(unit.channel)?.[0] === socialSetId && unit.status !== 'rejected' && unit.typefully?.draftId)
+      .map(prepareUnit);
     const open: SyncDraft[] = [];
     for (const draft of drafts) {
       const holder = units.find((unit) => unit.typefully?.draftId === draft.draftId);
@@ -221,18 +240,27 @@ export function matchTypefullyDrafts(
     });
     const confident = open.map((draft, index) => {
       const [first, second] = scores[index];
-      return Boolean(first && first.score >= AUTO_LINK_SCORE &&
-        first.score - (second?.score || 0) >= AUTO_LINK_MARGIN &&
+      return Boolean(first && first.score >= minScore &&
+        first.score - (second?.score || 0) >= margin &&
+        linkedPool.every((prepared) => first.score - similarity(draft, prepared) >= margin) &&
         bestDraftFor.get(first.unit.id)?.index === index &&
         // No other open draft is nearly as good a match for this unit.
-        !open.some((_, other) => other !== index && (scores[other].find((item) => item.unit.id === first.unit.id)?.score || 0) > first.score - AUTO_LINK_MARGIN) &&
-        datesFit(draft, first.unit));
+        !open.some((_, other) => other !== index && (scores[other].find((item) => item.unit.id === first.unit.id)?.score || 0) > first.score - margin) &&
+        datesFit(draft, first.unit, days));
     });
     const taken = new Set(open.flatMap((_, index) => (confident[index] ? [scores[index][0].unit.id] : [])));
     open.forEach((draft, index) => {
       if (confident[index]) {
         const { unit, score } = scores[index][0];
         out.push({ ...draft, state: 'auto', unitId: unit.id, score, alternatives: [] });
+        return;
+      }
+      const twin = linkedPool
+        .map((prepared) => ({ unit: prepared.unit, score: similarity(draft, prepared) }))
+        .filter((item) => item.score >= minScore)
+        .sort((a, b) => b.score - a.score)[0];
+      if (twin) {
+        out.push({ ...draft, state: 'review', unitId: null, score: null, alternatives: [], duplicateOf: twin.unit.id });
         return;
       }
       // Guesses: the exact-copy score, or half the loose word overlap when the copy was reworded.
