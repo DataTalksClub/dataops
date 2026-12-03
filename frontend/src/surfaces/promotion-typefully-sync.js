@@ -33,6 +33,8 @@ function firstLine(body) {
   return (sections.li || sections.x[0] || "").split("\n").map((line) => line.trim()).find(Boolean) || "";
 }
 
+const campaignOf = (unit) => (unit.occasionTitle && unit.occasionTitle !== unit.occasionKey ? unit.occasionTitle : "No campaign");
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 const berlinClock = new Intl.DateTimeFormat("sv-SE", {
@@ -443,7 +445,12 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       const empty = el(documentRef, "div", "dk-empty dk-empty--compact promo-tfs-none");
       empty.append(
         el(documentRef, "p", "dk-empty__title", "A leftover copy"),
-        el(documentRef, "p", "dk-empty__desc", `It has the same text as “${twin.title}” (${whenText(twin.plannedDate, twin.plannedTime)}), which another Typefully draft is already linked to.`),
+        el(
+          documentRef,
+          "p",
+          "dk-empty__desc",
+          `It has the same text as “${twin.title}” (${whenText(twin.plannedDate, twin.plannedTime)}), which another Typefully draft is already linked to.`,
+        ),
       );
       side.append(empty);
       return side;
@@ -458,7 +465,7 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       side.append(empty);
       return side;
     }
-    head.append(el(documentRef, "span", "promo-tfs-side__meta", unit.occasionTitle && unit.occasionTitle !== unit.occasionKey ? unit.occasionTitle : "No campaign"));
+    head.append(el(documentRef, "span", "promo-tfs-side__meta", campaignOf(unit)));
     const meta = el(documentRef, "div", "promo-tfs-side__row");
     const when = el(documentRef, "span", "dk-mono promo-tfs-when", whenText(unit.plannedDate, unit.plannedTime));
     const schedule = berlinSchedule(draft.scheduledAt);
@@ -511,7 +518,7 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
         const opening = firstLine(unit.body);
         text.append(
           el(documentRef, "span", "promo-tfs-option__title", opening || unit.title),
-          el(documentRef, "span", "promo-tfs-option__meta", opening ? unit.title : unit.occasionTitle && unit.occasionTitle !== unit.occasionKey ? unit.occasionTitle : "No campaign"),
+          el(documentRef, "span", "promo-tfs-option__meta", opening ? unit.title : campaignOf(unit)),
         );
         row.append(marks(platformsFor(unit).map(([kind]) => kind)), text, el(documentRef, "span", "dk-mono promo-tfs-option__when", whenText(unit.plannedDate, unit.plannedTime)));
         row.addEventListener("click", () => void link(draft, unit.unitId));
@@ -571,7 +578,12 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     group.setAttribute("aria-label", "Drafts with no matching post");
     group.append(
       el(documentRef, "h3", "promo-tfs-group__title", `${entry.drafts.length} drafts have no matching post here`),
-      el(documentRef, "p", "promo-tfs-group__desc", "No post in DataOps has similar text. Usually these are old ideas or posts written straight in Typefully. Ignore them once and sync stops asking."),
+      el(
+        documentRef,
+        "p",
+        "promo-tfs-group__desc",
+        "No post in DataOps has similar text. Usually these are old ideas or posts written straight in Typefully. Ignore them once and sync stops asking.",
+      ),
     );
     const list = el(documentRef, "ul", "promo-tfs-group__list");
     for (const draft of entry.drafts) {
@@ -641,7 +653,8 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     const foot = el(documentRef, "div", "dk-dialog__foot promo-tfs__foot");
     const draft = result ? current() : null;
     if (lastIgnored && !error && result) {
-      const undo = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm promo-tfs-undo", lastIgnored.bulk ? `Undo ignore (${lastIgnored.drafts.length})` : "Undo ignore");
+      const label = lastIgnored.bulk ? `Undo ignore (${lastIgnored.drafts.length})` : "Undo ignore";
+      const undo = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm promo-tfs-undo", label);
       undo.type = "button";
       undo.addEventListener("click", () => void undoIgnore());
       foot.append(undo);
