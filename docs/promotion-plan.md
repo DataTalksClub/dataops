@@ -154,9 +154,27 @@ interface PromoUnit {
   notes?: string;              // working notes for the executor, never part of the approved copy
   blockedBy?: string;          // who or what the unit waits on; keeps it out of the queue, never hides Approve (rule 10)
   copiedFrom?: string;         // unit id this unit was copied from
+  versions: {                  // copy history, oldest first; the last is the current body
+    n: number;                 // 1, 2, 3, ...
+    kind: 'draft' | 'rewrite' | 'edit' | 'restore';
+    at: string; by: string;
+    body: string;
+    note?: string;             // rewrite: the change request it answers
+    from?: number;             // restore: the version copied back
+  }[];
   version: number; createdAt: string; updatedAt: string; createdBy: string; updatedBy: string;
 }
 ```
+
+A unit's `versions` gain an entry whenever its body changes: `draft` on
+create, `rewrite` when the copy changes while changes are requested (Mira's
+`revise`, with the request as `note`), `edit` for any other body change, and
+`restore` from `POST /api/promotion/units/{id}/restore {n}`, which copies
+version `n` back as a new version through the same rules as a PATCH (an
+approval is withdrawn, a Typefully-managed draft follows the copy). A title or
+date change adds no version. A unit stored before history was kept is served
+with one version, its current body (two when a revised change request holds
+the earlier copy), and the reconstructed history is stored on its next write.
 
 Channels are a closed vocabulary, so coverage can be counted per channel and
 typos cannot create phantom channels:
@@ -322,6 +340,7 @@ writes). Approve, reject and request changes also need an owner (rule 3).
 | `POST /api/promotion/units` | Create a unit |
 | `GET /api/promotion/units/{id}` | One unit |
 | `PATCH /api/promotion/units/{id}` | Update fields (`version` required) |
+| `POST /api/promotion/units/{id}/restore` | `{n, version?}`: make version `n` the current copy again, as a new `restore` version |
 | `DELETE /api/promotion/units/{id}?version` | Delete a unit |
 | `POST /api/promotion/units/{id}/approve` | Owner: approve (`{version, note?}`) |
 | `POST /api/promotion/units/{id}/reject` | Owner: reject (`{version, note?}`) |

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
  */
 import { DeleteCommand, PutCommand, QueryCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_MARKETING } from '../db/tableNames';
-import { PromotionError, type PromoOccasion, type PromoPlaybook, type PromoTypefully, type PromoUnit } from './model';
+import { PromotionError, unitVersions, type PromoOccasion, type PromoPlaybook, type PromoTypefully, type PromoUnit } from './model';
 
 const PK = 'PROMO';
 const unitSk = (id: string) => `UNIT#${id}`;
@@ -24,6 +24,12 @@ function clean<T>(item: Record<string, unknown>): T {
   return rest as T;
 }
 
+/** A unit as the API serves it: always with its copy history. */
+function cleanUnit(item: Record<string, unknown>): PromoUnit {
+  const unit = clean<PromoUnit>(item);
+  return { ...unit, versions: unitVersions(unit) };
+}
+
 export async function loadPromotion(client: DynamoDBDocumentClient): Promise<PromotionRecords> {
   const records: PromotionRecords = { units: [], occasions: [], playbooks: [] };
   let cursor: Record<string, unknown> | undefined;
@@ -39,7 +45,7 @@ export async function loadPromotion(client: DynamoDBDocumentClient): Promise<Pro
     );
     for (const item of page.Items || []) {
       const sk = String(item.SK);
-      if (sk.startsWith('UNIT#')) records.units.push(clean(item));
+      if (sk.startsWith('UNIT#')) records.units.push(cleanUnit(item));
       else if (sk.startsWith('OCCASION#')) records.occasions.push(clean(item));
       else if (sk.startsWith('PLAYBOOK#')) records.playbooks.push(clean(item));
     }
@@ -48,7 +54,7 @@ export async function loadPromotion(client: DynamoDBDocumentClient): Promise<Pro
   return records;
 }
 
-async function getItem<T>(client: DynamoDBDocumentClient, sk: string): Promise<T | null> {
+async function getItem<T>(client: DynamoDBDocumentClient, sk: string, read = clean<T>): Promise<T | null> {
   const page = await client.send(
     new QueryCommand({
       TableName: TABLE_MARKETING,
@@ -58,10 +64,10 @@ async function getItem<T>(client: DynamoDBDocumentClient, sk: string): Promise<T
     }),
   );
   const item = page.Items?.[0];
-  return item ? clean<T>(item) : null;
+  return item ? read(item) : null;
 }
 
-export const getUnit = (client: DynamoDBDocumentClient, id: string) => getItem<PromoUnit>(client, unitSk(id));
+export const getUnit = (client: DynamoDBDocumentClient, id: string) => getItem<PromoUnit>(client, unitSk(id), cleanUnit);
 export const getOccasion = (client: DynamoDBDocumentClient, key: string) => getItem<PromoOccasion>(client, occasionSk(key));
 export const getPlaybook = (client: DynamoDBDocumentClient, id: string) => getItem<PromoPlaybook>(client, playbookSk(id));
 

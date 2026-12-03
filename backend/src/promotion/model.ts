@@ -132,6 +132,22 @@ export interface PromoSlopScore {
   stale?: boolean;
 }
 
+/**
+ * One entry of a unit's copy history. `draft` is the first copy, `rewrite` a
+ * revision made against an owner's change request (`note` is the request),
+ * `edit` any other change to the body, and `restore` a copy of version
+ * `from` made current again.
+ */
+export interface PromoUnitVersion {
+  n: number;
+  kind: 'draft' | 'rewrite' | 'edit' | 'restore';
+  at: string;
+  by: string;
+  body: string;
+  note?: string;
+  from?: number;
+}
+
 export interface PromoUnit {
   id: string;
   occasionKey: string;
@@ -161,11 +177,43 @@ export interface PromoUnit {
   blockedBy?: string;
   comments?: PromoComment[];
   copiedFrom?: string;
+  /** Copy history, oldest first; the last entry is the current body. */
+  versions: PromoUnitVersion[];
   version: number;
   createdAt: string;
   updatedAt: string;
   createdBy: string;
   updatedBy: string;
+}
+
+/**
+ * The history of a unit as stored, or for a unit stored before history was
+ * kept, the one version that can be reconstructed: its current body (and the
+ * copy a revised change request was made against, when there is one).
+ */
+export function unitVersions(unit: Omit<PromoUnit, 'versions'> & { versions?: PromoUnitVersion[] }): PromoUnitVersion[] {
+  if (unit.versions?.length) return unit.versions;
+  const body = unit.body || '';
+  const request = unit.changeRequest;
+  const first = { n: 1, kind: 'draft' as const, at: unit.createdAt, by: unit.createdBy };
+  if (request?.revisedAt && (request.previous.body || '') !== body) {
+    return [
+      { ...first, body: request.previous.body || '' },
+      { n: 2, kind: 'rewrite', at: request.revisedAt, by: request.revisedBy || unit.updatedBy, body, note: request.body },
+    ];
+  }
+  return [{ ...first, body }];
+}
+
+/** Append a version when the body changed. */
+function withVersion(
+  previous: PromoUnit,
+  next: PromoUnit,
+  entry: Omit<PromoUnitVersion, 'n' | 'body'>,
+): PromoUnit {
+  const history = unitVersions(previous);
+  if ((next.body || '') === (previous.body || '')) return { ...next, versions: history };
+  return { ...next, versions: [...history, strip({ ...entry, n: history.length + 1, body: next.body || '' })] };
 }
 
 export interface PromoOccasion {
@@ -349,6 +397,7 @@ export function newUnit(id: string, input: UnitDraftInput, actor: Actor, now: st
     status: auto ? 'approved' : 'draft',
     ...(auto ? { approval: { mode: 'auto', by: actor.id || 'system', at: now } } : {}),
     ...(copiedFrom ? { copiedFrom } : {}),
+    versions: [{ n: 1, kind: 'draft', at: now, by: actor.id || 'system', body: input.body || '' }],
     version: 1,
     createdAt: now,
     updatedAt: now,
@@ -364,8 +413,14 @@ const COPY_FIELDS = ['title', 'body'] as const;
  * because Alexey approved that copy; re-timing keeps it. A patch that names a
  * template or copy-bank origin is approved again on its own terms.
  */
-export function patchUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string): PromoUnit {
-  const next: PromoUnit = { ...unit };
+export function patchUnit(
+  unit: PromoUnit,
+  body: Dict,
+  actor: Actor,
+  now: string,
+  restoreFrom?: number,
+): PromoUnit {
+  let next: PromoUnit = { ...unit };
   if (body.channel !== undefined) next.channel = channelOf(body.channel);
   if (body.title !== undefined) {
     const title = text(body.title, 'title', 300);
@@ -411,11 +466,36 @@ export function patchUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string
       delete next.approval;
     }
   }
+  const by = actor.id || 'system';
+  next = withVersion(
+    unit,
+    next,
+    restoreFrom !== undefined
+      ? { kind: 'restore', at: now, by, from: restoreFrom }
+      : unit.status === 'changes-requested'
+        ? { kind: 'rewrite', at: now, by, note: unit.changeRequest?.body }
+        : { kind: 'edit', at: now, by },
+  );
   if (next.slopScore) {
     const stale = next.slopScore.textHash !== copyTextHash(next);
     next.slopScore = strip({ ...next.slopScore, stale });
   }
   return touch(next, actor, now);
+}
+
+/**
+ * Make version `n` the current body again, as a new `restore` version. Goes
+ * through the same rules as any other copy change.
+ */
+export function restoreUnit(unit: PromoUnit, rawN: unknown, actor: Actor, now: string): PromoUnit {
+  const n = Number(rawN);
+  const history = unitVersions(unit);
+  const target = history.find((entry) => entry.n === n);
+  if (!Number.isInteger(n) || !target) throw bad(`n must be a version number from 1 to ${history.length}`, 'unknown_version');
+  if (target.body === (unit.body || '')) {
+    throw new PromotionError(409, 'already_current', `Version ${n} is the same as the current copy`);
+  }
+  return patchUnit(unit, { body: target.body }, actor, now, n);
 }
 
 /** Deterministic SHA-256 digest of a unit's copy (title + body) for stale-score detection. */

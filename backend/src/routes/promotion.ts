@@ -12,6 +12,7 @@
  *   POST   /api/promotion/units                  create a unit
  *   GET    /api/promotion/units/{id}
  *   PATCH  /api/promotion/units/{id}             {version, ...fields}
+ *   POST   /api/promotion/units/{id}/restore     {n, version?}: copy version n back as a new version
  *   DELETE /api/promotion/units/{id}?version
  *   POST   /api/promotion/units/{id}/approve     owner only {version, note?}
  *   POST   /api/promotion/units/{id}/reject      owner only {version, note?}
@@ -55,6 +56,7 @@ import {
   rejectUnit,
   requestChanges,
   requireDate,
+  restoreUnit,
   retroLinkUnit,
   syncUnit,
   unitInput,
@@ -406,6 +408,49 @@ async function saveOutbound(
   });
 }
 
+/**
+ * Save an edited unit (a PATCH or a restore): checks new occasion links and
+ * the task, and keeps a Typefully-managed draft in step with the copy.
+ */
+async function saveEdit(
+  client: DynamoDBDocumentClient,
+  unit: PromoUnit,
+  next: PromoUnit,
+  actor: VerifiedActor,
+  event: LambdaEvent,
+  now: string,
+  typefully: typeof openTypefully | null,
+): Promise<LambdaResponse> {
+  const previousKeys = unitOccasions(unit);
+  const addedKeys = unitOccasions(next).filter((key) => !previousKeys.includes(key));
+  if (addedKeys.length) {
+    const records = await loadPromotion(client);
+    await Promise.all(addedKeys.map((key) => assertOccasion(client, key, records)));
+  }
+  if (next.taskId !== unit.taskId) await assertTask(client, next.taskId);
+  if (typefully) {
+    const managed = managedTypefully(unit);
+    if (managed && unit.channel !== next.channel) {
+      throw new PromotionError(409, 'typefully_channel_locked', 'Copy this unit to use a different channel');
+    }
+    const copyChanged = copyTextHash(unit) !== copyTextHash(next);
+    const timingChanged = unit.plannedDate !== next.plannedDate || unit.plannedTime !== next.plannedTime;
+    const blockerChanged = unit.blockedBy !== next.blockedBy;
+    const approved = unit.status === 'approved' || unit.status === 'scheduled';
+    const owner = isPromotionOwner(actor, event);
+    if (managed && approved && (copyChanged || timingChanged || blockerChanged) && !owner) {
+      throw new PromotionError(403, 'promotion_owner_required', 'An owner must change the copy, time or blocker on a Typefully-managed unit');
+    }
+    if (owner && approved && (copyChanged || (managed && (timingChanged || blockerChanged))) &&
+        typefullyTarget(next.channel) && !hasExternalDraft(unit)) {
+      const approval = copyChanged ? { mode: 'manual' as const, by: actor.id, at: now } : unit.approval;
+      return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully, copyChanged) });
+    }
+  }
+  await putUnit(client, next);
+  return json(200, { unit: next });
+}
+
 export async function handlePromotionRoutes(
   reqPath: string,
   method: string,
@@ -682,7 +727,7 @@ async function route(
     }
     return json(results.every((result) => result.ok) ? 200 : 207, { results });
   }
-  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/sync|\/comments|\/slop-score)?$/.exec(rest);
+  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/sync|\/comments|\/slop-score|\/restore)?$/.exec(rest);
   if (unitMatch) {
     const id = decodeURIComponent(unitMatch[1]);
     const action = unitMatch[2];
@@ -697,35 +742,12 @@ async function route(
       if (payload.status !== undefined) {
         throw new PromotionError(400, 'status_not_patchable', 'Change status with approve, reject, request-changes or sync');
       }
-      const next = patchUnit(unit, payload, actor, now);
-      const previousKeys = unitOccasions(unit);
-      const addedKeys = unitOccasions(next).filter((key) => !previousKeys.includes(key));
-      if (addedKeys.length) {
-        const records = await loadPromotion(client);
-        await Promise.all(addedKeys.map((key) => assertOccasion(client, key, records)));
-      }
-      if (next.taskId !== unit.taskId) await assertTask(client, next.taskId);
-      if (typefully) {
-        const managed = managedTypefully(unit);
-        if (managed && unit.channel !== next.channel) {
-          throw new PromotionError(409, 'typefully_channel_locked', 'Copy this unit to use a different channel');
-        }
-        const copyChanged = copyTextHash(unit) !== copyTextHash(next);
-        const timingChanged = unit.plannedDate !== next.plannedDate || unit.plannedTime !== next.plannedTime;
-        const blockerChanged = unit.blockedBy !== next.blockedBy;
-        const approved = unit.status === 'approved' || unit.status === 'scheduled';
-        const owner = isPromotionOwner(actor, event);
-        if (managed && approved && (copyChanged || timingChanged || blockerChanged) && !owner) {
-          throw new PromotionError(403, 'promotion_owner_required', 'An owner must change the copy, time or blocker on a Typefully-managed unit');
-        }
-        if (owner && approved && (copyChanged || (managed && (timingChanged || blockerChanged))) &&
-            typefullyTarget(next.channel) && !hasExternalDraft(unit)) {
-          const approval = copyChanged ? { mode: 'manual' as const, by: actor.id, at: now } : unit.approval;
-          return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully, copyChanged) });
-        }
-      }
-      await putUnit(client, next);
-      return json(200, { unit: next });
+      return saveEdit(client, unit, patchUnit(unit, payload, actor, now), actor, event, now, typefully);
+    }
+    if (action === '/restore' && method === 'POST') {
+      const payload = body();
+      const unit = await requireUnit(client, id, payload.version);
+      return saveEdit(client, unit, restoreUnit(unit, payload.n, actor, now), actor, event, now, typefully);
     }
     if (!action && method === 'DELETE') {
       const unit = await requireUnit(client, id, query.version ?? '');
