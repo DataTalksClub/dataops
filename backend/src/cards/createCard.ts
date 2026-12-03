@@ -376,9 +376,9 @@ export async function createCardFromInput(
       intake?.tasks,
     );
     // Dated course Cards hold one shared Q&A room; dated event Cards get their
-    // own room unless they are a course stream (pre-course Q&A, launch stream
-    // or an explicit Parent cohort Card link), which reuses the parent course
-    // room. Undated Cards get one once dated.
+    // own room unless they are a course stream (pre-course Q&A, launch and
+    // office-hours streams or an explicit Parent cohort Card link), which
+    // reuses the parent course room. Undated Cards get one once dated.
     let withQna = card;
     if (card.anchorDate) {
       if (isCourseType(template.type)) {

@@ -211,7 +211,10 @@ export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
   }
 
   let previewPanel = null;
-  if (podcastDoc || card.qna?.url) {
+  // Course streams show the shared parent course room (`sharedQna` from GET
+  // /api/cards/:id); legacy per-child rooms stay in storage but are not shown.
+  const effectiveQna = card.sharedQna ?? card.qna;
+  if (podcastDoc || effectiveQna?.url) {
     const qBtn = document.createElement('button');
     qBtn.type = 'button';
     qBtn.className = 'dk-button dk-button--primary dk-button--sm';
@@ -236,7 +239,7 @@ export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
       try {
         const [docResult, qnaResult] = await Promise.allSettled([
           podcastDoc ? request(workApiUrl(`/api/sponsor-docs/${encodeURIComponent(podcastDoc.id)}`)) : Promise.resolve(null),
-          card.qna?.url ? request(workApiUrl(`/api/cards/${encodeURIComponent(card.id)}/qna/questions`)) : Promise.resolve(null),
+          effectiveQna?.url ? request(workApiUrl(`/api/cards/${encodeURIComponent(card.id)}/qna/questions`)) : Promise.resolve(null),
         ]);
         const docContent = docResult.status === 'fulfilled' ? (docResult.value?.doc?.content || {}) : {};
         const preparedFields = [
@@ -272,7 +275,7 @@ export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
 
         const qnaQuestions = qnaResult.status === 'fulfilled' && Array.isArray(qnaResult.value?.questions)
           ? qnaResult.value.questions
-          : (Array.isArray(card.qna?.questions) ? card.qna.questions : []);
+          : (Array.isArray(effectiveQna?.questions) ? effectiveQna.questions : []);
         const qnaHeading = document.createElement('strong');
         qnaHeading.textContent = `Audience Q&A questions (${qnaQuestions.length})`;
         previewPanel.append(qnaHeading);
@@ -288,7 +291,7 @@ export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
         } else {
           const emptyQna = document.createElement('p');
           emptyQna.className = 'dk-hint';
-          emptyQna.textContent = card.qna?.url ? 'No audience questions yet.' : 'No Q&A room linked to this card.';
+          emptyQna.textContent = effectiveQna?.url ? 'No audience questions yet.' : 'No Q&A room linked to this card.';
           previewPanel.append(emptyQna);
         }
 

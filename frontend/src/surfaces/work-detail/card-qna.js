@@ -1,9 +1,12 @@
 import { opensInNewTab } from "../../core/links.js";
 
-// The audience Q&A of an event Card (podcast, webinar, workshop): the public
-// room link, the presenter view, and the audience questions — live while the
-// room is open, the saved copy once the "Close Q&A and save all audience
-// questions" step has run. Cards without a room render nothing.
+// The audience Q&A of an event Card (podcast, webinar, workshop,
+// office-hours): the public room link, the presenter view, and the audience
+// questions — live while the room is open, the saved copy once the "Close Q&A
+// and save all audience questions" step has run. Course streams (pre-course
+// Q&A, launch and office-hours streams) display the shared parent course
+// room from GET /api/cards/:id (`sharedQna`), never their own stale
+// per-child room. Cards without a room render nothing.
 function linkRow(label, href) {
   const row = document.createElement("p");
   row.append(`${label}: `);
@@ -15,8 +18,12 @@ function linkRow(label, href) {
   return row;
 }
 
+function effectiveCardQna(card) {
+  return card?.sharedQna ?? card?.qna;
+}
+
 export function buildCardQnaAnnouncement(card) {
-  const qnaUrl = card?.qna?.url?.trim();
+  const qnaUrl = effectiveCardQna(card)?.url?.trim();
   if (!qnaUrl) return "";
   const regLink = (card.cardLinks || []).find((link) => {
     const name = String(link?.name || "").trim().toLowerCase();
@@ -30,7 +37,7 @@ export function buildCardQnaAnnouncement(card) {
 }
 
 export function renderCardQna({ request, workApiUrl }, card) {
-  const qna = card?.qna;
+  const qna = effectiveCardQna(card);
   if (!qna?.url) return null;
   const section = document.createElement("section");
   section.className = "workflow-detail-section card-qna";
