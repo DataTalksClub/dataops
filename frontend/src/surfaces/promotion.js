@@ -133,8 +133,11 @@ export function createPromotionSurface(context) {
 
   async function act(action, success) {
     try {
-      await action();
-      notice = success;
+      const result = await action();
+      const draft = result?.unit?.typefully;
+      notice = result?.unit?.status === "scheduled" && draft?.draftId && draft.managedDraftId === draft.draftId
+        ? `Scheduled in Typefully: ?${result.unit.title}?`
+        : success;
       editingUnitId = null;
       requestingUnitId = null;
       rejectingUnitId = null;
@@ -168,9 +171,9 @@ export function createPromotionSurface(context) {
   const saveAndApprove = (unit, title, body) =>
     act(async () => {
       const saved = (await api(`/units/${encodeURIComponent(unit.id)}`, { method: "PATCH", body: JSON.stringify({ version: unit.version, title, body }) }))?.unit;
-      if (saved?.status === "approved") return;
+      if (saved?.status === "approved" || saved?.status === "scheduled") return { unit: saved };
       const version = saved?.version ?? unit.version + 1;
-      await api(`/units/${encodeURIComponent(unit.id)}/approve`, { method: "POST", body: JSON.stringify({ version }) });
+      return api(`/units/${encodeURIComponent(unit.id)}/approve`, { method: "POST", body: JSON.stringify({ version }) });
     }, `Saved and approved “${title || unit.title}”`);
 
   const saveEdit = (unit, title, body) =>

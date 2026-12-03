@@ -1,11 +1,12 @@
+import { randomUUID } from 'node:crypto';
 /**
  * Promotion plan storage: one `PROMO` partition of the marketing table holds
  * every occasion record, unit and playbook, so one Query reads the whole plan.
  * Every write is conditional on the stored version.
  */
-import { DeleteCommand, PutCommand, QueryCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, PutCommand, QueryCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_MARKETING } from '../db/tableNames';
-import { PromotionError, type PromoOccasion, type PromoPlaybook, type PromoUnit } from './model';
+import { PromotionError, type PromoOccasion, type PromoPlaybook, type PromoTypefully, type PromoUnit } from './model';
 
 const PK = 'PROMO';
 const unitSk = (id: string) => `UNIT#${id}`;
@@ -19,7 +20,7 @@ export interface PromotionRecords {
 }
 
 function clean<T>(item: Record<string, unknown>): T {
-  const { PK: _pk, SK: _sk, ...rest } = item;
+  const { PK: _pk, SK: _sk, syncLease: _lease, syncLeaseUntil: _leaseUntil, ...rest } = item;
   return rest as T;
 }
 
@@ -67,7 +68,7 @@ export const getPlaybook = (client: DynamoDBDocumentClient, id: string) => getIt
 const conflict = () => new PromotionError(409, 'version_conflict', 'This record changed; reload and try again');
 
 /** Write `record` if the stored row is still at `record.version - 1` (absent for version 1). */
-async function putVersioned(client: DynamoDBDocumentClient, sk: string, record: { version: number }): Promise<void> {
+async function putVersioned(client: DynamoDBDocumentClient, sk: string, record: { version: number }, lease?: string): Promise<void> {
   const previous = record.version - 1;
   try {
     await client.send(
@@ -77,9 +78,9 @@ async function putVersioned(client: DynamoDBDocumentClient, sk: string, record: 
         ...(previous === 0
           ? { ConditionExpression: 'attribute_not_exists(PK)' }
           : {
-              ConditionExpression: '#version = :version',
+              ConditionExpression: '#version = :version' + (sk.startsWith('UNIT#') ? leaseCondition(lease) : ''),
               ExpressionAttributeNames: { '#version': 'version' },
-              ExpressionAttributeValues: { ':version': previous },
+              ExpressionAttributeValues: { ':version': previous, ...(sk.startsWith('UNIT#') ? leaseValues(lease) : {}) },
             }),
       }),
     );
@@ -89,15 +90,15 @@ async function putVersioned(client: DynamoDBDocumentClient, sk: string, record: 
   }
 }
 
-async function deleteVersioned(client: DynamoDBDocumentClient, sk: string, version: number): Promise<void> {
+async function deleteVersioned(client: DynamoDBDocumentClient, sk: string, version: number, lease?: string): Promise<void> {
   try {
     await client.send(
       new DeleteCommand({
         TableName: TABLE_MARKETING,
         Key: { PK, SK: sk },
-        ConditionExpression: '#version = :version',
+        ConditionExpression: '#version = :version' + (sk.startsWith('UNIT#') ? leaseCondition(lease) : ''),
         ExpressionAttributeNames: { '#version': 'version' },
-        ExpressionAttributeValues: { ':version': version },
+        ExpressionAttributeValues: { ':version': version, ...(sk.startsWith('UNIT#') ? leaseValues(lease) : {}) },
       }),
     );
   } catch (error) {
@@ -106,13 +107,77 @@ async function deleteVersioned(client: DynamoDBDocumentClient, sk: string, versi
   }
 }
 
-export const putUnit = (client: DynamoDBDocumentClient, unit: PromoUnit) => putVersioned(client, unitSk(unit.id), unit);
+export const putUnit = (client: DynamoDBDocumentClient, unit: PromoUnit, lease?: string) => putVersioned(client, unitSk(unit.id), unit, lease);
 export const putOccasion = (client: DynamoDBDocumentClient, occasion: PromoOccasion) =>
   putVersioned(client, occasionSk(occasion.key), occasion);
 export const putPlaybook = (client: DynamoDBDocumentClient, playbook: PromoPlaybook) =>
   putVersioned(client, playbookSk(playbook.id), playbook);
-export const deleteUnit = (client: DynamoDBDocumentClient, id: string, version: number) => deleteVersioned(client, unitSk(id), version);
+export const deleteUnit = (client: DynamoDBDocumentClient, id: string, version: number, lease?: string) => deleteVersioned(client, unitSk(id), version, lease);
 export const deleteOccasion = (client: DynamoDBDocumentClient, key: string, version: number) =>
   deleteVersioned(client, occasionSk(key), version);
 export const deletePlaybook = (client: DynamoDBDocumentClient, id: string, version: number) =>
   deleteVersioned(client, playbookSk(id), version);
+
+function leaseCondition(lease?: string): string {
+  return lease
+    ? ' AND syncLease = :lease'
+    : ' AND (attribute_not_exists(syncLeaseUntil) OR syncLeaseUntil < :now)';
+}
+
+function leaseValues(lease?: string) {
+  return lease ? { ':lease': lease } : { ':now': Date.now() };
+}
+
+/** Serialize remote writes against every versioned mutation of this unit. */
+export async function withUnitSyncLease<T>(
+  client: DynamoDBDocumentClient,
+  unit: PromoUnit,
+  run: (lease: string, saveLink: (link: PromoTypefully) => Promise<void>) => Promise<T>,
+): Promise<T> {
+  const lease = randomUUID();
+  const key = { PK, SK: unitSk(unit.id) };
+  const now = Date.now();
+  try {
+    await client.send(new UpdateCommand({
+      TableName: TABLE_MARKETING,
+      Key: key,
+      UpdateExpression: 'SET syncLease = :lease, syncLeaseUntil = :until',
+      ConditionExpression: '#version = :version' + leaseCondition(),
+      ExpressionAttributeNames: { '#version': 'version' },
+      // Longer than the production Lambda's invocation timeout.
+      ExpressionAttributeValues: { ':lease': lease, ':until': now + 180_000, ':now': now, ':version': unit.version },
+    }));
+  } catch (error) {
+    if ((error as Error).name === 'ConditionalCheckFailedException') throw conflict();
+    throw error;
+  }
+
+  const saveLink = async (link: PromoTypefully) => {
+    await client.send(new UpdateCommand({
+      TableName: TABLE_MARKETING,
+      Key: key,
+      UpdateExpression: 'SET typefully = :link',
+      ConditionExpression: 'syncLease = :lease',
+      ExpressionAttributeValues: { ':lease': lease, ':link': link },
+    }));
+  };
+
+  try {
+    return await run(lease, saveLink);
+  } finally {
+    try {
+      await client.send(new UpdateCommand({
+        TableName: TABLE_MARKETING,
+        Key: key,
+        UpdateExpression: 'REMOVE syncLease, syncLeaseUntil',
+        ConditionExpression: 'syncLease = :lease',
+        ExpressionAttributeValues: { ':lease': lease },
+      }));
+    } catch (error) {
+      // A successful final write already removed the lease.
+      if ((error as Error).name !== 'ConditionalCheckFailedException') {
+        console.warn('Promotion sync lease release failed');
+      }
+    }
+  }
+}

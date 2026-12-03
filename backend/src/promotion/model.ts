@@ -17,6 +17,8 @@ export const PROMO_CHANNELS = [
   { id: 'dtc-linkedin', label: 'DTC LinkedIn', typefully: true },
   { id: 'alexey-social', label: "Alexey's X + LinkedIn (Typefully set)", typefully: true },
   { id: 'dtc-social', label: 'DTC X + LinkedIn (Typefully set)', typefully: true },
+  { id: 'alexey-threads', label: "Alexey's Threads", typefully: true },
+  { id: 'alexey-substack-notes', label: "Alexey's Substack Notes", typefully: true },
   { id: 'alexey-substack', label: "Alexey's Substack", typefully: false },
   { id: 'dtc-newsletter', label: 'DTC newsletter (Relay)', typefully: false },
   { id: 'maven-broadcast', label: 'Maven broadcast', typefully: false },
@@ -69,6 +71,7 @@ export interface PromoApproval {
 export interface PromoTypefully {
   socialSetId?: string;
   draftId?: string;
+  managedDraftId?: string;
   postId?: string;
   url?: string;
   scheduledAt?: string;
@@ -602,6 +605,9 @@ export function syncUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string)
     const merged: PromoTypefully = { ...(unit.typefully || {}), syncedAt: now };
     for (const field of ['socialSetId', 'draftId', 'postId', 'url', 'scheduledAt', 'publishedAt'] as const) {
       if (raw[field] !== undefined) merged[field] = text(raw[field], `typefully.${field}`, 2000);
+    }
+    if (merged.draftId !== unit.typefully?.draftId || merged.socialSetId !== unit.typefully?.socialSetId) {
+      delete merged.managedDraftId;
     }
     next.typefully = strip(merged);
   }

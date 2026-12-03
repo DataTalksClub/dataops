@@ -4,6 +4,7 @@ import { DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
 import { TABLE_CARDS, TABLE_TEMPLATES, TABLE_USERS } from '../src/db/tableNames';
 import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
+import { openTypefully } from '../src/promotion/typefully';
 import { handlePromotionRoutes } from '../src/routes/promotion';
 import { addDays, berlinToday, coverageGaps, type PromoUnit } from '../src/promotion/model';
 
@@ -55,14 +56,14 @@ describe('Promotion plan', () => {
     await stopLocal();
   });
 
-  async function call(method: string, suffix: string, body?: unknown, query?: Record<string, string>, headers?: Record<string, string>) {
+  async function call(method: string, suffix: string, body?: unknown, query?: Record<string, string>, headers?: Record<string, string>, typefully: typeof openTypefully | null = null) {
     const res = await handlePromotionRoutes(`/api/promotion${suffix}`, method, {
       httpMethod: method,
       path: `/api/promotion${suffix}`,
       body: body === undefined ? undefined : JSON.stringify(body),
       queryStringParameters: query,
       headers,
-    }, client);
+    }, client, typefully);
     assert.ok(res);
     return { status: res.statusCode, body: JSON.parse(res.body) };
   }
@@ -70,6 +71,7 @@ describe('Promotion plan', () => {
   const unit = (fields: Record<string, unknown>) => call('POST', '/units', {
     occasionKey: 'card:webinar-ok', channel: 'alexey-x', title: 'Announcement', plannedDate: addDays(today, 20), ...fields,
   });
+
 
   it('lists every upcoming event Card as an occasion and flags one with no posts', async () => {
     const { status, body } = await call('GET', '/plan');
@@ -570,5 +572,91 @@ describe('Promotion plan', () => {
       const conflict = await call('POST', `/units/${draft.id}/slop-score`, { version: draft.version + 9, score: 0.1 });
       assert.equal(conflict.status, 409);
     });
+  });
+
+  it('creates an inert Typefully draft, schedules it once, and updates approved copy in place', async (t) => {
+    const originalKey = process.env.TYPEFULLY_API_KEY;
+    process.env.TYPEFULLY_API_KEY = 'mock-key';
+    t.after(() => {
+      if (originalKey === undefined) delete process.env.TYPEFULLY_API_KEY;
+      else process.env.TYPEFULLY_API_KEY = originalKey;
+    });
+    const requests: { method: string; url: string; payload: Record<string, any> }[] = [];
+    let releaseCreate: () => void = () => {};
+    const createGate = new Promise<void>((resolve) => { releaseCreate = resolve; });
+    let started: () => void = () => {};
+    const createStarted = new Promise<void>((resolve) => { started = resolve; });
+    let failSchedule = true;
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const payload = JSON.parse(String(init.body || '{}'));
+      requests.push({ method: init.method!, url, payload });
+      if (init.method === 'POST') {
+        started();
+        await createGate;
+        return Response.json({ id: 912, status: 'draft', scheduled_date: null });
+      }
+      if (failSchedule) {
+        failSchedule = false;
+        return new Response(null, { status: 503 });
+      }
+      return Response.json({
+        id: 912, status: payload.publish_at ? 'scheduled' : 'draft', scheduled_date: payload.publish_at,
+      });
+    });
+
+    const approvedCall = (id: string, version: number) =>
+      call('POST', `/units/${id}/approve`, { version }, undefined, undefined, openTypefully);
+    const created = (await unit({
+      title: 'Synthetic Typefully example', body: 'Mock copy', channel: 'alexey-threads',
+      plannedDate: '2090-07-12', plannedTime: '09:00',
+    })).body.unit;
+    const first = approvedCall(created.id, created.version);
+    try {
+      await createStarted;
+      assert.equal((await approvedCall(created.id, created.version)).status, 409);
+    } finally {
+      releaseCreate();
+    }
+    assert.equal((await first).status, 502);
+    const afterFailure = (await call('GET', `/units/${created.id}`)).body.unit;
+    assert.equal(afterFailure.status, 'draft');
+    assert.equal(afterFailure.typefully.draftId, '912');
+
+    const scheduled = (await approvedCall(created.id, afterFailure.version)).body.unit;
+    assert.equal(scheduled.status, 'scheduled');
+    assert.equal(scheduled.typefully.scheduledAt, '2090-07-12T07:00:00.000Z');
+    assert.equal(scheduled.typefully.socialSetId, '188312');
+    assert.equal(requests.filter(({ method }) => method === 'POST').length, 1);
+    assert.deepEqual(requests[0], {
+      method: 'POST', url: 'https://api.typefully.com/v2/social-sets/188312/drafts',
+      payload: { draft_title: 'Synthetic Typefully example', platforms: { threads: { enabled: true, posts: [{ text: 'Mock copy' }] } } },
+    });
+    assert.equal(requests[2].url, 'https://api.typefully.com/v2/social-sets/188312/drafts/912');
+
+    const edit = (headers?: Record<string, string>) => call(
+      'PATCH', `/units/${created.id}`, { version: scheduled.version, body: 'Updated mock copy' }, undefined, headers, openTypefully,
+    );
+    assert.equal((await edit({ 'x-user-id': 'mira' })).status, 403);
+    const edited = (await edit()).body.unit;
+    assert.equal(edited.status, 'scheduled');
+    assert.equal(edited.typefully.draftId, '912');
+    assert.equal(requests.at(-1)?.payload.platforms.threads.posts[0].text, 'Updated mock copy');
+
+    const withdrawn = await call('POST', `/units/${created.id}/request-changes`,
+      { version: edited.version, body: 'Please revise' }, undefined, undefined, openTypefully);
+    assert.equal(withdrawn.body.unit.status, 'changes-requested');
+    assert.equal(withdrawn.body.unit.typefully.scheduledAt, undefined);
+    assert.deepEqual(requests.at(-1)?.payload, { publish_at: null });
+
+    const manual = (await unit({ channel: 'dtc-social', body: 'Externally managed copy',
+      origin: { type: 'template', ref: 'playbook:x#external-fixture' }, plannedTime: '09:00' })).body.unit;
+    const linked = (await call('POST', `/units/${manual.id}/sync`, {
+      version: manual.version, status: 'scheduled', typefully: { socialSetId: '182343', draftId: '913', scheduledAt: '2090-07-12T07:00:00Z' },
+    })).body.unit;
+    const before = requests.length;
+    const manualEdit = await call('PATCH', `/units/${manual.id}`,
+      { version: linked.version, body: 'Portal-only edit' }, undefined, undefined, openTypefully);
+    assert.equal(manualEdit.body.unit.typefully.draftId, '913');
+    assert.equal(requests.length, before);
   });
 });

@@ -23,7 +23,7 @@
  *   POST   /api/promotion/import                 {occasions, units, dryRun?}
  *   GET    /api/promotion/playbooks, PUT/DELETE /api/promotion/playbooks/{id}
  *
- * DataOps never calls Typefully: sync records ids and statuses Mira pushes.
+ * Approval can schedule drafts owned by DataOps. Sync also records externally managed drafts.
  */
 import { randomUUID } from 'node:crypto';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
@@ -39,6 +39,7 @@ import {
   addComment,
   approveUnit,
   copyInput,
+  copyTextHash,
   importedUnit,
   isOccasionKey,
   newUnit,
@@ -58,6 +59,7 @@ import {
   type PromoUnit,
 } from '../promotion/model';
 import { buildPlan, occasionDate } from '../promotion/plan';
+import { managedTypefully, openTypefully, typefullySchedule, typefullyTarget } from '../promotion/typefully';
 import {
   deleteOccasion,
   deletePlaybook,
@@ -69,6 +71,7 @@ import {
   putOccasion,
   putPlaybook,
   putUnit,
+  withUnitSyncLease,
 } from '../promotion/store';
 
 type Dict = Record<string, any>;
@@ -112,11 +115,49 @@ async function assertOccasion(client: DynamoDBDocumentClient, key: string, recor
   return found.date;
 }
 
+
+function hasExternalDraft(unit: PromoUnit): boolean {
+  const link = unit.typefully;
+  return !managedTypefully(unit) && Boolean(link?.draftId || link?.scheduledAt || link?.postId || link?.publishedAt);
+}
+
+async function saveOutbound(
+  client: DynamoDBDocumentClient,
+  current: PromoUnit,
+  next: PromoUnit,
+  now: string,
+  connect: typeof openTypefully,
+): Promise<PromoUnit> {
+  const target = typefullyTarget(next.channel);
+  const managed = managedTypefully(current);
+  const linked = current.typefully;
+  if (!target || hasExternalDraft(current)) {
+    await putUnit(client, next);
+    return next;
+  }
+  if (!managed && (!next.body || next.blockedBy)) {
+    await putUnit(client, next);
+    return next;
+  }
+  const [setId, platforms] = target;
+  const at = next.body && !next.blockedBy ? typefullySchedule(next, now) : null;
+  return withUnitSyncLease(client, current, async (lease, saveLink) => {
+    const remote = await connect();
+    let link = managed ? linked! : await remote.create(next, setId, platforms);
+    if (!managed) await saveLink(link);
+    if (at || managed) link = await remote.update(link, at, next.body ? next : undefined, platforms);
+    const saved: PromoUnit = { ...next, typefully: link, status: at ? 'scheduled' : 'approved' };
+    await putUnit(client, saved, lease);
+    return saved;
+  });
+}
+
 export async function handlePromotionRoutes(
   reqPath: string,
   method: string,
   event: LambdaEvent,
   client: DynamoDBDocumentClient,
+  typefully: typeof openTypefully | null = openTypefully,
 ): Promise<LambdaResponse | null> {
   if (reqPath !== '/api/promotion' && !reqPath.startsWith('/api/promotion/')) return null;
   const actorResult = await resolveInteractiveActor(client, event, method === 'GET' ? 'work-read' : 'work-write');
@@ -125,7 +166,7 @@ export async function handlePromotionRoutes(
   const rest = reqPath.slice('/api/promotion'.length).replace(/\/$/, '');
   const query = event.queryStringParameters || {};
   try {
-    return await route(rest, method, event, client, actor, query);
+    return await route(rest, method, event, client, actor, query, typefully);
   } catch (error) {
     if (error instanceof PromotionError) return json(error.status, { error: error.message, code: error.code });
     throw error;
@@ -139,6 +180,7 @@ async function route(
   client: DynamoDBDocumentClient,
   actor: VerifiedActor,
   query: Record<string, string | undefined>,
+  typefully: typeof openTypefully | null,
 ): Promise<LambdaResponse> {
   const now = new Date().toISOString();
   const body = (): Dict => {
@@ -344,12 +386,44 @@ async function route(
         await Promise.all(addedKeys.map((key) => assertOccasion(client, key, records)));
       }
       if (next.taskId !== unit.taskId) await assertTask(client, next.taskId);
+      if (typefully) {
+        const managed = managedTypefully(unit);
+        if (managed && unit.channel !== next.channel) {
+          throw new PromotionError(409, 'typefully_channel_locked', 'Copy this unit to use a different channel');
+        }
+        const copyChanged = copyTextHash(unit) !== copyTextHash(next);
+        const timingChanged = unit.plannedDate !== next.plannedDate || unit.plannedTime !== next.plannedTime;
+        const blockerChanged = unit.blockedBy !== next.blockedBy;
+        const approved = unit.status === 'approved' || unit.status === 'scheduled';
+        const owner = isPromotionOwner(actor, event);
+        if (managed && approved && (copyChanged || timingChanged || blockerChanged) && !owner) {
+          throw new PromotionError(403, 'promotion_owner_required', 'An owner must change the copy, time or blocker on a Typefully-managed unit');
+        }
+        if (owner && approved && (copyChanged || (managed && (timingChanged || blockerChanged))) &&
+            typefullyTarget(next.channel) && !hasExternalDraft(unit)) {
+          const approval = copyChanged ? { mode: 'manual' as const, by: actor.id, at: now } : unit.approval;
+          return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully) });
+        }
+      }
       await putUnit(client, next);
       return json(200, { unit: next });
     }
     if (!action && method === 'DELETE') {
       const unit = await requireUnit(client, id, query.version ?? '');
-      await deleteUnit(client, unit.id, unit.version);
+      if (typefully && managedTypefully(unit)) {
+        if (unit.status === 'scheduled' || unit.status === 'published' || unit.typefully?.scheduledAt || unit.typefully?.publishedAt) {
+          throw new PromotionError(409, 'typefully_delete_locked', 'Remove the Typefully schedule before deleting this unit');
+        }
+        if (!isPromotionOwner(actor, event)) {
+          throw new PromotionError(403, 'promotion_owner_required', 'An owner must delete a Typefully-managed unit');
+        }
+        await withUnitSyncLease(client, unit, async (lease) => {
+          await (await typefully()).remove(unit.typefully!);
+          await deleteUnit(client, unit.id, unit.version, lease);
+        });
+      } else {
+        await deleteUnit(client, unit.id, unit.version);
+      }
       return json(200, { deleted: unit.id });
     }
     if (action && method === 'POST') {
@@ -385,6 +459,17 @@ async function route(
         : action === '/reject'
           ? rejectUnit(unit, actor, now, note)
           : requestChanges(unit, payload.body, actor, now, randomUUID());
+      if (typefully && action === '/approve') {
+        return json(200, { unit: await saveOutbound(client, unit, next, now, typefully) });
+      }
+      if (typefully && managedTypefully(unit)) {
+        return withUnitSyncLease(client, unit, async (lease) => {
+          const link = await (await typefully()).update(unit.typefully!, null);
+          const saved = { ...next, typefully: link };
+          await putUnit(client, saved, lease);
+          return json(200, { unit: saved });
+        });
+      }
       await putUnit(client, next);
       return json(200, { unit: next });
     }

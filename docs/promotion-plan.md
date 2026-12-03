@@ -166,6 +166,7 @@ typos cannot create phantom channels:
 | `alexey-x`, `alexey-linkedin` | Alexey's personal posts | yes |
 | `dtc-x`, `dtc-linkedin` | DataTalks.Club posts | yes |
 | `alexey-social`, `dtc-social` | One Typefully draft in Alexey's or the DTC set that posts to X and LinkedIn together | yes |
+| `alexey-threads`, `alexey-substack-notes` | Alexey?s Threads and Substack Notes | yes |
 | `alexey-substack` | Alexey's newsletter | no |
 | `dtc-newsletter` | DTC weekly newsletter (Relay) | no |
 | `maven-broadcast` | Maven broadcast email | no |
@@ -324,10 +325,9 @@ writes). Approve, reject and request changes also need an owner (rule 3).
 
 ### Typefully sync
 
-DataOps never calls Typefully. The runtime has no Typefully credential, and the
-repository's Typefully tooling is manual and one-shot by policy
-(`scripts/typefully/README.md`). Mira owns the Typefully session. The sync is a
-push of facts into DataOps:
+An owner?s approval creates a Typefully draft for supported channels with copy and no blocker. With a future planned date and time in Europe/Berlin, DataOps schedules the draft and records its ID and scheduled time. Without a time it creates an unscheduled draft. An owner can edit the copy of an approved unit and update its DataOps-managed draft. Withdrawing approval clears a DataOps-managed schedule.
+
+Mira can still record facts about drafts she manages by hand:
 
 1. Mira reads `dataops promotion queue --json`.
 2. For each unit she creates or schedules the Typefully draft, then records
@@ -349,14 +349,11 @@ every run; DataOps has no push channel to her yet.
    --body-file new.md [--title T] [--note TEXT]`. That patches the copy (the
    unit returns to `draft` with `changeRequest.revisedAt`, shown as "Revised")
    and posts `--note` as a comment reply.
-3. If the unit was scheduled, she removes the Typefully schedule and records
+3. If Mira scheduled the unit by hand, she removes the Typefully schedule and records
    `dataops promotion sync <unit> --scheduled-at=`, which clears the
    `withdrawn-but-scheduled` gap.
 
 The owner side is `dataops promotion request-changes <unit> --body TEXT`.
-
-Because DataOps only records ids, tests never touch Typefully, and nothing in
-this feature can publish, schedule or email anything.
 
 ## Import of Mira's inventory
 
@@ -438,5 +435,4 @@ approvals in place of approvals that lived only in chat.
   (auto-approve, owner-only approve, scheduling gate, withdrawn approval),
   coverage gaps (no-posts, late-start, not-needed), copy with date shift,
   playbook application, import and sync.
-- No test or verification step publishes posts, sends email or calls
-  Typefully. The feature has no outbound integration to call.
+- Unit tests mock Typefully requests. Production smoke checks use throwaway unscheduled drafts and delete them afterward.
