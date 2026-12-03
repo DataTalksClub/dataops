@@ -55,6 +55,7 @@ import { getArtifact } from "../db/artifacts";
 import { normalizedAutoMatchVendor } from "../bookkeepingAutoMatch";
 import {
   accountantCashDate,
+  accountantReportDescription,
   formatAccountantCsv,
   selectAccountantReportRows,
   unconvertedAccountantReportRows,
@@ -1200,7 +1201,7 @@ export async function monthPackage(client: DynamoDBDocumentClient, period: strin
         seenDocuments.add(document.id);
         if (invoice.checksum && seenSourceChecksums.has(invoice.checksum)) continue;
         entries.push({
-          path: naming.packagePath(period, folder, naming.documentName({ date: accountantCashDate(reportRow), counterparty: reportRow.counterparty as string, description: reportRow.description as string, amount: reportRow.amount as string, currency: String(reportRow.currency || row.ledger.currency), filename: String(invoice.filename || "invoice.pdf") })),
+          path: naming.packagePath(period, folder, naming.documentName({ date: accountantCashDate(reportRow), counterparty: reportRow.counterparty as string, description: accountantReportDescription(reportRow), amount: reportRow.amount as string, currency: String(reportRow.currency || row.ledger.currency), filename: String(invoice.filename || "invoice.pdf") })),
           kind: "invoice", invoiceId: invoice.invoiceId, rowId: row.id,
           ...(invoice.filename ? { originalFilename: String(invoice.filename) } : {}),
         });
@@ -1214,7 +1215,7 @@ export async function monthPackage(client: DynamoDBDocumentClient, period: strin
       }
       seenDocuments.add(document.id);
       entries.push({
-        path: naming.packagePath(period, folder, naming.documentName({ date: accountantCashDate(reportRow), counterparty: reportRow.counterparty as string, description: reportRow.description as string, amount: reportRow.amount as string, currency: String(reportRow.currency || row.ledger.currency), filename: String(raw.originalFilename || "x.pdf") })),
+        path: naming.packagePath(period, folder, naming.documentName({ date: accountantCashDate(reportRow), counterparty: reportRow.counterparty as string, description: accountantReportDescription(reportRow), amount: reportRow.amount as string, currency: String(reportRow.currency || row.ledger.currency), filename: String(raw.originalFilename || "x.pdf") })),
         kind: "invoice", documentId: document.id, rowId: row.id,
         ...(raw.originalFilename ? { originalFilename: String(raw.originalFilename) } : {}),
       });
@@ -1227,7 +1228,7 @@ export async function monthPackage(client: DynamoDBDocumentClient, period: strin
     if (!registeredProof || registeredProof.status !== "active") continue;
     seenDocuments.add(documentId);
     entries.push({
-      path: naming.packagePath(period, "statements", naming.proofName({ date: accountantCashDate(reportRow), counterparty: reportRow.counterparty as string, description: reportRow.description as string, amount: reportRow.amount as string, currency: String(reportRow.currency || row.ledger!.currency), filename: proof.filename })),
+      path: naming.packagePath(period, "statements", naming.proofName({ date: accountantCashDate(reportRow), counterparty: reportRow.counterparty as string, description: accountantReportDescription(reportRow), amount: reportRow.amount as string, currency: String(reportRow.currency || row.ledger!.currency), filename: proof.filename })),
       kind: "proof", documentId, rowId: row.id,
       ...(proof.filename ? { originalFilename: proof.filename } : {}),
     });

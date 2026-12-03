@@ -62,6 +62,16 @@ export function unconvertedAccountantReportRows(entries: AccountantReportEntry[]
   );
 }
 
+/**
+ * The What label: a generated "Sponsor payment for deal <id>" that names the
+ * row's own sponsor deal reads as "Sponsor payment"; anything else is kept.
+ */
+export function accountantReportDescription(entry: AccountantReportEntry) {
+  const description = String(entry.description ?? "");
+  const dealId = String(entry.sponsorDealId ?? "");
+  return dealId && description.trim() === `Sponsor payment for deal ${dealId}` ? "Sponsor payment" : description;
+}
+
 const HEADERS = ["Date", "Company", "What", "Amount, EUR"];
 
 function direction(entry: AccountantReportEntry) {
@@ -87,7 +97,7 @@ function values(entry: AccountantReportEntry) {
   return [
     accountantCashDate(entry),
     entry.counterparty || "",
-    entry.description || "",
+    accountantReportDescription(entry),
     priceEur,
   ];
 }

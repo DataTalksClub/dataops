@@ -146,6 +146,60 @@ describe("native accountant report API", () => {
     assert.equal(JSON.stringify(rows), before, "formatting preserves source dates, amounts and allocation order");
   });
 
+  it("shows a generated sponsor deal label as Sponsor payment in every accountant format and evidence filename", async () => {
+    const period = "2033-11";
+    const income = (id: string, paidDate: string, dealId: string, description: string) => ({
+      id, paidDate, transactionDate: paidDate, sponsorDealId: dealId, counterparty: `Invented Sponsor ${id.slice(-1)}`,
+      description, amount: "1200.00", currency: "EUR", entryType: "income",
+    });
+    const rows = [
+      income("invented-sp-a", "2033-11-03", "invented-deal-a", "Sponsor payment for deal invented-deal-a"),
+      income("invented-sp-b", "2033-11-04", "invented-deal-b", " Sponsor payment for deal invented-deal-b "),
+      income("invented-sp-c", "2033-11-05", "invented-deal-c", "Sponsor payment for deal invented-deal-x"),
+      income("invented-sp-d", "2033-11-06", "invented-deal-d", "Sponsor payment for deal invented-deal-d, newsletter slot"),
+      income("invented-sp-e", "2033-11-07", "invented-deal-e", "Newsletter sponsorship"),
+      { ...income("invented-sp-f", "2033-11-08", "", "Sponsor payment for deal invented-deal-f"), sponsorDealId: undefined },
+    ];
+    const before = JSON.stringify(rows), source = verifiedClient(rows);
+    const expected = [
+      ["2033-11-03", "Invented Sponsor a", "Sponsor payment", "1200.00"],
+      ["2033-11-04", "Invented Sponsor b", "Sponsor payment", "1200.00"],
+      ["2033-11-05", "Invented Sponsor c", "Sponsor payment for deal invented-deal-x", "1200.00"],
+      ["2033-11-06", "Invented Sponsor d", "Sponsor payment for deal invented-deal-d, newsletter slot", "1200.00"],
+      ["2033-11-07", "Invented Sponsor e", "Newsletter sponsorship", "1200.00"],
+      ["2033-11-08", "Invented Sponsor f", "Sponsor payment for deal invented-deal-f", "1200.00"],
+    ];
+    let csv = "";
+    for (const format of ["csv", "tsv", "html"] as const) {
+      const response = await handleBookkeepingRoutes("/api/bookkeeping/reports/accountant", "GET", {
+        httpMethod: "GET", path: "/api/bookkeeping/reports/accountant", headers: {},
+        queryStringParameters: { period, format },
+      }, source, true);
+      assert.equal(response.statusCode, 200, response.body);
+      const report = JSON.parse(response.body);
+      const cells = format === "html"
+        ? [...report.content.matchAll(/<tbody>([\s\S]*)<\/tbody>/g)][0][1].split("</tr>").filter(Boolean)
+          .map((line: string) => [...line.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((match) => match[1]))
+        : report.content.trim().split(/\r?\n/).slice(1).map((line: string) =>
+          format === "csv" ? line.slice(1, -1).split('","') : line.split("\t"));
+      assert.deepEqual(cells, expected, format);
+      assert.doesNotMatch(report.content, /invented-deal-[ab]/, format);
+      if (format === "csv") csv = report.content;
+    }
+    const pack = await monthPackage(source, period, { draft: true });
+    assert.equal(pack.csv, csv, "native and package CSV share the What label");
+    const proofs = pack.entries.filter((entry) => entry.kind === "proof").map((entry) => entry.path).sort();
+    assert.deepEqual(proofs, [
+      "2033-11/statements/2033-11-03_invented-sponsor-a_payment-proof-sponsor-payment_1200.00EUR.pdf",
+      "2033-11/statements/2033-11-04_invented-sponsor-b_payment-proof-sponsor-payment_1200.00EUR.pdf",
+      "2033-11/statements/2033-11-05_invented-sponsor-c_payment-proof-sponsor-payment-for-deal_1200.00EUR.pdf",
+      "2033-11/statements/2033-11-06_invented-sponsor-d_payment-proof-sponsor-payment-for-deal_1200.00EUR.pdf",
+      "2033-11/statements/2033-11-07_invented-sponsor-e_payment-proof-newsletter-sponsorship_1200.00EUR.pdf",
+      "2033-11/statements/2033-11-08_invented-sponsor-f_payment-proof-sponsor-payment-for-deal_1200.00EUR.pdf",
+    ]);
+    assert.equal(JSON.stringify(rows), before, "rendering never rewrites the ledger rows");
+  });
+
   it("serves a semantic HTML table with the same cells and cash order as TSV", async () => {
     const rows = [...entries, { id: "html-special", paidDate: "2026-10-31", amount: "1.25", currency: "EUR", entryType: "expense",
       counterparty: `Invented & <Vendor> "Quote" 'A'`, description: "<script>alert(1)</script>\nSecond line" }];
