@@ -8,8 +8,8 @@
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { projectCalendarEntities } from '../calendar/entities';
-import { listAllCards } from '../db/cards';
-import { listPodcastEpisodes } from '../db/podcastEpisodes';
+import { getCard, listAllCards } from '../db/cards';
+import { getPodcastEpisode, listPodcastEpisodes } from '../db/podcastEpisodes';
 import { listTemplates } from '../db/templates';
 import type { Card } from '../types';
 import {
@@ -32,7 +32,7 @@ import {
   type PromoUnit,
   type UnitStatus,
 } from './model';
-import { loadPromotion, type PromotionRecords } from './store';
+import { getOccasion, loadPromotion, type PromotionRecords } from './store';
 
 export const DEFAULT_PAST_DAYS = 14;
 export const DEFAULT_FUTURE_DAYS = 90;
@@ -247,6 +247,21 @@ export async function buildPlan(
   gaps.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'danger' ? -1 : 1) || String(a.date).localeCompare(String(b.date)));
   totals.gaps = gaps.length;
   return { window: { from, to, today, leadDays: PLAN_LEAD_DAYS }, channels: PROMO_CHANNELS, occasions, gaps, totals };
+}
+
+/**
+ * The name of an occasion's campaign for the feedback log: the Card title,
+ * the podcast episode title (or its guests), or a standalone record's title;
+ * the key itself when the occasion is gone.
+ */
+export async function campaignName(client: DynamoDBDocumentClient, key: string): Promise<string> {
+  const subject = occasionSubject(key);
+  if (subject.type === 'card') return (await getCard(client, subject.id))?.title || key;
+  if (subject.type === 'podcast-episode') {
+    const episode = await getPodcastEpisode(client, subject.id);
+    return episode?.title || episode?.guests?.map((guest) => guest.name).join(', ') || key;
+  }
+  return (await getOccasion(client, key))?.title || key;
 }
 
 /** The date an occasion is anchored to, or null when it does not exist; used by playbooks, copies and creates. */

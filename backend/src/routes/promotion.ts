@@ -7,6 +7,7 @@
  *   GET    /api/promotion/queue                  approved units not yet scheduled
  *   GET    /api/promotion/requests               changes-requested units, oldest request first
  *   GET    /api/promotion/channels               channel vocabulary
+ *   GET    /api/promotion/feedback?since&until&kind&channel&by&limit&cursor   the feedback log, oldest first
  *   PUT    /api/promotion/occasions/{key}        create/update an occasion record
  *   DELETE /api/promotion/occasions/{key}?version
  *   POST   /api/promotion/occasions/{key}/apply-playbook {playbookId}
@@ -86,8 +87,10 @@ import {
   buildCampaign,
   buildCampaigns,
   buildPlan,
+  campaignName,
   occasionDate,
 } from '../promotion/plan';
+import { FEEDBACK_KINDS, changeFeedback, type FeedbackKind, type PromoFeedback } from '../promotion/feedback';
 import {
   TYPEFULLY_SOCIAL_SETS,
   managedTypefully,
@@ -106,6 +109,7 @@ import {
   getOccasion,
   getPlaybook,
   getUnit,
+  listFeedback,
   loadPromotion,
   putIgnoredDraft,
   putOccasion,
@@ -150,6 +154,34 @@ async function requireUnit(client: DynamoDBDocumentClient, id: string, version?:
     throw new PromotionError(409, 'version_conflict', `Promo unit ${id} is at version ${unit.version}; reload and try again`);
   }
   return unit;
+}
+
+/** What a unit change leaves in the feedback log, given the saved unit; null when it is not feedback. */
+type FeedbackLog = (saved: PromoUnit) => PromoFeedback | null;
+
+async function feedbackLog(
+  client: DynamoDBDocumentClient,
+  before: PromoUnit,
+  event: { kind: FeedbackKind; actor: VerifiedActor; owner: boolean; now: string; note?: string; commentId?: string },
+): Promise<FeedbackLog> {
+  const campaign = await campaignName(client, before.occasionKey);
+  const id = randomUUID();
+  return (saved) => changeFeedback(before, saved, {
+    id, by: event.actor.id || 'system', at: event.now, campaign, kind: event.kind, owner: event.owner, note: event.note, commentId: event.commentId,
+  });
+}
+
+const FEEDBACK_SINCE = /^\d{4}-\d{2}-\d{2}(T[0-9:.]+Z)?$/;
+
+function feedbackBound(value: string | undefined, field: string): string | undefined {
+  if (value === undefined || value === '') return undefined;
+  if (!FEEDBACK_SINCE.test(value)) throw new PromotionError(400, 'invalid_query', `${field} must be a date YYYY-MM-DD or an ISO time`);
+  return value;
+}
+
+function queryList(value: string | undefined): string[] | undefined {
+  const items = (value || '').split(',').map((item) => item.trim()).filter(Boolean);
+  return items.length ? items : undefined;
 }
 
 async function assertTask(client: DynamoDBDocumentClient, taskId: string | undefined) {
@@ -391,16 +423,13 @@ async function saveOutbound(
   now: string,
   connect: typeof openTypefully,
   sendCopy = true,
+  log?: FeedbackLog,
 ): Promise<PromoUnit> {
   const target = typefullyTarget(next.channel);
   const managed = managedTypefully(current);
   const linked = current.typefully;
-  if (!target || hasExternalDraft(current)) {
-    await putUnit(client, next);
-    return next;
-  }
-  if (!managed && (!next.body || next.blockedBy)) {
-    await putUnit(client, next);
+  if (!target || hasExternalDraft(current) || (!managed && (!next.body || next.blockedBy))) {
+    await putUnit(client, next, undefined, log?.(next));
     return next;
   }
   const [setId, platforms] = target;
@@ -411,7 +440,7 @@ async function saveOutbound(
     if (!managed) await saveLink(link);
     if (at || managed) link = await remote.update(link, at, sendCopy && next.body ? next : undefined, platforms);
     const saved: PromoUnit = { ...next, typefully: link, status: at ? 'scheduled' : 'approved' };
-    await putUnit(client, saved, lease);
+    await putUnit(client, saved, lease, log?.(saved));
     return saved;
   });
 }
@@ -428,7 +457,9 @@ async function saveEdit(
   event: LambdaEvent,
   now: string,
   typefully: typeof openTypefully | null,
+  kind: 'edit' | 'restore',
 ): Promise<LambdaResponse> {
+  const log = await feedbackLog(client, unit, { kind, actor, owner: isPromotionOwner(actor, event), now });
   const previousKeys = unitOccasions(unit);
   const addedKeys = unitOccasions(next).filter((key) => !previousKeys.includes(key));
   if (addedKeys.length) {
@@ -452,10 +483,10 @@ async function saveEdit(
     if (owner && approved && (copyChanged || (managed && (timingChanged || blockerChanged))) &&
         typefullyTarget(next.channel) && !hasExternalDraft(unit)) {
       const approval = copyChanged ? { mode: 'manual' as const, by: actor.id, at: now } : unit.approval;
-      return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully, copyChanged) });
+      return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully, copyChanged, log) });
     }
   }
-  await putUnit(client, next);
+  await putUnit(client, next, undefined, log(next));
   return json(200, { unit: next });
 }
 
@@ -582,6 +613,24 @@ async function route(
     return json(200, { campaign, viewer: { owner: isPromotionOwner(actor, event) } });
   }
   if (rest === '/channels' && method === 'GET') return json(200, { channels: PROMO_CHANNELS });
+  if (rest === '/feedback' && method === 'GET') {
+    const since = feedbackBound(query.since, 'since');
+    const until = feedbackBound(query.until, 'until');
+    const kinds = queryList(query.kind);
+    const unknown = kinds?.filter((kind) => !(FEEDBACK_KINDS as readonly string[]).includes(kind));
+    if (unknown?.length) throw new PromotionError(400, 'invalid_query', `kind must be one of: ${FEEDBACK_KINDS.join(', ')}`);
+    const channels = queryList(query.channel);
+    const by = queryList(query.by);
+    const limit = Math.min(positiveInt(query.limit, 'limit', 100), 500);
+    const page = await listFeedback(client, {
+      since,
+      until,
+      cursor: query.cursor || undefined,
+      limit,
+      keep: (entry) => (!kinds || kinds.includes(entry.kind)) && (!channels || channels.includes(entry.channel)) && (!by || by.includes(entry.by)),
+    });
+    return json(200, page);
+  }
   if (rest === '/comments' && method === 'GET') {
     const records = await loadPromotion(client);
     const items = records.units
@@ -848,12 +897,12 @@ async function route(
       if (payload.status !== undefined) {
         throw new PromotionError(400, 'status_not_patchable', 'Change status with approve, reject, request-changes or sync');
       }
-      return saveEdit(client, unit, patchUnit(unit, payload, actor, now), actor, event, now, typefully);
+      return saveEdit(client, unit, patchUnit(unit, payload, actor, now), actor, event, now, typefully, 'edit');
     }
     if (action === '/restore' && method === 'POST') {
       const payload = body();
       const unit = await requireUnit(client, id, payload.version);
-      return saveEdit(client, unit, restoreUnit(unit, payload.n, actor, now), actor, event, now, typefully);
+      return saveEdit(client, unit, restoreUnit(unit, payload.n, actor, now), actor, event, now, typefully, 'restore');
     }
     if (!action && method === 'DELETE') {
       const unit = await requireUnit(client, id, query.version ?? '');
@@ -878,7 +927,10 @@ async function route(
       if (action === '/comments') {
         const unit = await requireUnit(client, id, payload.version);
         const { unit: next, comment } = addComment(unit, payload.body, actor, now, randomUUID());
-        await putUnit(client, next);
+        const log = await feedbackLog(client, unit, {
+          kind: 'comment', actor, owner: isPromotionOwner(actor, event), now, note: comment.body, commentId: comment.id,
+        });
+        await putUnit(client, next, undefined, log(next));
         return json(201, { unit: next, comment });
       }
       if (action === '/sync') {
@@ -901,30 +953,36 @@ async function route(
       }
       const unit = await requireUnit(client, id, payload.version ?? '');
       const note = typeof payload.note === 'string' && payload.note.trim() ? payload.note.trim().slice(0, 1000) : undefined;
+      const commentId = randomUUID();
       const next = action === '/approve'
         ? approveUnit(unit, actor, now, note)
         : action === '/reject'
-          ? rejectUnit(unit, actor, now, note)
+          ? rejectUnit(unit, actor, now, note, commentId)
           : action === '/reopen'
             ? reopenUnit(unit, actor, now)
-            : requestChanges(unit, payload.body, actor, now, randomUUID());
+            : requestChanges(unit, payload.body, actor, now, commentId);
+      const kind = ({ '/approve': 'approval', '/reject': 'rejection', '/reopen': 'reopen' } as const)[action as string] || 'change-request';
+      const left = next.comments?.find((item) => item.id === commentId);
+      const log = await feedbackLog(client, unit, {
+        kind, actor, owner: true, now, note: kind === 'change-request' ? left?.body : note, commentId: left?.id,
+      });
       // Typefully may already have it queued. A draft DataOps manages is
       // unscheduled below, like a change request; anything else stays put.
       if (action === '/reopen' && (unit.status === 'scheduled' || unit.typefully?.scheduledAt) && !(typefully && managedTypefully(unit))) {
         throw new PromotionError(409, 'typefully_scheduled', 'Typefully has this post queued; remove the schedule in Typefully first');
       }
       if (typefully && action === '/approve') {
-        return json(200, { unit: await saveOutbound(client, unit, next, now, typefully) });
+        return json(200, { unit: await saveOutbound(client, unit, next, now, typefully, true, log) });
       }
       if (typefully && managedTypefully(unit)) {
         return withUnitSyncLease(client, unit, async (lease) => {
           const link = await (await typefully()).update(unit.typefully!, null);
           const saved = { ...next, typefully: link };
-          await putUnit(client, saved, lease);
+          await putUnit(client, saved, lease, log(saved));
           return json(200, { unit: saved });
         });
       }
-      await putUnit(client, next);
+      await putUnit(client, next, undefined, log(next));
       return json(200, { unit: next });
     }
     return json(405, { error: 'Method not allowed' });

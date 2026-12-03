@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
  */
 import { DeleteCommand, PutCommand, QueryCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_MARKETING } from '../db/tableNames';
+import { transactWrite } from '../db/transactWrite';
+import type { PromoFeedback } from './feedback';
 import { PromotionError, unitVersions, type PromoOccasion, type PromoPlaybook, type PromoTypefully, type PromoUnit } from './model';
 import type { TypefullyIgnored } from './typefullyMatch';
 
@@ -78,25 +80,45 @@ export const getPlaybook = (client: DynamoDBDocumentClient, id: string) => getIt
 
 const conflict = () => new PromotionError(409, 'version_conflict', 'This record changed; reload and try again');
 
-/** Write `record` if the stored row is still at `record.version - 1` (absent for version 1). */
-async function putVersioned(client: DynamoDBDocumentClient, sk: string, record: { version: number }, lease?: string): Promise<void> {
+/** The Put of `record` if the stored row is still at `record.version - 1` (absent for version 1). */
+function versionedPut(sk: string, record: { version: number }, lease?: string) {
   const previous = record.version - 1;
+  return {
+    TableName: TABLE_MARKETING,
+    Item: { PK, SK: sk, ...record },
+    ...(previous === 0
+      ? { ConditionExpression: 'attribute_not_exists(PK)' }
+      : {
+          ConditionExpression: '#version = :version' + (sk.startsWith('UNIT#') ? leaseCondition(lease) : ''),
+          ExpressionAttributeNames: { '#version': 'version' },
+          ExpressionAttributeValues: { ':version': previous, ...(sk.startsWith('UNIT#') ? leaseValues(lease) : {}) },
+        }),
+  };
+}
+
+async function putVersioned(client: DynamoDBDocumentClient, sk: string, record: { version: number }, lease?: string): Promise<void> {
   try {
-    await client.send(
-      new PutCommand({
-        TableName: TABLE_MARKETING,
-        Item: { PK, SK: sk, ...record },
-        ...(previous === 0
-          ? { ConditionExpression: 'attribute_not_exists(PK)' }
-          : {
-              ConditionExpression: '#version = :version' + (sk.startsWith('UNIT#') ? leaseCondition(lease) : ''),
-              ExpressionAttributeNames: { '#version': 'version' },
-              ExpressionAttributeValues: { ':version': previous, ...(sk.startsWith('UNIT#') ? leaseValues(lease) : {}) },
-            }),
-      }),
-    );
+    await client.send(new PutCommand(versionedPut(sk, record, lease)));
   } catch (error) {
     if ((error as Error).name === 'ConditionalCheckFailedException') throw conflict();
+    throw error;
+  }
+}
+
+/**
+ * Save a unit and the feedback entry its change leaves in one transaction:
+ * the feedback is never lost to a unit write that succeeded, and never
+ * logged for one that failed.
+ */
+async function putUnitWithFeedback(client: DynamoDBDocumentClient, unit: PromoUnit, feedback: PromoFeedback, lease?: string): Promise<void> {
+  try {
+    await transactWrite(client, [
+      { Put: versionedPut(unitSk(unit.id), unit, lease) },
+      { Put: { TableName: TABLE_MARKETING, Item: feedbackItem(feedback), ConditionExpression: 'attribute_not_exists(PK)' } },
+    ]);
+  } catch (error) {
+    const reasons = (error as { CancellationReasons?: Array<{ Code?: string }> }).CancellationReasons;
+    if ((error as Error).name === 'TransactionCanceledException' && reasons?.[0]?.Code === 'ConditionalCheckFailed') throw conflict();
     throw error;
   }
 }
@@ -118,7 +140,9 @@ async function deleteVersioned(client: DynamoDBDocumentClient, sk: string, versi
   }
 }
 
-export const putUnit = (client: DynamoDBDocumentClient, unit: PromoUnit, lease?: string) => putVersioned(client, unitSk(unit.id), unit, lease);
+/** Save a unit; with `feedback`, the log entry its change leaves is written in the same transaction. */
+export const putUnit = (client: DynamoDBDocumentClient, unit: PromoUnit, lease?: string, feedback?: PromoFeedback | null) =>
+  feedback ? putUnitWithFeedback(client, unit, feedback, lease) : putVersioned(client, unitSk(unit.id), unit, lease);
 export const putOccasion = (client: DynamoDBDocumentClient, occasion: PromoOccasion) =>
   putVersioned(client, occasionSk(occasion.key), occasion);
 export const putPlaybook = (client: DynamoDBDocumentClient, playbook: PromoPlaybook) =>
@@ -135,6 +159,67 @@ export async function putIgnoredDraft(client: DynamoDBDocumentClient, ignored: T
 
 export async function deleteIgnoredDraft(client: DynamoDBDocumentClient, socialSetId: string, draftId: string): Promise<void> {
   await client.send(new DeleteCommand({ TableName: TABLE_MARKETING, Key: { PK, SK: ignoredSk(socialSetId, draftId) } }));
+}
+
+// ── Feedback log ───────────────────────────────────────────────
+// Its own partition, so the plan's whole-partition reads of PROMO never grow
+// with the log. Entries sort by time; nothing updates or deletes them.
+
+const FEEDBACK_PK = 'PROMO_FEEDBACK';
+const feedbackSk = (entry: Pick<PromoFeedback, 'at' | 'id'>) => `FEEDBACK#${entry.at}#${entry.id}`;
+const feedbackItem = (entry: PromoFeedback) => ({ PK: FEEDBACK_PK, SK: feedbackSk(entry), ...entry });
+
+/** Append one entry; false when an entry with the same time and id is already there. */
+export async function appendFeedback(client: DynamoDBDocumentClient, entry: PromoFeedback): Promise<boolean> {
+  try {
+    await client.send(new PutCommand({ TableName: TABLE_MARKETING, Item: feedbackItem(entry), ConditionExpression: 'attribute_not_exists(PK)' }));
+    return true;
+  } catch (error) {
+    if ((error as Error).name === 'ConditionalCheckFailedException') return false;
+    throw error;
+  }
+}
+
+export interface FeedbackPage {
+  entries: PromoFeedback[];
+  /** Pass back as `cursor` for the next page; null on the last page. */
+  nextCursor: string | null;
+}
+
+/**
+ * Entries oldest first, `since`/`until` inclusive (a date or an ISO time),
+ * filtered by `keep`, at most `limit`. The cursor is the sort key of the last
+ * entry returned.
+ */
+export async function listFeedback(
+  client: DynamoDBDocumentClient,
+  options: { since?: string; until?: string; cursor?: string; limit: number; keep: (entry: PromoFeedback) => boolean },
+): Promise<FeedbackPage> {
+  const lower = `FEEDBACK#${options.since || ''}`;
+  const upper = `FEEDBACK#${options.until || '9999'}￿`;
+  const entries: PromoFeedback[] = [];
+  let start: Record<string, unknown> | undefined = options.cursor ? { PK: FEEDBACK_PK, SK: options.cursor } : undefined;
+  let lastSk: string | null = null;
+  let more = true;
+  while (entries.length < options.limit && more) {
+    const page = await client.send(new QueryCommand({
+      TableName: TABLE_MARKETING,
+      KeyConditionExpression: 'PK = :pk AND SK BETWEEN :lower AND :upper',
+      ExpressionAttributeValues: { ':pk': FEEDBACK_PK, ':lower': lower, ':upper': upper },
+      Limit: Math.min(1000, Math.max(options.limit * 2, 50)),
+      ...(start ? { ExclusiveStartKey: start } : {}),
+    }));
+    const items = page.Items || [];
+    let index = 0;
+    for (; index < items.length && entries.length < options.limit; index += 1) {
+      lastSk = String(items[index].SK);
+      const entry = clean<PromoFeedback>(items[index]);
+      if (options.keep(entry)) entries.push(entry);
+    }
+    more = index < items.length || Boolean(page.LastEvaluatedKey);
+    start = lastSk ? { PK: FEEDBACK_PK, SK: lastSk } : page.LastEvaluatedKey;
+  }
+  return { entries, nextCursor: more && lastSk ? lastSk : null };
 }
 
 function leaseCondition(lease?: string): string {

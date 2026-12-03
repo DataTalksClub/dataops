@@ -103,8 +103,8 @@ export interface PromoComment {
   by: string;
   at: string;
   body: string;
-  /** Set on the thread entry an owner's change request leaves behind. */
-  kind?: 'change-request';
+  /** Set on the thread entry an owner's change request or rejection note leaves behind. */
+  kind?: 'change-request' | 'rejection';
 }
 
 /**
@@ -690,11 +690,22 @@ export function approveUnit(unit: PromoUnit, actor: Actor, now: string, note?: s
   return touch(next, actor, now);
 }
 
-export function rejectUnit(unit: PromoUnit, actor: Actor, now: string, note?: string): PromoUnit {
+/**
+ * An owner rejects the unit. A rejection note is also left on the thread
+ * (kind `rejection`), so it survives the rejection being cleared by a later
+ * approval or reopen.
+ */
+export function rejectUnit(unit: PromoUnit, actor: Actor, now: string, note: string | undefined, commentId: string): PromoUnit {
   if (unit.status === 'published' || unit.status === 'rejected') {
     throw new PromotionError(409, 'cannot_reject', `This unit is already ${unit.status}`);
   }
-  const next: PromoUnit = { ...unit, status: 'rejected', rejection: { by: actor.id, at: now, ...(note ? { note } : {}) } };
+  const by = actor.id || 'system';
+  const next: PromoUnit = {
+    ...unit,
+    status: 'rejected',
+    rejection: { by: actor.id, at: now, ...(note ? { note } : {}) },
+    ...(note ? { comments: [...(unit.comments || []), { id: commentId, by, at: now, body: note, kind: 'rejection' as const }] } : {}),
+  };
   delete next.approval;
   delete next.changeRequest;
   return touch(next, actor, now);

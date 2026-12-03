@@ -103,6 +103,8 @@ All promotion records live in the existing marketing table
 (`DATAOPS_MARKETING_TABLE`) in a single partition, `PK = "PROMO"`. The data is
 small (hundreds of units). One `Query` reads the whole plan, and no new table
 or index is needed. Every record carries `version` for optimistic concurrency.
+The [feedback log](#feedback-log) is the one exception: it grows forever, so it
+has its own partition, `PK = "PROMO_FEEDBACK"`, and plan reads never load it.
 
 ### Occasion record (`SK = OCCASION#<key>`)
 
@@ -228,6 +230,55 @@ interface PromoPlaybook {
 Playbooks are data, created and updated through the API and CLI, because their
 content (channel plans, copy-bank paths) is operational knowledge that belongs
 with Mira and the private repositories, not in this public code.
+
+### Feedback log
+
+Records `PK = PROMO_FEEDBACK`, `SK = FEEDBACK#<at>#<id>`. Every piece of reviewer feedback on a unit is appended to the log, kept for
+refining the post-writing skills. Entries are never updated or deleted, and
+they outlive the unit: deleting a unit leaves its feedback in the log. Each
+entry is written in the same DynamoDB transaction as the unit change that
+caused it, so a change is never saved without its entry.
+
+| `kind` | Written when |
+|---|---|
+| `change-request` | An owner requests changes. `note` is the request as sent; `quotes` are its inline comments on selected text |
+| `comment` | Anyone comments on the unit |
+| `rejection` | An owner rejects (`note` may be absent) |
+| `approval` | An owner approves; `approvedAs` is `as-written`, or `after-owner-edit` when the current copy is the approver's own edit or restore |
+| `edit` | An owner changes the title or body; `before` and `copy` are the copies on either side |
+| `rewrite` | The writer revises the copy against an open change request; `note` is the request |
+| `restore` | Anyone restores an older version (`restoredFrom`) |
+| `reopen` | An owner moves a decided unit back to review |
+
+```ts
+interface PromoFeedback {
+  id: string; at: string; kind: FeedbackKind; by: string; unitId: string;
+  note?: string;
+  quotes?: { text: string; comment?: string }[];
+  commentId?: string;              // the thread entry the same event left on the unit
+  copy: { n: number; title: string; body: string };   // what the feedback is about (edit/rewrite/restore: the result)
+  before?: { n: number; title: string; body: string }; // edit/rewrite/restore: the copy before
+  restoredFrom?: number;
+  approvedAs?: 'as-written' | 'after-owner-edit';
+  statusBefore: UnitStatus | null; statusAfter: UnitStatus | null;
+  channel: string; account: 'alexey' | 'dtc' | null; socialSetId?: string;
+  format?: UnitFormat; target?: string;
+  occasionKey: string; campaign: string; plannedDate: string;
+  draftBy: string; origin: PromoOrigin;  // who wrote versions[0], and where the copy came from
+  source?: 'backfill';                   // reconstructed from units that predate the log
+}
+```
+
+A rejection note is also left on the unit's thread as a comment with
+`kind: 'rejection'`, so it stays visible after a later approval or reopen
+clears `rejection`.
+
+`GET /api/promotion/feedback?since&until&kind&channel&by&limit&cursor` reads
+the log oldest first. `since` and `until` are inclusive dates or ISO times;
+`kind`, `channel` and `by` take comma-separated values; `limit` is at most 500
+(default 100). The answer is `{entries, nextCursor}`: pass `nextCursor` back as
+`cursor` until it is `null`. `dataops promotion feedback --jsonl` prints the
+whole log as one JSON object per line.
 
 ## Statuses, approval and the queue
 
@@ -388,6 +439,7 @@ writes). Approve, reject, request changes and reopen also need an owner (rule 3)
 | `GET /api/promotion/queue` | Approved, unblocked units waiting to be scheduled |
 | `GET /api/promotion/requests` | `{units}`: `changes-requested` units, oldest request first |
 | `GET /api/promotion/channels` | The channel vocabulary |
+| `GET /api/promotion/feedback?since&until&kind&channel&by&limit&cursor` | `{entries, nextCursor}`: the [feedback log](#feedback-log), oldest first |
 | `GET /api/promotion/units?occasion&status&channel&from&to` | Units by filter |
 | `PUT /api/promotion/occasions/{key}` | Create or update an occasion record (standalone or card metadata) |
 | `DELETE /api/promotion/occasions/{key}?version` | Delete a standalone occasion with no units |
@@ -398,7 +450,7 @@ writes). Approve, reject, request changes and reopen also need an owner (rule 3)
 | `POST /api/promotion/units/{id}/restore` | `{n, version?}`: make version `n` the current copy again, as a new `restore` version |
 | `DELETE /api/promotion/units/{id}?version` | Delete a unit |
 | `POST /api/promotion/units/{id}/approve` | Owner: approve (`{version, note?}`) |
-| `POST /api/promotion/units/{id}/reject` | Owner: reject (`{version, note?}`) |
+| `POST /api/promotion/units/{id}/reject` | Owner: reject (`{version, note?}`); a note is also left on the thread as a `rejection` comment |
 | `POST /api/promotion/units/{id}/request-changes` | Owner: request changes (`{version, body}` → `{unit}`) |
 | `POST /api/promotion/units/{id}/reopen` | Owner: move an approved, scheduled, rejected or changes-requested unit back to `draft` for review (`{version}` → `{unit}`). Clears the approval and rejection; an open change request stays with `withdrawnAt`/`withdrawnBy`. A scheduled unit is unscheduled in Typefully when DataOps manages its draft, otherwise refused (409 `typefully_scheduled`); published units are refused (409 `cannot_reopen`). The copy is unchanged, so no version is added |
 | `POST /api/promotion/units/{id}/sync` | Record Typefully ids and status (`{typefully, status?, externalUrl?}`) |

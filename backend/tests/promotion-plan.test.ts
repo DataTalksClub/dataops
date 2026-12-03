@@ -423,9 +423,13 @@ describe('Promotion plan', () => {
 
     const allComments = await call('GET', '/comments', undefined, { occasion: 'card:webinar-ok' });
     assert.equal(allComments.status, 200);
-    assert.equal(allComments.body.comments.length, 1);
-    assert.equal(allComments.body.comments[0].unitId, unit.id);
-    assert.equal(allComments.body.comments[0].comment.body, 'Make the hook shorter for X');
+    const onUnit = allComments.body.comments.filter((item: { unitId: string }) => item.unitId === unit.id);
+    assert.equal(onUnit.length, 1);
+    assert.equal(onUnit[0].comment.body, 'Make the hook shorter for X');
+    assert.ok(
+      allComments.body.comments.some((item: { comment: { kind?: string; body: string } }) => item.comment.kind === 'rejection' && item.comment.body === 'Wrong angle'),
+      'an earlier rejection note is on its thread',
+    );
   });
 
   describe('change requests', () => {
