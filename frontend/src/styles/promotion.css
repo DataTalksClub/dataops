@@ -342,6 +342,7 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-unit__copy-link {
+  grid-column: 1 / -1;
   min-height: var(--dk-size-touch);
 }
 
@@ -358,6 +359,19 @@ body[data-workspace-view="promotion"] .document-list {
 @container promo-unit (min-width: 840px) {
   .promo-unit__more {
     top: calc(-1 * var(--dk-space-1));
+  }
+}
+
+/* A stacked rail (the card itself is narrow) carries a full-size overflow
+   trigger: clear the whole head (badges and the channel/date line), not
+   just the badge row, so a short badge line never slides under it. */
+@container promo-unit (max-width: 839px) {
+  .promo-unit__head {
+    padding-right: calc(var(--dk-size-touch) + var(--dk-space-2));
+  }
+
+  .promo-unit__badges {
+    padding-right: 0;
   }
 }
 
