@@ -43,6 +43,7 @@
  * actions
  *   approve(unit) reject(unit) requestChanges(unit, text)
  *   save(unit, body, { approve }) restore(unit, n) clearBlocker(unit)
+ *   setCollapsed(on)   the "Show collapsed" check (saved to the person's preferences)
  *   repaint()
  *
  * Versions come from `unit.versions` ({ n, kind, at, by, body, note?, from? },
@@ -511,10 +512,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     box.dataset.act = "collapsed";
     box.disabled = !folds;
     box.checked = Boolean(folds && ui.collapsed);
-    box.addEventListener("change", () => {
-      ui.collapsed = box.checked;
-      actions.repaint();
-    });
+    box.addEventListener("change", () => actions.setCollapsed(box.checked));
     label.append(box, el(documentRef, "span", "", "Show collapsed"));
     bar.append(label);
     return bar;

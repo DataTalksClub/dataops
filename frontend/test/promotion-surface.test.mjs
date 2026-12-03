@@ -89,7 +89,7 @@ test("lead text names the distance to the event", () => {
   assert.equal(leadText({ plannedDate: "2026-12-12" }, { kind: "other", date: "2026-12-09" }), "");
 });
 
-function mount({ plan = makePlan(), params = {}, owner = true } = {}) {
+function mount({ plan = makePlan(), params = {}, owner = true, preferences = undefined } = {}) {
   plan.viewer = { owner };
   const root = new FakeElement("div");
   const doc = new FakeDocument(root);
@@ -105,6 +105,7 @@ function mount({ plan = makePlan(), params = {}, owner = true } = {}) {
     request: async (url, options = {}) => {
       requests.push({ url, method: options.method || "GET", body: options.body ? JSON.parse(options.body) : undefined });
       if (url === "/api/promotion/plan") return plan;
+      if (url === "/api/me/preferences" && !options.method) return { preferences };
       return { unit: {} };
     },
   });
@@ -380,4 +381,21 @@ test("any other row opens read-only; J/K and N of M walk the queue only", async 
   await press(doc, "j");
   assert.equal(selected(root), "review");
   assert.equal(root.querySelector(".promo-queue__pos").textContent, "1 of 1");
+});
+
+test("Show collapsed starts from the saved preference and saves a change, debounced", async () => {
+  const long = `${"A long line of post copy that keeps going. ".repeat(12)}`;
+  const { root, surface, requests } = mount({
+    plan: makePlan([unit("long", { body: long })]),
+    preferences: { "contentQueue.showCollapsed": false },
+  });
+  await surface.renderPromotionSurface();
+  const box = root.querySelector('[data-act="collapsed"]');
+  assert.equal(box.checked, false);
+  box.checked = true;
+  await box.dispatch("change");
+  assert.equal(root.querySelector('[data-act="collapsed"]').checked, true);
+  assert.deepEqual(mutations(requests), []);
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  assert.deepEqual(mutations(requests), [{ url: "/api/me/preferences", method: "PATCH", body: { "contentQueue.showCollapsed": true } }]);
 });

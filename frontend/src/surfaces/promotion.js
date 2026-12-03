@@ -35,6 +35,9 @@ export { hasUnitCopy };
 
 export const CONTENT_PATH = "/content";
 const UNDO_MS = 6000;
+const PREFERENCES_PATH = "/api/me/preferences";
+const SHOW_COLLAPSED = "contentQueue.showCollapsed";
+const SAVE_PREFERENCE_MS = 600;
 const NO_CAMPAIGN = "none";
 const CHEVRON_NEXT =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
@@ -286,6 +289,29 @@ export function createPromotionSurface(context) {
     return inflight;
   }
 
+  // "Show collapsed" lives on the person's profile, so the default follows them.
+  async function loadPreferences() {
+    try {
+      const saved = (await request(workApiUrl(PREFERENCES_PATH)))?.preferences;
+      if (typeof saved?.[SHOW_COLLAPSED] === "boolean") ui.collapsed = saved[SHOW_COLLAPSED];
+    } catch {
+      // Keep the default; the page works without saved preferences.
+    }
+  }
+  let preferenceTimer = null;
+  function setCollapsed(on) {
+    ui.collapsed = on;
+    paint();
+    globalThis.clearTimeout(preferenceTimer);
+    preferenceTimer = globalThis.setTimeout(() => {
+      request(workApiUrl(PREFERENCES_PATH), {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ [SHOW_COLLAPSED]: on }),
+      }).catch?.(() => toast("Could not save the Show collapsed setting.", { tone: "danger" }));
+    }, SAVE_PREFERENCE_MS);
+  }
+
   async function refreshPromotionBadge() {
     await load();
     paint();
@@ -456,7 +482,7 @@ export function createPromotionSurface(context) {
       select(items[(index + 1 + items.length) % items.length].unit.id);
     },
     repaint: () => paint(),
-    rowSize: (unit) => rowUnits(unit).length,
+    setCollapsed,
   };
 
   // ---------- URL ----------
@@ -936,7 +962,7 @@ export function createPromotionSurface(context) {
     view = "detail";
     resetForms();
     paint();
-    await load();
+    await Promise.all([load(), loadPreferences()]);
     paint({ reveal: true });
   }
 

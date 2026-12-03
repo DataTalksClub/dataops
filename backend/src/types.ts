@@ -852,6 +852,8 @@ export interface User {
    * signs in). The URL is unguessable but public; the bytes are never stored.
    */
   picture?: string;
+  /** The person's own UI preferences (allowlisted keys, routes/mePreferences.ts). */
+  preferences?: Record<string, unknown>;
 }
 
 export type UserRole = 'admin' | 'operator';

@@ -255,6 +255,28 @@ function profilePictureUrl(value: unknown): string | null {
 }
 
 /**
+ * Replace the person's UI preferences map (validated by the caller against
+ * the allowlist in routes/mePreferences.ts). Null when the user is gone.
+ */
+async function updateUserPreferences(client: DynamoDBDocumentClient, id: string, preferences: Record<string, unknown>): Promise<User | null> {
+  try {
+    const result = await client.send(new UpdateCommand({
+      TableName: TABLE_USERS,
+      Key: { PK: `USER#${id}`, SK: `USER#${id}` },
+      UpdateExpression: 'SET #preferences = :preferences',
+      ExpressionAttributeNames: { '#preferences': 'preferences' },
+      ExpressionAttributeValues: { ':preferences': preferences },
+      ConditionExpression: 'attribute_exists(PK)',
+      ReturnValues: 'ALL_NEW',
+    }));
+    return cleanItem(result.Attributes as Record<string, unknown>);
+  } catch (err: unknown) {
+    if (err && typeof err === 'object' && (err as { name?: string }).name === 'ConditionalCheckFailedException') return null;
+    throw err;
+  }
+}
+
+/**
  * Refresh the user's profile photo on every SSO sign-in, so it follows the
  * Google account. A sign-in without a usable picture clears the old one.
  */
@@ -291,4 +313,5 @@ export {
   normalizeEmail,
   recordSignInPicture,
   updateUser,
+  updateUserPreferences,
 };

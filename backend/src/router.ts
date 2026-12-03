@@ -52,6 +52,7 @@ import { handleOperatingModelRoutes } from './routes/operatingModel';
 import { handleAuthRoutes, extractToken } from './routes/auth';
 import { handleTeamMemberRoutes } from './routes/teamMembers';
 import { handleWorkspaceSettingsRoutes } from './routes/workspaceSettings';
+import { handleMePreferencesRoutes, ME_PREFERENCES_PATH } from './routes/mePreferences';
 import { handleResourceRoutes } from './routes/resources';
 import { handleTaskRoutes } from './routes/tasks';
 import { resolveInteractiveActor } from './identity/actor';
@@ -380,6 +381,10 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     // account-management surface and is not used by routine work views.
     if (reqPath.startsWith('/api/team-members')) {
       const result = await handleTeamMemberRoutes(reqPath, method, event);
+      if (result) return result;
+    }
+    if (reqPath === ME_PREFERENCES_PATH) {
+      const result = await handleMePreferencesRoutes(reqPath, method, event);
       if (result) return result;
     }
     if (reqPath.startsWith('/api/workspace-settings')) {
