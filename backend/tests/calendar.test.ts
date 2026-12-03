@@ -20,13 +20,14 @@ import {
   setHolidaySyncFailureForTests,
 } from "../src/db/calendarHolidays";
 import { buildNewsletterIssue, issueItem, createNewsletterIssue } from "../src/db/newsletterIssues";
-import { TABLE_NEWSLETTER_SLOTS } from "../src/db/tableNames";
-import { PutCommand } from "@aws-sdk/lib-dynamodb";
+import { TABLE_CALENDAR, TABLE_NEWSLETTER_SLOTS } from "../src/db/tableNames";
+import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { newsletterOverlayItem } from "../src/calendar/newsletterOverlay";
 import { markCourseLaunchDuplicates } from "../src/calendar/entities";
 import { calendarHoldOverlay, markDuplicateCalendarHolds, suppressPublicEventSlots } from "../src/calendar/holdOverlay";
 import { createTemplate } from "../src/db/templates";
-import { createPodcastEpisode } from "../src/db/podcastEpisodes";
+import { createPodcastEpisode, getPodcastEpisode } from "../src/db/podcastEpisodes";
+import { buildEventLines, loadNewsletterEvents } from "../src/newsletter/eventsList";
 import { deleteCardCascade } from "../src/db/cardDeletion";
 import { saveCalendarOverlaySettings } from "../src/db/calendar";
 import { setOwnerCalendarProviderClientsForTests as setOwnerCalendarClients } from "../src/calendar/ownerCalendarOverlay";
@@ -162,6 +163,91 @@ describe("operations calendar", () => {
     assert.equal((await invoke("POST", "/api/calendar-items", { title: "Standalone" }, auth)).statusCode, 405);
     assert.equal((await invoke("PUT", `/api/calendar-items/card:${event.id}`, {}, auth)).statusCode, 404);
     process.env.SKIP_AUTH = "true";
+  });
+  it("projects a rescheduled podcast from its confirmed hold across calendar and newsletter reads", async () => {
+    const oldDate = "2026-12-10";
+    const date = "2027-01-07";
+    const holdId = "hold_rescheduled-podcast";
+    const startIso = `${date}T11:30:00Z`;
+    const endIso = `${date}T12:30:00Z`;
+    const template = await createTemplate(client, {
+      name: "Podcast", type: "podcast", origin: "git", sourcePath: "workflow-templates/podcast.yaml",
+      sourceRevision: "test-sha", taskDefinitions: [],
+    });
+    const created = await invoke("POST", "/api/cards", { templateId: template.id, title: "Synthetic reschedule", anchorDate: date });
+    assert.equal(created.statusCode, 201, created.body);
+    const cardId = parse(created).card.id;
+    const episode = await createPodcastEpisode(client, {
+      title: "Synthetic reschedule", guests: [{ name: "Sample Guest", email: "guest@example.test" }],
+      status: "booked", cardId, recordingHoldId: holdId, recordingDate: oldDate,
+      recordingStartIso: `${oldDate}T11:30:00Z`, recordingEndIso: `${oldDate}T12:30:00Z`,
+      recordingEventStatus: "proposed", releaseDate: "2027-01-20",
+    });
+    const key = { PK: `CALHOLD#${holdId}`, SK: `CALHOLD#${holdId}` };
+    const hold = {
+      ...key, id: holdId, cardId, generation: 2, status: "confirmed",
+      date, time: "12:30", startIso, endIso, timeZone: "Europe/Berlin", durationMinutes: 60,
+      policy: { windows: { midday: "12:30" } },
+      renderValues: { title: "Synthetic reschedule", date: oldDate },
+      proposedAt: `${oldDate}T11:30:00Z`,
+      acceptanceBaseline: { startIso: `${oldDate}T11:25:00Z` },
+      guestEmails: ["guest@example.test"], googleEventIds: { owner: "synthetic-accepted-invite" },
+    };
+    await client.send(new PutCommand({ TableName: TABLE_CALENDAR, Item: hold }));
+    const itemsOn = async (day: string) => {
+      const response = await invoke("GET", "/api/calendar-items", undefined, {}, { from: day, to: day });
+      assert.equal(response.statusCode, 200, response.body);
+      return parse(response).items.filter((item: { entity: { id: string } }) =>
+        item.entity.id === episode.id || item.entity.id === cardId);
+    };
+    const holdsResponse = await invoke("GET", "/api/calendar-holds", undefined, {}, { from: date, to: date });
+    assert.equal(holdsResponse.statusCode, 200, holdsResponse.body);
+    const holds = parse(holdsResponse).holds.filter((item: { id: string }) => item.id === holdId);
+    const recordingKey = `podcast-recording:${episode.id}`;
+    const newsletterEventsOn = async (day: string) =>
+      (await loadNewsletterEvents(client, day, day)).filter((event) => event.key === recordingKey);
+    assert.deepEqual({
+      oldRecordings: (await itemsOn(oldDate)).map((item: { id: string }) => item.id),
+      recordings: (await itemsOn(date)).map(({ id, date, startsAt, endsAt, linkedHoldId, timeStatus }: Record<string, string>) =>
+        ({ id, date, startsAt, endsAt, linkedHoldId, timeStatus })),
+      holdStatuses: holds.map((item: { status: string }) => item.status),
+      oldNewsletterEvents: (await newsletterEventsOn(oldDate)).map((event) => event.key),
+      newsletterLines: buildEventLines(await newsletterEventsOn(date)),
+    }, {
+      oldRecordings: [],
+      recordings: [{ id: recordingKey, date, startsAt: startIso, endsAt: endIso, linkedHoldId: holdId, timeStatus: "confirmed" }],
+      holdStatuses: ["confirmed"],
+      oldNewsletterEvents: [],
+      newsletterLines: ["Thu, January 7 · 12:30 PM CET · Podcast live stream | Synthetic reschedule | https://datatalks.club/events.html | with Sample Guest"],
+    });
+    assert.equal((await itemsOn("2027-01-20"))[0]?.kind, "podcast-release");
+
+    await createPodcastEpisode(client, {
+      title: "Synthetic tentative recording", guests: [], status: "booked",
+      recordingDate: oldDate, recordingStartIso: `${oldDate}T11:30:00Z`, recordingEventStatus: "proposed",
+    });
+    const issue = buildNewsletterIssue({
+      kind: "weekly", issueNumber: 900, publicationDate: "2026-12-03", status: "drafting",
+      slots: { primary: {}, secondary: {} },
+    }, "calendar-test");
+    await createNewsletterIssue(client, issue);
+    const draftPath = `/api/newsletter-issues/${issue.id}/draft`;
+    const draft = await invoke("POST", draftPath);
+    assert.equal(draft.statusCode, 201, draft.body);
+    const check = await invoke("GET", `${draftPath}/events/check`);
+    assert.equal(check.statusCode, 200, check.body);
+    assert.equal(parse(check).eventsCheck.ok, true);
+    assert.deepEqual(parse(check).eventsCheck.missing, []);
+    assert.deepEqual(parse(check).eventsCheck.excluded.map(({ title }: { title: string }) => title), [
+      "Synthetic tentative recording",
+    ]);
+    const preview = await invoke("POST", `${draftPath}/events/fill`, { dryRun: true });
+    assert.equal(preview.statusCode, 200, preview.body);
+    assert.equal(parse(preview).after, "");
+    assert.equal(parse(preview).dryRun, true);
+    assert.deepEqual(parse(await invoke("GET", draftPath)).draft, parse(draft).draft);
+    assert.deepEqual((await client.send(new GetCommand({ TableName: TABLE_CALENDAR, Key: key }))).Item, hold);
+    assert.deepEqual(await getPodcastEpisode(client, episode.id), episode);
   });
   it("validates the range and holiday year edges", async () => {
     assert.equal(
