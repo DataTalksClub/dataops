@@ -7,16 +7,20 @@ import { randomUUID } from 'node:crypto';
 import { DeleteCommand, PutCommand, QueryCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_MARKETING } from '../db/tableNames';
 import { PromotionError, unitVersions, type PromoOccasion, type PromoPlaybook, type PromoTypefully, type PromoUnit } from './model';
+import type { TypefullyIgnored } from './typefullyMatch';
 
 const PK = 'PROMO';
 const unitSk = (id: string) => `UNIT#${id}`;
 const occasionSk = (key: string) => `OCCASION#${key}`;
 const playbookSk = (id: string) => `PLAYBOOK#${id}`;
+const ignoredSk = (socialSetId: string, draftId: string) => `TYPEFULLY_IGNORED#${socialSetId}#${draftId}`;
 
 export interface PromotionRecords {
   units: PromoUnit[];
   occasions: PromoOccasion[];
   playbooks: PromoPlaybook[];
+  /** Typefully drafts a person said are not in DataOps; the sync stops asking about them. */
+  ignoredDrafts: TypefullyIgnored[];
 }
 
 function clean<T>(item: Record<string, unknown>): T {
@@ -31,7 +35,7 @@ function cleanUnit(item: Record<string, unknown>): PromoUnit {
 }
 
 export async function loadPromotion(client: DynamoDBDocumentClient): Promise<PromotionRecords> {
-  const records: PromotionRecords = { units: [], occasions: [], playbooks: [] };
+  const records: PromotionRecords = { units: [], occasions: [], playbooks: [], ignoredDrafts: [] };
   let cursor: Record<string, unknown> | undefined;
   do {
     const page = await client.send(
@@ -48,6 +52,7 @@ export async function loadPromotion(client: DynamoDBDocumentClient): Promise<Pro
       if (sk.startsWith('UNIT#')) records.units.push(cleanUnit(item));
       else if (sk.startsWith('OCCASION#')) records.occasions.push(clean(item));
       else if (sk.startsWith('PLAYBOOK#')) records.playbooks.push(clean(item));
+      else if (sk.startsWith('TYPEFULLY_IGNORED#')) records.ignoredDrafts.push(clean(item));
     }
     cursor = page.LastEvaluatedKey;
   } while (cursor);
@@ -123,6 +128,14 @@ export const deleteOccasion = (client: DynamoDBDocumentClient, key: string, vers
   deleteVersioned(client, occasionSk(key), version);
 export const deletePlaybook = (client: DynamoDBDocumentClient, id: string, version: number) =>
   deleteVersioned(client, playbookSk(id), version);
+
+export async function putIgnoredDraft(client: DynamoDBDocumentClient, ignored: TypefullyIgnored): Promise<void> {
+  await client.send(new PutCommand({ TableName: TABLE_MARKETING, Item: { PK, SK: ignoredSk(ignored.socialSetId, ignored.draftId), ...ignored } }));
+}
+
+export async function deleteIgnoredDraft(client: DynamoDBDocumentClient, socialSetId: string, draftId: string): Promise<void> {
+  await client.send(new DeleteCommand({ TableName: TABLE_MARKETING, Key: { PK, SK: ignoredSk(socialSetId, draftId) } }));
+}
 
 function leaseCondition(lease?: string): string {
   return lease

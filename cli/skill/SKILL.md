@@ -566,16 +566,19 @@ dataops promotion sync --file sync.json   # {"records": [{"typefully": {"draftId
 ```
 
 Drafts made by hand in Typefully (sets 188312 and 182343) come under DataOps
-with `typefully-sync`, as often as needed. It links every clear match (same copy,
-or same title and date) and lists the rest with suggested units; pick with
-`--pick` in a terminal or `--link DRAFT:UNIT`. Owners only. It sets link fields
-only and never publishes, moves or edits a Typefully draft. The Promotion page
-has the same Sync Typefully button.
+with `typefully-sync`, as often as needed. It links every confident pair on its
+own (same set and platform, nearly the same copy, compatible date) and lists the
+rest one at a time with the best guess; answer with `--pick` in a terminal,
+`--link DRAFT:UNIT`, or `--ignore SET:DRAFT` for a draft that is not in DataOps
+(remembered; `--unignore` asks again). Owners only. It sets link fields only and
+never publishes, moves or edits a Typefully draft. The Content queue runs the
+same sync and shows "Typefully · N to match" when something needs an answer.
 
 ```bash
-dataops promotion typefully-sync --dry-run      # what it would link
-dataops promotion typefully-sync                # link clear matches, list quick picks
+dataops promotion typefully-sync --dry-run      # what it would link and ask
+dataops promotion typefully-sync                # link confident pairs, list the rest
 dataops promotion typefully-sync --link 11708415:<unit-id>
+dataops promotion typefully-sync --ignore 188312:11708416
 ```
 
 `--status scheduled` is refused (409 `not_approved`) for a unit Alexey has not

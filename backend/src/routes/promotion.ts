@@ -29,8 +29,11 @@
  *   POST   /api/promotion/sync                   {records: [{unitId | typefully.draftId, ...}]}
  *   POST   /api/promotion/import                 {occasions, units, dryRun?}
  *   POST   /api/promotion/typefully/retro-link   owner only {dryRun?, socialSetIds?}
- *   POST   /api/promotion/typefully/sync         owner only {dryRun?, socialSetIds?}: link clear matches, list quick picks
- *   POST   /api/promotion/typefully/link         owner only {unitId, draftId, socialSetId?, version?}: one quick pick
+ *   GET    /api/promotion/typefully/sync?set=ID,ID   owner only: what a sync would link and what it would ask
+ *   POST   /api/promotion/typefully/sync         owner only {socialSetIds?}: link confident matches, list drafts to review
+ *   POST   /api/promotion/typefully/link         owner only {unitId, draftId, socialSetId?, version?}: link one draft
+ *   PUT    /api/promotion/typefully/ignored/{setId}/{draftId}   owner only: not in DataOps, stop asking
+ *   DELETE /api/promotion/typefully/ignored/{setId}/{draftId}   owner only: ask about it again
  *   GET    /api/promotion/playbooks, PUT/DELETE /api/promotion/playbooks/{id}
  *
  * Approval can schedule drafts owned by DataOps. Sync also records externally managed drafts.
@@ -87,16 +90,14 @@ import {
   TYPEFULLY_SOCIAL_SETS,
   managedTypefully,
   openTypefully,
-  draftPreview,
   planTypefullyRetroLink,
-  suggestUnitsForDraft,
   typefullySchedule,
   typefullyTarget,
-  type SyncPick,
-  type SyncUnitOption,
   type TypefullyDraftRecord,
 } from '../promotion/typefully';
+import { linkableUnits, matchTypefullyDrafts, syncDraft, type SyncDraftMatch } from '../promotion/typefullyMatch';
 import {
+  deleteIgnoredDraft,
   deleteOccasion,
   deletePlaybook,
   deleteUnit,
@@ -104,6 +105,7 @@ import {
   getPlaybook,
   getUnit,
   loadPromotion,
+  putIgnoredDraft,
   putOccasion,
   putPlaybook,
   putUnit,
@@ -191,6 +193,7 @@ async function gatherTypefullyDrafts(
   units: PromoUnit[],
   remote: Awaited<ReturnType<typeof openTypefully>>,
   socialSetIds: string[],
+  skip: Set<string> = new Set(),
 ): Promise<{ draftsBySet: Array<{ socialSetId: string; drafts: TypefullyDraftRecord[] }>; missing: MissingDraft[] }> {
   const draftsBySet: Array<{ socialSetId: string; drafts: TypefullyDraftRecord[] }> = [];
   const missing: MissingDraft[] = [];
@@ -226,7 +229,7 @@ async function gatherTypefullyDrafts(
       while (next < items.length) {
         const index = next++;
         const item = items[index];
-        drafts[index] = !linkedIds.has(String(item.id)) && !item.platforms
+        drafts[index] = !linkedIds.has(String(item.id)) && !skip.has(`${setId}:${item.id}`) && !item.platforms
           ? (await remote.getDraft(setId, String(item.id))) || item
           : item;
       }
@@ -236,41 +239,39 @@ async function gatherTypefullyDrafts(
   return { draftsBySet, missing };
 }
 
-const PICKABLE_REASONS = new Set(['multiple_units_match_copy', 'multiple_units_match_title_and_date', 'multiple_drafts_match_unit']);
-
-/** Units a draft in `setId` could link to: live, unlinked, on a channel that posts through that set. */
-function unlinkedOptions(units: PromoUnit[], setId: string, titleOf: (key: string) => string): SyncUnitOption[] {
-  return units
-    .filter((unit) => typefullyTarget(unit.channel)?.[0] === setId && unit.status !== 'rejected' && !unit.typefully?.draftId)
-    .map((unit) => ({
-      unitId: unit.id,
-      title: unit.title,
-      channel: unit.channel,
-      plannedDate: unit.plannedDate,
-      ...(unit.plannedTime ? { plannedTime: unit.plannedTime } : {}),
-      status: unit.status,
-      occasionKey: unit.occasionKey,
-      occasionTitle: titleOf(unit.occasionKey),
-    }))
-    .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.title.localeCompare(b.title) || a.unitId.localeCompare(b.unitId));
-}
-
 async function occasionTitles(client: DynamoDBDocumentClient, records: Awaited<ReturnType<typeof loadPromotion>>) {
   const titles = new Map<string, string>();
   for (const record of records.occasions) if (record.title) titles.set(record.key, record.title);
   try {
     for (const occasion of (await buildPlan(client, { records })).occasions) titles.set(occasion.key, occasion.title);
   } catch {
-    // Campaign names only label the quick pick; the record title or key will do.
+    // Campaign names only label the review step; the record title or key will do.
   }
   return (key: string) => titles.get(key) || key;
 }
 
+/** A unit as the sync review shows it: enough to recognise the post and compare its copy. */
+function syncUnitView(unit: PromoUnit, titleOf: (key: string) => string) {
+  return {
+    unitId: unit.id,
+    socialSetId: typefullyTarget(unit.channel)?.[0] || null,
+    title: unit.title,
+    channel: unit.channel,
+    plannedDate: unit.plannedDate,
+    ...(unit.plannedTime ? { plannedTime: unit.plannedTime } : {}),
+    status: unit.status,
+    occasionKey: unit.occasionKey,
+    occasionTitle: titleOf(unit.occasionKey),
+    body: unit.body || '',
+  };
+}
+
 /**
- * The repeatable Typefully sync (t126u). Reads the drafts in both sets, links
- * every clear match by setting link fields only, and returns the rest as quick
- * picks with suggested units. It never writes to Typefully and never changes a
- * unit's copy, date, time or status.
+ * The repeatable Typefully sync (t126u). Reads the open drafts in both sets
+ * and sorts each into linked, auto (a confident match), ignored or review. With
+ * `apply` it links the auto matches by setting link fields only; GET runs it
+ * without writing. It never writes to Typefully and never changes a unit's
+ * copy, date, time or status.
  */
 async function syncTypefullyDrafts(
   client: DynamoDBDocumentClient,
@@ -278,86 +279,66 @@ async function syncTypefullyDrafts(
   actor: VerifiedActor,
   now: string,
   connect: typeof openTypefully,
+  apply: boolean,
 ) {
-  const dryRun = payload.dryRun === true;
   const socialSetIds = requestedSocialSets(payload.socialSetIds);
   const records = await loadPromotion(client);
+  const ignored = new Set(records.ignoredDrafts.map((item) => `${item.socialSetId}:${item.draftId}`));
   const [{ draftsBySet, missing }, titleOf] = await Promise.all([
-    connect().then((remote) => gatherTypefullyDrafts(records.units, remote, socialSetIds)),
+    connect().then((remote) => gatherTypefullyDrafts(records.units, remote, socialSetIds, ignored)),
     occasionTitles(client, records),
   ]);
-  const plan = planTypefullyRetroLink(records.units, draftsBySet);
+  const drafts: SyncDraftMatch[] = matchTypefullyDrafts(
+    records.units,
+    draftsBySet.map(({ socialSetId, drafts: list }) => ({ socialSetId, drafts: list.map((record) => syncDraft(socialSetId, record)) })),
+    ignored,
+  );
 
-  const linked: Array<(typeof plan.matched)[number] & { applied: boolean }> = [];
   const skipped: Array<{ socialSetId: string; draftId: string; unitId: string; reason: string }> = [];
-  const linkedNow = new Set<string>();
-  for (const item of plan.matched) {
-    if (dryRun) {
-      linked.push({ ...item, applied: false });
-      continue;
-    }
-    const fresh = await getUnit(client, item.unitId);
-    if (!fresh || (fresh.typefully?.draftId && fresh.typefully.draftId !== item.draftId)) {
-      skipped.push({ socialSetId: item.socialSetId, draftId: item.draftId, unitId: item.unitId, reason: 'unit_changed' });
-      continue;
-    }
-    try {
-      await putUnit(client, retroLinkUnit(fresh, item.socialSetId, item.draftId, actor, now));
-    } catch (error) {
-      if (error instanceof PromotionError && error.code === 'version_conflict') {
-        skipped.push({ socialSetId: item.socialSetId, draftId: item.draftId, unitId: item.unitId, reason: 'unit_changed' });
-        continue;
+  if (apply) {
+    for (const draft of drafts) {
+      if (draft.state !== 'auto' || !draft.unitId) continue;
+      const fresh = await getUnit(client, draft.unitId);
+      let saved = false;
+      if (fresh && !fresh.typefully?.draftId) {
+        try {
+          await putUnit(client, retroLinkUnit(fresh, draft.socialSetId, draft.draftId, actor, now));
+          saved = true;
+        } catch (error) {
+          if (!(error instanceof PromotionError && error.code === 'version_conflict')) throw error;
+        }
       }
-      throw error;
+      if (!saved) {
+        skipped.push({ socialSetId: draft.socialSetId, draftId: draft.draftId, unitId: draft.unitId, reason: 'unit_changed' });
+        Object.assign(draft, { state: 'review', alternatives: [] });
+      }
     }
-    linkedNow.add(item.unitId);
-    linked.push({ ...item, applied: true });
   }
 
-  const units = records.units.filter((unit) => !linkedNow.has(unit.id));
-  const copyOf = new Map(records.units.map((unit) => [unit.id, unit.body || '']));
-  const options = Object.fromEntries(socialSetIds.map((setId) => [setId, unlinkedOptions(units, setId, titleOf)]));
-  const draftById = new Map<string, TypefullyDraftRecord>(draftsBySet.flatMap(({ socialSetId, drafts }) => drafts.map((d) => [`${socialSetId}:${d.id}`, d] as const)));
-  const linkedDrafts = new Set(linked.map((item) => `${item.socialSetId}:${item.draftId}`));
-  const picks: SyncPick[] = [];
-  const conflicts: typeof plan.ambiguous = [];
-  const toPick = (item: { socialSetId: string; draftId: string; draftTitle: string; draftStatus: string; scheduledDate: string | null; reason: string }, preferred: string[] = []) => {
-    const draft = draftById.get(`${item.socialSetId}:${item.draftId}`) || { id: Number(item.draftId), status: item.draftStatus };
-    const pool = options[item.socialSetId] || [];
-    const suggested = suggestUnitsForDraft(draft, pool, (id) => copyOf.get(id) || '');
-    const first = pool.filter((option) => preferred.includes(option.unitId)).map((option) => ({ ...option, score: 1 }));
-    const candidates = [...first, ...suggested.filter((option) => !preferred.includes(option.unitId))].slice(0, 5);
-    picks.push({ ...item, preview: draftPreview(draft), candidates });
-  };
-  for (const item of plan.ambiguous) {
-    if (!PICKABLE_REASONS.has(item.reason)) conflicts.push(item);
-    else toPick(item, item.candidates.map((candidate) => candidate.unitId));
-  }
-  for (const item of plan.unmatched) if (!linkedDrafts.has(`${item.socialSetId}:${item.draftId}`)) toPick(item);
-  picks.sort((a, b) =>
-    Number(b.candidates.length > 0) - Number(a.candidates.length > 0) ||
-    (b.candidates[0]?.score || 0) - (a.candidates[0]?.score || 0) ||
-    String(a.scheduledDate || '9999').localeCompare(String(b.scheduledDate || '9999')) ||
-    a.draftId.localeCompare(b.draftId));
+  const referenced = new Set(drafts.flatMap((draft) => [draft.unitId, ...draft.alternatives.map((item) => item.unitId)]).filter(Boolean));
+  const pool = new Set(socialSetIds.flatMap((setId) => linkableUnits(records.units, setId).map((unit) => unit.id)));
+  const units = records.units
+    .filter((unit) => referenced.has(unit.id) || pool.has(unit.id))
+    .map((unit) => syncUnitView(unit, titleOf))
+    .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.title.localeCompare(b.title) || a.unitId.localeCompare(b.unitId));
+  const autoLinked = new Set(drafts.filter((draft) => draft.state === 'auto').map((draft) => draft.unitId));
+  const count = (state: string) => drafts.filter((draft) => draft.state === state).length;
 
   return {
-    dryRun,
+    applied: apply,
     socialSetIds,
     counts: {
-      linked: linked.filter((item) => item.applied || dryRun).length,
-      alreadyLinked: plan.alreadyManaged.length,
-      toPick: picks.length,
-      suggested: picks.filter((pick) => pick.candidates.length > 0).length,
-      conflicts: conflicts.length,
+      autoLinked: count('auto'),
+      alreadyLinked: count('linked'),
+      toReview: count('review'),
+      ignored: count('ignored'),
       missing: missing.length,
-      skipped: skipped.length,
     },
-    linked,
-    picks,
-    conflicts,
+    drafts,
+    /** Units the drafts point at, plus every unit still free to link (`linkable`). */
+    units: units.map((unit) => ({ ...unit, linkable: pool.has(unit.unitId) && !autoLinked.has(unit.unitId) })),
     missing,
     skipped,
-    options,
   };
 }
 
@@ -785,7 +766,10 @@ async function route(
       unmatched,
     });
   }
-  if ((rest === '/typefully/sync' || rest === '/typefully/link') && method === 'POST') {
+  const ignoredMatch = /^\/typefully\/ignored\/(\d+)\/(\d+)$/.exec(rest);
+  if ((rest === '/typefully/sync' && (method === 'GET' || method === 'POST')) ||
+      (rest === '/typefully/link' && method === 'POST') ||
+      (ignoredMatch && (method === 'PUT' || method === 'DELETE'))) {
     if (!isPromotionOwner(actor, event)) {
       return json(403, {
         error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can link Typefully drafts to DataOps.`,
@@ -799,8 +783,24 @@ async function route(
     if (payload !== null && (typeof payload !== 'object' || Array.isArray(payload))) {
       throw new PromotionError(400, 'invalid_body', 'A JSON object body is required');
     }
+    if (ignoredMatch) {
+      const [, socialSetId, draftId] = ignoredMatch;
+      if (!(TYPEFULLY_SOCIAL_SETS as readonly string[]).includes(socialSetId)) {
+        throw new PromotionError(400, 'invalid_social_set', `Typefully set ${socialSetId} is not a DataOps set`);
+      }
+      if (method === 'DELETE') {
+        await deleteIgnoredDraft(client, socialSetId, draftId);
+        return json(200, { socialSetId, draftId, ignored: false });
+      }
+      await putIgnoredDraft(client, { socialSetId, draftId, at: now, by: actor.id || 'system' });
+      return json(200, { socialSetId, draftId, ignored: true });
+    }
     if (rest === '/typefully/link') return json(200, await linkTypefullyDraft(client, payload || {}, actor, now, typefully));
-    return json(200, await syncTypefullyDrafts(client, payload || {}, actor, now, typefully));
+    if (method === 'GET') {
+      const sets = query.set ? query.set.split(',') : undefined;
+      return json(200, await syncTypefullyDrafts(client, { socialSetIds: sets }, actor, now, typefully, false));
+    }
+    return json(200, await syncTypefullyDrafts(client, payload || {}, actor, now, typefully, true));
   }
   if (rest === '/sync' && method === 'POST') {
     const payload = body();

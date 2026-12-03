@@ -396,8 +396,10 @@ writes). Approve, reject and request changes also need an owner (rule 3).
 | `POST /api/promotion/units/copy` | Copy units to another occasion |
 | `POST /api/promotion/import` | Bulk-create occasions and units, including Typefully schedule timestamps. `dryRun` returns a row-by-row preview |
 | `GET/PUT/DELETE /api/promotion/playbooks[/{id}]` | Manage playbooks |
-| `POST /api/promotion/typefully/sync` | Owner: link every clear draft-to-unit match in sets 188312 and 182343, return quick picks for the rest (`{dryRun?, socialSetIds?}`) |
+| `GET /api/promotion/typefully/sync?set=ID,ID` | Owner: what a sync would link and what it would ask, without writing |
+| `POST /api/promotion/typefully/sync` | Owner: link every confident draft-to-unit pair in sets 188312 and 182343, return the drafts to review (`{socialSetIds?}`) |
 | `POST /api/promotion/typefully/link` | Owner: link one Typefully draft to one unit (`{unitId, draftId, socialSetId?, version?}`) |
+| `PUT/DELETE /api/promotion/typefully/ignored/{setId}/{draftId}` | Owner: mark a draft as not in DataOps so the sync stops asking, or ask again |
 
 ### Short videos
 
@@ -455,18 +457,27 @@ Mira can still record facts about drafts she manages by hand:
    matching a unit by `unitId` or by `typefully.draftId`.
 
 Drafts made by hand come under DataOps with the repeatable Typefully sync
-(t126u): the **Sync Typefully** button on the Promotion page and `dataops
-promotion typefully-sync`. Each run reads the drafts and scheduled posts in
-sets 188312 and 182343 and finds the ones no unit links to. A clear match
-(identical copy, or identical title on the same Berlin date, and one unit
-only) is linked at once. Every other draft becomes a quick pick: up to five
-suggested units (shared words, shared links, nearby date), plus any other
-unlinked unit on the same set. Picking one calls `/typefully/link`. Both
-calls set link fields only (`draftId`, `managedDraftId`, `socialSetId`,
-`syncedAt`). They never publish, move or edit a Typefully draft, and they
-never change a unit's copy, date, time or status. A draft that two units
-already claim, or one in the wrong set, is reported as a conflict to fix by
-hand.
+(t126u): the Content queue runs it and `dataops promotion typefully-sync` runs
+it from a terminal. Each run reads the drafts and scheduled posts in sets
+188312 and 182343 and sorts every draft into one of four states:
+
+- **linked**: a unit already links it;
+- **auto**: a confident match, linked by the sync itself. Confident means the
+  unit posts through the draft's set on a platform the draft has enabled, the
+  normalized copy is nearly the same (word-trigram Dice of at least
+  `AUTO_LINK_SCORE`, compared per platform section), no other unit or draft
+  comes within `AUTO_LINK_MARGIN`, and a scheduled draft is at most
+  `AUTO_LINK_DAYS` from the planned date (`backend/src/promotion/typefullyMatch.ts`);
+- **ignored**: an owner said the draft is not in DataOps
+  (`TYPEFULLY_IGNORED#<set>#<draft>` rows in the `PROMO` partition);
+- **review**: everything else, with the best guess and up to four alternatives.
+
+The Content queue shows "Typefully · N to match" (or "Typefully in sync") and
+asks about review drafts one at a time: same post (link), a different post
+(type-ahead over the set's unlinked posts), or not in DataOps (ignore). The sync
+and link calls set link fields only (`draftId`, `managedDraftId`,
+`socialSetId`, `syncedAt`). They never publish, move or edit a Typefully
+draft, and they never change a unit's copy, date, time or status.
 
 ### Change requests (Mira)
 

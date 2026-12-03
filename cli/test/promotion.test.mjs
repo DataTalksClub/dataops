@@ -303,47 +303,63 @@ test("promotion update --date/--time, retro-link, and updated help text", async 
   assert.deepEqual(calls[3].body, { dryRun: false, socialSetIds: ["188312", "182343"] });
 });
 
-test("promotion typefully-sync links clear matches, offers quick picks, and links a pick", async () => {
+test("promotion typefully-sync links confident pairs, lists the rest one at a time, and ignores a draft", async () => {
   assert.match(promotion.help, /typefully-sync/);
-  const option = { unitId: "u-7", title: "Evals reminder", channel: "alexey-x", plannedDate: "2026-11-16", status: "draft", occasionKey: "card:c-7", occasionTitle: "Evals in CI", score: 0.8 };
+  const view = (unitId, title) => ({ unitId, socialSetId: "188312", title, channel: "alexey-x", plannedDate: "2026-11-16", status: "draft", occasionKey: "card:c-7", occasionTitle: "Evals in CI", body: "", linkable: true });
+  const response = (applied) => ({
+    applied,
+    socialSetIds: ["188312", "182343"],
+    counts: { autoLinked: 1, alreadyLinked: 42, toReview: 2, ignored: 3, missing: 0 },
+    drafts: [
+      { socialSetId: "182343", draftId: "41", state: "auto", unitId: "u-1", score: 0.97, alternatives: [], title: "", scheduledAt: null, status: "draft", posts: { x: ["Clear"] } },
+      { socialSetId: "188312", draftId: "42", state: "review", unitId: "u-7", score: 0.4, alternatives: [{ unitId: "u-8", score: 0.3 }], title: "AISHL event: Evals in CI", scheduledAt: null, status: "draft", posts: { x: ["Evals"] } },
+      { socialSetId: "188312", draftId: "43", state: "review", unitId: null, score: null, alternatives: [], title: "Orphan", scheduledAt: null, status: "draft", posts: {} },
+    ],
+    units: [{ ...view("u-1", "Clear"), linkable: false }, view("u-7", "Evals reminder"), view("u-8", "Evals recap")],
+    missing: [],
+    skipped: [],
+  });
   const calls = fakePortal({
-    "POST /api/promotion/typefully/sync": ({ body }) => ({
-      dryRun: body.dryRun === true,
-      socialSetIds: ["188312", "182343"],
-      counts: { linked: 1, alreadyLinked: 42, toPick: 2, suggested: 1, conflicts: 0, missing: 0, skipped: 0 },
-      linked: [{ socialSetId: "182343", draftId: "41", unitId: "u-1", channel: "dtc-x", reason: "copy_match", unitTitle: "Clear", applied: true }],
-      picks: [
-        { socialSetId: "188312", draftId: "42", draftTitle: "AISHL event: Evals in CI", draftStatus: "draft", scheduledDate: null, preview: "", reason: "no_matching_unit", candidates: [option] },
-        { socialSetId: "188312", draftId: "43", draftTitle: "Orphan", draftStatus: "draft", scheduledDate: null, preview: "", reason: "no_matching_unit", candidates: [] },
-      ],
-      conflicts: [], missing: [], skipped: [], options: { 188312: [option], 182343: [] },
-    }),
+    "POST /api/promotion/typefully/sync": () => response(true),
+    "GET /api/promotion/typefully/sync": () => response(false),
     "POST /api/promotion/typefully/link": ({ body }) => ({ unit: unit({ id: body.unitId, title: "Evals reminder" }), alreadyLinked: false }),
+    "PUT /api/promotion/typefully/ignored/188312/43": { socialSetId: "188312", draftId: "43", ignored: true },
+    "DELETE /api/promotion/typefully/ignored/188312/43": { socialSetId: "188312", draftId: "43", ignored: false },
   });
 
   const output = [];
-  const printer = { print: (line) => output.push(line) };
-  const synced = await promotion.typefullySync({ _: [] }, printer);
+  const synced = await promotion.typefullySync({ _: [] }, { print: (line) => output.push(line) });
   assert.deepEqual(calls[0].body, {});
-  assert.equal(synced.counts.linked, 1);
+  assert.equal(synced.counts.autoLinked, 1);
   const text = output.join("\n");
-  assert.match(text, /linked 1 clear match, 42 already linked, 2 need a pick \(1 with suggestions\)/);
-  assert.match(text, /1\) u-7 {2}alexey-x {2}2026-11-16 {2}Evals reminder · Evals in CI/);
+  assert.match(text, /linked 1 draft automatically · 42 already linked · 2 to review · 3 ignored/);
+  assert.match(text, /41 → u-1 {2}alexey-x {2}2026-11-16 {2}Clear · Evals in CI {2}\(97% same\)/);
+  assert.match(text, /1 of 2 {2}\[188312\] draft 42/);
+  assert.match(text, /2\) u-8 /);
   assert.match(text, /dataops promotion typefully-sync --link 42:u-7/);
-  assert.match(text, /1 draft has no likely unit; list them with --all/);
+  assert.match(text, /No likely post in DataOps/);
+  assert.match(text, /dataops promotion typefully-sync --ignore 188312:43/);
 
   const dry = await promotion.typefullySync({ _: [], dryRun: true, set: "188312", json: true }, io);
-  assert.equal(dry.dryRun, true);
-  assert.deepEqual(calls[1].body, { dryRun: true, socialSetIds: ["188312"] });
+  assert.equal(dry.applied, false);
+  assert.equal(calls[1].method, "GET");
+  assert.deepEqual(calls[1].query, { set: "188312" });
 
-  const picked = await promotion.typefullySync({ _: [], pick: true }, { print() {}, ask: async () => "1" });
+  // --pick: "2" links the alternative, "i" ignores the orphan.
+  const answers = ["2", "i"];
+  const picked = await promotion.typefullySync({ _: [], pick: true }, { print() {}, ask: async () => answers.shift() });
   assert.equal(picked.picked.length, 1);
-  assert.deepEqual(calls[3].body, { draftId: "42", unitId: "u-7", socialSetId: "188312" });
+  assert.deepEqual(calls[3].body, { draftId: "42", unitId: "u-8", socialSetId: "188312" });
+  assert.equal(`${calls[4].method} ${calls[4].route}`, "PUT /api/promotion/typefully/ignored/188312/43");
 
   const linked = await promotion.typefullySync({ _: [], link: "42:u-7,43:u-8", json: true }, io);
   assert.equal(linked.links.length, 2);
-  assert.deepEqual(calls[5].body, { draftId: "43", unitId: "u-8" });
+  assert.deepEqual(calls[6].body, { draftId: "43", unitId: "u-8" });
   await assert.rejects(promotion.typefullySync({ _: [], link: "nope" }, io), /DRAFT:UNIT/);
+
+  await promotion.typefullySync({ _: [], unignore: "188312:43", json: true }, io);
+  assert.equal(`${calls[7].method} ${calls[7].route}`, "DELETE /api/promotion/typefully/ignored/188312/43");
+  await assert.rejects(promotion.typefullySync({ _: [], ignore: "43" }, io), /SET:DRAFT/);
 });
 
 test("promotion restore posts the version number and show lists the versions", async () => {
