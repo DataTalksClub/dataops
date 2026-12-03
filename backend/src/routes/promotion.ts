@@ -52,6 +52,7 @@ import {
   rejectUnit,
   requestChanges,
   requireDate,
+  retroLinkUnit,
   syncUnit,
   unitInput,
   unitOccasions,
@@ -59,7 +60,15 @@ import {
   type PromoUnit,
 } from '../promotion/model';
 import { buildPlan, occasionDate } from '../promotion/plan';
-import { managedTypefully, openTypefully, typefullySchedule, typefullyTarget } from '../promotion/typefully';
+import {
+  TYPEFULLY_SOCIAL_SETS,
+  managedTypefully,
+  openTypefully,
+  planTypefullyRetroLink,
+  typefullySchedule,
+  typefullyTarget,
+  type TypefullyDraftRecord,
+} from '../promotion/typefully';
 import {
   deleteOccasion,
   deletePlaybook,
@@ -127,6 +136,7 @@ async function saveOutbound(
   next: PromoUnit,
   now: string,
   connect: typeof openTypefully,
+  sendCopy = true,
 ): Promise<PromoUnit> {
   const target = typefullyTarget(next.channel);
   const managed = managedTypefully(current);
@@ -140,12 +150,12 @@ async function saveOutbound(
     return next;
   }
   const [setId, platforms] = target;
-  const at = next.body && !next.blockedBy ? typefullySchedule(next, now) : null;
+  const at = !next.blockedBy && (next.body || (managed && !sendCopy)) ? typefullySchedule(next, now) : null;
   return withUnitSyncLease(client, current, async (lease, saveLink) => {
     const remote = await connect();
     let link = managed ? linked! : await remote.create(next, setId, platforms);
     if (!managed) await saveLink(link);
-    if (at || managed) link = await remote.update(link, at, next.body ? next : undefined, platforms);
+    if (at || managed) link = await remote.update(link, at, sendCopy && next.body ? next : undefined, platforms);
     const saved: PromoUnit = { ...next, typefully: link, status: at ? 'scheduled' : 'approved' };
     await putUnit(client, saved, lease);
     return saved;
@@ -336,6 +346,100 @@ async function route(
     }
     return json(201, { created });
   }
+  if (rest === '/typefully/retro-link' && method === 'POST') {
+    if (!isPromotionOwner(actor, event)) {
+      return json(403, {
+        error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can retro-link Typefully drafts.`,
+        code: 'promotion_owner_required',
+      });
+    }
+    if (!typefully) {
+      throw new PromotionError(503, 'typefully_credentials_missing', 'Typefully integration is unavailable');
+    }
+    const payload = parseBody(event) as Dict | null;
+    if (payload !== null && (typeof payload !== 'object' || Array.isArray(payload))) {
+      throw new PromotionError(400, 'invalid_body', 'A JSON object body is required');
+    }
+    const dryRun = payload?.dryRun !== false;
+    const rawSets = payload?.socialSetIds;
+    const socialSetIds: string[] = rawSets === undefined
+      ? [...TYPEFULLY_SOCIAL_SETS]
+      : Array.isArray(rawSets) && rawSets.length > 0 && rawSets.every((s) => typeof s === 'string' && /^\d+$/.test(s.trim()))
+        ? rawSets.map((s) => s.trim())
+        : (() => { throw new PromotionError(400, 'invalid_body', 'socialSetIds must be a non-empty list of numeric set IDs'); })();
+
+    const records = await loadPromotion(client);
+    const remote = await typefully();
+    const draftsBySet: Array<{ socialSetId: string; drafts: TypefullyDraftRecord[] }> = [];
+    const extraUnmatched: Array<{ socialSetId: string; draftId: string; draftTitle: string; draftStatus: string; scheduledDate: string | null; reason: string }> = [];
+
+    for (const setId of socialSetIds) {
+      const seen = new Map<string, TypefullyDraftRecord>();
+      for (const status of ['draft', 'scheduled'] as const) {
+        const list = await remote.listDrafts(setId, status);
+        for (const item of list) seen.set(String(item.id), item);
+      }
+      // Also verify any DataOps units already linked to this set whose draft wasn't in draft/scheduled (e.g. published)
+      for (const unit of records.units) {
+        const draftId = unit.typefully?.draftId;
+        const unitSet = unit.typefully?.socialSetId || typefullyTarget(unit.channel)?.[0];
+        if (!draftId || unitSet !== setId || seen.has(draftId)) continue;
+        const fetched = await remote.getDraft(setId, draftId);
+        if (fetched) {
+          seen.set(String(fetched.id), fetched);
+        } else {
+          extraUnmatched.push({
+            socialSetId: setId,
+            draftId,
+            draftTitle: unit.title,
+            draftStatus: 'missing',
+            scheduledDate: unit.typefully?.scheduledAt ?? null,
+            reason: 'draft_not_found_in_typefully',
+          });
+        }
+      }
+      // Ensure unlinked drafts have platform post texts for copy matching
+      const linkedIds = new Set(records.units.map((u) => u.typefully?.draftId).filter(Boolean));
+      const drafts: TypefullyDraftRecord[] = [];
+      for (const item of seen.values()) {
+        if (!linkedIds.has(String(item.id)) && !item.platforms) {
+          const detail = await remote.getDraft(setId, String(item.id));
+          drafts.push(detail || item);
+        } else {
+          drafts.push(item);
+        }
+      }
+      draftsBySet.push({ socialSetId: setId, drafts });
+    }
+
+    const plan = planTypefullyRetroLink(records.units, draftsBySet);
+    const unmatched = [...plan.unmatched, ...extraUnmatched];
+    let applied = 0;
+    if (!dryRun) {
+      for (const item of plan.matched) {
+        const current = records.units.find((u) => u.id === item.unitId);
+        if (!current) continue;
+        const updated = retroLinkUnit(current, item.socialSetId, item.draftId, actor, now);
+        await putUnit(client, updated);
+        applied += 1;
+      }
+    }
+    return json(200, {
+      dryRun,
+      socialSetIds,
+      counts: {
+        matched: plan.matched.length,
+        alreadyManaged: plan.alreadyManaged.length,
+        ambiguous: plan.ambiguous.length,
+        unmatched: unmatched.length,
+        applied,
+      },
+      matched: plan.matched,
+      alreadyManaged: plan.alreadyManaged,
+      ambiguous: plan.ambiguous,
+      unmatched,
+    });
+  }
   if (rest === '/sync' && method === 'POST') {
     const payload = body();
     if (!Array.isArray(payload.records)) throw new PromotionError(400, 'invalid_body', 'records must be a list');
@@ -402,7 +506,7 @@ async function route(
         if (owner && approved && (copyChanged || (managed && (timingChanged || blockerChanged))) &&
             typefullyTarget(next.channel) && !hasExternalDraft(unit)) {
           const approval = copyChanged ? { mode: 'manual' as const, by: actor.id, at: now } : unit.approval;
-          return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully) });
+          return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully, copyChanged) });
         }
       }
       await putUnit(client, next);

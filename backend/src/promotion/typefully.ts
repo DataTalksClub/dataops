@@ -13,6 +13,8 @@ const targets: Partial<Record<PromoChannel, [string, string[]]>> = {
   'dtc-social': ['182343', ['x', 'linkedin']],
 };
 
+export const TYPEFULLY_SOCIAL_SETS = ['188312', '182343'] as const;
+
 export const typefullyTarget = (channel: PromoChannel) => targets[channel];
 
 /** Inbound sync can replace the linked ID without granting write access to the replacement. */
@@ -56,8 +58,42 @@ interface DraftResponse {
   scheduled_date?: string | null;
 }
 
+export interface TypefullyDraftRecord {
+  id: number;
+  status: string;
+  draft_title?: string | null;
+  scheduled_date?: string | null;
+  preview?: string | null;
+  platforms?: Record<string, { enabled?: boolean; posts?: Array<{ text?: string }> }>;
+}
+
+interface DraftListResponse {
+  results: TypefullyDraftRecord[];
+  count?: number;
+  next?: string | null;
+}
+
 export async function openTypefully() {
   const token = await apiKey();
+  async function requestJson<T>(method: string, url: string, payload?: object): Promise<T> {
+    try {
+      const result = await fetch(url, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        ...(payload ? { body: JSON.stringify(payload) } : {}),
+        redirect: 'error',
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!result.ok) {
+        throw new PromotionError(502, 'typefully_sync_failed', `Typefully ${method} failed (HTTP ${result.status})`);
+      }
+      return await result.json() as T;
+    } catch (error) {
+      if (error instanceof PromotionError) throw error;
+      throw new PromotionError(502, 'typefully_sync_failed', `Typefully ${method} failed`);
+    }
+  }
+
   async function draftRequest(method: string, setId: string, id?: string, payload?: object): Promise<DraftResponse | null> {
     const url = `https://api.typefully.com/v2/social-sets/${setId}/drafts${id ? `/${encodeURIComponent(id)}` : ''}`;
     try {
@@ -93,6 +129,44 @@ export async function openTypefully() {
   }
 
   return {
+    async listDrafts(setId: string, status?: string): Promise<TypefullyDraftRecord[]> {
+      const records: TypefullyDraftRecord[] = [];
+      let offset = 0;
+      const limit = 50;
+      const statusQuery = status ? `status=${encodeURIComponent(status)}&` : '';
+      while (true) {
+        const page = await requestJson<DraftListResponse>(
+          'GET',
+          `https://api.typefully.com/v2/social-sets/${encodeURIComponent(setId)}/drafts?${statusQuery}order_by=created_at&limit=${limit}&offset=${offset}`,
+        );
+        const batch = Array.isArray(page?.results) ? page.results : [];
+        records.push(...batch);
+        if (!page?.next || batch.length === 0 || (typeof page.count === 'number' && records.length >= page.count)) {
+          break;
+        }
+        offset += limit;
+      }
+      return records;
+    },
+    async getDraft(setId: string, id: string): Promise<TypefullyDraftRecord | null> {
+      const url = `https://api.typefully.com/v2/social-sets/${encodeURIComponent(setId)}/drafts/${encodeURIComponent(id)}?exclude_comment_markers=true`;
+      try {
+        const result = await fetch(url, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          redirect: 'error',
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (result.status === 404) return null;
+        if (!result.ok) {
+          throw new PromotionError(502, 'typefully_sync_failed', `Typefully GET failed (HTTP ${result.status})`);
+        }
+        return await result.json() as TypefullyDraftRecord;
+      } catch (error) {
+        if (error instanceof PromotionError) throw error;
+        throw new PromotionError(502, 'typefully_sync_failed', 'Typefully GET could not read the draft');
+      }
+    },
     async create(unit: PromoUnit, setId: string, platforms: string[]): Promise<PromoTypefully> {
       // Create inert, then persist its ID before making a scheduling request.
       const draft = await draftRequest('POST', setId, undefined, copyPayload(unit, platforms));
@@ -118,4 +192,289 @@ export async function openTypefully() {
       await draftRequest('DELETE', link.socialSetId!, link.draftId!);
     },
   };
+}
+
+export interface RetroLinkCandidate {
+  unitId: string;
+  title: string;
+  channel: PromoChannel;
+  plannedDate: string;
+  status: string;
+}
+
+export interface RetroLinkMatch {
+  socialSetId: string;
+  draftId: string;
+  draftTitle: string;
+  draftStatus: string;
+  scheduledDate: string | null;
+  unitId: string;
+  unitTitle: string;
+  channel: PromoChannel;
+  plannedDate: string;
+  status: string;
+  reason: 'existing_draft_id' | 'copy_match' | 'title_date_match';
+}
+
+export interface RetroLinkAmbiguous {
+  socialSetId: string;
+  draftId: string;
+  draftTitle: string;
+  draftStatus: string;
+  scheduledDate: string | null;
+  reason: string;
+  candidates: RetroLinkCandidate[];
+}
+
+export interface RetroLinkUnmatched {
+  socialSetId: string;
+  draftId: string;
+  draftTitle: string;
+  draftStatus: string;
+  scheduledDate: string | null;
+  reason: string;
+}
+
+export interface RetroLinkAlreadyManaged {
+  socialSetId: string;
+  draftId: string;
+  unitId: string;
+  unitTitle: string;
+  channel: PromoChannel;
+}
+
+export interface RetroLinkPlan {
+  matched: RetroLinkMatch[];
+  alreadyManaged: RetroLinkAlreadyManaged[];
+  ambiguous: RetroLinkAmbiguous[];
+  unmatched: RetroLinkUnmatched[];
+}
+
+function normalizeMatchText(value: string | null | undefined): string {
+  return String(value || '').replace(/\r\n/g, '\n').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function enabledDraftPlatforms(draft: TypefullyDraftRecord): string[] {
+  return Object.entries(draft.platforms || {})
+    .filter(([, value]) => Boolean(value?.enabled))
+    .map(([name]) => name);
+}
+
+function draftTextVariants(draft: TypefullyDraftRecord): string[] {
+  const variants = new Set<string>();
+  for (const platform of Object.values(draft.platforms || {})) {
+    if (!platform?.enabled) continue;
+    const texts = (platform.posts || []).map((post) => String(post?.text || '').trim()).filter(Boolean);
+    if (texts.length) {
+      variants.add(normalizeMatchText(texts.join('\n\n')));
+      variants.add(normalizeMatchText(texts[0]));
+    }
+  }
+  if (draft.preview) variants.add(normalizeMatchText(draft.preview));
+  variants.delete('');
+  return [...variants];
+}
+
+function draftBerlinDate(draft: TypefullyDraftRecord): string | null {
+  if (!draft.scheduled_date) return null;
+  const parsed = Date.parse(draft.scheduled_date);
+  if (Number.isNaN(parsed)) return null;
+  return berlinClock.format(new Date(parsed)).slice(0, 10);
+}
+
+/**
+ * Pure matching planner for Typefully retro-link.
+ * Never guesses on ambiguous or unmatched drafts.
+ */
+export function planTypefullyRetroLink(
+  units: PromoUnit[],
+  draftsBySet: Array<{ socialSetId: string; drafts: TypefullyDraftRecord[] }>,
+): RetroLinkPlan {
+  const matched: RetroLinkMatch[] = [];
+  const alreadyManaged: RetroLinkAlreadyManaged[] = [];
+  const ambiguous: RetroLinkAmbiguous[] = [];
+  const unmatched: RetroLinkUnmatched[] = [];
+
+  const toCandidate = (unit: PromoUnit): RetroLinkCandidate => ({
+    unitId: unit.id,
+    title: unit.title,
+    channel: unit.channel,
+    plannedDate: unit.plannedDate,
+    status: unit.status,
+  });
+
+  const tentativeUnlinked: Array<{
+    socialSetId: string;
+    draft: TypefullyDraftRecord;
+    unit: PromoUnit;
+    reason: 'copy_match' | 'title_date_match';
+  }> = [];
+
+  for (const { socialSetId, drafts } of draftsBySet) {
+    const unlinkedCandidates = units.filter(
+      (unit) => targets[unit.channel]?.[0] === socialSetId && unit.status !== 'rejected' && !unit.typefully?.draftId,
+    );
+
+    for (const draft of drafts) {
+      const draftId = String(draft.id);
+      const draftTitle = String(draft.draft_title || '');
+      const draftStatus = String(draft.status || '');
+      const scheduledDate = draft.scheduled_date ?? null;
+
+      // 1. Existing draftId link in DataOps
+      const byDraftId = units.filter((unit) => unit.typefully?.draftId === draftId);
+      if (byDraftId.length > 1) {
+        ambiguous.push({
+          socialSetId,
+          draftId,
+          draftTitle,
+          draftStatus,
+          scheduledDate,
+          reason: 'duplicate_draft_id_in_dataops',
+          candidates: byDraftId.map(toCandidate),
+        });
+        continue;
+      }
+      if (byDraftId.length === 1) {
+        const unit = byDraftId[0];
+        const expectedSet = targets[unit.channel]?.[0];
+        if (!expectedSet || expectedSet !== socialSetId || (unit.typefully?.socialSetId && unit.typefully.socialSetId !== socialSetId)) {
+          ambiguous.push({
+            socialSetId,
+            draftId,
+            draftTitle,
+            draftStatus,
+            scheduledDate,
+            reason: 'social_set_mismatch',
+            candidates: [toCandidate(unit)],
+          });
+          continue;
+        }
+        if (unit.typefully?.managedDraftId === draftId && unit.typefully?.socialSetId === socialSetId) {
+          alreadyManaged.push({ socialSetId, draftId, unitId: unit.id, unitTitle: unit.title, channel: unit.channel });
+          continue;
+        }
+        matched.push({
+          socialSetId,
+          draftId,
+          draftTitle,
+          draftStatus,
+          scheduledDate,
+          unitId: unit.id,
+          unitTitle: unit.title,
+          channel: unit.channel,
+          plannedDate: unit.plannedDate,
+          status: unit.status,
+          reason: 'existing_draft_id',
+        });
+        continue;
+      }
+
+      // 2. Unlinked draft: match strictly by copy, or by title + scheduled date
+      const texts = draftTextVariants(draft);
+      const enabledPlatforms = enabledDraftPlatforms(draft);
+      let copyMatches = texts.length
+        ? unlinkedCandidates.filter((unit) => {
+            const bodyNorm = normalizeMatchText(unit.body);
+            return Boolean(bodyNorm) && texts.includes(bodyNorm);
+          })
+        : [];
+      if (copyMatches.length > 1 && enabledPlatforms.length > 0) {
+        const platformFiltered = copyMatches.filter((unit) => {
+          const unitPlatforms = targets[unit.channel]?.[1] || [];
+          return unitPlatforms.length === enabledPlatforms.length && unitPlatforms.every((p) => enabledPlatforms.includes(p));
+        });
+        if (platformFiltered.length === 1) copyMatches = platformFiltered;
+      }
+
+      if (copyMatches.length > 1) {
+        ambiguous.push({
+          socialSetId,
+          draftId,
+          draftTitle,
+          draftStatus,
+          scheduledDate,
+          reason: 'multiple_units_match_copy',
+          candidates: copyMatches.map(toCandidate),
+        });
+        continue;
+      }
+      if (copyMatches.length === 1) {
+        tentativeUnlinked.push({ socialSetId, draft, unit: copyMatches[0], reason: 'copy_match' });
+        continue;
+      }
+
+      const normTitle = normalizeMatchText(draft.draft_title);
+      const date = draftBerlinDate(draft);
+      const titleDateMatches = normTitle && date
+        ? unlinkedCandidates.filter((unit) => normalizeMatchText(unit.title) === normTitle && unit.plannedDate === date)
+        : [];
+
+      if (titleDateMatches.length > 1) {
+        ambiguous.push({
+          socialSetId,
+          draftId,
+          draftTitle,
+          draftStatus,
+          scheduledDate,
+          reason: 'multiple_units_match_title_and_date',
+          candidates: titleDateMatches.map(toCandidate),
+        });
+        continue;
+      }
+      if (titleDateMatches.length === 1) {
+        tentativeUnlinked.push({ socialSetId, draft, unit: titleDateMatches[0], reason: 'title_date_match' });
+        continue;
+      }
+
+      unmatched.push({
+        socialSetId,
+        draftId,
+        draftTitle,
+        draftStatus,
+        scheduledDate,
+        reason: 'no_matching_unit',
+      });
+    }
+  }
+
+  // 3. Ensure 1-to-1: if multiple unlinked drafts matched the same unit, mark all as ambiguous
+  const byUnit = new Map<string, typeof tentativeUnlinked>();
+  for (const item of tentativeUnlinked) {
+    const list = byUnit.get(item.unit.id) || [];
+    list.push(item);
+    byUnit.set(item.unit.id, list);
+  }
+  for (const items of byUnit.values()) {
+    if (items.length > 1) {
+      for (const { socialSetId, draft, unit } of items) {
+        ambiguous.push({
+          socialSetId,
+          draftId: String(draft.id),
+          draftTitle: String(draft.draft_title || ''),
+          draftStatus: String(draft.status || ''),
+          scheduledDate: draft.scheduled_date ?? null,
+          reason: 'multiple_drafts_match_unit',
+          candidates: [toCandidate(unit)],
+        });
+      }
+    } else {
+      const { socialSetId, draft, unit, reason } = items[0];
+      matched.push({
+        socialSetId,
+        draftId: String(draft.id),
+        draftTitle: String(draft.draft_title || ''),
+        draftStatus: String(draft.status || ''),
+        scheduledDate: draft.scheduled_date ?? null,
+        unitId: unit.id,
+        unitTitle: unit.title,
+        channel: unit.channel,
+        plannedDate: unit.plannedDate,
+        status: unit.status,
+        reason,
+      });
+    }
+  }
+
+  return { matched, alreadyManaged, ambiguous, unmatched };
 }

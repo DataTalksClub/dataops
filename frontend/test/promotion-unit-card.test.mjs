@@ -328,3 +328,27 @@ test("slop score: unscored draft shows empty state (never 0), scored shows score
   assert.match(stale.querySelector(".promo-unit__slop-head").textContent, /Stale, edited since scoring/);
   assert.equal(stale.querySelector(".promo-unit__slop-flagged"), null);
 });
+
+test("edit form exposes planned date and time and forwards changes to saveEdit and saveAndApprove", () => {
+  const { render, calls, state } = setup();
+  const unit = baseUnit({ plannedDate: "2026-12-10", plannedTime: "09:00", status: "draft" });
+  state.editingUnitId = unit.id;
+  const card = render(unit, occasion);
+  const form = card.querySelector(".promo-unit__inline-form--edit");
+  const dateInput = form.querySelectorAll("input").find((i) => i.type === "date");
+  const timeInput = form.querySelectorAll("input").find((i) => i.type === "time");
+  assert.equal(dateInput.value, "2026-12-10");
+  assert.equal(timeInput.value, "09:00");
+
+  dateInput.value = "2026-12-12";
+  timeInput.value = "14:30";
+  timeInput.dispatch("input");
+  const saveApprove = form.querySelector(".promo-unit__save-approve");
+  assert.ok(saveApprove);
+
+  saveApprove.dispatch("click");
+  assert.deepEqual(calls.at(-1), ["saveAndApprove", unit, "Post: Hireable", "Tomorrow we open the doors to the sessions", { plannedDate: "2026-12-12", plannedTime: "14:30" }]);
+
+  form.dispatch("submit");
+  assert.deepEqual(calls.at(-1), ["saveEdit", unit, "Post: Hireable", "Tomorrow we open the doors to the sessions", { plannedDate: "2026-12-12", plannedTime: "14:30" }]);
+});

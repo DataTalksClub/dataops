@@ -522,9 +522,10 @@ Alexey approves them in DataOps. Only an owner signed in personally can
 Editing an approved unit's title or body sends it back to draft. A
 `changes-requested` unit cannot be scheduled (409 `not_approved`).
 
-Typefully sync: DataOps never calls Typefully. Take `dataops promotion queue
---json` (approved units ready to schedule), schedule them in Typefully, then
-record the result:
+Typefully sync: DataOps manages Typefully drafts for approved/scheduled Typefully-channel
+units (scheduling on approval and moving the draft when an owner updates copy or
+`--date`/`--time`). For externally linked drafts or post-publication updates, take
+`dataops promotion queue --json` or record external IDs/statuses with `sync`:
 
 ```bash
 dataops promotion sync <unit-id> --typefully-draft <draft-id> --scheduled-at 2026-12-10T09:00:00Z --status scheduled

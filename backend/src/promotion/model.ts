@@ -634,6 +634,28 @@ export function syncUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string)
   return touch(next, actor, now);
 }
 
+/**
+ * Bring an existing Typefully draft under DataOps management by setting only
+ * management fields (`socialSetId`, `draftId`, `managedDraftId`, `syncedAt`).
+ * Never changes the unit's copy, date, time, or status.
+ */
+export function retroLinkUnit(
+  unit: PromoUnit,
+  socialSetId: string,
+  draftId: string,
+  actor: Actor,
+  now: string,
+): PromoUnit {
+  const typefully: PromoTypefully = strip({
+    ...(unit.typefully || {}),
+    socialSetId,
+    draftId,
+    managedDraftId: draftId,
+    syncedAt: now,
+  });
+  return touch({ ...unit, typefully }, actor, now);
+}
+
 /** An imported unit keeps the status the inventory gives it, honestly marked. */
 export function importedUnit(id: string, input: UnitDraftInput, raw: Dict, actor: Actor, now: string): PromoUnit {
   const unit = newUnit(id, input, actor, now);

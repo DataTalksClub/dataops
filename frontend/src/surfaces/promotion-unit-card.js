@@ -511,6 +511,21 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     titleInput.required = true;
     titleLabel.append(titleInput);
 
+    const scheduleRow = el(documentRef, "div", "dk-cluster");
+    const dateLabel = el(documentRef, "label", "dk-label", "Planned date");
+    const dateInput = el(documentRef, "input", "dk-input");
+    dateInput.type = "date";
+    dateInput.value = unit.plannedDate || "";
+    dateInput.required = true;
+    dateLabel.append(dateInput);
+
+    const timeLabel = el(documentRef, "label", "dk-label", "Planned time (Berlin)");
+    const timeInput = el(documentRef, "input", "dk-input");
+    timeInput.type = "time";
+    timeInput.value = unit.plannedTime || "";
+    timeLabel.append(timeInput);
+    scheduleRow.append(dateLabel, timeLabel);
+
     const bodyLabel = el(documentRef, "label", "dk-label", "Post / email text");
     const bodyArea = el(documentRef, "textarea", "dk-textarea");
     bodyArea.rows = 10;
@@ -518,15 +533,29 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     bodyArea.placeholder = "Write the exact copy for this platform…";
     bodyLabel.append(bodyArea);
 
+    const schedulePatch = () => {
+      const plannedDate = dateInput.value;
+      const plannedTime = timeInput.value;
+      if (plannedDate === (unit.plannedDate || "") && plannedTime === (unit.plannedTime || "")) return undefined;
+      return { plannedDate, plannedTime };
+    };
+
     const formActions = el(documentRef, "div", "dk-cluster");
     const canApprove = isOwner && !unit.blockedBy && APPROVABLE.includes(unit.status);
     if (canApprove) {
       const saveApproveBtn = button(approvalLabel(unit, true), "dk-button dk-button--primary dk-button--sm promo-unit__save-approve");
-      bodyArea.addEventListener("input", () => {
-        saveApproveBtn.textContent = approvalLabel({ ...unit, body: bodyArea.value }, true);
-      });
+      const refreshApproveLabel = () => {
+        saveApproveBtn.textContent = approvalLabel(
+          { ...unit, body: bodyArea.value, plannedTime: timeInput.value || undefined },
+          true,
+        );
+      };
+      bodyArea.addEventListener("input", refreshApproveLabel);
+      timeInput.addEventListener("input", refreshApproveLabel);
       saveApproveBtn.addEventListener("click", () => {
-        void actions.saveAndApprove(unit, titleInput.value.trim(), bodyArea.value);
+        const schedule = schedulePatch();
+        if (schedule) void actions.saveAndApprove(unit, titleInput.value.trim(), bodyArea.value, schedule);
+        else void actions.saveAndApprove(unit, titleInput.value.trim(), bodyArea.value);
       });
       formActions.append(saveApproveBtn);
     }
@@ -538,10 +567,12 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
       actions.repaint();
     });
     formActions.append(saveBtn, cancelBtn);
-    form.append(titleLabel, bodyLabel, formActions);
+    form.append(titleLabel, scheduleRow, bodyLabel, formActions);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      void actions.saveEdit(unit, titleInput.value.trim(), bodyArea.value);
+      const schedule = schedulePatch();
+      if (schedule) void actions.saveEdit(unit, titleInput.value.trim(), bodyArea.value, schedule);
+      else void actions.saveEdit(unit, titleInput.value.trim(), bodyArea.value);
     });
     return form;
   }

@@ -166,19 +166,28 @@ export function createPromotionSurface(context) {
       `Sent “${unit.title}” back to Mira`,
     );
 
+  const scheduleBody = (schedule) =>
+    schedule ? { plannedDate: schedule.plannedDate, plannedTime: schedule.plannedTime } : {};
+
   // Approve the version the PATCH produced; a copy change that auto-approves
   // (template or copy-bank origin) needs no second step.
-  const saveAndApprove = (unit, title, body) =>
+  const saveAndApprove = (unit, title, body, schedule) =>
     act(async () => {
-      const saved = (await api(`/units/${encodeURIComponent(unit.id)}`, { method: "PATCH", body: JSON.stringify({ version: unit.version, title, body }) }))?.unit;
+      const saved = (await api(`/units/${encodeURIComponent(unit.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ version: unit.version, title, body, ...scheduleBody(schedule) }),
+      }))?.unit;
       if (saved?.status === "approved" || saved?.status === "scheduled") return { unit: saved };
       const version = saved?.version ?? unit.version + 1;
       return api(`/units/${encodeURIComponent(unit.id)}/approve`, { method: "POST", body: JSON.stringify({ version }) });
     }, `Saved and approved “${title || unit.title}”`);
 
-  const saveEdit = (unit, title, body) =>
+  const saveEdit = (unit, title, body, schedule) =>
     act(
-      () => api(`/units/${encodeURIComponent(unit.id)}`, { method: "PATCH", body: JSON.stringify({ version: unit.version, title, body }) }),
+      () => api(`/units/${encodeURIComponent(unit.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ version: unit.version, title, body, ...scheduleBody(schedule) }),
+      }),
       `Saved “${title || unit.title}”`,
     );
 

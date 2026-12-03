@@ -15,7 +15,9 @@ Every info-occasion (event Cards, podcast live streams, standalone launches)
 with its promo units across channels. Template and copy-bank units are
 approved on creation and queued when unblocked; custom units are drafts until an owner
 approves them, and DataOps refuses to mark an unapproved unit scheduled.
-DataOps never calls Typefully: sync records the ids and statuses you push.
+DataOps manages Typefully drafts for Typefully-channel units: approving schedules (or creates)
+the draft, updating copy or --date/--time moves the managed draft, sync records external
+Typefully ids and statuses, and retro-link brings existing drafts under DataOps management.
 
 Occasion keys: card:<card-id>, podcast-episode:<episode-id>, standalone:<id>
 
@@ -52,6 +54,8 @@ Usage
       [--typefully-set ID] [--typefully-url URL] [--scheduled-at ISO] [--published-at ISO] [--url URL] [--json]
   dataops promotion sync --file sync.json [--json]
       sync.json: {"records": [{"unitId" | "typefully": {"draftId", ...}, "status", "externalUrl"}]}
+  dataops promotion retro-link [--apply] [--set ID,ID] [--json]
+      Match existing Typefully drafts (default sets 188312,182343) to DataOps units. Dry-run by default; pass --apply to set management fields only.
   dataops promotion copy (--units ID,ID | --from KEY) --to KEY [--keep-dates] [--json]
   dataops promotion occasion <key> [--title T --date D --kind launch|course|lightning-lesson|event|other --card ID]
       [--not-needed REASON | --required] [--notes TEXT] [--json]
@@ -387,6 +391,57 @@ export async function sync(args, io) {
   if (version !== undefined) body.version = version;
   const result = await api.post(`/api/promotion/units/${enc(id)}/sync`, body);
   if (!args.json) fields(io, unitLine(result.unit));
+  return result;
+}
+
+export async function retroLink(args, io) {
+  const apply = args.apply === true;
+  const setsRaw = optionalString(args, "set");
+  const socialSetIds = setsRaw ? splitList(setsRaw) : undefined;
+  const result = await apiFor(args).post("/api/promotion/typefully/retro-link", {
+    dryRun: !apply,
+    ...(socialSetIds?.length ? { socialSetIds } : {}),
+  });
+  if (!args.json) {
+    const c = result.counts || {};
+    io.print(
+      `${result.dryRun ? "Dry-run" : "Applied"} retro-link (sets: ${(result.socialSetIds || []).join(", ")}): ` +
+      `${c.matched || 0} matched, ${c.alreadyManaged || 0} already managed, ` +
+      `${c.ambiguous || 0} ambiguous, ${c.unmatched || 0} unmatched` +
+      (result.dryRun ? "" : `, ${c.applied || 0} applied`),
+    );
+    if (result.matched?.length) {
+      io.print("\nMatched:");
+      table(io, result.matched, [
+        ["SET", (m) => m.socialSetId],
+        ["DRAFT", (m) => m.draftId],
+        ["UNIT", (m) => m.unitId],
+        ["CHANNEL", (m) => m.channel],
+        ["REASON", (m) => m.reason],
+        ["TITLE", (m) => m.unitTitle],
+      ]);
+    }
+    if (result.ambiguous?.length) {
+      io.print("\nAmbiguous (skipped, not guessed):");
+      table(io, result.ambiguous, [
+        ["SET", (a) => a.socialSetId],
+        ["DRAFT", (a) => a.draftId],
+        ["REASON", (a) => a.reason],
+        ["CANDIDATES", (a) => (a.candidates || []).map((u) => u.unitId).join(", ")],
+        ["DRAFT TITLE", (a) => a.draftTitle],
+      ]);
+    }
+    if (result.unmatched?.length) {
+      io.print("\nUnmatched:");
+      table(io, result.unmatched, [
+        ["SET", (u) => u.socialSetId],
+        ["DRAFT", (u) => u.draftId],
+        ["STATUS", (u) => u.draftStatus],
+        ["REASON", (u) => u.reason],
+        ["DRAFT TITLE", (u) => u.draftTitle],
+      ]);
+    }
+  }
   return result;
 }
 
@@ -774,6 +829,7 @@ export const commands = {
   comments,
   score,
   sync,
+  "retro-link": retroLink,
   copy,
   occasion,
   "apply-playbook": applyPlaybook,

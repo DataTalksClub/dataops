@@ -271,3 +271,34 @@ test("promotion score runs slop-detect for one unit or --pending and skips non-E
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("promotion update --date/--time, retro-link, and updated help text", async () => {
+  assert.doesNotMatch(promotion.help, /DataOps never calls Typefully/);
+  assert.match(promotion.help, /retro-link/);
+
+  const calls = fakePortal({
+    "GET /api/promotion/units/u-1": { unit: unit({ status: "scheduled", plannedTime: "09:00" }) },
+    "PATCH /api/promotion/units/u-1": ({ body }) => ({ unit: unit({ ...body, status: "scheduled", version: body.version + 1 }) }),
+    "POST /api/promotion/typefully/retro-link": ({ body }) => ({
+      dryRun: body.dryRun,
+      socialSetIds: body.socialSetIds || ["188312", "182343"],
+      counts: { matched: 1, alreadyManaged: 0, ambiguous: 0, unmatched: 0, applied: body.dryRun ? 0 : 1 },
+      matched: [{ socialSetId: "188312", draftId: "55", unitId: "u-1", channel: "alexey-x", reason: "existing_draft_id", unitTitle: "Announcement" }],
+      alreadyManaged: [],
+      ambiguous: [],
+      unmatched: [],
+    }),
+  });
+
+  const updated = await promotion.update({ _: ["u-1"], date: "2026-12-15", time: "11:30", json: true }, io);
+  assert.equal(updated.unit.plannedDate, "2026-12-15");
+  assert.deepEqual(calls[1].body, { plannedDate: "2026-12-15", plannedTime: "11:30", version: 3 });
+
+  const dry = await promotion.retroLink({ _: [], json: true }, io);
+  assert.equal(dry.dryRun, true);
+  assert.deepEqual(calls[2].body, { dryRun: true });
+
+  const applied = await promotion.retroLink({ _: [], apply: true, set: "188312,182343", json: true }, io);
+  assert.equal(applied.dryRun, false);
+  assert.deepEqual(calls[3].body, { dryRun: false, socialSetIds: ["188312", "182343"] });
+});

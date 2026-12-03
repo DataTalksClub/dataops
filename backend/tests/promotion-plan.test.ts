@@ -642,8 +642,30 @@ describe('Promotion plan', () => {
     assert.equal(edited.typefully.draftId, '912');
     assert.equal(requests.at(-1)?.payload.platforms.threads.posts[0].text, 'Updated mock copy');
 
+    // Moving a managed unit's date/time moves its Typefully draft without resending copy
+    const moved = await call('PATCH', `/units/${created.id}`,
+      { version: edited.version, plannedDate: '2090-07-15', plannedTime: '11:30' }, undefined, undefined, openTypefully);
+    assert.equal(moved.status, 200);
+    assert.equal(moved.body.unit.status, 'scheduled');
+    assert.equal(moved.body.unit.plannedDate, '2090-07-15');
+    assert.equal(moved.body.unit.plannedTime, '11:30');
+    assert.equal(moved.body.unit.typefully.scheduledAt, '2090-07-15T09:30:00.000Z');
+    assert.deepEqual(requests.at(-1), {
+      method: 'PATCH',
+      url: 'https://api.typefully.com/v2/social-sets/188312/drafts/912',
+      payload: { publish_at: '2090-07-15T09:30:00.000Z' },
+    });
+
+    // Clearing plannedTime unschedules the managed Typefully draft
+    const clearedTime = await call('PATCH', `/units/${created.id}`,
+      { version: moved.body.unit.version, plannedTime: '' }, undefined, undefined, openTypefully);
+    assert.equal(clearedTime.status, 200);
+    assert.equal(clearedTime.body.unit.status, 'approved');
+    assert.equal(clearedTime.body.unit.typefully.scheduledAt, undefined);
+    assert.deepEqual(requests.at(-1)?.payload, { publish_at: null });
+
     const withdrawn = await call('POST', `/units/${created.id}/request-changes`,
-      { version: edited.version, body: 'Please revise' }, undefined, undefined, openTypefully);
+      { version: clearedTime.body.unit.version, body: 'Please revise' }, undefined, undefined, openTypefully);
     assert.equal(withdrawn.body.unit.status, 'changes-requested');
     assert.equal(withdrawn.body.unit.typefully.scheduledAt, undefined);
     assert.deepEqual(requests.at(-1)?.payload, { publish_at: null });
@@ -658,5 +680,124 @@ describe('Promotion plan', () => {
       { version: linked.version, body: 'Portal-only edit' }, undefined, undefined, openTypefully);
     assert.equal(manualEdit.body.unit.typefully.draftId, '913');
     assert.equal(requests.length, before);
+
+    // Moving an externally linked unit's date/time never calls Typefully
+    const manualMove = await call('PATCH', `/units/${manual.id}`,
+      { version: manualEdit.body.unit.version, plannedDate: '2090-07-20', plannedTime: '14:00' }, undefined, undefined, openTypefully);
+    assert.equal(manualMove.status, 200);
+    assert.equal(manualMove.body.unit.plannedDate, '2090-07-20');
+    assert.equal(requests.length, before);
+  });
+
+  it('retro-links existing Typefully drafts via dry-run report and apply without touching Typefully or unit copy/dates', async (t) => {
+    process.env.TYPEFULLY_API_KEY = 'test-typefully-token';
+    t.after(() => { delete process.env.TYPEFULLY_API_KEY; });
+
+    const handLinked = (await unit({
+      title: 'Hand-linked scheduled post', channel: 'alexey-social', body: 'Copy A',
+      origin: { type: 'template', ref: 'playbook:x#rl-1' }, plannedDate: '2090-08-01', plannedTime: '10:00',
+    })).body.unit;
+    await call('POST', `/units/${handLinked.id}/sync`, {
+      version: handLinked.version, status: 'scheduled', typefully: { draftId: '2001', scheduledAt: '2090-08-01T08:00:00Z' },
+    });
+
+    const unlinkedByCopy = (await unit({
+      title: 'Unlinked post matched by copy', channel: 'dtc-x', body: 'Unique DTC X copy for retro-link',
+      origin: { type: 'template', ref: 'playbook:x#rl-2' }, plannedDate: '2090-08-02', plannedTime: '11:00',
+    })).body.unit;
+
+    const dup1 = (await unit({
+      title: 'Duplicate copy A', channel: 'alexey-x', body: 'Repeated copy',
+      origin: { type: 'template', ref: 'playbook:x#rl-3' }, plannedDate: '2090-08-03',
+    })).body.unit;
+    const dup2 = (await unit({
+      title: 'Duplicate copy B', channel: 'alexey-x', body: 'Repeated copy',
+      origin: { type: 'template', ref: 'playbook:x#rl-4' }, plannedDate: '2090-08-04',
+    })).body.unit;
+    assert.ok(dup1.id && dup2.id);
+
+    const writeCalls: Array<{ method: string; url: string }> = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const method = init.method || 'GET';
+      if (method !== 'GET') {
+        writeCalls.push({ method, url });
+        const payload = JSON.parse(String(init.body || '{}'));
+        return Response.json({ id: Number(url.split('/').pop()), status: payload.publish_at ? 'scheduled' : 'draft', scheduled_date: payload.publish_at });
+      }
+      if (url.includes('/social-sets/188312/drafts?status=draft')) {
+        return Response.json({
+          results: [
+            { id: 2002, status: 'draft', draft_title: 'Ambiguous draft', scheduled_date: null, platforms: { x: { enabled: true, posts: [{ text: 'Repeated copy' }] } } },
+            { id: 2003, status: 'draft', draft_title: 'Orphan Typefully draft', scheduled_date: null, platforms: { x: { enabled: true, posts: [{ text: 'No unit has this text' }] } } },
+          ],
+          count: 2, next: null,
+        });
+      }
+      if (url.includes('/social-sets/188312/drafts?status=scheduled')) {
+        return Response.json({
+          results: [{ id: 2001, status: 'scheduled', draft_title: 'Hand-linked scheduled post', scheduled_date: '2090-08-01T08:00:00Z' }],
+          count: 1, next: null,
+        });
+      }
+      if (url.includes('/social-sets/182343/drafts?status=draft')) {
+        return Response.json({ results: [], count: 0, next: null });
+      }
+      if (url.includes('/social-sets/182343/drafts?status=scheduled')) {
+        return Response.json({
+          results: [{
+            id: 3001, status: 'scheduled', draft_title: 'Unlinked post matched by copy', scheduled_date: '2090-08-02T09:00:00Z',
+            platforms: { x: { enabled: true, posts: [{ text: 'Unique DTC X copy for retro-link' }] } },
+          }],
+          count: 1, next: null,
+        });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    // 1. Dry-run produces match report without modifying anything
+    const dry = await call('POST', '/typefully/retro-link', { dryRun: true }, undefined, undefined, openTypefully);
+    assert.equal(dry.status, 200);
+    assert.equal(dry.body.dryRun, true);
+    assert.equal(dry.body.counts.matched, 2);
+    assert.equal(dry.body.counts.alreadyManaged, 0);
+    assert.equal(dry.body.counts.ambiguous, 1);
+    assert.equal(dry.body.counts.applied, 0);
+    assert.equal(dry.body.ambiguous[0].draftId, '2002');
+    assert.ok(dry.body.unmatched.some((u: { draftId: string }) => u.draftId === '2003'));
+    assert.equal(writeCalls.length, 0);
+    assert.equal((await call('GET', `/units/${handLinked.id}`)).body.unit.typefully.managedDraftId, undefined);
+
+    // 2. Apply sets only management fields (managedDraftId, socialSetId, draftId, syncedAt) and never calls Typefully write endpoints
+    const applied = await call('POST', '/typefully/retro-link', { dryRun: false }, undefined, undefined, openTypefully);
+    assert.equal(applied.status, 200);
+    assert.equal(applied.body.dryRun, false);
+    assert.equal(applied.body.counts.matched, 2);
+    assert.equal(applied.body.counts.applied, 2);
+    assert.equal(writeCalls.length, 0);
+
+    const afterHandLinked = (await call('GET', `/units/${handLinked.id}`)).body.unit;
+    assert.equal(afterHandLinked.typefully.draftId, '2001');
+    assert.equal(afterHandLinked.typefully.managedDraftId, '2001');
+    assert.equal(afterHandLinked.typefully.socialSetId, '188312');
+    assert.equal(afterHandLinked.plannedDate, '2090-08-01');
+    assert.equal(afterHandLinked.body, 'Copy A');
+
+    const afterUnlinked = (await call('GET', `/units/${unlinkedByCopy.id}`)).body.unit;
+    assert.equal(afterUnlinked.typefully.draftId, '3001');
+    assert.equal(afterUnlinked.typefully.managedDraftId, '3001');
+    assert.equal(afterUnlinked.typefully.socialSetId, '182343');
+
+    // 3. Re-running dry-run now reports them as alreadyManaged
+    const secondDry = await call('POST', '/typefully/retro-link', { dryRun: true }, undefined, undefined, openTypefully);
+    assert.equal(secondDry.body.counts.matched, 0);
+    assert.equal(secondDry.body.counts.alreadyManaged, 2);
+
+    // 4. Moving a retro-linked unit's date now moves its Typefully draft
+    const movedRetro = await call('PATCH', `/units/${afterHandLinked.id}`,
+      { version: afterHandLinked.version, plannedDate: '2090-08-05', plannedTime: '12:00' }, undefined, undefined, openTypefully);
+    assert.equal(movedRetro.status, 200);
+    assert.equal(movedRetro.body.unit.typefully.scheduledAt, '2090-08-05T10:00:00.000Z');
+    assert.equal(writeCalls.length, 1);
+    assert.deepEqual(writeCalls[0], { method: 'PATCH', url: 'https://api.typefully.com/v2/social-sets/188312/drafts/2001' });
   });
 });
