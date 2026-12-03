@@ -485,6 +485,14 @@ Resources:
       OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
       PublicAccessBlockConfiguration: { BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: true, RestrictPublicBuckets: true }
       VersioningConfiguration: { Status: Enabled }
+      # The portal PUTs promo videos straight to promotion-media/ with presigned URLs.
+      CorsConfiguration:
+        CorsRules:
+          - Id: PromotionMediaBrowserUpload
+            AllowedMethods: [PUT]
+            AllowedOrigins: [https://ops.dtcdev.click]
+            AllowedHeaders: [content-type]
+            MaxAge: 3600
       LifecycleConfiguration:
         Rules:
           - Id: CleanupIncompleteUploads
