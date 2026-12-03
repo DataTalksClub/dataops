@@ -91,6 +91,7 @@ import {
   occasionDate,
 } from '../promotion/plan';
 import { FEEDBACK_KINDS, changeFeedback, type FeedbackKind, type PromoFeedback } from '../promotion/feedback';
+import { backfillFeedback } from '../promotion/feedbackBackfill';
 import {
   TYPEFULLY_SOCIAL_SETS,
   managedTypefully,
@@ -102,6 +103,7 @@ import {
 } from '../promotion/typefully';
 import { linkableUnits, matchTypefullyDrafts, syncDraft, type SyncDraftMatch } from '../promotion/typefullyMatch';
 import {
+  appendFeedback,
   deleteIgnoredDraft,
   deleteOccasion,
   deletePlaybook,
@@ -630,6 +632,21 @@ async function route(
       keep: (entry) => (!kinds || kinds.includes(entry.kind)) && (!channels || channels.includes(entry.channel)) && (!by || by.includes(entry.by)),
     });
     return json(200, page);
+  }
+  if (rest === '/feedback/backfill' && method === 'POST') {
+    // One-off (feedbackBackfill.ts): delete with it once it has run in production.
+    if (!isPromotionOwner(actor, event)) {
+      return json(403, { error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can backfill feedback.`, code: 'promotion_owner_required' });
+    }
+    const dryRun = body().dryRun !== false;
+    const entries = await backfillFeedback(client, (await loadPromotion(client)).units);
+    const counts: Record<string, number> = {};
+    let written = 0;
+    for (const entry of entries) {
+      counts[entry.kind] = (counts[entry.kind] || 0) + 1;
+      if (!dryRun && (await appendFeedback(client, entry))) written += 1;
+    }
+    return json(200, { dryRun, total: entries.length, counts, written, existing: dryRun ? 0 : entries.length - written });
   }
   if (rest === '/comments' && method === 'GET') {
     const records = await loadPromotion(client);
