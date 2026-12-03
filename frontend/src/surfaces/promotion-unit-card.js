@@ -43,7 +43,8 @@
  * current body.
  */
 import { createVersionDiff } from "./promotion-diff.js";
-import { countIssues, createPostCard, foldsAt, platformLogo, platformsFor } from "./promotion-preview.js";
+import { countIssues, createPostCard, foldsAt, platformLogo, platformsFor, postSections } from "./promotion-preview.js";
+import { detectMarkdown } from "./promotion-markdown.js";
 import { createDraft, createEditor } from "./promotion-composer.js";
 import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-comments.js";
 
@@ -104,6 +105,7 @@ function versionTitle(version) {
 
 const APPROVABLE = ["draft", "rejected", "changes-requested"];
 const REQUESTABLE = ["draft", "approved", "scheduled"];
+const MARKDOWN_PHRASE = "Remove the markdown, it shows as typed";
 const QUICK_PHRASES = ["Shorter", "Fix the opening line", "Less salesy, more concrete", "Wrong date or link", "Sounds AI-written"];
 
 /** One quiet line for a post that is not waiting on Alexey. */
@@ -365,7 +367,10 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     });
 
     const quick = el(documentRef, "div", "promo-desk__quick");
-    for (const phrase of QUICK_PHRASES) {
+    const shown = postSections(viewed.body);
+    const shownText = platform === "li" ? shown.li : platform === "x" ? shown.x.join("\n") : "";
+    const phrases = detectMarkdown(shownText).length ? [MARKDOWN_PHRASE, ...QUICK_PHRASES] : QUICK_PHRASES;
+    for (const phrase of phrases) {
       const add = el(documentRef, "button", "promo-desk__phrase", phrase);
       add.type = "button";
       add.addEventListener("click", () => {

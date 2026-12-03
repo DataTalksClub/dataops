@@ -48,6 +48,19 @@
   color: var(--dk-warning-text);
 }
 
+/* Markdown the platform shows as typed; list markers only get an underline. */
+.promo-post__md {
+  border-radius: 2px;
+  background: var(--dk-warning-bg);
+  color: inherit;
+}
+
+.promo-post__md--soft {
+  background: none;
+  text-decoration: underline dotted var(--dk-warning-text);
+  text-underline-offset: 3px;
+}
+
 .promo-post__more {
   padding: 0;
   border: 0;

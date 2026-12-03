@@ -53,6 +53,7 @@
 
 import { AVATAR_ALEXEY, AVATAR_DTC } from "./promotion-avatars.js";
 import { GMAIL_ICONS, LI_ICONS, LOGOS, X_ICONS } from "./promotion-icons.js";
+import { detectMarkdown, markdownSummary, onlySoft, splitByMarkdown } from "./promotion-markdown.js";
 
 /** X's post limit; a URL counts as 23 characters however long it is. */
 export const X_LIMIT = 280;
@@ -412,22 +413,33 @@ function postTokenNode(documentRef, token, { shortLinks }) {
 /**
  * Post text with links, mentions and placeholders. With `foldAt` it shows
  * the part the feed shows, then a platform-styled "more" button that
- * expands the text in place.
+ * expands the text in place. `markdown` names a platform that shows
+ * markdown as typed ("LinkedIn", "X"): its markdown gets a warning mark.
  */
-export function postText(documentRef, text, { foldAt = null, more = "…more", block = false, shortLinks = false } = {}) {
+export function postText(documentRef, text, { foldAt = null, more = "…more", block = false, shortLinks = false, markdown = null } = {}) {
   const node = el(documentRef, "div", "promo-post__text");
+  const pieces = splitByMarkdown(text, markdown ? detectMarkdown(text) : []);
   const paint = (limit) => {
     node.textContent = "";
     let left = limit ?? Infinity;
-    for (const token of tokenizeBody(text)) {
+    for (const piece of pieces) {
       if (left <= 0) break;
-      if (token.type === "text" && token.text.length > left) {
-        const cut = token.text.lastIndexOf(" ", left);
-        node.append(documentRef.createTextNode(token.text.slice(0, cut > 0 ? cut : left).replace(/\s+$/, "")));
-      } else {
-        node.append(postTokenNode(documentRef, token, { shortLinks }));
+      let target = node;
+      if (piece.span) {
+        target = el(documentRef, "mark", `promo-post__md${piece.span.kind === "list" ? " promo-post__md--soft" : ""}`);
+        target.setAttribute("title", `Markdown does not render on ${markdown}; it will show as typed`);
+        node.append(target);
       }
-      left -= token.text.length;
+      for (const token of tokenizeBody(piece.text)) {
+        if (left <= 0) break;
+        if (token.type === "text" && token.text.length > left) {
+          const cut = token.text.lastIndexOf(" ", left);
+          target.append(documentRef.createTextNode(token.text.slice(0, cut > 0 ? cut : left).replace(/\s+$/, "")));
+        } else {
+          target.append(postTokenNode(documentRef, token, { shortLinks }));
+        }
+        left -= token.text.length;
+      }
     }
     if (limit === null) return;
     if (block) node.append(el(documentRef, "br"));
@@ -488,7 +500,7 @@ export function renderLinkedIn(documentRef, unit, text, { collapsed = true, text
   post.setAttribute("aria-label", "LinkedIn post");
   post.append(
     linkedInHead(documentRef, unit),
-    textNode || postText(documentRef, text, { foldAt: collapsed ? feedFoldIndex(text, "li") : null, more: "…more" }),
+    textNode || postText(documentRef, text, { foldAt: collapsed ? feedFoldIndex(text, "li") : null, more: "…more", markdown: "LinkedIn" }),
     reactNode || linkedInReactions(documentRef),
     linkedInFoot(documentRef),
   );
@@ -544,7 +556,7 @@ export function renderX(documentRef, unit, tweets, { collapsed = true } = {}) {
   post.setAttribute("aria-label", tweets.length > 1 ? `X thread, ${tweets.length} posts` : "X post");
   tweets.forEach((tweet, index) => {
     const foldAt = tweets.length === 1 && collapsed ? feedFoldIndex(tweet, "x") : null;
-    const text = postText(documentRef, tweet, { foldAt, more: "Show more", block: true, shortLinks: true });
+    const text = postText(documentRef, tweet, { foldAt, more: "Show more", block: true, shortLinks: true, markdown: "X" });
     post.append(xTweetFrame(documentRef, unit, [xHead(documentRef, unit), text, xFoot(documentRef)], { last: index === tweets.length - 1 }));
   });
   return post;
@@ -672,7 +684,9 @@ export function countIssues(documentRef, unit, platform, version) {
   const text = platform === "li" ? sections.li : platform === "x" ? sections.x.join("\n") : body;
   const placeholders = placeholdersIn(text);
   if (placeholders.length) parts.push(el(documentRef, "span", "is-warn", `Fill before it goes out: ${placeholders.join(", ")}`));
-  if (!over && !placeholders.length) return null;
+  const markdown = platform === "li" || platform === "x" ? detectMarkdown(text) : [];
+  if (markdown.length) parts.push(el(documentRef, "span", onlySoft(markdown) ? "" : "is-warn", `Markdown will show as typed: ${markdownSummary(markdown)}`));
+  if (!over && !placeholders.length && !markdown.length) return null;
   const note = el(documentRef, "div", "promo-count-note");
   parts.forEach((part, index) => {
     if (index) note.append(el(documentRef, "span", "promo-count-note__sep", " · "));
