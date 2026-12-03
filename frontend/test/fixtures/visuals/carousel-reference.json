@@ -1,0 +1,92 @@
+{
+  "title": "LLM Zoomcamp starts soon",
+  "brand": "dtc",
+  "slides": [
+    {
+      "type": "cover",
+      "kicker": "Free course",
+      "title": "LLM Zoomcamp starts **June 2**",
+      "subtitle": "Ten weeks of RAG, agents and evaluation"
+    },
+    {
+      "type": "timeline",
+      "kicker": "Program",
+      "title": "What you will build",
+      "items": [
+        { "marker": "W1", "title": "RAG basics", "body": "Search plus an LLM" },
+        { "marker": "W3", "title": "Vector search", "body": "Embeddings and indexes" },
+        { "marker": "W5", "title": "Agents", "body": "Tools and function calls", "icon": "bot" },
+        { "marker": "W8", "title": "Evaluation", "body": "Measure what works" }
+      ]
+    },
+    {
+      "type": "table",
+      "kicker": "Cheat sheet",
+      "title": "Which search to use",
+      "columns": ["Search", "Good at", "Cost"],
+      "rows": [
+        ["Keyword", "Exact terms", "Low"],
+        ["Vector", "Meaning", "Medium"],
+        ["Hybrid", "Both", "Higher"]
+      ],
+      "caption": "Start with keyword search"
+    },
+    {
+      "type": "checklist",
+      "kicker": "Before you start",
+      "title": "What to prepare",
+      "items": ["A GitHub account", "Python 3.12", "An OpenAI key", "Two hours a week"],
+      "caption": "No prior ML needed"
+    },
+    {
+      "type": "grid",
+      "kicker": "Tools",
+      "title": "The stack",
+      "sections": [
+        { "heading": "Search", "body": "Elasticsearch", "icon": "search" },
+        { "heading": "Models", "body": "OpenAI and Groq", "icon": "brain" },
+        { "heading": "Data", "body": "Postgres", "icon": "database" },
+        { "heading": "Deploy", "body": "Docker", "icon": "container" }
+      ]
+    },
+    {
+      "type": "quote",
+      "quote": "The homework made RAG finally **click** for me",
+      "author": "Maria Lopez",
+      "role": "2025 graduate",
+      "photo": "media/guest-maria.jpg"
+    },
+    {
+      "type": "person",
+      "kicker": "Instructor",
+      "photo": "media/instructor.jpg",
+      "name": "Timur Kamaliev",
+      "role": "ML engineer",
+      "body": "Teaches the evaluation module"
+    },
+    {
+      "type": "image",
+      "kicker": "Project",
+      "title": "A course assistant",
+      "image": "media/screenshot.png",
+      "caption": "Built in week 4"
+    },
+    {
+      "type": "event",
+      "kicker": "Launch stream",
+      "title": "Join the kickoff",
+      "month": "Jun",
+      "day": "2",
+      "weekday": "Monday",
+      "time": "17:00 CET",
+      "where": "YouTube live",
+      "items": ["Course overview", "Live Q&A"],
+      "host": { "name": "Maria Lopez", "role": "Course lead", "photo": "media/guest-maria.jpg" }
+    },
+    {
+      "type": "outro",
+      "title": "Sign up for **free**",
+      "url": "https://datatalks.club/llm-zoomcamp"
+    }
+  ]
+}

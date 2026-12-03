@@ -1,0 +1,33 @@
+{
+  "kicker": "Cheat sheet",
+  "resourceTitle": "Pick a **vector store**",
+  "layout": "table",
+  "columns": [
+    "Store",
+    "Best for",
+    "Hosting"
+  ],
+  "rows": [
+    [
+      "pgvector",
+      "Postgres users",
+      "Self"
+    ],
+    [
+      "Qdrant",
+      "Filters",
+      "Both"
+    ],
+    [
+      "Pinecone",
+      "No ops",
+      "Cloud"
+    ],
+    [
+      "LanceDB",
+      "Local files",
+      "Embedded"
+    ]
+  ],
+  "caption": "Start with what you already run"
+}

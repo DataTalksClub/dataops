@@ -1,0 +1,44 @@
+{
+  "brand": "dtc",
+  "images": [
+    {
+      "layout": "cover",
+      "kicker": "Agentic engineering",
+      "resourceTitle": "Use agents to **control** agents",
+      "subtitle": "One works, another checks"
+    },
+    {
+      "layout": "diagram",
+      "resourceTitle": "One agent works, **another checks**",
+      "nodes": [
+        {
+          "label": "Implementer",
+          "sub": "writes code",
+          "icon": "bot",
+          "edge": "diff"
+        },
+        {
+          "label": "Reviewer",
+          "sub": "runs tests",
+          "icon": "shield-check",
+          "highlight": true
+        }
+      ],
+      "loop": "iterate until accepted"
+    },
+    {
+      "layout": "stats",
+      "resourceTitle": "Who asks agents to **critique**",
+      "stats": [
+        {
+          "value": "59%",
+          "label": "use a critic agent"
+        },
+        {
+          "value": "54%",
+          "label": "run tests in a loop"
+        }
+      ]
+    }
+  ]
+}

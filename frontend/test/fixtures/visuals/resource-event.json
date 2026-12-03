@@ -1,0 +1,20 @@
+{
+  "kicker": "Live workshop",
+  "resourceTitle": "Build an agent **from scratch**",
+  "layout": "event",
+  "month": "Jun",
+  "day": "12",
+  "weekday": "Thursday",
+  "time": "17:00 CET",
+  "where": "Online, free",
+  "items": [
+    "Tools and function calls",
+    "A test harness",
+    "Live Q&A"
+  ],
+  "host": {
+    "name": "Maria Lopez",
+    "role": "ML engineer",
+    "photo": "media/guest-maria.jpg"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "kicker": "Architecture",
+  "resourceTitle": "How a **RAG** bot answers",
+  "layout": "diagram",
+  "nodes": [
+    {
+      "label": "Question",
+      "sub": "from the user",
+      "icon": "message-square",
+      "edge": "embed"
+    },
+    {
+      "label": "Search",
+      "sub": "top 5 documents",
+      "icon": "search",
+      "edge": "context"
+    },
+    {
+      "label": "LLM",
+      "sub": "writes the answer",
+      "icon": "bot",
+      "highlight": true,
+      "children": [
+        "prompt",
+        "citations"
+      ]
+    }
+  ],
+  "loop": "feedback",
+  "caption": "Evaluate each step on its own"
+}

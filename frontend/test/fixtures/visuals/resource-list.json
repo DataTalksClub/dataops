@@ -1,0 +1,30 @@
+{
+  "kicker": "Agent workflow",
+  "resourceTitle": "Make agents **check** each other",
+  "subtitle": "A loop you can copy",
+  "layout": "list",
+  "flow": {
+    "nodes": [
+      "Implementer",
+      "Reviewer"
+    ],
+    "loop": "iterate until accepted"
+  },
+  "sections": [
+    {
+      "heading": "Write the task",
+      "body": "One page with clear checks"
+    },
+    {
+      "heading": "Implement",
+      "bullets": [
+        "Edit the code",
+        "Commit each step"
+      ]
+    },
+    {
+      "heading": "Review",
+      "body": "Read the diff, run the tests"
+    }
+  ]
+}

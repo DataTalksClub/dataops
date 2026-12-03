@@ -1,0 +1,28 @@
+{
+  "kicker": "Roadmap",
+  "resourceTitle": "Learn MLOps in **6 weeks**",
+  "layout": "timeline",
+  "items": [
+    {
+      "marker": "W1",
+      "title": "Experiment tracking",
+      "body": "MLflow basics"
+    },
+    {
+      "marker": "W2",
+      "title": "Orchestration",
+      "body": "Pipelines that rerun"
+    },
+    {
+      "marker": "W4",
+      "title": "Deployment",
+      "body": "Batch and online",
+      "icon": "rocket"
+    },
+    {
+      "marker": "W6",
+      "title": "Monitoring",
+      "body": "Catch drift early"
+    }
+  ]
+}

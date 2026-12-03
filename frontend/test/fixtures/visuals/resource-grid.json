@@ -1,0 +1,27 @@
+{
+  "kicker": "Toolbox",
+  "resourceTitle": "Four parts of an **agent**",
+  "layout": "grid",
+  "sections": [
+    {
+      "heading": "Model",
+      "body": "Plans the steps",
+      "icon": "brain"
+    },
+    {
+      "heading": "Tools",
+      "body": "Act on the world",
+      "icon": "wrench"
+    },
+    {
+      "heading": "Memory",
+      "body": "Keeps the context",
+      "icon": "database"
+    },
+    {
+      "heading": "Checks",
+      "body": "Catch the mistakes",
+      "icon": "shield-check"
+    }
+  ]
+}

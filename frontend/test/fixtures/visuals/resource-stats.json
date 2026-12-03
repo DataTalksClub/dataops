@@ -1,0 +1,20 @@
+{
+  "kicker": "Survey results",
+  "resourceTitle": "How engineers use **agents**",
+  "layout": "stats",
+  "stats": [
+    {
+      "value": "72%",
+      "label": "use them every day"
+    },
+    {
+      "value": "59%",
+      "label": "ask for a review"
+    },
+    {
+      "value": "18%",
+      "label": "let them merge"
+    }
+  ],
+  "source": "DataTalks.Club survey, 412 answers"
+}

@@ -1,0 +1,130 @@
+{
+  "title": "Use agents to control agents",
+  "slides": [
+    {
+      "type": "cover",
+      "kicker": "Agentic engineering",
+      "title": "Use agents to **control** agents",
+      "subtitle": "One writes the code, another reviews it",
+      "swipeLabel": "See how"
+    },
+    {
+      "type": "statement",
+      "kicker": "The problem",
+      "text": "Agents say **done** long before the work is done",
+      "sub": "So someone has to check every claim"
+    },
+    {
+      "type": "title-paragraph",
+      "kicker": "The idea",
+      "title": "Split the work in two roles",
+      "body": "The implementer changes the code. The reviewer reads the diff, runs the tests and sends it back until it is right."
+    },
+    {
+      "type": "stat",
+      "kicker": "From our survey",
+      "value": "59%",
+      "label": "ask one agent to critique another",
+      "source": "DataTalks.Club survey, 2026"
+    },
+    {
+      "type": "stats-row",
+      "kicker": "Who does it",
+      "title": "Review is the **habit**",
+      "stats": [
+        {
+          "value": "59%",
+          "label": "use a critic agent"
+        },
+        {
+          "value": "54%",
+          "label": "run tests in a loop"
+        }
+      ],
+      "source": "412 answers"
+    },
+    {
+      "type": "steps",
+      "kicker": "How to start",
+      "title": "Set up the loop",
+      "items": [
+        {
+          "title": "Write the task",
+          "body": "One page, with checks",
+          "icon": "file-text"
+        },
+        {
+          "title": "Run the implementer",
+          "body": "It edits and commits",
+          "icon": "bot"
+        },
+        {
+          "title": "Run the reviewer",
+          "body": "It reads the diff",
+          "icon": "shield-check"
+        }
+      ]
+    },
+    {
+      "type": "compare",
+      "kicker": "Before and after",
+      "title": "One agent or two",
+      "left": {
+        "label": "One agent",
+        "items": [
+          "Claims it is done",
+          "Skips the tests",
+          "You find the bugs"
+        ]
+      },
+      "right": {
+        "label": "Two agents",
+        "items": [
+          "Proves it is done",
+          "Runs the tests",
+          "The reviewer finds them"
+        ]
+      }
+    },
+    {
+      "type": "diagram",
+      "kicker": "The loop",
+      "title": "One works, **another checks**",
+      "nodes": [
+        {
+          "label": "Implementer",
+          "sub": "writes the change",
+          "icon": "bot",
+          "edge": "diff"
+        },
+        {
+          "label": "Reviewer",
+          "sub": "reads and tests",
+          "icon": "shield-check",
+          "highlight": true,
+          "children": [
+            "tests",
+            "lint"
+          ]
+        }
+      ],
+      "loop": "iterate until accepted",
+      "caption": "Stop when the reviewer accepts"
+    },
+    {
+      "type": "code",
+      "kicker": "The prompt",
+      "title": "Ask for proof",
+      "lang": "text",
+      "code": "Review the diff.\nRun the tests.\nReply ACCEPT or a list of fixes.",
+      "caption": "Short prompts work best"
+    },
+    {
+      "type": "outro",
+      "title": "Try it on your **next task**",
+      "body": "Start with one reviewer and one rule",
+      "url": "https://datatalks.club/agents",
+      "action": "Follow for more agent workflows"
+    }
+  ]
+}

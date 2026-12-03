@@ -1,0 +1,22 @@
+{
+  "kicker": "Prompting",
+  "resourceTitle": "Vague or **specific**",
+  "layout": "compare",
+  "left": {
+    "label": "Vague",
+    "items": [
+      "Fix the bug",
+      "Make it better",
+      "Add tests"
+    ]
+  },
+  "right": {
+    "label": "Specific",
+    "items": [
+      "Fix the 500 on login",
+      "Cut load time to 1s",
+      "Test the refund path"
+    ]
+  },
+  "caption": "Specific prompts get specific code"
+}
