@@ -163,14 +163,25 @@ body[data-workspace-view="promotion"] .document-list {
   text-overflow: ellipsis;
 }
 
-/* The detail head: campaign, date and lead time, position, arrows. */
+/* The detail head: campaign, date and lead time, tabs, position, arrows.
+   The campaign name gives way first (ellipsis). The date, "N days late",
+   tabs, position and arrows never shrink. Only once the name is down to
+   4rem, in a pane too narrow for everything, does the lead time truncate,
+   rather than pushing the Next arrow out of the pane. */
 .promo-queue__head {
   flex-wrap: nowrap;
 }
 
+.promo-queue__head > * {
+  flex: none;
+}
+
+/* The huge shrink weight makes the name take all of the squeeze until it
+   hits its min-width; a small one leaks a sub-pixel into the lead time,
+   which then shows an ellipsis for no reason. */
 .promo-queue__title.dk-split__title {
-  flex: 0 0 auto;
-  max-width: 40%;
+  flex: 0 1000000 auto;
+  min-width: 4rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -178,14 +189,24 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-queue__ctx {
   display: flex;
-  flex: 1 1 0;
+  flex: 1 1 auto;
   gap: var(--dk-space-3);
   min-width: 0;
-  margin: 0 0 0 var(--dk-space-3);
-  overflow: hidden;
+  margin: 0 0 0 var(--dk-space-1);
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
   white-space: nowrap;
+}
+
+.promo-queue__ctx > * {
+  flex: none;
+}
+
+.promo-queue__ctx > .promo-queue__lead {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .promo-queue__when {

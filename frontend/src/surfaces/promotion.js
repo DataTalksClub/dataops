@@ -755,10 +755,15 @@ export function createPromotionSurface(context) {
     const camp = campaignOf(occasion);
     const title = el(documentRef, "h2", "dk-split__title promo-queue__title", camp ? camp.title : "No campaign");
     title.tabIndex = -1;
+    if (camp) title.title = camp.title; // the full name when the head cuts it short
     const ctx = el(documentRef, "p", "promo-queue__ctx");
     ctx.append(el(documentRef, "span", "dk-mono promo-queue__when", `${shortDate(unit.plannedDate)}${unit.plannedTime ? `, ${unit.plannedTime}` : ""}`));
     const lead = leadText(unit, occasion);
-    if (lead) ctx.append(el(documentRef, "span", "", lead));
+    if (lead) {
+      const leadNode = el(documentRef, "span", "promo-queue__lead", lead);
+      leadNode.title = lead;
+      ctx.append(leadNode);
+    }
     const today = plan?.window?.today;
     const late = today && unit.plannedDate ? dayDiff(today, unit.plannedDate) : 0;
     if (late > 0 && !["published", "rejected"].includes(unit.status)) ctx.append(el(documentRef, "span", "promo-queue__late", `${plural(late, "day")} late`));

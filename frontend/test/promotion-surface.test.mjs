@@ -132,6 +132,10 @@ test("the page header, the grouped list and the detail head", async () => {
   assert.equal(selected(root), "revised");
   assert.equal(root.querySelector(".promo-queue__title").textContent, "Prompt Injection");
   assert.match(root.querySelector(".promo-queue__ctx").textContent, /Thu 10 Dec, 15:00/);
+  // A long name is cut with an ellipsis; the tooltips keep the full text.
+  assert.equal(root.querySelector(".promo-queue__title").title, "Prompt Injection");
+  assert.equal(root.querySelector(".promo-queue__lead").textContent, "1 day after the workshop");
+  assert.equal(root.querySelector(".promo-queue__lead").title, "1 day after the workshop");
   assert.equal(root.querySelector(".promo-queue__pos").textContent, "1 of 4");
   // No schedule views and no tabs in the header.
   assert.equal(root.querySelector(".promo-modes"), null);
