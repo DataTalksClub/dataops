@@ -169,17 +169,6 @@ const FEEDBACK_PK = 'PROMO_FEEDBACK';
 const feedbackSk = (entry: Pick<PromoFeedback, 'at' | 'id'>) => `FEEDBACK#${entry.at}#${entry.id}`;
 const feedbackItem = (entry: PromoFeedback) => ({ PK: FEEDBACK_PK, SK: feedbackSk(entry), ...entry });
 
-/** Append one entry; false when an entry with the same time and id is already there. */
-export async function appendFeedback(client: DynamoDBDocumentClient, entry: PromoFeedback): Promise<boolean> {
-  try {
-    await client.send(new PutCommand({ TableName: TABLE_MARKETING, Item: feedbackItem(entry), ConditionExpression: 'attribute_not_exists(PK)' }));
-    return true;
-  } catch (error) {
-    if ((error as Error).name === 'ConditionalCheckFailedException') return false;
-    throw error;
-  }
-}
-
 export interface FeedbackPage {
   entries: PromoFeedback[];
   /** Pass back as `cursor` for the next page; null on the last page. */
