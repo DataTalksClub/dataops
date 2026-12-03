@@ -8,6 +8,9 @@ const plan = {
   occasions: [{ key: "standalone:1", title: "Hireable With AI", date: "2026-12-02" }],
 };
 const occasion = plan.occasions[0];
+// The incident's shape: a Typefully channel with a planned time, where Approve
+// reads as a scheduling action.
+const typefullyPlan = { ...plan, channels: [{ id: "alexey-social", label: "Alexey's X + LinkedIn (Typefully set)", typefully: true }] };
 
 function baseUnit(extra = {}) {
   return {
@@ -24,7 +27,7 @@ function baseUnit(extra = {}) {
   };
 }
 
-function setup({ owner = true } = {}) {
+function setup({ owner = true, plan: withPlan = plan } = {}) {
   const doc = new FakeDocument();
   const calls = [];
   const state = { editingUnitId: null, requestingUnitId: null, rejectingUnitId: null };
@@ -38,6 +41,7 @@ function setup({ owner = true } = {}) {
     reject: record("reject"),
     saveEdit: record("saveEdit"),
     saveAndApprove: record("saveAndApprove"),
+    clearBlocker: record("clearBlocker"),
     submitComment: record("submitComment"),
     openCopyDialog: record("openCopyDialog"),
     navigateToCampaign: record("navigateToCampaign"),
@@ -46,7 +50,7 @@ function setup({ owner = true } = {}) {
       repaints += 1;
     },
   };
-  const render = createUnitCardRenderer({ documentRef: doc, plan, viewer: { owner }, actions, state });
+  const render = createUnitCardRenderer({ documentRef: doc, plan: withPlan, viewer: { owner }, actions, state });
   return { doc, calls, state, render, repaints: () => repaints };
 }
 
@@ -231,21 +235,72 @@ test("Reject in the ⋯ menu opens the reject form", async () => {
   assert.deepEqual(calls.at(-1), ["reject", unit, "Off brand"]);
 });
 
-test("a blocked draft is labelled blocked (never awaiting Alexey) and offers Edit only", () => {
-  const { render } = setup();
-  const card = render(baseUnit({ blockedBy: "waiting on Orin" }), occasion, { showOccasion: true });
+test("a blocked draft is labelled blocked (never awaiting Alexey), keeps Approve, and explains the blocker with a way to clear it", async () => {
+  const { render, calls } = setup({ plan: typefullyPlan });
+  const unit = baseUnit({ blockedBy: "Superseded by the combined AISHL post: one post covers both" });
+  const card = render(unit, occasion, { showOccasion: true });
   assert.match(card.querySelector(".promo-unit__badges").textContent, /Draft · blocked/);
   assert.doesNotMatch(card.querySelector(".promo-unit__badges").textContent, /awaiting Alexey/);
-  assert.match(card.querySelector(".promo-unit__badges").textContent, /Blocked: waiting on Orin/);
-  assert.deepEqual(railButtons(card), ["Edit", "Copy link"]);
+  // A stale blocker must not hide Approve or Request changes.
+  assert.deepEqual(railButtons(card), ["Approve and schedule in Typefully", "Request changes", "Edit", "Copy link"]);
+
+  // The reason is a callout, not a badge: what is blocking, what it means, and the way out.
+  const blocker = card.querySelector(".promo-unit__blocker");
+  assert.match(blocker.className, /dk-callout--warning/);
+  assert.equal(card.querySelector(".promo-unit__rail").children[1], blocker);
+  assert.match(blocker.textContent, /Blocked/);
+  assert.equal(blocker.querySelector(".promo-unit__blocker-reason").textContent, "Superseded by the combined AISHL post: one post covers both");
+  assert.equal(blocker.querySelector(".promo-unit__blocker-hint").textContent, "Not in Review until the blocker is cleared. Approving clears it too.");
+  const clear = findByText(blocker, "Clear blocker", "button");
+  assert.ok(clear);
+  await clear.dispatch("click");
+  assert.deepEqual(calls, [["clearBlocker", unit]]);
+
+  // Without a blocker there is no callout.
+  assert.equal(render(baseUnit(), occasion).querySelector(".promo-unit__blocker"), null);
 });
 
-test("a blocked draft's edit form offers Save but no Save and approve", () => {
-  const { render, state } = setup();
+test("a non-owner sees the blocker and its way out, without the owner's Approve sentence", () => {
+  const { render } = setup({ owner: false });
+  const card = render(baseUnit({ blockedBy: "waiting on Orin" }), occasion);
+  assert.deepEqual(railButtons(card), ["Edit", "Copy link"]);
+  assert.equal(card.querySelector(".promo-unit__blocker-hint").textContent, "Not in Review until the blocker is cleared.");
+  assert.ok(findByText(card, "Clear blocker", "button"));
+});
+
+test("the blocker hint says what each status is held out of, and nothing where that is none of it", () => {
+  const held = "Superseded by the combined AISHL post";
+  const hintFor = (owner, unit) => setup({ owner }).render(unit, occasion).querySelector(".promo-unit__blocker-hint")?.textContent;
+  // Approved: the unit has its approval and only waits on the queue.
+  assert.equal(hintFor(true, baseUnit({ status: "approved", blockedBy: held })), "Out of the queue until the blocker is cleared.");
+  // Rejected: nothing to be held out of, but an owner can still approve through the blocker.
+  assert.equal(hintFor(true, baseUnit({ status: "rejected", blockedBy: held })), "Approving clears it too.");
+  // The same rejected unit offers a non-owner no sentence: the reason and the way out say it.
+  const seen = setup({ owner: false });
+  const rejected = seen.render(baseUnit({ status: "rejected", blockedBy: held }), occasion);
+  assert.equal(rejected.querySelector(".promo-unit__blocker-hint"), null);
+  assert.equal(rejected.querySelector(".promo-unit__blocker-reason").textContent, held);
+  assert.ok(findByText(rejected, "Clear blocker", "button"));
+});
+
+test("the blocker callout drops the Approve sentence where there is nothing to approve", () => {
+  const { render } = setup();
+  const approved = render(baseUnit({ status: "approved", blockedBy: "Superseded by the combined AISHL post" }), occasion);
+  assert.match(approved.querySelector(".promo-unit__badges").textContent, /^Approved$/);
+  assert.doesNotMatch(approved.querySelector(".promo-unit__blocker").textContent, /Approving/);
+  assert.ok(findByText(approved, "Clear blocker", "button"));
+  assert.deepEqual(railButtons(approved), ["Request changes", "Edit", "Copy link"]);
+});
+
+test("a blocked draft's edit form offers Save and approve", () => {
+  const { render, calls, state } = setup();
   const unit = baseUnit({ blockedBy: "no copy yet" });
   state.editingUnitId = "u-1";
   const card = render(unit, occasion);
-  assert.equal(findByText(card, "Save and approve", "button"), undefined);
+  const save = findByText(card, "Save and approve", "button");
+  assert.ok(save);
+  save.dispatch("click");
+  assert.deepEqual(calls.at(-1), ["saveAndApprove", unit, "Post: Hireable", "Tomorrow we open the doors to the sessions"]);
   assert.ok(findByText(card, "Save", "button"));
 });
 
@@ -268,8 +323,8 @@ test("internal notes show as a clamped Note with more/less, never a Details disc
   assert.equal(short.querySelector(".promo-unit__note-toggle"), null);
 });
 
-test("a revised unit that is still blocked keeps no Approve path", () => {
-  const { render } = setup();
+test("a revised unit that is still blocked keeps its Approve path", () => {
+  const { render } = setup({ plan: typefullyPlan });
   const card = render(
     baseUnit({
       blockedBy: "waiting on Orin",
@@ -277,7 +332,9 @@ test("a revised unit that is still blocked keeps no Approve path", () => {
     }),
     occasion,
   );
-  assert.deepEqual(railButtons(card), ["Edit", "Copy link"]);
+  assert.match(card.querySelector(".promo-unit__badges").textContent, /Revised/);
+  assert.deepEqual(railButtons(card), ["Approve and schedule in Typefully", "Request changes", "Edit", "Copy link"]);
+  assert.match(card.querySelector(".promo-unit__blocker-reason").textContent, /waiting on Orin/);
 });
 
 test("slop score: unscored draft shows empty state (never 0), scored shows score/time/flagged, stale shows warning badge, no Recalculate button", () => {

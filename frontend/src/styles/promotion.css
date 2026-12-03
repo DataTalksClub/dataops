@@ -163,8 +163,8 @@ body[data-workspace-view="promotion"] .document-list {
   gap: var(--dk-space-2);
 }
 
-/* Room for the overflow menu in the corner; a blocked reason is a sentence
-   and wraps inside the rail. */
+/* Room for the overflow menu in the corner; a long status badge wraps
+   inside the rail instead of running under it. */
 .promo-unit__badges {
   padding-right: var(--dk-space-7);
 }
@@ -203,6 +203,30 @@ body[data-workspace-view="promotion"] .document-list {
   display: flex;
   flex-direction: column;
   gap: var(--dk-space-1);
+}
+
+/* Blocker: why the unit is held back, and the way out. The reason is a
+   sentence in a rail that is narrow, so Clear sits under it at the width of
+   the rail's other buttons rather than beside it. */
+.promo-unit__blocker {
+  flex-direction: column;
+  gap: var(--dk-space-2);
+}
+
+.promo-unit__blocker-reason,
+.promo-unit__blocker-hint,
+.promo-unit__blocker .dk-callout__title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.promo-unit__blocker-hint {
+  font-size: var(--dk-text-sm);
+}
+
+.promo-unit__blocker .dk-callout__actions,
+.promo-unit__blocker .dk-button {
+  width: 100%;
 }
 
 .promo-unit__covers {

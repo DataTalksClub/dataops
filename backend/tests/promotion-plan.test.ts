@@ -180,6 +180,68 @@ describe('Promotion plan', () => {
     assert.ok(listed.body.units.every((item: PromoUnit) => item.occasionKey === 'card:webinar-ok' && item.status === 'approved'));
   });
 
+  it('a blocker never hides Approve: clearing it keeps the draft, approving clears it and queues the unit', async () => {
+    const held = 'Superseded by the combined AISHL post';
+    const blocked = (await unit({
+      channel: 'telegram', title: 'Held back', body: 'Real copy', plannedDate: addDays(today, 2), blockedBy: held,
+    })).body.unit as PromoUnit;
+    const gapsFor = async (id: string) => {
+      const plan = (await call('GET', '/plan')).body;
+      return plan.gaps.filter((gap: { unitIds?: string[] }) => gap.unitIds?.includes(id)).map((gap: { code: string }) => gap.code);
+    };
+    const queued = async (id: string) => (await call('GET', '/queue')).body.units.some((item: PromoUnit) => item.id === id);
+    assert.deepEqual(await gapsFor(blocked.id), [], 'a blocked draft does not count as awaiting approval');
+    assert.ok(!(await queued(blocked.id)));
+
+    // Clear: the way out of a blocker that is no longer true. Nothing is approved.
+    const cleared = (await call('PATCH', `/units/${blocked.id}`, { version: blocked.version, blockedBy: null })).body.unit as PromoUnit;
+    assert.equal(cleared.status, 'draft');
+    assert.equal(cleared.blockedBy, undefined);
+    assert.deepEqual(await gapsFor(blocked.id), ['awaiting-approval']);
+    assert.ok(!(await queued(blocked.id)));
+
+    // Approve straight through a stale blocker: the approval clears it, so
+    // the unit is queued rather than parked approved-but-blocked.
+    const stale = (await unit({ channel: 'telegram', title: 'Stale blocker', body: 'Real copy', blockedBy: held })).body.unit as PromoUnit;
+    const approved = (await call('POST', `/units/${stale.id}/approve`, { version: stale.version })).body.unit as PromoUnit;
+    assert.equal(approved.status, 'approved');
+    assert.equal(approved.approval.mode, 'manual');
+    assert.equal(approved.blockedBy, undefined);
+    assert.equal(approved.version, stale.version + 1);
+    assert.ok(await queued(stale.id));
+    assert.equal((await call('POST', `/units/${stale.id}/approve`, { version: approved.version })).status, 409);
+  });
+
+  it('approving a blocked draft clears the blocker and schedules its Typefully draft (mocked)', async (t) => {
+    const originalKey = process.env.TYPEFULLY_API_KEY;
+    process.env.TYPEFULLY_API_KEY = 'mock-key';
+    t.after(() => {
+      if (originalKey === undefined) delete process.env.TYPEFULLY_API_KEY;
+      else process.env.TYPEFULLY_API_KEY = originalKey;
+    });
+    const requests: { method: string; url: string; payload: Record<string, any> }[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const payload = JSON.parse(String(init.body || '{}'));
+      requests.push({ method: init.method!, url, payload });
+      if (init.method === 'POST') return Response.json({ id: 914, status: 'draft', scheduled_date: null });
+      return Response.json({ id: 914, status: payload.publish_at ? 'scheduled' : 'draft', scheduled_date: payload.publish_at });
+    });
+    const created = (await unit({
+      title: 'Blocked but ready', body: 'Mock copy', channel: 'alexey-x', blockedBy: 'Superseded by the combined AISHL post',
+      plannedDate: '2090-07-12', plannedTime: '09:00',
+    })).body.unit as PromoUnit;
+
+    const approved = await call('POST', `/units/${created.id}/approve`, { version: created.version }, undefined, undefined, openTypefully);
+    assert.equal(approved.status, 200);
+    assert.equal(approved.body.unit.status, 'scheduled');
+    assert.equal(approved.body.unit.blockedBy, undefined);
+    assert.equal(approved.body.unit.typefully.draftId, '914');
+    assert.equal(approved.body.unit.typefully.scheduledAt, '2090-07-12T07:00:00.000Z');
+    assert.deepEqual(requests.map(({ method }) => method), ['POST', 'PATCH']);
+    assert.equal(requests[1].url, 'https://api.typefully.com/v2/social-sets/188312/drafts/914');
+    assert.equal(requests[1].payload.publish_at, '2090-07-12T07:00:00.000Z');
+  });
+
   it('links one unit to several occasions without duplicating queue entries or plan totals', async () => {
     const before = (await call('GET', '/plan')).body;
     assert.equal((await unit({ covers: ['card:missing'] })).status, 404);

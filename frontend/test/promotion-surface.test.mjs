@@ -627,3 +627,65 @@ test("?unit for an unknown id shows a not-found note instead of failing silently
   await surface.renderPromotionSurface();
   assert.match(root.querySelector(".promo-linked-pin").textContent, /not found/);
 });
+
+test("?unit for a draft with a stale blocker shows Approve and the reason, and Clear blocker PATCHes blockedBy to null", async () => {
+  const doc = fakeDocument();
+  const root = doc.createElement("div");
+  const blocked = {
+    id: "u-stuck",
+    occasionKey: "launch",
+    channel: "li",
+    title: "Prompt Injection post",
+    body: "Copy for u-stuck",
+    plannedDate: "2026-12-03",
+    plannedTime: "09:00",
+    status: "draft",
+    blockedBy: "Superseded by the combined AISHL post",
+    origin: { type: "custom" },
+    version: 4,
+  };
+  const plan = schedulePlan();
+  plan.occasions[1].units.push(blocked);
+  const requests = [];
+  const surface = createPromotionSurface({
+    documentList: root,
+    documentRef: doc,
+    getActiveWorkspaceRoute: () => ({ path: "/promotion", params: new URLSearchParams({ unit: "u-stuck" }) }),
+    navigateCanonicalWorkspace() {},
+    setRouteTitle: () => {},
+    workApiUrl: (p) => p,
+    request: async (url, options = {}) => {
+      requests.push({ url, method: options.method || "GET", body: options.body ? JSON.parse(options.body) : undefined });
+      if (url === "/api/promotion/plan") return plan;
+      if (requests.at(-1).method === "PATCH") Object.assign(blocked, { version: blocked.version + 1, blockedBy: undefined });
+      return { unit: blocked };
+    },
+  });
+  FakeElement.prototype.scrollIntoView = function scrollIntoView() {};
+  await surface.renderPromotionSurface();
+
+  const card = () => root.querySelector("[data-unit-id=\"u-stuck\"]");
+  const buttons = () => card().querySelector(".promo-unit__actions").querySelectorAll("button").map((b) => b.textContent);
+  // Blocked drafts stay out of the review count, but the card itself never hides Approve.
+  assert.match(root.querySelector('[data-strip="review"]').textContent, /^1 to review/);
+  assert.deepEqual(buttons(), ["Approve", "Request changes", "Edit", "Copy link"]);
+  assert.match(card().querySelector(".promo-unit__badges").textContent, /Draft · blocked/);
+  assert.equal(card().querySelector(".promo-unit__blocker-reason").textContent, "Superseded by the combined AISHL post");
+  assert.equal(card().querySelector(".promo-unit__blocker-hint").textContent, "Not in Review until the blocker is cleared. Approving clears it too.");
+
+  // Clear blocker: the unit keeps its status and loses the blocker.
+  card().querySelector(".promo-unit__clear-blocker").dispatch("click");
+  await flush();
+  assert.deepEqual(requests.slice(-2).map((r) => `${r.method} ${r.url}`), ["PATCH /api/promotion/units/u-stuck", "GET /api/promotion/plan"]);
+  assert.deepEqual(requests.at(-2).body, { version: 4, blockedBy: null });
+  assert.equal(card().querySelector(".promo-unit__blocker"), null);
+  assert.match(card().querySelector(".promo-unit__badges").textContent, /Draft · awaiting Alexey/);
+  assert.deepEqual(buttons(), ["Approve", "Request changes", "Edit", "Copy link"]);
+  assert.match(root.querySelector(".promo-status").textContent, /Cleared the blocker on “Prompt Injection post”/);
+
+  // Approve posts the version the Clear produced.
+  card().querySelector(".promo-unit__approve").dispatch("click");
+  await flush();
+  assert.deepEqual(requests.slice(-2).map((r) => `${r.method} ${r.url}`), ["POST /api/promotion/units/u-stuck/approve", "GET /api/promotion/plan"]);
+  assert.deepEqual(requests.at(-2).body, { version: 5 });
+});

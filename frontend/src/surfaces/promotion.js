@@ -191,6 +191,15 @@ export function createPromotionSurface(context) {
       `Saved “${title || unit.title}”`,
     );
 
+  // The way out of a blocker that is no longer true. The unit keeps its
+  // status; the backend queues an approved unit and schedules a
+  // DataOps-managed Typefully draft from here.
+  const clearBlocker = (unit) =>
+    act(
+      () => api(`/units/${encodeURIComponent(unit.id)}`, { method: "PATCH", body: JSON.stringify({ version: unit.version, blockedBy: null }) }),
+      `Cleared the blocker on “${unit.title}”`,
+    );
+
   const submitComment = (unit, body) =>
     act(
       () => api(`/units/${encodeURIComponent(unit.id)}/comments`, { method: "POST", body: JSON.stringify({ version: unit.version, body }) }),
@@ -266,6 +275,7 @@ export function createPromotionSurface(context) {
     reject: rejectWithNote,
     saveEdit,
     saveAndApprove,
+    clearBlocker,
     submitComment,
     openCopyDialog,
     navigateToCampaign(key) {

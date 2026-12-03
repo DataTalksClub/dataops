@@ -153,7 +153,11 @@ export interface PromoUnit {
   taskId?: string;
   /** Working notes for whoever executes the unit; never part of the approved copy. */
   notes?: string;
-  /** Who or what the unit waits on. Keeps approved copy out of the queue. */
+  /**
+   * Who or what the unit waits on. Keeps approved copy out of the queue and
+   * blocked drafts out of the review feed, but never hides Approve from an
+   * owner: approving clears it.
+   */
   blockedBy?: string;
   comments?: PromoComment[];
   copiedFrom?: string;
@@ -521,9 +525,13 @@ export function approveUnit(unit: PromoUnit, actor: Actor, now: string, note?: s
       `This unit is ${unit.status}; only a draft, changes-requested or rejected unit can be approved`,
     );
   }
+  // The owner's approval is the decision that nothing holds this unit back:
+  // a blocker left on it is stale from this moment. Keeping it would park the
+  // unit approved-but-blocked, out of the queue and out of Typefully.
   const next: PromoUnit = { ...unit, status: 'approved', approval: { mode: 'manual', by: actor.id, at: now, ...(note ? { note } : {}) } };
   delete next.rejection;
   delete next.changeRequest;
+  delete next.blockedBy;
   return touch(next, actor, now);
 }
 

@@ -117,7 +117,8 @@ export function reviewSections(plan, { channel = "" } = {}) {
       if (channel && unit.channel !== channel) continue;
       seen.add(unit.id);
       // Blocked drafts never enter the review feed: not as Revised, not as
-      // New drafts. A revision does not lift the block; Mira unblocks first.
+      // New drafts. A revision does not lift the block; the card's Clear
+      // blocker does (and an owner's approval clears it on the way through).
       if (isRevised(unit) && !unit.blockedBy && hasCopy(unit)) revised.push({ unit, occasion });
       else if (unit.status === "draft" && !unit.blockedBy && hasCopy(unit)) fresh.push({ unit, occasion });
       else if (unit.status === "changes-requested") waiting.push({ unit, occasion });

@@ -16,9 +16,11 @@
  *
  * Rail actions: Approve (primary), Request changes, Edit. The ⋯ menu holds
  * Reject, Copy to…, Copy nudge (only while changes are requested) and Copy
- * unit ID. A comment is the "Add a note…" input under the thread. Blocked
- * drafts offer no Approve or Request changes: there is nothing for Alexey
- * to approve until Mira unblocks them. Internal notes show as a muted Note
+ * unit ID. A comment is the "Add a note…" input under the thread. A blocker
+ * (`blockedBy`) holds a draft out of Review and an approved unit out of the
+ * queue, but it never hides Approve or Request changes from an owner: the
+ * rail shows a Blocked callout with the reason and a Clear blocker action,
+ * and approving clears the blocker. Internal notes show as a muted Note
  * clamped to two lines, with more/less for the rest.
  *
  * Change requests (`unit.changeRequest = { by, at, body, previous: { title,
@@ -38,6 +40,10 @@
  *   saveEdit(unit, title, body)       PATCH the unit's title and copy.
  *   saveAndApprove(unit, title, body) PATCH the copy, then approve the saved
  *                                     version.
+ *   clearBlocker(unit)                PATCH blockedBy to null: the unit
+ *                                     leaves its blocked state as it is (a
+ *                                     draft stays a draft, an approved unit
+ *                                     is queued).
  *   submitComment(unit, body)         POST a comment (the "Add a note…" input).
  *   openCopyDialog(units, occasion)   Open the "Copy to…" dialog for these
  *                                     units, copying from `occasion`.
@@ -347,6 +353,31 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     return wrap;
   }
 
+  // Why the unit is blocked, what that holds it out of, and the way out. The
+  // reason is a sentence with an action on it, so it is a callout, not a
+  // badge. A blocker explains; it never takes an owner's Approve away.
+  function blockerCallout(unit) {
+    const callout = el(documentRef, "div", "dk-callout dk-callout--warning promo-unit__blocker");
+    const body = el(documentRef, "div", "dk-callout__body");
+    body.append(el(documentRef, "p", "dk-callout__title", "Blocked"));
+    body.append(el(documentRef, "p", "promo-unit__blocker-reason", unit.blockedBy));
+    // What the blocker holds the unit out of (only a draft sits out of Review,
+    // only an approved unit out of the queue), then the shortcut past it: an
+    // owner's approval clears the blocker too.
+    const held = unit.status === "draft"
+      ? "Not in Review until the blocker is cleared."
+      : unit.status === "approved" ? "Out of the queue until the blocker is cleared." : "";
+    const shortcut = isOwner && APPROVABLE.includes(unit.status) ? "Approving clears it too." : "";
+    const hint = [held, shortcut].filter(Boolean).join(" ");
+    if (hint) body.append(el(documentRef, "p", "promo-unit__blocker-hint", hint));
+    const buttons = el(documentRef, "div", "dk-callout__actions");
+    const clear = button("Clear blocker", "dk-button dk-button--secondary dk-button--sm promo-unit__clear-blocker");
+    clear.addEventListener("click", () => actions.clearBlocker(unit));
+    buttons.append(clear);
+    callout.append(body, buttons);
+    return callout;
+  }
+
   function unitCard(unit, occasion, { showOccasion = false } = {}) {
     const revised = isRevised(unit);
     const card = el(documentRef, "article", `dk-card promo-unit promo-unit--${unit.status}${revised ? " promo-unit--revised" : ""}`);
@@ -379,12 +410,12 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     if (revised) badges.append(badge("Revised", "info"));
     let statusLabel = STATUS_LABEL[unit.status];
     // A blocked draft waits on Mira, not on Alexey: never label it as
-    // awaiting him, and the Blocked badge below carries the reason.
+    // awaiting him. The Blocked callout below carries the reason and the
+    // way out.
     if (unit.status === "draft" && unit.blockedBy) statusLabel = "Draft · blocked";
     if (unit.status === "approved" && !unit.blockedBy) statusLabel = "Approved · queued";
     if (unit.status === "changes-requested") statusLabel = "Changes requested · waiting on Mira";
     badges.append(badge(statusLabel || unit.status, STATUS_TONE[unit.status]));
-    if (unit.blockedBy) badges.append(badge(`Blocked: ${unit.blockedBy}`, "warning"));
     if (unit.publishedWithoutApproval) badges.append(badge("Published without approval", "danger"));
     const when = el(documentRef, "div", "promo-unit__when");
     when.append(el(documentRef, "span", "promo-unit__channel", channelLabel(unit.channel)));
@@ -392,6 +423,8 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     when.append(el(documentRef, "span", "dk-mono promo-unit__date", dateText));
     head.append(badges, when);
     rail.append(head);
+    // Rail 1b. The blocker: why the unit is held back, and the way out.
+    if (unit.blockedBy) rail.append(blockerCallout(unit));
 
     // Rail 2. Occasion link (in Needs approval view)
     const context = el(documentRef, "div", "promo-unit__context");
@@ -425,17 +458,17 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     if (unit.changeRequest && (unit.status === "changes-requested" || revised)) rail.append(changeRequestBlock(unit));
 
     // Rail 4. Actions: Approve leads, then Request changes and Edit, then links.
-    // Blocked drafts offer Edit only: approving or requesting changes on a
-    // unit with no actionable copy would put it back in Alexey's queue.
+    // A unit Alexey can edit lets him approve it, blocked or not: approving
+    // clears the blocker, so a stale one can never cost a post its slot.
     const actionBar = el(documentRef, "div", "promo-unit__actions");
     const inlineFormOpen = FORM_KEYS.some((key) => state[key] === unit.id);
-    if (isOwner && !unit.blockedBy && APPROVABLE.includes(unit.status)) {
+    if (isOwner && APPROVABLE.includes(unit.status)) {
       const ok = button(approvalLabel(unit), `dk-button ${inlineFormOpen ? "dk-button--secondary" : "dk-button--primary"} dk-button--sm promo-unit__approve`);
       ok.addEventListener("click", () => actions.approve(unit));
       actionBar.append(ok);
     }
 
-    if (isOwner && !unit.blockedBy && REQUESTABLE.includes(unit.status)) {
+    if (isOwner && REQUESTABLE.includes(unit.status)) {
       const requesting = state.requestingUnitId === unit.id;
       const req = button("Request changes");
       req.setAttribute("aria-expanded", String(requesting));
@@ -541,7 +574,7 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     };
 
     const formActions = el(documentRef, "div", "dk-cluster");
-    const canApprove = isOwner && !unit.blockedBy && APPROVABLE.includes(unit.status);
+    const canApprove = isOwner && APPROVABLE.includes(unit.status);
     if (canApprove) {
       const saveApproveBtn = button(approvalLabel(unit, true), "dk-button dk-button--primary dk-button--sm promo-unit__save-approve");
       const refreshApproveLabel = () => {

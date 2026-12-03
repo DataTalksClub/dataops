@@ -104,15 +104,16 @@ Main column:
 
 Rail (`.promo-unit__rail`), top to bottom:
 
-1. **Status**: `.dk-badge` (`Draft · awaiting Alexey`, `Approved · queued`, `Scheduled`, `Published`, `Rejected`; `Draft · blocked` when `blockedBy` is set, never "awaiting Alexey"), optional `Blocked: <reason>` and `Published without approval` badges, then channel label and planned date/time (`.dk-mono`).
-2. **Context**: in **Review** and in agenda rows, the campaign link (`<campaign title> · <date>`, to `/content?campaign=<key>`); when `unit.covers` is set, a muted `Also for: <links>` line.
-3. **Actions** (`.promo-unit__actions`, two-column grid):
-   - **Approve** full width (`.dk-button--primary`, owner only when `draft` or `rejected` and not blocked; demoted to secondary while an inline form is open). Blocked drafts offer **Edit** only: nothing to approve until Mira unblocks them.
+1. **Status**: `.dk-badge` (`Draft · awaiting Alexey`, `Approved · queued`, `Scheduled`, `Published`, `Rejected`; `Draft · blocked` when `blockedBy` is set, never "awaiting Alexey"), optional `Published without approval` badge, then channel label and planned date/time (`.dk-mono`).
+2. **Blocker** (`.promo-unit__blocker`, when `unit.blockedBy` is set; intake ab05c695): a `dk-callout--warning` reading **Blocked**, the reason in Mira's words, and one sentence on what it holds the unit out of: "Not in Review until the blocker is cleared." on a draft, "Out of the queue until the blocker is cleared." on an approved unit. Where the viewer can approve this unit it adds "Approving clears it too." **Clear blocker** (`dk-button--secondary dk-button--sm`) sits under the text at the full rail width and PATCHes `blockedBy: null`; the unit keeps its status. The callout explains; it never hides **Approve** or **Request changes** from an owner.
+3. **Context**: in **Review** and in agenda rows, the campaign link (`<campaign title> · <date>`, to `/content?campaign=<key>`); when `unit.covers` is set, a muted `Also for: <links>` line.
+4. **Actions** (`.promo-unit__actions`, two-column grid):
+   - **Approve** full width (`.dk-button--primary`, owner only when `draft`, `changes-requested` or `rejected`, with or without a blocker; approving clears the blocker; demoted to secondary while an inline form is open).
    - **Edit**, **Comment**, **Reject** (owner only when `draft`/`approved`/`scheduled`), **Copy to…** (opens `.dk-dialog`) as `.dk-button--secondary`
    - External links (`Post`, `Link`, `Task`) under the buttons.
-4. **Note** (`.promo-unit__note`, when `unit.notes` is set): internal metadata (inventory, source file, template, timing notes) as a muted `Note` block, `pre-wrap`, clamped to two lines with a `more`/`less` toggle. No `Details` disclosure: the unit ID is in the ⋯ menu and the blocked reason is the `Blocked:` badge.
-5. **Comments** (when `unit.comments?.length` or `unit.rejection?.note` exists) with author and Europe/Berlin timestamp, followed by the inline Comment / Reject forms when open.
-6. **Overflow** (`.promo-unit__more`): `⋯` `dk-icon-button` (`aria-label="More"`) opening a `dk-menu` with **Copy unit ID**. Origin, unit ID, occasion key, Typefully IDs, and `copiedFrom` are not shown on the card.
+5. **Note** (`.promo-unit__note`, when `unit.notes` is set): internal metadata (inventory, source file, template, timing notes) as a muted `Note` block, `pre-wrap`, clamped to two lines with a `more`/`less` toggle. No `Details` disclosure: the unit ID is in the ⋯ menu and the blocked reason is the Blocker callout.
+6. **Comments** (when `unit.comments?.length` or `unit.rejection?.note` exists) with author and Europe/Berlin timestamp, followed by the inline Comment / Reject forms when open.
+7. **Overflow** (`.promo-unit__more`): `⋯` `dk-icon-button` (`aria-label="More"`) opening a `dk-menu` with **Copy unit ID**. Origin, unit ID, occasion key, Typefully IDs, and `copiedFrom` are not shown on the card.
 
 ## Dakit Design-Review Checklist Verification
 

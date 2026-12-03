@@ -152,7 +152,7 @@ interface PromoUnit {
   externalUrl?: string;        // published link for non-Typefully channels
   taskId?: string;             // linked DataOps Task
   notes?: string;              // working notes for the executor, never part of the approved copy
-  blockedBy?: string;          // a dependency or supersession reason that keeps the unit out of the queue
+  blockedBy?: string;          // who or what the unit waits on; keeps it out of the queue, never hides Approve (rule 10)
   copiedFrom?: string;         // unit id this unit was copied from
   version: number; createdAt: string; updatedAt: string; createdBy: string; updatedBy: string;
 }
@@ -250,6 +250,14 @@ Rules, enforced by the backend and not only by the UI:
    it back to `draft` and stamps `changeRequest.revisedAt` and `revisedBy`.
    Other edits leave it `changes-requested`. Approving it (allowed straight
    from `changes-requested`) or rejecting it clears `changeRequest`.
+10. **A blocker never hides Approve** (intake ab05c695). `blockedBy` keeps a
+    unit out of the queue and a blocked draft out of the review feed, but an
+    owner still approves a `draft`, `changes-requested` or `rejected` unit
+    that has one. The approval clears the blocker in the same step, so the
+    unit is queued (and scheduled in Typefully) instead of being left
+    approved-but-blocked. The unit card shows the reason in a Blocked callout
+    with **Clear blocker** (`PATCH { blockedBy: null }`), which keeps the
+    status: a draft stays a draft, an approved unit enters the queue.
 
 `GET /api/promotion/requests` returns the `changes-requested` units, oldest
 request first: Mira's to-do list.
@@ -325,7 +333,7 @@ writes). Approve, reject and request changes also need an owner (rule 3).
 
 ### Typefully sync
 
-An owner's approval creates a Typefully draft for supported channels with copy and no blocker. With a future planned date and time in Europe/Berlin, DataOps schedules the draft and records its ID and scheduled time. Without a time it creates an unscheduled draft. An owner can edit the copy of an approved unit and update its DataOps-managed draft. Withdrawing approval clears a DataOps-managed schedule.
+An owner's approval clears any blocker and creates a Typefully draft for supported channels that have copy. With a future planned date and time in Europe/Berlin, DataOps schedules the draft and records its ID and scheduled time. Without a time it creates an unscheduled draft. An owner can edit the copy of an approved unit and update its DataOps-managed draft. Withdrawing approval clears a DataOps-managed schedule.
 
 Mira can still record facts about drafts she manages by hand:
 
