@@ -105,6 +105,7 @@ function versionTitle(version) {
 
 const APPROVABLE = ["draft", "rejected", "changes-requested"];
 const REQUESTABLE = ["draft", "approved", "scheduled"];
+const SEND_HINT = "Enter to send, Shift+Enter for a new line";
 const MARKDOWN_PHRASE = "Remove the markdown, it shows as typed";
 const QUICK_PHRASES = ["Shorter", "Fix the opening line", "Less salesy, more concrete", "Wrong date or link", "Sounds AI-written"];
 
@@ -305,6 +306,7 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     const ask = quotes.length ? "Anything else for Mira?" : "What should Mira change?";
     text.placeholder = ask;
     text.setAttribute("aria-label", ask);
+    text.title = SEND_HINT;
     text.value = ui.requestText || "";
     let lastField = text;
     const fit = () => {
@@ -330,10 +332,14 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
       ui.quotes = [];
       actions.repaint();
     };
+    // Chat style: Enter sends, Shift+Enter is a new line (Cmd/Ctrl+Enter sends too).
     const keys = (event) => {
       event.stopPropagation?.();
       if (event.key === "Escape") cancel();
-      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) send();
+      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault?.();
+        send();
+      }
     };
     text.addEventListener("keydown", keys);
 
@@ -363,13 +369,8 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
       note.addEventListener("focus", () => {
         lastField = note;
       });
-      note.addEventListener("keydown", (event) => {
-        keys(event);
-        if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
-          event.preventDefault?.();
-          (notes[index + 1] || text).focus();
-        }
-      });
+      note.title = SEND_HINT;
+      note.addEventListener("keydown", keys);
       notes.push(note);
       row.append(chip, note);
       list.append(row);
@@ -398,7 +399,7 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     const row = el(documentRef, "div", "promo-desk__askrow");
     row.append(
       text,
-      button("Send for review", "dk-button--primary", "send-request", "⌘↵", send),
+      button("Send for review", "dk-button--primary", "send-request", "Enter", send),
       button("Cancel", "dk-button--secondary", "cancel-request", "Esc", cancel),
     );
     bar.append(quick);

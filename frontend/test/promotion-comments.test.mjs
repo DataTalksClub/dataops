@@ -100,3 +100,23 @@ test("switching platform or version drops the pending quotes; Esc cancels the co
   assert.equal(ui.requesting, null);
   assert.deepEqual(ui.quotes, []);
 });
+
+test("Enter sends the request chat style; Shift+Enter is a new line", async () => {
+  const { ui, calls, render } = setup({ requesting: "u-1" });
+  let { foot } = render();
+  const text = foot.querySelector(".promo-desk__ask");
+  assert.equal(text.title, "Enter to send, Shift+Enter for a new line");
+  text.value = "Shorter, please";
+  await text.dispatch("keydown", { key: "Enter", shiftKey: true });
+  assert.equal(calls.length, 0);
+  await text.dispatch("keydown", { key: "Enter" });
+  assert.deepEqual(calls.at(-1).slice(0, 1).concat(calls.at(-1).slice(2)), ["requestChanges", "Shorter, please"]);
+
+  ui.quotes.push({ block: 0, start: 0, end: 2, text: "My", note: "" });
+  ({ foot } = render());
+  const note = foot.querySelector(".promo-desk__qnote");
+  note.value = "Cut it";
+  await note.dispatch("input");
+  await note.dispatch("keydown", { key: "Enter" });
+  assert.equal(calls.at(-1)[2], "> My\nCut it");
+});
