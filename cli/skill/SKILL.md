@@ -498,6 +498,11 @@ Typefully, record it with `dataops promotion sync <unit-id> --scheduled-at=`, an
 schedule again only after Alexey approves the revision. You cannot approve your
 own revision.
 
+Every body change is kept as a version (`dataops promotion show <unit-id>`
+lists them: draft, rewrite with the request it answered, edit, restore). To go
+back to an earlier copy, run `dataops promotion restore <unit-id> <n>`; it adds
+a new version and withdraws an approval like any copy change.
+
 ```bash
 dataops promotion gaps --json          # missing or late plans and approval alerts
 dataops promotion plan --json          # every occasion, its units, statuses and gaps

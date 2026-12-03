@@ -28,6 +28,9 @@ Usage
   dataops promotion units [--occasion KEY] [--status ST] [--channel CH] [--from D] [--to D] [--json]
   dataops promotion channels [--json]
   dataops promotion show <unit-id> [--json]
+      The unit, its comments and its copy versions (newest last).
+  dataops promotion restore <unit-id> <n> [--version N] [--json]
+      Make version n the current copy again, as a new version (approval is withdrawn as for any copy change).
   dataops promotion create --occasion KEY --channel CH --title TITLE --date YYYY-MM-DD [--time HH:MM]
       [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
       [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--json]
@@ -222,6 +225,11 @@ export async function channels(args, io) {
   return result;
 }
 
+function versionNote(entry) {
+  if (entry.kind === "restore") return `from v${entry.from}`;
+  return entry.note || "";
+}
+
 export async function show(args, io) {
   const id = positional(args, 0, "dataops promotion show <unit-id>");
   const result = await apiFor(args).get(`/api/promotion/units/${enc(id)}`);
@@ -236,6 +244,32 @@ export async function show(args, io) {
         ["COMMENT", (c) => c.body],
       ]);
     }
+    const versions = result.unit?.versions || [];
+    if (versions.length) {
+      io.print("");
+      table(io, versions, [
+        ["V", (v) => v.n],
+        ["KIND", (v) => v.kind],
+        ["AT", (v) => v.at],
+        ["BY", (v) => v.by],
+        ["CHARS", (v) => (v.body || "").length],
+        ["NOTE", versionNote],
+      ]);
+    }
+  }
+  return result;
+}
+
+export async function restore(args, io) {
+  const usage = "dataops promotion restore <unit-id> <n>";
+  const id = positional(args, 0, usage);
+  const n = Number(positional(args, 1, usage));
+  if (!Number.isSafeInteger(n) || n < 1) throw new UsageError("<n> must be a version number (see dataops promotion show).");
+  const version = versionArg(args);
+  const result = await apiFor(args).post(`/api/promotion/units/${enc(id)}/restore`, { n, ...(version !== undefined ? { version } : {}) });
+  if (!args.json) {
+    const latest = result.unit.versions[result.unit.versions.length - 1];
+    io.print(`Restored v${n} of ${id} as v${latest.n}; status ${result.unit.status}.`);
   }
   return result;
 }
@@ -926,6 +960,7 @@ export const commands = {
   units,
   channels,
   show,
+  restore,
   create,
   update,
   delete: remove,

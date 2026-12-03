@@ -345,3 +345,29 @@ test("promotion typefully-sync links clear matches, offers quick picks, and link
   assert.deepEqual(calls[5].body, { draftId: "43", unitId: "u-8" });
   await assert.rejects(promotion.typefullySync({ _: [], link: "nope" }, io), /DRAFT:UNIT/);
 });
+
+test("promotion restore posts the version number and show lists the versions", async () => {
+  const versions = [
+    { n: 1, kind: "draft", at: "2026-12-01T10:00:00Z", by: "mira", body: "First" },
+    { n: 2, kind: "rewrite", at: "2026-12-02T10:00:00Z", by: "mira", body: "Second", note: "Shorter hook" },
+    { n: 3, kind: "restore", at: "2026-12-03T10:00:00Z", by: "alexey", body: "First", from: 1 },
+  ];
+  const calls = fakePortal({
+    "GET /api/promotion/units/u-1": { unit: unit({ versions }) },
+    "POST /api/promotion/units/u-1/restore": () => ({ unit: unit({ versions, body: "First" }) }),
+  });
+  const printed = [];
+  await promotion.show({ _: ["u-1"] }, { print: (line) => printed.push(line) });
+  const out = printed.join("\n");
+  assert.match(out, /rewrite/);
+  assert.match(out, /Shorter hook/);
+  assert.match(out, /from v1/);
+
+  const lines = [];
+  await promotion.commands.restore({ _: ["u-1", "1"] }, { print: (line) => lines.push(line) });
+  assert.deepEqual(calls[1].body, { n: 1 });
+  assert.match(lines.join("\n"), /Restored v1 of u-1 as v3/);
+  await promotion.restore({ _: ["u-1", "2"], version: "7", json: true }, io);
+  assert.deepEqual(calls[2].body, { n: 2, version: 7 });
+  await assert.rejects(() => promotion.restore({ _: ["u-1", "x"] }, io), /version number/);
+});
