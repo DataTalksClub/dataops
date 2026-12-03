@@ -8,6 +8,8 @@ import {
   leadText,
   promotionReviewCount,
   queueGroups,
+  unitStatus,
+  upcomingGroups,
 } from "../src/surfaces/promotion.js";
 
 const TODAY = "2026-12-03"; // a Thursday; Sunday is 2026-12-06
@@ -109,6 +111,9 @@ function mount({ plan = makePlan(), params = {}, owner = true } = {}) {
   return { root, doc, surface, requests, plan };
 }
 
+// The rows of the "Needs you" section (the review queue), not the quiet rest.
+const queued = (root) => root.querySelectorAll(".promo-queue__item").filter((n) => !n.className.includes("--quiet"));
+const quiet = (root) => root.querySelectorAll(".promo-queue__item--quiet");
 const selected = (root) => root.querySelector(".promo-queue__item[aria-current]")?.dataset.id;
 const press = (doc, key) => doc.dispatch("keydown", { key, target: { tagName: "BODY" } });
 const mutations = (requests) => requests.filter((r) => r.method !== "GET");
@@ -119,7 +124,8 @@ test("the page header, the grouped list and the detail head", async () => {
   assert.equal(root.querySelector(".dk-page-header__title").textContent, "Content queue");
   assert.match(root.querySelector(".promo-queue__subtitle").textContent, /^4 to review · 3 going out this week/);
   assert.ok(root.querySelector(".promo-queue__subtitle .promo-campaign-filter__input"));
-  assert.equal(root.querySelectorAll(".promo-queue__group").length, 4);
+  assert.deepEqual(root.querySelectorAll(".promo-queue__group").map((g) => g.dataset.group), ["revised", "soon", "week", "later", "day-2026-12-05", "day-2026-12-08"]);
+  assert.deepEqual(root.querySelectorAll(".promo-queue__section").map((g) => g.textContent), ["Needs you4", "Coming up"]);
   assert.equal(selected(root), "revised");
   assert.equal(root.querySelector(".promo-queue__title").textContent, "Prompt Injection");
   assert.match(root.querySelector(".promo-queue__ctx").textContent, /Thu 10 Dec, 15:00/);
@@ -140,7 +146,7 @@ test("?post= opens that post, even one that is not in the queue", async () => {
 test("?campaign= preselects the filter", async () => {
   const { root, surface } = mount({ params: { campaign: "none" } });
   await surface.renderPromotionSurface();
-  assert.deepEqual(root.querySelectorAll(".promo-queue__item").map((n) => n.dataset.id), ["week"]);
+  assert.deepEqual(queued(root).map((n) => n.dataset.id), ["week"]);
   assert.equal(root.querySelector(".promo-campaign-filter__input").value, "No campaign");
   assert.ok(root.querySelector(".promo-campaign-filter__clear"));
 });
@@ -157,10 +163,11 @@ test("the campaign combobox filters as you type and picks with the keyboard", as
   assert.equal(options.length, 1);
   assert.match(options[0].textContent, /Prompt Injection.*Wed 9 Dec · 3/);
   await input.dispatch("keydown", { key: "Enter" });
-  assert.deepEqual(root.querySelectorAll(".promo-queue__item").map((n) => n.dataset.id), ["revised", "soon", "later"]);
+  assert.deepEqual(queued(root).map((n) => n.dataset.id), ["revised", "soon", "later"]);
+  assert.deepEqual(quiet(root).map((n) => n.dataset.id), ["approved", "blocked", "empty"]);
   // Esc resets to all campaigns.
   await root.querySelector(".promo-campaign-filter__input").dispatch("keydown", { key: "Escape" });
-  assert.equal(root.querySelectorAll(".promo-queue__item").length, 4);
+  assert.equal(queued(root).length, 4);
 });
 
 test("Approve moves on at once with Undo, and sends after the undo window", async () => {
@@ -168,7 +175,7 @@ test("Approve moves on at once with Undo, and sends after the undo window", asyn
   await surface.renderPromotionSurface();
   await press(doc, "a");
   assert.equal(selected(root), "soon");
-  assert.equal(root.querySelectorAll(".promo-queue__item").length, 3);
+  assert.equal(queued(root).length, 3);
   const toast = root.querySelector("[data-promo-toast]");
   assert.equal(toast.hidden, false);
   assert.match(toast.textContent, /Approved\./);
@@ -186,7 +193,7 @@ test("Undo (Z) puts the post back and sends nothing", async () => {
   assert.equal(selected(root), "soon");
   await press(doc, "z");
   assert.equal(selected(root), "revised");
-  assert.equal(root.querySelectorAll(".promo-queue__item").length, 4);
+  assert.equal(queued(root).length, 4);
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.deepEqual(mutations(requests), []);
 });
@@ -302,4 +309,75 @@ test("platform tabs are logo icons with labels; 2 switches to X", async () => {
   assert.equal(tabs[0].getAttribute("aria-selected"), "true");
   await press(doc, "2");
   assert.equal(root.querySelector('[data-plat="x"]').getAttribute("aria-selected"), "true");
+});
+
+function widePlan() {
+  return makePlan([
+    unit("review", { plannedDate: "2026-12-08" }),
+    unit("today", { status: "scheduled", plannedDate: TODAY }),
+    unit("tomorrow", { status: "approved", plannedDate: "2026-12-04", occasionKey: "standalone:x" }),
+    unit("mira", { status: "changes-requested", plannedDate: "2026-12-10" }),
+    unit("orin", { status: "draft", blockedBy: "past date, not sent. Orin", plannedDate: "2026-12-10" }),
+    unit("fresh", { status: "published", plannedDate: "2026-11-30" }),
+    unit("old", { status: "published", plannedDate: "2026-11-20" }),
+    unit("dropped", { status: "rejected", plannedDate: "2026-12-05" }),
+    unit("note", { channel: "other", status: "approved" }),
+  ]);
+}
+
+test("everything else coming up is grouped by day; recent published posts sit apart", () => {
+  const { groups, published } = upcomingGroups(widePlan());
+  assert.deepEqual(groups.map((g) => [g.label, g.items.map(({ unit: u }) => u.id)]), [
+    ["Today", ["today"]],
+    ["Tomorrow", ["tomorrow"]],
+    ["Thu 10 Dec", ["mira", "orin"]],
+  ]);
+  assert.deepEqual(published.map(({ unit: u }) => u.id), ["fresh"]);
+  assert.deepEqual(upcomingGroups(widePlan(), { campaign: "none" }).groups.map((g) => g.label), ["Tomorrow"]);
+});
+
+test("a row not waiting on Alexey says where it stands", () => {
+  assert.deepEqual(unitStatus(unit("a", { status: "scheduled" })), { tone: "success", word: "Scheduled" });
+  assert.deepEqual(unitStatus(unit("a", { status: "approved" })), { tone: "info", word: "Approved" });
+  assert.deepEqual(unitStatus(unit("a", { status: "changes-requested" })), { tone: "info", word: "With Mira" });
+  assert.equal(unitStatus(unit("a", { blockedBy: "Orin: Luma link" })).word, "Waiting on Orin");
+  assert.equal(unitStatus(unit("a", { blockedBy: "no text yet. Orin" })).word, "Waiting on Orin");
+  assert.equal(unitStatus(unit("a", { blockedBy: "On hold" })).word, "On hold");
+  assert.deepEqual(unitStatus(unit("a", { blockedBy: "Superseded by the combined post. Reject or delete." })), { tone: "warning", word: "Blocked", title: "Superseded by the combined post. Reject or delete." });
+  assert.equal(unitStatus(unit("a", { body: "" })).word, "Mira drafting");
+  assert.equal(unitStatus(unit("a", { status: "published" })).word, "Published");
+});
+
+test("one list: Needs you, then the rest; Only what needs me hides the rest", async () => {
+  const { root, surface } = mount({ plan: widePlan() });
+  await surface.renderPromotionSurface();
+  assert.deepEqual(queued(root).map((n) => n.dataset.id), ["review"]);
+  assert.deepEqual(quiet(root).map((n) => n.dataset.id), ["today", "tomorrow", "mira", "orin"]);
+  assert.match(quiet(root)[3].querySelector(".promo-queue__status").textContent, /Waiting on Orin/);
+  // Recently published is collapsed until opened.
+  const toggle = root.querySelector('[data-section="published"]');
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  await toggle.click();
+  assert.deepEqual(quiet(root).map((n) => n.dataset.id), ["today", "tomorrow", "mira", "orin", "fresh"]);
+  const only = root.querySelector('[data-act="only-mine"]');
+  only.checked = true;
+  await only.dispatch("change");
+  assert.deepEqual(quiet(root), []);
+  assert.deepEqual(queued(root).map((n) => n.dataset.id), ["review"]);
+  // The subtitle still counts the review queue only.
+  assert.match(root.querySelector(".promo-queue__subtitle").textContent, /^1 to review/);
+});
+
+test("any other row opens read-only; J/K and N of M walk the queue only", async () => {
+  const { root, doc, surface } = mount({ plan: widePlan() });
+  await surface.renderPromotionSurface();
+  await quiet(root).find((n) => n.dataset.id === "today").dispatch("click", { button: 0, preventDefault() {} });
+  assert.equal(root.querySelector(".promo-desk").dataset.unitId, "today");
+  assert.equal(root.querySelector(".promo-queue__pos").textContent, "Not in the queue");
+  assert.equal(root.querySelector('[data-act="approve"]'), null);
+  assert.ok(root.querySelector('[data-act="request"]'));
+  assert.ok(root.querySelector('[data-act="edit"]'));
+  await press(doc, "j");
+  assert.equal(selected(root), "review");
+  assert.equal(root.querySelector(".promo-queue__pos").textContent, "1 of 1");
 });

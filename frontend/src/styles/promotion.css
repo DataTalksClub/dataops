@@ -78,6 +78,47 @@ body[data-workspace-view="promotion"] .document-list {
   font-weight: var(--dk-weight-semibold);
 }
 
+/* One list: "Needs you", then "Coming up" by day, then "Recently published". */
+.promo-queue__listhead .promo-queue__only {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.promo-queue__section {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dk-space-2);
+  width: 100%;
+  margin: 0;
+  padding: var(--dk-space-4) var(--dk-space-4) var(--dk-space-1);
+  border: 0;
+  background: var(--dk-bg-muted);
+  color: var(--dk-text-heading);
+  font: inherit;
+  font-size: var(--dk-text-md);
+  font-weight: var(--dk-weight-semibold);
+  text-align: left;
+}
+
+.promo-queue__toggle {
+  border-top: 1px solid var(--dk-border-default);
+  border-bottom: 1px solid var(--dk-border-default);
+  padding-bottom: var(--dk-space-3);
+  cursor: pointer;
+}
+
+.promo-queue__item--quiet .promo-queue__text {
+  color: var(--dk-text-muted);
+}
+
+.promo-queue__status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--dk-space-1);
+  color: var(--dk-text-primary);
+}
+
 .promo-queue__hint {
   color: var(--dk-text-muted);
   font-weight: var(--dk-weight-regular);

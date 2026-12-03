@@ -1,10 +1,15 @@
 // Content queue at /content: Alexey's review desk for Mira's posts.
 //
 // A page header ("N to review · M going out this week" and a campaign filter
-// that autocompletes), then a dk-split: the queue on the left, grouped
-// ("Back from Mira, check again", "Today and tomorrow", "This week",
-// "Later"), and the post in focus on the right (promotion-unit-card.js) with
-// its action bar pinned to the bottom of the pane.
+// that autocompletes), then a dk-split: one list on the left and the post in
+// focus on the right (promotion-unit-card.js) with its action bar pinned to
+// the bottom of the pane. The list opens with "Needs you" (the review queue,
+// grouped "Back from Mira, check again", "Today and tomorrow", "This week",
+// "Later"), then everything else coming up by day (approved, scheduled, with
+// Mira, blocked) with a status dot and word, then a collapsed "Recently
+// published" (last 7 days). "Only what needs me" hides all but the queue.
+// J/K, auto-advance and "N of M" walk the queue only; any other row opens
+// read-only with the bar actions its status allows.
 //
 // Approve, Request changes, Reject and Save and approve move on to the next
 // post at once and show an Undo toast; the request is sent when the toast
@@ -76,15 +81,15 @@ export function promotionReviewCount(plan) {
   return reviewItems(plan).length;
 }
 
+const inCampaign = (campaign) => ({ occasion }) =>
+  !campaign || (campaign === NO_CAMPAIGN ? !campaignOf(occasion) : campaignOf(occasion)?.key === campaign);
+
 /** The queue under a campaign filter, in groups. `items` is the flat order. */
 export function queueGroups(plan, { campaign = "", hidden } = {}) {
   const today = plan?.window?.today || new Date().toISOString().slice(0, 10);
   const sunday = sundayOf(today);
   const tomorrow = addDays(today, 1);
-  const all = reviewItems(plan, { hidden });
-  const items = !campaign
-    ? all
-    : all.filter(({ occasion }) => (campaign === NO_CAMPAIGN ? !campaignOf(occasion) : campaignOf(occasion)?.key === campaign));
+  const items = reviewItems(plan, { hidden }).filter(inCampaign(campaign));
   const defs = [
     { key: "revised", label: "Back from Mira, check again", hint: "You asked for changes; Mira rewrote these", test: ({ unit }) => isRevised(unit) },
     { key: "soon", label: "Today and tomorrow", test: ({ unit }) => (unit.plannedDate || "") <= tomorrow },
@@ -95,6 +100,59 @@ export function queueGroups(plan, { campaign = "", hidden } = {}) {
   for (const item of items) groups.find((group) => group.test(item)).items.push(item);
   const shown = groups.filter((group) => group.items.length).map(({ test, ...group }) => group);
   return { groups: shown, items: shown.flatMap((group) => group.items) };
+}
+
+const RECENT_DAYS = 7;
+
+/**
+ * Everything else in the plan that is not waiting on Alexey, under the same
+ * campaign filter: unpublished posts by day ({ key: date, label: "Today" |
+ * "Tomorrow" | "Thu 10 Dec" | "No date", items }) in date order, and the
+ * posts published in the last 7 days, newest first. Rejected posts and
+ * internal notes (channel "other") are left out.
+ */
+export function upcomingGroups(plan, { campaign = "", hidden = new Set() } = {}) {
+  const today = plan?.window?.today || new Date().toISOString().slice(0, 10);
+  const tomorrow = addDays(today, 1);
+  const since = addDays(today, -RECENT_DAYS);
+  const rest = planUnits(plan)
+    .filter(({ unit }) => unit.channel !== "other" && unit.status !== "rejected" && !needsReview(unit) && !hidden.has(unit.id))
+    .filter(inCampaign(campaign))
+    .sort(byWhen);
+  const days = new Map();
+  const published = [];
+  for (const item of rest) {
+    const { unit } = item;
+    if (unit.status === "published") {
+      const day = String(unit.publishedAt || unit.plannedDate || "").slice(0, 10);
+      if (day >= since) published.push(item);
+      continue;
+    }
+    const key = unit.plannedDate || "";
+    if (!days.has(key)) {
+      const label = !key ? "No date" : key === today ? "Today" : key === tomorrow ? "Tomorrow" : shortDate(key);
+      days.set(key, { key: key || "none", label, items: [] });
+    }
+    days.get(key).items.push(item);
+  }
+  const groups = [...days.values()].sort((a, b) => (a.key === "none") - (b.key === "none") || a.key.localeCompare(b.key));
+  return { groups, published: published.reverse() };
+}
+
+/** The dot and word a row not waiting on Alexey shows: { tone, word, title? }. */
+export function unitStatus(unit) {
+  if (unit.status === "published") return { tone: "neutral", word: "Published" };
+  if (unit.status === "changes-requested") return { tone: "info", word: "With Mira" };
+  if (unit.blockedBy) {
+    const text = String(unit.blockedBy).trim();
+    const who = /^([A-Z][\w-]*)(?::|$)/.exec(text.split(/\.\s+/).at(-1));
+    const word = who ? `Waiting on ${who[1]}` : /^on hold$/i.test(text) ? "On hold" : "Blocked";
+    return { tone: "warning", word, title: text };
+  }
+  if (!hasUnitCopy(unit)) return { tone: "neutral", word: "Mira drafting" };
+  if (unit.status === "scheduled") return { tone: "success", word: "Scheduled" };
+  if (unit.status === "approved") return { tone: "info", word: "Approved" };
+  return { tone: "neutral", word: unit.status };
 }
 
 /** Posts that go out between today and Sunday and have not gone out yet. */
@@ -171,6 +229,8 @@ export function createPromotionSurface(context) {
   let current = "";
   let campaign = "";
   let view = "detail";
+  let onlyMine = false;
+  let showPublished = false;
   let pending = null;
   let toastTimer = null;
   const hidden = new Set();
@@ -526,57 +586,115 @@ export function createPromotionSurface(context) {
   }
 
   // ---------- the split ----------
+  function itemRow({ unit, occasion }, { quiet = false } = {}) {
+    const row = el(documentRef, "li");
+    const link = el(documentRef, "a", `dk-split__item promo-queue__item${quiet ? " promo-queue__item--quiet" : ""}`);
+    link.href = `${CONTENT_PATH}?post=${encodeURIComponent(unit.id)}`;
+    link.dataset.id = unit.id;
+    if (unit.id === current) link.setAttribute("aria-current", "true");
+    link.addEventListener("click", (event) => {
+      if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      select(unit.id);
+    });
+    const name = el(documentRef, "span", "dk-split__name");
+    name.append(el(documentRef, "span", "promo-queue__text", excerpt(unit)));
+    const meta = el(documentRef, "span", "dk-split__meta promo-queue__meta");
+    if (quiet) {
+      const status = unitStatus(unit);
+      const word = el(documentRef, "span", "promo-queue__status");
+      word.append(el(documentRef, "span", `dk-dot dk-dot--${status.tone}`), status.word);
+      if (status.title) word.title = status.title;
+      meta.append(word);
+    }
+    const marks = el(documentRef, "span", "promo-queue__plat");
+    const platforms = platformsFor(unit);
+    marks.title = `${platforms.map(([, label]) => label).join(" + ")} · ${accountLabel(unit)}`;
+    // Which account: Alexey's photo or the DTC logo.
+    marks.append(avatarFor(documentRef, unit, "promo-queue__acct"));
+    // Emails say which one they are ("Maven", "AISHL", "Newsletter", "Email"), not a bare envelope.
+    const mail = platforms[0][0] === "mail" ? mailShortLabel(unit) : null;
+    if (mail) marks.append(el(documentRef, "span", "promo-queue__mailkind", mail));
+    else for (const [kind] of platforms) marks.append(platformLogo(documentRef, kind, { small: true }));
+    const camp = campaignOf(occasion);
+    meta.append(
+      marks,
+      el(documentRef, "span", "dk-mono", `${shortDate(unit.plannedDate).replace(/ \w+$/, "")}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`),
+      el(documentRef, "span", "promo-queue__camp", camp ? camp.title : "No campaign"),
+    );
+    link.append(name, meta);
+    row.append(link);
+    return row;
+  }
+
+  function group(key, label, items, { hint = "", quiet = false } = {}) {
+    const head = el(documentRef, "div", "promo-queue__group");
+    head.dataset.group = key;
+    head.append(el(documentRef, "span", "", label));
+    if (hint) head.append(el(documentRef, "span", "promo-queue__hint", hint));
+    const list = el(documentRef, "ul", "dk-split__items");
+    for (const item of items) list.append(itemRow(item, { quiet }));
+    return [head, list];
+  }
+
+  function section(key, label, count) {
+    const head = el(documentRef, "h3", "promo-queue__section");
+    head.dataset.section = key;
+    head.append(label);
+    if (count !== null) head.append(el(documentRef, "span", "dk-split__count", String(count)));
+    return head;
+  }
+
   function listPane(groups, total) {
     const pane = el(documentRef, "section", "dk-split__list promo-queue__list");
-    pane.setAttribute("aria-label", "Posts to review");
+    pane.setAttribute("aria-label", "Content");
+    const head = el(documentRef, "header", "dk-split__head promo-queue__listhead");
+    const filter = el(documentRef, "label", "dk-check promo-queue__only");
+    const box = el(documentRef, "input");
+    box.type = "checkbox";
+    box.dataset.act = "only-mine";
+    box.checked = onlyMine;
+    box.addEventListener("change", () => {
+      onlyMine = box.checked;
+      paint();
+    });
+    filter.append(box, el(documentRef, "span", "", "Only what needs me"));
+    head.append(el(documentRef, "h2", "dk-split__title", "Content"), filter);
     const scroll = el(documentRef, "div", "dk-split__scroll");
-    for (const group of groups) {
-      const label = el(documentRef, "div", "promo-queue__group");
-      label.dataset.group = group.key;
-      label.append(el(documentRef, "span", "", group.label));
-      if (group.hint) label.append(el(documentRef, "span", "promo-queue__hint", group.hint));
-      const list = el(documentRef, "ul", "dk-split__items");
-      for (const { unit, occasion } of group.items) {
-        const row = el(documentRef, "li");
-        const link = el(documentRef, "a", "dk-split__item promo-queue__item");
-        link.href = `${CONTENT_PATH}?post=${encodeURIComponent(unit.id)}`;
-        link.dataset.id = unit.id;
-        if (unit.id === current) link.setAttribute("aria-current", "true");
-        link.addEventListener("click", (event) => {
-          if (event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          select(unit.id);
-        });
-        const name = el(documentRef, "span", "dk-split__name");
-        name.append(el(documentRef, "span", "promo-queue__text", excerpt(unit)));
-        const meta = el(documentRef, "span", "dk-split__meta promo-queue__meta");
-        const marks = el(documentRef, "span", "promo-queue__plat");
-        const platforms = platformsFor(unit);
-        marks.title = `${platforms.map(([, label]) => label).join(" + ")} · ${accountLabel(unit)}`;
-        // Which account: Alexey's photo or the DTC logo.
-        marks.append(avatarFor(documentRef, unit, "promo-queue__acct"));
-        // Emails say which one they are ("Maven", "AISHL", "Newsletter", "Email"), not a bare envelope.
-        const mail = platforms[0][0] === "mail" ? mailShortLabel(unit) : null;
-        if (mail) marks.append(el(documentRef, "span", "promo-queue__mailkind", mail));
-        else for (const [kind] of platforms) marks.append(platformLogo(documentRef, kind, { small: true }));
-        const camp = campaignOf(occasion);
-        meta.append(
-          marks,
-          el(documentRef, "span", "dk-mono", `${shortDate(unit.plannedDate).replace(/ \w+$/, "")}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`),
-          el(documentRef, "span", "promo-queue__camp", camp ? camp.title : "No campaign"),
-        );
-        link.append(name, meta);
-        row.append(link);
-        list.append(row);
-      }
-      scroll.append(label, list);
-    }
+
+    scroll.append(section("review", "Needs you", total));
+    for (const item of groups) scroll.append(...group(item.key, item.label, item.items, { hint: item.hint }));
     if (!total) {
       const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
       empty.append(el(documentRef, "p", "dk-empty__title", "All reviewed"), el(documentRef, "p", "dk-empty__desc", "New drafts from Mira land here."));
       scroll.append(empty);
     }
-    pane.append(scroll);
+
+    if (!onlyMine) {
+      const upcoming = upcomingGroups(plan, { campaign, hidden });
+      if (upcoming.groups.length) {
+        scroll.append(section("upcoming", "Coming up", null));
+        for (const day of upcoming.groups) scroll.append(...group(`day-${day.key}`, day.label, day.items, { quiet: true }));
+      }
+      if (upcoming.published.length) {
+        const toggle = el(documentRef, "button", "promo-queue__section promo-queue__toggle");
+        toggle.type = "button";
+        toggle.dataset.section = "published";
+        toggle.setAttribute("aria-expanded", String(showPublished));
+        toggle.append(`${showPublished ? "▾" : "▸"} Recently published`, el(documentRef, "span", "dk-split__count", String(upcoming.published.length)));
+        toggle.addEventListener("click", () => {
+          showPublished = !showPublished;
+          paint();
+        });
+        scroll.append(toggle);
+        if (showPublished) {
+          const list = el(documentRef, "ul", "dk-split__items");
+          for (const item of upcoming.published) list.append(itemRow(item, { quiet: true }));
+          scroll.append(list);
+        }
+      }
+    }
+    pane.append(head, scroll);
     return pane;
   }
 
