@@ -126,6 +126,7 @@ export function createSurfaceComposition(context) {
     getRenderInboxSurface,
     getRenderPlansSurface,
     getRenderMetricsSurface,
+    getRenderCampaignsSurface,
     getRenderContentQueueSurface,
     getRenderNewsletterSurface,
     getRenderOperatingModel,
@@ -173,6 +174,7 @@ export function createSurfaceComposition(context) {
     if (view === "inbox") return getRenderInboxSurface()();
     if (view === "plans") return getRenderPlansSurface()();
     if (view === "metrics") return getRenderMetricsSurface()();
+    if (view === "campaigns") return getRenderCampaignsSurface()();
     if (view === "promotion") return getRenderContentQueueSurface()();
     if (view === "podcast") return getRenderPodcastSurface()();
     return getRenderTasksSurface()(documents, "queue");

@@ -37,6 +37,7 @@ import { createPodcastSurface } from "../surfaces/podcast/index.js";
 import { createMetricsSurface } from "../surfaces/metrics/metrics-surface.js";
 import { createPlansSurface } from "../surfaces/plans/plans-surface.js";
 import { createPromotionSurface } from "../surfaces/promotion.js";
+import { createCampaignsSurface } from "../surfaces/campaigns.js";
 import { createInboxSurface } from "../surfaces/inbox.js";
 import { createOperatingModelSurface } from "../surfaces/operating-model.js";
 import { createApiClient, resolveApiBase } from "../shell/api.js";
@@ -58,6 +59,7 @@ let podcastSurface;
 let plansSurface;
 let metricsSurface;
 let promotionSurface;
+let campaignsSurface;
 let inboxSurface;
 let operatingModelSurface;
 let navigationShell;
@@ -172,6 +174,7 @@ const {
   getRenderInboxSurface: () => inboxSurface?.renderInbox || (() => undefined),
   getRenderPlansSurface: () => plansSurface?.renderPlansSurface || (() => undefined),
   getRenderMetricsSurface: () => metricsSurface?.renderMetricsSurface || (() => undefined),
+  getRenderCampaignsSurface: () => campaignsSurface?.renderCampaignsSurface || (() => undefined),
   getRenderContentQueueSurface: () => promotionSurface?.renderPromotionSurface || (() => undefined),
   getRenderNewsletterSurface: () => renderNewsletterSurface,
   getRenderOperatingModel: () => operatingModelSurface?.renderOperatingModel || (() => undefined),
@@ -594,6 +597,7 @@ const plansMetricsSurfaceContext = {
 };
 plansSurface = createPlansSurface(plansMetricsSurfaceContext);
 metricsSurface = createMetricsSurface(plansMetricsSurfaceContext);
+campaignsSurface = createCampaignsSurface(plansMetricsSurfaceContext);
 
 promotionSurface = createPromotionSurface({
   documentList,

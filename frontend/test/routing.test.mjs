@@ -80,6 +80,8 @@ describe("canonical workspace routing", () => {
       "/plans/:planId",
       "/plans/:planId/goals/:goalRef",
       "/metrics",
+      "/campaigns",
+      "/campaigns/:campaignKey",
       "/promotion",
       "/processes",
       "/admin",
