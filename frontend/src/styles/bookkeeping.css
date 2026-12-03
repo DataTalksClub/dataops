@@ -135,27 +135,21 @@
 .bk-month__title { color: var(--dk-text-heading); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-semibold); }
 .bk-month__count { margin-left: var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-xs); font-weight: var(--dk-weight-regular); }
 
-/* One totals row closes each month: the Finance overview's money in and
-   money out for that month (no net), so the table bottom matches /finance.
-   The cell stays a table-cell; the inner span carries the flex layout. The
-   extra specificity keeps the mandatory-payments th styling from re-styling
-   the row inside the owner-withdrawals table. */
-tr.bk-month__totals-row > th {
-  padding: 0 var(--dk-space-2);
+tr.bk-month__column-totals > :is(th, td),
+tr.bk-month__totals-row > td {
+  height: 32px;
+  padding: var(--dk-space-1) var(--dk-space-2);
   border-bottom: 1px solid var(--dk-border-default);
   background: var(--dk-bg-muted);
-  color: var(--dk-text-primary);
-  font-weight: var(--dk-weight-regular);
-  text-align: left;
-  text-transform: none;
-  white-space: nowrap;
+  font-weight: var(--dk-weight-semibold);
+  vertical-align: middle;
 }
-.bk-month__totals-inner {
-  display: flex;
-  align-items: center;
-  gap: var(--dk-space-3);
-  min-height: 30px;
-  padding: var(--dk-space-1) 0;
+tr.bk-month__column-totals > th {
+  text-align: left;
+}
+tr.bk-month__totals-row > .bk-month__totals-cash {
+  font-weight: var(--dk-weight-regular);
+  white-space: normal;
 }
 .bk-month__totals-label {
   flex: none;
@@ -171,10 +165,12 @@ tr.bk-month__totals-row > th {
   align-items: baseline;
   gap: var(--dk-space-1) var(--dk-space-4);
   min-width: 0;
-  margin-left: auto;
+  justify-content: flex-end;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-xs);
 }
+.bk-month__totals-figures > :first-child { margin-right: auto; }
+.bk-month__totals-figure { white-space: nowrap; }
 .bk-month__totals-figure .dk-mono {
   color: var(--dk-text-heading);
   font-weight: var(--dk-weight-semibold);
@@ -321,9 +317,8 @@ tr.bk-month__totals-row > th {
   .bk-who__name { max-width: 100%; }
   .bk-who__what { font-size: var(--dk-text-xs); }
   .bk-col-money { width: auto; }
-  /* The month totals row is the only place money in/out live now; let its
-     figures wrap instead of pushing the table past the viewport. */
-  .bk-month__totals-row th { white-space: normal; }
+  .bk-month__totals-spacer { display: none; }
+  .bk-month__totals-figures { justify-content: flex-start; }
   /* The tax and health-insurance review table wraps instead of scrolling. */
   .bk-mandatory-payments table { min-width: 0; }
 }

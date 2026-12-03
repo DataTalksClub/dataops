@@ -79,7 +79,7 @@ describe("finance overview", () => {
     assert.match(markup, /Profit<\/h2>\s*<p class="fin-tile__value" data-fin-profit>2,100\.00/);
     assert.match(markup, /Taxes paid<\/h2>\s*<p class="fin-tile__value" data-fin-taxes-total>420\.00/);
     assert.match(markup, /Owner pay<\/h2>\s*<p class="fin-tile__value" data-fin-owner-pay>50\.00<\/p>\s*<p class="fin-tile__sub">Actual withdrawals to the owner/);
-    assert.match(markup, /Money in <strong>3,000\.00<\/strong>[\s\S]*Money out <strong>1,300\.00<\/strong>[\s\S]*same totals as Bookkeeping/);
+    assert.match(markup, /Money in <strong>3,000\.00<\/strong>[\s\S]*Money out <strong>1,300\.00<\/strong>[\s\S]*including taxes and owner pay/);
     assert.ok(markup.indexOf("data-fin-profit") < markup.indexOf("<svg"));
     assert.equal((markup.match(/<svg /g) || []).length, 1);
     assert.doesNotMatch(markup, /dataops finance summary|Projected VAT/);

@@ -187,7 +187,7 @@ test("the table renders one compact row per transaction without changing stored 
   assert.match(markup, /Invoice<\/th>/);
   assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€86\.00<\/span>/, "the month totals row closes the table with money out");
   assert.match(markup, /Money in <span class="dk-mono bk-amount--positive">€2,000\.00<\/span>/);
-  assert.doesNotMatch(markup, /Net total|Net <span/, "no net total, per the earlier rule");
+  assert.match(markup, /Grand total <span class="dk-mono bk-amount--positive">€1,914\.00<\/span>/);
   assert.equal(JSON.stringify(rows), before);
 });
 
@@ -203,7 +203,6 @@ test("amounts use their displayed sign for refunds, bank rows and foreign curren
   ];
   const markup = ledgerTableMarkup({
     groups: groupByMonth(entries),
-    financeMonthTotals: () => ({ moneyIn: 0, moneyOut: 0 }),
     vocab: {},
     e: escapeHtml,
   });
@@ -212,8 +211,8 @@ test("amounts use their displayed sign for refunds, bank rows and foreign curren
   assert.match(markup, /bk-col-eur bk-amount--positive"><span[^>]*>\+\$18\.00<\/span>/);
   assert.match(markup, /bk-col-eur"><span[^>]*>EUR\?<\/span>/);
   assert.match(markup, /bk-col-eur">\+€0\.00<\/td>/);
-  assert.match(markup, /Money in <span class="dk-mono">€0\.00<\/span>/);
-  assert.match(markup, /Money out <span class="dk-mono">€0\.00<\/span>/);
+  assert.match(markup, /Money in <span class="dk-mono bk-amount--positive">€25\.00<\/span>/);
+  assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€12\.00<\/span>/);
 });
 
 test("allocated invoices replace the aggregate row while totals and payment drill-through remain singular", () => {
@@ -815,65 +814,32 @@ test("backend-classified ledger rows leave the ordinary ledger on the first rend
   assert.deepEqual(afterSummary, beforeSummary, "loading the finance summary moves no row");
 });
 
-test("the month totals row shows the finance summary figures, not the visible-row sums", () => {
-  // The visible rows sum to money in €2,000 / money out €86 (the ledger's
-  // interim math), while Finance counts the same October as €4,700 in and
-  // €3,620.94 out — tax rows, owner pay and refunds sit outside the table.
-  // The closing row must carry the Finance numbers so both pages match.
+test("the month totals reconcile with the filtered ledger and show net, VAT and cash", () => {
   const octoberRows = [
-    { id: "in-1", transactionDate: "2026-10-02", paidDate: "2026-10-02", counterparty: "Synthetic Sponsor",
-      description: "Sponsorship", amount: "2000", currency: "EUR", entryType: "income", statementRef: "Northbank" },
-    { id: "out-1", transactionDate: "2026-10-05", paidDate: "2026-10-05", counterparty: "Synthetic Vendor",
-      description: "Cloud services", amount: "86.00", currency: "EUR", entryType: "expense", statementRef: "Northbank" },
+    { id: "in-1", transactionDate: "2026-10-02", counterparty: "Synthetic Sponsor",
+      amount: "20.10", currency: "EUR", entryType: "income" },
+    { id: "out-1", transactionDate: "2026-10-05", counterparty: "Synthetic Vendor",
+      amount: "86.32", currency: "EUR", entryType: "expense", allocations: [
+        { amount: "36.32", currency: "EUR", vatAmount: "6.32", vatCurrency: "EUR" },
+        { amount: "50.00", currency: "EUR", vatAmount: "0", vatCurrency: "EUR" },
+      ] },
+    { id: "out-2", transactionDate: "2026-10-06", counterparty: "Synthetic Vendor",
+      amount: "100.00", currency: "EUR", entryType: "expense" },
   ];
-  const groups = groupByMonth(octoberRows);
-  assert.equal(groups[0].month, "2026-10");
-  const financeMonths = { "2026-10": { month: "2026-10", moneyIn: 4700, moneyOut: 3620.94 } };
+  const shown = filterEntries(octoberRows, { q: "", account: "", dir: "expense", category: "" });
   const markup = ledgerTableMarkup({
-    groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml,
-    financeMonthTotals: (month) => financeMonths[month] || null,
+    groups: groupByMonth(shown), vocab: {}, e: escapeHtml, hideGroupHead: true,
+    financeEntriesById: new Map([["out-2", { vatEur: "20.00" }]]),
   });
+  const columnTotals = markup.match(/<tr class="bk-month__column-totals">[\s\S]*?<\/tr>/)[0];
   const total = markup.match(/<tr class="bk-month__totals-row">[\s\S]*?<\/tr>/)[0];
-  assert.match(total, /data-month-total="2026-10" data-finance-total/);
-  assert.match(total, /Money in <span class="dk-mono bk-amount--positive">€4,700\.00<\/span>/);
-  assert.match(total, /Money out <span class="dk-mono bk-amount--negative">€3,620\.94<\/span>/);
-  assert.doesNotMatch(total, /€2,000\.00|€86\.00/, "row sums never leak into the finance-sourced totals row");
-  assert.doesNotMatch(total, /\bNet\b/, "no net total in the month totals row");
-
-  // Before the year summary loads, the row falls back to the visible-row sums.
-  const fallback = ledgerTableMarkup({ groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml });
-  assert.doesNotMatch(fallback, /data-finance-total/);
-  assert.match(fallback, /Money in <span class="dk-mono bk-amount--positive">€2,000\.00<\/span>/);
-  assert.match(fallback, /Money out <span class="dk-mono bk-amount--negative">€86\.00<\/span>/);
-
-  // A single-month lens names the month in the period navigator, so the
-  // in-table month group head stays out of every section.
-  const headless = ledgerTableMarkup({ groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml, hideGroupHead: true });
-  assert.doesNotMatch(headless, /bk-month__head/);
-  assert.match(headless, /bk-month__totals-row/);
-});
-
-test("bookkeeping finance monthTotals reads the finance summary month the totals row shows", async () => {
-  const summary = {
-    totals: {},
-    months: [
-      { month: "2026-10", moneyIn: 4700, moneyOut: 3620.94 },
-      { month: "2026-11", moneyIn: 0, moneyOut: 0 },
-    ],
-    entries: [],
-  };
-  let loads = 0;
-  const finance = createBookkeepingFinance({
-    loadYear: async () => { loads += 1; return summary; },
-    getLens: () => "2026-10",
-    getEntries: () => [{ paidDate: "2026-10-05" }],
-    refresh: () => {},
-  });
-  await finance.ensure();
-  assert.deepEqual(finance.monthTotals("2026-10"), { month: "2026-10", moneyIn: 4700, moneyOut: 3620.94 });
-  assert.equal(finance.monthTotals("2025-01"), null, "a year that never loaded has no month totals");
-  assert.equal(finance.monthTotals(""), null, "undated groups have no finance month");
-  assert.equal(loads, 1, "the lens year is the only summary load");
+  assert.match(columnTotals, /data-month-total="2026-10"/);
+  assert.match(columnTotals, /title="Net column total">-€160\.00<\/td>/);
+  assert.match(columnTotals, /title="VAT column total in EUR">€26\.32<\/td>/);
+  assert.match(total, /Money in <span class="dk-mono">€0\.00<\/span>/);
+  assert.match(total, /Money out <span class="dk-mono bk-amount--negative">€186\.32<\/span>/);
+  assert.match(total, /Grand total <span class="dk-mono bk-amount--negative">-€186\.32<\/span>/);
+  assert.doesNotMatch(markup, /bk-month__head/);
 });
 
 test("sponsor-linked rows show a separate clickable deal link and readable What text", () => {
