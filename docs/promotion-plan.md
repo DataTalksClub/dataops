@@ -330,6 +330,8 @@ writes). Approve, reject and request changes also need an owner (rule 3).
 | `POST /api/promotion/units/copy` | Copy units to another occasion |
 | `POST /api/promotion/import` | Bulk-create occasions and units, including Typefully schedule timestamps. `dryRun` returns a row-by-row preview |
 | `GET/PUT/DELETE /api/promotion/playbooks[/{id}]` | Manage playbooks |
+| `POST /api/promotion/typefully/sync` | Owner: link every clear draft-to-unit match in sets 188312 and 182343, return quick picks for the rest (`{dryRun?, socialSetIds?}`) |
+| `POST /api/promotion/typefully/link` | Owner: link one Typefully draft to one unit (`{unitId, draftId, socialSetId?, version?}`) |
 
 ### Typefully sync
 
@@ -345,6 +347,20 @@ Mira can still record facts about drafts she manages by hand:
    --url <post url>`.
 4. `dataops promotion sync --file <sync.json>` applies many records at once,
    matching a unit by `unitId` or by `typefully.draftId`.
+
+Drafts made by hand come under DataOps with the repeatable Typefully sync
+(t126u): the **Sync Typefully** button on the Promotion page and `dataops
+promotion typefully-sync`. Each run reads the drafts and scheduled posts in
+sets 188312 and 182343 and finds the ones no unit links to. A clear match
+(identical copy, or identical title on the same Berlin date, and one unit
+only) is linked at once. Every other draft becomes a quick pick: up to five
+suggested units (shared words, shared links, nearby date), plus any other
+unlinked unit on the same set. Picking one calls `/typefully/link`. Both
+calls set link fields only (`draftId`, `managedDraftId`, `socialSetId`,
+`syncedAt`). They never publish, move or edit a Typefully draft, and they
+never change a unit's copy, date, time or status. A draft that two units
+already claim, or one in the wrong set, is reported as a conflict to fix by
+hand.
 
 ### Change requests (Mira)
 

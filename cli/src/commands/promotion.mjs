@@ -17,7 +17,7 @@ approved on creation and queued when unblocked; custom units are drafts until an
 approves them, and DataOps refuses to mark an unapproved unit scheduled.
 DataOps manages Typefully drafts for Typefully-channel units: approving schedules (or creates)
 the draft, updating copy or --date/--time moves the managed draft, sync records external
-Typefully ids and statuses, and retro-link brings existing drafts under DataOps management.
+Typefully ids and statuses, and typefully-sync links drafts no unit links to yet (run it any time).
 
 Occasion keys: card:<card-id>, podcast-episode:<episode-id>, standalone:<id>
 
@@ -56,6 +56,11 @@ Usage
       sync.json: {"records": [{"unitId" | "typefully": {"draftId", ...}, "status", "externalUrl"}]}
   dataops promotion retro-link [--apply] [--set ID,ID] [--json]
       Match existing Typefully drafts (default sets 188312,182343) to DataOps units. Dry-run by default; pass --apply to set management fields only.
+  dataops promotion typefully-sync [--dry-run] [--set ID,ID] [--pick] [--all] [--json]
+  dataops promotion typefully-sync --link DRAFT:UNIT[,DRAFT:UNIT] [--json]
+      Repeatable: find drafts in sets 188312,182343 no unit links to, link every clear match, and list the rest with
+      suggested units. --pick asks you to choose for each one (terminal only); --link links your picks. Only link fields
+      (draftId, managedDraftId, socialSetId) are set: Typefully drafts are never published, moved or edited.
   dataops promotion copy (--units ID,ID | --from KEY) --to KEY [--keep-dates] [--json]
   dataops promotion occasion <key> [--title T --date D --kind launch|course|lightning-lesson|event|other --card ID]
       [--not-needed REASON | --required] [--notes TEXT] [--json]
@@ -79,6 +84,8 @@ Examples
   dataops promotion create --occasion card:6f1c --channel telegram --title Reminder --date 2026-12-18 --origin copy-bank --ref bots-management:context/courses/llm-zoomcamp/copy-bank/telegram/reminder.md
   dataops promotion sync 1b2c --typefully-draft 8812 --scheduled-at 2026-12-10T09:00:00Z --status scheduled
   dataops promotion copy --from card:6f1c --to card:9a7e
+  dataops promotion typefully-sync --pick
+  dataops promotion typefully-sync --link 11708415:1b2c
 `;
 
 function readText(path) {
@@ -443,6 +450,108 @@ export async function retroLink(args, io) {
     }
   }
   return result;
+}
+
+function parseLinks(raw) {
+  return splitList(raw).map((pair) => {
+    const match = /^(\d+):(\S+)$/.exec(pair);
+    if (!match) throw new UsageError(`--link takes DRAFT:UNIT pairs (got "${pair}").`);
+    return { draftId: match[1], unitId: match[2] };
+  });
+}
+
+function optionLine(option) {
+  const when = `${option.plannedDate}${option.plannedTime ? ` ${option.plannedTime}` : ""}`;
+  const campaign = option.occasionTitle && option.occasionTitle !== option.occasionKey ? ` · ${option.occasionTitle}` : "";
+  return `${option.unitId}  ${option.channel}  ${when}  ${option.title}${campaign}`;
+}
+
+async function askLine(io, question) {
+  if (io.ask) return io.ask(question);
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await rl.question(question);
+  } finally {
+    rl.close();
+  }
+}
+
+async function linkPick(api, io, pick, json) {
+  const result = await api.post("/api/promotion/typefully/link", pick);
+  if (!json) {
+    io.print(result.alreadyLinked
+      ? `Draft ${pick.draftId} was already linked to ${result.unit.id}.`
+      : `Linked draft ${pick.draftId} to ${result.unit.id} (${result.unit.title}).`);
+  }
+  return result;
+}
+
+export async function typefullySync(args, io) {
+  const api = apiFor(args);
+  const linkRaw = optionalString(args, "link");
+  if (linkRaw !== undefined) {
+    const links = [];
+    for (const pick of parseLinks(linkRaw)) links.push(await linkPick(api, io, pick, args.json));
+    return { links };
+  }
+  const setsRaw = optionalString(args, "set");
+  const socialSetIds = setsRaw ? splitList(setsRaw) : undefined;
+  const result = await api.post("/api/promotion/typefully/sync", {
+    ...(args.dryRun === true ? { dryRun: true } : {}),
+    ...(socialSetIds?.length ? { socialSetIds } : {}),
+  });
+  if (args.json && args.pick !== true) return result;
+  const c = result.counts || {};
+  const suggested = (result.picks || []).filter((pick) => pick.candidates?.length);
+  const bare = (result.picks || []).filter((pick) => !pick.candidates?.length);
+  io.print(
+    `Typefully sync${result.dryRun ? " (dry run)" : ""} · sets ${(result.socialSetIds || []).join(", ")}: ` +
+    `${result.dryRun ? "would link" : "linked"} ${c.linked || 0} clear match${c.linked === 1 ? "" : "es"}, ` +
+    `${c.alreadyLinked || 0} already linked, ${c.toPick || 0} need a pick (${suggested.length} with suggestions).`,
+  );
+  if (result.linked?.length) {
+    io.print("\nLinked:");
+    table(io, result.linked, [
+      ["SET", (m) => m.socialSetId],
+      ["DRAFT", (m) => m.draftId],
+      ["UNIT", (m) => m.unitId],
+      ["CHANNEL", (m) => m.channel],
+      ["REASON", (m) => m.reason],
+      ["TITLE", (m) => m.unitTitle],
+    ]);
+  }
+  for (const item of result.skipped || []) io.print(`Skipped draft ${item.draftId}: unit ${item.unitId} changed during sync; run again.`);
+  for (const item of result.conflicts || []) io.print(`Conflict on draft ${item.draftId} (${item.reason}): fix by hand.`);
+  const picked = [];
+  if (suggested.length) io.print("\nPick a unit for each draft:");
+  for (const pick of suggested) {
+    io.print(`\n[${pick.socialSetId}] draft ${pick.draftId}${pick.scheduledDate ? ` · scheduled ${pick.scheduledDate}` : ""} · ${pick.draftTitle || pick.preview || "(untitled)"}`);
+    pick.candidates.forEach((option, index) => io.print(`  ${index + 1}) ${optionLine(option)}`));
+    if (args.pick === true) {
+      const answer = String(await askLine(io, `Link to 1-${pick.candidates.length}, or Enter to skip: `)).trim();
+      const chosen = pick.candidates[Number(answer) - 1];
+      if (chosen && /^\d+$/.test(answer)) {
+        picked.push(await linkPick(api, io, { draftId: pick.draftId, unitId: chosen.unitId, socialSetId: pick.socialSetId }, false));
+      }
+    } else {
+      io.print(`  link: dataops promotion typefully-sync --link ${pick.draftId}:${pick.candidates[0].unitId}`);
+    }
+  }
+  if (bare.length) {
+    if (args.all === true) {
+      io.print("\nNo likely unit (link with --link DRAFT:UNIT if one exists):");
+      table(io, bare, [
+        ["SET", (p) => p.socialSetId],
+        ["DRAFT", (p) => p.draftId],
+        ["STATUS", (p) => p.draftStatus],
+        ["TITLE", (p) => p.draftTitle || p.preview],
+      ]);
+    } else {
+      io.print(`\n${bare.length} draft${bare.length === 1 ? " has" : "s have"} no likely unit; list them with --all.`);
+    }
+  }
+  return args.pick === true ? { ...result, picked } : result;
 }
 
 export async function copy(args, io) {
@@ -830,6 +939,7 @@ export const commands = {
   score,
   sync,
   "retro-link": retroLink,
+  "typefully-sync": typefullySync,
   copy,
   occasion,
   "apply-playbook": applyPlaybook,

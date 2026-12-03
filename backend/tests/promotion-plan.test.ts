@@ -862,4 +862,95 @@ describe('Promotion plan', () => {
     assert.equal(writeCalls.length, 1);
     assert.deepEqual(writeCalls[0], { method: 'PATCH', url: 'https://api.typefully.com/v2/social-sets/188312/drafts/2001' });
   });
+  it('syncs Typefully repeatably: auto-links clear matches, offers quick picks, and links a pick with link fields only', async (t) => {
+    process.env.TYPEFULLY_API_KEY = 'test-typefully-token';
+    t.after(() => { delete process.env.TYPEFULLY_API_KEY; });
+    const make = async (fields: Record<string, unknown>) => (await unit({ origin: { type: 'template', ref: `playbook:sync#${Math.random()}` }, ...fields })).body.unit as PromoUnit;
+
+    const clear = await make({ title: 'Sync clear match', channel: 'dtc-linkedin', body: 'Sync copy unique 77', plannedDate: '2091-01-05', plannedTime: '09:00' });
+    const twinA = await make({ title: 'Twin A', channel: 'alexey-linkedin', body: 'Twin sync copy', plannedDate: '2091-01-06' });
+    const twinB = await make({ title: 'Twin B', channel: 'alexey-linkedin', body: 'Twin sync copy', plannedDate: '2091-01-07' });
+    const fuzzy = await make({ title: 'Evals in CI workshop reminder', channel: 'alexey-x', body: 'Join us for the Evals in CI workshop tomorrow', plannedDate: '2091-01-10' });
+
+    const drafts: Record<string, Array<Record<string, unknown>>> = {
+      182343: [{ id: 4001, status: 'draft', draft_title: '', scheduled_date: null, platforms: { linkedin: { enabled: true, posts: [{ text: 'Sync copy unique 77' }] } } }],
+      188312: [
+        { id: 4002, status: 'draft', draft_title: 'Twin', scheduled_date: null, platforms: { linkedin: { enabled: true, posts: [{ text: 'Twin sync copy' }] } } },
+        { id: 4003, status: 'draft', draft_title: 'AISHL event: Evals in CI workshop · Reminder', scheduled_date: null, platforms: { x: { enabled: true, posts: [{ text: 'Tomorrow: evals in CI, live' }] } } },
+        { id: 4004, status: 'draft', draft_title: 'Zebra quokka', scheduled_date: null, platforms: { x: { enabled: true, posts: [{ text: 'Nothing related here' }] } } },
+      ],
+    };
+    const writes: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const method = init.method || 'GET';
+      if (method !== 'GET') {
+        writes.push(`${method} ${url}`);
+        return new Response(null, { status: 500 });
+      }
+      const list = url.match(/social-sets\/(\d+)\/drafts\?status=(\w+)/);
+      if (list) return Response.json({ results: list[2] === 'draft' ? drafts[list[1]] || [] : [], count: 0, next: null });
+      const one = url.match(/social-sets\/(\d+)\/drafts\/(\d+)/);
+      const found = one && (drafts[one[1]] || []).find((draft) => String(draft.id) === one[2]);
+      return found ? Response.json(found) : new Response(null, { status: 404 });
+    });
+
+    const notOwner = await call('POST', '/typefully/sync', {}, undefined, { 'x-user-id': 'mira' }, openTypefully);
+    assert.equal(notOwner.status, 403);
+
+    // A dry run reports the clear match without linking it.
+    const dry = await call('POST', '/typefully/sync', { dryRun: true }, undefined, undefined, openTypefully);
+    assert.equal(dry.status, 200);
+    assert.ok(dry.body.linked.some((item: { draftId: string; applied: boolean }) => item.draftId === '4001' && !item.applied));
+    assert.equal((await call('GET', `/units/${clear.id}`)).body.unit.typefully, undefined);
+
+    const synced = await call('POST', '/typefully/sync', {}, undefined, undefined, openTypefully);
+    assert.equal(synced.status, 200);
+    const linked = synced.body.linked.find((item: { draftId: string }) => item.draftId === '4001');
+    assert.equal(linked.unitId, clear.id);
+    assert.equal(linked.applied, true);
+    const twinPick = synced.body.picks.find((pick: { draftId: string }) => pick.draftId === '4002');
+    assert.deepEqual(twinPick.candidates.slice(0, 2).map((c: { unitId: string }) => c.unitId).sort(), [twinA.id, twinB.id].sort());
+    assert.equal(twinPick.preview, 'Twin sync copy');
+    const fuzzyPick = synced.body.picks.find((pick: { draftId: string }) => pick.draftId === '4003');
+    assert.equal(fuzzyPick.candidates[0].unitId, fuzzy.id);
+    const orphan = synced.body.picks.find((pick: { draftId: string }) => pick.draftId === '4004');
+    assert.deepEqual(orphan.candidates, []);
+    assert.ok(synced.body.picks.indexOf(orphan) > synced.body.picks.indexOf(fuzzyPick), 'drafts with suggestions come first');
+    assert.ok(synced.body.options['188312'].some((option: { unitId: string }) => option.unitId === fuzzy.id));
+    assert.ok(!synced.body.options['182343'].some((option: { unitId: string }) => option.unitId === clear.id));
+
+    const afterClear = (await call('GET', `/units/${clear.id}`)).body.unit;
+    assert.deepEqual(
+      { draftId: afterClear.typefully.draftId, managedDraftId: afterClear.typefully.managedDraftId, socialSetId: afterClear.typefully.socialSetId },
+      { draftId: '4001', managedDraftId: '4001', socialSetId: '182343' },
+    );
+    assert.equal(afterClear.body, clear.body);
+    assert.equal(afterClear.plannedDate, clear.plannedDate);
+    assert.equal(afterClear.plannedTime, clear.plannedTime);
+    assert.equal(afterClear.status, clear.status);
+
+    // The quick pick links one draft and refuses a second claim on it.
+    const picked = await call('POST', '/typefully/link', { unitId: twinA.id, draftId: '4002', socialSetId: '188312' }, undefined, undefined, openTypefully);
+    assert.equal(picked.status, 200);
+    assert.equal(picked.body.unit.typefully.managedDraftId, '4002');
+    assert.equal(picked.body.unit.body, 'Twin sync copy');
+    assert.equal(picked.body.unit.status, twinA.status);
+    const again = await call('POST', '/typefully/link', { unitId: twinA.id, draftId: '4002' }, undefined, undefined, openTypefully);
+    assert.equal(again.body.alreadyLinked, true);
+    const taken = await call('POST', '/typefully/link', { unitId: twinB.id, draftId: '4002' }, undefined, undefined, openTypefully);
+    assert.equal(taken.status, 409);
+    assert.equal(taken.body.code, 'draft_already_linked');
+    const wrongSet = await call('POST', '/typefully/link', { unitId: twinB.id, draftId: '4001', socialSetId: '182343' }, undefined, undefined, openTypefully);
+    assert.equal(wrongSet.body.code, 'social_set_mismatch');
+    const gone = await call('POST', '/typefully/link', { unitId: twinB.id, draftId: '9999' }, undefined, undefined, openTypefully);
+    assert.equal(gone.status, 404);
+    assert.equal(gone.body.code, 'draft_not_found');
+
+    // Run it again: the linked drafts are settled, the rest still wait for a pick.
+    const rerun = await call('POST', '/typefully/sync', {}, undefined, undefined, openTypefully);
+    assert.ok(!rerun.body.picks.some((pick: { draftId: string }) => pick.draftId === '4002'));
+    assert.ok(!rerun.body.linked.some((item: { draftId: string }) => item.draftId === '4001'));
+    assert.ok(rerun.body.picks.some((pick: { draftId: string }) => pick.draftId === '4003'));
+    assert.deepEqual(writes, [], 'sync and link never write to Typefully');
+  });
 });

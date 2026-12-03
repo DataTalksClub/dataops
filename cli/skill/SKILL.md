@@ -534,6 +534,19 @@ dataops promotion sync <unit-id> --url <telegram/slack/email link> --status publ
 dataops promotion sync --file sync.json   # {"records": [{"typefully": {"draftId": "..", "postId": ".."}, "status": "published"}]}
 ```
 
+Drafts made by hand in Typefully (sets 188312 and 182343) come under DataOps
+with `typefully-sync`, as often as needed. It links every clear match (same copy,
+or same title and date) and lists the rest with suggested units; pick with
+`--pick` in a terminal or `--link DRAFT:UNIT`. Owners only. It sets link fields
+only and never publishes, moves or edits a Typefully draft. The Promotion page
+has the same Sync Typefully button.
+
+```bash
+dataops promotion typefully-sync --dry-run      # what it would link
+dataops promotion typefully-sync                # link clear matches, list quick picks
+dataops promotion typefully-sync --link 11708415:<unit-id>
+```
+
 `--status scheduled` is refused (409 `not_approved`) for a unit Alexey has not
 approved. A publication is always recorded; one that skipped approval is
 flagged. Import an inventory with `dataops promotion import --file

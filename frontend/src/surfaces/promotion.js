@@ -30,6 +30,7 @@ import {
 } from "./promotion-agenda.js";
 import { reviewSections } from "./promotion-diff.js";
 import { buildMonth, createMonthView } from "./promotion-month.js";
+import { createTypefullySync } from "./promotion-typefully-sync.js";
 import {
   createLink,
   createUnitCardRenderer,
@@ -98,6 +99,16 @@ export function createPromotionSurface(context) {
       ...options,
       headers: { "content-type": "application/json", ...(options.headers || {}) },
     });
+
+  // Sync Typefully: the header button and its quick-pick dialog (owners only).
+  const typefullySync = createTypefullySync({
+    documentRef,
+    api: (path, options) => api(path, options),
+    onLinked: async () => {
+      await load();
+      paint();
+    },
+  });
 
   function syncBadge() {
     const badge = documentRef.querySelector("#promotion-nav-count");
@@ -494,6 +505,7 @@ export function createPromotionSurface(context) {
     content.replaceChildren();
     const status = surface.querySelector("[data-promo-status]");
     status.textContent = notice;
+    typefullySync.setOwner(Boolean(plan?.viewer?.owner));
     if (error) {
       const callout = el(documentRef, "div", "dk-callout dk-callout--danger", error);
       callout.setAttribute("role", "alert");
@@ -645,7 +657,7 @@ export function createPromotionSurface(context) {
     documentList.replaceChildren();
     setRouteTitle("Promotion");
     const surface = el(documentRef, "section", "dk-stack promotion-surface");
-    surface.append(createPageHeader({ title: "Promotion", documentRef }));
+    surface.append(createPageHeader({ title: "Promotion", actions: [typefullySync.button], documentRef }));
     const status = el(documentRef, "p", "dk-toast promo-status");
     status.dataset.promoStatus = "";
     status.setAttribute("role", "status");
@@ -654,7 +666,7 @@ export function createPromotionSurface(context) {
     const dialog = el(documentRef, "dialog", "surface-dialog dk-dialog");
     dialog.dataset.promoCopyDialog = "";
     dialog.setAttribute("aria-labelledby", "promo-copy-title");
-    surface.append(status, content, dialog);
+    surface.append(status, content, dialog, typefullySync.dialog);
     documentList.append(surface);
 
     const route = getActiveWorkspaceRoute();

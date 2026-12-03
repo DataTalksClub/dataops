@@ -302,3 +302,46 @@ test("promotion update --date/--time, retro-link, and updated help text", async 
   assert.equal(applied.dryRun, false);
   assert.deepEqual(calls[3].body, { dryRun: false, socialSetIds: ["188312", "182343"] });
 });
+
+test("promotion typefully-sync links clear matches, offers quick picks, and links a pick", async () => {
+  assert.match(promotion.help, /typefully-sync/);
+  const option = { unitId: "u-7", title: "Evals reminder", channel: "alexey-x", plannedDate: "2026-11-16", status: "draft", occasionKey: "card:c-7", occasionTitle: "Evals in CI", score: 0.8 };
+  const calls = fakePortal({
+    "POST /api/promotion/typefully/sync": ({ body }) => ({
+      dryRun: body.dryRun === true,
+      socialSetIds: ["188312", "182343"],
+      counts: { linked: 1, alreadyLinked: 42, toPick: 2, suggested: 1, conflicts: 0, missing: 0, skipped: 0 },
+      linked: [{ socialSetId: "182343", draftId: "41", unitId: "u-1", channel: "dtc-x", reason: "copy_match", unitTitle: "Clear", applied: true }],
+      picks: [
+        { socialSetId: "188312", draftId: "42", draftTitle: "AISHL event: Evals in CI", draftStatus: "draft", scheduledDate: null, preview: "", reason: "no_matching_unit", candidates: [option] },
+        { socialSetId: "188312", draftId: "43", draftTitle: "Orphan", draftStatus: "draft", scheduledDate: null, preview: "", reason: "no_matching_unit", candidates: [] },
+      ],
+      conflicts: [], missing: [], skipped: [], options: { 188312: [option], 182343: [] },
+    }),
+    "POST /api/promotion/typefully/link": ({ body }) => ({ unit: unit({ id: body.unitId, title: "Evals reminder" }), alreadyLinked: false }),
+  });
+
+  const output = [];
+  const printer = { print: (line) => output.push(line) };
+  const synced = await promotion.typefullySync({ _: [] }, printer);
+  assert.deepEqual(calls[0].body, {});
+  assert.equal(synced.counts.linked, 1);
+  const text = output.join("\n");
+  assert.match(text, /linked 1 clear match, 42 already linked, 2 need a pick \(1 with suggestions\)/);
+  assert.match(text, /1\) u-7 {2}alexey-x {2}2026-11-16 {2}Evals reminder · Evals in CI/);
+  assert.match(text, /dataops promotion typefully-sync --link 42:u-7/);
+  assert.match(text, /1 draft has no likely unit; list them with --all/);
+
+  const dry = await promotion.typefullySync({ _: [], dryRun: true, set: "188312", json: true }, io);
+  assert.equal(dry.dryRun, true);
+  assert.deepEqual(calls[1].body, { dryRun: true, socialSetIds: ["188312"] });
+
+  const picked = await promotion.typefullySync({ _: [], pick: true }, { print() {}, ask: async () => "1" });
+  assert.equal(picked.picked.length, 1);
+  assert.deepEqual(calls[3].body, { draftId: "42", unitId: "u-7", socialSetId: "188312" });
+
+  const linked = await promotion.typefullySync({ _: [], link: "42:u-7,43:u-8", json: true }, io);
+  assert.equal(linked.links.length, 2);
+  assert.deepEqual(calls[5].body, { draftId: "43", unitId: "u-8" });
+  await assert.rejects(promotion.typefullySync({ _: [], link: "nope" }, io), /DRAFT:UNIT/);
+});

@@ -21,6 +21,9 @@
  *   POST   /api/promotion/units/copy             {unitIds? | fromOccasion, toOccasion}
  *   POST   /api/promotion/sync                   {records: [{unitId | typefully.draftId, ...}]}
  *   POST   /api/promotion/import                 {occasions, units, dryRun?}
+ *   POST   /api/promotion/typefully/retro-link   owner only {dryRun?, socialSetIds?}
+ *   POST   /api/promotion/typefully/sync         owner only {dryRun?, socialSetIds?}: link clear matches, list quick picks
+ *   POST   /api/promotion/typefully/link         owner only {unitId, draftId, socialSetId?, version?}: one quick pick
  *   GET    /api/promotion/playbooks, PUT/DELETE /api/promotion/playbooks/{id}
  *
  * Approval can schedule drafts owned by DataOps. Sync also records externally managed drafts.
@@ -64,9 +67,13 @@ import {
   TYPEFULLY_SOCIAL_SETS,
   managedTypefully,
   openTypefully,
+  draftPreview,
   planTypefullyRetroLink,
+  suggestUnitsForDraft,
   typefullySchedule,
   typefullyTarget,
+  type SyncPick,
+  type SyncUnitOption,
   type TypefullyDraftRecord,
 } from '../promotion/typefully';
 import {
@@ -128,6 +135,243 @@ async function assertOccasion(client: DynamoDBDocumentClient, key: string, recor
 function hasExternalDraft(unit: PromoUnit): boolean {
   const link = unit.typefully;
   return !managedTypefully(unit) && Boolean(link?.draftId || link?.scheduledAt || link?.postId || link?.publishedAt);
+}
+
+/** The Typefully sets a retro-link or sync reads: both DataOps sets unless narrowed. */
+function requestedSocialSets(raw: unknown): string[] {
+  if (raw === undefined) return [...TYPEFULLY_SOCIAL_SETS];
+  if (Array.isArray(raw) && raw.length > 0 && raw.every((s) => typeof s === 'string' && /^\d+$/.test(s.trim()))) {
+    return raw.map((s: string) => s.trim());
+  }
+  throw new PromotionError(400, 'invalid_body', 'socialSetIds must be a non-empty list of numeric set IDs');
+}
+
+interface MissingDraft {
+  socialSetId: string;
+  draftId: string;
+  draftTitle: string;
+  draftStatus: string;
+  scheduledDate: string | null;
+  reason: string;
+}
+
+/**
+ * Read (never write) the open drafts of each set: drafts and scheduled posts,
+ * plus any draft a unit already links to that has left those lists. Drafts no
+ * unit links to are read in full so copy matching sees their post text.
+ */
+async function gatherTypefullyDrafts(
+  units: PromoUnit[],
+  remote: Awaited<ReturnType<typeof openTypefully>>,
+  socialSetIds: string[],
+): Promise<{ draftsBySet: Array<{ socialSetId: string; drafts: TypefullyDraftRecord[] }>; missing: MissingDraft[] }> {
+  const draftsBySet: Array<{ socialSetId: string; drafts: TypefullyDraftRecord[] }> = [];
+  const missing: MissingDraft[] = [];
+  const linkedIds = new Set(units.map((u) => u.typefully?.draftId).filter(Boolean));
+  for (const setId of socialSetIds) {
+    const seen = new Map<string, TypefullyDraftRecord>();
+    for (const status of ['draft', 'scheduled'] as const) {
+      for (const item of await remote.listDrafts(setId, status)) seen.set(String(item.id), item);
+    }
+    for (const unit of units) {
+      const draftId = unit.typefully?.draftId;
+      const unitSet = unit.typefully?.socialSetId || typefullyTarget(unit.channel)?.[0];
+      if (!draftId || unitSet !== setId || seen.has(draftId)) continue;
+      const fetched = await remote.getDraft(setId, draftId);
+      if (fetched) {
+        seen.set(String(fetched.id), fetched);
+      } else {
+        missing.push({
+          socialSetId: setId,
+          draftId,
+          draftTitle: unit.title,
+          draftStatus: 'missing',
+          scheduledDate: unit.typefully?.scheduledAt ?? null,
+          reason: 'draft_not_found_in_typefully',
+        });
+      }
+    }
+    const items = [...seen.values()];
+    const drafts: TypefullyDraftRecord[] = new Array(items.length);
+    let next = 0;
+    // A few detail reads at a time keeps a full sync inside the API timeout.
+    await Promise.all(Array.from({ length: Math.min(6, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        const item = items[index];
+        drafts[index] = !linkedIds.has(String(item.id)) && !item.platforms
+          ? (await remote.getDraft(setId, String(item.id))) || item
+          : item;
+      }
+    }));
+    draftsBySet.push({ socialSetId: setId, drafts });
+  }
+  return { draftsBySet, missing };
+}
+
+const PICKABLE_REASONS = new Set(['multiple_units_match_copy', 'multiple_units_match_title_and_date', 'multiple_drafts_match_unit']);
+
+/** Units a draft in `setId` could link to: live, unlinked, on a channel that posts through that set. */
+function unlinkedOptions(units: PromoUnit[], setId: string, titleOf: (key: string) => string): SyncUnitOption[] {
+  return units
+    .filter((unit) => typefullyTarget(unit.channel)?.[0] === setId && unit.status !== 'rejected' && !unit.typefully?.draftId)
+    .map((unit) => ({
+      unitId: unit.id,
+      title: unit.title,
+      channel: unit.channel,
+      plannedDate: unit.plannedDate,
+      ...(unit.plannedTime ? { plannedTime: unit.plannedTime } : {}),
+      status: unit.status,
+      occasionKey: unit.occasionKey,
+      occasionTitle: titleOf(unit.occasionKey),
+    }))
+    .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.title.localeCompare(b.title) || a.unitId.localeCompare(b.unitId));
+}
+
+async function occasionTitles(client: DynamoDBDocumentClient, records: Awaited<ReturnType<typeof loadPromotion>>) {
+  const titles = new Map<string, string>();
+  for (const record of records.occasions) if (record.title) titles.set(record.key, record.title);
+  try {
+    for (const occasion of (await buildPlan(client, { records })).occasions) titles.set(occasion.key, occasion.title);
+  } catch {
+    // Campaign names only label the quick pick; the record title or key will do.
+  }
+  return (key: string) => titles.get(key) || key;
+}
+
+/**
+ * The repeatable Typefully sync (t126u). Reads the drafts in both sets, links
+ * every clear match by setting link fields only, and returns the rest as quick
+ * picks with suggested units. It never writes to Typefully and never changes a
+ * unit's copy, date, time or status.
+ */
+async function syncTypefullyDrafts(
+  client: DynamoDBDocumentClient,
+  payload: Dict,
+  actor: VerifiedActor,
+  now: string,
+  connect: typeof openTypefully,
+) {
+  const dryRun = payload.dryRun === true;
+  const socialSetIds = requestedSocialSets(payload.socialSetIds);
+  const records = await loadPromotion(client);
+  const [{ draftsBySet, missing }, titleOf] = await Promise.all([
+    connect().then((remote) => gatherTypefullyDrafts(records.units, remote, socialSetIds)),
+    occasionTitles(client, records),
+  ]);
+  const plan = planTypefullyRetroLink(records.units, draftsBySet);
+
+  const linked: Array<(typeof plan.matched)[number] & { applied: boolean }> = [];
+  const skipped: Array<{ socialSetId: string; draftId: string; unitId: string; reason: string }> = [];
+  const linkedNow = new Set<string>();
+  for (const item of plan.matched) {
+    if (dryRun) {
+      linked.push({ ...item, applied: false });
+      continue;
+    }
+    const fresh = await getUnit(client, item.unitId);
+    if (!fresh || (fresh.typefully?.draftId && fresh.typefully.draftId !== item.draftId)) {
+      skipped.push({ socialSetId: item.socialSetId, draftId: item.draftId, unitId: item.unitId, reason: 'unit_changed' });
+      continue;
+    }
+    try {
+      await putUnit(client, retroLinkUnit(fresh, item.socialSetId, item.draftId, actor, now));
+    } catch (error) {
+      if (error instanceof PromotionError && error.code === 'version_conflict') {
+        skipped.push({ socialSetId: item.socialSetId, draftId: item.draftId, unitId: item.unitId, reason: 'unit_changed' });
+        continue;
+      }
+      throw error;
+    }
+    linkedNow.add(item.unitId);
+    linked.push({ ...item, applied: true });
+  }
+
+  const units = records.units.filter((unit) => !linkedNow.has(unit.id));
+  const copyOf = new Map(records.units.map((unit) => [unit.id, unit.body || '']));
+  const options = Object.fromEntries(socialSetIds.map((setId) => [setId, unlinkedOptions(units, setId, titleOf)]));
+  const draftById = new Map<string, TypefullyDraftRecord>(draftsBySet.flatMap(({ socialSetId, drafts }) => drafts.map((d) => [`${socialSetId}:${d.id}`, d] as const)));
+  const linkedDrafts = new Set(linked.map((item) => `${item.socialSetId}:${item.draftId}`));
+  const picks: SyncPick[] = [];
+  const conflicts: typeof plan.ambiguous = [];
+  const toPick = (item: { socialSetId: string; draftId: string; draftTitle: string; draftStatus: string; scheduledDate: string | null; reason: string }, preferred: string[] = []) => {
+    const draft = draftById.get(`${item.socialSetId}:${item.draftId}`) || { id: Number(item.draftId), status: item.draftStatus };
+    const pool = options[item.socialSetId] || [];
+    const suggested = suggestUnitsForDraft(draft, pool, (id) => copyOf.get(id) || '');
+    const first = pool.filter((option) => preferred.includes(option.unitId)).map((option) => ({ ...option, score: 1 }));
+    const candidates = [...first, ...suggested.filter((option) => !preferred.includes(option.unitId))].slice(0, 5);
+    picks.push({ ...item, preview: draftPreview(draft), candidates });
+  };
+  for (const item of plan.ambiguous) {
+    if (!PICKABLE_REASONS.has(item.reason)) conflicts.push(item);
+    else toPick(item, item.candidates.map((candidate) => candidate.unitId));
+  }
+  for (const item of plan.unmatched) if (!linkedDrafts.has(`${item.socialSetId}:${item.draftId}`)) toPick(item);
+  picks.sort((a, b) =>
+    Number(b.candidates.length > 0) - Number(a.candidates.length > 0) ||
+    (b.candidates[0]?.score || 0) - (a.candidates[0]?.score || 0) ||
+    String(a.scheduledDate || '9999').localeCompare(String(b.scheduledDate || '9999')) ||
+    a.draftId.localeCompare(b.draftId));
+
+  return {
+    dryRun,
+    socialSetIds,
+    counts: {
+      linked: linked.filter((item) => item.applied || dryRun).length,
+      alreadyLinked: plan.alreadyManaged.length,
+      toPick: picks.length,
+      suggested: picks.filter((pick) => pick.candidates.length > 0).length,
+      conflicts: conflicts.length,
+      missing: missing.length,
+      skipped: skipped.length,
+    },
+    linked,
+    picks,
+    conflicts,
+    missing,
+    skipped,
+    options,
+  };
+}
+
+/**
+ * The quick pick: link one Typefully draft to one unit. Reads the draft to
+ * prove it exists in the set, then sets link fields only.
+ */
+async function linkTypefullyDraft(
+  client: DynamoDBDocumentClient,
+  payload: Dict,
+  actor: VerifiedActor,
+  now: string,
+  connect: typeof openTypefully,
+) {
+  const unitId = typeof payload.unitId === 'string' ? payload.unitId.trim() : '';
+  const draftId = typeof payload.draftId === 'string' || typeof payload.draftId === 'number' ? String(payload.draftId).trim() : '';
+  if (!unitId || !/^\d+$/.test(draftId)) {
+    throw new PromotionError(400, 'invalid_body', 'unitId and a numeric draftId are required');
+  }
+  const unit = await requireUnit(client, unitId, payload.version);
+  const setId = typefullyTarget(unit.channel)?.[0];
+  if (!setId) {
+    throw new PromotionError(409, 'not_typefully_channel', `${unit.channel} does not post through Typefully`);
+  }
+  if (payload.socialSetId !== undefined && String(payload.socialSetId).trim() !== setId) {
+    throw new PromotionError(409, 'social_set_mismatch', `${unit.channel} posts through Typefully set ${setId}, not ${payload.socialSetId}`);
+  }
+  if (unit.status === 'rejected') throw new PromotionError(409, 'unit_rejected', 'A rejected unit cannot take a Typefully draft');
+  if (unit.typefully?.draftId === draftId && managedTypefully(unit)) return { unit, alreadyLinked: true };
+  if (unit.typefully?.draftId) {
+    throw new PromotionError(409, 'unit_already_linked', `This unit already links Typefully draft ${unit.typefully.draftId}`);
+  }
+  const holder = (await loadPromotion(client)).units.find((item) => item.id !== unit.id && item.typefully?.draftId === draftId);
+  if (holder) {
+    throw new PromotionError(409, 'draft_already_linked', `Typefully draft ${draftId} is already linked to “${holder.title}”`);
+  }
+  const draft = await (await connect()).getDraft(setId, draftId);
+  if (!draft) throw new PromotionError(404, 'draft_not_found', `Typefully draft ${draftId} is not in set ${setId}`);
+  const saved = retroLinkUnit(unit, setId, draftId, actor, now);
+  await putUnit(client, saved);
+  return { unit: saved, alreadyLinked: false };
 }
 
 async function saveOutbound(
@@ -361,56 +605,10 @@ async function route(
       throw new PromotionError(400, 'invalid_body', 'A JSON object body is required');
     }
     const dryRun = payload?.dryRun !== false;
-    const rawSets = payload?.socialSetIds;
-    const socialSetIds: string[] = rawSets === undefined
-      ? [...TYPEFULLY_SOCIAL_SETS]
-      : Array.isArray(rawSets) && rawSets.length > 0 && rawSets.every((s) => typeof s === 'string' && /^\d+$/.test(s.trim()))
-        ? rawSets.map((s) => s.trim())
-        : (() => { throw new PromotionError(400, 'invalid_body', 'socialSetIds must be a non-empty list of numeric set IDs'); })();
+    const socialSetIds = requestedSocialSets(payload?.socialSetIds);
 
     const records = await loadPromotion(client);
-    const remote = await typefully();
-    const draftsBySet: Array<{ socialSetId: string; drafts: TypefullyDraftRecord[] }> = [];
-    const extraUnmatched: Array<{ socialSetId: string; draftId: string; draftTitle: string; draftStatus: string; scheduledDate: string | null; reason: string }> = [];
-
-    for (const setId of socialSetIds) {
-      const seen = new Map<string, TypefullyDraftRecord>();
-      for (const status of ['draft', 'scheduled'] as const) {
-        const list = await remote.listDrafts(setId, status);
-        for (const item of list) seen.set(String(item.id), item);
-      }
-      // Also verify any DataOps units already linked to this set whose draft wasn't in draft/scheduled (e.g. published)
-      for (const unit of records.units) {
-        const draftId = unit.typefully?.draftId;
-        const unitSet = unit.typefully?.socialSetId || typefullyTarget(unit.channel)?.[0];
-        if (!draftId || unitSet !== setId || seen.has(draftId)) continue;
-        const fetched = await remote.getDraft(setId, draftId);
-        if (fetched) {
-          seen.set(String(fetched.id), fetched);
-        } else {
-          extraUnmatched.push({
-            socialSetId: setId,
-            draftId,
-            draftTitle: unit.title,
-            draftStatus: 'missing',
-            scheduledDate: unit.typefully?.scheduledAt ?? null,
-            reason: 'draft_not_found_in_typefully',
-          });
-        }
-      }
-      // Ensure unlinked drafts have platform post texts for copy matching
-      const linkedIds = new Set(records.units.map((u) => u.typefully?.draftId).filter(Boolean));
-      const drafts: TypefullyDraftRecord[] = [];
-      for (const item of seen.values()) {
-        if (!linkedIds.has(String(item.id)) && !item.platforms) {
-          const detail = await remote.getDraft(setId, String(item.id));
-          drafts.push(detail || item);
-        } else {
-          drafts.push(item);
-        }
-      }
-      draftsBySet.push({ socialSetId: setId, drafts });
-    }
+    const { draftsBySet, missing: extraUnmatched } = await gatherTypefullyDrafts(records.units, await typefully(), socialSetIds);
 
     const plan = planTypefullyRetroLink(records.units, draftsBySet);
     const unmatched = [...plan.unmatched, ...extraUnmatched];
@@ -439,6 +637,23 @@ async function route(
       ambiguous: plan.ambiguous,
       unmatched,
     });
+  }
+  if ((rest === '/typefully/sync' || rest === '/typefully/link') && method === 'POST') {
+    if (!isPromotionOwner(actor, event)) {
+      return json(403, {
+        error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can link Typefully drafts to DataOps.`,
+        code: 'promotion_owner_required',
+      });
+    }
+    if (!typefully) {
+      throw new PromotionError(503, 'typefully_credentials_missing', 'Typefully integration is unavailable');
+    }
+    const payload = parseBody(event) as Dict | null;
+    if (payload !== null && (typeof payload !== 'object' || Array.isArray(payload))) {
+      throw new PromotionError(400, 'invalid_body', 'A JSON object body is required');
+    }
+    if (rest === '/typefully/link') return json(200, await linkTypefullyDraft(client, payload || {}, actor, now, typefully));
+    return json(200, await syncTypefullyDrafts(client, payload || {}, actor, now, typefully));
   }
   if (rest === '/sync' && method === 'POST') {
     const payload = body();
