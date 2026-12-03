@@ -46,10 +46,10 @@ test("review state: ready drafts need review, a revision is marked", () => {
   assert.equal(shortDate("2026-12-08"), "Tue 8 Dec");
 });
 
-test("a single-platform post keeps the tab row empty", () => {
-  const { body } = detail(unit());
-  assert.ok(body.querySelector(".promo-desk__tools"));
-  assert.equal(body.querySelector(".promo-desk__tab"), null);
+test("platform tabs go to the header, not above the card; a single-platform post has none", () => {
+  const { body, tabs } = detail(unit());
+  assert.equal(body.querySelector(".promo-desk__tools"), null);
+  assert.equal(tabs.querySelector(".promo-desk__tab"), null);
 });
 
 test("a blocked draft says why, keeps Approve for the owner and offers Clear blocker", async () => {
@@ -62,17 +62,17 @@ test("a blocked draft says why, keeps Approve for the owner and offers Clear blo
 
 test("an approved post offers Request changes and Edit, not Approve or Reject", () => {
   const { foot } = detail(unit({ status: "approved" }));
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["request", "edit"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["request", "edit", "skip"]);
 });
 
 test("a published post links to the post and cannot be edited", () => {
   const { foot } = detail(unit({ status: "published", externalUrl: "https://example.com/p/1" }));
-  assert.equal(foot.querySelectorAll("button").length, 0);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["skip"]);
   assert.equal(foot.querySelector("a").href, "https://example.com/p/1");
 });
 
 test("a post with no text yet says so and can only be rejected", () => {
   const { body, foot } = detail(unit({ body: "" }));
   assert.match(body.textContent, /No text yet/);
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["reject"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["reject", "skip"]);
 });

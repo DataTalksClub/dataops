@@ -361,6 +361,13 @@ export function createPromotionSurface(context) {
       message: "Cleared the blocker.",
       run: () => api(unitPath(unit), { method: "PATCH", body: JSON.stringify({ version: unit.version, blockedBy: null }) }),
     }),
+    skip: () => {
+      // Skip: leave this post as it is and move on to the next one in the queue.
+      const { items } = queueGroups(plan, { campaign, hidden });
+      if (!items.length) return;
+      const index = items.findIndex(({ unit }) => unit.id === current);
+      select(items[(index + 1 + items.length) % items.length].unit.id);
+    },
     repaint: () => paint(),
   };
 
@@ -616,8 +623,8 @@ export function createPromotionSurface(context) {
       button.addEventListener("click", () => step(delta));
       return button;
     };
-    head.append(title, ctx, position, arrow("Previous (K)", SPLIT_BACK_ICON, -1), arrow("Next (J)", CHEVRON_NEXT, 1));
     const detail = createUnitDetail(documentRef, { unit, viewer: plan?.viewer, ui, actions });
+    head.append(title, ctx, detail.tabs, position, arrow("Previous (K)", SPLIT_BACK_ICON, -1), arrow("Next (J)", CHEVRON_NEXT, 1));
     const scroll = el(documentRef, "div", "dk-split__scroll promo-queue__scroll");
     scroll.append(detail.body);
     const foot = el(documentRef, "div", "dk-split__foot promo-queue__foot");

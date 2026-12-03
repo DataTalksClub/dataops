@@ -210,13 +210,14 @@ test("J and K step through the queue", async () => {
   assert.equal(selected(root), "later");
 });
 
-test("Request changes opens an inline form with quick phrases; Send goes to Mira", async () => {
+test("Request changes turns the bottom bar into a composer with quick phrases; Send for review goes to Mira", async () => {
   const { root, doc, surface, requests } = mount();
   await surface.renderPromotionSurface();
   await press(doc, "r");
-  const form = root.querySelector(".promo-desk__request");
+  const form = root.querySelector(".promo-queue__foot .promo-desk__bar--request");
   assert.ok(form);
-  const chips = form.querySelectorAll(".dk-chip");
+  assert.equal(form.querySelector('[data-act="send-request"]').textContent, "Send for review");
+  const chips = form.querySelectorAll(".promo-desk__phrase");
   assert.deepEqual(chips.map((c) => c.textContent), ["Shorter", "Fix the opening line", "Less salesy, more concrete", "Wrong date or link", "Sounds AI-written"]);
   await chips[0].click();
   assert.equal(form.querySelector("textarea").value, "Shorter.");
@@ -231,13 +232,13 @@ test("the bar: Approve, Request changes, Edit, Reject and Show collapsed; non-ow
   const { root, surface } = mount();
   await surface.renderPromotionSurface();
   const foot = root.querySelector(".promo-queue__foot");
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["approve", "request", "edit", "reject"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["approve", "request", "edit", "reject", "skip"]);
   assert.ok(foot.querySelector('[data-act="collapsed"]'));
   assert.equal(foot.querySelector('[data-act="approve"]').title, "Approve (A)");
 
   const other = mount({ owner: false });
   await other.surface.renderPromotionSurface();
-  assert.deepEqual(other.root.querySelector(".promo-queue__foot").querySelectorAll("button").map((b) => b.dataset.act), ["edit"]);
+  assert.deepEqual(other.root.querySelector(".promo-queue__foot").querySelectorAll("button").map((b) => b.dataset.act), ["edit", "skip"]);
 });
 
 test("Edit swaps the bar for Save and approve / Save / Cancel; Save writes the body", async () => {

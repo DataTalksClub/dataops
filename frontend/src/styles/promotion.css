@@ -184,8 +184,11 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-desk__tools {
   display: flex;
   align-items: center;
-  min-height: 34px;
-  padding-left: var(--promo-rail);
+  flex: none;
+}
+
+.promo-desk__tools:empty {
+  display: none;
 }
 
 .promo-desk__tab .promo-plogo {
@@ -264,11 +267,6 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-desk__vcap,
 .promo-desk__notes,
-.promo-desk__request {
-  margin: 0;
-  padding-left: var(--promo-rail);
-}
-
 .promo-desk__vcap {
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
@@ -294,28 +292,48 @@ body[data-workspace-view="promotion"] .document-list {
   font-size: var(--dk-text-sm);
 }
 
-.promo-desk__request {
+/* Request changes: a composer that takes over the bottom bar. */
+.promo-desk__bar.promo-desk__bar--request {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex-wrap: nowrap;
   gap: var(--dk-space-2);
-  max-width: calc(560px + var(--promo-rail));
+  width: 100%;
 }
 
-.promo-desk__quick,
-.promo-desk__request-actions {
+.promo-desk__quick {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--dk-space-2);
+  gap: var(--dk-space-1) var(--dk-space-3);
 }
 
-.promo-desk__quick .dk-chip {
+.promo-desk__phrase {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dk-text-muted);
   font: inherit;
   font-size: var(--dk-text-sm);
   cursor: pointer;
 }
 
-.promo-desk__quick .dk-chip:hover {
-  border-color: var(--dk-border-control-hover);
-  color: var(--dk-text-primary);
+.promo-desk__phrase:hover {
+  color: var(--dk-text-link);
+}
+
+.promo-desk__askrow {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--dk-space-2);
+}
+
+.promo-desk__ask.dk-textarea {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  min-height: var(--dk-size-control-md);
+  max-height: 160px;
+  resize: none;
 }
 
 /* The bar pinned to the bottom of the pane. */
@@ -420,6 +438,11 @@ body[data-workspace-view="promotion"] .document-list {
   background: var(--dk-success-bg);
   color: var(--dk-success-text);
   text-decoration: none;
+}
+
+/* The undo toast floats above the pinned bar, never over its buttons. */
+.promo-toast {
+  bottom: calc(var(--dk-size-control-md) + 3 * var(--dk-space-4));
 }
 
 .promo-toast[hidden] {

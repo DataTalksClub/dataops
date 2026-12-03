@@ -148,7 +148,7 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     body.append(line);
   }
 
-  // Platform tabs: logos only, right above the card. One platform keeps the row.
+  // Platform tabs: logos only, shown in the detail header so the card starts right under it.
   const tools = el(documentRef, "div", "promo-desk__tools");
   if (platforms.length > 1 && copy) {
     const tabs = el(documentRef, "div", "dk-tabs dk-tabs--sm promo-desk__tabs");
@@ -172,13 +172,12 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     });
     tools.append(tabs);
   }
-  body.append(tools);
 
   if (!copy) {
     const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
     empty.append(el(documentRef, "p", "dk-empty__title", "No text yet"), el(documentRef, "p", "dk-empty__desc", "Mira is still drafting this one."));
     body.append(empty);
-    return { body, foot: footBar() };
+    return { body, foot: footBar(), tabs: tools };
   }
 
   // The version column: newest on top, then Diff. One version keeps its space.
@@ -257,16 +256,30 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     body.append(caption);
   }
 
-  // Request changes: the only comment path.
-  if (ui.requesting === unit.id && !editing) {
-    const form = el(documentRef, "div", "promo-desk__request");
-    const text = el(documentRef, "textarea", "dk-textarea");
-    text.rows = 3;
+  if (!editing && !showDiff) {
+    const note = countIssues(documentRef, unit, platform, asVersion);
+    if (note) {
+      const notes = el(documentRef, "div", "promo-desk__notes");
+      notes.append(note);
+      body.append(notes);
+    }
+  }
+
+  // Request changes: the only comment path. It takes over the bottom bar like a chat composer.
+  function requestBar(bar) {
+    bar.classList?.add("promo-desk__bar--request");
+    const text = el(documentRef, "textarea", "dk-textarea promo-desk__ask");
+    text.rows = 1;
     text.placeholder = "What should Mira change?";
     text.setAttribute("aria-label", "What should Mira change?");
     text.value = ui.requestText || "";
+    const fit = () => {
+      text.style.height = "auto";
+      text.style.height = `${Math.min(text.scrollHeight || 0, 160)}px`;
+    };
     text.addEventListener("input", () => {
       ui.requestText = text.value;
+      fit();
     });
     const send = () => {
       const value = text.value.trim();
@@ -285,39 +298,33 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     });
     const quick = el(documentRef, "div", "promo-desk__quick");
     for (const phrase of QUICK_PHRASES) {
-      const chip = el(documentRef, "button", "dk-chip", phrase);
-      chip.type = "button";
-      chip.addEventListener("click", () => {
+      const add = el(documentRef, "button", "promo-desk__phrase", phrase);
+      add.type = "button";
+      add.addEventListener("click", () => {
         text.value = `${text.value ? text.value.replace(/\s*$/, " ") : ""}${phrase}.`;
         ui.requestText = text.value;
+        fit();
         text.focus();
       });
-      quick.append(chip);
+      quick.append(add);
     }
-    const row = el(documentRef, "div", "promo-desk__request-actions");
+    const row = el(documentRef, "div", "promo-desk__askrow");
     row.append(
-      button("Send to Mira", "dk-button--primary", "send-request", "⌘↵", send),
+      text,
+      button("Send for review", "dk-button--primary", "send-request", "⌘↵", send),
       button("Cancel", "dk-button--secondary", "cancel-request", "Esc", cancel),
     );
-    form.append(text, quick, row);
-    body.append(form);
+    bar.append(quick, row);
     globalThis.setTimeout?.(() => {
+      fit();
       text.focus?.({ preventScroll: true });
-      form.scrollIntoView?.({ block: "nearest" });
     }, 0);
-  }
-
-  if (!editing && !showDiff) {
-    const note = countIssues(documentRef, unit, platform, asVersion);
-    if (note) {
-      const notes = el(documentRef, "div", "promo-desk__notes");
-      notes.append(note);
-      body.append(notes);
-    }
+    return bar;
   }
 
   function footBar() {
     const bar = el(documentRef, "div", "promo-desk__bar");
+    if (ui.requesting === unit.id && !editing && copy) return requestBar(bar);
     if (editing) {
       const review = owner && needsReview(unit);
       if (review) bar.append(button("Save and approve", "dk-button--primary", "save-approve", "⌘↵", () => actions.save(unit, editor.getBody(), { approve: true })));
@@ -359,6 +366,7 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     if (owner && unit.status === "draft") {
       bar.append(button("Reject", "promo-desk__reject", "reject", "X", () => actions.reject(unit)));
     }
+    bar.append(button("Skip", "promo-desk__reject", "skip", "J", () => actions.skip(unit)));
     const published = unit.externalUrl || unit.typefully?.url;
     if (unit.status === "published" && published) {
       const open = el(documentRef, "a", "dk-button dk-button--secondary", "Open the published post");
@@ -384,5 +392,5 @@ export function createUnitDetail(documentRef, { unit, viewer, ui, actions }) {
     return bar;
   }
 
-  return { body, foot: footBar() };
+  return { body, foot: footBar(), tabs: tools };
 }
