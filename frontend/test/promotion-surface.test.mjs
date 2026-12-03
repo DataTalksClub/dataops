@@ -118,7 +118,8 @@ const queued = (root) => root.querySelectorAll(".promo-queue__item").filter((n) 
 const quiet = (root) => root.querySelectorAll(".promo-queue__item--quiet");
 const selected = (root) => root.querySelector(".promo-queue__item[aria-current]")?.dataset.id;
 const press = (doc, key) => doc.dispatch("keydown", { key, target: { tagName: "BODY" } });
-const mutations = (requests) => requests.filter((r) => r.method !== "GET");
+// The Typefully sync runs on load for owners; it is not one of the post actions under test.
+const mutations = (requests) => requests.filter((r) => r.method !== "GET" && r.url !== "/api/promotion/typefully/sync");
 
 test("the page header, the grouped list and the detail head", async () => {
   const { root, surface } = mount();

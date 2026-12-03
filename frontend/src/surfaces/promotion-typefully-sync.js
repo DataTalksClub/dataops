@@ -1,313 +1,713 @@
-// Sync Typefully (t126u): one button on the Promotion page, owners only.
-// It runs POST /api/promotion/typefully/sync, which links every clear match
-// between a Typefully draft (sets 188312 and 182343) and a DataOps unit, then
-// opens a quick pick for the drafts it could not settle: suggested units as
-// radio rows, any other unlinked unit of the same set from a select, and one
-// Link button per draft (POST /typefully/link). Both calls set link fields
-// only; nothing is published, moved or edited in Typefully. The dialog can be
-// reopened and the sync run again at any time.
+// Typefully sync on the Content queue, owners only.
+//
+// On page load it runs POST /api/promotion/typefully/sync once. The backend
+// links every confident draft/post pair on its own (same set and platform,
+// nearly the same copy, compatible date) and returns the drafts it could not
+// settle. The header button then only reports: "Typefully · 12 to match" or
+// "Typefully in sync". Clicking it asks about the open drafts one at a time
+// ("3 of 12"): the Typefully draft on the left, the best guess on the right
+// with the differences marked, and three answers with keys:
+//   L  Same post: link            POST /typefully/link
+//   P  Different post: pick another (type-ahead over the set's unlinked posts)
+//   I  Not in DataOps: ignore      PUT /typefully/ignored/{set}/{draft} (remembered)
+// Drafts with no likely post (most are old ideas written straight in
+// Typefully) are asked about once, together: "Ignore all 53" (I) or go
+// through them one by one (O). A draft with the same text as a post that is
+// already linked is shown as a leftover copy.
+// Nothing here publishes, moves or edits anything in Typefully.
 import { el, shortDate } from "./promotion-unit-card.js";
+import { platformLogo, platformsFor, postSections } from "./promotion-preview.js";
+import { diffWords } from "./promotion-diff.js";
 
-const SET_LABELS = { 188312: "Alexey's Typefully", 182343: "DTC Typefully" };
+export const SYNC_SENTENCE =
+  "Sync connects Typefully drafts to posts here so schedules and status stay in step. It never publishes or edits anything in Typefully.";
+const SET_LABELS = { 188312: "Alexey's Typefully", 182343: "DataTalks.Club Typefully" };
+const PLATFORM_KIND = { linkedin: "li", x: "x" };
+const PICKER_LIMIT = 8;
+const STRONG_GUESS = 0.35;
+const BUTTON_CLASS = "dk-button dk-button--secondary dk-button--sm promo-tfs-button";
 
-function optionMeta(option) {
-  const when = option.plannedDate ? `${shortDate(option.plannedDate)}${option.plannedTime ? ` ${option.plannedTime}` : ""}` : "No date";
-  const campaign = option.occasionTitle && option.occasionTitle !== option.occasionKey ? option.occasionTitle : "";
-  return [option.channel, when, campaign].filter(Boolean).join(" · ");
+/** The first line of a post's copy, without a platform heading ("LinkedIn", "X thread 1"). */
+function firstLine(body) {
+  const sections = postSections(body || "");
+  return (sections.li || sections.x[0] || "").split("\n").map((line) => line.trim()).find(Boolean) || "";
 }
 
-function draftMeta(pick) {
-  const when = pick.scheduledDate ? `Scheduled ${shortDate(pick.scheduledDate.slice(0, 10))}` : "Unscheduled";
-  return [SET_LABELS[pick.socialSetId] || `Set ${pick.socialSetId}`, `Draft ${pick.draftId}`, when].join(" · ");
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+const berlinClock = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Berlin", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+/** A Typefully schedule (ISO) as Berlin day and time: { date: "2026-12-08", time: "15:00" }. */
+export function berlinSchedule(iso) {
+  if (!iso || Number.isNaN(Date.parse(iso))) return null;
+  const [date, time] = berlinClock.format(new Date(iso)).split(" ");
+  return { date, time };
+}
+
+const whenText = (date, time) => (date ? `${shortDate(date)}${time ? `, ${time}` : ""}` : "Not scheduled");
+
+const dayGap = (a, b) => Math.round(Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000);
+
+/**
+ * The two texts to compare: the draft's copy and the post's copy for the same
+ * platform (LinkedIn first), so a post that carries both variants is compared
+ * like with like.
+ */
+export function comparableTexts(draft, unit) {
+  const posts = draft.posts || {};
+  const sections = unit ? postSections(unit.body || "") : null;
+  for (const platform of ["linkedin", "x"]) {
+    if (!posts[platform]?.length) continue;
+    const draftText = posts[platform].join("\n\n");
+    if (!sections) return { platform, draftText, unitText: "" };
+    return { platform, draftText, unitText: platform === "x" ? sections.x.join("\n\n") : sections.li };
+  }
+  const draftText = Object.values(posts).flat().join("\n\n");
+  return { platform: null, draftText, unitText: unit?.body || "" };
+}
+
+function likeness(score) {
+  if (score == null) return "";
+  if (score >= 0.9) return "Same text";
+  if (score >= 0.5) return "Mostly the same text, differences marked";
+  return "Different wording, check it is the same post";
 }
 
 export function createTypefullySync({ documentRef, api, onLinked }) {
   let result = null;
-  let linkedCount = 0;
-  // draftId -> { unitId, title } once linked here; draftId -> message on failure.
-  const done = new Map();
-  const failed = new Map();
-  const busy = new Set();
+  let error = "";
   let running = false;
+  let started = false;
+  // The review step: the open drafts in order, where we are, and what was answered here.
+  let queue = [];
+  let index = 0;
+  const answered = new Map(); // key -> { kind: "linked" | "ignored", unitId? }
+  const taken = new Set(); // unit ids linked during this visit
+  let picking = false;
+  let pickQuery = "";
+  let pickActive = 0;
+  let busy = false;
+  let actionError = "";
+  let lastIgnored = null; // the drafts the last ignore covered, for Undo
+  let pickerInput = null;
+  let linkedHere = 0;
 
-  const button = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm promo-sync-button", "Sync Typefully");
+  const keyOf = (draft) => `${draft.socialSetId}:${draft.draftId}`;
+  const unitsById = () => new Map((result?.units || []).map((unit) => [unit.unitId, unit]));
+  const open = () => queue.filter((draft) => !answered.has(keyOf(draft)));
+
+  const button = el(documentRef, "button", BUTTON_CLASS);
   button.type = "button";
   button.hidden = true;
   button.dataset.promoSync = "";
 
-  const dialog = el(documentRef, "dialog", "surface-dialog dk-dialog promo-sync-dialog");
+  const dialog = el(documentRef, "dialog", "dk-dialog promo-tfs");
   dialog.dataset.promoSyncDialog = "";
-  dialog.setAttribute("aria-labelledby", "promo-sync-title");
+  dialog.setAttribute("aria-labelledby", "promo-tfs-title");
   dialog.addEventListener("close", () => {
-    if (linkedCount) void onLinked();
-    linkedCount = 0;
+    picking = false;
+    if (linkedHere) void onLinked();
+    linkedHere = 0;
+    paintButton();
   });
+  // Keys are read on the document (capture) while the dialog is open: focus can
+  // fall to the body when a step re-renders, and the queue behind the dialog
+  // must not see them (A would approve a post the person cannot see).
+  documentRef.addEventListener?.("keydown", (event) => {
+    if (!dialog.open) return;
+    event.stopPropagation?.();
+    onKey(event);
+  }, true);
 
   const status = el(documentRef, "p", "dk-visually-hidden");
   status.setAttribute("role", "status");
 
-  function setRunning(value) {
-    running = value;
-    button.disabled = value;
-    button.textContent = value ? "Syncing…" : "Sync Typefully";
-    if (value) button.setAttribute("aria-busy", "true");
-    else button.removeAttribute("aria-busy");
+  function toReview() {
+    return open().length;
   }
 
-  async function run() {
+  function paintButton() {
+    button.replaceChildren();
+    button.removeAttribute("aria-busy");
+    button.className = BUTTON_CLASS;
+    if (running && !result) {
+      button.textContent = "Typefully…";
+      button.setAttribute("aria-busy", "true");
+      button.title = "Checking Typefully drafts";
+      return;
+    }
+    if (error && !result) {
+      button.textContent = "Typefully · try again";
+      button.title = error;
+      return;
+    }
+    const count = toReview();
+    if (count) {
+      const dot = el(documentRef, "span", "dk-dot dk-dot--warning");
+      dot.setAttribute("aria-hidden", "true");
+      button.append(dot, el(documentRef, "span", "", `Typefully · ${count} to match`));
+      button.className = `${BUTTON_CLASS} promo-tfs-button--todo`;
+      button.title = "Typefully drafts that need a quick answer";
+    } else {
+      button.textContent = "Typefully in sync";
+      button.title = SYNC_SENTENCE;
+    }
+  }
+
+  function startReview() {
+    const units = unitsById();
+    const review = (result?.drafts || []).filter((draft) => draft.state === "review");
+    const byGuess = (a, b) =>
+      (b.score || 0) - (a.score || 0) ||
+      String(a.scheduledAt || "9999").localeCompare(String(b.scheduledAt || "9999")) ||
+      a.draftId.localeCompare(b.draftId);
+    // The drafts with no likely post first, as one question (one key settles most of them), then each guess.
+    const guessed = review.filter((draft) => draft.unitId && units.get(draft.unitId)).sort(byGuess);
+    const rest = review.filter((draft) => !(draft.unitId && units.get(draft.unitId))).sort(byGuess);
+    queue = rest.length > 1 ? [{ bulk: true, socialSetId: "bulk", draftId: "all", drafts: rest }, ...guessed] : [...guessed, ...rest];
+    answered.clear();
+    taken.clear();
+    index = 0;
+    picking = false;
+  }
+
+  /** Run the sync: links confident pairs (POST) and refreshes the questions. */
+  async function run({ openAfter = false } = {}) {
     if (running) return;
-    setRunning(true);
-    status.textContent = "Syncing with Typefully…";
+    running = true;
+    error = "";
+    paintButton();
+    if (dialog.open) render();
     try {
       result = await api("/typefully/sync", { method: "POST", body: JSON.stringify({}) });
-      done.clear();
-      failed.clear();
-      linkedCount = result?.linked?.filter((item) => item.applied).length || 0;
+      startReview();
+      if (result?.counts?.autoLinked) void onLinked();
     } catch (caught) {
-      result = { error: caught?.message || "Typefully sync failed" };
+      error = caught?.message || "Typefully sync failed";
     } finally {
-      setRunning(false);
+      running = false;
     }
-    render();
-    if (!dialog.open) dialog.showModal?.();
-    dialog.open = true;
+    paintButton();
+    if (openAfter || dialog.open) show();
   }
 
-  async function link(pick, unitId) {
-    busy.add(pick.draftId);
-    failed.delete(pick.draftId);
+  function show() {
+    render();
+    if (!dialog.open) {
+      dialog.showModal?.();
+      dialog.open = true;
+    }
+  }
+
+  function current() {
+    const list = open();
+    if (!list.length) return null;
+    index = Math.min(index, list.length - 1);
+    return list[index];
+  }
+
+  function advance() {
+    picking = false;
+    pickQuery = "";
+    actionError = "";
+    const list = open();
+    if (index >= list.length) index = Math.max(0, list.length - 1);
+    render();
+    paintButton();
+  }
+
+  async function link(draft, unitId) {
+    if (busy || !unitId) return;
+    busy = true;
+    actionError = "";
     render();
     try {
       const response = await api("/typefully/link", {
         method: "POST",
-        body: JSON.stringify({ unitId, draftId: pick.draftId, socialSetId: pick.socialSetId }),
+        body: JSON.stringify({ unitId, draftId: draft.draftId, socialSetId: draft.socialSetId }),
       });
-      done.set(pick.draftId, { unitId, title: response?.unit?.title || unitId });
-      linkedCount += 1;
-      status.textContent = `Linked draft ${pick.draftId}`;
+      answered.set(keyOf(draft), { kind: "linked", unitId });
+      taken.add(unitId);
+      linkedHere += 1;
+      lastIgnored = null;
+      status.textContent = `Linked to “${response?.unit?.title || unitsById().get(unitId)?.title || unitId}”`;
     } catch (caught) {
-      failed.set(pick.draftId, caught?.message || "Could not link");
+      actionError = caught?.message || "Could not link";
     } finally {
-      busy.delete(pick.draftId);
+      busy = false;
     }
+    advance();
+  }
+
+  const ignoredPath = (draft) => `/typefully/ignored/${encodeURIComponent(draft.socialSetId)}/${encodeURIComponent(draft.draftId)}`;
+
+  /** Send one call per draft, a few at a time. */
+  async function each(drafts, call) {
+    for (let start = 0; start < drafts.length; start += 6) {
+      await Promise.all(drafts.slice(start, start + 6).map(call));
+    }
+  }
+
+  async function ignore(entry) {
+    if (busy) return;
+    busy = true;
+    actionError = "";
+    render();
+    const drafts = entry.bulk ? entry.drafts : [entry];
+    try {
+      await each(drafts, async (draft) => {
+        await api(ignoredPath(draft), { method: "PUT" });
+        answered.set(keyOf(draft), { kind: "ignored" });
+      });
+      if (entry.bulk) answered.set(keyOf(entry), { kind: "group" });
+      lastIgnored = entry;
+      status.textContent = drafts.length === 1
+        ? "Ignored. Sync will not ask about this draft again."
+        : `Ignored ${drafts.length} drafts. Sync will not ask about them again.`;
+    } catch (caught) {
+      actionError = caught?.message || "Could not ignore";
+    } finally {
+      busy = false;
+    }
+    advance();
+  }
+
+  async function undoIgnore() {
+    const entry = lastIgnored;
+    if (!entry || busy) return;
+    busy = true;
+    try {
+      await each(entry.bulk ? entry.drafts : [entry], async (draft) => {
+        await api(ignoredPath(draft), { method: "DELETE" });
+        answered.delete(keyOf(draft));
+      });
+      answered.delete(keyOf(entry));
+      lastIgnored = null;
+      index = Math.max(0, open().findIndex((item) => keyOf(item) === keyOf(entry)));
+      status.textContent = "Back in the list";
+    } catch (caught) {
+      actionError = caught?.message || "Could not undo";
+    } finally {
+      busy = false;
+    }
+    advance();
+  }
+
+  function expandGroup(entry) {
+    const at = queue.indexOf(entry);
+    queue.splice(at, 1, ...entry.drafts);
+    index = Math.max(0, open().findIndex((item) => item === entry.drafts[0]));
+    render();
+    paintButton();
+  }
+
+  /** Unlinked posts on the draft's set, best guesses first, filtered by the type-ahead. */
+  function pickOptions(draft) {
+    const ranked = [draft.unitId, ...(draft.alternatives || []).map((item) => item.unitId)].filter(Boolean);
+    const words = pickQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    return (result?.units || [])
+      .filter((unit) => unit.linkable && unit.socialSetId === draft.socialSetId && !taken.has(unit.unitId))
+      .filter((unit) => {
+        const hay = `${unit.title} ${unit.occasionTitle || ""} ${unit.channel} ${unit.plannedDate} ${unit.body || ""}`.toLowerCase();
+        return words.every((word) => hay.includes(word));
+      })
+      .sort((a, b) => {
+        const ra = ranked.indexOf(a.unitId);
+        const rb = ranked.indexOf(b.unitId);
+        return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb) || a.plannedDate.localeCompare(b.plannedDate) || a.title.localeCompare(b.title);
+      });
+  }
+
+  function onKey(event) {
+    const draft = current();
+    if (!draft || busy || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (picking) {
+      const options = pickOptions(draft).slice(0, PICKER_LIMIT);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        picking = false;
+        render();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        pickActive = Math.max(0, Math.min(options.length - 1, pickActive + (event.key === "ArrowDown" ? 1 : -1)));
+        render();
+      } else if (event.key === "Enter" && options[pickActive]) {
+        event.preventDefault();
+        void link(draft, options[pickActive].unitId);
+      }
+      return;
+    }
+    const tag = String(event.target?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea") return;
+    const key = String(event.key || "").toLowerCase();
+    if (draft.bulk && key === "o") {
+      event.preventDefault();
+      expandGroup(draft);
+    } else if (draft.bulk && (key === "l" || key === "p")) {
+      // Nothing to link in the group question.
+    } else if (key === "l" && draft.unitId && !taken.has(draft.unitId)) {
+      event.preventDefault();
+      void link(draft, draft.unitId);
+    } else if (key === "p") {
+      event.preventDefault();
+      openPicker();
+    } else if (key === "i") {
+      event.preventDefault();
+      void ignore(draft);
+    } else if (key === "arrowright" || key === "j") {
+      event.preventDefault();
+      step(1);
+    } else if (key === "arrowleft" || key === "k") {
+      event.preventDefault();
+      step(-1);
+    }
+  }
+
+  function step(delta) {
+    const list = open();
+    if (!list.length) return;
+    index = (index + delta + list.length) % list.length;
+    picking = false;
+    actionError = "";
     render();
   }
 
-  // Units already taken by this dialog drop out of every other pick.
-  const takenUnits = () => new Set([...done.values()].map((item) => item.unitId));
-
-  function renderPick(pick) {
-    const card = el(documentRef, "fieldset", "promo-sync-pick");
-    card.dataset.draftId = pick.draftId;
-    const legend = el(documentRef, "legend", "promo-sync-pick__title", pick.draftTitle || pick.preview || "Untitled draft");
-    card.append(legend, el(documentRef, "p", "promo-sync-pick__meta", draftMeta(pick)));
-    if (pick.preview && pick.preview !== pick.draftTitle) card.append(el(documentRef, "p", "promo-sync-pick__preview", pick.preview));
-
-    const linked = done.get(pick.draftId);
-    if (linked) {
-      card.dataset.state = "linked";
-      const ok = el(documentRef, "p", "promo-sync-pick__done", `Linked to “${linked.title}”`);
-      card.append(ok);
-      return card;
-    }
-
-    const taken = takenUnits();
-    const name = `promo-sync-${pick.socialSetId}-${pick.draftId}`;
-    const candidates = (pick.candidates || []).filter((option) => !taken.has(option.unitId));
-    const others = (result.options?.[pick.socialSetId] || []).filter(
-      (option) => !taken.has(option.unitId) && !candidates.some((candidate) => candidate.unitId === option.unitId),
-    );
-    let chosen = "";
-    const linkButton = el(documentRef, "button", "dk-button dk-button--primary dk-button--sm promo-sync-pick__link", busy.has(pick.draftId) ? "Linking…" : "Link");
-    linkButton.type = "button";
-    linkButton.disabled = true;
-    const choose = (value) => {
-      chosen = value;
-      linkButton.disabled = !chosen || busy.has(pick.draftId);
-    };
-
-    const radios = [];
-    let select = null;
-    if (candidates.length) {
-      const list = el(documentRef, "div", "promo-sync-options");
-      for (const option of candidates) {
-        const row = el(documentRef, "label", "promo-sync-option");
-        const input = el(documentRef, "input");
-        input.type = "radio";
-        input.name = name;
-        input.value = option.unitId;
-        input.addEventListener("change", () => {
-          if (select) select.value = "";
-          choose(option.unitId);
-        });
-        radios.push(input);
-        const text = el(documentRef, "span", "promo-sync-option__text");
-        text.append(
-          el(documentRef, "span", "promo-sync-option__title", option.title),
-          el(documentRef, "span", "promo-sync-option__meta", optionMeta(option)),
-        );
-        row.append(input, text);
-        list.append(row);
-      }
-      card.append(list);
-    }
-
-    if (others.length) {
-      const label = el(documentRef, "label", "dk-label promo-sync-other", candidates.length ? "Or another post" : "Link to a post");
-      select = el(documentRef, "select", "dk-select");
-      const blank = el(documentRef, "option", "", "Choose a post…");
-      blank.value = "";
-      select.append(blank);
-      for (const option of others) {
-        const item = el(documentRef, "option", "", `${option.title} · ${optionMeta(option)}`);
-        item.value = option.unitId;
-        select.append(item);
-      }
-      select.addEventListener("change", () => {
-        for (const radio of radios) radio.checked = false;
-        choose(select.value);
-      });
-      label.append(select);
-      card.append(label);
-    }
-
-    if (!candidates.length && !others.length) {
-      card.append(el(documentRef, "p", "dk-hint", "No unlinked post on this set. Create the post in DataOps first, then sync again."));
-      return card;
-    }
-    if (failed.has(pick.draftId)) {
-      const error = el(documentRef, "p", "dk-field-error", failed.get(pick.draftId));
-      error.setAttribute("role", "alert");
-      card.append(error);
-    }
-    linkButton.addEventListener("click", () => {
-      if (chosen) void link(pick, chosen);
-    });
-    const actions = el(documentRef, "div", "promo-sync-pick__actions");
-    actions.append(linkButton);
-    card.append(actions);
-    return card;
+  function openPicker() {
+    picking = true;
+    pickQuery = "";
+    pickActive = 0;
+    render();
   }
 
-  function summary() {
-    const counts = result.counts || {};
-    const open = (result.picks || []).filter((pick) => !done.has(pick.draftId)).length;
-    const row = el(documentRef, "div", "dk-cluster promo-sync-summary");
-    const badge = (tone, text, key) => {
-      const item = el(documentRef, "span", `dk-badge${tone ? ` dk-badge--${tone}` : ""}`, text);
-      item.dataset.syncCount = key;
-      return item;
-    };
-    row.append(
-      badge("success", `${(counts.linked || 0) + done.size} linked`, "linked"),
-      badge("", `${counts.alreadyLinked || 0} already linked`, "already"),
-      badge(open ? "warning" : "", `${open} to pick`, "pick"),
-    );
+  // ---------- rendering ----------
+
+  function kbd(text) {
+    return el(documentRef, "kbd", "dk-kbd", text);
+  }
+
+  function action(label, key, tone, onClick, { disabled = false } = {}) {
+    const node = el(documentRef, "button", `dk-button dk-button--${tone} promo-tfs-action`);
+    node.type = "button";
+    node.dataset.action = key.toLowerCase();
+    node.disabled = disabled || busy;
+    node.append(el(documentRef, "span", "promo-tfs-action__label", label), kbd(key));
+    node.setAttribute("aria-keyshortcuts", key);
+    node.addEventListener("click", onClick);
+    return node;
+  }
+
+  function marks(kind) {
+    const row = el(documentRef, "span", "promo-tfs-marks");
+    for (const name of kind) row.append(platformLogo(documentRef, name, { small: true }));
     return row;
+  }
+
+  function diffText(parts, keep, className) {
+    const node = el(documentRef, "div", `promo-tfs-text ${className}`);
+    for (const part of parts) {
+      if (part.op === "same") node.append(documentRef.createTextNode ? documentRef.createTextNode(part.text) : el(documentRef, "span", "", part.text));
+      else if (part.op === keep) node.append(el(documentRef, keep === "del" ? "del" : "ins", "", part.text));
+    }
+    return node;
+  }
+
+  function draftSide(draft, parts) {
+    const side = el(documentRef, "section", "promo-tfs-side promo-tfs-side--draft");
+    side.setAttribute("aria-label", "Typefully draft");
+    const when = berlinSchedule(draft.scheduledAt);
+    const kinds = Object.keys(draft.posts || {}).map((name) => PLATFORM_KIND[name]).filter(Boolean);
+    const head = el(documentRef, "div", "promo-tfs-side__head");
+    head.append(
+      el(documentRef, "span", "promo-tfs-side__label", "In Typefully"),
+      el(documentRef, "span", "promo-tfs-side__meta", SET_LABELS[draft.socialSetId] || `Set ${draft.socialSetId}`),
+    );
+    const meta = el(documentRef, "div", "promo-tfs-side__row");
+    meta.append(marks(kinds), el(documentRef, "span", "dk-mono promo-tfs-when", when ? whenText(when.date, when.time) : "Not scheduled"));
+    side.append(head, meta);
+    // Typefully draft titles are long working labels ("Course: … · Reminder: … · url"): a quiet line.
+    if (draft.title) side.append(el(documentRef, "p", "promo-tfs-side__note", draft.title));
+    side.append(parts ? diffText(parts, "del", "promo-tfs-text--draft") : el(documentRef, "div", "promo-tfs-text", comparableTexts(draft, null).draftText || "(empty draft)"));
+    return side;
+  }
+
+  function unitSide(draft, unit, parts) {
+    const side = el(documentRef, "section", "promo-tfs-side promo-tfs-side--unit");
+    side.setAttribute("aria-label", "Best match in DataOps");
+    const head = el(documentRef, "div", "promo-tfs-side__head");
+    head.append(el(documentRef, "span", "promo-tfs-side__label", "Best match here"));
+    const twin = draft.duplicateOf ? unitsById().get(draft.duplicateOf) : null;
+    if (!unit && twin) {
+      side.append(head);
+      const empty = el(documentRef, "div", "dk-empty dk-empty--compact promo-tfs-none");
+      empty.append(
+        el(documentRef, "p", "dk-empty__title", "A leftover copy"),
+        el(documentRef, "p", "dk-empty__desc", `It has the same text as “${twin.title}” (${whenText(twin.plannedDate, twin.plannedTime)}), which another Typefully draft is already linked to.`),
+      );
+      side.append(empty);
+      return side;
+    }
+    if (!unit) {
+      side.append(head);
+      const empty = el(documentRef, "div", "dk-empty dk-empty--compact promo-tfs-none");
+      empty.append(
+        el(documentRef, "p", "dk-empty__title", "No likely post here"),
+        el(documentRef, "p", "dk-empty__desc", "Pick one if it exists under other words, or ignore the draft."),
+      );
+      side.append(empty);
+      return side;
+    }
+    head.append(el(documentRef, "span", "promo-tfs-side__meta", unit.occasionTitle && unit.occasionTitle !== unit.occasionKey ? unit.occasionTitle : "No campaign"));
+    const meta = el(documentRef, "div", "promo-tfs-side__row");
+    const when = el(documentRef, "span", "dk-mono promo-tfs-when", whenText(unit.plannedDate, unit.plannedTime));
+    const schedule = berlinSchedule(draft.scheduledAt);
+    if (schedule && unit.plannedDate && schedule.date !== unit.plannedDate) {
+      when.className += " promo-tfs-when--off";
+      when.textContent += ` · ${plural(dayGap(schedule.date, unit.plannedDate), "day")} apart`;
+    }
+    meta.append(marks(platformsFor(unit).map(([kind]) => kind)), when);
+    side.append(head, meta, el(documentRef, "p", "promo-tfs-side__title", unit.title));
+    side.append(diffText(parts, "add", "promo-tfs-text--unit"));
+    const hint = likeness(draft.unitId === unit.unitId ? draft.score : null);
+    if (hint) side.append(el(documentRef, "p", "promo-tfs-likeness", hint));
+    return side;
+  }
+
+  function picker(draft) {
+    const side = el(documentRef, "section", "promo-tfs-side promo-tfs-picker");
+    side.setAttribute("aria-label", "Pick the post");
+    const head = el(documentRef, "div", "promo-tfs-side__head");
+    head.append(el(documentRef, "span", "promo-tfs-side__label", "Which post is it?"));
+    const input = el(documentRef, "input", "dk-input");
+    input.type = "search";
+    input.value = pickQuery;
+    input.placeholder = "Type a few words of the title or campaign";
+    input.setAttribute("aria-label", "Find a post");
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-expanded", "true");
+    input.setAttribute("aria-controls", "promo-tfs-options");
+    pickerInput = input;
+    input.addEventListener("input", () => {
+      pickQuery = input.value;
+      pickActive = 0;
+      renderOptions();
+    });
+    const list = el(documentRef, "div", "promo-tfs-options");
+    list.id = "promo-tfs-options";
+    list.setAttribute("role", "listbox");
+    const renderOptions = () => {
+      const all = pickOptions(draft);
+      const options = all.slice(0, PICKER_LIMIT);
+      list.replaceChildren();
+      options.forEach((unit, i) => {
+        const row = el(documentRef, "button", "promo-tfs-option");
+        row.type = "button";
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(i === pickActive));
+        row.dataset.unitId = unit.unitId;
+        const text = el(documentRef, "span", "promo-tfs-option__text");
+        // Many posts share a title ("Post: Product Shipping with AI, Cohort 1"): lead with the copy.
+        const opening = firstLine(unit.body);
+        text.append(
+          el(documentRef, "span", "promo-tfs-option__title", opening || unit.title),
+          el(documentRef, "span", "promo-tfs-option__meta", opening ? unit.title : unit.occasionTitle && unit.occasionTitle !== unit.occasionKey ? unit.occasionTitle : "No campaign"),
+        );
+        row.append(marks(platformsFor(unit).map(([kind]) => kind)), text, el(documentRef, "span", "dk-mono promo-tfs-option__when", whenText(unit.plannedDate, unit.plannedTime)));
+        row.addEventListener("click", () => void link(draft, unit.unitId));
+        list.append(row);
+      });
+      if (!options.length) list.append(el(documentRef, "p", "dk-hint promo-tfs-options__empty", pickQuery ? "No unlinked post matches." : "No unlinked post on this account."));
+      else if (all.length > options.length) list.append(el(documentRef, "p", "dk-hint promo-tfs-options__more", `${all.length - options.length} more, keep typing`));
+    };
+    renderOptions();
+    const back = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm promo-tfs-picker__back", "Back");
+    back.type = "button";
+    back.addEventListener("click", () => {
+      picking = false;
+      render();
+    });
+    side.append(head, input, list, back);
+    return side;
+  }
+
+  function summaryLine() {
+    const counts = result?.counts || {};
+    const bits = [];
+    if (counts.autoLinked) bits.push(`Linked ${plural(counts.autoLinked, "draft")} automatically.`);
+    const left = toReview();
+    const done = [...answered.values()].filter((item) => item.kind !== "group").length;
+    if (left) bits.push(`${left === 1 ? "One needs" : `${left} need`} you${done ? ` (${done} answered)` : ""}.`);
+    return bits.join(" ");
+  }
+
+  function renderBar(body) {
+    const list = open();
+    const bar = el(documentRef, "div", "promo-tfs-bar");
+    const line = el(documentRef, "p", "promo-tfs-summary", summaryLine());
+    const nav = el(documentRef, "div", "promo-tfs-nav");
+    const prev = el(documentRef, "button", "dk-icon-button dk-icon-button--sm", "‹");
+    prev.type = "button";
+    prev.setAttribute("aria-label", "Previous draft (K)");
+    prev.title = "Previous (K)";
+    prev.disabled = list.length < 2;
+    prev.addEventListener("click", () => step(-1));
+    const next = el(documentRef, "button", "dk-icon-button dk-icon-button--sm", "›");
+    next.type = "button";
+    next.setAttribute("aria-label", "Skip for now (J)");
+    next.title = "Skip for now (J)";
+    next.disabled = list.length < 2;
+    next.addEventListener("click", () => step(1));
+    const position = el(documentRef, "span", "dk-mono promo-tfs-position", `${index + 1} of ${list.length}`);
+    position.dataset.position = "";
+    nav.append(prev, position, next);
+    bar.append(line, nav);
+    body.append(bar);
+  }
+
+  function renderGroup(body, entry) {
+    renderBar(body);
+    const group = el(documentRef, "section", "promo-tfs-group");
+    group.setAttribute("aria-label", "Drafts with no matching post");
+    group.append(
+      el(documentRef, "h3", "promo-tfs-group__title", `${entry.drafts.length} drafts have no matching post here`),
+      el(documentRef, "p", "promo-tfs-group__desc", "No post in DataOps has similar text. Usually these are old ideas or posts written straight in Typefully. Ignore them once and sync stops asking."),
+    );
+    const list = el(documentRef, "ul", "promo-tfs-group__list");
+    for (const draft of entry.drafts) {
+      const first = (draft.title || Object.values(draft.posts || {}).flat()[0] || "(empty draft)").split("\n")[0];
+      const item = el(documentRef, "li", "promo-tfs-group__item");
+      item.append(
+        el(documentRef, "span", "promo-tfs-group__text", first),
+        el(documentRef, "span", "promo-tfs-group__meta", draft.duplicateOf ? "leftover copy" : SET_LABELS[draft.socialSetId] || `Set ${draft.socialSetId}`),
+      );
+      list.append(item);
+    }
+    group.append(list);
+    body.append(group);
+  }
+
+  function renderReview(body, draft) {
+    const units = unitsById();
+    const guess = draft.unitId && !taken.has(draft.unitId) ? units.get(draft.unitId) : null;
+    const { draftText, unitText } = comparableTexts(draft, guess);
+    const parts = guess ? diffWords(draftText, unitText) : null;
+    renderBar(body);
+
+    const pair = el(documentRef, "div", "promo-tfs-pair");
+    pair.append(draftSide(draft, parts), picking ? picker(draft) : unitSide(draft, guess, parts));
+    body.append(pair);
+    if (actionError) {
+      const alert = el(documentRef, "div", "dk-callout dk-callout--danger", actionError);
+      alert.setAttribute("role", "alert");
+      body.append(alert);
+    }
+  }
+
+  function renderDone(body) {
+    const counts = result?.counts || {};
+    const linked = [...answered.values()].filter((item) => item.kind === "linked").length;
+    const ignored = [...answered.values()].filter((item) => item.kind === "ignored").length;
+    const empty = el(documentRef, "div", "dk-empty dk-empty--compact promo-tfs-done");
+    const facts = [
+      counts.autoLinked ? `Linked ${plural(counts.autoLinked, "draft")} automatically` : "",
+      linked ? `${linked} linked by you` : "",
+      ignored ? `${ignored} ignored` : "",
+      `${plural((counts.alreadyLinked || 0), "draft")} already linked`,
+      counts.ignored ? `${counts.ignored} ignored before` : "",
+    ].filter(Boolean);
+    empty.append(el(documentRef, "p", "dk-empty__title", "Typefully is in sync"), el(documentRef, "p", "dk-empty__desc", `${facts.join(" · ")}.`));
+    body.append(empty);
   }
 
   function render() {
     dialog.replaceChildren();
-    const form = el(documentRef, "form", "promo-sync");
+    const form = el(documentRef, "form", "promo-tfs__form");
     form.method = "dialog";
+    form.addEventListener("submit", (event) => event.preventDefault?.());
     const head = el(documentRef, "div", "dk-dialog__head");
-    const titles = el(documentRef, "div");
-    const heading = el(documentRef, "h2", "", "Typefully sync");
-    heading.id = "promo-sync-title";
-    titles.append(heading, el(documentRef, "p", "", "Drafts in Alexey's and DTC Typefully with no DataOps post"));
+    const titles = el(documentRef, "div", "promo-tfs__titles");
+    const heading = el(documentRef, "h2", "", "Match Typefully drafts");
+    heading.id = "promo-tfs-title";
+    titles.append(heading, el(documentRef, "p", "promo-tfs__lede", SYNC_SENTENCE));
     const close = el(documentRef, "button", "dk-icon-button", "×");
     close.type = "button";
     close.setAttribute("aria-label", "Close");
     close.addEventListener("click", () => dialog.close());
     head.append(titles, close);
 
-    const body = el(documentRef, "div", "dk-dialog__body dk-stack promo-sync__body");
+    const body = el(documentRef, "div", "dk-dialog__body promo-tfs__body");
     body.append(status);
-    if (!result || result.error) {
-      const callout = el(documentRef, "div", "dk-callout dk-callout--danger", result?.error || "Typefully sync failed");
+    const foot = el(documentRef, "div", "dk-dialog__foot promo-tfs__foot");
+    const draft = result ? current() : null;
+    if (lastIgnored && !error && result) {
+      const undo = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm promo-tfs-undo", lastIgnored.bulk ? `Undo ignore (${lastIgnored.drafts.length})` : "Undo ignore");
+      undo.type = "button";
+      undo.addEventListener("click", () => void undoIgnore());
+      foot.append(undo);
+    }
+    if (running && !result) {
+      body.append(el(documentRef, "p", "dk-loading", "Checking Typefully drafts…"));
+    } else if (error) {
+      const callout = el(documentRef, "div", "dk-callout dk-callout--danger", error);
       callout.setAttribute("role", "alert");
       body.append(callout);
-    } else {
-      body.append(
-        summary(),
-        el(documentRef, "p", "dk-hint promo-sync__safety", "Sync only links drafts to posts. It never publishes, moves or edits anything in Typefully."),
+      const again = el(documentRef, "button", "dk-button dk-button--primary", running ? "Checking…" : "Try again");
+      again.type = "button";
+      again.disabled = running;
+      again.addEventListener("click", () => void run());
+      foot.append(again);
+    } else if (draft?.bulk) {
+      renderGroup(body, draft);
+      foot.append(
+        action(`Not in DataOps: ignore all ${draft.drafts.length}`, "I", "primary", () => void ignore(draft)),
+        action("Go through them one by one", "O", "secondary", () => expandGroup(draft)),
       );
-      const linked = (result.linked || []).filter((item) => item.applied);
-      if (linked.length) {
-        const details = el(documentRef, "details", "promo-sync-linked");
-        details.append(el(documentRef, "summary", "promo-sync-section__summary", `Linked just now · ${linked.length}`));
-        const list = el(documentRef, "ul", "promo-sync-linked__list");
-        for (const item of linked) {
-          const li = el(documentRef, "li", "", `${item.draftTitle || `Draft ${item.draftId}`} → ${item.unitTitle}`);
-          li.dataset.draftId = item.draftId;
-          list.append(li);
-        }
-        details.append(list);
-        body.append(details);
-      }
-      for (const item of [...(result.conflicts || []), ...(result.missing || []), ...(result.skipped || [])]) {
-        const callout = el(
-          documentRef,
-          "div",
-          "dk-callout dk-callout--warning",
-          `Draft ${item.draftId}: ${String(item.reason || "").replace(/_/g, " ")}. Check it by hand.`,
-        );
-        callout.setAttribute("role", "status");
-        body.append(callout);
-      }
-      const picks = result.picks || [];
-      const suggested = picks.filter((pick) => pick.candidates?.length);
-      const bare = picks.filter((pick) => !pick.candidates?.length);
-      if (suggested.length) {
-        const section = el(documentRef, "section", "dk-stack dk-stack--tight promo-sync-section");
-        section.setAttribute("aria-label", "Pick a post");
-        section.dataset.syncSection = "suggested";
-        section.append(el(documentRef, "h3", "promo-sync-section__title", `Pick a post · ${suggested.length}`));
-        for (const pick of suggested) section.append(renderPick(pick));
-        body.append(section);
-      }
-      if (bare.length) {
-        const section = el(documentRef, "details", "promo-sync-section promo-sync-section--bare");
-        section.dataset.syncSection = "bare";
-        section.open = !suggested.length;
-        section.append(el(documentRef, "summary", "promo-sync-section__summary", `No likely post · ${bare.length}`));
-        const list = el(documentRef, "div", "dk-stack dk-stack--tight");
-        for (const pick of bare) list.append(renderPick(pick));
-        section.append(list);
-        body.append(section);
-      }
-      if (!picks.length) {
-        const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
-        empty.append(
-          el(documentRef, "p", "dk-empty__title", "Everything is linked"),
-          el(documentRef, "p", "dk-empty__desc", "Every draft in both Typefully sets has its DataOps post."),
-        );
-        body.append(empty);
-      }
+    } else if (draft) {
+      renderReview(body, draft);
+      const guess = draft.unitId && !taken.has(draft.unitId);
+      foot.append(
+        // A weak guess is a question, not a suggestion: no filled button.
+        action("Same post: link", "L", (draft.score || 0) >= STRONG_GUESS ? "primary" : "secondary", () => void link(draft, draft.unitId), { disabled: !guess || picking }),
+        action("Different post: pick another", "P", "secondary", () => openPicker(), { disabled: picking }),
+        action("Not in DataOps: ignore", "I", guess ? "secondary" : "primary", () => void ignore(draft)),
+      );
+    } else {
+      renderDone(body);
+      const again = el(documentRef, "button", "dk-button dk-button--secondary", running ? "Checking…" : "Check again");
+      again.type = "button";
+      again.disabled = running;
+      again.addEventListener("click", () => void run());
+      const finish = el(documentRef, "button", "dk-button dk-button--primary", "Done");
+      finish.type = "button";
+      finish.addEventListener("click", () => dialog.close());
+      foot.append(again, finish);
     }
-
-    const foot = el(documentRef, "div", "dk-dialog__foot");
-    const again = el(documentRef, "button", "dk-button dk-button--secondary", running ? "Syncing…" : "Sync again");
-    again.type = "button";
-    again.disabled = running;
-    again.addEventListener("click", () => void run());
-    const finish = el(documentRef, "button", "dk-button dk-button--primary", "Done");
-    finish.type = "button";
-    finish.addEventListener("click", () => dialog.close());
-    foot.append(again, finish);
     form.append(head, body, foot);
     dialog.append(form);
+    if (picking && pickerInput) {
+      pickerInput.focus?.();
+      pickerInput.setSelectionRange?.(pickQuery.length, pickQuery.length);
+    }
   }
 
-  button.addEventListener("click", () => void run());
+  paintButton();
+  button.addEventListener("click", () => {
+    if (!result && !running) void run({ openAfter: true });
+    else show();
+  });
 
   return {
     button,
     dialog,
     run,
-    /** Show the button only to an owner; the API refuses everyone else. */
-    setOwner(owner) {
-      button.hidden = !owner;
+    /** Show the button to an owner only (the API refuses everyone else) and sync once per page load. */
+    setOwner(value) {
+      button.hidden = !value;
+      if (value && !started) {
+        started = true;
+        void run();
+      }
     },
   };
 }
