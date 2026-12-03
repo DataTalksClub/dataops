@@ -1,0 +1,223 @@
+// The content queue's list model (promotion.js renders it): which posts wait
+// on Alexey and in what order (queueGroups: one group per campaign), the
+// "All" list by day (allGroups), the status a row shows, the campaign filter
+// options, lead text and excerpts. Pure functions of the plan.
+import { splitSocialBody } from "./promotion-preview.js";
+import { bundleSiblings } from "./promotion-siblings.js";
+import { hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
+import { isShortVideo, shortExcerpt } from "./promotion-video.js";
+
+export const NO_CAMPAIGN = "none";
+
+const addDays = (iso, n) => {
+  const date = new Date(`${iso}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + n);
+  return date.toISOString().slice(0, 10);
+};
+export const dayDiff = (a, b) => Math.round((Date.parse(`${a}T12:00:00Z`) - Date.parse(`${b}T12:00:00Z`)) / 864e5);
+const sundayOf = (iso) => addDays(iso, (7 - new Date(`${iso}T12:00:00Z`).getUTCDay()) % 7);
+export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Every unit in the plan once, with the occasion it belongs to. */
+export function planUnits(plan) {
+  const occasions = new Map((plan?.occasions || []).map((occasion) => [occasion.key, occasion]));
+  const seen = new Map();
+  for (const occasion of plan?.occasions || []) {
+    for (const unit of occasion.units || []) {
+      if (!seen.has(unit.id)) seen.set(unit.id, { unit, occasion: occasions.get(unit.occasionKey) || occasion });
+    }
+  }
+  return [...seen.values()];
+}
+
+/** The campaign a post belongs to; an occasion of kind "other" is no campaign. */
+export function campaignOf(occasion) {
+  return occasion && occasion.kind !== "other" ? occasion : null;
+}
+
+const byWhen = (a, b) =>
+  `${a.unit.plannedDate || ""} ${a.unit.plannedTime || "00:00"}`.localeCompare(`${b.unit.plannedDate || ""} ${b.unit.plannedTime || "00:00"}`)
+  || String(a.unit.id).localeCompare(String(b.unit.id));
+
+/**
+ * Posts waiting on Alexey: drafts with copy and no blocker. Units on channel
+ * "other" are internal notes (a podcast release review), not posts.
+ */
+export function reviewItems(plan, { hidden = new Set() } = {}) {
+  return planUnits(plan)
+    .filter(({ unit }) => unit.channel !== "other" && needsReview(unit) && !hidden.has(unit.id))
+    .sort((a, b) => Number(isRevised(b.unit)) - Number(isRevised(a.unit)) || byWhen(a, b));
+}
+
+export function promotionReviewCount(plan) {
+  return reviewItems(plan).length;
+}
+
+const inCampaign = (campaign) => ({ occasion }) =>
+  !campaign || (campaign === NO_CAMPAIGN ? !campaignOf(occasion) : campaignOf(occasion)?.key === campaign);
+
+// Undated posts sort after dated ones: they have no deadline yet.
+const whenKey = ({ unit }) => `${unit.plannedDate || "9999-12-31"} ${unit.plannedTime || "00:00"}`;
+const bySchedule = (a, b) => whenKey(a).localeCompare(whenKey(b)) || String(a.unit.id).localeCompare(String(b.unit.id));
+
+/**
+ * The queue under a campaign filter, one group per campaign: { key, label,
+ * count, due, items }. Groups go by their most urgent post, posts inside a
+ * group by planned date and time, and "No campaign" comes last. `items` is
+ * the flat order J/K, "N of M" and auto-advance walk, so the desk finishes a
+ * campaign before it moves to the next. `headed` is false when there is one
+ * group or the filter picks a campaign: then the list needs no group heads.
+ *
+ * `pinned` (a Map kept by the surface) remembers each group's most urgent
+ * time, so a group stays in place while its posts are approved one by one
+ * and auto-advance never skips the group that came next.
+ */
+export function queueGroups(plan, { campaign = "", hidden, pinned = null } = {}) {
+  const items = bundleSiblings(reviewItems(plan, { hidden }).filter(inCampaign(campaign)).sort(bySchedule));
+  const byKey = new Map();
+  for (const item of items) {
+    const camp = campaignOf(item.occasion);
+    const key = camp ? camp.key : NO_CAMPAIGN;
+    if (!byKey.has(key)) byKey.set(key, { key, label: camp ? camp.title || camp.key : "No campaign", items: [] });
+    byKey.get(key).items.push(item);
+  }
+  const groups = [...byKey.values()].map((group) => {
+    let rank = whenKey(group.items[0]);
+    if (pinned) {
+      if (pinned.has(group.key) && pinned.get(group.key) < rank) rank = pinned.get(group.key);
+      pinned.set(group.key, rank);
+    }
+    return { ...group, rank, count: group.items.length, due: group.items.find(({ unit }) => unit.plannedDate)?.unit.plannedDate || "" };
+  });
+  groups.sort((a, b) => (a.key === NO_CAMPAIGN) - (b.key === NO_CAMPAIGN) || a.rank.localeCompare(b.rank) || a.key.localeCompare(b.key));
+  const shown = groups.map(({ rank, ...group }) => group);
+  return { groups: shown, items: shown.flatMap((group) => group.items), headed: shown.length > 1 && !campaign };
+}
+
+const RECENT_DAYS = 7;
+
+/**
+ * The "All" list under the same campaign filter: every post by day ({ key,
+ * label: "Today" | "Tomorrow" | "Thu 10 Dec" | "No date", items }), today
+ * first, and the posts published in the last 7 days, newest first. Posts
+ * waiting on Alexey sit in their day like the rest (the row marks them).
+ * Unpublished posts whose day has passed go to the top of Today. Rejected
+ * posts and internal notes (channel "other") are left out.
+ */
+export function allGroups(plan, { campaign = "", hidden = new Set() } = {}) {
+  const today = plan?.window?.today || new Date().toISOString().slice(0, 10);
+  const tomorrow = addDays(today, 1);
+  const since = addDays(today, -RECENT_DAYS);
+  const live = planUnits(plan)
+    .filter(({ unit }) => unit.channel !== "other" && unit.status !== "rejected" && !hidden.has(unit.id))
+    .filter(inCampaign(campaign));
+  // Siblings bundle within the queue and within the rest, never across: a row has one status.
+  const rest = [
+    ...bundleSiblings(live.filter(({ unit }) => needsReview(unit)).sort(byWhen)),
+    ...bundleSiblings(live.filter(({ unit }) => !needsReview(unit)).sort(byWhen)),
+  ].sort(byWhen);
+  const days = new Map();
+  const published = [];
+  for (const item of rest) {
+    const { unit } = item;
+    if (unit.status === "published") {
+      const day = String(unit.publishedAt || unit.plannedDate || "").slice(0, 10);
+      if (day >= since) published.push(item);
+      continue;
+    }
+    const key = unit.plannedDate && unit.plannedDate < today ? today : unit.plannedDate || "";
+    if (!days.has(key)) {
+      const label = !key ? "No date" : key === today ? "Today" : key === tomorrow ? "Tomorrow" : shortDate(key);
+      days.set(key, { key: key || "none", label, items: [] });
+    }
+    days.get(key).items.push(item);
+  }
+  // Inside a day, a campaign's posts sit together, at the place of its first
+  // post; late posts stay above the day's own.
+  for (const day of days.values()) {
+    const first = new Map();
+    const runKey = (item) => `${(item.unit.plannedDate || "") < today ? "late" : "day"}|${campaignOf(item.occasion)?.key || NO_CAMPAIGN}`;
+    day.items.forEach((item, index) => {
+      if (!first.has(runKey(item))) first.set(runKey(item), index);
+    });
+    const at = (item) => first.get(runKey(item));
+    day.items = day.items.map((item, index) => ({ item, index })).sort((a, b) => at(a.item) - at(b.item) || a.index - b.index).map(({ item }) => item);
+  }
+  const groups = [...days.values()].sort((a, b) => (a.key === "none") - (b.key === "none") || a.key.localeCompare(b.key));
+  return { groups, published: published.reverse() };
+}
+
+/** The dot and word a row not waiting on Alexey shows: { tone, word, title? }. */
+export function unitStatus(unit) {
+  if (unit.status === "published") return { tone: "neutral", word: "Published" };
+  if (unit.status === "changes-requested") return { tone: "info", word: "With Mira" };
+  if (unit.blockedBy) {
+    const text = String(unit.blockedBy).trim();
+    const who = /^([A-Z][\w-]*)(?::|$)/.exec(text.split(/\.\s+/).at(-1));
+    const word = who ? `Waiting on ${who[1]}` : /^on hold$/i.test(text) ? "On hold" : "Blocked";
+    return { tone: "warning", word, title: text };
+  }
+  if (!hasUnitCopy(unit)) return { tone: "neutral", word: "Mira drafting" };
+  if (unit.status === "scheduled") return { tone: "success", word: "Scheduled" };
+  if (unit.status === "approved") return { tone: "info", word: "Approved" };
+  return { tone: "neutral", word: unit.status };
+}
+
+/** Posts that go out between today and Sunday and have not gone out yet. */
+export function goingOutThisWeek(plan) {
+  const today = plan?.window?.today || new Date().toISOString().slice(0, 10);
+  const sunday = sundayOf(today);
+  return planUnits(plan).filter(({ unit }) =>
+    unit.channel !== "other"
+    && !["rejected", "published"].includes(unit.status)
+    && unit.plannedDate >= today && unit.plannedDate <= sunday).length;
+}
+
+/** Filter options: campaigns with posts to review, soonest first, then "No campaign". */
+export function campaignOptions(plan) {
+  const counts = new Map();
+  let none = 0;
+  for (const { occasion } of reviewItems(plan)) {
+    const campaign = campaignOf(occasion);
+    if (!campaign) none += 1;
+    else counts.set(campaign.key, { campaign, count: (counts.get(campaign.key)?.count || 0) + 1 });
+  }
+  const options = [...counts.values()]
+    .sort((a, b) => String(a.campaign.date || "9999").localeCompare(String(b.campaign.date || "9999")))
+    .map(({ campaign, count }) => ({ key: campaign.key, name: campaign.title || campaign.key, date: campaign.date || "", count }));
+  if (none) options.push({ key: NO_CAMPAIGN, name: "No campaign", date: "", count: none });
+  return options;
+}
+
+const KIND_WORD = {
+  webinar: "webinar",
+  "aishl-workshop": "workshop",
+  "podcast-recording": "podcast",
+  launch: "launch",
+  newsletter: "newsletter",
+  "newsletter-standalone": "newsletter",
+  "maven-ll": "lightning lesson",
+  "lightning-lesson": "lightning lesson",
+  "maven-cohort": "cohort",
+  course: "course",
+  "course-deadline": "deadline",
+  "course-module-start": "module start",
+};
+
+/** "1 day before the workshop", "day of the webinar", "2 days after the course". */
+export function leadText(unit, occasion) {
+  const campaign = campaignOf(occasion);
+  if (!campaign?.date || !unit.plannedDate) return "";
+  const lead = dayDiff(campaign.date, unit.plannedDate);
+  const kind = KIND_WORD[campaign.kind] || "event";
+  if (lead === 0) return `day of the ${kind}`;
+  return lead > 0 ? `${plural(lead, "day")} before the ${kind}` : `${plural(-lead, "day")} after the ${kind}`;
+}
+
+/** A short single-line excerpt of what the post says. */
+export function excerpt(unit, max = 160) {
+  if (isShortVideo(unit)) return shortExcerpt(unit, max);
+  const parts = splitSocialBody(unit.body || "");
+  const text = String(parts.linkedin || parts.xPosts?.[0] || unit.body || unit.title || "").replace(/\s*\n+\s*/g, " ").trim();
+  return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
+}

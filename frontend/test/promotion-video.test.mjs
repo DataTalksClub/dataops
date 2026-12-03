@@ -5,7 +5,7 @@ import {
   captionSections, clock, composeCaptions, createPhone, shortExcerpt, videoChecks,
 } from "../src/surfaces/promotion-video-card.js";
 import { createVideoDetail, resetVideoStateForTests, uploadVideo, videoType } from "../src/surfaces/promotion-video.js";
-import { excerpt } from "../src/surfaces/promotion.js";
+import { excerpt } from "../src/surfaces/promotion-queue.js";
 import { platformsFor } from "../src/surfaces/promotion-preview.js";
 
 const BODY = [

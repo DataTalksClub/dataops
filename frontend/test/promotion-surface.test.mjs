@@ -1,16 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
+import { createPromotionSurface } from "../src/surfaces/promotion.js";
 import {
   allGroups,
   campaignOptions,
-  createPromotionSurface,
   goingOutThisWeek,
   leadText,
   promotionReviewCount,
   queueGroups,
   unitStatus,
-} from "../src/surfaces/promotion.js";
+} from "../src/surfaces/promotion-queue.js";
 
 const TODAY = "2026-12-03"; // a Thursday; Sunday is 2026-12-06
 
