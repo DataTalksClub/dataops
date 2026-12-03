@@ -342,6 +342,7 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-unit__copy-link {
+  /* Intake 4d4ba20f mobile-friendly: full-width copy link holds at 390px. */
   grid-column: 1 / -1;
   min-height: var(--dk-size-touch);
 }
