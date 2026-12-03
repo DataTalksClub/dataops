@@ -175,6 +175,8 @@ export interface PromoUnit {
    * owner: approving clears it.
    */
   blockedBy?: string;
+  /** Where the post goes on a channel with several places: Slack channel, email audience, Telegram chat. */
+  target?: string;
   comments?: PromoComment[];
   copiedFrom?: string;
   /** Copy history, oldest first; the last entry is the current body. */
@@ -346,7 +348,12 @@ export interface UnitDraftInput {
   externalUrl?: string;
   notes?: string;
   blockedBy?: string;
+  target?: string;
 }
+
+/** Channels whose posts need a `target` (Slack channel, email audience or list, Telegram chat). */
+export const TARGET_CHANNELS = new Set<string>(['dtc-slack', 'email', 'maven-broadcast', 'dtc-newsletter', 'aishl-newsletter', 'telegram']);
+export const TARGET_MAX = 200;
 
 function additionalOccasions(value: unknown, primary: string): string[] | undefined {
   if (value === undefined) return undefined;
@@ -381,6 +388,7 @@ export function unitInput(body: Dict): UnitDraftInput {
     externalUrl: text(body.externalUrl, 'externalUrl', 2000),
     notes: text(body.notes, 'notes', 5000),
     blockedBy: text(body.blockedBy, 'blockedBy', 300),
+    target: text(body.target, 'target', TARGET_MAX),
   };
 }
 
@@ -445,6 +453,7 @@ export function patchUnit(
   if (body.externalUrl !== undefined) next.externalUrl = text(body.externalUrl, 'externalUrl', 2000);
   if (body.notes !== undefined) next.notes = text(body.notes, 'notes', 5000);
   if (body.blockedBy !== undefined) next.blockedBy = text(body.blockedBy, 'blockedBy', 300);
+  if (body.target !== undefined) next.target = text(body.target, 'target', TARGET_MAX);
 
   const copyChanged = COPY_FIELDS.some((field) => (next[field] || '') !== (unit[field] || ''));
   if (body.origin !== undefined) {
@@ -877,7 +886,7 @@ export function copyInput(unit: PromoUnit, toKey: string, fromDate: string | nul
 }
 
 export interface CoverageGap {
-  code: 'no-posts' | 'late-start' | 'awaiting-approval' | 'withdrawn-but-scheduled';
+  code: 'no-posts' | 'late-start' | 'awaiting-approval' | 'withdrawn-but-scheduled' | 'target-missing';
   severity: 'danger' | 'warning';
   message: string;
   unitIds?: string[];
@@ -936,6 +945,15 @@ export function coverageGaps(
       severity: 'warning',
       message: `${waiting.length} draft${waiting.length === 1 ? '' : 's'} due within ${APPROVAL_WARNING_DAYS} days still await Alexey`,
       unitIds: waiting.map((unit) => unit.id),
+    });
+  }
+  const untargeted = live.filter((unit) => TARGET_CHANNELS.has(unit.channel) && !unit.target && unit.status !== 'published' && unit.plannedDate >= today);
+  if (untargeted.length) {
+    gaps.push({
+      code: 'target-missing',
+      severity: 'warning',
+      message: `${untargeted.length} Slack, email, newsletter or Telegram post${untargeted.length === 1 ? ' does' : 's do'} not say where it goes`,
+      unitIds: untargeted.map((unit) => unit.id),
     });
   }
   return gaps;

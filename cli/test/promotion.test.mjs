@@ -371,3 +371,18 @@ test("promotion restore posts the version number and show lists the versions", a
   assert.deepEqual(calls[2].body, { n: 2, version: 7 });
   await assert.rejects(() => promotion.restore({ _: ["u-1", "x"] }, io), /version number/);
 });
+
+test("promotion create and update send --target, and show prints it", async () => {
+  const calls = fakePortal({
+    "POST /api/promotion/units": ({ body }) => ({ unit: unit({ ...body, version: 1 }) }),
+    "GET /api/promotion/units/u-1": { unit: unit({ channel: "dtc-slack", target: "#course-mediagen" }) },
+    "PATCH /api/promotion/units/u-1": ({ body }) => ({ unit: unit({ ...body }) }),
+  });
+  await promotion.create({ _: [], occasion: "card:c-1", channel: "dtc-slack", title: "Post", date: "2026-12-18", target: "#course-mediagen", json: true }, io);
+  assert.equal(calls[0].body.target, "#course-mediagen");
+  await promotion.update({ _: ["u-1"], target: "AISHL members", version: "3", json: true }, io);
+  assert.deepEqual(calls[1].body, { target: "AISHL members", version: 3 });
+  const printed = [];
+  await promotion.show({ _: ["u-1"] }, { print: (line) => printed.push(line) });
+  assert.match(printed.join("\n"), /#course-mediagen/);
+});

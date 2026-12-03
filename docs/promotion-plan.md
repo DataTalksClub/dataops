@@ -153,6 +153,7 @@ interface PromoUnit {
   taskId?: string;             // linked DataOps Task
   notes?: string;              // working notes for the executor, never part of the approved copy
   blockedBy?: string;          // who or what the unit waits on; keeps it out of the queue, never hides Approve (rule 10)
+  target?: string;             // where it goes: Slack channel "#course-mediagen", email audience "AISHL members", Telegram chat
   copiedFrom?: string;         // unit id this unit was copied from
   versions: {                  // copy history, oldest first; the last is the current body
     n: number;                 // 1, 2, 3, ...
@@ -294,6 +295,12 @@ Coverage is computed on read from the occasions in the window (default: from
 | `late-start` | The earliest non-rejected unit is planned less than 10 days before the occasion date, or after the issue date for the Weekly newsletter | warning, or danger when under 3 days |
 | `awaiting-approval` | A draft is planned within the next 3 days | warning |
 | `withdrawn-but-scheduled` | A `rejected` or `changes-requested` unit still has an unpublished Typefully schedule | danger |
+| `target-missing` | A non-rejected, unpublished unit planned today or later on `dtc-slack`, `email`, `maven-broadcast`, `dtc-newsletter`, `aishl-newsletter` or `telegram` has no `target` (`unitIds` lists them) | warning |
+
+`target` is a free, trimmed string of at most 200 characters, set on create
+or PATCH (`dataops promotion create|update --target TEXT`, `--target=` clears
+it). There is no per-channel vocabulary yet, and nothing guesses a target for
+existing units: they show the gap until someone sets one.
 
 A unit counts toward coverage for its primary occasion and each key in
 `covers`. Overall totals and the queue count it once. The CLI sets the

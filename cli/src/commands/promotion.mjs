@@ -33,10 +33,12 @@ Usage
       Make version n the current copy again, as a new version (approval is withdrawn as for any copy change).
   dataops promotion create --occasion KEY --channel CH --title TITLE --date YYYY-MM-DD [--time HH:MM]
       [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
-      [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--json]
+      [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--target "#course-mediagen"] [--json]
   dataops promotion update <unit-id> [--channel CH] [--title T] [--body TEXT | --body-file PATH] [--date D] [--time HH:MM]
-      [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--version N] [--json]
+      [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--target TEXT] [--version N] [--json]
       --covers replaces the additional occasions. Pass --covers= to clear them.
+      --target says where a Slack, email, newsletter or Telegram post goes: "#course-mediagen", "AISHL members".
+      Without one the plan shows a target-missing gap. Pass --target= to clear it.
   dataops promotion delete <unit-id> [--version N] [--json]
   dataops promotion approve <unit-id> [--note TEXT] [--json]      (owner, signed in personally)
   dataops promotion reject <unit-id> [--note TEXT] [--json]       (owner, signed in personally)
@@ -120,6 +122,7 @@ function unitFields(args) {
   const map = [
     ["occasion", "occasionKey"], ["channel", "channel"], ["title", "title"], ["date", "plannedDate"], ["time", "plannedTime"],
     ["task", "taskId"], ["url", "externalUrl"], ["notes", "notes"], ["blockedBy", "blockedBy"],
+    ["target", "target"],
   ];
   for (const [flag, key] of map) {
     const value = optionalString(args, flag);
@@ -148,6 +151,7 @@ function unitLine(unit) {
     ["planned", `${unit.plannedDate}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`],
     ["status", unit.status],
     ["origin", `${unit.origin?.type || "custom"}${unit.origin?.ref ? ` ${unit.origin.ref}` : ""}`],
+    ["target", unit.target],
     ["blocked by", unit.blockedBy],
     ["typefully", unit.typefully ? [unit.typefully.draftId && `draft ${unit.typefully.draftId}`, unit.typefully.postId && `post ${unit.typefully.postId}`].filter(Boolean).join(", ") : ""],
     ["scheduled at", unit.typefully?.scheduledAt],
@@ -164,6 +168,7 @@ const unitColumns = [
   ["ID", (u) => u.id],
   ["DATE", (u) => u.plannedDate],
   ["CHANNEL", (u) => u.channel],
+  ["TARGET", (u) => u.target || ""],
   ["STATUS", (u) => u.status],
   ["ORIGIN", (u) => u.origin?.type],
   ["OCCASION", (u) => u.occasionKey],

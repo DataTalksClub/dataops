@@ -183,7 +183,7 @@ describe('Promotion plan', () => {
   it('a blocker never hides Approve: clearing it keeps the draft, approving clears it and queues the unit', async () => {
     const held = 'Superseded by the combined AISHL post';
     const blocked = (await unit({
-      channel: 'telegram', title: 'Held back', body: 'Real copy', plannedDate: addDays(today, 2), blockedBy: held,
+      channel: 'telegram', target: 'DTC announcements', title: 'Held back', body: 'Real copy', plannedDate: addDays(today, 2), blockedBy: held,
     })).body.unit as PromoUnit;
     const gapsFor = async (id: string) => {
       const plan = (await call('GET', '/plan')).body;

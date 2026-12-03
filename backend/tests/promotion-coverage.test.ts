@@ -6,7 +6,7 @@ import { TABLE_CARDS, TABLE_TEMPLATES } from '../src/db/tableNames';
 import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
 import { handlePromotionRoutes } from '../src/routes/promotion';
 import {
-  addDays, berlinToday, playbookCoverage, playbookIdFor, type PromoPlaybook, type PromoUnit,
+  addDays, berlinToday, coverageGaps, playbookCoverage, playbookIdFor, type PromoPlaybook, type PromoUnit,
 } from '../src/promotion/model';
 
 const today = berlinToday();
@@ -146,5 +146,38 @@ describe('Promotion playbook coverage and campaigns', () => {
     assert.equal(past.body.campaign.key, 'card:past');
     assert.equal(past.body.campaign.units.length, 1);
     assert.equal((await call('GET', '/campaigns/card%3Anope')).status, 404);
+  });
+
+  it('keeps a target per unit and gaps Slack, email, newsletter and Telegram posts without one', async () => {
+    const created = await call('POST', '/units', {
+      occasionKey: 'card:later', channel: 'dtc-slack', title: 'Slack post', body: 'Hi', plannedDate: addDays(today, 12), target: '  #course-mediagen ',
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.unit.target, '#course-mediagen');
+    assert.equal((await call('POST', '/units', {
+      occasionKey: 'card:later', channel: 'email', title: 'Mail', plannedDate: addDays(today, 12), target: 'x'.repeat(201),
+    })).status, 400);
+    const mail = (await call('POST', '/units', { occasionKey: 'card:later', channel: 'email', title: 'Mail', plannedDate: addDays(today, 12) })).body.unit;
+    let later = (await call('GET', '/plan')).body.occasions.find((item: { key: string }) => item.key === 'card:later');
+    const gap = later.gaps.find((item: { code: string }) => item.code === 'target-missing');
+    assert.equal(gap.severity, 'warning');
+    assert.deepEqual(gap.unitIds, [mail.id]);
+    const patched = await call('PATCH', `/units/${mail.id}`, { version: mail.version, target: 'MediaGen cohort 1 students' });
+    assert.equal(patched.body.unit.target, 'MediaGen cohort 1 students');
+    later = (await call('GET', '/plan')).body.occasions.find((item: { key: string }) => item.key === 'card:later');
+    assert.ok(!later.gaps.some((item: { code: string }) => item.code === 'target-missing'));
+    const cleared = await call('PATCH', `/units/${mail.id}`, { version: patched.body.unit.version, target: '' });
+    assert.equal(cleared.body.unit.target, undefined);
+  });
+
+  it('asks for a target only on channels that need one, and only for posts still to go out', () => {
+    const unit = (id: string, channel: string, fields: Record<string, unknown> = {}) =>
+      ({ id, channel, plannedDate: addDays(today, 5), status: 'draft', blockedBy: 'x', ...fields }) as unknown as PromoUnit;
+    const gaps = coverageGaps({ date: addDays(today, 20), promotion: 'required', leadDays: 0 }, [
+      unit('tg', 'telegram'), unit('news', 'dtc-newsletter'), unit('x', 'alexey-x'), unit('set', 'dtc-slack', { target: '#general' }),
+      unit('gone', 'email', { status: 'rejected' }), unit('sent', 'email', { status: 'published' }),
+      unit('old', 'email', { plannedDate: addDays(today, -1) }),
+    ], today);
+    assert.deepEqual(gaps.find((gap) => gap.code === 'target-missing')?.unitIds, ['tg', 'news']);
   });
 });
