@@ -187,7 +187,7 @@ test("the table renders one compact row per transaction without changing stored 
   assert.match(markup, /Invoice<\/th>/);
   assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€86\.00<\/span>/, "the month totals row closes the table with money out");
   assert.match(markup, /Money in <span class="dk-mono bk-amount--positive">€2,000\.00<\/span>/);
-  assert.match(markup, /Grand total <span class="dk-mono bk-amount--positive">€1,914\.00<\/span>/);
+  assert.match(markup, /Grand total\s+<span class="dk-mono bk-amount--positive">€1,914\.00<\/span>/);
   assert.equal(JSON.stringify(rows), before);
 });
 
@@ -838,7 +838,7 @@ test("the month totals reconcile with the filtered ledger and show net, VAT and 
   assert.match(columnTotals, /title="VAT column total in EUR">€26\.32<\/td>/);
   assert.match(total, /Money in <span class="dk-mono">€0\.00<\/span>/);
   assert.match(total, /Money out <span class="dk-mono bk-amount--negative">€186\.32<\/span>/);
-  assert.match(total, /Grand total <span class="dk-mono bk-amount--negative">-€186\.32<\/span>/);
+  assert.match(total, /Grand total\s+<span class="dk-mono bk-amount--negative">-€186\.32<\/span>/);
   assert.doesNotMatch(markup, /bk-month__head/);
 });
 

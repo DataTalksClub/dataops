@@ -838,7 +838,8 @@ function monthTotalsRowMarkup(group, financeEntriesById, e) {
           <span>Cash incl. VAT</span>
           <span class="bk-month__totals-figure">Money in <span class="dk-mono${amountClass(moneyIn)}">${e(formatAmount(moneyIn, "EUR"))}</span></span>
           <span class="bk-month__totals-figure">Money out <span class="dk-mono${amountClass(-moneyOut)}">${e(formatAmount(moneyOut, "EUR"))}</span></span>
-          <span class="bk-month__totals-figure" title="Money in minus money out">Grand total <span class="dk-mono${amountClass(cashTotal)}">${e(formatAmount(cashTotal, "EUR"))}</span></span>
+          <span class="bk-month__totals-figure" title="Money in minus money out">Grand total
+            <span class="dk-mono${amountClass(cashTotal)}">${e(formatAmount(cashTotal, "EUR"))}</span></span>
           ${group.unconverted ? html`<span>${group.unconverted} without EUR</span>` : ""}
         </span>
       </td>
