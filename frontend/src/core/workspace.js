@@ -37,7 +37,7 @@ export const WORKSPACE_PATH_BY_VIEW = Object.freeze({
   inbox: "/inbox",
   plans: "/plans",
   campaigns: "/campaigns",
-  promotion: "/promotion",
+  promotion: "/content",
   metrics: "/metrics",
 });
 
@@ -115,11 +115,10 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   // one campaign is its own path.
   "/campaigns": { view: "campaigns", tasksSection: "queue", params: ["scope", "page"] },
   "/campaigns/:campaignKey": { view: "campaigns", tasksSection: "queue", params: [] },
-  // Promotion: Schedule as an agenda, ?view=month for Month, and
-  // ?view=review for the approval feed. Not a /promotion/review path: the
-  // backend serves knowledge files under /content/. ?campaign expands a
-  // milestone; ?day&unit scrolls to and expands a post.
-  "/promotion": { view: "promotion", tasksSection: "queue", params: ["view", "campaign", "day", "unit"] },
+  // Content queue: ?post=<unitId> opens a post, ?campaign=<key> filters the
+  // queue. Only the exact /content path: /content/<path> stays the knowledge
+  // files route.
+  "/content": { view: "promotion", tasksSection: "queue", params: ["post", "campaign"] },
   "/processes": {
     view: "docs",
     tasksSection: "queue",

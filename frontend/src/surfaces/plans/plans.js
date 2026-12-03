@@ -211,7 +211,7 @@ function campaignsMarkup(campaigns, today) {
     .map((o) => {
       const posts = postCount(o.counts);
       const drafts = (o.counts?.draft || 0) + (o.counts?.["changes-requested"] || 0);
-      const href = `/promotion?campaign=${encodeURIComponent(o.key)}`;
+      const href = `/content?campaign=${encodeURIComponent(o.key)}`;
       return html`<li class="mkt-work-row">
         <span class="mkt-work-row__date mkt-nowrap">${escapeHtml(shortDate(o.date, today) || "no date")}</span>
         <a class="mkt-link mkt-work-row__title" href="${escapeHtml(href)}" data-mkt-nav>${escapeHtml(o.title || o.key)}</a>

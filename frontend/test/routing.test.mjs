@@ -82,7 +82,7 @@ describe("canonical workspace routing", () => {
       "/metrics",
       "/campaigns",
       "/campaigns/:campaignKey",
-      "/promotion",
+      "/content",
       "/processes",
       "/admin",
       "/users",
@@ -299,9 +299,9 @@ describe("canonical workspace routing", () => {
     assert.equal(workspacePath("tasks", "templates"), "/templates");
     assert.equal(workspacePath("tasks", "recurring"), "/recurring");
     assert.equal(WORKSPACE_PATH_BY_VIEW.plans, "/plans");
-    assert.equal(WORKSPACE_PATH_BY_VIEW.promotion, "/promotion");
+    assert.equal(WORKSPACE_PATH_BY_VIEW.promotion, "/content");
     assert.equal(WORKSPACE_PATH_BY_VIEW.metrics, "/metrics");
-    assert.equal(workspacePath("promotion"), "/promotion");
+    assert.equal(workspacePath("promotion"), "/content");
     assert.equal(WORKSPACE_PATH_BY_VIEW.marketing, undefined);
     assert.equal(WORKSPACE_PATH_BY_VIEW.content, undefined);
     assert.equal(tasksSectionTitle("workflows"), "Cards");
@@ -425,4 +425,16 @@ describe("Card and Task dialogs over any page", () => {
     assert.equal(click("https://elsewhere.example/cards?cardId=card-1"), "");
     assert.equal(click("/tasks?cardId=card-1"), "");
   });
+});
+
+test("/content is the Content queue; /content/<path> stays the knowledge files route", () => {
+  const queue = parseWorkspaceLocation("/content?post=u-1&campaign=card%3A1", browserLocation("/content?post=u-1&campaign=card%3A1"));
+  assert.equal(queue.view, "promotion");
+  assert.equal(queue.params.get("post"), "u-1");
+  assert.equal(queue.params.get("campaign"), "card:1");
+  assert.equal(parseWorkspaceLocation("/content?view=review", browserLocation("/content?view=review")).canonicalUrl, "/content");
+  for (const path of ["/content/operations", "/content/operations/onboarding.md"]) {
+    assert.equal(parseWorkspaceLocation(path, browserLocation(path)).invalid, true, `${path} is not a workspace route`);
+  }
+  assert.equal(parseWorkspaceLocation("/promotion", browserLocation("/promotion")).invalid, true);
 });

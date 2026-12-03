@@ -440,15 +440,12 @@ channel, title, status, typefully draft/post, url).
 
 ## UI
 
-A **Content queue** item in the Marketing sidebar group opens `/content`. The
-page and its URL state are described in `docs/promotion-redesign.md`:
-
-- **Schedule** (`/content`): an agenda of posts by day with campaigns as
-  milestones, or a Month navigator (`?view=month`). Strips point at the review
-  feed and at campaigns with the `no-posts` gap. Only a Channel filter.
-- **Review** (`/content?view=review`): revised drafts, new ready drafts, and
-  the units waiting on Mira. Owners approve, request changes, edit or reject.
-- `?campaign=<key>` expands a campaign; `?day=YYYY-MM-DD&unit=<id>` opens a post.
+A **Content queue** item in the Marketing sidebar group opens `/content`, the
+review desk described in `docs/promotion-redesign.md`: the queue of ready
+drafts beside the post in focus, with versions, diff, in-place editing and
+Approve / Request changes / Edit / Reject. `?post=<id>` opens a post and
+`?campaign=<key>` filters the queue. Campaigns and their plans live at
+`/campaigns`.
 
 ## Follow-ups (Alexey via Mira, 2026-12-02)
 

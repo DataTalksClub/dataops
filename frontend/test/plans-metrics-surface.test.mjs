@@ -50,11 +50,11 @@ describe("plans and metrics navigation and routes", () => {
     assert.deepEqual(navItems, [
       ["/plans", "plans", "Plans"],
       ["/campaigns", "campaigns", "Campaigns"],
-      ["/promotion", "promotion", "Promotion"],
+      ["/content", "promotion", "Content queue"],
       ["/metrics", "metrics", "Metrics"],
     ]);
     assert.match(mktGroup, /id="promotion-nav-count"/);
-    assert.doesNotMatch(html, /href="\/(marketing|content)"/);
+    assert.doesNotMatch(html, /href="\/(marketing|promotion)"/);
   });
 
   test("registers the Plans and Metrics routes and marks both as self-loading", () => {
@@ -82,7 +82,7 @@ describe("plans and metrics navigation and routes", () => {
   });
 
   test("the old Marketing and Promotion addresses are gone, not redirected", () => {
-    for (const path of ["/marketing", "/marketing/plans/a", "/marketing/review", "/marketing/metrics", "/content"]) {
+    for (const path of ["/marketing", "/marketing/plans/a", "/marketing/review", "/marketing/metrics", "/promotion"]) {
       assert.equal(parseWorkspaceLocation(path).invalid, true, path);
     }
   });
@@ -236,7 +236,7 @@ describe("plans and metrics API contract and rendering", () => {
     assert.match(markup, /href="\/metrics"[^>]*>Metrics →/);
     // Articles stay off the page until blog planning ships; no placeholder.
     assert.doesNotMatch(markup, /Articles/);
-    assert.match(markup, /href="\/promotion\?campaign=standalone%3Alaunch"/);
+    assert.match(markup, /href="\/content\?campaign=standalone%3Alaunch"/);
     assert.match(markup, /12 posts · 2 draft/);
     assert.match(markup, /<h2 id="mkt-tasks-heading"[^>]*>Tasks<\/h2>/);
     assert.match(markup, /href="\/tasks\?taskId=task-1"/);
