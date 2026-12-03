@@ -155,6 +155,13 @@ interface PromoUnit {
   blockedBy?: string;          // who or what the unit waits on; keeps it out of the queue, never hides Approve (rule 10)
   target?: string;             // where it goes: Slack channel "#course-mediagen", email audience "AISHL members", Telegram chat
   copiedFrom?: string;         // unit id this unit was copied from
+  media?: {                    // alexey-shorts: the video, in the task-files bucket under promotion-media/<unitId>/
+    key: string; name: string; contentType: string; size: number;
+    durationSec?: number; width?: number; height?: number;
+    posterKey?: string;        // a poster frame the browser captured
+    uploadedAt: string; uploadedBy: string;
+  };
+  publishedUrls?: { tiktok?: string; instagram?: string; youtube?: string };  // alexey-shorts, posted by hand
   versions: {                  // copy history, oldest first; the last is the current body
     n: number;                 // 1, 2, 3, ...
     kind: 'draft' | 'rewrite' | 'edit' | 'restore';
@@ -194,6 +201,7 @@ typos cannot create phantom channels:
 | `telegram` | Telegram announcements | no |
 | `dtc-slack` | DataTalks.Club Slack | no |
 | `youtube-community` | YouTube Community post | no |
+| `alexey-shorts` | One vertical video for TikTok, Instagram Reels and YouTube Shorts, posted by hand (see [Short videos](#short-videos)) | no |
 | `other` | Anything else, described in the title | no |
 
 ### Playbook record (`SK = PLAYBOOK#<id>`)
@@ -381,11 +389,55 @@ writes). Approve, reject and request changes also need an owner (rule 3).
 | `POST /api/promotion/units/{id}/reject` | Owner: reject (`{version, note?}`) |
 | `POST /api/promotion/units/{id}/request-changes` | Owner: request changes (`{version, body}` → `{unit}`) |
 | `POST /api/promotion/units/{id}/sync` | Record Typefully ids and status (`{typefully, status?, externalUrl?}`) |
+| `POST /api/promotion/units/{id}/media/upload-url` | `alexey-shorts`: `{name, contentType, size, kind?: 'video' \| 'poster'}` → `{url, key, headers, expiresIn}`, a presigned S3 PUT (send `headers` as given) |
+| `PUT /api/promotion/units/{id}/media` | `alexey-shorts`: attach the uploaded video `{key, name, contentType, size?, durationSec?, width?, height?, posterKey?, version?}` → `{unit}` |
+| `GET /api/promotion/units/{id}/media` | `alexey-shorts`: `{media, url, downloadUrl, posterUrl?, expiresIn}`, signed playback and download links |
+| `POST /api/promotion/units/{id}/published` | `alexey-shorts`: `{platform: 'tiktok' \| 'instagram' \| 'youtube', url, version?}` records a post made by hand (`url: ''` clears it) |
 | `POST /api/promotion/units/copy` | Copy units to another occasion |
 | `POST /api/promotion/import` | Bulk-create occasions and units, including Typefully schedule timestamps. `dryRun` returns a row-by-row preview |
 | `GET/PUT/DELETE /api/promotion/playbooks[/{id}]` | Manage playbooks |
 | `POST /api/promotion/typefully/sync` | Owner: link every clear draft-to-unit match in sets 188312 and 182343, return quick picks for the rest (`{dryRun?, socialSetIds?}`) |
 | `POST /api/promotion/typefully/link` | Owner: link one Typefully draft to one unit (`{unitId, draftId, socialSetId?, version?}`) |
+
+### Short videos
+
+An `alexey-shorts` unit is one vertical video posted to TikTok, Instagram
+Reels and YouTube Shorts. Its body holds one caption section per platform,
+each under a heading line, as Mira writes LinkedIn and X:
+
+```
+TikTok
+How I review a week of posts in 30 seconds #buildinpublic
+
+Instagram
+Reviewing a week of posts in 30 seconds.
+
+YouTube
+Title: Reviewing a week of posts in 30 seconds
+The whole review flow, start to finish.
+```
+
+The YouTube section's `Title:` line is the Shorts title (100 characters at
+most). The caption limits are TikTok 2,200, Instagram 2,200, YouTube
+description 5,000.
+
+The video never passes through the Lambda (its payload limit is ~6 MB):
+`media/upload-url` signs a PUT straight to the task-files bucket for an
+mp4, mov or webm up to 1 GB (or a jpeg/png/webp poster up to 5 MB), the
+client PUTs the file, and `PUT media` attaches it after reading the object's
+size back from S3, so a unit never points at an upload that did not happen.
+The browser captures the duration, the dimensions and a poster frame first;
+the CLI (`dataops promotion attach-video <unit> <file>`) uploads the video
+alone. An owner can approve a short only once it has a video, and attaching a
+different video withdraws an approval.
+
+These platforms have no posting integration yet, so publishing is manual: the
+Content queue offers the video download and each caption to copy, and
+`published` records each platform's link in `publishedUrls`. The unit is
+`published` once all three links are in; clearing one takes it back.
+
+Coverage treats `alexey-shorts` as its own channel family; no playbook asks
+for it yet.
 
 ### Typefully sync
 

@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { FileRecord } from './types';
 
@@ -313,4 +313,76 @@ export async function createDealAttachmentDownloadAuthorization(
     throw new FileStorageError('File storage provider is unavailable', 409, 'file_storage_unavailable');
   }
   return { url: localDealAttachmentDownloadUrl(dealId, attachment.id), expiresIn: DOWNLOAD_URL_SECONDS };
+}
+
+// ── Promotion media (short videos and their poster frames) ─────────────────
+// Videos run to ~1 GB, far over the Lambda payload limit, so the browser and
+// the CLI PUT them straight to S3 with a presigned URL; the Lambda only signs
+// and later reads the object's size back. S3 only: there is no local-dev
+// storage for media.
+
+export const MEDIA_UPLOAD_URL_SECONDS = 3600;
+export const MEDIA_PLAYBACK_URL_SECONDS = 3600;
+
+type MediaSigner = (
+  client: Pick<S3Client, 'send'>,
+  command: GetObjectCommand | PutObjectCommand,
+  options: { expiresIn: number },
+) => Promise<string>;
+let signMediaUrl: MediaSigner = getSignedUrl as unknown as MediaSigner;
+export function setMediaSignerForTests(value?: MediaSigner): void { signMediaUrl = value ?? (getSignedUrl as unknown as MediaSigner); }
+
+function mediaKey(key: string): string {
+  if (!key.startsWith('promotion-media/') || key.split('/').some(part => !part || part === '.' || part === '..')) {
+    throw new FileStorageError('Object does not belong to promotion media storage', 409, 'file_storage_mismatch');
+  }
+  return key;
+}
+
+export interface MediaUploadAuthorization {
+  url: string;
+  key: string;
+  /** Headers the PUT must send exactly as given: they are part of the signature. */
+  headers: Record<string, string>;
+  expiresIn: number;
+}
+
+/** A presigned PUT for one new, immutable media object of a promo unit. */
+export async function createMediaUpload(unitId: string, filename: string, contentType: string, size: number): Promise<MediaUploadAuthorization> {
+  validateFilename(filename);
+  const key = mediaKey(`promotion-media/${encodeURIComponent(unitId)}/${randomUUID()}/${encodeURIComponent(filename)}`);
+  const url = await signMediaUrl(client(), new PutObjectCommand({
+    Bucket: bucket(),
+    Key: key,
+    ContentType: contentType,
+    ContentLength: size,
+  }), { expiresIn: MEDIA_UPLOAD_URL_SECONDS });
+  return { url, key, headers: { 'content-type': contentType }, expiresIn: MEDIA_UPLOAD_URL_SECONDS };
+}
+
+/** The stored object's size and type, or null when nothing was uploaded under `key`. */
+export async function headMedia(key: string): Promise<{ size: number; contentType?: string } | null> {
+  try {
+    const result = await client().send(new HeadObjectCommand({ Bucket: bucket(), Key: mediaKey(key) }));
+    return { size: Number(result.ContentLength || 0), ...(result.ContentType ? { contentType: result.ContentType } : {}) };
+  } catch (error) {
+    const name = (error as { name?: string }).name;
+    const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+    if (name === 'NotFound' || name === 'NoSuchKey' || status === 404) return null;
+    throw error;
+  }
+}
+
+/** A presigned GET: inline for playback, or as an attachment named `download`. */
+export async function mediaUrl(key: string, { contentType, download }: { contentType?: string; download?: string } = {}): Promise<string> {
+  return signMediaUrl(client(), new GetObjectCommand({
+    Bucket: bucket(),
+    Key: mediaKey(key),
+    ...(contentType ? { ResponseContentType: contentType } : {}),
+    ...(download ? { ResponseContentDisposition: contentDispositionFor(download) } : {}),
+  }), { expiresIn: MEDIA_PLAYBACK_URL_SECONDS });
+}
+
+export async function removeMedia(key: string): Promise<void> {
+  await client().send(new DeleteObjectCommand({ Bucket: bucket(), Key: mediaKey(key) }));
 }

@@ -21,7 +21,11 @@
  *   POST   /api/promotion/units/{id}/request-changes owner only {version, body}
  *   POST   /api/promotion/units/{id}/sync        {version?, typefully?, status?, externalUrl?}
  *   POST   /api/promotion/units/{id}/slop-score  {version?, score, threshold?, pass?, band?, hardTells?, softTells?, flaggedPhrases?, textHash?}
- *   POST   /api/promotion/units/copy             {unitIds? | fromOccasion, toOccasion}
+ *   POST   /api/promotion/units/{id}/media/upload-url {name, contentType, size, kind?: video|poster}: presigned S3 PUT {url, key, headers}
+ *   PUT    /api/promotion/units/{id}/media      {key, name, contentType, size?, durationSec?, width?, height?, posterKey?, version?}
+ *   GET    /api/promotion/units/{id}/media      signed playback, download and poster URLs
+ *   POST   /api/promotion/units/{id}/published  {platform: tiktok|instagram|youtube, url, version?}: a short posted by hand
+ *   POST   /api/promotion/units/copy           {unitIds? | fromOccasion, toOccasion}
  *   POST   /api/promotion/sync                   {records: [{unitId | typefully.draftId, ...}]}
  *   POST   /api/promotion/import                 {occasions, units, dryRun?}
  *   POST   /api/promotion/typefully/retro-link   owner only {dryRun?, socialSetIds?}
@@ -34,6 +38,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getTask } from '../db/tasks';
+import { FileStorageError, MEDIA_PLAYBACK_URL_SECONDS, createMediaUpload, headMedia, mediaUrl } from '../storage';
 import { headerValue } from '../httpHeaders';
 import { noStoreJson as json, parseJsonEvent as parseBody } from '../http';
 import { resolveInteractiveActor, type VerifiedActor } from '../identity/actor';
@@ -44,10 +49,14 @@ import {
   PromotionError,
   addComment,
   approveUnit,
+  attachMedia,
   copyInput,
   copyTextHash,
   importedUnit,
+  isMediaKeyFor,
   isOccasionKey,
+  markShortPublished,
+  mediaUploadInput,
   newUnit,
   occasionInput,
   patchUnit,
@@ -467,6 +476,67 @@ async function saveEdit(
   return json(200, { unit: next });
 }
 
+/**
+ * A short's video. The file never passes through the Lambda: upload-url
+ * signs a PUT straight to the bucket, PUT media attaches what landed there
+ * (its size read back from S3), GET media signs playback and download URLs.
+ * `published` records one platform's manual post.
+ */
+async function mediaRoute(
+  id: string,
+  action: string,
+  method: string,
+  client: DynamoDBDocumentClient,
+  actor: VerifiedActor,
+  now: string,
+  body: () => Dict,
+): Promise<LambdaResponse> {
+  try {
+    if (action === 'media/upload-url' && method === 'POST') {
+      const unit = await requireUnit(client, id);
+      const input = mediaUploadInput(unit, body());
+      return json(200, await createMediaUpload(unit.id, input.name, input.contentType, input.size));
+    }
+    if (action === 'media' && method === 'PUT') {
+      const payload = body();
+      const unit = await requireUnit(client, id, payload.version);
+      if (!isMediaKeyFor(unit.id, payload.key)) {
+        throw new PromotionError(400, 'invalid_media_key', 'key must be an upload key issued for this unit');
+      }
+      const stored = await headMedia(payload.key);
+      if (!stored) throw new PromotionError(409, 'upload_missing', 'Nothing was uploaded under this key; upload the file first');
+      if (payload.posterKey && isMediaKeyFor(unit.id, payload.posterKey) && !(await headMedia(payload.posterKey))) {
+        throw new PromotionError(409, 'upload_missing', 'The poster frame was not uploaded; upload it first');
+      }
+      const next = attachMedia(unit, payload, stored, actor, now);
+      await putUnit(client, next);
+      return json(200, { unit: next });
+    }
+    if (action === 'media' && method === 'GET') {
+      const unit = await requireUnit(client, id);
+      const media = unit.media;
+      if (!media) throw notFound(`The video of promo unit ${id}`);
+      const [url, downloadUrl, posterUrl] = await Promise.all([
+        mediaUrl(media.key, { contentType: media.contentType }),
+        mediaUrl(media.key, { contentType: media.contentType, download: media.name }),
+        media.posterKey ? mediaUrl(media.posterKey) : Promise.resolve(undefined),
+      ]);
+      return json(200, { media, url, downloadUrl, ...(posterUrl ? { posterUrl } : {}), expiresIn: MEDIA_PLAYBACK_URL_SECONDS });
+    }
+    if (action === 'published' && method === 'POST') {
+      const payload = body();
+      const unit = await requireUnit(client, id, payload.version);
+      const next = markShortPublished(unit, payload, actor, now);
+      await putUnit(client, next);
+      return json(200, { unit: next });
+    }
+    return json(405, { error: 'Method not allowed' });
+  } catch (error) {
+    if (error instanceof FileStorageError) return json(error.statusCode, { error: error.message, code: error.code });
+    throw error;
+  }
+}
+
 export async function handlePromotionRoutes(
   reqPath: string,
   method: string,
@@ -759,6 +829,8 @@ async function route(
     }
     return json(results.every((result) => result.ok) ? 200 : 207, { results });
   }
+  const mediaMatch = /^\/units\/([^/]+)\/(media|media\/upload-url|published)$/.exec(rest);
+  if (mediaMatch) return mediaRoute(decodeURIComponent(mediaMatch[1]), mediaMatch[2], method, client, actor, now, body);
   const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/sync|\/comments|\/slop-score|\/restore)?$/.exec(rest);
   if (unitMatch) {
     const id = decodeURIComponent(unitMatch[1]);

@@ -27,8 +27,27 @@ export const PROMO_CHANNELS = [
   { id: 'telegram', label: 'Telegram', typefully: false },
   { id: 'dtc-slack', label: 'DTC Slack', typefully: false },
   { id: 'youtube-community', label: 'YouTube Community', typefully: false },
+  { id: 'alexey-shorts', label: "Alexey's short video: TikTok + Instagram + YouTube Shorts", typefully: false },
   { id: 'other', label: 'Other', typefully: false },
 ] as const;
+
+/**
+ * One vertical video posted to TikTok, Instagram Reels and YouTube Shorts.
+ * The body carries a caption section per platform ("TikTok", "Instagram",
+ * "YouTube"), the way a Typefully set carries "LinkedIn" and "X". Nothing
+ * posts these automatically yet: each platform is published by hand and its
+ * URL recorded in `publishedUrls`.
+ */
+export const SHORTS_CHANNEL = 'alexey-shorts';
+export const SHORT_PLATFORMS = ['tiktok', 'instagram', 'youtube'] as const;
+export type ShortPlatform = (typeof SHORT_PLATFORMS)[number];
+export const VIDEO_CONTENT_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'] as const;
+export const POSTER_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+/** About 1 GB: a few minutes of phone video. */
+export const MAX_VIDEO_BYTES = 1024 ** 3;
+export const MAX_POSTER_BYTES = 5 * 1024 * 1024;
+/** Prefix of every promo-unit media object in the task-files bucket. */
+export const MEDIA_PREFIX = 'promotion-media/';
 
 export type PromoChannel = (typeof PROMO_CHANNELS)[number]['id'];
 const CHANNEL_IDS = new Set<string>(PROMO_CHANNELS.map((channel) => channel.id));
@@ -148,6 +167,21 @@ export interface PromoUnitVersion {
   from?: number;
 }
 
+/** The video of a short-video unit, stored in the task-files bucket under MEDIA_PREFIX. */
+export interface PromoMedia {
+  key: string;
+  name: string;
+  contentType: string;
+  size: number;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  /** A poster frame the browser captured from the video. */
+  posterKey?: string;
+  uploadedAt: string;
+  uploadedBy: string;
+}
+
 export interface PromoUnit {
   id: string;
   occasionKey: string;
@@ -177,6 +211,10 @@ export interface PromoUnit {
   blockedBy?: string;
   /** Where the post goes on a channel with several places: Slack channel, email audience, Telegram chat. */
   target?: string;
+  /** The video of an `alexey-shorts` unit. */
+  media?: PromoMedia;
+  /** Where each platform of an `alexey-shorts` unit was published by hand. */
+  publishedUrls?: Partial<Record<ShortPlatform, string>>;
   comments?: PromoComment[];
   copiedFrom?: string;
   /** Copy history, oldest first; the last entry is the current body. */
@@ -614,6 +652,9 @@ export function approveUnit(unit: PromoUnit, actor: Actor, now: string, note?: s
       `This unit is ${unit.status}; only a draft, changes-requested or rejected unit can be approved`,
     );
   }
+  if (unit.channel === SHORTS_CHANNEL && !unit.media) {
+    throw new PromotionError(409, 'video_missing', 'Attach the video before approving a short');
+  }
   // The owner's approval is the decision that nothing holds this unit back:
   // a blocker left on it is stale from this moment. Keeping it would park the
   // unit approved-but-blocked, out of the queue and out of Typefully.
@@ -751,6 +792,144 @@ export function retroLinkUnit(
     syncedAt: now,
   });
   return touch({ ...unit, typefully }, actor, now);
+}
+
+// ── Short videos ───────────────────────────────────────────────
+
+function requireShort(unit: PromoUnit): void {
+  if (unit.channel !== SHORTS_CHANNEL) {
+    throw new PromotionError(409, 'not_video_channel', `Only ${SHORTS_CHANNEL} units carry a video; this one is ${unit.channel}`);
+  }
+}
+
+export interface MediaUploadInput {
+  kind: 'video' | 'poster';
+  name: string;
+  contentType: string;
+  size: number;
+}
+
+function fileName(value: unknown): string {
+  const name = text(value, 'name', 255);
+  if (!name || /[\x00-\x1f\x7f/\\]/.test(name) || name === '.' || name === '..') {
+    throw bad('name must be a plain file name', 'invalid_filename');
+  }
+  return name;
+}
+
+function byteSize(value: unknown, max: number, what: string): number {
+  const size = Number(value);
+  if (!Number.isSafeInteger(size) || size < 1) throw bad('size must be the file size in bytes', 'invalid_size');
+  if (size > max) {
+    throw new PromotionError(413, 'file_too_large', `The ${what} is ${(size / 1024 ** 2).toFixed(0)} MB; the limit is ${(max / 1024 ** 2).toFixed(0)} MB`);
+  }
+  return size;
+}
+
+/** What may be uploaded to a short: an mp4/mov/webm video up to ~1 GB, or a poster image. */
+export function mediaUploadInput(unit: PromoUnit, body: Dict): MediaUploadInput {
+  requireShort(unit);
+  const kind = body.kind === undefined ? 'video' : body.kind;
+  if (kind !== 'video' && kind !== 'poster') throw bad('kind must be video or poster');
+  const contentType = String(body.contentType || '').toLowerCase().split(';')[0].trim();
+  const allowed: readonly string[] = kind === 'video' ? VIDEO_CONTENT_TYPES : POSTER_CONTENT_TYPES;
+  if (!allowed.includes(contentType)) {
+    throw bad(`contentType must be one of: ${allowed.join(', ')}`, kind === 'video' ? 'unsupported_video' : 'unsupported_image');
+  }
+  return {
+    kind,
+    name: fileName(body.name),
+    contentType,
+    size: byteSize(body.size, kind === 'video' ? MAX_VIDEO_BYTES : MAX_POSTER_BYTES, kind),
+  };
+}
+
+/** Whether `key` names an object uploaded for unit `unitId`. */
+export function isMediaKeyFor(unitId: string, key: unknown): key is string {
+  return typeof key === 'string' && key.length <= 1024 &&
+    key.startsWith(`${MEDIA_PREFIX}${encodeURIComponent(unitId)}/`) &&
+    key.split('/').every((part) => part && part !== '.' && part !== '..');
+}
+
+function optionalNumber(value: unknown, field: string, max: number, integer: boolean): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0 || number > max || (integer && !Number.isInteger(number))) {
+    throw bad(`${field} must be a positive ${integer ? 'whole number' : 'number'} up to ${max}`);
+  }
+  return integer ? number : Math.round(number * 100) / 100;
+}
+
+/**
+ * Attach an uploaded video (and its poster frame). `stored` is what the
+ * bucket holds under the key, read back by the caller, so the unit never
+ * points at an upload that did not happen. A new video withdraws an
+ * approval: Alexey approved the video he saw.
+ */
+export function attachMedia(
+  unit: PromoUnit,
+  body: Dict,
+  stored: { size: number; contentType?: string },
+  actor: Actor,
+  now: string,
+): PromoUnit {
+  requireShort(unit);
+  if (!isMediaKeyFor(unit.id, body.key)) throw bad('key must be an upload key issued for this unit', 'invalid_media_key');
+  const input = mediaUploadInput(unit, { ...body, kind: 'video', size: stored.size });
+  if (body.size !== undefined && Number(body.size) !== stored.size) {
+    throw new PromotionError(409, 'upload_incomplete', `The upload holds ${stored.size} bytes, not ${body.size}; upload the file again`);
+  }
+  if (body.posterKey !== undefined && body.posterKey !== null && !isMediaKeyFor(unit.id, body.posterKey)) {
+    throw bad('posterKey must be an upload key issued for this unit', 'invalid_media_key');
+  }
+  const media: PromoMedia = strip({
+    key: body.key,
+    name: input.name,
+    contentType: input.contentType,
+    size: stored.size,
+    durationSec: optionalNumber(body.durationSec, 'durationSec', 24 * 3600, false),
+    width: optionalNumber(body.width, 'width', 16384, true),
+    height: optionalNumber(body.height, 'height', 16384, true),
+    posterKey: typeof body.posterKey === 'string' ? body.posterKey : undefined,
+    uploadedAt: now,
+    uploadedBy: actor.id || 'system',
+  });
+  const next: PromoUnit = { ...unit, media };
+  if (unit.media?.key !== media.key && (unit.status === 'approved' || unit.status === 'scheduled')) {
+    next.status = 'draft';
+    delete next.approval;
+  }
+  return touch(next, actor, now);
+}
+
+function publishedUrl(value: unknown): string | undefined {
+  const url = text(value, 'url', 2000);
+  if (url && !/^https?:\/\/\S+$/i.test(url)) throw bad('url must be an http(s) link to the published post', 'invalid_url');
+  return url;
+}
+
+/**
+ * Record (or clear, with an empty url) where one platform of a short went
+ * out. The unit is published once every platform has its link; publishing
+ * is a fact, recorded even without approval and flagged like a sync.
+ */
+export function markShortPublished(unit: PromoUnit, body: Dict, actor: Actor, now: string): PromoUnit {
+  requireShort(unit);
+  const platform = body.platform as ShortPlatform;
+  if (!SHORT_PLATFORMS.includes(platform)) throw bad(`platform must be one of: ${SHORT_PLATFORMS.join(', ')}`, 'invalid_platform');
+  if (unit.status === 'rejected') throw new PromotionError(409, 'unit_rejected', 'A rejected short cannot be marked published');
+  const url = publishedUrl(body.url);
+  const urls = strip({ ...(unit.publishedUrls || {}), [platform]: url });
+  const next: PromoUnit = { ...unit, publishedUrls: Object.keys(urls).length ? urls : undefined };
+  const all = SHORT_PLATFORMS.every((name) => urls[name]);
+  if (all && unit.status !== 'published') {
+    if (!isApproved(unit)) next.publishedWithoutApproval = true;
+    next.status = 'published';
+  } else if (!all && unit.status === 'published') {
+    next.status = unit.approval ? 'approved' : 'draft';
+    delete next.publishedWithoutApproval;
+  }
+  return touch(next, actor, now);
 }
 
 /** An imported unit keeps the status the inventory gives it, honestly marked. */
