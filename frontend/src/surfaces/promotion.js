@@ -712,7 +712,7 @@ export function createPromotionSurface(context) {
     } else if (mail) marks.append(el(documentRef, "span", "promo-queue__mailkind", mail));
     else for (const [kind] of platforms) marks.append(platformLogo(documentRef, kind, { small: true }));
     const camp = campaignOf(occasion);
-    meta.append(marks, el(documentRef, "span", "dk-mono", `${shortDate(unit.plannedDate).replace(/ \w+$/, "")}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`));
+    meta.append(marks, el(documentRef, "span", "dk-mono", `${shortDate(unit.plannedDate)}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`));
     const today = plan?.window?.today;
     const late = today && unit.plannedDate && unit.status !== "published" ? dayDiff(today, unit.plannedDate) : 0;
     if (late > 0) {

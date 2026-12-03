@@ -181,6 +181,8 @@ test("the page header, the campaign groups and the detail head", async () => {
   assert.match(queued(root)[1].querySelector(".promo-queue__status").textContent, /Rewritten/);
   assert.deepEqual(root.querySelectorAll(".promo-queue__section"), []);
   assert.deepEqual(queued(root).map((n) => n.dataset.id), ["soon", "revised", "later", "week"]);
+  // Row dates carry the month.
+  assert.equal(queued(root)[0].querySelector(".promo-queue__meta .dk-mono").textContent, "Fri 4 Dec 09:00");
   assert.equal(selected(root), "soon");
   assert.equal(root.querySelector(".promo-queue__title").textContent, "Prompt Injection");
   assert.match(root.querySelector(".promo-queue__ctx").textContent, /Fri 4 Dec, 09:00/);
