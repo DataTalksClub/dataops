@@ -220,20 +220,19 @@
   min-width: 0;
 }
 
-/* Narrow: time, icon, status on line one; copy on line two; campaign on
-   line three. The channel label folds into the icon. */
+/* Narrow: time, channel and status stay together above the copy. */
 @container promo-agenda (max-width: 720px) {
   .promo-row__line {
-    grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
     grid-template-areas:
-      "caret time icon . status"
-      ". copy copy copy copy"
-      ". campaign campaign campaign campaign";
+      "caret time channel status"
+      ". copy copy copy"
+      ". campaign campaign campaign";
     row-gap: var(--dk-space-1);
     column-gap: var(--dk-space-2);
   }
 
-  .promo-row__channel {
+  .promo-row__icon {
     display: none;
   }
 

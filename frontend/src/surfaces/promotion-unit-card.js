@@ -135,6 +135,17 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
   const linkTo = (href, text, external = false) => createLink(documentRef, href, text, external);
   const isOwner = Boolean(viewer?.owner);
 
+  function approvalLabel(unit, saving = false) {
+    const link = unit.typefully;
+    const external = link?.managedDraftId !== link?.draftId
+      || (!link?.managedDraftId && (link?.scheduledAt || link?.postId || link?.publishedAt));
+    const syncs = channels.some((channel) => channel.id === unit.channel && channel.typefully)
+      && !external && hasUnitCopy(unit);
+    if (!syncs) return saving ? "Save and approve" : "Approve";
+    if (unit.plannedTime) return saving ? "Save and schedule in Typefully" : "Approve and schedule in Typefully";
+    return saving ? "Save and create a Typefully draft" : "Approve and create a Typefully draft";
+  }
+
   function button(text, className = "dk-button dk-button--secondary dk-button--sm") {
     const node = el(documentRef, "button", className, text);
     node.type = "button";
@@ -419,7 +430,7 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     const actionBar = el(documentRef, "div", "promo-unit__actions");
     const inlineFormOpen = FORM_KEYS.some((key) => state[key] === unit.id);
     if (isOwner && !unit.blockedBy && APPROVABLE.includes(unit.status)) {
-      const ok = button("Approve", `dk-button ${inlineFormOpen ? "dk-button--secondary" : "dk-button--primary"} dk-button--sm promo-unit__approve`);
+      const ok = button(approvalLabel(unit), `dk-button ${inlineFormOpen ? "dk-button--secondary" : "dk-button--primary"} dk-button--sm promo-unit__approve`);
       ok.addEventListener("click", () => actions.approve(unit));
       actionBar.append(ok);
     }
@@ -510,7 +521,10 @@ export function createUnitCardRenderer({ documentRef, plan, viewer, actions, sta
     const formActions = el(documentRef, "div", "dk-cluster");
     const canApprove = isOwner && !unit.blockedBy && APPROVABLE.includes(unit.status);
     if (canApprove) {
-      const saveApproveBtn = button("Save and approve", "dk-button dk-button--primary dk-button--sm promo-unit__save-approve");
+      const saveApproveBtn = button(approvalLabel(unit, true), "dk-button dk-button--primary dk-button--sm promo-unit__save-approve");
+      bodyArea.addEventListener("input", () => {
+        saveApproveBtn.textContent = approvalLabel({ ...unit, body: bodyArea.value }, true);
+      });
       saveApproveBtn.addEventListener("click", () => {
         void actions.saveAndApprove(unit, titleInput.value.trim(), bodyArea.value);
       });
