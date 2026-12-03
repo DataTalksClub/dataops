@@ -52,6 +52,10 @@ Usage
   dataops promotion reject <unit-id> [--note TEXT] [--json]       (owner, signed in personally)
   dataops promotion request-changes <unit-id> --body TEXT [--json] (owner, signed in personally)
       Sends the unit back for new copy: status changes-requested, approval withdrawn.
+  dataops promotion reopen <unit-id> [--version N] [--json]                (owner, signed in personally)
+      Move an approved, rejected or changes-requested unit back to draft for review. The approval or rejection
+      is cleared; an open change request stays on record, marked withdrawn. A post Typefully already queued is
+      unscheduled only when DataOps manages its draft; otherwise remove the schedule in Typefully first.
   dataops promotion requests [--json]
       Open change requests, oldest first, with the request and the current copy. Mira's to-do list.
   dataops promotion revise <unit-id> --body-file PATH [--title T] [--note TEXT] [--json]
@@ -169,7 +173,7 @@ function unitLine(unit) {
     ["typefully", unit.typefully ? [unit.typefully.draftId && `draft ${unit.typefully.draftId}`, unit.typefully.postId && `post ${unit.typefully.postId}`].filter(Boolean).join(", ") : ""],
     ["scheduled at", unit.typefully?.scheduledAt],
     ["rejection", unit.rejection?.note],
-    ["change request", unit.changeRequest ? `${unit.changeRequest.body} (${unit.changeRequest.by}, ${unit.changeRequest.at}${unit.changeRequest.revisedAt ? `; revised ${unit.changeRequest.revisedAt}` : ""})` : ""],
+    ["change request", unit.changeRequest ? `${unit.changeRequest.body} (${unit.changeRequest.by}, ${unit.changeRequest.at}${unit.changeRequest.revisedAt ? `; revised ${unit.changeRequest.revisedAt}` : ""}${unit.changeRequest.withdrawnAt ? `; withdrawn ${unit.changeRequest.withdrawnAt}` : ""})` : ""],
     ["notes", unit.notes],
     ["slop score", unit.slopScore ? `${unit.slopScore.score.toFixed(3)} (${unit.slopScore.pass ? "pass" : "fail"}${unit.slopScore.band ? `, ${unit.slopScore.band}` : ""}${unit.slopScore.stale ? ", stale" : ""}; scored ${unit.slopScore.scoredAt}${unit.slopScore.flaggedPhrases?.length ? `; flagged: ${unit.slopScore.flaggedPhrases.join(", ")}` : ""})` : ""],
     ["body", unit.body],
@@ -416,6 +420,14 @@ export async function requestChangesCommand(args, io) {
   if (!body) throw new UsageError("--body TEXT is required: say what should change.");
   const api = apiFor(args);
   const result = await api.post(`/api/promotion/units/${enc(id)}/request-changes`, { version: await currentVersion(api, id, args), body });
+  if (!args.json) fields(io, unitLine(result.unit));
+  return result;
+}
+
+export async function reopen(args, io) {
+  const id = positional(args, 0, "dataops promotion reopen <unit-id>");
+  const api = apiFor(args);
+  const result = await api.post(`/api/promotion/units/${enc(id)}/reopen`, { version: await currentVersion(api, id, args) });
   if (!args.json) fields(io, unitLine(result.unit));
   return result;
 }
@@ -1066,6 +1078,7 @@ export const commands = {
   approve: decide("approve"),
   reject: decide("reject"),
   "request-changes": requestChangesCommand,
+  reopen,
   requests,
   revise,
   comment,

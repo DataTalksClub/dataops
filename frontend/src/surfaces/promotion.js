@@ -15,7 +15,9 @@
 //
 // Approve, Request changes, Reject and Save and approve go to the server at
 // once and move on to the next post; a toast appears only when a call fails.
-// "Back" (Z) reopens the post acted on last, as a stack.
+// "Back" (Z) reopens the post acted on last, as a stack. "Move back to review"
+// (approved, rejected, changes-requested) puts a decided post back into the
+// queue as a draft and keeps it in focus.
 //
 // URL state: ?post=<unitId> opens that post (the Campaigns page links here,
 // any status), ?campaign=<occasionKey> (or "none") filters the queue.
@@ -419,6 +421,11 @@ export function createPromotionSurface(context) {
       const fresh = planUnits(plan).find(({ unit: item }) => item.id === unit.id)?.unit || { ...unit, version: saved?.version ?? unit.version + 1 };
       actions.approve(fresh);
     },
+    // Move back to review: the post stays in focus and rejoins the queue as a draft.
+    reopen: (unit) => now(unit, {
+      verb: "move back to review",
+      run: () => post(unitPath(unit, "/reopen"), { version: unit.version }),
+    }),
     restore: (unit, n) => now(unit, {
       verb: "restore",
       run: async () => {

@@ -60,9 +60,24 @@ test("a blocked draft says why, keeps Approve for the owner and offers Clear blo
   assert.ok(calls.some((call) => call[0] === "clearBlocker"));
 });
 
-test("an approved post offers Request changes and Edit, not Approve or Reject", () => {
+test("an approved post offers Request changes, Edit and Move back to review, not Approve or Reject", () => {
   const { foot } = detail(unit({ status: "approved" }));
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "request", "edit", "skip"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "request", "edit", "reopen", "skip"]);
+});
+
+test("Move back to review: owner only, on approved, rejected and changes-requested posts", async () => {
+  for (const status of ["approved", "rejected", "changes-requested"]) {
+    const { foot, calls } = detail(unit({ status }));
+    const reopen = foot.querySelector('[data-act="reopen"]');
+    assert.equal(reopen?.textContent, "Move back to review", status);
+    await reopen.click();
+    assert.deepEqual(calls.filter((call) => call[0] === "reopen").map((call) => call[1].id), ["u-1"]);
+    assert.equal(detail(unit({ status }), { owner: false }).foot.querySelector('[data-act="reopen"]'), null, `${status}: not for non-owners`);
+  }
+  assert.match(detail(unit({ status: "changes-requested" })).foot.querySelector('[data-act="reopen"]').title, /change request is withdrawn/);
+  for (const status of ["draft", "scheduled", "published"]) {
+    assert.equal(detail(unit({ status })).foot.querySelector('[data-act="reopen"]'), null, status);
+  }
 });
 
 test("a published post links to the post and cannot be edited", () => {

@@ -19,6 +19,7 @@
  *   POST   /api/promotion/units/{id}/approve     owner only {version, note?}
  *   POST   /api/promotion/units/{id}/reject      owner only {version, note?}
  *   POST   /api/promotion/units/{id}/request-changes owner only {version, body}
+ *   POST   /api/promotion/units/{id}/reopen      owner only {version}: approved/scheduled/rejected/changes-requested back to draft
  *   POST   /api/promotion/units/{id}/sync        {version?, typefully?, status?, externalUrl?}
  *   POST   /api/promotion/units/{id}/slop-score  {version?, score, threshold?, pass?, band?, hardTells?, softTells?, flaggedPhrases?, textHash?}
  *   POST   /api/promotion/units/{id}/media/upload-url {name, contentType, size, kind?: video|poster}: presigned S3 PUT {url, key, headers}
@@ -68,6 +69,7 @@ import {
   playbookStepInput,
   recordSlopScore,
   rejectUnit,
+  reopenUnit,
   requestChanges,
   requireDate,
   restoreUnit,
@@ -831,7 +833,7 @@ async function route(
   }
   const mediaMatch = /^\/units\/([^/]+)\/(media|media\/upload-url|published)$/.exec(rest);
   if (mediaMatch) return mediaRoute(decodeURIComponent(mediaMatch[1]), mediaMatch[2], method, client, actor, now, body);
-  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/sync|\/comments|\/slop-score|\/restore)?$/.exec(rest);
+  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/reopen|\/sync|\/comments|\/slop-score|\/restore)?$/.exec(rest);
   if (unitMatch) {
     const id = decodeURIComponent(unitMatch[1]);
     const action = unitMatch[2];
@@ -893,7 +895,7 @@ async function route(
       }
       if (!isPromotionOwner(actor, event)) {
         return json(403, {
-          error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can approve, reject or request changes on promo units.`,
+          error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can approve, reject, request changes on or reopen promo units.`,
           code: 'promotion_owner_required',
         });
       }
@@ -903,7 +905,14 @@ async function route(
         ? approveUnit(unit, actor, now, note)
         : action === '/reject'
           ? rejectUnit(unit, actor, now, note)
-          : requestChanges(unit, payload.body, actor, now, randomUUID());
+          : action === '/reopen'
+            ? reopenUnit(unit, actor, now)
+            : requestChanges(unit, payload.body, actor, now, randomUUID());
+      // Typefully may already have it queued. A draft DataOps manages is
+      // unscheduled below, like a change request; anything else stays put.
+      if (action === '/reopen' && (unit.status === 'scheduled' || unit.typefully?.scheduledAt) && !(typefully && managedTypefully(unit))) {
+        throw new PromotionError(409, 'typefully_scheduled', 'Typefully has this post queued; remove the schedule in Typefully first');
+      }
       if (typefully && action === '/approve') {
         return json(200, { unit: await saveOutbound(client, unit, next, now, typefully) });
       }

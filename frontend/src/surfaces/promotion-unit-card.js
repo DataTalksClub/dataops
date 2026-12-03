@@ -18,8 +18,9 @@
  *       and the quiet bottom note (character count, placeholders) only when
  *       there is a problem.
  * foot  The bar pinned to the bottom of the pane (`dk-split__foot`):
- *       Approve, Request changes, Edit, Reject and the "Show collapsed"
- *       check; in edit mode Save and approve / Save / Cancel and the shared
+ *       Approve, Request changes, Edit, Reject, "Move back to review" (owner,
+ *       on approved, rejected and changes-requested posts) and the "Show
+ *       collapsed" check; in edit mode Save and approve / Save / Cancel and the shared
  *       draft hint. Buttons carry data-act so keyboard shortcuts can press
  *       them; key hints live only in their tooltips.
  *
@@ -41,7 +42,7 @@
  *   focusQuote         true once a quote was added: its note takes the focus
  *
  * actions
- *   approve(unit) reject(unit) requestChanges(unit, text)
+ *   approve(unit) reject(unit) requestChanges(unit, text) reopen(unit)
  *   save(unit, body, { approve }) restore(unit, n) clearBlocker(unit)
  *   setCollapsed(on)   the "Show collapsed" check (saved to the person's preferences)
  *   back() canGoBack() reopen the post acted on last (the bar's Back button, Z)
@@ -115,6 +116,7 @@ function versionTitle(version) {
 
 const APPROVABLE = ["draft", "rejected", "changes-requested"];
 const REQUESTABLE = ["draft", "approved", "scheduled"];
+const REOPENABLE = ["approved", "rejected", "changes-requested"];
 const BACK_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
   + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
@@ -508,6 +510,13 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       const reject = button("Reject", "promo-desk__reject", "reject", "X", () => actions.reject(unit));
       if (group) reject.title = `Reject all ${group.length} posts (X)`;
       bar.append(reject);
+    }
+    if (owner && REOPENABLE.includes(unit.status) && copy) {
+      const reopen = button("Move back to review", "dk-button--secondary", "reopen", null, () => actions.reopen(unit));
+      reopen.title = unit.status === "changes-requested"
+        ? "Back into the queue as a draft; your change request is withdrawn"
+        : `Back into the queue as a draft; the ${unit.status === "rejected" ? "rejection" : "approval"} is cleared`;
+      bar.append(reopen);
     }
     bar.append(button("Skip", "promo-desk__reject", "skip", "J", () => actions.skip(unit)));
     const published = unit.externalUrl || unit.typefully?.url;

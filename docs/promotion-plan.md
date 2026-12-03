@@ -366,7 +366,7 @@ units of an occasion, to another occasion. Each copy:
 ## API
 
 All routes need a signed-in actor (`work-read` for GET, `work-write` for
-writes). Approve, reject and request changes also need an owner (rule 3).
+writes). Approve, reject, request changes and reopen also need an owner (rule 3).
 
 | Method and path | Purpose |
 |---|---|
@@ -388,6 +388,7 @@ writes). Approve, reject and request changes also need an owner (rule 3).
 | `POST /api/promotion/units/{id}/approve` | Owner: approve (`{version, note?}`) |
 | `POST /api/promotion/units/{id}/reject` | Owner: reject (`{version, note?}`) |
 | `POST /api/promotion/units/{id}/request-changes` | Owner: request changes (`{version, body}` → `{unit}`) |
+| `POST /api/promotion/units/{id}/reopen` | Owner: move an approved, scheduled, rejected or changes-requested unit back to `draft` for review (`{version}` → `{unit}`). Clears the approval and rejection; an open change request stays with `withdrawnAt`/`withdrawnBy`. A scheduled unit is unscheduled in Typefully when DataOps manages its draft, otherwise refused (409 `typefully_scheduled`); published units are refused (409 `cannot_reopen`). The copy is unchanged, so no version is added |
 | `POST /api/promotion/units/{id}/sync` | Record Typefully ids and status (`{typefully, status?, externalUrl?}`) |
 | `POST /api/promotion/units/{id}/media/upload-url` | `alexey-shorts`: `{name, contentType, size, kind?: 'video' \| 'poster'}` → `{url, key, headers, expiresIn}`, a presigned S3 PUT (send `headers` as given) |
 | `PUT /api/promotion/units/{id}/media` | `alexey-shorts`: attach the uploaded video `{key, name, contentType, size?, durationSec?, width?, height?, posterKey?, version?}` → `{unit}` |
@@ -495,6 +496,9 @@ every run; DataOps has no push channel to her yet.
    `withdrawn-but-scheduled` gap.
 
 The owner side is `dataops promotion request-changes <unit> --body TEXT`.
+`dataops promotion reopen <unit>` ("Move back to review" in the Content
+queue) takes an approved, rejected or changes-requested unit back to draft;
+a request withdrawn this way keeps its text with `withdrawnAt`.
 
 ## Import of Mira's inventory
 

@@ -549,7 +549,7 @@ on `create`/`update` never touch the approval; editing `--title` or `--body` doe
 Rules the API enforces: template and copy-bank units (`--origin template|copy-bank
 --ref REF`) are approved on creation and queued when unblocked. Custom units are drafts until
 Alexey approves them in DataOps. Only an owner signed in personally can
-`approve`, `reject` or `request-changes`, so do not try with a service token.
+`approve`, `reject`, `request-changes` or `reopen`, so do not try with a service token.
 Editing an approved unit's title or body sends it back to draft. A
 `changes-requested` unit cannot be scheduled (409 `not_approved`).
 

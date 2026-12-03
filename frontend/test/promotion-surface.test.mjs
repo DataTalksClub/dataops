@@ -145,6 +145,16 @@ test("?post= opens that post, even one that is not in the queue", async () => {
   assert.equal(root.querySelector('[data-act="approve"]'), null);
 });
 
+test("Move back to review posts /reopen with the version and keeps the post in focus", async () => {
+  const { root, surface, requests } = mount({ params: { post: "rejected" } });
+  await surface.renderPromotionSurface();
+  await root.querySelector('.promo-queue__foot [data-act="reopen"]').click();
+  await nextTicks(4);
+  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/rejected/reopen", method: "POST", body: { version: 1 } }]);
+  assert.equal(root.querySelector(".promo-desk").dataset.unitId, "rejected");
+  assert.ok(requests.filter((r) => r.url === "/api/promotion/plan").length >= 2, "reloads the plan");
+});
+
 test("?campaign= preselects the filter", async () => {
   const { root, surface } = mount({ params: { campaign: "none" } });
   await surface.renderPromotionSurface();

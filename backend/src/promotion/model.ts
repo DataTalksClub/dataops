@@ -111,6 +111,8 @@ export interface PromoComment {
  * An owner's open request for new copy. `previous` is the copy the request
  * was made against, so the revision can be diffed; `revisedAt`/`revisedBy`
  * are stamped when the copy changes and the unit goes back to draft.
+ * `withdrawnAt`/`withdrawnBy` are stamped when an owner moves the unit back
+ * to review before Mira rewrote it: the request stays on record, closed.
  */
 export interface PromoChangeRequest {
   by: string;
@@ -119,6 +121,8 @@ export interface PromoChangeRequest {
   previous: { title: string; body?: string };
   revisedAt?: string;
   revisedBy?: string;
+  withdrawnAt?: string;
+  withdrawnBy?: string;
 }
 
 /** Standing pre-publish slop-detect gate threshold (voi-slop-detect-380M). */
@@ -707,6 +711,32 @@ export function requestChanges(
     comments: [...(unit.comments || []), { id: commentId, by, at: now, body, kind: 'change-request' }],
   };
   delete next.approval;
+  return touch(next, actor, now);
+}
+
+const REOPENABLE: UnitStatus[] = ['approved', 'scheduled', 'rejected', 'changes-requested'];
+
+/**
+ * An owner moves a decided unit back to review ("Move back to review"): it
+ * becomes a draft again with no approval or rejection. An open change request
+ * stays on record, marked withdrawn. The copy is untouched, so no version is
+ * added. Whether a scheduled unit can leave Typefully's queue is the route's
+ * call (it withdraws a DataOps-managed draft, refuses anything else).
+ */
+export function reopenUnit(unit: PromoUnit, actor: Actor, now: string): PromoUnit {
+  if (!REOPENABLE.includes(unit.status)) {
+    throw new PromotionError(
+      409,
+      'cannot_reopen',
+      `This unit is ${unit.status}; only an approved, scheduled, rejected or changes-requested unit can move back to review`,
+    );
+  }
+  const next: PromoUnit = { ...unit, status: 'draft' };
+  delete next.approval;
+  delete next.rejection;
+  if (unit.status === 'changes-requested' && unit.changeRequest) {
+    next.changeRequest = { ...unit.changeRequest, withdrawnAt: now, withdrawnBy: actor.id || 'system' };
+  }
   return touch(next, actor, now);
 }
 

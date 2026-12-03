@@ -144,6 +144,23 @@ test("promotion show prints body and comments, and comment/comments call the com
   assert.equal(calls[2].query.occasion, "card:c-1");
 });
 
+test("promotion reopen sends the current version and prints the withdrawn request", async () => {
+  const request = { by: "alexey", at: "2026-12-02T10:00:00Z", body: "Cut the hook", previous: { title: "Announcement" } };
+  const calls = fakePortal({
+    "GET /api/promotion/units/u-1": { unit: unit({ status: "changes-requested", changeRequest: request, version: 7 }) },
+    "POST /api/promotion/units/u-1/reopen": ({ body }) => ({
+      unit: unit({ status: "draft", changeRequest: { ...request, withdrawnAt: "2026-12-03T09:00:00Z" }, version: body.version + 1 }),
+    }),
+  });
+  const output = [];
+  const result = await promotion.commands.reopen({ _: ["u-1"] }, { print: (line) => output.push(line) });
+  assert.equal(calls[0].method, "GET", "reopen reads the current version first");
+  assert.deepEqual(calls[1].body, { version: 7 });
+  assert.equal(result.unit.status, "draft");
+  assert.match(output.join("\n"), /withdrawn 2026-12-03T09:00:00Z/);
+  await assert.rejects(() => promotion.commands.reopen({ _: [] }, io), /reopen <unit-id>/);
+});
+
 test("promotion request-changes, requests and revise drive the change-request round trip", async () => {
   const request = { by: "alexey", at: "2026-12-02T10:00:00Z", body: "Cut the hook", previous: { title: "Announcement", body: "Old copy" } };
   const requested = unit({ status: "changes-requested", body: "Old copy", changeRequest: request, version: 4 });
