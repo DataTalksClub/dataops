@@ -503,6 +503,12 @@ lists them: draft, rewrite with the request it answered, edit, restore). To go
 back to an earlier copy, run `dataops promotion restore <unit-id> <n>`; it adds
 a new version and withdraws an approval like any copy change.
 
+All of Alexey's feedback is kept forever in the feedback log, with the exact
+copy each piece was about: change requests (with inline quotes), comments,
+rejections, approvals (as written or after his own edit), his edits, your
+rewrites, restores and reopens. Read it when refining how you write posts:
+`dataops promotion feedback [--since YYYY-MM-DD] [--kind change-request,edit] [--channel CH] --jsonl`.
+
 A short video (one vertical video for TikTok, Instagram Reels and YouTube
 Shorts) is one unit on channel `alexey-shorts`. Its body has a caption section
 per platform, each under a heading line, and the YouTube section starts with a

@@ -434,3 +434,28 @@ test("promotion create and update send --format, and show prints it", async () =
   await promotion.show({ _: ["u-1"] }, { print: (line) => printed.push(line) });
   assert.match(printed.join("\n"), /format:\s+article/);
 });
+
+test("promotion feedback follows the cursor and prints JSONL", async () => {
+  const entry = (id, kind) => ({ id, kind, at: `2026-12-0${id}T10:00:00.000Z`, by: "alexey", channel: "alexey-x", campaign: "Evals", note: "n" });
+  const calls = fakePortal({
+    "GET /api/promotion/feedback": ({ query }) => (query.cursor
+      ? { entries: [entry(3, "edit")], nextCursor: null }
+      : { entries: [entry(1, "change-request"), entry(2, "comment")], nextCursor: "FEEDBACK#2" }),
+  });
+  const lines = [];
+  const result = await promotion.feedback({ _: [], since: "2026-12-01", kind: "change-request,edit", channel: "alexey-x", jsonl: true }, {
+    print: (line) => lines.push(line),
+  });
+  assert.deepEqual(calls.map((call) => call.query), [
+    { since: "2026-12-01", kind: "change-request,edit", channel: "alexey-x", limit: "500" },
+    { since: "2026-12-01", kind: "change-request,edit", channel: "alexey-x", limit: "500", cursor: "FEEDBACK#2" },
+  ]);
+  assert.deepEqual(lines.map((line) => JSON.parse(line).id), [1, 2, 3]);
+  assert.equal(result.entries.length, 3);
+
+  const limited = await promotion.feedback({ _: [], limit: "2", json: true }, io);
+  assert.equal(limited.entries.length, 2);
+  assert.equal(calls.at(-1).query.limit, "2");
+  await assert.rejects(() => promotion.feedback({ _: [], limit: "0" }, io), /--limit must be a positive integer/);
+  assert.match(promotion.help, /dataops promotion feedback \[--since DATE\]/);
+});

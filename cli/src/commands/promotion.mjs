@@ -66,6 +66,11 @@ Usage
       then add --note as a comment reply.
   dataops promotion comment <unit-id> --body TEXT [--json]
   dataops promotion comments [--occasion KEY] [--unit ID] [--json]
+  dataops promotion feedback [--since DATE] [--until DATE] [--kind K,K] [--channel CH,CH] [--by ID] [--limit N] [--jsonl | --json]
+      The permanent feedback log, oldest first: every change request (with its inline quotes), comment, rejection,
+      approval, owner edit, rewrite, restore and reopen, each with the copy it was about and the post's channel,
+      account, format and campaign. Kinds: change-request, comment, rejection, approval, edit, rewrite, restore, reopen.
+      --jsonl prints one entry per line, for refining the post-writing skills. Reads every page unless --limit.
   dataops promotion score <unit-id> [--threshold N] [--slop-detect PATH] [--dry-run] [--json]
   dataops promotion score --pending [--stale-only] [--threshold N] [--slop-detect PATH] [--dry-run] [--json]
       Score English draft copy with slop-detect (voi-slop-detect-380M, default threshold 0.18)
@@ -102,6 +107,7 @@ Usage
 Examples
   dataops promotion gaps --json
   dataops promotion requests --json
+  dataops promotion feedback --since 2026-12-01 --kind change-request,edit --jsonl > feedback.jsonl
   dataops promotion revise 1b2c --body-file new.md --note "Cut the hook to nine words"
   dataops promotion create --occasion card:6f1c --channel alexey-linkedin --title "Main announcement" --date 2026-12-10 --body-file post.md
   dataops promotion create --occasion card:6f1c --channel telegram --title Reminder --date 2026-12-18 --origin copy-bank --ref bots-management:context/courses/llm-zoomcamp/copy-bank/telegram/reminder.md
@@ -371,6 +377,44 @@ export async function comments(args, io) {
     ], "No comments.");
   }
   return result;
+}
+
+const FEEDBACK_PAGE = 500;
+
+export async function feedback(args, io) {
+  let limit;
+  if (args.limit !== undefined) {
+    limit = Number(args.limit);
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new UsageError("--limit must be a positive integer.");
+  }
+  const query = {};
+  for (const name of ["since", "until", "kind", "channel", "by"]) {
+    const value = optionalString(args, name);
+    if (value !== undefined) query[name] = value;
+  }
+  const api = apiFor(args);
+  const entries = [];
+  let cursor;
+  do {
+    const page = await api.get("/api/promotion/feedback", {
+      query: { ...query, limit: String(Math.min(FEEDBACK_PAGE, limit === undefined ? FEEDBACK_PAGE : limit - entries.length)), ...(cursor ? { cursor } : {}) },
+    });
+    entries.push(...(page.entries || []));
+    cursor = page.nextCursor;
+  } while (cursor && (limit === undefined || entries.length < limit));
+  if (args.jsonl) {
+    for (const entry of entries) io.print(JSON.stringify(entry));
+  } else if (!args.json) {
+    table(io, entries, [
+      ["AT", (item) => item.at],
+      ["KIND", (item) => item.kind],
+      ["BY", (item) => item.by],
+      ["CHANNEL", (item) => item.channel],
+      ["CAMPAIGN", (item) => item.campaign],
+      ["NOTE", (item) => item.note || (item.before ? "(copy changed)" : "")],
+    ], "No feedback.");
+  }
+  return { entries };
 }
 
 export async function create(args, io) {
@@ -1087,6 +1131,7 @@ export const commands = {
   revise,
   comment,
   comments,
+  feedback,
   score,
   sync,
   "retro-link": retroLink,
