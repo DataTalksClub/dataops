@@ -481,7 +481,7 @@ export function patchUnit(
     next,
     restoreFrom !== undefined
       ? { kind: 'restore', at: now, by, from: restoreFrom }
-      : unit.status === 'changes-requested'
+      : unit.status === 'changes-requested' && by !== unit.changeRequest?.by
         ? { kind: 'rewrite', at: now, by, note: unit.changeRequest?.body }
         : { kind: 'edit', at: now, by },
   );

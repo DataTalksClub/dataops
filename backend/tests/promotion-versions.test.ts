@@ -52,6 +52,16 @@ describe('Promotion unit versions', () => {
 
   const kinds = (unit: PromoUnit) => unit.versions.map((entry: PromoUnitVersion) => `${entry.n}:${entry.kind}`);
 
+  it("labels the requester's own edit during an open change request as an edit, not Mira's rewrite", async () => {
+    const created = (await call('POST', '/units', {
+      occasionKey: 'card:w1', channel: 'alexey-linkedin', title: 'Own edit', body: 'Draft copy', plannedDate: addDays(today, 11),
+    })).body.unit as PromoUnit;
+    const requested = (await call('POST', `/units/${created.id}/request-changes`, { version: created.version, body: 'Fix the hook' })).body.unit;
+    const own = (await call('PATCH', `/units/${created.id}`, { version: requested.version, body: 'I fixed it myself' })).body.unit;
+    assert.deepEqual(kinds(own), ['1:draft', '2:edit']);
+    assert.equal(own.versions[1].note, undefined);
+  });
+
   it('records draft, rewrite, edit and restore versions, and restores through the copy rules', async () => {
     const created = (await call('POST', '/units', {
       occasionKey: 'card:w1', channel: 'alexey-linkedin', title: 'Announcement', body: 'First copy', plannedDate: addDays(today, 10),
