@@ -1,7 +1,7 @@
 /**
  * Event slots: a Template Task whose `link_card` names a `slot` is carried out
- * by its own event Card (a course's Pre-Course Live Q&A, launch stream or
- * workshop). The slot Card is created undated ("date TBD") and linked to the
+ * by its own event Card (a course's Pre-Course Live Q&A, launch stream,
+ * office-hours stream or workshop). The slot Card is created undated ("date TBD") and linked to the
  * Task together with the Card that owns the Task, so a missing event is a
  * visible open Card rather than a line of text on a closed Task.
  *

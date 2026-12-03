@@ -68,6 +68,7 @@ describe('Course cohort shares one Q&A room across its streams', () => {
       taskDefinitions: [
         { refId: 'pre-course-qa', description: 'Run the Pre-Course Live Q&A', offsetDays: -14, linkCard: { templateType: 'webinar', slot: 'Pre-Course Live Q&A' } },
         { refId: 'launch-stream', description: 'Run the launch stream', offsetDays: 0, linkCard: { templateType: 'webinar', slot: 'Course Launch' } },
+        { refId: 'office-hours', description: 'Run the course office-hours stream', offsetDays: 7, linkCard: { templateType: 'webinar', slot: 'Office Hours' } },
         { refId: 'workshop', description: 'Workshop {n}', offsetDays: -21, repeat: { countField: 'workshops' }, linkCard: { templateType: 'workshop', slot: 'Workshop {n}' } },
       ],
       countFields: [{ id: 'workshops', label: 'Workshops', default: 0, min: 0, max: 5 }],
@@ -149,8 +150,28 @@ describe('Course cohort shares one Q&A room across its streams', () => {
     const ann = payload(await req('GET', `/api/cards/${undated.card.id}/qna/announcement`));
     assert.strictEqual(ann.qnaUrl, parentUrl, 'stream announcement uses the parent course URL');
     assert.match(ann.text, /Pre-Course Live Q&A/);
+    assert.match(ann.text, new RegExp(parentUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'announcement content carries the parent URL');
     const qs = payload(await req('GET', `/api/cards/${undated.card.id}/qna/questions`));
     assert.strictEqual(qs.roomUrl, parentUrl, 'stream questions read the parent room');
+
+    // Launch-stream child via its link_card slot reuses the same parent room for content.
+    const launch = await createCardFromInput(
+      client,
+      { id: adminUserId, isAdmin: true, testBypass: false },
+      { templateId: webinar.id, title: 'Stream Course: Course Launch' },
+      { provisionalAnchorDate: '2026-11-16' },
+    );
+    assert.strictEqual(launch.ok, true);
+    if (!launch.ok) return;
+    await linkChildToCourseTask(courseCard.id, 'launch-stream', launch.card.id);
+    const launchDated = payload(await req('PUT', `/api/cards/${launch.card.id}`, { anchorDate: '2026-11-16', expectedVersion: (await getCardConsistent(client, launch.card.id))!.version }));
+    assert.strictEqual((launchDated.card ?? launchDated).qna, undefined, 'launch child creates no per-child room');
+    assert.strictEqual(creates, before, 'no new room for the launch child');
+    const launchAnn = payload(await req('GET', `/api/cards/${launch.card.id}/qna/announcement`));
+    assert.strictEqual(launchAnn.qnaUrl, parentUrl, 'launch announcement uses the parent course URL');
+    assert.match(launchAnn.text, /Course Launch/);
+    const launchDetail = payload(await req('GET', `/api/cards/${launch.card.id}`));
+    assert.strictEqual((launchDetail.card ?? launchDetail).sharedQna?.url, parentUrl, 'launch detail exposes the shared parent room');
 
     // Explicit ensure on the child returns the parent room without writing it onto the child.
     const ensured = payload(await req('POST', `/api/cards/${undated.card.id}/qna`));
@@ -162,6 +183,42 @@ describe('Course cohort shares one Q&A room across its streams', () => {
     assert.strictEqual(closed.qna ?? null, null as unknown);
     const parentQs = payload(await req('GET', `/api/cards/${courseCard.id}/qna/questions`));
     assert.strictEqual(parentQs.source, 'live', 'parent room stays open after a child close');
+  });
+
+  it('reuses the parent room for an office-hours link_card slot, with no per-child room', async () => {
+    const courseRes = payload(await req('POST', '/api/cards', { templateId: course.id, title: 'Office Slot Course', anchorDate: '2026-11-16' }));
+    const courseCard = courseRes.card ?? courseRes;
+    const parentUrl = courseCard.qna.url;
+    const before = creates;
+
+    const { createCardFromInput } = await import('../src/cards/createCard');
+    const child = await createCardFromInput(
+      client,
+      { id: adminUserId, isAdmin: true, testBypass: false },
+      { templateId: webinar.id, title: 'Office Slot Course: Office Hours' },
+      { provisionalAnchorDate: '2026-11-23' },
+    );
+    assert.strictEqual(child.ok, true);
+    if (!child.ok) return;
+    await linkChildToCourseTask(courseCard.id, 'office-hours', child.card.id);
+
+    const dated = payload(await req('PUT', `/api/cards/${child.card.id}`, { anchorDate: '2026-11-23', expectedVersion: (await getCardConsistent(client, child.card.id))!.version }));
+    assert.strictEqual((dated.card ?? dated).qna, undefined, 'office-hours slot child creates no per-child room');
+    assert.strictEqual(creates, before, 'no new room for the office-hours slot child');
+
+    const ann = payload(await req('GET', `/api/cards/${child.card.id}/qna/announcement`));
+    assert.strictEqual(ann.qnaUrl, parentUrl, 'office-hours slot announcement uses the parent course URL');
+    assert.match(ann.text, new RegExp(parentUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'office-hours content carries the parent URL');
+    const qs = payload(await req('GET', `/api/cards/${child.card.id}/qna/questions`));
+    assert.strictEqual(qs.roomUrl, parentUrl, 'office-hours slot questions read the parent room');
+    const detail = payload(await req('GET', `/api/cards/${child.card.id}`));
+    assert.strictEqual((detail.card ?? detail).sharedQna?.url, parentUrl, 'office-hours slot detail exposes the shared parent room');
+    assert.strictEqual((detail.card ?? detail).sharedQnaCourseCardId, courseCard.id);
+
+    const closed = payload(await req('POST', `/api/cards/${child.card.id}/qna/close`));
+    assert.strictEqual(closed.qna ?? null, null as unknown);
+    const parentQs = payload(await req('GET', `/api/cards/${courseCard.id}/qna/questions`));
+    assert.strictEqual(parentQs.source, 'live', 'parent room stays open after an office-hours slot child close');
   });
 
   it('scopes office-hours streams via the explicit Parent cohort Card link and preserves legacy history', async () => {
