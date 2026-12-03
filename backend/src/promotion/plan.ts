@@ -23,8 +23,11 @@ import {
   coverageGaps,
   dayDiff,
   occasionSubject,
+  playbookCoverage,
+  playbookIdFor,
   unitOccasions,
   type CoverageGap,
+  type PlaybookCoverage,
   type PromoOccasion,
   type PromoUnit,
   type UnitStatus,
@@ -52,6 +55,10 @@ export interface OccasionView {
   units: PromoUnit[];
   counts: Record<UnitStatus, number>;
   gaps: CoverageGap[];
+  /** The playbook the occasion follows: explicit, or the default for its kind. */
+  playbook: { id: string; name: string } | null;
+  /** How far its posts cover the playbook; null without a playbook, a date, or promotion. */
+  coverage: PlaybookCoverage | null;
 }
 
 export interface PlanView {
@@ -158,6 +165,7 @@ export async function buildPlan(
     locateOccasions(client, from, to),
   ]);
   const recordByKey = new Map(records.occasions.map((record) => [record.key, record]));
+  const playbookById = new Map(records.playbooks.map((playbook) => [playbook.id, playbook]));
   const unitsByKey = new Map<string, PromoUnit[]>();
   for (const unit of records.units) {
     for (const key of unitOccasions(unit)) {
@@ -203,6 +211,8 @@ export async function buildPlan(
     const notNeededReason = where.cancelled ? defaultReason : record?.notNeededReason || defaultReason;
     const counts = zeroCounts();
     for (const unit of units) counts[unit.status] += 1;
+    const playbookId = where.kindLabel === 'Missing' ? null : playbookIdFor(where.kind, record?.playbookId);
+    const playbook = playbookId ? playbookById.get(playbookId) || null : null;
     occasions.push({
       key,
       subject,
@@ -221,6 +231,8 @@ export async function buildPlan(
       units,
       counts,
       gaps: coverageGaps({ date: where.date, promotion, leadDays: where.kind === 'newsletter' ? 0 : PLAN_LEAD_DAYS }, units, today),
+      playbook: playbook ? { id: playbook.id, name: playbook.name } : null,
+      coverage: playbook && where.date && promotion === 'required' ? playbookCoverage(playbook, where.date, units, today) : null,
     });
   }
   occasions.sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')) || a.title.localeCompare(b.title));
@@ -255,3 +267,4 @@ export async function occasionDate(
   const episode = (await listPodcastEpisodes(client)).find((item) => item.id === subject.id);
   return { exists: Boolean(episode), date: episode?.recordingDate ? String(episode.recordingDate).slice(0, 10) : null };
 }
+

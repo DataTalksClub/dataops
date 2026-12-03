@@ -309,6 +309,32 @@ of the section, the occasion row is highlighted, and the sidebar item carries a
 count badge. `dataops promotion gaps --json` gives Mira the same list to act
 on.
 
+### Playbook coverage
+
+Every occasion in the plan and campaign responses carries `playbook: {id,
+name} | null` and `coverage`. The playbook is the occasion's `playbookId`
+when set; otherwise it follows the kind: `webinar`, `course`,
+`course-deadline`, `course-module-start`, `maven-cohort` and `maven-ll` use
+`course-event`, `newsletter*` kinds have none, and every other kind uses
+`general-event`.
+
+```ts
+coverage: {
+  expected: number; planned: number; missed: number;
+  steps: { key; stage; channel; date; unitId: string | null; state: 'planned' | 'open' | 'missed' }[];
+  next: { key; stage; channel; date } | null;   // the first open step
+  dueInDays: number | null;                    // days from today to next.date
+} | null
+```
+
+A step is `planned` when a non-rejected unit on the same channel family
+(`alexey-x`, `alexey-linkedin` and `alexey-social` are one family, the same
+for `dtc-*`) is planned within 3 days of the step date; each unit covers one
+step, the closest. An uncovered step is `missed` once its date has passed and
+`open` until then. `stage` is Announcement, Education post, Reminder or Recap
+from the step key, else the step title. Coverage is `null` for an occasion
+without a playbook, a date, or with promotion `not-needed`.
+
 ## Copying units between occasions
 
 `POST /api/promotion/units/copy` copies selected units, or all non-rejected

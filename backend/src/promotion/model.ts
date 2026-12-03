@@ -941,6 +941,90 @@ export function coverageGaps(
   return gaps;
 }
 
+/** Occasion kinds promoted with the course playbook; newsletters have none; the rest get the general one. */
+const COURSE_PLAYBOOK_KINDS = new Set(['webinar', 'course', 'course-deadline', 'course-module-start', 'maven-cohort', 'maven-ll']);
+export const COURSE_PLAYBOOK_ID = 'course-event';
+export const GENERAL_PLAYBOOK_ID = 'general-event';
+/** A unit within this many days of a step's date covers the step. */
+export const STEP_MATCH_DAYS = 3;
+
+/** The playbook an occasion follows: its explicit `playbookId`, else the default for its kind. */
+export function playbookIdFor(kind: string, explicit?: string): string | null {
+  if (explicit) return explicit;
+  if (kind.startsWith('newsletter')) return null;
+  return COURSE_PLAYBOOK_KINDS.has(kind) ? COURSE_PLAYBOOK_ID : GENERAL_PLAYBOOK_ID;
+}
+
+/** X, LinkedIn and the combined set of one account count as the same channel. */
+export const channelFamily = (channel: string) => channel.replace(/-(x|linkedin)$/, '-social');
+
+const STAGE_LABELS: Record<string, string> = {
+  announcement: 'Announcement',
+  education: 'Education post',
+  reminder: 'Reminder',
+  recap: 'Recap',
+};
+
+export interface CoverageStep {
+  key: string;
+  stage: string;
+  channel: PromoChannel;
+  date: string;
+  unitId: string | null;
+  state: 'planned' | 'open' | 'missed';
+}
+
+export interface PlaybookCoverage {
+  expected: number;
+  planned: number;
+  missed: number;
+  steps: CoverageStep[];
+  next: { key: string; stage: string; channel: PromoChannel; date: string } | null;
+  dueInDays: number | null;
+}
+
+/**
+ * Which playbook steps an occasion's posts cover. A step is planned when a
+ * non-rejected unit on the same channel family falls within
+ * STEP_MATCH_DAYS of the step date; each unit covers one step, the closest.
+ */
+export function playbookCoverage(playbook: PromoPlaybook, date: string, units: PromoUnit[], today: string): PlaybookCoverage {
+  const used = new Set<string>();
+  const live = units.filter((unit) => unit.status !== 'rejected');
+  const dated = playbook.steps
+    .map((step) => ({ step, date: addDays(date, step.offsetDays) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const byKey = new Map<string, CoverageStep>();
+  for (const { step, date: stepDate } of dated) {
+    const family = channelFamily(step.channel);
+    const match = live
+      .filter((unit) => !used.has(unit.id) && channelFamily(unit.channel) === family &&
+        Math.abs(dayDiff(stepDate, unit.plannedDate)) <= STEP_MATCH_DAYS)
+      .sort((a, b) => Math.abs(dayDiff(stepDate, a.plannedDate)) - Math.abs(dayDiff(stepDate, b.plannedDate)) ||
+        a.plannedDate.localeCompare(b.plannedDate) || a.id.localeCompare(b.id))[0];
+    if (match) used.add(match.id);
+    byKey.set(step.key, {
+      key: step.key,
+      stage: STAGE_LABELS[step.key.split('-')[0]] || step.title,
+      channel: step.channel,
+      date: stepDate,
+      unitId: match?.id || null,
+      state: match ? 'planned' : stepDate < today ? 'missed' : 'open',
+    });
+  }
+  const steps = playbook.steps.map((step) => byKey.get(step.key)!)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const open = steps.find((step) => step.state === 'open');
+  return {
+    expected: steps.length,
+    planned: steps.filter((step) => step.state === 'planned').length,
+    missed: steps.filter((step) => step.state === 'missed').length,
+    steps,
+    next: open ? { key: open.key, stage: open.stage, channel: open.channel, date: open.date } : null,
+    dueInDays: open ? dayDiff(today, open.date) : null,
+  };
+}
+
 /** Drop undefined fields so a record can be written as a DynamoDB item. */
 export function strip<T>(value: T): T {
   return Object.fromEntries(Object.entries(value as Dict).filter(([, field]) => field !== undefined)) as T;
