@@ -13,6 +13,11 @@ process.env.DATAOPS_TODAY = "2026-10-20";
 const ANGELA = { id: "p1", name: "Angela Merit", organizationId: "o1", emails: ["Angela@MeritMap.ai"], primary: true, role: "CEO", companyName: "MeritMap", active: true };
 const TUSHAR = { id: "p2", name: "Tushar Jinee", organizationId: "o1", emails: ["tushar@jineegreencard.com"], primary: false, companyName: "MeritMap", active: true };
 const MERITMAP = { id: "o1", displayName: "MeritMap", domain: "meritmap.ai", relationship: "sponsor" };
+const MERITMAP_CLAIM = {
+  domain: "meritmap.ai",
+  claim: { organizationId: "o1", organization: { id: "o1", displayName: "MeritMap", domain: "meritmap.ai", active: true }, stale: false },
+  organizations: [{ id: "o1", displayName: "MeritMap", domain: "meritmap.ai", active: true }],
+};
 
 const WAITING_DEAL = {
   id: "d1", organizationId: "o1", organizationName: "MeritMap", title: "Newsletter Aug 24", status: "open",
@@ -24,6 +29,7 @@ const WAITING_DEAL = {
 
 function meritmapRoutes() {
   return {
+    "GET /api/sponsor-crm/directory/domain/meritmap.ai": { status: 200, body: MERITMAP_CLAIM },
     "GET /api/sponsor-crm/directory/people": ({ query }) => {
       if (query.company === "o1") return { status: 200, body: { items: [ANGELA, TUSHAR], total: 2, nextCursor: null } };
       const needle = String(query.search || "").toLowerCase();
@@ -119,7 +125,7 @@ describe("CLI crm lookup", () => {
     }
   });
 
-  test("sender domain matches the company directory and pulls colleagues", async () => {
+  test("sender domain is resolved through its exclusive claim and pulls colleagues", async () => {
     const io = captureIo();
     const { calls, restore } = fake({
       ...meritmapRoutes(),
@@ -131,14 +137,89 @@ describe("CLI crm lookup", () => {
     });
     try {
       assert.equal(await run(["crm", "lookup", "--email", "someone@meritmap.ai", "--json"], io), EXIT.ok);
-      const search = calls.find((call) => call.route === "/api/sponsor-crm/directory/companies");
-      assert.equal(search.query.search, "meritmap.ai");
+      assert.ok(calls.some((call) => call.route === "/api/sponsor-crm/directory/domain/meritmap.ai"));
       const body = io.json();
       assert.equal(body.matchedVia, "domain");
       assert.equal(body.organization.name, "MeritMap");
       assert.equal(body.people.length, 1);
       assert.equal(body.decision.action, "proceed");
       assert.match(body.decision.reason, /no CRM deals/);
+      assert.deepEqual(body.domainClaim, { domain: "meritmap.ai", claimed: true, stale: false, claimantId: "o1", conflict: false, holders: [{ id: "o1", name: "MeritMap" }] });
+    } finally {
+      restore();
+    }
+  });
+
+  test("a claimed domain resolves a company no directory list returns", async () => {
+    const io = captureIo();
+    const { calls, restore } = fake({
+      "GET /api/sponsor-crm/directory/people": { status: 200, body: { items: [], total: 0, nextCursor: null } },
+      "GET /api/sponsor-crm/directory/domain/reserved.example": { status: 200, body: {
+        domain: "reserved.example",
+        claim: { organizationId: "k1", organization: { id: "k1", displayName: "Reserved Co Synthetic", domain: "reserved.example", active: true }, stale: false },
+        organizations: [],
+      } },
+      "GET /api/sponsor-crm/directory/companies/k1": { status: 200, body: { id: "k1", displayName: "Reserved Co Synthetic", domain: "reserved.example", tags: ["sponsor"], active: true } },
+      "GET /api/sponsor-crm/pipeline": { status: 200, body: { items: [], total: 0, nextCursor: null } },
+    });
+    try {
+      assert.equal(await run(["crm", "lookup", "--email", "dp@reserved.example", "--domain", "reserved.example", "--json"], io), EXIT.ok);
+      // The claim answers; a directory search would miss the company again.
+      assert.ok(!calls.some((call) => call.route === "/api/sponsor-crm/directory/companies" && call.method === "GET"));
+      const body = io.json();
+      assert.equal(body.matchedVia, "domain");
+      assert.equal(body.organization.name, "Reserved Co Synthetic");
+      assert.deepEqual(body.organization.tags, ["sponsor"]);
+      assert.equal(body.domainClaim.claimed, true);
+      assert.equal(body.domainClaim.claimantId, "k1");
+      assert.equal(body.decision.action, "proceed");
+    } finally {
+      restore();
+    }
+  });
+
+  test("a stale claim is reported instead of a bare no_match", async () => {
+    const io = captureIo();
+    const { calls, restore } = fake({
+      "GET /api/sponsor-crm/directory/people": { status: 200, body: { items: [], total: 0, nextCursor: null } },
+      "GET /api/sponsor-crm/directory/domain/stale.example": { status: 200, body: {
+        domain: "stale.example", claim: { organizationId: "gone-org", organization: null, stale: true }, organizations: [],
+      } },
+    });
+    try {
+      assert.equal(await run(["crm", "lookup", "--domain", "stale.example", "--json"], io), EXIT.ok);
+      const body = io.json();
+      assert.equal(body.organization, null);
+      assert.deepEqual(body.domainClaim, { domain: "stale.example", claimed: true, stale: true, claimantId: "gone-org", conflict: false, holders: [] });
+      assert.equal(body.decision.action, "no_match");
+      assert.match(body.decision.reason, /domain stale\.example is claimed by organization gone-org.*stale claim/);
+      assert.ok(!calls.some((call) => call.route === "/api/sponsor-crm/directory/companies/gone-org"));
+    } finally {
+      restore();
+    }
+  });
+
+  test("a domain with several companies behind it refuses to guess", async () => {
+    const io = captureIo();
+    const { restore } = fake({
+      "GET /api/sponsor-crm/directory/people": { status: 200, body: { items: [], total: 0, nextCursor: null } },
+      "GET /api/sponsor-crm/directory/domain/shared.example": { status: 200, body: {
+        domain: "shared.example",
+        claim: { organizationId: "k1", organization: { id: "k1", displayName: "Reserved Co Synthetic", domain: "shared.example", active: true }, stale: false },
+        organizations: [
+          { id: "k1", displayName: "Reserved Co Synthetic", domain: "shared.example", active: true },
+          { id: "k2", displayName: "Reserved Copy", domain: "shared.example", active: true },
+        ],
+      } },
+    });
+    try {
+      assert.equal(await run(["crm", "lookup", "--domain", "shared.example", "--json"], io), EXIT.ok);
+      const body = io.json();
+      assert.equal(body.organization, null);
+      assert.equal(body.domainClaim.conflict, true);
+      assert.deepEqual(body.domainClaim.holders, [{ id: "k1", name: "Reserved Co Synthetic" }, { id: "k2", name: "Reserved Copy" }]);
+      assert.equal(body.decision.action, "no_match");
+      assert.match(body.decision.reason, /several CRM companies stand behind domain shared\.example: Reserved Co Synthetic \(k1\), Reserved Copy \(k2\)/);
     } finally {
       restore();
     }

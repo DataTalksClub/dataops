@@ -48,6 +48,9 @@ Usage
       Match a sender to CRM people, company and deals. Prints JSON with matched people
       (colleagues included), the organization, deals with stage/money/fulfillment,
       nextTask and recent notes, plus decision: proceed | waiting (until DATE) | skip | no_match.
+      The domain is resolved through its exclusive claim (domainClaim in the output),
+      so a company no directory list returns is still found, and a stale claim or a
+      domain with several companies behind it is reported instead of a bare no_match.
   dataops crm lookup --email ADDRESS --set-wait --until YYYY-MM-DD --reason TEXT [--deal-id ID]
       Mark the deal "wait, revisit later": open Tasks go waiting until DATE (a waiting
       Task is created when the deal has none), then the fresh state is printed.

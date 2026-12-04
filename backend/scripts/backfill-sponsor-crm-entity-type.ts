@@ -1,11 +1,13 @@
 /**
  * One-off backfill: stamp the GSI-EntityType key (`GSI5PK`) on sponsor CRM rows
- * written before the type index existed.
+ * that lost it.
  *
  * New writes get GSI5PK from the storage client (src/db/sponsorCrmTypeIndex.ts).
- * Rows that predate it are invisible to list reads until this has run, so the
- * rollout is: backfill, deploy (creates the index), backfill again to catch
- * rows the old code wrote in between. Delete this script once that is done.
+ * The deployed bundle matched no command for a while, so rows written then are
+ * invisible to list reads until this has run. The same pass is reachable
+ * without table credentials through POST /api/sponsor-crm/admin/type-index/restamp
+ * (src/db/sponsorCrmTypeIndexRestamp.ts, which this loops to the end of the table).
+ * Delete both once the pass has run in production.
  *
  * Idempotent: a row whose GSI5PK already matches its PK prefix is skipped, so a
  * second run plans nothing. Each write is `SET GSI5PK` guarded by
@@ -22,10 +24,10 @@
  * Default is `--dry-run`: count planned changes without writing.
  */
 import path from 'node:path';
-import { ScanCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
+import { restampSponsorCrmEntityType } from '../src/db/sponsorCrmTypeIndexRestamp';
 import { TABLE_SPONSOR_CRM } from '../src/db/tableNames';
-import { ENTITY_TYPE_ATTRIBUTE, entityTypeOf } from '../src/db/sponsorCrmTypeIndex';
 
 export type BackfillSummary = {
   mode: 'dry-run' | 'applied';
@@ -41,53 +43,25 @@ export async function backfillSponsorCrmEntityType(
   client: DynamoDBDocumentClient,
   options: { apply: boolean },
 ): Promise<BackfillSummary> {
-  const planned: Array<{ PK: string; SK: string; type: string }> = [];
-  let scanned = 0;
-  let cursor: Record<string, unknown> | undefined;
-  do {
-    const page = await client.send(new ScanCommand({
-      TableName: TABLE_SPONSOR_CRM,
-      ProjectionExpression: 'PK, SK, #type',
-      ExpressionAttributeNames: { '#type': ENTITY_TYPE_ATTRIBUTE },
-      ...(cursor ? { ExclusiveStartKey: cursor } : {}),
-    }));
-    for (const item of page.Items || []) {
-      scanned += 1;
-      const type = entityTypeOf(item.PK);
-      if (type && item[ENTITY_TYPE_ATTRIBUTE] !== type) planned.push({ PK: String(item.PK), SK: String(item.SK), type });
-    }
-    cursor = page.LastEvaluatedKey as Record<string, unknown> | undefined;
-  } while (cursor);
-
-  const byType: Record<string, number> = {};
-  for (const row of planned) byType[row.type] = (byType[row.type] || 0) + 1;
   const summary: BackfillSummary = {
     mode: options.apply ? 'applied' : 'dry-run',
     table: TABLE_SPONSOR_CRM,
-    scanned,
-    planned: planned.length,
+    scanned: 0,
+    planned: 0,
     applied: 0,
     vanished: 0,
-    byType,
+    byType: {},
   };
-  if (!options.apply) return summary;
-
-  for (const row of planned) {
-    try {
-      await client.send(new UpdateCommand({
-        TableName: TABLE_SPONSOR_CRM,
-        Key: { PK: row.PK, SK: row.SK },
-        UpdateExpression: 'SET #type = :type',
-        ConditionExpression: 'attribute_exists(PK)',
-        ExpressionAttributeNames: { '#type': ENTITY_TYPE_ATTRIBUTE },
-        ExpressionAttributeValues: { ':type': row.type },
-      }));
-      summary.applied += 1;
-    } catch (error) {
-      if ((error as Error).name !== 'ConditionalCheckFailedException') throw error;
-      summary.vanished += 1;
-    }
-  }
+  let cursor: string | undefined;
+  do {
+    const page = await restampSponsorCrmEntityType(client, { apply: options.apply, ...(cursor ? { cursor } : {}) });
+    summary.scanned += page.scanned;
+    summary.planned += page.planned;
+    summary.applied += page.applied;
+    summary.vanished += page.gone;
+    for (const [type, count] of Object.entries(page.byType)) summary.byType[type] = (summary.byType[type] || 0) + count;
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
   return summary;
 }
 

@@ -409,6 +409,58 @@ export type CompanySummary = {
   notes?: string;
 };
 
+export type DomainClaimOrganization = Pick<CompanySummary, 'id' | 'displayName' | 'domain' | 'active'>;
+
+/** Who stands behind a company domain. */
+export type DomainClaim = {
+  domain: string;
+  /** The exclusive `DOMAIN#` row: what refuses a second company. Null when nothing has claimed the domain. */
+  claim: {
+    organizationId: string;
+    /** Null when the claiming organization's row is gone: a stale claim. */
+    organization: DomainClaimOrganization | null;
+    stale: boolean;
+  } | null;
+  /** Directory organizations whose stored domain is this domain. */
+  organizations: DomainClaimOrganization[];
+};
+
+function claimOrganization(org: CrmRecord): DomainClaimOrganization {
+  return {
+    id: org.id,
+    displayName: String(org.displayName || ''),
+    ...(org.domain ? { domain: String(org.domain) } : {}),
+    active: activeOf(org),
+  };
+}
+
+/**
+ * The claim is read directly, and its organization with it, whether or not
+ * that row is currently in the directory list: a company that cannot be found
+ * is exactly when its holder has to be nameable. The directory rows carrying
+ * the domain come alongside, so a claim and a listing that disagree are
+ * visible instead of reading as a free domain.
+ */
+export async function getDomainClaim(client: DynamoDBDocumentClient, domain: string): Promise<DomainClaim> {
+  const [lock, organizations] = await Promise.all([
+    getCrmRecord(client, 'domain', domain),
+    listCrmRecords(client, 'organization'),
+  ]);
+  let claim: DomainClaim['claim'] = null;
+  const organizationId = String((lock as Record<string, unknown> | null)?.organizationId || '');
+  if (organizationId) {
+    const organization = await getCrmRecord(client, 'organization', organizationId);
+    claim = { organizationId, organization: organization ? claimOrganization(organization) : null, stale: !organization };
+  }
+  return {
+    domain,
+    claim,
+    organizations: organizations
+      .filter((org) => String(org.domain || '').toLowerCase() === domain)
+      .map(claimOrganization),
+  };
+}
+
 export async function getCompanySummary(
   client: DynamoDBDocumentClient,
   id: string,

@@ -71,13 +71,31 @@ function financeGateDetails(error) {
   return { reportPeriod: body.reportPeriod, blockers };
 }
 
+// Only the refused domain and the company behind it: never the rest of an API
+// error body wholesale.
+function domainClaimDetails(error) {
+  const body = error.body;
+  if (error.status !== 409 || error.code !== "domain_claimed" || !body || typeof body !== "object"
+    || typeof body.domain !== "string") return undefined;
+  const claim = body.claim && typeof body.claim === "object" ? body.claim : null;
+  const organization = claim?.organization && typeof claim.organization === "object" ? claim.organization : null;
+  return {
+    domain: body.domain,
+    claimedBy: claim && typeof claim.organizationId === "string" ? {
+      id: claim.organizationId,
+      ...(typeof organization?.displayName === "string" ? { displayName: organization.displayName } : {}),
+      stale: claim.stale === true,
+    } : null,
+  };
+}
+
 /** The machine-readable error printed under `--json`. */
 export function errorPayload(error) {
   const payload = { message: error.message, exitCode: exitCodeFor(error) };
   if (error instanceof ApiError) {
     payload.status = error.status;
     if (error.code) payload.code = error.code;
-    const details = financeGateDetails(error);
+    const details = financeGateDetails(error) || domainClaimDetails(error);
     if (details) payload.details = details;
   }
   if (error instanceof ConflictError && error.details) payload.details = error.details;
@@ -87,6 +105,12 @@ export function errorPayload(error) {
 export function hintFor(error) {
   if (error instanceof ApiError && error.status === 409 && /^Record was changed; reload and retry\.?$/i.test(error.message)) {
     return "Re-read it and retry.";
+  }
+  if (error instanceof ApiError && error.code === "domain_claimed") {
+    const { domain, claimedBy } = domainClaimDetails(error);
+    if (claimedBy?.stale) return `Domain ${domain} is claimed by organization ${claimedBy.id}, which no longer exists. Repair that claim instead of adding a second company.`;
+    if (claimedBy) return `Domain ${domain} belongs to ${claimedBy.displayName || claimedBy.id}. Open it: dataops crm company show ${claimedBy.id}`;
+    return `Domain ${domain} is already claimed. Ask for its holder: dataops crm lookup --domain ${domain}`;
   }
   if (error instanceof ApiError && error.status === 403) {
     return "Your role does not allow this. `dataops whoami` shows who you are signed in as.";
