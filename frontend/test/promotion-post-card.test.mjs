@@ -148,7 +148,7 @@ test("Threads and Substack Notes get their own replicas, with the shared text or
   assert.equal(threads.getAttribute("data-platform"), "threads");
   assert.equal(threads.querySelector(".promo-threads").getAttribute("aria-label"), "Threads post");
   assert.equal(threads.querySelector(".promo-post__text").textContent, "LinkedIn copy with [CODE].");
-  assert.match(threads.textContent, /al_grigor/);
+  assert.match(threads.textContent, /algrigorx/);
   const long = unit("alexey-social", `Threads\n${"Paragraph with some words in it. ".repeat(12)}\n\n${"More words follow here. ".repeat(12)}`,
     { platforms: ["linkedin", "threads"] });
   assert.equal(createPostCard(doc, { ...long, body: `LinkedIn\nShared\n\n${long.body}` }, { platform: "threads" })

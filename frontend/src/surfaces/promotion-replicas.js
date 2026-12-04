@@ -51,10 +51,10 @@ function actions(documentRef, className, items) {
   return row;
 }
 
-/** The account name as a Threads username: "@Al_Grigor" -> "al_grigor". */
+/** The account's Threads username (Alexey's is algrigorx), or its X handle in lower case. */
 function username(unit) {
   const person = personFor(unit);
-  return (person.handle || person.name).replace(/^@/, "").toLowerCase();
+  return person.threads || (person.handle || person.name).replace(/^@/, "").toLowerCase();
 }
 
 /** A Threads post, or a thread of posts joined by the connector line. */

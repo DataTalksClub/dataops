@@ -273,6 +273,7 @@ const PEOPLE = {
     name: "Alexey Grigorev",
     avatar: AVATAR_ALEXEY,
     handle: "@Al_Grigor",
+    threads: "algrigorx",
     headline: "Founder of DataTalks.Club | AI Engineering Buildcamp",
     degree: "You",
   },
