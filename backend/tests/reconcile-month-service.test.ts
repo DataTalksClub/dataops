@@ -8,7 +8,7 @@ import { handleBookkeepingAccountantReportRoutes } from '../src/routes/bookkeepi
 import { createInvoice } from '../src/invoices/store';
 import { TABLE_ARTIFACTS, TABLE_SPONSOR_CRM, TABLE_BOOKKEEPING } from '../src/db/tableNames';
 import { saveStatement } from '../src/reconcile/service';
-import { attachProof, buildMonth, setInvoiceDisposition, setException, pairRows, MonthGateError, closeMonth, getConfig, ledgerRowsFrom, monthPackage, saveConfig } from '../src/reconcile/monthService';
+import { attachProof, buildMonth, setInvoiceDisposition, setException, pairRows, MonthGateError, closeMonth, confirmExceptions, getConfig, ledgerRowsFrom, monthPackage, saveConfig } from '../src/reconcile/monthService';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 
 describe('reconciliation ledger projection', () => {
@@ -490,6 +490,8 @@ describe('reconciliation ledger projection', () => {
     const unchangedParent = await getBookkeepingItem(client, 'bookkeeping', String(allocatedPayment.id));
     assert.equal(unchangedParent?.amount, '120.00');
     assert.equal((unchangedParent?.allocations as unknown[]).length, 3);
+    assert.equal((await buildMonth(client, period)).blockers, 0, 'the verified unpaid invoice does not block the lock');
+    assert.equal((await closeMonth(client, period, 'synthetic-operator')).state, 'closed');
   });
   it('requires an explicit report month and blocks invoice-only attribution for CSV/TSV and draft ZIP until an audited decision', async () => {
     const period = '2030-04';
@@ -515,6 +517,8 @@ describe('reconciliation ledger projection', () => {
     await assert.rejects(() => monthPackage(client, period), MonthGateError);
     const view = await buildMonth(client, period);
     const row = view.rows.find((row) => row.ledger?.id === dealId)!;
+    assert.equal(view.blockers, 1);
+    await assert.rejects(() => closeMonth(client, period, 'synthetic-operator'), /1 rows lack a side/);
     const { paymentRowDigest } = await import('../src/finance/accountantReadiness');
     const input = { rowId: row.id, kind: 'deferred', reason: 'Operator verified later settlement', evidence: 'Invented receivable confirmation reference', targetPeriod: '2030-05', rowDigest: paymentRowDigest(row, period), version: view.version };
     await assert.rejects(() => setInvoiceDisposition(client, period, 'synthetic-operator', { ...input, evidence: '' }), /reason and evidence/);
@@ -531,9 +535,29 @@ describe('reconciliation ledger projection', () => {
     assert.equal((await buildMonth(client, '2030-05')).statements.length, 0, 'verified deferral does not require future bank proof');
     assert.equal((await buildMonth(client, period)).rows.find((item) => item.id === row.id)?.status, 'payment-proof-missing');
     assert.equal((await buildMonth(client, period)).invoiceDispositions[row.id].kind, 'deferred');
+    assert.equal((await buildMonth(client, period)).blockers, 0);
     await client.send(new PutCommand({ TableName: TABLE_SPONSOR_CRM, Item: { ...finance, amountDue: '74.00' } }));
     assert.equal((await report(period))?.statusCode, 409, 'changed source amount invalidates the decision without changing the month version');
     await assert.rejects(() => monthPackage(client, period, { draft: true }), MonthGateError);
+    assert.equal((await buildMonth(client, period)).blockers, 1);
+    await assert.rejects(() => closeMonth(client, period, 'synthetic-operator'), /1 rows lack a side/);
+
+    await client.send(new PutCommand({ TableName: TABLE_SPONSOR_CRM, Item: finance }));
+    await saveStatement(client, { accountId: 'finom', period, rows: [
+      { date: `${period}-12`, amount: '-5.00', currency: 'EUR', counterparty: 'Synthetic Bank Service' },
+    ] });
+    const bankView = await buildMonth(client, period);
+    const bankRow = bankView.rows.find((item) => item.bank)!;
+    assert.equal(bankView.blockers, 1);
+    await assert.rejects(() => setInvoiceDisposition(client, period, 'synthetic-operator', {
+      ...input, rowId: bankRow.id, rowDigest: paymentRowDigest(bankRow, period), version: bankView.version,
+    }), /without payment evidence/);
+    await assert.rejects(() => closeMonth(client, period, 'synthetic-operator'), /1 rows lack a side/);
+    await setException(client, period, 'synthetic-operator', bankRow.id, 'bank_fee');
+    assert.equal((await buildMonth(client, period)).blockers, 0);
+    await assert.rejects(() => closeMonth(client, period, 'synthetic-operator'), /need the approver's confirmation/);
+    await confirmExceptions(client, period, 'synthetic-operator');
+    assert.equal((await closeMonth(client, period, 'synthetic-operator')).state, 'closed');
   });
 
   it('does not attribute an invoice issued in month A and paid in month B to A or require a B statement for A', async () => {

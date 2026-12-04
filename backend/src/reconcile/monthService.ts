@@ -584,6 +584,10 @@ export function mergedDecisions(months: Map<string, MonthRecord>): ManualDecisio
   return merged;
 }
 
+function unresolvedCloseRows(table: MonthTable, dispositions: Record<string, InvoiceDisposition> = {}) {
+  return closeBlockers(table).filter((row) => !validUnpaidDisposition(row, dispositions[row.id], table.period));
+}
+
 function viewFor(period: string, data: Snapshot, pairing: ReturnType<typeof pairAll>, decisions: ManualDecisions): MonthView {
   const record = data.months.get(period) || emptyMonth(period);
   const table = buildMonthTable({
@@ -609,7 +613,7 @@ function viewFor(period: string, data: Snapshot, pairing: ReturnType<typeof pair
     ...(record.closed ? { closed: record.closed } : {}),
     ...(record.exceptionConfirmation ? { exceptionConfirmation: { ...record.exceptionConfirmation, current: record.exceptionConfirmation.digest === digest } } : {}),
     exceptionDigest: digest,
-    blockers: closeBlockers(table).length,
+    blockers: unresolvedCloseRows(table, record.invoiceDispositions).length,
     statements: data.statements
       .filter((statement) => !(statement.to && statement.to < `${period}-01`) && !(statement.from && statement.from > `${period}-31`))
       .map((statement) => ({ id: statement.id, accountId: statement.accountId, ...(statement.filename ? { filename: statement.filename } : {}), ...(statement.from ? { from: statement.from } : {}), ...(statement.to ? { to: statement.to } : {}) })),
@@ -1049,7 +1053,7 @@ export async function confirmExceptions(client: DynamoDBDocumentClient, period: 
 export async function closeMonth(client: DynamoDBDocumentClient, period: string, by: string) {
   const view = await buildMonth(client, period);
   if (view.state === "closed") throw new MonthClosedError(period);
-  const blockers = view.rows.filter((row) => !row.tax && row.status !== "matched");
+  const blockers = unresolvedCloseRows(view, view.invoiceDispositions);
   if (blockers.length) {
     throw new MonthGateError(
       `Month ${period} cannot close: ${blockers.length} rows lack a side`,
@@ -1060,6 +1064,7 @@ export async function closeMonth(client: DynamoDBDocumentClient, period: string,
     throw new MonthGateError(`Month ${period} cannot close: the ${view.counters.exceptions} exception rows need the approver's confirmation (dataops reconcile confirm-exceptions ${period})`, []);
   }
   return mutateMonth(client, period, by, "close", { rows: view.counters.rows, exceptions: view.counters.exceptions }, (record) => {
+    if (record.version !== view.version) throw new MonthConflictError();
     record.state = "closed";
     record.closed = { by, at: new Date().toISOString() };
   });
