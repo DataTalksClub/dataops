@@ -533,14 +533,14 @@ describe('reconcile API', () => {
       documentType: 'receipt', status: 'active', contentType: 'application/pdf', originalFilename: 'cloud-invoice.pdf', byteSize: 10, sha256: 'd'.repeat(64), s3Key: 'documents/cloud-invoice',
     })).item;
     const google = (await putBookkeepingItem(client, 'bookkeeping', {
-      transactionDate: '2026-12-14', paidDate: '2026-12-14', counterparty: 'Google', description: 'Google One', amount: '1.99', currency: 'EUR', entryType: 'expense', sourceType: 'manual',
+      transactionDate: '2026-12-14', paidDate: '2026-12-14', counterparty: 'Google', description: 'Google One', amount: '1.99', currency: 'EUR', entryType: 'expense', category: 'Business Software', sourceType: 'manual',
     })).item;
     const googleReceipt = (await putBookkeepingItem(client, 'document', {
       documentType: 'receipt', status: 'active', contentType: 'application/pdf', originalFilename: 'google-receipt.pdf', byteSize: 10, sha256: 'e'.repeat(64), s3Key: 'documents/google-receipt',
     })).item;
     await createDocumentLink(client, { documentId: googleReceipt.id, transactionId: google.id, coverageType: 'evidence' });
     const cloud = (await putBookkeepingItem(client, 'bookkeeping', {
-      transactionDate: '2026-12-03', paidDate: '2026-12-03', counterparty: 'Example Cloud', description: 'Hosting', amount: '48.60', currency: 'EUR', entryType: 'expense', sourceType: 'spreadsheet',
+      transactionDate: '2026-12-03', paidDate: '2026-12-03', counterparty: 'Example Cloud', description: 'Hosting', amount: '48.60', currency: 'EUR', entryType: 'expense', category: 'Infrastructure', sourceType: 'spreadsheet',
     })).item;
     const saved = await seedStatement({
       account: 'finom', period: '2026-12', documentId: 'finom-december',
@@ -607,7 +607,9 @@ describe('reconcile API', () => {
     const closed = await operator('POST', '/api/reconcile/months/2026-12/close', {});
     assert.equal(closed.statusCode, 200, closed.body);
 
-    const pack = JSON.parse((await invoke('GET', '/api/reconcile/months/2026-12/package', undefined, AUTH)).body);
+    const packageResponse = await invoke('GET', '/api/reconcile/months/2026-12/package', undefined, AUTH);
+    assert.equal(packageResponse.statusCode, 200, packageResponse.body);
+    const pack = JSON.parse(packageResponse.body);
     assert.equal(pack.draft, false);
     const paths = pack.entries.map((entry: { path: string }) => entry.path);
     assert.doesNotMatch(pack.csv, /Finanzamt/);
