@@ -673,9 +673,20 @@ describe('reconciliation ledger projection', () => {
       id: 'invented-unexplained-tax', transactionDate: '2036-11-03', counterparty: 'Invented Tax Office',
       amount: '12.00', currency: 'EUR', entryType: 'expense', category: 'Taxes',
     })).item;
+    const taxWithArchivedProof = (await putBookkeepingItem(client, 'bookkeeping', {
+      id: 'invented-archived-tax-proof', transactionDate: '2036-11-04', counterparty: 'Invented Tax Office',
+      amount: '13.00', currency: 'EUR', entryType: 'expense', category: 'Taxes',
+    })).item;
+    const proof = (await putBookkeepingItem(client, 'document', {
+      id: 'invented-archiving-tax-payment', documentType: 'other-evidence', status: 'active', originalFilename: 'tax-payment.pdf',
+    })).item;
+    await createDocumentLink(client, { documentId: proof.id, transactionId: taxWithArchivedProof.id, coverageType: 'evidence' });
+    await attachProof(client, period, 'invented-operator', taxWithArchivedProof.id, proof.id);
+    await client.send(new PutCommand({ TableName: TABLE_BOOKKEEPING, Item: { ...proof, PK: `DOCUMENT#${proof.id}`, SK: `DOCUMENT#${proof.id}`, status: 'archived' } }));
     await assert.rejects(() => monthPackage(client, period, { draft: true }), (error: unknown) =>
       error instanceof MonthGateError && error.blockers.some((row) => row.rowId === vendor.id && /Missing expense category/.test(String(row.reason)))
-      && error.blockers.some((row) => row.rowId === `ledger:${tax.id}` && /no bank transaction/i.test(String(row.reason))));
+      && error.blockers.some((row) => row.rowId === `ledger:${tax.id}` && /no bank transaction/i.test(String(row.reason)))
+      && error.blockers.some((row) => row.rowId === `ledger:${taxWithArchivedProof.id}` && /inactive/.test(String(row.reason))));
   });
 
   it('blocks a matched bank-only fee omitted from the cash ledger and report', async () => {

@@ -743,10 +743,12 @@ export async function assertAccountantArchiveReady(client: DynamoDBDocumentClien
   const documentedFeeIds = new Set(selectedRows.flatMap((row) => row.exception?.kind === "bank_fee" && row.exception.satisfied && row.ledger ? [row.ledger.id] : []));
   const blockers: Array<Record<string, unknown>> = accountantArchiveClassificationGaps(included, documentedFeeIds);
   for (const row of selectedRows) {
-    if (row.status === "matched" && (row.bank || row.paymentProof)) continue;
     if (validUnpaidDisposition(row, view.invoiceDispositions[row.id], period)) continue;
+    if (row.status === "matched" && row.bank && (row.exception?.satisfied || isVerifiedBankMatch(row))) continue;
+    if (row.status === "matched" && row.paymentProof
+      && (await getRawDocument(client, row.paymentProof.documentId))?.status === "active") continue;
     blockers.push({ rowId: row.id, date: row.date, counterparty: row.counterparty, amount: row.amount, currency: row.currency,
-      reason: row.missing || "No verified bank match, payment proof or recorded disposition" });
+      reason: row.missing || (row.paymentProof ? "Payment proof is missing or inactive" : "No verified bank match, payment proof or recorded disposition") });
   }
   if (blockers.length) throw new MonthGateError(`Accountant ZIP blocked: ${blockers.length} unexplained or unclassified item(s)`, blockers, period);
   return prepared;
