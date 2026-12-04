@@ -154,21 +154,21 @@ describe("CLI crm lookup", () => {
     const io = captureIo();
     const { calls, restore } = fake({
       "GET /api/sponsor-crm/directory/people": { status: 200, body: { items: [], total: 0, nextCursor: null } },
-      "GET /api/sponsor-crm/directory/domain/kalshi.example": { status: 200, body: {
-        domain: "kalshi.example",
-        claim: { organizationId: "k1", organization: { id: "k1", displayName: "Kalshi Synthetic", domain: "kalshi.example", active: true }, stale: false },
+      "GET /api/sponsor-crm/directory/domain/reserved.example": { status: 200, body: {
+        domain: "reserved.example",
+        claim: { organizationId: "k1", organization: { id: "k1", displayName: "Reserved Co Synthetic", domain: "reserved.example", active: true }, stale: false },
         organizations: [],
       } },
-      "GET /api/sponsor-crm/directory/companies/k1": { status: 200, body: { id: "k1", displayName: "Kalshi Synthetic", domain: "kalshi.example", tags: ["sponsor"], active: true } },
+      "GET /api/sponsor-crm/directory/companies/k1": { status: 200, body: { id: "k1", displayName: "Reserved Co Synthetic", domain: "reserved.example", tags: ["sponsor"], active: true } },
       "GET /api/sponsor-crm/pipeline": { status: 200, body: { items: [], total: 0, nextCursor: null } },
     });
     try {
-      assert.equal(await run(["crm", "lookup", "--email", "dp@kalshi.example", "--domain", "kalshi.example", "--json"], io), EXIT.ok);
+      assert.equal(await run(["crm", "lookup", "--email", "dp@reserved.example", "--domain", "reserved.example", "--json"], io), EXIT.ok);
       // The claim answers; a directory search would miss the company again.
       assert.ok(!calls.some((call) => call.route === "/api/sponsor-crm/directory/companies" && call.method === "GET"));
       const body = io.json();
       assert.equal(body.matchedVia, "domain");
-      assert.equal(body.organization.name, "Kalshi Synthetic");
+      assert.equal(body.organization.name, "Reserved Co Synthetic");
       assert.deepEqual(body.organization.tags, ["sponsor"]);
       assert.equal(body.domainClaim.claimed, true);
       assert.equal(body.domainClaim.claimantId, "k1");
@@ -205,10 +205,10 @@ describe("CLI crm lookup", () => {
       "GET /api/sponsor-crm/directory/people": { status: 200, body: { items: [], total: 0, nextCursor: null } },
       "GET /api/sponsor-crm/directory/domain/shared.example": { status: 200, body: {
         domain: "shared.example",
-        claim: { organizationId: "k1", organization: { id: "k1", displayName: "Kalshi Synthetic", domain: "shared.example", active: true }, stale: false },
+        claim: { organizationId: "k1", organization: { id: "k1", displayName: "Reserved Co Synthetic", domain: "shared.example", active: true }, stale: false },
         organizations: [
-          { id: "k1", displayName: "Kalshi Synthetic", domain: "shared.example", active: true },
-          { id: "k2", displayName: "Kalshi Copy", domain: "shared.example", active: true },
+          { id: "k1", displayName: "Reserved Co Synthetic", domain: "shared.example", active: true },
+          { id: "k2", displayName: "Reserved Copy", domain: "shared.example", active: true },
         ],
       } },
     });
@@ -217,9 +217,9 @@ describe("CLI crm lookup", () => {
       const body = io.json();
       assert.equal(body.organization, null);
       assert.equal(body.domainClaim.conflict, true);
-      assert.deepEqual(body.domainClaim.holders, [{ id: "k1", name: "Kalshi Synthetic" }, { id: "k2", name: "Kalshi Copy" }]);
+      assert.deepEqual(body.domainClaim.holders, [{ id: "k1", name: "Reserved Co Synthetic" }, { id: "k2", name: "Reserved Copy" }]);
       assert.equal(body.decision.action, "no_match");
-      assert.match(body.decision.reason, /several CRM companies stand behind domain shared\.example: Kalshi Synthetic \(k1\), Kalshi Copy \(k2\)/);
+      assert.match(body.decision.reason, /several CRM companies stand behind domain shared\.example: Reserved Co Synthetic \(k1\), Reserved Copy \(k2\)/);
     } finally {
       restore();
     }

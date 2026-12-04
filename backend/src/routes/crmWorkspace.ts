@@ -85,7 +85,7 @@ export async function handleCrmWorkspaceRoutes(
   }
 
   // Who holds a domain: the exclusive claim plus the directory rows carrying
-  // it. Normalised like the claim itself, so `www.Kalshi.com` and `kalshi.com`
+  // it. Normalised like the claim itself, so `www.Example.com` and `example.com`
   // ask about one claim.
   const domainDir = path.match(/^\/api\/sponsor-crm\/directory\/domain\/([^/]+)$/);
   if (domainDir) {

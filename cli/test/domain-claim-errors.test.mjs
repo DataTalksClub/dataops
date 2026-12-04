@@ -9,11 +9,11 @@ const { ApiError } = await import("../src/api.mjs");
 const { EXIT, errorPayload, hintFor } = await import("../src/errors.mjs");
 
 const message = "Exclusive CRM reference is already claimed";
-const holder = { id: "k1", displayName: "Kalshi Synthetic", domain: "kalshi.example", active: true };
+const holder = { id: "k1", displayName: "Reserved Co Synthetic", domain: "reserved.example", active: true };
 const REFUSAL = {
   error: message,
   code: "domain_claimed",
-  domain: "kalshi.example",
+  domain: "reserved.example",
   claim: { organizationId: "k1", organization: holder, stale: false },
   organizations: [holder],
 };
@@ -39,7 +39,7 @@ describe("CLI domain claim errors", () => {
     assert.deepEqual(result, {
       error: {
         message, exitCode: EXIT.conflict, status: 409, code: "domain_claimed",
-        details: { domain: "kalshi.example", claimedBy: { id: "k1", displayName: "Kalshi Synthetic", stale: false } },
+        details: { domain: "reserved.example", claimedBy: { id: "k1", displayName: "Reserved Co Synthetic", stale: false } },
       },
     });
     assert.doesNotMatch(JSON.stringify(result), /synthetic-private|synthetic-secret|internal|token/);
@@ -56,23 +56,23 @@ describe("CLI domain claim errors", () => {
   test("a stale claim is named as stale", () => {
     const error = new ApiError(409, { ...REFUSAL, claim: { organizationId: "gone-org", organization: null, stale: true } }, "https://portal.test/api/sponsor-crm/organizations");
     assert.deepEqual(errorPayload(error).error.details.claimedBy, { id: "gone-org", stale: true });
-    assert.match(hintFor(error), /Domain kalshi\.example is claimed by organization gone-org, which no longer exists/);
+    assert.match(hintFor(error), /Domain reserved\.example is claimed by organization gone-org, which no longer exists/);
   });
 
   test("company create refused on a claimed domain exits 5 and points at the holder", async () => {
     const io = captureIo();
     const { calls, restore } = fake({ "POST /api/sponsor-crm/organizations": { status: 409, body: REFUSAL } });
-    const args = ["crm", "company", "create", "--data", '{"displayName":"Second Company","domain":"kalshi.example"}'];
+    const args = ["crm", "company", "create", "--data", '{"displayName":"Second Company","domain":"reserved.example"}'];
     try {
       assert.equal(await run([...args, "--json"], io), EXIT.conflict);
-      assert.equal(calls[0].body.domain, "kalshi.example");
+      assert.equal(calls[0].body.domain, "reserved.example");
       assert.deepEqual(JSON.parse(io.errors[0]), errorPayload(new ApiError(409, REFUSAL, "https://portal.test/api/sponsor-crm/organizations")));
 
       const human = captureIo();
       assert.equal(await run(args, human), EXIT.conflict);
       assert.deepEqual(human.errors, [
         `error: ${message}`,
-        "Domain kalshi.example belongs to Kalshi Synthetic. Open it: dataops crm company show k1",
+        "Domain reserved.example belongs to Reserved Co Synthetic. Open it: dataops crm company show k1",
       ]);
     } finally {
       restore();
