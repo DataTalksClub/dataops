@@ -62,7 +62,7 @@ test("a blocked draft says why, keeps Approve for the owner and offers Clear blo
 
 test("an approved post offers Request changes, Edit and Move back to review, not Approve or Reject", () => {
   const { foot } = detail(unit({ status: "approved" }));
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "request", "edit", "reopen", "skip"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "request", "edit", "reopen", "skip", "more"]);
 });
 
 test("Move back to review: owner only, on approved, rejected and changes-requested posts", async () => {
@@ -82,12 +82,12 @@ test("Move back to review: owner only, on approved, rejected and changes-request
 
 test("a published post links to the post and cannot be edited", () => {
   const { foot } = detail(unit({ status: "published", externalUrl: "https://example.com/p/1" }));
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "skip"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "skip", "more"]);
   assert.equal(foot.querySelector("a").href, "https://example.com/p/1");
 });
 
 test("a post with no text yet says so and can only be rejected", () => {
   const { body, foot } = detail(unit({ body: "" }));
   assert.match(body.textContent, /No text yet/);
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "reject", "skip"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "reject", "skip", "more"]);
 });

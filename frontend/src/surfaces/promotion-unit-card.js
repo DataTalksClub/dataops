@@ -25,7 +25,10 @@
  *       text" on a platform with its own text, and for a row of related posts
  *       an "Apply to N related posts" check (off by default). Buttons carry
  *       data-act so keyboard shortcuts can press them; key hints live only in
- *       their tooltips.
+ *       their tooltips. On a phone the bar keeps Approve and Request changes
+ *       (and Move back to review, Open the published post) and puts Edit,
+ *       Reject, Skip, Back and "Show collapsed" in a "More" menu
+ *       (promotion-mobile.js).
  *
  * A platform tab whose platform has its own text (not the shared one) wears a
  * small dot and says so in its tooltip.
@@ -47,6 +50,7 @@
  *                      any of those changes or the card is not shown
  *   quotesKey          see quotes
  *   focusQuote         true once a quote was added: its note takes the focus
+ *   more               true while the phone bar's "More" menu is open
  *
  * actions
  *   approve(unit) reject(unit) requestChanges(unit, text) reopen(unit)
@@ -68,6 +72,7 @@ import { createDraft, createEditor, resetOwn } from "./promotion-composer.js";
 import { KIND_PLATFORM, PLATFORM_KIND, PLATFORM_LABEL, TYPEFULLY_PLATFORMS, ownPlatforms, platformChoices, unitPlatforms } from "./promotion-platform-copy.js";
 import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-comments.js";
 import { destinationParts, siblingLogo } from "./promotion-siblings.js";
+import { createMoreMenu } from "./promotion-mobile.js";
 
 export function el(documentRef, tag, className, text = "") {
   const node = documentRef.createElement(tag);
@@ -192,6 +197,8 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     if (at) what.append(part.sep || " · ");
     what.append(part.warn ? el(documentRef, "span", "promo-desk__missing", part.text) : part.text);
   });
+  // A narrow screen cuts the line short; the tooltip keeps all of it.
+  what.title = what.textContent;
   body.append(what);
   const state = needsReview(unit) ? null : stateText(unit);
   if (state) {
@@ -272,6 +279,8 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       return nav;
     }
     nav.setAttribute("aria-label", "Versions");
+    // On a phone the row shares the "where it goes" line, which leaves it this much room.
+    body.style?.setProperty?.("--promo-versions", String(versions.length));
     for (const version of versions.slice().reverse()) {
       const item = el(documentRef, "button", `promo-vrail__n${version.note ? " promo-vrail__n--note" : ""}`, String(version.n));
       item.type = "button";
@@ -366,6 +375,8 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     text.placeholder = ask;
     text.setAttribute("aria-label", ask);
     text.title = SEND_HINT;
+    // The phone keyboard's Enter key reads "Send": Enter sends there too.
+    text.setAttribute("enterkeyhint", "send");
     text.value = ui.requestText || "";
     let lastField = text;
     const fit = () => {
@@ -429,6 +440,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
         lastField = note;
       });
       note.title = SEND_HINT;
+      note.setAttribute("enterkeyhint", "send");
       note.addEventListener("keydown", keys);
       notes.push(note);
       row.append(chip, note);
@@ -547,13 +559,15 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       if (group) bar.append(relatedCheck());
       return bar;
     }
+    // On a phone the minor actions (class promo-desk__minor) move into the "More" menu.
+    const more = [];
     // Back to the post acted on last: always in place, so the bar never shifts.
-    const back = el(documentRef, "button", "dk-button promo-desk__reject promo-desk__back");
+    const back = el(documentRef, "button", "dk-button promo-desk__reject promo-desk__back promo-desk__minor");
     back.type = "button";
     back.dataset.act = "back";
     back.title = "Back to the last post (Z)";
     back.innerHTML = BACK_ICON;
-    back.append("Back");
+    back.append(el(documentRef, "span", "promo-desk__backlabel", "Back"));
     back.disabled = !actions.canGoBack?.();
     back.addEventListener("click", () => actions.back());
     bar.append(back);
@@ -571,7 +585,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       bar.append(request);
     }
     if (copy && unit.status !== "published") {
-      bar.append(button("Edit", "dk-button--secondary", "edit", "E", () => {
+      const edit = () => {
         ui.editing = unit.id;
         ui.requesting = null;
         ui.draft = createDraft(unit);
@@ -579,12 +593,15 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
         delete ui.version[unit.id];
         ui.diff[unit.id] = false;
         actions.repaint();
-      }));
+      };
+      bar.append(button("Edit", "dk-button--secondary promo-desk__minor", "edit", "E", edit));
+      more.push({ label: "Edit", menu: "edit", run: edit });
     }
     if (owner && unit.status === "draft") {
-      const reject = button("Reject", "promo-desk__reject", "reject", "X", () => actions.reject(unit));
+      const reject = button("Reject", "promo-desk__reject promo-desk__minor", "reject", "X", () => actions.reject(unit));
       if (group) reject.title = `Reject all ${group.length} posts (X)`;
       bar.append(reject);
+      more.push({ label: group ? `Reject all ${group.length}` : "Reject", menu: "reject", danger: true, run: () => actions.reject(unit) });
     }
     if (owner && REOPENABLE.includes(unit.status) && copy) {
       const reopen = button("Move back to review", "dk-button--secondary", "reopen", null, () => actions.reopen(unit));
@@ -593,7 +610,9 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
         : `Back into the queue as a draft; the ${unit.status === "rejected" ? "rejection" : "approval"} is cleared`;
       bar.append(reopen);
     }
-    bar.append(button("Skip", "promo-desk__reject", "skip", "J", () => actions.skip(unit)));
+    bar.append(button("Skip", "promo-desk__reject promo-desk__minor", "skip", "J", () => actions.skip(unit)));
+    more.push({ label: "Skip", menu: "skip", run: () => actions.skip(unit) });
+    more.push({ label: "Back to the last post", menu: "back", disabled: back.disabled, run: () => actions.back() });
     const published = unit.externalUrl || unit.typefully?.url;
     if (unit.status === "published" && published) {
       const open = el(documentRef, "a", "dk-button dk-button--secondary", "Open the published post");
@@ -613,6 +632,15 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     box.addEventListener("change", () => actions.setCollapsed(box.checked));
     label.append(box, el(documentRef, "span", "", "Show collapsed"));
     bar.append(label);
+    if (folds) more.push({ label: "Show collapsed", menu: "collapsed", checked: Boolean(ui.collapsed), run: () => actions.setCollapsed(!ui.collapsed) });
+    bar.append(createMoreMenu(documentRef, {
+      open: Boolean(ui.more),
+      items: more,
+      onToggle: (open, { silent = false } = {}) => {
+        ui.more = open;
+        if (!silent) actions.repaint();
+      },
+    }));
     return bar;
   }
 

@@ -231,6 +231,7 @@
     "src/surfaces/promotion-document.js",
     "src/surfaces/promotion-icons.js",
     "src/surfaces/promotion-markdown.js",
+    "src/surfaces/promotion-mobile.js",
     "src/surfaces/promotion-platform-copy.js",
     "src/surfaces/promotion-preview.js",
     "src/surfaces/promotion-propagate.js",

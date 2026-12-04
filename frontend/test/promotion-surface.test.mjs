@@ -336,13 +336,13 @@ test("the bar: Approve, Request changes, Edit, Reject and Show collapsed; non-ow
   const { root, surface } = mount();
   await surface.renderPromotionSurface();
   const foot = root.querySelector(".promo-queue__foot");
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "approve", "request", "edit", "reject", "skip"]);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "approve", "request", "edit", "reject", "skip", "more"]);
   assert.ok(foot.querySelector('[data-act="collapsed"]'));
   assert.equal(foot.querySelector('[data-act="approve"]').title, "Approve (A)");
 
   const other = mount({ owner: false });
   await other.surface.renderPromotionSurface();
-  assert.deepEqual(other.root.querySelector(".promo-queue__foot").querySelectorAll("button").map((b) => b.dataset.act), ["back", "edit", "skip"]);
+  assert.deepEqual(other.root.querySelector(".promo-queue__foot").querySelectorAll("button").map((b) => b.dataset.act), ["back", "edit", "skip", "more"]);
 });
 
 test("Edit swaps the bar for Save and approve / Save / Cancel; Save writes the body", async () => {

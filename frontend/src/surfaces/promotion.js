@@ -25,6 +25,12 @@
 // URL state: ?post=<unitId> opens that post (the Campaigns page links here,
 // any status), ?campaign=<occasionKey> (or "none") filters the queue.
 //
+// Phone (promotion-mobile.js): one pane at a time. /content opens on the
+// list; a tapped row, or ?post=, opens the post full screen with "Queue" back
+// to the list in its head (a tapped row is a history entry, so the OS Back
+// returns to the list too). The bar keeps Approve and Request changes and a
+// "More" menu; a quick horizontal swipe on the post steps through the queue.
+//
 // Keys (hints only in tooltips): A approve, R request changes, E edit,
 // X reject, J/K next/previous, 1/2 platform, D diff, Z back, Esc closes,
 // C comments on the text selected in the card (promotion-comments.js).
@@ -36,6 +42,7 @@ import { siblingLogo } from "./promotion-siblings.js";
 import { applyEdit } from "./promotion-propagate.js";
 import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
 import { createVideoDetail, isShortVideo } from "./promotion-video.js";
+import { attachSwipe, isPhone, trackKeyboard } from "./promotion-mobile.js";
 import {
   NO_CAMPAIGN, allGroups, campaignOf, campaignOptions, dayDiff, excerpt, goingOutThisWeek, leadText, planUnits, plural, queueGroups,
   reviewItems, unitStatus,
@@ -81,8 +88,9 @@ export function createPromotionSurface(context) {
   const pinned = new Map();
   const ui = {
     platform: {}, version: {}, diff: {}, sibling: {}, collapsed: true, editing: null, draft: null,
-    requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false,
+    requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false, more: false,
   };
+  const windowRef = documentRef.defaultView || globalThis;
 
   const api = (path, options = {}) =>
     request(workApiUrl(`/api/promotion${path}`), {
@@ -192,6 +200,7 @@ export function createPromotionSurface(context) {
     ui.requesting = null;
     ui.requestText = "";
     ui.quotes = [];
+    ui.more = false;
   };
 
   /** Every unit of the row this unit belongs to (its siblings), `unit` itself in its place. */
@@ -333,12 +342,17 @@ export function createPromotionSurface(context) {
   };
 
   // ---------- URL ----------
-  function writeUrl() {
+  // ?post= names the post open in the detail; the list alone (a phone) has none.
+  function pageUrl() {
     const params = new URLSearchParams();
     if (campaign) params.set("campaign", campaign);
-    if (current) params.set("post", current);
+    if (current && view === "detail") params.set("post", current);
     const query = params.toString();
-    const url = `${CONTENT_PATH}${query ? `?${query}` : ""}`;
+    return `${CONTENT_PATH}${query ? `?${query}` : ""}`;
+  }
+
+  function writeUrl() {
+    const url = pageUrl();
     const history = globalThis.history;
     if (history?.replaceState && globalThis.location && `${globalThis.location.pathname}${globalThis.location.search}` !== url) {
       history.replaceState(history.state, "", url);
@@ -349,8 +363,21 @@ export function createPromotionSurface(context) {
     if (id !== current) {
       resetForms();
     }
+    // A phone going from the list to a post: a history entry, so Back returns to the list.
+    const opening = toDetail && view !== "detail" && isPhone(windowRef);
     current = id;
     if (toDetail) view = "detail";
+    if (opening && globalThis.history?.pushState) globalThis.history.pushState({ ...(globalThis.history.state || {}), promoDetail: true }, "", pageUrl());
+    paint({ reveal: true });
+  }
+
+  function toList() {
+    if (globalThis.history?.state?.promoDetail) {
+      globalThis.history.back();
+      return;
+    }
+    view = "list";
+    resetForms();
     paint({ reveal: true });
   }
 
@@ -657,10 +684,7 @@ export function createPromotionSurface(context) {
     back.innerHTML = SPLIT_BACK_ICON;
     back.append(`Queue (${items.length})`);
     back.setAttribute("aria-label", `Back to the queue (${items.length})`);
-    back.addEventListener("click", () => {
-      view = "list";
-      paint();
-    });
+    back.addEventListener("click", toList);
     head.append(back);
     if (!found) {
       head.append(el(documentRef, "h2", "dk-split__title", "Content queue"));
@@ -697,7 +721,7 @@ export function createPromotionSurface(context) {
       select(items[(from + delta + items.length) % items.length].unit.id);
     };
     const arrow = (label, icon, delta) => {
-      const button = el(documentRef, "button", "dk-icon-button");
+      const button = el(documentRef, "button", `dk-icon-button promo-queue__step promo-queue__step--${delta > 0 ? "next" : "prev"}`);
       button.type = "button";
       button.setAttribute("aria-label", label);
       button.title = label;
@@ -709,9 +733,13 @@ export function createPromotionSurface(context) {
     const detail = isShortVideo(unit)
       ? createVideoDetail(documentRef, { unit, viewer: plan?.viewer, ui, actions, api })
       : createUnitDetail(documentRef, { unit, siblings, viewer: plan?.viewer, ui, actions });
-    head.append(title, ctx, detail.tabs, position, arrow("Previous (K)", SPLIT_BACK_ICON, -1), arrow("Next (J)", CHEVRON_NEXT, 1));
+    // The date line and the platform tabs: one line under the title on a phone, inline on a desktop.
+    const sub = el(documentRef, "div", "promo-queue__sub");
+    sub.append(ctx, detail.tabs);
+    head.append(title, sub, position, arrow("Previous (K)", SPLIT_BACK_ICON, -1), arrow("Next (J)", CHEVRON_NEXT, 1));
     const scroll = el(documentRef, "div", "dk-split__scroll promo-queue__scroll");
     scroll.append(detail.body);
+    attachSwipe(windowRef, scroll, { step, allowed: () => isPhone(windowRef) && !ui.editing && !ui.requesting && !ui.more });
     const foot = el(documentRef, "div", "dk-split__foot promo-queue__foot");
     foot.append(detail.foot);
     pane.append(head, scroll, foot);
@@ -779,6 +807,7 @@ export function createPromotionSurface(context) {
       ui.focusQuote = true;
       paint();
     },
+    reserveBottom: () => (isPhone(windowRef) ? surface()?.querySelector(".promo-queue__foot")?.offsetHeight || 0 : 0),
   });
 
   // ---------- keyboard ----------
@@ -796,7 +825,10 @@ export function createPromotionSurface(context) {
       button.click();
     };
     if (key === "escape") {
-      if (ui.editing || ui.requesting) {
+      if (ui.more) {
+        ui.more = false;
+        paint();
+      } else if (ui.editing || ui.requesting) {
         resetForms();
         paint();
       }
@@ -836,6 +868,22 @@ export function createPromotionSurface(context) {
     }
   }
   documentRef.addEventListener?.("keydown", onKey);
+  // A tap anywhere outside the "More" menu closes it.
+  documentRef.addEventListener?.("click", (event) => {
+    if (!ui.more || event.target?.closest?.(".promo-more")) return;
+    ui.more = false;
+    paint();
+  });
+  trackKeyboard(windowRef, documentRef.documentElement);
+  // The OS Back from a post opened on a phone returns to the list (see select).
+  windowRef.addEventListener?.("popstate", () => {
+    if (!surface() || globalThis.location?.pathname !== CONTENT_PATH) return;
+    const id = new URLSearchParams(globalThis.location.search).get("post") || "";
+    resetForms();
+    view = id ? "detail" : "list";
+    if (id) current = id;
+    paint({ reveal: true });
+  });
 
   async function renderPromotionSurface() {
     documentList.replaceChildren();
@@ -855,7 +903,8 @@ export function createPromotionSurface(context) {
     current = route.params.get("post") || "";
     const linked = Boolean(current);
     campaign = route.params.get("campaign") || "";
-    view = "detail";
+    // A phone opens on the list, or straight on the linked post.
+    view = linked ? "detail" : "list";
     resetForms();
     paint();
     await Promise.all([load(), loadPreferences()]);

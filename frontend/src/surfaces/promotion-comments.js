@@ -16,10 +16,11 @@
  *   markQuotes(documentRef, stage, quotes)
  *     Wraps each pending quote's range in `mark.promo-quote`, unfolding the
  *     text first when the quote reaches past the fold.
- *   createQuoteButton(documentRef, { findStage, onQuote })
+ *   createQuoteButton(documentRef, { findStage, onQuote, reserveBottom })
  *     -> { element, current(), update(), hide() }: the floating button.
  *     It follows the selection; on touch screens it sits under the
- *     selection so the native selection menu above keeps its place.
+ *     selection so the native selection menu above keeps its place, and
+ *     above the bottom `reserveBottom()` pixels (the phone's pinned bar).
  */
 
 const TEXT_NODE = 3;
@@ -126,7 +127,7 @@ const GAP = 8;
 // Room for the native selection handles under the text on touch screens.
 const TOUCH_GAP = 32;
 
-export function createQuoteButton(documentRef, { findStage, onQuote }) {
+export function createQuoteButton(documentRef, { findStage, onQuote, reserveBottom }) {
   const view = documentRef.defaultView || globalThis;
   const button = documentRef.createElement("button");
   button.type = "button";
@@ -162,7 +163,8 @@ export function createQuoteButton(documentRef, { findStage, onQuote }) {
     let left;
     if (coarse()) {
       // Under the selection: the native copy/paste menu owns the space above it.
-      top = box.bottom + TOUCH_GAP;
+      // Never under the pinned bottom bar: then it sits just above the bar.
+      top = Math.min(box.bottom + TOUCH_GAP, (view.innerHeight || 800) - (reserveBottom?.() || 0) - height - GAP);
       left = box.left + box.width / 2 - width / 2;
     } else {
       // Just above the end of the selection, where the pointer let go.

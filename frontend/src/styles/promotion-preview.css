@@ -862,4 +862,19 @@ svg.promo-ics {
   .promo-mail__when {
     display: none;
   }
+
+  /* LinkedIn's app: the four actions share the width, the label under the icon. */
+  .promo-li__action {
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 0;
+    min-width: 0;
+    padding: var(--dk-space-2) 0;
+    font-size: var(--dk-text-sm);
+  }
+
+  .promo-li__action .promo-icf {
+    width: 20px;
+    height: 20px;
+  }
 }
