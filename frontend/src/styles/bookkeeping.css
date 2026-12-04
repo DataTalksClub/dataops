@@ -341,6 +341,11 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
    read-only previews. Editing, removals included, sits behind each row's
    Details disclosure. The list is read on phones, so its smallest text is
    --dk-text-md; nothing here uses the 11px step. */
+/* The page keeps its own title at every width: the shell's topbar carries
+   the app wordmark, not the route, so nothing else names this page. */
+.inventory-surface .inv-header.dk-page-header { flex-wrap: nowrap; align-items: center; gap: var(--dk-space-3); }
+.inventory-surface .inv-header .dk-page-header__title { margin: 0; }
+.inventory-surface .finance-section-head__hint { margin: 0; }
 .bk-inv-total {
   margin: 0 0 var(--dk-space-2);
   color: var(--dk-text-primary);

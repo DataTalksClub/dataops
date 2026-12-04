@@ -59,3 +59,13 @@ test("the inventory surface owns its add action, table host and dialogs", () => 
   assert.match(markup, /<dialog[^>]*data-inventory-transaction-dialog/);
   assert.match(markup, /<dialog[^>]*data-inventory-add-dialog/);
 });
+
+test("the inventory title stays visible on a phone: the shell topbar only shows the app wordmark", () => {
+  const markup = inventorySurfaceMarkup();
+  assert.match(markup, /<h1 class="dk-page-header__title">Inventory<\/h1>/);
+  // The bookkeeping header hands the page name to its period navigator on a
+  // phone and hides the h1; Inventory has no navigator to do that job.
+  assert.doesNotMatch(markup, /bk-header/);
+  // The one primary action.
+  assert.equal(markup.match(/dk-button--primary/g)?.length, 1);
+});

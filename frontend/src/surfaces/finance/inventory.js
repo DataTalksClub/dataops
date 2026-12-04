@@ -16,9 +16,12 @@ import { formatAmount } from "./bookkeeping-format.js";
 import { html } from "./shared.js";
 
 export function inventorySurfaceMarkup() {
-  return html`<header class="dk-page-header bk-header">
+  // Not the bookkeeping header: on a phone that one hands the page name to
+  // its period navigator, while the shell's topbar shows only the app
+  // wordmark. Here the h1 is the one visible title at every width.
+  return html`<header class="dk-page-header inv-header">
       <div class="dk-page-header__main"><h1 class="dk-page-header__title">Inventory</h1></div>
-      <button type="button" class="dk-button dk-button--primary dk-button--sm" data-inventory-add>Add</button>
+      <button type="button" class="dk-button dk-button--primary" data-inventory-add>Add</button>
     </header>
     <p class="finance-section-head__hint">Physical purchases from invoices. Add records one by hand.</p>
     <p data-inventory-status class="dk-toast bk-status" role="status"></p>
