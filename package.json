@@ -27,9 +27,9 @@
     "inventory:aws:backend": "npm run inventory:aws --workspace dataops-backend --",
     "test:cli": "npm test --workspace dataops-cli",
     "test:mcp": "node --test mcp/test/*.test.mjs",
-    "test:frontend:borders": "node frontend/src/dakit/check-borders.mjs frontend",
-    "test:frontend:colors": "node frontend/src/dakit/check-colors.mjs frontend",
-    "test:frontend:scale": "node frontend/src/dakit/check-scale.mjs --baseline frontend/scale-baseline.json frontend",
+    "test:frontend:borders": "node frontend/src/dakit/check-borders.mjs --ignore frontend/src/visuals frontend",
+    "test:frontend:colors": "node frontend/src/dakit/check-colors.mjs --ignore frontend/src/visuals frontend",
+    "test:frontend:scale": "node frontend/src/dakit/check-scale.mjs --ignore frontend/src/visuals --baseline frontend/scale-baseline.json frontend",
     "test:frontend:vendor": "node frontend/src/dakit/sync.mjs --check --dest frontend/src/dakit"
   },
   "overrides": {

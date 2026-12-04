@@ -54,6 +54,22 @@ describe("dakit adoption contract", () => {
     });
   }
 
+  test("the visuals renderer is the only path exempt from the dakit checkers", () => {
+    // The image templates render exactly like the published images, in brand
+    // colours, so they skip the app design rules. Nothing else may.
+    const scripts = [
+      ...Object.values(JSON.parse(read("package.json")).scripts),
+      ...Object.values(JSON.parse(read("frontend/package.json")).scripts),
+    ].join(" && ").split(/\s*&&\s*/);
+    const runs = scripts.filter((command) => /check-(?:borders|colors|scale)\.mjs/.test(command));
+    assert.equal(runs.length, 6, "expected each checker in package.json and frontend/package.json");
+    for (const command of runs) {
+      const ignored = [...command.matchAll(/--ignore\s+(\S+)/g)].map((match) => match[1]);
+      const expected = command.includes("frontend/src/dakit/") ? "frontend/src/visuals" : "src/visuals";
+      assert.deepEqual(ignored, [expected], `only the visuals renderer may be exempt: ${command}`);
+    }
+  });
+
   test("the entry surface loads the bundle once before app styles in that order", () => {
     const head = read("frontend/index.html");
     const links = [...head.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)]
