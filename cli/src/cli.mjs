@@ -2,6 +2,7 @@ import * as cardDocuments from './commands/cardDocuments.mjs';
 import * as documents from './commands/documents.mjs';
 import * as tokens from './commands/tokens.mjs';
 import * as email from './commands/email.mjs';
+import * as emailQueue from './commands/email-queue.mjs';
 import * as tuition from "./commands/tuition.mjs";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -99,6 +100,7 @@ export const FAMILIES = {
   },
   automations: { group: "Work", summary: automations.summary, help: automations.help, commands: automations.commands },
   queue: { group: "Work", summary: queue.summary, help: queue.help, commands: queue.commands },
+  "email-queue": { group: "Work", summary: emailQueue.summary, help: emailQueue.help, commands: emailQueue.commands },
   files: { group: "Work", summary: files.filesSummary, help: files.filesHelp, commands: files.filesCommands },
   artifacts: { group: "Work", summary: files.artifactsSummary, help: files.artifactsHelp, commands: files.artifactsCommands },
   kb: { group: "Knowledge", summary: kb.summary, help: kb.help, commands: kb.commands },

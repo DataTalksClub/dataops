@@ -81,6 +81,7 @@ subcommands, flags, and examples.
 | `campaigns` | cohort campaign calendar / social post rows on a cohort Card (or the reusable `--template` rows): `list` (`--channel`, `--status`, `--phase`, `--owner`, `--format`), `show`, `import` (`--file`, `--from-template`, `--replace`), `create`, `update`, `delete` (optimistic `--version`) |
 | `recurring` | schedules that generate Tasks |
 | `automations` | `list` every scheduled or triggered job with its last and next run; `set` the settings they read (admin) |
+| `email-queue` | the email outbox: `list` (with the Berlin send days), `show`, `review` (the exact revision and its token), `create`, `edit`, `import`, `approve` / `approve-batch` (owner), `reject`, `request-changes`, `hold` / `release`, `retry`, `rerender`, `receipt`, `forecast`, `backlog-task`, `drain` (`--dry-run`), `settings` |
 | `files`, `artifacts` | Task files and artifacts |
 | `sponsors` | CRM records, messages, deal history and finance |
 | `invoices` | bookkeeping invoice drafts |
