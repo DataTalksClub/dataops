@@ -4,6 +4,7 @@ import { composeCopy, parseCopy, platformHashes, platformPosts, threadPosts } fr
 import { PromotionError, type PromoUnit } from '../src/promotion/model';
 import { draftImport, openTypefully, type TypefullyDraftRecord } from '../src/promotion/typefully';
 import { mergeDraft } from '../src/promotion/typefullyReconcile';
+import { ALEXEY_SOCIAL_DEFAULT_PLATFORMS } from '../src/promotion/platforms';
 
 // Shaped like a dtc-social unit whose draft once went out with the headings in it.
 const HEADED = [
@@ -130,6 +131,18 @@ test('a LinkedIn edit propagates; platforms switched on and texts written in Typ
   assert.equal(merge.body, 'LinkedIn\nShared, edited\n\nX\nShort X');
 });
 
+test('switching Threads and Substack on sends only them: platforms Typefully holds with the same words stay as they are', () => {
+  // X was written with LinkedIn's link tag; it still says the same thing, so it is not resent with utm_source=x.
+  const shared = 'Join us https://a.io/?utm_source=linkedin';
+  const current = linked({ body: shared, platforms: ['linkedin', 'x'] }, { linkedin: [shared], x: [shared] });
+  const draft = record({ linkedin: [shared], x: [shared], threads: false, substack: false });
+  const merge = mergeDraft(current, { ...current, platforms: ['linkedin', 'x', 'threads', 'substack'] }, draft);
+  assert.deepEqual(merge.unchanged, ['linkedin', 'x']);
+  assert.deepEqual(merge.posts.threads, ['Join us https://a.io/?utm_source=threads']);
+  assert.equal(merge.copyHashes.x, platformHashes({ x: [shared] }).x, 'the baseline is what Typefully keeps');
+  assert.deepEqual(ALEXEY_SOCIAL_DEFAULT_PLATFORMS, ['linkedin', 'x', 'threads', 'substack']);
+});
+
 test('an owner taking a platform off is sent; the same platform edited on both sides is a conflict', () => {
   const current = linked({ platforms: ['linkedin', 'x', 'threads'] }, { linkedin: ['Shared'], x: ['Shared'], threads: ['Shared'] });
   const draft = record({ linkedin: ['Shared'], x: ['Shared'], threads: ['Shared'] });
@@ -173,8 +186,11 @@ test('Typefully receives per-platform posts, switch-offs, and nothing for a body
   await remote.update({ socialSetId: '188312', draftId: '77', syncedAt: 'now' }, null, unit({ status: 'approved' }), ['threads']);
   assert.deepEqual(sent[1].body.platforms.threads, { enabled: false });
   assert.deepEqual(sent[1].body.platforms.x, { enabled: true, posts: [{ text: 'Shared' }] });
+  await remote.update({ socialSetId: '188312', draftId: '77', syncedAt: 'now' }, null,
+    unit({ status: 'approved', platforms: ['linkedin', 'x', 'threads'] }), [], ['linkedin', 'x']);
+  assert.deepEqual(Object.keys(sent[2].body.platforms), ['threads'], 'skipped platforms are left out of the PATCH');
 
   await assert.rejects(remote.update({ socialSetId: '182343', draftId: '77', syncedAt: 'now' }, null, unit({ body: 'X\nOnly X' })),
     (error: unknown) => error instanceof PromotionError && error.status === 409);
-  assert.equal(sent.length, 2, 'no request is made for copy that cannot be split');
+  assert.equal(sent.length, 3, 'no request is made for copy that cannot be split');
 });

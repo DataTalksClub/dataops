@@ -25,7 +25,7 @@ test("long-form pieces are recognised by format, title prefix or a long body wit
   }
   assert.equal(contentFormat(unit({ format: "post", body: `# Heading\n\n${"word ".repeat(700)}` })), null, "format beats the long-body guess");
   assert.deepEqual(platformsFor(unit({ format: "article" })), [["doc", "LinkedIn article"]]);
-  assert.deepEqual(platformsFor(unit({ format: "post" })), [["li", "LinkedIn"], ["x", "X"]]);
+  assert.deepEqual(platformsFor(unit({ format: "post" })), [["li", "LinkedIn"], ["x", "X"], ["threads", "Threads"], ["substack", "Substack Notes"]]);
   assert.equal(contentFormat(unit({ body: `# Heading\n\n${"word ".repeat(700)}` })).label, "Article");
   assert.equal(contentFormat(unit({ body: "word ".repeat(700) })), null);
   assert.equal(contentFormat(unit({ title: "Teaser: the article" })), null);
@@ -63,7 +63,7 @@ test("an article edits as one text and saves the body unchanged in shape", () =>
 
 test("every post says what it is and where it goes", () => {
   assert.equal(describe(ARTICLE), "LinkedIn article · Alexey");
-  assert.equal(describe(unit()), "Post on LinkedIn + X · Alexey");
+  assert.equal(describe(unit()), "Post on LinkedIn + X + Threads + Substack Notes · Alexey");
   assert.equal(describe(unit({ channel: "dtc-x" })), "Post on X · DTC");
   assert.equal(describe(unit({ channel: "aishl-newsletter" })), "Email · AISHL newsletter");
   assert.equal(describe(unit({ channel: "aishl-newsletter", target: "Workshop attendees" })), "Email · AISHL · Workshop attendees");

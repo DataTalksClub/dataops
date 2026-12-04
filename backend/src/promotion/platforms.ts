@@ -9,11 +9,11 @@ export const TYPEFULLY_PLATFORMS = ['linkedin', 'x', 'threads', 'substack', 'blu
 export type TypefullyPlatform = (typeof TYPEFULLY_PLATFORMS)[number];
 
 /**
- * The platforms a new post on Alexey's social set goes to. Threads and
- * Substack Notes are offered on every post but stay off until Alexey picks
- * them per post, or changes this default.
+ * The platforms a post on Alexey's social set goes to. Alexey, 2026-12-04:
+ * "we always need threads and substack", so every new post goes to all four
+ * and the desk has no toggle for Threads and Substack Notes (`fixed`).
  */
-export const ALEXEY_SOCIAL_DEFAULT_PLATFORMS: TypefullyPlatform[] = ['linkedin', 'x'];
+export const ALEXEY_SOCIAL_DEFAULT_PLATFORMS: TypefullyPlatform[] = ['linkedin', 'x', 'threads', 'substack'];
 
 interface ChannelTarget {
   socialSetId: string;
@@ -21,6 +21,8 @@ interface ChannelTarget {
   choices: TypefullyPlatform[];
   /** Platforms a new post starts with. */
   defaults: TypefullyPlatform[];
+  /** Platforms every post keeps: the desk offers no toggle for them. */
+  fixed?: TypefullyPlatform[];
   /** Characters per post where the shared text is cut into a thread, beyond THREAD_LIMITS. */
   postLimits?: Partial<Record<TypefullyPlatform, number>>;
 }
@@ -29,7 +31,9 @@ interface ChannelTarget {
 const DTC_LIMITS: Partial<Record<TypefullyPlatform, number>> = { x: 280 };
 
 export const TYPEFULLY_CHANNELS: Record<string, ChannelTarget> = {
-  'alexey-social': { socialSetId: '188312', choices: ['linkedin', 'x', 'threads', 'substack'], defaults: ALEXEY_SOCIAL_DEFAULT_PLATFORMS },
+  'alexey-social': {
+    socialSetId: '188312', choices: ['linkedin', 'x', 'threads', 'substack'], defaults: ALEXEY_SOCIAL_DEFAULT_PLATFORMS, fixed: ['threads', 'substack'],
+  },
   'alexey-x': { socialSetId: '188312', choices: ['x'], defaults: ['x'] },
   'alexey-linkedin': { socialSetId: '188312', choices: ['linkedin'], defaults: ['linkedin'] },
   'dtc-social': { socialSetId: '182343', choices: ['linkedin', 'x'], defaults: ['linkedin', 'x'], postLimits: DTC_LIMITS },

@@ -496,6 +496,7 @@ async function saveOutbound(
     const remote = await connect();
     let outgoing = next;
     let removed: string[] = [];
+    let skip: string[] = [];
     let link: PromoTypefully;
     if (managed) {
       const record = await remote.getDraft(current.typefully!.socialSetId!, current.typefully!.draftId!);
@@ -507,12 +508,13 @@ async function saveOutbound(
       if (merge.conflicts.length) throw conflictError(merge, current.typefully!.draftId!);
       if (merge.fromTypefully.length) outgoing = typefullyCopy(next, merge, now);
       removed = merge.removed;
+      skip = merge.unchanged;
       link = { ...current.typefully!, copyHashes: merge.copyHashes };
     } else {
       link = await remote.create(next, setId);
       await saveLink(link);
     }
-    if (at || managed) link = await remote.update(link, at, sendCopy && outgoing.body ? outgoing : undefined, removed);
+    if (at || managed) link = await remote.update(link, at, sendCopy && outgoing.body ? outgoing : undefined, removed, skip);
     const saved: PromoUnit = { ...outgoing, typefully: link, status: at ? 'scheduled' : 'approved' };
     await putUnit(client, saved, lease, log?.(saved));
     return saved;

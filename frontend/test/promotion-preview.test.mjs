@@ -63,9 +63,10 @@ test("a Typefully post shows a tab per platform it goes to, and offers its chann
   const post = { channel: "alexey-social", platforms: ["linkedin", "x", "threads", "substack"], body: "Hi" };
   assert.deepEqual(platformsFor(post), [["li", "LinkedIn"], ["x", "X"], ["threads", "Threads"], ["substack", "Substack Notes"]]);
   assert.deepEqual(describeUnit(post)[0], { text: "Post on LinkedIn + X + Threads + Substack Notes" });
-  assert.deepEqual(platformChoices({ channel: "alexey-social", platforms: ["linkedin", "x"] }), ["linkedin", "x", "threads", "substack"]);
+  // Threads and Substack Notes are always on for Alexey: no toggle for them.
+  assert.deepEqual(platformChoices({ channel: "alexey-social", platforms: ["linkedin", "x"] }), ["linkedin", "x"]);
   assert.deepEqual(platformChoices({ channel: "dtc-social", platforms: ["linkedin", "x"] }), ["linkedin", "x"]);
-  assert.deepEqual(platformsFor({ channel: "alexey-social" }), [["li", "LinkedIn"], ["x", "X"]], "the default: LinkedIn + X");
+  assert.deepEqual(platformsFor({ channel: "alexey-social" }), [["li", "LinkedIn"], ["x", "X"], ["threads", "Threads"], ["substack", "Substack Notes"]], "the default: all four");
 });
 
 test("X counts a URL as 23 characters; LinkedIn folds only long posts", () => {

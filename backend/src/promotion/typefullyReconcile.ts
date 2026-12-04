@@ -31,6 +31,11 @@ export interface DraftMerge {
   removed: TypefullyPlatform[];
   /** Platforms changed on both sides; nothing may be sent while there are any. */
   conflicts: TypefullyPlatform[];
+  /**
+   * Platforms Typefully already holds with the same words (however a thread
+   * is cut or a link tagged): not sent, so Typefully keeps them exactly.
+   */
+  unchanged: TypefullyPlatform[];
   /** The baseline once the draft holds `posts` (sent) or stays as Typefully has it (not sent). */
   copyHashes: Record<string, string>;
 }
@@ -78,6 +83,8 @@ export function mergeDraft(current: PromoUnit, next: PromoUnit, record: Typefull
     posts[platform] = following ? shared(platform) : theirs[platform];
   }
   const platforms = orderPlatforms(Object.keys(posts));
+  const unchanged = platforms.filter((platform) => theirs[platform] && samePosts(theirs[platform], posts[platform]));
+  const held = Object.fromEntries(platforms.map((platform) => [platform, unchanged.includes(platform) ? theirs[platform] : posts[platform]]));
   return {
     platforms,
     body: fromTypefully.length ? composeCopy(posts) : next.body,
@@ -85,7 +92,8 @@ export function mergeDraft(current: PromoUnit, next: PromoUnit, record: Typefull
     fromTypefully,
     removed: orderPlatforms(Object.keys(theirs).filter((platform) => !posts[platform])),
     conflicts,
-    copyHashes: platformHashes(send ? posts : theirs),
+    unchanged,
+    copyHashes: platformHashes(send ? held : theirs),
   };
 }
 

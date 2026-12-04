@@ -23,9 +23,13 @@ export const KIND_PLATFORM = Object.fromEntries(Object.entries(PLATFORM_KIND).ma
 export const PLATFORM_LABEL = { linkedin: "LinkedIn", x: "X", threads: "Threads", substack: "Substack Notes", bluesky: "Bluesky", mastodon: "Mastodon" };
 const HEADING_LABEL = { linkedin: "LinkedIn", x: "X", threads: "Threads", substack: "Substack", bluesky: "Bluesky", mastodon: "Mastodon" };
 
-/** Mirrors ALEXEY_SOCIAL_DEFAULT_PLATFORMS and TYPEFULLY_CHANNELS in backend/src/promotion/platforms.ts. */
+/**
+ * Mirrors ALEXEY_SOCIAL_DEFAULT_PLATFORMS and TYPEFULLY_CHANNELS in
+ * backend/src/promotion/platforms.ts. Alexey's posts always go to Threads
+ * and Substack Notes too (`fixed`: no toggle for them).
+ */
 const CHANNELS = {
-  "alexey-social": { choices: ["linkedin", "x", "threads", "substack"], defaults: ["linkedin", "x"] },
+  "alexey-social": { choices: ["linkedin", "x", "threads", "substack"], defaults: ["linkedin", "x", "threads", "substack"], fixed: ["threads", "substack"] },
   "alexey-x": { choices: ["x"], defaults: ["x"] },
   "alexey-linkedin": { choices: ["linkedin"], defaults: ["linkedin"] },
   "dtc-social": { choices: ["linkedin", "x"], defaults: ["linkedin", "x"], limits: { x: 280 } },
@@ -42,9 +46,15 @@ export function isTypefullyChannel(channel) {
   return Boolean(CHANNELS[channel]);
 }
 
-/** Platforms the desk offers for this post: its channel's, plus any it already goes to. */
+/** Platforms the desk offers a toggle for: its channel's (less the ones every post keeps), plus any it already goes to. */
 export function platformChoices(unit) {
-  return order([...(CHANNELS[unit?.channel]?.choices || []), ...(unit?.platforms || [])]);
+  const fixed = CHANNELS[unit?.channel]?.fixed || [];
+  return order([...(CHANNELS[unit?.channel]?.choices || []), ...(unit?.platforms || [])]).filter((platform) => !fixed.includes(platform));
+}
+
+/** Platforms every post on this channel keeps (Threads and Substack Notes on Alexey's). */
+export function fixedPlatforms(unit) {
+  return CHANNELS[unit?.channel]?.fixed || [];
 }
 
 /** Platforms the post goes to, in tab order. */

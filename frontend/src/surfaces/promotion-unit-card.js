@@ -65,7 +65,7 @@ import { createVersionDiff } from "./promotion-diff.js";
 import { avatarFor, countIssues, createPostCard, describeUnit, foldsAt, platformLogo, platformsFor, postSections } from "./promotion-preview.js";
 import { detectMarkdown } from "./promotion-markdown.js";
 import { createDraft, createEditor, resetOwn } from "./promotion-composer.js";
-import { KIND_PLATFORM, PLATFORM_KIND, PLATFORM_LABEL, ownPlatforms, platformChoices, unitPlatforms } from "./promotion-platform-copy.js";
+import { KIND_PLATFORM, PLATFORM_KIND, PLATFORM_LABEL, TYPEFULLY_PLATFORMS, ownPlatforms, platformChoices, unitPlatforms } from "./promotion-platform-copy.js";
 import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-comments.js";
 import { destinationParts, siblingLogo } from "./promotion-siblings.js";
 
@@ -474,7 +474,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     return bar;
   }
 
-  /** Where the post goes: one toggle per platform the channel offers; at least one stays on. */
+  /** Where the post goes: one toggle per platform the channel offers (not Threads and Substack on Alexey's posts); one stays on. */
   function platformToggles(choices) {
     const row = el(documentRef, "div", "promo-desk__plats");
     row.setAttribute("role", "group");
@@ -487,11 +487,11 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       toggle.setAttribute("aria-pressed", String(on));
       toggle.setAttribute("aria-label", PLATFORM_LABEL[key]);
       toggle.title = on ? `Goes to ${PLATFORM_LABEL[key]}; click to leave it out` : `Also post to ${PLATFORM_LABEL[key]}`;
-      toggle.disabled = on && ui.draft.platforms.length === 1;
+      toggle.disabled = on && ui.draft.platforms.filter((item) => choices.includes(item)).length === 1;
       toggle.append(platformLogo(documentRef, PLATFORM_KIND[key], { small: true }));
       toggle.addEventListener("click", () => {
         const next = on ? ui.draft.platforms.filter((item) => item !== key) : [...ui.draft.platforms, key];
-        ui.draft.platforms = choices.filter((item) => next.includes(item));
+        ui.draft.platforms = TYPEFULLY_PLATFORMS.filter((item) => next.includes(item));
         if (on && ui.platform[unit.id] === PLATFORM_KIND[key]) delete ui.platform[unit.id];
         actions.repaint();
       });

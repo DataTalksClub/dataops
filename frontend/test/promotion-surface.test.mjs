@@ -351,9 +351,9 @@ test("Edit swaps the bar for Save and approve / Save / Cancel; Save writes the b
   await press(doc, "e");
   const foot = root.querySelector(".promo-queue__foot");
   assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), [
-    "save-approve", "save", "cancel-edit", "platform-linkedin", "platform-x", "platform-threads", "platform-substack",
+    "save-approve", "save", "cancel-edit", "platform-linkedin", "platform-x",
   ]);
-  assert.equal(foot.querySelector('[data-act="platform-threads"]').getAttribute("aria-pressed"), "false", "Threads stays off until picked");
+  assert.equal(foot.querySelector('[data-act="platform-threads"]'), null, "Threads and Substack Notes are always on: no toggle");
   await foot.querySelector('[data-act="save"]').click();
   await nextTicks(4);
   const patch = mutations(requests)[0];
@@ -364,16 +364,15 @@ test("Edit swaps the bar for Save and approve / Save / Cancel; Save writes the b
   assert.equal(patch.body.platforms, undefined, "platforms are sent only when they changed");
 });
 
-test("editing: Threads switched on gets a tab and the shared text; its own text wears a dot and resets", async () => {
+test("editing a post without Threads brings it back with the shared text; its own text wears a dot and resets", async () => {
   const plan = makePlan();
   plan.occasions[0].units.find((u) => u.id === "soon").platforms = ["linkedin", "x"];
   const { root, doc, surface, requests } = mount({ plan });
   await surface.renderPromotionSurface();
   await press(doc, "e");
   const foot = () => root.querySelector(".promo-queue__foot");
-  await foot().querySelector('[data-act="platform-threads"]').click();
   const tab = () => root.querySelector('[data-plat="threads"]');
-  assert.ok(tab(), "a Threads tab appears");
+  assert.ok(tab(), "a Threads tab appears while editing");
   await tab().click();
   const field = root.querySelector(".promo-threads .promo-composer__text");
   assert.equal(field.value, "Copy for soon", "Threads gets the shared text");
@@ -392,7 +391,7 @@ test("editing: Threads switched on gets a tab and the shared text; its own text 
   await foot().querySelector('[data-act="save"]').click();
   await nextTicks(4);
   const patch = mutations(requests)[0];
-  assert.deepEqual(patch.body.platforms, ["linkedin", "x", "threads"]);
+  assert.deepEqual(patch.body.platforms, ["linkedin", "x", "threads", "substack"]);
   assert.equal(patch.body.body, "Copy for soon");
 });
 
@@ -464,7 +463,7 @@ test("platform tabs are logo icons with labels; 2 switches to X", async () => {
   const { root, doc, surface } = mount();
   await surface.renderPromotionSurface();
   const tabs = root.querySelectorAll(".promo-desk__tab");
-  assert.deepEqual(tabs.map((t) => t.getAttribute("aria-label")), ["LinkedIn", "X"]);
+  assert.deepEqual(tabs.map((t) => t.getAttribute("aria-label")), ["LinkedIn", "X", "Threads", "Substack Notes"]);
   assert.equal(tabs[0].getAttribute("aria-selected"), "true");
   await press(doc, "2");
   assert.equal(root.querySelector('[data-plat="x"]').getAttribute("aria-selected"), "true");

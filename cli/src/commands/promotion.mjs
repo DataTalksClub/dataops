@@ -51,7 +51,7 @@ Usage
       Without one the plan shows a target-missing gap. Pass --target= to clear it.
       --format says what kind of piece it is: post, article, thread, email, message or video (optional; --format= clears it).
       The Content queue shows an article as a document; without a format it guesses from the channel and title.
-      --platforms says where a Typefully post goes (alexey-social: linkedin, x, threads, substack; default linkedin,x).
+      --platforms says where a Typefully post goes (alexey-social: always threads and substack, default all four).
       The body is the shared text every platform gets; a platform with its own text gets a section under a heading
       line ("X", "X thread 2", "Threads", "Substack") and the shared text then sits under "LinkedIn".
   dataops promotion delete <unit-id> [--version N] [--json]

@@ -29,7 +29,18 @@ import {
   xTweetFrame,
 } from "./promotion-preview.js";
 import { renderDocument } from "./promotion-document.js";
-import { KIND_PLATFORM, adaptShared, composeCopy, isTypefullyChannel, parseCopy, platformPosts, threadPosts, unitPlatforms } from "./promotion-platform-copy.js";
+import {
+  KIND_PLATFORM,
+  TYPEFULLY_PLATFORMS as TYPEFULLY_ORDER,
+  adaptShared,
+  composeCopy,
+  fixedPlatforms,
+  isTypefullyChannel,
+  parseCopy,
+  platformPosts,
+  threadPosts,
+  unitPlatforms,
+} from "./promotion-platform-copy.js";
 import { renderSubstackNote, renderThreads } from "./promotion-replicas.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -47,7 +58,8 @@ export function createDraft(unit, version) {
   }
   if (!isTypefullyChannel(unit?.channel) || kind === "doc") return { li: body, x: [] };
   const { shared, own } = parseCopy(body);
-  const platforms = unitPlatforms(unit);
+  // Editing a post brings back any platform every post keeps (Alexey: "we always need threads and substack").
+  const platforms = TYPEFULLY_ORDER.filter((key) => [...unitPlatforms(unit), ...fixedPlatforms(unit)].includes(key));
   return { li: shared, own: Object.fromEntries(Object.entries(own).map(([key, posts]) => [key, posts.slice()])), platforms };
 }
 

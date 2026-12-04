@@ -77,7 +77,8 @@ const unit = (channel, body, extra = {}) => ({ id: "u1", channel, body, title: "
 test("composeBody: the shared text goes everywhere; a platform typed into gets its own section", () => {
   const social = unit("alexey-social", "Same text", { platforms: ["linkedin", "x", "threads"] });
   const draft = createDraft(social);
-  assert.deepEqual(draft, { li: "Same text", own: {}, platforms: ["linkedin", "x", "threads"] });
+  // Editing brings back the platforms every Alexey post keeps: Threads and Substack Notes.
+  assert.deepEqual(draft, { li: "Same text", own: {}, platforms: ["linkedin", "x", "threads", "substack"] });
   assert.equal(composeBody(social, draft), "Same text");
   // Editing the LinkedIn text propagates: X and Threads have no text of their own.
   draft.li = "LinkedIn version";

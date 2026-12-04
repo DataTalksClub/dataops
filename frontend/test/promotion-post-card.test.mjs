@@ -85,7 +85,8 @@ const SET = ["LinkedIn", "LinkedIn copy with [CODE].", "", "X thread 1", "First 
 const unit = (channel, body, extra = {}) => ({ id: "u1", channel, body, title: "Email: Early bird", plannedDate: "2026-12-08", plannedTime: "15:00", ...extra });
 
 test("platformsFor maps channels to tabs in order", () => {
-  assert.deepEqual(platformsFor(unit("alexey-social", "")), [["li", "LinkedIn"], ["x", "X"]]);
+  assert.deepEqual(platformsFor(unit("alexey-social", "")), [["li", "LinkedIn"], ["x", "X"], ["threads", "Threads"], ["substack", "Substack Notes"]]);
+  assert.deepEqual(platformsFor(unit("dtc-social", "")), [["li", "LinkedIn"], ["x", "X"]]);
   assert.deepEqual(platformsFor(unit("dtc-linkedin", "")), [["li", "LinkedIn"]]);
   assert.deepEqual(platformsFor(unit("alexey-x", "")), [["x", "X"]]);
   assert.deepEqual(platformsFor(unit("maven-broadcast", "")), [["mail", "Email"]]);

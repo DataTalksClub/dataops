@@ -165,12 +165,13 @@ export async function openTypefully() {
   }
 
   /**
-   * Every platform of the unit with its own posts, plus `enabled: false` for
+   * Every platform of the unit with its own posts (all but `skip`, the ones
+   * Typefully already holds with the same words), plus `enabled: false` for
    * the platforms an owner took off this post (`removed`). Platforms neither
    * names are left alone: Typefully updates only the platforms a PATCH names.
    */
-  function copyPayload(unit: PromoUnit, removed: string[] = []) {
-    const posts = unitPosts(unit);
+  function copyPayload(unit: PromoUnit, removed: string[] = [], skip: string[] = []) {
+    const posts = Object.fromEntries(Object.entries(unitPosts(unit)).filter(([platform]) => !skip.includes(platform)));
     return {
       payload: {
         draft_title: unit.title,
@@ -234,16 +235,18 @@ export async function openTypefully() {
       const id = String(draft.id);
       return { socialSetId: setId, draftId: id, managedDraftId: id, syncedAt: new Date().toISOString(), copyHashes };
     },
-    /** Reschedule, and with `unit` send its copy too (`removed`: platforms to switch off). */
-    async update(link: PromoTypefully, at: string | null, unit?: PromoUnit, removed: string[] = []): Promise<PromoTypefully> {
-      const copy = unit ? copyPayload(unit, removed) : null;
+    /** Reschedule, and with `unit` send its copy too (`removed`: platforms to switch off; `skip`: platforms left as they are). */
+    async update(link: PromoTypefully, at: string | null, unit?: PromoUnit, removed: string[] = [], skip: string[] = []): Promise<PromoTypefully> {
+      const copy = unit ? copyPayload(unit, removed, skip) : null;
       const draft = await draftRequest('PATCH', link.socialSetId!, link.draftId!, { ...(copy?.payload || {}), publish_at: at });
       if (!draft || (at ? draft.status !== 'scheduled' || Date.parse(draft.scheduled_date || '') !== Date.parse(at)
         : draft.status !== 'draft' || draft.scheduled_date)) {
         throw new PromotionError(502, 'typefully_sync_failed', 'Typefully did not confirm the requested draft schedule');
       }
       const { scheduledAt: _previous, ...rest } = link;
-      return { ...rest, ...(at ? { scheduledAt: at } : {}), ...(copy ? { copyHashes: copy.copyHashes } : {}), syncedAt: new Date().toISOString() };
+      // The baseline covers every platform: the ones sent, and the skipped ones as the caller merged them.
+      const copyHashes = copy ? { ...(link.copyHashes || {}), ...copy.copyHashes } : link.copyHashes;
+      return { ...rest, ...(at ? { scheduledAt: at } : {}), ...(copyHashes ? { copyHashes } : {}), syncedAt: new Date().toISOString() };
     },
     async remove(link: PromoTypefully): Promise<void> {
       await draftRequest('DELETE', link.socialSetId!, link.draftId!);
