@@ -3,7 +3,9 @@
 // live data, no live writes). The Email queue: day groups with the slots left,
 // the exact-version review before Approve, the version-checked batch, every
 // outcome state, the filters, the action bar for each status, conflict and
-// failure states, and the one-pane phone layout with its pinned action bar.
+// failure states, To / Cc / Bcc as the backend keeps them, a revision the
+// queue did not number, and the one-pane phone layout with its pinned action
+// bar.
 // Sales campaigns: the list and its filters, the campaign with its pipeline,
 // CRM and draft links, "Start here", "Round done", New and Edit (including a
 // version conflict), empty and failure states, on desktop and phone.
@@ -78,7 +80,7 @@ function install() {
       mk("e1", {
         revision: 3, subject: "Sponsorship offer for the ML Zoomcamp cohort", recipients: [{ email: "ada@example.test", name: "Ada Lovelace" }, { email: "bo@example.test", name: "Bo Jackson" }],
         tags: ["sponsors", "zoomcamp"], links: [{ label: "Card: Sponsor outreach", href: "/cards?cardId=card-1" }],
-        campaignId: "c1", organizationId: "org-1", dealId: "deal-1", cc: ["copy@example.test"],
+        campaignId: "c1", organizationId: "org-1", dealId: "deal-1", cc: ["copy@example.test"], bcc: ["archive@example.test"],
       }),
       mk("e2", {
         subject: "A longer subject line that has to wrap onto a second line inside a narrow list pane to check the row keeps its height",
@@ -162,14 +164,15 @@ function install() {
     throw Object.assign(new Error(message), { status, payload, code: payload.code });
   };
   // What the backend does: a review read hands out the token for exactly that
-  // revision, and only an approval carrying it goes through.
+  // revision, and only an approval carrying it goes through. A step can change
+  // what a review presents (world.reviewOf[id]), as a thread's own Cc does.
   const presented = new Map();
   const reviewOf = (item) => {
     const token = `tok-${item.id}-${item.revision}`;
     presented.set(item.id, { revision: item.revision, token });
     return {
       id: item.id, revision: item.revision, contentHash: item.contentHash, reviewToken: token,
-      content: { from: item.from, to: item.recipients, cc: item.cc, bcc: item.bcc, replyTo: item.replyTo, subject: item.subject, text: item.text, html: item.html, threadId: item.threadId, attachments: [] },
+      content: { from: item.from, to: item.recipients, cc: item.cc, bcc: item.bcc, replyTo: item.replyTo, subject: item.subject, text: item.text, html: item.html, threadId: item.threadId, attachments: [], ...(window.__world.reviewOf?.[item.id] || {}) },
     };
   };
   const APPROVABLE = ["pending-approval", "changes-requested"];
@@ -381,6 +384,8 @@ const listQuery = (page) => page.evaluate(() => new URL(window.__calls.filter((c
 const reviewsOf = (page, id) => page.evaluate((itemId) => window.__calls.filter((c) => c.path === `/api/email-queue/items/${itemId}/review`).length, id);
 // The exact copy is on screen, so Approve is open.
 const approveReady = (page) => page.waitForFunction(() => document.querySelector('.eq-foot [data-action="approve"]') && !document.querySelector('.eq-foot [data-action="approve"]').disabled);
+// The envelope, term by term: "Revision": "r3", "To": "…", as a person reads it down the page.
+const envelopeFacts = (page) => page.$$eval(".eq-envelope dt", (els) => Object.fromEntries(els.map((dt) => [dt.textContent, window.__spaced(dt.nextElementSibling)])));
 const reset = async (page, start) => {
   await page.evaluate(install);
   await page.evaluate((s) => window.__mount("email-queue", s), start);
@@ -433,7 +438,7 @@ try {
   await click(page, '[data-item-id="e1"] .eq-row__body');
   assert.equal(await page.evaluate(() => location.search), "?item=e1");
   const envelope = await text(page, ".eq-envelope");
-  for (const part of ["Revision r3", "From Alexey Grigorev <alexey@example.test>", "To Ada Lovelace <ada@example.test> Bo Jackson <bo@example.test>", "Copy to copy@example.test", "Subject Sponsorship offer for the ML Zoomcamp cohort", "Basis Custom email Written for this recipient, so it needs your approval.", "Status Needs approval", "Goes out on the next open day, 2026-12-04 (3 of 10 slots left)"]) {
+  for (const part of ["Revision r3", "From Alexey Grigorev <alexey@example.test>", "To Ada Lovelace <ada@example.test> Bo Jackson <bo@example.test>", "Cc copy@example.test", "Bcc archive@example.test", "Subject Sponsorship offer for the ML Zoomcamp cohort", "Basis Custom email Written for this recipient, so it needs your approval.", "Status Needs approval", "Goes out on the next open day, 2026-12-04 (3 of 10 slots left)"]) {
     assert.ok(envelope.includes(part), `envelope shows ${part}`);
   }
   assert.equal(await page.$eval('.eq-foot [data-action="approve"]', (el) => el.disabled), false);
@@ -680,6 +685,55 @@ try {
   await page.evaluate(() => { delete window.__world.fail.review; });
   await click(page, ".eq-body .dk-callout .dk-button");
   await page.waitForFunction(() => document.querySelector('.eq-foot [data-action="approve"]') && !document.querySelector('.eq-foot [data-action="approve"]').disabled);
+
+  // The roles as the backend keeps them: To, Cc and Bcc are three lists, each
+  // under its own name, and only the ones there are get a row.
+  await reset(page, "/email-queue?item=e1");
+  await approveReady(page);
+  const roles = await envelopeFacts(page);
+  assert.deepEqual([roles.To, roles.Cc, roles.Bcc], ["Ada Lovelace <ada@example.test> Bo Jackson <bo@example.test>", "copy@example.test", "archive@example.test"]);
+  assert.equal("Reply to" in roles, false);
+  // A reply on a thread carries the Cc of that thread. The row was listed
+  // without it; the copy the review presented has it, and that is what shows.
+  await reset(page, "/email-queue");
+  await page.evaluate(() => { window.__world.reviewOf = { e2: { cc: ["owner@example.test", "copy@example.test"], threadId: "thread-1" } }; });
+  await go(page, ["/email-queue", { item: "e2" }]);
+  await approveReady(page);
+  assert.equal((await envelopeFacts(page)).Cc, "owner@example.test copy@example.test");
+
+  // An exact copy that comes back without its envelope is not one to approve:
+  // Approve stays closed until a whole one has loaded.
+  await reset(page, "/email-queue");
+  await page.evaluate(() => { window.__world.reviewOf = { e10: { to: [], from: "" } }; });
+  await go(page, ["/email-queue", { item: "e10" }]);
+  assert.equal(await page.$eval('.eq-foot [data-action="approve"]', (el) => el.disabled), true);
+  assert.match(await text(page, ".eq-body .dk-callout--danger"), /The exact copy came back without its envelope, so it cannot be approved from here\./);
+  await shot(page, "queue-desktop-no-envelope");
+  await page.evaluate(() => { window.__world.reviewOf = {}; });
+  await click(page, ".eq-body .dk-callout .dk-button");
+  await approveReady(page);
+
+  // A revision that is not a whole number is no revision. Nothing is decided
+  // on the email, and its row cannot be ticked, until the queue numbers it.
+  await page.evaluate(() => { Object.assign(window.__world.items.find((i) => i.id === "e10"), { revision: "final" }); });
+  await page.evaluate(() => window.__mount("email-queue", "/email-queue?item=e10"));
+  await page.evaluate(() => window.__settle());
+  assert.equal((await envelopeFacts(page)).Revision, "— Not given by the queue");
+  assert.equal(await count(page, ".eq-foot .dk-button--primary, .eq-foot .dk-button--danger"), 0);
+  assert.deepEqual(await lines(page, ".eq-foot > *"), [
+    "The queue did not say which revision this is, so no decision can be made on it yet.", "Reload the queue",
+  ]);
+  assert.equal(await count(page, '[data-item-id="e10"] .eq-check'), 0);
+  assert.equal(await count(page, '[data-item-id="e1"] .eq-check'), 1);
+  // The copy itself still shows; it is only the decision that waits.
+  assert.equal(await count(page, ".eq-body .dk-callout"), 0);
+  await shot(page, "queue-desktop-no-revision");
+  // The way out is a fresh read: with the revision back, the decision is open again.
+  await page.evaluate(() => { Object.assign(window.__world.items.find((i) => i.id === "e10"), { revision: 1 }); });
+  await click(page, '.eq-foot [data-action="reload"]');
+  await approveReady(page);
+  assert.equal(await text(page, '.eq-foot [data-action="approve"]'), "Approve revision 1");
+  assert.equal(await count(page, '[data-item-id="e10"] .eq-check'), 1);
 
   // An unknown address is not an empty detail.
   await go(page, ["/email-queue", { item: "nope" }]);

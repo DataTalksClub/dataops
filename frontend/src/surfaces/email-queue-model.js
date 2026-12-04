@@ -40,6 +40,8 @@
 //   POST /api/email-queue/items/<id>/request-changes { revision, note }
 //   POST /api/email-queue/items/<id>/hold { revision, reason? } | .../release { revision }
 // A refusal is { error: { code, message }, item? }, with the item as it stands.
+// Recipients are three lists, as the backend keeps them: recipients is To,
+// cc and bcc are addresses. The row shows all three, each under its own name.
 
 export const EMAIL_QUEUE_PATH = "/email-queue";
 export const TIMEZONE = "Europe/Berlin";
@@ -72,6 +74,9 @@ export const statusInfo = (status) => STATUS[status] || { tone: "", label: Strin
 const str = (value) => (typeof value === "string" ? value : value == null ? "" : String(value));
 const list = (value) => (Array.isArray(value) ? value : []);
 
+/** A revision (or a version) as the server numbers them: a whole number from 1. Anything else is none. */
+export const revisionOf = (value) => (Number.isInteger(value) && value >= 1 ? value : null);
+
 /** Recipients come as addresses or as { email, name } pairs. */
 export function normalizeRecipients(value) {
   return list(value)
@@ -79,12 +84,16 @@ export function normalizeRecipients(value) {
     .filter((r) => r.email);
 }
 
+/** The To list of a review's content: a list, or one string of addresses. */
+export const toOf = (content) => normalizeRecipients(typeof content?.to === "string" ? content.to.split(/[,;]\s*/) : content?.to);
+
 export function normalizeItem(raw) {
   const basis = raw?.basis === "governed" ? "governed" : "custom";
   return {
     id: str(raw?.id),
-    revision: Number(raw?.revision) || 1,
-    version: Number(raw?.version) || 1,
+    // No revision is guessed: an email without one waits until the queue says it.
+    revision: revisionOf(raw?.revision),
+    version: revisionOf(raw?.version),
     from: str(raw?.from),
     recipients: normalizeRecipients(raw?.recipients),
     cc: list(raw?.cc).map(str).filter(Boolean),
@@ -155,6 +164,14 @@ export function normalizeQueue(payload) {
 const APPROVABLE = new Set(["pending-approval", "changes-requested"]);
 /** What waits on a person. An active governed template approves its own email, so it never gets here. */
 export const canApprove = (item) => APPROVABLE.has(item.status);
+/** Every decision on an email names its revision, so one without a revision waits. */
+export const canDecide = (item) => item.revision != null;
+
+/**
+ * Whether a review carries the envelope an approval binds: who it goes out
+ * from and to. Without it the desk has only the row, and that is not what goes out.
+ */
+export const hasEnvelope = (review) => !!review?.content && !!str(review.content.from) && toOf(review.content).length > 0;
 
 export function recipientsLine(item, max = 2) {
   const names = item.recipients.map((r) => r.name || r.email).filter(Boolean);

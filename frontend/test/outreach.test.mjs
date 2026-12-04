@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  approvePayload, batchNotice, batchOutcome, canApprove, chunks, clockText, dayLabel, dayOfTimestamp, filterItems, groupByDay,
-  nextSend, normalizeItem, normalizeQueue, pruneSelection, recipientsLine, relatedLinks, sendHourText, statusInfo, subtitleText,
+  approvePayload, batchNotice, batchOutcome, canApprove, canDecide, chunks, clockText, dayLabel, dayOfTimestamp, filterItems, groupByDay,
+  hasEnvelope, nextSend, normalizeItem, normalizeQueue, pruneSelection, recipientsLine, relatedLinks, revisionOf, sendHourText, statusInfo,
+  subtitleText, toOf,
 } from "../src/surfaces/email-queue-model.js";
 import {
   campaignDrafts, cadenceText, createPayload, crmLinks, filterCampaigns, formOf, monthDay, movesDates, nextLine, normalizeDetail,
@@ -29,6 +30,34 @@ test("an email waiting on a person is approvable, whatever its basis; a schedule
   assert.equal(canApprove(mk("d", { status: "scheduled" })), false);
   assert.equal(mk("d", { basis: "governed" }).basisLabel, "Governed template");
   assert.equal(mk("e").basisLabel, "Custom email");
+});
+
+test("a revision is a whole number from 1, or none: an email without one waits, however its status reads", () => {
+  for (const [value, expected] of [[3, 3], [1, 1], [undefined, null], [null, null], [0, null], [-2, null], [2.5, null], ["3", null], ["final", null]]) {
+    assert.equal(normalizeItem({ id: "a", revision: value }).revision, expected, `revision ${String(value)}`);
+  }
+  assert.equal(revisionOf(7), 7);
+  // The status may still ask for a person; every decision waits for the revision.
+  const unnumbered = normalizeItem({ id: "a", revision: "final", status: "pending-approval" });
+  assert.equal(canApprove(unnumbered), true);
+  assert.equal(canDecide(unnumbered), false);
+  assert.equal(canDecide(mk("a")), true);
+  // So its row cannot be ticked for a batch.
+  assert.deepEqual([...pruneSelection(new Map([["a", 1], ["b", 2]]), [unnumbered, mk("b")])], [["b", 2]]);
+});
+
+test("a review is a copy to approve only once it carries the envelope: who it goes out from and to", () => {
+  const copy = { from: "Team <team@example.test>", to: [{ email: "ada@example.test" }], cc: ["c@example.test"], bcc: [] };
+  assert.equal(hasEnvelope({ content: copy, reviewToken: "tok" }), true);
+  // The To list comes as a list, or as one string of addresses.
+  assert.equal(hasEnvelope({ content: { ...copy, to: "ada@example.test, bo@example.test" } }), true);
+  assert.deepEqual(toOf({ to: "ada@example.test; bo@example.test" }).map((r) => r.email), ["ada@example.test", "bo@example.test"]);
+  for (const none of [null, {}, { content: null }, { content: {} }, { content: { ...copy, to: [] } }, { content: { ...copy, from: "" } }]) {
+    assert.equal(hasEnvelope(none), false);
+  }
+  // The three lists stay apart, as the backend keeps them.
+  const item = normalizeItem({ id: "a", revision: 1, recipients: copy.to, cc: copy.cc, bcc: ["archive@example.test"] });
+  assert.deepEqual([item.recipients, item.cc, item.bcc], [[{ email: "ada@example.test", name: "" }], ["c@example.test"], ["archive@example.test"]]);
 });
 
 test("the outbox statuses fall into the four filter tabs", () => {

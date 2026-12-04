@@ -14,9 +14,9 @@
 // the token of the review that presented exactly that revision, so a batch
 // loads the reviews its ticks still lack before it approves.
 import {
-  EMAIL_QUEUE_PATH, STATUS_FILTERS, allTags, approvePayload, batchNotice, batchOutcome, canApprove, chunks, clockText,
-  dayLabel, emailPath, filterItems, groupByDay, nextSend, normalizeItem, normalizeQueue, normalizeRecipients, pruneSelection,
-  recipientsLine, relatedLinks, sendHourText, statusInfo, subtitleText, taskPath,
+  EMAIL_QUEUE_PATH, STATUS_FILTERS, allTags, approvePayload, batchNotice, batchOutcome, canApprove, canDecide, chunks, clockText, dayLabel, emailPath,
+  filterItems, groupByDay, hasEnvelope, nextSend, normalizeItem, normalizeQueue, pruneSelection, recipientsLine, relatedLinks, revisionOf, sendHourText,
+  statusInfo, subtitleText, taskPath, toOf,
 } from "./email-queue-model.js";
 import { apiFailure } from "./api-failure.js";
 import { SPLIT_BACK_ICON } from "./split-back-icon.js";
@@ -33,6 +33,10 @@ const NOTED = {
   rejected: "Rejected. Nothing left to do.",
   bounced: "Bounced: the address did not take it.",
 };
+// Why an email waits when the queue did not number its revision.
+const NO_REVISION = "The queue did not say which revision this is, so no decision can be made on it yet.";
+// Why a review that answered does not let an approval through.
+const NO_ENVELOPE = "The exact copy came back without its envelope, so it cannot be approved from here.";
 
 export function createEmailQueueSurface(context) {
   const { documentList, documentRef = globalThis.document, getActiveWorkspaceRoute, navigateCanonicalWorkspace, request, setRouteTitle, workApiUrl } = context;
@@ -159,7 +163,8 @@ export function createEmailQueueSurface(context) {
   }
 
   // The exact copy an approval is bound to. Only a custom email waiting on a
-  // person needs it; its Approve stays disabled until this has loaded.
+  // person needs it; its Approve stays disabled until this has loaded, and
+  // only whole: a copy that comes without its envelope is treated as none.
   async function loadReview(item, mine) {
     const at = ++reviewGeneration;
     reviewState = { id: item.id, revision: item.revision, loading: true, error: "" };
@@ -167,21 +172,19 @@ export function createEmailQueueSurface(context) {
     try {
       const result = await request(workApiUrl(`${itemUrl(item.id)}/review`));
       if (mine !== generation || at !== reviewGeneration) return;
-      const review = {
-        revision: Number(result?.revision) || item.revision,
-        contentHash: String(result?.contentHash || ""),
-        token: String(result?.reviewToken || ""),
-        content: result?.content || null,
-      };
-      reviews.set(item.id, review);
-      reviewState = { ...reviewState, loading: false };
-      // The queue in memory is behind what the review presented: catch up.
-      if (!matches(inMemory(item.id), review)) {
-        loading = true;
-        paint();
-        extra = null;
-        await load(mine);
-        if (mine === generation && state.item === item.id && !current()) await ensureItem(item.id, mine);
+      const review = reviewOf(result, item);
+      if (!hasEnvelope(review)) reviewState = { ...reviewState, loading: false, error: NO_ENVELOPE };
+      else {
+        reviews.set(item.id, review);
+        reviewState = { ...reviewState, loading: false };
+        // The queue in memory is behind what the review presented: catch up.
+        if (!matches(inMemory(item.id), review)) {
+          loading = true;
+          paint();
+          extra = null;
+          await load(mine);
+          if (mine === generation && state.item === item.id && !current()) await ensureItem(item.id, mine);
+        }
       }
 
     } catch (caught) {
@@ -190,6 +193,14 @@ export function createEmailQueueSurface(context) {
     }
     if (mine === generation) paint();
   }
+
+  /** A review read, as the desk keeps it. Its revision is the one it presented, else the row's. */
+  const reviewOf = (result, item) => ({
+    revision: revisionOf(result?.revision) ?? item.revision,
+    contentHash: String(result?.contentHash || ""),
+    token: String(result?.reviewToken || ""),
+    content: result?.content || null,
+  });
 
   // A link can open an email the tab's list did not bring.
   async function ensureItem(id, mine) {
@@ -205,7 +216,7 @@ export function createEmailQueueSurface(context) {
 
   /** A review belongs to a row when it is of the same content: by hash when both carry one, else by revision. */
   const matches = (item, review) => !!item && !!review?.content
-    && (review.contentHash && item.contentHash ? review.contentHash === item.contentHash : review.revision === item.revision);
+    && (review.contentHash && item.contentHash ? review.contentHash === item.contentHash : canDecide(item) && review.revision === item.revision);
 
   /** The email as shown: the queue's row, with the content of its review when one was presented. */
   function presented(item) {
@@ -215,9 +226,9 @@ export function createEmailQueueSurface(context) {
     const content = review.content;
     return {
       ...item,
-      revision: review.revision || item.revision,
+      revision: review.revision ?? item.revision,
       from: String(content.from ?? item.from),
-      recipients: normalizeRecipients(typeof content.to === "string" ? content.to.split(/[,;]\s*/) : content.to),
+      recipients: toOf(content),
       cc: Array.isArray(content.cc) ? content.cc.map(String) : item.cc,
       bcc: Array.isArray(content.bcc) ? content.bcc.map(String) : item.bcc,
       replyTo: String(content.replyTo ?? item.replyTo ?? ""),
@@ -328,7 +339,8 @@ export function createEmailQueueSurface(context) {
         item.rollovers ? h("span", "", item.rollovers === 1 ? "rolled over once" : `rolled over ${item.rollovers} times`) : null));
     const li = h("li", "eq-row", anchor);
     li.dataset.itemId = item.id;
-    if (canApprove(item)) {
+    // Only an email whose revision the queue numbered can be ticked: a tick is that revision.
+    if (canApprove(item) && canDecide(item)) {
       const box = h("input", "eq-check");
       box.type = "checkbox";
       box.checked = selection.has(item.id);
@@ -423,15 +435,10 @@ export function createEmailQueueSurface(context) {
       const known = reviewFor(item);
       if (known.token && known.revision === revision) { entries.push({ id: item.id, revision, reviewToken: known.token }); return; }
       try {
-        const result = await request(workApiUrl(`${itemUrl(item.id)}/review`));
-        const review = {
-          revision: Number(result?.revision) || item.revision,
-          contentHash: String(result?.contentHash || ""),
-          token: String(result?.reviewToken || ""),
-          content: result?.content || null,
-        };
+        const review = reviewOf(await request(workApiUrl(`${itemUrl(item.id)}/review`)), item);
         if (review.revision !== revision) { refused.push({ id: item.id, code: "revision_conflict" }); return; }
-        if (!review.token) { refused.push({ id: item.id, code: "review_required" }); return; }
+        // Without a token or without its envelope, the copy was not really presented.
+        if (!review.token || !hasEnvelope(review)) { refused.push({ id: item.id, code: "review_required" }); return; }
         reviews.set(item.id, review);
         entries.push({ id: item.id, revision, reviewToken: review.token });
       } catch (caught) {
@@ -510,10 +517,13 @@ export function createEmailQueueSurface(context) {
     const addresses = (list) => h("ul", "eq-recipients", ...list.map((email) => h("li", "dk-mono", email)));
     const today = queue.pacing.today;
 
-    add("Revision", h("span", "dk-mono", `r${item.revision}`), item.updatedAt ? h("span", "dk-dl__note", "Changed ", when(item.updatedAt, clockText(item.updatedAt))) : null);
+    // The three lists as the backend keeps them; the copy on screen is the one that goes out.
+    add("Revision", h("span", "dk-mono", canDecide(item) ? `r${item.revision}` : "—"),
+      !canDecide(item) ? h("span", "dk-dl__note", "Not given by the queue")
+        : item.updatedAt ? h("span", "dk-dl__note", "Changed ", when(item.updatedAt, clockText(item.updatedAt))) : null);
     add("From", item.from || "—");
     add("To", item.recipients.length ? people : "No recipients");
-    if (item.cc.length) add("Copy to", addresses(item.cc));
+    if (item.cc.length) add("Cc", addresses(item.cc));
     if (item.bcc.length) add("Bcc", addresses(item.bcc));
     if (item.replyTo) add("Reply to", h("span", "dk-mono", item.replyTo));
     add("Subject", h("span", "eq-wrap", item.subject || "—"));
@@ -585,6 +595,12 @@ export function createEmailQueueSurface(context) {
     const bar = h("div", "dk-split__foot eq-foot");
     if (actionError) bar.append(h("p", "eq-foot__error", actionError));
     const reject = () => { form = "reject"; paint(); };
+    // Every decision names a revision. Without one the bar says so, and offers to read the queue again.
+    if (!canDecide(item)) {
+      bar.append(h("span", "eq-foot__note", NO_REVISION),
+        button("secondary", "Reload the queue", () => void renderEmailQueueSurface({ refetch: true }), { action: "reload" }));
+      return bar;
+    }
     if (form === "changes") {
       const note = h("textarea", "dk-textarea");
       note.rows = 3;
