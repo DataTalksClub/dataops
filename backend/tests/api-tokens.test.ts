@@ -44,6 +44,10 @@ describe('scoped agent API tokens', () => {
     assert.equal(isScopedTokenRequestAllowed(['newsletter:write'], 'POST', '/api/sponsor-docs'), true);
     assert.equal(isScopedTokenRequestAllowed(['newsletter:write'], 'POST', '/api/email-templates/send'), true);
     assert.equal(isScopedTokenRequestAllowed(['cards:write'], 'POST', '/api/email-templates/send'), false);
+    assert.equal(isScopedTokenRequestAllowed(['cards:write'], 'GET', '/api/email-queue'), true);
+    assert.equal(isScopedTokenRequestAllowed(['cards:write'], 'POST', '/api/email-queue/items'), false);
+    assert.equal(isScopedTokenRequestAllowed(['newsletter:write'], 'POST', '/api/email-queue/items/eq-1/hold'), true);
+    assert.equal(isScopedTokenRequestAllowed(['kb:write'], 'GET', '/api/email-queue'), false);
     assert.equal(isScopedTokenRequestAllowed(['kb:write'], 'GET', '/api/team-members'), false);
   });
 
