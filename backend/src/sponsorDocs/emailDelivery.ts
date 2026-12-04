@@ -76,6 +76,8 @@ export interface SponsorDocEmailDelivery {
 export interface TemplatedEmailDraft {
   subject: string;
   body: string;
+  /** The exact text/html alternative. Omit it to derive one from `body`, as every legacy path does. */
+  html?: string;
 }
 
 export interface SponsorDocEmailDeps {
@@ -139,10 +141,16 @@ export function buildRawMimeEmail(input: {
   from: string;
   to: string;
   cc?: string[];
+  /** Blind copies: delivered, but named in no header the other recipients see. */
+  bcc?: string[];
   subject: string;
   body: string;
+  /** The exact text/html alternative; derived from `body` when omitted. */
+  html?: string;
   /** Continue an existing Gmail thread: the Message-ID of its last message. */
   inReplyTo?: string;
+  /** This message's own RFC 5322 Message-ID, so a later read can tell whether Gmail accepted it. */
+  messageId?: string;
 }): string {
   const headers: string[] = [
     `From: Orin <${sanitizeHeaderValue(input.from)}>`,
@@ -150,7 +158,7 @@ export function buildRawMimeEmail(input: {
   ];
   const rawCc = input.cc || [];
   const ccList = rawCc.map((addr) => sanitizeHeaderValue(addr));
-  for (const addr of ccList) {
+  for (const addr of [...ccList, ...(input.bcc || [])]) {
     if (!EMAIL_PATTERN.test(addr)) {
       throw new Error(`Invalid Cc email address: "${addr}"`);
     }
@@ -158,12 +166,17 @@ export function buildRawMimeEmail(input: {
   if (ccList.length > 0) {
     headers.push(`Cc: ${ccList.join(', ')}`);
   }
+  const bccList = (input.bcc || []).map((addr) => sanitizeHeaderValue(addr));
+  if (bccList.length > 0) {
+    headers.push(`Bcc: ${bccList.join(', ')}`);
+  }
   const boundary = `dataops-${randomUUID()}`;
   headers.push(
     `Subject: ${sanitizeHeaderValue(input.subject)}`,
     ...(input.inReplyTo
       ? [`In-Reply-To: ${sanitizeHeaderValue(input.inReplyTo)}`, `References: ${sanitizeHeaderValue(input.inReplyTo)}`]
       : []),
+    ...(input.messageId ? [`Message-ID: ${sanitizeHeaderValue(input.messageId)}`] : []),
     'MIME-Version: 1.0',
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
   );
@@ -175,9 +188,9 @@ export function buildRawMimeEmail(input: {
     ...headers,
     '',
     `--${boundary}`,
-    encodeMimePart('text/plain', paragraphs.join('\r\n\r\n')),
+    encodeMimePart('text/plain', input.html === undefined ? paragraphs.join('\r\n\r\n') : input.body),
     `--${boundary}`,
-    encodeMimePart('text/html', paragraphs.map(renderEmailParagraph).join('\r\n')),
+    encodeMimePart('text/html', input.html ?? paragraphs.map(renderEmailParagraph).join('\r\n')),
     `--${boundary}--`,
     '',
   ].join('\r\n');
@@ -340,6 +353,14 @@ export async function deliverRenderedEmail(
     requiredCc?: string[];
     /** Reply in this Gmail thread instead of starting a new one; the subject is taken from the thread. */
     threadId?: string;
+    /** Blind copies, delivered but hidden from the other recipients. */
+    bcc?: string[];
+    /** Send `draft.subject` as written on a thread reply instead of the thread's own subject. */
+    exactSubject?: boolean;
+    /** The RFC 5322 Message-ID of this message; a later read can then tell whether Gmail accepted it. */
+    messageId?: string;
+    /** The exact To list, validated here and never resolved through the CRM. */
+    recipients?: string[];
   },
 ): Promise<SponsorDocEmailDelivery> {
   const resolvedRecipient = await resolveSponsorDocRecipient(client, {
@@ -350,19 +371,30 @@ export async function deliverRenderedEmail(
   });
 
   const subject = options.draft.subject;
+  const explicitTo = options.recipients?.map((addr) => sanitizeHeaderValue(addr).toLowerCase());
+  if (explicitTo && (explicitTo.length === 0 || explicitTo.some((addr) => !EMAIL_PATTERN.test(addr)))) {
+    return {
+      state: 'deferred',
+      from: SPONSOR_DOC_EMAIL_FROM,
+      subject,
+      reason: 'invalid_recipient',
+      message: 'Every recipient must be a valid email address; no email was sent.',
+    };
+  }
+  const toList = explicitTo ?? (resolvedRecipient.to ? [resolvedRecipient.to] : []);
 
-  if (resolvedRecipient.to?.toLowerCase() === 'grace@datatalks.club') {
+  if (toList.some((addr) => isBlockedRecipient(addr))) {
     return {
       state: 'skipped',
       from: SPONSOR_DOC_EMAIL_FROM,
       ...(resolvedRecipient.recipientName ? { recipientName: resolvedRecipient.recipientName } : {}),
       subject,
       reason: 'blocked_recipient',
-      message: 'Sponsor form emails are never sent to grace@datatalks.club; no email was sent.',
+      message: `Sponsor form emails are never sent to ${toList.find((addr) => isBlockedRecipient(addr))}; no email was sent.`,
     };
   }
 
-  if (!resolvedRecipient.to) {
+  if (toList.length === 0) {
     return {
       state: 'skipped',
       from: SPONSOR_DOC_EMAIL_FROM,
@@ -390,7 +422,7 @@ export async function deliverRenderedEmail(
     };
   }
 
-  const to = resolvedRecipient.to;
+  const to = toList.join(', ');
   const requiredCc = (options.requiredCc || []).map((addr) => sanitizeHeaderValue(addr).toLowerCase());
   const validateCcList = (list: string[]): string | null => {
     for (const rawAddr of list) {
@@ -416,6 +448,15 @@ export async function deliverRenderedEmail(
       reason: 'invalid_cc',
       message: `${preSendCcProblem}; no email was sent.`,
     };
+  }
+  const bcc = (options.bcc || []).map((addr) => sanitizeHeaderValue(addr).toLowerCase());
+  for (const addr of bcc) {
+    const problem = !EMAIL_PATTERN.test(addr)
+      ? `Invalid Bcc email address: "${addr}"`
+      : isBlockedRecipient(addr) ? `Bcc email address is blocked: "${addr}"` : null;
+    if (problem) {
+      return { state: 'deferred', from: SPONSOR_DOC_EMAIL_FROM, to, subject, reason: 'invalid_bcc', message: `${problem}; no email was sent.` };
+    }
   }
 
   const explicitConnectionId = (
@@ -617,7 +658,7 @@ export async function deliverRenderedEmail(
           message: `Gmail thread ${options.threadId} could not be read from ${SPONSOR_DOC_EMAIL_FROM}; no email was sent.`,
         };
       }
-      replySubject = thread.subject;
+      replySubject = options.exactSubject ? subject : thread.subject;
       inReplyTo = thread.messageId;
       if (options.cc === undefined) {
         effectiveCc = thread.cc;
@@ -648,6 +689,9 @@ export async function deliverRenderedEmail(
       cc: effectiveCc,
       subject: replySubject,
       body: options.draft.body,
+      html: options.draft.html,
+      bcc,
+      ...(options.messageId ? { messageId: options.messageId } : {}),
       inReplyTo,
     });
 
@@ -873,4 +917,77 @@ export async function deliverSponsorDocEmail(
     ...(draft.templateId ? { templateId: draft.templateId } : {}),
     ...(draft.templateRevision ? { templateRevision: draft.templateRevision } : {}),
   };
+}
+
+/** Delivery reasons after which Gmail may or may not hold the message: the outbox must reconcile before any retry. */
+export const UNKNOWN_GMAIL_RESULT_REASONS: ReadonlySet<string> = new Set([
+  'gmail_unreachable',
+  'gmail_http_500',
+  'gmail_http_502',
+  'gmail_http_503',
+  'gmail_http_504',
+  'gmail_message_id_missing',
+]);
+
+export type GmailMessageLookup =
+  | { state: 'found'; messageId: string; threadId?: string }
+  | { state: 'not_found' }
+  | { state: 'unknown'; reason: string };
+
+/**
+ * Whether Gmail already holds the message sent with `messageId` (its RFC 5322
+ * Message-ID). `not_found` means Gmail answered and holds nothing, so a retry
+ * cannot duplicate it; `unknown` means Gmail could not say and nothing may be
+ * retried yet.
+ */
+export async function lookupGmailMessageById(
+  options: { messageId: string; connectionId?: string | null },
+): Promise<GmailMessageLookup> {
+  const messageId = sanitizeHeaderValue(options.messageId);
+  if (!messageId) return { state: 'unknown', reason: 'missing_message_id' };
+  const connectionId = (
+    options.connectionId
+    || emailDeps.connectionId
+    || process.env.DATAOPS_ORIN_GMAIL_CONNECTION_ID
+    || DEFAULT_ORIN_GMAIL_CONNECTION_ID
+  ).trim() || DEFAULT_ORIN_GMAIL_CONNECTION_ID;
+  const brokerUrl = (emailDeps.brokerUrl || process.env.DAPIER_BASE_URL || DAPIER_BASE_URL).replace(/\/$/, '');
+  const runFetch = emailDeps.fetchImpl || fetch;
+
+  let credential = emailDeps.credential || process.env.DAPIER_API_TOKEN;
+  if (!credential) credential = (await readDapierCredential(undefined)).credential;
+  if (!credential) return { state: 'unknown', reason: 'missing_dapier_credential' };
+
+  let tokenRes: Response;
+  try {
+    tokenRes = await runFetch(`${brokerUrl}/api/agent/token`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ connection_id: connectionId, agent: emailDeps.agent || DAPIER_AGENT }),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    return { state: 'unknown', reason: 'dapier_unreachable' };
+  }
+  if (!tokenRes.ok) return { state: 'unknown', reason: `dapier_token_http_${tokenRes.status}` };
+  const tokenData = (await tokenRes.json().catch(() => null)) as { access_token?: string } | null;
+  if (!tokenData?.access_token) return { state: 'unknown', reason: 'empty_access_token' };
+
+  let res: Response;
+  try {
+    res = await runFetch(`${GMAIL_API_BASE}/messages?q=${encodeURIComponent(`rfc822msgid:${messageId}`)}&maxResults=1`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    return { state: 'unknown', reason: 'gmail_unreachable' };
+  }
+  if (!res.ok) return { state: 'unknown', reason: `gmail_http_${res.status}` };
+  const payload = (await res.json().catch(() => null)) as { messages?: Array<{ id?: string; threadId?: string }> } | null;
+  if (!payload || !Array.isArray(payload.messages)) return { state: 'unknown', reason: 'invalid_broker_json' };
+  const match = payload.messages.find((message) => typeof message?.id === 'string' && message.id);
+  return match
+    ? { state: 'found', messageId: match.id!, ...(match.threadId ? { threadId: match.threadId } : {}) }
+    : { state: 'not_found' };
 }
