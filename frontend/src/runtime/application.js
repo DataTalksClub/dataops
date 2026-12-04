@@ -37,6 +37,7 @@ import { createPodcastSurface } from "../surfaces/podcast/index.js";
 import { createMetricsSurface } from "../surfaces/metrics/metrics-surface.js";
 import { createPlansSurface } from "../surfaces/plans/plans-surface.js";
 import { createPromotionSurface } from "../surfaces/promotion.js";
+import { createEmailQueueSurface } from "../surfaces/email-queue.js";
 import { createCampaignsSurface } from "../surfaces/campaigns.js";
 import { createInboxSurface } from "../surfaces/inbox.js";
 import { createOperatingModelSurface } from "../surfaces/operating-model.js";
@@ -59,6 +60,7 @@ let podcastSurface;
 let plansSurface;
 let metricsSurface;
 let promotionSurface;
+let emailQueueSurface;
 let campaignsSurface;
 let inboxSurface;
 let operatingModelSurface;
@@ -175,6 +177,7 @@ const {
   getRenderPlansSurface: () => plansSurface?.renderPlansSurface || (() => undefined),
   getRenderMetricsSurface: () => metricsSurface?.renderMetricsSurface || (() => undefined),
   getRenderCampaignsSurface: () => campaignsSurface?.renderCampaignsSurface || (() => undefined),
+  getRenderEmailQueueSurface: () => emailQueueSurface?.renderEmailQueueSurface || (() => undefined),
   getRenderContentQueueSurface: () => promotionSurface?.renderPromotionSurface || (() => undefined),
   getRenderNewsletterSurface: () => renderNewsletterSurface,
   getRenderOperatingModel: () => operatingModelSurface?.renderOperatingModel || (() => undefined),
@@ -599,6 +602,8 @@ plansSurface = createPlansSurface(plansMetricsSurfaceContext);
 metricsSurface = createMetricsSurface(plansMetricsSurfaceContext);
 campaignsSurface = createCampaignsSurface(plansMetricsSurfaceContext);
 
+emailQueueSurface = createEmailQueueSurface({ documentList, getActiveWorkspaceRoute, navigateCanonicalWorkspace, request, setRouteTitle, workApiUrl });
+
 promotionSurface = createPromotionSurface({
   documentList,
   getActiveWorkspaceRoute,
@@ -925,6 +930,9 @@ inboxSurface.refreshInboxBadge();
 // The Content queue badge counts posts waiting for Alexey's approval, so they
 // show before anyone opens the section.
 promotionSurface.refreshPromotionBadge();
+// The Email queue badge counts the emails waiting on Alexey's approval, for
+// the same reason.
+emailQueueSurface.refreshEmailQueueBadge();
 
 // Refresh "Saved · 2 min ago" every minute so the relative time stays current.
 setInterval(() => {

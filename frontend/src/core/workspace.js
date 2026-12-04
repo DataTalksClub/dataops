@@ -38,6 +38,7 @@ export const WORKSPACE_PATH_BY_VIEW = Object.freeze({
   plans: "/plans",
   campaigns: "/campaigns",
   promotion: "/content",
+  "email-queue": "/email-queue",
   metrics: "/metrics",
 });
 
@@ -118,6 +119,10 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   // Content queue: ?post=<unitId> opens a post, ?campaign=<key> filters the
   // queue. Only the exact /content path: /content/<path> stays the knowledge
   // files route.
+  // Email queue: ?item=<id> opens an email; status, tag, q and campaign (one
+  // sales campaign's emails) filter it.
+  "/email-queue": { view: "email-queue", tasksSection: "queue", params: ["item", "status", "tag", "q", "campaign"] },
+
   "/content": { view: "promotion", tasksSection: "queue", params: ["post", "campaign"] },
   "/processes": {
     view: "docs",

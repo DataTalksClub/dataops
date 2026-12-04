@@ -1,0 +1,234 @@
+/* Outreach: the Email queue screen (/email-queue). dakit components and
+   --dk-* tokens only; the local classes are eq-. */
+
+/* ── Email queue ─────────────────────────────────────────────────────────── */
+/* The split takes the whole canvas, as the Content queue's does. */
+body[data-workspace-view="email-queue"] .document-list {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+.eq-split {
+  --dk-split-list: 340px;
+}
+
+.eq-note {
+  margin: 0;
+  padding: var(--dk-space-4);
+  color: var(--dk-text-muted);
+}
+
+/* A day's group: its name, the date, and the slots left that day. The head
+   stays put while the day's emails scroll under it. */
+.eq-day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--dk-space-2);
+  margin: 0;
+  padding: var(--dk-space-2) var(--dk-space-4);
+  border-bottom: 1px solid var(--dk-border-default);
+  background: var(--dk-bg-surface);
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-semibold);
+}
+
+.eq-day__slots {
+  margin-left: auto;
+  color: var(--dk-text-muted);
+  font-weight: var(--dk-weight-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A row: the approval checkbox, then the email. */
+.eq-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+
+.eq-check {
+  width: 16px;
+  height: 16px;
+  margin: 0 0 0 var(--dk-space-4);
+  accent-color: var(--dk-accent-default);
+}
+
+.eq-row__to {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.eq-title {
+  overflow-wrap: anywhere;
+}
+
+.eq-detail > .dk-split__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-gap-block);
+}
+
+.eq-recipients {
+  display: grid;
+  gap: var(--dk-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.eq-tags,
+.eq-links,
+.sc-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dk-space-2);
+}
+
+.eq-wrap,
+.eq-long {
+  overflow-wrap: anywhere;
+}
+
+.eq-link,
+.sc-link {
+  color: var(--dk-text-link);
+}
+
+/* The message. The HTML version is sandboxed and always light: email is
+   written for a light page whatever theme the portal is in. */
+.eq-bodytabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.eq-frame {
+  width: 100%;
+  min-height: 360px;
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+  background: var(--dk-bg-surface);
+  color-scheme: light;
+}
+
+.eq-text {
+  margin: 0;
+  padding: var(--dk-space-4);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--dk-bg-muted);
+  border-radius: var(--dk-radius-md);
+  color: var(--dk-text-primary);
+  font-family: var(--dk-font-mono);
+  font-size: var(--dk-text-sm);
+}
+
+/* The action bar. The primary action comes first and the explanation, when
+   there is one, takes the row above the buttons. */
+.eq-foot {
+  background: var(--dk-bg-surface);
+}
+
+.eq-foot__error {
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--dk-danger-text);
+  font-size: var(--dk-text-sm);
+}
+
+.eq-foot__note {
+  margin-right: auto;
+  color: var(--dk-text-muted);
+}
+
+.eq-foot__form {
+  flex: 1 1 100%;
+}
+
+.eq-foot__form .dk-textarea {
+  display: block;
+}
+
+.eq-toolbar .dk-select {
+  width: auto;
+  min-width: 132px;
+  max-width: 240px;
+}
+
+.eq-search {
+  width: 240px;
+  max-width: 100%;
+}
+
+
+/* Phone: one pane at a time. An open email owns the screen, so the page
+   header and the filters step aside, and the action bar sits on the bottom
+   edge of the screen. */
+@media (max-width: 820px) {
+  .eq-split.dk-split {
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+
+  .eq-list .dk-split__scroll {
+    border: 1px solid var(--dk-border-default);
+    border-radius: var(--dk-radius-md);
+  }
+
+  .eq-queue:has(> .dk-split[data-view="detail"]) > :is(.dk-page-header, .dk-toolbar) {
+    display: none;
+  }
+
+  body[data-workspace-view="email-queue"] .dk-main {
+    padding-bottom: 0;
+  }
+
+  .eq-detail > .dk-split__scroll {
+    padding: var(--dk-space-4) 0;
+  }
+
+  .eq-foot {
+    padding-bottom: calc(var(--dk-space-2) + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* The primary action gets its own full-width row; the quiet ones share the next. */
+  .eq-foot:not([data-form]) .dk-button--primary {
+    flex: 1 1 100%;
+  }
+
+  .eq-foot .dk-button {
+    flex: 1 1 auto;
+  }
+
+  .eq-frame {
+    min-height: 300px;
+  }
+
+  /* The tag and the search share one row, so the filters take two, not three. */
+  .eq-toolbar .dk-toolbar__end {
+    flex: 1 1 100%;
+  }
+
+  .eq-toolbar .dk-toolbar__end > * {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  /* The batch bar leads with its one action; what it counts and the way out trail under it. */
+  .eq-foot--batch .dk-button--primary {
+    order: -1;
+  }
+
+  .eq-foot--batch .dk-button--secondary {
+    flex: 0 0 auto;
+  }
+}

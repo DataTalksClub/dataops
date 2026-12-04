@@ -36,7 +36,7 @@ function surfaceHarness(request, route, today = "2026-11-25", create = createPla
 }
 
 describe("plans and metrics navigation and routes", () => {
-  test("index.html places Marketing nav group between Operations and Knowledge with Plans, Campaigns, Content queue and Metrics", () => {
+  test("index.html places Marketing nav group between Operations and Knowledge with Plans, Campaigns, Content queue, Email queue and Metrics", () => {
     const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
     const opsIdx = html.indexOf('<h2 class="dk-nav-group__label">Operations</h2>');
     const mktIdx = html.indexOf('<h2 class="dk-nav-group__label">Marketing</h2>');
@@ -44,16 +44,18 @@ describe("plans and metrics navigation and routes", () => {
     assert.ok(opsIdx > 0 && mktIdx > opsIdx && knowIdx > mktIdx);
     const mktGroup = html.slice(mktIdx, knowIdx);
     const items = mktGroup.match(/class="dk-nav-item\b/g) || [];
-    assert.equal(items.length, 4);
+    assert.equal(items.length, 5);
     const navItems = [...mktGroup.matchAll(/href="([^"]+)" data-workspace-view="([^"]+)">[\s\S]*?<span class="dk-nav-item__label">([^<]+)<\/span>/g)]
       .map(([, href, view, label]) => [href, view, label]);
     assert.deepEqual(navItems, [
       ["/plans", "plans", "Plans"],
       ["/campaigns", "campaigns", "Campaigns"],
       ["/content", "promotion", "Content queue"],
+      ["/email-queue", "email-queue", "Email queue"],
       ["/metrics", "metrics", "Metrics"],
     ]);
     assert.match(mktGroup, /id="promotion-nav-count"/);
+    assert.match(mktGroup, /id="email-queue-nav-count"/);
     assert.doesNotMatch(html, /href="\/(marketing|promotion)"/);
   });
 
