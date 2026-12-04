@@ -5,6 +5,7 @@ import { route } from './router';
 import { getClient } from './db/client';
 import { withCrmReadSnapshot } from './db/sponsorCrm';
 import { runCron } from './cron/runner';
+import { drainEmailQueue } from './emailQueue/drain';
 import { recordAutomationRun } from './automations/runs';
 import { expireCalendarHolds } from './db/calendarHolds';
 import { writePortableExportArchive } from './export/archive';
@@ -408,6 +409,16 @@ async function handleInvocation(
             ]),
           ),
         }),
+      };
+    }
+    if (detail?.dataopsAction === 'email-outbox-drain') {
+      const dryRun = detail.dryRun === true;
+      const result = await recordedRun('email-outbox-drain', () => drainEmailQueue(client!, { dryRun }),
+        (run) => `${run.sent} sent, ${run.failed} deferred, ${run.unknown} unknown, ${run.blocked} blocked${run.capReached ? ', daily cap reached' : ''}`);
+      return {
+        statusCode: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(result),
       };
     }
     if (detail?.dataopsAction === 'guest-event-intake-resume') {
