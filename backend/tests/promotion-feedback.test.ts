@@ -130,7 +130,7 @@ describe('Promotion feedback log', () => {
     assert.deepEqual((await feedback('kind=rejection,reopen')).entries.map((entry) => entry.kind), ['reopen', 'rejection', 'reopen']);
     assert.equal((await feedback('channel=dtc-x')).entries.length, 0);
     assert.equal((await feedback('by=mira')).entries.length, 2);
-    assert.equal((await feedback(`until=${addDays(today, -1)}`)).entries.length, 0);
+    assert.equal((await feedback(`until=${addDays(comment.at.slice(0, 10), -1)}`)).entries.length, 0);
     assert.equal((await feedback(`since=${comment.at}&until=${comment.at}`)).entries.length, 1);
 
     const first = await feedback('limit=4');
