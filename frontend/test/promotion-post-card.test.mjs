@@ -141,6 +141,29 @@ test("a social set shows its X thread as stacked tweets joined by the connector 
   assert.match(stage.textContent, /@Al_Grigor · Dec 8/);
 });
 
+test("Threads and Substack Notes get their own replicas, with the shared text or their own section", () => {
+  const post = unit("alexey-social", SET, { platforms: ["linkedin", "x", "threads", "substack"] });
+  const threads = createPostCard(doc, post, { platform: "threads" });
+  assert.equal(threads.getAttribute("data-platform"), "threads");
+  assert.equal(threads.querySelector(".promo-threads").getAttribute("aria-label"), "Threads post");
+  assert.equal(threads.querySelector(".promo-post__text").textContent, "LinkedIn copy with [CODE].");
+  assert.match(threads.textContent, /al_grigor/);
+  const long = unit("alexey-social", `Threads\n${"Paragraph with some words in it. ".repeat(12)}\n\n${"More words follow here. ".repeat(12)}`,
+    { platforms: ["linkedin", "threads"] });
+  assert.equal(createPostCard(doc, { ...long, body: `LinkedIn\nShared\n\n${long.body}` }, { platform: "threads" })
+    .querySelectorAll(".promo-threads__post").length, 2, "own text over 500 characters is cut too");
+  const shared = unit("alexey-social", `${"Paragraph with some words in it. ".repeat(12)}\n\n${"More words follow here. ".repeat(12)}`, { platforms: ["linkedin", "threads"] });
+  const thread = createPostCard(doc, shared, { platform: "threads" });
+  assert.equal(thread.querySelectorAll(".promo-threads__post").length, 2, "the shared text is cut at 500 characters");
+  assert.ok(thread.querySelector(".promo-threads__line"));
+  const substack = createPostCard(doc, post, { platform: "substack" });
+  assert.equal(substack.querySelector(".promo-substack").getAttribute("aria-label"), "Substack note");
+  assert.match(substack.textContent, /Alexey Grigorev/);
+  assert.match(substack.textContent, /LinkedIn copy with \[CODE\]\./);
+  assert.ok(platformLogo(doc, "threads"));
+  assert.ok(platformLogo(doc, "substack"));
+});
+
 test("a long single X post folds at 280 behind Show more", () => {
   const stage = createPostCard(doc, unit("alexey-x", "word ".repeat(80)), { platform: "x" });
   const more = stage.querySelector(".promo-post__more");

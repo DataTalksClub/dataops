@@ -4,9 +4,10 @@
  *
  * promotion-preview.js
  *   platformsFor(unit) -> [[platform, label], ...] in tab order, where
- *     platform is 'li' | 'x' | 'mail' | 'chat'. A *-social channel gives
- *     [['li','LinkedIn'],['x','X']]; *-linkedin [['li','LinkedIn']];
- *     *-x [['x','X']]; newsletters/email [['mail','Email']]; dtc-slack
+ *     platform is 'li' | 'x' | 'threads' | 'substack' | 'mail' | 'chat'. A
+ *     Typefully post gives one tab per platform it goes to (unit.platforms:
+ *     [['li','LinkedIn'],['x','X'],['threads','Threads'],['substack',
+ *     'Substack Notes']]); newsletters/email [['mail','Email']]; dtc-slack
  *     [['chat','Slack']]; telegram [['chat','Telegram']]; anything else
  *     [['chat', <channel label>]].
  *   createPostCard(doc, unit, { platform, collapsed = true, version })
@@ -26,9 +27,10 @@
  *     "Fill before it goes out: [CODE]"), only when there is a problem.
  *   platformLogo(doc, kind, { small } = {}) -> `svg.promo-plogo` for
  *     'li' | 'x' | 'mail' | 'chat' (tabs and queue marks; currentColor).
- *   postSections(body) -> { li, x: [...] }: the outgoing text per platform.
- *   splitSocialBody, xCharacterCount, tokenizeBody (now also LinkedIn
- *     `@[Name](urn:li:…)` mentions), isVariantHeading: text helpers.
+ *   postSections(body, unit?) -> { li, x: [...] }: LinkedIn's text and X's
+ *     posts (promotion-platform-copy.js has every platform's).
+ *   xCharacterCount, tokenizeBody (now also LinkedIn `@[Name](urn:li:…)`
+ *     mentions): text helpers.
  *
  * promotion-composer.js (in-place editors)
  *   createDraft(unit, version?) -> { li: string, x: string[] }: one shared
@@ -56,6 +58,8 @@ import { GMAIL_ICONS, LI_ICONS, LOGOS, X_ICONS } from "./promotion-icons.js";
 import { detectMarkdown, markdownSummary, onlySoft, splitByMarkdown } from "./promotion-markdown.js";
 import { renderDocument } from "./promotion-document.js";
 import { SHORT_PLATFORMS } from "./promotion-video-card.js";
+import { PLATFORM_KIND, PLATFORM_LABEL, isTypefullyChannel, platformPosts, unitPlatforms } from "./promotion-platform-copy.js";
+import { renderSubstackNote, renderThreads } from "./promotion-replicas.js";
 
 /** X's post limit; a URL counts as 23 characters however long it is. */
 export const X_LIMIT = 280;
@@ -134,85 +138,6 @@ export function linkedInFoldIndex(body) {
   return code >= 0xd800 && code <= 0xdbff ? LINKEDIN_FOLD_CHARS - 1 : LINKEDIN_FOLD_CHARS;
 }
 
-// A Typefully set carries every platform's variant in one body, each under a
-// short heading line: "LinkedIn", "X", "Threads", "Substack", optionally
-// qualified ("X thread 1", "X 1/3", "X reminder 1/2", "LinkedIn (day-of
-// reminder)"). The heading is not the copy.
-const VARIANT_PLATFORMS = {
-  linkedin: "linkedin",
-  x: "x",
-  twitter: "x",
-  threads: "threads",
-  substack: "substack",
-  bluesky: "bluesky",
-  mastodon: "mastodon",
-};
-const VARIANT_HEADING =
-  /^(linkedin|x|twitter|threads|substack|bluesky|mastodon)(?:\s+(?:thread|post|tweet|reminder))?(?:\s+\d+(?:\s*\/\s*\d+)?)?(?:\s*\([^()\n]{1,40}\))?\s*:?$/i;
-// A tweet in a single-heading X thread ends with its "2/4" counter line.
-const THREAD_COUNTER = /^\d+\s*\/\s*\d+$/;
-
-/** The platform a variant heading line names ("x", "linkedin", …), or null. */
-export function variantHeadingPlatform(line) {
-  const match = VARIANT_HEADING.exec(String(line ?? "").trim());
-  return match ? VARIANT_PLATFORMS[match[1].toLowerCase()] : null;
-}
-
-export function isVariantHeading(line) {
-  return variantHeadingPlatform(line) !== null;
-}
-
-function splitThread(content) {
-  const posts = [];
-  let current = [];
-  const flush = () => {
-    const post = current.join("\n").trim();
-    if (post) posts.push(post);
-    current = [];
-  };
-  for (const line of content.split("\n")) {
-    current.push(line);
-    if (THREAD_COUNTER.test(line.trim())) flush();
-  }
-  flush();
-  return posts;
-}
-
-/**
- * Split a Typefully set body into per-platform outgoing text.
- * → { xPosts: string[], linkedin: string | null, hasVariants }
- * xPosts holds one entry per tweet: each X heading starts a tweet, and inside
- * one X section a "n/m" counter line ends a tweet. Headings and surrounding
- * blank lines are stripped; other platforms' variants (Threads, Substack) are
- * dropped. A platform the set does not carry is empty (or null). Without
- * any X or LinkedIn heading the whole body stands for both platforms and
- * hasVariants is false.
- */
-export function splitSocialBody(body) {
-  const text = String(body ?? "");
-  const sections = [];
-  let current = null;
-  for (const line of text.split("\n")) {
-    const platform = variantHeadingPlatform(line);
-    if (platform) {
-      current = { platform, lines: [] };
-      sections.push(current);
-    } else if (current) {
-      current.lines.push(line);
-    }
-  }
-  const xPosts = [];
-  const linkedInParts = [];
-  for (const section of sections) {
-    const content = section.lines.join("\n").trim();
-    if (section.platform === "x") xPosts.push(...splitThread(content));
-    if (section.platform === "linkedin" && content) linkedInParts.push(content);
-  }
-  const hasVariants = sections.some((section) => section.platform === "x" || section.platform === "linkedin");
-  if (!hasVariants) return { xPosts: [text], linkedin: text, hasVariants: false };
-  return { xPosts, linkedin: linkedInParts.length ? linkedInParts.join("\n\n") : null, hasVariants: true };
-}
-
 // ---------------------------------------------------------------------------
 // Post cards: faithful platform replicas for the Content queue desk.
 // ---------------------------------------------------------------------------
@@ -235,8 +160,6 @@ const CHANNEL_META = {
   "dtc-slack": { kind: "chat", who: "alexey", label: "Slack" },
   telegram: { kind: "chat", who: "dtc", label: "Telegram" },
   "youtube-community": { kind: "chat", who: "dtc", label: "YouTube Community", room: "Community" },
-  "alexey-threads": { kind: "chat", who: "alexey", label: "Threads", room: "Threads" },
-  "alexey-substack-notes": { kind: "chat", who: "alexey", label: "Substack Notes", room: "Substack Notes" },
   "alexey-shorts": { kind: "video", who: "alexey", label: "Short video" },
   other: { kind: "chat", who: "alexey", label: "Other", room: "Other" },
 };
@@ -334,9 +257,7 @@ export function describeUnit(unit) {
   if (format) return [{ text: format.label }, { text: who }];
   const target = unitTarget(unit);
   const where = target ? { text: target.text, warn: target.missing } : { text: who };
-  if (meta.kind === "social") return [{ text: "Post on LinkedIn + X" }, { text: who }];
-  if (meta.kind === "li") return [{ text: "Post on LinkedIn" }, { text: who }];
-  if (meta.kind === "x") return [{ text: "Post on X" }, { text: who }];
+  if (isTypefullyChannel(unit?.channel)) return [{ text: `Post on ${unitPlatforms(unit).map((key) => PLATFORM_LABEL[key]).join(" + ")}` }, { text: who }];
   if (meta.kind === "mail") {
     const mail = MAIL_KINDS[unit?.channel] || {};
     const own = String(unit?.target ?? "").trim();
@@ -377,6 +298,8 @@ const PEOPLE = {
   },
 };
 
+/** A Threads post's limit. */
+const THREADS_LIMIT = 500;
 /** LinkedIn's post limit. */
 export const LINKEDIN_LIMIT = 3000;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -394,9 +317,7 @@ export function platformsFor(unit) {
   const format = contentFormat(unit);
   if (format) return [["doc", format.label]];
   const meta = channelMeta(unit?.channel);
-  if (meta.kind === "social") return [["li", "LinkedIn"], ["x", "X"]];
-  if (meta.kind === "li") return [["li", "LinkedIn"]];
-  if (meta.kind === "x") return [["x", "X"]];
+  if (isTypefullyChannel(unit?.channel)) return unitPlatforms(unit).map((key) => [PLATFORM_KIND[key], PLATFORM_LABEL[key]]);
   if (meta.kind === "mail") return [["mail", "Email"]];
   if (meta.kind === "video") return SHORT_PLATFORMS; // promotion-video.js owns these units
   return [["chat", meta.label]];
@@ -412,13 +333,11 @@ function bodyOf(unit, version) {
 }
 
 /**
- * The outgoing text per platform: LinkedIn's text and X's posts (one entry
- * per tweet). A set without one platform's variant shows the other's copy.
+ * The outgoing text: LinkedIn's text and X's posts (one entry per tweet).
+ * Each is its own section of the body, or the shared text.
  */
-export function postSections(body) {
-  const split = splitSocialBody(body);
-  const x = split.xPosts.length ? split.xPosts : [split.linkedin ?? ""];
-  return { li: split.linkedin ?? split.xPosts.join("\n\n"), x };
+export function postSections(body, unit) {
+  return { li: platformPosts(unit, "linkedin", body).join("\n\n"), x: platformPosts(unit, "x", body) };
 }
 
 /** A mail body may open with a "Subject: …" line; the rest is what readers see. */
@@ -448,7 +367,7 @@ export function feedFoldIndex(text, platform) {
 
 /** Whether the collapsed feed view of this post hides anything. */
 export function foldsAt(unit, platform, version) {
-  const sections = postSections(bodyOf(unit, version));
+  const sections = postSections(bodyOf(unit, version), unit);
   if (platform === "li") return feedFoldIndex(sections.li, "li") !== null;
   if (platform === "x") return sections.x.length === 1 && feedFoldIndex(sections.x[0], "x") !== null;
   return false;
@@ -751,8 +670,10 @@ export function createPostCard(documentRef, unit, { platform, collapsed = true, 
   const shown = platform || platformsFor(unit)[0][0];
   const body = bodyOf(unit, version);
   let replica;
-  if (shown === "li") replica = renderLinkedIn(documentRef, unit, postSections(body).li, { collapsed });
-  else if (shown === "x") replica = renderX(documentRef, unit, postSections(body).x, { collapsed });
+  if (shown === "li") replica = renderLinkedIn(documentRef, unit, postSections(body, unit).li, { collapsed });
+  else if (shown === "x") replica = renderX(documentRef, unit, postSections(body, unit).x, { collapsed });
+  else if (shown === "threads") replica = renderThreads(documentRef, unit, platformPosts(unit, "threads", body));
+  else if (shown === "substack") replica = renderSubstackNote(documentRef, unit, platformPosts(unit, "substack", body).join("\n\n"));
   else if (shown === "mail") replica = renderMail(documentRef, unit, body);
   else if (shown === "doc") {
     const format = contentFormat(unit);
@@ -772,9 +693,10 @@ function placeholdersIn(text) {
  */
 export function countIssues(documentRef, unit, platform, version) {
   const body = bodyOf(unit, version);
-  const sections = postSections(body);
+  const sections = postSections(body, unit);
   const parts = [];
   let over = false;
+  const threads = platform === "threads" ? platformPosts(unit, "threads", body) : [];
   if (platform === "li") {
     const count = Array.from(sections.li).length;
     over = count > LINKEDIN_LIMIT;
@@ -794,10 +716,14 @@ export function countIssues(documentRef, unit, platform, version) {
       const count = counts[0];
       parts.push(el(documentRef, "span", over ? "is-over" : "", `${count} / ${X_LIMIT}${over ? " · long post, needs Premium" : ""}`));
     }
+  } else if (platform === "threads") {
+    const counts = threads.map((post) => Array.from(post).length);
+    over = counts.some((count) => count > THREADS_LIMIT);
+    parts.push(el(documentRef, "span", over ? "is-over" : "", `${counts.length > 1 ? `Thread of ${counts.length} · ` : ""}${counts.join(", ")} / ${THREADS_LIMIT}`));
   } else {
     parts.push(el(documentRef, "span", "", `${Array.from(body).length.toLocaleString("en")} characters`));
   }
-  const text = platform === "li" ? sections.li : platform === "x" ? sections.x.join("\n") : body;
+  const text = platform === "li" ? sections.li : platform === "x" ? sections.x.join("\n") : platform === "threads" ? threads.join("\n") : body;
   const placeholders = placeholdersIn(text);
   if (placeholders.length) parts.push(el(documentRef, "span", "is-warn", `Fill before it goes out: ${placeholders.join(", ")}`));
   const markdown = platform === "li" || platform === "x" ? detectMarkdown(text) : [];

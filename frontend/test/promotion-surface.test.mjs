@@ -350,8 +350,10 @@ test("Edit swaps the bar for Save and approve / Save / Cancel; Save writes the b
   await surface.renderPromotionSurface();
   await press(doc, "e");
   const foot = root.querySelector(".promo-queue__foot");
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["save-approve", "save", "cancel-edit"]);
-  assert.match(foot.textContent, /Switch to X to edit it too\. Save keeps both\./);
+  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), [
+    "save-approve", "save", "cancel-edit", "platform-linkedin", "platform-x", "platform-threads", "platform-substack",
+  ]);
+  assert.equal(foot.querySelector('[data-act="platform-threads"]').getAttribute("aria-pressed"), "false", "Threads stays off until picked");
   await foot.querySelector('[data-act="save"]').click();
   await nextTicks(4);
   const patch = mutations(requests)[0];
@@ -359,6 +361,66 @@ test("Edit swaps the bar for Save and approve / Save / Cancel; Save writes the b
   assert.equal(patch.url, "/api/promotion/units/soon");
   assert.equal(patch.body.version, 1);
   assert.equal(typeof patch.body.body, "string");
+  assert.equal(patch.body.platforms, undefined, "platforms are sent only when they changed");
+});
+
+test("editing: Threads switched on gets a tab and the shared text; its own text wears a dot and resets", async () => {
+  const plan = makePlan();
+  plan.occasions[0].units.find((u) => u.id === "soon").platforms = ["linkedin", "x"];
+  const { root, doc, surface, requests } = mount({ plan });
+  await surface.renderPromotionSurface();
+  await press(doc, "e");
+  const foot = () => root.querySelector(".promo-queue__foot");
+  await foot().querySelector('[data-act="platform-threads"]').click();
+  const tab = () => root.querySelector('[data-plat="threads"]');
+  assert.ok(tab(), "a Threads tab appears");
+  await tab().click();
+  const field = root.querySelector(".promo-threads .promo-composer__text");
+  assert.equal(field.value, "Copy for soon", "Threads gets the shared text");
+  assert.ok(!tab().className.includes("promo-desk__tab--own"));
+  field.value = "Threads wording";
+  await field.dispatch("input");
+  // The dot shows on the next paint (switching tabs), never while typing.
+  await root.querySelector('[data-plat="li"]').click();
+  assert.ok(tab().className.includes("promo-desk__tab--own"), "own text: a dot on the tab");
+  assert.match(tab().title, /its own text/);
+  assert.equal(foot().querySelector('[data-act="reset-own"]'), null, "reset sits on the platform's own tab");
+  await tab().click();
+  assert.match(foot().querySelector('[data-act="reset-own"]').textContent, /Use LinkedIn text/);
+  await foot().querySelector('[data-act="reset-own"]').click();
+  assert.ok(!tab().className.includes("promo-desk__tab--own"));
+  await foot().querySelector('[data-act="save"]').click();
+  await nextTicks(4);
+  const patch = mutations(requests)[0];
+  assert.deepEqual(patch.body.platforms, ["linkedin", "x", "threads"]);
+  assert.equal(patch.body.body, "Copy for soon");
+});
+
+test("related posts take an edit only when asked, where they have the same text", async () => {
+  const plan = makePlan([
+    unit("slack", { channel: "dtc-slack", target: "#announcements", body: "Workshop on Tuesday at 10:00. Register now." }),
+    unit("tg", { channel: "telegram", target: "Chat", body: "Workshop on Tuesday at 10:00. Register now!" }),
+    unit("mail", { channel: "email", target: "List", body: "Subject: Workshop\n\nHello, the workshop is on Tuesday at 10:00." }),
+  ]);
+  const { root, doc, surface, requests } = mount({ plan });
+  await surface.renderPromotionSurface();
+  await press(doc, "e");
+  const foot = root.querySelector(".promo-queue__foot");
+  const check = foot.querySelector('[data-act="apply-siblings"]');
+  assert.ok(check, "an Apply to related posts check in the bar");
+  assert.match(foot.textContent, /Apply to 2 related posts/);
+  assert.equal(check.checked, false, "off by default");
+  const field = root.querySelector(".promo-composer__text");
+  field.value = "Workshop on Tuesday at 11:00. Register now.";
+  await field.dispatch("input");
+  check.checked = true;
+  await check.dispatch("change");
+  await foot.querySelector('[data-act="save"]').click();
+  await nextTicks(8);
+  const patches = mutations(requests).filter((item) => item.method === "PATCH");
+  assert.deepEqual(patches.map((item) => item.url), ["/api/promotion/units/slack", "/api/promotion/units/mail", "/api/promotion/units/tg"]);
+  assert.equal(patches[2].body.body, "Workshop on Tuesday at 11:00. Register now!");
+  assert.equal(patches[1].body.body, "Subject: Workshop\n\nHello, the workshop is on Tuesday at 11:00.");
 });
 
 test("versions: newest on top, a note dot, Diff disabled on v1, restore posts n", async () => {

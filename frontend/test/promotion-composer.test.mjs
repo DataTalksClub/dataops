@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { postSections } from "../src/surfaces/promotion-preview.js";
-import { composeBody, createDraft, createEditor } from "../src/surfaces/promotion-composer.js";
+import { composeBody, createDraft, createEditor, draftPosts, resetOwn } from "../src/surfaces/promotion-composer.js";
 
 class FakeNode {
   constructor(tag, ns = null) {
@@ -74,19 +74,28 @@ const doc = {
 const SET = ["LinkedIn", "LinkedIn copy with [CODE].", "", "X thread 1", "First tweet.", "", "X thread 2", "Second tweet https://example.com/x"].join("\n");
 const unit = (channel, body, extra = {}) => ({ id: "u1", channel, body, title: "Email: Early bird", plannedDate: "2026-12-08", plannedTime: "15:00", ...extra });
 
-test("composeBody keeps one text while LinkedIn and X agree, else writes sections", () => {
-  const social = unit("alexey-social", "Same text");
+test("composeBody: the shared text goes everywhere; a platform typed into gets its own section", () => {
+  const social = unit("alexey-social", "Same text", { platforms: ["linkedin", "x", "threads"] });
   const draft = createDraft(social);
-  assert.deepEqual(draft, { li: "Same text", x: ["Same text"] });
+  assert.deepEqual(draft, { li: "Same text", own: {}, platforms: ["linkedin", "x", "threads"] });
   assert.equal(composeBody(social, draft), "Same text");
+  // Editing the LinkedIn text propagates: X and Threads have no text of their own.
   draft.li = "LinkedIn version";
-  assert.equal(composeBody(social, draft), "LinkedIn\nLinkedIn version\n\nX\nSame text");
-  draft.x.push("Second");
-  assert.equal(composeBody(social, draft), "LinkedIn\nLinkedIn version\n\nX thread 1\nSame text\n\nX thread 2\nSecond");
-  // Round trip: the recomposed body splits back into the same draft.
-  assert.deepEqual(postSections(composeBody(social, draft)), { li: "LinkedIn version", x: ["Same text", "Second"] });
-  const x = unit("alexey-x", "One");
-  assert.equal(composeBody(x, { li: "", x: ["One", "Two", " "] }), "X thread 1\nOne\n\nX thread 2\nTwo");
+  assert.equal(composeBody(social, draft), "LinkedIn version");
+  assert.deepEqual(draftPosts(social, draft, "threads"), ["LinkedIn version"]);
+  draft.own.x = ["Short X", "Second"];
+  assert.equal(composeBody(social, draft), "LinkedIn\nLinkedIn version\n\nX thread 1\nShort X\n\nX thread 2\nSecond");
+  // Round trip: the recomposed body splits back into the same posts.
+  assert.deepEqual(postSections(composeBody(social, draft), social), { li: "LinkedIn version", x: ["Short X", "Second"] });
+  // Own text that came back to the shared text, or a platform taken off the post, leaves no section.
+  draft.own.threads = ["LinkedIn version"];
+  draft.platforms = ["linkedin", "threads"];
+  assert.equal(composeBody(social, draft), "LinkedIn version");
+  resetOwn(draft, "x");
+  assert.deepEqual(draft.own, { threads: ["LinkedIn version"] });
+  const x = unit("alexey-x", "One", { platforms: ["x"] });
+  assert.equal(composeBody(x, { li: "", own: { x: ["One", "Two", " "] }, platforms: ["x"] }), "X thread 1\nOne\n\nX thread 2\nTwo");
+  assert.equal(composeBody(x, { li: "Old", own: { x: ["Only one"] }, platforms: ["x"] }), "Only one");
   const mail = unit("email", "Subject: Hi\n\nBody");
   const mailDraft = createDraft(mail);
   assert.deepEqual(mailDraft, { li: "Body", x: [], subject: "Hi" });
@@ -118,18 +127,36 @@ test("X editor is a thread composer sharing the draft; add and remove posts", ()
   assert.equal(fields[0].getAttribute("aria-label"), "Post 1 of 2");
   fields[0].value = "a".repeat(275);
   fields[0].dispatch("input");
-  assert.equal(draft.x[0], "a".repeat(275));
+  assert.equal(draft.own.x[0], "a".repeat(275));
   const ring = editor.element.querySelector(".promo-x__ring");
   assert.equal(ring.querySelector("b").textContent, "5");
   assert.match(ring.querySelector("svg").children[1].getAttribute("class"), /is-warn/);
   const add = editor.element.querySelector(".promo-x__add").querySelector("button");
   add.dispatch("click");
-  assert.equal(draft.x.length, 3);
+  assert.equal(draft.own.x.length, 3);
   fields = editor.element.querySelectorAll("textarea");
   assert.equal(fields.length, 3);
   editor.element.querySelectorAll(".promo-x__remove")[2].dispatch("click");
-  assert.equal(draft.x.length, 2);
+  assert.equal(draft.own.x.length, 2);
   assert.equal(editor.element.querySelectorAll("textarea").length, 2);
+});
+
+test("X shows the shared text until typed into; Threads and Substack edit in their replicas", () => {
+  const u = unit("alexey-social", "Shared copy", { platforms: ["linkedin", "x", "threads", "substack"] });
+  const draft = createDraft(u);
+  const x = createEditor(doc, u, { platform: "x", draft });
+  assert.equal(x.element.querySelector("textarea").value, "Shared copy");
+  assert.equal(draft.own.x, undefined, "only showing the shared text gives X nothing of its own");
+  const threads = createEditor(doc, u, { platform: "threads", draft });
+  assert.ok(threads.element.querySelector(".promo-threads"));
+  const field = threads.element.querySelector("textarea");
+  assert.equal(field.value, "Shared copy");
+  field.value = "Threads only";
+  field.dispatch("input");
+  assert.deepEqual(draft.own.threads, ["Threads only"]);
+  const substack = createEditor(doc, u, { platform: "substack", draft });
+  assert.ok(substack.element.querySelector(".promo-substack"));
+  assert.equal(substack.getBody(), "LinkedIn\nShared copy\n\nThreads\nThreads only");
 });
 
 test("editor keys: Escape cancels, Cmd/Ctrl+Enter submits the body, and keys stay inside", () => {

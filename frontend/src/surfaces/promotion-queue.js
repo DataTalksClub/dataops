@@ -2,7 +2,7 @@
 // on Alexey and in what order (queueGroups: one group per campaign), the
 // "All" list by day (allGroups), the status a row shows, the campaign filter
 // options, lead text and excerpts. Pure functions of the plan.
-import { splitSocialBody } from "./promotion-preview.js";
+import { adaptShared, parseCopy } from "./promotion-platform-copy.js";
 import { bundleSiblings } from "./promotion-siblings.js";
 import { hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
 import { isShortVideo, shortExcerpt } from "./promotion-video.js";
@@ -217,7 +217,8 @@ export function leadText(unit, occasion) {
 /** A short single-line excerpt of what the post says. */
 export function excerpt(unit, max = 160) {
   if (isShortVideo(unit)) return shortExcerpt(unit, max);
-  const parts = splitSocialBody(unit.body || "");
-  const text = String(parts.linkedin || parts.xPosts?.[0] || unit.body || unit.title || "").replace(/\s*\n+\s*/g, " ").trim();
+  const parts = parseCopy(unit.body || "");
+  // LinkedIn mention markup reads as the plain name.
+  const text = adaptShared(String(parts.shared || Object.values(parts.own)[0]?.[0] || unit.title || ""), "threads").replace(/\s*\n+\s*/g, " ").trim();
   return text.length > max ? `${text.slice(0, max).trimEnd()}…` : text;
 }

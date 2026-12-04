@@ -97,13 +97,13 @@ const CHANNEL_MARKS = {
   "alexey-social": ["X", "in"], "dtc-social": ["X", "in"], "alexey-x": ["X"], "dtc-x": ["X"],
   "alexey-linkedin": ["in"], "dtc-linkedin": ["in"], "dtc-slack": ["#"], telegram: ["TG"],
   "dtc-newsletter": ["@"], "maven-broadcast": ["@"], "aishl-newsletter": ["@"], email: ["@"],
-  "alexey-substack": ["S"], "alexey-substack-notes": ["S"], "alexey-threads": ["•"], "youtube-community": ["YT"],
+  "alexey-substack": ["S"], "youtube-community": ["YT"],
   "alexey-shorts": ["▶"],
 };
 const CHANNEL_LABELS = {
   "alexey-social": "Alexey X + LinkedIn", "dtc-social": "DTC X + LinkedIn", "alexey-x": "Alexey X",
   "dtc-x": "DTC X", "alexey-linkedin": "Alexey LinkedIn", "dtc-linkedin": "DTC LinkedIn",
-  "alexey-substack": "Substack", "alexey-substack-notes": "Substack Notes", "alexey-threads": "Threads",
+  "alexey-substack": "Substack",
   "dtc-newsletter": "Newsletter", "maven-broadcast": "Maven broadcast", "aishl-newsletter": "AISHL newsletter",
   email: "Email", "dtc-slack": "Slack", "youtube-community": "YouTube", telegram: "Telegram", "alexey-shorts": "Short video", other: "Other",
 };

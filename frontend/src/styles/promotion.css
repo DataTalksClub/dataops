@@ -344,6 +344,65 @@ body[data-workspace-view="promotion"] .document-list {
   height: 16px;
 }
 
+/* A platform with its own text (not the shared one): a small dot on its tab. */
+.promo-desk__tab--own {
+  position: relative;
+}
+
+.promo-desk__tab--own::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dk-text-muted);
+}
+
+/* Where the post goes, while editing: a toggle per platform in the bar. */
+.promo-desk__plats {
+  display: inline-flex;
+  flex: none;
+  gap: var(--dk-space-1);
+}
+
+.promo-desk__plat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+  background: none;
+  color: var(--dk-text-muted);
+  cursor: pointer;
+  opacity: 0.55;
+}
+
+.promo-desk__plat[aria-pressed="true"] {
+  background: var(--dk-accent-soft);
+  color: var(--dk-text-primary);
+  opacity: 1;
+}
+
+.promo-desk__plat:disabled {
+  cursor: default;
+}
+
+.promo-desk__plat:hover:not(:disabled) {
+  border-color: var(--dk-border-control-hover);
+  opacity: 1;
+}
+
+.promo-desk__related {
+  flex: none;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
 .promo-vrail {
   display: flex;
   flex: none;

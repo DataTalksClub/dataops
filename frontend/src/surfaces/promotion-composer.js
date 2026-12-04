@@ -3,18 +3,22 @@
  * where it is and turns only the post text into editors, the way each
  * platform composes: LinkedIn is one text with its "n / 3,000" count, X is
  * its thread composer (a textarea per post, the character ring, × to remove,
- * "+ Add post"), an email or chat message one textarea in place of its body.
+ * "+ Add post"), Threads and Substack Notes a textarea in their replica, an
+ * email or chat message one textarea in place of its body.
  *
- * One draft per post ({ li, x: [...] }) holds both platforms of a social
- * set, so the desk can switch the LinkedIn/X tab while editing and Save
- * writes both. composeBody turns the draft back into the body as Mira writes
- * it. API: see the block at the top of promotion-preview.js.
+ * One draft per post holds every platform of a Typefully post: `li` is the
+ * shared text (LinkedIn's, or the first platform's), `own` the platforms
+ * with their own text, `platforms` where it goes. Editing the shared text
+ * changes every platform without its own text; typing into another
+ * platform's editor gives it its own text, and resetOwn() hands it back to
+ * the shared text. composeBody turns the draft into the body as Mira writes
+ * it (promotion-platform-copy.js). API: see the block at the top of
+ * promotion-preview.js.
  */
 import {
   LINKEDIN_LIMIT,
   X_LIMIT,
   contentFormat,
-  postSections,
   postStage,
   renderChat,
   renderLinkedIn,
@@ -25,12 +29,15 @@ import {
   xTweetFrame,
 } from "./promotion-preview.js";
 import { renderDocument } from "./promotion-document.js";
+import { KIND_PLATFORM, adaptShared, composeCopy, isTypefullyChannel, parseCopy, platformPosts, threadPosts, unitPlatforms } from "./promotion-platform-copy.js";
+import { renderSubstackNote, renderThreads } from "./promotion-replicas.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 /** Circumference of the ring's r=8.5 circle. */
 const RING_LENGTH = 53.4;
+const THREADS_LIMIT = 500;
 
-/** The editable state of a post: LinkedIn (or the whole body) and X's posts. */
+/** The editable state of a post. */
 export function createDraft(unit, version) {
   const body = String(version?.body ?? unit?.body ?? "");
   const kind = unitKind(unit);
@@ -38,29 +45,48 @@ export function createDraft(unit, version) {
     const { subject, rest } = splitMailSubject(body);
     return { li: rest, x: [], subject };
   }
-  if (kind === "chat" || kind === "doc") return { li: body, x: [] };
-  const sections = postSections(body);
-  return { li: sections.li, x: sections.x.slice() };
+  if (!isTypefullyChannel(unit?.channel) || kind === "doc") return { li: body, x: [] };
+  const { shared, own } = parseCopy(body);
+  const platforms = unitPlatforms(unit);
+  return { li: shared, own: Object.fromEntries(Object.entries(own).map(([key, posts]) => [key, posts.slice()])), platforms };
 }
 
+/** What `platform` posts from the draft right now: its own text or the shared one. */
+export function draftPosts(unit, draft, platform) {
+  if (draft.own?.[platform]) return draft.own[platform];
+  return platformPosts(unit, platform, draft.li);
+}
+
+/** Hand a platform back to the shared text. */
+export function resetOwn(draft, platform) {
+  if (draft.own) delete draft.own[platform];
+}
+
+const norm = (text) => String(text).replace(/\s+/g, " ").trim();
+
 /**
- * The body Save writes. A social set keeps one text while LinkedIn and a
- * single X post agree; otherwise it gets "LinkedIn", "X" or "X thread N"
- * sections, as Mira writes them.
+ * The body Save writes. A Typefully post is the shared text plus a section
+ * for each platform with its own text; own text that came back to the shared
+ * text is dropped. A post whose first platform is X (an X-only channel) keeps
+ * a single tweet as its shared text.
  */
 export function composeBody(unit, draft) {
   const kind = unitKind(unit);
   const li = String(draft?.li ?? "");
-  const tweets = (draft?.x || []).map((tweet) => String(tweet).trim()).filter(Boolean);
-  const xSections = () =>
-    tweets.length === 1 ? [`X\n${tweets[0]}`] : tweets.map((tweet, index) => `X thread ${index + 1}\n${tweet}`);
   if (kind === "mail") return draft?.subject ? `Subject: ${draft.subject}\n\n${li}` : li;
-  if (kind === "x") return tweets.length > 1 ? xSections().join("\n\n") : tweets[0] || "";
-  if (kind !== "social") return li;
-  if (!tweets.length || (tweets.length === 1 && tweets[0] === li.trim())) return li;
-  return [`LinkedIn\n${li.trim()}`, ...xSections()].join("\n\n");
+  if (!draft?.platforms) return li;
+  const own = {};
+  for (const [platform, posts] of Object.entries(draft.own || {})) {
+    const list = posts.map((post) => String(post).trim()).filter(Boolean);
+    if (list.length && norm(list.join(" ")) !== norm(adaptShared(li, platform))) own[platform] = list;
+  }
+  let shared = li;
+  if (draft.platforms[0] === "x" && own.x) {
+    shared = own.x.length === 1 ? own.x[0] : "";
+    if (own.x.length === 1) delete own.x;
+  }
+  return composeCopy({ shared, own, platforms: draft.platforms });
 }
-
 function el(documentRef, tag, className, text) {
   const node = documentRef.createElement(tag);
   if (className) node.className = className;
@@ -128,47 +154,59 @@ export function createEditor(documentRef, unit, { platform, draft, onSubmit, onC
   };
 
   let replica;
+  // A platform's own text (or, until it is typed into, the shared text it gets).
+  const typefully = Boolean(draft.platforms);
+  const key = KIND_PLATFORM[platform];
+  const startPosts = () => (typefully ? draftPosts(unit, draft, key).slice() : draft.x);
+  /** Typing into a platform other than the first gives it its own text. */
+  const own = (posts) => {
+    if (typefully) (draft.own ||= {})[key] = posts;
+  };
   if (platform === "x") {
-    if (!draft.x.length) draft.x.push("");
+    const tweets = startPosts();
+    if (!tweets.length) tweets.push("");
     replica = el(documentRef, "div", "promo-post promo-x promo-x--compose");
     replica.setAttribute("aria-label", "X thread composer");
     const paint = (focusIndex = null) => {
       replica.textContent = "";
       fields.length = 0;
-      draft.x.forEach((tweet, index) => {
+      tweets.forEach((tweet, index) => {
         const field = textarea(
           tweet,
-          `Post ${index + 1} of ${draft.x.length}`,
+          `Post ${index + 1} of ${tweets.length}`,
           index ? "Add another post" : "What's happening?",
         );
         const { ring, update } = characterRing(documentRef);
         field.addEventListener("input", () => {
-          draft.x[index] = field.value;
+          tweets[index] = field.value;
+          own(tweets);
           update(field.value);
         });
         update(tweet);
         const tools = el(documentRef, "div", "promo-x__tools");
         tools.append(ring);
-        if (draft.x.length > 1) {
+        if (tweets.length > 1) {
           const remove = el(documentRef, "button", "promo-x__remove", "×");
           remove.setAttribute("type", "button");
           remove.setAttribute("aria-label", `Remove post ${index + 1}`);
           remove.setAttribute("title", "Remove this post");
           remove.addEventListener("click", () => {
-            draft.x.splice(index, 1);
+            tweets.splice(index, 1);
+            own(tweets);
             paint(Math.max(0, index - 1));
           });
           tools.append(remove);
         }
-        replica.append(xTweetFrame(documentRef, unit, [field, tools], { last: index === draft.x.length - 1 }));
+        replica.append(xTweetFrame(documentRef, unit, [field, tools], { last: index === tweets.length - 1 }));
       });
       const add = el(documentRef, "div", "promo-x__add");
       const addButton = el(documentRef, "button", "");
       addButton.setAttribute("type", "button");
       addButton.append(el(documentRef, "span", "", "+"), documentRef.createTextNode("Add post"));
       addButton.addEventListener("click", () => {
-        draft.x.push("");
-        paint(draft.x.length - 1);
+        tweets.push("");
+        own(tweets);
+        paint(tweets.length - 1);
       });
       add.append(addButton);
       replica.append(add);
@@ -178,6 +216,14 @@ export function createEditor(documentRef, unit, { platform, draft, onSubmit, onC
       });
     };
     paint();
+  } else if (platform === "threads" || platform === "substack") {
+    const threads = platform === "threads";
+    const field = textarea(startPosts().join("\n\n"), threads ? "Threads post text" : "Substack note text", threads ? "Start a thread..." : "Write a note");
+    field.addEventListener("input", () => own(platform === "threads" ? threadPosts(field.value, THREADS_LIMIT) : [field.value]));
+    replica = platform === "threads"
+      ? renderThreads(documentRef, unit, [""], { textNodes: [field] })
+      : renderSubstackNote(documentRef, unit, "", { textNode: field });
+    schedule(() => fit(field));
   } else {
     const label = { li: "LinkedIn post text", mail: "Email text", doc: "Article text" }[platform] || "Message text";
     const placeholder = platform === "li" ? "What do you want to talk about?" : platform === "doc" ? "Write the article" : "Write the message";

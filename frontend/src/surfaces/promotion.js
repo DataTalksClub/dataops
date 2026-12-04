@@ -33,6 +33,7 @@ import { accountLabel, avatarFor, mailShortLabel, platformLogo, platformsFor } f
 import { createTypefullySync } from "./promotion-typefully-sync.js";
 import { createQuoteButton } from "./promotion-comments.js";
 import { siblingLogo } from "./promotion-siblings.js";
+import { applyEdit } from "./promotion-propagate.js";
 import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
 import { createVideoDetail, isShortVideo } from "./promotion-video.js";
 import {
@@ -241,6 +242,29 @@ export function createPromotionSurface(context) {
     }
   }
 
+  /** Apply one post's edit to its related posts, one PATCH each (each leaves its own feedback entry); a sentence saying what happened. */
+  async function carryEdit(before, after, related) {
+    const done = [];
+    const partly = [];
+    const skipped = [];
+    for (const item of related) {
+      const name = platformsFor(item)[0][1];
+      const { text, applied, missed } = applyEdit(before, after, item.body || "");
+      if (!applied) {
+        skipped.push(name);
+        continue;
+      }
+      await api(unitPath(item), { method: "PATCH", body: JSON.stringify({ version: item.version, body: text }) });
+      (missed ? partly : done).push(name);
+    }
+    const list = (names) => names.join(", ");
+    return [
+      done.length ? `Applied to ${list(done)}.` : "",
+      partly.length ? `Partly applied to ${list(partly)}: some changed text was not there.` : "",
+      skipped.length ? `${list(skipped)} did not have the changed text, left as it was.` : "",
+    ].filter(Boolean).join(" ");
+  }
+
   const actions = {
     approve: (unit) => act(rowUnits(unit), {
       verb: "approve",
@@ -254,16 +278,21 @@ export function createPromotionSurface(context) {
       verb: "send",
       run: (item) => post(unitPath(item, "/request-changes"), { version: item.version, body }),
     }),
-    async save(unit, body, { approve = false } = {}) {
+    async save(unit, body, { approve = false, platforms, related = [] } = {}) {
       let saved = null;
+      let carried = null;
       const ok = await now(unit, {
         verb: "save",
         run: async () => {
-          saved = (await api(unitPath(unit), { method: "PATCH", body: JSON.stringify({ version: unit.version, body }) }))?.unit;
+          const patch = { version: unit.version, body, ...(platforms ? { platforms } : {}) };
+          saved = (await api(unitPath(unit), { method: "PATCH", body: JSON.stringify(patch) }))?.unit;
           delete ui.version[unit.id];
           ui.diff[unit.id] = false;
+          // The related posts take the same edit only where they have the same text (promotion-propagate.js).
+          if (related.length) carried = await carryEdit(unit.body || "", body, related);
         },
       });
+      if (carried) toast(carried, { tone: "neutral" });
       // A copy change that auto-approves (template or copy-bank origin) needs no second step.
       if (!ok || !approve || saved?.status === "approved" || saved?.status === "scheduled") return;
       const fresh = planUnits(plan).find(({ unit: item }) => item.id === unit.id)?.unit || { ...unit, version: saved?.version ?? unit.version + 1 };

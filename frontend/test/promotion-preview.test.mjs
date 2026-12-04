@@ -1,12 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { describeUnit, linkedInFoldIndex, platformsFor, tokenizeBody, xCharacterCount } from "../src/surfaces/promotion-preview.js";
 import {
-  linkedInFoldIndex,
-  isVariantHeading,
-  splitSocialBody,
-  tokenizeBody,
-  xCharacterCount,
-} from "../src/surfaces/promotion-preview.js";
+  adaptShared,
+  composeCopy,
+  headingPlatform,
+  ownPlatforms,
+  parseCopy,
+  platformChoices,
+  platformPosts,
+} from "../src/surfaces/promotion-platform-copy.js";
 
 const BODY = [
   "Join the Hireable With AI sessions: https://datatalks.club/hwa (free).",
@@ -17,9 +20,9 @@ const BODY = [
 
 test("variant headings follow the Typefully set convention, qualifiers included", () => {
   for (const line of ["LinkedIn", "X", "Twitter:", "Threads", "Substack", "X thread 1", "X 1/3", "X reminder 2/2", "LinkedIn (day-of reminder)"]) {
-    assert.ok(isVariantHeading(line), line);
+    assert.ok(headingPlatform(line), line);
   }
-  for (const line of ["X is changing", "1/4", "LinkedIn post about GPUs went viral", ""]) assert.ok(!isVariantHeading(line), line);
+  for (const line of ["X is changing", "1/4", "LinkedIn post about GPUs went viral", ""]) assert.equal(headingPlatform(line), null, line);
 });
 
 test("tokens reproduce the body and wrap URLs and placeholders", () => {
@@ -34,12 +37,35 @@ test("tokens reproduce the body and wrap URLs and placeholders", () => {
 });
 
 
-test("a Typefully set splits into LinkedIn text and X posts", () => {
-  const parts = splitSocialBody(["LinkedIn", "Long LinkedIn copy", "", "X 1/2", "First tweet", "", "X 2/2", "Second tweet"].join("\n"));
-  assert.equal(parts.linkedin, "Long LinkedIn copy");
-  assert.deepEqual(parts.xPosts, ["First tweet", "Second tweet"]);
-  assert.equal(parts.hasVariants, true);
-  assert.deepEqual(splitSocialBody("Plain"), { xPosts: ["Plain"], linkedin: "Plain", hasVariants: false });
+test("a Typefully body is the shared text plus each platform's own posts", () => {
+  const parts = parseCopy(["LinkedIn", "Long LinkedIn copy", "", "X 1/2", "First tweet", "", "X 2/2", "Second tweet"].join("\n"));
+  assert.deepEqual(parts, { shared: "Long LinkedIn copy", own: { x: ["First tweet", "Second tweet"] } });
+  assert.deepEqual(parseCopy("Plain"), { shared: "Plain", own: {} });
+});
+
+test("every platform without its own text gets the shared text, adapted and cut into a thread where it must be", () => {
+  const post = { channel: "alexey-social", platforms: ["linkedin", "x", "threads", "substack"] };
+  const body = "LinkedIn\nHi @[DataTalksClub](urn:li:organization:1) https://a.io/?utm_source=linkedin\n\nX\nShort X";
+  assert.deepEqual(platformPosts(post, "x", body), ["Short X"]);
+  assert.deepEqual(platformPosts(post, "substack", body), ["Hi DataTalksClub https://a.io/?utm_source=substack"]);
+  assert.equal(adaptShared("@[DataTalksClub](urn:li:organization:1)", "x"), "@DataTalksClub");
+  assert.deepEqual(ownPlatforms({ ...post, body }), ["x"]);
+  const long = Array.from({ length: 6 }, (_, i) => `Paragraph ${i} ${"word ".repeat(18).trim()}.`).join("\n\n");
+  const thread = platformPosts(post, "threads", long);
+  assert.ok(thread.length > 1 && thread.every((item) => item.length <= 500));
+  // DataTalks.Club's X posts are 280 characters; Alexey's can be long.
+  assert.ok(platformPosts({ channel: "dtc-social" }, "x", long).length > 1);
+  assert.equal(platformPosts(post, "x", long).length, 1);
+  assert.equal(composeCopy({ shared: "S", own: { threads: ["T"] }, platforms: ["linkedin", "x", "threads"] }), "LinkedIn\nS\n\nThreads\nT");
+});
+
+test("a Typefully post shows a tab per platform it goes to, and offers its channel's platforms", () => {
+  const post = { channel: "alexey-social", platforms: ["linkedin", "x", "threads", "substack"], body: "Hi" };
+  assert.deepEqual(platformsFor(post), [["li", "LinkedIn"], ["x", "X"], ["threads", "Threads"], ["substack", "Substack Notes"]]);
+  assert.deepEqual(describeUnit(post)[0], { text: "Post on LinkedIn + X + Threads + Substack Notes" });
+  assert.deepEqual(platformChoices({ channel: "alexey-social", platforms: ["linkedin", "x"] }), ["linkedin", "x", "threads", "substack"]);
+  assert.deepEqual(platformChoices({ channel: "dtc-social", platforms: ["linkedin", "x"] }), ["linkedin", "x"]);
+  assert.deepEqual(platformsFor({ channel: "alexey-social" }), [["li", "LinkedIn"], ["x", "X"]], "the default: LinkedIn + X");
 });
 
 test("X counts a URL as 23 characters; LinkedIn folds only long posts", () => {

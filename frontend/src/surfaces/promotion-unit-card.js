@@ -20,9 +20,15 @@
  * foot  The bar pinned to the bottom of the pane (`dk-split__foot`):
  *       Approve, Request changes, Edit, Reject, "Move back to review" (owner,
  *       on approved, rejected and changes-requested posts) and the "Show
- *       collapsed" check; in edit mode Save and approve / Save / Cancel and the shared
- *       draft hint. Buttons carry data-act so keyboard shortcuts can press
- *       them; key hints live only in their tooltips.
+ *       collapsed" check; in edit mode Save and approve / Save / Cancel, the
+ *       platforms the post goes to (toggles, Typefully posts), "Use LinkedIn
+ *       text" on a platform with its own text, and for a row of related posts
+ *       an "Apply to N related posts" check (off by default). Buttons carry
+ *       data-act so keyboard shortcuts can press them; key hints live only in
+ *       their tooltips.
+ *
+ * A platform tab whose platform has its own text (not the shared one) wears a
+ * small dot and says so in its tooltip.
  *
  * ui (owned by the surface, kept per unit across repaints)
  *   platform[unitId]   'li' | 'x' | 'mail' | 'chat'
@@ -30,7 +36,8 @@
  *   diff[unitId]       true while the Diff view is on
  *   collapsed          boolean, the "Show collapsed" check (default true)
  *   editing            unit id in edit mode, or null
- *   draft              the shared LinkedIn + X draft while editing
+ *   draft              the post's draft while editing (promotion-composer.js createDraft)
+ *   applySiblings      the "Apply to N related posts" check while editing
  *   sibling[leadId]    the sibling unit id whose tab is shown
  *   requesting         unit id with the Request changes form open, or null
  *   requestText        the composer's general note
@@ -43,7 +50,9 @@
  *
  * actions
  *   approve(unit) reject(unit) requestChanges(unit, text) reopen(unit)
- *   save(unit, body, { approve }) restore(unit, n) clearBlocker(unit)
+ *   save(unit, body, { approve, platforms, related }) restore(unit, n) clearBlocker(unit)
+ *                      platforms: the Typefully platforms when they changed;
+ *                      related: the sibling units to carry the edit over to
  *   setCollapsed(on)   the "Show collapsed" check (saved to the person's preferences)
  *   back() canGoBack() reopen the post acted on last (the bar's Back button, Z)
  *   repaint()
@@ -55,7 +64,8 @@
 import { createVersionDiff } from "./promotion-diff.js";
 import { avatarFor, countIssues, createPostCard, describeUnit, foldsAt, platformLogo, platformsFor, postSections } from "./promotion-preview.js";
 import { detectMarkdown } from "./promotion-markdown.js";
-import { createDraft, createEditor } from "./promotion-composer.js";
+import { createDraft, createEditor, resetOwn } from "./promotion-composer.js";
+import { KIND_PLATFORM, PLATFORM_KIND, PLATFORM_LABEL, ownPlatforms, platformChoices, unitPlatforms } from "./promotion-platform-copy.js";
 import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-comments.js";
 import { destinationParts, siblingLogo } from "./promotion-siblings.js";
 
@@ -154,10 +164,14 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
   const previous = versions.find((item) => item.n === viewed.n - 1);
   const showDiff = Boolean(ui.diff[unit.id] && previous);
   const editing = ui.editing === unit.id;
-  const platforms = platformsFor(unit);
+  if (editing) ui.draft ||= createDraft(unit);
+  // While editing, the tabs follow the platforms picked in the bar.
+  const platforms = platformsFor(editing && ui.draft.platforms ? { ...unit, platforms: ui.draft.platforms } : unit);
   const platform = platforms.some(([kind]) => kind === ui.platform[unit.id]) ? ui.platform[unit.id] : platforms[0][0];
   const asVersion = viewed === latest ? undefined : { body: viewed.body };
   const copy = hasUnitCopy(unit);
+  const ownKeys = new Set(editing ? Object.keys(ui.draft.own || {}) : ownPlatforms(unit, viewed.body));
+  const firstKey = KIND_PLATFORM[platforms[0][0]];
 
   // Inline comments live on the card as shown: another post, platform or
   // version (or the editor/diff taking the card's place) drops them.
@@ -174,7 +188,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
   // "Post on LinkedIn + X · Alexey", "LinkedIn article · Alexey", "Slack · channel not set".
   const what = el(documentRef, "p", "promo-desk__what");
   what.append(avatarFor(documentRef, unit, "promo-desk__acct"));
-  (group ? destinationParts(group) : describeUnit(unit)).forEach((part, at) => {
+  (group ? destinationParts(group) : describeUnit(editing && ui.draft.platforms ? { ...unit, platforms: ui.draft.platforms } : unit)).forEach((part, at) => {
     if (at) what.append(part.sep || " · ");
     what.append(part.warn ? el(documentRef, "span", "promo-desk__missing", part.text) : part.text);
   });
@@ -225,9 +239,11 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       const tab = el(documentRef, "button", "dk-tab promo-desk__tab");
       tab.type = "button";
       tab.setAttribute("role", "tab");
-      tab.setAttribute("aria-label", label);
-      tab.title = `${label} (${index + 1})`;
+      const own = ownKeys.has(KIND_PLATFORM[kind]) && KIND_PLATFORM[kind] !== firstKey;
+      tab.setAttribute("aria-label", own ? `${label}, own text` : label);
+      tab.title = own ? `${label}: its own text, not the shared one (${index + 1})` : `${label} (${index + 1})`;
       tab.dataset.plat = kind;
+      if (own) tab.className += " promo-desk__tab--own";
       tab.setAttribute("aria-selected", String(!showDiff && kind === platform));
       tab.append(platformLogo(documentRef, kind));
       tab.addEventListener("click", () => {
@@ -286,12 +302,17 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
   }
 
   let editor = null;
+  const related = () => (group && ui.applySiblings ? group.filter((item) => item.id !== unit.id) : []);
+  const changedPlatforms = () => {
+    const picked = ui.draft?.platforms;
+    return picked && picked.join(",") !== unitPlatforms(unit).join(",") ? picked : undefined;
+  };
+  const save = (approve) => actions.save(unit, editor.getBody(), { approve, platforms: changedPlatforms(), related: related() });
   if (editing) {
-    ui.draft ||= createDraft(unit);
     editor = createEditor(documentRef, unit, {
       platform,
       draft: ui.draft,
-      onSubmit: () => actions.save(unit, editor.getBody(), { approve: owner && needsReview(unit) }),
+      onSubmit: () => save(owner && needsReview(unit)),
       onCancel: () => {
         ui.editing = null;
         ui.draft = null;
@@ -415,7 +436,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     });
 
     const quick = el(documentRef, "div", "promo-desk__quick");
-    const shown = postSections(viewed.body);
+    const shown = postSections(viewed.body, unit);
     const shownText = platform === "li" ? shown.li : platform === "x" ? shown.x.join("\n") : "";
     const phrases = detectMarkdown(shownText).length ? [MARKDOWN_PHRASE, ...QUICK_PHRASES] : QUICK_PHRASES;
     for (const phrase of phrases) {
@@ -453,24 +474,77 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     return bar;
   }
 
+  /** Where the post goes: one toggle per platform the channel offers; at least one stays on. */
+  function platformToggles(choices) {
+    const row = el(documentRef, "div", "promo-desk__plats");
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", "Platforms");
+    for (const key of choices) {
+      const on = ui.draft.platforms.includes(key);
+      const toggle = el(documentRef, "button", "promo-desk__plat");
+      toggle.type = "button";
+      toggle.dataset.act = `platform-${key}`;
+      toggle.setAttribute("aria-pressed", String(on));
+      toggle.setAttribute("aria-label", PLATFORM_LABEL[key]);
+      toggle.title = on ? `Goes to ${PLATFORM_LABEL[key]}; click to leave it out` : `Also post to ${PLATFORM_LABEL[key]}`;
+      toggle.disabled = on && ui.draft.platforms.length === 1;
+      toggle.append(platformLogo(documentRef, PLATFORM_KIND[key], { small: true }));
+      toggle.addEventListener("click", () => {
+        const next = on ? ui.draft.platforms.filter((item) => item !== key) : [...ui.draft.platforms, key];
+        ui.draft.platforms = choices.filter((item) => next.includes(item));
+        if (on && ui.platform[unit.id] === PLATFORM_KIND[key]) delete ui.platform[unit.id];
+        actions.repaint();
+      });
+      row.append(toggle);
+    }
+    return row;
+  }
+
+  /** Carry this edit over to the other posts of the announcement: an explicit choice, never automatic. */
+  function relatedCheck() {
+    const others = group.length - 1;
+    const label = el(documentRef, "label", "dk-check promo-desk__related");
+    const box = el(documentRef, "input");
+    box.type = "checkbox";
+    box.dataset.act = "apply-siblings";
+    box.checked = Boolean(ui.applySiblings);
+    box.addEventListener("change", () => {
+      ui.applySiblings = box.checked;
+    });
+    label.title = "Each changed passage is replaced where the related post has the same text; the rest is left as it is";
+    label.append(box, el(documentRef, "span", "", `Apply to ${others} related post${others === 1 ? "" : "s"}`));
+    return label;
+  }
+
   function footBar() {
     const bar = el(documentRef, "div", "promo-desk__bar");
     if (ui.requesting === unit.id && !editing && copy) return requestBar(bar);
     if (editing) {
       const review = owner && needsReview(unit);
-      if (review) bar.append(button("Save and approve", "dk-button--primary", "save-approve", "⌘↵", () => actions.save(unit, editor.getBody(), { approve: true })));
+      if (review) bar.append(button("Save and approve", "dk-button--primary", "save-approve", "⌘↵", () => save(true)));
       bar.append(
-        button("Save", review ? "dk-button--secondary" : "dk-button--primary", "save", review ? null : "⌘↵", () => actions.save(unit, editor.getBody(), { approve: false })),
+        button("Save", review ? "dk-button--secondary" : "dk-button--primary", "save", review ? null : "⌘↵", () => save(false)),
         button("Cancel", "dk-button--secondary", "cancel-edit", "Esc", () => {
           ui.editing = null;
           ui.draft = null;
+          ui.applySiblings = false;
           actions.repaint();
         }),
       );
-      if (platforms.length > 1) {
-        const other = platforms.find(([kind]) => kind !== platform)?.[1];
-        bar.append(el(documentRef, "span", "promo-desk__hint", `Switch to ${other} to edit it too. Save keeps both.`));
+      const key = KIND_PLATFORM[platform];
+      if (ui.draft?.own?.[key] && key !== firstKey) {
+        const firstLabel = PLATFORM_LABEL[firstKey] || "shared";
+        const reset = button(`Use ${firstLabel} text`, "promo-desk__reject", "reset-own", null, () => {
+          resetOwn(ui.draft, key);
+          actions.repaint();
+        });
+        reset.title = `${PLATFORM_LABEL[key]} gets the ${firstLabel} text again, and every later edit to it`;
+        bar.append(reset);
       }
+      bar.append(el(documentRef, "span", "promo-desk__spacer"));
+      const choices = ui.draft?.platforms ? platformChoices(unit) : [];
+      if (choices.length > 1) bar.append(platformToggles(choices));
+      if (group) bar.append(relatedCheck());
       return bar;
     }
     // Back to the post acted on last: always in place, so the bar never shifts.
@@ -501,6 +575,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
         ui.editing = unit.id;
         ui.requesting = null;
         ui.draft = createDraft(unit);
+        ui.applySiblings = false;
         delete ui.version[unit.id];
         ui.diff[unit.id] = false;
         actions.repaint();

@@ -466,6 +466,121 @@ svg.promo-x__check {
   font-size: var(--dk-text-sm);
 }
 
+/* Threads post and thread, Substack note (promotion-replicas.js) */
+svg.promo-ics {
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.promo-replica__action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dk-space-1);
+}
+
+.promo-threads {
+  padding: var(--dk-space-3) var(--dk-space-4) var(--dk-space-1);
+  border-radius: 16px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: var(--dk-text-body);
+  line-height: 21px;
+}
+
+.promo-threads__post {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 0 var(--dk-space-3);
+}
+
+.promo-threads__side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.promo-threads__side .promo-post__avatar {
+  width: 36px;
+  height: 36px;
+}
+
+.promo-threads__line {
+  flex: 1 1 auto;
+  width: 2px;
+  margin: var(--dk-space-1) 0;
+  background: var(--dk-border-default);
+}
+
+.promo-threads__main {
+  min-width: 0;
+}
+
+.promo-threads__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dk-space-2);
+}
+
+.promo-threads__head b {
+  font-weight: var(--dk-weight-semibold);
+}
+
+.promo-threads__time,
+.promo-substack__time {
+  color: var(--dk-text-muted);
+}
+
+.promo-threads__foot {
+  display: flex;
+  gap: var(--dk-space-4);
+  margin: var(--dk-space-2) 0 var(--dk-space-3);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-md);
+}
+
+.promo-substack {
+  padding: var(--dk-space-4);
+  border-radius: 12px;
+  font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: var(--dk-text-body);
+  line-height: 22px;
+}
+
+.promo-substack__head {
+  display: flex;
+  align-items: center;
+  gap: var(--dk-space-2);
+  margin-bottom: var(--dk-space-2);
+}
+
+.promo-substack__head .promo-post__avatar {
+  width: 32px;
+  height: 32px;
+}
+
+.promo-substack__who {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dk-space-2);
+}
+
+.promo-substack__who b {
+  font-weight: var(--dk-weight-semibold);
+}
+
+.promo-substack__foot {
+  display: flex;
+  gap: var(--dk-space-5);
+  margin-top: var(--dk-space-3);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-md);
+}
+
 /* Gmail reading view */
 .promo-mail {
   padding: var(--dk-space-5) var(--dk-space-6) var(--dk-space-6) var(--dk-space-4);

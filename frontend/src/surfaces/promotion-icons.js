@@ -137,6 +137,13 @@ export const LOGOS = {
   // Slack's channel sign.
   chat: [line("M9.5 4 8 20M16 4l-1.5 16M4.5 9h15M4 15h15")],
   telegram: [line("M20.5 4 3.5 11l6 2.5M20.5 4 17.5 20l-8-6.5M20.5 4l-11 9.5V19l3-3.3")],
+  // The Threads at-sign: an open outer curve around the looped "a".
+  threads: [
+    line("M18.2 8.6C17 5.6 14.7 4 11.9 4 7.6 4 4.75 7.3 4.75 12s2.85 8 7.15 8c3.1 0 5.3-1.5 6.1-4"),
+    line("M16.4 11.4c-.5-2-2-3-4-3-2.1 0-3.5 1.2-3.5 2.9 0 1.6 1.3 2.7 3.1 2.7 2.9 0 4.6-2.1 4.4-6.4"),
+  ],
+  // Substack's mark: two bars over a bookmark.
+  substack: [line("M5.5 4.5h13M5.5 8h13M5.5 11.5h13v8l-6.5-3.75-6.5 3.75z")],
   doc: [line("M6.5 3.5h7.5l4 4v13h-11.5zM14 3.5v4h4M9.5 12h5M9.5 16h5")],
   // Short videos (promotion-video.js): the TikTok note, the Instagram camera, the YouTube play button.
   tiktok: [line("M14.5 3.5v11.25a3.75 3.75 0 1 1-3.75-3.75M14.5 3.5c.3 2.6 2.2 4.4 5 4.6")],
