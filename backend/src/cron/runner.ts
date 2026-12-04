@@ -15,6 +15,7 @@ import { templateCardProjection } from '../templates/cardTemplateProjection';
 import { recordAutomationRun } from '../automations/runs';
 import { createDueIssueCards, type DueCardRun } from '../newsletter/cardSchedule';
 import { expireCalendarHolds, type ExpireCalendarHoldFollowUp } from '../db/calendarHolds';
+import { refreshOutboxBacklogTask } from '../emailQueue/drain';
 
 export interface CronRunnerResult {
   created: string[];
@@ -320,6 +321,13 @@ async function runCron(
     failures++;
     calendarHoldFailures++;
   }
+
+  // The email outbox backlog Task follows the queue: due today, moved to the next
+  // Berlin send day when the cap pushes mail past today, or closed when drained.
+  const outboxError = await runStep(async () => {
+    await refreshOutboxBacklogTask(client, today);
+  }, (message) => `Email outbox backlog task sync failed for ${todayDate}: ${message}`);
+  if (outboxError !== null) failures++;
 
   await recordAutomationRun(client, 'calendar-hold-expiry', {
     ok: calendarHoldFailures === 0,
