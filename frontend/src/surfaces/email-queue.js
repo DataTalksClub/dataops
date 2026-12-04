@@ -186,7 +186,6 @@ export function createEmailQueueSurface(context) {
           if (mine === generation && state.item === item.id && !current()) await ensureItem(item.id, mine);
         }
       }
-
     } catch (caught) {
       if (mine !== generation || at !== reviewGeneration) return;
       reviewState = { ...reviewState, loading: false, error: apiFailure(caught, "The exact version did not load").message };
@@ -244,7 +243,6 @@ export function createEmailQueueSurface(context) {
     if (reviewState?.id === shown.id) return reviewState;
     return { loading: true, error: "", token: "", content: null };
   }
-
 
   // Refusals that mean the email moved on since the desk looked at it.
   const MOVED_ON = new Set(["revision_conflict", "version_conflict", "not_approvable", "not_allowed", "not_retryable"]);
@@ -471,8 +469,6 @@ export function createEmailQueueSurface(context) {
   // ── Detail ─────────────────────────────────────────────────────────────
   // What happened to it, above the envelope. Each line is one element, so the
   // times stay machine-readable and nothing runs into the line before it.
-  // What happened to it, above the envelope. Each line is one element, so the
-  // times stay machine-readable and nothing runs into the line before it.
   function outcome(item) {
     const stamp = (iso) => when(iso, clockText(iso));
     const { hold, rejection, changeRequest, failure } = item;
@@ -534,9 +530,6 @@ export function createEmailQueueSurface(context) {
     if (item.sendDate) {
       const hour = sendHourText(queue.pacing.sendHourBerlin);
       add("Send date", inline(when(item.sendDate, dayLabel(item.sendDate, today)), h("span", "dk-mono", item.sendDate), ...(hour ? [hour] : [])));
-
-
-
     } else if (waitingOn(item)) {
       const next = nextSend(queue.pacing);
       add("Send date", next ? ["Goes out on the next open day, ", h("span", "dk-mono", next.date), next.text ? ` (${next.text})` : ""] : "Goes out on the next open day");
