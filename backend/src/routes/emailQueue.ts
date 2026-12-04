@@ -52,7 +52,7 @@ import {
   setEmailQueueSettings,
   updateEmailQueueItem,
 } from '../emailQueue/repository';
-import { GovernedTemplateError, renderGovernedTemplate } from '../emailQueue/rendering';
+import { GovernedTemplateError, htmlFromText, renderGovernedTemplate } from '../emailQueue/rendering';
 import { noStoreJson, parseJsonObjectEventOrEmpty } from '../http';
 import type { LambdaEvent, LambdaResponse } from '../types';
 
@@ -373,7 +373,7 @@ async function createItem(client: DynamoDBDocumentClient, body: Record<string, u
     if (typeof input.subject !== 'string' || !input.subject.trim() || typeof input.text !== 'string' || !input.text.trim()) {
       return fail(400, 'invalid_request', 'subject and text are required for a custom email');
     }
-    content = contentOf(envelope, { subject: envelope.subject, text: envelope.text, html: envelope.html ?? '' });
+    content = contentOf(envelope, { subject: envelope.subject, text: envelope.text, html: envelope.html ?? htmlFromText(envelope.text) });
   }
   const existing = await getEmailQueueItem(client, id);
   if (existing) {
@@ -590,7 +590,7 @@ async function editItem(client: DynamoDBDocumentClient, actor: VerifiedActor, it
   // Edited copy is no longer the template's exact rendering, so a person approves it;
   // the template binding stays, so the item can still be re-rendered from it.
   return newRevision(client, actor, item, {
-    content: contentOf(checked, { subject: checked.subject, text: checked.text, html: checked.html ?? '' }),
+    content: contentOf(checked, { subject: checked.subject, text: checked.text, html: checked.html ?? htmlFromText(checked.text) }),
     basis: 'custom',
     template: item.template,
     governed: false,
@@ -731,7 +731,7 @@ export async function handleEmailQueueRoutes(
       }
       prepared.push(newItem({
         id: emailQueueItemId(common.idempotencyKey),
-        content: contentOf(envelope, { subject: envelope.subject, text: envelope.text, html: envelope.html ?? '' }),
+        content: contentOf(envelope, { subject: envelope.subject, text: envelope.text, html: envelope.html ?? htmlFromText(envelope.text) }),
         basis: 'custom',
         governed: false,
         common,

@@ -335,6 +335,8 @@ async function sendOne(
     bcc: content.bcc,
     ...(content.threadId ? { threadId: content.threadId } : {}),
     exactSubject: true,
+    exactCc: true,
+    ...(content.replyTo ? { replyTo: content.replyTo } : {}),
     messageId,
     connectionId: DEFAULT_ORIN_GMAIL_CONNECTION_ID,
   });
@@ -479,7 +481,8 @@ export async function drainEmailQueue(client: DynamoDBDocumentClient, options: D
   result.capReached = result.remainingToday === 0 && items.some((item) => (
     item.kind === 'outreach' && item.status === 'scheduled' && plan.has(item.id) && plan.get(item.id)!.sendDate > today
   ));
-  result.backlogTask = await syncOutboxBacklogTask(client, { items: await listEmailQueueItems(client), plan, now });
+  const fresh = await outboxPlan(client, now);
+  result.backlogTask = await syncOutboxBacklogTask(client, { items: fresh.items, plan: fresh.plan, now });
   return result;
 }
 

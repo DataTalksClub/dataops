@@ -177,3 +177,13 @@ after(() => {
   if (previousSkipAuth === undefined) delete process.env.SKIP_AUTH;
   else process.env.SKIP_AUTH = previousSkipAuth;
 });
+
+describe('email outbox token boundary', () => {
+  it('never lets a token approve custom email or change the daily limit', () => {
+    const scopes = ['newsletter:write'] as const;
+    assert.equal(isScopedTokenRequestAllowed(scopes, 'POST', '/api/email-queue/items/abc/approve'), false);
+    assert.equal(isScopedTokenRequestAllowed(scopes, 'POST', '/api/email-queue/approve-batch'), false);
+    assert.equal(isScopedTokenRequestAllowed(scopes, 'PUT', '/api/email-queue/settings'), false);
+    assert.equal(isScopedTokenRequestAllowed(scopes, 'POST', '/api/email-queue/items/abc/hold'), true);
+  });
+});

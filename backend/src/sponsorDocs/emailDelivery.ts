@@ -147,6 +147,8 @@ export function buildRawMimeEmail(input: {
   body: string;
   /** The exact text/html alternative; derived from `body` when omitted. */
   html?: string;
+  /** Reply-To header, when the approved envelope names one. */
+  replyTo?: string;
   /** Continue an existing Gmail thread: the Message-ID of its last message. */
   inReplyTo?: string;
   /** This message's own RFC 5322 Message-ID, so a later read can tell whether Gmail accepted it. */
@@ -171,6 +173,10 @@ export function buildRawMimeEmail(input: {
     headers.push(`Bcc: ${bccList.join(', ')}`);
   }
   const boundary = `dataops-${randomUUID()}`;
+  if (input.replyTo) {
+    if (!EMAIL_PATTERN.test(input.replyTo)) throw new Error(`Invalid Reply-To email address: "${input.replyTo}"`);
+    headers.push(`Reply-To: ${sanitizeHeaderValue(input.replyTo)}`);
+  }
   headers.push(
     `Subject: ${sanitizeHeaderValue(input.subject)}`,
     ...(input.inReplyTo
@@ -357,6 +363,10 @@ export async function deliverRenderedEmail(
     bcc?: string[];
     /** Send `draft.subject` as written on a thread reply instead of the thread's own subject. */
     exactSubject?: boolean;
+    /** Send the Cc list exactly as given; never add the owner from the thread's Cc. */
+    exactCc?: boolean;
+    /** Reply-To header of the approved envelope. */
+    replyTo?: string;
     /** The RFC 5322 Message-ID of this message; a later read can then tell whether Gmail accepted it. */
     messageId?: string;
     /** The exact To list, validated here and never resolved through the CRM. */
@@ -666,7 +676,7 @@ export async function deliverRenderedEmail(
         const ownerEmail = OWNER_WORK_EMAIL.toLowerCase();
         const hasOwnerOnThread = thread.cc.includes(ownerEmail);
         const hasOwnerInCc = effectiveCc.some((addr) => sanitizeHeaderValue(addr).toLowerCase() === ownerEmail);
-        if (hasOwnerOnThread && !hasOwnerInCc) {
+        if (hasOwnerOnThread && !hasOwnerInCc && !options.exactCc) {
           effectiveCc = [...effectiveCc, OWNER_WORK_EMAIL];
         }
       }
@@ -690,6 +700,7 @@ export async function deliverRenderedEmail(
       subject: replySubject,
       body: options.draft.body,
       html: options.draft.html,
+      ...(options.replyTo ? { replyTo: options.replyTo } : {}),
       bcc,
       ...(options.messageId ? { messageId: options.messageId } : {}),
       inReplyTo,

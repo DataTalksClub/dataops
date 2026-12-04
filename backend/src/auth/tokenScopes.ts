@@ -98,6 +98,8 @@ export function isScopedTokenRequestAllowed(
   // email scope queues, holds or releases mail. Approving custom email is not
   // a token decision at all; that stays with the owner's signed-in account.
   if (matchesPrefix(path, '/api/email-queue')) {
+    // Approval and the daily limit are the owner's signed-in decisions; no token scope reaches them.
+    if (!isRead && /^\/api\/email-queue\/(approve-batch|settings|items\/[^/]+\/approve)$/.test(path)) return false;
     return isRead
       ? allowsRead(scopes, 'cards:write', 'newsletter:write')
       : has(scopes, 'newsletter:write');
