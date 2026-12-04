@@ -8,6 +8,7 @@ import { backfillSponsorCrmEntityType } from '../scripts/backfill-sponsor-crm-en
 import { getClient } from '../src/db/client';
 import { createOrganizationAtomic, listCrmItems, listCrmRecords, withCrmReadSnapshot } from '../src/db/sponsorCrm';
 import { entityTypeOf, entityTypeOfPrefix, stampSponsorCrmWrite } from '../src/db/sponsorCrmTypeIndex';
+import { restampSponsorCrmEntityType } from '../src/db/sponsorCrmTypeIndexRestamp';
 import { TABLE_SPONSOR_CRM, TABLE_TASKS } from '../src/db/tableNames';
 
 describe('sponsor CRM type index: stamping', () => {
@@ -109,6 +110,57 @@ describe('sponsor CRM type index: storage', () => {
     const again = await backfillSponsorCrmEntityType(client, { apply: true });
     assert.equal(again.planned, 0);
     assert.equal(again.applied, 0);
+  });
+
+  it('restamps in resumable pages, continuing from the cursor it hands back', async () => {
+    await raw.send(new PutCommand({ TableName: TABLE_SPONSOR_CRM, Item: { PK: 'DEAL#split-1', SK: 'DEAL#split-1', id: 'split-1', version: 1, createdAt: 'x', updatedAt: 'x' } }));
+    // The storage pages where dynalite would not: once after the first scan.
+    const starts: Array<Record<string, unknown> | undefined> = [];
+    let pageBreak = true;
+    const paged = { send: async (command: any) => {
+      if (command.constructor.name !== 'ScanCommand') return client.send(command);
+      starts.push(command.input.ExclusiveStartKey);
+      const result = await client.send(command) as { Items?: any[]; LastEvaluatedKey?: unknown };
+      if (!pageBreak) return { ...result, Items: (result.Items || []).filter((row: any) => row.PK === 'DEAL#split-1'), LastEvaluatedKey: undefined };
+      pageBreak = false;
+      return { ...result, LastEvaluatedKey: { PK: 'DEAL#split-1', SK: 'DEAL#split-1' } };
+    } } as unknown as DocClient;
+
+    const preview = await restampSponsorCrmEntityType(paged, { apply: false });
+    assert.equal(preview.mode, 'dry-run');
+    assert.equal(preview.applied, 0);
+    assert.equal((await raw.send(new GetCommand({ TableName: TABLE_SPONSOR_CRM, Key: { PK: 'DEAL#split-1', SK: 'DEAL#split-1' } }))).Item!.GSI5PK, undefined, 'dry run writes nothing');
+
+    pageBreak = true;
+    starts.length = 0;
+    const first = await restampSponsorCrmEntityType(paged, { apply: true, maxPages: 1 });
+    assert.equal(first.done, false);
+    assert.ok(first.nextCursor);
+    assert.equal(starts[0], undefined);
+    assert.ok((await listCrmRecords(client, 'deal')).some((deal) => deal.id === 'split-1'), 'a page stamps what it finds before handing back the cursor');
+
+    const second = await restampSponsorCrmEntityType(paged, { apply: true, cursor: first.nextCursor!, maxPages: 1 });
+    assert.equal(second.done, true);
+    assert.equal(second.nextCursor, null);
+    assert.deepEqual(starts[1], { PK: 'DEAL#split-1', SK: 'DEAL#split-1' });
+    assert.equal(first.planned + second.planned, 1);
+    assert.equal(first.applied + second.applied, 1);
+    assert.equal((await listCrmRecords(client, 'deal')).filter((deal) => deal.id === 'split-1').length, 1);
+  });
+
+  it('counts a row that changed under the pass instead of failing, and refuses a malformed cursor', async () => {
+    await raw.send(new PutCommand({ TableName: TABLE_SPONSOR_CRM, Item: { PK: 'CONTACT#raced-1', SK: 'CONTACT#raced-1', id: 'raced-1', version: 1, createdAt: 'x', updatedAt: 'x' } }));
+    const raced = { send: async (command: any) => {
+      if (command.constructor.name === 'UpdateCommand') throw Object.assign(new Error('The conditional request failed'), { name: 'ConditionalCheckFailedException' });
+      return client.send(command);
+    } } as unknown as DocClient;
+    const report = await restampSponsorCrmEntityType(raced, { apply: true });
+    assert.ok(report.planned >= 1);
+    assert.equal(report.applied, 0);
+    assert.equal(report.gone, report.planned);
+
+    await assert.rejects(restampSponsorCrmEntityType(client, { apply: true, cursor: 'not-a-cursor' }), (error: any) => error.statusCode === 400 && /Invalid cursor/.test(error.message));
+    await assert.rejects(restampSponsorCrmEntityType(client, { apply: true, cursor: Buffer.from('["DEAL#x"]').toString('base64url') }), (error: any) => error.statusCode === 400);
   });
 
   it('memoizes each type per scope and re-reads a type after it is written', async () => {
