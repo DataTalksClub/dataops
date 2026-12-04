@@ -1,5 +1,6 @@
 import { civilToUtc } from '../relativeDates';
 import { readRuntimeSecret } from '../secrets/reader';
+import { platformPosts } from './platformCopy';
 import { PromotionError, type PromoChannel, type PromoTypefully, type PromoUnit } from './model';
 
 const targets: Partial<Record<PromoChannel, [string, string[]]>> = {
@@ -120,10 +121,11 @@ export async function openTypefully() {
   }
 
   function copyPayload(unit: PromoUnit, platforms: string[]) {
+    const posts = platformPosts(unit.body || '', platforms);
     return {
       draft_title: unit.title,
       platforms: Object.fromEntries(platforms.map((platform) => [platform, {
-        enabled: true, posts: [{ text: unit.body }],
+        enabled: true, posts: posts[platform].map((text) => ({ text })),
       }])),
     };
   }
