@@ -374,4 +374,51 @@ describe('inventory API', () => {
     assert.equal(derived.type, 'computer');
     assert.equal(derived.transactionId, 'inv-tx-desk');
   });
+  it('tracks a paid item that has not arrived and moves it to in-use when received', async () => {
+    await putBookkeepingTransactionWithItems(
+      client,
+      { ...transaction({ description: 'Synthetic order', amount: '2000.00' }), id: 'inv-tx-pending' },
+      [],
+    );
+    const listed = JSON.parse((await invoke('GET', '/api/bookkeeping/inventory')).body);
+    assert.equal(listed.items.some((candidate: any) => candidate.transactionId === 'inv-tx-pending'), false);
+    const bad = await invoke('POST', '/api/bookkeeping/inventory/items', {
+      transactionId: 'inv-tx-pending', name: 'Synthetic laptop', awaitingDelivery: 'yes',
+    });
+    assert.equal(bad.statusCode, 400);
+    const created = JSON.parse((await invoke('POST', '/api/bookkeeping/inventory/items', {
+      transactionId: 'inv-tx-pending', name: 'Synthetic laptop', type: 'computer', awaitingDelivery: true,
+    })).body);
+    assert.equal(created.status, 'awaiting-delivery');
+    assert.equal(created.amount, '2000.00');
+
+    const badDelivery = await invoke('PUT', `/api/bookkeeping/inventory/${created.id}`, { delivery: 'shipped' });
+    assert.equal(badDelivery.statusCode, 400);
+    const badDate = await invoke('PUT', `/api/bookkeeping/inventory/${created.id}`, { delivery: 'awaiting', receivedDate: '2026-01-01' });
+    assert.equal(badDate.statusCode, 400);
+
+    const received = JSON.parse((await invoke('PUT', `/api/bookkeeping/inventory/${created.id}`, {
+      delivery: 'received', receivedDate: '2026-04-02',
+    })).body);
+    assert.equal(received.status, 'in-use');
+    assert.equal(received.receivedDate, '2026-04-02');
+    assert.equal(received.awaitingDelivery, undefined);
+
+    // An existing in-use item can be put back to awaiting delivery.
+    const again = JSON.parse((await invoke('PUT', `/api/bookkeeping/inventory/${created.id}`, { delivery: 'awaiting' })).body);
+    assert.equal(again.status, 'awaiting-delivery');
+    assert.equal(again.receivedDate, undefined);
+
+    // Exit records still decide the status; removing them returns to awaiting.
+    const returned = JSON.parse((await invoke('PUT', `/api/bookkeeping/inventory/${created.id}`, {
+      disposal: { kind: 'returned', date: '2026-05-01' },
+    })).body);
+    assert.equal(returned.status, 'returned');
+    const restored = JSON.parse((await invoke('PUT', `/api/bookkeeping/inventory/${created.id}`, {
+      removeDisposalId: returned.disposals[0].id,
+    })).body);
+    assert.equal(restored.status, 'awaiting-delivery');
+    // Status stays read-only.
+    assert.equal((await invoke('PUT', `/api/bookkeeping/inventory/${created.id}`, { status: 'in-use' })).statusCode, 400);
+  });
 });

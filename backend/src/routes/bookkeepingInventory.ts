@@ -15,6 +15,7 @@ import {
 import { json, parse } from "./bookkeepingShared";
 import { realDate } from "../sponsorCrm/model";
 import {
+  INVENTORY_DELIVERIES,
   INVENTORY_DISPOSAL_KINDS,
   INVENTORY_TYPES,
   INVENTORY_USAGES,
@@ -24,9 +25,12 @@ import {
   inventorySourceRecord,
   isValidMoney,
   type InventoryDisposal,
+  type InventoryDelivery,
   type InventoryDisposalKind,
   type InventoryType,
 } from "../finance/inventory";
+
+const realDateToday = () => new Date().toISOString().slice(0, 10);
 
 function publicInventoryItem(item: Record<string, unknown>) {
   const { PK: _pk, SK: _sk, ...safe } = item;
@@ -53,6 +57,13 @@ function validateInventoryEdit(input: Record<string, unknown>): string[] {
   if (input.status !== undefined) errors.push("status");
   if (input.disposedDate !== undefined) errors.push("disposedDate");
   if (input.returnedDate !== undefined) errors.push("returnedDate");
+  // Delivery: mark a paid item as not yet received, or received (optionally
+  // with the day it arrived). Status follows it.
+  if (input.delivery !== undefined && !INVENTORY_DELIVERIES.includes(String(input.delivery) as InventoryDelivery))
+    errors.push("delivery");
+  if (input.receivedDate !== undefined && input.receivedDate !== null
+    && (input.delivery !== "received" || !realDate(input.receivedDate)))
+    errors.push("receivedDate");
   if (input.notes !== undefined && input.notes !== null && (typeof input.notes !== "string" || input.notes.length > 2000))
     errors.push("notes");
   if (input.addImage !== undefined) {
@@ -169,6 +180,9 @@ export async function handleBookkeepingInventoryRoutes(
     if (body.notes !== undefined && body.notes !== null
       && (typeof body.notes !== "string" || body.notes.length > 2000))
       return json(400, { error: "Invalid inventory item", fields: ["notes"] });
+    if (body.awaitingDelivery !== undefined && typeof body.awaitingDelivery !== "boolean")
+      return json(400, { error: "Invalid inventory item", fields: ["awaitingDelivery"] });
+    const awaitingDelivery = body.awaitingDelivery === true;
     if (!allocationId) {
       // A payment without invoice rows derives one automatic transaction-level
       // item; recording items by hand replaces it. Dismiss that seed so the
@@ -193,7 +207,8 @@ export async function handleBookkeepingInventoryRoutes(
       amount: source?.amount,
       currency: source?.currency,
       amountEur: source?.amountEur,
-      status: "in-use",
+      status: awaitingDelivery ? "awaiting-delivery" : "in-use",
+      ...(awaitingDelivery ? { awaitingDelivery: true } : {}),
       usage: typeof body.usage === "string" ? String(body.usage) : "active",
       ...(body.notes !== undefined && body.notes !== null && String(body.notes).trim()
         ? { notes: String(body.notes).trim() }
@@ -249,6 +264,19 @@ export async function handleBookkeepingInventoryRoutes(
         }
         value.images = next;
       }
+      if (body.delivery !== undefined) {
+        const existing = await getBookkeepingItem(client, "inventory", id);
+        if (!existing) return json(404, { error: "Not found" });
+        const awaiting = body.delivery === "awaiting";
+        value.awaitingDelivery = awaiting ? true : undefined;
+        value.receivedDate = awaiting ? undefined
+          : (typeof body.receivedDate === "string" ? body.receivedDate : realDateToday());
+        // Exit records (if any) still decide the status; otherwise delivery does.
+        const records = (Array.isArray(existing.disposals) ? existing.disposals : [])
+          .filter((record): record is InventoryDisposal => Boolean(record) && typeof record === "object");
+        if (body.disposal === undefined && body.removeDisposalId === undefined)
+          Object.assign(value, deriveInventoryDisposalState(records, awaiting));
+      }
       if (body.disposal !== undefined || body.removeDisposalId !== undefined) {
         const existing = await getBookkeepingItem(client, "inventory", id);
         if (!existing) return json(404, { error: "Not found" });
@@ -277,7 +305,10 @@ export async function handleBookkeepingInventoryRoutes(
         }
         // Status follows the records: disposing stamps the item, removing the
         // last record puts it back in use.
-        Object.assign(value, deriveInventoryDisposalState(next));
+        const awaiting = body.delivery !== undefined
+          ? body.delivery === "awaiting"
+          : existing.awaitingDelivery === true;
+        Object.assign(value, deriveInventoryDisposalState(next, awaiting));
       }
       // Ledger-seeded fields are not editable; a request naming none of the
       // editable ones is a read-back, not a write.

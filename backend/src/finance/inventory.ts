@@ -14,7 +14,9 @@ export const INVENTORY_TYPES = [
 ] as const;
 export type InventoryType = (typeof INVENTORY_TYPES)[number];
 
-export const INVENTORY_STATUSES = ["in-use", "disposed", "returned"] as const;
+// "awaiting-delivery": paid for, not received yet. The purchase is recorded
+// but the item is not owned or used; "received" moves it to in-use.
+export const INVENTORY_STATUSES = ["awaiting-delivery", "in-use", "disposed", "returned"] as const;
 export type InventoryStatus = (typeof INVENTORY_STATUSES)[number];
 
 // Whether the item is actively used day to day or sits idle: still owned,
@@ -24,6 +26,9 @@ export type InventoryUsage = (typeof INVENTORY_USAGES)[number];
 
 // An exit record for an inventory item: sold off, decommissioned (scrapped,
 // recycled, given away without payment), or returned to the vendor.
+export const INVENTORY_DELIVERIES = ["awaiting", "received"] as const;
+export type InventoryDelivery = (typeof INVENTORY_DELIVERIES)[number];
+
 export const INVENTORY_DISPOSAL_KINDS = ["sold", "decommissioned", "returned"] as const;
 export type InventoryDisposalKind = (typeof INVENTORY_DISPOSAL_KINDS)[number];
 
@@ -239,16 +244,24 @@ export function inventorySourceRecord(
 
 /**
  * Exit records drive the item status: the latest record by date wins, so a
- * returned item that is later sold flips to disposed. Returns the writable
- * fields for updateBookkeepingItem; the date fields are always present (with
- * undefined clearing the stale stamp when the records no longer imply them).
+ * returned item that is later sold flips to disposed. Without exit records an
+ * item still awaiting delivery stays "awaiting-delivery", otherwise it is in
+ * use. Returns the writable fields for updateBookkeepingItem; the date fields
+ * are always present (with undefined clearing the stale stamp when the
+ * records no longer imply them).
  */
 export function deriveInventoryDisposalState(
   disposals: readonly InventoryDisposal[],
+  awaitingDelivery = false,
 ): { disposals: InventoryDisposal[]; status: InventoryStatus; disposedDate?: string; returnedDate?: string } {
   const records = [...disposals];
   if (!records.length)
-    return { disposals: records, status: "in-use", disposedDate: undefined, returnedDate: undefined };
+    return {
+      disposals: records,
+      status: awaitingDelivery ? "awaiting-delivery" : "in-use",
+      disposedDate: undefined,
+      returnedDate: undefined,
+    };
   const latest = records.reduce((a, b) => (b.date > a.date ? b : a), records[0]);
   if (latest.kind === "returned")
     return { disposals: records, status: "returned", returnedDate: latest.date, disposedDate: undefined };
