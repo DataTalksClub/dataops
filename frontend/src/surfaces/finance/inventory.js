@@ -223,9 +223,9 @@ export function createInventorySurface(context) {
             placeholder="optional" aria-label="Item note" />
         </label>
         <div class="bk-add-actions">
-          <button type="button" class="dk-button dk-button--sm dk-button--primary" data-add-save>Add item</button>
-          <button type="button" class="dk-button dk-button--sm dk-button--secondary" data-add-back>Back</button>
-          <button type="button" class="dk-button dk-button--sm dk-button--secondary" data-add-close>Close</button>
+          <button type="button" class="dk-button dk-button--primary" data-add-save>Add item</button>
+          <button type="button" class="dk-button dk-button--secondary" data-add-back>Back</button>
+          <button type="button" class="dk-button dk-button--secondary" data-add-close>Close</button>
         </div>`;
     }
 

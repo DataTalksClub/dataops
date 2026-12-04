@@ -97,6 +97,17 @@ function syntheticApi({ stock = items, failLoads = 0 } = {}) {
     }
     if (p.startsWith("/api/bookkeeping/documents/") && p.endsWith("/download"))
       return json({ downloadUrl: `https://files.example.test/${p.split("/").at(-2)}.pdf` });
+    if (p === "/api/bookkeeping/transactions")
+      return json({ items: [
+        { id: "tx-lamp", paidDate: "2026-10-30", counterparty: "Example Home", description: "Desk lamp", amount: "35.40", amountEur: "35.40", entryType: "expense" },
+        { id: "tx-salary", paidDate: "2026-10-28", counterparty: "Payroll", description: "October payroll", amount: "9000.00", amountEur: "9000.00", entryType: "income" },
+      ] });
+    if (p === "/api/bookkeeping/inventory/items" && method === "POST") {
+      const item = { id: "added-1", transactionId: body.transactionId, name: body.name, type: "furniture", vendor: "Example Home",
+        acquisitionDate: "2026-10-30", amount: "35.40", currency: "EUR", amountEur: "35.40", status: "in-use", usage: "active" };
+      state.items.push(item);
+      return json(item);
+    }
     if (p === "/api/bookkeeping/transactions/tx-shared")
       return json({ id: "tx-shared", transactionDate: "2023-05-10", paidDate: "2023-05-10", counterparty: "Synthetic Marketplace",
         description: "SYNTHETIC MKTP 000-0000000", amount: "-60.00", currency: "EUR", entryType: "expense",
@@ -353,6 +364,45 @@ try {
       await page.waitForFunction(() => document.querySelectorAll('[data-inv="i3"] .bk-inv-thumb').length === 1);
       assert.deepEqual(api.calls.at(-1), { p: "/api/bookkeeping/inventory/i3", method: "PUT", body: { removeImageUrl: pic } });
 
+      // Add: the one primary action. Pick an invoice (expenses only), name
+      // the item, and it joins the list.
+      await page.click("[data-inventory-add]");
+      await page.waitForSelector("[data-add-tx]");
+      assert.deepEqual(await page.$$eval("[data-add-tx]", (els) => els.map((el) => el.dataset.addTx)), ["tx-lamp"]);
+      // The dialog stays on screen with its content inside its own padding,
+      // and an invoice's description is not squeezed out on a phone.
+      const boxed = () => page.evaluate(() => {
+        const dialog = document.querySelector("[data-inventory-add-dialog]");
+        const box = dialog.getBoundingClientRect();
+        const padding = parseFloat(getComputedStyle(dialog.querySelector(":scope > header")).paddingLeft);
+        const inner = [...dialog.querySelectorAll(":scope > header > *, .bk-add-picker > *")].filter((el) => el.getBoundingClientRect().width > 0);
+        return {
+          padding,
+          onScreen: box.left >= 0 && box.right <= window.innerWidth && box.top >= 0 && box.bottom <= window.innerHeight,
+          padded: inner.length >= 3 && inner.every((el) => {
+            const b = el.getBoundingClientRect();
+            return b.left >= box.left + padding - 1 && b.right <= box.right - padding + 1;
+          }),
+          noScroll: dialog.scrollWidth <= dialog.clientWidth,
+          described: [...dialog.querySelectorAll(".bk-add-what")].every((el) => el.scrollWidth <= el.clientWidth),
+        };
+      });
+      assert.deepEqual(await boxed(), { padding: 16, onScreen: true, padded: true, noScroll: true, described: true }, `${name}: Add picker`);
+      await shot(page, `${name}-add-picker`);
+      await page.click('[data-add-tx="tx-lamp"]');
+      await page.fill('[data-add-field="name"]', "Synthetic Desk Lamp");
+      assert.deepEqual(await boxed(), { padding: 16, onScreen: true, padded: true, noScroll: true, described: true }, `${name}: Add form`);
+      await shot(page, `${name}-add-form`);
+      await page.click("[data-add-save]");
+      await page.waitForSelector('[data-inv="added-1"]');
+      assert.deepEqual(api.calls.find((call) => call.p === "/api/bookkeeping/inventory/items"),
+        { p: "/api/bookkeeping/inventory/items", method: "POST", body: { transactionId: "tx-lamp", name: "Synthetic Desk Lamp" } });
+      await page.click("[data-add-close]");
+      await page.waitForSelector("[data-inventory-add-dialog]:not([open])", { state: "attached" });
+      const addedRow = await page.$eval('[data-inv="added-1"]', (el) => el.querySelector(".bk-inv-sub").textContent.replace(/\s+/g, " ").trim());
+      assert.match(addedRow, /In use/);
+      assert.match(addedRow, /Bought 2026-10-30/);
+
       // Mark received: item leaves the pending list and becomes in use.
       await page.click('[data-inv="i1"] [data-inv-received]');
       await page.waitForFunction(() => !document.querySelector('[data-inv="i1"] [data-inv-received]'));
@@ -360,8 +410,8 @@ try {
       assert.deepEqual([received.p, received.method, received.body.delivery], ["/api/bookkeeping/inventory/i1", "PUT", "received"]);
       assert.match(received.body.receivedDate, /^\d{4}-\d{2}-\d{2}$/);
       assert.match(await page.$eval("[data-inv-pending]", (el) => el.textContent), /2 awaiting delivery/);
-      // 408.99 on balance + the 2,399.00 notebook that just arrived.
-      assert.match(await page.$eval("[data-inv-total]", (el) => el.textContent), /on balance: €2,807\.99/);
+      // 408.99 on balance + the 35.40 lamp just added + the 2,399.00 notebook that just arrived.
+      assert.match(await page.$eval("[data-inv-total]", (el) => el.textContent), /on balance: €2,843\.39/);
       await page.close();
     }
   }
