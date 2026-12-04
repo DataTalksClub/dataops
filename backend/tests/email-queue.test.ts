@@ -151,7 +151,7 @@ describe('email outbox', () => {
 
   /** Review as Alexey, then approve with the token that review returned. */
   async function approveAsAlexey(id: string, revision: number, actorId = ALEXEY) {
-    const review = await call('POST', `/api/email-queue/items/${id}/review`, {}, actorId);
+    const review = await call('GET', `/api/email-queue/items/${id}/review`, {}, actorId);
     assert.equal(review.status, 200, JSON.stringify(review));
     return call('POST', `/api/email-queue/items/${id}/approve`, { revision, reviewToken: review.reviewToken }, actorId);
   }
@@ -273,19 +273,19 @@ describe('email outbox', () => {
     assert.equal((await call('POST', `/api/email-queue/items/${id}/approve`, { revision: 2 }, ALEXEY)).status, 409);
 
     // Another admin may review, but only the owner's account releases custom mail.
-    const otherReview = await call('POST', `/api/email-queue/items/${id}/review`, {}, OTHER_ADMIN);
+    const otherReview = await call('GET', `/api/email-queue/items/${id}/review`, {}, OTHER_ADMIN);
     assert.equal(otherReview.status, 200);
     assert.equal(otherReview.content.subject, 'Hello custom-1');
     const forbidden = await call('POST', `/api/email-queue/items/${id}/approve`, { revision: 1, reviewToken: otherReview.reviewToken }, OTHER_ADMIN);
     assert.equal(forbidden.status, 403);
     assert.equal(forbidden.error.code, 'approver_forbidden');
     assert.equal((await call('GET', '/api/queue')).status, 200, 'ordinary operators keep reading the queue');
-    const operatorReview = await call('POST', `/api/email-queue/items/${id}/review`, {}, ORIN);
+    const operatorReview = await call('GET', `/api/email-queue/items/${id}/review`, {}, ORIN);
     assert.equal(operatorReview.status, 200, 'an operator may review');
     assert.equal((await call('POST', `/api/email-queue/items/${id}/approve`, { revision: 1, reviewToken: operatorReview.reviewToken }, ORIN)).status, 403);
 
     // A token presented to somebody else does not carry over.
-    const alexeyReview = await call('POST', `/api/email-queue/items/${id}/review`, {}, ALEXEY);
+    const alexeyReview = await call('GET', `/api/email-queue/items/${id}/review`, {}, ALEXEY);
     assert.equal((await call('POST', `/api/email-queue/items/${id}/approve`, { revision: 1, reviewToken: otherReview.reviewToken }, ALEXEY)).status, 409, 'a token presented to somebody else is no presentation');
     assert.equal(alexeyReview.content.text, 'A one-off note.\n\nSecond paragraph.');
 

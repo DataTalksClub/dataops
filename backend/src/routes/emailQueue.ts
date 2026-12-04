@@ -811,6 +811,15 @@ export async function handleEmailQueueRoutes(
       ? json(200, { id, revision: found.item.revision, status: found.item.status, receipt: found.item.receipt, failure: found.item.failure || null })
       : fail(404, 'no_receipt', 'This item has not been sent');
   }
+  // Presenting the exact revision is a read: it shows the reviewer this content
+  // and returns the token that lets that same reviewer approve it.
+  if (action === 'review' && verb === 'GET') {
+    const auth = await read();
+    if (auth.response) return auth.response;
+    const found = await requireItem(client, id);
+    if (found.response) return found.response;
+    return presentReview(client, found.item, auth.actor);
+  }
 
   const body = parseJsonObjectEventOrEmpty(event) || {};
   const auth = await write();
@@ -819,7 +828,6 @@ export async function handleEmailQueueRoutes(
   if (found.response) return found.response;
   const { item } = found;
 
-  if (action === 'review' && verb === 'POST') return presentReview(client, item, auth.actor);
   if (action === 'approve' && verb === 'POST') {
     const outcome = await approveOne(client, auth.actor, id, Number(body.revision), typeof body.reviewToken === 'string' ? body.reviewToken.trim() : '', now);
     if (!outcome.ok) return fail(outcome.status, outcome.code, outcome.message);
