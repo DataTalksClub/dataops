@@ -9,7 +9,7 @@
  */
 
 import { strip, unitVersions, type PromoOrigin, type PromoUnit, type UnitFormat, type UnitStatus } from './model';
-import { typefullyTarget } from './typefully';
+import { typefullySet } from './typefully';
 
 /**
  * `rewrite` is the writer's revision against an open change request: not
@@ -166,7 +166,7 @@ export function feedbackEntry(unit: PromoUnit, details: FeedbackDetails): PromoF
     statusAfter: details.statusAfter ?? null,
     channel: unit.channel,
     account: accountOf(unit.channel),
-    socialSetId: typefullyTarget(unit.channel)?.[0],
+    socialSetId: typefullySet(unit.channel),
     format: unit.format,
     target: unit.target,
     occasionKey: unit.occasionKey,

@@ -74,7 +74,11 @@ import {
   requestChanges,
   requireDate,
   restoreUnit,
+  refreshFromTypefully,
   retroLinkUnit,
+  samePlatforms,
+  typefullyCopy,
+  type PromoTypefully,
   syncUnit,
   unitInput,
   unitOccasions,
@@ -97,10 +101,20 @@ import {
   openTypefully,
   planTypefullyRetroLink,
   typefullySchedule,
-  typefullyTarget,
+  typefullySet,
+  draftImport,
+  unitPlatforms,
   type TypefullyDraftRecord,
 } from '../promotion/typefully';
-import { linkableUnits, matchTypefullyDrafts, syncDraft, type SyncDraftMatch } from '../promotion/typefullyMatch';
+import {
+  REVIEW_REASONS,
+  linkableUnits,
+  matchTypefullyDrafts,
+  syncDraft,
+  type LinkedDrift,
+  type SyncDraftMatch,
+} from '../promotion/typefullyMatch';
+import { conflictError, mergeDraft } from '../promotion/typefullyReconcile';
 import {
   deleteIgnoredDraft,
   deleteOccasion,
@@ -220,8 +234,9 @@ interface MissingDraft {
 
 /**
  * Read (never write) the open drafts of each set: drafts and scheduled posts,
- * plus any draft a unit already links to that has left those lists. Drafts no
- * unit links to are read in full so copy matching sees their post text.
+ * plus any draft a unit already links to that has left those lists. Every
+ * draft is read in full (except ignored ones), so matching sees its post text
+ * and a linked draft can be compared with its unit.
  */
 async function gatherTypefullyDrafts(
   units: PromoUnit[],
@@ -231,7 +246,6 @@ async function gatherTypefullyDrafts(
 ): Promise<{ draftsBySet: Array<{ socialSetId: string; drafts: TypefullyDraftRecord[] }>; missing: MissingDraft[] }> {
   const draftsBySet: Array<{ socialSetId: string; drafts: TypefullyDraftRecord[] }> = [];
   const missing: MissingDraft[] = [];
-  const linkedIds = new Set(units.map((u) => u.typefully?.draftId).filter(Boolean));
   for (const setId of socialSetIds) {
     const seen = new Map<string, TypefullyDraftRecord>();
     for (const status of ['draft', 'scheduled'] as const) {
@@ -239,7 +253,7 @@ async function gatherTypefullyDrafts(
     }
     for (const unit of units) {
       const draftId = unit.typefully?.draftId;
-      const unitSet = unit.typefully?.socialSetId || typefullyTarget(unit.channel)?.[0];
+      const unitSet = unit.typefully?.socialSetId || typefullySet(unit.channel);
       if (!draftId || unitSet !== setId || seen.has(draftId)) continue;
       const fetched = await remote.getDraft(setId, draftId);
       if (fetched) {
@@ -263,7 +277,7 @@ async function gatherTypefullyDrafts(
       while (next < items.length) {
         const index = next++;
         const item = items[index];
-        drafts[index] = !linkedIds.has(String(item.id)) && !skip.has(`${setId}:${item.id}`) && !item.platforms
+        drafts[index] = !skip.has(`${setId}:${item.id}`) && !item.platforms
           ? (await remote.getDraft(setId, String(item.id))) || item
           : item;
       }
@@ -288,7 +302,7 @@ async function occasionTitles(client: DynamoDBDocumentClient, records: Awaited<R
 function syncUnitView(unit: PromoUnit, titleOf: (key: string) => string) {
   return {
     unitId: unit.id,
-    socialSetId: typefullyTarget(unit.channel)?.[0] || null,
+    socialSetId: typefullySet(unit.channel) || null,
     title: unit.title,
     channel: unit.channel,
     plannedDate: unit.plannedDate,
@@ -301,11 +315,13 @@ function syncUnitView(unit: PromoUnit, titleOf: (key: string) => string) {
 }
 
 /**
- * The repeatable Typefully sync (t126u). Reads the open drafts in both sets
- * and sorts each into linked, auto (a confident match), ignored or review. With
- * `apply` it links the auto matches by setting link fields only; GET runs it
- * without writing. It never writes to Typefully and never changes a unit's
- * copy, date, time or status.
+ * The repeatable Typefully sync (t126u). Reads the drafts in both sets and
+ * sorts each into linked, auto (a confident match), ignored or review; every
+ * review draft says why (`reason`). A linked draft is compared with its unit
+ * (`drift`). With `apply` it links the auto matches and brings what changed
+ * in Typefully into linked units: platforms switched on or off and
+ * per-platform texts (typefullyReconcile.ts). GET runs it without writing. It
+ * never writes to Typefully and never changes a unit's date, time or status.
  */
 async function syncTypefullyDrafts(
   client: DynamoDBDocumentClient,
@@ -322,6 +338,7 @@ async function syncTypefullyDrafts(
     connect().then((remote) => gatherTypefullyDrafts(records.units, remote, socialSetIds, ignored)),
     occasionTitles(client, records),
   ]);
+  const raw = new Map(draftsBySet.flatMap(({ socialSetId, drafts: list }) => list.map((record): [string, TypefullyDraftRecord] => [`${socialSetId}:${record.id}`, record])));
   const drafts: SyncDraftMatch[] = matchTypefullyDrafts(
     records.units,
     draftsBySet.map(({ socialSetId, drafts: list }) => ({ socialSetId, drafts: list.map((record) => syncDraft(socialSetId, record)) })),
@@ -329,23 +346,39 @@ async function syncTypefullyDrafts(
   );
 
   const skipped: Array<{ socialSetId: string; draftId: string; unitId: string; reason: string }> = [];
-  if (apply) {
-    for (const draft of drafts) {
-      if (draft.state !== 'auto' || !draft.unitId) continue;
-      const fresh = await getUnit(client, draft.unitId);
-      let saved = false;
-      if (fresh && !fresh.typefully?.draftId) {
-        try {
-          await putUnit(client, retroLinkUnit(fresh, draft.socialSetId, draft.draftId, actor, now));
-          saved = true;
-        } catch (error) {
-          if (!(error instanceof PromotionError && error.code === 'version_conflict')) throw error;
-        }
+  const refreshed: string[] = [];
+  for (const draft of drafts) {
+    const record = raw.get(`${draft.socialSetId}:${draft.draftId}`)!;
+    if (draft.state === 'linked' && draft.unitId) {
+      const unit = records.units.find((item) => item.id === draft.unitId)!;
+      const { drift, merge } = linkedDrift(unit, record);
+      draft.drift = drift;
+      if (!apply || !merge || drift.state !== 'typefully_edited' || !managedTypefully(unit)) continue;
+      try {
+        await putUnit(client, refreshFromTypefully(unit, merge, actor, now));
+        refreshed.push(unit.id);
+      } catch (error) {
+        if (!(error instanceof PromotionError && error.code === 'version_conflict')) throw error;
+        skipped.push({ socialSetId: draft.socialSetId, draftId: draft.draftId, unitId: unit.id, reason: 'unit_changed' });
       }
-      if (!saved) {
-        skipped.push({ socialSetId: draft.socialSetId, draftId: draft.draftId, unitId: draft.unitId, reason: 'unit_changed' });
-        Object.assign(draft, { state: 'review', alternatives: [] });
+      continue;
+    }
+    if (!apply || draft.state !== 'auto' || !draft.unitId) continue;
+    const fresh = await getUnit(client, draft.unitId);
+    let saved = false;
+    let reason: 'unit_changed' | 'no_text' = 'unit_changed';
+    if (fresh && !fresh.typefully?.draftId) {
+      try {
+        await putUnit(client, retroLinkUnit(fresh, draft.socialSetId, draft.draftId, draftImport(fresh, record), actor, now));
+        saved = true;
+      } catch (error) {
+        if (!(error instanceof PromotionError)) throw error;
+        if (error.code !== 'version_conflict') reason = 'no_text';
       }
+    }
+    if (!saved) {
+      skipped.push({ socialSetId: draft.socialSetId, draftId: draft.draftId, unitId: draft.unitId, reason });
+      Object.assign(draft, { state: 'review', alternatives: [], reason });
     }
   }
 
@@ -357,6 +390,7 @@ async function syncTypefullyDrafts(
     .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.title.localeCompare(b.title) || a.unitId.localeCompare(b.unitId));
   const autoLinked = new Set(drafts.filter((draft) => draft.state === 'auto').map((draft) => draft.unitId));
   const count = (state: string) => drafts.filter((draft) => draft.state === state).length;
+  const drifted = (state: string) => drafts.filter((draft) => draft.drift?.state === state).length;
 
   return {
     applied: apply,
@@ -367,18 +401,36 @@ async function syncTypefullyDrafts(
       toReview: count('review'),
       ignored: count('ignored'),
       missing: missing.length,
+      editedInTypefully: drifted('typefully_edited'),
+      conflicts: drifted('conflict') + drifted('unsynced') + drifted('unreadable'),
+      refreshed: refreshed.length,
     },
+    reasons: REVIEW_REASONS,
     drafts,
     /** Units the drafts point at, plus every unit still free to link (`linkable`). */
     units: units.map((unit) => ({ ...unit, linkable: pool.has(unit.unitId) && !autoLinked.has(unit.unitId) })),
     missing,
     skipped,
+    refreshed,
   };
 }
 
+/** A linked draft against its unit, and the merge that would bring Typefully's changes in. */
+function linkedDrift(unit: PromoUnit, record: TypefullyDraftRecord): { drift: LinkedDrift; merge?: ReturnType<typeof mergeDraft> } {
+  try {
+    const merge = mergeDraft(unit, unit, record, false);
+    if (merge.conflicts.length) return { drift: { state: 'conflict', platforms: merge.conflicts, message: conflictError(merge, String(record.id)).message } };
+    if (merge.fromTypefully.length) return { drift: { state: 'typefully_edited', platforms: merge.fromTypefully }, merge };
+    return { drift: { state: 'in_sync' } };
+  } catch (error) {
+    if (!(error instanceof PromotionError)) throw error;
+    return { drift: { state: error.code === 'typefully_baseline_missing' ? 'unsynced' : 'unreadable', message: error.message } };
+  }
+}
 /**
- * The quick pick: link one Typefully draft to one unit. Reads the draft to
- * prove it exists in the set, then sets link fields only.
+ * The quick pick: link one Typefully draft to one unit. Reads the draft, then
+ * sets the link fields and takes in the draft's platforms (and, for a live
+ * unit, its per-platform copy): typefully.ts draftImport.
  */
 async function linkTypefullyDraft(
   client: DynamoDBDocumentClient,
@@ -393,7 +445,7 @@ async function linkTypefullyDraft(
     throw new PromotionError(400, 'invalid_body', 'unitId and a numeric draftId are required');
   }
   const unit = await requireUnit(client, unitId, payload.version);
-  const setId = typefullyTarget(unit.channel)?.[0];
+  const setId = typefullySet(unit.channel);
   if (!setId) {
     throw new PromotionError(409, 'not_typefully_channel', `${unit.channel} does not post through Typefully`);
   }
@@ -411,11 +463,18 @@ async function linkTypefullyDraft(
   }
   const draft = await (await connect()).getDraft(setId, draftId);
   if (!draft) throw new PromotionError(404, 'draft_not_found', `Typefully draft ${draftId} is not in set ${setId}`);
-  const saved = retroLinkUnit(unit, setId, draftId, actor, now);
+  const saved = retroLinkUnit(unit, setId, draftId, draftImport(unit, draft), actor, now);
   await putUnit(client, saved);
   return { unit: saved, alreadyLinked: false };
 }
 
+/**
+ * Write a unit to Typefully, creating its draft or updating the one DataOps
+ * manages. An update first reads the draft and merges it with the unit
+ * (typefullyReconcile.ts): what changed in Typefully comes into the unit,
+ * every platform the draft has enabled is sent, and nothing is sent while a
+ * platform changed on both sides.
+ */
 async function saveOutbound(
   client: DynamoDBDocumentClient,
   current: PromoUnit,
@@ -425,21 +484,35 @@ async function saveOutbound(
   sendCopy = true,
   log?: FeedbackLog,
 ): Promise<PromoUnit> {
-  const target = typefullyTarget(next.channel);
+  const setId = typefullySet(next.channel);
   const managed = managedTypefully(current);
-  const linked = current.typefully;
-  if (!target || hasExternalDraft(current) || (!managed && (!next.body || next.blockedBy))) {
+  if (!setId || hasExternalDraft(current) || (!managed && (!next.body || next.blockedBy))) {
     await putUnit(client, next, undefined, log?.(next));
     return next;
   }
-  const [setId, platforms] = target;
   const at = !next.blockedBy && (next.body || (managed && !sendCopy)) ? typefullySchedule(next, now) : null;
   return withUnitSyncLease(client, current, async (lease, saveLink) => {
     const remote = await connect();
-    let link = managed ? linked! : await remote.create(next, setId, platforms);
-    if (!managed) await saveLink(link);
-    if (at || managed) link = await remote.update(link, at, sendCopy && next.body ? next : undefined, platforms);
-    const saved: PromoUnit = { ...next, typefully: link, status: at ? 'scheduled' : 'approved' };
+    let outgoing = next;
+    let removed: string[] = [];
+    let link: PromoTypefully;
+    if (managed) {
+      const record = await remote.getDraft(current.typefully!.socialSetId!, current.typefully!.draftId!);
+      if (!record) {
+        throw new PromotionError(409, 'typefully_draft_missing', `Typefully draft ${current.typefully!.draftId} is gone; unlink it before saving`);
+      }
+      const send = sendCopy && Boolean(next.body);
+      const merge = mergeDraft(current, next, record, send);
+      if (merge.conflicts.length) throw conflictError(merge, current.typefully!.draftId!);
+      if (merge.fromTypefully.length) outgoing = typefullyCopy(next, merge, now);
+      removed = merge.removed;
+      link = { ...current.typefully!, copyHashes: merge.copyHashes };
+    } else {
+      link = await remote.create(next, setId);
+      await saveLink(link);
+    }
+    if (at || managed) link = await remote.update(link, at, sendCopy && outgoing.body ? outgoing : undefined, removed);
+    const saved: PromoUnit = { ...outgoing, typefully: link, status: at ? 'scheduled' : 'approved' };
     await putUnit(client, saved, lease, log?.(saved));
     return saved;
   });
@@ -472,7 +545,7 @@ async function saveEdit(
     if (managed && unit.channel !== next.channel) {
       throw new PromotionError(409, 'typefully_channel_locked', 'Copy this unit to use a different channel');
     }
-    const copyChanged = copyTextHash(unit) !== copyTextHash(next);
+    const copyChanged = copyTextHash(unit) !== copyTextHash(next) || !samePlatforms(unit, next);
     const timingChanged = unit.plannedDate !== next.plannedDate || unit.plannedTime !== next.plannedTime;
     const blockerChanged = unit.blockedBy !== next.blockedBy;
     const approved = unit.status === 'approved' || unit.status === 'scheduled';
@@ -481,7 +554,7 @@ async function saveEdit(
       throw new PromotionError(403, 'promotion_owner_required', 'An owner must change the copy, time or blocker on a Typefully-managed unit');
     }
     if (owner && approved && (copyChanged || (managed && (timingChanged || blockerChanged))) &&
-        typefullyTarget(next.channel) && !hasExternalDraft(unit)) {
+        typefullySet(next.channel) && !hasExternalDraft(unit)) {
       const approval = copyChanged ? { mode: 'manual' as const, by: actor.id, at: now } : unit.approval;
       return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully, copyChanged, log) });
     }
@@ -795,8 +868,9 @@ async function route(
     if (!dryRun) {
       for (const item of plan.matched) {
         const current = records.units.find((u) => u.id === item.unitId);
-        if (!current) continue;
-        const updated = retroLinkUnit(current, item.socialSetId, item.draftId, actor, now);
+        const record = draftsBySet.find((set) => set.socialSetId === item.socialSetId)?.drafts.find((draft) => String(draft.id) === item.draftId);
+        if (!current || !record) continue;
+        const updated = retroLinkUnit(current, item.socialSetId, item.draftId, draftImport(current, record), actor, now);
         await putUnit(client, updated);
         applied += 1;
       }

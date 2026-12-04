@@ -18,7 +18,8 @@
  * 0.2, so a guess below SUGGEST_SCORE is not shown at all.
  */
 import type { PromoChannel, PromoUnit } from './model';
-import { typefullyTarget, type TypefullyDraftRecord } from './typefully';
+import { TYPEFULLY_CHANNELS } from './platforms';
+import { typefullySet, type TypefullyDraftRecord } from './typefully';
 
 export const AUTO_LINK_SCORE = 0.5;
 export const AUTO_LINK_MARGIN = 0.15;
@@ -55,7 +56,32 @@ export interface SyncDraftMatch extends SyncDraft {
   alternatives: Array<{ unitId: string; score: number }>;
   /** A review draft with the same copy as a post already linked to another draft: a leftover copy. */
   duplicateOf?: string;
+  /** Why a review draft was not linked on its own (REVIEW_REASONS). */
+  reason?: ReviewReason;
+  /** A linked draft against its unit (routes/promotion.ts): changed in Typefully since the last sync, or not. */
+  drift?: LinkedDrift;
 }
+
+export interface LinkedDrift {
+  state: 'in_sync' | 'typefully_edited' | 'conflict' | 'unsynced' | 'unreadable';
+  /** The platforms that changed in Typefully (typefully_edited) or on both sides (conflict). */
+  platforms?: string[];
+  message?: string;
+}
+
+/** Every reason a draft can need a person; a draft the sync does not link always carries one. */
+export const REVIEW_REASONS = {
+  no_text: 'The draft has no text on any enabled platform',
+  no_platform_match: 'No post here goes to the platforms this draft has enabled',
+  no_matching_post: 'No post here has copy like this draft',
+  duplicate_of_linked: 'Same copy as a post already linked to another draft: likely a leftover copy',
+  low_score: 'The closest post is not similar enough to link on its own',
+  close_alternative: 'Another post is nearly as similar',
+  contested: 'Another draft matches the same post as well',
+  date_far: `The draft is scheduled more than ${AUTO_LINK_DAYS} days from the closest post's date`,
+  unit_changed: 'The post changed while the sync ran',
+} as const;
+export type ReviewReason = keyof typeof REVIEW_REASONS;
 
 const berlinDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit' });
 
@@ -139,8 +165,8 @@ function dice(a: Set<string>, b: Set<string>): number {
   return (2 * shared) / (a.size + b.size);
 }
 
-/** Platforms a channel posts to in its Typefully set. */
-const channelPlatforms = (channel: PromoChannel) => typefullyTarget(channel)?.[1] || [];
+/** Platforms a unit may post to in its Typefully set: what its channel offers, plus any it already has. */
+const channelPlatforms = (unit: PromoUnit): string[] => [...(TYPEFULLY_CHANNELS[unit.channel]?.choices || []), ...(unit.platforms || [])];
 
 interface Prepared {
   unit: PromoUnit;
@@ -184,7 +210,7 @@ export function draftSimilarity(draft: SyncDraft, unit: PromoUnit): number {
 function platformsFit(draft: SyncDraft, unit: PromoUnit): boolean {
   const enabled = Object.keys(draft.posts).filter((platform) => platform !== 'preview');
   if (!enabled.length) return true;
-  return channelPlatforms(unit.channel).some((platform) => enabled.includes(platform));
+  return channelPlatforms(unit).some((platform) => enabled.includes(platform));
 }
 
 /** Days between the draft's schedule and the unit's planned date; 0 when the draft has no schedule. */
@@ -198,7 +224,7 @@ export const datesFit = (draft: SyncDraft, unit: PromoUnit, days = AUTO_LINK_DAY
 
 /** Units a draft in `setId` may link to: live, unlinked, posting through that set. */
 export function linkableUnits(units: PromoUnit[], setId: string): PromoUnit[] {
-  return units.filter((unit) => typefullyTarget(unit.channel)?.[0] === setId && unit.status !== 'rejected' && !unit.typefully?.draftId);
+  return units.filter((unit) => typefullySet(unit.channel) === setId && unit.status !== 'rejected' && !unit.typefully?.draftId);
 }
 
 /**
@@ -217,7 +243,7 @@ export function matchTypefullyDrafts(
     const pool = linkableUnits(units, socialSetId).map(prepareUnit);
     // Posts already linked can take no draft, but one that matches as well blocks an auto-link.
     const linkedPool = units
-      .filter((unit) => typefullyTarget(unit.channel)?.[0] === socialSetId && unit.status !== 'rejected' && unit.typefully?.draftId)
+      .filter((unit) => typefullySet(unit.channel) === socialSetId && unit.status !== 'rejected' && unit.typefully?.draftId)
       .map(prepareUnit);
     const open: SyncDraft[] = [];
     for (const draft of drafts) {
@@ -238,19 +264,25 @@ export function matchTypefullyDrafts(
         if (score > (bestDraftFor.get(unit.id)?.score ?? -1)) bestDraftFor.set(unit.id, { index, score });
       }
     });
-    const confident = open.map((draft, index) => {
+    // Why each open draft cannot be linked on its own, or null when it can.
+    const blocker = open.map((draft, index): ReviewReason | null => {
       const [first, second] = scores[index];
-      return Boolean(first && first.score >= minScore &&
-        first.score - (second?.score || 0) >= margin &&
-        linkedPool.every((prepared) => first.score - similarity(draft, prepared) >= margin) &&
-        bestDraftFor.get(first.unit.id)?.index === index &&
+      if (!Object.keys(draft.posts).some((platform) => platform !== 'preview')) return 'no_text';
+      if (!pool.some((prepared) => platformsFit(draft, prepared.unit))) return 'no_platform_match';
+      if (!first || first.score < minScore) return 'low_score';
+      if (first.score - (second?.score || 0) < margin || linkedPool.some((prepared) => first.score - similarity(draft, prepared) < margin)) {
+        return 'close_alternative';
+      }
+      if (bestDraftFor.get(first.unit.id)?.index !== index ||
         // No other open draft is nearly as good a match for this unit.
-        !open.some((_, other) => other !== index && (scores[other].find((item) => item.unit.id === first.unit.id)?.score || 0) > first.score - margin) &&
-        datesFit(draft, first.unit, days));
+        open.some((_, other) => other !== index && (scores[other].find((item) => item.unit.id === first.unit.id)?.score || 0) > first.score - margin)) {
+        return 'contested';
+      }
+      return datesFit(draft, first.unit, days) ? null : 'date_far';
     });
-    const taken = new Set(open.flatMap((_, index) => (confident[index] ? [scores[index][0].unit.id] : [])));
+    const taken = new Set(open.flatMap((_, index) => (blocker[index] === null ? [scores[index][0].unit.id] : [])));
     open.forEach((draft, index) => {
-      if (confident[index]) {
+      if (blocker[index] === null) {
         const { unit, score } = scores[index][0];
         out.push({ ...draft, state: 'auto', unitId: unit.id, score, alternatives: [] });
         return;
@@ -260,7 +292,7 @@ export function matchTypefullyDrafts(
         .filter((item) => item.score >= minScore)
         .sort((a, b) => b.score - a.score)[0];
       if (twin) {
-        out.push({ ...draft, state: 'review', unitId: null, score: null, alternatives: [], duplicateOf: twin.unit.id });
+        out.push({ ...draft, state: 'review', unitId: null, score: null, alternatives: [], duplicateOf: twin.unit.id, reason: 'duplicate_of_linked' });
         return;
       }
       // Guesses: the exact-copy score, or half the loose word overlap when the copy was reworded.
@@ -272,12 +304,14 @@ export function matchTypefullyDrafts(
         }))
         .filter((item) => item.score >= SUGGEST_SCORE)
         .sort((a, b) => b.score - a.score || dayGap(draft, a.unit) - dayGap(draft, b.unit) || a.unit.id.localeCompare(b.unit.id));
+      const reason = blocker[index]!;
       out.push({
         ...draft,
         state: 'review',
         unitId: likely[0]?.unit.id || null,
         score: likely[0]?.score ?? null,
         alternatives: likely.slice(1, 5).map((item) => ({ unitId: item.unit.id, score: item.score })),
+        reason: reason === 'low_score' && !likely.length ? 'no_matching_post' : reason,
       });
     });
   }

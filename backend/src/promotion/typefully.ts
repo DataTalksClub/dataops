@@ -1,27 +1,71 @@
 import { civilToUtc } from '../relativeDates';
 import { readRuntimeSecret } from '../secrets/reader';
-import { platformPosts } from './platformCopy';
+import { composeCopy, platformHashes, platformPosts } from './platformCopy';
 import { PromotionError, type PromoChannel, type PromoTypefully, type PromoUnit } from './model';
-
-const targets: Partial<Record<PromoChannel, [string, string[]]>> = {
-  'alexey-x': ['188312', ['x']],
-  'alexey-linkedin': ['188312', ['linkedin']],
-  'alexey-threads': ['188312', ['threads']],
-  'alexey-substack-notes': ['188312', ['substack']],
-  'alexey-social': ['188312', ['x', 'linkedin']],
-  'dtc-x': ['182343', ['x']],
-  'dtc-linkedin': ['182343', ['linkedin']],
-  'dtc-social': ['182343', ['x', 'linkedin']],
-};
+import { THREAD_LIMITS, TYPEFULLY_CHANNELS, TYPEFULLY_PLATFORMS, isTypefullyPlatform, orderPlatforms, type TypefullyPlatform } from './platforms';
 
 export const TYPEFULLY_SOCIAL_SETS = ['188312', '182343'] as const;
 
-export const typefullyTarget = (channel: PromoChannel) => targets[channel];
+/** The Typefully social set a channel posts through, or undefined. */
+export const typefullySet = (channel: PromoChannel): string | undefined => TYPEFULLY_CHANNELS[channel]?.socialSetId;
+
+/** The platforms a unit of a Typefully channel goes to. */
+export const unitPlatforms = (unit: Pick<PromoUnit, 'platforms'>): TypefullyPlatform[] => unit.platforms || [];
+
+/** Characters per post where a platform of this channel cuts the shared text into a thread. */
+export const postLimits = (channel: PromoChannel): Partial<Record<string, number>> =>
+  ({ ...THREAD_LIMITS, ...(TYPEFULLY_CHANNELS[channel]?.postLimits || {}) });
+
+/** What each platform of the unit posts. Throws a 409 for copy that cannot be split safely. */
+export function unitPosts(unit: PromoUnit): Record<string, string[]> {
+  if (!unitPlatforms(unit).length) throw new PromotionError(409, 'no_platforms', `Promo unit ${unit.id} has no platforms to post to`);
+  return platformPosts(unit.body || '', unitPlatforms(unit), postLimits(unit.channel));
+}
 
 /** Inbound sync can replace the linked ID without granting write access to the replacement. */
 export function managedTypefully(unit: PromoUnit): boolean {
   const draft = unit.typefully;
-  return Boolean(draft?.draftId && draft.draftId === draft.managedDraftId && draft.socialSetId === targets[unit.channel]?.[0]);
+  return Boolean(draft?.draftId && draft.draftId === draft.managedDraftId && draft.socialSetId === typefullySet(unit.channel));
+}
+
+/** The posts of each platform enabled on a draft (Typefully's own platform keys only). */
+export function draftPosts(record: TypefullyDraftRecord): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [platform, value] of Object.entries(record.platforms || {})) {
+    if (!isTypefullyPlatform(platform) || !value?.enabled) continue;
+    out[platform] = (value.posts || []).map((post) => String(post?.text || '').trim()).filter(Boolean);
+  }
+  return out;
+}
+
+/** Enabled platforms Typefully has that DataOps does not model (x_article and anything new). */
+export function unknownDraftPlatforms(record: TypefullyDraftRecord): string[] {
+  return Object.entries(record.platforms || {})
+    .filter(([platform, value]) => value?.enabled && !(TYPEFULLY_PLATFORMS as readonly string[]).includes(platform))
+    .map(([platform]) => platform);
+}
+
+/**
+ * What linking or refreshing from a draft writes into the unit: the draft's
+ * enabled platforms always; its per-platform texts (as the body) when the
+ * draft holds the copy that goes out, that is when the unit is approved,
+ * scheduled or published, or `takeCopy` says so. A draft or a post with
+ * changes requested keeps its DataOps copy, which approving sends.
+ */
+export function draftImport(unit: PromoUnit, record: TypefullyDraftRecord, takeCopy = false): Pick<PromoUnit, 'platforms' | 'body'> & {
+  copyHashes: Record<string, string>;
+} {
+  const posts = draftPosts(record);
+  const platforms = orderPlatforms(Object.keys(posts));
+  const unknown = unknownDraftPlatforms(record);
+  if (unknown.length) {
+    throw new PromotionError(409, 'typefully_platform_unsupported', `Typefully draft ${record.id} posts to ${unknown.join(', ')}, which DataOps cannot carry`);
+  }
+  if (!platforms.length || platforms.some((platform) => !posts[platform].length)) {
+    throw new PromotionError(409, 'typefully_draft_empty', `Typefully draft ${record.id} has no text on an enabled platform`);
+  }
+  const live = takeCopy || unit.status === 'approved' || unit.status === 'scheduled' || unit.status === 'published';
+  return { platforms, body: live ? composeCopy(posts) : unit.body, copyHashes: platformHashes(posts) };
 }
 
 const berlinClock = new Intl.DateTimeFormat('sv-SE', {
@@ -120,13 +164,24 @@ export async function openTypefully() {
     }
   }
 
-  function copyPayload(unit: PromoUnit, platforms: string[]) {
-    const posts = platformPosts(unit.body || '', platforms);
+  /**
+   * Every platform of the unit with its own posts, plus `enabled: false` for
+   * the platforms an owner took off this post (`removed`). Platforms neither
+   * names are left alone: Typefully updates only the platforms a PATCH names.
+   */
+  function copyPayload(unit: PromoUnit, removed: string[] = []) {
+    const posts = unitPosts(unit);
     return {
-      draft_title: unit.title,
-      platforms: Object.fromEntries(platforms.map((platform) => [platform, {
-        enabled: true, posts: posts[platform].map((text) => ({ text })),
-      }])),
+      payload: {
+        draft_title: unit.title,
+        platforms: {
+          ...Object.fromEntries(removed.map((platform) => [platform, { enabled: false }])),
+          ...Object.fromEntries(Object.entries(posts).map(([platform, list]) => [platform, {
+            enabled: true, posts: list.map((text) => ({ text })),
+          }])),
+        },
+      },
+      copyHashes: platformHashes(posts),
     };
   }
 
@@ -169,26 +224,26 @@ export async function openTypefully() {
         throw new PromotionError(502, 'typefully_sync_failed', 'Typefully GET could not read the draft');
       }
     },
-    async create(unit: PromoUnit, setId: string, platforms: string[]): Promise<PromoTypefully> {
+    async create(unit: PromoUnit, setId: string): Promise<PromoTypefully> {
       // Create inert, then persist its ID before making a scheduling request.
-      const draft = await draftRequest('POST', setId, undefined, copyPayload(unit, platforms));
+      const { payload, copyHashes } = copyPayload(unit);
+      const draft = await draftRequest('POST', setId, undefined, payload);
       if (draft?.status !== 'draft' || draft.scheduled_date) {
         throw new PromotionError(502, 'typefully_sync_failed', 'Typefully did not confirm an unscheduled draft');
       }
       const id = String(draft.id);
-      return { socialSetId: setId, draftId: id, managedDraftId: id, syncedAt: new Date().toISOString() };
+      return { socialSetId: setId, draftId: id, managedDraftId: id, syncedAt: new Date().toISOString(), copyHashes };
     },
-    async update(link: PromoTypefully, at: string | null, unit?: PromoUnit, platforms: string[] = []): Promise<PromoTypefully> {
-      const draft = await draftRequest('PATCH', link.socialSetId!, link.draftId!, {
-        ...(unit ? copyPayload(unit, platforms) : {}),
-        publish_at: at,
-      });
+    /** Reschedule, and with `unit` send its copy too (`removed`: platforms to switch off). */
+    async update(link: PromoTypefully, at: string | null, unit?: PromoUnit, removed: string[] = []): Promise<PromoTypefully> {
+      const copy = unit ? copyPayload(unit, removed) : null;
+      const draft = await draftRequest('PATCH', link.socialSetId!, link.draftId!, { ...(copy?.payload || {}), publish_at: at });
       if (!draft || (at ? draft.status !== 'scheduled' || Date.parse(draft.scheduled_date || '') !== Date.parse(at)
         : draft.status !== 'draft' || draft.scheduled_date)) {
         throw new PromotionError(502, 'typefully_sync_failed', 'Typefully did not confirm the requested draft schedule');
       }
       const { scheduledAt: _previous, ...rest } = link;
-      return { ...rest, ...(at ? { scheduledAt: at } : {}), syncedAt: new Date().toISOString() };
+      return { ...rest, ...(at ? { scheduledAt: at } : {}), ...(copy ? { copyHashes: copy.copyHashes } : {}), syncedAt: new Date().toISOString() };
     },
     async remove(link: PromoTypefully): Promise<void> {
       await draftRequest('DELETE', link.socialSetId!, link.draftId!);
@@ -314,7 +369,7 @@ export function planTypefullyRetroLink(
 
   for (const { socialSetId, drafts } of draftsBySet) {
     const unlinkedCandidates = units.filter(
-      (unit) => targets[unit.channel]?.[0] === socialSetId && unit.status !== 'rejected' && !unit.typefully?.draftId,
+      (unit) => typefullySet(unit.channel) === socialSetId && unit.status !== 'rejected' && !unit.typefully?.draftId,
     );
 
     for (const draft of drafts) {
@@ -339,7 +394,7 @@ export function planTypefullyRetroLink(
       }
       if (byDraftId.length === 1) {
         const unit = byDraftId[0];
-        const expectedSet = targets[unit.channel]?.[0];
+        const expectedSet = typefullySet(unit.channel);
         if (!expectedSet || expectedSet !== socialSetId || (unit.typefully?.socialSetId && unit.typefully.socialSetId !== socialSetId)) {
           ambiguous.push({
             socialSetId,
@@ -383,8 +438,8 @@ export function planTypefullyRetroLink(
         : [];
       if (copyMatches.length > 1 && enabledPlatforms.length > 0) {
         const platformFiltered = copyMatches.filter((unit) => {
-          const unitPlatforms = targets[unit.channel]?.[1] || [];
-          return unitPlatforms.length === enabledPlatforms.length && unitPlatforms.every((p) => enabledPlatforms.includes(p));
+          const platforms: string[] = unitPlatforms(unit);
+          return platforms.length === enabledPlatforms.length && platforms.every((p) => enabledPlatforms.includes(p));
         });
         if (platformFiltered.length === 1) copyMatches = platformFiltered;
       }

@@ -10,16 +10,15 @@
 
 import { templateTypeFamily } from '../templates/typeFamily';
 import { createHash } from 'node:crypto';
+import { TYPEFULLY_CHANNELS, isTypefullyPlatform, orderPlatforms, type TypefullyPlatform } from './platforms';
 
 export const PROMO_CHANNELS = [
   { id: 'alexey-x', label: "Alexey's X", typefully: true },
   { id: 'alexey-linkedin', label: "Alexey's LinkedIn", typefully: true },
   { id: 'dtc-x', label: 'DTC X', typefully: true },
   { id: 'dtc-linkedin', label: 'DTC LinkedIn', typefully: true },
-  { id: 'alexey-social', label: "Alexey's X + LinkedIn (Typefully set)", typefully: true },
+  { id: 'alexey-social', label: "Alexey's social post: LinkedIn, X, Threads, Substack Notes (Typefully set)", typefully: true },
   { id: 'dtc-social', label: 'DTC X + LinkedIn (Typefully set)', typefully: true },
-  { id: 'alexey-threads', label: "Alexey's Threads", typefully: true },
-  { id: 'alexey-substack-notes', label: "Alexey's Substack Notes", typefully: true },
   { id: 'alexey-substack', label: "Alexey's Substack", typefully: false },
   { id: 'dtc-newsletter', label: 'DTC newsletter (Relay)', typefully: false },
   { id: 'maven-broadcast', label: 'Maven broadcast', typefully: false },
@@ -97,6 +96,12 @@ export interface PromoTypefully {
   scheduledAt?: string;
   publishedAt?: string;
   syncedAt: string;
+  /**
+   * What each enabled platform of the draft said (platformCopy postsHash)
+   * when DataOps last wrote or read it: a platform whose text no longer
+   * matches, or that was switched on or off, was changed in Typefully.
+   */
+  copyHashes?: Record<string, string>;
 }
 
 export interface PromoComment {
@@ -159,12 +164,12 @@ export interface PromoSlopScore {
 /**
  * One entry of a unit's copy history. `draft` is the first copy, `rewrite` a
  * revision made against an owner's change request (`note` is the request),
- * `edit` any other change to the body, and `restore` a copy of version
- * `from` made current again.
+ * `edit` any other change to the body, `restore` a copy of version `from` made
+ * current again, and `typefully` copy edited in Typefully and read back in.
  */
 export interface PromoUnitVersion {
   n: number;
-  kind: 'draft' | 'rewrite' | 'edit' | 'restore';
+  kind: 'draft' | 'rewrite' | 'edit' | 'restore' | 'typefully';
   at: string;
   by: string;
   body: string;
@@ -192,6 +197,12 @@ export interface PromoUnit {
   occasionKey: string;
   covers?: string[];
   channel: PromoChannel;
+  /**
+   * The Typefully platforms the post goes to (enabled on its draft); set on
+   * every unit of a Typefully channel. Each gets the shared text of the body
+   * unless the body has a section of its own for it (./platformCopy.ts).
+   */
+  platforms?: TypefullyPlatform[];
   title: string;
   body?: string;
   plannedDate: string;
@@ -353,6 +364,21 @@ export function channelOf(value: unknown): PromoChannel {
   return value as PromoChannel;
 }
 
+/**
+ * The platforms of a post on `channel`: the given list (any Typefully
+ * platform, so a platform enabled in Typefully is never refused), or the
+ * channel's defaults. Undefined for a channel that does not post through Typefully.
+ */
+export function platformsOf(value: unknown, channel: PromoChannel): TypefullyPlatform[] | undefined {
+  const target = TYPEFULLY_CHANNELS[channel];
+  if (value === undefined || value === null) return target ? [...target.defaults] : undefined;
+  if (!target) throw bad(`${channel} does not post through Typefully, so it has no platforms`, 'invalid_platforms');
+  if (!Array.isArray(value) || !value.length || !value.every(isTypefullyPlatform)) {
+    throw bad(`platforms must be a non-empty list of: ${target.choices.join(', ')}`, 'invalid_platforms');
+  }
+  return orderPlatforms(value);
+}
+
 /** What kind of piece a unit is, when the channel alone does not say (a LinkedIn post or article). */
 export const UNIT_FORMATS = ['post', 'article', 'thread', 'email', 'message', 'video'] as const;
 export type UnitFormat = typeof UNIT_FORMATS[number];
@@ -400,6 +426,7 @@ export interface UnitDraftInput {
   occasionKey: string;
   covers?: string[];
   channel: PromoChannel;
+  platforms?: TypefullyPlatform[];
   title: string;
   body?: string;
   plannedDate: string;
@@ -437,10 +464,12 @@ export function unitInput(body: Dict): UnitDraftInput {
   if (!title) throw bad('title is required');
   const plannedTime = text(body.plannedTime, 'plannedTime', 5);
   if (plannedTime && !TIME.test(plannedTime)) throw bad('plannedTime must be HH:MM');
+  const channel = channelOf(body.channel);
   return {
     occasionKey: body.occasionKey,
     covers: additionalOccasions(body.covers, body.occasionKey),
-    channel: channelOf(body.channel),
+    channel,
+    platforms: platformsOf(body.platforms, channel),
     title,
     body: text(body.body, 'body'),
     plannedDate: requireDate(body.plannedDate, 'plannedDate'),
@@ -479,6 +508,9 @@ export function newUnit(id: string, input: UnitDraftInput, actor: Actor, now: st
 
 const COPY_FIELDS = ['title', 'body'] as const;
 
+export const samePlatforms = (a: Pick<PromoUnit, 'platforms'>, b: Pick<PromoUnit, 'platforms'>) =>
+  (a.platforms || []).join(',') === (b.platforms || []).join(',');
+
 /**
  * Apply a field patch. Changing the copy (title or body) withdraws an approval,
  * because Alexey approved that copy; re-timing keeps it. A patch that names a
@@ -493,6 +525,9 @@ export function patchUnit(
 ): PromoUnit {
   let next: PromoUnit = { ...unit };
   if (body.channel !== undefined) next.channel = channelOf(body.channel);
+  if (body.platforms !== undefined || next.channel !== unit.channel) {
+    next.platforms = platformsOf(body.platforms, next.channel);
+  }
   if (body.title !== undefined) {
     const title = text(body.title, 'title', 300);
     if (!title) throw bad('title cannot be empty');
@@ -519,7 +554,8 @@ export function patchUnit(
   if (body.target !== undefined) next.target = text(body.target, 'target', TARGET_MAX);
   if (body.format !== undefined) next.format = formatOf(body.format);
 
-  const copyChanged = COPY_FIELDS.some((field) => (next[field] || '') !== (unit[field] || ''));
+  // Where the post goes is part of what Alexey approves, like its copy.
+  const copyChanged = COPY_FIELDS.some((field) => (next[field] || '') !== (unit[field] || '')) || !samePlatforms(unit, next);
   if (body.origin !== undefined) {
     next.origin = originOf(body.origin);
   } else if (copyChanged) {
@@ -837,13 +873,16 @@ export function syncUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string)
 
 /**
  * Bring an existing Typefully draft under DataOps management by setting only
- * management fields (`socialSetId`, `draftId`, `managedDraftId`, `syncedAt`).
- * Never changes the unit's copy, date, time, or status.
+ * management fields (`socialSetId`, `draftId`, `managedDraftId`, `syncedAt`)
+ * and what the draft holds (`imported`, typefully.ts draftImport): its
+ * platforms, the baseline, and for a live unit its copy. Never changes the
+ * unit's date, time or status.
  */
 export function retroLinkUnit(
   unit: PromoUnit,
   socialSetId: string,
   draftId: string,
+  imported: Pick<PromoUnit, 'platforms' | 'body'> & { copyHashes: Record<string, string> },
   actor: Actor,
   now: string,
 ): PromoUnit {
@@ -853,8 +892,31 @@ export function retroLinkUnit(
     draftId,
     managedDraftId: draftId,
     syncedAt: now,
+    copyHashes: imported.copyHashes,
   });
-  return touch({ ...unit, typefully }, actor, now);
+  return touch(typefullyCopy({ ...unit, typefully }, imported, now), actor, now);
+}
+
+/** A linked unit brought up to date with what changed in its draft (the sync's inbound half). */
+export function refreshFromTypefully(
+  unit: PromoUnit,
+  copy: Pick<PromoUnit, 'platforms' | 'body'> & { copyHashes: Record<string, string> },
+  actor: Actor,
+  now: string,
+): PromoUnit {
+  const typefully = { ...unit.typefully!, copyHashes: copy.copyHashes, syncedAt: now };
+  return touch(typefullyCopy({ ...unit, typefully }, copy, now), actor, now);
+}
+
+/**
+ * The unit with the platforms and copy its Typefully draft holds: a
+ * `typefully` version when the copy changed. Status and approval stay: the
+ * copy is what Typefully will post.
+ */
+export function typefullyCopy(unit: PromoUnit, copy: Pick<PromoUnit, 'platforms' | 'body'>, at: string): PromoUnit {
+  const next = withVersion(unit, { ...unit, platforms: copy.platforms, body: copy.body }, { kind: 'typefully', at, by: 'typefully' });
+  if (next.slopScore) next.slopScore = strip({ ...next.slopScore, stale: next.slopScore.textHash !== copyTextHash(next) });
+  return next;
 }
 
 // ── Short videos ───────────────────────────────────────────────
@@ -1105,6 +1167,7 @@ export function playbookStepInput(playbook: PromoPlaybook, step: PlaybookStep, o
   return {
     occasionKey,
     channel: step.channel,
+    platforms: platformsOf(undefined, step.channel),
     title: step.title,
     plannedDate: addDays(date, step.offsetDays),
     origin: step.copyRef ? { type: 'copy-bank', ref: step.copyRef } : { type: 'template', ref: playbookRef(playbook.id, step.key) },
@@ -1119,6 +1182,7 @@ export function copyInput(unit: PromoUnit, toKey: string, fromDate: string | nul
   return strip({
     occasionKey: toKey,
     channel: unit.channel,
+    platforms: unit.platforms,
     title: unit.title,
     body: unit.body,
     plannedDate,

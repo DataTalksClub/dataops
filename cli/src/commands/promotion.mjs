@@ -42,14 +42,18 @@ Usage
   dataops promotion create --occasion KEY --channel CH --title TITLE --date YYYY-MM-DD [--time HH:MM]
       [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
       [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--target "#course-mediagen"]
-      [--format post|article|thread|email|message|video] [--json]
+      [--format post|article|thread|email|message|video] [--platforms linkedin,x,threads,substack] [--json]
   dataops promotion update <unit-id> [--channel CH] [--title T] [--body TEXT | --body-file PATH] [--date D] [--time HH:MM]
-      [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--target TEXT] [--format F] [--version N] [--json]
+      [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--target TEXT] [--format F]
+      [--platforms P,P] [--version N] [--json]
       --covers replaces the additional occasions. Pass --covers= to clear them.
       --target says where a Slack, email, newsletter or Telegram post goes: "#course-mediagen", "AISHL members".
       Without one the plan shows a target-missing gap. Pass --target= to clear it.
       --format says what kind of piece it is: post, article, thread, email, message or video (optional; --format= clears it).
       The Content queue shows an article as a document; without a format it guesses from the channel and title.
+      --platforms says where a Typefully post goes (alexey-social: linkedin, x, threads, substack; default linkedin,x).
+      The body is the shared text every platform gets; a platform with its own text gets a section under a heading
+      line ("X", "X thread 2", "Threads", "Substack") and the shared text then sits under "LinkedIn".
   dataops promotion delete <unit-id> [--version N] [--json]
   dataops promotion approve <unit-id> [--note TEXT] [--json]      (owner, signed in personally)
   dataops promotion reject <unit-id> [--note TEXT] [--json]       (owner, signed in personally)
@@ -86,9 +90,11 @@ Usage
   dataops promotion typefully-sync --ignore SET:DRAFT[,SET:DRAFT] | --unignore SET:DRAFT [--json]
       Repeatable: connects Typefully drafts (sets 188312,182343) to posts here. Links every confident pair on its own
       (same set and platform, nearly the same copy, compatible date), then lists the rest one at a time with the best
-      guess. --pick asks about each (terminal only): link, pick another, or i to ignore a draft that is not in DataOps
-      (remembered). --dry-run shows what it would link. Only link fields (draftId, managedDraftId, socialSetId) are
-      set: Typefully drafts are never published, moved or edited.
+      guess and the reason it was not linked. --pick asks about each (terminal only): link, pick another, or i to
+      ignore a draft that is not in DataOps (remembered). --dry-run shows what it would do. Linking takes in the draft's
+      enabled platforms (and, for an approved or scheduled post, its per-platform text). A linked draft changed in
+      Typefully since the last sync (platform switched on or off, text edited) is brought into its post. Typefully
+      drafts are never published, moved or edited.
   dataops promotion copy (--units ID,ID | --from KEY) --to KEY [--keep-dates] [--json]
   dataops promotion occasion <key> [--title T --date D --kind launch|course|lightning-lesson|event|other --card ID]
       [--not-needed REASON | --required] [--notes TEXT] [--json]
@@ -154,6 +160,8 @@ function unitFields(args) {
   }
   const covers = optionalString(args, "covers");
   if (covers !== undefined) body.covers = splitList(covers);
+  const platforms = optionalString(args, "platforms");
+  if (platforms !== undefined) body.platforms = splitList(platforms);
   const bodyText = optionalString(args, "body");
   const bodyFile = optionalString(args, "bodyFile");
   if (bodyText !== undefined && bodyFile !== undefined) throw new UsageError("Use --body or --body-file, not both.");
@@ -171,6 +179,7 @@ function unitLine(unit) {
     ["occasion", unit.occasionKey],
     ["covers", unit.covers?.join(", ")],
     ["channel", unit.channel],
+    ["platforms", unit.platforms?.join(", ")],
     ["title", unit.title],
     ["planned", `${unit.plannedDate}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`],
     ["status", unit.status],
@@ -627,10 +636,15 @@ function syncUnitLine(unit, score) {
   return `${unit.unitId}  ${unit.channel}  ${when}  ${unit.title}${campaign}${score == null ? "" : `  (${Math.round(score * 100)}% same)`}`;
 }
 
+/** Mirrors REVIEW_REASONS in backend/src/promotion/typefullyMatch.ts; the API also returns them as `reasons`. */
+let REVIEW_REASON_TEXT = {};
+
 function draftLine(draft) {
   const first = Object.values(draft.posts || {}).flat()[0] || "";
   const text = (draft.title || first.split("\n")[0] || "(empty draft)").slice(0, 90);
-  return `[${draft.socialSetId}] draft ${draft.draftId}${draft.scheduledAt ? ` · scheduled ${draft.scheduledAt}` : " · not scheduled"} · ${text}`;
+  const platforms = Object.keys(draft.posts || {}).filter((name) => name !== "preview").join("+") || "no platforms";
+  const why = draft.reason ? ` · why: ${REVIEW_REASON_TEXT[draft.reason] || draft.reason}` : "";
+  return `[${draft.socialSetId}] draft ${draft.draftId}${draft.scheduledAt ? ` · scheduled ${draft.scheduledAt}` : " · not scheduled"} · ${platforms} · ${text}${why}`;
 }
 
 async function askLine(io, question) {
@@ -686,6 +700,7 @@ export async function typefullySync(args, io) {
     ? await api.get("/api/promotion/typefully/sync", { query: { set: socialSetIds?.join(",") } })
     : await api.post("/api/promotion/typefully/sync", socialSetIds?.length ? { socialSetIds } : {});
   if (args.json && args.pick !== true) return result;
+  REVIEW_REASON_TEXT = result.reasons || {};
   const c = result.counts || {};
   const units = new Map((result.units || []).map((unit) => [unit.unitId, unit]));
   const auto = (result.drafts || []).filter((draft) => draft.state === "auto");
@@ -699,7 +714,14 @@ export async function typefullySync(args, io) {
     io.print(result.applied ? "\nLinked automatically:" : "\nWould link automatically:");
     for (const draft of auto) io.print(`  ${draft.draftId} → ${syncUnitLine(units.get(draft.unitId), draft.score)}`);
   }
-  for (const item of result.skipped || []) io.print(`Skipped draft ${item.draftId}: unit ${item.unitId} changed during sync; run again.`);
+  for (const item of result.skipped || []) io.print(`Skipped draft ${item.draftId}: ${REVIEW_REASON_TEXT[item.reason] || item.reason}; run again.`);
+  const drifted = (result.drafts || []).filter((draft) => draft.drift && draft.drift.state !== "in_sync");
+  if (drifted.length) io.print("\nLinked drafts that changed in Typefully:");
+  for (const draft of drifted) {
+    const { state, platforms = [], message } = draft.drift;
+    const what = state === "typefully_edited" ? `${platforms.join(", ")} ${result.applied ? "brought in" : "would come in"}` : message || state;
+    io.print(`  ${draft.draftId} → ${syncUnitLine(units.get(draft.unitId))} · ${what}`);
+  }
   if (result.missing?.length) io.print(`${result.missing.length} linked draft${result.missing.length === 1 ? " is" : "s are"} gone from Typefully.`);
   const picked = [];
   // Drafts with a guess are asked one at a time; the rest (no likely post, or a
@@ -726,7 +748,7 @@ export async function typefullySync(args, io) {
     }
   }
   if (rest.length) {
-    io.print(`\n${rest.length} draft${rest.length === 1 ? " has" : "s have"} no matching post here:`);
+    io.print(`\n${rest.length} draft${rest.length === 1 ? "" : "s"} without a likely post here:`);
     for (const draft of rest) {
       const twin = draft.duplicateOf ? units.get(draft.duplicateOf) : null;
       io.print(`  ${draftLine(draft)}${twin ? ` · leftover copy of "${twin.title}"` : ""}`);

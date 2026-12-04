@@ -1,0 +1,51 @@
+/**
+ * Where a Typefully channel posts: its Typefully social set, the platforms a
+ * post on it may go to, and the platforms a new post goes to. One unit is one
+ * Typefully draft; `unit.platforms` names the platforms enabled on it.
+ */
+
+/** Typefully's platform keys, in the order the desk shows them. LinkedIn first: its text is the shared one. */
+export const TYPEFULLY_PLATFORMS = ['linkedin', 'x', 'threads', 'substack', 'bluesky', 'mastodon'] as const;
+export type TypefullyPlatform = (typeof TYPEFULLY_PLATFORMS)[number];
+
+/**
+ * The platforms a new post on Alexey's social set goes to. Threads and
+ * Substack Notes are offered on every post but stay off until Alexey picks
+ * them per post, or changes this default.
+ */
+export const ALEXEY_SOCIAL_DEFAULT_PLATFORMS: TypefullyPlatform[] = ['linkedin', 'x'];
+
+interface ChannelTarget {
+  socialSetId: string;
+  /** Platforms the desk offers for a post on this channel. */
+  choices: TypefullyPlatform[];
+  /** Platforms a new post starts with. */
+  defaults: TypefullyPlatform[];
+  /** Characters per post where the shared text is cut into a thread, beyond THREAD_LIMITS. */
+  postLimits?: Partial<Record<TypefullyPlatform, number>>;
+}
+
+/** DataTalks.Club's X account posts threads of 280-character posts; Alexey's posts long ones. */
+const DTC_LIMITS: Partial<Record<TypefullyPlatform, number>> = { x: 280 };
+
+export const TYPEFULLY_CHANNELS: Record<string, ChannelTarget> = {
+  'alexey-social': { socialSetId: '188312', choices: ['linkedin', 'x', 'threads', 'substack'], defaults: ALEXEY_SOCIAL_DEFAULT_PLATFORMS },
+  'alexey-x': { socialSetId: '188312', choices: ['x'], defaults: ['x'] },
+  'alexey-linkedin': { socialSetId: '188312', choices: ['linkedin'], defaults: ['linkedin'] },
+  'dtc-social': { socialSetId: '182343', choices: ['linkedin', 'x'], defaults: ['linkedin', 'x'], postLimits: DTC_LIMITS },
+  'dtc-x': { socialSetId: '182343', choices: ['x'], defaults: ['x'], postLimits: DTC_LIMITS },
+  'dtc-linkedin': { socialSetId: '182343', choices: ['linkedin'], defaults: ['linkedin'] },
+};
+
+export const isTypefullyPlatform = (value: unknown): value is TypefullyPlatform =>
+  typeof value === 'string' && (TYPEFULLY_PLATFORMS as readonly string[]).includes(value);
+
+/** Platforms in display order, without repeats. */
+export function orderPlatforms(platforms: Iterable<string>): TypefullyPlatform[] {
+  const set = new Set(platforms);
+  return TYPEFULLY_PLATFORMS.filter((platform) => set.has(platform));
+}
+
+/** Platforms that post a thread, and the characters one of their posts holds. */
+export const THREAD_LIMITS: Partial<Record<TypefullyPlatform, number>> = { threads: 500, bluesky: 300, mastodon: 500 };
+export const THREAD_PLATFORMS = new Set<string>(['x', 'threads', 'bluesky', 'mastodon']);

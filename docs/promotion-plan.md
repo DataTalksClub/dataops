@@ -189,14 +189,23 @@ with one version, its current body (two when a revised change request holds
 the earlier copy), and the reconstructed history is stored on its next write.
 
 Channels are a closed vocabulary, so coverage can be counted per channel and
-typos cannot create phantom channels:
+typos cannot create phantom channels.
+
+A Typefully unit's body is the shared text every platform of the post gets.
+A platform with its own text gets a section under a heading line ("X",
+"X thread 2", "Threads", "Substack"); the shared text then sits under a
+"LinkedIn" heading. Editing the shared text changes every platform without its
+own section (backend/src/promotion/platformCopy.ts). Writes to Typefully read
+the draft first and merge it per platform against the baseline stored at the
+last sync (`typefully.copyHashes`, typefullyReconcile.ts): a platform switched on
+or a text written in Typefully comes into the unit and is never overwritten;
+a platform changed on both sides stops the write with a conflict.
 
 | Channel | Meaning | Typefully |
 |---|---|---|
 | `alexey-x`, `alexey-linkedin` | Alexey's personal posts | yes |
 | `dtc-x`, `dtc-linkedin` | DataTalks.Club posts | yes |
-| `alexey-social`, `dtc-social` | One Typefully draft in Alexey's or the DTC set that posts to X and LinkedIn together | yes |
-| `alexey-threads`, `alexey-substack-notes` | Alexey's Threads and Substack Notes | yes |
+| `alexey-social`, `dtc-social` | One Typefully draft in Alexey's or the DTC set. `alexey-social` posts to any of LinkedIn, X, Threads and Substack Notes (`unit.platforms`, chosen per post; new posts start with `ALEXEY_SOCIAL_DEFAULT_PLATFORMS`, LinkedIn + X); `dtc-social` to LinkedIn and X | yes |
 | `alexey-substack` | Alexey's newsletter | no |
 | `dtc-newsletter` | DTC weekly newsletter (Relay) | no |
 | `maven-broadcast` | Maven broadcast email | no |

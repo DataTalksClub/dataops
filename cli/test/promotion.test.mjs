@@ -329,12 +329,15 @@ test("promotion typefully-sync links confident pairs, lists the rest one at a ti
     counts: { autoLinked: 1, alreadyLinked: 42, toReview: 2, ignored: 3, missing: 0 },
     drafts: [
       { socialSetId: "182343", draftId: "41", state: "auto", unitId: "u-1", score: 0.97, alternatives: [], title: "", scheduledAt: null, status: "draft", posts: { x: ["Clear"] } },
-      { socialSetId: "188312", draftId: "42", state: "review", unitId: "u-7", score: 0.4, alternatives: [{ unitId: "u-8", score: 0.3 }], title: "AISHL event: Evals in CI", scheduledAt: null, status: "draft", posts: { x: ["Evals"] } },
-      { socialSetId: "188312", draftId: "43", state: "review", unitId: null, score: null, alternatives: [], title: "Orphan", scheduledAt: null, status: "draft", posts: {} },
+      { socialSetId: "188312", draftId: "42", state: "review", unitId: "u-7", score: 0.4, alternatives: [{ unitId: "u-8", score: 0.3 }], title: "AISHL event: Evals in CI", scheduledAt: null, status: "draft", posts: { x: ["Evals"] }, reason: "close_alternative" },
+      { socialSetId: "188312", draftId: "43", state: "review", unitId: null, score: null, alternatives: [], title: "Orphan", scheduledAt: null, status: "draft", posts: {}, reason: "no_text" },
+      { socialSetId: "188312", draftId: "44", state: "linked", unitId: "u-1", score: null, alternatives: [], title: "", scheduledAt: null, status: "draft",
+        posts: { linkedin: ["Clear"], threads: ["Clear"] }, drift: { state: "typefully_edited", platforms: ["threads"] } },
     ],
     units: [{ ...view("u-1", "Clear"), linkable: false }, view("u-7", "Evals reminder"), view("u-8", "Evals recap")],
     missing: [],
     skipped: [],
+    reasons: { close_alternative: "Another post is nearly as similar", no_text: "The draft has no text on any enabled platform" },
   });
   const calls = fakePortal({
     "POST /api/promotion/typefully/sync": () => response(true),
@@ -354,7 +357,9 @@ test("promotion typefully-sync links confident pairs, lists the rest one at a ti
   assert.match(text, /1 of 1 {2}\[188312\] draft 42/);
   assert.match(text, /2\) u-8 /);
   assert.match(text, /dataops promotion typefully-sync --link 42:u-7/);
-  assert.match(text, /1 draft has no matching post here:\n  \[188312\] draft 43/);
+  assert.match(text, /draft 42 · not scheduled · x · AISHL event: Evals in CI · why: Another post is nearly as similar/);
+  assert.match(text, /1 draft without a likely post here:\n  \[188312\] draft 43 · not scheduled · no platforms · Orphan · why: The draft has no text/);
+  assert.match(text, /Linked drafts that changed in Typefully:\n  44 → u-1 .* · threads brought in/);
   assert.match(text, /ignore all: dataops promotion typefully-sync --ignore 188312:43/);
 
   const dry = await promotion.typefullySync({ _: [], dryRun: true, set: "188312", json: true }, io);
@@ -433,6 +438,21 @@ test("promotion create and update send --format, and show prints it", async () =
   const printed = [];
   await promotion.show({ _: ["u-1"] }, { print: (line) => printed.push(line) });
   assert.match(printed.join("\n"), /format:\s+article/);
+});
+
+test("promotion create and update send --platforms, and show prints them", async () => {
+  const calls = fakePortal({
+    "POST /api/promotion/units": ({ body }) => ({ unit: unit({ ...body, version: 1 }) }),
+    "GET /api/promotion/units/u-1": { unit: unit({ channel: "alexey-social", platforms: ["linkedin", "x", "threads"] }) },
+    "PATCH /api/promotion/units/u-1": ({ body }) => ({ unit: unit({ ...body }) }),
+  });
+  await promotion.create({ _: [], occasion: "card:c-1", channel: "alexey-social", title: "Post", date: "2026-12-18", platforms: "linkedin,x,threads", json: true }, io);
+  assert.deepEqual(calls[0].body.platforms, ["linkedin", "x", "threads"]);
+  await promotion.update({ _: ["u-1"], platforms: "linkedin,x,substack", version: "3", json: true }, io);
+  assert.deepEqual(calls[1].body, { platforms: ["linkedin", "x", "substack"], version: 3 });
+  const printed = [];
+  await promotion.show({ _: ["u-1"] }, { print: (line) => printed.push(line) });
+  assert.match(printed.join("\n"), /platforms:\s+linkedin, x, threads/);
 });
 
 test("promotion feedback follows the cursor and prints JSONL", async () => {

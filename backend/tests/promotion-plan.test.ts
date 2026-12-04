@@ -653,9 +653,17 @@ describe('Promotion plan', () => {
     let started: () => void = () => {};
     const createStarted = new Promise<void>((resolve) => { started = resolve; });
     let failSchedule = true;
+    // The draft as Typefully holds it: what DataOps sent, read back before each update.
+    const stored: Record<string, any> = {};
+    let storedSchedule: string | null = null;
     t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
       const payload = JSON.parse(String(init.body || '{}'));
+      if (init.method === 'GET') {
+        return Response.json({ id: 912, status: storedSchedule ? 'scheduled' : 'draft', scheduled_date: storedSchedule, platforms: stored });
+      }
       requests.push({ method: init.method!, url, payload });
+      Object.assign(stored, payload.platforms || {});
+      if (init.method === 'PATCH' && !failSchedule) storedSchedule = payload.publish_at ?? null;
       if (init.method === 'POST') {
         started();
         await createGate;
@@ -673,7 +681,7 @@ describe('Promotion plan', () => {
     const approvedCall = (id: string, version: number) =>
       call('POST', `/units/${id}/approve`, { version }, undefined, undefined, openTypefully);
     const created = (await unit({
-      title: 'Synthetic Typefully example', body: 'Mock copy', channel: 'alexey-threads',
+      title: 'Synthetic Typefully example', body: 'Mock copy', channel: 'alexey-social', platforms: ['threads'],
       plannedDate: '2090-07-12', plannedTime: '09:00',
     })).body.unit;
     const first = approvedCall(created.id, created.version);
@@ -783,6 +791,7 @@ describe('Promotion plan', () => {
     assert.ok(dup1.id && dup2.id);
 
     const writeCalls: Array<{ method: string; url: string }> = [];
+    const handLinkedPlatforms = { x: { enabled: true, posts: [{ text: 'Copy A' }] }, linkedin: { enabled: true, posts: [{ text: 'Copy A' }] } };
     t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
       const method = init.method || 'GET';
       if (method !== 'GET') {
@@ -801,7 +810,7 @@ describe('Promotion plan', () => {
       }
       if (url.includes('/social-sets/188312/drafts?status=scheduled')) {
         return Response.json({
-          results: [{ id: 2001, status: 'scheduled', draft_title: 'Hand-linked scheduled post', scheduled_date: '2090-08-01T08:00:00Z' }],
+          results: [{ id: 2001, status: 'scheduled', draft_title: 'Hand-linked scheduled post', scheduled_date: '2090-08-01T08:00:00Z', platforms: handLinkedPlatforms }],
           count: 1, next: null,
         });
       }
@@ -816,6 +825,9 @@ describe('Promotion plan', () => {
           }],
           count: 1, next: null,
         });
+      }
+      if (url.includes('/social-sets/188312/drafts/2001')) {
+        return Response.json({ id: 2001, status: 'scheduled', scheduled_date: '2090-08-01T08:00:00Z', platforms: handLinkedPlatforms });
       }
       return new Response(null, { status: 404 });
     });
@@ -946,7 +958,11 @@ describe('Promotion plan', () => {
       { draftId: afterClear.typefully.draftId, managedDraftId: afterClear.typefully.managedDraftId, socialSetId: afterClear.typefully.socialSetId },
       { draftId: '4001', managedDraftId: '4001', socialSetId: '182343' },
     );
-    assert.equal(afterClear.body, clear.body);
+    // An approved post's copy is what its draft will post: the draft's platforms and text come in.
+    assert.deepEqual(afterClear.platforms, ['linkedin']);
+    assert.equal(afterClear.body, clearCopy.replace('. ', '!  ').toUpperCase());
+    assert.equal(afterClear.versions.at(-1).kind, 'typefully');
+    assert.ok(afterClear.typefully.copyHashes.linkedin);
     assert.equal(afterClear.plannedDate, clear.plannedDate);
     assert.equal(afterClear.status, clear.status);
 
@@ -955,6 +971,7 @@ describe('Promotion plan', () => {
     assert.equal(picked.status, 200);
     assert.equal(picked.body.unit.typefully.managedDraftId, '4002');
     assert.equal(picked.body.unit.body, twinCopy);
+    assert.deepEqual(picked.body.unit.platforms, ['linkedin']);
     assert.equal((await call('POST', '/typefully/link', { unitId: twinA.id, draftId: '4002' }, undefined, undefined, openTypefully)).body.alreadyLinked, true);
     const taken = await call('POST', '/typefully/link', { unitId: twinB.id, draftId: '4002' }, undefined, undefined, openTypefully);
     assert.equal(taken.body.code, 'draft_already_linked');
@@ -975,7 +992,23 @@ describe('Promotion plan', () => {
     assert.equal(byId(rerun.body, '4001').state, 'linked');
     assert.equal(byId(rerun.body, '4002').state, 'linked');
     assert.equal(byId(rerun.body, '4004').state, 'ignored');
-    assert.deepEqual({ ...rerun.body.counts, missing: 0 }, { autoLinked: 0, alreadyLinked: 2, toReview: 3, ignored: 1, missing: 0 });
+    assert.deepEqual({ ...rerun.body.counts, missing: 0 }, {
+      autoLinked: 0, alreadyLinked: 2, toReview: 3, ignored: 1, missing: 0, editedInTypefully: 0, conflicts: 0, refreshed: 0,
+    });
+    // Every draft left for review says why.
+    const reasons = Object.fromEntries(rerun.body.drafts.filter((item: Draft) => item.state === 'review')
+      .map((item: Draft & { reason: string }) => [item.draftId, item.reason]));
+    assert.deepEqual(reasons, { 4003: 'low_score', 4005: 'date_far', 4006: 'duplicate_of_linked' });
+    assert.ok(rerun.body.reasons.date_far);
+
+    // Edited in Typefully: the dry run says so, the sync brings the new text in.
+    (drafts[182343][0].platforms as any).linkedin.posts = [{ text: 'Edited in Typefully' }];
+    const drifted = await call('GET', '/typefully/sync', undefined, undefined, undefined, openTypefully);
+    assert.deepEqual((byId(drifted.body, '4001') as Draft & { drift: unknown }).drift, { state: 'typefully_edited', platforms: ['linkedin'] });
+    const refreshed = await call('POST', '/typefully/sync', {}, undefined, undefined, openTypefully);
+    assert.deepEqual(refreshed.body.refreshed, [clear.id]);
+    assert.equal((await call('GET', `/units/${clear.id}`)).body.unit.body, 'Edited in Typefully');
+    assert.equal((byId((await call('GET', '/typefully/sync', undefined, undefined, undefined, openTypefully)).body, '4001') as any).drift.state, 'in_sync');
     await call('DELETE', '/typefully/ignored/188312/4004', undefined, undefined, undefined, openTypefully);
     assert.equal(byId((await call('GET', '/typefully/sync', undefined, undefined, undefined, openTypefully)).body, '4004').state, 'review');
     assert.deepEqual(writes, [], 'sync, link and ignore never write to Typefully');
