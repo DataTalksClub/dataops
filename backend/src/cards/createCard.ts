@@ -6,7 +6,8 @@
  * created anywhere is instantiated from a Template and gets the same
  * validation, ownership rule, Template projection, and title parsing.
  */
-import { ensureCardQnaQuietly, ensureCourseQnaQuietly, isCourseType, isQnaEventType, resolveParentCourseCard } from '../qna/service';
+import { ensureCardQnaQuietly, ensureCourseQnaQuietly, isQnaEventType, resolveParentCourseCard } from '../qna/service';
+import { isCourseLaunchType } from '../templates/typeFamily';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { prepareGuestIntake } from '../events/guestIntakeCreate';
@@ -381,7 +382,7 @@ export async function createCardFromInput(
     // reuses the parent course room. Undated Cards get one once dated.
     let withQna = card;
     if (card.anchorDate) {
-      if (isCourseType(template.type)) {
+      if (isCourseLaunchType(template.type)) {
         withQna = await ensureCourseQnaQuietly(client, card);
       } else if (isQnaEventType(template.type)) {
         const parent = await resolveParentCourseCard(client, card).catch(() => null);

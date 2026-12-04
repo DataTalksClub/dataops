@@ -4,6 +4,7 @@ import { listCalendarHolds } from '../db/calendarHolds';
 import { listTemplates } from '../db/templates';
 import { listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
 import { liveBackReferences } from '../db/taskCardLinks';
+import { isCourseLaunchType, templateTypeFamily } from '../templates/typeFamily';
 import type { Card, Template } from '../types';
 import type { CalendarHold } from './holds';
 import { formatBerlinDate } from './ownerCalendarOverlay';
@@ -16,7 +17,7 @@ import { formatBerlinDate } from './ownerCalendarOverlay';
  */
 export type CalendarEntry = {
   id: string;
-  /** The event Card's Template type, or podcast-recording / podcast-release. */
+  /** The event Card's Template family, or podcast-recording / podcast-release. */
   kind: string;
   kindLabel: string;
   title: string;
@@ -41,7 +42,7 @@ export type CalendarEntry = {
  * held on the Card before an episode record is created); newsletter Cards show
  * through their issue.
  */
-export const EVENT_CARD_TYPES = new Set([
+const EVENT_CARD_TYPES = new Set([
   'webinar',
   'workshop',
   'course',
@@ -50,6 +51,10 @@ export const EVENT_CARD_TYPES = new Set([
   'office-hours',
   'oss',
 ]);
+
+export function isEventCardType(type: string): boolean {
+  return EVENT_CARD_TYPES.has(templateTypeFamily(type));
+}
 
 const withPeople = (title: string, people: string[]) =>
   [title, people.filter(Boolean).join(', ')].filter(Boolean).join(' · ');
@@ -62,7 +67,7 @@ export function cardCalendarEntry(card: Card, template: Template): CalendarEntry
     : undefined;
   return {
     id: `card:${card.id}`,
-    kind: isPodcast ? 'podcast-recording' : (template.type || 'event'),
+    kind: isPodcast ? 'podcast-recording' : templateTypeFamily(template.type || 'event'),
     kindLabel: isPodcast ? 'Podcast recording' : template.name,
     title: withPeople(card.title || template.name, card.people || []),
     date: String(card.anchorDate).slice(0, 10),
@@ -137,7 +142,7 @@ export function markCourseLaunchDuplicates(
     const course = cardsById.get(link.sourceCardId);
     if (!webinar || !course) continue;
     if (templateById.get(webinar.templateId)?.type !== 'webinar') continue;
-    if (templateById.get(course.templateId)?.type !== 'course') continue;
+    if (!isCourseLaunchType(templateById.get(course.templateId)?.type)) continue;
     if (!course.anchorDate || course.anchorDate.slice(0, 10) !== webinar.anchorDate?.slice(0, 10)) continue;
     duplicateTargets.set(`card:${course.id}`, `card:${webinar.id}`);
   }
@@ -176,7 +181,7 @@ export async function projectCalendarEntities(client: DynamoDBDocumentClient, fr
   for (const card of cards) {
     const template = templateById.get(card.templateId);
     if (!template || !card.anchorDate) continue;
-    const isEventCard = EVENT_CARD_TYPES.has(String(template.type));
+    const isEventCard = isEventCardType(template.type);
     const isUnlinkedPodcastCard =
       template.type === 'podcast' &&
       card.status === 'active' &&
@@ -193,8 +198,8 @@ export async function projectCalendarEntities(client: DynamoDBDocumentClient, fr
     .flatMap((target) => (target.linkedFrom || [])
       .filter((reference) => {
         const source = cardById.get(reference.cardId);
-        return templateById.get(source?.templateId || '')?.type === 'course'
-          && String(source?.anchorDate || '').slice(0, 10) === String(target.anchorDate).slice(0, 10);
+        return isCourseLaunchType(source && templateById.get(source.templateId)?.type)
+          && source?.anchorDate?.slice(0, 10) === String(target.anchorDate).slice(0, 10);
       })
       .map((reference) => ({ target, reference })));
   const liveLinks = (await Promise.all(linkRefs.map(async ({ target, reference }) => {

@@ -2,6 +2,9 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
+import { projectCalendarEntities } from '../src/calendar/entities';
+import { playbookIdFor } from '../src/promotion/model';
+import { buildPlan } from '../src/promotion/plan';
 import { getClient } from '../src/db/client';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { createTemplate } from '../src/db/templates';
@@ -312,5 +315,99 @@ describe('Course cohort shares one Q&A room across its streams', () => {
     const detailCard = detail.card ?? detail;
     assert.strictEqual(detailCard.sharedQna?.url, courseCard.qna.url, 'card detail exposes the shared parent room');
     assert.strictEqual(detailCard.sharedQnaCourseCardId, courseCard.id);
+  });
+
+  it('projects every course launch clone with the course playbook and shares its room with the linked launch', async () => {
+    const { createCardFromInput } = await import('../src/cards/createCard');
+    const types = [
+      'course-ai-dev-tools',
+      'course-ml-zoomcamp',
+      'course-de-zoomcamp',
+      'course-llm-zoomcamp',
+      'course-mlops-zoomcamp',
+      'course-sma-zoomcamp',
+      'course-production-ai-agents-generative-media',
+    ];
+    const anchorDate = '2031-02-10';
+    const window = { from: anchorDate, to: anchorDate, today: anchorDate };
+    const playbook = await req('PUT', '/api/promotion/playbooks/course-event', {
+      name: 'Course event',
+      steps: [{ key: 'announce', title: 'Announce', channel: 'telegram', offsetDays: -1 }],
+    });
+    assert.equal(playbook.statusCode, 201, playbook.body);
+    const cohorts = [];
+    for (const type of types) {
+      const template = await createTemplate(client, { name: type, type, taskDefinitions: course.taskDefinitions, countFields: course.countFields });
+      const response = await req('POST', '/api/cards', { templateId: template.id, title: 'Synthetic cohort', anchorDate });
+      assert.equal(response.statusCode, 201, response.body);
+      const card = payload(response).card;
+      assert.ok(card.qna?.roomId, type);
+      assert.equal(card.templateId, template.id);
+      assert.equal(playbookIdFor(type), 'course-event', type);
+      cohorts.push({ card, type });
+    }
+
+    const plan = await buildPlan(client, window);
+    for (const { card, type } of cohorts) {
+      const occasion = plan.occasions.find((entry) => entry.cardId === card.id);
+      assert.equal(occasion?.kind, 'course', type);
+      assert.equal(occasion?.kindLabel, type);
+      assert.equal(occasion?.playbook?.id, 'course-event', type);
+    }
+
+    const launches = [];
+    for (const { card, type } of cohorts) {
+      const launch = await createCardFromInput(
+        client,
+        { id: adminUserId, isAdmin: true, testBypass: false },
+        { templateId: webinar.id, title: 'Synthetic launch stream' },
+        { provisionalAnchorDate: anchorDate },
+      );
+      assert.ok(launch.ok);
+      await linkChildToCourseTask(card.id, 'launch-stream', launch.card.id);
+      const response = await req('PUT', `/api/cards/${launch.card.id}`, {
+        anchorDate, expectedVersion: (await getCardConsistent(client, launch.card.id))!.version,
+      });
+      assert.equal(response.statusCode, 200, response.body);
+      const detail = payload(await req('GET', `/api/cards/${launch.card.id}`)).card;
+      assert.equal(detail.qna, undefined, type);
+      assert.equal(detail.sharedQna?.roomId, card.qna.roomId, type);
+      assert.equal(detail.sharedQnaCourseCardId, card.id, type);
+      launches.push({ card, launch: launch.card });
+    }
+
+    const entries = await projectCalendarEntities(client, anchorDate, anchorDate);
+    const linkedPlan = await buildPlan(client, window);
+    for (const { card, launch } of launches) {
+      const cohortEntry = entries.find((entry) => entry.entity.id === card.id);
+      const launchEntry = entries.find((entry) => entry.entity.id === launch.id);
+      assert.equal(cohortEntry?.kind, 'course');
+      assert.equal(launchEntry?.kind, 'webinar');
+      assert.equal(cohortEntry?.displayDuplicateOf, launchEntry.id);
+      assert.ok(linkedPlan.occasions.some((entry) => entry.cardId === launch.id));
+      assert.ok(!linkedPlan.occasions.some((entry) => entry.cardId === card.id));
+    }
+  });
+
+  it('keeps course milestones outside calendar and shared Q&A launch scope', async () => {
+    const anchorDate = '2031-02-11';
+    const milestones = [
+      ['course-project-start', 'general-event'],
+      ['course-deadline', 'course-event'],
+      ['course-module-start', 'course-event'],
+      ['course-retrospective', 'general-event'],
+    ];
+    for (const [type, playbook] of milestones) {
+      const template = await createTemplate(client, { name: type, type, taskDefinitions: [] });
+      const response = await req('POST', '/api/cards', { templateId: template.id, title: 'Synthetic milestone', anchorDate });
+      assert.equal(response.statusCode, 201, response.body);
+      const card = payload(response).card;
+      assert.equal(card.qna, undefined, type);
+      const qnaResponse = await req('POST', `/api/cards/${card.id}/qna`);
+      assert.equal(qnaResponse.statusCode, 422, type);
+      assert.equal(payload(qnaResponse).code, 'qna_not_event_card', type);
+      assert.equal(playbookIdFor(type), playbook, type);
+    }
+    assert.deepEqual(await projectCalendarEntities(client, anchorDate, anchorDate), []);
   });
 });

@@ -3,14 +3,12 @@ import { getCard, updateCardAdditive } from '../db/cards';
 import { getTask } from '../db/tasks';
 import { getTemplate } from '../db/templates';
 import { parseRepeatInstanceRef } from '../templates/repeatedTasks';
+import { isCourseLaunchType } from '../templates/typeFamily';
 import type { Card, CardQna, CardQnaQuestion } from '../types';
 import { createQnaClient, type QnaClient } from './client';
 
 /** Event formats that get an audience Q&A room (sponsorship is only a flag). */
 export const QNA_EVENT_TYPES = ['podcast', 'webinar', 'workshop', 'office-hours'] as const;
-
-/** Template type of a course cohort Card: it holds one Q&A room shared by all its streams. */
-export const QNA_COURSE_TYPE = 'course';
 
 /**
  * Course `link_card` task refs that are carried out by a course-stream event
@@ -38,14 +36,10 @@ export function isQnaEventType(type: string | null | undefined): boolean {
   return (QNA_EVENT_TYPES as readonly string[]).includes(String(type || '').toLowerCase());
 }
 
-export function isCourseType(type: string | null | undefined): boolean {
-  return String(type || '').toLowerCase() === QNA_COURSE_TYPE;
-}
-
 /** Cards that may hold a Q&A room: event formats plus the course cohort itself. */
 export async function cardHasQnaCardType(db: DynamoDBDocumentClient, card: Card): Promise<boolean> {
   const template = await getTemplate(db, card.templateId);
-  return isQnaEventType(template?.type) || isCourseType(template?.type);
+  return isQnaEventType(template?.type) || isCourseLaunchType(template?.type);
 }
 
 function slugFor(card: Card): string {
@@ -151,7 +145,7 @@ export async function resolveParentCourseCard(db: DynamoDBDocumentClient, card: 
       const base = parseRepeatInstanceRef(task.templateTaskRef)?.refId ?? task.templateTaskRef;
       if (!(COURSE_STREAM_TASK_REFS as readonly string[]).includes(String(base || ''))) continue;
       const template = await getTemplate(db, parent.templateId);
-      if (!isCourseType(template?.type)) continue;
+      if (!isCourseLaunchType(template?.type)) continue;
       return parent;
     } catch {
       continue;
@@ -164,7 +158,7 @@ export async function resolveParentCourseCard(db: DynamoDBDocumentClient, card: 
     const parent = await getCard(db, parentId);
     if (!parent) return null;
     const template = await getTemplate(db, parent.templateId);
-    if (!isCourseType(template?.type)) return null;
+    if (!isCourseLaunchType(template?.type)) return null;
     return parent;
   } catch {
     return null;
@@ -191,7 +185,7 @@ export async function resolveSharedCourseQna(
 /** Create the Card's Q&A room once; the room's idempotency key is the Card id, so retries return the same room. */
 export async function ensureCardQna(db: DynamoDBDocumentClient, card: Card): Promise<Card> {
   const template = await getTemplate(db, card.templateId);
-  if (isCourseType(template?.type)) return ensureCourseQna(db, card);
+  if (isCourseLaunchType(template?.type)) return ensureCourseQna(db, card);
   if (isQnaEventType(template?.type)) {
     const parent = await resolveParentCourseCard(db, card).catch(() => null);
     if (parent) {
@@ -229,7 +223,7 @@ export async function ensureCardQnaQuietly(db: DynamoDBDocumentClient, card: Car
 export async function ensureCardQnaForDatedEvent(db: DynamoDBDocumentClient, card: Card): Promise<Card> {
   if (!card.anchorDate || card.status === 'archived' || card.stage === 'done') return card;
   const template = await getTemplate(db, card.templateId);
-  if (isCourseType(template?.type)) {
+  if (isCourseLaunchType(template?.type)) {
     if (card.qna) return card;
     return ensureCourseQnaQuietly(db, card);
   }
@@ -248,7 +242,7 @@ export async function ensureCardQnaForDatedEvent(db: DynamoDBDocumentClient, car
 /** Close the room and keep every audience question on the Card. Idempotent: a saved Card is returned unchanged. */
 export async function closeCardQna(db: DynamoDBDocumentClient, card: Card): Promise<Card> {
   const template = await getTemplate(db, card.templateId);
-  if (!isCourseType(template?.type)) {
+  if (!isCourseLaunchType(template?.type)) {
     const parent = await resolveParentCourseCard(db, card).catch(() => null);
     if (parent) {
       // A child close never closes the shared course room. Preserve the
@@ -359,7 +353,7 @@ export async function backfillCardQna(db: DynamoDBDocumentClient, cards: Card[])
       continue;
     }
     const template = await getTemplate(db, card.templateId);
-    if (!isQnaEventType(template?.type) && !isCourseType(template?.type)) {
+    if (!isQnaEventType(template?.type) && !isCourseLaunchType(template?.type)) {
       result.skipped += 1;
       continue;
     }
@@ -377,7 +371,7 @@ export async function backfillCardQna(db: DynamoDBDocumentClient, cards: Card[])
       }
     }
     try {
-      if (isCourseType(template?.type)) await ensureCourseQna(db, card);
+      if (isCourseLaunchType(template?.type)) await ensureCourseQna(db, card);
       else await ensureCardQna(db, card);
       result.created.push(card.id);
     } catch (error) {

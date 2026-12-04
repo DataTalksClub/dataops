@@ -8,6 +8,7 @@
  * them, or by `standalone:<uuid>` for launches without a Card.
  */
 
+import { templateTypeFamily } from '../templates/typeFamily';
 import { createHash } from 'node:crypto';
 
 export const PROMO_CHANNELS = [
@@ -1212,7 +1213,7 @@ export const STEP_MATCH_DAYS = 3;
 export function playbookIdFor(kind: string, explicit?: string): string | null {
   if (explicit) return explicit;
   if (kind.startsWith('newsletter')) return null;
-  return COURSE_PLAYBOOK_KINDS.has(kind) ? COURSE_PLAYBOOK_ID : GENERAL_PLAYBOOK_ID;
+  return COURSE_PLAYBOOK_KINDS.has(templateTypeFamily(kind)) ? COURSE_PLAYBOOK_ID : GENERAL_PLAYBOOK_ID;
 }
 
 /** X, LinkedIn and the combined set of one account count as the same channel. */

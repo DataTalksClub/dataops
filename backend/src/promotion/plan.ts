@@ -11,6 +11,7 @@ import { projectCalendarEntities } from '../calendar/entities';
 import { getCard, listAllCards } from '../db/cards';
 import { getPodcastEpisode, listPodcastEpisodes } from '../db/podcastEpisodes';
 import { listTemplates } from '../db/templates';
+import { templateTypeFamily } from '../templates/typeFamily';
 import type { Card } from '../types';
 import {
   PROMO_CHANNELS,
@@ -137,7 +138,7 @@ async function locateOccasions(client: DynamoDBDocumentClient, from: string, to:
 
 function fromCard(card: Card, type: string, typeName: string): Located {
   return {
-    kind: type,
+    kind: templateTypeFamily(type),
     kindLabel: typeName,
     title: card.title || typeName,
     date: card.anchorDate ? String(card.anchorDate).slice(0, 10) : null,

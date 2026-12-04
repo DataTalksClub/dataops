@@ -107,6 +107,30 @@ describe("templates write commands", () => {
     dir = mkdtempSync(path.join(tmpdir(), "dataops-templates-"));
   });
 
+  test("updates the exact course clone type with its own cutoff and revision", async () => {
+    const cutoff = { refId: "registration-cutoff", description: "Close registration" };
+    const base = { ...template, type: "course", name: "Course", taskDefinitions: [{ ...cutoff, offsetDays: 0 }] };
+    const ml = { ...base, id: "tpl-ml", type: "course-ml-zoomcamp", name: "ML", revision: "rev-ml", taskDefinitions: [{ ...cutoff, offsetDays: -3 }] };
+    const de = { ...base, id: "tpl-de", type: "course-de-zoomcamp", name: "DE", revision: "rev-de", taskDefinitions: [{ ...cutoff, offsetDays: -7 }] };
+    const calls = fakePortal({
+      "GET /api/templates": { templates: [base, ml, de] },
+      "PUT /api/templates/tpl-ml": { template: { ...ml, version: 4 } },
+    });
+    assert.equal(await run(["templates", "update", ml.type, "--task", cutoff.refId, "--offset-days", "-5"], captureIo()), 0);
+    const writes = calls.filter((entry) => entry.method === "PUT");
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].body, {
+      expectedVersion: 3,
+      revision: ml.revision,
+      definition: {
+        type: ml.type,
+        name: ml.name,
+        triggerType: ml.triggerType,
+        taskDefinitions: [{ ...cutoff, offsetDays: -5 }],
+      },
+    });
+  });
+
   test("create posts a YAML file and prints the new id", async () => {
     const file = path.join(dir, "def.yaml");
     writeFileSync(file, "name: Fresh\ntype: fresh-type\ntrigger:\n  mode: manual\ntasks:\n  - id: a\n    name: A\n    schedule:\n      offset_days: 0\n");

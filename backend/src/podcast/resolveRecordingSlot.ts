@@ -8,7 +8,7 @@ import { listCalendarHolds } from '../db/calendarHolds';
 import { listAllCards } from '../db/cards';
 import { listTemplates } from '../db/templates';
 import { listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
-import { EVENT_CARD_TYPES } from '../calendar/entities';
+import { isEventCardType } from '../calendar/entities';
 import { berlinToday, ownerCalendarOverlay } from '../calendar/ownerCalendarOverlay';
 import {
   addDays,
@@ -25,7 +25,7 @@ export async function eventCardAnchorDates(client: DynamoDBDocumentClient): Prom
   const dates: string[] = [];
   for (const card of cards) {
     const template = templateById.get(card.templateId);
-    if (!template || !EVENT_CARD_TYPES.has(String(template.type)) || !card.anchorDate) continue;
+    if (!template || !isEventCardType(template.type) || !card.anchorDate) continue;
     dates.push(String(card.anchorDate).slice(0, 10));
   }
   return dates;
