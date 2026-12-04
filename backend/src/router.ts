@@ -75,6 +75,7 @@ import { handleSponsorDocRoutes, isAnonymousSponsorDocRequest, redirectLegacySpo
 import { handleClientErrorRoute, isClientErrorReport } from './routes/clientErrors';
 import { handleViewTelemetryRoute, VIEW_TELEMETRY_PATH } from './routes/usageTelemetry';
 import { handleEmailTemplateRoutes } from './routes/emailTemplates';
+import { handleEmailQueueRoutes } from './routes/emailQueue';
 import { handleApiTokenRoutes } from './routes/apiTokens';
 import { handleSponsorContractRoutes, isAnonymousSponsorContractRequest } from './routes/sponsorContracts';
 import { getDocument } from './db/documents';
@@ -511,6 +512,12 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     if (reqPath.startsWith('/api/email-templates')) {
       const result = await handleEmailTemplateRoutes(reqPath, method, event, client);
       if (result) return result;
+    }
+
+    // Email outbox: approved, paced outbound mail (`/api/email-queue`).
+    if (reqPath === '/api/email-queue' || reqPath.startsWith('/api/email-queue/')) {
+      const outbox = await handleEmailQueueRoutes(reqPath, method, event, client);
+      if (outbox) return outbox;
     }
 
     if (isClientErrorReport(method, reqPath)) return handleClientErrorRoute(event);
