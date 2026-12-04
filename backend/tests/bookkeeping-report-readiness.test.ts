@@ -37,7 +37,7 @@ describe("portal package payment readiness", () => {
   }, client);
   const payment = async (month: string, suffix: string) => (await putBookkeepingItem(client, "bookkeeping", {
     id: `invented-payment-${suffix}`, transactionDate: `${month}-06`, paidDate: `${month}-06`,
-    counterparty: `Invented Vendor ${suffix}`, description: "Invented service", amount: "31.00", currency: "EUR", entryType: "expense",
+    counterparty: `Invented Vendor ${suffix}`, description: "Invented service", amount: "31.00", currency: "EUR", entryType: "expense", category: "Consulting",
   })).item;
   async function confirmPayment(transactionId: string, month: string) {
     const document = (await putBookkeepingItem(client, "document", {

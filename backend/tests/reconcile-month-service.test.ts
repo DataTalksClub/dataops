@@ -48,16 +48,13 @@ describe('reconciliation ledger projection', () => {
     await putBookkeepingItem(client, 'bookkeeping', {
       id: 'synthetic-unconverted-package-row', transactionDate: `${period}-08`, paidDate: `${period}-08`,
       counterparty: 'Synthetic USD Vendor', description: 'Unconverted service', amount: '12.00',
-      currency: 'USD', entryType: 'expense',
+      currency: 'USD', entryType: 'expense', category: 'Consulting',
     });
     await verifiedPayment("synthetic-unconverted-package-row", period);
-    const packageResult = await monthPackage(client, period, { draft: true });
-    assert.equal(packageResult.blockers.length, 1);
-    assert.deepEqual(packageResult.blockers[0], {
-      rowId: 'synthetic-unconverted-package-row',
-      reference: 'USD',
-      reason: 'foreign-currency transaction has no booked EUR value; convert it before preparing the package',
-    });
+    await assert.rejects(() => monthPackage(client, period, { draft: true }), (error: unknown) =>
+      error instanceof MonthGateError && error.blockers.length === 1
+      && error.blockers[0].rowId === 'synthetic-unconverted-package-row'
+      && /no valid booked EUR value/.test(String(error.blockers[0].reason)));
   });
 
   it('keeps accountant API and package CSV aligned for normalized EUR and blocks unconverted foreign currency', async () => {
@@ -66,17 +63,17 @@ describe('reconciliation ledger projection', () => {
       {
         id: 'synthetic-package-missing-currency-eur', transactionDate: `${period}-08`, paidDate: `${period}-08`,
         counterparty: 'Synthetic Missing Currency Vendor', description: 'Missing currency service', amount: '10.00',
-        entryType: 'expense',
+        entryType: 'expense', category: 'Consulting',
       },
       {
         id: 'synthetic-package-lowercase-currency-eur', transactionDate: `${period}-09`, paidDate: `${period}-09`,
         counterparty: 'Synthetic Lowercase Currency Vendor', description: 'Lowercase currency service', amount: '20.00',
-        amountEur: '19.00', currency: 'eur', entryType: 'expense',
+        amountEur: '19.00', currency: 'eur', entryType: 'expense', category: 'Consulting',
       },
       {
         id: 'synthetic-package-padded-currency-eur', transactionDate: `${period}-10`, paidDate: `${period}-10`,
         counterparty: 'Synthetic Padded Currency Vendor', description: 'Padded currency service', amount: '30.00',
-        amountEur: '29.00', currency: ' EUR ', entryType: 'expense',
+        amountEur: '29.00', currency: ' EUR ', entryType: 'expense', category: 'Consulting',
       },
     ];
     for (const row of normalizedEuroRows) { await putBookkeepingItem(client, 'bookkeeping', row); await verifiedPayment(row.id, period); }
@@ -100,10 +97,11 @@ describe('reconciliation ledger projection', () => {
     const unconverted = await putBookkeepingItem(client, 'bookkeeping', {
       id: 'synthetic-package-unconverted-usd', transactionDate: `${period}-11`, paidDate: `${period}-11`,
       counterparty: 'Synthetic Unconverted USD Vendor', description: 'Unconverted foreign service', amount: '12.00',
-      currency: 'USD', entryType: 'expense',
+      currency: 'USD', amountEur: 'NaN', entryType: 'expense', category: 'Consulting',
     });
     await verifiedPayment(String(unconverted.item.id), period);
-    const blockedPackage = await monthPackage(client, period, { draft: true });
+    await assert.rejects(() => monthPackage(client, period, { draft: true }), (error: unknown) =>
+      error instanceof MonthGateError && error.blockers.length === 1 && error.blockers[0].rowId === unconverted.item.id);
     const blockedAccountant = await handleBookkeepingAccountantReportRoutes(
       '/api/bookkeeping/reports/accountant', 'GET',
       { httpMethod: 'GET', path: '/api/bookkeeping/reports/accountant', headers: {}, queryStringParameters: { period: period, format: 'csv' } } as any,
@@ -111,7 +109,6 @@ describe('reconciliation ledger projection', () => {
     );
     assert.equal(blockedAccountant?.statusCode, 409);
     assert.deepEqual(JSON.parse(blockedAccountant!.body).unconvertedTransactionIds, [unconverted.item.id]);
-    assert.deepEqual(blockedPackage.blockers.map((blocker) => blocker.rowId), [unconverted.item.id]);
   });
 
   it('projects a confirmed invoice intake artifact and blocks unresolved expected files in the package', async () => {
@@ -143,7 +140,7 @@ describe('reconciliation ledger projection', () => {
       });
       const ledger = (await putBookkeepingItem(client, 'bookkeeping', {
         id: 'synthetic-invoice-ledger', transactionDate: '2026-11-02', paidDate: '2026-11-03',
-        counterparty: 'Synthetic Vendor', amount: '24.00', currency: 'EUR', entryType: 'expense',
+        counterparty: 'Synthetic Vendor', amount: '24.00', currency: 'EUR', entryType: 'expense', category: 'Consulting',
         invoiceNumber: 'SYN-24', invoiceId, documentArtifactId: artifactId, sourceType: 'invoice',
       })).item;
       const attachedCopy = (await putBookkeepingItem(client, 'document', {
@@ -592,6 +589,94 @@ describe('reconciliation ledger projection', () => {
       return true;
     });
   }
+
+  it('reports a verified cross-month bank payment once by its booking date, including its EUR settlement and document', async () => {
+    const paidPeriod = '2036-07';
+    const transaction = (await putBookkeepingItem(client, 'bookkeeping', {
+      id: 'invented-boundary-booking', transactionDate: '2036-06-30', paidDate: '2036-06-30',
+      counterparty: 'Invented Boundary Vendor', amount: '11.00', currency: 'USD', entryType: 'expense', category: 'Consulting',
+    })).item;
+    const invoice = (await putBookkeepingItem(client, 'document', {
+      id: 'invented-boundary-invoice', documentType: 'invoice', status: 'active', originalFilename: 'boundary.pdf',
+    })).item;
+    await createDocumentLink(client, { documentId: invoice.id, transactionId: transaction.id, coverageType: 'evidence' });
+    await saveStatement(client, { accountId: 'finom', period: paidPeriod, filename: 'invented-july-statement.pdf', rows: [
+      { date: '2036-07-01', amount: '-9.73', currency: 'EUR', counterparty: 'Invented Boundary Vendor' },
+    ] });
+    const bank = (await buildMonth(client, paidPeriod)).rows.find((row) => row.bank?.counterparty === transaction.counterparty)?.bank;
+    assert.ok(bank);
+    await pairRows(client, paidPeriod, 'invented-operator', bank.key, transaction.id);
+    const report = (period: string) => handleBookkeepingAccountantReportRoutes('/api/bookkeeping/reports/accountant', 'GET', {
+      httpMethod: 'GET', path: '/api/bookkeeping/reports/accountant', headers: {}, queryStringParameters: { period, format: 'csv' },
+    } as any, client);
+    const first = await report('2036-06');
+    const second = await report(paidPeriod);
+    assert.equal(first?.statusCode, 200, first?.body);
+    assert.equal(second?.statusCode, 200, second?.body);
+    assert.equal(JSON.parse(first!.body).count, 0);
+    const { content, count } = JSON.parse(second!.body);
+    assert.equal(count, 1);
+    assert.match(content, /"2036-07-01","Invented Boundary Vendor","","-9\.73"/);
+    const pack = await monthPackage(client, paidPeriod, { draft: true });
+    assert.equal(pack.csv, content);
+    assert.ok(pack.entries.some((entry) => entry.documentId === invoice.id && entry.path.includes('2036-07-01_')));
+    assert.equal((await getBookkeepingItem(client, 'bookkeeping', transaction.id))?.paidDate, '2036-06-30');
+  });
+
+  it('reports a processor payment on its evidenced date and recognizes its later bank funding without another expense', async () => {
+    const processed = '2036-08';
+    const funding = '2036-09';
+    const transaction = (await putBookkeepingItem(client, 'bookkeeping', {
+      id: 'invented-processor-boundary', transactionDate: '2036-08-31', paidDate: '2036-08-31',
+      counterparty: 'Invented Processor Vendor', amount: '11.00', amountEur: '9.73', currency: 'USD', entryType: 'expense', category: 'Consulting',
+    })).item;
+    const invoice = (await putBookkeepingItem(client, 'document', {
+      id: 'invented-processor-invoice', documentType: 'invoice', status: 'active', originalFilename: 'processor-invoice.pdf',
+    })).item;
+    const proof = (await putBookkeepingItem(client, 'document', {
+      id: 'invented-processor-payment-file', documentType: 'other-evidence', status: 'active', originalFilename: 'processor-payment.pdf',
+    })).item;
+    await createDocumentLink(client, { documentId: invoice.id, transactionId: transaction.id, coverageType: 'evidence' });
+    await attachProof(client, processed, 'invented-operator', transaction.id, proof.id);
+    await saveStatement(client, { accountId: 'finom', period: funding, filename: 'invented-september-statement.pdf', rows: [
+      { date: '2036-09-01', amount: '-9.73', currency: 'EUR', counterparty: 'Invented Processor Vendor' },
+    ] });
+    const bank = (await buildMonth(client, funding)).rows.find((row) => row.bank?.counterparty === transaction.counterparty)?.bank;
+    assert.ok(bank);
+    await assertBothExportsBlocked(funding, /record the verified processor payment and funding movement/);
+    await assert.rejects(() => attachProof(client, funding, 'invented-operator', transaction.id, proof.id, {
+      processedOn: '2036-08-31', fundingBankKey: bank.key, reference: 'invented-reference',
+    }), /valid processor payment date/);
+    await attachProof(client, processed, 'invented-operator', transaction.id, proof.id, {
+      processedOn: '2036-08-31', fundingBankKey: bank.key, reference: 'invented-reference',
+    });
+    const funded = (await buildMonth(client, funding)).rows.find((row) => row.bank?.key === bank.key);
+    assert.equal(funded?.processorFunding, true);
+    assert.equal(funded?.ledger?.date, '2036-08-31');
+    const august = await monthPackage(client, processed, { draft: true });
+    const september = await monthPackage(client, funding, { draft: true });
+    assert.match(august.csv, /"2036-08-31","Invented Processor Vendor","","-9\.73"/);
+    assert.ok(august.entries.some((entry) => entry.documentId === proof.id && entry.kind === 'proof'));
+    assert.doesNotMatch(september.csv, /Invented Processor Vendor/);
+    assert.ok(!september.entries.some((entry) => entry.documentId === invoice.id));
+    assert.equal((await getBookkeepingItem(client, 'bookkeeping', transaction.id))?.paidDate, '2036-08-31');
+  });
+
+  it('blocks ZIP generation for an unclassified expense or an unexplained excluded item', async () => {
+    const period = '2036-11';
+    const vendor = (await putBookkeepingItem(client, 'bookkeeping', {
+      id: 'invented-uncategorized', paidDate: '2036-11-02', counterparty: 'Invented Unclassified Expense',
+      amount: '17.00', currency: 'EUR', entryType: 'expense',
+    })).item;
+    await verifiedPayment(vendor.id, period);
+    const tax = (await putBookkeepingItem(client, 'bookkeeping', {
+      id: 'invented-unexplained-tax', transactionDate: '2036-11-03', counterparty: 'Invented Tax Office',
+      amount: '12.00', currency: 'EUR', entryType: 'expense', category: 'Taxes',
+    })).item;
+    await assert.rejects(() => monthPackage(client, period, { draft: true }), (error: unknown) =>
+      error instanceof MonthGateError && error.blockers.some((row) => row.rowId === vendor.id && /Missing expense category/.test(String(row.reason)))
+      && error.blockers.some((row) => row.rowId === `ledger:${tax.id}` && /no bank transaction/i.test(String(row.reason))));
+  });
 
   it('blocks a matched bank-only fee omitted from the cash ledger and report', async () => {
     const period = '2033-02';

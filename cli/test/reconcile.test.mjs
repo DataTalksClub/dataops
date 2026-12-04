@@ -638,6 +638,32 @@ test("close shows the blocking rows when the portal refuses", async () => {
   });
 });
 
+test("attach-proof sends the processor date, its reference, and the linked funding movement together", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "dataops-processor-test-"));
+  const path = join(directory, "processor-payment.pdf");
+  await writeFile(path, "%PDF-1.4 synthetic proof");
+  try {
+    await withFakePortal([
+      ["/documents/prepare", { outcome: "existing", document: { id: "proof-doc" } }],
+      ["/reconcile/months/2026-10/proof", (request) => {
+        assert.deepEqual(JSON.parse(request.options.body), {
+          transactionId: "ledger-vendor", documentId: "proof-doc", processedOn: "2026-10-31",
+          fundingBankKey: "funding-row", processorReference: "payment-123",
+        });
+        return { month: { period: "2026-10" } };
+      }],
+    ], async (calls) => {
+      const base = { ...args, _: ["ledger-vendor", path], period: "2026-10", json: true };
+      await assert.rejects(() => commands["attach-proof"]({ ...base, "processed-on": "2026-10-31" }, {}), /together/);
+      assert.equal(calls.length, 0);
+      await commands["attach-proof"]({ ...base, "processed-on": "2026-10-31", "funding-bank-key": "funding-row",
+        "processor-reference": "payment-123" }, {});
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("package writes the month folder layout from the manifest and never sends anything", async () => {
   const directory = await mkdtemp(join(tmpdir(), "dataops-reconcile-test-"));
   const stalePath = join(directory, "2026-10/expenses/2030-01_stale-unpaid-invoice.pdf");

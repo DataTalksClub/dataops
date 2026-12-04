@@ -54,12 +54,34 @@ function accountantCurrency(entry: AccountantReportEntry) {
   return String(entry.currency || "EUR").trim().toUpperCase();
 }
 
+export function isBookedEurAmount(value: unknown) {
+  const amount = String(value ?? "").trim();
+  return /^[+-]?\d+(?:\.\d+)?$/.test(amount) && Number.isFinite(Number(amount));
+}
+
 /** Rows that cannot be represented in the EUR-only accountant report. */
 export function unconvertedAccountantReportRows(entries: AccountantReportEntry[]) {
   return entries.filter((entry) =>
     accountantCurrency(entry) !== "EUR" &&
-    !String(entry.amountEur ?? "").trim(),
+    !isBookedEurAmount(entry.amountEur),
   );
+}
+
+/** Income is classified by direction; a reportable expense needs its expense category. */
+export function accountantArchiveClassificationGaps(entries: AccountantReportEntry[], feeIds: ReadonlySet<string>) {
+  return entries.flatMap((entry) => {
+    const type = String(entry.entryType ?? "").trim().toLowerCase();
+    const missing = type !== "income" && type !== "expense" ? "income or expense direction"
+      : type === "expense" && !String(entry.category ?? "").trim() && !feeIds.has(String(entry.id))
+        ? "expense category" : null;
+    return missing ? [{
+      rowId: String(entry.id || ""),
+      date: accountantCashDate(entry),
+      counterparty: String(entry.counterparty ?? ""),
+      ...(entry.allocationDocumentId ? { documentId: String(entry.allocationDocumentId) } : {}),
+      reason: `Missing ${missing}; classify the transaction before building the ZIP`,
+    }] : [];
+  });
 }
 
 /**
@@ -91,9 +113,11 @@ function csvCell(value: unknown) {
 
 function values(entry: AccountantReportEntry) {
   const dir = direction(entry);
-  const sign = dir === "expense" ? "-" : "";
   const eurValue = accountantCurrency(entry) === "EUR" ? entry.amount : entry.amountEur ?? "";
-  const priceEur = eurValue !== "" && eurValue != null ? `${sign}${eurValue}` : "";
+  const magnitude = String(eurValue ?? "").trim().replace(/^[+-]/, "");
+  const refund = String(entry.subtype || "") === "Refund" || String(entry.sourceKey || "").startsWith("credit-note:");
+  const sign = dir === "expense" && !refund && Number(magnitude) !== 0 ? "-" : "";
+  const priceEur = magnitude ? `${sign}${magnitude}` : "";
   return [
     accountantCashDate(entry),
     entry.counterparty || "",

@@ -64,6 +64,7 @@ Usage
       Pair or unpair by hand; logged on the month. Unmatching an automatic
       pair keeps it from coming back.
   dataops reconcile attach-proof <ledger-id> <file> --period YYYY-MM [--account paypal]
+      [--processed-on YYYY-MM-DD --funding-bank-key BANK-KEY --processor-reference REFERENCE]
       A separate PDF payment proof for one ledger row the bank statements do
       not show (personal card, PayPal, other bank).
   dataops reconcile attach-doc <row> <file.pdf> --period YYYY-MM [--category C]
@@ -365,10 +366,14 @@ function rowLine(row) {
   const ledger = row.ledger ? `ledger ${row.ledger.id.slice(0, 12)} ${row.ledger.date} ${row.ledger.amount} ${row.ledger.currency}${row.ledger.category ? ` [${row.ledger.category}]` : ""}` : "no ledger row";
   const docs = row.documents.length ? `docs ${row.documents.map((doc) => doc.id.slice(0, 12)).join(",")}` : "no invoice";
   const proof = row.paymentProof ? ` proof ${row.paymentProof.documentId.slice(0, 12)}` : "";
+  const processor = row.paymentProof?.processorSettlement;
   const exception = row.exception ? ` exception ${row.exception.kind}${row.exception.satisfied ? "" : " (proof missing)"}` : "";
   return [
     `${row.date}  ${row.status.padEnd(21)} ${row.amount} ${row.currency}  ${row.counterparty}${row.description && row.description !== row.counterparty ? ` — ${row.description}` : ""}`,
     `    row ${row.id}  ${bank} | ${ledger} | ${docs}${proof}${exception}${row.pairBasis ? ` | ${row.pairBasis}/${row.confidence}` : ""}`,
+    ...(processor ? [row.processorFunding
+      ? `    funding movement for processor payment dated ${processor.processedOn}`
+      : `    processor payment dated ${processor.processedOn}; funding bank row ${processor.fundingBankKey}`] : []),
     ...(row.missing ? [`    missing: ${row.missing}`] : []),
     ...(row.candidates?.length ? [`    candidates: ${row.candidates.map((candidate) => candidate.transactionId || candidate.bankKey).join(", ")}`] : []),
   ];
@@ -483,12 +488,22 @@ export async function attachProof(args, io) {
   const transactionId = positional(args, 0, usage), file = positional(args, 1, usage);
   const period = periodOr(args);
   const api = apiFor(args);
+  const processedOn = optionalString(args, "processed-on");
+  const fundingBankKey = optionalString(args, "funding-bank-key");
+  const processorReference = optionalString(args, "processor-reference");
+  const hasProcessorPayment = Boolean(processedOn || fundingBankKey || processorReference);
+  if (hasProcessorPayment && !(processedOn && fundingBankKey && processorReference)) {
+    throw new UsageError("Pass --processed-on, --funding-bank-key and --processor-reference together");
+  }
   const isPdf = contentTypeFor(file) === "application/pdf";
   const account = optionalString(args, "account") || "other";
   const stored = await storeDocument(api, file, isPdf
     ? { documentType: "other-evidence", sourceRef: `reconcile-proof:${period}` }
     : { documentType: "private-account-statement", accountId: account, statementMonth: period, sourceRef: `reconcile-proof:${account}:${period}` });
-  const result = await api.post(`/api/reconcile/months/${period}/proof`, { transactionId, documentId: stored.documentId });
+  const result = await api.post(`/api/reconcile/months/${period}/proof`, {
+    transactionId, documentId: stored.documentId,
+    ...(hasProcessorPayment ? { processedOn, fundingBankKey, processorReference } : {}),
+  });
   if (!args.json) io.print(`${stored.reused ? "Reused" : "Stored"} proof ${stored.documentId}; ledger row ${transactionId} now has its payment proof.`);
   return { ...result, documentId: stored.documentId };
 }

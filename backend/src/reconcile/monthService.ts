@@ -31,6 +31,7 @@ import {
   EXCEPTION_KINDS,
   EXCEPTION_POLICIES,
   exceptionDigest,
+  isVerifiedBankMatch,
   pairAll,
   withInvoiceCandidates,
   type BankTx,
@@ -42,6 +43,7 @@ import {
   type MonthRow,
   type MonthTable,
   type PendingEmailInvoice,
+  type ProcessorSettlement,
   type ReceivedInvoiceDocumentCandidate,
   type ReconcileTolerances,
 } from "./month";
@@ -53,11 +55,15 @@ import type { Invoice } from "../invoices/model";
 import { isInvoiceIntakeRoute } from "../invoices/intakeRoute";
 import { getArtifact } from "../db/artifacts";
 import { normalizedAutoMatchVendor } from "../bookkeepingAutoMatch";
+import { readTransactionAllocations } from "../bookkeepingAllocations";
 import {
+  accountantArchiveClassificationGaps,
   accountantCashDate,
   accountantReportDescription,
+  accountantReportRowsForPeriod,
   formatAccountantCsv,
-  selectAccountantReportRows,
+  isAccountantReportRowIncluded,
+  isBookedEurAmount,
   unconvertedAccountantReportRows,
 } from "../finance/accountantReport";
 
@@ -637,46 +643,113 @@ export async function buildMonth(client: DynamoDBDocumentClient, period: string)
   return (await buildMonths(client, [period]))[0];
 }
 
-/** The export gate uses the cash-period lens, including invoice-only candidates. */
-export async function assertAccountantPaymentReady(
-  client: DynamoDBDocumentClient, lens: string,
+function accountantExcluded(row: MonthRow) {
+  return row.tax || Boolean(row.exception?.satisfied && ["internal_transfer", "owner_withdrawal"].includes(row.exception.kind))
+    || Boolean(row.ledger && !isAccountantReportRowIncluded({ ...row.ledger, entryType: Number(row.amount) < 0 ? "expense" : "income" }));
+}
+
+async function unavailableReportEvidence(client: DynamoDBDocumentClient, row: MonthRow, bookedIds: Set<string>) {
+  const unavailable: string[] = [];
+  if (row.paymentProof && (await getRawDocument(client, row.paymentProof.documentId))?.status !== "active") unavailable.push("required payment proof is missing or inactive");
+  if (row.processorFunding) return unavailable;
+  for (const document of row.documents) {
+    const raw = await getRawDocument(client, document.id);
+    if (raw?.status !== "active" && !(await confirmedInvoiceSource(client, document))) unavailable.push(`required invoice/receipt ${document.id} is missing or inactive`);
+  }
+  if (!row.ledger || !bookedIds.has(row.ledger.id)) unavailable.push("verified payment must be booked in the ledger before export");
+  return unavailable;
+}
+
+/** Reconciliation and the report share the same source and verified cash-period assignment. */
+export async function prepareAccountantReport(
+  client: DynamoDBDocumentClient, period: string,
   transactions?: Awaited<ReturnType<typeof listTransactions>>,
-): Promise<Set<string>> {
-  if (!MONTH.test(lens)) throw badRequest("Select a report month: reportPeriod must be YYYY-MM");
+) {
+  if (!MONTH.test(period)) throw badRequest("Select a report month: reportPeriod must be YYYY-MM");
   const booked = transactions || await listTransactions(client);
   const data = await snapshot(client, { preloaded: { transactions: booked } });
   const decisions = mergedDecisions(data.months);
-  const pairing = pairAll(data.bank, data.ledger, decisions, data.config.tolerances);
-  const periods = [lens];
+  const pairing = pairAll(data.bank, data.ledger, decisions, data.config.tolerances, undefined, {
+    issuedInvoices: data.issuedInvoices, receivedInvoiceDocuments: data.receivedInvoiceDocuments,
+  });
+  const view = viewFor(period, data, pairing, decisions);
   const omitted = new Set<string>();
   const blockers: Array<Record<string, unknown>> = [];
   const bookedIds = new Set(booked.map((row) => String(row.id)));
-  for (const period of periods) {
-    const view = viewFor(period, data, pairing, decisions);
-    blockers.push(...accountantPaymentBlockers(period, view.rows, view.invoiceDispositions));
-    const visibleParents = new Set(view.rows.flatMap((row) => row.ledger ? [row.ledger.id] : []));
-    for (const parent of selectAccountantReportRows(booked, period)) {
-      if (visibleParents.has(String(parent.id))) continue;
-      blockers.push({ reportPeriod: period, period, rowId: `ledger:${parent.id}`, date: accountantCashDate(parent),
-        counterparty: String(parent.counterparty || ""), amount: String(parent.amount || ""), currency: String(parent.currency || "EUR"),
-        status: "needs-attribution", reason: "Selected cash report parent has no reconciliation row; resolve its source/payment attribution before export" });
+  const reportDates = new Map<string, string>();
+  const eurByLedger = new Map<string, string>();
+  const bankViews = new Map<string, MonthView>();
+  const movedRows = new Set<string>();
+  const fundingIds = new Set<string>();
+  const appendBlocker = (row: MonthRow, reason: string) => blockers.push({
+    reportPeriod: period, period, rowId: row.id, date: row.date, counterparty: row.counterparty,
+    amount: row.amount, currency: row.currency, status: row.status, reason, rowDigest: paymentRowDigest(row, period),
+  });
+  for (const row of view.rows) {
+    if (validUnpaidDisposition(row, view.invoiceDispositions[row.id], period) && row.ledger) omitted.add(row.ledger.id);
+    if (row.bank?.currency === "EUR" && row.ledger && isVerifiedBankMatch(row) && isBookedEurAmount(row.bank.amount)) {
+      eurByLedger.set(row.ledger.id, row.bank.amount.replace(/^[+-]/, ""));
     }
-    for (const row of view.rows) {
-      if (validUnpaidDisposition(row, view.invoiceDispositions[row.id], period) && row.ledger) omitted.add(row.ledger.id);
-      if (row.tax || (row.exception?.satisfied && ["internal_transfer", "owner_withdrawal"].includes(row.exception.kind)) || (row.ledger && !selectAccountantReportRows([{ ...row.ledger, entryType: Number(row.amount) < 0 ? "expense" : "income" }], "").length)) continue;
-      if (row.status !== "matched") continue;
-      const unavailable: string[] = [];
-      if (row.paymentProof && (await getRawDocument(client, row.paymentProof.documentId))?.status !== "active") unavailable.push("required payment proof is missing or inactive");
-      for (const document of row.documents) {
-        const raw = await getRawDocument(client, document.id);
-        if (raw?.status !== "active" && !(await confirmedInvoiceSource(client, document))) unavailable.push(`required invoice/receipt ${document.id} is missing or inactive`);
+    if (row.processorFunding && row.ledger) {
+      fundingIds.add(row.ledger.id);
+    } else if (row.ledger && row.paymentProof?.processorSettlement && row.status === "matched") {
+      reportDates.set(row.ledger.id, row.paymentProof.processorSettlement.processedOn);
+    } else if (row.bank && row.ledger && row.bank.date.startsWith(period) && isVerifiedBankMatch(row)) {
+      if (!decisions.proofs[row.ledger.id]) reportDates.set(row.ledger.id, row.bank.date);
+      else if (!row.ledger.date.startsWith(period)) appendBlocker(row, "Payment proof and bank booking are in different months; record the verified processor payment and funding movement before export");
+    } else if (row.bank && row.ledger && !row.bank.date.startsWith(period) && !row.paymentProof) {
+      const bankPeriod = row.bank.date.slice(0, 7);
+      if (!bankViews.has(bankPeriod)) bankViews.set(bankPeriod, viewFor(bankPeriod, data, pairing, decisions));
+      const bankMatch = bankViews.get(bankPeriod)?.rows.find((candidate) => candidate.id === row.bank?.key && candidate.ledger?.id === row.ledger?.id);
+      if (bankMatch && isVerifiedBankMatch(bankMatch) && !(await unavailableReportEvidence(client, bankMatch, bookedIds)).length) {
+        reportDates.set(row.ledger.id, row.bank.date);
+        movedRows.add(row.id);
       }
-      if (!row.ledger || !bookedIds.has(row.ledger.id)) unavailable.push("verified payment must be booked in the ledger before export");
-      for (const reason of unavailable) blockers.push({ reportPeriod: period, period, rowId: row.id, date: row.date, counterparty: row.counterparty, amount: row.amount, currency: row.currency, status: row.status, reason, rowDigest: paymentRowDigest(row, period) });
     }
   }
-  if (blockers.length) throw new MonthGateError(`Accountant export blocked: ${blockers.length} unresolved payment/evidence item(s)`, blockers, lens);
-  return omitted;
+  const selectedRows = view.rows.filter((row) => !movedRows.has(row.id));
+  blockers.push(...accountantPaymentBlockers(period, selectedRows, view.invoiceDispositions));
+  for (const row of selectedRows) {
+    if (row.status !== "matched" || accountantExcluded(row)) continue;
+    for (const reason of await unavailableReportEvidence(client, row, bookedIds)) appendBlocker(row, reason);
+  }
+  const projected = booked.map((entry) => {
+    const date = reportDates.get(String(entry.id));
+    const bankEur = eurByLedger.get(String(entry.id));
+    const useBankEur = bankEur !== undefined && String(entry.currency || "EUR").trim().toUpperCase() !== "EUR"
+      && !isBookedEurAmount(entry.amountEur) && !readTransactionAllocations(entry).length;
+    return date || useBankEur ? { ...entry, ...(date ? { paidDate: date } : {}), ...(useBankEur ? { amountEur: bankEur } : {}) } : entry;
+  });
+  for (const id of fundingIds) if (!reportDates.has(id)) omitted.add(id);
+  const excludedIds = new Set(selectedRows.flatMap((row) => accountantExcluded(row) && row.ledger ? [row.ledger.id] : []));
+  const isIncluded = (row: Record<string, unknown>) => isAccountantReportRowIncluded(row) && !omitted.has(String(row.id)) && !excludedIds.has(String(row.id));
+  const rows = accountantReportRowsForPeriod(projected, period);
+  const included = rows.filter(isIncluded);
+  const rowByLedger = new Map(selectedRows.flatMap((row) => row.ledger && !row.processorFunding ? [[row.ledger.id, row] as const] : []));
+  for (const parent of included) {
+    if (rowByLedger.has(String(parent.id))) continue;
+    blockers.push({ reportPeriod: period, period, rowId: `ledger:${parent.id}`, date: accountantCashDate(parent),
+      counterparty: String(parent.counterparty || ""), amount: String(parent.amount || ""), currency: String(parent.currency || "EUR"),
+      status: "needs-attribution", reason: "Selected cash report parent has no reconciliation row; resolve its source/payment attribution before export" });
+  }
+  if (blockers.length) throw new MonthGateError(`Accountant export blocked: ${blockers.length} unresolved payment/evidence item(s)`, blockers, period);
+  const parents = projected.filter((entry) => accountantCashDate(entry).startsWith(period));
+  return { view, rows, included, rowByLedger, parents, isIncluded, selectedRows, omitted };
+}
+
+export async function assertAccountantArchiveReady(client: DynamoDBDocumentClient, period: string, transactions?: Awaited<ReturnType<typeof listTransactions>>) {
+  const prepared = await prepareAccountantReport(client, period, transactions);
+  const { included, selectedRows, view } = prepared;
+  const documentedFeeIds = new Set(selectedRows.flatMap((row) => row.exception?.kind === "bank_fee" && row.exception.satisfied && row.ledger ? [row.ledger.id] : []));
+  const blockers: Array<Record<string, unknown>> = accountantArchiveClassificationGaps(included, documentedFeeIds);
+  for (const row of selectedRows) {
+    if (row.status === "matched" && (row.bank || row.paymentProof)) continue;
+    if (validUnpaidDisposition(row, view.invoiceDispositions[row.id], period)) continue;
+    blockers.push({ rowId: row.id, date: row.date, counterparty: row.counterparty, amount: row.amount, currency: row.currency,
+      reason: row.missing || "No verified bank match, payment proof or recorded disposition" });
+  }
+  if (blockers.length) throw new MonthGateError(`Accountant ZIP blocked: ${blockers.length} unexplained or unclassified item(s)`, blockers, period);
+  return prepared;
 }
 
 /** Explicit operator disposition; absence of a bank match alone never creates one. */
@@ -970,13 +1043,32 @@ export async function restoreLedgerRow(
 }
 
 /** A separate payment proof for one ledger row: the document stands in for its bank side. */
-export async function attachProof(client: DynamoDBDocumentClient, period: string, by: string, transactionId: string, documentId: string) {
+export async function attachProof(client: DynamoDBDocumentClient, period: string, by: string, transactionId: string, documentId: string, processorSettlement?: ProcessorSettlement) {
   await requireLedger(client, transactionId);
   const document = await requireActiveDocument(client, documentId);
-  return mutateMonth(client, period, by, "attach-proof", { transactionId, documentId }, (record) => {
+  if (processorSettlement) {
+    const { processedOn, fundingBankKey, reference } = processorSettlement;
+    const date = new Date(`${processedOn}T00:00:00Z`);
+    if (!DATE_PREFIX.test(processedOn) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== processedOn
+      || !processedOn.startsWith(`${period}-`) || !reference.trim() || reference.length > 200) {
+      throw badRequest("Supply a valid processor payment date in the selected month and its payment reference");
+    }
+    const bank = await requireBankRow(client, fundingBankKey);
+    if (processedOn >= bank.date) throw badRequest("Funding bank movement must be booked after the processor payment date");
+    const fundingPeriod = bank.date.slice(0, 7);
+    await assertMonthOpen(client, fundingPeriod);
+    const view = await buildMonth(client, fundingPeriod);
+    const funding = view.rows.find((row) => row.id === fundingBankKey && row.ledger?.id === transactionId);
+    if (!funding || !isVerifiedBankMatch(funding)) throw badRequest("Funding bank movement must already be verified and paired to the same ledger transaction");
+  }
+  return mutateMonth(client, period, by, "attach-proof", { transactionId, documentId, ...(processorSettlement ? { processorSettlement } : {}) }, (record) => {
+    if (record.decisions.proofs[transactionId]?.processorSettlement && !processorSettlement) {
+      throw badRequest("Supply the processor payment and funding details when replacing a processor payment proof");
+    }
     record.decisions.proofs[transactionId] = {
       documentId, by, at: new Date().toISOString(),
       ...(document.originalFilename ? { filename: String(document.originalFilename).slice(0, 200) } : {}),
+      ...(processorSettlement ? { processorSettlement } : {}),
     };
   });
 }
@@ -1141,23 +1233,22 @@ async function confirmedInvoiceSource(client: DynamoDBDocumentClient, document: 
  * and confirmed owner withdrawals stay out. Building it never sends anything.
  */
 export async function monthPackage(client: DynamoDBDocumentClient, period: string, options: { draft?: boolean } = {}): Promise<{ reportPeriod: string; period: string; state: MonthRecord["state"]; draft: boolean; entries: PackageEntry[]; blockers: PackageBlocker[]; statementWarnings: PackageBlocker[]; csv: string }> {
-  const transactions = await listTransactions(client);
-  const omitted = await assertAccountantPaymentReady(client, period, transactions);
-  const view = await buildMonth(client, period);
+  const { view, parents, included: reportRows, rowByLedger: monthRowsByLedger } = await assertAccountantArchiveReady(client, period);
   if (view.state !== "closed" && !options.draft) throw new MonthGateError(`Month ${period} is open; close it first (or build a draft package)`, []);
   const naming = await import("./naming");
   const entries: PackageEntry[] = [{ path: naming.packagePath(period, null, naming.reportName(period, "csv")), kind: "report" }];
   const blockers: PackageBlocker[] = [];
-  const transactionsById = new Map(transactions.map((transaction) => [String(transaction.id), transaction]));
-  const reportRows = selectAccountantReportRows(transactions, period).filter((row) => !omitted.has(String(row.id)));
-  for (const row of unconvertedAccountantReportRows(reportRows)) {
-    blockers.push({
+  const unconverted = unconvertedAccountantReportRows(reportRows);
+  if (unconverted.length) {
+    throw new MonthGateError(`Accountant ZIP blocked: ${unconverted.length} transaction(s) have no valid booked EUR value`, unconverted.map((row) => ({
       rowId: String(row.id || "unknown"),
-      reference: String(row.currency || ""),
-      reason: "foreign-currency transaction has no booked EUR value; convert it before preparing the package",
-    });
+      date: accountantCashDate(row),
+      counterparty: String(row.counterparty || ""),
+      currency: String(row.currency || ""),
+      reason: "Foreign-currency transaction has no valid booked EUR value; convert it before preparing the ZIP",
+    })), period);
   }
-  const monthRowsByLedger = new Map(view.rows.filter((row) => row.ledger).map((row) => [row.ledger!.id, row]));
+  const transactionsById = new Map(parents.map((transaction) => [String(transaction.id), transaction]));
   const proofByDocument = new Map<string, { row: MonthRow; reportRow: Record<string, unknown>; proof: NonNullable<MonthRow["paymentProof"]> }>();
   for (const reportRow of reportRows) {
     const row = monthRowsByLedger.get(String(reportRow.id));

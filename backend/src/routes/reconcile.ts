@@ -285,7 +285,13 @@ async function handleMonthRoutes(
     }
     case "exception": return json(200, { month: await setException(client, period, actor.id, rowId(), String(body.kind || ""), text(body.proof), text(body.note)) });
     case "clear-exception": return json(200, { month: await clearException(client, period, actor.id, rowId()) });
-    case "proof": return json(200, { month: await attachProof(client, period, actor.id, id("transactionId"), id("documentId")) });
+    case "proof": return json(200, { month: await attachProof(client, period, actor.id, id("transactionId"), id("documentId"),
+      body.processedOn !== undefined || body.fundingBankKey !== undefined || body.processorReference !== undefined ? {
+        processedOn: String(body.processedOn ?? ""),
+        fundingBankKey: id("fundingBankKey"),
+        reference: String(body.processorReference ?? "").trim(),
+      } : undefined,
+    ) });
     case "document": return json(200, { link: await attachDocument(client, period, actor.id, id("transactionId"), id("documentId")) });
     case "ledger": return json(201, await createLedgerFromBank(client, period, actor.id, id("bankKey"), {
       ...(text(body.category, 120) ? { category: text(body.category, 120) } : {}),

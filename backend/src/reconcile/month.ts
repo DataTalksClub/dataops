@@ -201,7 +201,12 @@ export type RowException = { kind: ExceptionKind; proof?: string; note?: string;
  * show (personal card, PayPal, another bank): a stored document, parsed
  * when its format is known. It stands in for the bank side of that row.
  */
-export type PaymentProof = { documentId: string; filename?: string; by: string; at: string; parsed?: { date?: string; amount?: string; currency?: string } };
+export type ProcessorSettlement = { processedOn: string; fundingBankKey: string; reference: string };
+export type PaymentProof = {
+  documentId: string; filename?: string; by: string; at: string;
+  parsed?: { date?: string; amount?: string; currency?: string };
+  processorSettlement?: ProcessorSettlement;
+};
 
 export type ManualDecisions = {
   pairs: ManualPair[];
@@ -238,6 +243,8 @@ export type MonthRow = {
   /** Invalid source facts retained for attribution review, never treated as money ledger. */
   invoiceReview?: { sourceId: string };
   paymentProof?: PaymentProof;
+  /** Card/bank funding of an expense already paid through a processor. */
+  processorFunding?: true;
   pairBasis?: PairBasis;
   /** The pair was made by the matcher after an upload, not by a person. */
   autoMatched?: boolean;
@@ -756,20 +763,34 @@ export function buildMonthTable(input: MonthInput): MonthTable {
       row.status = "no-invoice";
       row.missing = "ledger row has no invoice/receipt document";
     }
+    const proof = pair && input.decisions.proofs[pair.ledger.id];
+    if (proof?.processorSettlement) {
+      if (proof.processorSettlement.fundingBankKey === bankRow.key && isVerifiedBankMatch(row)
+        && proof.processorSettlement.processedOn < bankRow.date) {
+        row.processorFunding = true;
+        row.paymentProof = proof;
+      } else {
+        row.status = "needs-review";
+        row.missing = "Processor payment evidence no longer matches the recorded funding bank movement";
+      }
+    }
     row.tax = isTaxRow(row);
     rows.push(row);
   }
 
   for (const ledgerRow of ledger) {
-    if (!inPeriod(ledgerRow.date)) continue;
+    const proof = input.decisions.proofs[ledgerRow.id];
+    const processor = proof?.processorSettlement;
+    const cashDate = processor?.processedOn || ledgerRow.date;
+    if (!inPeriod(cashDate)) continue;
     const pairedBankKey = pairedLedger.get(ledgerRow.id);
     const crossPeriodBank = pairedBankKey ? bankByKey.get(pairedBankKey) : undefined;
-    if (pairedLedger.has(ledgerRow.id) && (ledgerRow.invoiceCandidate || !crossPeriodBank || inPeriod(crossPeriodBank.date))) continue;
+    if (!processor && pairedLedger.has(ledgerRow.id) && (ledgerRow.invoiceCandidate || !crossPeriodBank || inPeriod(crossPeriodBank.date))) continue;
     const recorded = input.decisions.exceptions[`ledger:${ledgerRow.id}`];
     const ambiguous = pairing.ambiguousLedger.get(ledgerRow.id);
     const row: MonthRow = {
       id: `ledger:${ledgerRow.id}`,
-      date: ledgerRow.date,
+      date: cashDate,
       counterparty: ledgerRow.counterparty,
       ...(ledgerRow.description ? { description: ledgerRow.description } : {}),
       amount: ledgerRow.amount,
@@ -779,7 +800,6 @@ export function buildMonthTable(input: MonthInput): MonthTable {
       status: "payment-proof-missing",
       missing: "no bank transaction in the uploaded statements; upload a payment proof for this row (PayPal or other statement, card receipt)",
     };
-    const proof = input.decisions.proofs[ledgerRow.id];
     if (proof) {
       row.paymentProof = proof;
       if (ledgerRow.documents.length) { row.status = "matched"; delete row.missing; }
@@ -801,7 +821,16 @@ export function buildMonthTable(input: MonthInput): MonthTable {
       row.status = "needs-review";
       row.missing = "Invoice fields and cash-month attribution require review; verify the source or record an evidenced unpaid/deferred disposition";
     }
-    if (crossPeriodBank) {
+    if (processor) {
+      const fundingPair = pairing.pairs.get(processor.fundingBankKey);
+      if (!crossPeriodBank || crossPeriodBank.key !== processor.fundingBankKey || fundingPair?.ledger.id !== ledgerRow.id
+        || fundingPair.confidence === "proposed" || fundingPair.basis === "fee"
+        || (crossPeriodBank.currency === ledgerRow.currency && Number(fundingPair.difference || 0) !== 0)
+        || processor.processedOn >= crossPeriodBank.date) {
+        row.status = "needs-review";
+        row.missing = "Processor payment proof needs a verified match to its recorded funding bank movement";
+      }
+    } else if (crossPeriodBank) {
       row.bank = crossPeriodBank;
       row.status = "needs-review";
       row.missing = `Cash-month attribution conflict: ledger cash date ${ledgerRow.date} is in ${input.period}, but its paired bank payment is dated ${crossPeriodBank.date}; reconcile the attribution before export`;
@@ -840,6 +869,11 @@ export function buildMonthTable(input: MonthInput): MonthTable {
       exceptions: reviewedRows.filter((row) => row.exception).length,
     },
   };
+}
+
+export function isVerifiedBankMatch(row: MonthRow) {
+  return row.status === "matched" && row.bank && row.ledger && row.confidence !== "proposed"
+    && (row.bank.currency !== row.ledger.currency || Number(row.amountDifference || 0) === 0);
 }
 
 function matchesPendingEmailInvoice(bank: BankTx, invoice: PendingEmailInvoice, dateLagDays: number): boolean {

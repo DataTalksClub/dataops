@@ -106,7 +106,7 @@ describe("native accountant report API", () => {
     const period = "2033-10";
     const payment = (id: string, paidDate: string, counterparty: string) => ({
       id, transactionDate: "2033-09-30", paidDate, counterparty, description: "Invented service",
-      amount: "23.00", currency: "EUR", entryType: "expense",
+      amount: "23.00", currency: "EUR", entryType: "expense", category: "Consulting",
     });
     const rows = [
       payment("invented-late", "2033-10-31", "Invented Late"),

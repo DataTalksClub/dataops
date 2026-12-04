@@ -8,7 +8,6 @@ import {
   addDocumentReportReference,
   deleteBookkeepingItem,
   getBookkeepingItem,
-  isReportExemptTransaction,
   listBookkeepingItems,
   markGenerationCleanupRequired,
   markReportGenerated,
@@ -18,8 +17,8 @@ import {
   type BookkeepingItem,
 } from "../db/bookkeeping";
 import { preflightOrganizations } from '../vies/service';
-import { assertAccountantPaymentReady, MonthGateError } from "../reconcile/monthService";
-import { accountantCashDate } from "../finance/accountantReport";
+import { assertAccountantArchiveReady, prepareAccountantReport, MonthGateError } from "../reconcile/monthService";
+import { unconvertedAccountantReportRows } from "../finance/accountantReport";
 import { businessAccountRequiresStatement } from "../finance/businessAccounts";
 import {
   headDocumentObject,
@@ -72,8 +71,8 @@ export async function handleBookkeepingReportRoutes(
       month = String(body?.month || "");
     if (!MONTH.test(month)) return json(400, { error: "Invalid month" });
     const ledger = await activeLedgerRows(client);
-    let omitted: Set<string>;
-    try { omitted = await assertAccountantPaymentReady(client, month, ledger); }
+    let prepared: Awaited<ReturnType<typeof prepareAccountantReport>>;
+    try { prepared = await prepareAccountantReport(client, month, ledger); }
     catch (error) {
       if (error instanceof MonthGateError) return json(409, { reportPeriod: month, error: error.message, blockers: error.blockers });
       throw error;
@@ -104,19 +103,14 @@ export async function handleBookkeepingReportRoutes(
         error: "Missing required business statements",
         missingAccountIds: missing.map((a) => a.id),
       });
-    const monthTransactions = ledger
-      .filter((t) => accountantCashDate(t).startsWith(month) && !omitted.has(String(t.id)));
+    const monthTransactions = prepared.parents.filter((t) => !prepared.omitted.has(String(t.id)));
     const excludedTransactions = monthTransactions.filter(
-      isReportExemptTransaction,
+      (t) => !prepared.isIncluded(t),
     );
     const transactions = monthTransactions.filter(
-      (t) => !isReportExemptTransaction(t),
+      prepared.isIncluded,
     );
-    const unconverted = transactions.filter(
-      (t) =>
-        String(t.currency || "EUR").toUpperCase() !== "EUR" &&
-        !String(t.amountEur ?? "").trim(),
-    );
+    const unconverted = unconvertedAccountantReportRows(prepared.included);
     if (unconverted.length)
       return json(409, {
         error: `${unconverted.length} transaction(s) have no EUR value; convert them before preparing the package`,
@@ -251,7 +245,8 @@ export async function handleBookkeepingReportRoutes(
       return json(404, { error: "Ready report not found" });
     const month = String(report.month || "");
     if (!MONTH.test(month)) return json(400, { error: "Invalid month" });
-    try { await assertAccountantPaymentReady(client, month); }
+    let prepared: Awaited<ReturnType<typeof assertAccountantArchiveReady>>;
+    try { prepared = await assertAccountantArchiveReady(client, month); }
     catch (error) {
       if (error instanceof MonthGateError) return json(409, { reportPeriod: month, error: error.message, blockers: error.blockers });
       throw error;
@@ -283,19 +278,22 @@ export async function handleBookkeepingReportRoutes(
       documentIds = Array.isArray(report.documentIds)
         ? report.documentIds.map(String)
         : [];
+    const selectedIds = new Set(prepared.included.map((row) => String(row.id)));
+    if (transactionIds.length !== selectedIds.size || transactionIds.some((id) => !selectedIds.has(id))) {
+      return json(409, { reportPeriod: month, error: "Snapshot transactions differ from the reconciled report; prepare a new snapshot before building the ZIP" });
+    }
+    const unconverted = unconvertedAccountantReportRows(prepared.included);
+    if (unconverted.length) {
+      return json(409, { reportPeriod: month, error: "Convert all report transactions to EUR before building the ZIP",
+        unconvertedTransactionIds: unconverted.map((row) => String(row.id)) });
+    }
     const maxFiles = Number(process.env.BOOKKEEPING_ARCHIVE_MAX_FILES || 500),
       maxBytes = Number(
       process.env.BOOKKEEPING_ARCHIVE_MAX_BYTES || 50 * 1024 * 1024,
       );
     if (documentIds.length + 1 > maxFiles)
       return json(413, { error: "Archive file limit exceeded" });
-    const transactions = (
-      await Promise.all(
-        transactionIds.map((id) =>
-          getBookkeepingItem(client, "bookkeeping", id),
-        ),
-      )
-    ).filter(Boolean) as Record<string, unknown>[];
+    const transactions = prepared.parents.filter((entry) => selectedIds.has(String(entry.id)));
     const columns = [
       "transactionDate",
       "paidDate",

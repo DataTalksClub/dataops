@@ -1,16 +1,12 @@
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
-import { listTransactions } from "../db/bookkeeping";
 import {
-  accountantCashDate,
   accountantReportRows,
-  accountantReportRowsForPeriod,
   formatAccountantCsv,
   formatAccountantHtml,
   formatAccountantTsv,
-  isAccountantReportRowIncluded,
   unconvertedAccountantReportRows,
 } from "../finance/accountantReport";
-import { assertAccountantPaymentReady, MonthGateError } from "../reconcile/monthService";
+import { prepareAccountantReport, MonthGateError } from "../reconcile/monthService";
 import type { LambdaEvent, LambdaResponse } from "../types";
 import { json } from "./bookkeepingShared";
 
@@ -34,15 +30,13 @@ export async function handleBookkeepingAccountantReportRoutes(
   if (format !== "csv" && format !== "tsv" && format !== "html")
     return json(400, { error: "Invalid format" });
 
-  const transactions = await listTransactions(client);
-  let omitted: Set<string>;
-  try { omitted = await assertAccountantPaymentReady(client, period, transactions); }
+  let prepared: Awaited<ReturnType<typeof prepareAccountantReport>>;
+  try { prepared = await prepareAccountantReport(client, period); }
   catch (error) {
     if (error instanceof MonthGateError) return json(409, { reportPeriod: period, error: error.message, blockers: error.blockers });
     throw error;
   }
-  const reportRows = accountantReportRowsForPeriod(transactions, period);
-  const included = reportRows.filter(isAccountantReportRowIncluded).filter((row) => !omitted.has(String(row.id)));
+  const { rows, included } = prepared;
   const unconverted = unconvertedAccountantReportRows(included);
   if (unconverted.length) {
     return json(409, {
@@ -55,7 +49,7 @@ export async function handleBookkeepingAccountantReportRoutes(
     reportPeriod: period,
     format,
     count: included.length,
-    excludedCount: reportRows.length - included.length,
+    excludedCount: rows.length - included.length,
     content: format === "html" ? formatAccountantHtml(included)
       : format === "csv" ? formatAccountantCsv(included) : formatAccountantTsv(included),
   });
