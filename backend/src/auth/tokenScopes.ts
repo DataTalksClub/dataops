@@ -94,6 +94,15 @@ export function isScopedTokenRequestAllowed(
     return has(scopes, 'newsletter:write');
   }
 
+  // The email outbox: a work token may look at the queue, but only the sponsor
+  // email scope queues, holds or releases mail. Approving custom email is not
+  // a token decision at all; that stays with the owner's signed-in account.
+  if (matchesPrefix(path, '/api/email-queue')) {
+    return isRead
+      ? allowsRead(scopes, 'cards:write', 'newsletter:write')
+      : has(scopes, 'newsletter:write');
+  }
+
   if (
     matchesPrefix(path, '/api/newsletter-issues')
     || matchesPrefix(path, '/api/sponsor-crm/newsletters')
