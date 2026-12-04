@@ -163,6 +163,22 @@ describe('sponsor CRM type index: storage', () => {
     await assert.rejects(restampSponsorCrmEntityType(client, { apply: true, cursor: Buffer.from('["DEAL#x"]').toString('base64url') }), (error: any) => error.statusCode === 400);
   });
 
+  it('a call that runs out of time hands back the page it stopped in, so nothing is skipped', async () => {
+    const key = { PK: 'LEAD#budget-1', SK: 'LEAD#budget-1' };
+    await raw.send(new PutCommand({ TableName: TABLE_SPONSOR_CRM, Item: { ...key, id: 'budget-1', version: 1, createdAt: 'x', updatedAt: 'x' } }));
+    const stopped = await restampSponsorCrmEntityType(client, { apply: true, budgetMs: 0 });
+    assert.equal(stopped.done, false);
+    assert.equal(stopped.applied, 0);
+    assert.equal(stopped.nextCursor, Buffer.from('null').toString('base64url'), 'an interrupted first page restarts at the table start');
+    assert.equal((await raw.send(new GetCommand({ TableName: TABLE_SPONSOR_CRM, Key: key }))).Item!.GSI5PK, undefined, 'nothing is written once out of time');
+
+    const resumed = await restampSponsorCrmEntityType(client, { apply: true, cursor: stopped.nextCursor! });
+    assert.equal(resumed.done, true);
+    assert.equal(resumed.applied, resumed.planned);
+    assert.ok(resumed.applied >= 1);
+    assert.ok((await listCrmRecords(client, 'lead')).some((lead) => lead.id === 'budget-1'));
+  });
+
   it('memoizes each type per scope and re-reads a type after it is written', async () => {
     const queries: string[] = [];
     const observed = { send: (command: any) => {
