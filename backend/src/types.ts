@@ -274,6 +274,8 @@ export interface Task {
   };
   /** Sponsor email route copied from the newsletter slot booking; set on the sponsor send Tasks. */
   sponsorRoute?: import('./db/newsletterIssues').SponsorEmailRoute;
+  /** The email outbox backlog state this Task was last derived from; see emailQueue/backlogTask.ts. */
+  outboxBacklogState?: string;
   waitingFor?: string;
   followUpAt?: string;
   followUpChannel?: string;

@@ -15,6 +15,8 @@ export interface KnowledgeEmailTemplate {
   id: string;
   revision: string;
   markdown: string;
+  /** The knowledge document's lifecycle status; only an `active` template is governed. */
+  status?: string;
 }
 
 export interface RenderKnowledgeEmailOptions {
@@ -72,7 +74,7 @@ async function defaultTemplateLoader(templateId: string): Promise<KnowledgeEmail
   if (metadata.id !== templateId || metadata.doc_type !== 'template') {
     throw new KnowledgeEmailTemplateError(`Knowledge template identity changed: ${templateId}`);
   }
-  return { id: templateId, revision, markdown };
+  return { id: templateId, revision, markdown, status: String(metadata.status || 'proposed') };
 }
 
 export async function loadKnowledgeEmailTemplate(templateId: string): Promise<KnowledgeEmailTemplate> {
