@@ -147,6 +147,35 @@ describe('inventory API', () => {
     assert.equal(allocationItem.source.allocationId, 'alloc-1');
     assert.equal(allocationItem.source.description, 'Lenovo ThinkCentre M920q');
     assert.equal(allocationItem.source.amount, '399.00');
+    // A legacy allocation row without a document carries no invoice link.
+    assert.equal(allocationItem.source.documentId, undefined);
+    assert.equal(allocationItem.source.invoiceNumber, undefined);
+    assert.equal(laptop.source.documentId, undefined);
+  });
+
+  it('gives each item of one payment the invoice allocated to its own row', async () => {
+    await putBookkeepingItem(client, 'bookkeeping', { ...transaction({
+      description: 'Synthetic marketplace charge', amount: '60.00',
+      allocations: [
+        { id: 'three-a', documentId: 'doc-three-a', invoiceNumber: 'SYN-001', description: 'Synthetic laptop stand', amount: '10.00', currency: 'EUR', amountEur: '10.00' },
+        { id: 'three-b', documentId: 'doc-three-b', invoiceNumber: 'SYN-002', description: 'Synthetic usb hub', amount: '20.00', currency: 'EUR', amountEur: '20.00' },
+        { id: 'three-c', documentId: 'doc-three-c', invoiceNumber: 'SYN-003', description: 'Synthetic hdmi cable', amount: '30.00', currency: 'EUR', amountEur: '30.00' },
+      ],
+    }), id: 'inv-tx-three' });
+    await sweepInventory(client);
+    const listed = JSON.parse((await invoke('GET', '/api/bookkeeping/inventory')).body);
+    const sources = listed.items
+      .filter((item: any) => item.transactionId === 'inv-tx-three')
+      .map((item: any) => item.source)
+      .sort((a: any, b: any) => a.allocationId.localeCompare(b.allocationId));
+    assert.deepEqual(
+      sources.map((source: any) => [source.transactionId, source.allocationId, source.documentId, source.invoiceNumber]),
+      [
+        ['inv-tx-three', 'three-a', 'doc-three-a', 'SYN-001'],
+        ['inv-tx-three', 'three-b', 'doc-three-b', 'SYN-002'],
+        ['inv-tx-three', 'three-c', 'doc-three-c', 'SYN-003'],
+      ],
+    );
   });
 
   it('rejects invalid edits and keeps ledger-seeded fields read-only', async () => {

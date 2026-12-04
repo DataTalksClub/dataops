@@ -191,6 +191,9 @@ export function deriveInventoryItems(
 export type InventorySourceRecord = {
   transactionId: string;
   allocationId?: string;
+  /** The invoice PDF allocated to this item's row of the payment. */
+  documentId?: string;
+  invoiceNumber?: string;
   description: string;
   counterparty: string;
   date: string;
@@ -203,7 +206,9 @@ export type InventorySourceRecord = {
  * The ledger record an inventory item came from, read back from the current
  * transaction so the tab shows when it was bought and for what price even
  * after the ledger row was corrected. Allocation-backed items describe
- * themselves from their allocation row. Returns null when the transaction
+ * themselves from their allocation row and carry that row's own invoice
+ * (documentId, invoiceNumber), so items sharing one payment each open their
+ * own PDF. Returns null when the transaction
  * (or the referenced allocation row) no longer exists.
  */
 export function inventorySourceRecord(
@@ -229,9 +234,13 @@ export function inventorySourceRecord(
     (candidate) => candidate && typeof candidate === "object" && text((candidate as Record<string, unknown>).id) === allocationId,
   ) as Record<string, unknown> | undefined;
   if (!row) return null;
+  const documentId = text(row.documentId);
+  const invoiceNumber = text(row.invoiceNumber);
   return {
     transactionId,
     allocationId,
+    ...(documentId ? { documentId } : {}),
+    ...(invoiceNumber ? { invoiceNumber } : {}),
     description: text(row.description) || text(transaction.description),
     counterparty: text(row.counterparty) || base.counterparty,
     date: text(row.paidDate) || text(row.transactionDate) || base.date,
