@@ -777,6 +777,10 @@ route directly: `dataops api GET /api/<route>` (see `dataops api --help`).
 - Knowledge-base edits (`dataops kb write`) publish immediately for everyone.
 
 
+## Inventory items and allocations
+
+`dataops inventory list [--status awaiting-delivery]` and `inventory show <id>` read items (short id prefixes work). Writes are dry-run by default and take `--apply`: `inventory add --transaction TX [--allocation ROW] --name NAME [--awaiting-delivery]`, `inventory set <id> [--name|--type|--usage|--notes] [--awaiting-delivery | --received [--received-date D]]`, `inventory dispose`, `inventory remove-disposal`, and `inventory remove` (tombstones the item so it is not re-derived). A paid item that has not arrived is `awaiting-delivery`: visible as pending, off the balance, and never "in use" until `--received`. `dataops bookkeeping allocations <tx>` reads a payment's invoice rows and document links; with `--file ROWS.json|--clear --reason TEXT [--apply]` it replaces or clears them with an audit entry.
+
 ## Historical bookkeeping sheet reconciliation
 
 `dataops bookkeeping sync CSV_DIR` previews the historical sheet against DataOps.
