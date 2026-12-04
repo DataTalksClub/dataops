@@ -20,7 +20,7 @@
 // two can never drift apart.
 export const SELF_LOADING_VIEWS = Object.freeze(
   new Set([
-    "bookkeeping", "calendar", "campaigns", "promotion", "email-queue", "finance",
+    "bookkeeping", "calendar", "campaigns", "promotion", "email-queue", "sales-campaigns", "finance",
     "inbox", "inventory", "metrics", "newsletter", "plans", "podcast", "sponsors", "users",
   ]),
 );

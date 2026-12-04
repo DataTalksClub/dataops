@@ -4,6 +4,10 @@ import {
   approvePayload, batchNotice, batchOutcome, canApprove, chunks, clockText, dayLabel, dayOfTimestamp, filterItems, groupByDay,
   nextSend, normalizeItem, normalizeQueue, pruneSelection, recipientsLine, relatedLinks, sendHourText, statusInfo, subtitleText,
 } from "../src/surfaces/email-queue-model.js";
+import {
+  campaignDrafts, cadenceText, createPayload, crmLinks, filterCampaigns, formOf, monthDay, movesDates, nextLine, normalizeDetail,
+  patchPayload, pipelineRows, relativeDay, statusCounts, validateCampaign,
+} from "../src/surfaces/sales-campaigns-model.js";
 import { apiFailure } from "../src/surfaces/api-failure.js";
 import { parseWorkspaceLocation } from "../src/core/workspace.js";
 import { SELF_LOADING_VIEWS } from "../src/shell/startup-orchestration.js";
@@ -155,7 +159,133 @@ test("an email links on to its campaign, its CRM record and its task, once each"
   assert.deepEqual(relatedLinks(mk("b")), []);
 });
 
-test("an API failure reads as one failure, whatever shape it came in", () => {
+// ── Sales campaigns ───────────────────────────────────────────────────────
+const dated = normalizeDetail({
+  campaign: { id: "c1", kind: "dated", title: "Course sponsors", status: "active", tags: ["course"], milestoneDate: "2027-05-20", leadTimeMonths: 5, outreachStartDate: "2026-12-20", nextActionDate: "2026-12-20", organizationId: "org-1", dealId: "deal-1", emailDraftIds: ["draft-1", "draft-gone"], version: 3 },
+  pipeline: [
+    { key: "outreach_start", label: "Outreach starts", date: "2026-12-20" },
+    { key: "first_followup", label: "First follow-up", date: "2027-01-10" },
+    { key: "final_push", label: "Final push", date: "2027-04-20" },
+    { key: "milestone", label: "Course/event milestone", date: "2027-05-20" },
+  ],
+  relevantDate: "2027-05-20",
+});
+const evergreen = normalizeDetail({
+  campaign: { id: "e1", kind: "evergreen", title: "Newsletter nudge", status: "active", tags: [], cadenceDays: 30, nextActionDate: "2026-12-01", nextAction: "Send the newsletter offer", version: 1 },
+  pipeline: [{ key: "cadence_action", label: "Send the newsletter offer", date: "2026-12-01" }],
+});
+
+test("the pipeline reads its state off the campaign's next action date", () => {
+  const rows = pipelineRows({ ...dated, campaign: { ...dated.campaign, nextActionDate: "2027-01-10" } }, TODAY);
+  assert.deepEqual(rows.map((r) => [r.key, r.step, r.late]), [
+    ["outreach_start", "done", false],
+    ["first_followup", "next", false],
+    ["final_push", "later", false],
+    ["milestone", "later", false],
+  ]);
+  assert.deepEqual(rows.map((r) => r.email), [true, true, true, false]);
+  assert.equal(pipelineRows(evergreen, TODAY)[0].late, true);
+  assert.equal(pipelineRows({ ...evergreen, campaign: { ...evergreen.campaign, status: "paused" } }, TODAY)[0].late, false);
+});
+
+test("the list row says what is next and how urgent it is", () => {
+  assert.deepEqual(nextLine({ ...dated, campaign: { ...dated.campaign, nextActionDate: "2027-01-10" } }, TODAY), { tone: "neutral", text: "First follow-up · Sun 10 Jan 2027, in 5 weeks" });
+  assert.equal(nextLine(evergreen, TODAY).tone, "danger");
+  assert.equal(nextLine(evergreen, TODAY).text, "Send the newsletter offer overdue · 3 days ago");
+  const soon = { campaign: { ...evergreen.campaign, nextActionDate: "2026-12-08" }, pipeline: [{ key: "cadence_action", label: "Send the newsletter offer", date: "2026-12-08" }] };
+  assert.equal(nextLine(soon, TODAY).tone, "warning");
+  // A pointer moved by hand between steps names its own date.
+  assert.deepEqual(nextLine({ ...dated, campaign: { ...dated.campaign, nextActionDate: "2026-12-28" } }, TODAY), { tone: "neutral", text: "Next step · Mon 28 Dec, in 3 weeks" });
+  assert.deepEqual(nextLine({ ...evergreen, campaign: { ...evergreen.campaign, status: "paused" } }, TODAY), { tone: "", text: "Paused · Send the newsletter offer 1 Dec" });
+  assert.deepEqual(nextLine({ ...evergreen, campaign: { ...evergreen.campaign, status: "closed" } }, TODAY), { tone: "", text: "Closed" });
+  assert.deepEqual(nextLine({ campaign: { ...evergreen.campaign, nextActionDate: "" }, pipeline: [] }, TODAY), { tone: "", text: "Nothing planned" });
+});
+
+test("dates read as a person says them", () => {
+  assert.equal(monthDay("2026-12-05", TODAY), "5 Dec");
+  assert.equal(monthDay("2027-01-10", TODAY), "10 Jan 2027");
+  assert.equal(monthDay("2026-12-05", TODAY, { weekday: true }), "Sat 5 Dec");
+  assert.equal(monthDay("", TODAY), "No date");
+  assert.equal(relativeDay(TODAY, TODAY), "today");
+  assert.equal(relativeDay("2026-12-05", TODAY), "tomorrow");
+  assert.equal(relativeDay("2026-12-03", TODAY), "yesterday");
+  assert.equal(relativeDay("2026-12-11", TODAY), "in 1 week");
+  assert.equal(relativeDay("2026-12-18", TODAY), "in 2 weeks");
+  assert.equal(relativeDay("2026-11-30", TODAY), "4 days ago");
+  assert.equal(relativeDay("2027-02-01", TODAY), "in 8 weeks");
+  assert.equal(relativeDay("2027-01-03", TODAY), "in 4 weeks");
+  assert.equal(relativeDay("2027-02-02", TODAY), "in 2 months");
+  assert.equal(relativeDay("2027-03-05", TODAY), "in 3 months");
+  assert.equal(relativeDay("2026-09-01", TODAY), "3 months ago");
+  assert.equal(cadenceText(1), "Daily");
+  assert.equal(cadenceText(7), "Weekly");
+  assert.equal(cadenceText(30), "Monthly");
+  assert.equal(cadenceText(90), "Every 3 months");
+  assert.equal(cadenceText(21), "Every 3 weeks");
+  assert.equal(cadenceText(45), "Every 45 days");
+  assert.equal(cadenceText(0), "No cadence set");
+});
+
+test("a campaign leads to its CRM records and to its drafts", () => {
+  assert.deepEqual(crmLinks(dated.campaign), [
+    { label: "Company in CRM", href: "/sponsors/companies/org-1" },
+    { label: "Deal in CRM", href: "/sponsors/deals/deal-1" },
+  ]);
+  assert.deepEqual(crmLinks({ ...evergreen.campaign, contactIds: ["p-1"] }), [{ label: "Contact in CRM", href: "/sponsors/people/p-1" }]);
+  const queue = [mk("draft-1", { campaignId: "c1", subject: "Offer" }), mk("side", { campaignId: "c1" }), mk("unrelated", { campaignId: "c2" })];
+  assert.deepEqual(campaignDrafts(dated.campaign, queue).map((d) => d.id), ["draft-1", "side", "draft-gone"]);
+  assert.equal(campaignDrafts(dated.campaign, queue).at(-1).missing, true);
+});
+
+test("the list filters by status, kind and words, with a count per tab", () => {
+  const all = [dated, evergreen, { ...evergreen, campaign: { ...evergreen.campaign, id: "e2", status: "closed", title: "Old push" } }];
+  assert.deepEqual(statusCounts(all), { all: 3, active: 2, paused: 0, closed: 1 });
+  assert.deepEqual(filterCampaigns(all, { status: "active" }).map((d) => d.campaign.id), ["c1", "e1"]);
+  assert.deepEqual(filterCampaigns(all, { status: "all", kind: "dated" }).map((d) => d.campaign.id), ["c1"]);
+  assert.deepEqual(filterCampaigns(all, { status: "all", query: "nudge" }).map((d) => d.campaign.id), ["e1"]);
+  // The words look at the next step and the notes too, as the API's search does.
+  assert.deepEqual(filterCampaigns(all, { status: "all", query: "newsletter" }).map((d) => d.campaign.id), ["e1", "e2"]);
+  assert.deepEqual(filterCampaigns(all, { status: "paused" }), []);
+});
+
+test("New sends what the backend needs for each kind", () => {
+  const base = { title: " Sponsors ", kind: "dated", status: "active", tags: "course, sponsors,course", description: "", nextAction: "", organizationId: "org-1", milestoneDate: "2027-05-20", leadTimeMonths: "5", cadenceDays: "", nextActionDate: "" };
+  assert.deepEqual(createPayload(base), { kind: "dated", title: "Sponsors", status: "active", tags: ["course", "sponsors"], organizationId: "org-1", milestoneDate: "2027-05-20", leadTimeMonths: 5 });
+  assert.deepEqual(createPayload({ ...base, kind: "evergreen", cadenceDays: "30", nextActionDate: "2027-01-01", nextAction: "Send offer", organizationId: "" }),
+    { kind: "evergreen", title: "Sponsors", status: "active", tags: ["course", "sponsors"], nextAction: "Send offer", cadenceDays: 30, nextActionDate: "2027-01-01" });
+});
+
+test("Edit sends the version and only what changed", () => {
+  const campaign = dated.campaign;
+  const untouched = patchPayload(campaign, formOf(campaign));
+  assert.deepEqual(untouched, { version: 3 });
+  assert.deepEqual(patchPayload(campaign, { ...formOf(campaign), title: "New name" }), { version: 3, title: "New name" });
+  assert.deepEqual(patchPayload(campaign, { ...formOf(campaign), tags: "course, course" }), { version: 3 });
+  assert.deepEqual(patchPayload(campaign, { ...formOf(campaign), tags: "sponsors, course" }), { version: 3, tags: ["sponsors", "course"] });
+  assert.deepEqual(patchPayload(campaign, { ...formOf(campaign), organizationId: "" }), { version: 3, organizationId: undefined });
+  // A moved date goes with the lead time it was moved by, and nothing else.
+  const moved = patchPayload(campaign, { ...formOf(campaign), milestoneDate: "2027-06-01", title: "Course sponsors" });
+  assert.deepEqual(moved, { version: 3, milestoneDate: "2027-06-01" });
+  assert.equal(movesDates(campaign, { ...formOf(campaign), milestoneDate: "2027-06-01" }), true);
+  assert.equal(movesDates(campaign, { ...formOf(campaign), title: "x" }), false);
+  assert.deepEqual(patchPayload(evergreen.campaign, { ...formOf(evergreen.campaign), cadenceDays: "45", nextActionDate: "2026-12-08" }), { version: 1, cadenceDays: 45, nextActionDate: "2026-12-08" });
+});
+
+test("the form says what is missing", () => {
+  const ok = { title: "T", kind: "dated", milestoneDate: "2027-05-20", leadTimeMonths: "5", cadenceDays: "", nextActionDate: "" };
+  assert.equal(validateCampaign(ok), "");
+  assert.match(validateCampaign({ ...ok, title: " " }), /title/);
+  assert.match(validateCampaign({ ...ok, milestoneDate: "2027-02-30" }), /counts back/);
+  assert.match(validateCampaign({ ...ok, leadTimeMonths: "13" }), /lead time/);
+  const green = { title: "T", kind: "evergreen", milestoneDate: "", leadTimeMonths: "", cadenceDays: "30", nextActionDate: "2027-01-01" };
+  assert.equal(validateCampaign(green), "");
+  assert.match(validateCampaign({ ...green, cadenceDays: "0" }), /cadence/);
+  assert.match(validateCampaign({ ...green, nextActionDate: "" }), /next round/);
+});
+
+test("both error shapes read as one failure", () => {
+  const router = Object.assign(new Error("Sales campaign x is at version 4; reload and try again"), { status: 409, code: "version_conflict" });
+  assert.deepEqual(apiFailure(router, "x"), { status: 409, code: "version_conflict", message: "Sales campaign x is at version 4; reload and try again" });
   const outbox = Object.assign(new Error("[object Object]"), { status: 409, payload: { error: { code: "revision_conflict", message: "revision 3 is not the current one" } } });
   assert.deepEqual(apiFailure(outbox, "x"), { status: 409, code: "revision_conflict", message: "revision 3 is not the current one" });
   assert.deepEqual(apiFailure(new Error("HTTP 502"), "The queue did not load."), { status: undefined, code: "", message: "HTTP 502" });
@@ -166,5 +296,11 @@ test("routes", () => {
   const q = parseWorkspaceLocation("/email-queue?item=e1&status=sent&tag=x&q=ada");
   assert.equal(q.view, "email-queue");
   assert.deepEqual([...q.params.entries()], [["item", "e1"], ["status", "sent"], ["tag", "x"], ["q", "ada"]]);
-  assert.ok(SELF_LOADING_VIEWS.has("email-queue"));
+  const d = parseWorkspaceLocation("/sales-campaigns/c1");
+  assert.equal(d.view, "sales-campaigns");
+  assert.equal(d.params.get("campaignId"), "c1");
+  const l = parseWorkspaceLocation("/sales-campaigns?status=closed&kind=dated&q=x");
+  assert.equal(l.view, "sales-campaigns");
+  assert.equal(l.params.get("status"), "closed");
+  assert.ok(SELF_LOADING_VIEWS.has("email-queue") && SELF_LOADING_VIEWS.has("sales-campaigns"));
 });

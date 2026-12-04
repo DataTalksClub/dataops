@@ -39,6 +39,7 @@ export const WORKSPACE_PATH_BY_VIEW = Object.freeze({
   campaigns: "/campaigns",
   promotion: "/content",
   "email-queue": "/email-queue",
+  "sales-campaigns": "/sales-campaigns",
   metrics: "/metrics",
 });
 
@@ -123,6 +124,9 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   // sales campaign's emails) filter it.
   "/email-queue": { view: "email-queue", tasksSection: "queue", params: ["item", "status", "tag", "q", "campaign"] },
 
+  // Sales campaigns: the list, and one campaign by id.
+  "/sales-campaigns": { view: "sales-campaigns", tasksSection: "queue", params: ["status", "kind", "q"] },
+  "/sales-campaigns/:campaignId": { view: "sales-campaigns", tasksSection: "queue", params: [] },
   "/content": { view: "promotion", tasksSection: "queue", params: ["post", "campaign"] },
   "/processes": {
     view: "docs",

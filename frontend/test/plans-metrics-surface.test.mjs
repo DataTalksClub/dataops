@@ -56,6 +56,10 @@ describe("plans and metrics navigation and routes", () => {
     ]);
     assert.match(mktGroup, /id="promotion-nav-count"/);
     assert.match(mktGroup, /id="email-queue-nav-count"/);
+    // Sales outreach sits with the CRM it works from, not among the marketing campaigns.
+    const salesIdx = html.indexOf('data-workspace-view="sales-campaigns"');
+    assert.ok(opsIdx < salesIdx && salesIdx < mktIdx);
+    assert.match(html, /href="\/sales-campaigns" data-workspace-view="sales-campaigns"/);
     assert.doesNotMatch(html, /href="\/(marketing|promotion)"/);
   });
 

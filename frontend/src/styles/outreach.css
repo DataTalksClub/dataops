@@ -1,5 +1,6 @@
-/* Outreach: the Email queue screen (/email-queue). dakit components and
-   --dk-* tokens only; the local classes are eq-. */
+/* Outreach: the Email queue (/email-queue) and Sales campaigns
+   (/sales-campaigns). dakit components and --dk-* tokens only; the local
+   classes are eq- (queue) and sc- (campaigns). */
 
 /* ── Email queue ─────────────────────────────────────────────────────────── */
 /* The split takes the whole canvas, as the Content queue's does. */
@@ -230,5 +231,284 @@ body[data-workspace-view="email-queue"] .document-list {
 
   .eq-foot--batch .dk-button--secondary {
     flex: 0 0 auto;
+  }
+}
+
+
+/* ── Sales campaigns ─────────────────────────────────────────────────────── */
+body[data-workspace-view="sales-campaigns"] .document-list {
+  width: 100%;
+  max-width: var(--dk-size-content-max);
+}
+
+.sc-note {
+  margin: 0;
+  color: var(--dk-text-muted);
+}
+
+.sc-toolbar .dk-select {
+  width: auto;
+  min-width: 0;
+  max-width: 240px;
+}
+
+.sc-search {
+  width: 200px;
+  max-width: 100%;
+}
+
+
+/* The list: one bordered container, a muted head row, divided rows. */
+.sc-list {
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+  overflow: hidden;
+}
+
+.sc-head,
+.sc-row {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--dk-space-4);
+}
+
+.sc-head {
+  padding: var(--dk-space-2) var(--dk-space-4);
+  border-bottom: 1px solid var(--dk-border-default);
+  background: var(--dk-bg-muted);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.sc-row {
+  padding: var(--dk-space-3) var(--dk-space-4);
+  border-bottom: 1px solid var(--dk-border-default);
+  color: inherit;
+  text-decoration: none;
+}
+
+.sc-row:last-child {
+  border-bottom: 0;
+}
+
+.sc-row:hover {
+  background: var(--dk-bg-hover);
+  text-decoration: none;
+}
+
+.sc-row:focus-visible {
+  outline: 3px solid var(--dk-focus-ring);
+  outline-offset: -3px;
+}
+
+.sc-row__when {
+  display: grid;
+  gap: var(--dk-space-1);
+  color: var(--dk-text-heading);
+}
+
+.sc-row__rel {
+  color: var(--dk-text-muted);
+  font-family: var(--dk-font-sans);
+  font-size: var(--dk-text-sm);
+}
+
+.sc-row__name {
+  display: grid;
+  gap: var(--dk-space-1);
+  min-width: 0;
+}
+
+.sc-row__title {
+  overflow-wrap: anywhere;
+  color: var(--dk-text-heading);
+  font-weight: var(--dk-weight-medium);
+}
+
+.sc-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-1) var(--dk-space-2);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.sc-row__next {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dk-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sc-row__next .dk-dot {
+  flex: none;
+  align-self: center;
+}
+
+/* The campaign: facts, then the pipeline, then its drafts. */
+.sc-facts {
+  max-width: 720px;
+}
+
+.sc-notes {
+  white-space: pre-wrap;
+}
+
+.sc-dim {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-regular);
+}
+
+.sc-steps,
+.sc-drafts {
+  margin: 0;
+  padding: 0 var(--dk-space-4);
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+  list-style: none;
+}
+
+.sc-step {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--dk-space-4);
+  padding: var(--dk-space-3) 0;
+  border-bottom: 1px solid var(--dk-border-default);
+}
+
+.sc-step:last-child,
+.sc-draft:last-child {
+  border-bottom: 0;
+}
+
+.sc-step__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-1) var(--dk-space-2);
+  min-width: 0;
+}
+
+.sc-step__title {
+  overflow-wrap: anywhere;
+  color: var(--dk-text-heading);
+}
+
+.sc-step--done .sc-step__title {
+  color: var(--dk-text-muted);
+}
+
+.sc-step__rel {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.sc-step__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--dk-space-2) var(--dk-space-4);
+}
+
+.sc-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-2) var(--dk-space-3);
+  padding: var(--dk-space-3) 0;
+  border-bottom: 1px solid var(--dk-border-default);
+  color: inherit;
+  text-decoration: none;
+}
+
+.sc-draft:hover {
+  text-decoration: none;
+}
+
+.sc-draft:hover .sc-draft__subject {
+  color: var(--dk-text-link);
+}
+
+.sc-draft__subject {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--dk-text-heading);
+}
+
+.sc-more {
+  margin: 0;
+  font-size: var(--dk-text-sm);
+}
+
+/* New and Edit: one field a row, helper text under its control. */
+.sc-fields {
+  display: grid;
+  gap: var(--dk-gap-block);
+}
+
+.sc-field {
+  display: grid;
+  gap: var(--dk-space-1);
+}
+
+.sc-field .dk-label {
+  margin-bottom: 0;
+}
+
+.sc-field__note,
+.sc-field__warn {
+  margin: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.sc-field__warn {
+  color: var(--dk-warning-text);
+}
+
+.sc-dialog[open] {
+  --dk-dialog-width: 600px;
+}
+
+@media (max-width: 820px) {
+  .sc-head {
+    display: none;
+  }
+
+  .sc-row,
+  .sc-step {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--dk-space-1);
+  }
+
+  .sc-row {
+    padding: var(--dk-space-3) var(--dk-space-4);
+  }
+
+  .sc-step {
+    padding: var(--dk-space-3) 0;
+  }
+
+  .sc-step__actions {
+    justify-content: flex-start;
+  }
+
+  /* The kind and the search share one row, as the Email queue's filters do. */
+  .sc-toolbar .dk-toolbar__end {
+    flex: 1 1 100%;
+  }
+
+  .sc-toolbar .dk-toolbar__end > * {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    max-width: none;
   }
 }

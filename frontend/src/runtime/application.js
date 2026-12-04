@@ -38,6 +38,7 @@ import { createMetricsSurface } from "../surfaces/metrics/metrics-surface.js";
 import { createPlansSurface } from "../surfaces/plans/plans-surface.js";
 import { createPromotionSurface } from "../surfaces/promotion.js";
 import { createEmailQueueSurface } from "../surfaces/email-queue.js";
+import { createSalesCampaignsSurface } from "../surfaces/sales-campaigns.js";
 import { createCampaignsSurface } from "../surfaces/campaigns.js";
 import { createInboxSurface } from "../surfaces/inbox.js";
 import { createOperatingModelSurface } from "../surfaces/operating-model.js";
@@ -61,6 +62,7 @@ let plansSurface;
 let metricsSurface;
 let promotionSurface;
 let emailQueueSurface;
+let salesCampaignsSurface;
 let campaignsSurface;
 let inboxSurface;
 let operatingModelSurface;
@@ -178,6 +180,7 @@ const {
   getRenderMetricsSurface: () => metricsSurface?.renderMetricsSurface || (() => undefined),
   getRenderCampaignsSurface: () => campaignsSurface?.renderCampaignsSurface || (() => undefined),
   getRenderEmailQueueSurface: () => emailQueueSurface?.renderEmailQueueSurface || (() => undefined),
+  getRenderSalesCampaignsSurface: () => salesCampaignsSurface?.renderSalesCampaignsSurface || (() => undefined),
   getRenderContentQueueSurface: () => promotionSurface?.renderPromotionSurface || (() => undefined),
   getRenderNewsletterSurface: () => renderNewsletterSurface,
   getRenderOperatingModel: () => operatingModelSurface?.renderOperatingModel || (() => undefined),
@@ -603,6 +606,7 @@ metricsSurface = createMetricsSurface(plansMetricsSurfaceContext);
 campaignsSurface = createCampaignsSurface(plansMetricsSurfaceContext);
 
 emailQueueSurface = createEmailQueueSurface({ documentList, getActiveWorkspaceRoute, navigateCanonicalWorkspace, request, setRouteTitle, workApiUrl });
+salesCampaignsSurface = createSalesCampaignsSurface(plansMetricsSurfaceContext);
 
 promotionSurface = createPromotionSurface({
   documentList,

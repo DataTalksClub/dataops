@@ -247,6 +247,8 @@
     "src/surfaces/promotion-video-card.js",
     "src/surfaces/promotion-video.js",
     "src/surfaces/promotion.js",
+    "src/surfaces/sales-campaigns-model.js",
+    "src/surfaces/sales-campaigns.js",
     "src/surfaces/split-back-icon.js",
     "src/surfaces/tasks/automations.js",
     "src/surfaces/tasks/browser-requirement.js",

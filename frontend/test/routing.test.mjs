@@ -83,6 +83,8 @@ describe("canonical workspace routing", () => {
       "/campaigns",
       "/campaigns/:campaignKey",
       "/email-queue",
+      "/sales-campaigns",
+      "/sales-campaigns/:campaignId",
       "/content",
       "/processes",
       "/admin",

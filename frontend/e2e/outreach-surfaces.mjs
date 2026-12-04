@@ -1,9 +1,12 @@
 // Run from the repository root: node frontend/e2e/outreach-surfaces.mjs
-// The real Email queue components against a synthetic API (no live data, no
-// live writes): day groups with the slots left, the exact-version review
-// before Approve, the version-checked batch, every outcome state, the
-// filters, the action bar for each status, conflict and failure states, and
-// the one-pane phone layout with its pinned action bar.
+// Real Email queue and Sales campaigns components against a synthetic API (no
+// live data, no live writes). The Email queue: day groups with the slots left,
+// the exact-version review before Approve, the version-checked batch, every
+// outcome state, the filters, the action bar for each status, conflict and
+// failure states, and the one-pane phone layout with its pinned action bar.
+// Sales campaigns: the list and its filters, the campaign with its pipeline,
+// CRM and draft links, "Start here", "Round done", New and Edit (including a
+// version conflict), empty and failure states, on desktop and phone.
 // Screenshots go to .tmp/screenshots (and OUTREACH_SCREENSHOT_DIR if set).
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -772,6 +775,203 @@ try {
   const wide = await open("email-queue", "/email-queue?item=e3&status=all", { width: 1280, height: 800 });
   await shot(wide, "queue-1280-scheduled");
   await wide.close();
+
+  // ══ Sales campaigns ════════════════════════════════════════════════════
+  const sales = await open("sales-campaigns", "/sales-campaigns", desktop);
+  assert.equal(await text(sales, ".dk-page-header__subtitle"), "2 active · 1 overdue");
+  assert.equal(await text(sales, ".dk-page-header__actions .dk-button"), "New campaign");
+  assert.deepEqual(await sales.$$eval(".dk-tab", (tabs) => tabs.map((t) => window.__spaced(t))), ["Active 2", "Paused 1", "Closed 1", "All 4"]);
+  assert.deepEqual(await sales.$$eval(".sc-row", (rows) => rows.map((r) => r.dataset.campaignId)), ["c2", "c1"]);
+  const first = await text(sales, '[data-campaign-id="c2"]');
+  assert.equal(first, "1 Dec 3 days ago Newsletter sponsorship nudge Evergreen Monthly newsletter Send the newsletter offer overdue · 3 days ago");
+  assert.equal(await text(sales, '[data-campaign-id="c1"]'), "10 Feb 2027 in 2 months ML Zoomcamp sponsors Dated Milestone 10 Jul 2027 course zoomcamp Outreach starts · Wed 10 Feb 2027, in 2 months");
+  assert.equal(await sales.$$eval(".sc-row__next .dk-dot--danger", (dots) => dots.length), 1);
+  await shot(sales, "campaigns-desktop-list");
+
+  // Filters live in the address.
+  await click(sales, '.dk-tab[data-status="paused"]');
+  assert.equal(await sales.evaluate(() => location.search), "?status=paused");
+  assert.deepEqual(await sales.$$eval(".sc-row", (rows) => rows.map((r) => r.dataset.campaignId)), ["c3"]);
+  await sales.selectOption(".dk-toolbar__end select", "evergreen");
+  await sales.evaluate(() => window.__settle());
+  assert.deepEqual(await params(sales), [["kind", "evergreen"], ["status", "paused"]]);
+  assert.match(await text(sales, ".dk-empty"), /No campaigns here Nothing matches these filters\./);
+  await sales.fill(".sc-search", "zoomcamp");
+  await sales.press(".sc-search", "Enter");
+  await sales.evaluate(() => window.__settle());
+  // Filters combine: still paused and evergreen, so the words find nothing.
+  assert.deepEqual(await params(sales), [["kind", "evergreen"], ["q", "zoomcamp"], ["status", "paused"]]);
+  assert.deepEqual(await lines(sales, ".dk-empty"), ["No campaigns here Nothing matches these filters."]);
+  await sales.selectOption(".dk-toolbar__end select", "");
+  await sales.evaluate(() => window.__settle());
+  await click(sales, '.dk-tab[data-status="active"]');
+  assert.deepEqual(await params(sales), [["q", "zoomcamp"]]);
+  assert.deepEqual(await sales.$$eval(".sc-row", (rows) => rows.map((r) => r.dataset.campaignId)), ["c1"]);
+
+  // The campaign: facts, the pipeline with its state and links, the drafts.
+  await click(sales, '[data-campaign-id="c1"] .sc-row__title');
+  assert.equal(await sales.evaluate(() => location.pathname), "/sales-campaigns/c1");
+  assert.equal(await text(sales, ".dk-page-header__title"), "ML Zoomcamp sponsors");
+  assert.equal(await text(sales, ".dk-page-header__subtitle"), "Dated · Milestone Sat 10 Jul 2027 · in 7 months");
+  assert.deepEqual(await sales.$$eval(".dk-page-header__actions .dk-button", (els) => els.map((e) => window.__spaced(e))), ["Edit"]);
+  const facts = await text(sales, ".sc-facts");
+  for (const part of ["Lead time 5 months before Outreach starts 10 Feb 2027.", "Next step Wed 10 Feb 2027 · in 2 months", "CRM Company in CRM Deal in CRM Contact in CRM", "Tags course zoomcamp", "Notes Find sponsors for the July cohort."]) {
+    assert.ok(facts.includes(part), `facts show ${part}`);
+  }
+  assert.deepEqual(await sales.$$eval(".sc-facts .sc-link", (els) => els.map((a) => a.getAttribute("href"))), ["/sponsors/companies/org-1", "/sponsors/deals/deal-1", "/sponsors/people/person-1"]);
+  assert.equal(await text(sales, ".sc-sec .dk-section-header__title"), "Pipeline · 0 of 4 done");
+  assert.deepEqual(await sales.$$eval(".sc-step", (els) => els.map((e) => `${e.dataset.step}:${e.className.replace("sc-step sc-step--", "")}:${window.__spaced(e)}`)), [
+    "outreach_start:next:10 Feb 2027 Outreach starts Up next Email drafts",
+    "first_followup:later:3 Mar 2027 First follow-up in 3 months Email drafts Start here",
+    "final_push:later:10 Jun 2027 Final push in 6 months Email drafts Start here",
+    "milestone:later:10 Jul 2027 Course/event milestone in 7 months Deal in CRM Start here",
+  ]);
+  assert.equal(await sales.$$eval('.sc-step [data-action="reschedule"]', (els) => els.length), 3);
+  assert.equal(await count(sales, ".sc-step--next [data-action=\"reschedule\"]"), 0);
+  assert.deepEqual(await sales.$$eval(".sc-draft", (els) => els.map((a) => `${window.__spaced(a)} ${a.getAttribute("href")}`)),
+    ["Sponsorship offer for the ML Zoomcamp cohort Needs approval /email-queue?item=e1", "Last call: ML Zoomcamp sponsorship Scheduled 8 Dec /email-queue?item=e12"]);
+  assert.match(await text(sales, ".sc-more a"), /Review these in the Email queue/);
+  assert.equal(await sales.$eval(".sc-more a", (a) => a.getAttribute("href")), "/email-queue?campaign=c1");
+  await shot(sales, "campaigns-desktop-detail");
+
+  // "Start here" moves the pointer; the page confirms it and the step changes.
+  await click(sales, '.sc-step[data-step="first_followup"] [data-action="reschedule"]');
+  assert.deepEqual(await lastCall(sales), { path: "/api/sales-campaigns/c1/reschedule", method: "POST", body: { version: 3, date: "2027-03-03" } });
+  assert.match(await text(sales, ".dk-callout--success"), /The campaign now continues from this step\./);
+  assert.equal(await sales.$eval(".sc-step--next", (el) => el.dataset.step), "first_followup");
+  assert.equal(await sales.$eval(".sc-step--done", (el) => el.dataset.step), "outreach_start");
+  await shot(sales, "campaigns-desktop-moved");
+
+  // An evergreen campaign's one primary action is closing the round.
+  await go(sales, ["/sales-campaigns/c2", {}]);
+  assert.equal(await text(sales, ".sc-step--late .dk-badge"), "Overdue");
+  await click(sales, '.dk-page-header__actions [data-action="advance"]');
+  assert.deepEqual(await lastCall(sales), { path: "/api/sales-campaigns/c2/advance", method: "POST", body: { version: 1 } });
+  assert.match(await text(sales, ".dk-callout--success"), /Round done\. The next one is due Thu 31 Dec\./);
+  assert.equal(await count(sales, ".sc-step--late"), 0);
+  assert.equal(await text(sales, ".dk-page-header__subtitle"), "Evergreen · Monthly");
+
+  // Edit sends the version and only the change.
+  await go(sales, ["/sales-campaigns/c1", {}]);
+  await click(sales, '.dk-page-header__actions [data-action="edit"]');
+  await sales.waitForSelector("dialog[open]");
+  assert.equal(await sales.$eval("dialog .dk-select", (el) => el.disabled), true, "the kind is fixed after creation");
+  assert.equal(await sales.$eval('dialog input[name="title"]', (el) => el.value), "ML Zoomcamp sponsors");
+  assert.equal(await sales.$eval("dialog .sc-dialog-title, dialog h2", (el) => el.textContent), "Edit campaign");
+  const shownFields = (target) => target.$$eval("dialog .sc-field", (els) => els.filter((el) => el.getClientRects().length > 0).map((el) => el.querySelector(".dk-label").textContent));
+  assert.deepEqual(await shownFields(sales), ["Title", "Kind", "Milestone date", "Lead time (months)", "Status", "Company in CRM", "Tags", "Notes"], "a dated campaign shows its own fields");
+  await sales.fill('dialog input[name="title"]', "ML Zoomcamp sponsors 2027");
+  await sales.click("dialog .dk-button--primary");
+  await sales.evaluate(() => window.__settle());
+  assert.deepEqual(await lastCall(sales), { path: "/api/sales-campaigns/c1", method: "PATCH", body: { version: 4, title: "ML Zoomcamp sponsors 2027" } });
+  assert.equal(await count(sales, "dialog[open]"), 0);
+  assert.equal(await text(sales, ".dk-callout--success"), "Changes saved.");
+  assert.equal(await text(sales, ".dk-page-header__title"), "ML Zoomcamp sponsors 2027");
+
+  // Moving the date warns that the pipeline restarts, and a stale version is refused by name.
+  await click(sales, '.dk-page-header__actions [data-action="edit"]');
+  await sales.waitForSelector("dialog[open]");
+  assert.equal(await sales.$eval("dialog .sc-field__warn", (el) => el.hidden), true);
+  await sales.fill('dialog input[name="milestoneDate"]', "2027-08-10");
+  await sales.evaluate(() => window.__settle());
+  assert.equal(await sales.$eval("dialog .sc-field__warn", (el) => el.hidden), false);
+  assert.match(await text(sales, "dialog .sc-field__warn"), /restarts the pipeline/);
+  await sales.waitForFunction(() => [...document.querySelectorAll("dialog .dk-select option")].some((o) => o.textContent === "Northwind Analytics"));
+  // The company comes from the CRM directory; a form opened on an older version is refused by name and keeps what was typed.
+  await sales.waitForFunction(() => [...document.querySelectorAll("dialog .dk-select option")].some((o) => o.textContent === "Northwind Analytics"));
+  await sales.selectOption("dialog .dk-select >> nth=2", "org-2");
+  await sales.evaluate(() => { window.__world.campaigns.find((d) => d.campaign.id === "c1").campaign.version = 9; });
+  await sales.click("dialog .dk-button--primary");
+  await sales.waitForFunction(() => !document.querySelector("dialog .dk-field-error").hidden);
+  assert.match(await text(sales, "dialog .dk-field-error"), /changed while it was open/);
+  assert.equal(await sales.$eval('dialog input[name="title"]', (el) => el.value), "ML Zoomcamp sponsors 2027", "the form keeps what was typed");
+  await shot(sales, "campaigns-desktop-edit-conflict");
+  await sales.click("dialog .dk-button--secondary");
+  // A closed dialog leaves the page, and focus comes back to what opened it.
+  await sales.waitForFunction(() => !document.querySelector("dialog"));
+  assert.equal(await sales.evaluate(() => document.activeElement?.dataset.action), "edit");
+
+  // New: the dated defaults, validation next to the field, then the new campaign's own address.
+  await go(sales, ["/sales-campaigns", {}]);
+  await click(sales, ".dk-page-header__actions .dk-button");
+  await sales.waitForSelector("dialog[open]");
+  assert.equal(await text(sales, "dialog h2"), "New sales campaign");
+  assert.equal(await sales.$eval('dialog input[name="leadTimeMonths"]', (el) => el.value), "5");
+  await sales.click("dialog .dk-button--primary");
+  assert.match(await text(sales, "dialog .dk-field-error"), /Give the campaign a title/);
+  assert.equal(await sales.evaluate(() => document.activeElement?.name), "title");
+  await sales.fill('dialog input[name="title"]', "AI Zoomcamp sponsors");
+  await sales.click("dialog .dk-button--primary");
+  assert.match(await text(sales, "dialog .dk-field-error"), /needs the date it counts back from/);
+  await sales.selectOption("dialog .dk-select >> nth=0", "evergreen");
+  assert.deepEqual(await shownFields(sales), ["Title", "Kind", "Cadence (days)", "Next round", "Next step", "Status", "Company in CRM", "Tags", "Notes"], "an evergreen one swaps the dates for a cadence");
+  await sales.fill('dialog input[name="cadenceDays"]', "45");
+  assert.ok((await sales.$$eval("dialog .sc-field__note", (els) => els.map((e) => window.__spaced(e)))).includes("Every 45 days"), "the cadence reads back in words");
+  await sales.click("dialog .dk-button--primary");
+  assert.match(await text(sales, "dialog .dk-field-error"), /needs the date of its next round/);
+  await sales.fill('dialog input[name="nextActionDate"]', "2027-01-15");
+  await sales.fill('dialog input[name="nextAction"]', "Send the workshop offer");
+  await sales.fill('dialog input[name="tags"]', "workshop, ai, workshop");
+  await sales.selectOption("dialog .dk-select >> nth=2", "org-3");
+  await shot(sales, "campaigns-desktop-new");
+  await sales.click("dialog .dk-button--primary");
+  await sales.evaluate(() => window.__settle());
+  const created = await lastCall(sales);
+  assert.equal(created.method, "POST");
+  assert.deepEqual(created.body, {
+    kind: "evergreen", title: "AI Zoomcamp sponsors", status: "active", tags: ["workshop", "ai"], nextAction: "Send the workshop offer",
+    organizationId: "org-3", cadenceDays: 45, nextActionDate: "2027-01-15",
+  });
+  assert.equal(await sales.evaluate(() => location.pathname), "/sales-campaigns/c5");
+  assert.match(await text(sales, ".dk-callout--success"), /Campaign created\./);
+  assert.match(await text(sales, ".dk-page-header__subtitle"), /Evergreen · Every 45 days/);
+
+  // Nothing yet, nothing found, and a list that cannot load.
+  await sales.evaluate(() => { window.__world.campaigns = []; });
+  await sales.evaluate(() => window.__mount("sales-campaigns", "/sales-campaigns"));
+  await sales.evaluate(() => window.__settle());
+  assert.match(await text(sales, ".dk-empty"), /No sales campaigns yet/);
+  assert.equal(await text(sales, ".dk-page-header__subtitle"), "0 active");
+  await shot(sales, "campaigns-desktop-empty");
+  await sales.evaluate(() => { window.__world.fail["/api/sales-campaigns"] = true; });
+  await sales.evaluate(() => window.__mount("sales-campaigns", "/sales-campaigns"));
+  await sales.evaluate(() => window.__settle());
+  assert.match(await text(sales, ".dk-callout--danger"), /The synthetic server is down for this route\./);
+  // A list that did not load is not still loading.
+  assert.equal(await text(sales, ".dk-page-header__subtitle"), "The campaigns did not load.");
+  await shot(sales, "campaigns-desktop-error");
+  await sales.evaluate(() => { delete window.__world.fail["/api/sales-campaigns"]; });
+  await go(sales, ["/sales-campaigns/nope", {}]);
+  assert.match(await text(sales, ".dk-callout--warning"), /No sales campaign has this address\./);
+  await sales.close();
+
+  // Phone and dark.
+  const salesPhone = await open("sales-campaigns", "/sales-campaigns", phone);
+  assert.equal(await salesPhone.$eval(".sc-head", (el) => el.getClientRects().length === 0), true, "the column labels go; the rows stack");
+  // A row is one stacked block: the date, the name, then what is next, all down the left edge.
+  const rowBoxes = await salesPhone.$$eval('.sc-row[data-campaign-id="c1"] > *', (els) => els.map((el) => { const box = el.getBoundingClientRect(); return [Math.round(box.left), Math.round(box.top), Math.round(box.width)]; }));
+  assert.ok(rowBoxes.length === 3 && rowBoxes.every(([left]) => left === rowBoxes[0][0]) && rowBoxes[2][2] >= 280, `the row stacks on a phone: ${JSON.stringify(rowBoxes)}`);
+  assert.equal(await salesPhone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  // The kind and the search share one row under the tabs, and both are touch targets.
+  const filterBoxes = await salesPhone.$$eval(".sc-toolbar .dk-toolbar__end > *", (els) => els.map((el) => { const box = el.getBoundingClientRect(); return [Math.round(box.left), Math.round(box.top), Math.round(box.height)]; }));
+  assert.ok(filterBoxes.length === 2 && filterBoxes[0][1] === filterBoxes[1][1] && filterBoxes.every(([, , height]) => height >= 44),
+    `kind and search share a row: ${JSON.stringify(filterBoxes)}`);
+  await shot(salesPhone, "campaigns-phone-list");
+  await go(salesPhone, ["/sales-campaigns/c1", {}]);
+  assert.equal(await salesPhone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  const editButton = await salesPhone.$eval('.dk-page-header__actions [data-action="edit"]', (el) => el.getBoundingClientRect());
+  assert.ok(editButton.height >= 44, "Edit is a touch target on a phone");
+  await shot(salesPhone, "campaigns-phone-detail");
+  await salesPhone.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await shot(salesPhone, "campaigns-phone-dark-detail");
+  await salesPhone.close();
+  const salesDark = await open("sales-campaigns", "/sales-campaigns/c2", { width: 1280, height: 800 });
+  await salesDark.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await salesDark.evaluate(() => window.__settle());
+  await shot(salesDark, "campaigns-1280-dark-detail");
+  await go(salesDark, ["/sales-campaigns", {}]);
+  await shot(salesDark, "campaigns-1280-dark-list");
+  await salesDark.close();
 
   assert.deepEqual(errors, [], "no page errors");
   console.log("outreach-surfaces: ok");
