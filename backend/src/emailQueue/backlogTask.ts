@@ -24,7 +24,6 @@ export const OUTBOX_BACKLOG_LINK = '/email-queue';
 
 type BacklogState =
   | { kind: 'none'; key: 'none' }
-  | { kind: 'drained'; key: 'drained' }
   | { kind: 'due'; key: string; waiting: number; attention: number; nextDate: string }
   | { kind: 'later'; key: string; waiting: number; attention: number; nextDate: string };
 
@@ -51,9 +50,6 @@ export function backlogState(
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 function taskText(state: Exclude<BacklogState, { kind: 'none' }>): { description: string; comment: string } {
-  if (state.kind === 'drained') {
-    return { description: 'Email outbox backlog is clear', comment: 'Every approved email in the outbox has been sent; nothing is waiting.' };
-  }
   const attention = state.attention > 0 ? ` ${plural(state.attention, 'item')} cannot go out and need attention.` : '';
   if (state.kind === 'due') {
     return {
@@ -86,10 +82,6 @@ export async function syncOutboxBacklogTask(
       await closeTask(client, existing, today, 'The email outbox backlog is clear; nothing is waiting.');
     }
     return null;
-  }
-  if (state.kind === 'drained') {
-    if (existing && (existing.status === 'todo' || existing.status === 'waiting')) await closeTask(client, existing, today, taskText(state).comment);
-    return existing ? { taskId: existing.id, status: 'done', date: existing.date, description: existing.description } : null;
   }
   const text = taskText(state);
   if (!existing) {
