@@ -1,7 +1,6 @@
 import { changeReadiness, readinessView } from '../sponsorCrm/readiness';
 import { createNote } from '../crmWorkspace/notes';
 import { getDomainClaim } from '../crmWorkspace/directory';
-import { restampSponsorCrmEntityType } from '../db/sponsorCrmTypeIndexRestamp';
 import { todayOf } from '../crmWorkspace/berlin';
 import { isIndividualTuition } from '../tuition/classification';
 import { sponsorPipeline, PIPELINE_STAGES, PIPELINE_VIEWS, pipelineDateRangeError } from '../sponsorCrm/pipeline';
@@ -808,31 +807,6 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
       ? await updateOrganizationAtomic(client, existing, updates, user)
       : await updateContactAtomic(client, existing, updates, user);
     return json(200, updated);
-  }
-
-  // One-off (sponsorCrmTypeIndexRestamp.ts): delete with it once it has run in production.
-  if (path === '/api/sponsor-crm/admin/type-index/restamp') {
-    if (method !== 'POST') return json(405, { error: 'Method not allowed' });
-    const auth = await resolveInteractiveActor(client, event, 'work-write');
-    if (!auth.ok) return auth.response;
-    if (!auth.actor.isAdmin) return json(403, { error: 'Restamping the type index requires an active admin' });
-    // No body is a dry run. `parse` gives null for a missing body and for anything that is not a JSON object.
-    const options: Record<string, unknown> = body ?? {};
-    const maxPages = options.maxPages === undefined ? undefined : Number(options.maxPages);
-    if (maxPages !== undefined && (!Number.isInteger(maxPages) || maxPages < 1)) return json(400, { error: 'maxPages must be a positive integer' });
-    if (options.cursor !== undefined && typeof options.cursor !== 'string') return json(400, { error: 'cursor must be a string' });
-    if (options.dryRun !== undefined && typeof options.dryRun !== 'boolean') return json(400, { error: 'dryRun must be true or false' });
-    try {
-      return json(200, await restampSponsorCrmEntityType(client, {
-        apply: options.dryRun === false,
-        ...(typeof options.cursor === 'string' ? { cursor: options.cursor } : {}),
-        ...(maxPages !== undefined ? { maxPages } : {}),
-      }));
-    } catch (error) {
-      const status = (error as { statusCode?: number }).statusCode;
-      if (status) return json(status, { error: (error as Error).message });
-      throw error;
-    }
   }
 
   const match = path.match(/^\/api\/sponsor-crm\/(organizations|contacts|deals|deliverables)(?:\/([^/]+))?$/);

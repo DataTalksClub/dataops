@@ -76,3 +76,25 @@ Then the table cannot simply be replaced, and the change becomes a real
 migration: add the new index, backfill the attribute it is keyed on, move reads
 across, then remove the old index in a later update. Each index step is its own
 stack update. Do the backfill offline as well.
+
+The backfill needs table credentials. When nobody with them is at hand, the
+alternative is a one-off admin endpoint that runs the same pass with the portal
+credential; delete it as soon as it has run, like any finished migration.
+
+## When the code derives the index key
+
+Once reads have moved to the new index, every later write has to carry the key
+the backfill just set. Prove that in the packaged artifact, not from source:
+the bundler changes things a source-level test never sees.
+
+`GSI-EntityType` lost its key for a week this way. The stamp matched SDK
+commands by `constructor.name`; in the Lambda bundle esbuild had renamed the
+colliding classes (`PutCommand2`), so the match fell through and every sponsor
+CRM write was stored without the key. From source the names are never renamed,
+so the tests stayed green while companies, people and deals silently left every
+type list.
+
+- Keep a test that builds the code with the Lambda's bundler options, as
+  `tests/sponsor-crm-type-index-bundle.test.ts` does.
+- After the deploy, check in production that a freshly written row is listed,
+  before trusting the backfill.
