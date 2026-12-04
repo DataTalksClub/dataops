@@ -1,5 +1,6 @@
 import { changeReadiness, readinessView } from '../sponsorCrm/readiness';
 import { createNote } from '../crmWorkspace/notes';
+import { getDomainClaim } from '../crmWorkspace/directory';
 import { todayOf } from '../crmWorkspace/berlin';
 import { isIndividualTuition } from '../tuition/classification';
 import { sponsorPipeline, PIPELINE_STAGES, PIPELINE_VIEWS, pipelineDateRangeError } from '../sponsorCrm/pipeline';
@@ -909,7 +910,15 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     } catch (error) {
       recordRequestError(error);
       const conflict = (error as Error).name.includes('Transaction') || (error as Error).name.includes('Conditional');
-      return json((error as { statusCode?: number }).statusCode || (conflict ? 409 : 500), { error: (error as { statusCode?: number }).statusCode ? (error as Error).message : (conflict ? 'Exclusive CRM reference is already claimed' : 'Could not create record') });
+      const status = (error as { statusCode?: number }).statusCode;
+      if (!status && conflict && kind === 'organization' && body.domain) {
+        // A fresh organization's own write cannot collide, so a refused write
+        // that asked for a domain was refused by that domain's claim. Name its
+        // holder: the point of the refusal is to send the operator there.
+        const claim = await getDomainClaim(client, String(body.domain));
+        if (claim.claim) return json(409, { error: 'Exclusive CRM reference is already claimed', code: 'domain_claimed', ...claim });
+      }
+      return json(status || (conflict ? 409 : 500), { error: status ? (error as Error).message : (conflict ? 'Exclusive CRM reference is already claimed' : 'Could not create record') });
     }
   }
 

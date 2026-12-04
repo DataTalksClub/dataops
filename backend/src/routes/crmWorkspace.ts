@@ -1,7 +1,8 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { LambdaEvent, LambdaResponse } from '../types';
 import { resolveDefaultAssigneeId } from '../db/workspaceSettings';
-import { listCompanies, listPeople, getCompanySummary, resolveToday } from '../crmWorkspace/directory';
+import { getCompanySummary, getDomainClaim, listCompanies, listPeople, resolveToday } from '../crmWorkspace/directory';
+import { registrableDomain } from '../sponsorCrm/model';
 import { archiveView, unarchiveView, createView, getViewOne, listViews, resolveView, updateView } from '../crmWorkspace/views';
 import { workspaceErrorOf } from '../crmWorkspace/reads';
 import { createNote, deleteNote, getNote, listNotes, updateNote, type NoteTarget } from '../crmWorkspace/notes';
@@ -81,6 +82,19 @@ export async function handleCrmWorkspaceRoutes(
         ...(cursor ? { cursor } : {}),
       },
     };
+  }
+
+  // Who holds a domain: the exclusive claim plus the directory rows carrying
+  // it. Normalised like the claim itself, so `www.Kalshi.com` and `kalshi.com`
+  // ask about one claim.
+  const domainDir = path.match(/^\/api\/sponsor-crm\/directory\/domain\/([^/]+)$/);
+  if (domainDir) {
+    if (method !== 'GET') return json(405, { error: 'Method not allowed' });
+    let raw = '';
+    try { raw = decodeURIComponent(domainDir[1]); } catch { /* a broken escape is not a domain */ }
+    const domain = registrableDomain(raw);
+    if (!domain) return json(400, { error: 'Invalid domain' });
+    return json(200, await getDomainClaim(client, domain));
   }
 
   const companyDir = path.match(/^\/api\/sponsor-crm\/directory\/companies(?:\/([^/]+))?$/);
