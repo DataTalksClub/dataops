@@ -47,9 +47,47 @@ async function notesForDeal(api, dealId) {
   }
 }
 
+/** One company, read by id: a direct read, so it works for a company no directory list returns. */
+async function companySummary(api, id) {
+  return api.get(`/api/sponsor-crm/directory/companies/${enc(id)}`).catch((error) => {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  });
+}
+
+/**
+ * Who stands behind a domain. The exclusive claim is authoritative, so its
+ * company is the holder even when no directory list returns it; a stale claim
+ * (its company is gone) holds nothing. The directory rows carrying the domain
+ * are reported next to it, and a domain with several companies behind it
+ * refuses to pick one.
+ */
+async function resolveDomainClaim(api, senderDomain) {
+  const claim = await api.get(`/api/sponsor-crm/directory/domain/${enc(senderDomain)}`);
+  const claimed = claim?.claim && !claim.claim.stale ? claim.claim.organization : null;
+  const carried = Array.isArray(claim?.organizations) ? claim.organizations : [];
+  const holders = [...new Map([claimed, ...carried].filter(Boolean).map((org) => [org.id, org])).values()];
+  const conflict = holders.length > 1;
+  const picked = claimed || holders[0] || null;
+  const summary = picked && !conflict ? await companySummary(api, picked.id) : null;
+  let holder = null;
+  if (picked && !conflict) holder = summary ? { ...picked, ...summary } : picked;
+  return {
+    holder,
+    report: {
+      domain: senderDomain,
+      claimed: Boolean(claim?.claim),
+      stale: Boolean(claim?.claim?.stale),
+      claimantId: claim?.claim?.organizationId || null,
+      conflict,
+      holders: holders.map((org) => ({ id: org.id, name: org.displayName || "" })),
+    },
+  };
+}
+
 /**
  * Exact email match first (case-insensitive over people emails), then the
- * sender domain against the company directory (generic domains skipped).
+ * sender domain through its exclusive claim (generic domains skipped).
  * People on the same deal come along as the organization's contacts.
  */
 export async function resolveMatch(api, { email, domain } = {}) {
@@ -67,10 +105,7 @@ export async function resolveMatch(api, { email, domain } = {}) {
       matchedVia = "email";
       const organizationId = people.find((person) => person.organizationId)?.organizationId;
       if (organizationId) {
-        organization = await api.get(`/api/sponsor-crm/directory/companies/${enc(organizationId)}`).catch((error) => {
-          if (error instanceof ApiError && error.status === 404) return null;
-          throw error;
-        });
+        organization = await companySummary(api, organizationId);
         const colleagues = await paged(api, "/api/sponsor-crm/directory/people", { company: organizationId, active: "all" });
         const seen = new Set(people.map((person) => person.id));
         for (const contact of colleagues) if (!seen.has(contact.id)) people.push({ ...contact, matched: false });
@@ -79,18 +114,19 @@ export async function resolveMatch(api, { email, domain } = {}) {
   }
 
   const senderDomain = domain ? String(domain).toLowerCase() : domainOf(email);
+  let domainClaim = null;
   if (!people.length && senderDomain && !isGenericDomain(senderDomain)) {
-    const companies = await paged(api, "/api/sponsor-crm/directory/companies", { search: senderDomain, active: "all" });
-    const hits = companies.filter((company) => String(company.domain || "").toLowerCase() === senderDomain);
-    if (hits.length) {
-      organization = hits[0];
+    const claim = await resolveDomainClaim(api, senderDomain);
+    domainClaim = claim.report;
+    if (claim.holder) {
+      organization = claim.holder;
       matchedVia = "domain";
       people = (await paged(api, "/api/sponsor-crm/directory/people", { company: organization.id, active: "all" }))
         .map((person) => ({ ...person, matched: false }));
     }
   }
 
-  return { people, organization, matchedVia, domain: senderDomain || null };
+  return { people, organization, matchedVia, domain: senderDomain || null, domainClaim };
 }
 
 async function dealRows(api, organizationId) {
@@ -172,7 +208,7 @@ function dealDecision(deal, today) {
   return { state: "proceed", reason: `next action due ${date}` };
 }
 
-export function decide({ people, organization, deals }, today) {
+export function decide({ people, organization, deals, domainClaim }, today) {
   const isDnc = Boolean(
     organization?.doNotContact ||
     (Array.isArray(organization?.tags) && organization.tags.includes('do-not-contact')) ||
@@ -182,6 +218,13 @@ export function decide({ people, organization, deals }, today) {
     return { action: "skip", until: null, reason: "do-not-contact" };
   }
   if (!people.length && !organization) {
+    if (domainClaim?.stale && !domainClaim.holders.length) {
+      return { action: "no_match", until: null, reason: `domain ${domainClaim.domain} is claimed by organization ${domainClaim.claimantId}, which no longer exists (stale claim)` };
+    }
+    if (domainClaim?.conflict) {
+      const names = domainClaim.holders.map((org) => `${org.name || org.id} (${org.id})`).join(", ");
+      return { action: "no_match", until: null, reason: `several CRM companies stand behind domain ${domainClaim.domain}: ${names}; resolve the duplicate first` };
+    }
     return { action: "no_match", until: null, reason: "no person or organization matches this address" };
   }
   if (!deals.length) {
@@ -216,10 +259,11 @@ export async function runLookup(api, { email, domain } = {}) {
     query: { ...(email ? { email } : {}), ...(domain ? { domain } : {}) },
     matchedVia: match.matchedVia,
     domain: match.domain,
+    domainClaim: match.domainClaim,
     organization: match.organization ? publicOrg(match.organization) : null,
     people: match.people.map(publicPerson),
     deals,
-    decision: decide({ people: match.people, organization: match.organization, deals }, berlinToday()),
+    decision: decide({ people: match.people, organization: match.organization, deals, domainClaim: match.domainClaim }, berlinToday()),
   };
 }
 
