@@ -382,7 +382,8 @@ describe('Course cohort shares one Q&A room across its streams', () => {
       const cohortEntry = entries.find((entry) => entry.entity.id === card.id);
       const launchEntry = entries.find((entry) => entry.entity.id === launch.id);
       assert.equal(cohortEntry?.kind, 'course');
-      assert.equal(launchEntry?.kind, 'webinar');
+      assert.ok(launchEntry);
+      assert.equal(launchEntry.kind, 'webinar');
       assert.equal(cohortEntry?.displayDuplicateOf, launchEntry.id);
       assert.ok(linkedPlan.occasions.some((entry) => entry.cardId === launch.id));
       assert.ok(!linkedPlan.occasions.some((entry) => entry.cardId === card.id));

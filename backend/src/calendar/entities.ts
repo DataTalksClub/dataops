@@ -52,8 +52,8 @@ const EVENT_CARD_TYPES = new Set([
   'oss',
 ]);
 
-export function isEventCardType(type: string): boolean {
-  return EVENT_CARD_TYPES.has(templateTypeFamily(type));
+export function isEventCardType(type: string | undefined): boolean {
+  return type !== undefined && EVENT_CARD_TYPES.has(templateTypeFamily(type));
 }
 
 const withPeople = (title: string, people: string[]) =>
