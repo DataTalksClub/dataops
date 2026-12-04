@@ -45,6 +45,18 @@ describe('sponsor CRM type index: stamping', () => {
     stampSponsorCrmWrite(batch);
     assert.equal(batch.input.RequestItems![TABLE_SPONSOR_CRM][0].PutRequest!.Item!.GSI5PK, 'LEAD');
   });
+
+  it('recognises commands by class, not by class name', () => {
+    // The Lambda bundle renames colliding SDK classes (esbuild emits PutCommand2).
+    class PutCommand2 extends PutCommand {}
+    class TransactWriteCommand2 extends TransactWriteCommand {}
+    const put = new PutCommand2({ TableName: TABLE_SPONSOR_CRM, Item: { PK: 'ORGANIZATION#1', SK: 'ORGANIZATION#1' } });
+    assert.deepEqual(stampSponsorCrmWrite(put), ['ORGANIZATION']);
+    assert.equal(put.input.Item!.GSI5PK, 'ORGANIZATION');
+    const transact = new TransactWriteCommand2({ TransactItems: [{ Put: { TableName: TABLE_SPONSOR_CRM, Item: { PK: 'CONTACT#1', SK: 'CONTACT#1' } } }] });
+    assert.deepEqual(stampSponsorCrmWrite(transact), ['CONTACT']);
+    assert.equal(transact.input.TransactItems![0].Put!.Item!.GSI5PK, 'CONTACT');
+  });
 });
 
 describe('sponsor CRM type index: storage', () => {

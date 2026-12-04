@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { BatchWriteCommand, DeleteCommand, PutCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { TABLE_SPONSOR_CRM } from './tableNames';
 
 /**
@@ -47,7 +48,7 @@ export function withEntityType<T extends Record<string, unknown>>(item: T): T {
   return { ...item, [ENTITY_TYPE_ATTRIBUTE]: type };
 }
 
-type Command = { constructor: { name: string }; input?: Record<string, any> };
+type Command = { input?: Record<string, any> };
 
 /**
  * Stamp GSI5PK on every whole-item write to the sponsor CRM table. Done once at
@@ -55,6 +56,12 @@ type Command = { constructor: { name: string }; input?: Record<string, any> };
  * can forget it. Updates never create these rows (they are guarded by
  * attribute_exists or a version check), so they keep the stamp the Put set.
  * Returns the indexed types the command writes, for read-snapshot invalidation.
+ *
+ * Commands are recognised by class, never by `constructor.name`. The Lambda
+ * bundle carries the document client's commands next to the client package's
+ * classes of the same name, and esbuild renames one side (`PutCommand2`). A
+ * name match then falls through to nothing: every write loses its index key
+ * and the record silently leaves every type list.
  */
 export function stampSponsorCrmWrite(command: Command): string[] {
   const input = command.input;
@@ -69,41 +76,32 @@ export function stampSponsorCrmWrite(command: Command): string[] {
     const type = entityTypeOf(key?.PK);
     if (type) written.push(type);
   };
-  switch (command.constructor.name) {
-    case 'PutCommand':
-      if (input.TableName === TABLE_SPONSOR_CRM && input.Item) input.Item = stamp(input.Item);
-      break;
-    case 'UpdateCommand':
-    case 'DeleteCommand':
-      if (input.TableName === TABLE_SPONSOR_CRM) keyType(input.Key);
-      break;
-    case 'TransactWriteCommand':
-      input.TransactItems = (input.TransactItems || []).map((operation: Record<string, any>) => {
-        if (operation.Put?.TableName === TABLE_SPONSOR_CRM) {
-          return { ...operation, Put: { ...operation.Put, Item: stamp(operation.Put.Item) } };
-        }
-        for (const kind of ['Update', 'Delete'] as const) {
-          if (operation[kind]?.TableName === TABLE_SPONSOR_CRM) keyType(operation[kind].Key);
-        }
-        return operation;
-      });
-      break;
-    case 'BatchWriteCommand': {
-      const requests = input.RequestItems?.[TABLE_SPONSOR_CRM];
-      if (Array.isArray(requests)) {
-        input.RequestItems = {
-          ...input.RequestItems,
-          [TABLE_SPONSOR_CRM]: requests.map((request: Record<string, any>) => {
-            if (request.PutRequest?.Item) return { PutRequest: { Item: stamp(request.PutRequest.Item) } };
-            keyType(request.DeleteRequest?.Key);
-            return request;
-          }),
-        };
+  if (command instanceof TransactWriteCommand) {
+    input.TransactItems = (input.TransactItems || []).map((operation: Record<string, any>) => {
+      if (operation.Put?.TableName === TABLE_SPONSOR_CRM) {
+        return { ...operation, Put: { ...operation.Put, Item: stamp(operation.Put.Item) } };
       }
-      break;
+      for (const kind of ['Update', 'Delete'] as const) {
+        if (operation[kind]?.TableName === TABLE_SPONSOR_CRM) keyType(operation[kind].Key);
+      }
+      return operation;
+    });
+  } else if (command instanceof PutCommand) {
+    if (input.TableName === TABLE_SPONSOR_CRM && input.Item) input.Item = stamp(input.Item);
+  } else if (command instanceof BatchWriteCommand) {
+    const requests = input.RequestItems?.[TABLE_SPONSOR_CRM];
+    if (Array.isArray(requests)) {
+      input.RequestItems = {
+        ...input.RequestItems,
+        [TABLE_SPONSOR_CRM]: requests.map((request: Record<string, any>) => {
+          if (request.PutRequest?.Item) return { PutRequest: { Item: stamp(request.PutRequest.Item) } };
+          keyType(request.DeleteRequest?.Key);
+          return request;
+        }),
+      };
     }
-    default:
-      break;
+  } else if (command instanceof UpdateCommand || command instanceof DeleteCommand) {
+    if (input.TableName === TABLE_SPONSOR_CRM) keyType(input.Key);
   }
   return written;
 }
