@@ -1,40 +1,81 @@
 // Inventory: physical purchases derived from bookkeeping invoices, so the
 // balance shows what hardware, phones, audio and furniture the company owns.
 // The view is a list of item rows over /api/bookkeeping/inventory (one column
-// on a phone, a grid on a desktop); new physical purchases
-// land automatically, and "Add" records an item for a picked invoice. Every
-// item links back to the invoice it came from: an item on its own allocation
-// row opens exactly that row's PDF, with the shared payment (all its invoices
-// and evidence) one quiet link away. Returns, sales and
-// decommissioning write exit records so items leaving the balance are
-// documented too.
+// at every width); new physical purchases land automatically, and "Add"
+// records an item for a picked invoice. Every item links back to the invoice
+// it came from: an item on its own allocation row opens exactly that row's
+// PDF, with the shared payment (all its invoices and evidence) one quiet link
+// away. Returns, sales and decommissioning write exit records so items
+// leaving the balance are documented too.
 import { html } from "./shared.js";
 import { formatAmount } from "./bookkeeping-format.js";
 
 export const INVENTORY_TYPES = ["computer", "phone", "audio", "furniture", "accessory", "other"];
 const EXIT_KINDS = ["sold", "decommissioned", "returned"];
-const EXIT_LABELS = { sold: "sold", decommissioned: "decommissioned", returned: "returned" };
+const EXIT_LABELS = { sold: "Sold", decommissioned: "Decommissioned", returned: "Returned" };
+// The record's noun, for the questions and messages about removing it.
+const EXIT_NOUNS = { sold: "sale", decommissioned: "decommissioning", returned: "return" };
 const USAGES = ["active", "idle"];
+
+const GROUPED = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function createBookkeepingInventory({ surface, api, escapeHtml, safeAction, setStatus, todayIsoDate, openTransaction, openDocument }) {
   const host = surface.querySelector("[data-inventory]");
   let items = [];
+  // Why the last load failed; the list shows it until a Retry succeeds.
+  let loadError = "";
   // The in-row exit form (return / sale / decommission) and the in-row
   // picture form: one item records one of them at a time.
   let exitForm = null;
   let imageForm = null;
+  // A removal waiting for its answer: { itemId, kind: "image" | "disposal",
+  // index }. One at a time, like the forms.
+  let confirmRemove = null;
   // Rows whose Details disclosure the operator opened; a re-render keeps them open.
   const openDetails = new Set();
 
   const today = () => todayIsoDate?.() || new Date().toISOString().slice(0, 10);
+  // The item's EUR value as a number, or null when it has none (paid in
+  // another currency with no conversion recorded).
   const eurValue = (item) => {
-    if (item.amountEur) return Number(item.amountEur);
-    if (item.amount && String(item.currency || "").toUpperCase() === "EUR") return Number(item.amount);
-    return null;
+    const raw = item.amountEur || (String(item.currency || "").toUpperCase() === "EUR" ? item.amount : 0);
+    const value = Number(raw);
+    return raw && Number.isFinite(value) ? value : null;
   };
-  const amountText = (item) => eurValue(item) === null && item.amount
-    ? `${item.amount} ${item.currency || ""}`.trim()
-    : formatAmount(eurValue(item), "EUR");
+  // An item paid in another currency that has no EUR value keeps its own
+  // currency: it cannot join the EUR total, so it is listed beside it and
+  // never counted as zero.
+  const foreignAmount = (item) => {
+    const amount = Number(item.amount);
+    if (eurValue(item) !== null || !item.amount || !Number.isFinite(amount)) return null;
+    return {
+      currency: String(item.currency || "").trim().toUpperCase() || "currency not set",
+      cents: Math.round(amount * 100),
+    };
+  };
+  const foreignText = (cents, currency) => `${GROUPED.format(cents / 100)} ${currency}`;
+  const amountText = (item) => {
+    const other = foreignAmount(item);
+    return other ? foreignText(other.cents, other.currency) : formatAmount(eurValue(item), "EUR");
+  };
+  // Sums a group of items: the EUR value of every item that has one, and the
+  // original amounts of the rest grouped by currency.
+  const sumItems = (group) => {
+    let cents = 0;
+    const foreign = new Map();
+    for (const item of group) {
+      const other = foreignAmount(item);
+      if (other) foreign.set(other.currency, (foreign.get(other.currency) || 0) + other.cents);
+      else cents += Math.round((eurValue(item) || 0) * 100);
+    }
+    return { cents, foreign };
+  };
+  // "€1,813.58", or "€1,813.58 + 3,899.00 USD (not converted to EUR)".
+  const totalText = ({ cents, foreign }) => {
+    const parts = [formatAmount((cents / 100).toFixed(2), "EUR")];
+    for (const [currency, amount] of foreign) parts.push(foreignText(amount, currency));
+    return parts.length > 1 ? `${parts.join(" + ")} (not converted to EUR)` : parts[0];
+  };
   const sorted = () => [...items].sort((a, b) =>
     String(b.acquisitionDate || "").localeCompare(String(a.acquisitionDate || "")));
   const exitsOf = (item) => (Array.isArray(item.disposals) ? item.disposals : []);
@@ -42,22 +83,33 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
 
   // The state chip says what the item is right now. A paid item that has not
   // arrived is "Awaiting delivery", never "in use". Usage (active/idle) only
-  // applies to items that are here.
+  // applies to items that are here. Both exits leave the balance, so they
+  // share one tint.
   function chipMarkup(item) {
     if (item.status === "awaiting-delivery")
       return html`<span class="dk-badge dk-badge--warning bk-inv-chip" data-inv-chip="awaiting-delivery">Awaiting delivery</span>`;
     if (item.status === "disposed")
-      return html`<span class="dk-badge dk-badge--danger bk-inv-chip">disposed${item.disposedDate ? html` · ${escapeHtml(item.disposedDate)}` : ""}</span>`;
+      return html`<span class="dk-badge dk-badge--danger bk-inv-chip">Disposed${item.disposedDate ? html` · ${escapeHtml(item.disposedDate)}` : ""}</span>`;
     if (item.status === "returned")
-      return html`<span class="dk-badge bk-inv-chip">returned${item.returnedDate ? html` · ${escapeHtml(item.returnedDate)}` : ""}</span>`;
+      return html`<span class="dk-badge dk-badge--danger bk-inv-chip">Returned${item.returnedDate ? html` · ${escapeHtml(item.returnedDate)}` : ""}</span>`;
     return html`<span class="dk-badge dk-badge--success bk-inv-chip">${(item.usage || "active") === "idle" ? "Idle" : "In use"}</span>`;
   }
 
+  const exitNoun = (record) => EXIT_NOUNS[record.kind] || String(record.kind);
+  const exitDetails = (record) => [
+    record.proceeds ? html` · proceeds ${formatAmount(String(record.proceeds), String(record.currency || "EUR"))}` : "",
+    record.notes ? html` · ${escapeHtml(String(record.notes))}` : "",
+  ].join("");
+  // One exit record as a line: "Sold 2026-09-01 · proceeds €20.00 · note".
+  const exitText = (record) => html`<strong>${EXIT_LABELS[record.kind] || escapeHtml(String(record.kind))}</strong> ${escapeHtml(String(record.date))}${exitDetails(record)}`;
+
   // Everything that edits an item sits behind one Details disclosure so the
-  // row itself reads: name, amount, state, date, invoice.
+  // row itself reads: name, amount, state, date, invoice. The picture and
+  // exit forms open right under the buttons that open them.
   function detailsMarkup(item) {
     const here = item.status === "in-use";
-    const open = openDetails.has(item.id) || exitForm?.itemId === item.id || imageForm?.itemId === item.id;
+    const open = openDetails.has(item.id) || exitForm?.itemId === item.id || imageForm?.itemId === item.id
+      || confirmRemove?.itemId === item.id;
     const exited = item.status === "disposed" || item.status === "returned";
     return html`<details class="bk-inv-more" data-inv-details="${escapeHtml(item.id)}"${open ? " open" : ""}>
       <summary>Details</summary>
@@ -78,34 +130,65 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         </label>
       </div>
       <div class="bk-inv-actions">
-        <button type="button" class="dk-button dk-button--sm dk-button--secondary bk-inv-picture" data-inv-image-add="${escapeHtml(item.id)}"
+        <button type="button" class="dk-button dk-button--secondary bk-inv-picture" data-inv-image-add="${escapeHtml(item.id)}"
           title="Attach a picture of ${escapeHtml(item.name)} (a photo or a shop product image)"
           aria-label="Add a picture of ${escapeHtml(item.name)}">Add picture…</button>
-        ${exited ? "" : html`<button type="button" class="dk-button dk-button--sm dk-button--secondary bk-inv-dispose"
+        ${exited ? "" : html`<button type="button" class="dk-button dk-button--secondary bk-inv-dispose"
           data-inv-dispose="${escapeHtml(item.id)}" data-inv-kind="returned"
           title="Record returning ${escapeHtml(item.name)} to the vendor">Return…</button>
-        <button type="button" class="dk-button dk-button--sm dk-button--secondary bk-inv-dispose"
+        <button type="button" class="dk-button dk-button--secondary bk-inv-dispose"
           data-inv-dispose="${escapeHtml(item.id)}" data-inv-kind="sold"
           title="Record selling or decommissioning ${escapeHtml(item.name)}">Dispose…</button>`}
       </div>
+      ${imageFormMarkup(item)}
+      ${exitFormMarkup(item)}
+      ${removalMarkup(item)}
     </details>`;
   }
 
-  // Exit records, the exit form and the pictures live INSIDE the item cell,
-  // under the provenance line — as rows of their own they would need a
-  // colspan over the fixed columns, which Chromium sizes to the one auto
-  // column instead of the span.
+  // Pictures and exit records stay on the row as read-only previews; the
+  // controls that remove them live here, in Details. "Remove" only asks. The
+  // answer is a second, explicit tap, so no record disappears in one tap.
+  function removalMarkup(item) {
+    const images = imagesOf(item);
+    const records = exitsOf(item);
+    if (!images.length && !records.length) return "";
+    const asking = (kind, index) => confirmRemove?.itemId === item.id
+      && confirmRemove.kind === kind && confirmRemove.index === index;
+    const control = (kind, index, label, question) => (asking(kind, index)
+      ? html`<span class="bk-inv-confirm" role="group" aria-label="${escapeHtml(question)}">
+          <span class="bk-inv-confirm__question">${escapeHtml(question)}</span>
+          <button type="button" class="dk-button dk-button--danger" data-inv-remove-yes>Remove</button>
+          <button type="button" class="dk-button dk-button--secondary" data-inv-remove-keep>Keep</button>
+        </span>`
+      : html`<button type="button" class="dk-button dk-button--danger" data-inv-remove="${index}" data-inv-remove-kind="${kind}"
+          aria-label="${escapeHtml(label)}">Remove</button>`);
+    return html`<div class="bk-inv-manage">
+        ${images.length ? html`<div class="bk-inv-manage__group">
+          <span class="bk-inv-manage__label">Pictures</span>
+          ${images.map((image, index) => html`<div class="bk-inv-manage__row">
+            <img class="bk-inv-manage__thumb" src="${escapeHtml(String(image.url))}" loading="lazy" referrerpolicy="no-referrer" alt="" />
+            <span class="bk-inv-manage__text">${escapeHtml(String(image.caption || image.url))}</span>
+            ${control("image", index, `Remove picture ${index + 1}`, "Remove this picture?")}
+          </div>`).join("")}
+        </div>` : ""}
+        ${records.length ? html`<div class="bk-inv-manage__group">
+          <span class="bk-inv-manage__label">Exit records</span>
+          ${records.map((record, index) => html`<div class="bk-inv-manage__row">
+            <span class="bk-inv-manage__text">${exitText(record)}</span>
+            ${control("disposal", index, `Remove the ${exitNoun(record)} record`, `Remove this ${exitNoun(record)} record?`)}
+          </div>`).join("")}
+        </div>` : ""}
+      </div>`;
+  }
+
+  // Exit records and pictures are read on the row itself, INSIDE the item
+  // cell under the provenance line.
   function exitsMarkup(item) {
     const records = exitsOf(item);
     if (!records.length) return "";
     return html`<span class="bk-inv-extras bk-inv-disposals">
-      ${records.map((record) => html`<span class="bk-inv-disposal">
-          <strong>${EXIT_LABELS[record.kind] || escapeHtml(String(record.kind))}</strong> ${escapeHtml(String(record.date))}
-          ${record.proceeds ? html` · proceeds ${formatAmount(String(record.proceeds), String(record.currency || "EUR"))}` : ""}
-          ${record.notes ? html` · ${escapeHtml(String(record.notes))}` : ""}
-          <button type="button" class="dk-icon-button bk-inv-disposal-remove" data-inv-disposal-remove="${escapeHtml(String(record.id))}"
-            title="Remove this exit record" aria-label="Remove the ${escapeHtml(String(record.kind))} record">✕</button>
-        </span>`).join("")}
+      ${records.map((record) => html`<span class="bk-inv-disposal">${exitText(record)}</span>`).join("")}
     </span>`;
   }
 
@@ -118,23 +201,22 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         </label>
         <label>Caption <input class="dk-input" data-inv-image="caption" value="${escapeHtml(imageForm.caption || "")}"
             placeholder="optional" aria-label="Picture caption" /></label>
-        <button type="button" class="dk-button dk-button--sm dk-button--primary" data-inv-image-save>Attach</button>
-        <button type="button" class="dk-button dk-button--sm dk-button--secondary" data-inv-image-cancel>Cancel</button>
+        <span class="bk-inv-actions">
+          <button type="button" class="dk-button dk-button--primary" data-inv-image-save>Attach</button>
+          <button type="button" class="dk-button dk-button--secondary" data-inv-image-cancel>Cancel</button>
+        </span>
       </span>`;
   }
 
   function imagesMarkup(item) {
     const images = imagesOf(item);
-    if (!images.length && imageForm?.itemId !== item.id) return "";
+    if (!images.length) return "";
     return html`<span class="bk-inv-extras bk-inv-images">
       ${images.map((image) => html`<span class="bk-inv-image">
           <img class="bk-inv-thumb" src="${escapeHtml(String(image.url))}" loading="lazy" referrerpolicy="no-referrer"
             alt="${escapeHtml(String(image.caption || item.name))}" />
           ${image.caption ? html`<span class="bk-inv-image-caption">${escapeHtml(String(image.caption))}</span>` : ""}
-          <button type="button" class="dk-icon-button bk-inv-image-remove" data-inv-image-remove="${escapeHtml(String(image.url))}"
-            title="Remove this picture" aria-label="Remove a picture of ${escapeHtml(item.name)}">✕</button>
         </span>`).join("")}
-      ${imageFormMarkup(item)}
     </span>`;
   }
 
@@ -151,8 +233,10 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         ${sold ? html`<label>Proceeds <input class="dk-input bk-inv-proceeds" data-inv-disposal="proceeds" value="${escapeHtml(exitForm.proceeds || "")}"
             inputmode="decimal" placeholder="0.00" aria-label="Sale proceeds in EUR" /></label>` : ""}
         <label>Note <input class="dk-input" data-inv-disposal="notes" value="${escapeHtml(exitForm.notes || "")}" placeholder="optional" aria-label="Exit note" /></label>
-        <button type="button" class="dk-button dk-button--sm dk-button--primary" data-inv-disposal-save>Record</button>
-        <button type="button" class="dk-button dk-button--sm dk-button--secondary" data-inv-disposal-cancel>Cancel</button>
+        <span class="bk-inv-actions">
+          <button type="button" class="dk-button dk-button--primary" data-inv-disposal-save>Record</button>
+          <button type="button" class="dk-button dk-button--secondary" data-inv-disposal-cancel>Cancel</button>
+        </span>
       </span>`;
   }
 
@@ -185,6 +269,9 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     const exited = item.status === "disposed" || item.status === "returned";
     const awaiting = item.status === "awaiting-delivery";
     const source = item.source;
+    // Every date says what it dates: the payment while the item is on its
+    // way, the purchase once it is a record.
+    const date = item.acquisitionDate ? `${awaiting ? "Paid" : "Bought"} ${escapeHtml(item.acquisitionDate)}` : "";
     return html`<li class="bk-inv-row${exited ? " is-disposed" : ""}${awaiting ? " is-awaiting" : ""}${source ? " is-openable" : ""}" data-inv="${escapeHtml(item.id)}">
       <div class="bk-inv-head">
         <span class="bk-who__name">${escapeHtml(item.name)}</span>
@@ -192,13 +279,12 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       </div>
       <div class="bk-inv-sub">
         ${chipMarkup(item)}
-        <span class="bk-inv-date">${awaiting ? "Paid " : ""}${escapeHtml(item.acquisitionDate || "")}</span>
+        ${date ? html`<span class="bk-inv-date">${date}</span>` : ""}
         ${item.vendor ? html`<span class="bk-inv-vendor">${escapeHtml(item.vendor)}</span>` : ""}
       </div>
       ${sourceMarkup(item)}
-      ${awaiting ? html`<div class="bk-inv-receive"><button type="button" class="dk-button dk-button--sm dk-button--secondary" data-inv-received="${escapeHtml(item.id)}"
+      ${awaiting ? html`<div class="bk-inv-receive"><button type="button" class="dk-button dk-button--secondary" data-inv-received="${escapeHtml(item.id)}"
           aria-label="Mark ${escapeHtml(item.name)} received">Mark received</button></div>` : ""}
-      ${exitFormMarkup(item)}
       ${exitsMarkup(item)}
       ${imagesMarkup(item)}
       ${detailsMarkup(item)}
@@ -206,23 +292,24 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   }
 
   function render() {
-    const yearSelect = surface.querySelector("[data-inv-year]");
-    const year = yearSelect?.value || "";
-    const visible = sorted().filter((item) => !year || String(item.acquisitionDate || "").startsWith(year));
-    const years = [...new Set(sorted().map((item) => String(item.acquisitionDate || "").slice(0, 4)).filter(Boolean))];
+    if (loadError) {
+      host.innerHTML = html`<div class="dk-callout dk-callout--danger bk-inv-error" data-inv-error role="alert">
+          <div class="dk-callout__body">
+            <p class="dk-callout__title">Could not load inventory</p>
+            <p>${escapeHtml(loadError)}</p>
+          </div>
+          <div class="dk-callout__actions">
+            <button type="button" class="dk-button dk-button--secondary" data-inv-retry>Retry</button>
+          </div>
+        </div>`;
+      return;
+    }
+    const list = sorted();
     // On balance is the in-use total; items still awaiting delivery are paid
     // for but not here, so they are reported on their own line instead.
-    const onBalance = visible.filter((item) => item.status === "in-use");
-    const total = onBalance.reduce((sum, item) => sum + (eurValue(item) || 0), 0);
-    const pending = visible.filter((item) => item.status === "awaiting-delivery");
-    const pendingTotal = pending.reduce((sum, item) => sum + (eurValue(item) || 0), 0);
-    if (yearSelect) {
-      const previous = yearSelect.value;
-      yearSelect.innerHTML = ['<option value="">All years</option>',
-        ...years.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`)].join("");
-      yearSelect.value = years.includes(previous) ? previous : "";
-    }
-    if (!items.length) {
+    const onBalance = list.filter((item) => item.status === "in-use");
+    const pending = list.filter((item) => item.status === "awaiting-delivery");
+    if (!list.length) {
       host.innerHTML = html`<div class="dk-empty dk-empty--compact">
           <p class="dk-empty__title">No inventory yet</p>
           <p>Physical purchases land here automatically; use Add to record one from an invoice.</p>
@@ -230,16 +317,20 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       return;
     }
     // Pending deliveries first, then everything else newest first.
-    const ordered = [...pending, ...visible.filter((item) => item.status !== "awaiting-delivery")];
+    const ordered = [...pending, ...list.filter((item) => item.status !== "awaiting-delivery")];
     host.innerHTML = html`<p class="bk-inv-total" data-inv-total aria-live="polite">
-        ${visible.length === items.length ? `${items.length} items` : `${visible.length} of ${items.length} items`} ·
-        on balance: ${formatAmount(total.toFixed(2), "EUR")}
+        ${list.length} ${list.length === 1 ? "item" : "items"} · on balance: ${totalText(sumItems(onBalance))}
       </p>
       ${pending.length ? html`<p class="bk-inv-pending" data-inv-pending>
-        <strong>${pending.length} awaiting delivery</strong> · paid ${formatAmount(pendingTotal.toFixed(2), "EUR")}, not on balance until received
+        <strong>${pending.length} awaiting delivery</strong> · paid ${totalText(sumItems(pending))}, not on balance until received
       </p>` : ""}
       <ul class="bk-inv-list">${ordered.map((item) => rowMarkup(item)).join("")}</ul>`;
   }
+
+  // A re-render replaces the control that was clicked; send focus where the
+  // keyboard goes next, inside the item's Details.
+  const focusInDetails = (itemId, selector) =>
+    host.querySelector?.(`[data-inv-details="${itemId}"] ${selector}`)?.focus();
 
   async function save(id, body) {
     const saved = await api(`/inventory/${encodeURIComponent(id)}`, {
@@ -291,10 +382,6 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   }
 
   host.addEventListener("change", (event) => {
-    if (event.target.closest("[data-inv-year]")) {
-      render();
-      return;
-    }
     const exitField = event.target.closest("[data-inv-disposal]");
     if (exitField) {
       // The kind decides whether proceeds apply; other form fields only
@@ -331,6 +418,10 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   }, true);
 
   host.addEventListener("click", (event) => {
+    if (event.target.closest("[data-inv-retry]")) {
+      void load();
+      return;
+    }
     const received = event.target.closest("[data-inv-received]");
     if (received) {
       const id = received.dataset.invReceived;
@@ -372,15 +463,39 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       submitExit();
       return;
     }
-    const removeDisposal = event.target.closest("[data-inv-disposal-remove]");
-    if (removeDisposal) {
-      const row = removeDisposal.closest("[data-inv]");
-      const item = items.find((candidate) => candidate.id === row?.dataset.inv);
-      if (!item) return;
+    const removeAsk = event.target.closest("[data-inv-remove]");
+    if (removeAsk) {
+      confirmRemove = {
+        itemId: removeAsk.closest("[data-inv]")?.dataset.inv,
+        kind: removeAsk.dataset.invRemoveKind,
+        index: Number(removeAsk.dataset.invRemove),
+      };
+      render();
+      // The safe answer has the focus, as in the app's confirm dialog.
+      focusInDetails(confirmRemove.itemId, "[data-inv-remove-keep]");
+      return;
+    }
+    if (event.target.closest("[data-inv-remove-keep]")) {
+      const { itemId, kind, index } = confirmRemove || {};
+      confirmRemove = null;
+      render();
+      focusInDetails(itemId, `[data-inv-remove="${index}"][data-inv-remove-kind="${kind}"]`);
+      return;
+    }
+    if (event.target.closest("[data-inv-remove-yes]")) {
+      const asked = confirmRemove;
+      if (!asked) return;
+      confirmRemove = null;
+      const item = items.find((candidate) => candidate.id === asked.itemId);
+      const picture = asked.kind === "image";
+      const target = item ? (picture ? imagesOf(item) : exitsOf(item))[asked.index] : undefined;
+      render();
+      if (!target) return;
+      focusInDetails(item.id, "> summary");
       safeAction(async () => {
-        await save(item.id, { removeDisposalId: removeDisposal.dataset.invDisposalRemove });
-        setStatus("Exit record removed.");
-      }, "Could not remove the exit record");
+        await save(item.id, picture ? { removeImageUrl: target.url } : { removeDisposalId: target.id });
+        setStatus(picture ? "Picture removed." : "Exit record removed.");
+      }, picture ? "Could not remove the picture" : "Could not remove the exit record");
       return;
     }
     const imageAdd = event.target.closest("[data-inv-image-add]");
@@ -399,17 +514,6 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       submitImage();
       return;
     }
-    const imageRemove = event.target.closest("[data-inv-image-remove]");
-    if (imageRemove) {
-      const row = imageRemove.closest("[data-inv]");
-      const item = items.find((candidate) => candidate.id === row?.dataset.inv);
-      if (!item) return;
-      safeAction(async () => {
-        await save(item.id, { removeImageUrl: imageRemove.dataset.invImageRemove });
-        setStatus("Picture removed.");
-      }, "Could not remove the picture");
-      return;
-    }
     // The record itself opens the invoice it was derived from; clicks
     // inside its controls (type select, note input, exit-form labels) stay
     // edits.
@@ -421,7 +525,6 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   });
 
   host.addEventListener("input", (event) => {
-    if (event.target.closest("[data-inv-year]")) render();
     const exitField = event.target.closest("[data-inv-disposal]");
     if (exitField && exitForm && exitField.dataset.invDisposal !== "kind")
       exitForm[exitField.dataset.invDisposal] = exitField.value;
@@ -430,13 +533,21 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       imageForm[imageField.dataset.invImage] = imageField.value;
   });
 
+  // A failed load is the list's own state, with its Retry: a toast that
+  // clears itself would leave "Loading inventory…" on screen for good. Only
+  // a retry shows the loading line; a refresh behind a rendered list (after
+  // Add) keeps it in place until the new one arrives.
   async function load() {
-    const result = await api("/inventory");
-    items = result.items || [];
+    if (loadError) host.innerHTML = "Loading inventory…";
+    loadError = "";
+    try {
+      const result = await api("/inventory");
+      items = result.items || [];
+    } catch (error) {
+      loadError = error.message;
+    }
     render();
   }
 
-  return {
-    renderInventory: () => safeAction(load, "Could not load inventory"),
-  };
+  return { renderInventory: load };
 }

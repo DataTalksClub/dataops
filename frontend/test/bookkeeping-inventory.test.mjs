@@ -30,7 +30,7 @@ const headset = {
   disposals: [{ id: "d-1", kind: "sold", date: "2026-09-01", proceeds: "20.00", currency: "EUR", notes: "eBay" }],
 };
 
-function mount({ inventoryPages, putResponses = [] } = {}) {
+function mount({ inventoryPages, putResponses = [], loadFailures = 0 } = {}) {
   const host = fakeHost();
   const surface = {
     querySelector: (selector) => (selector === "[data-inventory]" ? host : null),
@@ -40,9 +40,16 @@ function mount({ inventoryPages, putResponses = [] } = {}) {
   const opened = [];
   const documents = [];
   let page = 0;
+  let failures = loadFailures;
   const api = async (path, options = {}) => {
     calls.push([path, options.method || "GET", options.body ? JSON.parse(options.body) : undefined]);
-    if (path === "/inventory") return { items: inventoryPages[Math.min(page++, inventoryPages.length - 1)] };
+    if (path === "/inventory") {
+      if (failures > 0) {
+        failures -= 1;
+        throw new Error("Could not load /api/bookkeeping/inventory: the server returned an error (500).");
+      }
+      return { items: inventoryPages[Math.min(page++, inventoryPages.length - 1)] };
+    }
     if (path.startsWith("/inventory/") && options.method === "PUT") return putResponses.shift() ?? { ...laptop, ...JSON.parse(options.body) };
     throw new Error(`unexpected ${options.method || "GET"} ${path}`);
   };
@@ -63,7 +70,6 @@ function mount({ inventoryPages, putResponses = [] } = {}) {
   const click = (probes) => dispatch("click", probes);
   const probe = (selector, value) => ({ [selector]: { dataset: {}, value } });
   const change = (selector, dataset, value, rowId) => dispatch("change", {
-    "[data-inv-year]": null,
     [selector]: { dataset, value, closest: (p) => (p === "[data-inv]" && rowId ? row(rowId) : null) },
   });
   const type = (selector, dataset, value) => dispatch("input", { [selector]: { dataset, value } });
@@ -82,6 +88,16 @@ test("loads the inventory and renders items with the on-balance total", async ()
   assert.match(host.innerHTML, /is-disposed/);
 });
 
+test("a refresh behind a rendered list keeps it in place until the new one arrives", async () => {
+  const { view, host } = mount({ inventoryPages: [[laptop], [{ ...laptop, notes: "updated" }]] });
+  await view.renderInventory();
+  const refreshing = view.renderInventory();
+  // No "Loading inventory…" flash and no jump to the top while Add refreshes the list.
+  assert.match(host.innerHTML, /Laptop/);
+  await refreshing;
+  assert.match(host.innerHTML, /updated/);
+});
+
 test("an empty inventory explains that purchases land automatically", async () => {
   const { view, host } = mount({ inventoryPages: [[]] });
   await view.renderInventory();
@@ -89,11 +105,25 @@ test("an empty inventory explains that purchases land automatically", async () =
   assert.match(host.innerHTML, /land here automatically/);
 });
 
-test("the table has no per-row removal affordance", async () => {
+test("the list has no per-row removal affordance", async () => {
   const { view, host } = mount({ inventoryPages: [[laptop]] });
   await view.renderInventory();
-  assert.doesNotMatch(host.innerHTML, /data-inv-remove/);
-  assert.doesNotMatch(host.innerHTML, /bk-inv-remove/);
+  assert.doesNotMatch(host.innerHTML, /data-inv-remove|bk-inv-remove/);
+});
+
+test("every date is labelled and every state is capitalised", async () => {
+  const { view, host } = mount({ inventoryPages: [[laptop, headset, pendingMac]] });
+  await view.renderInventory();
+  const row = (id) => host.innerHTML.slice(host.innerHTML.indexOf(`data-inv="${id}"`)).split("</li>")[0];
+  assert.match(row("inv-laptop"), /In use<\/span>\s*<span class="bk-inv-date">Bought 2026-03-19<\/span>/);
+  // Both exits have a tinted chip, so "Returned" is as visible as "Disposed".
+  assert.match(row(headset.id), /dk-badge dk-badge--danger bk-inv-chip">Disposed · 2026-09-01<\/span>/);
+  assert.match(row(headset.id), /Bought 2025-06-18/);
+  assert.doesNotMatch(host.innerHTML, /bk-inv-chip">(returned|disposed|sold)/);
+  const returned = { ...laptop, status: "returned", returnedDate: "2026-09-01" };
+  const again = mount({ inventoryPages: [[returned]] });
+  await again.view.renderInventory();
+  assert.match(again.host.innerHTML, /dk-badge dk-badge--danger bk-inv-chip">Returned · 2026-09-01<\/span>/);
 });
 
 test("an item without an allocated document opens its payment from a short Invoice link", async () => {
@@ -101,6 +131,7 @@ test("an item without an allocated document opens its payment from a short Invoi
   await view.renderInventory();
   assert.match(host.innerHTML, /data-inv-source="tx-1"[^>]*>Invoice<\/button>/);
   assert.doesNotMatch(host.innerHTML, /data-inv-document/);
+  assert.match(host.innerHTML, /1 item · on balance: €1,813\.58/);
   // The link never repeats the bank description or the item name.
   assert.doesNotMatch(host.innerHTML, />[^<]*MacBook Pro 14[^<]*</);
   click({ "[data-inv-source]": { dataset: { invSource: "tx-1" } } });
@@ -162,8 +193,8 @@ test("recording a sale sends a disposal with proceeds and derives the disposed s
   }]);
   assert.match(status.at(-1), /Recorded the sale\./);
   // The saved item renders as disposed with its record listed.
-  assert.match(host.innerHTML, /disposed · 2037-03-15/);
-  assert.match(host.innerHTML, /<strong>sold<\/strong> 2037-03-15/);
+  assert.match(host.innerHTML, /Disposed · 2037-03-15/);
+  assert.match(host.innerHTML, /<strong>Sold<\/strong> 2037-03-15/);
   assert.match(host.innerHTML, /proceeds/);
 });
 
@@ -183,7 +214,7 @@ test("recording a return needs no proceeds and sends the returned kind", async (
     disposal: { kind: "returned", date: "2037-03-15" },
   }]);
   assert.match(status.at(-1), /Recorded the return\./);
-  assert.match(host.innerHTML, /returned · 2037-03-15/);
+  assert.match(host.innerHTML, /Returned · 2037-03-15/);
 });
 
 test("a decommission form has no proceeds field and sends the decommissioned kind", async () => {
@@ -231,19 +262,47 @@ test("the usage select records whether an item is actively used", async () => {
   assert.deepEqual(calls.at(-1), [`/inventory/${laptop.id}`, "PUT", { usage: "idle" }]);
 });
 
-test("removing the last exit record puts the item back on balance", async () => {
-  const { view, host, calls, click } = mount({
+// Removal is two taps on two controls: "Remove" only asks, inside Details.
+const askRemove = (kind, index, id) => ({
+  "[data-inv-remove]": { dataset: { invRemove: String(index), invRemoveKind: kind }, closest: (p) => (p === "[data-inv]" ? row(id) : null) },
+});
+
+test("removal controls only exist inside Details", async () => {
+  const { view, host } = mount({ inventoryPages: [[
+    { ...laptop, images: [{ url: "https://example.test/front.jpg", caption: "front" }] },
+    headset,
+  ]] });
+  await view.renderInventory();
+  assert.doesNotMatch(host.innerHTML, /data-inv-disposal-remove|data-inv-image-remove/);
+  for (const row of host.innerHTML.split('<li class="bk-inv-row').slice(1)) {
+    const details = row.indexOf("<details");
+    for (const match of row.matchAll(/data-inv-remove="/g)) assert.ok(match.index > details, "Remove sits inside Details");
+  }
+});
+
+test("removing the last exit record needs an explicit confirm and puts the item back on balance", async () => {
+  const { view, host, calls, status, click } = mount({
     inventoryPages: [[headset]],
     putResponses: [{ ...headset, status: "in-use", disposedDate: undefined, disposals: [] }],
   });
   await view.renderInventory();
-  assert.match(host.innerHTML, /<strong>sold<\/strong> 2026-09-01/);
+  assert.match(host.innerHTML, /<strong>Sold<\/strong> 2026-09-01/);
   assert.match(host.innerHTML, /proceeds/);
-  click({
-    "[data-inv-disposal-remove]": { dataset: { invDisposalRemove: "d-1" }, closest: (p) => (p === "[data-inv]" ? row(headset.id) : null) },
-  });
+  click(askRemove("disposal", 0, headset.id));
+  // The first tap only asks; nothing is written and Details stays open on the question.
+  assert.deepEqual(calls.filter(([, method]) => method === "PUT"), []);
+  assert.match(host.innerHTML, /Remove this sale record\?/);
+  assert.match(host.innerHTML, /<details[^>]* open/);
+  assert.doesNotMatch(host.innerHTML, /data-inv-remove="/);
+  click({ "[data-inv-remove-keep]": { dataset: {} } });
+  assert.deepEqual(calls.filter(([, method]) => method === "PUT"), []);
+  assert.doesNotMatch(host.innerHTML, /Remove this sale record/);
+  assert.match(host.innerHTML, /data-inv-remove="0" data-inv-remove-kind="disposal"/);
+  click(askRemove("disposal", 0, headset.id));
+  click({ "[data-inv-remove-yes]": { dataset: {} } });
   await flush();
   assert.deepEqual(calls.at(-1), [`/inventory/${headset.id}`, "PUT", { removeDisposalId: "d-1" }]);
+  assert.match(status.at(-1), /Exit record removed\./);
 });
 
 test("a picture is attached by link, shown as a thumbnail, and removable", async () => {
@@ -278,7 +337,10 @@ test("a picture is attached by link, shown as a thumbnail, and removable", async
   assert.match(host.innerHTML, /front/);
 
   await view.renderInventory();
-  click({ "[data-inv-image-remove]": { dataset: { invImageRemove: "https://m.media-amazon.com/images/front.jpg" }, closest: (p) => (p === "[data-inv]" ? row(laptop.id) : null) } });
+  // One tap only asks; the second removes that picture.
+  click(askRemove("image", 0, laptop.id));
+  assert.match(host.innerHTML, /Remove this picture\?/);
+  click({ "[data-inv-remove-yes]": { dataset: {} } });
   await flush();
   assert.deepEqual(calls.at(-1), [`/inventory/${laptop.id}`, "PUT", { removeImageUrl: "https://m.media-amazon.com/images/front.jpg" }]);
   assert.match(status.at(-1), /Picture removed\./);
@@ -317,7 +379,9 @@ test("a paid item still awaiting delivery is shown as pending, not used, and kep
   const { view, host } = mount({ inventoryPages: [[laptop, pendingMac]] });
   await view.renderInventory();
   assert.match(host.innerHTML, /Awaiting delivery/);
-  assert.match(host.innerHTML, /1 awaiting delivery<\/strong> · paid €2,000\.00/);
+  // The payment date is labelled, since the item is not bought until it arrives.
+  assert.match(host.innerHTML, /Awaiting delivery<\/span>\s*<span class="bk-inv-date">Paid 2026-11-20<\/span>/);
+  assert.match(host.innerHTML, /1 awaiting delivery<\/strong> · paid €2,000\.00, not on balance until received/);
   // The balance semantics are unchanged: only in-use items count.
   assert.match(host.innerHTML, /on balance: €1,813\.58/);
   const pendingRow = host.innerHTML.slice(host.innerHTML.indexOf('data-inv="inv-pending"'));
@@ -338,6 +402,60 @@ test("Mark received moves a pending item to in use", async () => {
   assert.match(status.at(-1), /Marked received/);
   assert.doesNotMatch(host.innerHTML, /data-inv-received/);
   assert.match(host.innerHTML, /In use/);
+});
+
+const dollarBox = {
+  id: "inv-usd", transactionId: "tx-4", name: "Synthetic Mini PC", type: "computer",
+  vendor: "Synthetic Shop", acquisitionDate: "2026-11-20", amount: "3899.00", currency: "USD",
+  status: "awaiting-delivery",
+};
+
+test("items paid in another currency are listed beside the totals, never counted as zero", async () => {
+  const { view, host } = mount({ inventoryPages: [[laptop, pendingMac, dollarBox]] });
+  await view.renderInventory();
+  assert.match(host.innerHTML, /2 awaiting delivery<\/strong> · paid €2,000\.00 \+ 3,899\.00 USD \(not converted to EUR\), not on balance until received/);
+  assert.match(host.innerHTML, /3 items · on balance: €1,813\.58/);
+  const pendingRow = host.innerHTML.slice(host.innerHTML.indexOf('data-inv="inv-usd"'));
+  assert.match(pendingRow, /<span class="bk-inv-amount">3,899\.00 USD<\/span>/);
+});
+
+test("the on-balance total lists unconverted items the same way", async () => {
+  const { view, host } = mount({ inventoryPages: [[laptop, { ...dollarBox, status: "in-use", usage: "idle" }]] });
+  await view.renderInventory();
+  assert.match(host.innerHTML, /2 items · on balance: €1,813\.58 \+ 3,899\.00 USD \(not converted to EUR\)/);
+  assert.doesNotMatch(host.innerHTML, /data-inv-pending/);
+});
+
+test("an item with a recorded EUR value is added in EUR, and currencies are grouped", async () => {
+  const { view, host } = mount({ inventoryPages: [[
+    laptop,
+    { ...dollarBox, status: "in-use", amountEur: "3600.00" },
+    { ...dollarBox, id: "inv-usd-2", acquisitionDate: "2026-10-02", status: "in-use" },
+    { ...dollarBox, id: "inv-gbp", acquisitionDate: "2026-10-01", currency: "GBP", status: "in-use" },
+  ]] });
+  await view.renderInventory();
+  // 1813.58 + 3600.00 in EUR, then the unconverted USD and GBP sums in list order.
+  assert.match(host.innerHTML, /4 items · on balance: €5,413\.58 \+ 3,899\.00 USD \+ 3,899\.00 GBP \(not converted to EUR\)/);
+  const converted = host.innerHTML.slice(host.innerHTML.indexOf('data-inv="inv-usd"'));
+  assert.match(converted, /<span class="bk-inv-amount">€3,600\.00<\/span>/);
+});
+
+test("a failed load is the list's own state, with a Retry, not a toast", async () => {
+  const { view, host, calls, errors, click } = mount({ inventoryPages: [[laptop]], loadFailures: 1 });
+  await view.renderInventory();
+  assert.match(host.innerHTML, /class="dk-callout dk-callout--danger bk-inv-error" data-inv-error role="alert"/);
+  assert.match(host.innerHTML, /Could not load inventory/);
+  assert.match(host.innerHTML, /the server returned an error \(500\)/);
+  assert.match(host.innerHTML, /<button type="button" class="dk-button dk-button--secondary" data-inv-retry>Retry<\/button>/);
+  assert.doesNotMatch(host.innerHTML, /Loading inventory/);
+  assert.deepEqual(errors, []);
+  click({ "[data-inv-retry]": { dataset: {} } });
+  // Only a retry shows the loading line, in place of the error.
+  assert.match(host.innerHTML, /Loading inventory/);
+  await flush();
+  assert.deepEqual(calls.map(([path, method]) => `${method} ${path}`), ["GET /inventory", "GET /inventory"]);
+  assert.match(host.innerHTML, /Laptop/);
+  assert.doesNotMatch(host.innerHTML, /data-inv-error/);
 });
 
 test("the Details disclosure stays open across a re-render", async () => {

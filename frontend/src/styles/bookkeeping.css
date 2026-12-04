@@ -336,13 +336,16 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
 }
 
 /* Inventory: physical purchases derived from the ledger. One list of item
-   rows. A phone shows a single column (name and amount, then state · date ·
-   vendor, then the invoice link); wider screens lay the same row out as a
-   grid. Editing sits behind each row's Details disclosure. */
+   rows, a single column at every width: name and amount, then state, date
+   and vendor, then the invoice links, then pictures and exit history as
+   read-only previews. Editing, removals included, sits behind each row's
+   Details disclosure. The list is read on phones, so its smallest text is
+   --dk-text-md; nothing here uses the 11px step. */
 .bk-inv-total {
   margin: 0 0 var(--dk-space-2);
-  color: var(--dk-text-secondary);
-  font-size: var(--dk-text-sm);
+  color: var(--dk-text-primary);
+  font-size: var(--dk-text-body);
+  font-variant-numeric: tabular-nums;
 }
 .bk-inv-pending {
   margin: 0 0 var(--dk-space-3);
@@ -350,29 +353,31 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   border-radius: var(--dk-radius-sm);
   background: var(--dk-warning-bg);
   color: var(--dk-warning-text);
-  font-size: var(--dk-text-sm);
+  font-size: var(--dk-text-body);
+  font-variant-numeric: tabular-nums;
 }
 .bk-inv-list { list-style: none; margin: 0; padding: 0; }
 .bk-inv-row {
   display: flex;
   flex-direction: column;
-  gap: var(--dk-space-1);
+  gap: var(--dk-space-2);
   min-width: 0;
-  padding: var(--dk-space-3) 0;
+  padding: var(--dk-space-4) 0;
   border-bottom: 1px solid var(--dk-border-default);
 }
 .bk-inv-row.is-openable { cursor: pointer; }
 .bk-inv-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--dk-space-3); min-width: 0; }
-.bookkeeping-surface .bk-inv-row .bk-who__name { flex: 1 1 0; max-width: none; min-width: 0; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; white-space: normal; font-weight: 600; }
-.bk-inv-amount { flex: none; font-variant-numeric: tabular-nums; color: var(--dk-text-primary); }
-.bk-inv-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-1) var(--dk-space-2); font-size: var(--dk-text-xs); color: var(--dk-text-secondary); min-width: 0; }
+.bookkeeping-surface .bk-inv-row .bk-who__name { flex: 1 1 0; max-width: none; min-width: 0; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; white-space: normal; font-size: var(--dk-text-lg); font-weight: var(--dk-weight-semibold); }
+.bk-inv-amount { flex: none; color: var(--dk-text-primary); font-size: var(--dk-text-lg); font-weight: var(--dk-weight-medium); font-variant-numeric: tabular-nums; }
+.bk-inv-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-1) var(--dk-space-2); min-width: 0; color: var(--dk-text-muted); font-size: var(--dk-text-body); }
+.bookkeeping-surface .bk-inv-chip { font-size: var(--dk-text-md); }
 .bk-inv-date { font-variant-numeric: tabular-nums; }
-.bk-inv-row.is-disposed .bk-who__name { color: var(--dk-text-secondary); text-decoration: line-through; }
+.bk-inv-row.is-disposed .bk-who__name { color: var(--dk-text-muted); text-decoration: line-through; }
 /* The invoice action: short accent text links ("Invoice SYN-001" and the
    quiet "Payment"), scoped under the surface so the plain-button rule
    (.bookkeeping-surface button:not(…)) cannot box them. Only the invoice
    number may ellipsize; the labels themselves never carry long text. */
-.bk-inv-links { display: flex; align-items: center; gap: var(--dk-space-4); min-width: 0; }
+.bk-inv-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-1) var(--dk-space-4); min-width: 0; }
 .bookkeeping-surface .bk-inv-row .bk-inv-link {
   display: inline-flex;
   align-items: baseline;
@@ -383,47 +388,72 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   border: none;
   background: none;
   color: var(--dk-accent-default);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-body);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
 }
-.bookkeeping-surface .bk-inv-row .bk-inv-link--quiet { flex: none; color: var(--dk-text-secondary); font-weight: 400; }
+.bookkeeping-surface .bk-inv-row .bk-inv-link--quiet { flex: none; color: var(--dk-text-muted); font-weight: 400; }
 .bookkeeping-surface .bk-inv-row .bk-inv-link:hover { color: var(--dk-accent-hover); text-decoration: underline; }
 .bk-inv-link__no { display: inline-block; min-width: 0; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; font-family: var(--dk-font-mono); font-weight: 400; }
-.bk-inv-receive { margin-top: var(--dk-space-1); }
-.bk-inv-more { margin-top: var(--dk-space-1); }
-.bk-inv-more > summary { color: var(--dk-text-secondary); font-size: var(--dk-text-xs); cursor: pointer; }
+.bk-inv-receive { margin-top: 0; }
+.bk-inv-more > summary { color: var(--dk-text-muted); font-size: var(--dk-text-body); cursor: pointer; }
 .bk-inv-more[open] > summary { margin-bottom: var(--dk-space-2); }
+/* The editing area keeps a form's measure, so on a wide screen a record and
+   its Remove button stay together instead of a screen apart. */
+.bk-inv-more > :not(summary) { max-width: 40rem; }
 .bk-inv-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--dk-space-2); }
-.bk-inv-fields label { display: flex; flex-direction: column; gap: var(--dk-space-1); color: var(--dk-text-secondary); font-size: var(--dk-text-xs); }
+.bk-inv-fields label { display: flex; flex-direction: column; gap: var(--dk-space-1); color: var(--dk-text-muted); font-size: var(--dk-text-md); }
 .bk-inv-fields .bk-inv-notes { grid-column: 1 / -1; }
 .bk-inv-note { width: 100%; min-width: 0; }
 .bk-inv-actions { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); margin-top: var(--dk-space-2); }
-/* The exit form, exit records and pictures stack inside the row; long
-   notes wrap instead of pushing the row wider than the screen. */
-.bk-inv-extras { white-space: normal; min-width: 0; }
-.bk-inv-disposals { display: flex; flex-direction: column; gap: var(--dk-space-1); font-size: var(--dk-text-xs); color: var(--dk-text-secondary); }
+/* The removal list inside Details: one line per picture or exit record, its
+   Remove button on the right. The answer to "Remove" is a tinted strip under
+   the record it names, so the question and the record are read together. */
+.bk-inv-manage { display: grid; gap: var(--dk-space-3); margin-top: var(--dk-space-4); }
+.bk-inv-manage__group { display: grid; gap: var(--dk-space-2); }
+.bk-inv-manage__label { color: var(--dk-text-muted); font-size: var(--dk-text-md); font-weight: var(--dk-weight-semibold); }
+.bk-inv-manage__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-2); min-width: 0; }
+.bk-inv-manage__thumb { flex: none; width: 32px; height: 32px; border-radius: var(--dk-radius-sm); object-fit: cover; }
+.bk-inv-manage__text { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--dk-text-primary); font-size: var(--dk-text-md); text-overflow: ellipsis; white-space: nowrap; }
+.bk-inv-manage__row > .dk-button { flex: none; }
+.bk-inv-confirm {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-2);
+  min-width: 0;
+  padding: var(--dk-space-2);
+  border-radius: var(--dk-radius-sm);
+  background: var(--dk-danger-bg);
+}
+.bk-inv-confirm__question { flex: 1 1 100%; color: var(--dk-text-primary); font-size: var(--dk-text-body); font-weight: var(--dk-weight-medium); }
+.bk-inv-confirm .dk-button--danger { background: var(--dk-bg-surface); }
+.bk-inv-confirm .dk-button--danger:hover { background: var(--dk-bg-surface); color: var(--dk-danger-hover); }
+/* Exit history and pictures stack inside the row; the exit form stacks
+   inside Details, under its buttons. Long notes wrap instead of pushing the
+   row wider than the screen. */
+.bk-inv-extras { display: flex; flex-direction: column; gap: var(--dk-space-1); min-width: 0; white-space: normal; }
+.bk-inv-more .bk-inv-extras { gap: var(--dk-space-2); margin-top: var(--dk-space-2); }
+.bk-inv-disposals { color: var(--dk-text-muted); font-size: var(--dk-text-body); }
 .bk-inv-disposal { overflow-wrap: anywhere; }
-.bk-inv-disposal strong { color: var(--dk-text-primary); font-weight: 600; }
-.bk-inv-disposal-remove { color: var(--dk-text-secondary); }
-.bk-inv-disposal-remove:hover { color: var(--dk-danger-text); }
-.bk-inv-dispose { display: flex; flex-direction: column; align-items: stretch; gap: var(--dk-space-2); font-size: var(--dk-text-sm); }
-.bk-inv-dispose label { display: flex; flex-direction: column; gap: var(--dk-space-1); color: var(--dk-text-secondary); }
+.bk-inv-disposal strong { color: var(--dk-text-primary); font-weight: var(--dk-weight-semibold); }
+.bk-inv-dispose { gap: var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-md); }
+.bk-inv-dispose label { display: flex; flex-direction: column; gap: var(--dk-space-1); }
 .bk-inv-dispose .dk-input { max-width: 100%; }
-.bk-inv-images { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-2); font-size: var(--dk-text-xs); color: var(--dk-text-secondary); }
-.bk-inv-image { display: inline-flex; align-items: center; gap: var(--dk-space-1); }
+.bk-inv-images { flex-flow: row wrap; align-items: center; gap: var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-md); }
+.bk-inv-image { display: inline-flex; align-items: center; gap: var(--dk-space-2); }
 .bk-inv-thumb { height: 56px; max-width: 96px; border-radius: var(--dk-radius-sm); object-fit: cover; }
-.bk-inv-image-remove { color: var(--dk-text-secondary); }
-.bk-inv-image-remove:hover { color: var(--dk-danger-text); }
-.bk-inv-image-form { display: flex; flex-direction: column; align-items: stretch; gap: var(--dk-space-2); width: 100%; }
-.bk-inv-image-form label { display: flex; flex-direction: column; gap: var(--dk-space-1); color: var(--dk-text-secondary); }
+.bk-inv-image-form { width: 100%; color: var(--dk-text-muted); font-size: var(--dk-text-md); }
+.bk-inv-image-form label { display: flex; flex-direction: column; gap: var(--dk-space-1); }
 .bk-inv-image-form .bk-inv-image-url { width: 100%; }
+.bk-inv-error p { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 820px) {
-  .bk-inv-more > summary,
   .bookkeeping-surface .bk-inv-row .bk-inv-link { min-height: var(--dk-size-touch); align-items: center; }
   .bk-inv-actions .dk-button,
-  .bk-inv-receive .dk-button { min-height: var(--dk-size-touch); }
+  .bk-inv-receive .dk-button,
+  .bk-inv-manage .dk-button { min-height: var(--dk-size-touch); }
   .bk-inv-fields .bk-inline-select,
   .bk-inv-note { height: var(--dk-size-touch); }
 }
@@ -432,18 +462,18 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
 .bk-add-picker { display: flex; flex-direction: column; gap: var(--dk-space-2); }
 .bk-add-search { width: 100%; }
 .bk-add-options { display: flex; flex-direction: column; max-height: 50vh; overflow-y: auto; }
-.bk-add-option { display: grid; grid-template-columns: 5.5rem 1fr auto 5.5rem; gap: var(--dk-space-2); align-items: baseline;
+.bk-add-option { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) auto 5.5rem; gap: var(--dk-space-2); align-items: baseline;
   padding: var(--dk-space-2); border: none; background: none; text-align: left; cursor: pointer;
-  border-radius: var(--dk-radius-sm); font-size: var(--dk-text-sm); }
+  border-radius: var(--dk-radius-sm); font-size: var(--dk-text-md); }
 .bk-add-option:hover { background: var(--dk-bg-hover); }
-.bk-add-date { color: var(--dk-text-secondary); font-variant-numeric: tabular-nums; }
+.bk-add-date { color: var(--dk-text-muted); font-variant-numeric: tabular-nums; }
 .bk-add-what { color: var(--dk-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bk-add-vendor { color: var(--dk-text-secondary); }
+.bk-add-vendor { color: var(--dk-text-muted); }
 .bk-add-amount { color: var(--dk-text-primary); text-align: right; font-variant-numeric: tabular-nums; }
-.bk-add-invoice { font-size: var(--dk-text-sm); color: var(--dk-text-secondary); }
-.bk-add-picker label { display: flex; flex-direction: column; gap: var(--dk-space-1); color: var(--dk-text-secondary); font-size: var(--dk-text-sm); }
+.bk-add-invoice { font-size: var(--dk-text-md); color: var(--dk-text-muted); }
+.bk-add-picker label { display: flex; flex-direction: column; gap: var(--dk-space-1); color: var(--dk-text-muted); font-size: var(--dk-text-md); }
 .bk-add-actions { display: flex; gap: var(--dk-space-2); }
-.bk-add-loading { color: var(--dk-text-secondary); font-size: var(--dk-text-sm); }
+.bk-add-loading { color: var(--dk-text-muted); font-size: var(--dk-text-md); }
 
 
 /* ---- Table cells: invoice and account are fixed-width, centred icon columns ---- */
