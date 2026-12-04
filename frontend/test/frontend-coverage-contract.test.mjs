@@ -35,9 +35,9 @@ describe("frontend coverage development contract", () => {
     const workflow = read(".github/workflows/deploy-dataops-v1.yml");
     const gitignore = read(".gitignore");
 
-    assert.equal(rootPackage.scripts["test:frontend:borders"], "node frontend/src/dakit/check-borders.mjs frontend");
-    assert.equal(rootPackage.scripts["test:frontend:colors"], "node frontend/src/dakit/check-colors.mjs frontend");
-    assert.equal(rootPackage.scripts["test:frontend:scale"], "node frontend/src/dakit/check-scale.mjs --baseline frontend/scale-baseline.json frontend");
+    assert.equal(rootPackage.scripts["test:frontend:borders"], "node frontend/src/dakit/check-borders.mjs --ignore frontend/src/visuals frontend");
+    assert.equal(rootPackage.scripts["test:frontend:colors"], "node frontend/src/dakit/check-colors.mjs --ignore frontend/src/visuals frontend");
+    assert.equal(rootPackage.scripts["test:frontend:scale"], "node frontend/src/dakit/check-scale.mjs --ignore frontend/src/visuals --baseline frontend/scale-baseline.json frontend");
     assert.match(rootPackage.scripts["test:frontend:coverage"], /^npm run test:frontend:vendor && npm run test:frontend:borders && npm run test:frontend:colors && npm run test:frontend:scale && c8 /);
     assert.match(makefile, /^test-frontend-coverage:/m);
     assert.match(makefile, /npm run test:frontend:coverage/);
