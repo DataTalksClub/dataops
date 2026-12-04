@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import * as auth from "./commands/auth.mjs";
 import * as automations from "./commands/automations.mjs";
 import * as bookkeeping from "./commands/bookkeeping.mjs";
+import * as inventory from "./commands/inventory.mjs";
 import * as calendar from "./commands/calendar.mjs";
 import * as campaigns from "./commands/campaigns.mjs";
 import * as promotion from "./commands/promotion.mjs";
@@ -141,6 +142,7 @@ export const FAMILIES = {
   },
   finance: { group: "Finance", summary: finance.summary, help: finance.help, commands: finance.commands },
   bookkeeping: { group: "Finance", summary: bookkeeping.summary, help: bookkeeping.help, commands: bookkeeping.commands },
+  inventory: { group: "Finance", summary: inventory.summary, help: inventory.help, commands: inventory.commands },
   company: { group: "Finance", summary: company.summary, help: company.help, commands: company.commands },
   offers: { group: "Finance", summary: offers.summary, help: offers.help, commands: offers.commands },
   reconcile: { group: "Finance", summary: reconcile.summary, help: reconcile.help, commands: reconcile.commands },

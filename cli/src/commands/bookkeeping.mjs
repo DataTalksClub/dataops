@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { UsageError } from "../errors.mjs";
 import { fetchSheet, readSheetDir, planClassification, planSync, dataOpsReferences } from "../bookkeepingSheet.mjs";
 import { linkEvidence, storeDocument } from "../documentUpload.mjs";
@@ -52,6 +53,19 @@ Usage
       Read each unattached invoice or receipt PDF that has not been read yet and keep
       its date, amount and provider, so the row details can suggest a match.
       --retry also re-reads documents an earlier run could not read.
+
+  dataops bookkeeping allocations <transaction-id> [--json]
+      Read the invoice rows (allocations) split out of one payment, each with its
+      own document, plus the document links on the transaction. No writes.
+  dataops bookkeeping allocations <transaction-id> --file ROWS.json --reason TEXT [--apply]
+  dataops bookkeeping allocations <transaction-id> --clear --reason TEXT [--apply]
+      Replace the whole set of invoice rows from a JSON array (each row needs
+      documentId, counterparty and description; amounts are validated against the
+      payment), or remove them all. A document can be allocated only once. The
+      change is audited with the reason and guarded against concurrent edits.
+      Dry-run by default; --apply writes. Keep ROWS.json outside this repository.
+      Collapse duplicate rows into one by replacing the set with the rows to keep;
+      then fix the inventory items with: dataops inventory --help
 
   dataops bookkeeping inventory-sync
       Catch the inventory up with the ledger: add items for physical purchases
@@ -448,6 +462,42 @@ export async function set(args, io) {
   return result;
 }
 
+export async function allocations(args, io) {
+  const usage = "Usage: dataops bookkeeping allocations <transaction-id> [--file ROWS.json | --clear] --reason TEXT [--apply] [--json]";
+  if (args._.length !== 1 || !String(args._[0]).trim()) throw new UsageError(usage);
+  if (args.file !== undefined && args.clear) throw new UsageError("Pass --file or --clear, not both.");
+  const api = apiFor(args);
+  const route = `/api/bookkeeping/transactions/${encodeURIComponent(args._[0])}/allocations`;
+  const current = await api.get(route);
+  if (args.file === undefined && !args.clear) {
+    if (!args.json) io.print(JSON.stringify(current, null, 2));
+    return current;
+  }
+  const reason = typeof args.reason === "string" ? args.reason.trim() : "";
+  if (!reason) throw new UsageError("--reason TEXT is required when changing allocations.");
+  let rows = [];
+  if (!args.clear) {
+    if (typeof args.file !== "string") throw new UsageError("--file needs a path to a JSON array of allocation rows.");
+    try {
+      rows = JSON.parse(readFileSync(args.file, "utf8"));
+    } catch (error) {
+      throw new UsageError(`Could not read ${args.file} as JSON: ${error.message}`);
+    }
+    if (!Array.isArray(rows) || !rows.length) throw new UsageError("The file must hold a non-empty JSON array; use --clear to remove all rows.");
+  }
+  const body = { allocations: rows, reason, expectedUpdatedAt: current.updatedAt };
+  const result = {
+    mode: args.apply ? "apply" : "dry-run",
+    transactionId: current.transactionId,
+    from: current.allocations,
+    to: rows,
+  };
+  if (args.apply) result.transaction = args.clear ? await api.delete(route, { reason, expectedUpdatedAt: current.updatedAt }) : await api.put(route, body);
+  if (!args.json)
+    io.print(`${result.mode}: ${args.apply ? "replaced" : "would replace"} ${current.allocations.length} with ${rows.length} allocation row(s) on ${current.transactionId}`);
+  return result;
+}
+
 export async function inventorySync(args, io) {
   const api = apiFor(args);
   const result = await api.post("/api/bookkeeping/inventory/sweep", {});
@@ -464,4 +514,4 @@ export async function inventorySync(args, io) {
   return outcome;
 }
 
-export const commands = { show, set, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
+export const commands = { show, set, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
