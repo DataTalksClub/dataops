@@ -184,7 +184,9 @@ export function relevantDate(campaign: Pick<SalesCampaign, 'kind' | 'milestoneDa
 /**
  * Dated timeline: outreach start, a first follow-up 21 days later, a final
  * push 30 days before the milestone, and the milestone itself. Entries are
- * sorted by date; short lead times may collapse them onto nearby days.
+ * sorted by date; intermediate steps clamp into the [start, milestone]
+ * window so short lead times keep pipeline order (no follow-up after the
+ * milestone, no final push before outreach starts).
  */
 export function buildTimeline(campaign: Pick<SalesCampaign, 'kind' | 'milestoneDate' | 'leadTimeMonths' | 'nextActionDate' | 'outreachStartDate'>): SalesTimelineEntry[] {
   if (campaign.kind === 'evergreen') {
@@ -193,10 +195,15 @@ export function buildTimeline(campaign: Pick<SalesCampaign, 'kind' | 'milestoneD
   const milestone = campaign.milestoneDate!;
   const lead = campaign.leadTimeMonths ?? DEFAULT_LEAD_TIME_MONTHS;
   const start = campaign.outreachStartDate || outreachStartFor(milestone, lead);
+  const clamp = (date: string): string => {
+    if (date < start) return start;
+    if (date > milestone) return milestone;
+    return date;
+  };
   const entries: SalesTimelineEntry[] = [
     { key: 'outreach_start', label: 'Outreach starts', date: start },
-    { key: 'first_followup', label: 'First follow-up', date: addDays(start, 21) },
-    { key: 'final_push', label: 'Final push', date: addDays(milestone, -30) },
+    { key: 'first_followup', label: 'First follow-up', date: clamp(addDays(start, 21)) },
+    { key: 'final_push', label: 'Final push', date: clamp(addDays(milestone, -30)) },
     { key: 'milestone', label: 'Course/event milestone', date: milestone },
   ];
   entries.sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));

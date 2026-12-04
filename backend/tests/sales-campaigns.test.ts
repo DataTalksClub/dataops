@@ -152,4 +152,18 @@ describe('Sales campaigns', () => {
     assert.equal(relevantDate({ kind: 'dated', milestoneDate: '2026-10-31', nextActionDate: '2026-05-31' } as any), '2026-10-31');
     assert.equal(relevantDate({ kind: 'evergreen', nextActionDate: '2027-01-10' } as any), '2027-01-10');
   });
+
+  it('keeps short-lead timelines inside the outreach window', () => {
+    for (const leadTimeMonths of [0, 1]) {
+      const milestoneDate = '2026-10-31';
+      const outreachStartDate = '2026-10-31';
+      const tl = buildTimeline({ kind: 'dated', milestoneDate, leadTimeMonths, nextActionDate: outreachStartDate, outreachStartDate } as any);
+      const byKey = Object.fromEntries(tl.map((e) => [e.key, e.date]));
+      assert.ok(tl.every((e) => e.date >= outreachStartDate && e.date <= milestoneDate));
+      assert.ok(byKey.outreach_start <= byKey.first_followup);
+      assert.ok(byKey.first_followup <= byKey.milestone);
+      assert.ok(byKey.outreach_start <= byKey.final_push);
+      assert.ok(byKey.final_push <= byKey.milestone);
+    }
+  });
 });
