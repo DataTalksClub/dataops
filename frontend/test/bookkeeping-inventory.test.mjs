@@ -38,6 +38,7 @@ function mount({ inventoryPages, putResponses = [] } = {}) {
   const status = [];
   const calls = [];
   const opened = [];
+  const documents = [];
   let page = 0;
   const api = async (path, options = {}) => {
     calls.push([path, options.method || "GET", options.body ? JSON.parse(options.body) : undefined]);
@@ -54,6 +55,7 @@ function mount({ inventoryPages, putResponses = [] } = {}) {
     setStatus: (text) => status.push(text),
     todayIsoDate: () => "2037-03-15",
     openTransaction: (id) => opened.push(id),
+    openDocument: (id) => documents.push(id),
   });
   // A target whose closest() answers every probed selector from one map.
   const dispatch = (name, probes, extra = {}) =>
@@ -65,7 +67,7 @@ function mount({ inventoryPages, putResponses = [] } = {}) {
     [selector]: { dataset, value, closest: (p) => (p === "[data-inv]" && rowId ? row(rowId) : null) },
   });
   const type = (selector, dataset, value) => dispatch("input", { [selector]: { dataset, value } });
-  return { view, host, calls, status, errors, opened, click, change, type, probe };
+  return { view, host, calls, status, errors, opened, documents, click, change, type, probe };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -94,12 +96,53 @@ test("the table has no per-row removal affordance", async () => {
   assert.doesNotMatch(host.innerHTML, /bk-inv-remove/);
 });
 
-test("each item links back to the invoice it came from", async () => {
-  const { view, host, opened, click } = mount({ inventoryPages: [[laptop]] });
+test("an item without an allocated document opens its payment from a short Invoice link", async () => {
+  const { view, host, opened, documents, click } = mount({ inventoryPages: [[laptop]] });
   await view.renderInventory();
-  assert.match(host.innerHTML, /↳ invoice: MacBook Pro 14/);
+  assert.match(host.innerHTML, /data-inv-source="tx-1"[^>]*>Invoice<\/button>/);
+  assert.doesNotMatch(host.innerHTML, /data-inv-document/);
+  // The link never repeats the bank description or the item name.
+  assert.doesNotMatch(host.innerHTML, />[^<]*MacBook Pro 14[^<]*</);
   click({ "[data-inv-source]": { dataset: { invSource: "tx-1" } } });
   assert.deepEqual(opened, ["tx-1"]);
+  assert.deepEqual(documents, []);
+});
+
+// Three items bought on one payment, each allocated its own invoice PDF.
+const sharedPayment = ["a", "b", "c"].map((key, index) => ({
+  id: `inv-shared-${key}`, transactionId: "tx-shared", allocationId: `alloc-${key}`,
+  name: `Synthetic accessory with a deliberately long product title ${key.toUpperCase()}`,
+  type: "accessory", vendor: "Synthetic Shop", acquisitionDate: "2026-10-0" + (index + 1),
+  amount: `${(index + 1) * 10}.00`, currency: "EUR", amountEur: `${(index + 1) * 10}.00`,
+  status: "in-use", usage: "active",
+  source: {
+    transactionId: "tx-shared", allocationId: `alloc-${key}`, documentId: `doc-${key}`,
+    invoiceNumber: `SYN-00${index + 1}`, description: `Synthetic accessory ${key}`,
+    counterparty: "Synthetic Shop", date: "2026-10-01", amount: `${(index + 1) * 10}.00`, currency: "EUR",
+  },
+}));
+
+test("items sharing one payment each open their own allocated invoice", async () => {
+  const { view, host, opened, documents, click } = mount({ inventoryPages: [sharedPayment] });
+  await view.renderInventory();
+  for (const [index, key] of ["a", "b", "c"].entries()) {
+    assert.match(host.innerHTML, new RegExp(`data-inv-document="doc-${key}"[^>]*>Invoice <span class="bk-inv-link__no">SYN-00${index + 1}</span></button>`));
+    click({ "[data-inv-document]": { dataset: { invDocument: `doc-${key}` } } });
+  }
+  assert.deepEqual(documents, ["doc-a", "doc-b", "doc-c"]);
+  assert.deepEqual(opened, []);
+  // The shared payment with all its evidence stays one quiet link away.
+  assert.equal(host.innerHTML.match(/data-inv-source="tx-shared"[^>]*>Payment<\/button>/g).length, 3);
+  click({ "[data-inv-source]": { dataset: { invSource: "tx-shared" } } });
+  assert.deepEqual(opened, ["tx-shared"]);
+});
+
+test("an allocated invoice without a number still reads just Invoice", async () => {
+  const [first] = sharedPayment;
+  const unnumbered = { ...first, source: { ...first.source, invoiceNumber: undefined } };
+  const { view, host } = mount({ inventoryPages: [[unnumbered]] });
+  await view.renderInventory();
+  assert.match(host.innerHTML, /data-inv-document="doc-a"[^>]*>Invoice<\/button>/);
 });
 
 test("recording a sale sends a disposal with proceeds and derives the disposed status", async () => {

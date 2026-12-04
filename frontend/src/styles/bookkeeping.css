@@ -368,30 +368,29 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
 .bk-inv-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-1) var(--dk-space-2); font-size: var(--dk-text-xs); color: var(--dk-text-secondary); min-width: 0; }
 .bk-inv-date { font-variant-numeric: tabular-nums; }
 .bk-inv-row.is-disposed .bk-who__name { color: var(--dk-text-secondary); text-decoration: line-through; }
-/* Scoped under the surface so the plain-button rule (.bookkeeping-surface
-   button:not(…)) cannot box the invoice link: it reads as text and
-   ellipsizes on one line. */
-/* width 0 + min-width 100%: the long invoice text fills the row but adds
-   nothing to its intrinsic width, so it ellipsizes instead of widening the
-   page on a phone. */
-.bookkeeping-surface .bk-inv-row .bk-inv-source {
-  display: block;
-  width: 0;
+/* The invoice action: short accent text links ("Invoice SYN-001" and the
+   quiet "Payment"), scoped under the surface so the plain-button rule
+   (.bookkeeping-surface button:not(…)) cannot box them. Only the invoice
+   number may ellipsize; the labels themselves never carry long text. */
+.bk-inv-links { display: flex; align-items: center; gap: var(--dk-space-4); min-width: 0; }
+.bookkeeping-surface .bk-inv-row .bk-inv-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--dk-space-1);
+  min-width: 0;
   min-height: 0;
-  min-width: 100%;
   padding: 0;
   border: none;
   background: none;
   color: var(--dk-accent-default);
   font-size: var(--dk-text-xs);
-  font-weight: 400;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
 }
-.bookkeeping-surface .bk-inv-row .bk-inv-source:hover { color: var(--dk-accent-hover); text-decoration: underline; }
+.bookkeeping-surface .bk-inv-row .bk-inv-link--quiet { flex: none; color: var(--dk-text-secondary); font-weight: 400; }
+.bookkeeping-surface .bk-inv-row .bk-inv-link:hover { color: var(--dk-accent-hover); text-decoration: underline; }
+.bk-inv-link__no { display: inline-block; min-width: 0; max-width: 14rem; overflow: hidden; text-overflow: ellipsis; font-family: var(--dk-font-mono); font-weight: 400; }
 .bk-inv-receive { margin-top: var(--dk-space-1); }
 .bk-inv-more { margin-top: var(--dk-space-1); }
 .bk-inv-more > summary { color: var(--dk-text-secondary); font-size: var(--dk-text-xs); cursor: pointer; }
@@ -422,7 +421,7 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
 .bk-inv-image-form .bk-inv-image-url { width: 100%; }
 @media (max-width: 820px) {
   .bk-inv-more > summary,
-  .bookkeeping-surface .bk-inv-row .bk-inv-source { min-height: var(--dk-size-touch); line-height: var(--dk-size-touch); }
+  .bookkeeping-surface .bk-inv-row .bk-inv-link { min-height: var(--dk-size-touch); align-items: center; }
   .bk-inv-actions .dk-button,
   .bk-inv-receive .dk-button { min-height: var(--dk-size-touch); }
   .bk-inv-fields .bk-inline-select,

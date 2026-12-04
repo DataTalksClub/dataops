@@ -3,7 +3,9 @@
 // The view is a list of item rows over /api/bookkeeping/inventory (one column
 // on a phone, a grid on a desktop); new physical purchases
 // land automatically, and "Add" records an item for a picked invoice. Every
-// item links back to the invoice it came from, and returns, sales and
+// item links back to the invoice it came from: an item on its own allocation
+// row opens exactly that row's PDF, with the shared payment (all its invoices
+// and evidence) one quiet link away. Returns, sales and
 // decommissioning write exit records so items leaving the balance are
 // documented too.
 import { html } from "./shared.js";
@@ -14,7 +16,7 @@ const EXIT_KINDS = ["sold", "decommissioned", "returned"];
 const EXIT_LABELS = { sold: "sold", decommissioned: "decommissioned", returned: "returned" };
 const USAGES = ["active", "idle"];
 
-export function createBookkeepingInventory({ surface, api, escapeHtml, safeAction, setStatus, todayIsoDate, openTransaction }) {
+export function createBookkeepingInventory({ surface, api, escapeHtml, safeAction, setStatus, todayIsoDate, openTransaction, openDocument }) {
   const host = surface.querySelector("[data-inventory]");
   let items = [];
   // The in-row exit form (return / sale / decommission) and the in-row
@@ -154,6 +156,31 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       </span>`;
   }
 
+  // The invoice action stays short: "Invoice" plus the invoice number when
+  // known, never the item name or the bank's payment description. An item on
+  // its own allocation row opens that row's PDF; the payment it shares with
+  // other items (every invoice and audit document) is a separate quiet link.
+  // Items without an allocated document open the payment, which lists their
+  // invoice.
+  function sourceMarkup(item) {
+    const source = item.source;
+    if (!source) return "";
+    const when = escapeHtml(source.date || item.acquisitionDate || "");
+    const paymentTitle = `Open the payment from ${when} with all its invoices and evidence`;
+    if (!source.documentId)
+      return html`<div class="bk-inv-links"><button type="button" class="bk-inv-link" data-inv-source="${escapeHtml(source.transactionId)}"
+          title="${paymentTitle}" aria-label="Open the invoice for ${escapeHtml(item.name)}">Invoice</button></div>`;
+    const number = source.invoiceNumber
+      ? html` <span class="bk-inv-link__no">${escapeHtml(source.invoiceNumber)}</span>` : "";
+    return html`<div class="bk-inv-links">
+        <button type="button" class="bk-inv-link" data-inv-document="${escapeHtml(source.documentId)}"
+          title="Open the invoice PDF${source.invoiceNumber ? ` ${escapeHtml(source.invoiceNumber)}` : ""}"
+          aria-label="Open the invoice for ${escapeHtml(item.name)}">Invoice${number}</button>
+        <button type="button" class="bk-inv-link bk-inv-link--quiet" data-inv-source="${escapeHtml(source.transactionId)}"
+          title="${paymentTitle}" aria-label="Open the payment for ${escapeHtml(item.name)}">Payment</button>
+      </div>`;
+  }
+
   function rowMarkup(item) {
     const exited = item.status === "disposed" || item.status === "returned";
     const awaiting = item.status === "awaiting-delivery";
@@ -168,9 +195,7 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         <span class="bk-inv-date">${awaiting ? "Paid " : ""}${escapeHtml(item.acquisitionDate || "")}</span>
         ${item.vendor ? html`<span class="bk-inv-vendor">${escapeHtml(item.vendor)}</span>` : ""}
       </div>
-      ${source ? html`<button type="button" class="bk-inv-source" data-inv-source="${escapeHtml(source.transactionId)}"
-          title="Open the invoice from ${escapeHtml(source.date || item.acquisitionDate || "")}"
-          aria-label="Open the invoice for ${escapeHtml(item.name)}">↳ invoice: ${escapeHtml(source.description || item.name)}</button>` : ""}
+      ${sourceMarkup(item)}
       ${awaiting ? html`<div class="bk-inv-receive"><button type="button" class="dk-button dk-button--sm dk-button--secondary" data-inv-received="${escapeHtml(item.id)}"
           aria-label="Mark ${escapeHtml(item.name)} received">Mark received</button></div>` : ""}
       ${exitFormMarkup(item)}
@@ -313,6 +338,11 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         await save(id, { delivery: "received", receivedDate: today() });
         setStatus("Marked received; the item is now in use.");
       }, "Could not mark the item received");
+      return;
+    }
+    const invoice = event.target.closest("[data-inv-document]");
+    if (invoice) {
+      openDocument?.(invoice.dataset.invDocument);
       return;
     }
     const source = event.target.closest("[data-inv-source]");

@@ -3,6 +3,9 @@
 // Asserts the phone (360x800) and desktop layouts in light and dark: no
 // horizontal overflow, item name first, amount and state readable, pending
 // deliveries visible and not "in use", Details disclosure, Mark received.
+// Three items on one payment each open their own allocated invoice PDF (the
+// download request names that item's document), and the shared payment
+// opens separately; an item without an allocated document opens the payment.
 // Screenshots go to .tmp/screenshots and INVENTORY_SCREENSHOT_DIR if set.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -62,12 +65,32 @@ const mountScript = async () => {
     { id: "i4", name: "Spare Monitor", type: "accessory", vendor: "Example Electronics GmbH", acquisitionDate: "2025-06-18", amount: "219.00", currency: "EUR", amountEur: "219.00", status: "in-use", usage: "idle", source: source("Monitor 27 inch", "219.00") },
     { id: "i5", name: "Old Desk Lamp", type: "furniture", vendor: "Example Home", acquisitionDate: "2024-02-02", amount: "35.40", currency: "EUR", amountEur: "35.40", status: "disposed", disposedDate: "2026-09-01", disposals: [{ id: "d1", kind: "sold", date: "2026-09-01", proceeds: "20.00", currency: "EUR", notes: "sold on a classifieds site to a local buyer, collected in person" }], source: source("Lamp", "35.40") },
   ];
+  // Three items bought on one payment, each with its own invoice allocation.
+  for (const [index, key] of ["a", "b", "c"].entries()) {
+    const amount = `${(index + 1) * 10}.00`;
+    items.push({ id: `s-${key}`, transactionId: "tx-shared", allocationId: `alloc-${key}`,
+      name: ["Synthetic USB-C Hub 7-in-1 with a long marketplace title", "Synthetic HDMI Cable 2 m", "Synthetic Laptop Stand"][index],
+      type: "accessory", vendor: "Synthetic Marketplace", acquisitionDate: "2023-05-10", amount, currency: "EUR", amountEur: amount,
+      status: "in-use", usage: "active",
+      source: { transactionId: "tx-shared", allocationId: `alloc-${key}`, documentId: `doc-${key}`, invoiceNumber: `SYN-2023-00${index + 1}`,
+        description: `Synthetic marketplace row ${key}`, counterparty: "Synthetic Marketplace", date: "2023-05-10", amount, currency: "EUR", amountEur: amount } });
+  }
   window.__calls = [];
+  window.__opened = [];
+  window.open = () => { const tab = { location: {} }; window.__opened.push(tab); return tab; };
   const request = async (url, options = {}) => {
     const method = options.method || "GET";
     const body = options.body ? JSON.parse(options.body) : null;
-    const p = new URL(String(url), "http://localhost").pathname;
-    window.__calls.push({ p, method, body });
+    const parsed = new URL(String(url), "http://localhost");
+    const p = parsed.pathname;
+    window.__calls.push({ p, method, body, ...(parsed.search ? { search: parsed.search } : {}) });
+    if (p.startsWith("/api/bookkeeping/documents/") && p.endsWith("/download"))
+      return { downloadUrl: `https://files.example.test/${p.split("/").at(-2)}.pdf` };
+    if (p === "/api/bookkeeping/transactions/tx-shared")
+      return { id: "tx-shared", transactionDate: "2023-05-10", paidDate: "2023-05-10", counterparty: "Synthetic Marketplace",
+        description: "SYNTHETIC MKTP 000-0000000", amount: "-60.00", currency: "EUR", entryType: "expense",
+        allocations: ["a", "b", "c"].map((key, index) => ({ id: `alloc-${key}`, documentId: `doc-${key}`, invoiceNumber: `SYN-2023-00${index + 1}`,
+          counterparty: "Synthetic Marketplace", description: `Synthetic marketplace row ${key}`, amount: `${(index + 1) * 10}.00`, currency: "EUR" })) };
     if (p === "/api/bookkeeping/inventory") return { items: items.map((item) => ({ ...item })) };
     if (p.startsWith("/api/bookkeeping/inventory/") && method === "PUT") {
       const item = items.find((candidate) => candidate.id === p.split("/").pop());
@@ -121,15 +144,50 @@ try {
       assert.match(rows[2].text, /In use/);
       assert.match(rows[3].text, /Idle/);
       assert.match(await page.$eval("[data-inv-pending]", (el) => el.textContent), /2 awaiting delivery.*€6,398\.00/);
-      assert.match(await page.$eval("[data-inv-total]", (el) => el.textContent), /on balance: €348\.99/);
+      assert.match(await page.$eval("[data-inv-total]", (el) => el.textContent), /on balance: €408\.99/);
       assert.equal(await page.$$eval("table", (els) => els.length), 0);
       // One primary action.
       assert.equal(await page.$$eval(".dk-button--primary", (els) => els.filter((el) => el.offsetParent).length), 1);
       if (label === "mobile") {
-        const small = await page.$$eval(".bk-inv-more > summary, .bk-inv-receive button, [data-inventory-add]", (els) => els.filter((el) => el.getBoundingClientRect().height < 40).length);
+        const small = await page.$$eval(".bk-inv-more > summary, .bk-inv-receive button, .bk-inv-link, [data-inventory-add]", (els) => els.filter((el) => el.getBoundingClientRect().height < 40).length);
         assert.equal(small, 0, "touch targets are at least 44px");
       }
+      // Short invoice actions: "Invoice" (+ number) and "Payment", never the
+      // item name or the bank description.
+      const links = await page.$$eval(".bk-inv-link", (els) => els.map((el) => el.textContent.replace(/\s+/g, " ").trim()));
+      assert.ok(links.every((text) => /^(Invoice( SYN-2023-00\d)?|Payment)$/.test(text)), `${name}: link labels ${links}`);
+      for (const [index, key] of ["a", "b", "c"].entries())
+        assert.equal(await page.$eval(`[data-inv="s-${key}"] [data-inv-document]`, (el) => el.textContent.replace(/\s+/g, " ").trim()), `Invoice SYN-2023-00${index + 1}`);
+      assert.equal(await page.$('[data-inv="i3"] [data-inv-document]'), null);
       await shot(page, name);
+      if (theme === "light") {
+        await page.$eval('[data-inv="s-a"]', (el) => el.scrollIntoView({ block: "center" }));
+        await shot(page, `${name}-shared-payment`);
+        // Each item opens its own allocated PDF.
+        for (const key of ["a", "b", "c"]) {
+          await page.click(`[data-inv="s-${key}"] [data-inv-document]`);
+          await page.waitForFunction((k) => window.__opened.at(-1)?.location.href === `https://files.example.test/doc-${k}.pdf`, key);
+          assert.deepEqual(await page.evaluate(() => window.__calls.at(-1)),
+            { p: `/api/bookkeeping/documents/doc-${key}/download`, method: "GET", body: null, search: "?disposition=inline" });
+        }
+        assert.equal(await page.evaluate(() => window.__opened.length), 3);
+        assert.equal(await page.evaluate(() => window.__calls.filter((c) => c.p.startsWith("/api/bookkeeping/transactions")).length), 0);
+        // The shared payment and its full evidence open separately.
+        await page.click('[data-inv="s-b"] [data-inv-source]');
+        await page.waitForSelector("[data-inventory-transaction-dialog][open]");
+        assert.ok(await page.evaluate(() => window.__calls.some((c) => c.p === "/api/bookkeeping/transactions/tx-shared")));
+        await shot(page, `${name}-payment-dialog`);
+        await page.keyboard.press("Escape");
+        await page.waitForSelector("[data-inventory-transaction-dialog]:not([open])", { state: "attached" });
+        // An item without an allocated document opens the payment instead.
+        const before = await page.evaluate(() => window.__opened.length);
+        await page.click('[data-inv="i3"] [data-inv-source]');
+        await page.waitForSelector("[data-inventory-transaction-dialog][open]");
+        assert.ok(await page.evaluate(() => window.__calls.some((c) => c.p === "/api/bookkeeping/transactions/tx-1")));
+        assert.equal(await page.evaluate(() => window.__opened.length), before);
+        await page.keyboard.press("Escape");
+        await page.waitForSelector("[data-inventory-transaction-dialog]:not([open])", { state: "attached" });
+      }
 
       if (theme === "light") {
         // Details disclosure: type, usage, note, picture and exit actions.
@@ -147,7 +205,7 @@ try {
         await page.waitForFunction(() => !document.querySelector('[data-inv="i1"] [data-inv-received]'));
         assert.deepEqual(await page.evaluate(() => window.__calls.at(-1)), { p: "/api/bookkeeping/inventory/i1", method: "PUT", body: { delivery: "received", receivedDate: "2026-12-04" } });
         assert.match(await page.$eval("[data-inv-pending]", (el) => el.textContent), /1 awaiting delivery/);
-        assert.match(await page.$eval("[data-inv-total]", (el) => el.textContent), /on balance: €2,747\.99/);
+        assert.match(await page.$eval("[data-inv-total]", (el) => el.textContent), /on balance: €2,807\.99/);
       }
       await page.close();
     }

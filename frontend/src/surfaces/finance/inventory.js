@@ -158,6 +158,7 @@ export function createInventorySurface(context) {
       setStatus,
       todayIsoDate,
       openTransaction,
+      openDocument,
     });
 
     // The Add picker: pick an invoice from the ledger list, then describe the
