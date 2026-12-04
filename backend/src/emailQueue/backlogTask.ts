@@ -37,9 +37,9 @@ export function backlogState(
   today: string,
 ): BacklogState {
   const attention = items.filter((item) => ATTENTION_STATUSES.has(item.status)).length;
-  const waiting = items.filter((item) => (item.status === 'scheduled' || item.status === 'sending') && plan.has(item.id));
+  const waiting = items.filter((item) => item.status === 'scheduled' && plan.has(item.id));
   if (waiting.length === 0 && attention === 0) return { kind: 'none', key: 'none' };
-  const due = waiting.filter((item) => item.status === 'sending' || (plan.get(item.id)?.sendDate ?? today) <= today).length;
+  const due = waiting.filter((item) => (plan.get(item.id)?.sendDate ?? today) <= today).length;
   const nextDate = waiting.map((item) => plan.get(item.id)!.sendDate).sort()[0] ?? today;
   if (due > 0 || attention > 0) {
     return { kind: 'due', key: `due:${today}:${due}:${attention}`, waiting: due, attention, nextDate: today };

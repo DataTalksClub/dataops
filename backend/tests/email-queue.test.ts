@@ -668,3 +668,14 @@ describe('email outbox', () => {
     assert.equal(gmail.sends, sends);
   });
 });
+
+describe('outbox MIME envelope', () => {
+  it('emits Reply-To and never an empty html part for derived html', async () => {
+    const { buildRawMimeEmail } = await import('../src/sponsorDocs/emailDelivery');
+    const raw = Buffer.from(buildRawMimeEmail({
+      from: 'orin@example.com', to: 'a@example.com', subject: 'S', body: 'Hello', replyTo: 'reply@example.com',
+    }), 'base64url').toString('utf8');
+    assert.match(raw, /^Reply-To: reply@example\.com$/m);
+    assert.doesNotMatch(raw, /text\/html[^]*?base64\r\n\r\n--/);
+  });
+});
