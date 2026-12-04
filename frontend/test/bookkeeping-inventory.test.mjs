@@ -263,3 +263,45 @@ test("a record without an invoice source is not clickable", async () => {
   click({ "[data-inv]": { dataset: { inv: "inv-orphan" } } });
   assert.deepEqual(opened, []);
 });
+
+const pendingMac = {
+  id: "inv-pending", transactionId: "tx-3", name: "Synthetic Notebook", type: "computer",
+  vendor: "Synthetic Shop", acquisitionDate: "2026-11-20", amount: "2000.00",
+  currency: "EUR", amountEur: "2000.00", status: "awaiting-delivery", usage: "active",
+};
+
+test("a paid item still awaiting delivery is shown as pending, not used, and kept off the balance", async () => {
+  const { view, host } = mount({ inventoryPages: [[laptop, pendingMac]] });
+  await view.renderInventory();
+  assert.match(host.innerHTML, /Awaiting delivery/);
+  assert.match(host.innerHTML, /1 awaiting delivery<\/strong> · paid €2,000\.00/);
+  // The balance semantics are unchanged: only in-use items count.
+  assert.match(host.innerHTML, /on balance: €1,813\.58/);
+  const pendingRow = host.innerHTML.slice(host.innerHTML.indexOf('data-inv="inv-pending"'));
+  assert.doesNotMatch(pendingRow.slice(0, pendingRow.indexOf("</li>")), /actively used|In use/);
+  // Pending rows come first.
+  assert.ok(host.innerHTML.indexOf("inv-pending") < host.innerHTML.indexOf("inv-laptop"));
+});
+
+test("Mark received moves a pending item to in use", async () => {
+  const { view, host, calls, status, click } = mount({
+    inventoryPages: [[pendingMac]],
+    putResponses: [{ ...pendingMac, status: "in-use", receivedDate: "2037-03-15" }],
+  });
+  await view.renderInventory();
+  click({ "[data-inv-received]": { dataset: { invReceived: pendingMac.id } } });
+  await flush();
+  assert.deepEqual(calls.at(-1), [`/inventory/${pendingMac.id}`, "PUT", { delivery: "received", receivedDate: "2037-03-15" }]);
+  assert.match(status.at(-1), /Marked received/);
+  assert.doesNotMatch(host.innerHTML, /data-inv-received/);
+  assert.match(host.innerHTML, /In use/);
+});
+
+test("the Details disclosure stays open across a re-render", async () => {
+  const { view, host } = mount({ inventoryPages: [[laptop]] });
+  await view.renderInventory();
+  assert.doesNotMatch(host.innerHTML, /<details[^>]* open/);
+  host.listeners.get("toggle")({ target: { closest: () => ({ dataset: { invDetails: laptop.id }, open: true }) } });
+  await view.renderInventory();
+  assert.match(host.innerHTML, /<details[^>]* open/);
+});

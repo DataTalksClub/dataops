@@ -1,6 +1,7 @@
 // Inventory: physical purchases derived from bookkeeping invoices, so the
 // balance shows what hardware, phones, audio and furniture the company owns.
-// The view is a table over /api/bookkeeping/inventory; new physical purchases
+// The view is a list of item rows over /api/bookkeeping/inventory (one column
+// on a phone, a grid on a desktop); new physical purchases
 // land automatically, and "Add" records an item for a picked invoice. Every
 // item links back to the invoice it came from, and returns, sales and
 // decommissioning write exit records so items leaving the balance are
@@ -20,6 +21,8 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   // picture form: one item records one of them at a time.
   let exitForm = null;
   let imageForm = null;
+  // Rows whose Details disclosure the operator opened; a re-render keeps them open.
+  const openDetails = new Set();
 
   const today = () => todayIsoDate?.() || new Date().toISOString().slice(0, 10);
   const eurValue = (item) => {
@@ -35,43 +38,55 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   const exitsOf = (item) => (Array.isArray(item.disposals) ? item.disposals : []);
   const imagesOf = (item) => (Array.isArray(item.images) ? item.images : []);
 
-  // One quiet provenance line under the item name: the vendor, a link to
-  // the invoice the item came from, and the picture affordance. Clicking
-  // anywhere on the record (not its controls) opens that invoice too.
-  function metaMarkup(item) {
-    const source = item.source;
-    const parts = [
-      item.vendor ? html`<span class="bk-inv-vendor">${escapeHtml(item.vendor)}</span>` : "",
-      source ? html`<button type="button" class="bk-inv-source" data-inv-source="${escapeHtml(source.transactionId)}"
-          title="Open the invoice from ${escapeHtml(source.date || item.acquisitionDate || "")}"
-          aria-label="Open the invoice for ${escapeHtml(item.name)}">↳ invoice: ${escapeHtml(source.description || item.name)}</button>` : "",
-      html`<button type="button" class="bk-inv-picture" data-inv-image-add="${escapeHtml(item.id)}"
-          title="Attach a picture of ${escapeHtml(item.name)} (a photo or a shop product image)"
-          aria-label="Add a picture of ${escapeHtml(item.name)}">Add picture…</button>`,
-    ];
-    return html`<span class="bk-inv-meta">${parts.join(html`<span class="bk-inv-meta-sep"> · </span>`)}</span>`;
+  // The state chip says what the item is right now. A paid item that has not
+  // arrived is "Awaiting delivery", never "in use". Usage (active/idle) only
+  // applies to items that are here.
+  function chipMarkup(item) {
+    if (item.status === "awaiting-delivery")
+      return html`<span class="dk-badge dk-badge--warning bk-inv-chip" data-inv-chip="awaiting-delivery">Awaiting delivery</span>`;
+    if (item.status === "disposed")
+      return html`<span class="dk-badge dk-badge--danger bk-inv-chip">disposed${item.disposedDate ? html` · ${escapeHtml(item.disposedDate)}` : ""}</span>`;
+    if (item.status === "returned")
+      return html`<span class="dk-badge bk-inv-chip">returned${item.returnedDate ? html` · ${escapeHtml(item.returnedDate)}` : ""}</span>`;
+    return html`<span class="dk-badge dk-badge--success bk-inv-chip">${(item.usage || "active") === "idle" ? "Idle" : "In use"}</span>`;
   }
 
-  function statusMarkup(item) {
-    if (item.status === "disposed") {
-      return html`<span class="bk-inv-badge bk-inv-badge--disposed">disposed${item.disposedDate ? html` · ${escapeHtml(item.disposedDate)}` : ""}</span>`;
-    }
-    if (item.status === "returned") {
-      return html`<span class="bk-inv-badge bk-inv-badge--returned">returned${item.returnedDate ? html` · ${escapeHtml(item.returnedDate)}` : ""}</span>`;
-    }
-    // One quiet inline line: the usage select (its value is the state —
-    // a returned or disposed row shows its badge instead) and the exit
-    // actions as text. Stacking all of that vertically made every row
-    // four lines tall.
-    return html`<span class="bk-inv-statusline">
-      <select class="bk-inline-select bk-inv-usage" data-inv-field="usage" aria-label="Is ${escapeHtml(item.name)} actively used?">
-        ${USAGES.map((usage) => html`<option value="${usage}"${usage === (item.usage || "active") ? " selected" : ""}>
-          ${usage === "active" ? "actively used" : "idle"}</option>`).join("")}
-      </select>
-      <button type="button" class="dk-button dk-button--sm bk-inv-dispose" data-inv-dispose="${escapeHtml(item.id)}" data-inv-kind="returned"
-        title="Record returning ${escapeHtml(item.name)} to the vendor">Return…</button>
-      <button type="button" class="dk-button dk-button--sm bk-inv-dispose" data-inv-dispose="${escapeHtml(item.id)}" data-inv-kind="sold"
-        title="Record selling or decommissioning ${escapeHtml(item.name)}">Dispose…</button></span>`;
+  // Everything that edits an item sits behind one Details disclosure so the
+  // row itself reads: name, amount, state, date, invoice.
+  function detailsMarkup(item) {
+    const here = item.status === "in-use";
+    const open = openDetails.has(item.id) || exitForm?.itemId === item.id || imageForm?.itemId === item.id;
+    const exited = item.status === "disposed" || item.status === "returned";
+    return html`<details class="bk-inv-more" data-inv-details="${escapeHtml(item.id)}"${open ? " open" : ""}>
+      <summary>Details</summary>
+      <div class="bk-inv-fields">
+        <label>Type
+          <select class="bk-inline-select" data-inv-field="type" aria-label="Type of ${escapeHtml(item.name)}">
+            ${INVENTORY_TYPES.map((type) => html`<option value="${type}"${type === item.type ? " selected" : ""}>${type}</option>`).join("")}
+          </select>
+        </label>
+        ${here ? html`<label>Usage
+          <select class="bk-inline-select bk-inv-usage" data-inv-field="usage" aria-label="Is ${escapeHtml(item.name)} actively used?">
+            ${USAGES.map((usage) => html`<option value="${usage}"${usage === (item.usage || "active") ? " selected" : ""}>
+              ${usage === "active" ? "actively used" : "idle"}</option>`).join("")}
+          </select></label>` : ""}
+        <label class="bk-inv-notes">Note
+          <input class="dk-input bk-inv-note" data-inv-field="notes" value="${escapeHtml(item.notes || "")}"
+            placeholder="Note…" aria-label="Note for ${escapeHtml(item.name)}" />
+        </label>
+      </div>
+      <div class="bk-inv-actions">
+        <button type="button" class="dk-button dk-button--sm dk-button--secondary bk-inv-picture" data-inv-image-add="${escapeHtml(item.id)}"
+          title="Attach a picture of ${escapeHtml(item.name)} (a photo or a shop product image)"
+          aria-label="Add a picture of ${escapeHtml(item.name)}">Add picture…</button>
+        ${exited ? "" : html`<button type="button" class="dk-button dk-button--sm dk-button--secondary bk-inv-dispose"
+          data-inv-dispose="${escapeHtml(item.id)}" data-inv-kind="returned"
+          title="Record returning ${escapeHtml(item.name)} to the vendor">Return…</button>
+        <button type="button" class="dk-button dk-button--sm dk-button--secondary bk-inv-dispose"
+          data-inv-dispose="${escapeHtml(item.id)}" data-inv-kind="sold"
+          title="Record selling or decommissioning ${escapeHtml(item.name)}">Dispose…</button>`}
+      </div>
+    </details>`;
   }
 
   // Exit records, the exit form and the pictures live INSIDE the item cell,
@@ -140,28 +155,29 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   }
 
   function rowMarkup(item) {
-    const exited = item.status !== "in-use";
-    return html`<tr class="bk-row bk-inv-row${exited ? " is-disposed" : ""}${item.source ? " is-openable" : ""}" data-inv="${escapeHtml(item.id)}">
-      <td class="bk-col-date">${escapeHtml(item.acquisitionDate || "")}</td>
-      <td class="bk-inv-what">
+    const exited = item.status === "disposed" || item.status === "returned";
+    const awaiting = item.status === "awaiting-delivery";
+    const source = item.source;
+    return html`<li class="bk-inv-row${exited ? " is-disposed" : ""}${awaiting ? " is-awaiting" : ""}${source ? " is-openable" : ""}" data-inv="${escapeHtml(item.id)}">
+      <div class="bk-inv-head">
         <span class="bk-who__name">${escapeHtml(item.name)}</span>
-        ${metaMarkup(item)}
-        ${exitFormMarkup(item)}
-        ${exitsMarkup(item)}
-        ${imagesMarkup(item)}
-      </td>
-      <td class="bk-inv-type">
-        <select class="bk-inline-select" data-inv-field="type" aria-label="Type of ${escapeHtml(item.name)}">
-          ${INVENTORY_TYPES.map((type) => html`<option value="${type}"${type === item.type ? " selected" : ""}>${type}</option>`).join("")}
-        </select>
-      </td>
-      <td class="bk-col-money bk-col-eur">${amountText(item)}</td>
-      <td class="bk-inv-status">${statusMarkup(item)}</td>
-      <td class="bk-inv-notes">
-        <input class="dk-input bk-inv-note" data-inv-field="notes" value="${escapeHtml(item.notes || "")}"
-          placeholder="Note…" aria-label="Note for ${escapeHtml(item.name)}" />
-      </td>
-    </tr>`;
+        <span class="bk-inv-amount">${amountText(item)}</span>
+      </div>
+      <div class="bk-inv-sub">
+        ${chipMarkup(item)}
+        <span class="bk-inv-date">${awaiting ? "Paid " : ""}${escapeHtml(item.acquisitionDate || "")}</span>
+        ${item.vendor ? html`<span class="bk-inv-vendor">${escapeHtml(item.vendor)}</span>` : ""}
+      </div>
+      ${source ? html`<button type="button" class="bk-inv-source" data-inv-source="${escapeHtml(source.transactionId)}"
+          title="Open the invoice from ${escapeHtml(source.date || item.acquisitionDate || "")}"
+          aria-label="Open the invoice for ${escapeHtml(item.name)}">↳ invoice: ${escapeHtml(source.description || item.name)}</button>` : ""}
+      ${awaiting ? html`<div class="bk-inv-receive"><button type="button" class="dk-button dk-button--sm dk-button--secondary" data-inv-received="${escapeHtml(item.id)}"
+          aria-label="Mark ${escapeHtml(item.name)} received">Mark received</button></div>` : ""}
+      ${exitFormMarkup(item)}
+      ${exitsMarkup(item)}
+      ${imagesMarkup(item)}
+      ${detailsMarkup(item)}
+    </li>`;
   }
 
   function render() {
@@ -169,8 +185,12 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     const year = yearSelect?.value || "";
     const visible = sorted().filter((item) => !year || String(item.acquisitionDate || "").startsWith(year));
     const years = [...new Set(sorted().map((item) => String(item.acquisitionDate || "").slice(0, 4)).filter(Boolean))];
+    // On balance is the in-use total; items still awaiting delivery are paid
+    // for but not here, so they are reported on their own line instead.
     const onBalance = visible.filter((item) => item.status === "in-use");
     const total = onBalance.reduce((sum, item) => sum + (eurValue(item) || 0), 0);
+    const pending = visible.filter((item) => item.status === "awaiting-delivery");
+    const pendingTotal = pending.reduce((sum, item) => sum + (eurValue(item) || 0), 0);
     if (yearSelect) {
       const previous = yearSelect.value;
       yearSelect.innerHTML = ['<option value="">All years</option>',
@@ -184,16 +204,16 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         </div>`;
       return;
     }
+    // Pending deliveries first, then everything else newest first.
+    const ordered = [...pending, ...visible.filter((item) => item.status !== "awaiting-delivery")];
     host.innerHTML = html`<p class="bk-inv-total" data-inv-total aria-live="polite">
         ${visible.length === items.length ? `${items.length} items` : `${visible.length} of ${items.length} items`} ·
         on balance: ${formatAmount(total.toFixed(2), "EUR")}
       </p>
-      <table class="bk-table bk-inv-table">
-        <thead>
-          <tr><th>Acquired</th><th>Item</th><th>Type</th><th class="bk-col-money">Paid</th><th>Status</th><th>Note</th></tr>
-        </thead>
-        <tbody>${visible.map((item) => rowMarkup(item)).join("")}</tbody>
-      </table>`;
+      ${pending.length ? html`<p class="bk-inv-pending" data-inv-pending>
+        <strong>${pending.length} awaiting delivery</strong> · paid ${formatAmount(pendingTotal.toFixed(2), "EUR")}, not on balance until received
+      </p>` : ""}
+      <ul class="bk-inv-list">${ordered.map((item) => rowMarkup(item)).join("")}</ul>`;
   }
 
   async function save(id, body) {
@@ -276,7 +296,25 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     }, "Could not save the inventory change");
   });
 
+  // The toggle event does not bubble; listen in the capture phase.
+  host.addEventListener("toggle", (event) => {
+    const details = event.target.closest?.("[data-inv-details]");
+    if (!details) return;
+    const id = details.dataset.invDetails;
+    if (details.open) openDetails.add(id);
+    else openDetails.delete(id);
+  }, true);
+
   host.addEventListener("click", (event) => {
+    const received = event.target.closest("[data-inv-received]");
+    if (received) {
+      const id = received.dataset.invReceived;
+      safeAction(async () => {
+        await save(id, { delivery: "received", receivedDate: today() });
+        setStatus("Marked received; the item is now in use.");
+      }, "Could not mark the item received");
+      return;
+    }
     const source = event.target.closest("[data-inv-source]");
     if (source) {
       openTransaction?.(source.dataset.invSource);
@@ -345,7 +383,7 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     // The record itself opens the invoice it was derived from; clicks
     // inside its controls (type select, note input, exit-form labels) stay
     // edits.
-    if (event.target.closest("input, select, button, a, label")) return;
+    if (event.target.closest("input, select, button, a, label, summary, details")) return;
     const row = event.target.closest("[data-inv]");
     const item = items.find((candidate) => candidate.id === row?.dataset.inv);
     if (!item?.source) return;
