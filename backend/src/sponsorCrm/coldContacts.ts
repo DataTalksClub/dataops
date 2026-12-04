@@ -22,6 +22,7 @@ import { createCrmRecord, getCrmRecord, updateContactAtomic, updateOrganizationA
 import { createTask, listTasksByStatus } from '../db/tasks';
 import { loadAssignmentPolicy } from '../db/workspaceSettings';
 import { dayDiff, realDate, relationshipTag } from './model';
+import { syncOutreachFollowUp, type OutreachFollowUpResult } from './outreachFollowUp';
 import type { Task } from '../types';
 
 export const COLD_TASK_SOURCE = 'sponsor-cold-contact';
@@ -215,6 +216,23 @@ export async function remindColdEntries(
 
 export type TouchTarget = { targetType: 'organization' | 'contact'; targetId: string };
 
+export interface TouchInput {
+  actorId: string;
+  channel: string;
+  note?: string;
+  touchedAt: string;
+  threadId?: string;
+  messageId?: string;
+  subject?: string;
+  mailbox?: string;
+  classification?: string;
+  outreach?: boolean;
+  followUpAt?: string;
+  nudgeCount?: number;
+  assigneeId?: string;
+  dealId?: string;
+}
+
 /**
  * Log an outreach: stamp `lastOutboundAt` on the target (a contact touch
  * also warms its organization) and file the outbound message alongside the
@@ -223,11 +241,12 @@ export type TouchTarget = { targetType: 'organization' | 'contact'; targetId: st
 export async function touchTarget(
   client: DynamoDBDocumentClient,
   target: TouchTarget,
-  input: { actorId: string; channel: string; note?: string; touchedAt: string },
-): Promise<{ organization: CrmRecord; contact?: CrmRecord; messageId: string }> {
+  input: TouchInput,
+): Promise<{ organization: CrmRecord; contact?: CrmRecord; messageId: string; followUp: OutreachFollowUpResult }> {
   if (!TOUCH_CHANNELS.has(input.channel)) throw Object.assign(new Error('channel must be one of: email, call, meeting, linkedin, other'), { statusCode: 400 });
   const stamp = input.touchedAt;
   const snippet = `${input.channel}: ${(input.note || 'outreach logged').slice(0, 440)}`;
+  const deal = input.dealId ? await getCrmRecord(client, 'deal', input.dealId) : null;
   if (target.targetType === 'contact') {
     const contact = await getCrmRecord(client, 'contact', target.targetId);
     if (!contact || contact.archivedAt) throw Object.assign(new Error('Contact not found'), { statusCode: 404 });
@@ -241,17 +260,42 @@ export async function touchTarget(
       updateContactAtomic(client, contact, contactUpdates, input.actorId),
       updateOrganizationAtomic(client, organization, orgUpdates, input.actorId, 'touch'),
     ]);
+    const personEmail = Array.isArray(contact.emails) ? String(contact.emails[0] || '') : '';
     const message = await fileTouchMessage(client, {
       organizationId: organization.id,
       contactId: contact.id,
-      personEmail: Array.isArray(contact.emails) ? String(contact.emails[0] || '') : '',
+      personEmail,
       snippet,
       sentAt: stamp,
+      channel: input.channel,
+      ...(input.threadId ? { threadId: input.threadId } : {}),
+    });
+    const freshOrg = (await getCrmRecord(client, 'organization', nextOrg.id))!;
+    const freshContact = (await getCrmRecord(client, 'contact', nextContact.id))!;
+    const followUp = await syncOutreachFollowUp(client, {
+      organization: freshOrg,
+      contact: freshContact,
+      deal,
+      direction: 'outbound',
+      threadId: String(message.threadId || ''),
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      ...(typeof message.sourceKey === 'string' ? { sourceKey: message.sourceKey } : {}),
+      sentAt: stamp,
+      ...(input.subject ? { subject: input.subject } : {}),
+      snippet: input.note || snippet,
+      ...(personEmail ? { personEmail } : {}),
+      ...(input.mailbox ? { mailbox: input.mailbox } : {}),
+      ...(input.classification ? { classification: input.classification } : {}),
+      ...(input.outreach !== undefined ? { outreach: input.outreach } : {}),
+      ...(input.followUpAt ? { followUpAt: input.followUpAt } : {}),
+      ...(input.nudgeCount !== undefined ? { nudgeCount: input.nudgeCount } : {}),
+      ...(input.assigneeId ? { assigneeId: input.assigneeId } : {}),
+      actorId: input.actorId,
       channel: input.channel,
     });
     // Filing the message changes the referenced records' versions in the same
     // transaction as the activity/index rows. Return those committed versions.
-    return { organization: (await getCrmRecord(client, 'organization', nextOrg.id))!, contact: (await getCrmRecord(client, 'contact', nextContact.id))!, messageId: message.id };
+    return { organization: freshOrg, contact: freshContact, messageId: message.id, followUp };
   }
   const organization = await getCrmRecord(client, 'organization', target.targetId);
   if (!organization || organization.archivedAt) throw Object.assign(new Error('Organization not found'), { statusCode: 404 });
@@ -263,16 +307,37 @@ export async function touchTarget(
     snippet,
     sentAt: stamp,
     channel: input.channel,
+    ...(input.threadId ? { threadId: input.threadId } : {}),
   });
-  return { organization: (await getCrmRecord(client, 'organization', nextOrg.id))!, messageId: message.id };
+  const freshOrg = (await getCrmRecord(client, 'organization', nextOrg.id))!;
+  const followUp = await syncOutreachFollowUp(client, {
+    organization: freshOrg,
+    deal,
+    direction: 'outbound',
+    threadId: String(message.threadId || ''),
+    ...(input.messageId ? { messageId: input.messageId } : {}),
+    ...(typeof message.sourceKey === 'string' ? { sourceKey: message.sourceKey } : {}),
+    sentAt: stamp,
+    ...(input.subject ? { subject: input.subject } : {}),
+    snippet: input.note || snippet,
+    ...(input.mailbox ? { mailbox: input.mailbox } : {}),
+    ...(input.classification ? { classification: input.classification } : {}),
+    ...(input.outreach !== undefined ? { outreach: input.outreach } : {}),
+    ...(input.followUpAt ? { followUpAt: input.followUpAt } : {}),
+    ...(input.nudgeCount !== undefined ? { nudgeCount: input.nudgeCount } : {}),
+    ...(input.assigneeId ? { assigneeId: input.assigneeId } : {}),
+    actorId: input.actorId,
+    channel: input.channel,
+  });
+  return { organization: freshOrg, messageId: message.id, followUp };
 }
 
 async function fileTouchMessage(
   client: DynamoDBDocumentClient,
-  value: { organizationId: string; contactId?: string; personEmail?: string; snippet: string; sentAt: string; channel: string },
+  value: { organizationId: string; contactId?: string; personEmail?: string; snippet: string; sentAt: string; channel: string; threadId?: string },
 ) {
   const seed = `${value.organizationId}:${value.contactId || 'org'}:${value.channel}:${value.sentAt}`;
-  const threadId = `touch-${createHash('sha256').update(seed).digest('hex').slice(0, 12)}`;
+  const threadId = value.threadId?.trim() || `touch-${createHash('sha256').update(seed).digest('hex').slice(0, 12)}`;
   const { item, duplicate } = await createCrmRecord(client, 'message', {
     organizationId: value.organizationId,
     ...(value.contactId ? { contactId: value.contactId } : {}),

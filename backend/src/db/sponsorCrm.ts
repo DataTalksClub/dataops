@@ -259,6 +259,7 @@ export async function hardDeleteCrmRecord(
   const rows = await scanCrmTable(client, [
     'ORGANIZATION#', 'CONTACT#', 'DEAL#', 'DELIVERABLE#',
     'HISTORY#', 'NOTE#', 'MESSAGE#', 'MESSAGE_TARGET#', 'DOMAIN#', 'PRIMARY#',
+    'SPONSOR_OUTREACH_FOLLOWUP#',
   ], { consistent: true });
   const isKind = (row: Record<string, unknown>, prefix: string) => String(row.PK).startsWith(`${prefix}#`);
   if (kind === 'organization') {
@@ -289,7 +290,9 @@ export async function hardDeleteCrmRecord(
     throw deleteConflict('Record has human-authored touches; hard delete is refused');
   }
   const indexes = rows.filter(row => row.PK === messageTargetPk || (kind === 'organization'
-    ? (isKind(row, 'DOMAIN') && row.organizationId === id) || row.PK === key('primary', id)
+    ? (isKind(row, 'DOMAIN') && row.organizationId === id)
+      || row.PK === key('primary', id)
+      || (isKind(row, 'SPONSOR_OUTREACH_FOLLOWUP') && row.organizationId === id)
     : isKind(row, 'PRIMARY') && row.contactId === id));
   const owned = [existing, ...history, ...indexes];
   // Keep cleanup atomic; never leave a half-deleted record when history is

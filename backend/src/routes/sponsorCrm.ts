@@ -32,6 +32,7 @@ import { listTasksByStatus } from '../db/tasks';
 import { getWorkspaceSettings, resolveDefaultAssigneeId } from '../db/workspaceSettings';
 import { importCrmSnapshot } from '../sponsorCrm/importSnapshot';
 import { listColdEntries, remindColdEntries, touchTarget, TOUCH_CHANNELS } from '../sponsorCrm/coldContacts';
+import { syncOutreachFollowUp } from '../sponsorCrm/outreachFollowUp';
 import { dealMoneyFacts } from '../sponsorFinance/ledger';
 import { dealHasSignedContract, listContracts } from '../db/sponsorContracts';
 import { listDealAttachments, publicDealAttachment } from '../db/dealAttachments';
@@ -605,9 +606,33 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     if (!body) return json(400, { error: 'Invalid JSON' });
     const email = typeof body.personEmail === 'string' ? body.personEmail.toLowerCase() : '';
     const domain = registrableDomain(email.split('@')[1] || '');
-    if (!EMAIL.test(email) || !['inbound', 'outbound'].includes(String(body.direction)) || typeof body.threadId !== 'string' || !body.threadId.trim()) {
+    const threadId = typeof body.threadId === 'string' ? body.threadId.trim() : '';
+    if (!EMAIL.test(email) || !['inbound', 'outbound'].includes(String(body.direction)) || !threadId) {
       return json(400, { error: 'Invalid message' });
     }
+    if (body.sentAt !== undefined && !validStamp(body.sentAt)) return json(400, { error: 'Invalid sentAt' });
+    if (body.messageId !== undefined && (typeof body.messageId !== 'string' || !body.messageId.trim() || body.messageId.length > 256)) return json(400, { error: 'Invalid messageId' });
+    if (body.sourceKey !== undefined && (typeof body.sourceKey !== 'string' || !body.sourceKey.trim() || body.sourceKey.length > 256)) return json(400, { error: 'Invalid sourceKey' });
+    if (body.subject !== undefined && (typeof body.subject !== 'string' || body.subject.length > 300)) return json(400, { error: 'Invalid subject' });
+    if (body.mailbox !== undefined && (typeof body.mailbox !== 'string' || !EMAIL.test(body.mailbox.trim()))) return json(400, { error: 'Invalid mailbox' });
+    if (body.classification !== undefined && (typeof body.classification !== 'string' || body.classification.length > 64)) return json(400, { error: 'Invalid classification' });
+    if (body.outreach !== undefined && typeof body.outreach !== 'boolean') return json(400, { error: 'Invalid outreach flag' });
+    if (body.isDraft !== undefined && typeof body.isDraft !== 'boolean') return json(400, { error: 'Invalid isDraft flag' });
+    if (body.draft !== undefined && typeof body.draft !== 'boolean') return json(400, { error: 'Invalid draft flag' });
+    const rawFollowUpAt = body.followUpAt ?? body.prospectDate;
+    if (rawFollowUpAt !== undefined && rawFollowUpAt !== null && rawFollowUpAt !== '' && (typeof rawFollowUpAt !== 'string' || !realDate(rawFollowUpAt))) {
+      return json(400, { error: 'Invalid followUpAt: YYYY-MM-DD' });
+    }
+    if (body.nudgeCount !== undefined && (!Number.isInteger(body.nudgeCount) || Number(body.nudgeCount) < 0)) {
+      return json(400, { error: 'Invalid nudgeCount' });
+    }
+    if (body.assigneeId !== undefined && body.assigneeId !== null && body.assigneeId !== '' && !ID.test(String(body.assigneeId))) {
+      return json(400, { error: 'Invalid assigneeId' });
+    }
+    if (body.dealId !== undefined && body.dealId !== null && body.dealId !== '' && !ID.test(String(body.dealId))) {
+      return json(400, { error: 'Invalid dealId' });
+    }
+
     const contacts = await listCrmRecords(client, 'contact');
     const organizations = await listCrmRecords(client, 'organization');
     const contact = contacts.find((item) => Array.isArray(item.emails) && item.emails.map((value) => String(value).toLowerCase()).includes(email));
@@ -615,33 +640,103 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
       ? await getCrmRecord(client, 'organization', String(contact.organizationId))
       : organizations.find((item) => item.domain && item.domain === domain);
     if (!organization) return json(422, { error: 'Unknown person or company domain' });
+
     const sentAt = typeof body.sentAt === 'string' ? body.sentAt : new Date().toISOString();
-    const stamp = body.direction === 'outbound' ? { lastOutboundAt: sentAt } : { lastInboundAt: sentAt };
-    if (contact && !contact.archivedAt) {
-      const fresh = await getCrmRecord(client, 'contact', contact.id);
-      if (fresh && !fresh.archivedAt) {
-        const contactUpdates: Record<string, unknown> = { ...stamp, last_contact_at: sentAt };
-        if (!fresh.first_contact_at) contactUpdates.first_contact_at = sentAt;
-        await updateContactAtomic(client, fresh, contactUpdates, user);
+    const isDraft = body.isDraft === true || body.draft === true;
+    const direction = String(body.direction) as 'inbound' | 'outbound';
+    const messageId = typeof body.messageId === 'string' && body.messageId.trim() ? body.messageId.trim() : undefined;
+    const sourceKey = typeof body.sourceKey === 'string' && body.sourceKey.trim()
+      ? body.sourceKey.trim()
+      : messageId
+        ? `gmail:msg:${messageId}`
+        : `gmail:${threadId}:${direction}:${sentAt}:${email}`;
+    const dealId = typeof body.dealId === 'string' && body.dealId.trim() ? body.dealId.trim() : undefined;
+
+    const retryStampUpdate = async (fn: () => Promise<void>) => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          await fn();
+          return;
+        } catch (error) {
+          const name = (error as Error)?.name || '';
+          if (attempt === 2 || (!name.includes('Conditional') && !name.includes('Transaction'))) throw error;
+        }
       }
+    };
+
+    if (!isDraft) {
+      const stamp = direction === 'outbound' ? { lastOutboundAt: sentAt } : { lastInboundAt: sentAt };
+      if (contact && !contact.archivedAt) {
+        await retryStampUpdate(async () => {
+          const fresh = await getCrmRecord(client, 'contact', contact.id);
+          if (!fresh || fresh.archivedAt) return;
+          const contactUpdates: Record<string, unknown> = { ...stamp, last_contact_at: sentAt };
+          if (!fresh.first_contact_at) contactUpdates.first_contact_at = sentAt;
+          await updateContactAtomic(client, fresh, contactUpdates, user);
+        });
+      }
+      await retryStampUpdate(async () => {
+        const freshOrg = await getCrmRecord(client, 'organization', organization.id);
+        const orgTarget = freshOrg || organization;
+        const orgUpdates: Record<string, unknown> = { ...stamp, last_contact_at: sentAt };
+        if (!orgTarget.first_contact_at) orgUpdates.first_contact_at = sentAt;
+        await updateOrganizationAtomic(client, orgTarget, orgUpdates, user, 'mail');
+      });
     }
-    const freshOrg = await getCrmRecord(client, 'organization', organization.id);
-    const orgTarget = freshOrg || organization;
-    const orgUpdates: Record<string, unknown> = { ...stamp, last_contact_at: sentAt };
-    if (!orgTarget.first_contact_at) orgUpdates.first_contact_at = sentAt;
-    await updateOrganizationAtomic(client, orgTarget, orgUpdates, user, 'mail');
-    const created = await createCrmRecord(client, 'message', {
-      organizationId: organization.id,
-      contactId: contact?.id,
-      personEmail: email,
-      threadId: body.threadId,
-      direction: body.direction,
-      snippet: typeof body.snippet === 'string' ? body.snippet.slice(0, 500) : '',
+
+    let created: { item: CrmRecord; duplicate: boolean };
+    try {
+      created = await createCrmRecord(client, 'message', {
+        organizationId: organization.id,
+        contactId: contact?.id,
+        personEmail: email,
+        threadId,
+        ...(messageId ? { messageId } : {}),
+        ...(typeof body.subject === 'string' && body.subject.trim() ? { subject: body.subject.trim() } : {}),
+        ...(typeof body.mailbox === 'string' && body.mailbox.trim() ? { mailbox: body.mailbox.trim().toLowerCase() } : {}),
+        ...(typeof body.classification === 'string' && body.classification.trim() ? { classification: body.classification.trim().toLowerCase() } : {}),
+        direction,
+        snippet: typeof body.snippet === 'string' ? body.snippet.slice(0, 500) : '',
+        sentAt,
+        dealId,
+        sourceType: 'gmail',
+        sourceKey,
+      });
+    } catch (error) {
+      const status = (error as { statusCode?: number }).statusCode;
+      if (status) return json(status, { error: (error as Error).message });
+      throw error;
+    }
+
+    const [freshOrg, freshContact, deal] = await Promise.all([
+      getCrmRecord(client, 'organization', organization.id),
+      contact ? getCrmRecord(client, 'contact', contact.id) : Promise.resolve(null),
+      dealId ? getCrmRecord(client, 'deal', dealId) : Promise.resolve(null),
+    ]);
+
+    const followUp = await syncOutreachFollowUp(client, {
+      organization: freshOrg || organization,
+      contact: freshContact || contact || null,
+      deal,
+      direction,
+      threadId,
+      ...(messageId ? { messageId } : {}),
+      sourceKey,
       sentAt,
-      dealId: typeof body.dealId === 'string' ? body.dealId : undefined,
-      sourceType: 'gmail',
+      ...(typeof body.subject === 'string' && body.subject.trim() ? { subject: body.subject.trim() } : {}),
+      snippet: typeof body.snippet === 'string' ? body.snippet.slice(0, 500) : '',
+      personEmail: email,
+      ...(typeof body.mailbox === 'string' && body.mailbox.trim() ? { mailbox: body.mailbox.trim().toLowerCase() } : {}),
+      ...(typeof body.classification === 'string' && body.classification.trim() ? { classification: body.classification.trim().toLowerCase() } : {}),
+      ...(typeof body.outreach === 'boolean' ? { outreach: body.outreach } : {}),
+      isDraft,
+      ...(typeof rawFollowUpAt === 'string' && rawFollowUpAt ? { followUpAt: rawFollowUpAt } : {}),
+      ...(typeof body.nudgeCount === 'number' ? { nudgeCount: body.nudgeCount } : {}),
+      ...(typeof body.assigneeId === 'string' && body.assigneeId.trim() ? { assigneeId: body.assigneeId.trim() } : {}),
+      actorId: user,
     });
-    return json(created.duplicate ? 200 : 201, created.item);
+
+    return json(created.duplicate ? 200 : 201, { ...created.item, followUp });
   }
 
   const orgMessages = path.match(/^\/api\/sponsor-crm\/organizations\/([^/]+)\/messages$/);
@@ -705,12 +800,33 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     const touchedAt = typeof body.touchedAt === 'string' ? body.touchedAt : typeof body.date === 'string' ? body.date : new Date().toISOString();
     if (!realDate(touchedAt.slice(0, 10)) || Number.isNaN(Date.parse(touchedAt))) return json(400, { error: 'touchedAt must be a date or datetime' });
     if (typeof body.note === 'string' && body.note.length > 2000) return json(400, { error: 'note must be at most 2000 characters' });
+    if (body.threadId !== undefined && (typeof body.threadId !== 'string' || !body.threadId.trim() || body.threadId.length > 128)) return json(400, { error: 'Invalid threadId' });
+    if (body.messageId !== undefined && (typeof body.messageId !== 'string' || !body.messageId.trim() || body.messageId.length > 256)) return json(400, { error: 'Invalid messageId' });
+    if (body.subject !== undefined && (typeof body.subject !== 'string' || body.subject.length > 300)) return json(400, { error: 'Invalid subject' });
+    if (body.mailbox !== undefined && (typeof body.mailbox !== 'string' || !EMAIL.test(body.mailbox.trim()))) return json(400, { error: 'Invalid mailbox' });
+    if (body.classification !== undefined && (typeof body.classification !== 'string' || body.classification.length > 64)) return json(400, { error: 'Invalid classification' });
+    if (body.outreach !== undefined && typeof body.outreach !== 'boolean') return json(400, { error: 'Invalid outreach flag' });
+    const rawFollowUpAt = body.followUpAt ?? body.prospectDate;
+    if (rawFollowUpAt !== undefined && rawFollowUpAt !== null && rawFollowUpAt !== '' && (typeof rawFollowUpAt !== 'string' || !realDate(rawFollowUpAt))) return json(400, { error: 'Invalid followUpAt: YYYY-MM-DD' });
+    if (body.nudgeCount !== undefined && (!Number.isInteger(body.nudgeCount) || Number(body.nudgeCount) < 0)) return json(400, { error: 'Invalid nudgeCount' });
+    if (body.assigneeId !== undefined && body.assigneeId !== null && body.assigneeId !== '' && !ID.test(String(body.assigneeId))) return json(400, { error: 'Invalid assigneeId' });
+    if (body.dealId !== undefined && body.dealId !== null && body.dealId !== '' && !ID.test(String(body.dealId))) return json(400, { error: 'Invalid dealId' });
     try {
       const result = await touchTarget(client, { targetType: targetType as 'organization' | 'contact', targetId }, {
         actorId: user,
         channel,
         ...(typeof body.note === 'string' && body.note ? { note: body.note } : {}),
         touchedAt,
+        ...(typeof body.threadId === 'string' && body.threadId.trim() ? { threadId: body.threadId.trim() } : {}),
+        ...(typeof body.messageId === 'string' && body.messageId.trim() ? { messageId: body.messageId.trim() } : {}),
+        ...(typeof body.subject === 'string' && body.subject.trim() ? { subject: body.subject.trim() } : {}),
+        ...(typeof body.mailbox === 'string' && body.mailbox.trim() ? { mailbox: body.mailbox.trim().toLowerCase() } : {}),
+        ...(typeof body.classification === 'string' && body.classification.trim() ? { classification: body.classification.trim().toLowerCase() } : {}),
+        ...(typeof body.outreach === 'boolean' ? { outreach: body.outreach } : {}),
+        ...(typeof rawFollowUpAt === 'string' && rawFollowUpAt ? { followUpAt: rawFollowUpAt } : {}),
+        ...(typeof body.nudgeCount === 'number' ? { nudgeCount: body.nudgeCount } : {}),
+        ...(typeof body.assigneeId === 'string' && body.assigneeId.trim() ? { assigneeId: body.assigneeId.trim() } : {}),
+        ...(typeof body.dealId === 'string' && body.dealId.trim() ? { dealId: body.dealId.trim() } : {}),
       });
       return json(201, result);
     } catch (error) {
