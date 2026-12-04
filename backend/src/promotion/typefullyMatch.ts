@@ -63,7 +63,8 @@ export interface SyncDraftMatch extends SyncDraft {
 }
 
 export interface LinkedDrift {
-  state: 'in_sync' | 'typefully_edited' | 'conflict' | 'unsynced' | 'unreadable';
+  /** external: linked by hand (POST /sync), so DataOps never writes to it and does not compare it. */
+  state: 'in_sync' | 'typefully_edited' | 'conflict' | 'unsynced' | 'unreadable' | 'external';
   /** The platforms that changed in Typefully (typefully_edited) or on both sides (conflict). */
   platforms?: string[];
   message?: string;

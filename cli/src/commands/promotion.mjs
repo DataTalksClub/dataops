@@ -715,7 +715,7 @@ export async function typefullySync(args, io) {
     for (const draft of auto) io.print(`  ${draft.draftId} → ${syncUnitLine(units.get(draft.unitId), draft.score)}`);
   }
   for (const item of result.skipped || []) io.print(`Skipped draft ${item.draftId}: ${REVIEW_REASON_TEXT[item.reason] || item.reason}; run again.`);
-  const drifted = (result.drafts || []).filter((draft) => draft.drift && draft.drift.state !== "in_sync");
+  const drifted = (result.drafts || []).filter((draft) => draft.drift && !["in_sync", "external"].includes(draft.drift.state));
   if (drifted.length) io.print("\nLinked drafts that changed in Typefully:");
   for (const draft of drifted) {
     const { state, platforms = [], message } = draft.drift;

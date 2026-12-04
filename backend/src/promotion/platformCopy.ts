@@ -143,12 +143,13 @@ export function platformPosts(
   }
   const out: Record<string, string[]> = {};
   for (const platform of platforms) {
-    const posts = own[platform as TypefullyPlatform];
-    if (posts) { out[platform] = posts; continue; }
-    if (!shared) throw refuse(`The copy has platform sections but no text for ${platform}`);
-    const text = adaptShared(shared, platform);
     const limit = limits[platform];
-    out[platform] = limit ? threadPosts(text, limit, LINK_WEIGHTS[platform]) : [text];
+    // A post over the platform's limit is cut into a thread, own text included.
+    const fit = (list: string[]) => (limit ? list.flatMap((post) => threadPosts(post, limit, LINK_WEIGHTS[platform])) : list);
+    const posts = own[platform as TypefullyPlatform];
+    if (posts) { out[platform] = fit(posts); continue; }
+    if (!shared) throw refuse(`The copy has platform sections but no text for ${platform}`);
+    out[platform] = fit([adaptShared(shared, platform)]);
   }
   return out;
 }

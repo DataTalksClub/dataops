@@ -353,7 +353,7 @@ async function syncTypefullyDrafts(
       const unit = records.units.find((item) => item.id === draft.unitId)!;
       const { drift, merge } = linkedDrift(unit, record);
       draft.drift = drift;
-      if (!apply || !merge || drift.state !== 'typefully_edited' || !managedTypefully(unit)) continue;
+      if (!apply || !merge || drift.state !== 'typefully_edited') continue;
       try {
         await putUnit(client, refreshFromTypefully(unit, merge, actor, now));
         refreshed.push(unit.id);
@@ -417,6 +417,7 @@ async function syncTypefullyDrafts(
 
 /** A linked draft against its unit, and the merge that would bring Typefully's changes in. */
 function linkedDrift(unit: PromoUnit, record: TypefullyDraftRecord): { drift: LinkedDrift; merge?: ReturnType<typeof mergeDraft> } {
+  if (!managedTypefully(unit)) return { drift: { state: 'external', message: 'Linked by hand; DataOps does not write to this draft' } };
   try {
     const merge = mergeDraft(unit, unit, record, false);
     if (merge.conflicts.length) return { drift: { state: 'conflict', platforms: merge.conflicts, message: conflictError(merge, String(record.id)).message } };
