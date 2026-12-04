@@ -43,6 +43,7 @@ import { handlePeopleRoutes } from './routes/people';
 import { handlePlanRoutes } from './routes/plans';
 import { handleMetricsRoutes } from './routes/metrics';
 import { handlePromotionRoutes } from './routes/promotion';
+import { handleSalesCampaignRoutes } from './salesCampaigns/routes';
 import { handleBookRoutes } from './routes/books';
 import { handleEventArchiveRoutes } from './routes/eventArchive';
 import { handleCalendarRoutes } from './routes/calendar';
@@ -429,6 +430,10 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     if (reqPath === '/api/plans' || reqPath.startsWith('/api/plans/')) return await handlePlanRoutes(reqPath, method, event, client);
     if (reqPath === '/api/metrics' || reqPath.startsWith('/api/metrics/')) return await handleMetricsRoutes(reqPath, method, event, client);
     if (reqPath === '/api/promotion' || reqPath.startsWith('/api/promotion/')) return (await handlePromotionRoutes(reqPath, method, event, client))!;
+    if (reqPath === '/api/sales-campaigns' || reqPath.startsWith('/api/sales-campaigns/')) {
+      const sales = await handleSalesCampaignRoutes(reqPath, method, event, client);
+      if (sales) return sales;
+    }
     if (reqPath === '/api/books' || reqPath.startsWith('/api/books/')) return await handleBookRoutes(reqPath, method, event, client);
     if (reqPath === '/api/event-records' || reqPath.startsWith('/api/event-records/')) return await handleEventArchiveRoutes(reqPath, method, event, client);
     if (reqPath.startsWith('/api/events')) {

@@ -131,6 +131,7 @@ export function isScopedTokenRequestAllowed(
     || matchesPrefix(path, '/api/plans')
     || matchesPrefix(path, '/api/metrics')
     || matchesPrefix(path, '/api/promotion')
+    || matchesPrefix(path, '/api/sales-campaigns')
     || matchesPrefix(path, '/api/podcast-episodes')
     || matchesPrefix(path, '/api/podcast-first-contact')
     || matchesPrefix(path, '/api/calendar-holds')
