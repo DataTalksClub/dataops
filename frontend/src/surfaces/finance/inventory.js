@@ -1,8 +1,8 @@
 // Inventory surface: the company's physical property at /inventory, fully
 // separate from the bookkeeping ledger surface. Items derive from bookkeeping
-// invoices (2022+), each row keeps its provenance link, and the record dialog
+// invoices (2022+), each row keeps its provenance link (the payment dialog
 // fetches the original invoice transaction directly instead of reaching into
-// the bookkeeping surface. "Add" records an item by hand for a picked
+// the bookkeeping surface), and tapping an item opens its small editor. "Add" records an item by hand for a picked
 // invoice — one invoice can yield several items that share it.
 import { createBookkeepingInventory, INVENTORY_TYPES } from "./bookkeeping-inventory.js";
 import { createBookkeepingTransactionModal } from "./bookkeeping-transaction-modal.js";
@@ -26,6 +26,7 @@ export function inventorySurfaceMarkup() {
     <p data-inventory-status class="dk-toast bk-status" role="status"></p>
     <div class="bookkeeping-inventory" data-inventory aria-live="polite">Loading inventory…</div>
     <!-- At the surface root: a dialog inside a hidden ancestor cannot be shown. -->
+    <dialog class="dk-dialog inv-editor" data-inventory-editor aria-labelledby="inventory-editor-title"></dialog>
     <dialog class="surface-dialog bk-transaction-dialog" data-inventory-transaction-dialog aria-labelledby="inventory-transaction-dialog-title"></dialog>
     <dialog class="surface-dialog bk-add-dialog" data-inventory-add-dialog aria-labelledby="inventory-add-dialog-title">
       <header>
@@ -156,7 +157,6 @@ export function createInventorySurface(context) {
       surface,
       api,
       escapeHtml,
-      safeAction,
       setStatus,
       todayIsoDate,
       openTransaction,

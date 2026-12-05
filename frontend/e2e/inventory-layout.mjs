@@ -6,10 +6,12 @@
 // overflow, item name first, amount and state readable, the page title visible
 // once (the shell's topbar shows only the app wordmark), pending deliveries
 // visible and not "in use", amounts paid in another currency listed beside
-// the EUR totals. Rows are read-only: no Details, Edit, form control or
-// removal anywhere, in any state (in use, idle, pending, returned, disposed).
-// The only row action is Mark received on a pending row; one tap sends one
-// request, the control disappears and the one total stays. Three items on one
+// the EUR totals. Rows are compact: no Details, Edit, Mark received, form
+// control or removal anywhere, in any state (in use, idle, pending, returned,
+// disposed). Tapping an item opens its small read-only sheet (title = the
+// item's name, a close control, no input); on a pending item the sheet's one
+// action is Mark received: one tap sends one request, the sheet closes, focus
+// returns to the item and the one total stays. Three items on one
 // payment each open their own allocated invoice PDF (the download request
 // names that item's document); an item without an allocated document opens
 // the payment. A failed load shows its own error with Retry, and an empty
@@ -257,7 +259,7 @@ try {
         assert.ok(sizes.length > 0 && sizes.every((size) => size >= minimum), `${name}: ${selector} sizes ${[...new Set(sizes)]}`);
       }
       if (phone) {
-        const targets = await page.$$eval(".bk-inv-receive, .bk-inv-link, [data-inventory-add]",
+        const targets = await page.$$eval(".bk-inv-link, [data-inventory-add]",
           (els) => els.filter((el) => el.offsetParent && el.getBoundingClientRect().height < 44).map((el) => `${el.tagName}.${el.className} ${el.getBoundingClientRect().height}`));
         assert.deepEqual(targets, [], `${name}: touch targets are at least 44px`);
       }
@@ -266,11 +268,11 @@ try {
       assert.doesNotMatch(await page.$eval("[data-inventory]", (el) => el.innerText), /\bDetails\b|\bEdit\b|\bPayment\b/, `${name}: no Details/Edit/Payment text`);
       // F6: no year filter is rendered or handled.
       assert.equal(await page.$$eval("[data-inv-year]", (els) => els.length), 0);
-      // The only buttons on a row are its invoice link and, on pending rows only, Mark received.
-      const rowButtons = await page.$$eval(".bk-inv-row button", (els) => els.map((el) => `${el.closest("[data-inv]").dataset.inv}:${el.hasAttribute("data-inv-received") ? "receive" : el.hasAttribute("data-inv-document") || el.hasAttribute("data-inv-source") ? "invoice" : "other"}`));
+      // The only buttons on a row are the item itself (its name) and its invoice link.
+      const rowButtons = await page.$$eval(".bk-inv-row button", (els) => els.map((el) => `${el.closest("[data-inv]").dataset.inv}:${el.hasAttribute("data-inv-open") ? "open" : el.hasAttribute("data-inv-document") || el.hasAttribute("data-inv-source") ? "invoice" : "other"}`));
       assert.ok(!rowButtons.some((entry) => entry.endsWith(":other")), `${name}: ${rowButtons}`);
-      assert.deepEqual(rowButtons.filter((entry) => entry.endsWith(":receive")).map((entry) => entry.split(":")[0]).sort(), ["i1", "i2", "i6"], `${name}: Mark received only on pending rows`);
-      assert.equal(await page.$$eval(".bk-inv-receive", (els) => els.every((el) => /^Mark received$/.test(el.textContent.trim()))), true);
+      assert.equal(rowButtons.filter((entry) => entry.endsWith(":open")).length, await page.$$eval(".bk-inv-row", (els) => els.length), `${name}: every row opens its item`);
+      assert.doesNotMatch(await page.$eval("[data-inventory]", (el) => el.innerText), /Mark received/, `${name}: no Mark received on the list`);
 
       // Short invoice action on the face: "Invoice" (+ number), never the
       // item name or the bank description.
@@ -286,11 +288,11 @@ try {
       assert.match(await page.$eval('[data-inv="i7"] .bk-inv-chip', (el) => el.textContent), /Returned · 2026-01-29/);
       assert.match(await page.$eval('[data-inv="i5"] .bk-inv-chip', (el) => el.textContent), /Disposed · 2026-09-01/);
       // Rows are two lines: the name and amount, then the metadata
-      // with the invoice link (and Mark received on a pending row) on the same line.
-      const lines = await page.$$eval(viewport.width > 640 ? '[data-inv="i1"], [data-inv="i2"], [data-inv="i4"], [data-inv="s-b"], [data-inv="i7"]' : '[data-inv="i4"], [data-inv="s-b"], [data-inv="i7"]', (rows) => rows.map((row) => {
+      // with the invoice link on the same line, pending rows included.
+      const lines = await page.$$eval('[data-inv="i1"], [data-inv="i4"], [data-inv="s-b"], [data-inv="i7"]', (rows) => rows.map((row) => {
         const rect = (selector) => row.querySelector(selector).getBoundingClientRect();
         const top = (selector) => rect(selector).top + rect(selector).height / 2;
-        const tops = [".bk-inv-sub", ".bk-inv-links", ".bk-inv-receive"].filter((selector) => row.querySelector(selector)).map(top);
+        const tops = [".bk-inv-sub", ".bk-inv-links"].filter((selector) => row.querySelector(selector)).map(top);
         // Centres, since the 44px targets are taller than the text beside them.
         return { spread: Math.max(...tops) - Math.min(...tops),
           height: row.getBoundingClientRect().height, lineTwoAfterName: rect(".bk-inv-sub").top >= row.querySelector(".bk-who__name").getBoundingClientRect().bottom - 1 };
@@ -308,18 +310,6 @@ try {
         }).map((el) => `${sub.closest("[data-inv]").dataset.inv}: ${el.className} "${el.textContent.trim()}"`);
       }));
       assert.deepEqual(fragments, [], `${name}: line two shows a fragment`);
-      if (viewport.width <= 640) {
-        // On a phone a pending row is three short lines: the state line, then
-        // the invoice link with Mark received at the right edge.
-        const pending = await page.$$eval('[data-inv="i1"], [data-inv="i2"], [data-inv="i6"]', (rows) => rows.map((row) => {
-          const link = row.querySelector(".bk-inv-links").getBoundingClientRect();
-          const act = row.querySelector(".bk-inv-receive").getBoundingClientRect();
-          const sub = row.querySelector(".bk-inv-sub").getBoundingClientRect();
-          return { id: row.dataset.inv, height: row.getBoundingClientRect().height, sameLine: Math.abs(link.top + link.height / 2 - act.top - act.height / 2) < 6,
-            below: link.top >= sub.bottom - 1, right: act.right <= window.innerWidth - 8 && act.left > link.right };
-        }));
-        for (const line of pending) assert.ok(line.height <= (line.id === "i2" ? 175 : 125) && line.sameLine && line.below && line.right, `${name}: pending row ${JSON.stringify(line)}`);
-      }
       for (const line of lines) {
         assert.ok(line.spread < 8 && line.lineTwoAfterName, `${name}: second line is one line ${JSON.stringify(line)}`);
         if (phone) assert.ok(line.height <= 100, `${name}: resting row is compact ${JSON.stringify(line)}`);
@@ -393,39 +383,46 @@ try {
       const addedRow = await page.$eval('[data-inv="added-1"]', (el) => el.querySelector(".bk-inv-sub").textContent.replace(/\s+/g, " ").trim());
       assert.equal(addedRow, "2026-10-30 Example Home");
 
-      // Mark received is a direct control on the pending row: the item stops
-      // being Pending, the control is gone and the one total does not change,
-      // it was already counted.
-      assert.equal(await page.$$eval('[data-inv="i1"] [data-inv-received]', (els) => els.length), 1);
+      // Keyboard: the item's name is its trigger. An item in use opens a
+      // read-only sheet with nothing to type into and no Mark received;
+      // Escape closes it and focus returns to the item.
+      const sheet = "dialog[data-inventory-editor]";
+      await page.focus('[data-inv-open="i3"]');
+      await page.keyboard.press("Enter");
+      await page.waitForSelector(`${sheet}[open]`);
+      assert.equal(await page.$eval(`${sheet} h2`, (el) => el.textContent.trim()), "Studio Headphones");
+      assert.equal(await page.$$eval(`${sheet} :is(input, select, textarea, form, img)`, (els) => els.length), 0, `${name}: the sheet has no input`);
+      assert.doesNotMatch(await page.$eval(sheet, (el) => el.innerText), /Mark received|Save|desk drawer|Invoice/, `${name}: the sheet stays sparse`);
+      assert.equal(await page.evaluate((s) => document.activeElement?.closest(s) !== null && document.activeElement.getAttribute("aria-label") === "Close", sheet), true, `${name}: focus on Close`);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(`${sheet}:not([open])`, { state: "attached" });
+      // The dialog's close event runs after [open] drops; focus follows it.
+      await page.waitForFunction((id) => document.activeElement?.dataset.invOpen === id, "i3", { timeout: 2000 });
+
+      // One tap on a pending row opens its sheet; Mark received there moves it
+      // to in use, closes the sheet, and the one total does not change (it
+      // was already counted).
       const totalBefore = await page.$eval("[data-inv-total]", (el) => el.textContent.replace(/\s+/g, " ").trim());
       assert.equal(totalBefore, "9 items · €6,842.39 + 3,899.00 USD (not converted to EUR)");
-      await shot(page, `${name}-pending`);
-      // Keyboard focus on Mark received: its ring clears the amount above it
-      // at every width above a phone (on a phone it sits on its own line).
-      await page.keyboard.press("Tab");
-      await page.focus('[data-inv="i1"] [data-inv-received]');
-      await page.keyboard.press("Shift+Tab");
-      await page.keyboard.press("Tab");
-      const ring = await page.$eval('[data-inv="i1"]', (row) => {
-        const button = row.querySelector("[data-inv-received]");
-        const style = getComputedStyle(button);
-        const reach = (parseFloat(style.outlineWidth) || 0) + Math.max(parseFloat(style.outlineOffset) || 0, 0);
-        return { focused: document.activeElement === button, ringTop: button.getBoundingClientRect().top - reach,
-          amountBottom: row.querySelector(".bk-inv-amount").getBoundingClientRect().bottom };
-      });
-      assert.equal(ring.focused, true, `${name}: Mark received takes keyboard focus`);
-      if (!phone || viewport.width > 640) assert.ok(ring.ringTop >= ring.amountBottom, `${name}: focus ring overlaps the amount ${JSON.stringify(ring)}`);
-      await page.$eval('[data-inv="i1"]', (el) => el.scrollIntoView({ block: "center" }));
-      await shot(page, `${name}-pending-focus`);
+      await page.click('[data-inv="i1"] .bk-inv-date');
+      await page.waitForSelector(`${sheet}[open]`);
+      assert.equal(await page.$eval(`${sheet} h2`, (el) => el.textContent.trim()), "Synthetic Notebook 14-inch");
+      assert.match(await page.$eval(sheet, (el) => el.innerText), /Pending/);
+      assert.equal(await page.$$eval(`${sheet} .dk-button`, (els) => els.map((el) => el.textContent.trim()).join("|")), "Mark received");
+      const fits = await page.$eval(sheet, (el) => { const box = el.getBoundingClientRect(); return box.left >= 0 && box.right <= window.innerWidth && el.scrollWidth <= el.clientWidth; });
+      assert.equal(fits, true, `${name}: the sheet fits the screen`);
+      await shot(page, `${name}-sheet-pending`);
       // Two quick taps still send exactly one request.
-      await page.dblclick('[data-inv="i1"] [data-inv-received]');
-      await page.waitForFunction(() => !document.querySelector('[data-inv="i1"] [data-inv-received]'));
+      await page.dblclick(`${sheet} [data-inv-editor-action="receive"]`);
+      await page.waitForSelector(`${sheet}:not([open])`, { state: "attached" });
       const received = api.calls.at(-1);
       assert.deepEqual([received.p, received.method, received.body.delivery], ["/api/bookkeeping/inventory/i1", "PUT", "received"]);
+      assert.deepEqual(Object.keys(received.body).sort(), ["delivery", "receivedDate"]);
       assert.equal(api.calls.filter((call) => call.method === "PUT").length, 1, `${name}: exactly one request`);
-      assert.equal(await page.$$eval("[data-inv-received]", (els) => els.length), 2);
       assert.match(received.body.receivedDate, /^\d{4}-\d{2}-\d{2}$/);
-      assert.equal(await page.$$eval("[data-inv-chip]", (els) => els.length), 2);
+      // The dialog's close event runs after [open] drops; focus follows it.
+      await page.waitForFunction((id) => document.activeElement?.dataset.invOpen === id, "i1", { timeout: 2000 });
+      assert.equal(await page.$$eval("[data-inventory] [data-inv-chip]", (els) => els.length), 2);
       assert.equal(await page.$eval("[data-inv-total]", (el) => el.textContent.replace(/\s+/g, " ").trim()), totalBefore);
       assert.deepEqual(await page.evaluate(() => [...new Set(window.__urls)]), ["/inventory"], `${name}: only Inventory was ever shown`);
       await page.close();

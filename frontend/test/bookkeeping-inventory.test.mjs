@@ -28,10 +28,27 @@ const headset = {
   disposals: [{ id: "d-1", kind: "sold", date: "2026-09-01", proceeds: "20.00", currency: "EUR", notes: "eBay" }],
 };
 
-function mount({ inventoryPages, putResponses = [], putFails = false, putGate = null, loadFailures = 0 } = {}) {
+// A stand-in for the editor <dialog>: it records opens and closes and fires
+// "close" the way the element does.
+function fakeDialog() {
+  const listeners = new Map();
+  const dialog = {
+    listeners,
+    innerHTML: "",
+    open: false,
+    opens: 0,
+    addEventListener(name, handler) { listeners.set(name, handler); },
+    showModal() { dialog.open = true; dialog.opens += 1; },
+    close() { dialog.open = false; listeners.get("close")?.(); },
+  };
+  return dialog;
+}
+
+function mount({ inventoryPages, putResponses = [], putFails = 0, putGate = null, loadFailures = 0 } = {}) {
   const host = fakeHost();
+  const editor = fakeDialog();
   const surface = {
-    querySelector: (selector) => (selector === "[data-inventory]" ? host : null),
+    querySelector: (selector) => ({ "[data-inventory]": host, "[data-inventory-editor]": editor })[selector] ?? null,
   };
   const status = [];
   const calls = [];
@@ -48,7 +65,10 @@ function mount({ inventoryPages, putResponses = [], putFails = false, putGate = 
       }
       return { items: inventoryPages[Math.min(page++, inventoryPages.length - 1)] };
     }
-    if (path.startsWith("/inventory/") && options.method === "PUT" && putFails) throw new Error("boom");
+    if (path.startsWith("/inventory/") && options.method === "PUT" && putFails > 0) {
+      putFails -= 1;
+      throw new Error("boom");
+    }
     if (path.startsWith("/inventory/") && options.method === "PUT" && putGate) {
       const id = decodeURIComponent(path.split("/").pop());
       await putGate(id);
@@ -57,12 +77,8 @@ function mount({ inventoryPages, putResponses = [], putFails = false, putGate = 
     if (path.startsWith("/inventory/") && options.method === "PUT") return putResponses.shift() ?? { ...laptop, ...JSON.parse(options.body) };
     throw new Error(`unexpected ${options.method || "GET"} ${path}`);
   };
-  const errors = [];
-  const safeAction = async (action, fallback) => {
-    try { await action(); } catch (error) { errors.push(`${fallback}: ${error.message}`); }
-  };
   const view = createBookkeepingInventory({
-    surface, api, escapeHtml, safeAction,
+    surface, api, escapeHtml,
     setStatus: (text) => status.push(text),
     todayIsoDate: () => "2037-03-15",
     openTransaction: (id) => opened.push(id),
@@ -72,7 +88,14 @@ function mount({ inventoryPages, putResponses = [], putFails = false, putGate = 
   const dispatch = (name, probes, extra = {}) =>
     host.listeners.get(name)({ target: { closest: (probe) => probes[probe] ?? null, ...extra } });
   const click = (probes) => dispatch("click", probes);
-  return { view, host, calls, status, errors, opened, documents, click };
+  // Editor events: a tap on one of its buttons, or typing into the name.
+  const press = (action) => editor.listeners.get("click")({
+    target: { closest: (probe) => (probe === "[data-inv-editor-action]"
+      ? { dataset: { invEditorAction: action }, getAttribute: (name) => (name === "aria-disabled" && new RegExp(`data-inv-editor-action="${action}"[^>]*aria-disabled="true"`).test(editor.innerHTML) ? "true" : null) }
+      : null) },
+  });
+  const openItem = (id) => click({ "[data-inv]": { dataset: { inv: id } } });
+  return { view, host, editor, calls, status, opened, documents, click, press, openItem };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -116,15 +139,14 @@ test("no row, in any state, has Details, Edit or a form control", async () => {
   assert.doesNotMatch(host.innerHTML, /Back to the vendor|a\.png|Exit records/);
 });
 
-test("Mark received is the only action, and only on pending rows", async () => {
+test("no row has Mark received: the item itself and its invoice link are the only buttons", async () => {
   const { view, host } = mount({ inventoryPages: [[laptop, headset, pendingMac, { ...laptop, id: "inv-idle", usage: "idle" }]] });
   await view.renderInventory();
-  assert.equal(host.innerHTML.match(/data-inv-received=/g).length, 1);
+  assert.doesNotMatch(host.innerHTML, /Mark received|data-inv-received|dk-button/);
   const rowOf = (id) => host.innerHTML.slice(host.innerHTML.indexOf(`data-inv="${id}"`)).split("</li>")[0];
-  assert.match(rowOf(pendingMac.id), /data-inv-received="inv-pending"[^>]*aria-label="Mark Synthetic Notebook received">Mark received<\/button>/);
-  for (const id of ["inv-laptop", "inv-idle", headset.id]) assert.doesNotMatch(rowOf(id), /<button[^>]*data-inv-received/);
-  // Every other button on any row is an invoice link.
-  const buttons = host.innerHTML.match(/<button[^>]*>/g).filter((tag) => !/data-inv-received|data-inv-document|data-inv-source/.test(tag));
+  // The name is the row's trigger, announced as opening a dialog.
+  assert.match(rowOf(pendingMac.id), /<button type="button" class="bk-who__name bk-inv-open" data-inv-open="inv-pending" aria-haspopup="dialog">Synthetic Notebook<\/button>/);
+  const buttons = host.innerHTML.match(/<button[^>]*>/g).filter((tag) => !/data-inv-open|data-inv-document|data-inv-source/.test(tag));
   assert.deepEqual(buttons, []);
 });
 
@@ -194,27 +216,41 @@ test("an allocated invoice without a number still reads just Invoice", async () 
   assert.match(host.innerHTML, /data-inv-document="doc-a"[^>]*>Invoice<\/button>/);
 });
 
-test("clicking the record opens the invoice it came from", async () => {
-  const { view, click, opened } = mount({ inventoryPages: [[laptop]] });
+test("one tap on the item opens its sheet, never the payment", async () => {
+  const { view, editor, opened, documents, openItem } = mount({ inventoryPages: [[laptop]] });
   await view.renderInventory();
-  click({ "[data-inv]": { dataset: { inv: laptop.id } } });
-  assert.deepEqual(opened, [laptop.source.transactionId]);
-});
-
-test("clicks inside the note or type controls never open the invoice", async () => {
-  const { view, click, opened } = mount({ inventoryPages: [[laptop]] });
-  await view.renderInventory();
-  click({ "input, select, button, a": { dataset: {} } });
+  openItem(laptop.id);
+  assert.equal(editor.open, true);
   assert.deepEqual(opened, []);
+  assert.deepEqual(documents, []);
+  // The title is the item itself, with a close control.
+  assert.match(editor.innerHTML, /<h2 id="inventory-editor-title">Laptop<\/h2>/);
+  assert.match(editor.innerHTML, /<p>Amazon · €1,813\.58<\/p>/);
+  assert.match(editor.innerHTML, /data-inv-editor-action="close" aria-label="Close">×<\/button>/);
+  assert.match(editor.innerHTML, /<dt>Status<\/dt><dd><span class="bk-inv-state">In use<\/span><\/dd>/);
+  assert.match(editor.innerHTML, /<dt>Bought<\/dt><dd class="bk-inv-date">2026-03-19<\/dd>/);
+  // Sparse and read-only: nothing to type into, no receipt on an item in use,
+  // none of the old management controls, no invoice (that is on the row).
+  assert.doesNotMatch(editor.innerHTML, /<input|<select|<textarea|<form|Save|Mark received|Notes|Return|Dispose|Picture|Photo|Invoice|Payment|dk-button--primary/);
 });
 
-test("a record without an invoice source is not clickable", async () => {
+test("an item without an invoice source still opens its sheet and has no Invoice link", async () => {
   const orphan = { ...laptop, id: "inv-orphan", source: undefined };
-  const { view, host, click, opened } = mount({ inventoryPages: [[laptop, orphan]] });
+  const { view, host, editor, openItem } = mount({ inventoryPages: [[laptop, orphan]] });
   await view.renderInventory();
-  assert.doesNotMatch(host.innerHTML, /is-openable[^>]*data-inv="inv-orphan"/);
-  click({ "[data-inv]": { dataset: { inv: "inv-orphan" } } });
-  assert.deepEqual(opened, []);
+  const row = host.innerHTML.slice(host.innerHTML.indexOf('data-inv="inv-orphan"')).split("</li>")[0];
+  assert.doesNotMatch(row, /Invoice/);
+  openItem("inv-orphan");
+  assert.equal(editor.open, true);
+});
+
+test("the close control closes the sheet without a write", async () => {
+  const { view, editor, calls, openItem, press } = mount({ inventoryPages: [[pendingMac]] });
+  await view.renderInventory();
+  openItem(pendingMac.id);
+  press("close");
+  assert.equal(editor.open, false);
+  assert.equal(calls.filter(([, method]) => method === "PUT").length, 0);
 });
 
 const pendingMac = {
@@ -234,46 +270,87 @@ test("a paid pending item is marked Pending in its own row and counted in the on
   // 1813.58 + 2000.00 in one total, in date order (no pending-first grouping).
   assert.match(host.innerHTML, /2 items · €3,813\.58/);
   assert.ok(host.innerHTML.indexOf("inv-pending") < host.innerHTML.indexOf("inv-laptop"));
-  assert.match(pendingRow, /data-inv-received/);
+  assert.doesNotMatch(pendingRow, /received/i);
 });
 
-test("Mark received moves a pending item to in use", async () => {
-  const { view, host, calls, status, click } = mount({
-    inventoryPages: [[pendingMac]],
-    putResponses: [{ ...pendingMac, status: "in-use", receivedDate: "2037-03-15" }],
-  });
+test("a pending item's sheet has Mark received as its one action", async () => {
+  const { view, editor, openItem } = mount({ inventoryPages: [[pendingMac]] });
   await view.renderInventory();
-  click({ "[data-inv-received]": { dataset: { invReceived: pendingMac.id } } });
-  await flush();
-  assert.deepEqual(calls.at(-1), [`/inventory/${pendingMac.id}`, "PUT", { delivery: "received", receivedDate: "2037-03-15" }]);
-  assert.match(status.at(-1), /Marked received/);
-  assert.doesNotMatch(host.innerHTML, /data-inv-received|Pending/);
+  openItem(pendingMac.id);
+  assert.match(editor.innerHTML, /<h2 id="inventory-editor-title">Synthetic Notebook<\/h2>/);
+  assert.match(editor.innerHTML, /<dt>Status<\/dt><dd><span class="dk-badge dk-badge--warning bk-inv-chip" data-inv-chip="awaiting-delivery">Pending<\/span><\/dd>/);
+  assert.match(editor.innerHTML, /<dt>Paid<\/dt><dd class="bk-inv-date">2026-11-20<\/dd>/);
+  assert.equal(editor.innerHTML.match(/class="dk-button /g).length, 1);
+  assert.match(editor.innerHTML, /<div class="dk-dialog__foot">\s*<button type="button" class="dk-button dk-button--primary" data-inv-editor-action="receive">Mark received<\/button>/);
+  assert.doesNotMatch(editor.innerHTML, /<input|Save/);
 });
 
-test("a double tap on Mark received sends one request and the total stays", async () => {
-  const { view, host, calls, click } = mount({
+test("Mark received in the sheet moves the item to in use, closes the sheet and keeps the total", async () => {
+  const { view, host, editor, calls, status, openItem, press } = mount({
     inventoryPages: [[laptop, pendingMac]],
     putResponses: [{ ...pendingMac, status: "in-use", receivedDate: "2037-03-15" }],
   });
   await view.renderInventory();
-  const total = host.innerHTML.match(/data-inv-total[^>]*>\s*([^<]*?)\s*<\/p>/)[1];
-  const button = { dataset: { invReceived: pendingMac.id } };
-  click({ "[data-inv-received]": button });
-  click({ "[data-inv-received]": button });
+  const total = () => host.innerHTML.match(/data-inv-total[^>]*>\s*([^<]*?)\s*<\/p>/)[1];
+  const before = total();
+  openItem(pendingMac.id);
+  press("receive");
   await flush();
-  assert.equal(calls.filter(([, method]) => method === "PUT").length, 1);
-  assert.equal(host.innerHTML.match(/data-inv-total[^>]*>\s*([^<]*?)\s*<\/p>/)[1], total);
+  assert.deepEqual(calls.at(-1), [`/inventory/${pendingMac.id}`, "PUT", { delivery: "received", receivedDate: "2037-03-15" }]);
+  assert.equal(editor.open, false);
+  assert.match(status.at(-1), /Marked received/);
+  assert.doesNotMatch(host.innerHTML, /Pending/);
+  assert.equal(total(), before);
 });
 
-test("a failed Mark received hands the button back", async () => {
-  const { view, host, errors, click } = mount({ inventoryPages: [[pendingMac]], putFails: true });
+test("a double tap on Mark received sends one request; the button shows busy", async () => {
+  const gates = new Map();
+  const { view, editor, calls, openItem, press } = mount({
+    inventoryPages: [[pendingMac]],
+    putGate: (id) => new Promise((resolve) => gates.set(id, resolve)),
+  });
   await view.renderInventory();
-  const button = { dataset: { invReceived: pendingMac.id } };
-  click({ "[data-inv-received]": button });
+  openItem(pendingMac.id);
+  press("receive");
+  press("receive");
+  assert.equal(calls.filter(([, method]) => method === "PUT").length, 1);
+  assert.match(editor.innerHTML, /data-inv-editor-action="receive" aria-busy="true" aria-disabled="true"/);
+  // Close stays available while the write runs.
+  assert.match(editor.innerHTML, /data-inv-editor-action="close" aria-label="Close">/);
+  gates.get(pendingMac.id)();
   await flush();
-  assert.equal(errors.length, 1);
-  // The control is back, enabled, and can be tried again.
-  assert.match(host.innerHTML, /data-inv-received="inv-pending"\s+aria-label/);
+  assert.equal(calls.filter(([, method]) => method === "PUT").length, 1);
+  assert.equal(editor.open, false);
+});
+
+test("a failed Mark received keeps the sheet open with the reason, and Retry works", async () => {
+  const { view, editor, calls, openItem, press } = mount({
+    inventoryPages: [[pendingMac]],
+    putFails: 1,
+    putResponses: [{ ...pendingMac, status: "in-use" }],
+  });
+  await view.renderInventory();
+  openItem(pendingMac.id);
+  press("receive");
+  await flush();
+  assert.equal(editor.open, true);
+  assert.match(editor.innerHTML, /role="alert">Could not mark the item received: boom<\/p>/);
+  assert.doesNotMatch(editor.innerHTML, /aria-disabled|aria-busy/);
+  press("receive");
+  await flush();
+  assert.equal(calls.filter(([, method]) => method === "PUT").length, 2);
+  assert.equal(editor.open, false);
+});
+
+test("a receipt that fails after its sheet was closed reports through the status line", async () => {
+  const { view, editor, status, openItem, press } = mount({ inventoryPages: [[pendingMac]], putFails: 1 });
+  await view.renderInventory();
+  openItem(pendingMac.id);
+  press("receive");
+  press("close");
+  await flush();
+  assert.equal(editor.open, false);
+  assert.match(status.at(-1), /Could not mark the item received: boom/);
 });
 
 const dollarBox = {
@@ -311,14 +388,14 @@ test("an item with a recorded EUR value is added in EUR, and currencies are grou
 });
 
 test("a failed load is the list's own state, with a Retry, not a toast", async () => {
-  const { view, host, calls, errors, click } = mount({ inventoryPages: [[laptop]], loadFailures: 1 });
+  const { view, host, calls, status, click } = mount({ inventoryPages: [[laptop]], loadFailures: 1 });
   await view.renderInventory();
   assert.match(host.innerHTML, /class="dk-callout dk-callout--danger bk-inv-error" data-inv-error role="alert"/);
   assert.match(host.innerHTML, /Could not load inventory/);
   assert.match(host.innerHTML, /the server returned an error \(500\)/);
   assert.match(host.innerHTML, /<button type="button" class="dk-button dk-button--secondary" data-inv-retry>Retry<\/button>/);
   assert.doesNotMatch(host.innerHTML, /Loading inventory/);
-  assert.deepEqual(errors, []);
+  assert.deepEqual(status, []);
   click({ "[data-inv-retry]": { dataset: {} } });
   // Only a retry shows the loading line, in place of the error.
   assert.match(host.innerHTML, /Loading inventory/);
@@ -330,30 +407,36 @@ test("a failed load is the list's own state, with a Retry, not a toast", async (
 
 const pendingSynthetic = [pendingMac, { ...pendingMac, id: "inv-pending-b", name: "Synthetic Monitor" }];
 
-test("overlapping receipts: A completing never re-enables B, and an Add refresh does not either", async () => {
+test("overlapping receipts: A completing or an Add refresh never re-arms B", async () => {
   const gates = new Map();
-  const { view, host, calls, click } = mount({
+  const { view, editor, calls, status, openItem, press } = mount({
     inventoryPages: [pendingSynthetic, pendingSynthetic],
     putGate: (id) => new Promise((resolve) => gates.set(id, resolve)),
   });
   await view.renderInventory();
-  const tap = (id) => click({ "[data-inv-received]": { dataset: { invReceived: id } } });
   const puts = () => calls.filter(([, method]) => method === "PUT").map(([path]) => path);
-  const disabled = (id) => new RegExp(`data-inv-received="${id}" disabled`).test(host.innerHTML);
-  tap("inv-pending");
-  tap("inv-pending-b");
+  const busy = () => /data-inv-editor-action="receive" aria-busy="true"/.test(editor.innerHTML);
+  // A is sent, then its editor is closed while the write runs.
+  openItem("inv-pending");
+  press("receive");
+  press("close");
+  openItem("inv-pending-b");
+  press("receive");
   assert.deepEqual(puts(), ["/inventory/inv-pending", "/inventory/inv-pending-b"]);
-  // A's response re-renders every row; B is still in flight and stays disabled.
+  // A's response re-renders the list; B's open editor stays busy.
   gates.get("inv-pending")();
   await flush();
-  assert.equal(disabled("inv-pending-b"), true);
-  tap("inv-pending-b");
+  assert.equal(editor.open, true);
+  assert.equal(busy(), true);
+  press("receive");
   // So does a list refresh (Add) while B is unresolved.
   await view.renderInventory();
-  assert.equal(disabled("inv-pending-b"), true);
-  tap("inv-pending-b");
+  assert.equal(busy(), true);
+  press("receive");
   assert.deepEqual(puts(), ["/inventory/inv-pending", "/inventory/inv-pending-b"]);
   gates.get("inv-pending-b")();
   await flush();
   assert.deepEqual(puts(), ["/inventory/inv-pending", "/inventory/inv-pending-b"]);
+  assert.equal(editor.open, false);
+  assert.match(status.at(-1), /Marked received/);
 });

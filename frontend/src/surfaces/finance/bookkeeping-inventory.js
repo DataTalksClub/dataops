@@ -1,10 +1,11 @@
 // Inventory: physical purchases derived from bookkeeping invoices, so the
 // balance shows what hardware, phones, audio and furniture the company owns.
-// The view is a read-only list of item rows over /api/bookkeeping/inventory
+// The view is a list of compact item rows over /api/bookkeeping/inventory
 // (one column at every width); new physical purchases land automatically, and
 // "Add" records an item for a picked invoice. Every item links back to the
 // invoice it came from: an item on its own allocation row opens exactly that
-// row's PDF. The one thing a row can do is "Mark received" on a pending item.
+// row's PDF. Tapping an item opens its small sheet: its state, and on a
+// pending item "Mark received". Rows carry no other action.
 import { html } from "./shared.js";
 import { formatAmount } from "./bookkeeping-format.js";
 
@@ -12,14 +13,18 @@ export const INVENTORY_TYPES = ["computer", "phone", "audio", "furniture", "acce
 
 const GROUPED = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function createBookkeepingInventory({ surface, api, escapeHtml, safeAction, setStatus, todayIsoDate, openTransaction, openDocument }) {
+export function createBookkeepingInventory({ surface, api, escapeHtml, setStatus, todayIsoDate, openTransaction, openDocument }) {
   const host = surface.querySelector("[data-inventory]");
+  const editor = surface.querySelector("[data-inventory-editor]");
   let items = [];
   // Why the last load failed; the list shows it until a Retry succeeds.
   let loadError = "";
-  // Items whose receipt request is in flight. Renders replace every row, so
-  // the button's disabled state is derived from this set, not kept on the node.
-  const receiving = new Set();
+  // Receipts in flight, per item. List and sheet renders both replace nodes,
+  // so busy state is derived from this map, and a second tap on the same item
+  // never sends a second request.
+  const writing = new Map();
+  // The open sheet: which item, and why its last receipt failed.
+  let editing = null;
 
   const today = () => todayIsoDate?.() || new Date().toISOString().slice(0, 10);
   // The item's EUR value as a number, or null when it has none (paid in
@@ -80,12 +85,6 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     return (item.usage || "active") === "idle" ? html`<span class="bk-inv-state">Idle</span>` : "";
   }
 
-  // The only action a row has: a pending item that has arrived is marked
-  // received, which moves it to in use and removes the button.
-  const receiveMarkup = (item) => (item.status === "awaiting-delivery"
-    ? html`<button type="button" class="dk-button dk-button--secondary bk-inv-receive" data-inv-received="${escapeHtml(item.id)}"${receiving.has(item.id) ? " disabled" : ""}
-        aria-label="Mark ${escapeHtml(item.name)} received">Mark received</button>` : "");
-
   // The invoice action stays short: "Invoice" plus the invoice number when
   // known, never the item name or the bank's payment description. An item on
   // its own allocation row opens that row's PDF. Items without an allocated document open
@@ -107,16 +106,17 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       </div>`;
   }
 
+  // The item itself is the trigger: its name is a button (keyboard and screen
+  // readers reach it), and a tap anywhere else on the row does the same.
   function rowMarkup(item) {
     const exited = item.status === "disposed" || item.status === "returned";
     const awaiting = item.status === "awaiting-delivery";
-    const source = item.source;
     // Every date says what it dates: the payment while the item is on its
     // way, the purchase once it is a record.
     const date = item.acquisitionDate ? escapeHtml(item.acquisitionDate) : "";
-    return html`<li class="bk-inv-row${exited ? " is-disposed" : ""}${awaiting ? " is-awaiting" : ""}${source ? " is-openable" : ""}" data-inv="${escapeHtml(item.id)}">
+    return html`<li class="bk-inv-row${exited ? " is-disposed" : ""}" data-inv="${escapeHtml(item.id)}">
       <div class="bk-inv-head">
-        <span class="bk-who__name">${escapeHtml(item.name)}</span>
+        <button type="button" class="bk-who__name bk-inv-open" data-inv-open="${escapeHtml(item.id)}" aria-haspopup="dialog">${escapeHtml(item.name)}</button>
         <span class="bk-inv-amount">${amountText(item)}</span>
       </div>
       <div class="bk-inv-sub">
@@ -125,7 +125,6 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         ${item.vendor ? html`<span class="bk-inv-vendor">${escapeHtml(item.vendor)}</span>` : ""}
       </div>
       ${sourceMarkup(item)}
-      ${receiveMarkup(item)}
     </li>`;
   }
 
@@ -159,37 +158,125 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       <ul class="bk-inv-list">${list.map((item) => rowMarkup(item)).join("")}</ul>`;
   }
 
-  async function save(id, body) {
-    const saved = await api(`/inventory/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify(body),
+  // ---- The item sheet: a small dk-dialog, a full sheet on a phone ----
+  const editedItem = () => (editing ? items.find((item) => item.id === editing.id) || null : null);
+
+  // Deliberately small and read-only apart from the one write the list used
+  // to carry: the item's name as the title, its state and date, and on a
+  // pending item "Mark received". Notes, type, exits, pictures and the invoice
+  // stay out (the invoice is on the row). No input, so a phone keyboard
+  // never opens with the sheet.
+  function editorMarkup(item) {
+    const awaiting = item.status === "awaiting-delivery";
+    const busy = writing.has(item.id);
+    const subtitle = [item.vendor ? escapeHtml(item.vendor) : "", amountText(item)].filter(Boolean).join(" · ");
+    const date = item.acquisitionDate ? escapeHtml(item.acquisitionDate) : "";
+    const state = chipMarkup(item) || html`<span class="bk-inv-state">In use</span>`;
+    return html`<div class="dk-dialog__head">
+        <div>
+          <h2 id="inventory-editor-title">${escapeHtml(item.name)}</h2>
+          ${subtitle ? html`<p>${subtitle}</p>` : ""}
+        </div>
+        <button type="button" class="dk-icon-button inv-editor__close" data-inv-editor-action="close" aria-label="Close">×</button>
+      </div>
+      <div class="dk-dialog__body inv-editor__body">
+        <dl class="dk-dl dk-dl--divided inv-editor__facts">
+          <dt>Status</dt><dd>${state}</dd>
+          ${date ? html`<dt>${awaiting ? "Paid" : "Bought"}</dt><dd class="bk-inv-date">${date}</dd>` : ""}
+        </dl>
+        ${editing.error ? html`<p class="dk-field-error" data-inv-editor-error role="alert">${escapeHtml(editing.error)}</p>` : ""}
+      </div>
+      ${awaiting ? html`<div class="dk-dialog__foot">
+        <button type="button" class="dk-button dk-button--primary" data-inv-editor-action="receive"${busy ? ' aria-busy="true" aria-disabled="true"' : ""}>Mark received</button>
+      </div>` : ""}`;
+  }
+
+  // Re-rendering replaces the controls; the one that had focus gets it back.
+  // A busy button keeps its focus (aria-disabled, not disabled).
+  function renderEditor() {
+    if (!editor || !editing) return;
+    const item = editedItem();
+    if (!item) {
+      closeEditor();
+      return;
+    }
+    const focused = globalThis.document?.activeElement;
+    const action = focused && editor.contains?.(focused) ? focused.dataset?.invEditorAction : "";
+    editor.innerHTML = editorMarkup(item);
+    if (action) editor.querySelector?.(`[data-inv-editor-action="${action}"]`)?.focus();
+  }
+
+  function openEditor(id) {
+    const item = items.find((candidate) => candidate.id === id);
+    if (!item || !editor) return;
+    editing = { id, error: "" };
+    renderEditor();
+    if (!editor.open) editor.showModal();
+  }
+
+  function closeEditor() {
+    if (editor?.open) editor.close();
+    else editing = null;
+  }
+
+  // A list render may have replaced the node that opened the sheet; focus
+  // returns to that item's trigger as it is now.
+  function restoreFocus(id) {
+    const trigger = Array.from(host.querySelectorAll?.("[data-inv-open]") || [])
+      .find((node) => node.dataset.invOpen === id);
+    trigger?.focus();
+  }
+
+  // One receipt per item at a time, the same PUT the row used to send.
+  // Success updates that item (the total counts pending and in-use alike, so
+  // it holds) and closes the sheet; a failure keeps the sheet open with the
+  // reason and the button ready for another try.
+  async function receive() {
+    const item = editedItem();
+    if (!item || item.status !== "awaiting-delivery" || writing.has(item.id)) return;
+    const id = item.id;
+    writing.set(id, "receive");
+    editing.error = "";
+    renderEditor();
+    try {
+      const saved = await api(`/inventory/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify({ delivery: "received", receivedDate: today() }),
+      });
+      items = items.map((candidate) => (candidate.id === id ? saved : candidate));
+      writing.delete(id);
+      render();
+      if (editing?.id === id) closeEditor();
+      setStatus("Marked received; the item is now in use.");
+    } catch (error) {
+      writing.delete(id);
+      const message = `Could not mark the item received: ${error.message}`;
+      if (editing?.id === id) {
+        editing.error = message;
+        renderEditor();
+      } else setStatus(message);
+    }
+  }
+
+  if (editor) {
+    editor.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-inv-editor-action]");
+      if (!button || button.getAttribute?.("aria-disabled") === "true") return;
+      if (button.dataset.invEditorAction === "close") closeEditor();
+      else void receive();
     });
-    items = items.map((item) => (item.id === id ? saved : item));
-    render();
-    return saved;
+    // A closed sheet keeps nothing: the next open renders the item afresh.
+    editor.addEventListener("close", () => {
+      const id = editing?.id;
+      editing = null;
+      editor.innerHTML = "";
+      if (id) restoreFocus(id);
+    });
   }
 
   host.addEventListener("click", (event) => {
     if (event.target.closest("[data-inv-retry]")) {
       void load();
-      return;
-    }
-    const received = event.target.closest("[data-inv-received]");
-    if (received) {
-      const id = received.dataset.invReceived;
-      // One tap, one request per item, across re-renders from other saves.
-      if (receiving.has(id)) return;
-      receiving.add(id);
-      render();
-      safeAction(async () => {
-        try {
-          await save(id, { delivery: "received", receivedDate: today() });
-        } finally {
-          receiving.delete(id);
-          render();
-        }
-        setStatus("Marked received; the item is now in use.");
-      }, "Could not mark the item received");
       return;
     }
     const invoice = event.target.closest("[data-inv-document]");
@@ -202,12 +289,10 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       openTransaction?.(source.dataset.invSource);
       return;
     }
-    // The record itself opens the invoice it was derived from.
-    if (event.target.closest("input, select, textarea, button, a, label")) return;
+    // The item itself (its name button, or anywhere else on its row) opens
+    // its editor in one tap.
     const row = event.target.closest("[data-inv]");
-    const item = items.find((candidate) => candidate.id === row?.dataset.inv);
-    if (!item?.source) return;
-    openTransaction?.(item.source.transactionId);
+    if (row) openEditor(row.dataset.inv);
   });
 
   // A failed load is the list's own state, with its Retry: a toast that
@@ -224,6 +309,7 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       loadError = error.message;
     }
     render();
+    renderEditor();
   }
 
   return { renderInventory: load };

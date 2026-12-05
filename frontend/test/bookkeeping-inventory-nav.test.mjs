@@ -62,6 +62,8 @@ test("the inventory surface owns its add action, table host and dialogs", () => 
   assert.match(markup, /data-inventory\b/);
   assert.match(markup, /<dialog[^>]*data-inventory-transaction-dialog/);
   assert.match(markup, /<dialog[^>]*data-inventory-add-dialog/);
+  // Tapping an item opens its editor: a dakit dialog, filled when it opens.
+  assert.match(markup, /<dialog class="dk-dialog inv-editor" data-inventory-editor aria-labelledby="inventory-editor-title"><\/dialog>/);
 });
 
 test("the inventory title stays visible on a phone: the shell topbar only shows the app wordmark", () => {

@@ -659,7 +659,7 @@ describe("Finance surface boundary", () => {
     );
   });
 
-  test("clicking an inventory record fetches and opens the original ledger transaction", async () => {
+  test("an inventory item's Invoice link (no allocated PDF) fetches and opens the original ledger transaction", async () => {
     const { document: doc, finance, requests } = createHarness({
       request: async (url) => {
         const path = requestPath(url);
@@ -685,10 +685,25 @@ describe("Finance surface boundary", () => {
 
     await finance.renderInventorySurface();
     await settle();
-    await doc.surface.querySelector("[data-inventory]").dispatch("click", {
+    const host = doc.surface.querySelector("[data-inventory]");
+    // Tapping the item itself opens its sheet and fetches nothing.
+    await host.dispatch("click", {
       target: {
         closest: (selector) =>
           selector === "[data-inv]" ? { dataset: { inv: "inv-laptop" } } : null,
+      },
+    });
+    await settle();
+    assert.ok(
+      !requests.some(({ url }) => requestPath(url) === "/api/bookkeeping/transactions/tx-1"),
+      "tapping the item never opens the payment",
+    );
+    assert.match(doc.surface.querySelector("[data-inventory-editor]").innerHTML, /Laptop/);
+    // The Invoice link keeps its destination: the payment with its invoices.
+    await host.dispatch("click", {
+      target: {
+        closest: (selector) =>
+          selector === "[data-inv-source]" ? { dataset: { invSource: "tx-1" } } : null,
       },
     });
     await settle();
@@ -698,7 +713,7 @@ describe("Finance surface boundary", () => {
     assert.match(dialog.innerHTML, /MacBook Pro 14/);
     assert.ok(
       requests.some(({ url }) => requestPath(url) === "/api/bookkeeping/transactions/tx-1"),
-      "the record dialog fetches the original ledger transaction",
+      "the payment dialog fetches the original ledger transaction",
     );
   });
 
