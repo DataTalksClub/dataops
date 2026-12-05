@@ -48,10 +48,29 @@ export function validateFilename(filename: string): void {
   }
 }
 
+function isTaskFileKey(key: string): boolean {
+  return key.startsWith('tasks/') && !key.split('/').some(part => !part || part === '.' || part === '..');
+}
+
+/** Restore the URI of a legacy, backend-owned job file written by saveFile. */
+export function restoreTaskFileLocation(file: FileLocation, taskId: string): StoredFile {
+  const { storageProvider, storagePath } = file;
+  const prefix = `tasks/${encodeURIComponent(taskId)}/`;
+  if (!isTaskFileKey(storagePath) || !storagePath.startsWith(prefix) || /[\\\x00-\x1f\x7f]/.test(storagePath)) {
+    throw new FileStorageError('File does not belong to this task', 409, 'file_storage_mismatch');
+  }
+  if (storageProvider === 's3') {
+    return { storageProvider, storagePath, storageUri: `s3://${bucket()}/${storagePath}` };
+  }
+  if (storageProvider === 'local-dev' && isLocalFilesystemStorageAllowed()) {
+    return { storageProvider, storagePath, storageUri: `local-dev://${storagePath}` };
+  }
+  throw new FileStorageError('File storage provider is unavailable', 409, 'file_storage_unavailable');
+}
+
 function s3Key(file: FileLocation): string {
   const key = file.storagePath;
-  if (!key.startsWith('tasks/') || key.split('/').some(part => !part || part === '.' || part === '..')
-      || file.storageUri !== `s3://${bucket()}/${key}`) {
+  if (!isTaskFileKey(key) || file.storageUri !== `s3://${bucket()}/${key}`) {
     throw new FileStorageError('File does not belong to the configured task storage', 409, 'file_storage_mismatch');
   }
   return key;

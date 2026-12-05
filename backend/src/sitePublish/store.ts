@@ -47,7 +47,7 @@ export interface SitePublishJob {
   /** Times a retryable render failure was re-queued for this cover. */
   coverRetries?: number;
   /** The immutable 1000x1000 website picture, stored once so every chunk batch sends the same bytes. */
-  picture?: { storageProvider: 's3' | 'local-dev'; storagePath: string; checksum: string; sizeBytes: number; chunkCount: number };
+  picture?: { storageProvider: 's3' | 'local-dev'; storagePath: string; storageUri?: string; checksum: string; sizeBytes: number; chunkCount: number };
   /** Ordered chunk staging of `picture` under one upload id; `nextChunk` is the first chunk not yet acknowledged. */
   staging?: { uploadId: string; nextChunk: number; startedAt: string };
   /** The projection sent by the first final create; a replay sends it again with the same Card key. */

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { marshall } from '@aws-sdk/util-dynamodb';
 import { getClient } from '../src/db/client';
@@ -11,6 +12,7 @@ import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
 import { createCard, getCardConsistent, updateCard } from '../src/db/cards';
 import { createPerson } from '../src/db/people';
 import { getFile } from '../src/db/files';
+import { readFile, restoreTaskFileLocation, setFileStorageClientForTests } from '../src/storage';
 import { TABLE_ARTIFACTS, TABLE_TEMPLATES } from '../src/db/tableNames';
 import { templateLink } from './helpers/cardTemplate';
 import { handleCardPublicEventRoutes } from '../src/routes/cardPublicEvent';
@@ -383,38 +385,98 @@ test('operator Retry restarts a cover after retry exhaustion without restaging o
   assert.equal(writes('POST').length, writesBefore);
 });
 
-test('a batch out of time saves its chunk progress and continues with the same upload in the next invocation', async () => {
-  let credentialReads = 0;
-  setSiteTransportForTests({ fetch: fakeFetch, credential: async () => { credentialReads++; return TOKEN; } });
-  const card = await newCard();
-  await publish(card);
-  await processSitePublish(db, card.id);
-  const job0 = (await getSiteJob(db, card.id))!;
-  renderer.finish(job0.bannerJobId!); await putArtifact(`artifact-${job0.bannerJobId}`);
-  const realNow = Date.now.bind(Date);
-  let skew = 0;
-  const clock = mock.method(Date, 'now', () => realNow() + skew);
-  // After chunk 1 the clock jumps past the batch deadline.
-  site.onChunk = (index) => { if (index === 1) skew = 120_000; };
-  credentialReads = 0;
-  await processSitePublish(db, card.id, { deadline: realNow() + 60_000 });
-  clock.mock.restore();
-  site.onChunk = undefined;
-  let job = (await getSiteJob(db, card.id))!;
-  assert.equal(credentialReads, 1, 'one credential read for the whole batch');
-  assert.equal(job.status, 'syncing');
-  assert.equal(job.code, 'cover-uploading');
-  assert.equal(job.staging?.nextChunk, 2);
-  assert.equal(site.events.size, 0);
-  assert.ok((await getCardConsistent(db, card.id))!.publicSite?.nudgedAt, 'the continuation is dispatched before the invocation ends');
-  await processSitePublish(db, card.id);
-  job = (await getSiteJob(db, card.id))!;
-  assert.equal(job.status, 'synced');
-  const staged = chunks().map((request) => [request.body.picture_chunk.upload_id, request.body.picture_chunk.chunk_index]);
-  assert.deepEqual(staged.map(([, index]) => index), [0, 1, 2, 3, 4], 'each chunk exactly once, in order');
-  assert.equal(new Set(staged.map(([id]) => id)).size, 1, 'the same upload id across batches');
-  assert.equal(site.events.size, 1);
+test('task file recovery stays in the configured bucket and originating task', async (t) => {
+  const priorBucket = process.env.TASK_FILES_BUCKET;
+  process.env.TASK_FILES_BUCKET = 'synthetic-task-files';
+  t.after(() => {
+    if (priorBucket === undefined) delete process.env.TASK_FILES_BUCKET;
+    else process.env.TASK_FILES_BUCKET = priorBucket;
+  });
+  const taskId = 'site-cover-example';
+  const storagePath = `tasks/${taskId}/synthetic-upload/site-cover.png`;
+  const location = restoreTaskFileLocation({ storageProvider: 's3', storagePath }, taskId);
+  assert.equal(location.storageUri, `s3://synthetic-task-files/${storagePath}`);
+  for (const invalid of ['outside/site-cover.png', 'tasks/other-example/file.png', `tasks/${taskId}/../file.png`]) {
+    assert.throws(() => restoreTaskFileLocation({ ...location, storagePath: invalid }, taskId), { code: 'file_storage_mismatch' });
+  }
+  await assert.rejects(readFile({ ...location, storageUri: `s3://other-bucket/${storagePath}` }), { code: 'file_storage_mismatch' });
 });
+
+for (const scenario of ['local-dev', 's3 current', 's3 legacy']) {
+  test(`a timed-out upload resumes with the same cover and upload ID (${scenario})`, async (t) => {
+    const storedObjects = new Map<string, Buffer>();
+    const pictureReads: string[] = [];
+    if (scenario.startsWith('s3')) {
+      const priorBucket = process.env.TASK_FILES_BUCKET;
+      process.env.TASK_FILES_BUCKET = 'synthetic-task-files';
+      setFileStorageClientForTests({
+        send: (async (command: GetObjectCommand | PutObjectCommand) => {
+          assert.equal(command.input.Bucket, 'synthetic-task-files');
+          const key = command.input.Key!;
+          if (command instanceof PutObjectCommand) {
+            assert.equal(command.input.IfNoneMatch, '*');
+            assert.ok(Buffer.isBuffer(command.input.Body));
+            storedObjects.set(key, command.input.Body);
+            return {};
+          }
+          assert.ok(command instanceof GetObjectCommand);
+          pictureReads.push(key);
+          assert.ok(storedObjects.has(key));
+          return { Body: { transformToByteArray: async () => storedObjects.get(key)! } };
+        }) as NonNullable<Parameters<typeof setFileStorageClientForTests>[0]>['send'],
+      });
+      t.after(() => {
+        setFileStorageClientForTests();
+        if (priorBucket === undefined) delete process.env.TASK_FILES_BUCKET;
+        else process.env.TASK_FILES_BUCKET = priorBucket;
+      });
+    }
+    let credentialReads = 0;
+    setSiteTransportForTests({ fetch: fakeFetch, credential: async () => { credentialReads++; return TOKEN; } });
+    const card = await newCard();
+    await publish(card);
+    await processSitePublish(db, card.id);
+    const job0 = (await getSiteJob(db, card.id))!;
+    renderer.finish(job0.bannerJobId!); await putArtifact(`artifact-${job0.bannerJobId}`);
+    const realNow = Date.now.bind(Date);
+    let skew = 0;
+    const clock = mock.method(Date, 'now', () => realNow() + skew);
+    // After chunk 1 the clock jumps past the batch deadline.
+    site.onChunk = (index) => { if (index === 1) skew = 120_000; };
+    credentialReads = 0;
+    await processSitePublish(db, card.id, { deadline: realNow() + 60_000 });
+    clock.mock.restore();
+    site.onChunk = undefined;
+    let job = (await getSiteJob(db, card.id))!;
+    assert.equal(credentialReads, 1, 'one credential read for the whole batch');
+    assert.equal(job.status, 'syncing');
+    assert.equal(job.code, 'cover-uploading');
+    assert.equal(job.staging?.nextChunk, 2);
+    assert.equal(site.events.size, 0);
+    assert.ok(job.picture?.storageUri);
+    const originalPicture = job.picture;
+    if (scenario === 's3 legacy') {
+      // Deployed workers originally persisted the S3 path but discarded its URI.
+      // Replace only that metadata to exercise resuming the exact existing upload.
+      const { storageUri: _omitted, ...legacy } = originalPicture;
+      const lease = (await claimSiteJob(db, card.id))!;
+      await saveSiteJob(db, card.id, lease, { picture: legacy }, [], true);
+      assert.equal((await getSiteJob(db, card.id))!.picture?.storageUri, undefined);
+    }
+    assert.ok((await getCardConsistent(db, card.id))!.publicSite?.nudgedAt, 'the continuation is dispatched before the invocation ends');
+    await processSitePublish(db, card.id);
+    job = (await getSiteJob(db, card.id))!;
+    assert.equal(job.status, 'synced');
+    if (scenario.startsWith('s3')) {
+      assert.deepEqual(pictureReads, [originalPicture.storagePath], 'reuses the existing S3 cover');
+      assert.equal(storedObjects.size, 2, 'one portrait and one cover, without restorage');
+    }
+    const staged = chunks().map((request) => [request.body.picture_chunk.upload_id, request.body.picture_chunk.chunk_index]);
+    assert.deepEqual(staged.map(([, index]) => index), [0, 1, 2, 3, 4], 'each chunk exactly once, in order');
+    assert.equal(new Set(staged.map(([id]) => id)).size, 1, 'the same upload id across batches');
+    assert.equal(site.events.size, 1);
+  });
+}
 
 test('a possibly applied create is replayed with the same Card key before anything is staged again', async () => {
   const card = await newCard();

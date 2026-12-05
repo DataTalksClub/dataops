@@ -22,7 +22,7 @@ import { getPerson } from '../db/people';
 import { requestBanner } from '../banners/service';
 import { checksum, pngDimensions, BannerInputError } from '../banners/model';
 import { getBannerJob } from '../banners/jobs';
-import { readFile, saveFile } from '../storage';
+import { FileStorageError, readFile, restoreTaskFileLocation, saveFile } from '../storage';
 import type { Card } from '../types';
 import type { EventCardFormat } from '../cards/eventFormats';
 import { fetchSpeakerPortrait, findSpeaker, pictureChunkCount, SiteError } from './siteClient';
@@ -148,9 +148,27 @@ export async function preparePicture(db: DynamoDBDocumentClient, card: Card, job
     await save({ coverKey: key, coverRetries: 0 }, ['bannerJobId', 'picture', 'staging']);
     Object.assign(job, { coverKey: key, coverRetries: 0, bannerJobId: undefined, picture: undefined, staging: undefined });
   }
+  const taskId = `site-cover-${card.id}`;
   if (job.picture) {
-    const bytes = await readFile(job.picture).catch(() => null);
-    if (bytes && checksum(bytes) === job.picture.checksum) return bytes;
+    const picture = job.picture;
+    let bytes: Buffer | undefined;
+    let location = picture;
+    try {
+      if (picture.storageUri === undefined) {
+        location = { ...picture, ...restoreTaskFileLocation(picture, taskId) };
+      }
+      bytes = await readFile(location);
+    } catch (error) {
+      // Preserve the staged upload during transient storage failures.
+      if (!(error instanceof FileStorageError) || !['file_not_found', 'file_storage_mismatch'].includes(error.code)) throw error;
+    }
+    if (bytes && checksum(bytes) === picture.checksum) {
+      if (location !== picture) {
+        await save({ picture: location });
+        job.picture = location;
+      }
+      return bytes;
+    }
     await save({}, ['picture', 'staging']);
     job.picture = undefined; job.staging = undefined;
   }
@@ -158,8 +176,8 @@ export async function preparePicture(db: DynamoDBDocumentClient, card: Card, job
   const rendered = await deps.artifactBytes(artifact.storageUri);
   if (checksum(rendered) !== artifact.checksum) throw new SyncBlocked('cover-checksum', 'The generated cover does not match its recorded checksum.');
   const bytes = await toSitePicture(rendered);
-  const stored = await saveFile(`site-cover-${card.id}`, 'site-cover.png', bytes, 'image/png');
-  const picture = { storageProvider: stored.storageProvider, storagePath: stored.storagePath, checksum: checksum(bytes), sizeBytes: bytes.length, chunkCount: pictureChunkCount(bytes) };
+  const stored = await saveFile(taskId, 'site-cover.png', bytes, 'image/png');
+  const picture = { ...stored, checksum: checksum(bytes), sizeBytes: bytes.length, chunkCount: pictureChunkCount(bytes) };
   await save({ picture }, ['staging']);
   job.picture = picture; job.staging = undefined;
   return bytes;
