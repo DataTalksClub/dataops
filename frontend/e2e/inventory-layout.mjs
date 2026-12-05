@@ -250,7 +250,7 @@ try {
         return text && box.width > 0 && box.height > 0 && parseFloat(getComputedStyle(el).fontSize) < 13;
       }).map((el) => `${el.tagName}.${el.className} ${getComputedStyle(el).fontSize}`));
       assert.deepEqual(tiny, [], `${name}: text below 13px`);
-      for (const [selector, minimum] of [[".bk-inv-date, .bk-inv-link, .bk-inv-more > summary, .bk-inv-disposal", 14], [".bk-inv-chip, .bk-inv-image-caption", 13]]) {
+      for (const [selector, minimum] of [[".bk-inv-date, .bk-inv-link, .bk-inv-more > summary", 14], [".bk-inv-chip, .bk-inv-image-caption", 13]]) {
         const sizes = await fontSizes(page, selector);
         assert.ok(sizes.length > 0 && sizes.every((size) => size >= minimum), `${name}: ${selector} sizes ${[...new Set(sizes)]}`);
       }
@@ -269,6 +269,23 @@ try {
       const links = await page.$$eval(".bk-inv-link", (els) => els.map((el) => el.textContent.replace(/\s+/g, " ").trim()));
       assert.ok(links.every((text) => /^Invoice( SYN-2023-00\d)?$/.test(text)), `${name}: link labels ${links}`);
       assert.equal(await page.$$eval('.bk-inv-row > :not(details) .bk-inv-payment, [data-inv="s-a"] > .bk-inv-links [data-inv-source]', (els) => els.length), 0);
+      // Pictures and exit history live inside Details: collapsed, rows with
+      // media or history stay as compact as plain ones and show no image or
+      // history text; the status stays on the row.
+      assert.equal(await page.$$eval(".bk-inv-row > :not(details) img, .bk-inv-row > :not(details) .bk-inv-disposal", (els) => els.length), 0);
+      for (const id of ["i3", "i7", "i5"]) {
+        const height = await page.$eval(`[data-inv="${id}"]`, (el) => el.getBoundingClientRect().height);
+        if (phone) assert.ok(height <= 100, `${name}: collapsed ${id} is compact (${height}px)`);
+      }
+      assert.match(await page.$eval('[data-inv="i7"] .bk-inv-chip', (el) => el.textContent), /Returned · 2026-01-29/);
+      assert.match(await page.$eval('[data-inv="i5"] .bk-inv-chip', (el) => el.textContent), /Disposed · 2026-09-01/);
+      // Opened, they appear.
+      await page.click('[data-inv="i7"] summary');
+      assert.match(await page.$eval('[data-inv="i7"] .bk-inv-manage', (el) => el.textContent), /Returned 2026-01-29 · armrest arrived cracked/);
+      await page.click('[data-inv="i7"] summary');
+      await page.click('[data-inv="i3"] summary');
+      assert.equal(await page.$$eval('[data-inv="i3"] .bk-inv-manage__thumb', (els) => els.filter((el) => el.getBoundingClientRect().height > 0).length), 2);
+      await page.click('[data-inv="i3"] summary');
       // Resting rows are two lines: the name and amount, then the metadata
       // with the invoice link and Details on the same line.
       const lines = await page.$$eval('[data-inv="i1"], [data-inv="i4"], [data-inv="s-b"]', (rows) => rows.map((row) => {
@@ -386,7 +403,7 @@ try {
       await page.click('[data-inv="i3"] [data-inv-remove][data-inv-remove-kind="image"]');
       await page.waitForSelector('[data-inv="i3"] .bk-inv-confirm');
       await page.click('[data-inv="i3"] [data-inv-remove-yes]');
-      await page.waitForFunction(() => document.querySelectorAll('[data-inv="i3"] .bk-inv-thumb').length === 1);
+      await page.waitForFunction(() => document.querySelectorAll('[data-inv="i3"] .bk-inv-manage__thumb').length === 1);
       assert.deepEqual(api.calls.at(-1), { p: "/api/bookkeeping/inventory/i3", method: "PUT", body: { removeImageUrl: pic } });
 
       // Add: the one primary action. Pick an invoice (expenses only), name

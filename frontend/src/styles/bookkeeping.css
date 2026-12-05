@@ -407,7 +407,6 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
 .bk-inv-more:not([open]) > :not(summary) { display: none; }
 .bk-inv-more > summary { display: inline-flex; align-items: center; color: var(--dk-text-muted); font-size: var(--dk-text-body); cursor: pointer; }
 .bk-inv-more[open] > summary { margin-bottom: var(--dk-space-2); }
-.bk-inv-row > .bk-inv-extras { flex: 1 1 100%; }
 /* The editing area keeps a form's measure, so on a wide screen a record and
    its Remove button stay together instead of a screen apart. */
 .bk-inv-more > :not(summary) { max-width: 40rem; }
@@ -423,8 +422,8 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
 .bk-inv-manage__group { display: grid; gap: var(--dk-space-2); }
 .bk-inv-manage__label { color: var(--dk-text-muted); font-size: var(--dk-text-md); font-weight: var(--dk-weight-semibold); }
 .bk-inv-manage__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-2); min-width: 0; }
-.bk-inv-manage__thumb { flex: none; width: 32px; height: 32px; border-radius: var(--dk-radius-sm); object-fit: cover; }
-.bk-inv-manage__text { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--dk-text-primary); font-size: var(--dk-text-md); text-overflow: ellipsis; white-space: nowrap; }
+.bk-inv-manage__thumb { flex: none; width: 48px; height: 48px; border-radius: var(--dk-radius-sm); object-fit: cover; }
+.bk-inv-manage__text { flex: 1 1 0; min-width: 0; color: var(--dk-text-primary); font-size: var(--dk-text-md); overflow-wrap: anywhere; }
 .bk-inv-manage__row > .dk-button { flex: none; }
 .bk-inv-confirm {
   flex: 1 0 100%;
@@ -445,15 +444,9 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
    row wider than the screen. */
 .bk-inv-extras { display: flex; flex-direction: column; gap: var(--dk-space-1); min-width: 0; white-space: normal; }
 .bk-inv-more .bk-inv-extras { gap: var(--dk-space-2); margin-top: var(--dk-space-2); }
-.bk-inv-disposals { color: var(--dk-text-muted); font-size: var(--dk-text-body); }
-.bk-inv-disposal { overflow-wrap: anywhere; }
-.bk-inv-disposal strong { color: var(--dk-text-primary); font-weight: var(--dk-weight-semibold); }
 .bk-inv-dispose { gap: var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-md); }
 .bk-inv-dispose label { display: flex; flex-direction: column; gap: var(--dk-space-1); }
 .bk-inv-dispose .dk-input { max-width: 100%; }
-.bk-inv-images { flex-flow: row wrap; align-items: center; gap: var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-md); }
-.bk-inv-image { display: inline-flex; align-items: center; gap: var(--dk-space-2); }
-.bk-inv-thumb { height: 56px; max-width: 96px; border-radius: var(--dk-radius-sm); object-fit: cover; }
 .bk-inv-image-form { width: 100%; color: var(--dk-text-muted); font-size: var(--dk-text-md); }
 .bk-inv-image-form label { display: flex; flex-direction: column; gap: var(--dk-space-1); }
 .bk-inv-image-form .bk-inv-image-url { width: 100%; }
@@ -462,6 +455,8 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   .bookkeeping-surface .bk-inv-row .bk-inv-link,
   .bk-inv-more > summary { min-height: var(--dk-size-touch); align-items: center; padding-inline: var(--dk-space-1); }
   .bk-inv-link__no { display: none; }
+  /* The exit badge carries its own date; the purchase date would clip beside it. */
+  .bk-inv-row.is-disposed .bk-inv-date { display: none; }
   .bk-inv-actions .dk-button,
   .bk-inv-manage .dk-button { min-height: var(--dk-size-touch); }
   .bk-inv-fields .bk-inline-select,

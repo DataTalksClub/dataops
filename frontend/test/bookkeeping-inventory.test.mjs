@@ -337,8 +337,10 @@ test("a picture is attached by link, shown as a thumbnail, and removable", async
   }]);
   assert.match(status.at(-1), /Picture attached\./);
   await view.renderInventory();
-  assert.match(host.innerHTML, /bk-inv-thumb/);
-  assert.match(host.innerHTML, /front/);
+  // Pictures are read inside Details, never on the resting row.
+  const row = host.innerHTML.slice(host.innerHTML.indexOf(`data-inv="${laptop.id}"`)).split("</li>")[0];
+  assert.doesNotMatch(row.slice(0, row.indexOf("<details")), /<img|front/);
+  assert.match(row.slice(row.indexOf("<details")), /bk-inv-manage__thumb[\s\S]*front/);
 
   await view.renderInventory();
   // One tap only asks; the second removes that picture.

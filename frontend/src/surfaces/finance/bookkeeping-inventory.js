@@ -158,8 +158,8 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     </details>`;
   }
 
-  // Pictures and exit records stay on the row as read-only previews; the
-  // controls that remove them live here, in Details. "Remove" only asks. The
+  // Pictures and exit records are read here, in Details, so the resting row
+  // stays two lines; the controls that remove them sit beside them. "Remove" only asks. The
   // answer is a second, explicit tap, so no record disappears in one tap.
   function removalMarkup(item) {
     const images = imagesOf(item);
@@ -194,16 +194,6 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       </div>`;
   }
 
-  // Exit records and pictures are read on the row itself, INSIDE the item
-  // cell under the provenance line.
-  function exitsMarkup(item) {
-    const records = exitsOf(item);
-    if (!records.length) return "";
-    return html`<span class="bk-inv-extras bk-inv-disposals">
-      ${records.map((record) => html`<span class="bk-inv-disposal">${exitText(record)}</span>`).join("")}
-    </span>`;
-  }
-
   function imageFormMarkup(item) {
     if (imageForm?.itemId !== item.id) return "";
     return html`<span class="bk-inv-image-form">
@@ -218,18 +208,6 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
           <button type="button" class="dk-button dk-button--secondary" data-inv-image-cancel>Cancel</button>
         </span>
       </span>`;
-  }
-
-  function imagesMarkup(item) {
-    const images = imagesOf(item);
-    if (!images.length) return "";
-    return html`<span class="bk-inv-extras bk-inv-images">
-      ${images.map((image) => html`<span class="bk-inv-image">
-          <img class="bk-inv-thumb" src="${escapeHtml(String(image.url))}" loading="lazy" referrerpolicy="no-referrer"
-            alt="${escapeHtml(String(image.caption || item.name))}" />
-          ${image.caption ? html`<span class="bk-inv-image-caption">${escapeHtml(String(image.caption))}</span>` : ""}
-        </span>`).join("")}
-    </span>`;
   }
 
   function exitFormMarkup(item) {
@@ -292,8 +270,6 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         ${item.vendor ? html`<span class="bk-inv-vendor">${escapeHtml(item.vendor)}</span>` : ""}
       </div>
       ${sourceMarkup(item)}
-      ${exitsMarkup(item)}
-      ${imagesMarkup(item)}
       ${detailsMarkup(item)}
     </li>`;
   }
