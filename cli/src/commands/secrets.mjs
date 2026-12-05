@@ -29,6 +29,9 @@ Usage
   dataops secrets set <name> --from-file secret.json [-]
                                                 JSON object {"field": "value"}; "-" reads stdin
   dataops secrets delete <name>
+  dataops secrets passkey-code <owner-email>    One-time code to set up a passkey on
+                                                https://ops.dtcdev.click/secrets (works
+                                                once, for 15 minutes)
 
 Notes
   set replaces the whole field set; include every field you want to keep.
@@ -153,9 +156,20 @@ export async function remove(args, io) {
   return result;
 }
 
+export async function passkeyCode(args, io) {
+  const email = positional(args, 0, "dataops secrets passkey-code <owner-email>");
+  const result = await apiFor(args).post("/api/secret-viewer/enrollment-codes", { email });
+  if (!args.json) {
+    const until = new Date(result.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    io.print(`Passkey setup code for ${result.email}: ${result.code}`);
+    io.print(`Works once, until ${until}. On the phone, open /secrets in DataOps, sign in as ${result.email}, and enter the code.`);
+  }
+  return result;
+}
+
 function writeOut(path, contents) {
   writeFileSync(path, contents, { mode: 0o600 });
   chmodSync(path, 0o600);
 }
 
-export const commands = { list, get, set, delete: remove };
+export const commands = { list, get, set, delete: remove, "passkey-code": passkeyCode };

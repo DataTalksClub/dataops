@@ -7,13 +7,15 @@
  *   `SECRETS` partition, so they never mix. Only public keys are stored.
  * - Challenges, enrollment codes and counters are short-lived items in the
  *   sessions table and expire through its `ttl` attribute. Challenges and codes
- *   are stored by hash and deleted when used, so each works exactly once.
+ *   are stored by hash and deleted when used, so each works exactly once. A
+ *   setup code is used up only when its passkey is saved, so a cancelled or
+ *   failed passkey prompt on the phone leaves the code usable for a retry.
  * - The audit log is written with conditional puts and has no update or
  *   delete path, and no TTL: entries are permanent. It never holds a value.
  */
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { DeleteCommand, PutCommand, QueryCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { TABLE_AUDIT_EVENTS, TABLE_SECRETS, TABLE_SESSIONS } from '../db/tableNames';
 import type { StoredCredential } from './webauthn';
@@ -82,13 +84,15 @@ export async function recordPasskeyUse(
 
 // ── Challenges ──────────────────────────────────────────────────────────────
 
-export type ChallengePurpose = 'register' | 'reveal';
+export type ChallengePurpose = 'register' | 'reveal' | 'write';
 
 export interface Challenge {
   purpose: ChallengePurpose;
   userId: string;
   sessionHash: string;
   secretName?: string;
+  /** For `register`: the setup code this ceremony will use up once it succeeds. */
+  enrollmentKey?: string;
   expiresAt: string;
 }
 
@@ -124,6 +128,7 @@ export async function consumeChallenge(client: DynamoDBDocumentClient, challenge
     userId: item.userId as string,
     sessionHash: item.sessionHash as string,
     ...(item.secretName ? { secretName: item.secretName as string } : {}),
+    ...(item.enrollmentKey ? { enrollmentKey: item.enrollmentKey as string } : {}),
     expiresAt: item.expiresAt as string,
   };
 }
@@ -143,12 +148,23 @@ export function normalizeEnrollmentCode(code: string): string {
   return code.toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+function enrollmentCodeKey(code: string): string {
+  return `SVENROLL#${sha256(normalizeEnrollmentCode(code))}`;
+}
+
+export interface EnrollmentCode {
+  key: string;
+  userId: string;
+  createdBy: string;
+  expiresAt: string;
+}
+
 export async function storeEnrollmentCode(
   client: DynamoDBDocumentClient,
   code: string,
   record: { userId: string; createdBy: string; expiresAt: string },
 ): Promise<void> {
-  const key = `SVENROLL#${sha256(normalizeEnrollmentCode(code))}`;
+  const key = enrollmentCodeKey(code);
   await client.send(new PutCommand({
     TableName: TABLE_SESSIONS,
     Item: { PK: key, SK: key, ...record, ttl: Math.ceil(Date.parse(record.expiresAt) / 1000) + 60 },
@@ -156,22 +172,32 @@ export async function storeEnrollmentCode(
   }));
 }
 
-export async function consumeEnrollmentCode(
-  client: DynamoDBDocumentClient,
-  code: string,
-): Promise<{ userId: string; createdBy: string; expiresAt: string } | null> {
-  const key = `SVENROLL#${sha256(normalizeEnrollmentCode(code))}`;
-  const result = await client.send(new DeleteCommand({
-    TableName: TABLE_SESSIONS,
-    Key: { PK: key, SK: key },
-    ReturnValues: 'ALL_OLD',
-  }));
-  if (!result.Attributes) return null;
+/** Look a code up without using it; expired codes are still returned until TTL removes them. */
+export async function findEnrollmentCode(client: DynamoDBDocumentClient, code: string): Promise<EnrollmentCode | null> {
+  const key = enrollmentCodeKey(code);
+  const result = await client.send(new GetCommand({ TableName: TABLE_SESSIONS, Key: { PK: key, SK: key }, ConsistentRead: true }));
+  if (!result.Item) return null;
   return {
-    userId: result.Attributes.userId as string,
-    createdBy: result.Attributes.createdBy as string,
-    expiresAt: result.Attributes.expiresAt as string,
+    key,
+    userId: result.Item.userId as string,
+    createdBy: result.Item.createdBy as string,
+    expiresAt: result.Item.expiresAt as string,
   };
+}
+
+/** Use a code up; false when another ceremony already did. */
+export async function consumeEnrollmentCode(client: DynamoDBDocumentClient, key: string): Promise<boolean> {
+  try {
+    await client.send(new DeleteCommand({
+      TableName: TABLE_SESSIONS,
+      Key: { PK: key, SK: key },
+      ConditionExpression: 'attribute_exists(PK)',
+    }));
+    return true;
+  } catch (error) {
+    if ((error as { name?: string }).name === 'ConditionalCheckFailedException') return false;
+    throw error;
+  }
 }
 
 // ── Rate limits ─────────────────────────────────────────────────────────────
@@ -204,7 +230,14 @@ export async function takeRateLimit(
 
 // ── Audit log ───────────────────────────────────────────────────────────────
 
-export type ViewerAuditAction = 'reveal' | 'reveal_denied' | 'passkey_added' | 'enrollment_code_created';
+export type ViewerAuditAction =
+  | 'reveal'
+  | 'reveal_denied'
+  | 'secret_created'
+  | 'secret_updated'
+  | 'write_denied'
+  | 'passkey_added'
+  | 'enrollment_code_created';
 
 export interface ViewerAuditEntry {
   action: ViewerAuditAction;
@@ -212,8 +245,10 @@ export interface ViewerAuditEntry {
   actorName: string;
   /** The secret's name for reveals; never a value. */
   secretName?: string;
-  /** Why a reveal was refused, in plain words; never a value. */
+  /** Why a reveal or write was refused, in plain words; never a value. */
   reason?: string;
+  /** Field names a write set; never values. */
+  fields?: string[];
   passkeyLabel?: string;
   ip: string;
   userAgent: string;
@@ -243,6 +278,7 @@ export async function listAudit(client: DynamoDBDocumentClient, limit = 50): Pro
     actorName: item.actorName as string,
     ...(item.secretName ? { secretName: item.secretName as string } : {}),
     ...(item.reason ? { reason: item.reason as string } : {}),
+    ...(item.fields ? { fields: item.fields as string[] } : {}),
     ...(item.passkeyLabel ? { passkeyLabel: item.passkeyLabel as string } : {}),
     ip: item.ip as string,
     userAgent: item.userAgent as string,

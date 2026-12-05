@@ -13,7 +13,9 @@ import { handler } from '../src/handler';
 import { getClient } from '../src/db/client';
 import { createBrowserSession } from '../src/db/sessions';
 import { createUserWithId } from '../src/db/users';
-import { newEnrollmentCode, storeEnrollmentCode } from '../src/secretViewer/store';
+import { DeleteCommand } from '@aws-sdk/lib-dynamodb';
+import { TABLE_SECRETS } from '../src/db/tableNames';
+import { listPasskeys, newEnrollmentCode, storeEnrollmentCode } from '../src/secretViewer/store';
 import { createTemplate, deleteTemplate, updateTemplate } from '../src/db/templates';
 import {
   setBookkeepingArchiveUploaderForTests,
@@ -194,6 +196,24 @@ const server = http.createServer(async (req, res) => {
     });
     res.writeHead(201, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify({ code }));
+    return;
+  }
+
+  // Test-only: forget the browser-session user's passkeys, so a fresh
+  // virtual device walks through first-time setup. Off unless E2E_SECRET_VIEWER is set.
+  if (parsed.pathname === '/__e2e__/secret-viewer-reset-passkeys' && req.method === 'POST') {
+    const userId = process.env.E2E_BROWSER_SESSION_USER_ID;
+    if (process.env.E2E_SECRET_VIEWER !== '1' || !userId) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    const client = await getClient();
+    for (const passkey of await listPasskeys(client, userId)) {
+      await client.send(new DeleteCommand({ TableName: TABLE_SECRETS, Key: { PK: 'VIEWER#' + userId, SK: 'PASSKEY#' + passkey.credentialId } }));
+    }
+    res.writeHead(204);
+    res.end();
     return;
   }
 

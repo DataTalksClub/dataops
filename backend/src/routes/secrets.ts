@@ -9,19 +9,12 @@ import {
   putSecret,
   recordSecretAccess,
 } from '../db/secrets';
-import { MAX_PAYLOAD_BYTES, resolveSecretCipher } from '../secrets/cipher';
+import { resolveSecretCipher } from '../secrets/cipher';
+import { SECRET_NAME, SECRET_NAME_RULE, SecretInputError, validateFields } from '../secrets/fields';
 import type { LambdaEvent, LambdaResponse } from '../types';
 import { recordRequestError } from '../requestErrorLog';
 import { json } from '../http';
 import { headerValue } from '../httpHeaders';
-
-/** Names are stable, pipe-safe identifiers: lowercase, no spaces. */
-const SECRET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const FIELD_KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
-const MAX_FIELDS = 32;
-const MAX_FIELD_VALUE_CHARS = 4096;
-/** Leave headroom under the KMS 4 KiB plaintext cap for the JSON envelope. */
-const MAX_PAYLOAD_JSON_BYTES = MAX_PAYLOAD_BYTES - 512;
 
 /**
  * Handle all /api/secrets routes. Every route is admin-only and every
@@ -122,36 +115,11 @@ function parseFields(rawBody: string | null): Record<string, string> {
   const body = parsed as Record<string, unknown>;
   const unknown = Object.keys(body).find((key) => key !== 'fields');
   if (unknown) throw new SecretInputError(`Unknown body field '${unknown}'; send { fields: { ... } }`);
-  const fields = body.fields;
-  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
-    throw new SecretInputError('fields must be an object of string values');
-  }
-  const entries = Object.entries(fields as Record<string, unknown>);
-  if (entries.length === 0) throw new SecretInputError('fields must contain at least one entry');
-  if (entries.length > MAX_FIELDS) throw new SecretInputError(`A secret holds at most ${MAX_FIELDS} fields`);
-  const result: Record<string, string> = {};
-  for (const [key, value] of entries) {
-    if (!FIELD_KEY.test(key)) {
-      throw new SecretInputError(`Field name '${key.slice(0, 16)}' is invalid: use letters, digits, '_', '.', '-' starting with a letter`);
-    }
-    if (typeof value !== 'string' || value.length === 0) {
-      throw new SecretInputError(`Field '${key}' must be a non-empty string`);
-    }
-    if (value.length > MAX_FIELD_VALUE_CHARS) {
-      throw new SecretInputError(`Field '${key}' exceeds ${MAX_FIELD_VALUE_CHARS} characters`);
-    }
-    result[key] = value;
-  }
-  if (Buffer.byteLength(JSON.stringify(result), 'utf8') > MAX_PAYLOAD_JSON_BYTES) {
-    throw new SecretInputError('Secret payload is too large for encrypted storage');
-  }
-  return result;
+  return validateFields(body.fields);
 }
 
-class SecretInputError extends Error {}
-
 function invalidName(): LambdaResponse {
-  return json(400, { error: 'Secret names are 1-64 characters of lowercase letters, digits, ".", "_", "-"' });
+  return json(400, { error: SECRET_NAME_RULE });
 }
 
 function methodNotAllowed(): LambdaResponse {

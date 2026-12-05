@@ -215,6 +215,22 @@ describe("CLI secrets", () => {
       assert.match(io.out.join("\n"), /Deleted airtable/);
     } finally { fake_.restore(); }
   });
+
+  test("passkey-code mints a phone setup code for an owner by email", async () => {
+    const io = captureIo();
+    const fake_ = fake({
+      "POST /api/secret-viewer/enrollment-codes": {
+        status: 201,
+        body: { code: "ABCD-2345", email: "alexey@datatalks.club", expiresAt: "2026-12-05T17:15:00Z" },
+      },
+    });
+    try {
+      assert.equal(await run(["secrets", "passkey-code", "alexey@datatalks.club"], io), 0);
+      assert.deepEqual(fake_.calls[0].body, { email: "alexey@datatalks.club" });
+      assert.match(io.out.join("\n"), /Passkey setup code for alexey@datatalks\.club: ABCD-2345/);
+      assert.match(io.out.join("\n"), /Works once/);
+    } finally { fake_.restore(); }
+  });
 });
 
 describe("CLI secrets — stdin value via real process", () => {

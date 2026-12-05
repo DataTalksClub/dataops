@@ -1,16 +1,27 @@
 // Secret viewer page (/secrets). Lists secret names; a value is fetched only
 // after a passkey check with user verification, shown in the DOM for
-// HIDE_AFTER seconds, then removed. Values are never logged, never put in a
-// URL, and never stored outside the one revealed row.
+// HIDE_AFTER seconds, then removed. Adding or updating a secret needs the same
+// passkey check; typed values are sent once, cleared from the form when the
+// save succeeds, and never come back from the server. Values are never logged,
+// never put in a URL, and never stored outside the one revealed row or the
+// open form.
 
 const API = '/api/secret-viewer';
 
+const SECRET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const FIELD_KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+/** Setup codes use these characters only: no 0, O, 1 or I. */
+const CODE_ALPHABET = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
+
 const state = {
-  names: [],
+  secrets: [], // [{ name, fields: [fieldName] }]
   passkeys: [],
   audit: [],
+  user: null,
+  setupCodeCommand: '',
   hideAfterSeconds: 30,
   open: null, // { name, timer, interval }
+  editor: null, // { mode: 'create' | 'update', name }
   busy: false,
 };
 
@@ -75,16 +86,42 @@ async function call(path, body) {
   return data;
 }
 
+function callout(message, tone) {
+  return el('div', { class: `dk-callout dk-callout--${tone} sv-message--${tone}` }, [el('div', { class: 'dk-callout__body', text: message })]);
+}
+
 function setStatus(message, tone = 'info') {
   const status = $('sv-status');
   status.replaceChildren();
-  if (message) status.append(el('div', { class: `sv-message sv-message--${tone}`, text: message }));
+  if (message) status.append(callout(message, tone));
+}
+
+function copyButton(text, label) {
+  const button = el('button', { class: 'dk-button dk-button--secondary dk-button--sm', type: 'button', text: 'Copy', 'data-dk-copy': '', 'aria-label': label });
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      button.textContent = 'Copied';
+    } catch {
+      button.textContent = 'Select and copy';
+    }
+  });
+  return button;
 }
 
 // ── Passkey ceremonies ───────────────────────────────────────────────────────
 
 function passkeysSupported() {
   return Boolean(window.PublicKeyCredential && navigator.credentials && window.isSecureContext);
+}
+
+function canUsePasskey() {
+  return state.passkeys.length > 0 && passkeysSupported();
+}
+
+/** The browser's own refusal: the prompt was closed, timed out or blocked. */
+function cancelledByBrowser(error) {
+  return error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'AbortError');
 }
 
 async function enroll(code, label) {
@@ -108,8 +145,9 @@ async function enroll(code, label) {
   });
 }
 
-async function assertPasskey(name) {
-  const { publicKey } = await call('/reveal/options', { name });
+/** A fresh, user-verified passkey assertion for one secret and one purpose. */
+async function assertPasskey(purpose, name) {
+  const { publicKey } = await call(`/${purpose}/options`, { name });
   const credential = await navigator.credentials.get({
     publicKey: {
       ...publicKey,
@@ -125,6 +163,8 @@ async function assertPasskey(name) {
     signature: toBase64url(credential.response.signature),
   };
 }
+
+const PASSKEY_NOT_CONFIRMED = 'Your passkey did not confirm it is you, or the check was cancelled. Try again and confirm with Face ID, a fingerprint or your security key PIN.';
 
 // ── Reveal ───────────────────────────────────────────────────────────────────
 
@@ -189,14 +229,11 @@ async function reveal(name, button) {
   button.textContent = 'Checking passkey…';
   setStatus('');
   try {
-    const credential = await assertPasskey(name);
+    const credential = await assertPasskey('reveal', name);
     const result = await call('/reveal', { name, credential });
     showValues(result.name, result.fields);
   } catch (error) {
-    const message = error instanceof RequestError
-      ? error.message
-      : 'Your passkey did not confirm it is you, or the check was cancelled. Try again and confirm with Face ID, a fingerprint or your security key PIN.';
-    setStatus(message, 'danger');
+    setStatus(error instanceof RequestError ? error.message : PASSKEY_NOT_CONFIRMED, 'danger');
   } finally {
     state.busy = false;
     button.disabled = false;
@@ -205,36 +242,247 @@ async function reveal(name, button) {
   }
 }
 
+// ── Add or update ────────────────────────────────────────────────────────────
+
+function openEditor(mode, name = '') {
+  hideOpen();
+  setStatus('');
+  state.editor = { mode, name };
+  renderEditor();
+  const section = $('sv-editor');
+  section.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  section.querySelector(mode === 'create' ? '#sv-new-name' : '.sv-field-row input[data-role="value"]')?.focus({ preventScroll: true });
+}
+
+/** Drop the form and everything typed into it. */
+function closeEditor() {
+  const section = $('sv-editor');
+  for (const input of section.querySelectorAll('input')) input.value = '';
+  section.replaceChildren();
+  section.hidden = true;
+  state.editor = null;
+}
+
+function fieldError(input, message) {
+  const holder = input.closest('.sv-control');
+  holder.querySelector('.dk-field-error')?.remove();
+  input.removeAttribute('aria-invalid');
+  if (!message) return;
+  const id = `${input.id}-error`;
+  input.setAttribute('aria-invalid', 'true');
+  input.setAttribute('aria-describedby', id);
+  holder.append(el('p', { class: 'dk-field-error', id, text: message }));
+}
+
+let fieldRowCount = 0;
+
+function fieldRow(list, fieldName = '', { removable = true } = {}) {
+  fieldRowCount += 1;
+  const n = fieldRowCount;
+  const key = el('input', {
+    class: 'dk-input sv-mono', id: `sv-key-${n}`, 'data-role': 'key', value: fieldName, placeholder: 'api_key',
+    autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: '64', required: '',
+  });
+  const value = el('input', {
+    class: 'dk-input sv-mono', id: `sv-val-${n}`, 'data-role': 'value', type: $('sv-show')?.checked ? 'text' : 'password',
+    autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: '4096',
+    'data-1p-ignore': '', 'data-lpignore': 'true',
+  });
+  const row = el('li', { class: 'sv-field-row' }, [
+    el('div', { class: 'sv-control' }, [el('label', { class: 'dk-label', for: key.id, text: 'Field' }), key]),
+    el('div', { class: 'sv-control' }, [el('label', { class: 'dk-label', for: value.id, text: 'Value' }), value]),
+  ]);
+  if (removable) {
+    row.append(el('button', {
+      class: 'dk-button dk-button--secondary dk-button--sm sv-field-row__remove', type: 'button', text: 'Remove',
+      'aria-label': 'Remove this field',
+      onclick: () => { value.value = ''; row.remove(); syncRemoveButtons(list); },
+    }));
+  }
+  list.append(row);
+  syncRemoveButtons(list);
+  return row;
+}
+
+/** The last remaining field row cannot be removed. */
+function syncRemoveButtons(list) {
+  const rows = list.querySelectorAll('.sv-field-row');
+  for (const button of list.querySelectorAll('.sv-field-row__remove')) button.hidden = rows.length < 2;
+}
+
+function renderEditor() {
+  const section = $('sv-editor');
+  section.replaceChildren();
+  const editor = state.editor;
+  section.hidden = !editor;
+  if (!editor) return;
+  const creating = editor.mode === 'create';
+  const existing = creating ? [] : (state.secrets.find((secret) => secret.name === editor.name)?.fields || []);
+
+  const errors = el('div', { class: 'sv-editor__errors', role: 'alert' });
+  const nameInput = creating ? el('input', {
+    class: 'dk-input sv-mono', id: 'sv-new-name', placeholder: 'openai-personal', autocomplete: 'off', autocapitalize: 'none',
+    spellcheck: 'false', maxlength: '64', required: '', 'aria-describedby': 'sv-new-name-hint',
+  }) : null;
+  const list = el('ul', { class: 'sv-field-rows' });
+  const show = el('input', { type: 'checkbox', id: 'sv-show' });
+  show.addEventListener('change', () => {
+    for (const input of list.querySelectorAll('input[data-role="value"]')) input.type = show.checked ? 'text' : 'password';
+  });
+  const submit = el('button', { class: 'dk-button dk-button--primary', type: 'submit', text: 'Save with passkey' });
+  const form = el('form', { class: 'sv-editor__form', novalidate: '' }, [
+    nameInput ? el('div', { class: 'sv-control' }, [
+      el('label', { class: 'dk-label', for: 'sv-new-name', text: 'Name' }),
+      nameInput,
+      el('p', { class: 'dk-hint', id: 'sv-new-name-hint', text: 'Lowercase letters, digits, dots, dashes and underscores.' }),
+    ]) : null,
+    el('fieldset', { class: 'sv-fieldset' }, [
+      el('legend', { class: 'dk-label', text: 'Fields' }),
+      creating ? null : el('p', { class: 'dk-hint sv-fieldset__hint', text: 'Fill in only the values you want to change. A field left empty keeps its current value.' }),
+      list,
+      el('div', { class: 'sv-cluster' }, [
+        el('button', { class: 'dk-button dk-button--secondary dk-button--sm', type: 'button', text: 'Add field', onclick: () => fieldRow(list).querySelector('input').focus() }),
+        el('label', { class: 'dk-check sv-show' }, [show, el('span', { text: 'Show values' })]),
+      ]),
+    ]),
+    errors,
+    el('div', { class: 'sv-editor__actions' }, [
+      submit,
+      el('button', { class: 'dk-button dk-button--secondary', type: 'button', text: 'Cancel', onclick: closeEditor }),
+    ]),
+  ]);
+  if (existing.length) for (const field of existing) fieldRow(list, field, { removable: false });
+  else fieldRow(list, creating ? 'api_key' : '');
+  syncRemoveButtons(list);
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    errors.replaceChildren();
+    const name = creating ? nameInput.value.trim() : editor.name;
+    const fields = collectFields(form, nameInput);
+    if (!fields) return;
+    if (state.busy) return;
+    state.busy = true;
+    submit.disabled = true;
+    submit.textContent = 'Checking passkey…';
+    try {
+      const credential = await assertPasskey('write', name);
+      const { secret } = await call('/write', { name, mode: editor.mode, fields, credential });
+      closeEditor();
+      const verb = creating ? 'Added' : 'Updated';
+      setStatus(`${verb} ${secret.name}: ${secret.written.join(', ')}. The value is stored encrypted and is not shown again.`, 'success');
+      await refresh({ keepOpen: true });
+    } catch (error) {
+      errors.append(callout(error instanceof RequestError ? error.message : PASSKEY_NOT_CONFIRMED, 'danger'));
+    } finally {
+      state.busy = false;
+      submit.disabled = false;
+      submit.textContent = 'Save with passkey';
+    }
+  });
+
+  section.append(el('div', { class: 'dk-card sv-editor' }, [
+    el('div', { class: 'sv-editor__head' }, [
+      el('h2', { class: 'sv-section__title', id: 'sv-editor-title', text: creating ? 'Add a secret' : `Update ${editor.name}` }),
+      el('p', { class: 'sv-note', text: 'Saved to the same encrypted store as dataops secrets set. Values are never shown after saving.' }),
+    ]),
+    creating || !existing.length ? null : el('div', { class: 'sv-cluster', 'aria-label': 'Current fields' }, [
+      el('span', { class: 'sv-note', text: 'Current fields' }),
+      ...existing.map((field) => el('span', { class: 'dk-chip sv-mono', text: field })),
+    ]),
+    form,
+  ]));
+}
+
+/** Read and check the form; marks the first problems and returns null. */
+function collectFields(form, nameInput) {
+  let ok = true;
+  if (nameInput) {
+    const name = nameInput.value.trim();
+    const taken = state.secrets.some((secret) => secret.name === name);
+    const message = !name ? 'Give the secret a name.'
+      : !SECRET_NAME.test(name) ? 'Use lowercase letters, digits, dots, dashes and underscores, starting with a letter or digit.'
+        : taken ? `${name} already exists. Use Update on it instead.` : '';
+    fieldError(nameInput, message);
+    if (message) ok = false;
+  }
+  const fields = {};
+  let filled = 0;
+  for (const row of form.querySelectorAll('.sv-field-row')) {
+    const key = row.querySelector('input[data-role="key"]');
+    const value = row.querySelector('input[data-role="value"]');
+    const field = key.value.trim();
+    let keyMessage = '';
+    if (!field && value.value) keyMessage = 'Name this field, for example api_key.';
+    else if (field && !FIELD_KEY.test(field)) keyMessage = 'Start with a letter; then letters, digits, dots, dashes or underscores.';
+    else if (field && field in fields) keyMessage = 'This field is listed twice.';
+    fieldError(key, keyMessage);
+    fieldError(value, '');
+    if (keyMessage) { ok = false; continue; }
+    if (!field || !value.value) continue;
+    fields[field] = value.value;
+    filled += 1;
+  }
+  if (filled === 0) {
+    const first = form.querySelector('.sv-field-row input[data-role="value"]');
+    fieldError(first, 'Enter at least one value to save.');
+    ok = false;
+  }
+  if (!ok) {
+    form.querySelector('[aria-invalid="true"]')?.focus();
+    return null;
+  }
+  return fields;
+}
+
 // ── Rendering ────────────────────────────────────────────────────────────────
 
 function renderList() {
   const query = $('sv-filter').value.trim().toLowerCase();
-  const names = state.names.filter((name) => name.includes(query));
-  $('sv-count').textContent = String(state.names.length);
+  const secrets = state.secrets.filter((secret) => secret.name.includes(query));
+  $('sv-count').textContent = String(state.secrets.length);
+  const canUse = canUsePasskey();
+  $('sv-add').disabled = !canUse;
   const list = $('sv-list');
   const keep = state.open ? list.querySelector(`[data-secret="${CSS.escape(state.open.name)}"]`) : null;
   list.replaceChildren();
-  if (names.length === 0) {
-    list.append(el('li', { class: 'sv-empty', text: state.names.length ? 'No secret matches that filter.' : 'No secrets are stored yet.' }));
+  if (secrets.length === 0) {
+    list.append(el('li', { class: 'sv-empty', text: state.secrets.length ? 'No secret matches that filter.' : 'No secrets are stored yet.' }));
     return;
   }
-  const canReveal = state.passkeys.length > 0 && passkeysSupported();
-  for (const name of names) {
+  for (const { name, fields } of secrets) {
     if (keep && state.open && name === state.open.name) {
       list.append(keep);
       continue;
     }
-    const button = el('button', {
+    const revealButton = el('button', {
       class: 'dk-button dk-button--secondary dk-button--sm',
       type: 'button',
       text: 'Reveal',
       'data-action': 'reveal',
       'aria-label': `Reveal ${name}`,
     });
-    if (!canReveal) button.disabled = true;
-    button.addEventListener('click', () => reveal(name, button));
+    const updateButton = el('button', {
+      class: 'dk-button dk-button--secondary dk-button--sm',
+      type: 'button',
+      text: 'Update',
+      'data-action': 'update',
+      'aria-label': `Update ${name}`,
+      onclick: () => openEditor('update', name),
+    });
+    if (!canUse) {
+      revealButton.disabled = true;
+      updateButton.disabled = true;
+    }
+    revealButton.addEventListener('click', () => reveal(name, revealButton));
     list.append(el('li', { class: 'sv-row', 'data-secret': name }, [
-      el('div', { class: 'sv-row__line' }, [el('span', { class: 'sv-row__name', text: name }), button]),
+      el('div', { class: 'sv-row__line' }, [
+        el('div', { class: 'sv-row__text' }, [
+          el('span', { class: 'sv-row__name', text: name }),
+          fields.length ? el('span', { class: 'sv-row__fields', text: fields.join(' · ') }) : null,
+        ]),
+        el('div', { class: 'sv-row__actions' }, [updateButton, revealButton]),
+      ]),
     ]));
   }
 }
@@ -256,27 +504,37 @@ function deviceOf(userAgent) {
 const ACTIONS = {
   reveal: 'Revealed',
   reveal_denied: 'Refused',
+  secret_created: 'Added',
+  secret_updated: 'Updated',
+  write_denied: 'Save refused',
   passkey_added: 'Passkey added',
   enrollment_code_created: 'Setup code created',
+};
+
+const BADGES = {
+  reveal: 'dk-badge dk-badge--success',
+  secret_created: 'dk-badge dk-badge--success',
+  secret_updated: 'dk-badge dk-badge--success',
+  reveal_denied: 'dk-badge dk-badge--danger',
+  write_denied: 'dk-badge dk-badge--danger',
 };
 
 function renderAudit() {
   const list = $('sv-audit-list');
   list.replaceChildren();
   if (state.audit.length === 0) {
-    list.append(el('li', { class: 'sv-empty', text: 'Nothing has been revealed yet.' }));
+    list.append(el('li', { class: 'sv-empty', text: 'Nothing has been revealed or saved yet.' }));
     return;
   }
   const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
   for (const entry of state.audit) {
-    const badge = entry.action === 'reveal' ? 'dk-badge dk-badge--success'
-      : entry.action === 'reveal_denied' ? 'dk-badge dk-badge--danger' : 'dk-badge dk-badge--info';
     list.append(el('li', { class: 'sv-audit__item' }, [
       el('div', { class: 'sv-audit__what' }, [
-        el('span', { class: badge, text: ACTIONS[entry.action] || entry.action }),
+        el('span', { class: BADGES[entry.action] || 'dk-badge dk-badge--info', text: ACTIONS[entry.action] || entry.action }),
         entry.secretName ? el('span', { class: 'sv-audit__secret', text: entry.secretName }) : null,
         el('span', { text: `by ${entry.actorName}` }),
       ]),
+      entry.fields?.length ? el('div', { class: 'sv-audit__meta', text: `Fields: ${entry.fields.join(', ')}` }) : null,
       entry.reason ? el('div', { class: 'sv-audit__meta', text: entry.reason }) : null,
       el('div', {
         class: 'sv-audit__meta',
@@ -293,46 +551,99 @@ function renderEnroll() {
   section.replaceChildren();
   if (!first) return;
   if (!passkeysSupported()) {
-    section.append(el('div', { class: 'sv-message sv-message--danger', text: 'This browser cannot use passkeys. Open this page in Safari or Chrome on your phone.' }));
+    section.append(callout('This browser cannot use passkeys. Open this page in Chrome on Android or Safari on iPhone.', 'danger'));
     return;
   }
   section.append(enrollForm({
     title: 'Set up your passkey',
-    text: 'Before you can reveal anything, add a passkey on this phone. You need a one-time setup code from the dataops CLI (it works once, for 15 minutes).',
+    text: 'Revealing or saving a secret needs a passkey on this device. Setting one up takes a minute.',
   }));
 }
 
+/** "ABCD2345" → "ABCD-2345" while typing; anything else is left for the check. */
+function formatCode(raw) {
+  const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return clean.length > 4 ? `${clean.slice(0, 4)}-${clean.slice(4, 8)}` : clean;
+}
+
+function codeProblem(raw) {
+  const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!clean) return 'Enter the setup code.';
+  if (/[01IO]/.test(clean)) return 'Setup codes never contain 0, O, 1 or I. Check the code again.';
+  if (clean.length !== 8) return `Setup codes have 8 characters, like ABCD-2345; this has ${clean.length}.`;
+  return CODE_ALPHABET.test(clean) ? '' : 'Check the code again.';
+}
+
 function enrollForm({ title, text }) {
+  const command = state.setupCodeCommand;
   const code = el('input', {
-    class: 'dk-input', id: 'sv-code', autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: 'false', maxlength: '12', required: '',
+    class: 'dk-input dk-code-input', id: 'sv-code', autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: 'false',
+    maxlength: '12', required: '', placeholder: 'ABCD-2345', inputmode: 'text', 'aria-describedby': 'sv-code-hint',
+  });
+  code.addEventListener('input', () => {
+    const formatted = formatCode(code.value);
+    if (formatted !== code.value) code.value = formatted;
+    if (code.getAttribute('aria-invalid')) fieldError(code, '');
   });
   const device = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'This device';
   const label = el('input', { class: 'dk-input', id: 'sv-label', autocomplete: 'off', maxlength: '60', value: device });
   const submit = el('button', { class: 'dk-button dk-button--primary', type: 'submit', text: 'Set up passkey' });
-  const form = el('form', { class: 'sv-enroll__form' }, [
-    el('div', {}, [el('label', { class: 'dk-label', for: 'sv-code', text: 'Setup code' }), code]),
-    el('div', {}, [el('label', { class: 'dk-label', for: 'sv-label', text: 'Name this passkey' }), label]),
+  const errors = el('div', { role: 'alert' });
+  const form = el('form', { class: 'sv-enroll__form', novalidate: '' }, [
+    el('div', { class: 'sv-control' }, [
+      el('label', { class: 'dk-label', for: 'sv-code', text: 'Setup code' }),
+      code,
+      el('p', { class: 'dk-hint', id: 'sv-code-hint', text: 'Works once, for 15 minutes. Capitals and the dash are filled in for you.' }),
+    ]),
+    el('div', { class: 'sv-control' }, [el('label', { class: 'dk-label', for: 'sv-label', text: 'Name this passkey' }), label]),
+    errors,
     submit,
   ]);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    errors.replaceChildren();
+    const problem = codeProblem(code.value);
+    fieldError(code, problem);
+    if (problem) { code.focus(); return; }
     submit.disabled = true;
+    submit.textContent = 'Waiting for your passkey…';
     setStatus('');
     try {
       await enroll(code.value, label.value);
       code.value = '';
-      setStatus('Passkey added. You can reveal secrets now.', 'success');
+      setStatus('Passkey added. You can reveal and save secrets now.', 'success');
       await refresh();
     } catch (error) {
-      setStatus(error instanceof RequestError ? error.message : 'Passkey setup did not finish. Try again with a new code.', 'danger');
+      const message = error instanceof RequestError ? error.message
+        : cancelledByBrowser(error) ? 'The passkey prompt closed before it finished. Your setup code still works: tap Set up passkey again.'
+          : 'Passkey setup did not finish. Your setup code still works: tap Set up passkey again.';
+      errors.append(callout(message, 'danger'));
     } finally {
       submit.disabled = false;
+      submit.textContent = 'Set up passkey';
     }
   });
-  return el('div', { class: 'sv-enroll' }, [
+  return el('div', { class: 'dk-card sv-enroll' }, [
     el('h2', { class: 'sv-section__title', id: 'sv-enroll-title', text: title }),
     el('p', { class: 'sv-note', text }),
-    form,
+    el('ol', { class: 'sv-steps' }, [
+      el('li', {}, [
+        el('p', { class: 'sv-step__title', text: 'Get a setup code' }),
+        el('p', { class: 'sv-note', text: 'Ask your assistant to run this, or run it yourself on a computer where dataops is signed in. It prints a code like ABCD-2345.' }),
+        el('div', { class: 'dk-code-block sv-command' }, [
+          el('pre', {}, [el('code', { text: command })]),
+          copyButton(command, 'Copy command'),
+        ]),
+      ]),
+      el('li', {}, [
+        el('p', { class: 'sv-step__title', text: 'Enter it here' }),
+        form,
+      ]),
+      el('li', {}, [
+        el('p', { class: 'sv-step__title', text: 'Confirm on this device' }),
+        el('p', { class: 'sv-note', text: 'Your phone asks for your fingerprint, face or screen lock. If you close that prompt, the same code still works.' }),
+      ]),
+    ]),
   ]);
 }
 
@@ -343,7 +654,7 @@ function renderPasskeys() {
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
   const details = el('details', {}, [
     el('summary', { class: 'sv-note', text: 'Add another passkey' }),
-    enrollForm({ title: 'Add another passkey', text: 'Use a new one-time setup code from the dataops CLI.' }),
+    enrollForm({ title: 'Add another passkey', text: 'Each device needs its own passkey and its own setup code.' }),
   ]);
   section.append(
     el('div', { class: 'sv-section__head' }, [el('h2', { class: 'sv-section__title', id: 'sv-passkeys-title', text: 'Your passkeys' })]),
@@ -356,24 +667,29 @@ function renderPasskeys() {
 
 async function refresh({ keepOpen = false } = {}) {
   const data = await call('');
-  state.names = data.secrets;
+  state.secrets = data.secrets;
   state.passkeys = data.passkeys;
   state.audit = data.audit;
+  state.user = data.user;
+  state.setupCodeCommand = data.setupCodeCommand;
   state.hideAfterSeconds = data.hideAfterSeconds || 30;
   $('sv-identity').textContent = data.user.name;
   if (!keepOpen) hideOpen();
   renderEnroll();
   renderList();
   renderAudit();
-  renderPasskeys();
+  // Re-rendering the passkey list would wipe a half-typed code in its form.
+  if (!$('sv-passkeys').querySelector('details[open]')) renderPasskeys();
 }
 
 async function start() {
   applyTheme();
   $('sv-filter').addEventListener('input', renderList);
-  // A value never outlives the page being visible.
+  $('sv-add').addEventListener('click', () => openEditor('create'));
+  // A value never outlives the page being visible; typed values never
+  // outlive the page.
   document.addEventListener('visibilitychange', () => { if (document.hidden) hideOpen(); });
-  window.addEventListener('pagehide', hideOpen);
+  window.addEventListener('pagehide', () => { hideOpen(); closeEditor(); });
   try {
     await refresh();
   } catch (error) {

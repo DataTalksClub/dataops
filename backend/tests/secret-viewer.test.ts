@@ -6,7 +6,7 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { handler } from '../src/handler';
 import { getClient } from '../src/db/client';
 import { createBrowserSession } from '../src/db/sessions';
-import { putSecret } from '../src/db/secrets';
+import { getSecret, listSecretAccess, putSecret } from '../src/db/secrets';
 import { createUserWithId } from '../src/db/users';
 import { createApiToken } from '../src/db/apiTokens';
 import { resolveSecretCipher } from '../src/secrets/cipher';
@@ -152,7 +152,7 @@ describe('secret viewer', () => {
   /** Mint a setup code the way the CLI does: a bearer identity, no browser session. */
   async function setupCode(): Promise<string> {
     const response = await handleSecretViewerEnrollmentCodes('POST', event('POST', '/api/secret-viewer/enrollment-codes', {
-      body: { userId: OWNER_ID },
+      body: { email: 'alexey@datatalks.club' },
       headers: { 'x-user-id': OTHER_ADMIN_ID },
     }), client, undefined);
     assert.strictEqual(response.statusCode, 201);
@@ -172,6 +172,18 @@ describe('secret viewer', () => {
     assert.strictEqual(created.statusCode, 201, created.body);
   }
 
+  /** What `dataops secrets get <name>` would print: the store's decrypted fields. */
+  async function storedFields(name: string): Promise<Record<string, string> | null> {
+    return (await getSecret(client, resolveSecretCipher(), name, OTHER_ADMIN_ID))?.fields ?? null;
+  }
+
+  async function writeChallenge(name: string, session = ownerSession): Promise<string> {
+    const options = await invoke(event('POST', '/api/secret-viewer/write/options', { cookie: session, body: { name } }));
+    assert.strictEqual(options.statusCode, 200, options.body);
+    assert.strictEqual(body(options).publicKey.userVerification, 'required');
+    return body(options).publicKey.challenge;
+  }
+
   async function revealChallenge(name = TEST_SECRET, session = ownerSession): Promise<string> {
     const options = await invoke(event('POST', '/api/secret-viewer/reveal/options', { cookie: session, body: { name } }));
     assert.strictEqual(options.statusCode, 200, options.body);
@@ -182,7 +194,8 @@ describe('secret viewer', () => {
   it('lists secret names only, with no-store headers', async () => {
     const response = await invoke(event('GET', '/api/secret-viewer', { cookie: ownerSession }));
     assert.strictEqual(response.statusCode, 200);
-    assert.deepStrictEqual(body(response).secrets, [TEST_SECRET]);
+    assert.deepStrictEqual(body(response).secrets, [{ name: TEST_SECRET, fields: ['value'] }]);
+    assert.strictEqual(body(response).setupCodeCommand, 'dataops secrets passkey-code alexey@datatalks.club');
     assert.ok(!response.body.includes(TEST_VALUE));
     assert.match(response.headers!['cache-control'], /no-store/);
   });
@@ -321,7 +334,7 @@ describe('secret viewer', () => {
     assert.strictEqual(index.statusCode, 200);
     assert.ok(!index.body.includes(TEST_VALUE));
     const enrollment = await handleSecretViewerEnrollmentCodes('POST', event('POST', '/api/secret-viewer/enrollment-codes', {
-      body: { userId: orinId }, headers: { 'x-user-id': orinId },
+      body: { email: 'orin@datatalks.club' }, headers: { 'x-user-id': orinId },
     }), client, undefined);
     assert.strictEqual(enrollment.statusCode, 201);
     const reveal = await invoke(event('POST', '/api/secret-viewer/reveal', { cookie: session, body: { name: TEST_SECRET } }));
@@ -349,17 +362,186 @@ describe('secret viewer', () => {
   });
 
   it('does not let a browser session mint its own setup code', async () => {
-    const response = await invoke(event('POST', '/api/secret-viewer/enrollment-codes', { cookie: ownerSession, body: { userId: OWNER_ID } }));
+    const response = await invoke(event('POST', '/api/secret-viewer/enrollment-codes', { cookie: ownerSession, body: { email: 'alexey@datatalks.club' } }));
     assert.strictEqual(response.statusCode, 403);
     assert.strictEqual(body(response).code, 'cli_required');
   });
 
-  it('accepts a setup code once only', async () => {
+  it('keeps a setup code usable after a cancelled passkey prompt, and uses it up once a passkey is saved', async () => {
     const code = await setupCode();
-    const first = await invoke(event('POST', '/api/secret-viewer/passkeys/options', { cookie: ownerSession, body: { code } }));
-    assert.strictEqual(first.statusCode, 200);
-    const second = await invoke(event('POST', '/api/secret-viewer/passkeys/options', { cookie: ownerSession, body: { code } }));
-    assert.strictEqual(second.statusCode, 403);
+    // The phone asked for options, then the passkey sheet was dismissed.
+    const cancelled = await invoke(event('POST', '/api/secret-viewer/passkeys/options', { cookie: ownerSession, body: { code } }));
+    assert.strictEqual(cancelled.statusCode, 200);
+    // Typed again, lower case and without the dash, as a phone keyboard might.
+    const retyped = ` ${code.replace('-', '').toLowerCase()} `;
+    const retry = await invoke(event('POST', '/api/secret-viewer/passkeys/options', { cookie: ownerSession, body: { code: retyped } }));
+    assert.strictEqual(retry.statusCode, 200, retry.body);
+    const created = await invoke(event('POST', '/api/secret-viewer/passkeys', {
+      cookie: ownerSession,
+      body: { label: 'Android phone', credential: new Authenticator().create(body(retry).publicKey.challenge) },
+    }));
+    assert.strictEqual(created.statusCode, 201, created.body);
+    const reused = await invoke(event('POST', '/api/secret-viewer/passkeys/options', { cookie: ownerSession, body: { code } }));
+    assert.strictEqual(reused.statusCode, 403);
+    assert.strictEqual(body(reused).reason, 'unknown');
+    assert.match(body(reused).error, /dataops secrets passkey-code alexey@datatalks\.club/);
+    // The abandoned ceremony cannot add a second passkey with the used code.
+    const late = await invoke(event('POST', '/api/secret-viewer/passkeys', {
+      cookie: ownerSession,
+      body: { credential: new Authenticator().create(body(cancelled).publicKey.challenge) },
+    }));
+    assert.strictEqual(late.statusCode, 403);
+    assert.strictEqual(body(late).reason, 'used');
+  });
+
+  it('says why a setup code is refused: expired, or made for the other owner', async () => {
+    const code = await setupCode();
+    const later = new Date(Date.now() + 16 * 60 * 1000);
+    const expired = await handleSecretViewerRoutes('/api/secret-viewer/passkeys/options', 'POST', event('POST', '/api/secret-viewer/passkeys/options', {
+      cookie: ownerSession, body: { code },
+    }), client, OWNER_ID, later);
+    assert.strictEqual(expired.statusCode, 403);
+    assert.strictEqual(body(expired).reason, 'expired');
+    assert.match(body(expired).error, /expired/);
+
+    await createUserWithId(client, 'secret-viewer-orin', { name: 'Orin Vale', email: 'orin@datatalks.club', role: 'admin' });
+    const orinCode = await handleSecretViewerEnrollmentCodes('POST', event('POST', '/api/secret-viewer/enrollment-codes', {
+      body: { email: 'orin@datatalks.club' }, headers: { 'x-user-id': OTHER_ADMIN_ID },
+    }), client, undefined);
+    const other = await invoke(event('POST', '/api/secret-viewer/passkeys/options', { cookie: ownerSession, body: { code: body(orinCode).code } }));
+    assert.strictEqual(other.statusCode, 403);
+    assert.strictEqual(body(other).reason, 'other_account');
+  });
+
+  it('mints setup codes only for an owner email', async () => {
+    const refused = await handleSecretViewerEnrollmentCodes('POST', event('POST', '/api/secret-viewer/enrollment-codes', {
+      body: { email: 'other@example.test' }, headers: { 'x-user-id': OTHER_ADMIN_ID },
+    }), client, undefined);
+    assert.strictEqual(refused.statusCode, 400);
+    const owner = await handleSecretViewerEnrollmentCodes('POST', event('POST', '/api/secret-viewer/enrollment-codes', {
+      body: { email: ' Alexey@DataTalks.Club ' }, headers: { 'x-user-id': OTHER_ADMIN_ID },
+    }), client, undefined);
+    assert.strictEqual(owner.statusCode, 201);
+    assert.strictEqual(body(owner).email, 'alexey@datatalks.club');
+    assert.match(body(owner).code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  });
+
+  it('creates a secret after a passkey step-up, into the store the CLI reads, without echoing the value', async () => {
+    const authenticator = new Authenticator();
+    await enroll(authenticator);
+    const name = 'test.web-created';
+    const value = 'test-only-web-created-placeholder-91';
+    const response = await invoke(event('POST', '/api/secret-viewer/write', {
+      cookie: ownerSession,
+      body: { name, mode: 'create', fields: { api_key: value }, credential: authenticator.get(await writeChallenge(name)) },
+    }));
+    assert.strictEqual(response.statusCode, 201, response.body);
+    assert.deepStrictEqual(body(response).secret.fields, ['api_key']);
+    assert.ok(!response.body.includes(value));
+    assert.match(response.headers!['cache-control'], /no-store/);
+    assert.deepStrictEqual(await storedFields(name), { api_key: value });
+
+    const audit = await listAudit(client);
+    const created = audit.find((entry) => entry.action === 'secret_created');
+    assert.ok(created);
+    assert.strictEqual(created.secretName, name);
+    assert.deepStrictEqual(created.fields, ['api_key']);
+    assert.ok(!JSON.stringify(audit).includes(value));
+    assert.ok(!JSON.stringify(await listSecretAccess(client, name)).includes(value));
+    const overview = await invoke(event('GET', '/api/secret-viewer', { cookie: ownerSession }));
+    assert.ok(!overview.body.includes(value));
+    assert.ok(body(overview).secrets.some((secret: { name: string }) => secret.name === name));
+
+    // Creating the same name again is refused rather than overwriting it.
+    const again = await invoke(event('POST', '/api/secret-viewer/write', {
+      cookie: ownerSession,
+      body: { name, mode: 'create', fields: { api_key: 'test-only-other' }, credential: authenticator.get(await writeChallenge(name)) },
+    }));
+    assert.strictEqual(again.statusCode, 409);
+    assert.deepStrictEqual(await storedFields(name), { api_key: value });
+  });
+
+  it('updates the named fields of an existing secret and keeps the others', async () => {
+    const authenticator = new Authenticator();
+    await enroll(authenticator);
+    await putSecret(client, resolveSecretCipher(), { name: 'test.multi', fields: { username: 'test-user', password: 'test-old' }, actorId: OWNER_ID });
+    const response = await invoke(event('POST', '/api/secret-viewer/write', {
+      cookie: ownerSession,
+      body: {
+        name: 'test.multi',
+        mode: 'update',
+        fields: { password: 'test-new-placeholder', url: 'https://example.test' },
+        credential: authenticator.get(await writeChallenge('test.multi')),
+      },
+    }));
+    assert.strictEqual(response.statusCode, 200, response.body);
+    assert.deepStrictEqual(body(response).secret.fields, ['password', 'url', 'username']);
+    assert.deepStrictEqual(body(response).secret.written, ['password', 'url']);
+    assert.ok(!response.body.includes('test-new-placeholder'));
+    assert.deepStrictEqual(await storedFields('test.multi'), { username: 'test-user', password: 'test-new-placeholder', url: 'https://example.test' });
+
+    const missing = await invoke(event('POST', '/api/secret-viewer/write', {
+      cookie: ownerSession,
+      body: { name: 'test.none', mode: 'update', fields: { a: 'b' }, credential: authenticator.get(await writeChallenge('test.none')) },
+    }));
+    assert.strictEqual(missing.statusCode, 409);
+  });
+
+  it('refuses a write without a fresh passkey step-up made for that secret', async () => {
+    const authenticator = new Authenticator();
+    await enroll(authenticator);
+    const fields = { value: 'test-only-overwrite-attempt' };
+    const write = (payload: Record<string, unknown>) => invoke(event('POST', '/api/secret-viewer/write', {
+      cookie: ownerSession,
+      body: { name: TEST_SECRET, mode: 'update', fields, ...payload },
+    }));
+
+    const ssoOnly = await write({});
+    assert.strictEqual(ssoOnly.statusCode, 401);
+    assert.strictEqual(body(ssoOnly).code, 'passkey_required');
+    // A reveal challenge cannot authorise a write.
+    assert.strictEqual((await write({ credential: authenticator.get(await revealChallenge()) })).statusCode, 403);
+    // A challenge for another secret cannot write this one.
+    assert.strictEqual((await write({ credential: authenticator.get(await writeChallenge('test.other')) })).statusCode, 403);
+    // A used challenge cannot be replayed.
+    const assertion = authenticator.get(await writeChallenge(TEST_SECRET));
+    assert.strictEqual((await write({ fields: { value: 'test-only-first' }, credential: assertion })).statusCode, 200);
+    assert.strictEqual((await write({ credential: assertion })).statusCode, 403);
+    // A passkey tap without user verification is refused.
+    authenticator.userVerified = false;
+    assert.strictEqual((await write({ credential: authenticator.get(await writeChallenge(TEST_SECRET)) })).statusCode, 403);
+
+    assert.deepStrictEqual(await storedFields(TEST_SECRET), { value: 'test-only-first' });
+    const audit = await listAudit(client);
+    assert.ok(audit.some((entry) => entry.action === 'write_denied' && entry.secretName === TEST_SECRET));
+    assert.ok(!JSON.stringify(audit).includes('test-only-overwrite-attempt'));
+  });
+
+  it('rejects invalid names and fields, naming only the field', async () => {
+    await enroll(new Authenticator());
+    const badName = await invoke(event('POST', '/api/secret-viewer/write/options', { cookie: ownerSession, body: { name: 'Bad Name' } }));
+    assert.strictEqual(badName.statusCode, 400);
+    const badField = await invoke(event('POST', '/api/secret-viewer/write', {
+      cookie: ownerSession,
+      body: { name: 'test.x', mode: 'create', fields: { api_key: '' } },
+    }));
+    assert.strictEqual(badField.statusCode, 400);
+    assert.match(body(badField).error, /api_key/);
+  });
+
+  it('refuses writes from bearer credentials and other origins', async () => {
+    const { token } = await createApiToken(client, { userId: OWNER_ID, issuedBy: OWNER_ID, label: 'test', scopes: ['cards:write'] });
+    const bearer = await invoke(event('POST', '/api/secret-viewer/write', {
+      headers: { authorization: 'Bearer ' + token },
+      body: { name: 'test.x', mode: 'create', fields: { a: 'b' } },
+    }));
+    assert.strictEqual(bearer.statusCode, 401);
+    const foreign = await invoke(event('POST', '/api/secret-viewer/write/options', {
+      cookie: ownerSession,
+      body: { name: 'test.x' },
+      headers: { origin: 'https://evil.example.test' },
+    }));
+    assert.strictEqual(foreign.statusCode, 403);
   });
 
   it('rate-limits reveal attempts', async () => {

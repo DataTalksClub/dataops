@@ -12,6 +12,12 @@ const SECRET = 'test.viewer-demo';
 const PLACEHOLDER = 'placeholder-not-a-secret-42';
 const SCREENSHOTS = process.env.SECRET_VIEWER_SCREENSHOT_DIR || '';
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
+const SMALL_PHONE = { viewport: { width: 360, height: 780 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
+const DESKTOP = { width: 1280, height: 900 };
+// Throwaway names the web form creates; deleted at the end of the test.
+const WEB_SECRET = 'test.web-form-demo';
+const WEB_PLACEHOLDER = 'placeholder-web-created-77';
+const WEB_UPDATED = 'placeholder-web-updated-78';
 
 let server;
 let origin;
@@ -106,7 +112,7 @@ test.describe('secret viewer on a phone', () => {
     const { code } = await (await context.request.post('/__e2e__/secret-viewer-setup-code')).json();
     await page.getByLabel('Setup code').fill(code);
     await page.getByRole('button', { name: 'Set up passkey' }).click();
-    await expect(page.getByText('Passkey added. You can reveal secrets now.')).toBeVisible();
+    await expect(page.getByText('Passkey added. You can reveal and save secrets now.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Your passkeys' })).toBeVisible();
 
     const options = page.waitForResponse((response) => response.url().endsWith('/api/secret-viewer/reveal/options'));
@@ -133,6 +139,96 @@ test.describe('secret viewer on a phone', () => {
     await expect(page.locator('.sv-message--danger')).toBeVisible();
     await expect(page.locator('.sv-field__value')).toHaveCount(0);
     await shot(page, '04-unverified-passkey-refused');
+    await context.close();
+  });
+
+  test('on a 360px phone: clear passkey setup, then add and update a secret with a passkey, never echoing values', async ({ browser }) => {
+    const context = await browser.newContext({ ...SMALL_PHONE, baseURL: origin });
+    const page = await context.newPage();
+    await page.goto('/__e2e__/browser-session');
+    // The first test enrolled a passkey on another virtual device; start clean
+    // so this device walks through first-time setup.
+    await context.request.post('/__e2e__/secret-viewer-reset-passkeys');
+    await page.goto('/secrets');
+
+    // Getting a setup code is spelled out, with the exact command to copy.
+    await expect(page.getByRole('heading', { name: 'Set up your passkey' })).toBeVisible();
+    await expect(page.locator('.sv-command code')).toHaveText('dataops secrets passkey-code alexey@datatalks.club');
+    await expect(page.getByRole('button', { name: 'Copy command' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add secret' })).toBeDisabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await shot(page, '360-01-passkey-setup');
+
+    // A mistyped code is caught on the phone, before it reaches the server.
+    await page.getByLabel('Setup code').fill('abcd-12o4');
+    await page.getByRole('button', { name: 'Set up passkey' }).click();
+    await expect(page.locator('.dk-field-error')).toContainText('never contain 0, O, 1 or I');
+    await shot(page, '360-02-setup-code-typo');
+
+    await virtualAuthenticator(page);
+    const { code } = await (await context.request.post('/__e2e__/secret-viewer-setup-code')).json();
+    // A dismissed passkey prompt does not use the code up.
+    await page.getByLabel('Setup code').fill(code.replace('-', '').toLowerCase());
+    await expect(page.getByLabel('Setup code')).toHaveValue(code);
+    await page.evaluate(() => {
+      const original = navigator.credentials.create.bind(navigator.credentials);
+      navigator.credentials.create = async () => { navigator.credentials.create = original; throw new DOMException('closed', 'NotAllowedError'); };
+    });
+    await page.getByRole('button', { name: 'Set up passkey' }).click();
+    await expect(page.getByText('Your setup code still works')).toBeVisible();
+    await shot(page, '360-03-prompt-closed-code-still-works');
+    await page.getByRole('button', { name: 'Set up passkey' }).click();
+    await expect(page.getByText('Passkey added. You can reveal and save secrets now.')).toBeVisible();
+
+    // Add a secret.
+    await page.getByRole('button', { name: 'Add secret' }).click();
+    await expect(page.getByRole('heading', { name: 'Add a secret' })).toBeVisible();
+    await page.getByLabel('Name', { exact: true }).fill(WEB_SECRET);
+    await expect(page.getByLabel('Field', { exact: true })).toHaveValue('api_key');
+    await page.getByLabel('Value', { exact: true }).fill(WEB_PLACEHOLDER);
+    await expect(page.getByLabel('Value', { exact: true })).toHaveAttribute('type', 'password');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await shot(page, '360-04-add-form');
+    const options = page.waitForResponse((response) => response.url().endsWith('/api/secret-viewer/write/options'));
+    const saved = page.waitForResponse((response) => response.url().endsWith('/api/secret-viewer/write'));
+    await page.getByRole('button', { name: 'Save with passkey' }).click();
+    expect((await (await options).json()).publicKey.userVerification).toBe('required');
+    const savedResponse = await saved;
+    expect(savedResponse.status()).toBe(201);
+    expect(await savedResponse.text()).not.toContain(WEB_PLACEHOLDER);
+    await expect(page.getByText(`Added ${WEB_SECRET}: api_key.`)).toBeVisible();
+    await expect(page.locator('#sv-editor')).toBeHidden();
+    expect(await page.content()).not.toContain(WEB_PLACEHOLDER);
+    await expect(page.locator(`[data-secret="${WEB_SECRET}"] .sv-row__fields`)).toHaveText('api_key');
+    await expect(page.locator('.sv-audit__item').first()).toContainText('Added');
+    await shot(page, '360-05-added');
+
+    // The CLI route (`dataops secrets get`) reads what the form wrote.
+    const cliRead = await context.request.get(`/api/secrets/${WEB_SECRET}`);
+    expect((await cliRead.json()).secret.fields).toEqual({ api_key: WEB_PLACEHOLDER });
+
+    // Update a field on it; the other fields would stay.
+    await page.getByRole('button', { name: `Update ${WEB_SECRET}` }).click();
+    await expect(page.getByRole('heading', { name: `Update ${WEB_SECRET}` })).toBeVisible();
+    await expect(page.getByLabel('Field', { exact: true })).toHaveValue('api_key');
+    await page.getByLabel('Value', { exact: true }).fill(WEB_UPDATED);
+    await shot(page, '360-06-update-form');
+    await page.getByRole('button', { name: 'Save with passkey' }).click();
+    await expect(page.getByText(`Updated ${WEB_SECRET}: api_key.`)).toBeVisible();
+    expect(await page.content()).not.toContain(WEB_UPDATED);
+    expect((await (await context.request.get(`/api/secrets/${WEB_SECRET}`)).json()).secret.fields).toEqual({ api_key: WEB_UPDATED });
+
+    // Desktop width for the design review.
+    await page.setViewportSize(DESKTOP);
+    await shot(page, 'desktop-01-list-after-save');
+    await page.getByRole('button', { name: 'Add secret' }).click();
+    await page.getByLabel('Name', { exact: true }).fill('test.desktop-demo');
+    await page.getByRole('button', { name: 'Add field' }).click();
+    await shot(page, 'desktop-02-add-form');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+
+    // Throwaway secrets are deleted.
+    expect((await context.request.delete(`/api/secrets/${WEB_SECRET}`)).status()).toBe(200);
     await context.close();
   });
 

@@ -1,40 +1,44 @@
 /**
- * The secret viewer: a mobile web page where the owner sees secret NAMES and
- * reveals one value at a time.
+ * The secret viewer: a mobile web page where the owner sees secret NAMES,
+ * reveals one value at a time, and adds or updates secrets.
  *
- * Every reveal needs two things at once:
+ * Every reveal and every write needs two things at once:
  *
  * 1. the owner's DataTalks.Club SSO browser session (the HttpOnly portal
  *    cookie; bearer tokens and API tokens are refused), and
  * 2. a fresh WebAuthn passkey assertion with user verification — Face ID, a
  *    fingerprint, or a security key PIN — signed over a single-use challenge
- *    that is bound to this session and this secret name and expires in two
- *    minutes.
+ *    that is bound to this session, this purpose and this secret name and
+ *    expires in two minutes.
  *
  * A session alone (SSO-only), a password, or a passkey tap without user
  * verification is refused. Only the shared Alexey or Orin owner identities may
  * use the viewer at all. Values travel only in the POST response to a verified
- * reveal: never in a URL, a log line, the page HTML, or the audit log.
+ * reveal and in the POST body of a verified write: never in a URL, a log line,
+ * the page HTML, the audit log, or a write's response. Writes go through the
+ * same store as `dataops secrets set`.
  *
  * Passkeys are enrolled with a one-time code an admin mints through the CLI
- * (a bearer credential, never the browser session), so a stolen browser session
- * cannot add its own passkey.
+ * (`dataops secrets passkey-code`, a bearer credential, never the browser
+ * session), so a stolen browser session cannot add its own passkey.
  */
 
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { browserAuthConfigured, browserAuthOrigin, browserSessionToken } from '../auth/browserAuth';
-import { getSecret, listSecrets } from '../db/secrets';
-import { getUser } from '../db/users';
+import { getSecret, listSecrets, writeSecretFields } from '../db/secrets';
+import { getUser, getUsersByNormalizedEmail } from '../db/users';
 import { isOwnerEmail, OWNER_IDENTITIES_LABEL } from '../identity/operatingIdentities';
 import { headerValue } from '../httpHeaders';
 import { recordRequestError } from '../requestErrorLog';
 import { resolveSecretCipher } from '../secrets/cipher';
+import { SECRET_NAME, SECRET_NAME_RULE, SecretInputError, validateFields } from '../secrets/fields';
 import {
   addPasskey,
   appendAudit,
   consumeChallenge,
   consumeEnrollmentCode,
+  findEnrollmentCode,
   listAudit,
   listPasskeys,
   newEnrollmentCode,
@@ -44,6 +48,8 @@ import {
   storeChallenge,
   storeEnrollmentCode,
   takeRateLimit,
+  type Passkey,
+  type ViewerAuditAction,
   type ViewerAuditEntry,
 } from '../secretViewer/store';
 import { SUPPORTED_ALGORITHMS, WebAuthnError, verifyAssertion, verifyRegistration, type RelyingParty } from '../secretViewer/webauthn';
@@ -60,10 +66,11 @@ export const HIDE_AFTER_SECONDS = 30;
 
 const RATE_WINDOW_SECONDS = 600;
 const REVEAL_LIMIT = 10;
+const WRITE_LIMIT = 10;
 const CHALLENGE_LIMIT = 30;
-const ENROLL_LIMIT = 5;
+/** A cancelled passkey prompt no longer uses the code up, so allow a few retries. */
+const ENROLL_LIMIT = 10;
 
-const SECRET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MAX_BODY_BYTES = 16384;
 
 const NO_STORE_HEADERS = {
@@ -193,9 +200,96 @@ async function deny(
   reason: string,
   status = 403,
   code = 'step_up_required',
+  action: ViewerAuditAction = 'reveal_denied',
 ): Promise<LambdaResponse> {
-  await appendAudit(client, { action: 'reveal_denied', ...auditBase(context), ...(secretName ? { secretName } : {}), reason });
+  await appendAudit(client, { action, ...auditBase(context), ...(secretName ? { secretName } : {}), reason });
   return respond(status, { error: reason, code });
+}
+
+/** The command an owner runs (or asks an assistant to run) for a setup code. */
+function setupCodeCommand(user: User): string {
+  return `dataops secrets passkey-code ${user.email}`;
+}
+
+// ── Passkey step-up, shared by reveal and write ─────────────────────────────
+
+type StepUpPurpose = 'reveal' | 'write';
+
+/** Mint a single-use step-up challenge for one secret and one purpose. */
+async function stepUpOptions(
+  client: DynamoDBDocumentClient,
+  context: ViewerContext,
+  body: Record<string, unknown>,
+  purpose: StepUpPurpose,
+): Promise<LambdaResponse> {
+  const tooMany = await limited(client, `challenge#${context.user.id}`, CHALLENGE_LIMIT, context.now);
+  if (tooMany) return tooMany;
+  const name = typeof body.name === 'string' ? body.name : '';
+  if (!SECRET_NAME.test(name)) return respond(400, { error: purpose === 'reveal' ? 'Unknown secret name' : SECRET_NAME_RULE });
+  const passkeys = await listPasskeys(client, context.user.id);
+  if (passkeys.length === 0) {
+    const doing = purpose === 'reveal' ? 'revealing' : 'saving';
+    return respond(409, { error: `Set up a passkey first: ${doing} needs Face ID, a fingerprint or a security key.`, code: 'passkey_missing' });
+  }
+  const challenge = randomChallenge();
+  await storeChallenge(client, challenge, {
+    purpose,
+    userId: context.user.id,
+    sessionHash: context.sessionHash,
+    secretName: name,
+    expiresAt: new Date(context.now.getTime() + CHALLENGE_SECONDS * 1000).toISOString(),
+  });
+  return respond(200, {
+    publicKey: {
+      challenge,
+      rpId: context.rp.rpId,
+      allowCredentials: passkeys.map((passkey) => ({ type: 'public-key', id: passkey.credentialId })),
+      userVerification: 'required',
+      timeout: CHALLENGE_SECONDS * 1000,
+    },
+  });
+}
+
+/**
+ * Check a passkey assertion against a challenge minted for this session, this
+ * purpose and this secret, and record the passkey's new counter. A refusal
+ * carries its reason in plain words.
+ */
+async function verifyStepUp(
+  client: DynamoDBDocumentClient,
+  context: ViewerContext,
+  purpose: StepUpPurpose,
+  name: string,
+  credential: Record<string, unknown>,
+): Promise<{ ok: true; passkey: Passkey } | { ok: false; reason: string }> {
+  const challenge = challengeOf(credential);
+  const record = challenge ? await consumeChallenge(client, challenge) : null;
+  if (!challenge || !record || record.purpose !== purpose || record.userId !== context.user.id || record.sessionHash !== context.sessionHash) {
+    return { ok: false, reason: 'Passkey check is not valid for this session. Try again.' };
+  }
+  if (record.secretName !== name) return { ok: false, reason: 'Passkey check was for a different secret. Try again.' };
+  if (Date.parse(record.expiresAt) <= context.now.getTime()) return { ok: false, reason: 'Passkey check expired. Try again.' };
+  const passkeys = await listPasskeys(client, context.user.id);
+  const passkey = passkeys.find((candidate) => candidate.credentialId === credential.id);
+  if (!passkey) return { ok: false, reason: 'That passkey is not set up for the secret viewer' };
+  let signCount: number;
+  try {
+    ({ signCount } = verifyAssertion({
+      id: credential.id,
+      clientDataJSON: credential.clientDataJSON,
+      authenticatorData: credential.authenticatorData,
+      signature: credential.signature,
+    }, passkey, challenge, context.rp));
+  } catch (error) {
+    if (error instanceof WebAuthnError) return { ok: false, reason: error.message };
+    throw error;
+  }
+  await recordPasskeyUse(client, context.user.id, passkey.credentialId, passkey.signCount, signCount, context.now.toISOString());
+  return { ok: true, passkey };
+}
+
+function credentialOf(body: Record<string, unknown>): Record<string, unknown> | null {
+  return body.credential && typeof body.credential === 'object' ? body.credential as Record<string, unknown> : null;
 }
 
 // ── Handlers ────────────────────────────────────────────────────────────────
@@ -207,11 +301,13 @@ async function overview(client: DynamoDBDocumentClient, context: ViewerContext):
     listAudit(client),
   ]);
   return respond(200, {
-    user: { name: context.user.name },
-    secrets: secrets.map((secret) => secret.name),
+    user: { name: context.user.name, email: context.user.email },
+    // Names and field names only, as `dataops secrets list` shows them.
+    secrets: secrets.map((secret) => ({ name: secret.name, fields: secret.fields })),
     passkeys: passkeys.map((passkey) => ({ label: passkey.label, createdAt: passkey.createdAt, ...(passkey.lastUsedAt ? { lastUsedAt: passkey.lastUsedAt } : {}) })),
     audit,
     hideAfterSeconds: HIDE_AFTER_SECONDS,
+    setupCodeCommand: setupCodeCommand(context.user),
   });
 }
 
@@ -219,15 +315,25 @@ async function registrationOptions(client: DynamoDBDocumentClient, context: View
   const tooMany = await limited(client, `enroll#${context.user.id}`, ENROLL_LIMIT, context.now);
   if (tooMany) return tooMany;
   const code = typeof body.code === 'string' ? body.code.slice(0, 32) : '';
-  const enrollment = code ? await consumeEnrollmentCode(client, code) : null;
-  if (!enrollment || enrollment.userId !== context.user.id || Date.parse(enrollment.expiresAt) <= context.now.getTime()) {
-    return respond(403, { error: 'That setup code is not valid. Ask for a new one; each code works once for 15 minutes.', code: 'bad_enrollment_code' });
+  const newCode = `Make a new one with: ${setupCodeCommand(context.user)}`;
+  // Only looked up here: the code is used up when the passkey is saved, so a
+  // cancelled or failed passkey prompt can be retried with the same code.
+  const enrollment = code ? await findEnrollmentCode(client, code) : null;
+  if (!enrollment) {
+    return respond(403, { error: `That setup code was not found or was already used. Codes look like ABCD-2345. ${newCode}`, code: 'bad_enrollment_code', reason: 'unknown' });
+  }
+  if (Date.parse(enrollment.expiresAt) <= context.now.getTime()) {
+    return respond(403, { error: `That setup code expired: codes work for 15 minutes. ${newCode}`, code: 'bad_enrollment_code', reason: 'expired' });
+  }
+  if (enrollment.userId !== context.user.id) {
+    return respond(403, { error: `That setup code was made for another account. ${newCode}`, code: 'bad_enrollment_code', reason: 'other_account' });
   }
   const challenge = randomChallenge();
   await storeChallenge(client, challenge, {
     purpose: 'register',
     userId: context.user.id,
     sessionHash: context.sessionHash,
+    enrollmentKey: enrollment.key,
     expiresAt: new Date(context.now.getTime() + CHALLENGE_SECONDS * 1000).toISOString(),
   });
   const existing = await listPasskeys(client, context.user.id);
@@ -246,12 +352,12 @@ async function registrationOptions(client: DynamoDBDocumentClient, context: View
 }
 
 async function registerPasskey(client: DynamoDBDocumentClient, context: ViewerContext, body: Record<string, unknown>): Promise<LambdaResponse> {
-  const credential = body.credential && typeof body.credential === 'object' ? body.credential as Record<string, unknown> : null;
+  const credential = credentialOf(body);
   const challenge = credential ? challengeOf(credential) : null;
   const record = challenge ? await consumeChallenge(client, challenge) : null;
   if (!credential || !challenge || !record || record.purpose !== 'register' || record.userId !== context.user.id
-    || record.sessionHash !== context.sessionHash || Date.parse(record.expiresAt) <= context.now.getTime()) {
-    return respond(403, { error: 'Passkey setup expired. Start again with a new setup code.', code: 'bad_challenge' });
+    || record.sessionHash !== context.sessionHash || !record.enrollmentKey || Date.parse(record.expiresAt) <= context.now.getTime()) {
+    return respond(403, { error: 'Passkey setup took too long. Tap Set up passkey again; your setup code still works.', code: 'bad_challenge' });
   }
   let verified;
   try {
@@ -260,38 +366,13 @@ async function registerPasskey(client: DynamoDBDocumentClient, context: ViewerCo
     if (error instanceof WebAuthnError) return respond(403, { error: error.message, code: 'passkey_rejected' });
     throw error;
   }
+  if (!await consumeEnrollmentCode(client, record.enrollmentKey)) {
+    return respond(403, { error: `That setup code was already used. Make a new one with: ${setupCodeCommand(context.user)}`, code: 'bad_enrollment_code', reason: 'used' });
+  }
   const label = (typeof body.label === 'string' ? body.label.trim() : '').slice(0, 60) || 'Passkey';
   await addPasskey(client, context.user.id, { ...verified, label, createdAt: context.now.toISOString() });
   await appendAudit(client, { action: 'passkey_added', ...auditBase(context), passkeyLabel: label });
   return respond(201, { passkey: { label, createdAt: context.now.toISOString() } });
-}
-
-async function revealOptions(client: DynamoDBDocumentClient, context: ViewerContext, body: Record<string, unknown>): Promise<LambdaResponse> {
-  const tooMany = await limited(client, `challenge#${context.user.id}`, CHALLENGE_LIMIT, context.now);
-  if (tooMany) return tooMany;
-  const name = typeof body.name === 'string' ? body.name : '';
-  if (!SECRET_NAME.test(name)) return respond(400, { error: 'Unknown secret name' });
-  const passkeys = await listPasskeys(client, context.user.id);
-  if (passkeys.length === 0) {
-    return respond(409, { error: 'Set up a passkey first: revealing needs Face ID, a fingerprint or a security key.', code: 'passkey_missing' });
-  }
-  const challenge = randomChallenge();
-  await storeChallenge(client, challenge, {
-    purpose: 'reveal',
-    userId: context.user.id,
-    sessionHash: context.sessionHash,
-    secretName: name,
-    expiresAt: new Date(context.now.getTime() + CHALLENGE_SECONDS * 1000).toISOString(),
-  });
-  return respond(200, {
-    publicKey: {
-      challenge,
-      rpId: context.rp.rpId,
-      allowCredentials: passkeys.map((passkey) => ({ type: 'public-key', id: passkey.credentialId })),
-      userVerification: 'required',
-      timeout: CHALLENGE_SECONDS * 1000,
-    },
-  });
 }
 
 async function reveal(client: DynamoDBDocumentClient, context: ViewerContext, body: Record<string, unknown>): Promise<LambdaResponse> {
@@ -302,39 +383,72 @@ async function reveal(client: DynamoDBDocumentClient, context: ViewerContext, bo
     return tooMany;
   }
   if (!name) return deny(client, context, undefined, 'Unknown secret name', 400, 'bad_request');
-  const credential = body.credential && typeof body.credential === 'object' ? body.credential as Record<string, unknown> : null;
+  const credential = credentialOf(body);
   if (!credential) {
     // A signed-in session alone, or anything else that is not a passkey
     // assertion (a password, a token), never reveals a value.
     return deny(client, context, name, 'Revealing needs your passkey (Face ID, fingerprint or security key); signing in alone is not enough', 401, 'passkey_required');
   }
-  const challenge = challengeOf(credential);
-  const record = challenge ? await consumeChallenge(client, challenge) : null;
-  if (!challenge || !record || record.purpose !== 'reveal' || record.userId !== context.user.id || record.sessionHash !== context.sessionHash) {
-    return deny(client, context, name, 'Passkey check is not valid for this session. Try again.');
-  }
-  if (record.secretName !== name) return deny(client, context, name, 'Passkey check was for a different secret. Try again.');
-  if (Date.parse(record.expiresAt) <= context.now.getTime()) return deny(client, context, name, 'Passkey check expired. Try again.');
-  const passkeys = await listPasskeys(client, context.user.id);
-  const passkey = passkeys.find((candidate) => candidate.credentialId === credential.id);
-  if (!passkey) return deny(client, context, name, 'That passkey is not set up for the secret viewer');
-  let signCount: number;
-  try {
-    ({ signCount } = verifyAssertion({
-      id: credential.id,
-      clientDataJSON: credential.clientDataJSON,
-      authenticatorData: credential.authenticatorData,
-      signature: credential.signature,
-    }, passkey, challenge, context.rp));
-  } catch (error) {
-    if (error instanceof WebAuthnError) return deny(client, context, name, error.message);
-    throw error;
-  }
-  await recordPasskeyUse(client, context.user.id, passkey.credentialId, passkey.signCount, signCount, context.now.toISOString());
+  const stepUp = await verifyStepUp(client, context, 'reveal', name, credential);
+  if (!stepUp.ok) return deny(client, context, name, stepUp.reason);
   const secret = await getSecret(client, resolveSecretCipher(), name, context.user.id);
   if (!secret) return deny(client, context, name, 'That secret no longer exists', 404, 'not_found');
-  await appendAudit(client, { action: 'reveal', ...auditBase(context), secretName: name, passkeyLabel: passkey.label });
+  await appendAudit(client, { action: 'reveal', ...auditBase(context), secretName: name, passkeyLabel: stepUp.passkey.label });
   return respond(200, { name, fields: secret.fields, hideAfterSeconds: HIDE_AFTER_SECONDS });
+}
+
+/**
+ * Create a secret, or set fields on an existing one while keeping the rest,
+ * after a fresh passkey step-up made for this secret. The response names the
+ * secret and its fields; a value never comes back.
+ */
+async function write(client: DynamoDBDocumentClient, context: ViewerContext, body: Record<string, unknown>): Promise<LambdaResponse> {
+  const name = typeof body.name === 'string' && SECRET_NAME.test(body.name) ? body.name : undefined;
+  const tooMany = await limited(client, `write#${context.user.id}`, WRITE_LIMIT, context.now);
+  if (tooMany) {
+    await appendAudit(client, { action: 'write_denied', ...auditBase(context), ...(name ? { secretName: name } : {}), reason: 'Rate limited' });
+    return tooMany;
+  }
+  if (!name) return respond(400, { error: SECRET_NAME_RULE, code: 'bad_request' });
+  const mode = body.mode === 'create' || body.mode === 'update' ? body.mode : null;
+  if (!mode) return respond(400, { error: 'mode must be create or update', code: 'bad_request' });
+  let fields: Record<string, string>;
+  try {
+    fields = validateFields(body.fields);
+  } catch (error) {
+    if (error instanceof SecretInputError) return respond(400, { error: error.message, code: 'bad_request' });
+    throw error;
+  }
+  const credential = credentialOf(body);
+  if (!credential) {
+    return deny(client, context, name, 'Saving needs your passkey (Face ID, fingerprint or security key); signing in alone is not enough', 401, 'passkey_required', 'write_denied');
+  }
+  const stepUp = await verifyStepUp(client, context, 'write', name, credential);
+  if (!stepUp.ok) return deny(client, context, name, stepUp.reason, 403, 'step_up_required', 'write_denied');
+  let result;
+  try {
+    result = await writeSecretFields(client, resolveSecretCipher(), { name, fields, actorId: context.user.id, mode });
+  } catch (error) {
+    if (error instanceof SecretInputError) return respond(400, { error: error.message, code: 'bad_request' });
+    throw error;
+  }
+  if (!result.ok) {
+    const reason = result.reason === 'exists' ? `A secret named ${name} already exists. Use Update on it instead.`
+      : result.reason === 'missing' ? `There is no secret named ${name} to update.`
+        : `${name} changed while you were saving. Try again.`;
+    return deny(client, context, name, reason, 409, result.reason, 'write_denied');
+  }
+  const written = Object.keys(fields).sort();
+  await appendAudit(client, {
+    action: mode === 'create' ? 'secret_created' : 'secret_updated',
+    ...auditBase(context),
+    secretName: name,
+    fields: written,
+    passkeyLabel: stepUp.passkey.label,
+  });
+  return respond(mode === 'create' ? 201 : 200, {
+    secret: { name, fields: result.meta.fields, written, updatedAt: result.meta.updatedAt },
+  });
 }
 
 /**
@@ -364,8 +478,10 @@ export async function handleSecretViewerRoutes(
     switch (path) {
       case `${SECRET_VIEWER_API}/passkeys/options`: return await registrationOptions(client, context, body);
       case `${SECRET_VIEWER_API}/passkeys`: return await registerPasskey(client, context, body);
-      case `${SECRET_VIEWER_API}/reveal/options`: return await revealOptions(client, context, body);
+      case `${SECRET_VIEWER_API}/reveal/options`: return await stepUpOptions(client, context, body, 'reveal');
       case `${SECRET_VIEWER_API}/reveal`: return await reveal(client, context, body);
+      case `${SECRET_VIEWER_API}/write/options`: return await stepUpOptions(client, context, body, 'write');
+      case `${SECRET_VIEWER_API}/write`: return await write(client, context, body);
       default: return respond(404, { error: 'Not found' });
     }
   } catch (error) {
@@ -376,8 +492,9 @@ export async function handleSecretViewerRoutes(
 
 /**
  * POST /api/secret-viewer/enrollment-codes — an admin on the CLI (bearer
- * credential) mints a one-time passkey setup code for an allowed owner. A
- * browser session cannot mint codes, so it cannot enroll a passkey by itself.
+ * credential) mints a one-time passkey setup code for an owner, named by
+ * email. A browser session cannot mint codes, so it cannot enroll a passkey
+ * by itself.
  */
 export async function handleSecretViewerEnrollmentCodes(
   method: string,
@@ -394,12 +511,13 @@ export async function handleSecretViewerEnrollmentCodes(
   const actor = await getUser(client, actorId);
   if (!actor || actor.disabled || actor.role !== 'admin') return respond(403, { error: 'Admin access required' });
   const body = parseBody(event) || {};
-  const userId = typeof body.userId === 'string' ? body.userId : '';
-  const target = userId ? await getUser(client, userId) : null;
-  if (!target || target.disabled || target.role !== 'admin' || !isOwnerEmail(target.email)) return respond(400, { error: `userId must be Alexey or Orin (${OWNER_IDENTITIES_LABEL})` });
+  const email = typeof body.email === 'string' ? body.email : '';
+  const matches = isOwnerEmail(email) ? (await getUsersByNormalizedEmail(client, email)).filter((user) => !user.disabled) : [];
+  const target = matches.length === 1 && matches[0].role === 'admin' ? matches[0] : null;
+  if (!target) return respond(400, { error: `email must be Alexey's or Orin's (${OWNER_IDENTITIES_LABEL})` });
   const code = newEnrollmentCode();
   const expiresAt = new Date(now.getTime() + ENROLLMENT_CODE_SECONDS * 1000).toISOString();
-  await storeEnrollmentCode(client, code, { userId, createdBy: actor.id, expiresAt });
+  await storeEnrollmentCode(client, code, { userId: target.id, createdBy: actor.id, expiresAt });
   await appendAudit(client, {
     action: 'enrollment_code_created',
     actorId: actor.id,
@@ -408,5 +526,5 @@ export async function handleSecretViewerEnrollmentCodes(
     userAgent: userAgent(event),
     at: now.toISOString(),
   });
-  return respond(201, { code, userId, expiresAt });
+  return respond(201, { code, email: target.email, expiresAt });
 }

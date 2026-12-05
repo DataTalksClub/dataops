@@ -9,6 +9,7 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { decodeFields, encodeFields } from '../secrets/cipher';
 import type { SecretCipher } from '../secrets/cipher';
+import { assertStorable } from '../secrets/fields';
 import { TABLE_AUDIT_EVENTS, TABLE_SECRETS } from './tableNames';
 
 /**
@@ -85,6 +86,57 @@ export async function putSecret(
   }));
   await recordSecretAccess(client, { action: 'write', actorId: input.actorId, secretName: input.name, fields: meta.fields });
   return meta;
+}
+
+export type SecretWriteResult =
+  | { ok: true; meta: SecretMeta }
+  | { ok: false; reason: 'exists' | 'missing' | 'changed' };
+
+/**
+ * The web form's write: `create` refuses a name that is already taken, and
+ * `update` merges the given fields into the stored ones, keeping any field
+ * that is not named. Both land in the same item, cipher and audit trail as
+ * `putSecret`, so `dataops secrets get` reads the result.
+ */
+export async function writeSecretFields(
+  client: DynamoDBDocumentClient,
+  cipher: SecretCipher,
+  input: { name: string; fields: Record<string, string>; actorId: string; mode: 'create' | 'update' },
+): Promise<SecretWriteResult> {
+  const now = new Date().toISOString();
+  const existing = await client.send(new GetCommand({ TableName: TABLE_SECRETS, Key: secretKey(input.name) }));
+  if (input.mode === 'create' && existing.Item) return { ok: false, reason: 'exists' };
+  if (input.mode === 'update' && !existing.Item) return { ok: false, reason: 'missing' };
+  const fields = existing.Item
+    ? { ...decodeFields(await cipher.decrypt(input.name, existing.Item.data as string)), ...input.fields }
+    : input.fields;
+  assertStorable(fields);
+  const data = await cipher.encrypt(input.name, encodeFields(fields));
+  const meta: SecretMeta = {
+    name: input.name,
+    fields: Object.keys(fields).sort(),
+    createdAt: (existing.Item?.createdAt as string) || now,
+    createdBy: (existing.Item?.createdBy as string) || input.actorId,
+    updatedAt: now,
+    updatedBy: input.actorId,
+  };
+  try {
+    await client.send(new PutCommand({
+      TableName: TABLE_SECRETS,
+      Item: { ...secretKey(input.name), ...meta, fieldNames: meta.fields, data },
+      // Nobody else created or rewrote the secret between the read and this put.
+      ...(existing.Item
+        ? { ConditionExpression: 'updatedAt = :seen', ExpressionAttributeValues: { ':seen': existing.Item.updatedAt } }
+        : { ConditionExpression: 'attribute_not_exists(PK)' }),
+    }));
+  } catch (error) {
+    if ((error as { name?: string }).name === 'ConditionalCheckFailedException') {
+      return { ok: false, reason: input.mode === 'create' ? 'exists' : 'changed' };
+    }
+    throw error;
+  }
+  await recordSecretAccess(client, { action: 'write', actorId: input.actorId, secretName: input.name, fields: Object.keys(input.fields).sort() });
+  return { ok: true, meta };
 }
 
 /** Read and decrypt one secret, or null when the name is unknown. */
