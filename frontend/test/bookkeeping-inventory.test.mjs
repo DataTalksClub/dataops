@@ -83,8 +83,9 @@ test("loads the inventory and renders items with the on-balance total", async ()
   await view.renderInventory();
   assert.match(host.innerHTML, /Laptop/);
   assert.match(host.innerHTML, /Stereo Headset/);
-  assert.match(host.innerHTML, /2 items/);
-  assert.match(host.innerHTML, /on balance: €1,813\.58/);
+  // One total; the disposed headset has left it.
+  assert.match(host.innerHTML, /1 item · €1,813\.58/);
+  assert.doesNotMatch(host.innerHTML, /on balance|awaiting delivery|data-inv-pending/i);
   assert.match(host.innerHTML, /is-disposed/);
 });
 
@@ -111,19 +112,22 @@ test("the list has no per-row removal affordance", async () => {
   assert.doesNotMatch(host.innerHTML, /data-inv-remove|bk-inv-remove/);
 });
 
-test("every date is labelled and every state is capitalised", async () => {
+test("only exceptions carry a state; both exits have a tinted chip", async () => {
   const { view, host } = mount({ inventoryPages: [[laptop, headset, pendingMac]] });
   await view.renderInventory();
   const row = (id) => host.innerHTML.slice(host.innerHTML.indexOf(`data-inv="${id}"`)).split("</li>")[0];
-  assert.match(row("inv-laptop"), /In use<\/span>\s*<span class="bk-inv-date">Bought 2026-03-19<\/span>/);
-  // Both exits have a tinted chip, so "Returned" is as visible as "Disposed".
+  // In use is the resting state and says nothing.
+  assert.doesNotMatch(row("inv-laptop"), /In use|bk-inv-chip/);
+  assert.match(row("inv-laptop"), /<span class="bk-inv-date">2026-03-19<\/span>/);
   assert.match(row(headset.id), /dk-badge dk-badge--danger bk-inv-chip">Disposed · 2026-09-01<\/span>/);
-  assert.match(row(headset.id), /Bought 2025-06-18/);
   assert.doesNotMatch(host.innerHTML, /bk-inv-chip">(returned|disposed|sold)/);
   const returned = { ...laptop, status: "returned", returnedDate: "2026-09-01" };
   const again = mount({ inventoryPages: [[returned]] });
   await again.view.renderInventory();
   assert.match(again.host.innerHTML, /dk-badge dk-badge--danger bk-inv-chip">Returned · 2026-09-01<\/span>/);
+  const idle = mount({ inventoryPages: [[{ ...laptop, usage: "idle" }]] });
+  await idle.view.renderInventory();
+  assert.match(idle.host.innerHTML, /<span class="bk-inv-state">Idle<\/span>/);
 });
 
 test("an item without an allocated document opens its payment from a short Invoice link", async () => {
@@ -131,7 +135,7 @@ test("an item without an allocated document opens its payment from a short Invoi
   await view.renderInventory();
   assert.match(host.innerHTML, /data-inv-source="tx-1"[^>]*>Invoice<\/button>/);
   assert.doesNotMatch(host.innerHTML, /data-inv-document/);
-  assert.match(host.innerHTML, /1 item · on balance: €1,813\.58/);
+  assert.match(host.innerHTML, /1 item · €1,813\.58/);
   // The link never repeats the bank description or the item name.
   assert.doesNotMatch(host.innerHTML, />[^<]*MacBook Pro 14[^<]*</);
   click({ "[data-inv-source]": { dataset: { invSource: "tx-1" } } });
@@ -375,19 +379,21 @@ const pendingMac = {
   currency: "EUR", amountEur: "2000.00", status: "awaiting-delivery", usage: "active",
 };
 
-test("a paid item still awaiting delivery is shown as pending, not used, and kept off the balance", async () => {
+test("a paid pending item is marked Pending in its own row and counted in the one total", async () => {
   const { view, host } = mount({ inventoryPages: [[laptop, pendingMac]] });
   await view.renderInventory();
-  assert.match(host.innerHTML, /Awaiting delivery/);
-  // The payment date is labelled, since the item is not bought until it arrives.
-  assert.match(host.innerHTML, /Awaiting delivery<\/span>\s*<span class="bk-inv-date">Paid 2026-11-20<\/span>/);
-  assert.match(host.innerHTML, /1 awaiting delivery<\/strong> · paid €2,000\.00, not on balance until received/);
-  // The balance semantics are unchanged: only in-use items count.
-  assert.match(host.innerHTML, /on balance: €1,813\.58/);
-  const pendingRow = host.innerHTML.slice(host.innerHTML.indexOf('data-inv="inv-pending"'));
-  assert.doesNotMatch(pendingRow.slice(0, pendingRow.indexOf("</li>")), /actively used|In use/);
-  // Pending rows come first.
+  const pendingRow = host.innerHTML.slice(host.innerHTML.indexOf('data-inv="inv-pending"')).split("</li>")[0];
+  assert.match(pendingRow, /bk-inv-chip" data-inv-chip="awaiting-delivery">Pending<\/span>\s*<span class="bk-inv-date" title="Paid 2026-11-20">2026-11-20<\/span>/);
+  assert.doesNotMatch(pendingRow, /actively used|In use/);
+  // No banner, no separate counter, no pending grouping.
+  assert.doesNotMatch(host.innerHTML, /data-inv-pending|awaiting delivery|Awaiting delivery|not on balance/);
+  // 1813.58 + 2000.00 in one total, in date order (no pending-first grouping).
+  assert.match(host.innerHTML, /2 items · €3,813\.58/);
   assert.ok(host.innerHTML.indexOf("inv-pending") < host.innerHTML.indexOf("inv-laptop"));
+  // Receiving lives inside Details, not as a button on the face.
+  const details = pendingRow.slice(pendingRow.indexOf("<details"));
+  assert.match(details, /data-inv-received/);
+  assert.doesNotMatch(pendingRow.slice(0, pendingRow.indexOf("<details")), /data-inv-received/);
 });
 
 test("Mark received moves a pending item to in use", async () => {
@@ -400,8 +406,7 @@ test("Mark received moves a pending item to in use", async () => {
   await flush();
   assert.deepEqual(calls.at(-1), [`/inventory/${pendingMac.id}`, "PUT", { delivery: "received", receivedDate: "2037-03-15" }]);
   assert.match(status.at(-1), /Marked received/);
-  assert.doesNotMatch(host.innerHTML, /data-inv-received/);
-  assert.match(host.innerHTML, /In use/);
+  assert.doesNotMatch(host.innerHTML, /data-inv-received|Pending/);
 });
 
 const dollarBox = {
@@ -410,20 +415,18 @@ const dollarBox = {
   status: "awaiting-delivery",
 };
 
-test("items paid in another currency are listed beside the totals, never counted as zero", async () => {
+test("items paid in another currency are listed beside the total, never counted as zero", async () => {
   const { view, host } = mount({ inventoryPages: [[laptop, pendingMac, dollarBox]] });
   await view.renderInventory();
-  assert.match(host.innerHTML, /2 awaiting delivery<\/strong> · paid €2,000\.00 \+ 3,899\.00 USD \(not converted to EUR\), not on balance until received/);
-  assert.match(host.innerHTML, /3 items · on balance: €1,813\.58/);
+  assert.match(host.innerHTML, /3 items · €3,813\.58 \+ 3,899\.00 USD \(not converted to EUR\)/);
   const pendingRow = host.innerHTML.slice(host.innerHTML.indexOf('data-inv="inv-usd"'));
   assert.match(pendingRow, /<span class="bk-inv-amount">3,899\.00 USD<\/span>/);
 });
 
-test("the on-balance total lists unconverted items the same way", async () => {
+test("the total lists unconverted items the same way", async () => {
   const { view, host } = mount({ inventoryPages: [[laptop, { ...dollarBox, status: "in-use", usage: "idle" }]] });
   await view.renderInventory();
-  assert.match(host.innerHTML, /2 items · on balance: €1,813\.58 \+ 3,899\.00 USD \(not converted to EUR\)/);
-  assert.doesNotMatch(host.innerHTML, /data-inv-pending/);
+  assert.match(host.innerHTML, /2 items · €1,813\.58 \+ 3,899\.00 USD \(not converted to EUR\)/);
 });
 
 test("an item with a recorded EUR value is added in EUR, and currencies are grouped", async () => {
@@ -435,7 +438,7 @@ test("an item with a recorded EUR value is added in EUR, and currencies are grou
   ]] });
   await view.renderInventory();
   // 1813.58 + 3600.00 in EUR, then the unconverted USD and GBP sums in list order.
-  assert.match(host.innerHTML, /4 items · on balance: €5,413\.58 \+ 3,899\.00 USD \+ 3,899\.00 GBP \(not converted to EUR\)/);
+  assert.match(host.innerHTML, /4 items · €5,413\.58 \+ 3,899\.00 USD \+ 3,899\.00 GBP \(not converted to EUR\)/);
   const converted = host.innerHTML.slice(host.innerHTML.indexOf('data-inv="inv-usd"'));
   assert.match(converted, /<span class="bk-inv-amount">€3,600\.00<\/span>/);
 });

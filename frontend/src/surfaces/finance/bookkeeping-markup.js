@@ -3,7 +3,7 @@ import "../../dakit/collection.js";
 // list: header with the month navigator and actions, one filter row, the
 // table with its detail pane. Files, the accountant package/VAT, tuition
 // and forwarded invoices are secondary views (?view=…) reached from the
-// ⋯ menu. Inventory is a separate surface at /invertory.
+// ⋯ menu. Inventory is a separate surface at /inventory.
 import { financeSectionHead, html } from "./shared.js";
 import { periodNavMarkup } from "../period-nav.js";
 

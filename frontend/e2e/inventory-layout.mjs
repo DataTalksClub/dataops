@@ -1,5 +1,5 @@
 // Run from the repository root: node frontend/e2e/inventory-layout.mjs
-// The real app shell (frontend/index.html booted by app.js) at /invertory
+// The real app shell (frontend/index.html booted by app.js) at /inventory
 // against a synthetic API (no live data): Playwright answers /api/**, so the
 // topbar, the drawer and the page render exactly as in production.
 // Asserts 360x800, 768x1024 and 1280x900 in light and dark: no horizontal
@@ -26,7 +26,7 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
     // The single-page app answers its own address with the shell document.
-    const file = url.pathname === "/invertory" ? path.join(root, "index.html") : path.resolve(root, `.${url.pathname}`);
+    const file = ["/inventory", "/invertory"].includes(url.pathname) ? path.join(root, "index.html") : path.resolve(root, `.${url.pathname}`);
     if (!file.startsWith(root + path.sep)) throw new Error("Invalid path");
     const type = file.endsWith(".js") ? "text/javascript"
       : file.endsWith(".css") ? "text/css"
@@ -126,7 +126,7 @@ function syntheticApi({ stock = items, failLoads = 0 } = {}) {
 
 const VIEWPORTS = [["360x800", { width: 360, height: 800 }], ["768x1024", { width: 768, height: 1024 }], ["1280x900", { width: 1280, height: 900 }]];
 
-async function openPage(context, answer, { theme, width, height }) {
+async function openPage(context, answer, { theme, width, height, route = "/inventory" }) {
   const page = await context.newPage();
   if (answer) await page.route("**/api/**", answer);
   await page.addInitScript(({ theme }) => {
@@ -136,10 +136,17 @@ async function openPage(context, answer, { theme, width, height }) {
     localStorage.setItem("dakit-theme", theme);
     // A new tab is captured, not opened: the test asserts where it goes.
     window.__opened = [];
+    // Every address the shell shows while booting: a cold open of Inventory
+    // must never pass through the Work Queue.
+    window.__urls = [location.pathname];
+    for (const method of ["pushState", "replaceState"]) {
+      const original = history[method].bind(history);
+      history[method] = (state, title, url) => { window.__urls.push(new URL(url ?? location.href, location.href).pathname); return original(state, title, url); };
+    }
     window.open = () => { const tab = { location: {} }; window.__opened.push(tab); return tab; };
   }, { theme });
   await page.setViewportSize({ width, height });
-  await page.goto(`${base(server)}/invertory`);
+  await page.goto(`${base(server)}${route}`);
   return page;
 }
 const base = (srv) => `http://127.0.0.1:${srv.address().port}`;
@@ -205,30 +212,33 @@ try {
       });
       assert.deepEqual(title, { text: "Inventory", topbar: "DataOps", visible: true, headings: 1 }, `${name}: title`);
 
-      // Item name leads each row, then the amount; pending rows come first.
+      // Item name leads each row, then the amount; newest first, no grouping.
       const rows = await page.$$eval(".bk-inv-row", (els) => els.map((el) => ({
         first: el.firstElementChild.firstElementChild.textContent.trim(),
         amount: el.querySelector(".bk-inv-amount").textContent.trim(),
         text: el.querySelector(".bk-inv-sub").textContent.replace(/\s+/g, " ").trim(),
       })));
       assert.match(rows[0].first, /Synthetic Notebook/);
-      assert.match(rows[0].text, /Awaiting delivery/);
+      assert.match(rows[0].text, /^Pending 2026-11-20/);
       assert.doesNotMatch(rows[0].text, /In use|Idle/);
-      assert.match(rows[0].text, /Paid 2026-11-20/);
-      assert.match(rows[3].text, /In use/);
-      assert.match(rows[3].text, /Bought 2026-03-19/);
+      assert.equal(rows[3].text.startsWith("2026-03-19"), true);
+      assert.doesNotMatch(rows[3].text, /In use|Pending/);
       assert.match(rows[4].text, /Returned · 2026-01-29/);
-      assert.match(rows[4].text, /Bought 2026-01-15/);
-      assert.match(rows[5].text, /Idle/);
+      assert.match(rows[5].text, /^Idle 2025-06-18/);
       assert.match(rows[6].text, /Disposed · 2026-09-01/);
       assert.equal(rows[0].amount, "€2,399.00");
-      // F2: the dollar item keeps its own currency beside the EUR totals.
+      // F2: the dollar item keeps its own currency beside the EUR total.
       assert.equal(rows[2].amount, "3,899.00 USD");
-      const pending = await page.$eval("[data-inv-pending]", (el) => el.textContent.replace(/\s+/g, " ").trim());
-      assert.equal(pending, "3 awaiting delivery · paid €6,398.00 + 3,899.00 USD (not converted to EUR), not on balance until received");
-      // In use: 129.99 + 219.00 + the 60.00 of the shared payment.
+      // Pending is a mark on the row only: no banner, counter or grouping,
+      // no filler intro.
+      assert.equal(await page.$$eval("[data-inv-pending], .bk-inv-pending, .finance-section-head__hint", (els) => els.length), 0);
+      assert.equal(await page.$$eval("[data-inv-chip]", (els) => els.length), 3);
+      assert.doesNotMatch(await page.$eval(".inventory-surface", (el) => el.innerText), /[Aa]waiting delivery|on balance/);
+      // One total: in use, idle and paid pending (2,399 + 3,999 + 129.99 +
+      // 219 + the 60 of the shared payment), without returned or disposed;
+      // the dollar item beside it.
       assert.equal(await page.$eval("[data-inv-total]", (el) => el.textContent.replace(/\s+/g, " ").trim()),
-        "10 items · on balance: €408.99");
+        "8 items · €6,806.99 + 3,899.00 USD (not converted to EUR)");
       assert.equal(await page.$$eval("table", (els) => els.length), 0);
       // One primary action.
       assert.equal(await page.$$eval(".dk-button--primary", (els) => els.filter((el) => el.offsetParent).length), 1);
@@ -240,13 +250,13 @@ try {
         return text && box.width > 0 && box.height > 0 && parseFloat(getComputedStyle(el).fontSize) < 13;
       }).map((el) => `${el.tagName}.${el.className} ${getComputedStyle(el).fontSize}`));
       assert.deepEqual(tiny, [], `${name}: text below 13px`);
-      for (const [selector, minimum] of [[".bk-inv-date, .bk-inv-vendor, .bk-inv-link, .bk-inv-more > summary, .bk-inv-disposal", 14], [".bk-inv-chip, .bk-inv-image-caption", 13]]) {
+      for (const [selector, minimum] of [[".bk-inv-date, .bk-inv-link, .bk-inv-more > summary, .bk-inv-disposal", 14], [".bk-inv-chip, .bk-inv-image-caption", 13]]) {
         const sizes = await fontSizes(page, selector);
         assert.ok(sizes.length > 0 && sizes.every((size) => size >= minimum), `${name}: ${selector} sizes ${[...new Set(sizes)]}`);
       }
       if (phone) {
-        const targets = await page.$$eval(".bk-inv-more > summary, .bk-inv-receive button, .bk-inv-link, [data-inventory-add]",
-          (els) => els.filter((el) => el.getBoundingClientRect().height < 44).map((el) => `${el.tagName}.${el.className} ${el.getBoundingClientRect().height}`));
+        const targets = await page.$$eval(".bk-inv-more > summary, .bk-inv-receive, .bk-inv-payment, .bk-inv-link, [data-inventory-add]",
+          (els) => els.filter((el) => el.offsetParent && el.getBoundingClientRect().height < 44).map((el) => `${el.tagName}.${el.className} ${el.getBoundingClientRect().height}`));
         assert.deepEqual(targets, [], `${name}: touch targets are at least 44px`);
       }
       // F3: nothing that removes a record is reachable from the row itself.
@@ -254,10 +264,24 @@ try {
       // F6: no year filter is rendered or handled.
       assert.equal(await page.$$eval("[data-inv-year]", (els) => els.length), 0);
 
-      // Short invoice actions: "Invoice" (+ number) and "Payment", never the
-      // item name or the bank description.
+      // Short invoice action on the face: "Invoice" (+ number), never the
+      // item name or the bank description; the shared payment is in Details.
       const links = await page.$$eval(".bk-inv-link", (els) => els.map((el) => el.textContent.replace(/\s+/g, " ").trim()));
-      assert.ok(links.every((text) => /^(Invoice( SYN-2023-00\d)?|Payment)$/.test(text)), `${name}: link labels ${links}`);
+      assert.ok(links.every((text) => /^Invoice( SYN-2023-00\d)?$/.test(text)), `${name}: link labels ${links}`);
+      assert.equal(await page.$$eval('.bk-inv-row > :not(details) .bk-inv-payment, [data-inv="s-a"] > .bk-inv-links [data-inv-source]', (els) => els.length), 0);
+      // Resting rows are two lines: the name and amount, then the metadata
+      // with the invoice link and Details on the same line.
+      const lines = await page.$$eval('[data-inv="i1"], [data-inv="i4"], [data-inv="s-b"]', (rows) => rows.map((row) => {
+        const rect = (selector) => row.querySelector(selector).getBoundingClientRect();
+        const top = (selector) => rect(selector).top + rect(selector).height / 2;
+        // Centres, since the 44px targets are taller than the text beside them.
+        return { spread: Math.max(top(".bk-inv-sub"), top(".bk-inv-links"), top(".bk-inv-more > summary")) - Math.min(top(".bk-inv-sub"), top(".bk-inv-links"), top(".bk-inv-more > summary")),
+          height: row.getBoundingClientRect().height, lineTwoAfterName: rect(".bk-inv-sub").top >= row.querySelector(".bk-who__name").getBoundingClientRect().bottom - 1 };
+      }));
+      for (const line of lines) {
+        assert.ok(line.spread < 8 && line.lineTwoAfterName, `${name}: second line is one line ${JSON.stringify(line)}`);
+        if (phone) assert.ok(line.height <= 100, `${name}: resting row is compact ${JSON.stringify(line)}`);
+      }
       for (const [index, key] of ["a", "b", "c"].entries())
         assert.equal(await page.$eval(`[data-inv="s-${key}"] [data-inv-document]`, (el) => el.textContent.replace(/\s+/g, " ").trim()), `Invoice SYN-2023-00${index + 1}`);
       assert.equal(await page.$('[data-inv="i3"] [data-inv-document]'), null);
@@ -281,7 +305,8 @@ try {
       assert.equal(await page.evaluate(() => window.__opened.length), 3);
       assert.equal(api.calls.filter((call) => call.p.startsWith("/api/bookkeeping/transactions")).length, 0);
       // The shared payment and its full evidence open separately.
-      await page.click('[data-inv="s-b"] [data-inv-source]');
+      await page.click('[data-inv="s-b"] summary');
+      await page.click('[data-inv="s-b"] .bk-inv-payment');
       await page.waitForSelector("[data-inventory-transaction-dialog][open]");
       assert.ok(api.calls.some((call) => call.p === "/api/bookkeeping/transactions/tx-shared"));
       await shot(page, `${name}-payment-dialog`);
@@ -400,20 +425,41 @@ try {
       await page.click("[data-add-close]");
       await page.waitForSelector("[data-inventory-add-dialog]:not([open])", { state: "attached" });
       const addedRow = await page.$eval('[data-inv="added-1"]', (el) => el.querySelector(".bk-inv-sub").textContent.replace(/\s+/g, " ").trim());
-      assert.match(addedRow, /In use/);
-      assert.match(addedRow, /Bought 2026-10-30/);
+      assert.equal(addedRow, "2026-10-30 Example Home");
 
-      // Mark received: item leaves the pending list and becomes in use.
+      // Mark received lives inside Details: the item stops being Pending
+      // and the one total does not change, it was already counted.
+      assert.equal(await page.$('[data-inv="i1"] > :not(details) [data-inv-received]'), null);
+      const totalBefore = await page.$eval("[data-inv-total]", (el) => el.textContent.replace(/\s+/g, " ").trim());
+      assert.equal(totalBefore, "9 items · €6,842.39 + 3,899.00 USD (not converted to EUR)");
+      await page.click('[data-inv="i1"] summary');
       await page.click('[data-inv="i1"] [data-inv-received]');
       await page.waitForFunction(() => !document.querySelector('[data-inv="i1"] [data-inv-received]'));
       const received = api.calls.at(-1);
       assert.deepEqual([received.p, received.method, received.body.delivery], ["/api/bookkeeping/inventory/i1", "PUT", "received"]);
       assert.match(received.body.receivedDate, /^\d{4}-\d{2}-\d{2}$/);
-      assert.match(await page.$eval("[data-inv-pending]", (el) => el.textContent), /2 awaiting delivery/);
-      // 408.99 on balance + the 35.40 lamp just added + the 2,399.00 notebook that just arrived.
-      assert.match(await page.$eval("[data-inv-total]", (el) => el.textContent), /on balance: €2,843\.39/);
+      assert.equal(await page.$$eval("[data-inv-chip]", (els) => els.length), 2);
+      assert.equal(await page.$eval("[data-inv-total]", (el) => el.textContent.replace(/\s+/g, " ").trim()), totalBefore);
+      assert.deepEqual(await page.evaluate(() => [...new Set(window.__urls)]), ["/inventory"], `${name}: only Inventory was ever shown`);
       await page.close();
     }
+  }
+
+  // Cold open of the canonical address and of the bookmarked misspelling:
+  // both land on Inventory, never through the Work Queue, and the address
+  // bar settles on /inventory.
+  for (const route of ["/inventory", "/invertory"]) {
+    const api = syntheticApi();
+    const page = await openPage(context, api.answer, { theme: "light", width: 360, height: 800, route });
+    await page.waitForSelector(".bk-inv-row");
+    assert.equal(await page.evaluate(() => location.pathname), "/inventory", `${route}: settles on /inventory`);
+    assert.deepEqual(await page.evaluate(() => [...new Set(window.__urls)]), route === "/inventory" ? ["/inventory"] : ["/invertory", "/inventory"], `${route}: urls`);
+    assert.equal(await page.$eval("h1", (el) => el.textContent.trim()), "Inventory");
+    assert.equal(await page.$eval("#inventory-nav-button", (el) => el.getAttribute("href")), "/inventory");
+    assert.equal(await page.$eval("#inventory-nav-button", (el) => el.classList.contains("is-active") || el.getAttribute("aria-current") === "page"), true, `${route}: nav marks Inventory`);
+    assert.equal(api.calls.some((call) => /\/api\/(tasks|cards)/.test(call.p) && call.method === "GET" && !/telemetry/.test(call.p)), false, `${route}: no Work Queue load`);
+    await shot(page, `cold-open${route.replace("/", "-")}`);
+    await page.close();
   }
 
   // F1: a failed load is the list's own state, with a Retry that recovers.

@@ -94,7 +94,7 @@ export function createBookkeepingSurface(context) {
     let filters = initialRoute.filters;
     let selectedId = initialRoute.tx || "";
     // Secondary views (files, package/VAT, invoices, tuition) ride ?view= on
-    // the ledger path; inventory is a separate surface at /invertory.
+    // the ledger path; inventory is a separate surface at /inventory.
     let view = initialRoute.view;
     // The invoice draft open for review while ?view=invoices. It travels in
     // the URL next to the list context so Back returns to the same list.

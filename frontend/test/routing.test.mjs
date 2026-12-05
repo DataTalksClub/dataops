@@ -55,6 +55,7 @@ describe("canonical workspace routing", () => {
       "/recurring",
       "/finance",
       "/bookkeeping",
+      "/inventory",
       "/invertory",
       "/sponsors",
       "/sponsors/pipeline",
@@ -112,11 +113,21 @@ describe("canonical workspace routing", () => {
     assert.equal(route.normalized, false);
   });
 
-  test("the inventory page answers on its own /invertory address", () => {
-    const route = parseWorkspaceLocation("/invertory", browserLocation("/invertory"));
+  test("the inventory page answers on its own /inventory address", () => {
+    const route = parseWorkspaceLocation("/inventory", browserLocation("/inventory"));
     assert.equal(route.view, "inventory");
-    assert.equal(route.canonicalUrl, "/invertory");
+    assert.equal(route.path, "/inventory");
+    assert.equal(route.canonicalUrl, "/inventory");
     assert.equal(route.normalized, false);
+  });
+
+  test("the bookmarked /invertory spelling lands on Inventory at /inventory", () => {
+    const route = parseWorkspaceLocation("/invertory", browserLocation("/invertory"));
+    assert.equal(route.invalid, undefined);
+    assert.equal(route.view, "inventory");
+    assert.equal(route.path, "/inventory");
+    assert.equal(route.canonicalUrl, "/inventory");
+    assert.equal(route.normalized, true);
   });
 
   test("gives every Sponsors tab and record its own path", () => {

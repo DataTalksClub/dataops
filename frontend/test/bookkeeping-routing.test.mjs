@@ -281,7 +281,7 @@ function routerHarness({ pathname = "/bookkeeping", isLive } = {}) {
 }
 
 test("Back to another workspace is the shell's: the surface neither restores nor rewrites it", () => {
-  const harness = routerHarness({ pathname: "/invertory" });
+  const harness = routerHarness({ pathname: "/inventory" });
   try {
     harness.locationRef.search = "?month=2026-11";
     harness.popstate();

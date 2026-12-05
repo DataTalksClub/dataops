@@ -1,4 +1,4 @@
-// Inventory surface: the company's physical property at /invertory, fully
+// Inventory surface: the company's physical property at /inventory, fully
 // separate from the bookkeeping ledger surface. Items derive from bookkeeping
 // invoices (2022+), each row keeps its provenance link, and the record dialog
 // fetches the original invoice transaction directly instead of reaching into
@@ -23,7 +23,6 @@ export function inventorySurfaceMarkup() {
       <div class="dk-page-header__main"><h1 class="dk-page-header__title">Inventory</h1></div>
       <button type="button" class="dk-button dk-button--primary" data-inventory-add>Add</button>
     </header>
-    <p class="finance-section-head__hint">Physical purchases from invoices. Add records one by hand.</p>
     <p data-inventory-status class="dk-toast bk-status" role="status"></p>
     <div class="bookkeeping-inventory" data-inventory aria-live="polite">Loading inventory…</div>
     <!-- At the surface root: a dialog inside a hidden ancestor cannot be shown. -->

@@ -81,18 +81,18 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   const exitsOf = (item) => (Array.isArray(item.disposals) ? item.disposals : []);
   const imagesOf = (item) => (Array.isArray(item.images) ? item.images : []);
 
-  // The state chip says what the item is right now. A paid item that has not
-  // arrived is "Awaiting delivery", never "in use". Usage (active/idle) only
-  // applies to items that are here. Both exits leave the balance, so they
-  // share one tint.
+  // The state says what the item is right now. In use is the resting state
+  // and says nothing; only the exceptions are marked. A paid item that has
+  // not arrived is "Pending", never "in use". Both exits leave the balance, so
+  // they share one tint.
   function chipMarkup(item) {
     if (item.status === "awaiting-delivery")
-      return html`<span class="dk-badge dk-badge--warning bk-inv-chip" data-inv-chip="awaiting-delivery">Awaiting delivery</span>`;
+      return html`<span class="dk-badge dk-badge--warning bk-inv-chip" data-inv-chip="awaiting-delivery">Pending</span>`;
     if (item.status === "disposed")
       return html`<span class="dk-badge dk-badge--danger bk-inv-chip">Disposed${item.disposedDate ? html` · ${escapeHtml(item.disposedDate)}` : ""}</span>`;
     if (item.status === "returned")
       return html`<span class="dk-badge dk-badge--danger bk-inv-chip">Returned${item.returnedDate ? html` · ${escapeHtml(item.returnedDate)}` : ""}</span>`;
-    return html`<span class="dk-badge dk-badge--success bk-inv-chip">${(item.usage || "active") === "idle" ? "Idle" : "In use"}</span>`;
+    return (item.usage || "active") === "idle" ? html`<span class="bk-inv-state">Idle</span>` : "";
   }
 
   const exitNoun = (record) => EXIT_NOUNS[record.kind] || String(record.kind);
@@ -106,6 +106,16 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   // Everything that edits an item sits behind one Details disclosure so the
   // row itself reads: name, amount, state, date, invoice. The picture and
   // exit forms open right under the buttons that open them.
+  const receiveMarkup = (item) => (item.status === "awaiting-delivery"
+    ? html`<button type="button" class="dk-button dk-button--secondary bk-inv-receive" data-inv-received="${escapeHtml(item.id)}"
+        aria-label="Mark ${escapeHtml(item.name)} received">Mark received</button>` : "");
+  // The shared payment (every invoice and audit document) is one quiet button
+  // inside Details; the face carries only the item's own invoice.
+  const paymentMarkup = (item) => (item.source?.documentId
+    ? html`<button type="button" class="dk-button dk-button--secondary bk-inv-payment" data-inv-source="${escapeHtml(item.source.transactionId)}"
+        title="Open the payment from ${escapeHtml(item.source.date || item.acquisitionDate || "")} with all its invoices and evidence"
+        aria-label="Open the payment for ${escapeHtml(item.name)}">Payment</button>` : "");
+
   function detailsMarkup(item) {
     const here = item.status === "in-use";
     const open = openDetails.has(item.id) || exitForm?.itemId === item.id || imageForm?.itemId === item.id
@@ -130,6 +140,8 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         </label>
       </div>
       <div class="bk-inv-actions">
+        ${receiveMarkup(item)}
+        ${paymentMarkup(item)}
         <button type="button" class="dk-button dk-button--secondary bk-inv-picture" data-inv-image-add="${escapeHtml(item.id)}"
           title="Attach a picture of ${escapeHtml(item.name)} (a photo or a shop product image)"
           aria-label="Add a picture of ${escapeHtml(item.name)}">Add picture…</button>
@@ -243,9 +255,8 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   // The invoice action stays short: "Invoice" plus the invoice number when
   // known, never the item name or the bank's payment description. An item on
   // its own allocation row opens that row's PDF; the payment it shares with
-  // other items (every invoice and audit document) is a separate quiet link.
-  // Items without an allocated document open the payment, which lists their
-  // invoice.
+  // other items lives in Details. Items without an allocated document open
+  // the payment, which lists their invoice.
   function sourceMarkup(item) {
     const source = item.source;
     if (!source) return "";
@@ -260,8 +271,6 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         <button type="button" class="bk-inv-link" data-inv-document="${escapeHtml(source.documentId)}"
           title="Open the invoice PDF${source.invoiceNumber ? ` ${escapeHtml(source.invoiceNumber)}` : ""}"
           aria-label="Open the invoice for ${escapeHtml(item.name)}">Invoice${number}</button>
-        <button type="button" class="bk-inv-link bk-inv-link--quiet" data-inv-source="${escapeHtml(source.transactionId)}"
-          title="${paymentTitle}" aria-label="Open the payment for ${escapeHtml(item.name)}">Payment</button>
       </div>`;
   }
 
@@ -271,7 +280,7 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     const source = item.source;
     // Every date says what it dates: the payment while the item is on its
     // way, the purchase once it is a record.
-    const date = item.acquisitionDate ? `${awaiting ? "Paid" : "Bought"} ${escapeHtml(item.acquisitionDate)}` : "";
+    const date = item.acquisitionDate ? escapeHtml(item.acquisitionDate) : "";
     return html`<li class="bk-inv-row${exited ? " is-disposed" : ""}${awaiting ? " is-awaiting" : ""}${source ? " is-openable" : ""}" data-inv="${escapeHtml(item.id)}">
       <div class="bk-inv-head">
         <span class="bk-who__name">${escapeHtml(item.name)}</span>
@@ -279,12 +288,10 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       </div>
       <div class="bk-inv-sub">
         ${chipMarkup(item)}
-        ${date ? html`<span class="bk-inv-date">${date}</span>` : ""}
+        ${date ? html`<span class="bk-inv-date"${awaiting ? ` title="Paid ${date}"` : ""}>${date}</span>` : ""}
         ${item.vendor ? html`<span class="bk-inv-vendor">${escapeHtml(item.vendor)}</span>` : ""}
       </div>
       ${sourceMarkup(item)}
-      ${awaiting ? html`<div class="bk-inv-receive"><button type="button" class="dk-button dk-button--secondary" data-inv-received="${escapeHtml(item.id)}"
-          aria-label="Mark ${escapeHtml(item.name)} received">Mark received</button></div>` : ""}
       ${exitsMarkup(item)}
       ${imagesMarkup(item)}
       ${detailsMarkup(item)}
@@ -305,10 +312,6 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
       return;
     }
     const list = sorted();
-    // On balance is the in-use total; items still awaiting delivery are paid
-    // for but not here, so they are reported on their own line instead.
-    const onBalance = list.filter((item) => item.status === "in-use");
-    const pending = list.filter((item) => item.status === "awaiting-delivery");
     if (!list.length) {
       host.innerHTML = html`<div class="dk-empty dk-empty--compact">
           <p class="dk-empty__title">No inventory yet</p>
@@ -316,15 +319,13 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         </div>`;
       return;
     }
-    // Pending deliveries first, then everything else newest first.
-    const ordered = [...pending, ...list.filter((item) => item.status !== "awaiting-delivery")];
+    // The one total is everything paid for and still owned: in use, idle and
+    // paid-but-pending. Returned and disposed items have left.
+    const owned = list.filter((item) => item.status === "in-use" || item.status === "awaiting-delivery");
     host.innerHTML = html`<p class="bk-inv-total" data-inv-total aria-live="polite">
-        ${list.length} ${list.length === 1 ? "item" : "items"} · on balance: ${totalText(sumItems(onBalance))}
+        ${owned.length} ${owned.length === 1 ? "item" : "items"} · ${totalText(sumItems(owned))}
       </p>
-      ${pending.length ? html`<p class="bk-inv-pending" data-inv-pending>
-        <strong>${pending.length} awaiting delivery</strong> · paid ${totalText(sumItems(pending))}, not on balance until received
-      </p>` : ""}
-      <ul class="bk-inv-list">${ordered.map((item) => rowMarkup(item)).join("")}</ul>`;
+      <ul class="bk-inv-list">${list.map((item) => rowMarkup(item)).join("")}</ul>`;
   }
 
   // A re-render replaces the control that was clicked; send focus where the

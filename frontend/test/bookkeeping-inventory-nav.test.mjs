@@ -12,10 +12,10 @@ function shell() {
   return bookkeepingSurfaceMarkup();
 }
 
-test("Inventory is its own top-level nav entry addressed at /invertory", () => {
+test("Inventory is its own top-level nav entry addressed at /inventory", () => {
   const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const item = index.match(/<a[^>]*id="inventory-nav-button"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? "";
-  assert.match(item, /href="\/invertory"/);
+  assert.match(item, /href="\/inventory"/);
   assert.match(item, /data-workspace-view="inventory"/);
   assert.doesNotMatch(item, /data-workspace-view="bookkeeping"/);
   assert.doesNotMatch(item, /data-bookkeeping-view/);
@@ -24,9 +24,13 @@ test("Inventory is its own top-level nav entry addressed at /invertory", () => {
   assert.match(item, />Inventory<\/span>/);
 });
 
-test("/invertory resolves to its own inventory view, not a bookkeeping sub-view", () => {
-  assert.equal(WORKSPACE_ROUTE_DEFINITIONS["/invertory"].view, "inventory");
-  assert.equal(WORKSPACE_PATH_BY_VIEW.inventory, "/invertory");
+test("/invertory aliases to the canonical /inventory route", () => {
+  assert.equal(WORKSPACE_ROUTE_DEFINITIONS["/invertory"].canonicalPath, "/inventory");
+});
+
+test("/inventory resolves to its own inventory view, not a bookkeeping sub-view", () => {
+  assert.equal(WORKSPACE_ROUTE_DEFINITIONS["/inventory"].view, "inventory");
+  assert.equal(WORKSPACE_PATH_BY_VIEW.inventory, "/inventory");
 });
 
 test("the bookkeeping surface has no in-page view tabs: the sidebar navigates", () => {

@@ -344,7 +344,7 @@ function createBindingDom() {
   dom.workspaceNavButtons[0].dataset.workspaceTarget = "tasks";
   const inventoryNav = element("inventory-nav", "button");
   inventoryNav.dataset.workspaceView = "inventory";
-  inventoryNav.setAttribute("href", "/invertory");
+  inventoryNav.setAttribute("href", "/inventory");
   dom.workspaceNavButtons.push(inventoryNav);
   dom.tasksNavSectionButtons = [element("cards-nav", "button")];
   dom.tasksNavSectionButtons[0].dataset.tasksSection = "cards";
@@ -627,7 +627,7 @@ describe("runtime and shell production behavior", () => {
     assert.equal(calls.some(([name, path]) => name === "navigate" && path === "/tasks/cards"), true);
 
     // Inventory is its own workspace view: the click asks for it, and the
-    // canonical address for that view is /invertory.
+    // canonical address for that view is /inventory.
     await dom.workspaceNavButtons[1].click();
     assert.equal(calls.some(([name, view]) => name === "workspace" && view === "inventory"), true);
     assert.equal(calls.some(([name, view]) => name === "workspace" && view === "bookkeeping"), false);
