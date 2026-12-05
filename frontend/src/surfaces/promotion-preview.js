@@ -617,11 +617,31 @@ function gmailIcon(documentRef, kind) {
 const SUBJECT_PREFIX = /^(Email|Newsletter|Issue|Teaser|Article block|Broadcast)[^:]*:\s*/i;
 
 /** The Gmail reading view of an email. `textNode` replaces the message body. */
-export function renderMail(documentRef, unit, body, { textNode = null } = {}) {
-  const person = personFor(unit);
+export function renderMail(documentRef, unit, body, { textNode = null, envelope = null } = {}) {
   const { subject, rest } = splitMailSubject(body);
   const post = el(documentRef, "div", "promo-post promo-mail");
   post.setAttribute("aria-label", "Email");
+
+  const from = el(documentRef, "div", "promo-mail__from");
+  const who = el(documentRef, "div", "promo-mail__who");
+  const line = el(documentRef, "div");
+  line.append(el(documentRef, "b", "", envelope ? envelope.from : personFor(unit).name));
+  const content = el(documentRef, "div", "promo-mail__body");
+  content.append(textNode || postText(documentRef, rest));
+
+  if (envelope) {
+    // The outbox already heads the pane with the exact subject. Its delivery
+    // envelope replaces the sample audience and decorative Gmail controls.
+    post.classList.add("promo-mail--outbox");
+    line.setAttribute("aria-label", `From ${envelope.from}`);
+    who.append(line);
+    for (const [role, address] of envelope.routes) {
+      who.append(el(documentRef, "div", "promo-mail__to", `${role}: ${address}`));
+    }
+    from.append(who);
+    post.append(from, content);
+    return post;
+  }
 
   const subjectRow = el(documentRef, "div", "promo-mail__subject");
   const chip = el(documentRef, "span", "promo-mail__chip", "Inbox");
@@ -633,10 +653,6 @@ export function renderMail(documentRef, unit, body, { textNode = null } = {}) {
     gmailIcon(documentRef, "print"),
   );
 
-  const from = el(documentRef, "div", "promo-mail__from");
-  const who = el(documentRef, "div", "promo-mail__who");
-  const line = el(documentRef, "div");
-  line.append(el(documentRef, "b", "", person.name));
   const target = unitTarget(unit);
   const to = !target ? "to me ▾" : target.missing ? `to: ${target.text}` : `to ${target.text} ▾`;
   who.append(line, el(documentRef, "div", `promo-mail__to${target?.missing ? " is-missing" : ""}`, to));
@@ -644,9 +660,6 @@ export function renderMail(documentRef, unit, body, { textNode = null } = {}) {
   const when = [xDate(unit?.plannedDate), unit?.plannedTime || "09:00"].filter(Boolean).join(", ");
   meta.append(el(documentRef, "span", "promo-mail__when", when), gmailIcon(documentRef, "star"), gmailIcon(documentRef, "reply"), gmailIcon(documentRef, "more"));
   from.append(avatarFor(documentRef, unit), who, meta);
-
-  const content = el(documentRef, "div", "promo-mail__body");
-  content.append(textNode || postText(documentRef, rest));
 
   const actions = el(documentRef, "div", "promo-mail__actions");
   for (const [icon, label] of [["reply", "Reply"], ["fwd", "Forward"]]) {

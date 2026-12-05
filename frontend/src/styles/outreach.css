@@ -2,7 +2,7 @@
    (/sales-campaigns). dakit components and --dk-* tokens only; the local
    classes are eq- (queue) and sc- (campaigns). */
 
-/* ── Email queue ─────────────────────────────────────────────────────────── */
+/* â”€â”€ Email queue â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 /* The split takes the whole canvas, as the Content queue's does. */
 body[data-workspace-view="email-queue"] .document-list {
   width: 100%;
@@ -77,12 +77,13 @@ body[data-workspace-view="email-queue"] .document-list {
   gap: var(--dk-gap-block);
 }
 
-.eq-recipients {
-  display: grid;
-  gap: var(--dk-space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.eq-metadata summary {
+  width: fit-content;
+  min-height: var(--dk-size-touch);
+  align-content: center;
+  font-size: var(--dk-text-sm);
+  color: var(--dk-text-link);
+  cursor: pointer;
 }
 
 .eq-tags,
@@ -103,31 +104,32 @@ body[data-workspace-view="email-queue"] .document-list {
   color: var(--dk-text-link);
 }
 
-/* The message. The HTML version is sandboxed and always light: email is
-   written for a light page whatever theme the portal is in. */
-.eq-bodytabs {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+/* The Content queue's Gmail reading view, without its simulated inbox
+   controls. The iframe keeps author markup isolated from the portal. */
+.eq-body .promo-mail--outbox {
+  padding: var(--dk-pad-panel);
+  border-radius: var(--dk-radius-md);
+}
+
+.promo-mail--outbox .promo-mail__from {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.promo-mail--outbox .promo-mail__body {
+  padding: var(--dk-space-3) 0 0;
 }
 
 .eq-frame {
+  display: block;
   width: 100%;
-  min-height: 360px;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-surface);
-  color-scheme: light;
+  height: clamp(16rem, 42dvh, 30rem);
+  border: 0;
+  color-scheme: inherit;
 }
 
-.eq-text {
-  margin: 0;
-  padding: var(--dk-space-4);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  background: var(--dk-bg-muted);
-  border-radius: var(--dk-radius-md);
-  color: var(--dk-text-primary);
-  font-family: var(--dk-font-mono);
-  font-size: var(--dk-text-sm);
+.eq-foot .promo-desk__bar {
+  padding-left: 0;
 }
 
 /* The action bar. The primary action comes first and the explanation, when
@@ -199,17 +201,30 @@ body[data-workspace-view="email-queue"] .document-list {
     padding-bottom: calc(var(--dk-space-2) + env(safe-area-inset-bottom, 0px));
   }
 
-  /* The primary action gets its own full-width row; the quiet ones share the next. */
-  .eq-foot:not([data-form]) .dk-button--primary {
-    flex: 1 1 100%;
+  .eq-detail > .dk-split__head {
+    flex-wrap: nowrap;
+    gap: var(--dk-space-1);
+    padding: var(--dk-space-1) 0;
+    background: transparent;
+  }
+
+  .eq-detail .dk-split__back {
+    flex: none;
+    width: var(--dk-size-touch);
+    justify-content: center;
+  }
+
+  .eq-foot:not(.eq-foot--batch) {
+    gap: var(--dk-space-2);
+    padding-inline: var(--dk-space-2);
   }
 
   .eq-foot .dk-button {
     flex: 1 1 auto;
   }
 
-  .eq-frame {
-    min-height: 300px;
+  .eq-foot--batch .dk-button--primary {
+    flex: 1 1 100%;
   }
 
   /* The tag and the search share one row, so the filters take two, not three. */
@@ -235,7 +250,7 @@ body[data-workspace-view="email-queue"] .document-list {
 }
 
 
-/* ── Sales campaigns ─────────────────────────────────────────────────────── */
+/* â”€â”€ Sales campaigns â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
 body[data-workspace-view="sales-campaigns"] .document-list {
   width: 100%;
   max-width: var(--dk-size-content-max);

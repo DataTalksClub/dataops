@@ -229,7 +229,7 @@ function install() {
     if (p === "/api/email-queue/approve-batch" && method === "POST") {
       const approved = [];
       const failed = [];
-      const now = new Date().toISOString();
+      const now = `${TODAY}T10:00:00Z`;
       for (const entry of body.items) {
         const item = world.items.find((i) => i.id === entry.id);
         const refusal = item ? approveOne(world, item, entry.revision, entry.reviewToken) : { code: "not_found", message: "No such email." };
@@ -259,7 +259,7 @@ function install() {
         return fail(409, { error: { code: "not_retryable", message: `an item in ${item.status} cannot be retried` }, item });
       }
       if (body.revision !== item.revision) return fail(409, { error: { code: "revision_conflict", message: "The item was edited; review the current revision" }, item });
-      const now = new Date().toISOString();
+      const now = `${TODAY}T10:00:00Z`;
       Object.assign(item, { updatedAt: now, version: item.version + 1 });
       if (action === "approve" || action === "release" || action === "retry") {
         schedule(world, item, now);
@@ -385,7 +385,7 @@ const reviewsOf = (page, id) => page.evaluate((itemId) => window.__calls.filter(
 // The exact copy is on screen, so Approve is open.
 const approveReady = (page) => page.waitForFunction(() => document.querySelector('.eq-foot [data-action="approve"]') && !document.querySelector('.eq-foot [data-action="approve"]').disabled);
 // The envelope, term by term: "Revision": "r3", "To": "…", as a person reads it down the page.
-const envelopeFacts = (page) => page.$$eval(".eq-envelope dt", (els) => Object.fromEntries(els.map((dt) => [dt.textContent, window.__spaced(dt.nextElementSibling)])));
+const envelopeFacts = (page) => page.$$eval(".eq-metadata dt", (els) => Object.fromEntries(els.map((dt) => [dt.textContent, window.__spaced(dt.nextElementSibling)])));
 const reset = async (page, start) => {
   await page.evaluate(install);
   await page.evaluate((s) => window.__mount("email-queue", s), start);
@@ -437,8 +437,8 @@ try {
   // back until the exact copy has loaded with it.
   await click(page, '[data-item-id="e1"] .eq-row__body');
   assert.equal(await page.evaluate(() => location.search), "?item=e1");
-  const envelope = await text(page, ".eq-envelope");
-  for (const part of ["Revision r3", "From Alexey Grigorev <alexey@example.test>", "To Ada Lovelace <ada@example.test> Bo Jackson <bo@example.test>", "Cc copy@example.test", "Bcc archive@example.test", "Subject Sponsorship offer for the ML Zoomcamp cohort", "Basis Custom email Written for this recipient, so it needs your approval.", "Status Needs approval", "Goes out on the next open day, 2026-12-04 (3 of 10 slots left)"]) {
+  const envelope = await text(page, ".eq-detail");
+  for (const part of ["Revision r3", "Alexey Grigorev <alexey@example.test>", "To: Ada Lovelace <ada@example.test>, Bo Jackson <bo@example.test>", "Cc: copy@example.test", "Bcc: archive@example.test", "Basis Custom email", "Status Needs approval", "Goes out on the next open day, 2026-12-04 (3 of 10 slots left)"]) {
     assert.ok(envelope.includes(part), `envelope shows ${part}`);
   }
   assert.equal(await page.$eval('.eq-foot [data-action="approve"]', (el) => el.disabled), false);
@@ -446,12 +446,18 @@ try {
   assert.deepEqual(await page.$$eval(".eq-foot .dk-button", (els) => els.map((e) => window.__spaced(e))), ["Approve revision 3", "Request changes", "Reject"]);
   // Opening it presented the exact copy, and took the token that lets this account approve it.
   assert.equal(await reviewsOf(page, "e1"), 1);
+  assert.equal(await count(page, ".promo-mail .eq-frame"), 1);
+  assert.equal(await count(page, "[data-body-tab], .promo-mail__actions, .promo-mail__chip"), 0);
   assert.equal(await page.$eval(".eq-frame", (el) => el.getAttribute("sandbox")), "");
-  assert.match(await page.$eval(".eq-frame", (el) => el.srcdoc), /HTML version of a synthetic message/);
-  await click(page, '[data-body-tab="text"]');
-  assert.match(await text(page, ".eq-text"), /plain-text version of e1/);
-  await click(page, '[data-body-tab="html"]');
+  assert.match(await page.frameLocator(".eq-frame").locator("body").innerText(), /HTML version of a synthetic message/);
   await shot(page, "queue-desktop-review");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await shot(page, "queue-desktop-dark-review");
+  await page.setViewportSize({ width: 768, height: 900 });
+  await shot(page, "queue-tablet-dark-review");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await shot(page, "queue-tablet-light-review");
+  await page.setViewportSize(desktop);
 
   // Approve sends the revision that was reviewed with its token, then moves on
   // to the next email waiting.
@@ -497,7 +503,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.eq-foot [data-action="approve"]')?.textContent === "Approve revision 4");
   await page.waitForFunction(() => !document.querySelector('.eq-foot [data-action="approve"]').disabled);
   assert.equal(await text(page, ".eq-detail .eq-title"), "Sponsorship offer for the ML Zoomcamp cohort (edited)");
-  assert.match(await text(page, ".eq-envelope"), /Revision r4/);
+  assert.match(await text(page, ".eq-metadata"), /Revision r4/);
   // The second look goes with the new copy's token.
   await click(page, '.eq-foot [data-action="approve"]');
   assert.deepEqual(await lastCall(page), { path: "/api/email-queue/items/e1/approve", method: "POST", body: { revision: 4, reviewToken: "tok-e1-4" } });
@@ -577,13 +583,13 @@ try {
   assert.deepEqual(await page.$$eval(".eq-row:has(.dk-chip)", (rows) => rows.map((r) => r.dataset.itemId)), ["e5"]);
   assert.equal(await text(page, ".eq-row .dk-chip"), "Custom");
   await go(page, ["/email-queue", { item: "e3", status: "scheduled" }]);
-  const scheduled = await text(page, ".eq-envelope");
-  for (const part of ["Revision r2", "Basis Governed template A governed template approves itself · Sponsor offer, revision d4.", "Status Scheduled", "Send date Today · 2026-12-04 · 09:00 Berlin", "Daily slots 3 of 10 left that day", "Approval Approved automatically, revision 2 · 3 Dec, 10:00"]) {
+  const scheduled = await text(page, ".eq-metadata");
+  for (const part of ["Revision r2", "Basis Governed template Sponsor offer, revision d4", "Status Scheduled", "Send date Today · 2026-12-04 · 09:00 Berlin", "Daily slots 3 of 10 left that day", "Approval Approved automatically, revision 2 · 3 Dec, 10:00"]) {
     assert.ok(scheduled.includes(part), `scheduled shows ${part}`);
   }
   // Dates keep their machine value next to the human one.
-  assert.equal(await count(page, '.eq-envelope time[datetime="2026-12-04"]'), 1);
-  assert.ok((await count(page, '.eq-envelope time[datetime="2026-12-03T09:00:00Z"]')) >= 1, "the stamps carry their instant too");
+  assert.equal(await count(page, '.eq-metadata time[datetime="2026-12-04"]'), 1);
+  assert.ok((await count(page, '.eq-metadata time[datetime="2026-12-03T09:00:00Z"]')) >= 1, "the stamps carry their instant too");
   assert.deepEqual(await lines(page, ".eq-foot .dk-button"), ["Hold", "Reject"]);
   await click(page, '.eq-foot [data-action="hold"]');
   assert.deepEqual(await lastCall(page), { path: "/api/email-queue/items/e3/hold", method: "POST", body: { revision: 2 } });
@@ -646,8 +652,9 @@ try {
   await go(page, ["/email-queue", { item: "e1", status: "all" }]);
   assert.deepEqual(await page.$$eval(".eq-links a", (els) => els.map((a) => `${window.__spaced(a)} ${a.getAttribute("href")}`)),
     ["Card: Sponsor outreach /cards?cardId=card-1", "Sales campaign /sales-campaigns/c1", "Company in CRM /sponsors/companies/org-1", "Deal in CRM /sponsors/deals/deal-1"]);
-  assert.deepEqual(await page.$$eval(".eq-envelope .dk-chip", (els) => els.map((e) => e.textContent)), ["sponsors", "zoomcamp"]);
+  assert.deepEqual(await page.$$eval(".eq-metadata .dk-chip", (els) => els.map((e) => e.textContent)), ["sponsors", "zoomcamp"]);
   // A link inside the portal navigates in place.
+  await click(page, '.eq-metadata summary');
   await click(page, '.eq-links a[href^="/sales-campaigns/"]');
   assert.equal(await page.evaluate(() => location.pathname), "/sales-campaigns/c1");
 
@@ -690,16 +697,16 @@ try {
   // under its own name, and only the ones there are get a row.
   await reset(page, "/email-queue?item=e1");
   await approveReady(page);
-  const roles = await envelopeFacts(page);
-  assert.deepEqual([roles.To, roles.Cc, roles.Bcc], ["Ada Lovelace <ada@example.test> Bo Jackson <bo@example.test>", "copy@example.test", "archive@example.test"]);
-  assert.equal("Reply to" in roles, false);
+  assert.deepEqual(await lines(page, ".promo-mail__to"), [
+    "To: Ada Lovelace <ada@example.test>, Bo Jackson <bo@example.test>", "Cc: copy@example.test", "Bcc: archive@example.test",
+  ]);
   // A reply on a thread carries the Cc of that thread. The row was listed
   // without it; the copy the review presented has it, and that is what shows.
   await reset(page, "/email-queue");
   await page.evaluate(() => { window.__world.reviewOf = { e2: { cc: ["owner@example.test", "copy@example.test"], threadId: "thread-1" } }; });
   await go(page, ["/email-queue", { item: "e2" }]);
   await approveReady(page);
-  assert.equal((await envelopeFacts(page)).Cc, "owner@example.test copy@example.test");
+  assert.ok((await lines(page, ".promo-mail__to")).includes("Cc: owner@example.test, copy@example.test"));
 
   // An exact copy that comes back without its envelope is not one to approve:
   // Approve stays closed until a whole one has loaded.
@@ -772,15 +779,25 @@ try {
   assert.equal(await seen(".dk-toolbar"), false);
   assert.equal(await seen(".dk-split__back"), true);
   await shot(mobile, "queue-phone-review");
-  // The action bar sits on the bottom edge of the screen, the primary action on its own full row above the others.
+  await mobile.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await mobile.frameLocator(".eq-frame").locator("body").waitFor();
+  await shot(mobile, "queue-phone-dark-pending");
+  await mobile.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  // The decision and its secondary actions share one pinned row.
   const foot = await mobile.$eval(".eq-detail .eq-foot", (el) => el.getBoundingClientRect());
   assert.ok(Math.abs(foot.bottom - 800) <= 1, `the bar is pinned to the bottom (bottom ${Math.abs(foot.bottom - 800)})`);
-  const bars = await mobile.$$eval(".eq-detail .eq-foot .dk-button", (els) => els.map((el) => { const box = el.getBoundingClientRect(); return [el.textContent.trim(), Math.round(box.width), Math.round(box.height), Math.round(box.left), Math.round(box.top)]; }));
-  const [approve, ...others] = bars;
-  assert.ok(approve[1] >= foot.width - 48, `the primary action spans the row (${JSON.stringify(bars)} foot ${Math.round(foot.width)})`);
-  assert.ok(approve[3] === others[0][3], "the rows start at the same edge");
-  assert.ok(others[0][4] === others[1][4], "the two quiet actions share a row");
-  assert.ok(others[0][4] > approve[4] + approve[2], "the quiet actions take the row under it");
+  const bars = await mobile.$$eval(".eq-detail .eq-foot :is(.dk-button,.dk-icon-button):visible", (els) => els.map((el) => { const box = el.getBoundingClientRect(); return [el.textContent.trim() || el.getAttribute("aria-label"), Math.round(box.width), Math.round(box.height), Math.round(box.left), Math.round(box.top)]; }));
+  assert.deepEqual(bars.map(([label]) => label), ["Approve revision 3", "Request changes", "More actions"]);
+  assert.ok(bars.every((bar) => bar[4] === bars[0][4]), "decisions fit in one row");
+  await click(mobile, '.eq-foot [data-act="more"]');
+  assert.equal(await mobile.locator('.eq-foot [data-menu="reject"]').isVisible(), true);
+  await mobile.keyboard.press("Escape");
+  assert.equal(await mobile.locator(".eq-metadata").evaluate((el) => el.open), false);
+  assert.equal(await mobile.locator(".promo-mail__who").isVisible(), true);
+  assert.equal(await mobile.locator(".eq-metadata .eq-tags").first().isVisible(), false);
+  const title = await mobile.locator(".eq-title").boundingBox();
+  const back = await mobile.locator(".dk-split__back").boundingBox();
+  assert.ok(title.x >= back.x + back.width && Math.abs(title.y + title.height / 2 - back.y - back.height / 2) <= 1, "back and subject share a row");
   assert.ok(bars.every(([, , height]) => height >= 44), "every action is a touch target");
   assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   // The end of a long message clears the bar.
@@ -798,7 +815,7 @@ try {
   assert.ok(Math.abs(batchBar.bottom - 800) <= 1, "the batch bar is pinned to the bottom");
   // Its action leads on its own full row; what it counts and the way out share the row under it.
   // [label, width, left, vertical centre]
-  const batchParts = await mobile.$$eval(".eq-foot--batch > *", (els) => els.map((el) => { const box = el.getBoundingClientRect(); return [el.textContent.trim(), Math.round(box.width), Math.round(box.left), Math.round(box.top + box.height / 2)]; }));
+  const batchParts = await mobile.$$eval(".eq-foot--batch > *", (els) => els.map((el) => { const box = el.getBoundingClientRect(); return [el.textContent.trim() || el.getAttribute("aria-label"), Math.round(box.width), Math.round(box.left), Math.round(box.top + box.height / 2)]; }));
   const [batchApprove] = batchParts.filter(([label]) => label.startsWith("Approve"));
   const [batchNote] = batchParts.filter(([label]) => label === "2 selected");
   const [batchClear] = batchParts.filter(([label]) => label === "Clear");
@@ -815,6 +832,23 @@ try {
   await go(mobile, ["/email-queue", { item: "e3", status: "scheduled" }]);
   await mobile.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await shot(mobile, "queue-phone-dark-review");
+  const palette = await mobile.frameLocator(".eq-frame").locator("body").evaluate((body) => {
+    const css = getComputedStyle(body);
+    return { ink: css.color, paper: css.backgroundColor, font: css.fontFamily };
+  });
+  assert.match(palette.font, /Arial/);
+  assert.ok(Number(palette.paper.match(/\d+/)[0]) < 128, `unstyled email follows the dark portal: ${JSON.stringify(palette)}`);
+  assert.notEqual(palette.ink, palette.paper);
+  assert.notEqual(palette.paper, "rgba(0, 0, 0, 0)");
+  await mobile.evaluate(() => { Object.assign(window.__world.items.find((i) => i.id === "e3"), { html: "", text: "First <tag>\n\nSecond paragraph" }); });
+  await mobile.evaluate(() => window.__mount("email-queue", "/email-queue?item=e3&status=scheduled"));
+  assert.equal(await mobile.frameLocator(".eq-frame").locator("p").count(), 2);
+  assert.equal(await mobile.frameLocator(".eq-frame").locator("p").first().innerText(), "First <tag>");
+  await mobile.evaluate(() => { window.__world.items.find((i) => i.id === "e3").html = '<p style="color:black">Styled letter</p>'; });
+  await mobile.evaluate(() => window.__mount("email-queue", "/email-queue?item=e3&status=scheduled"));
+  const custom = mobile.frameLocator(".eq-frame");
+  assert.equal(await custom.locator("p").innerText(), "Styled letter");
+  assert.equal(await custom.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor), "rgb(255, 255, 255)");
   await click(mobile, ".dk-split__back");
   await shot(mobile, "queue-phone-dark-list");
   await mobile.close();

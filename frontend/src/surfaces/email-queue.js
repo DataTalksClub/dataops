@@ -1,24 +1,15 @@
-// Email queue at /email-queue: the review desk for outgoing email, the sibling
-// of the Content queue (/content). A dk-page-header, then a dk-toolbar (status
-// tabs, tag, search) and a dk-split: the left pane groups emails by Berlin send
-// date, each group head showing the slots left that day; the right pane is the
-// email in focus. The envelope (revision, From, To, Subject, basis, status,
-// send date, daily slots, rollovers, approval, tags, links) comes before the
-// HTML/text body. One primary action: "Approve revision N", version-checked
-// against the exact copy the review endpoint presented; row checkboxes give
-// "Approve N selected". Receipts, failures and replies show as a callout.
-// Phone: one pane at a time, "‹ Queue" back, the action bar pinned to the
-// bottom. URL: ?item=<id>&status=&tag=&q=&campaign=. API: GET /api/email-queue
-// ?status=<tab>, which sends back that tab's emails and counts the whole queue,
-// then the item routes listed in email-queue-model.js. Every approval carries
-// the token of the review that presented exactly that revision, so a batch
-// loads the reviews its ticks still lack before it approves.
+// The queue groups outgoing email by Berlin send date. The detail presents
+// the exact reviewed envelope and message, with delivery metadata available
+// on demand. Individual and batch approvals carry the matching review token.
 import {
   EMAIL_QUEUE_PATH, STATUS_FILTERS, allTags, approvePayload, batchNotice, batchOutcome, canApprove, canDecide, chunks, clockText, dayLabel, emailPath,
   filterItems, groupByDay, hasEnvelope, nextSend, normalizeItem, normalizeQueue, pruneSelection, recipientsLine, relatedLinks, revisionOf, sendHourText,
   statusInfo, subtitleText, taskPath, toOf,
 } from "./email-queue-model.js";
 import { apiFailure } from "./api-failure.js";
+import { escapeHtml } from "../core/html.js";
+import { renderMail, postStage } from "./promotion-preview.js";
+import { createMoreMenu } from "./promotion-mobile.js";
 import { SPLIT_BACK_ICON } from "./split-back-icon.js";
 
 const QUEUE_API = "/api/email-queue";
@@ -62,7 +53,6 @@ export function createEmailQueueSurface(context) {
   let notice = null;
   let actionError = "";
   let busy = false;
-  let bodyTab = "html";
   let form = "";
   let state = { item: "", status: "review", tag: "", q: "" };
 
@@ -506,26 +496,15 @@ export function createEmailQueueSurface(context) {
     return null;
   }
 
-  function envelope(item) {
-    const dl = h("dl", "dk-dl dk-dl--divided eq-envelope");
+  function deliveryDetails(item) {
+    const dl = h("dl", "dk-dl dk-dl--divided");
     const add = (term, ...value) => dl.append(h("dt", "", term), h("dd", "", ...value));
-    const people = h("ul", "eq-recipients", ...item.recipients.map((r) => h("li", "", r.name ? `${r.name} ` : "", h("span", "dk-mono", r.name ? `<${r.email}>` : r.email))));
-    const addresses = (list) => h("ul", "eq-recipients", ...list.map((email) => h("li", "dk-mono", email)));
     const today = queue.pacing.today;
-
-    // The three lists as the backend keeps them; the copy on screen is the one that goes out.
     add("Revision", h("span", "dk-mono", canDecide(item) ? `r${item.revision}` : "—"),
       !canDecide(item) ? h("span", "dk-dl__note", "Not given by the queue")
         : item.updatedAt ? h("span", "dk-dl__note", "Changed ", when(item.updatedAt, clockText(item.updatedAt))) : null);
-    add("From", item.from || "—");
-    add("To", item.recipients.length ? people : "No recipients");
-    if (item.cc.length) add("Cc", addresses(item.cc));
-    if (item.bcc.length) add("Bcc", addresses(item.bcc));
-    if (item.replyTo) add("Reply to", h("span", "dk-mono", item.replyTo));
-    add("Subject", h("span", "eq-wrap", item.subject || "—"));
-    add("Basis", item.basisLabel, h("span", "dk-dl__note", item.basis === "governed"
-      ? `A governed template approves itself${item.template?.sectionHeading ? ` · ${item.template.sectionHeading}, revision ${item.template.revision}` : ""}.`
-      : "Written for this recipient, so it needs your approval."));
+    add("Basis", item.basisLabel, item.template?.sectionHeading
+      ? h("span", "dk-dl__note", `${item.template.sectionHeading}, revision ${item.template.revision}`) : null);
     add("Status", badge(statusInfo(item.status)));
     if (item.sendDate) {
       const hour = sendHourText(queue.pacing.sendHourBerlin);
@@ -549,38 +528,57 @@ export function createEmailQueueSurface(context) {
     const links = relatedLinks(item);
     if (links.length) add("Links", h("span", "eq-tags eq-links", ...links.map(linkOf)));
 
-    return dl;
+    return h("details", "eq-metadata", h("summary", "", "Delivery details"), dl);
   }
 
   const waitingOn = (item) => item.status === "pending-approval" || item.status === "changes-requested";
 
   function body(item, review) {
-    const tabs = h("div", "dk-tabs eq-bodytabs");
-    tabs.setAttribute("role", "radiogroup");
-    tabs.setAttribute("aria-label", "Message format");
-    for (const [value, label] of [["html", "HTML"], ["text", "Text"]]) {
-      const tab = h("button", "dk-tab", label);
-      tab.type = "button";
-      tab.setAttribute("role", "radio");
-      tab.setAttribute("aria-checked", String(bodyTab === value));
-      tab.dataset.bodyTab = value;
-      tab.addEventListener("click", () => { bodyTab = value; paint(); });
-      tabs.append(tab);
+    if (review?.loading) return h("p", "eq-note", "Loading the exact version…");
+    if (review?.error) return h("section", "eq-body", callout("danger", [review.error],
+      [button("secondary", "Retry", () => void loadReview(item, generation))]));
+
+    const frame = h("iframe", "eq-frame");
+    frame.setAttribute("sandbox", "");
+    frame.title = `Email message, revision ${item.revision ?? "unknown"}`;
+    const html = item.html || item.text.split(/\r?\n\s*\r?\n/).map((text) =>
+      `<p>${escapeHtml(text).replace(/\r?\n/g, "<br>")}</p>`).join("");
+    // Styled mail may supply only its foreground, assuming a white canvas.
+    // Unstyled mail uses the same palette as the Content queue preview.
+    const styled = /<(?:style|link)\b|\s(?:style|color|bgcolor|background)\s*=/i.test(html);
+    function setFrameTheme() {
+      const root = documentRef.documentElement;
+      const theme = documentRef.defaultView.getComputedStyle(root);
+      const ink = styled ? "CanvasText" : theme.getPropertyValue("--dk-text-primary");
+      const paper = styled ? "Canvas" : theme.getPropertyValue("--dk-bg-surface");
+      const link = styled ? "LinkText" : theme.getPropertyValue("--dk-text-link");
+      const pad = styled ? theme.getPropertyValue("--dk-space-2") : "0";
+      const defaults = `<style>:root{color-scheme:${styled ? "only light" : theme.colorScheme}}
+        :where(body){margin:0;padding:${pad};background:${paper};color:${ink};font:1rem/1.5 Arial,Helvetica,sans-serif;overflow-wrap:anywhere}
+        :where(body)>:first-child{margin-block-start:0}
+        :where(a){color:${link}}:where(img){max-width:100%;height:auto}</style>`;
+      frame.srcdoc = html.replace(/^(\s*<!doctype[^>]*>)?/i, (doctype) => doctype + defaults);
     }
-    let content;
-    if (review?.loading) content = h("p", "eq-note", "Loading the exact version…");
-    else if (review?.error) content = callout("danger", [review.error], [button("secondary", "Retry", () => void loadReview(item, generation))]);
-    else if (bodyTab === "html" && item.html) {
-      // Sandboxed: the message renders, but nothing in it runs or reaches the portal.
-      content = h("iframe", "eq-frame");
-      content.setAttribute("sandbox", "");
-      content.setAttribute("title", `Message as HTML, revision ${item.revision}`);
-      content.srcdoc = item.html;
-    } else {
-      content = h("pre", "eq-text", item.text || `There is no ${bodyTab === "html" ? "HTML" : "plain-text"} version.`);
+    setFrameTheme();
+    if (!styled) {
+      // The opaque sandbox cannot read the portal theme. Keep its palette in
+      // sync while the frame is mounted and release it when the desk moves on.
+      const observer = new MutationObserver((changes) => {
+        if (!frame.isConnected) observer.disconnect();
+        else if (changes.some((change) => change.type === "attributes")) setFrameTheme();
+      });
+      observer.observe(documentRef.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+      observer.observe(documentList, { childList: true });
     }
-    const attachments = (review?.content?.attachments || []).map((a) => (typeof a === "string" ? a : a?.name || a?.filename || "")).filter(Boolean);
-    return h("section", "eq-body", tabs, content, attachments.length ? h("p", "eq-note", `Attachments: ${attachments.join(", ")}`) : null);
+    const routes = [
+      ["To", item.recipients.map((r) => r.name ? `${r.name} <${r.email}>` : r.email).join(", ") || "No recipients"],
+      ["Cc", item.cc.join(", ")], ["Bcc", item.bcc.join(", ")], ["Reply to", item.replyTo],
+    ].filter(([, value]) => value);
+    const replica = renderMail(documentRef, null, "", { textNode: frame, envelope: { from: item.from || "—", routes } });
+    const attachments = (review?.content?.attachments || item.attachments || []).map((a) =>
+      typeof a === "string" ? a : a?.name || a?.filename || "").filter(Boolean);
+    return h("section", "eq-body", postStage(documentRef, "mail", replica),
+      attachments.length ? h("p", "eq-note", `Attachments: ${attachments.join(", ")}`) : null);
   }
 
   // The bar under the message. One primary action, and only what this status allows.
@@ -626,10 +624,28 @@ export function createEmailQueueSurface(context) {
     const approve = button("primary", `Approve revision ${item.revision}`, () => void approveOne(item, review), { action: "approve" });
     // Fail closed: the exact copy has to be on screen before it can be approved.
     approve.disabled = busy || !review?.content;
+    if (canApprove(item)) {
+      const requestChanges = () => { form = "changes"; paint(); };
+      const rejectButton = button("secondary", "Reject", reject, { action: "reject" });
+      rejectButton.classList.add("promo-desk__minor", "promo-desk__reject");
+      const more = createMoreMenu(documentRef, {
+        open: form === "more",
+        items: [{ label: "Reject", menu: "reject", danger: true, run: reject, disabled: busy }],
+        onToggle(open, { silent = false } = {}) {
+          form = open ? "more" : "";
+          if (silent) return;
+          paint();
+          documentRef.querySelector(open ? ".eq-foot [data-menu]" : ".eq-foot [data-act=more]")?.focus();
+        },
+      });
+      more.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") { form = ""; paint(); documentRef.querySelector(".eq-foot [data-act=more]")?.focus(); }
+      });
+      bar.append(h("div", "promo-desk__bar", approve,
+        button("secondary", "Request changes", requestChanges, { action: "request-changes" }), rejectButton, more));
+      return bar;
+    }
     bar.append(...[
-      canApprove(item) ? [approve,
-        button("secondary", "Request changes", () => { form = "changes"; paint(); }, { action: "request-changes" }),
-        button("secondary", "Reject", reject, { action: "reject" })] : null,
       status === "held" ? [button("primary", "Release", () => void act(`${itemUrl(item.id)}/release`, { revision: item.revision }, () => {
         notice = { tone: "success", text: "Released. It goes out on the next open day." };
       }), { action: "release" }),
@@ -657,7 +673,8 @@ export function createEmailQueueSurface(context) {
     const pane = h("section", "dk-split__detail eq-detail");
     const back = h("button", "dk-split__back");
     back.type = "button";
-    back.innerHTML = `${SPLIT_BACK_ICON}<span>Queue</span>`;
+    back.innerHTML = SPLIT_BACK_ICON;
+    back.setAttribute("aria-label", "Back to queue");
     back.addEventListener("click", () => go({ item: "" }));
     const blank = (title, desc, ...actions) => h("div", "dk-split__empty", h("div", "dk-empty",
       h("p", "dk-empty__title", title), desc ? h("p", "dk-empty__desc", desc) : null,
@@ -693,7 +710,7 @@ export function createEmailQueueSurface(context) {
     }
     const shown = presented(item);
     const review = canApprove(item) ? reviewFor(shown) : null;
-    pane.append(head, h("div", "dk-split__scroll", outcome(shown), envelope(shown), body(shown, review)), foot(shown, review));
+    pane.append(head, h("div", "dk-split__scroll", outcome(shown), body(shown, review), deliveryDetails(shown)), foot(shown, review));
     return pane;
   }
 
@@ -776,7 +793,7 @@ export function createEmailQueueSurface(context) {
       campaign,
     };
 
-    if (next.item !== state.item) { bodyTab = "html"; form = ""; actionError = ""; missing = null; extra = null; }
+    if (next.item !== state.item) { form = ""; actionError = ""; missing = null; extra = null; }
     // How the last action ended is news for a moment, not for the next visit: it goes with the copy it was made on.
     if (loadedAt && Date.now() - loadedAt > STALE_MS) notice = null;
     // Ticks belong to the list they were made in: a bar counting emails the desk cannot see is a trap.
