@@ -52,6 +52,18 @@ Usage
   dataops event show <card|hold|episode>
   dataops event retry <card|hold|episode> [--force-email-retry]
   dataops event poll [<card|hold|episode>]
+  dataops event withdraw-reschedule <card|hold|episode> --operation-key KEY
+      --expected-version N --expected-generation G --expected-identity-generation I
+      --reason "why" [--dry-run]
+
+A reschedule to the slot an approved event already holds is a no-op. A record
+left proposed by such a reschedule before that fix can be returned to its
+approval with withdraw-reschedule: it checks the exact version, generation,
+identity, that the pending operation left no Google or email receipt, that the
+live Google invitation is still the approved one (read-only) and that no guest
+declined, then restores the approval in one DynamoDB transaction and skips the
+unneeded reschedule checklist Task. It never writes Google Calendar or email.
+Run with --dry-run first to see every check.
 `;
 
 function resolveTarget(args, usage) {
@@ -151,6 +163,8 @@ function printLifecycleSummary(io, actionLabel, result) {
   );
   if (result.sync?.state === "deferred") {
     io.print(`Google sync deferred: ${result.sync.reason || "retry required"}`);
+  } else if (result.sync?.reason) {
+    io.print(result.sync.reason);
   }
   if (result.rescheduleTaskId) io.print(`Reschedule checklist Task: ${result.rescheduleTaskId}`);
 }
@@ -251,6 +265,33 @@ export async function retry(args, io) {
   });
   if (args.json) return result;
   printLifecycleSummary(io, "Retried", result);
+  return result;
+}
+
+export async function withdrawReschedule(args, io) {
+  const usage = "dataops event withdraw-reschedule <card|hold|episode> --operation-key KEY --expected-version N --expected-generation G --expected-identity-generation I --reason TEXT [--dry-run]";
+  const target = resolveTarget(args, usage);
+  const operationKey = optionalString(args, "operationKey") ?? optionalString(args, "operation-key");
+  const reason = optionalString(args, "reason");
+  const int = (camel, kebab) => {
+    const raw = args[camel] ?? args[kebab];
+    const value = Number(raw);
+    if (raw === undefined || !Number.isInteger(value) || value < 1) throw new UsageError(`--${kebab} must be a positive integer. Usage: ${usage}`);
+    return value;
+  };
+  if (!operationKey || !reason) throw new UsageError(`Usage: ${usage}`);
+  const dryRun = Boolean(args.dryRun || args["dry-run"]);
+  const result = await apiFor(args).post(`/api/events/${enc(target)}/withdraw-reschedule`, {
+    operationKey, reason, dryRun,
+    expectedVersion: int("expectedVersion", "expected-version"),
+    expectedGeneration: int("expectedGeneration", "expected-generation"),
+    expectedIdentityGeneration: int("expectedIdentityGeneration", "expected-identity-generation"),
+  });
+  if (args.json) return result;
+  io.print(`${result.dryRun ? "Dry run — " : ""}withdraw ${result.withdrawnOperationKey} on ${result.eventId}; restore generation ${result.restoredGeneration} approval`);
+  for (const c of result.checks) io.print(`  ${c.ok ? "ok  " : "FAIL"} ${c.check}: ${c.detail}`);
+  io.print(`Reschedule checklist Task ${result.rescheduleTask.id}: ${result.rescheduleTask.before ?? "none"} -> ${result.rescheduleTask.after ?? "none"}`);
+  io.print(result.written ? "Committed. Google Calendar and email were not written." : result.alreadyWithdrawn ? "Already withdrawn; nothing else to do." : "Nothing was written.");
   return result;
 }
 
@@ -366,4 +407,5 @@ export const commands = {
   show,
   retry,
   poll,
+  "withdraw-reschedule": withdrawReschedule,
 };

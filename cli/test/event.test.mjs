@@ -276,3 +276,29 @@ test("silent reservation flags reach both rescheduling API paths", async () => {
     assert.equal(await run([...command, "--date", "2026-12-15", "--no-guest-notifications=false"], captureIo()), 2);
   }
 });
+
+test("event withdraw-reschedule sends the exact reviewed identity and prints every check", async () => {
+  const calls = fakePortal({
+    "POST /api/events/hold_card-1/withdraw-reschedule": (call) => ({
+      dryRun: call.body.dryRun, written: !call.body.dryRun, alreadyWithdrawn: false,
+      eventId: "hold_card-1", cardId: "card-1", withdrawnOperationKey: call.body.operationKey,
+      withdrawalOperationKey: `withdraw-${call.body.operationKey}`, baselineOperationKey: "update-1", restoredGeneration: 2,
+      checks: [{ check: "google-readback", ok: true, detail: "organizer is the approved generation 2 invitation" }],
+      google: { organizerEventId: "gev_1", guestResponses: {} },
+      rescheduleTask: { id: "task-1", before: "todo", after: call.body.dryRun ? "todo" : "skipped" },
+      externalWrites: { googleCalendar: 0, email: 0 },
+    }),
+  });
+  const io = captureIo();
+  assert.equal(await run(["event", "withdraw-reschedule", "hold_card-1", "--operation-key", "reschedule-1",
+    "--expected-version", "9", "--expected-generation", "3", "--expected-identity-generation", "1",
+    "--reason", "Same slot; nothing moved", "--dry-run"], io), 0);
+  assert.deepEqual(calls[0].body, {
+    operationKey: "reschedule-1", reason: "Same slot; nothing moved", dryRun: true,
+    expectedVersion: 9, expectedGeneration: 3, expectedIdentityGeneration: 1,
+  });
+  assert.match(io.text(), /ok {3}google-readback/);
+  assert.match(io.text(), /Nothing was written/);
+  const missing = captureIo();
+  assert.notEqual(await run(["event", "withdraw-reschedule", "hold_card-1", "--operation-key", "k", "--reason", "Same slot"], missing), 0);
+});
