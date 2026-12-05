@@ -365,7 +365,7 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   border-bottom: 1px solid var(--dk-border-default);
 }
 .bk-inv-row { cursor: pointer; }
-.bk-inv-row:hover { background: var(--dk-bg-hover); }
+.bk-inv-row:is(:hover, :active) { background: var(--dk-bg-hover); }
 /* The name is the row's button: it reads as text, not as a boxed control.
    The whole row is the tap target, so the name keeps its text height instead
    of the shell's 44px button floor (#main-content button) that would make
@@ -427,7 +427,10 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
    primary. Nothing editable. */
 .inv-editor { --dk-dialog-width: 420px; }
 .inv-editor__body { display: flex; flex-direction: column; gap: var(--dk-gap-block); }
-.inv-editor__close { flex: none; }
+/* The close control is dakit's ghost icon button; the surface's plain-button
+   rule would otherwise box it. */
+.bookkeeping-surface .inv-editor .inv-editor__close { padding: 0; border-color: transparent; background: transparent; color: var(--dk-text-muted); }
+.bookkeeping-surface .inv-editor .inv-editor__close:hover { background: var(--dk-bg-hover); color: var(--dk-text-primary); }
 .inv-editor__facts dd .bk-inv-chip { font-size: var(--dk-text-md); }
 .inv-editor .dk-field-error { margin: 0; overflow-wrap: anywhere; }
 /* Add-to-inventory picker inside its own dialog. The dialog is not a form,

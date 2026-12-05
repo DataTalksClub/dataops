@@ -226,12 +226,20 @@ test("one tap on the item opens its sheet, never the payment", async () => {
   // The title is the item itself, with a close control.
   assert.match(editor.innerHTML, /<h2 id="inventory-editor-title">Laptop<\/h2>/);
   assert.match(editor.innerHTML, /<p>Amazon · €1,813\.58<\/p>/);
-  assert.match(editor.innerHTML, /data-inv-editor-action="close" aria-label="Close">×<\/button>/);
+  assert.match(editor.innerHTML, /data-inv-editor-action="close" aria-label="Close"><svg[^>]*aria-hidden="true"/);
   assert.match(editor.innerHTML, /<dt>Status<\/dt><dd><span class="bk-inv-state">In use<\/span><\/dd>/);
   assert.match(editor.innerHTML, /<dt>Bought<\/dt><dd class="bk-inv-date">2026-03-19<\/dd>/);
+  assert.doesNotMatch(editor.innerHTML, /Received/);
   // Sparse and read-only: nothing to type into, no receipt on an item in use,
   // none of the old management controls, no invoice (that is on the row).
   assert.doesNotMatch(editor.innerHTML, /<input|<select|<textarea|<form|Save|Mark received|Notes|Return|Dispose|Picture|Photo|Invoice|Payment|dk-button--primary/);
+});
+
+test("a received item's sheet says when it arrived", async () => {
+  const { view, editor, openItem } = mount({ inventoryPages: [[{ ...laptop, receivedDate: "2026-03-25" }]] });
+  await view.renderInventory();
+  openItem(laptop.id);
+  assert.match(editor.innerHTML, /<dt>Received<\/dt><dd class="bk-inv-date">2026-03-25<\/dd>/);
 });
 
 test("an item without an invoice source still opens its sheet and has no Invoice link", async () => {

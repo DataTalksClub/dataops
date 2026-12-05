@@ -172,6 +172,11 @@ test.describe("Inventory: tap an item to open its sheet; Mark received lives the
       await expect(editor.getByRole("button", { name: "Close" })).toBeFocused();
       await expect(editor.getByRole("button", { name: "Mark received" })).toHaveCount(0);
       await expect(editor.getByText("In use")).toBeVisible();
+      for (const dark of [false, true]) {
+        await setTheme(page, dark);
+        await page.screenshot({ path: path.join(SCREENSHOTS, `${viewport.name}-${dark ? "dark" : "light"}-sheet-in-use.png`) });
+      }
+      await setTheme(page, false);
       await page.keyboard.press("Escape");
       await expect(editor).toBeHidden();
       await expect(page.locator('[data-inv-open="inv-laptop"]')).toBeFocused();

@@ -11,6 +11,10 @@ import { formatAmount } from "./bookkeeping-format.js";
 
 export const INVENTORY_TYPES = ["computer", "phone", "audio", "furniture", "accessory", "other"];
 
+// The sheet's close control: an X drawn in the icon button's own colour.
+const CLOSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"'
+  + ' stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+
 const GROUPED = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function createBookkeepingInventory({ surface, api, escapeHtml, setStatus, todayIsoDate, openTransaction, openDocument }) {
@@ -177,12 +181,13 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, setStatus
           <h2 id="inventory-editor-title">${escapeHtml(item.name)}</h2>
           ${subtitle ? html`<p>${subtitle}</p>` : ""}
         </div>
-        <button type="button" class="dk-icon-button inv-editor__close" data-inv-editor-action="close" aria-label="Close">×</button>
+        <button type="button" class="dk-icon-button inv-editor__close" data-inv-editor-action="close" aria-label="Close">${CLOSE_ICON}</button>
       </div>
       <div class="dk-dialog__body inv-editor__body">
-        <dl class="dk-dl dk-dl--divided inv-editor__facts">
+        <dl class="dk-dl inv-editor__facts">
           <dt>Status</dt><dd>${state}</dd>
           ${date ? html`<dt>${awaiting ? "Paid" : "Bought"}</dt><dd class="bk-inv-date">${date}</dd>` : ""}
+          ${!awaiting && item.receivedDate ? html`<dt>Received</dt><dd class="bk-inv-date">${escapeHtml(item.receivedDate)}</dd>` : ""}
         </dl>
         ${editing.error ? html`<p class="dk-field-error" data-inv-editor-error role="alert">${escapeHtml(editing.error)}</p>` : ""}
       </div>
