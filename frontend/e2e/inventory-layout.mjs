@@ -266,7 +266,7 @@ try {
 
       // Short invoice action on the face: "Invoice" (+ number), never the
       // item name or the bank description; the shared payment is in Details.
-      const links = await page.$$eval(".bk-inv-link", (els) => els.map((el) => el.textContent.replace(/\s+/g, " ").trim()));
+      const links = await page.$$eval(".bk-inv-links .bk-inv-link", (els) => els.map((el) => el.textContent.replace(/\s+/g, " ").trim()));
       assert.ok(links.every((text) => /^Invoice( SYN-2023-00\d)?$/.test(text)), `${name}: link labels ${links}`);
       assert.equal(await page.$$eval('.bk-inv-row > :not(details) .bk-inv-payment, [data-inv="s-a"] > .bk-inv-links [data-inv-source]', (els) => els.length), 0);
       // Pictures and exit history live inside Details: collapsed, rows with
@@ -351,9 +351,11 @@ try {
       await page.keyboard.press("Escape");
       await page.waitForSelector("[data-inventory-transaction-dialog]:not([open])", { state: "attached" });
 
-      // Details disclosure: type, usage, note, picture and exit actions.
+      // Read the details first, then open Edit for management actions.
       await page.click('[data-inv="i3"] summary');
       assert.equal(await page.$eval('[data-inv="i3"] details', (el) => el.open), true);
+      assert.equal(await page.$('[data-inv="i3"] [data-inv-dispose]'), null);
+      await page.click('[data-inv="i3"] [data-inv-edit]');
       assert.equal(await page.$('[data-inv="i3"] [data-inv-dispose]') !== null, true);
       await page.click('[data-inv="i3"] [data-inv-dispose][data-inv-kind="sold"]');
       await page.waitForSelector('[data-inv="i3"] [data-inv-disposal="kind"]');
@@ -371,6 +373,7 @@ try {
 
       // F3: removing a record is two taps on two controls, inside Details.
       await page.click('[data-inv="i5"] summary');
+      await page.click('[data-inv="i5"] [data-inv-edit]');
       await page.waitForSelector('[data-inv="i5"] [data-inv-remove][data-inv-remove-kind="disposal"]');
       await page.$eval('[data-inv="i5"]', (el) => el.scrollIntoView({ block: "center" }));
       await shot(page, `${name}-remove-list`);
@@ -392,6 +395,7 @@ try {
       // Pictures are listed for removal the same way (the item's Details
       // stayed open above), and the picture form opens under its own button.
       assert.equal(await page.$eval('[data-inv="i3"] details', (el) => el.open), true);
+      await page.click('[data-inv="i3"] [data-inv-edit]');
       // Each picture keeps its thumb, its caption and its Remove on one line
       // inside the viewport, at every width.
       const pictureRows = await page.$$eval('[data-inv="i3"] .bk-inv-manage__row', (els) => els.map((row) => {
