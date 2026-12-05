@@ -413,8 +413,12 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
 .bk-inv-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--dk-space-2); }
 .bk-inv-fields label { display: flex; flex-direction: column; gap: var(--dk-space-1); color: var(--dk-text-muted); font-size: var(--dk-text-md); }
 .bk-inv-fields .bk-inv-notes { grid-column: 1 / -1; }
-.bk-inv-note { width: 100%; min-width: 0; }
-.bk-inv-actions { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); margin-top: var(--dk-space-2); }
+.bk-inv-note { width: 100%; min-width: 0; height: auto; min-height: 5.5rem; resize: vertical; }
+/* Read view: the delivery note wraps in full; Mark received first, then the
+   two quiet links (Payment, Edit) on the same line. */
+.bk-inv-note-text { margin: 0; color: var(--dk-text-primary); font-size: var(--dk-text-body); overflow-wrap: anywhere; white-space: pre-wrap; }
+.bk-inv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-2); margin-top: var(--dk-space-2); }
+.bk-inv-quiet { display: flex; align-items: center; gap: var(--dk-space-3); }
 /* The removal list inside Details: one line per picture or exit record, its
    Remove button on the right. The answer to "Remove" is a tinted strip under
    the record it names, so the question and the record are read together. */
@@ -457,8 +461,7 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   .bk-inv-link__no { display: none; }
   .bk-inv-actions .dk-button,
   .bk-inv-manage .dk-button { min-height: var(--dk-size-touch); }
-  .bk-inv-fields .bk-inline-select,
-  .bk-inv-note { height: var(--dk-size-touch); }
+  .bk-inv-fields .bk-inline-select { height: var(--dk-size-touch); }
 }
 /* On a phone the exit badge carries its own date and fills line two beside
    Invoice and Details; the purchase date and vendor would clip to a fragment. */

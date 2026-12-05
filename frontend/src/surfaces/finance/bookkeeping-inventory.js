@@ -33,6 +33,8 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   let confirmRemove = null;
   // Rows whose Details disclosure the operator opened; a re-render keeps them open.
   const openDetails = new Set();
+  // The one item whose Details is in Edit mode; everything else reads.
+  let editingId = "";
 
   const today = () => todayIsoDate?.() || new Date().toISOString().slice(0, 10);
   // The item's EUR value as a number, or null when it has none (paid in
@@ -103,27 +105,45 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   // One exit record as a line: "Sold 2026-09-01 · proceeds €20.00 · note".
   const exitText = (record) => html`<strong>${EXIT_LABELS[record.kind] || escapeHtml(String(record.kind))}</strong> ${escapeHtml(String(record.date))}${exitDetails(record)}`;
 
-  // Everything that edits an item sits behind one Details disclosure so the
-  // row itself reads: name, amount, state, date, invoice. The picture and
-  // exit forms open right under the buttons that open them.
+  // Details opens read-only: the delivery note, pictures and exit history, one
+  // primary action where one applies (Mark received), and two quiet links,
+  // Payment and Edit. Everything that changes an item sits behind Edit.
   const receiveMarkup = (item) => (item.status === "awaiting-delivery"
     ? html`<button type="button" class="dk-button dk-button--secondary bk-inv-receive" data-inv-received="${escapeHtml(item.id)}"
         aria-label="Mark ${escapeHtml(item.name)} received">Mark received</button>` : "");
-  // The shared payment (every invoice and audit document) is one quiet button
+  // The shared payment (every invoice and audit document) is one quiet link
   // inside Details; the face carries only the item's own invoice.
   const paymentMarkup = (item) => (item.source?.documentId
-    ? html`<button type="button" class="dk-button dk-button--secondary bk-inv-payment" data-inv-source="${escapeHtml(item.source.transactionId)}"
+    ? html`<button type="button" class="bk-inv-link bk-inv-link--quiet bk-inv-payment" data-inv-source="${escapeHtml(item.source.transactionId)}"
         title="Open the payment from ${escapeHtml(item.source.date || item.acquisitionDate || "")} with all its invoices and evidence"
         aria-label="Open the payment for ${escapeHtml(item.name)}">Payment</button>` : "");
 
   function detailsMarkup(item) {
-    const here = item.status === "in-use";
-    const open = openDetails.has(item.id) || exitForm?.itemId === item.id || imageForm?.itemId === item.id
+    const editing = editingId === item.id || exitForm?.itemId === item.id || imageForm?.itemId === item.id
       || confirmRemove?.itemId === item.id;
-    const exited = item.status === "disposed" || item.status === "returned";
+    const open = editing || openDetails.has(item.id);
     return html`<details class="bk-inv-more" data-inv-details="${escapeHtml(item.id)}"${open ? " open" : ""}>
       <summary>Details</summary>
-      <div class="bk-inv-fields">
+      ${editing ? editMarkup(item) : readMarkup(item)}
+    </details>`;
+  }
+
+  function readMarkup(item) {
+    return html`${item.notes ? html`<p class="bk-inv-note-text">${escapeHtml(item.notes)}</p>` : ""}
+      ${removalMarkup(item, false)}
+      <div class="bk-inv-actions">
+        ${receiveMarkup(item)}
+        <span class="bk-inv-quiet">
+          ${paymentMarkup(item)}
+          <button type="button" class="bk-inv-link bk-inv-link--quiet" data-inv-edit="${escapeHtml(item.id)}"
+            aria-label="Edit ${escapeHtml(item.name)}">Edit</button>
+        </span>
+      </div>`;
+  }
+
+  function editMarkup(item) {
+    const here = item.status === "in-use";
+    return html`<div class="bk-inv-fields">
         <label>Type
           <select class="bk-inline-select" data-inv-field="type" aria-label="Type of ${escapeHtml(item.name)}">
             ${INVENTORY_TYPES.map((type) => html`<option value="${type}"${type === item.type ? " selected" : ""}>${type}</option>`).join("")}
@@ -135,39 +155,37 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
               ${usage === "active" ? "actively used" : "idle"}</option>`).join("")}
           </select></label>` : ""}
         <label class="bk-inv-notes">Note
-          <input class="dk-input bk-inv-note" data-inv-field="notes" value="${escapeHtml(item.notes || "")}"
-            placeholder="Note…" aria-label="Note for ${escapeHtml(item.name)}" />
+          <textarea class="dk-input bk-inv-note" rows="3" data-inv-field="notes"
+            placeholder="Note…" aria-label="Note for ${escapeHtml(item.name)}">${escapeHtml(item.notes || "")}</textarea>
         </label>
       </div>
       <div class="bk-inv-actions">
-        ${receiveMarkup(item)}
-        ${paymentMarkup(item)}
         <button type="button" class="dk-button dk-button--secondary bk-inv-picture" data-inv-image-add="${escapeHtml(item.id)}"
           title="Attach a picture of ${escapeHtml(item.name)} (a photo or a shop product image)"
           aria-label="Add a picture of ${escapeHtml(item.name)}">Add picture…</button>
-        ${exited ? "" : html`<button type="button" class="dk-button dk-button--secondary bk-inv-dispose"
+        ${here ? html`<button type="button" class="dk-button dk-button--secondary bk-inv-dispose"
           data-inv-dispose="${escapeHtml(item.id)}" data-inv-kind="returned"
           title="Record returning ${escapeHtml(item.name)} to the vendor">Return…</button>
         <button type="button" class="dk-button dk-button--secondary bk-inv-dispose"
           data-inv-dispose="${escapeHtml(item.id)}" data-inv-kind="sold"
-          title="Record selling or decommissioning ${escapeHtml(item.name)}">Dispose…</button>`}
+          title="Record selling or decommissioning ${escapeHtml(item.name)}">Dispose…</button>` : ""}
+        <button type="button" class="dk-button dk-button--primary bk-inv-done" data-inv-done>Done</button>
       </div>
       ${imageFormMarkup(item)}
       ${exitFormMarkup(item)}
-      ${removalMarkup(item)}
-    </details>`;
+      ${removalMarkup(item, true)}`;
   }
 
   // Pictures and exit records are read here, in Details, so the resting row
   // stays two lines; the controls that remove them sit beside them. "Remove" only asks. The
   // answer is a second, explicit tap, so no record disappears in one tap.
-  function removalMarkup(item) {
+  function removalMarkup(item, editable) {
     const images = imagesOf(item);
     const records = exitsOf(item);
     if (!images.length && !records.length) return "";
     const asking = (kind, index) => confirmRemove?.itemId === item.id
       && confirmRemove.kind === kind && confirmRemove.index === index;
-    const control = (kind, index, label, question) => (asking(kind, index)
+    const control = (kind, index, label, question) => (!editable ? "" : asking(kind, index)
       ? html`<span class="bk-inv-confirm" role="group" aria-label="${escapeHtml(question)}">
           <span class="bk-inv-confirm__question">${escapeHtml(question)}</span>
           <button type="button" class="dk-button dk-button--danger" data-inv-remove-yes>Remove</button>
@@ -392,12 +410,32 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     if (!details) return;
     const id = details.dataset.invDetails;
     if (details.open) openDetails.add(id);
-    else openDetails.delete(id);
+    else {
+      openDetails.delete(id);
+      if (editingId === id) editingId = "";
+    }
   }, true);
 
   host.addEventListener("click", (event) => {
     if (event.target.closest("[data-inv-retry]")) {
       void load();
+      return;
+    }
+    const edit = event.target.closest("[data-inv-edit]");
+    if (edit) {
+      editingId = edit.dataset.invEdit;
+      render();
+      focusInDetails(editingId, '[data-inv-field="type"]');
+      return;
+    }
+    if (event.target.closest("[data-inv-done]")) {
+      const id = event.target.closest("[data-inv]")?.dataset.inv;
+      editingId = "";
+      exitForm = null;
+      imageForm = null;
+      confirmRemove = null;
+      render();
+      focusInDetails(id, `[data-inv-edit="${id}"]`);
       return;
     }
     const received = event.target.closest("[data-inv-received]");
@@ -495,7 +533,7 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     // The record itself opens the invoice it was derived from; clicks
     // inside its controls (type select, note input, exit-form labels) stay
     // edits.
-    if (event.target.closest("input, select, button, a, label, summary, details")) return;
+    if (event.target.closest("input, select, textarea, button, a, label, summary, details")) return;
     const row = event.target.closest("[data-inv]");
     const item = items.find((candidate) => candidate.id === row?.dataset.inv);
     if (!item?.source) return;

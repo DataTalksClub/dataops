@@ -266,6 +266,13 @@ test("the usage select records whether an item is actively used", async () => {
   assert.deepEqual(calls.at(-1), [`/inventory/${laptop.id}`, "PUT", { usage: "idle" }]);
 });
 
+const edit = (id) => ({ "[data-inv-edit]": { dataset: { invEdit: id } } });
+const done = (id) => ({ "[data-inv-done]": { dataset: {}, closest: (p) => (p === "[data-inv]" ? row(id) : null) } });
+const detailsOf = (html, id) => {
+  const rowHtml = html.slice(html.indexOf(`data-inv="${id}"`)).split("</li>")[0];
+  return rowHtml.slice(rowHtml.indexOf("<details"));
+};
+
 // Removal is two taps on two controls: "Remove" only asks, inside Details.
 const askRemove = (kind, index, id) => ({
   "[data-inv-remove]": { dataset: { invRemove: String(index), invRemoveKind: kind }, closest: (p) => (p === "[data-inv]" ? row(id) : null) },
@@ -292,6 +299,9 @@ test("removing the last exit record needs an explicit confirm and puts the item 
   await view.renderInventory();
   assert.match(host.innerHTML, /<strong>Sold<\/strong> 2026-09-01/);
   assert.match(host.innerHTML, /proceeds/);
+  // Reading Details never offers Remove; Edit does.
+  assert.doesNotMatch(host.innerHTML, /data-inv-remove="/);
+  click(edit(headset.id));
   click(askRemove("disposal", 0, headset.id));
   // The first tap only asks; nothing is written and Details stays open on the question.
   assert.deepEqual(calls.filter(([, method]) => method === "PUT"), []);
@@ -470,4 +480,55 @@ test("the Details disclosure stays open across a re-render", async () => {
   host.listeners.get("toggle")({ target: { closest: () => ({ dataset: { invDetails: laptop.id }, open: true }) } });
   await view.renderInventory();
   assert.match(host.innerHTML, /<details[^>]* open/);
+});
+
+const pendingWithNote = { ...pendingMac, notes: "Ships in about two weeks; confirm the delivery address with the courier." };
+
+test("a pending item's Details reads: the full note, Mark received, one quiet Edit, nothing disabled", async () => {
+  const { view, host } = mount({ inventoryPages: [[pendingWithNote]] });
+  await view.renderInventory();
+  const details = detailsOf(host.innerHTML, pendingWithNote.id);
+  assert.match(details, /<p class="bk-inv-note-text">Ships in about two weeks; confirm the delivery address with the courier\.<\/p>/);
+  assert.equal(details.match(/data-inv-received/g).length, 1);
+  assert.equal(details.match(/data-inv-edit=/g).length, 1);
+  assert.doesNotMatch(details, /<input|<select|<textarea|data-inv-field|data-inv-dispose|data-inv-image-add|disabled|Return|Dispose/);
+});
+
+test("Edit shows the fields and management actions, without Return or Dispose while pending, and Done leaves it", async () => {
+  const { view, host, click } = mount({ inventoryPages: [[pendingWithNote]] });
+  await view.renderInventory();
+  click(edit(pendingWithNote.id));
+  let details = detailsOf(host.innerHTML, pendingWithNote.id);
+  assert.match(host.innerHTML, /<details[^>]* open/);
+  assert.match(details, /data-inv-field="type"/);
+  assert.match(details, /<textarea[^>]*data-inv-field="notes"[^>]*>Ships in about two weeks/);
+  assert.match(details, /data-inv-image-add/);
+  assert.match(details, /data-inv-done/);
+  assert.doesNotMatch(details, /data-inv-dispose|data-inv-received|data-inv-edit=|usage/);
+  click(done(pendingWithNote.id));
+  details = detailsOf(host.innerHTML, pendingWithNote.id);
+  assert.doesNotMatch(details, /data-inv-field|data-inv-done/);
+  assert.match(details, /data-inv-edit=/);
+});
+
+test("an item in use offers Return and Dispose, and usage, only in Edit", async () => {
+  const { view, host, click } = mount({ inventoryPages: [[laptop]] });
+  await view.renderInventory();
+  assert.doesNotMatch(detailsOf(host.innerHTML, laptop.id), /data-inv-dispose|data-inv-field/);
+  click(edit(laptop.id));
+  const details = detailsOf(host.innerHTML, laptop.id);
+  assert.equal(details.match(/data-inv-dispose=/g).length, 2);
+  assert.match(details, /data-inv-field="usage"/);
+});
+
+test("Edit mode survives a saved change and ends when Details closes", async () => {
+  const { view, host, click, change } = mount({ inventoryPages: [[laptop]] });
+  await view.renderInventory();
+  click(edit(laptop.id));
+  change("[data-inv-field]", { invField: "type" }, "audio", laptop.id);
+  await flush();
+  assert.match(detailsOf(host.innerHTML, laptop.id), /data-inv-field="type"/);
+  host.listeners.get("toggle")({ target: { closest: () => ({ dataset: { invDetails: laptop.id }, open: false }) } });
+  await view.renderInventory();
+  assert.doesNotMatch(detailsOf(host.innerHTML, laptop.id), /data-inv-field/);
 });
