@@ -411,6 +411,22 @@ try {
       assert.equal(await page.$$eval(`${sheet} .dk-button`, (els) => els.map((el) => el.textContent.trim()).join("|")), "Mark received");
       const fits = await page.$eval(sheet, (el) => { const box = el.getBoundingClientRect(); return box.left >= 0 && box.right <= window.innerWidth && el.scrollWidth <= el.clientWidth; });
       assert.equal(fits, true, `${name}: the sheet fits the screen`);
+      if (phone) {
+        // Phone and tablet: a compact bottom sheet, as tall as its content.
+        const g = await page.$eval(sheet, (el) => {
+          const box = el.getBoundingClientRect();
+          const facts = el.querySelector(".inv-editor__facts").getBoundingClientRect();
+          const foot = el.querySelector(".dk-dialog__foot").getBoundingClientRect();
+          const body = el.querySelector(".dk-dialog__body");
+          const targets = [...el.querySelectorAll("button")].map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; });
+          return { top: box.top, bottom: box.bottom, height: box.height, vh: window.innerHeight, gap: foot.top - facts.bottom, bodyPad: parseFloat(getComputedStyle(body).paddingBottom), targets };
+        });
+        assert.ok(Math.abs(g.bottom - g.vh) <= 1, `${name}: sheet sits on the bottom edge`);
+        assert.ok(g.height <= g.vh - 28 + 1, `${name}: sheet leaves the backdrop above it`);
+        if (g.vh >= 600) assert.ok(g.height < 360, `${name}: sheet is content height (${g.height})`);
+        assert.ok(g.gap <= 40, `${name}: receipt footer sits right under the facts (gap ${g.gap})`);
+        for (const [w, h] of g.targets) assert.ok(w >= 44 && h >= 44, `${name}: 44px targets (${w}x${h})`);
+      }
       await shot(page, `${name}-sheet-pending`);
       // Two quick taps still send exactly one request.
       await page.dblclick(`${sheet} [data-inv-editor-action="receive"]`);
@@ -465,6 +481,28 @@ try {
       assert.equal(await page.$("[data-inv-error]"), null);
       await page.close();
     }
+  }
+
+  // Short landscape phone: the sheet is capped below the viewport, the body
+  // scrolls inside it, and Mark received stays reachable under a long title.
+  for (const theme of ["light", "dark"]) {
+    const api = syntheticApi();
+    const page = await openPage(context, api.answer, { theme, width: 640, height: 360 });
+    await page.waitForSelector(".bk-inv-row");
+    await shot(page, `640x360-${theme}-list`);
+    await page.click('[data-inv="i2"] .bk-inv-date');
+    const sheet = "dialog[data-inventory-editor]";
+    await page.waitForSelector(`${sheet}[open]`);
+    const g = await page.$eval(sheet, (el) => {
+      const box = el.getBoundingClientRect();
+      const foot = el.querySelector(".dk-dialog__foot").getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, vh: window.innerHeight, footBottom: foot.bottom, footTop: foot.top, wide: el.scrollWidth > el.clientWidth };
+    });
+    assert.ok(g.top >= 0 && Math.abs(g.bottom - g.vh) <= 1, `landscape-${theme}: sheet fits the short viewport`);
+    assert.ok(g.footTop >= g.top && g.footBottom <= g.vh + 1, `landscape-${theme}: Mark received stays visible`);
+    assert.equal(g.wide, false);
+    await shot(page, `640x360-${theme}-sheet-pending`);
+    await page.close();
   }
 
   // An empty inventory explains that purchases land automatically.
