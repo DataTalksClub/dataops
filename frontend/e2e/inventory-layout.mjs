@@ -6,12 +6,14 @@
 // overflow, item name first, amount and state readable, the page title visible
 // once (the shell's topbar shows only the app wordmark), pending deliveries
 // visible and not "in use", amounts paid in another currency listed beside
-// the EUR totals, Details disclosure, Mark received. Three items on one
+// the EUR totals. Rows are read-only: no Details, Edit, form control or
+// removal anywhere, in any state (in use, idle, pending, returned, disposed).
+// The only row action is Mark received on a pending row; one tap sends one
+// request, the control disappears and the one total stays. Three items on one
 // payment each open their own allocated invoice PDF (the download request
-// names that item's document), and the shared payment opens separately; an
-// item without an allocated document opens the payment. Removing a picture
-// or an exit record takes two taps inside Details. A failed load shows its
-// own error with Retry, and an empty inventory explains itself.
+// names that item's document); an item without an allocated document opens
+// the payment. A failed load shows its own error with Retry, and an empty
+// inventory explains itself.
 // Screenshots go to .tmp/screenshots and INVENTORY_SCREENSHOT_DIR if set.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -250,49 +252,47 @@ try {
         return text && box.width > 0 && box.height > 0 && parseFloat(getComputedStyle(el).fontSize) < 13;
       }).map((el) => `${el.tagName}.${el.className} ${getComputedStyle(el).fontSize}`));
       assert.deepEqual(tiny, [], `${name}: text below 13px`);
-      for (const [selector, minimum] of [[".bk-inv-date, .bk-inv-link, .bk-inv-more > summary", 14], [".bk-inv-chip, .bk-inv-image-caption", 13]]) {
+      for (const [selector, minimum] of [[".bk-inv-date, .bk-inv-link", 14], [".bk-inv-chip, .bk-inv-image-caption", 13]]) {
         const sizes = await fontSizes(page, selector);
         assert.ok(sizes.length > 0 && sizes.every((size) => size >= minimum), `${name}: ${selector} sizes ${[...new Set(sizes)]}`);
       }
       if (phone) {
-        const targets = await page.$$eval(".bk-inv-more > summary, .bk-inv-receive, .bk-inv-payment, .bk-inv-link, [data-inventory-add]",
+        const targets = await page.$$eval(".bk-inv-receive, .bk-inv-link, [data-inventory-add]",
           (els) => els.filter((el) => el.offsetParent && el.getBoundingClientRect().height < 44).map((el) => `${el.tagName}.${el.className} ${el.getBoundingClientRect().height}`));
         assert.deepEqual(targets, [], `${name}: touch targets are at least 44px`);
       }
-      // F3: nothing that removes a record is reachable from the row itself.
-      assert.equal(await page.$$eval(".bk-inv-row > :not(details) [data-inv-remove], [data-inv-disposal-remove], [data-inv-image-remove]", (els) => els.length), 0);
+      // Rows are read-only: nothing to open, edit or remove, in any state.
+      assert.equal(await page.$$eval("[data-inventory] :is(details, summary, select, textarea, input, [data-inv-edit], [data-inv-details], [data-inv-field], [data-inv-dispose], [data-inv-remove], [data-inv-image-add], [data-inv-done], .bk-inv-payment, .bk-inv-manage)", (els) => els.length), 0, `${name}: no Details or Edit controls`);
+      assert.doesNotMatch(await page.$eval("[data-inventory]", (el) => el.innerText), /\bDetails\b|\bEdit\b|\bPayment\b/, `${name}: no Details/Edit/Payment text`);
       // F6: no year filter is rendered or handled.
       assert.equal(await page.$$eval("[data-inv-year]", (els) => els.length), 0);
+      // The only buttons on a row are its invoice link and, on pending rows only, Mark received.
+      const rowButtons = await page.$$eval(".bk-inv-row button", (els) => els.map((el) => `${el.closest("[data-inv]").dataset.inv}:${el.hasAttribute("data-inv-received") ? "receive" : el.hasAttribute("data-inv-document") || el.hasAttribute("data-inv-source") ? "invoice" : "other"}`));
+      assert.ok(!rowButtons.some((entry) => entry.endsWith(":other")), `${name}: ${rowButtons}`);
+      assert.deepEqual(rowButtons.filter((entry) => entry.endsWith(":receive")).map((entry) => entry.split(":")[0]).sort(), ["i1", "i2", "i6"], `${name}: Mark received only on pending rows`);
+      assert.equal(await page.$$eval(".bk-inv-receive", (els) => els.every((el) => /^Mark received$/.test(el.textContent.trim()))), true);
 
       // Short invoice action on the face: "Invoice" (+ number), never the
-      // item name or the bank description; the shared payment is in Details.
+      // item name or the bank description.
       const links = await page.$$eval(".bk-inv-links .bk-inv-link", (els) => els.map((el) => el.textContent.replace(/\s+/g, " ").trim()));
       assert.ok(links.every((text) => /^Invoice( SYN-2023-00\d)?$/.test(text)), `${name}: link labels ${links}`);
-      assert.equal(await page.$$eval('.bk-inv-row > :not(details) .bk-inv-payment, [data-inv="s-a"] > .bk-inv-links [data-inv-source]', (els) => els.length), 0);
-      // Pictures and exit history live inside Details: collapsed, rows with
-      // media or history stay as compact as plain ones and show no image or
-      // history text; the status stays on the row.
-      assert.equal(await page.$$eval(".bk-inv-row > :not(details) img, .bk-inv-row > :not(details) .bk-inv-disposal", (els) => els.length), 0);
+      // Stored pictures, notes and exit history are data, not row content:
+      // every row stays as compact as a plain one, with its status on the row.
+      assert.equal(await page.$$eval(".bk-inv-row img, .bk-inv-disposal", (els) => els.length), 0);
       for (const id of ["i3", "i7", "i5"]) {
         const height = await page.$eval(`[data-inv="${id}"]`, (el) => el.getBoundingClientRect().height);
-        if (phone) assert.ok(height <= 100, `${name}: collapsed ${id} is compact (${height}px)`);
+        if (phone) assert.ok(height <= 100, `${name}: ${id} is compact (${height}px)`);
       }
       assert.match(await page.$eval('[data-inv="i7"] .bk-inv-chip', (el) => el.textContent), /Returned · 2026-01-29/);
       assert.match(await page.$eval('[data-inv="i5"] .bk-inv-chip', (el) => el.textContent), /Disposed · 2026-09-01/);
-      // Opened, they appear.
-      await page.click('[data-inv="i7"] summary');
-      assert.match(await page.$eval('[data-inv="i7"] .bk-inv-manage', (el) => el.textContent), /Returned 2026-01-29 · armrest arrived cracked/);
-      await page.click('[data-inv="i7"] summary');
-      await page.click('[data-inv="i3"] summary');
-      assert.equal(await page.$$eval('[data-inv="i3"] .bk-inv-manage__thumb', (els) => els.filter((el) => el.getBoundingClientRect().height > 0).length), 2);
-      await page.click('[data-inv="i3"] summary');
-      // Resting rows are two lines: the name and amount, then the metadata
-      // with the invoice link and Details on the same line.
-      const lines = await page.$$eval('[data-inv="i1"], [data-inv="i4"], [data-inv="s-b"]', (rows) => rows.map((row) => {
+      // Rows are two lines: the name and amount, then the metadata
+      // with the invoice link (and Mark received on a pending row) on the same line.
+      const lines = await page.$$eval(viewport.width > 640 ? '[data-inv="i1"], [data-inv="i2"], [data-inv="i4"], [data-inv="s-b"], [data-inv="i7"]' : '[data-inv="i4"], [data-inv="s-b"], [data-inv="i7"]', (rows) => rows.map((row) => {
         const rect = (selector) => row.querySelector(selector).getBoundingClientRect();
         const top = (selector) => rect(selector).top + rect(selector).height / 2;
+        const tops = [".bk-inv-sub", ".bk-inv-links", ".bk-inv-receive"].filter((selector) => row.querySelector(selector)).map(top);
         // Centres, since the 44px targets are taller than the text beside them.
-        return { spread: Math.max(top(".bk-inv-sub"), top(".bk-inv-links"), top(".bk-inv-more > summary")) - Math.min(top(".bk-inv-sub"), top(".bk-inv-links"), top(".bk-inv-more > summary")),
+        return { spread: Math.max(...tops) - Math.min(...tops),
           height: row.getBoundingClientRect().height, lineTwoAfterName: rect(".bk-inv-sub").top >= row.querySelector(".bk-who__name").getBoundingClientRect().bottom - 1 };
       }));
       // Nothing on line two is cut to a fragment (a stray "E" beside an exit
@@ -308,6 +308,18 @@ try {
         }).map((el) => `${sub.closest("[data-inv]").dataset.inv}: ${el.className} "${el.textContent.trim()}"`);
       }));
       assert.deepEqual(fragments, [], `${name}: line two shows a fragment`);
+      if (viewport.width <= 640) {
+        // On a phone a pending row is three short lines: the state line, then
+        // the invoice link with Mark received at the right edge.
+        const pending = await page.$$eval('[data-inv="i1"], [data-inv="i2"], [data-inv="i6"]', (rows) => rows.map((row) => {
+          const link = row.querySelector(".bk-inv-links").getBoundingClientRect();
+          const act = row.querySelector(".bk-inv-receive").getBoundingClientRect();
+          const sub = row.querySelector(".bk-inv-sub").getBoundingClientRect();
+          return { id: row.dataset.inv, height: row.getBoundingClientRect().height, sameLine: Math.abs(link.top + link.height / 2 - act.top - act.height / 2) < 6,
+            below: link.top >= sub.bottom - 1, right: act.right <= window.innerWidth - 8 && act.left > link.right };
+        }));
+        for (const line of pending) assert.ok(line.height <= (line.id === "i2" ? 175 : 125) && line.sameLine && line.below && line.right, `${name}: pending row ${JSON.stringify(line)}`);
+      }
       for (const line of lines) {
         assert.ok(line.spread < 8 && line.lineTwoAfterName, `${name}: second line is one line ${JSON.stringify(line)}`);
         if (phone) assert.ok(line.height <= 100, `${name}: resting row is compact ${JSON.stringify(line)}`);
@@ -334,14 +346,6 @@ try {
       }
       assert.equal(await page.evaluate(() => window.__opened.length), 3);
       assert.equal(api.calls.filter((call) => call.p.startsWith("/api/bookkeeping/transactions")).length, 0);
-      // The shared payment and its full evidence open separately.
-      await page.click('[data-inv="s-b"] summary');
-      await page.click('[data-inv="s-b"] .bk-inv-payment');
-      await page.waitForSelector("[data-inventory-transaction-dialog][open]");
-      assert.ok(api.calls.some((call) => call.p === "/api/bookkeeping/transactions/tx-shared"));
-      await shot(page, `${name}-payment-dialog`);
-      await page.keyboard.press("Escape");
-      await page.waitForSelector("[data-inventory-transaction-dialog]:not([open])", { state: "attached" });
       // An item without an allocated document opens the payment instead.
       const before = await page.evaluate(() => window.__opened.length);
       await page.click('[data-inv="i3"] [data-inv-source]');
@@ -350,78 +354,6 @@ try {
       assert.equal(await page.evaluate(() => window.__opened.length), before);
       await page.keyboard.press("Escape");
       await page.waitForSelector("[data-inventory-transaction-dialog]:not([open])", { state: "attached" });
-
-      // Read the details first, then open Edit for management actions.
-      await page.click('[data-inv="i3"] summary');
-      assert.equal(await page.$eval('[data-inv="i3"] details', (el) => el.open), true);
-      assert.equal(await page.$('[data-inv="i3"] [data-inv-dispose]'), null);
-      await page.click('[data-inv="i3"] [data-inv-edit]');
-      assert.equal(await page.$('[data-inv="i3"] [data-inv-dispose]') !== null, true);
-      await page.click('[data-inv="i3"] [data-inv-dispose][data-inv-kind="sold"]');
-      await page.waitForSelector('[data-inv="i3"] [data-inv-disposal="kind"]');
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${name}: exit form fits`);
-      // The form opens inside Details, right under the button that opened it.
-      const under = await page.evaluate(() => {
-        const button = document.querySelector('[data-inv="i3"] [data-inv-dispose][data-inv-kind="sold"]').getBoundingClientRect();
-        const form = document.querySelector('[data-inv="i3"] .bk-inv-dispose.bk-inv-extras');
-        return form.getBoundingClientRect().top >= button.bottom - 1 && document.querySelector('[data-inv="i3"] details').contains(form);
-      });
-      assert.equal(under, true, `${name}: the exit form sits inside Details, under its buttons`);
-      await page.$eval('[data-inv="i3"] .bk-inv-dispose.bk-inv-extras', (el) => el.scrollIntoView({ block: "end" }));
-      await shot(page, `${name}-details`);
-      await page.click("[data-inv-disposal-cancel]");
-
-      // F3: removing a record is two taps on two controls, inside Details.
-      await page.click('[data-inv="i5"] summary');
-      await page.click('[data-inv="i5"] [data-inv-edit]');
-      await page.waitForSelector('[data-inv="i5"] [data-inv-remove][data-inv-remove-kind="disposal"]');
-      await page.$eval('[data-inv="i5"]', (el) => el.scrollIntoView({ block: "center" }));
-      await shot(page, `${name}-remove-list`);
-      await page.click('[data-inv="i5"] [data-inv-remove][data-inv-remove-kind="disposal"]');
-      await page.waitForSelector('[data-inv="i5"] .bk-inv-confirm');
-      assert.equal(api.calls.filter((call) => call.method === "PUT").length, 0);
-      assert.match(await page.$eval('[data-inv="i5"] .bk-inv-confirm__question', (el) => el.textContent), /Remove this sale record\?/);
-      // The safe answer has the focus.
-      assert.equal(await page.evaluate(() => document.activeElement.hasAttribute("data-inv-remove-keep")), true);
-      await page.$eval('[data-inv="i5"] .bk-inv-confirm', (el) => el.scrollIntoView({ block: "center" }));
-      await shot(page, `${name}-remove-confirm`);
-      await page.click('[data-inv="i5"] [data-inv-remove-keep]');
-      await page.waitForSelector('[data-inv="i5"] .bk-inv-confirm', { state: "detached" });
-      assert.equal(api.calls.filter((call) => call.method === "PUT").length, 0);
-      await page.click('[data-inv="i5"] [data-inv-remove][data-inv-remove-kind="disposal"]');
-      await page.click('[data-inv="i5"] [data-inv-remove-yes]');
-      await page.waitForFunction(() => !document.querySelector('[data-inv="i5"] [data-inv-remove]'));
-      assert.deepEqual(api.calls.at(-1), { p: "/api/bookkeeping/inventory/i5", method: "PUT", body: { removeDisposalId: "d1" } });
-      // Pictures are listed for removal the same way (the item's Details
-      // stayed open above), and the picture form opens under its own button.
-      assert.equal(await page.$eval('[data-inv="i3"] details', (el) => el.open), true);
-      await page.click('[data-inv="i3"] [data-inv-edit]');
-      // Each picture keeps its thumb, its caption and its Remove on one line
-      // inside the viewport, at every width.
-      const pictureRows = await page.$$eval('[data-inv="i3"] .bk-inv-manage__row', (els) => els.map((row) => {
-        const thumb = row.querySelector(".bk-inv-manage__thumb").getBoundingClientRect();
-        const text = row.querySelector(".bk-inv-manage__text").getBoundingClientRect();
-        const button = row.querySelector(".dk-button").getBoundingClientRect();
-        const middle = (box) => box.top + box.height / 2;
-        // One line: the three share a middle, within a pixel of rounding.
-        const inline = (box) => Math.abs(middle(box) - middle(button)) < 1;
-        return inline(thumb) && inline(text)
-          && text.left >= thumb.right - 1 && button.left >= text.right - 1 && button.right <= window.innerWidth;
-      }));
-      assert.deepEqual(pictureRows, [true, true], `${name}: picture rows ${pictureRows}`);
-      await page.$eval('[data-inv="i3"] .bk-inv-manage', (el) => el.scrollIntoView({ block: "center" }));
-      await shot(page, `${name}-pictures`);
-      await page.click('[data-inv="i3"] [data-inv-image-add]');
-      await page.waitForSelector('[data-inv="i3"] [data-inv-image-save]');
-      await page.$eval('[data-inv="i3"] .bk-inv-image-form', (el) => el.scrollIntoView({ block: "center" }));
-      await shot(page, `${name}-picture-form`);
-      await page.click('[data-inv="i3"] [data-inv-image-cancel]');
-      await page.waitForSelector('[data-inv="i3"] [data-inv-image-save]', { state: "detached" });
-      await page.click('[data-inv="i3"] [data-inv-remove][data-inv-remove-kind="image"]');
-      await page.waitForSelector('[data-inv="i3"] .bk-inv-confirm');
-      await page.click('[data-inv="i3"] [data-inv-remove-yes]');
-      await page.waitForFunction(() => document.querySelectorAll('[data-inv="i3"] .bk-inv-manage__thumb').length === 1);
-      assert.deepEqual(api.calls.at(-1), { p: "/api/bookkeeping/inventory/i3", method: "PUT", body: { removeImageUrl: pic } });
 
       // Add: the one primary action. Pick an invoice (expenses only), name
       // the item, and it joins the list.
@@ -461,16 +393,20 @@ try {
       const addedRow = await page.$eval('[data-inv="added-1"]', (el) => el.querySelector(".bk-inv-sub").textContent.replace(/\s+/g, " ").trim());
       assert.equal(addedRow, "2026-10-30 Example Home");
 
-      // Mark received lives inside Details: the item stops being Pending
-      // and the one total does not change, it was already counted.
-      assert.equal(await page.$('[data-inv="i1"] > :not(details) [data-inv-received]'), null);
+      // Mark received is a direct control on the pending row: the item stops
+      // being Pending, the control is gone and the one total does not change,
+      // it was already counted.
+      assert.equal(await page.$$eval('[data-inv="i1"] [data-inv-received]', (els) => els.length), 1);
       const totalBefore = await page.$eval("[data-inv-total]", (el) => el.textContent.replace(/\s+/g, " ").trim());
       assert.equal(totalBefore, "9 items · €6,842.39 + 3,899.00 USD (not converted to EUR)");
-      await page.click('[data-inv="i1"] summary');
-      await page.click('[data-inv="i1"] [data-inv-received]');
+      await shot(page, `${name}-pending`);
+      // Two quick taps still send exactly one request.
+      await page.dblclick('[data-inv="i1"] [data-inv-received]');
       await page.waitForFunction(() => !document.querySelector('[data-inv="i1"] [data-inv-received]'));
       const received = api.calls.at(-1);
       assert.deepEqual([received.p, received.method, received.body.delivery], ["/api/bookkeeping/inventory/i1", "PUT", "received"]);
+      assert.equal(api.calls.filter((call) => call.method === "PUT").length, 1, `${name}: exactly one request`);
+      assert.equal(await page.$$eval("[data-inv-received]", (els) => els.length), 2);
       assert.match(received.body.receivedDate, /^\d{4}-\d{2}-\d{2}$/);
       assert.equal(await page.$$eval("[data-inv-chip]", (els) => els.length), 2);
       assert.equal(await page.$eval("[data-inv-total]", (el) => el.textContent.replace(/\s+/g, " ").trim()), totalBefore);
