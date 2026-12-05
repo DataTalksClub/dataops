@@ -7,6 +7,14 @@ import { join } from 'node:path';
 import { blockRows, blockText, markdownBlocks, renderIssueEmail } from '../src/newsletter/emailRender';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+// Intentional footer change: the legacy Mailchimp Subscribe link now points
+// at the Relay newsletter page. The golden fixture still holds the historical
+// bytes, so the shell test normalizes this one href back before comparing.
+const LEGACY_SUBSCRIBE_HTML =
+  'https://club.us19.list-manage.com/subscribe?u=0d7822ab98152f5afc118c176&amp;id=97178021aa';
+const LEGACY_SUBSCRIBE_TEXT =
+  'https://club.us19.list-manage.com/subscribe?u=0d7822ab98152f5afc118c176&id=97178021aa';
+const NEW_SUBSCRIBE_URL = 'https://prod.datatalks.club/newsletter';
 const golden = JSON.parse(readFileSync(join(__dirname, 'fixtures/newsletter-relay-golden.json'), 'utf8')) as {
   subject: string;
   preheader: string;
@@ -30,7 +38,18 @@ describe('newsletter email renderer (DataOps port of Relay layout)', () => {
       blocks: golden.blocks.map(({ type, data }) => ({ type, data })),
       webViewUrl: golden.webViewUrl,
     });
-    const comparable = email.html.replace(/mailto:\?subject=[^"]*/, golden.forwardUrl);
+    assert.ok(
+      email.html.includes(`<a href="${NEW_SUBSCRIBE_URL}" target="_blank">Subscribe</a>`),
+      'HTML Subscribe points at the newsletter page',
+    );
+    assert.ok(
+      email.text.includes(`Subscribe (${NEW_SUBSCRIBE_URL})`),
+      'text Subscribe points at the newsletter page',
+    );
+    assert.ok(!email.html.includes(LEGACY_SUBSCRIBE_HTML), 'legacy HTML Subscribe is gone');
+    assert.ok(!email.text.includes(LEGACY_SUBSCRIBE_TEXT), 'legacy text Subscribe is gone');
+    const normalized = email.html.replaceAll(NEW_SUBSCRIBE_URL, LEGACY_SUBSCRIBE_HTML);
+    const comparable = normalized.replace(/mailto:\?subject=[^"]*/, golden.forwardUrl);
     assert.strictEqual(sha(comparable), golden.htmlSha256);
   });
 
