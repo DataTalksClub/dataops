@@ -11,7 +11,10 @@ import { cardKind } from "../../core/card-kind.js";
 
 const EVENT_FORMAT = /^(podcast|webinar|workshop)$/i;
 // The Event time section's fill-only status styles, keyed by sync state.
-const STATE_STYLE = { off: "released", ready: "released", queued: "proposed", syncing: "proposed", synced: "approved", failed: "deferred", blocked: "deferred", retired: "released" };
+const STATE_STYLE = {
+  off: "released", ready: "released", queued: "proposed", syncing: "proposed",
+  synced: "approved", failed: "deferred", blocked: "deferred", retired: "released",
+};
 const STATUS_WORDS = {
   off: "Not published",
   ready: "Ready to publish",
@@ -164,10 +167,18 @@ export function renderCardPublicEvent({ request, workApiUrl, reload, schedule = 
     if (!result) { checks.hidden = true; return; }
     checks.hidden = false;
     if (result.error) { checks.append(el("li", "", result.error.message)); return; }
-    if (result.ok) checks.append(el("li", "", result.seedDescription ? "Matches the website. Linking copies its description exactly and changes nothing there." : "Matches the website. Linking changes nothing there."));
+    if (result.ok) {
+      const summary = result.seedDescription
+        ? "Matches the website. Linking copies its description exactly and changes nothing there."
+        : "Matches the website. Linking changes nothing there.";
+      checks.append(el("li", "", summary));
+    }
     for (const entry of result.fields || []) {
       if (entry.equal) continue;
-      checks.append(el("li", "", `Differs, ${entry.field}: Card ${JSON.stringify(entry.card ?? null)}, website ${JSON.stringify(entry.site ?? null)}${entry.note ? ` (${entry.note})` : ""}`));
+      const cardValue = JSON.stringify(entry.card ?? null);
+      const siteValue = JSON.stringify(entry.site ?? null);
+      const note = entry.note ? ` (${entry.note})` : "";
+      checks.append(el("li", "", `Differs, ${entry.field}: Card ${cardValue}, website ${siteValue}${note}`));
     }
   };
 
