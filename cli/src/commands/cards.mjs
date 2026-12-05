@@ -125,8 +125,8 @@ Event pages
 New events are published on the DTC site with \`dtc events create\`; people
 register on its Event page. Put the returned public_url on the Card:
   dataops cards link <card-id> "Event page" https://prod.datatalks.club/events/<public_id>/<slug> [--add]
-Only that form is accepted (prod.datatalks.club until the datatalks.club DNS
-cutover; never Luma or another registration site). The Event page drives the
+Use the native HTTPS Event page on prod.datatalks.club or datatalks.club.
+The Event page drives the
 public DTC events calendar entry (\`cards time\`), the newsletter Upcoming Events
 link and the Q&A announcement. A Card already published on Luma keeps its Luma
 link and still uses it while it has no Event page; no Card gains a new Luma link.

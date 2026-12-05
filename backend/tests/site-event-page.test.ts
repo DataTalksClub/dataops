@@ -28,6 +28,7 @@ import { createTaskChecklistFixture } from './helpers/task-checklist-fixture';
  */
 
 const EVENT_PAGE = 'https://prod.datatalks.club/events/468/database-ci-cd';
+const APEX_EVENT_PAGE = 'https://datatalks.club/events/468/database-ci-cd';
 const LEGACY_LUMA = 'https://luma.com/legacy-webinar';
 const STREAM = 'https://www.youtube.com/datatalksclub';
 
@@ -41,8 +42,12 @@ describe('Event page link rules', () => {
     assert.equal(dtcEventPageUrlFromText(EVENT_PAGE), EVENT_PAGE);
     assert.equal(dtcEventPageUrlFromText(`${EVENT_PAGE}/`), EVENT_PAGE);
     assert.equal(dtcEventPageUrlFromText(`${EVENT_PAGE}?utm_source=newsletter`), EVENT_PAGE);
+    assert.equal(dtcEventPageUrlFromText(APEX_EVENT_PAGE), APEX_EVENT_PAGE);
+    assert.equal(dtcEventPageUrlFromText(`${APEX_EVENT_PAGE}/`), APEX_EVENT_PAGE);
     for (const url of [
-      'https://datatalks.club/events/468/database-ci-cd', // apex: not before the DNS cutover
+      'http://datatalks.club/events/468/database-ci-cd',
+      'https://datatalks.club.example.test/events/468/database-ci-cd',
+      'https://datatalks.club/events/database-ci-cd.html',
       'http://prod.datatalks.club/events/468/database-ci-cd',
       'https://prod.datatalks.club/events.html',
       'https://prod.datatalks.club/events/468',
@@ -53,7 +58,7 @@ describe('Event page link rules', () => {
       '',
     ]) assert.equal(dtcEventPageUrlFromText(url), null, url);
     assert.match(eventPageUrlError(LEGACY_LUMA)!, /not Luma/);
-    assert.match(eventPageUrlError('https://datatalks.club/events/468/database-ci-cd')!, /prod\.datatalks\.club until the datatalks\.club DNS cutover/);
+    assert.equal(eventPageUrlError(APEX_EVENT_PAGE), null);
   });
 
   it('prefers the Event page and falls back only to a Luma link already on the Card', () => {
@@ -113,7 +118,7 @@ describe('site-only webinar and legacy Luma Cards through the product entry poin
     const cardId = created.data.card.id;
     assert.deepEqual(created.data.card.cardLinks, [{ name: 'Event page', url: '' }]);
 
-    for (const url of ['https://luma.com/database-ci-cd', 'https://datatalks.club/events/468/database-ci-cd', 'https://datatalks.club/events.html']) {
+    for (const url of ['https://luma.com/database-ci-cd', 'https://datatalks.club.example.test/events/468/database-ci-cd', 'https://datatalks.club/events.html']) {
       const refused = await link(cardId, [{ name: 'Event page', url }]);
       assert.equal(refused.code, 400, `${url}: ${refused.raw}`);
       assert.equal(refused.data.code, 'event_link_unsupported');
@@ -173,14 +178,16 @@ describe('site-only webinar and legacy Luma Cards through the product entry poin
     assert.equal(event.linkSource, 'luma');
 
     // Once the site listing exists, the Event page wins; the Luma record stays on the Card.
-    const both = await link(legacy.id, [{ name: 'Luma', url: LEGACY_LUMA }, { name: 'Event page', url: EVENT_PAGE.replace('468/database-ci-cd', '470/legacy-luma-webinar') }]);
+    const apexPage = 'https://datatalks.club/events/470/legacy-luma-webinar';
+    const both = await link(legacy.id, [{ name: 'Luma', url: LEGACY_LUMA }, { name: 'Event page', url: apexPage }]);
     assert.equal(both.code, 200, both.raw);
     const retimed = await time(legacy.id, '2026-12-17 17:00');
     assert.equal(retimed.code, 200, retimed.raw);
     assert.equal(publicEvents(provider).length, 1, 'the public entry is updated in place');
-    assert.match(publicEvents(provider)[0].description, /Register: https:\/\/prod\.datatalks\.club\/events\/470\/legacy-luma-webinar$/);
+    assert.ok(publicEvents(provider)[0].description.endsWith(`Register: ${apexPage}`));
     [event] = (await loadNewsletterEvents(db, '2026-12-17', '2026-12-17')).filter((item) => item.key === `card:${legacy.id}`);
     assert.equal(event.linkSource, 'event-page');
+    assert.equal(event.link, apexPage);
     assert.ok((await getCardConsistent(db, legacy.id))!.cardLinks!.some((item) => item.url === LEGACY_LUMA), 'historic Luma link retained');
   });
 });

@@ -22,7 +22,15 @@ const SERVICES = [
   { id: "gform", name: "Google Form", icon: "doc", group: "documents", test: (h, p) => h === "docs.google.com" && p.startsWith("/forms/") },
   { id: "gdrive", name: "Google Drive", icon: "file", group: "documents", test: (h) => h === "drive.google.com" },
   { id: "github", name: "GitHub", icon: "code", group: "documents", test: (h) => h === "github.com" },
-  { id: "dtcevent", name: "Event page", icon: "calendar", group: "events", test: (h, p) => h === "prod.datatalks.club" && /^\/events\/[1-9]\d*\/[^/]+\/?$/.test(p) },
+  {
+    id: "dtcevent",
+    name: "Event page",
+    icon: "calendar",
+    group: "events",
+    test: (_h, p, url) =>
+      ["https://prod.datatalks.club", "https://datatalks.club"].includes(url.origin)
+      && /^\/events\/[1-9]\d*\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/.test(p),
+  },
   { id: "luma", name: "Luma", icon: "calendar", group: "events", test: (h) => h === "luma.com" || h === "lu.ma" },
   { id: "meetup", name: "Meetup", icon: "calendar", group: "events", test: (h) => h === "meetup.com" },
   { id: "youtube", name: "YouTube", icon: "play", group: "media", test: (h) => h === "youtube.com" || h === "youtu.be" },
@@ -110,7 +118,7 @@ export function linkService(url) {
   if (!address) return GENERIC;
   if (address.protocol === "mailto:") return MAIL;
   const host = address.hostname.toLowerCase().replace(/^www\./, "");
-  return SERVICES.find((service) => service.test(host, address.pathname)) || GENERIC;
+  return SERVICES.find((service) => service.test(host, address.pathname, address)) || GENERIC;
 }
 
 function shortId(value) {

@@ -267,7 +267,7 @@ describe('hold google copies: importable payloads, silent copies', () => {
       assert.equal(noLuma.state, 'deferred');
       assert.match(noLuma.reason, /DTC site Event page .* or a legacy Luma event URL/i);
       // An "Event page" off the supported DTC site form is refused the same way.
-      for (const url of ['https://datatalks.club/events/468/database-ci-cd', 'https://prod.datatalks.club/events.html']) {
+      for (const url of ['https://datatalks.club.example.test/events/468/database-ci-cd', 'https://prod.datatalks.club/events.html']) {
         const offSite = await syncSilentGoogleCopies({ ...cohortEvent, eventLink: { url, source: 'event-page' as const } }, deps(google.fetchImpl));
         assert.equal(offSite.state, 'deferred', url);
       }

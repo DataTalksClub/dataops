@@ -42,6 +42,10 @@ describe("work display helpers", () => {
     assert.equal(linkLabel("https://www.linkedin.com/in/someone/"), "LinkedIn · someone");
     assert.equal(linkLabel("https://docs.google.com/document/d/x/edit", "Episode brief"), "Episode brief");
     assert.equal(linkService("https://www.youtube.com/watch?v=abc").icon, "play");
+    assert.equal(linkService("https://prod.datatalks.club/events/468/database-ci-cd").id, "dtcevent");
+    assert.equal(linkService("https://datatalks.club/events/468/database-ci-cd").id, "dtcevent");
+    assert.equal(linkService("http://datatalks.club/events/468/database-ci-cd").id, "link");
+    assert.equal(linkService("https://datatalks.club/events/database-ci-cd.html").id, "link");
     assert.equal(linkService("https://example.com/a").id, "link");
   });
 

@@ -3,9 +3,8 @@
  *
  * New DataTalks.Club events are published only on the DTC site
  * (`dtc events create`), and people register on the site's own Event page.
- * The supported link is the `public_url` that command returns:
- * `https://prod.datatalks.club/events/<public_id>/<slug>` (the website's
- * event CLI runbook: use the prod origin until the apex DNS cutover).
+ * Use the `public_url` the command returns. It uses prod.datatalks.club
+ * before the DNS cutover and datatalks.club after it.
  *
  * Cards published before the switch keep their Luma link: it stays valid on
  * Luma until the event happens, so those legacy Cards still resolve to it when
@@ -17,14 +16,12 @@ import { liveBackReferences } from '../db/taskCardLinks';
 import type { Card, CardLink } from '../types';
 import { lumaUrlFromText } from './lumaEvents';
 
-/** The origin `dtc events create` returns event pages on, until the apex DNS cutover. */
-export const DTC_EVENT_PAGE_ORIGIN = 'https://prod.datatalks.club';
-export const DTC_EVENT_PAGE_FORMAT = `${DTC_EVENT_PAGE_ORIGIN}/events/<public_id>/<slug>`;
+const DTC_EVENT_PAGE_ORIGINS = new Set(['https://prod.datatalks.club', 'https://datatalks.club']);
+export const DTC_EVENT_PAGE_FORMAT = 'https://prod.datatalks.club/events/<public_id>/<slug> or https://datatalks.club/events/<public_id>/<slug>';
 /** The Card link slot that holds the Event page. */
 export const EVENT_PAGE_LINK_NAME = 'Event page';
 
 const EVENT_PAGE_PATH = /^\/events\/([1-9]\d*)\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/;
-const DTC_HOST = /(^|\.)datatalks\.club$/;
 
 export type EventLinkSource = 'event-page' | 'luma';
 
@@ -35,9 +32,8 @@ export interface CardEventLink {
 }
 
 /**
- * The canonical Event page URL (`https://prod.datatalks.club/events/<id>/<slug>`)
- * in `raw`, or null when it is not one. The site answers a trailing slash with a
- * redirect to the slash-less path, so the canonical form has none.
+ * The native Event page URL in `raw`, preserving the site's origin.
+ * The site redirects a trailing slash to the slash-less URL.
  */
 export function dtcEventPageUrlFromText(raw: unknown): string | null {
   if (typeof raw !== 'string' || !raw.trim()) return null;
@@ -45,9 +41,9 @@ export function dtcEventPageUrlFromText(raw: unknown): string | null {
   if (!normalized) return null;
   let url: URL;
   try { url = new URL(normalized); } catch { return null; }
-  if (url.origin !== DTC_EVENT_PAGE_ORIGIN || url.search || url.hash) return null;
+  if (!DTC_EVENT_PAGE_ORIGINS.has(url.origin) || url.username || url.password || url.search || url.hash) return null;
   const match = EVENT_PAGE_PATH.exec(url.pathname);
-  return match ? `${DTC_EVENT_PAGE_ORIGIN}/events/${match[1]}/${match[2]}` : null;
+  return match ? `${url.origin}/events/${match[1]}/${match[2]}` : null;
 }
 
 /** Why `raw` is not a supported Event page URL, or null when it is one. */
@@ -55,13 +51,6 @@ export function eventPageUrlError(raw: unknown): string | null {
   if (dtcEventPageUrlFromText(raw)) return null;
   const hint = `Use the public_url from \`dtc events create\` / \`dtc events get\`: ${DTC_EVENT_PAGE_FORMAT}.`;
   if (lumaUrlFromText(raw)) return `An Event page is the DTC site's own registration page, not Luma. ${hint}`;
-  const normalized = typeof raw === 'string' ? normalizeExternalUrl(raw) : null;
-  if (normalized) {
-    const url = new URL(normalized);
-    if (DTC_HOST.test(url.hostname) && url.origin !== DTC_EVENT_PAGE_ORIGIN && EVENT_PAGE_PATH.test(url.pathname)) {
-      return `Event pages use ${DTC_EVENT_PAGE_ORIGIN} until the datatalks.club DNS cutover. ${hint}`;
-    }
-  }
   return `Not a DTC site Event page. ${hint}`;
 }
 
