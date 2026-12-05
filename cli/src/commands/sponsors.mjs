@@ -122,9 +122,9 @@ Usage
       startDate, endDate. Optional: currency (EUR default), signingOrder (sponsor-first default or
       counter-first). Validates a minimum one month lead time before startDate.
   dataops sponsors contract send <contract-id> [--expires-days N]
-      Mints expiring signing links, emails the sponsor signer from orin@datatalks.club and prints
-      both links once (the counter-sign link is handed to DataTalks.Club staff, not emailed).
-      resend mints fresh links for unsigned signers.
+      Mints expiring signing links, emails every unsigned signer (sponsor and counter-signer) from
+      orin@datatalks.club and prints the links once. resend mints fresh links for unsigned signers.
+      For a ready PDF with one external signer use \`dataops esign\` instead.
   dataops sponsors contract status <contract-id>
   dataops sponsors contract audit <contract-id>
       Per-event signing audit trail: sent, viewed, signed, declined, completed, with IP and agent.

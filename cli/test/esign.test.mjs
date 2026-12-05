@@ -1,0 +1,55 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { isolateConfig, fakePortal } from "./helpers.mjs";
+isolateConfig();
+const esign = await import("../src/commands/esign.mjs");
+
+const dir = mkdtempSync(join(tmpdir(), "esign-"));
+const pdfPath = join(dir, "contract.pdf");
+writeFileSync(pdfPath, "%PDF-1.4 test");
+const lines = [];
+const io = { print: (line) => lines.push(String(line)) };
+
+test("esign request is a dry run unless --send is given", async () => {
+  lines.length = 0;
+  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": ({ body }) => ({ dryRun: true, status: "not-created", document: { title: "contract", pages: 1, sizeBytes: 13, sha256: "ab", alreadySignedBy: ["Alexey"], signer: body.signer } }) });
+  const result = await esign.request({ _: [pdfPath], signer: "dev@example.test" }, io);
+  assert.equal(result.dryRun, true);
+  assert.equal(calls[0].body.send, false);
+  assert.equal(calls[0].body.signer.email, "dev@example.test");
+  assert.equal(calls[0].body.filename, "contract.pdf");
+  assert.equal(Buffer.from(calls[0].body.pdfBase64, "base64").toString(), "%PDF-1.4 test");
+  assert.ok(lines.some((line) => line.includes("DRY RUN")));
+});
+
+test("esign request --send posts send=true with the record and prints link and status", async () => {
+  lines.length = 0;
+  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": { status: 201, body: { id: "e1", status: "sent", link: "https://portal.test/contracts/e1?token=t", emailDelivery: { state: "sent", to: "dev@example.test" } } } });
+  const result = await esign.request({ _: [pdfPath], signer: "dev@example.test", record: "deal-1", send: true }, io);
+  assert.equal(calls[0].body.send, true);
+  assert.equal(calls[0].body.recordId, "deal-1");
+  assert.equal(result.id, "e1");
+  assert.ok(lines.some((line) => line.includes("Signing link: https://portal.test/contracts/e1?token=t")));
+  assert.ok(lines.some((line) => line.includes("status sent")));
+});
+
+test("esign request needs --signer; a --send that swallowed the pdf path still works", async () => {
+  await assert.rejects(() => esign.request({ _: [pdfPath] }, io), /signer/);
+  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": { status: 201, body: { id: "e2", status: "sent" } } });
+  await esign.request({ _: [], send: pdfPath, signer: "dev@example.test" }, io);
+  assert.equal(calls[0].body.send, true);
+});
+
+test("esign resend refuses without --send; status joins the audit trail", async () => {
+  await assert.rejects(() => esign.resend({ _: ["e1"] }, io), /--send/);
+  fakePortal({
+    "GET /api/sponsor-crm/contracts/e1": { id: "e1", status: "signed", document: { title: "T" }, signers: [{ name: "S", email: "dev@example.test", signedAt: "2026-12-05T10:00:00Z" }], signedPdf: { sha256: "abc" } },
+    "GET /api/sponsor-crm/contracts/e1/audit": { items: [{ createdAt: "2026-12-05T10:00:00Z", action: "signed" }] },
+  });
+  const result = await esign.status({ _: ["e1"] }, io);
+  assert.equal(result.status, "signed");
+  assert.equal(result.audit.length, 1);
+});

@@ -23,7 +23,7 @@ export interface ContractTerms {
 }
 
 export interface ContractSigner {
-  role: 'sponsor' | 'counter';
+  role: 'sponsor' | 'counter' | 'external';
   name: string;
   email: string;
   order: number;
@@ -50,15 +50,32 @@ export interface StoredPdf {
 
 export interface SignedPdf extends StoredPdf { sha256: string }
 
+/** A standalone PDF sent for signature (dataops esign): already signed by
+ * DataTalks.Club inside the PDF, with one external signer. */
+export interface EsignDocument {
+  title: string;
+  filename: string;
+  sha256: string;
+  sizeBytes: number;
+  alreadySignedBy: string[];
+  source: StoredPdf;
+}
+
 export interface ContractRecord {
   id: string;
   version: number;
   createdAt: string;
   updatedAt: string;
-  dealId: string;
-  organizationId: string;
+  /** Sponsor contracts belong to a deal; esign documents have none. */
+  dealId?: string;
+  organizationId?: string;
+  kind?: 'document';
+  document?: EsignDocument;
+  /** CRM record the esign request was filed against (--record). */
+  recordId?: string;
+  recordAttachmentId?: string;
   status: ContractStatus;
-  terms: ContractTerms;
+  terms?: ContractTerms;
   signers: ContractSigner[];
   sentAt?: string;
   viewedAt?: string;
@@ -143,9 +160,10 @@ export function validateContractSigningLeadTime(
 }
 
 export function publicContract(contract: Record<string, any>) {
-  const { signers, ...rest } = contract;
+  const { signers, document, ...rest } = contract;
   return {
     ...rest,
+    ...(document ? { document: { title: document.title, filename: document.filename, sha256: document.sha256, sizeBytes: document.sizeBytes, alreadySignedBy: document.alreadySignedBy } } : {}),
     signers: (signers || []).map((signer: any) => ({
       role: signer.role, name: signer.name, email: signer.email, order: signer.order,
       ...(signer.tokenExpiresAt ? { tokenExpiresAt: signer.tokenExpiresAt } : {}),

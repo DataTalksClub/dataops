@@ -29,6 +29,11 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     return rows.map((row) => '<p><strong>' + escapeHtml(row[0]) + ':</strong> ' + escapeHtml(row[1]) + '</p>').join('');
   };
 
+  const documentRows = (doc) => '<p>Read the document before signing: <a id="contract-sign-document" href="/api/sponsor-crm/contracts/'
+    + encodeURIComponent(contractId()) + '/signing?pdf=1&token=' + encodeURIComponent(token()) + '">' + escapeHtml(doc.filename) + '</a> (PDF)</p>'
+    + '<p>Already signed by: ' + escapeHtml((doc.alreadySignedBy || []).join(', ')) + '</p>'
+    + '<p class="muted">Document SHA-256: ' + escapeHtml(doc.sha256) + '</p>';
+
   const render = () => {
     if (!contract) return;
     const status = contract.status;
@@ -44,8 +49,10 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     } else {
       actions = '<p>It is not your turn yet. The ' + escapeHtml(pendingRole || 'other party') + ' signs first.</p>';
     }
-    root.innerHTML = '<h2>Sponsorship agreement' + (contract.terms && contract.terms.company ? ': ' + escapeHtml(contract.terms.company) : '') + '</h2>'
+    const doc = contract.document;
+    root.innerHTML = '<h2>' + (doc ? escapeHtml(doc.title) : 'Sponsorship agreement' + (contract.terms && contract.terms.company ? ': ' + escapeHtml(contract.terms.company) : '')) + '</h2>'
       + '<p>Status: <strong>' + escapeHtml(status) + '</strong>' + (pendingRole ? ' · waiting for: ' + escapeHtml(pendingRole) : '') + '</p>'
+      + (doc ? documentRows(doc) : '')
       + (contract.terms ? termsRows(contract.terms) : '')
       + '<p class="muted">Signing happens electronically under EU regulation 910/2014 (eIDAS) as a Simple Electronic Signature.'
       + ' Your signature is recorded with a timestamp, IP address and browser user agent, and listed on the audit page of the signed document.</p>'

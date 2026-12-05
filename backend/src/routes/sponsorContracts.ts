@@ -18,10 +18,12 @@ import {
   updateContract,
   validContractEmail,
 } from '../db/sponsorContracts';
-import { renderContractPdf, sha256Hex, type AuditEvent } from '../sponsorContracts/pdf';
+import { PDFDocument } from 'pdf-lib';
+import { renderContractPdf, renderSignedDocumentPdf, sha256Hex, type AuditEvent } from '../sponsorContracts/pdf';
 import { CONTRACT_EMAIL_FROM, DEFAULT_TOKEN_TTL_DAYS, publicContract, validateContractSigningLeadTime, validateContractTerms, type ContractRecord, type ContractSigner, type ContractStatus } from '../sponsorContracts/types';
 import { deliverContractEmail, type ContractEmailDelivery } from '../sponsorContracts/emailDelivery';
-import { readFile, saveFile } from '../storage';
+import { readFile, saveDealAttachment, saveFile } from '../storage';
+import { createDealAttachment } from '../db/dealAttachments';
 import { parseJsonObjectEvent as parse } from '../http';
 import { headerValue } from '../httpHeaders';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
@@ -30,6 +32,8 @@ import { sponsorDocPortalBaseUrl } from './sponsorDocs';
 const json = (statusCode: number, body: unknown, extraHeaders?: Record<string, string>): LambdaResponse => ({ statusCode, headers: Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }, extraHeaders), body: JSON.stringify(body) });
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const actor = (event: LambdaEvent) => Object.entries(event.headers || {}).find(([entryKey]) => entryKey.toLowerCase() === 'x-user-id')?.[1] || '';
+
+const query_pdf = (event: LambdaEvent) => event.queryStringParameters?.pdf === '1';
 
 function requestIp(event: LambdaEvent): string {
   const forwarded = headerValue(event.headers, 'x-forwarded-for');
@@ -85,11 +89,43 @@ async function renderAndStoreDraft(client: DynamoDBDocumentClient, contract: Rec
 }
 
 async function respondPdf(client: DynamoDBDocumentClient, contract: Record<string, any>, which: 'signed' | 'draft'): Promise<LambdaResponse> {
-  const target = which === 'signed' ? contract.signedPdf : contract.draftPdf;
+  const target = which === 'signed' ? contract.signedPdf : (contract.document?.source || contract.draftPdf);
   if (!target) return json(404, { error: 'No ' + which + ' PDF for this contract', code: 'contract_pdf_missing' });
   const bytes = await readFile(target);
   return { statusCode: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="contract-' + contract.id + '-' + which + '.pdf"', 'Cache-Control': 'no-store' }, body: Buffer.from(bytes).toString('base64'), isBase64Encoded: true };
 }
+
+const SPONSOR_EMAIL_SUBJECT = 'DataTalks.Club sponsorship agreement - signature requested';
+
+/** Signing-link email for one signer; esign documents get their own wording. */
+function signingEmail(contract: Record<string, any>, signer: ContractSigner, url: string, expiresAt: string): { subject: string; body: string } {
+  const newline = String.fromCharCode(10);
+  const footer = [
+    '',
+    'The link is valid until ' + expiresAt + ' (UTC) and is meant for ' + signer.email + ' only.',
+    'Signing happens electronically under EU regulation 910/2014 (eIDAS) as a Simple Electronic Signature.',
+  ];
+  if (contract.document) {
+    return {
+      subject: 'DataTalks.Club - signature requested: ' + contract.document.title,
+      body: [
+        'Hello ' + (signer.name || signer.email) + ',',
+        '',
+        'Please review and sign "' + contract.document.title + '". It is already signed by ' + (contract.document.alreadySignedBy || []).join(', ') + ':',
+        url,
+        ...footer,
+      ].join(newline),
+    };
+  }
+  const actionVerb = signer.role === 'counter' ? 'counter-sign' : 'sign';
+  return {
+    subject: SPONSOR_EMAIL_SUBJECT,
+    body: ['Hello ' + (signer.name || signer.email) + ',', '', 'Please review and ' + actionVerb + ' the sponsorship agreement for ' + contract.terms.company + ':', url, ...footer].join(newline),
+  };
+}
+
+const MAX_ESIGN_PDF_BYTES = 4 * 1024 * 1024;
+const DEFAULT_PRESIGNER = 'Alexey Grigorev (DataTalks.Club)';
 
 function auditEventsOf(events: Record<string, any>[]): AuditEvent[] {
   return events.map((event: any) => ({
@@ -117,6 +153,13 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
     return await handleSigningRequest(reqPath, m, event, client, contractId, body, today, nowDate);
   }
   if (!actor(event) && !opts.skipAuth) return json(401, { error: 'Unauthorized' });
+
+  // Staff: esign request for an uploaded PDF (already signed by DataTalks.Club)
+  // and one external signer. Dry run unless body.send is true.
+  if (reqPath === '/api/sponsor-crm/contracts/esign' && m === 'POST') {
+    if (!body) return json(400, { error: 'Invalid JSON' });
+    return await handleEsignRequest(body, event, client);
+  }
 
   // Staff: create a contract for a deal
   if (reqPath === '/api/sponsor-crm/contracts' && m === 'POST') {
@@ -231,7 +274,7 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
           state: 'sent',
           from: CONTRACT_EMAIL_FROM,
           to: signer.emailSentTo || signer.email,
-          subject: 'DataTalks.Club sponsorship agreement - signature requested',
+          subject: signingEmail(contract, signer, '', expiresAt).subject,
           ...(signer.emailMessageId ? { messageId: signer.emailMessageId } : {}),
           ...(signer.emailSentAt ? { sentAt: signer.emailSentAt } : {}),
         };
@@ -239,20 +282,8 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
       }
       const token = newSigningToken();
       const url = signingUrl(event, contractId, token);
-      const actionVerb = signer.role === 'counter' ? 'counter-sign' : 'sign';
-      const delivery = await deliverContractEmail({
-        to: signer.email,
-        subject: 'DataTalks.Club sponsorship agreement - signature requested',
-        body: [
-          'Hello ' + (signer.name || signer.email) + ',',
-          '',
-          'Please review and ' + actionVerb + ' the sponsorship agreement for ' + contract.terms.company + ':',
-          url,
-          '',
-          'The link is valid until ' + expiresAt + ' (UTC) and is meant for ' + signer.email + ' only.',
-          'Signing happens electronically under EU regulation 910/2014 (eIDAS) as a Simple Electronic Signature.',
-        ].join(String.fromCharCode(10)),
-      });
+      const mail = signingEmail(contract, signer, url, expiresAt);
+      const delivery = await deliverContractEmail({ to: signer.email, subject: mail.subject, body: mail.body });
       emailDeliveries[signer.role] = delivery;
       const recipient = delivery.to || signer.email;
       if (delivery.state === 'sent') {
@@ -333,6 +364,59 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   return json(404, { error: 'Not found' });
 }
 
+async function handleEsignRequest(body: Record<string, unknown>, event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
+  const signerRaw = (body.signer && typeof body.signer === 'object' && !Array.isArray(body.signer)) ? body.signer as Record<string, unknown> : {};
+  if (!validContractEmail(signerRaw.email)) return json(400, { error: 'signer.email must be a valid email address' });
+  const signerEmail = String(signerRaw.email).trim().toLowerCase();
+  const signerName = typeof signerRaw.name === 'string' && signerRaw.name.trim() ? signerRaw.name.trim().slice(0, 200) : signerEmail;
+  const filename = typeof body.filename === 'string' ? body.filename.trim() : '';
+  if (!filename || filename.length > 200 || /[\x00-\x1f/\\]/.test(filename) || !/\.pdf$/i.test(filename)) return json(400, { error: 'filename must be a .pdf file name' });
+  if (typeof body.pdfBase64 !== 'string' || !body.pdfBase64) return json(400, { error: 'pdfBase64 is required' });
+  const pdfBytes = Buffer.from(body.pdfBase64, 'base64');
+  if (pdfBytes.length === 0 || pdfBytes.length > MAX_ESIGN_PDF_BYTES) return json(413, { error: 'The PDF must be between 1 byte and 4 MiB', code: 'file_too_large' });
+  if (pdfBytes.subarray(0, 5).toString('latin1') !== '%PDF-') return json(400, { error: 'The file is not a PDF', code: 'not_a_pdf' });
+  let pageCount = 0;
+  try { pageCount = (await PDFDocument.load(pdfBytes, { updateMetadata: false })).getPageCount(); } catch { return json(400, { error: 'The PDF cannot be read (damaged or encrypted)', code: 'unreadable_pdf' }); }
+  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : filename.replace(/\.pdf$/i, '');
+  const alreadySignedBy = Array.isArray(body.alreadySignedBy) && body.alreadySignedBy.length
+    ? body.alreadySignedBy.filter((name) => typeof name === 'string' && name.trim()).map((name) => String(name).trim().slice(0, 200)).slice(0, 5)
+    : [DEFAULT_PRESIGNER];
+  let recordId = '';
+  let recordKind = '';
+  if (body.recordId !== undefined && body.recordId !== null && body.recordId !== '') {
+    recordId = String(body.recordId);
+    if (!ID.test(recordId)) return json(400, { error: 'Invalid recordId' });
+    for (const kind of ['deal', 'organization', 'contact']) {
+      const found = await getCrmRecord(client, kind, recordId);
+      if (found && !found.archivedAt) { recordKind = kind; break; }
+    }
+    if (!recordKind) return json(422, { error: 'recordId is not a CRM deal, organization or contact', code: 'record_not_found' });
+  }
+  const expiresDays = Number(body.expiresDays || DEFAULT_TOKEN_TTL_DAYS);
+  if (!Number.isInteger(expiresDays) || expiresDays < 1 || expiresDays > 60) return json(400, { error: 'expiresDays must be a whole number from 1 to 60' });
+  const sha256 = sha256Hex(pdfBytes);
+  const preview = { title, filename, sha256, sizeBytes: pdfBytes.length, pages: pageCount, alreadySignedBy, signer: { name: signerName, email: signerEmail }, ...(recordId ? { recordId, recordKind } : {}) };
+  if (body.send !== true) {
+    return json(200, { dryRun: true, status: 'not-created', document: preview, message: 'Dry run: nothing was created and no email was sent. Send the request with send=true to email ' + signerEmail + ' the signing link.' });
+  }
+  const staffActor = actor(event) || 'test-staff';
+  const created = await createContract(client, {
+    kind: 'document', status: 'draft', ...(recordId ? { recordId } : {}),
+    document: { title, filename, sha256, sizeBytes: pdfBytes.length, alreadySignedBy },
+    signers: [{ role: 'external', name: signerName, email: signerEmail, order: 0 }],
+  }, staffActor);
+  const stored = await saveFile(created.id, 'document-source.pdf', pdfBytes, 'application/pdf');
+  const source = { storageProvider: stored.storageProvider, storagePath: stored.storagePath, storageUri: stored.storageUri };
+  const withPdf = await updateContract(client, created, { document: { ...(created as any).document, source } });
+  // Same send path as sponsor contracts: mints the expiring token, emails the
+  // link, records delivery state and audit events.
+  const sendEvent: LambdaEvent = { ...event, httpMethod: 'POST', body: JSON.stringify({ expiresDays }) };
+  const sent = await handleSponsorContractRoutes('/api/sponsor-crm/contracts/' + encodeURIComponent(withPdf.id) + '/send', 'POST', sendEvent, client, { skipAuth: true });
+  const result = JSON.parse(sent.body);
+  if (sent.statusCode !== 200) return sent;
+  return json(201, { id: withPdf.id, status: result.contract.status, link: result.signingUrls?.external || null, emailDelivery: result.emailDelivery, contract: result.contract });
+}
+
 function orderedSigners(sponsor: ContractSigner, counter: ContractSigner, order: string): ContractSigner[] {
   const sponsorFirst = order !== 'counter-first';
   const first = Object.assign({}, sponsorFirst ? sponsor : counter, { order: 0 });
@@ -409,6 +493,10 @@ async function handleSigningRequest(
         { actorId: 'signer:' + signer.role, action: 'viewed', role: signer.role, recipient: signer.emailSentTo || signer.email, ip, userAgent },
       );
     }
+    if (query_pdf(event) && current.document) {
+      try { return await respondPdf(client, current, 'draft'); }
+      catch { return json(503, { error: 'The document is unavailable', code: 'contract_pdf_unavailable' }); }
+    }
     const pending = pendingSigner(current);
     return json(200, { contract: publicContract(current), viewer: { role: signer.role, name: signer.name, email: signer.email }, pendingRole: pending ? pending.role : null });
   }
@@ -437,7 +525,7 @@ async function handleSigningRequest(
     );
     return json(200, { contract: publicContract(updated) });
   }
-  const leadTimeError = validateContractSigningLeadTime(
+  const leadTimeError = contract.document ? null : validateContractSigningLeadTime(
     contract.terms,
     today,
     nextSigners,
@@ -477,17 +565,41 @@ async function handleSigningRequest(
   const auditEvents: AuditEvent[] = auditEventsOf(priorEvents);
   auditEvents.push({ action: 'signed', at: now, role: signer.role, detail: signDetail, ip, userAgent });
   auditEvents.push({ action: 'completed', at: now, detail: 'All signers have signed; document finalized and hashed' });
-  const bytes = await renderContractPdf(contract.terms, { contractId, signers: nextSigners, auditEvents });
+  const bytes = contract.document
+    ? await renderSignedDocumentPdf(await readFile(contract.document.source), { contractId, title: contract.document.title, sourceSha256: contract.document.sha256, alreadySignedBy: contract.document.alreadySignedBy || [], signers: nextSigners, auditEvents })
+    : await renderContractPdf(contract.terms, { contractId, signers: nextSigners, auditEvents });
   const stored = await saveFile(contractId, 'contract-signed.pdf', Buffer.from(bytes), 'application/pdf');
   const signedPdf = { storageProvider: stored.storageProvider, storagePath: stored.storagePath, storageUri: stored.storageUri, sha256: sha256Hex(bytes) };
   await appendContractAudit(client, contractId, finalSignAudit);
+  const recordAttachmentId = contract.document && contract.recordId ? await attachSignedPdfToDeal(client, contract, Buffer.from(bytes), signedPdf.sha256) : undefined;
   const updated = await updateContract(
     client,
     contract,
-    { status: 'signed' as ContractStatus, signedAt: now, signers: nextSigners, signedPdf },
+    { status: 'signed' as ContractStatus, signedAt: now, signers: nextSigners, signedPdf, ...(recordAttachmentId ? { recordAttachmentId } : {}) },
     { actorId: 'signer:' + signer.role, action: 'completed', role: signer.role, detail: 'Final PDF stored (sha256 ' + signedPdf.sha256 + ')', ip, userAgent },
   );
   return json(200, { contract: publicContract(updated), sha256: signedPdf.sha256 });
+}
+
+/** Files the signed PDF on the CRM deal the esign request was made for.
+ * Best effort: the signature is already recorded, so a failure here is
+ * written to the audit trail instead of failing the signer's request. */
+async function attachSignedPdfToDeal(client: DynamoDBDocumentClient, contract: Record<string, any>, bytes: Buffer, sha256: string): Promise<string | undefined> {
+  const deal = await getCrmRecord(client, 'deal', String(contract.recordId));
+  if (!deal) return undefined;
+  const filename = String(contract.document.filename).replace(/\.pdf$/i, '') + '-signed.pdf';
+  try {
+    const location = await saveDealAttachment(deal.id, filename, bytes, 'application/pdf');
+    const attachment = await createDealAttachment(client, {
+      dealId: deal.id, filename, contentType: 'application/pdf', sizeBytes: bytes.length, checksum: 'sha256:' + sha256,
+      storageProvider: location.storageProvider, storagePath: location.storagePath, storageUri: location.storageUri,
+      uploadedBy: 'esign', note: 'Signed via esign request ' + contract.id,
+    });
+    return attachment.id;
+  } catch (error) {
+    await appendContractAudit(client, contract.id, { actorId: 'system', action: 'attach-failed', detail: 'Signed PDF could not be attached to deal ' + deal.id + ': ' + String((error as Error).message || error).slice(0, 200) });
+    return undefined;
+  }
 }
 
 /** Browser page and static assets required to render the standalone

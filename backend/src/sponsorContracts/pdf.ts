@@ -119,3 +119,55 @@ export async function renderContractPdf(terms: ContractTerms, context: RenderCon
 export function sha256Hex(bytes: Uint8Array): string {
   return createHash('sha256').update(Buffer.from(bytes)).digest('hex');
 }
+
+export interface SignedDocumentContext {
+  contractId: string;
+  title: string;
+  sourceSha256: string;
+  alreadySignedBy: string[];
+  signers: ContractSigner[];
+  auditEvents: AuditEvent[];
+}
+
+/** Appends the signing certificate page(s) to an uploaded PDF. The original
+ * pages are copied untouched (so the signature DataTalks.Club already placed
+ * in the PDF is kept); the certificate lists the original's SHA-256, who had
+ * already signed, the external signer's electronic signature and the audit
+ * trail. */
+export async function renderSignedDocumentPdf(source: Uint8Array, context: SignedDocumentContext): Promise<Uint8Array> {
+  const pdf = await PDFDocument.load(source, { updateMetadata: false });
+  const font = pdf.embedStandardFont(StandardFonts.Helvetica);
+  const bold = pdf.embedStandardFont(StandardFonts.HelveticaBold);
+  let page = pdf.addPage([595.28, 841.89]);
+  let y = 790;
+  function line(value: string, heading = false): void {
+    const face = heading ? bold : font, size = heading ? 13 : 10;
+    for (const paragraph of text(value, 4000).split(String.fromCharCode(10))) {
+      wrap((row) => {
+        if (y < 60) { page = pdf.addPage([595.28, 841.89]); y = 790; }
+        page.drawText(row, { x: 50, y, font: face, size });
+        y -= 15;
+      }, paragraph, face, size, 495);
+    }
+    y -= 3;
+  }
+  line('ELECTRONIC SIGNATURE CERTIFICATE', true);
+  line('Document: ' + context.title);
+  line('Signing request: ' + context.contractId);
+  line('SHA-256 of the document before this certificate: ' + context.sourceSha256);
+  line('Already signed in the document', true);
+  for (const name of context.alreadySignedBy) line(name);
+  line('Electronic signatures', true);
+  line('Signed under EU regulation 910/2014 (eIDAS) as a Simple Electronic Signature (SES).');
+  for (const signer of context.signers) {
+    line(signer.name + ' (' + signer.email + ')');
+    line(signer.signedAt ? 'Signed electronically at ' + signer.signedAt + (signer.ip ? ' from IP ' + signer.ip : '') : 'Not signed');
+  }
+  line('Audit trail (UTC)', true);
+  for (const event of context.auditEvents) {
+    line('- ' + event.at + '  ' + event.action + (event.role ? ' (' + event.role + ')' : '') + (event.detail ? ' - ' + event.detail : ''));
+    if (event.ip) line('  IP: ' + event.ip + (event.userAgent ? '  User-Agent: ' + text(event.userAgent, 200) : ''));
+  }
+  line('The SHA-256 of this complete file is stored with the signing request; a mismatch means the file was altered after signing.');
+  return await pdf.save();
+}

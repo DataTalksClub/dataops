@@ -155,3 +155,27 @@ compliance.
 - [DocuSign Ireland eSignature pricing](https://ecom.docusign.com/en-IE/plans-and-pricing/esignature).
 - [Dropbox Sign API pricing](https://sign.dropbox.com/products/dropbox-sign-api/pricing).
 - [OpenSign repository and self-hosting notes](https://github.com/OpenSignLabs/OpenSign).
+
+## Standalone PDF e-sign (`dataops esign`)
+
+For a PDF that DataTalks.Club has already signed and one external signer (for
+example an Honorarvertrag), `dataops esign request <pdf> --signer EMAIL
+[--record CRM-ID] [--send]` skips deals, terms and the countersigner.
+
+- API: `POST /api/sponsor-crm/contracts/esign` with `{filename, pdfBase64,
+  signer:{email,name?}, title?, recordId?, alreadySignedBy?, expiresDays?,
+  send?}`. Without `send: true` it is a dry run: it validates the PDF, signer and
+  record and creates and emails nothing.
+- With `send: true` it stores the upload, creates a `kind: "document"` contract
+  record with one `external` signer and reuses the sponsor send path (expiring
+  single-use token, Gmail via Dapier as orin@datatalks.club, per-signer delivery
+  state, audit events). Status, audit, PDF download and verify are the existing
+  `GET /api/sponsor-crm/contracts/:id[/audit|/pdf]` and `POST .../verify`.
+- The signer page `/contracts/:id?token=...` shows the document (`signing?pdf=1`
+  serves the original, token-gated) instead of sponsorship terms.
+- On the signature the stored signed PDF is the original pages plus a
+  certificate page (original SHA-256, who signed, signer IP, audit trail); its
+  SHA-256 is kept on the record. When `recordId` is a deal the signed PDF is also
+  attached to the deal (`recordAttachmentId`).
+- Tests use a fake mail transport and a test signer; never send to real signers
+  from tests or rehearsals, and create nothing on production.

@@ -25,7 +25,7 @@ export async function createContract(client: DynamoDBDocumentClient, value: Reco
   const item = Object.assign({}, compact(value), { id: randomUUID(), version: 1, createdAt: now, updatedAt: now });
   await transact(client, [
     { Put: { TableName: TABLE_SPONSOR_CRM, Item: contractStored(item), ConditionExpression: 'attribute_not_exists(PK)' } },
-    contractHistoryPut(item.id, { actorId, entityKind: 'contract', entityId: item.id, action: 'created', detail: 'Contract created from deal ' + item.dealId }),
+    contractHistoryPut(item.id, { actorId, entityKind: 'contract', entityId: item.id, action: 'created', detail: item.dealId ? 'Contract created from deal ' + item.dealId : 'Signing request created for ' + (item.document as any)?.title }),
   ]);
   return item;
 }

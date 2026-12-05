@@ -1,0 +1,160 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { basename } from "node:path";
+import { UsageError } from "../errors.mjs";
+import { enc, fields, optionalString, positional, required, table } from "../format.mjs";
+import { apiFor } from "../session.mjs";
+
+export const summary = "E-sign a PDF: send an already-signed PDF to one external signer and keep the signed copy";
+
+export const help = `dataops esign - electronic signature for one PDF and one external signer
+
+Usage
+  dataops esign request <pdf> --signer EMAIL [--name NAME] [--title TEXT] [--record CRM-ID]
+                              [--signed-by "Alexey Grigorev (DataTalks.Club)"] [--expires-days N] [--send]
+      The PDF is expected to be signed by DataTalks.Club already (inside the PDF);
+      the external signer adds a Simple Electronic Signature (eIDAS) on a
+      tokenized web page. DRY RUN by default: validates the PDF and signer and
+      shows what would happen; nothing is created and no email goes out.
+      --send creates the signing request, emails the signer their unique link
+      from orin@datatalks.club and prints the link and status.
+      --record files the signed PDF on that CRM record (deal id: attached to
+      the deal; organization or contact id: linked on the signing request).
+  dataops esign status <id>
+      Status, signer progress, signed PDF hash, attachment and audit trail.
+  dataops esign resend <id> --send [--expires-days N]
+      Mint a fresh link and email the signer again (expired link, failed email).
+  dataops esign pdf <id> [--out FILE] [--original]
+      Download the signed PDF (original upload with --original). The signed PDF
+      is the uploaded document plus a certificate page with the audit trail.
+  dataops esign verify <id>
+      Recompute the SHA-256 of the stored signed PDF against the recorded hash.
+
+Tests and rehearsals must use a test signer such as dev@... on a dev portal;
+never a real signer address.
+`;
+
+const PATH = "/api/sponsor-crm/contracts";
+
+/** --send is a boolean flag; when it swallows the next word (a positional), put that back. */
+function takeSend(args) {
+  if (args.send === undefined) return false;
+  if (typeof args.send === "string" && args.send !== "true") { args._ = [args.send, ...args._]; }
+  args.send = true;
+  return true;
+}
+
+function printStatus(io, result, audit) {
+  const signer = (result.signers || [])[0] || {};
+  fields(io, [
+    ["id", result.id],
+    ["status", result.status],
+    ["document", result.document?.title],
+    ["record", result.recordId],
+    ["signer", signer.email ? signer.name + " <" + signer.email + ">" : undefined],
+    ["email", signer.emailDeliveryState ? signer.emailDeliveryState + (signer.emailSentAt ? " " + signer.emailSentAt : "") + (signer.emailReason ? " (" + signer.emailReason + ")" : "") : undefined],
+    ["viewed", signer.viewedAt],
+    ["signed", signer.signedAt],
+    ["link expires", signer.tokenExpiresAt],
+    ["signed pdf sha256", result.signedPdf?.sha256],
+    ["record attachment", result.recordAttachmentId],
+    ["updated", result.updatedAt],
+  ]);
+  if (audit) {
+    table(io, audit.items || [], [
+      ["at", (item) => item.createdAt || ""],
+      ["action", (item) => item.action || ""],
+      ["role", (item) => item.role || ""],
+      ["detail", (item) => item.detail || ""],
+      ["ip", (item) => item.ip || ""],
+    ], "No audit events yet.");
+  }
+}
+
+export async function request(args, io) {
+  const send = takeSend(args);
+  const file = positional(args, 0, "dataops esign request <pdf> --signer EMAIL [--record CRM-ID] [--send]");
+  const signer = required(args, "signer", "signer");
+  const bytes = await readFile(file).catch((error) => { throw new UsageError("Cannot read " + file + ": " + error.message); });
+  const days = optionalString(args, "expiresDays");
+  const body = {
+    filename: basename(file),
+    pdfBase64: bytes.toString("base64"),
+    signer: { email: signer, ...(optionalString(args, "name") ? { name: optionalString(args, "name") } : {}) },
+    send,
+  };
+  if (optionalString(args, "title")) body.title = optionalString(args, "title");
+  if (optionalString(args, "record")) body.recordId = optionalString(args, "record");
+  if (optionalString(args, "signedBy")) body.alreadySignedBy = [optionalString(args, "signedBy")];
+  if (days !== undefined) {
+    body.expiresDays = Number(days);
+    if (!Number.isInteger(body.expiresDays) || body.expiresDays < 1 || body.expiresDays > 60) throw new UsageError("--expires-days must be a whole number from 1 to 60.");
+  }
+  const result = await apiFor(args).post(PATH + "/esign", body);
+  if (!args.json) {
+    if (result.dryRun) {
+      const doc = result.document;
+      io.print("DRY RUN - nothing created, no email sent.");
+      fields(io, [
+        ["document", doc.title + " (" + doc.pages + " pages, " + doc.sizeBytes + " bytes)"],
+        ["sha256", doc.sha256],
+        ["already signed by", doc.alreadySignedBy.join(", ")],
+        ["signer", doc.signer.name + " <" + doc.signer.email + ">"],
+        ["record", doc.recordId ? doc.recordKind + " " + doc.recordId : undefined],
+      ]);
+      io.print("Add --send to create the request and email " + doc.signer.email + " the signing link.");
+    } else {
+      const delivery = result.emailDelivery || {};
+      io.print("Created signing request " + result.id + ": status " + result.status + ". Email " + (delivery.state || "unknown") + (delivery.to ? " to " + delivery.to : "") + (delivery.reason ? " (" + delivery.reason + ")" : "") + ".");
+      if (result.link) io.print("Signing link: " + result.link);
+      else if (delivery.message) io.print(delivery.message + " Retry with: dataops esign resend " + result.id + " --send");
+      io.print("Check progress: dataops esign status " + result.id);
+    }
+  }
+  return result;
+}
+
+export async function status(args, io) {
+  const id = positional(args, 0, "dataops esign status <id>");
+  const api = apiFor(args);
+  const result = await api.get(PATH + "/" + enc(id));
+  const audit = await api.get(PATH + "/" + enc(id) + "/audit");
+  if (!args.json) printStatus(io, result, audit);
+  return { ...result, audit: audit.items || [] };
+}
+
+export async function resend(args, io) {
+  const send = takeSend(args);
+  const id = positional(args, 0, "dataops esign resend <id> --send");
+  if (!send) throw new UsageError("Resending emails the signer. Add --send to confirm.");
+  const body = {};
+  const days = optionalString(args, "expiresDays");
+  if (days !== undefined) {
+    body.expiresDays = Number(days);
+    if (!Number.isInteger(body.expiresDays) || body.expiresDays < 1 || body.expiresDays > 60) throw new UsageError("--expires-days must be a whole number from 1 to 60.");
+  }
+  const result = await apiFor(args).post(PATH + "/" + enc(id) + "/resend", body);
+  if (!args.json) {
+    const delivery = result.emailDelivery || {};
+    io.print("Signing request " + id + ": " + (result.contract?.status || "sent") + ". Email " + (delivery.state || "unknown") + (delivery.to ? " to " + delivery.to : "") + (delivery.reason ? " (" + delivery.reason + ")" : "") + ".");
+    if (result.signingUrls?.external) io.print("Signing link: " + result.signingUrls.external);
+  }
+  return result;
+}
+
+export async function pdf(args, io) {
+  const id = positional(args, 0, "dataops esign pdf <id> [--out FILE] [--original]");
+  const bytes = await apiFor(args).get(PATH + "/" + enc(id) + "/pdf", { responseType: "bytes", query: args.original ? { which: "draft" } : undefined });
+  const out = optionalString(args, "out") || "esign-" + id + (args.original ? "-original" : "-signed") + ".pdf";
+  await writeFile(out, bytes);
+  if (!args.json) io.print("Saved " + out + " (" + bytes.length + " bytes).");
+  return { path: out, bytes: bytes.length };
+}
+
+export async function verify(args, io) {
+  const id = positional(args, 0, "dataops esign verify <id>");
+  const result = await apiFor(args).post(PATH + "/" + enc(id) + "/verify");
+  if (!args.json) io.print(result.intact ? "Signing request " + id + ": signed PDF intact (sha256 " + result.expected + ")." : "Signing request " + id + ": TAMPER DETECTED (stored " + result.expected + ", actual " + result.actual + ").");
+  return result;
+}
+
+export const commands = { request, status, resend, pdf, verify };

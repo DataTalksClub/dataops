@@ -1,0 +1,121 @@
+import { before, after, describe, it } from 'node:test';
+import assert from 'node:assert';
+import { PDFDocument } from 'pdf-lib';
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { handler } from '../src/handler';
+import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
+import { getClient } from '../src/db/client';
+import { createUserWithId } from '../src/db/users';
+import { setContractEmailDepsForTests } from '../src/sponsorContracts/emailDelivery';
+import { sha256Hex } from '../src/sponsorContracts/pdf';
+import { listDealAttachments } from '../src/db/dealAttachments';
+
+const USER_ID = '00000000-0000-0000-0000-00000000000d';
+// Test signer: never a real address. The mail transport is a fake, so nothing leaves the process.
+const TEST_SIGNER = 'dev@example.test';
+
+const invoke = (method: string, path: string, body?: unknown) => {
+  const url = new URL(path, 'http://esign.test');
+  return handler({ httpMethod: method, path: url.pathname, headers: {}, queryStringParameters: Object.fromEntries(url.searchParams), body: body === undefined ? null : JSON.stringify(body) }, {});
+};
+const data = (response: any) => JSON.parse(response.body);
+
+async function samplePdf(): Promise<Buffer> {
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText('Honorarvertrag - signed by Alexey');
+  return Buffer.from(await pdf.save());
+}
+
+describe('esign request', () => {
+  let client: DynamoDBDocumentClient;
+  const sentMail: any[] = [];
+  before(async () => {
+    const port = await startLocal();
+    client = await getClient(port);
+    await createTables(client);
+    await createUserWithId(client, USER_ID, { name: 'Esign Tester', email: 'staff@example.test', role: 'admin' });
+    process.env.DAPIER_API_TOKEN = 'test-token';
+    setContractEmailDepsForTests({ fetchImpl: (async (url: any, init: any) => {
+      if (String(url).includes('/api/agent/token')) return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 });
+      sentMail.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ id: 'gmail-' + sentMail.length }), { status: 200 });
+    }) as any });
+  });
+  after(stopLocal);
+
+  it('is a dry run unless send is true: nothing stored, nothing emailed', async () => {
+    const pdf = await samplePdf();
+    const response = await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), signer: { email: TEST_SIGNER } });
+    assert.equal(response.statusCode, 200, response.body);
+    const body = data(response);
+    assert.equal(body.dryRun, true);
+    assert.equal(body.document.sha256, sha256Hex(pdf));
+    assert.equal(body.document.pages, 1);
+    assert.equal(sentMail.length, 0);
+    const list = data(await invoke('GET', '/api/sponsor-crm/contracts'));
+    assert.equal(list.items.length, 0);
+  });
+
+  it('rejects non-PDFs, bad signers and unknown records', async () => {
+    const pdf = (await samplePdf()).toString('base64');
+    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signer: { email: 'nope' } })).statusCode, 400);
+    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: Buffer.from('hello').toString('base64'), signer: { email: TEST_SIGNER } })).statusCode, 400);
+    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signer: { email: TEST_SIGNER }, recordId: 'missing-record' })).statusCode, 422);
+    assert.equal(sentMail.length, 0);
+  });
+
+  it('send creates the request, emails only the external signer, and the signed PDF + audit land on the deal', async () => {
+    const organization = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Davy Test' }));
+    const deal = data(await invoke('POST', '/api/sponsor-crm/deals', { organizationId: organization.id, status: 'open' }));
+    const pdf = await samplePdf();
+    const created = await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+      filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), title: 'Test Honorarvertrag', signer: { email: TEST_SIGNER, name: 'Test Signer' }, recordId: deal.id, send: true,
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    const request = data(created);
+    assert.equal(request.status, 'sent');
+    assert.equal(request.emailDelivery.state, 'sent');
+    assert.equal(request.emailDelivery.to, TEST_SIGNER);
+    assert.equal(sentMail.length, 1, 'only one email: the external signer');
+    assert.ok(request.link.includes('/contracts/' + request.id + '?token='));
+    assert.equal(request.contract.signers.length, 1);
+    assert.equal(request.contract.signers[0].role, 'external');
+    assert.equal(request.contract.signers[0].tokenHash, undefined);
+    assert.equal(request.contract.document.source, undefined);
+
+    const token = new URL(request.link).searchParams.get('token');
+    process.env.SKIP_AUTH = 'false';
+    try {
+      const view = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?token=' + token);
+      assert.equal(view.statusCode, 200, view.body);
+      assert.equal(data(view).contract.status, 'viewed');
+      assert.equal(data(view).contract.document.title, 'Test Honorarvertrag');
+      const original = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?pdf=1&token=' + token);
+      assert.equal(original.statusCode, 200);
+      assert.equal(sha256Hex(Buffer.from(original.body, 'base64')), sha256Hex(pdf));
+      const signed = await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/sign', { token });
+      assert.equal(signed.statusCode, 200, signed.body);
+      assert.equal(data(signed).contract.status, 'signed');
+    } finally {
+      process.env.SKIP_AUTH = 'true';
+    }
+
+    const status = data(await invoke('GET', '/api/sponsor-crm/contracts/' + request.id));
+    assert.equal(status.status, 'signed');
+    assert.ok(status.signedPdf.sha256);
+    assert.ok(status.recordAttachmentId, 'signed PDF attached to the deal');
+    const signedResponse = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/pdf');
+    const signedBytes = Buffer.from(signedResponse.body, 'base64');
+    assert.equal(sha256Hex(signedBytes), status.signedPdf.sha256);
+    const signedDoc = await PDFDocument.load(signedBytes);
+    assert.ok(signedDoc.getPageCount() >= 2, 'original page plus certificate page');
+    const verify = data(await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/verify'));
+    assert.equal(verify.intact, true);
+    const audit = data(await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/audit'));
+    for (const action of ['created', 'sent', 'viewed', 'signed', 'completed']) assert.ok(audit.items.some((event: any) => event.action === action), action);
+    const attachments = await listDealAttachments(client, deal.id);
+    assert.equal(attachments.length, 1);
+    assert.equal(attachments[0].checksum, 'sha256:' + status.signedPdf.sha256);
+    assert.equal(sentMail.length, 1);
+  });
+});

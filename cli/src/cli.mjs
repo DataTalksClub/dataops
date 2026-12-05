@@ -41,6 +41,7 @@ import * as sponsors from "./commands/sponsors.mjs";
 import * as sponsorDocs from "./commands/sponsorDocs.mjs";
 import * as crm from "./commands/crm.mjs";
 import * as vies from "./commands/vies.mjs";
+import * as esign from "./commands/esign.mjs";
 import * as academyPageviews from "./commands/academyPageviews.mjs";
 import * as tasks from "./commands/tasks.mjs";
 import * as templates from "./commands/templates.mjs";
@@ -148,6 +149,7 @@ export const FAMILIES = {
   reconcile: { group: "Finance", summary: reconcile.summary, help: reconcile.help, commands: reconcile.commands },
   tuition: { group: "Finance", summary: tuition.summary, help: tuition.help, commands: tuition.commands },
   sponsors: { group: "Finance", summary: sponsors.summary, help: sponsors.help, commands: sponsors.commands },
+  esign: { group: "Finance", summary: esign.summary, help: esign.help, commands: esign.commands },
   crm: { group: "Finance", summary: crm.summary, help: crm.help, commands: crm.commands },
   vies: { group: "Finance", summary: vies.summary, help: vies.help, commands: { check: vies.check, preflight: vies.preflight } },
   invoices: {
