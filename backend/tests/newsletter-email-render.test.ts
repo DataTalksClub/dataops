@@ -15,6 +15,12 @@ const LEGACY_SUBSCRIBE_HTML =
 const LEGACY_SUBSCRIBE_TEXT =
   'https://club.us19.list-manage.com/subscribe?u=0d7822ab98152f5afc118c176&id=97178021aa';
 const NEW_SUBSCRIBE_URL = 'https://datatalks.club/newsletter';
+// Intentional footer change: Instagram and TikTok join the social icon row.
+// The golden fixture predates them, so the shell test strips both cells.
+const INSTAGRAM_URL = 'https://www.instagram.com/datatalksclub/';
+const TIKTOK_URL = 'https://www.tiktok.com/@datatalksclub';
+const SOCIAL_CELL = (url: string) =>
+  new RegExp(`<!--\\[if mso\\]><td align="center" valign="top"><!\\[endif\\]--><table(?:(?!<!--\\[if mso\\]><td).)*?href="${url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}".*?<!--\\[if mso\\]></td><!\\[endif\\]-->`);
 const golden = JSON.parse(readFileSync(join(__dirname, 'fixtures/newsletter-relay-golden.json'), 'utf8')) as {
   subject: string;
   preheader: string;
@@ -48,7 +54,12 @@ describe('newsletter email renderer (DataOps port of Relay layout)', () => {
     );
     assert.ok(!email.html.includes(LEGACY_SUBSCRIBE_HTML), 'legacy HTML Subscribe is gone');
     assert.ok(!email.text.includes(LEGACY_SUBSCRIBE_TEXT), 'legacy text Subscribe is gone');
-    const normalized = email.html.replaceAll(NEW_SUBSCRIBE_URL, LEGACY_SUBSCRIBE_HTML);
+    for (const url of [INSTAGRAM_URL, TIKTOK_URL]) {
+      assert.ok(email.html.includes(`<a href="${url}" target="_blank" rel="noreferrer">`), `HTML icon row links ${url}`);
+      assert.ok(email.text.includes(`\n${url}\n`), `text footer lists ${url}`);
+    }
+    const withoutNewIcons = email.html.replace(SOCIAL_CELL(INSTAGRAM_URL), '').replace(SOCIAL_CELL(TIKTOK_URL), '');
+    const normalized = withoutNewIcons.replaceAll(NEW_SUBSCRIBE_URL, LEGACY_SUBSCRIBE_HTML);
     const comparable = normalized.replace(/mailto:\?subject=[^"]*/, golden.forwardUrl);
     assert.strictEqual(sha(comparable), golden.htmlSha256);
   });

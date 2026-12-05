@@ -420,7 +420,7 @@ const FOOTER_TEXT = "DataTalks.Club is a global community of data enthusiasts. I
   + 'Sponsor this newsletter '
   + '(https://datatalks.club/blog/sponsor-datatalks-club.html)\n\n'
   + 'https://twitter.com/datatalksclub\nhttps://linkedin.com/company/datatalks-club\n'
-  + 'https://www.youtube.com/c/DataTalksClub\nhttps://datatalks.club/\nmailto:alexey@datatalks.club\n\n'
+  + 'https://www.youtube.com/c/DataTalksClub\nhttps://www.instagram.com/datatalksclub/\nhttps://www.tiktok.com/@datatalksclub\nhttps://datatalks.club/\nmailto:alexey@datatalks.club\n\n'
   + 'Copyright (C) 2026 DataTalks. All rights reserved.\n\nOur mailing address is:\n'
   + 'DataTalks, Langhansstr. 70, Berlin, 13086, DE\n\nWant to change how you receive these emails?\n'
   + 'You can update your preferences '
