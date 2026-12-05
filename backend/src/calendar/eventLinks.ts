@@ -8,7 +8,9 @@
  *
  * Cards published before the switch keep their Luma link: it stays valid on
  * Luma until the event happens, so those legacy Cards still resolve to it when
- * they have no Event page. No Card that lacks a Luma link can gain one.
+ * they have no Event page. No Card that lacks a Luma link can gain one, whether
+ * the link arrives through a Card write or through a done Task whose required
+ * link is mirrored onto the Card.
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { normalizeExternalUrl } from '../artifactLinks';
@@ -140,4 +142,28 @@ export function cardEventLinksError(
     }
   }
   return null;
+}
+
+/** A Task's required link would put an unsupported event link on its Card. */
+export class EventLinkUnsupportedError extends Error {
+  readonly statusCode = 400;
+  readonly code = 'event_link_unsupported';
+  constructor(message: string) {
+    super(message);
+    this.name = 'EventLinkUnsupportedError';
+  }
+}
+
+/**
+ * Why mirroring a done Task's required link onto its Card is refused, or null.
+ * The same rules as a Card write apply; a link the Card already holds in that
+ * slot is no change and always passes.
+ */
+export function taskCardLinkError(
+  link: { name: string; url: string },
+  card: Pick<Card, 'cardLinks' | 'references'>,
+): string | null {
+  const current = (card.cardLinks || []).find((entry) => entry.name === link.name);
+  if (current && current.url === link.url) return null;
+  return cardEventLinksError({ cardLinks: [link] }, card);
 }

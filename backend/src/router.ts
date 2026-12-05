@@ -64,6 +64,7 @@ import { userDisplayNames } from './identity/directory';
 import { isMcpAudienceToken, verifySharedIssuerJwt } from './auth/sharedIssuer';
 import { apiTokenActor, recordRequestActor, serviceActor } from './apiRequestTelemetry';
 import { getTaskConsistent, TaskVersionConflictError, CardLifecycleConflictError } from './db/tasks';
+import { EventLinkUnsupportedError } from './calendar/eventLinks';
 import { TaskDependencyError } from './db/taskDependencies';
 import { CardNotFoundError, getCardConsistent } from './db/cards';
 import { withCrmReadSnapshot } from './db/sponsorCrm';
@@ -649,6 +650,9 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     }
     if (err instanceof CardNotFoundError) {
       return jsonResponse(404, { error: 'Card not found', code: 'card_not_found' });
+    }
+    if (err instanceof EventLinkUnsupportedError) {
+      return jsonResponse(err.statusCode, { error: err.message, code: err.code });
     }
     if (err instanceof CardLifecycleConflictError) {
       const [currentTask, ...currentCards] = await Promise.all([
