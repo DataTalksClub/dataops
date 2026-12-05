@@ -12,7 +12,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { GetCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { TABLE_ARTIFACTS } from '../db/tableNames';
+import { TABLE_ARTIFACTS, TABLE_CARDS } from '../db/tableNames';
 import { PENDING_INDEX, listPendingArtifacts, type PendingKind } from '../events/guestIntakeStore';
 import type { PublicProjection } from './projection';
 
@@ -38,10 +38,27 @@ export interface SitePublishJob {
   publicUrl?: string;
   syncedProjection?: PublicProjection;
   syncedFingerprint?: string;
-  /** Website speaker short -> the Card image File holding its verified portrait. */
+  /** Website speaker short -> the Card image File holding its verified portrait; saved before the cover render is requested. */
   portraits?: Record<string, { fileId: string; checksum: string }>;
-  /** Stable id of the staged cover upload, so a lost-response retry stages the same bytes. */
-  uploadId?: string;
+  /** The cover inputs (title, format, speakers, portraits) the render and picture below were made from. */
+  coverKey?: string;
+  /** The native Card banner job rendering the cover. */
+  bannerJobId?: string;
+  /** Times a retryable render failure was re-queued for this cover. */
+  coverRetries?: number;
+  /** The immutable 1000x1000 website picture, stored once so every chunk batch sends the same bytes. */
+  picture?: { storageProvider: 's3' | 'local-dev'; storagePath: string; checksum: string; sizeBytes: number; chunkCount: number };
+  /** Ordered chunk staging of `picture` under one upload id; `nextChunk` is the first chunk not yet acknowledged. */
+  staging?: { uploadId: string; nextChunk: number; startedAt: string };
+  /** The projection sent by the first final create; a replay sends it again with the same Card key. */
+  createProjection?: PublicProjection;
+  createAttemptedAt?: string;
+  /** Exact website description copied to the Card when an adoption seeded it (sha256 and length). */
+  adoptedDescription?: { sha256: string; length: number };
+  /** Last time a worker looked at this row; the backstop visits the least recently checked rows first. */
+  lastCheckedAt?: string;
+  /** Set by a trigger that found the lease held; the holder runs again after releasing it. */
+  rerunAt?: number;
   requestedBy: string;
   requestedAt: string;
   attempts: number;
@@ -65,9 +82,12 @@ export async function getSiteJob(db: DynamoDBDocumentClient, cardId: string): Pr
   return job as unknown as SitePublishJob;
 }
 
-/** Cards whose public listing is still synced. Eventually consistent: every caller re-claims with a conditional write. */
-export async function listSiteJobCardIds(db: DynamoDBDocumentClient): Promise<string[]> {
-  return (await listPendingArtifacts(db, SITE_PENDING)).map((item) => String(item.cardId));
+/** Rows whose public listing is still synced. Eventually consistent: every caller re-claims with a conditional write. */
+export async function listSiteJobs(db: DynamoDBDocumentClient): Promise<SitePublishJob[]> {
+  return (await listPendingArtifacts(db, SITE_PENDING)).map((item) => {
+    const { PK: _pk, SK: _sk, pendingKind: _pending, ...job } = item;
+    return job as unknown as SitePublishJob;
+  });
 }
 
 const isConditional = (error: unknown) => (error as { name?: string }).name === 'ConditionalCheckFailedException';
@@ -114,15 +134,43 @@ export async function saveSiteJob(
   } catch (error) { if (isConditional(error)) return false; throw error; }
 }
 
+/** Ask the lease holder to run once more after it releases; read back by the holder with a consistent read. */
+export async function requestSiteRerun(db: DynamoDBDocumentClient, cardId: string, now = Date.now()): Promise<void> {
+  try {
+    await db.send(new UpdateCommand({
+      TableName: TABLE_ARTIFACTS, Key: siteKey(cardId),
+      UpdateExpression: 'SET rerunAt = :now', ConditionExpression: 'attribute_exists(PK)',
+      ExpressionAttributeValues: { ':now': now },
+    }));
+  } catch (error) { if (!isConditional(error)) throw error; }
+}
+
+/**
+ * Wake the worker through the Cards table stream: a bookkeeping write of
+ * `publicSite.nudgedAt` that the stream trigger treats as a public change.
+ * It does not bump the Card version, so an open editor never conflicts.
+ * Used by Retry, by a finished cover render and by a batch that ran out of time.
+ */
+export async function nudgeSitePublish(db: DynamoDBDocumentClient, cardId: string): Promise<boolean> {
+  try {
+    await db.send(new UpdateCommand({
+      TableName: TABLE_CARDS, Key: { PK: `CARD#${cardId}`, SK: `CARD#${cardId}` },
+      UpdateExpression: 'SET publicSite.nudgedAt = :at', ConditionExpression: 'attribute_exists(publicSite)',
+      ExpressionAttributeValues: { ':at': new Date().toISOString() },
+    }));
+    return true;
+  } catch (error) { if (isConditional(error)) return false; throw error; }
+}
+
 /** Operator Retry: the next worker pass runs now, whatever was blocked at the last Card version. */
 export async function requeueSiteJob(db: DynamoDBDocumentClient, cardId: string): Promise<boolean> {
   try {
     await db.send(new UpdateCommand({
       TableName: TABLE_ARTIFACTS, Key: siteKey(cardId),
-      UpdateExpression: 'SET #s = :queued, updatedAt = :at, pendingKind = :kind REMOVE blockedCardVersion, #m, code',
-      ConditionExpression: 'attribute_exists(PK) AND #s IN (:failed, :blocked, :queued)',
+      UpdateExpression: 'SET #s = :queued, updatedAt = :at, pendingKind = :kind, coverRetries = :zero REMOVE blockedCardVersion, #m, code',
+      ConditionExpression: 'attribute_exists(PK) AND #s IN (:failed, :blocked, :queued, :syncing)',
       ExpressionAttributeNames: { '#s': 'status', '#m': 'message' },
-      ExpressionAttributeValues: { ':queued': 'queued', ':failed': 'failed', ':blocked': 'blocked', ':at': new Date().toISOString(), ':kind': SITE_PENDING },
+      ExpressionAttributeValues: { ':queued': 'queued', ':failed': 'failed', ':blocked': 'blocked', ':syncing': 'syncing', ':at': new Date().toISOString(), ':kind': SITE_PENDING, ':zero': 0 },
     }));
     return true;
   } catch (error) { if (isConditional(error)) return false; throw error; }

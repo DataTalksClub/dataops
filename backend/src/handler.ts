@@ -1,4 +1,5 @@
-import { resumeSitePublish } from './sitePublish/worker';
+import { processSitePublish, resumeSitePublish } from './sitePublish/worker';
+import { siteDispatchCardId } from './sitePublish/trigger';
 import { processGuestIntake, resumeGuestIntakes, pollGuestIntakeAcceptances } from './events/guestIntakeWorker';
 import { renderBannerJob } from './banners/service';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
@@ -300,7 +301,7 @@ function normalizeHttpApiEvent(
 
 async function handleInvocation(
   event: LambdaEvent | Record<string, unknown>,
-  _context?: unknown
+  context?: unknown
 ): Promise<LambdaResponse | CronRunnerResult> {
   await ensureInitialized();
 
@@ -427,7 +428,7 @@ async function handleInvocation(
       return { statusCode: 200, headers: {}, body: JSON.stringify(result) };
     }
     if (detail?.dataopsAction === 'site-publish-resume') {
-      const result = await resumeSitePublish(client!);
+      const result = await resumeSitePublish(client!, { deadline: invocationDeadline(context) });
       return { statusCode: 200, headers: {}, body: JSON.stringify(result) };
     }
     if (detail?.dataopsAction === 'guest-event-acceptance-poll') {
@@ -463,6 +464,12 @@ async function handleInvocation(
   return sanitizeJsonResponse(await route(event as LambdaEvent, client!));
 }
 
+/** Epoch ms by which long-running background work must stop, leaving room to record progress. */
+function invocationDeadline(context: unknown): number {
+  const remaining = (context as { getRemainingTimeInMillis?: () => number } | undefined)?.getRemainingTimeInMillis?.();
+  return Date.now() + (typeof remaining === 'number' && remaining > 0 ? remaining - 5_000 : 60_000);
+}
+
 async function handler(
   event: LambdaEvent | Record<string, unknown>,
   context?: unknown
@@ -471,6 +478,13 @@ async function handler(
   if (Array.isArray(records) && records.length > 0 && records.every(record => record.eventSource === 'aws:dynamodb')) {
     const db = await getClient();
     for (const raw of records) {
+      // A published Card's public change syncs its website listing. Independent of the guest intake below, and it never
+      // throws: the stream shard must not stall behind a website outage; the job records the failure and the backstop resumes it.
+      const siteCardId = siteDispatchCardId(raw as Parameters<typeof siteDispatchCardId>[0]);
+      if (siteCardId) {
+        try { await processSitePublish(db, siteCardId, { deadline: invocationDeadline(context) }); }
+        catch (error) { console.error('site publish dispatch failed', { cardId: siteCardId, error: (error as Error)?.name }); }
+      }
       const record = raw as unknown as { eventName: string; dynamodb?: { NewImage?: { guestIntake?: { M?: { jobId?: { S?: string }; status?: { S?: string } } } } } };
       const intake = record.dynamodb?.NewImage?.guestIntake?.M;
       const jobId = intake?.jobId?.S;

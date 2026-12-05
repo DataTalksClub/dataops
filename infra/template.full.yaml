@@ -1372,6 +1372,9 @@ Resources:
           DATAOPS_PODCAST_EPISODES_TABLE: !Ref DataOpsPodcastEpisodesTable
           DATAOPS_SECRETS_TABLE: !Ref DataOpsSecretsTable
           DATAOPS_SECRETS_KMS_KEY: !Ref SecretsStoreKey
+          # New datatalks.club listings from Cards; adoption and updates work regardless.
+          # Enabled only once the website's idempotent dataops_card_id create is deployed and confirmed.
+          DATAOPS_SITE_CREATE: disabled
           # The only account allowed to use the /secrets viewer (Alexey).
           DATAOPS_PEOPLE_TABLE: !Ref DataOpsPeopleTable
           DATAOPS_BOOKS_TABLE: !Ref DataOpsBooksTable
@@ -1437,6 +1440,9 @@ Resources:
                 - Pattern: '{"eventName":["INSERT"],"dynamodb":{"NewImage":{"guestIntake":{"M":{"jobId":{"S":[{"exists":true}]}}}}}}'
                 # An explicit send/retry re-queues the job on an existing Card.
                 - Pattern: '{"eventName":["MODIFY"],"dynamodb":{"NewImage":{"guestIntake":{"M":{"status":{"S":["queued"]}}}}}}'
+                # Any write of a published Card; the handler dispatches the website sync only when a public
+                # input, the Publish marker or a nudge (Retry, finished cover, batch continuation) changed.
+                - Pattern: '{"eventName":["MODIFY"],"dynamodb":{"NewImage":{"publicSite":{"M":{"requestedAt":{"S":[{"exists":true}]}}}}}}'
         CardBannerJobs:
           Type: SQS
           Properties:
@@ -1509,7 +1515,7 @@ Resources:
   BackendFunctionSitePublishResume:
     Type: AWS::Events::Rule
     Properties:
-      Description: Reconcile every published Card's datatalks.club listing every five minutes as a backstop to Card saves.
+      Description: Backstop for the Cards-stream website sync; resumes pending datatalks.club listings first, then the least recently checked.
       ScheduleExpression: rate(5 minutes)
       State: ENABLED
       Targets:

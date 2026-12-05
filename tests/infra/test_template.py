@@ -317,6 +317,12 @@ def test_backend_schedules_are_explicit_identity_stable_resources_with_exact_beh
             "expression": "rate(10 minutes)", "state": "ENABLED", "target_id": f"{name}LambdaTarget",
             "input": '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"' + action + '"}}',
         }
+    schedules["BackendFunctionSitePublishResume"] = {
+        "target": "BackendTargetFunctionName",
+        "description": "Backstop for the Cards-stream website sync; resumes pending datatalks.club listings first, then the least recently checked.",
+        "expression": "rate(5 minutes)", "state": "ENABLED", "target_id": "BackendFunctionSitePublishResumeLambdaTarget",
+        "input": '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"site-publish-resume"}}',
+    }
     for rule_id, expected in schedules.items():
         target = {
             "Arn": {"Sub": f"arn:${{AWS::Partition}}:lambda:${{AWS::Region}}:${{AWS::AccountId}}:function:${{{expected['target']}}}"},

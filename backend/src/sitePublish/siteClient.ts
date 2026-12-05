@@ -33,8 +33,15 @@ export class SiteError extends Error {
 export interface SiteEvent {
   id: string;
   public_id: number;
-  slug: string;
+  slug?: string;
   public_url: string;
+  title?: string;
+  description?: string;
+  type?: string;
+  speakers?: Array<{ short?: string } | string>;
+  start_datetime?: string | null;
+  end_datetime?: string | null;
+  timezone?: string;
   [key: string]: unknown;
 }
 
@@ -68,6 +75,31 @@ export function setSiteTransportForTests(value?: Partial<SiteTransport>): void {
   transport = { fetch: (...args) => fetch(...args), credential: readCredential, ...value };
 }
 
+/** One decrypted credential for a bounded worker batch, instead of one KMS read per picture chunk. */
+let batchCredential: Promise<string> | undefined;
+let batchDepth = 0;
+export async function withSiteBatch<T>(run: () => Promise<T>): Promise<T> {
+  batchDepth++;
+  try { return await run(); }
+  finally { if (--batchDepth === 0) batchCredential = undefined; }
+}
+function credential(): Promise<string> {
+  if (!batchDepth) return transport.credential();
+  if (!batchCredential) {
+    const pending = transport.credential();
+    batchCredential = pending;
+    pending.catch(() => { if (batchCredential === pending) batchCredential = undefined; });
+  }
+  return batchCredential;
+}
+
+/** Website error codes DataOps acts on; any other code is reduced to its HTTP status. */
+const KNOWN_ERROR_CODES: Record<string, () => SiteError> = {
+  event_picture_required: () => new SiteError('picture-required', 'The staged website picture expired; DataOps stages it again.', true, 400),
+  banner_upload_not_initialized: () => new SiteError('picture-required', 'The staged website picture expired; DataOps stages it again.', true, 400),
+  dataops_card_identity_retired: () => new SiteError('identity-retired', "This Card's website event was merged into another one. Link the Card to the current Event page.", false, 409),
+};
+
 function failureForStatus(status: number): SiteError {
   if (status === 401) return new SiteError('site-auth', 'The website rejected the DataOps credential; a platform operator must renew it.', false, status);
   if (status === 403) return new SiteError('site-forbidden', 'The website credential lacks permission for this event action.', false, status);
@@ -82,7 +114,7 @@ async function request(method: string, path: string, options: { query?: Record<s
   const url = new URL(`${SITE_ORIGIN}${API}${path}`);
   for (const [key, value] of Object.entries(options.query || {})) url.searchParams.set(key, value);
   if (url.origin !== SITE_ORIGIN) throw new SiteError('site-origin', 'Refusing a request outside datatalks.club.', false);
-  const token = await transport.credential();
+  const token = await credential();
   let response: Response;
   try {
     response = await transport.fetch(url.toString(), {
@@ -95,7 +127,12 @@ async function request(method: string, path: string, options: { query?: Record<s
     throw new SiteError('site-unreachable', 'The website did not answer; the result is unknown and DataOps will check before repeating it.', true);
   }
   if (response.status >= 300 && response.status < 400) throw new SiteError('site-redirect', 'The website redirected the request; DataOps does not follow redirects with its credential.', false, response.status);
-  if (!response.ok) throw failureForStatus(response.status);
+  if (!response.ok) {
+    let code: unknown;
+    try { code = JSON.parse((await response.text()).slice(0, RESPONSE_LIMIT))?.error?.code; } catch { /* the status decides */ }
+    const known = typeof code === 'string' && Object.hasOwn(KNOWN_ERROR_CODES, code) ? KNOWN_ERROR_CODES[code] : undefined;
+    throw known ? known() : failureForStatus(response.status);
+  }
   const text = await response.text();
   if (text.length > RESPONSE_LIMIT) throw new SiteError('site-response', 'The website response was too large.', false);
   try { return text ? JSON.parse(text) : {}; }
@@ -162,18 +199,24 @@ export async function fetchSpeakerPortrait(short: string): Promise<{ bytes: Buff
   return { bytes, contentType };
 }
 
-/** Stage the cover in WAF-sized chunks; returns the upload id the final create call references. */
-export async function stagePicture(bytes: Buffer, uploadId: string): Promise<string> {
+export function pictureChunkCount(bytes: Buffer): number {
+  return Math.ceil(bytes.length / PICTURE_CHUNK_BYTES);
+}
+
+/**
+ * Stage one WAF-sized chunk of the cover. Chunks go in order; every chunk
+ * after the first carries the continuation header, which the website refuses
+ * on chunk 0 and accepts only once chunk 0 of the same upload is stored.
+ */
+export async function stagePictureChunk(bytes: Buffer, uploadId: string, index: number): Promise<void> {
   const contentType = sniffImage(bytes);
   if (!contentType) throw new SiteError('cover-invalid', 'The generated cover is not a PNG, JPEG or WebP image.', false);
-  const count = Math.ceil(bytes.length / PICTURE_CHUNK_BYTES);
-  for (let index = 0; index < count; index++) {
-    await request('POST', '/events', {
-      headers: index > 0 ? { 'X-Banner-Upload-Chunk': '1' } : undefined,
-      body: { picture_chunk: { upload_id: uploadId, chunk_index: index, chunk_count: count, content_type: contentType, chunk_base64: bytes.subarray(index * PICTURE_CHUNK_BYTES, (index + 1) * PICTURE_CHUNK_BYTES).toString('base64') } },
-    });
-  }
-  return uploadId;
+  const count = pictureChunkCount(bytes);
+  if (!Number.isInteger(index) || index < 0 || index >= count) throw new SiteError('cover-invalid', 'Invalid cover chunk.', false);
+  await request('POST', '/events', {
+    headers: index > 0 ? { 'X-Banner-Upload-Chunk': '1' } : undefined,
+    body: { picture_chunk: { upload_id: uploadId, chunk_index: index, chunk_count: count, content_type: contentType, chunk_base64: bytes.subarray(index * PICTURE_CHUNK_BYTES, (index + 1) * PICTURE_CHUNK_BYTES).toString('base64') } },
+  });
 }
 
 /** The final create call. The website returns the same event for a repeated `dataops_card_id` and does not update it. */

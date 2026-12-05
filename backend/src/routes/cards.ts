@@ -90,7 +90,6 @@ import {
 } from '../templates/cardTemplateUpdates';
 import { json, JSON_HEADERS } from '../http';
 import { publicFieldsError } from '../sitePublish/projection';
-import { kickSitePublish } from '../sitePublish/worker';
 import type { Card, CardCalendarInvite, LambdaEvent, LambdaResponse, Task } from '../types';
 import { recordRequestError } from '../requestErrorLog';
 
@@ -1001,8 +1000,6 @@ async function handleSingle(
         console.error('Standalone Markdown step sync after Card tagging failed:', failure);
       }
     }
-    // A published Card's public fields follow its saves; the scheduled backstop repeats a failed kick.
-    await kickSitePublish(client, card);
     const withQna = card.anchorDate && !card.qna ? await ensureCardQnaForDatedEvent(client, card) : card;
     const templateIdByType = await getTemplateIdByType(client);
     return json(200, { card: await projectCard(new TeamDirectory(client), withQna, undefined, templateIdByType), ...(body.title !== undefined ? { titleQuality: checkTitle(body.title, card.people) } : {}) });
