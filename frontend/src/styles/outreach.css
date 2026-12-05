@@ -2,7 +2,7 @@
    (/sales-campaigns). dakit components and --dk-* tokens only; the local
    classes are eq- (queue) and sc- (campaigns). */
 
-/* â”€â”€ Email queue â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Email queue ─────────────────────────────────────────────────────────── */
 /* The split takes the whole canvas, as the Content queue's does. */
 body[data-workspace-view="email-queue"] .document-list {
   width: 100%;
@@ -250,7 +250,7 @@ body[data-workspace-view="email-queue"] .document-list {
 }
 
 
-/* â”€â”€ Sales campaigns â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Sales campaigns ─────────────────────────────────────────────────────── */
 body[data-workspace-view="sales-campaigns"] .document-list {
   width: 100%;
   max-width: var(--dk-size-content-max);
