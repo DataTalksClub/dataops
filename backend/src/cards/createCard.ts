@@ -14,6 +14,7 @@ import { prepareGuestIntake } from '../events/guestIntakeCreate';
 import { berlinToday } from '../calendar/ownerCalendarOverlay';
 import { GuestContactInputError } from '../events/guestContact';
 import { normalizeCardLinks } from '../artifactLinks';
+import { cardEventLinksError } from '../calendar/eventLinks';
 import {
   createCardFromTemplate,
   getTemplate,
@@ -242,6 +243,11 @@ export async function createCardFromInput(
   if (refsError) return fail(400, { error: refsError });
   const peopleError = validateCardPeople(body);
   if (peopleError) return fail(400, { error: peopleError });
+  const eventLinksError = cardEventLinksError({
+    cardLinks: body.cardLinks !== undefined ? normalizeCardLinks(body.cardLinks) : undefined,
+    references: body.references,
+  });
+  if (eventLinksError) return fail(400, { error: eventLinksError, code: 'event_link_unsupported' });
 
   // Ownership is administrative metadata. An operator-created Card is owned
   // by that operator; only an admin may create a Card owned by somebody else

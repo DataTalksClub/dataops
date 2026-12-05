@@ -492,7 +492,7 @@ export interface Card {
     generation?: number;
     status?: 'proposed' | 'approved' | 'released';
     /**
-     * The Card's own attendee-free Luma entries (its `card:<id>` public DTC
+     * The Card's own attendee-free public event entries (its `card:<id>` public DTC
      * events entry and silent personal copies), kept live and linked beside
      * the invitation once an event takes the Card's eventTime. A Card without
      * an invitation keeps those ids in `googleEventIds`.

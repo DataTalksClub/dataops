@@ -22,8 +22,9 @@ For an attendee-free reservation with no guest email, use
 --no-guest-notifications to suppress invitations and transition emails.
 --expires-days N renews the proposal expiry from now (1–365 days).
 
-A Card that already holds its own Luma entries (a public DTC events entry and
-silent personal copies, made by "cards time" without guests) can still get its
+A Card that already holds its own public event entries (a public DTC events
+entry and silent personal copies, made by "cards time" without guests for a
+Card with an Event page or a legacy Luma link) can still get its
 private invitation: propose keeps those entries live and untouched beside it.
 --dry-run plans the transition and prints what it would do, without writing to
 the Card, Google Calendar or email.

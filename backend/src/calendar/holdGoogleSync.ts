@@ -15,6 +15,9 @@ import { assertOwnerAvailable, OwnerAvailabilityError, type OwnerAvailabilityClo
 
 import { createHash } from 'node:crypto';
 
+import { DTC_EVENT_PAGE_FORMAT, dtcEventPageUrlFromText, type CardEventLink } from './eventLinks';
+import { lumaUrlFromText } from './lumaEvents';
+
 import {
   CREDENTIAL_OPERATOR_HINT,
   DAPIER_AGENT,
@@ -314,30 +317,30 @@ export async function updateHoldGoogleEvents(
   return syncEvents(event, deps, eventIds);
 }
 
-export interface LumaCalendarEvent {
+export interface PublicCalendarEvent {
   eventKey: string;
   summary: string;
   subtitle?: string;
   startIso: string;
   endIso: string;
   timeZone: string;
-  lumaUrl: string;
+  /** The registration link: the DTC site Event page, or a legacy Card's Luma event. */
+  eventLink: CardEventLink;
 }
 
 const YOUTUBE_STREAM_URL = 'https://www.youtube.com/datatalksclub';
 const PRIVATE_DETAIL_PATTERN = /zoom\.us|ops\.dtcdev\.click|conferenceData|passcode/i;
 
-function lumaHostOk(lumaUrl: string): boolean {
-  let lumaHost = '';
-  try { lumaHost = new URL(lumaUrl).hostname.toLowerCase().replace(/^www\./, ''); }
-  catch { /* invalid URL */ }
-  return ['luma.com', 'lu.ma'].some((domain) => lumaHost === domain || lumaHost.endsWith(`.${domain}`));
+/** The registration link, re-checked at the Google boundary: a supported Event page or a Luma event. */
+function eventLinkOk(link: CardEventLink): boolean {
+  return link.source === 'event-page' ? dtcEventPageUrlFromText(link.url) === link.url : Boolean(lumaUrlFromText(link.url));
 }
 
 /** The public-safe body shared by the DTC events entry and its personal copies. */
-function lumaEventBodyParts(event: LumaCalendarEvent): { subtitle: string; description: string } {
+function publicEventBodyParts(event: PublicCalendarEvent): { subtitle: string; description: string } {
   const subtitle = event.subtitle?.trim() || '';
-  const description = [subtitle, `Stream: ${YOUTUBE_STREAM_URL}`, `Luma: ${event.lumaUrl}`].filter(Boolean).join('\n');
+  const linkLine = event.eventLink.source === 'event-page' ? `Register: ${event.eventLink.url}` : `Luma: ${event.eventLink.url}`;
+  const description = [subtitle, `Stream: ${YOUTUBE_STREAM_URL}`, linkLine].filter(Boolean).join('\n');
   return { subtitle, description };
 }
 
@@ -359,21 +362,21 @@ export function mergeHoldGoogleResults(...results: HoldGoogleResult[]): HoldGoog
 /**
  * Public event copy rules. This path writes one standalone event owned by the
  * public calendar, without attendees or conference data. Existing manual SOP
- * entries are adopted by matching title, time and Luma URL before insertion.
+ * entries are adopted by matching title, time and registration URL before insertion.
  * A recorded entry id is updated in place, so a rerun or a move never leaves
  * the previous entry behind.
  */
-export async function syncLumaCalendarEvents(
-  event: LumaCalendarEvent,
+export async function syncPublicCalendarEntry(
+  event: PublicCalendarEvent,
   deps: HoldGoogleDeps,
   existing: Record<string, string> = {},
 ): Promise<HoldGoogleResult> {
   const eventIds = { ...existing };
   const deferred = (reason: string): HoldGoogleResult => ({ state: 'deferred', reason, eventIds });
-  if (!lumaHostOk(event.lumaUrl)) {
-    return deferred('Public calendar entries require a Luma event URL.');
+  if (!eventLinkOk(event.eventLink)) {
+    return deferred(`Public calendar entries require the DTC site Event page (${DTC_EVENT_PAGE_FORMAT}) or a legacy Luma event URL.`);
   }
-  const { subtitle, description } = lumaEventBodyParts(event);
+  const { subtitle, description } = publicEventBodyParts(event);
   if (PRIVATE_DETAIL_PATTERN.test(subtitle)) {
     return deferred('Public calendar subtitle contains private meeting or document details.');
   }
@@ -432,9 +435,9 @@ export async function syncLumaCalendarEvents(
         item.status !== 'cancelled' && item.summary === event.summary &&
         Date.parse(item.start?.dateTime || '') === Date.parse(event.startIso) &&
         Date.parse(item.end?.dateTime || '') === Date.parse(event.endIso) &&
-        item.location === body.location && String(item.description || '').includes(event.lumaUrl),
+        item.location === body.location && String(item.description || '').includes(event.eventLink.url),
       );
-      if (matches.length > 1) return deferred('Multiple matching public Luma entries exist; reconcile them before syncing.');
+      if (matches.length > 1) return deferred('Multiple matching public event entries exist; reconcile them before syncing.');
       current = matches[0];
     }
     if (unsafe(current)) {
@@ -452,27 +455,25 @@ export async function syncLumaCalendarEvents(
 }
 
 /**
- * Silent personal copies of a public Luma event. The SOP outcome for every
- * DataTalks.Club live event (course Q&A and Launch included, see
- * `sop.events.luma.creating-events-on-google-calendar`) is one entry on the
- * DTC events calendar, orin@datatalks.club and Alexey's personal calendar.
- * The public leg is `syncLumaCalendarEvents`; this adds the same content as
+ * Silent personal copies of a public event. The SOP outcome for every
+ * DataTalks.Club live event (course Q&A and Launch included) is one entry on
+ * the DTC events calendar, orin@datatalks.club and Alexey's personal calendar.
+ * The public leg is `syncPublicCalendarEntry`; this adds the same content as
  * organizer + personal hold copies: attendee-free, Zoom-free, and silent —
  * imports send no email and with no attendees the organizer PATCH keeps
- * `sendUpdates=none`, so nobody is ever invited or notified. The Luma event
- * itself is created upstream by the event owner (see
- * `sop.events.luma.creating-events-webinar-workshop-and-podcast-on-luma`);
- * this path only mirrors an existing Luma link.
+ * `sendUpdates=none`, so nobody is ever invited or notified. The event page
+ * itself is published upstream (`dtc events create` on the DTC site); this
+ * path only mirrors the Card's existing registration link.
  */
 export async function syncSilentGoogleCopies(
-  event: LumaCalendarEvent,
+  event: PublicCalendarEvent,
   deps: HoldGoogleDeps,
   existing: Record<string, string> = {},
 ): Promise<HoldGoogleResult> {
-  if (!lumaHostOk(event.lumaUrl)) {
-    return { state: 'deferred', reason: 'Personal copies of a public event require a Luma event URL.', eventIds: { ...existing } };
+  if (!eventLinkOk(event.eventLink)) {
+    return { state: 'deferred', reason: `Personal copies of a public event require the DTC site Event page (${DTC_EVENT_PAGE_FORMAT}) or a legacy Luma event URL.`, eventIds: { ...existing } };
   }
-  const { subtitle, description } = lumaEventBodyParts(event);
+  const { subtitle, description } = publicEventBodyParts(event);
   if (PRIVATE_DETAIL_PATTERN.test(`${subtitle}\n${description}`)) {
     return { state: 'deferred', reason: 'Personal copies of a public event cannot contain private meeting or document details.', eventIds: { ...existing } };
   }

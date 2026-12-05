@@ -41,7 +41,7 @@ Usage
       The unit is published once all three platforms have a link.
   dataops promotion create --occasion KEY --channel CH --title TITLE --date YYYY-MM-DD [--time HH:MM]
       [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
-      [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Luma link"] [--target "#course-mediagen"]
+      [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Event page"] [--target "#course-mediagen"]
       [--format post|article|thread|email|message|video] [--platforms linkedin,x,threads,substack] [--json]
   dataops promotion update <unit-id> [--channel CH] [--title T] [--body TEXT | --body-file PATH] [--date D] [--time HH:MM]
       [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--target TEXT] [--format F]

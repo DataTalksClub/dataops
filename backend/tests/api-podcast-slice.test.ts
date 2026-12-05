@@ -132,18 +132,18 @@ describe('API - Podcast end-to-end operator slice (#9)', () => {
     });
     assert.strictEqual(blockedLink.statusCode, 400);
     assert.match(parse(blockedLink).error, /required link 'Synthetic event'/);
-    const lumaUrl = 'https://lu.ma/vector-search';
+    const eventPageUrl = 'https://prod.datatalks.club/events/501/vector-search';
     const savedLink = await invoke('PUT', `/api/tasks/${lumaTask.id}`, {
-      link: lumaUrl, expectedVersion: lumaTask.version,
+      link: eventPageUrl, expectedVersion: lumaTask.version,
     });
     assert.strictEqual(savedLink.statusCode, 200, savedLink.body);
-    const cardWithLuma = {
+    const cardWithEventPage = {
       expectedVersion: card.version,
       cardLinks: card.cardLinks.map((link: any) => (
-        link.name === 'Synthetic event' ? { name: link.name, url: lumaUrl } : link
+        link.name === 'Synthetic event' ? { name: link.name, url: eventPageUrl } : link
       )),
     };
-    const savedCardLink = await invoke('PUT', `/api/cards/${card.id}`, cardWithLuma);
+    const savedCardLink = await invoke('PUT', `/api/cards/${card.id}`, cardWithEventPage);
     assert.strictEqual(savedCardLink.statusCode, 200, savedCardLink.body);
 
     const bannerTask = tasks.find((task) => task.templateTaskRef === 'create-banner') as Task;

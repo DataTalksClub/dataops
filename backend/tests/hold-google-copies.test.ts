@@ -9,7 +9,7 @@ import {
   createHoldGoogleEvents,
   deleteHoldGoogleEvents,
   mergeHoldGoogleResults,
-  syncLumaCalendarEvents,
+  syncPublicCalendarEntry,
   syncSilentGoogleCopies,
 } from '../src/calendar/holdGoogleSync';
 
@@ -149,9 +149,9 @@ describe('hold google copies: importable payloads, silent copies', () => {
     const event = {
       eventKey: 'card:public-event', summary: 'Public event', subtitle: 'A public subtitle',
       startIso: '2026-11-12T16:00:00.000Z', endIso: '2026-11-12T17:00:00.000Z',
-      timeZone: 'Europe/Berlin', lumaUrl: 'https://luma.com/public-event',
+      timeZone: 'Europe/Berlin', eventLink: { url: 'https://luma.com/public-event', source: 'luma' as const },
     };
-    const created = await syncLumaCalendarEvents(event, deps(google.fetchImpl));
+    const created = await syncPublicCalendarEntry(event, deps(google.fetchImpl));
     assert.equal(created.state, 'synced');
     const eventId = created.eventIds[PUBLIC_DTC_EVENTS_CALENDAR];
     const saved = google.events.get(PUBLIC_DTC_EVENTS_CALENDAR)!.get(eventId)!;
@@ -167,13 +167,28 @@ describe('hold google copies: importable payloads, silent copies', () => {
     google.events.get(PUBLIC_DTC_EVENTS_CALENDAR)!.delete(eventId);
     google.events.get(PUBLIC_DTC_EVENTS_CALENDAR)!.set('manual-sop-copy', {
       id: 'manual-sop-copy', status: 'confirmed', summary: event.summary,
-      description: `Subtitle\nStream: https://www.youtube.com/datatalksclub\nLuma: ${event.lumaUrl}`,
+      description: `Subtitle\nStream: https://www.youtube.com/datatalksclub\nLuma: ${event.eventLink.url}`,
       location: 'https://www.youtube.com/datatalksclub',
       start: { dateTime: event.startIso, timeZone: event.timeZone }, end: { dateTime: event.endIso, timeZone: event.timeZone },
     });
-    const adopted = await syncLumaCalendarEvents(event, deps(google.fetchImpl));
+    const adopted = await syncPublicCalendarEntry(event, deps(google.fetchImpl));
     assert.equal(adopted.eventIds[PUBLIC_DTC_EVENTS_CALENDAR], 'manual-sop-copy');
     assert.equal(google.events.get(PUBLIC_DTC_EVENTS_CALENDAR)!.size, 1, 'manual SOP entry is updated, not duplicated');
+  });
+
+  it('writes a site-only event entry with its DTC Event page as the registration link', async () => {
+    const google = captureGoogle();
+    const event = {
+      eventKey: 'card:site-webinar', summary: 'Site-only webinar',
+      startIso: '2026-12-16T16:00:00.000Z', endIso: '2026-12-16T17:00:00.000Z',
+      timeZone: 'Europe/Berlin', eventLink: { url: 'https://prod.datatalks.club/events/468/database-ci-cd', source: 'event-page' as const },
+    };
+    const created = await syncPublicCalendarEntry(event, deps(google.fetchImpl));
+    assert.equal(created.state, 'synced', JSON.stringify(created));
+    const saved = google.events.get(PUBLIC_DTC_EVENTS_CALENDAR)!.get(created.eventIds[PUBLIC_DTC_EVENTS_CALENDAR])!;
+    assert.equal(saved.description, 'Stream: https://www.youtube.com/datatalksclub\nRegister: https://prod.datatalks.club/events/468/database-ci-cd');
+    assert.ok(!/luma/i.test(JSON.stringify(saved)), 'a site-only entry never mentions Luma');
+    assert.ok(!saved.attendees);
   });
 
   it('leaves a public event with guests or Zoom details untouched', async () => {
@@ -181,16 +196,16 @@ describe('hold google copies: importable payloads, silent copies', () => {
     const event = {
       eventKey: 'card:unsafe-public-event', summary: 'Unsafe event',
       startIso: '2026-11-12T16:00:00.000Z', endIso: '2026-11-12T17:00:00.000Z',
-      timeZone: 'Europe/Berlin', lumaUrl: 'https://luma.com/unsafe-event',
+      timeZone: 'Europe/Berlin', eventLink: { url: 'https://luma.com/unsafe-event', source: 'luma' as const },
     };
     google.events.set(PUBLIC_DTC_EVENTS_CALENDAR, new Map([['unsafe-live-copy', {
       id: 'unsafe-live-copy', summary: event.summary,
-      description: `Zoom link: https://zoom.us/j/123\nLuma: ${event.lumaUrl}`,
+      description: `Zoom link: https://zoom.us/j/123\nLuma: ${event.eventLink.url}`,
       location: 'https://www.youtube.com/datatalksclub',
       start: { dateTime: event.startIso }, end: { dateTime: event.endIso },
       attendees: [{ email: 'guest@example.com' }],
     }]]));
-    const result = await syncLumaCalendarEvents(event, deps(google.fetchImpl));
+    const result = await syncPublicCalendarEntry(event, deps(google.fetchImpl));
     assert.equal(result.state, 'deferred');
     assert.match(result.reason, /attendees or private meeting details/i);
     assert.equal(google.calls.some((call) => call.url.pathname.includes('/events') && (call.method === 'PATCH' || call.method === 'POST')), false);
@@ -201,7 +216,7 @@ describe('hold google copies: importable payloads, silent copies', () => {
     const cohortEvent = {
       eventKey: 'card:cohort-qa', summary: 'Gen AI 2026: Pre-Course Live Q&A', subtitle: 'Ask anything about the course',
       startIso: '2026-11-10T16:00:00.000Z', endIso: '2026-11-10T17:00:00.000Z',
-      timeZone: 'Europe/Berlin', lumaUrl: 'https://lu.ma/cohort-qa',
+      timeZone: 'Europe/Berlin', eventLink: { url: 'https://lu.ma/cohort-qa', source: 'luma' as const },
     };
 
     it('mirror the public content on Orin and personal calendars without inviting or emailing anyone', async () => {
@@ -214,7 +229,7 @@ describe('hold google copies: importable payloads, silent copies', () => {
         const stored = [...google.events.get(calendar)!.values()];
         assert.equal(stored.length, 1);
         assert.equal(stored[0].summary, cohortEvent.summary);
-        assert.equal(stored[0].description, `${cohortEvent.subtitle}\nStream: https://www.youtube.com/datatalksclub\nLuma: ${cohortEvent.lumaUrl}`);
+        assert.equal(stored[0].description, `${cohortEvent.subtitle}\nStream: https://www.youtube.com/datatalksclub\nLuma: ${cohortEvent.eventLink.url}`);
         assert.equal(stored[0].location, 'https://www.youtube.com/datatalksclub');
         assert.ok(!/zoom/i.test(JSON.stringify(stored[0])), 'copies carry no Zoom details');
         if (calendar === HOLD_ORGANIZER) {
@@ -247,10 +262,15 @@ describe('hold google copies: importable payloads, silent copies', () => {
       const refused = await syncSilentGoogleCopies(privateEvent, deps(google.fetchImpl));
       assert.equal(refused.state, 'deferred');
       assert.match(refused.reason, /private meeting or document details/i);
-      const notLuma = { ...cohortEvent, lumaUrl: 'https://example.com/cohort-qa' };
+      const notLuma = { ...cohortEvent, eventLink: { url: 'https://example.com/cohort-qa', source: 'luma' as const } };
       const noLuma = await syncSilentGoogleCopies(notLuma, deps(google.fetchImpl));
       assert.equal(noLuma.state, 'deferred');
-      assert.match(noLuma.reason, /Luma event URL/i);
+      assert.match(noLuma.reason, /DTC site Event page .* or a legacy Luma event URL/i);
+      // An "Event page" off the supported DTC site form is refused the same way.
+      for (const url of ['https://datatalks.club/events/468/database-ci-cd', 'https://prod.datatalks.club/events.html']) {
+        const offSite = await syncSilentGoogleCopies({ ...cohortEvent, eventLink: { url, source: 'event-page' as const } }, deps(google.fetchImpl));
+        assert.equal(offSite.state, 'deferred', url);
+      }
       assert.equal(google.calls.length, 0, 'nothing was written to Google');
     });
   });

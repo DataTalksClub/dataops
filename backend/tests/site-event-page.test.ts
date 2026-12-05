@@ -1,0 +1,186 @@
+import { installOwnerAvailabilityFixture } from './helpers/owner-availability';
+installOwnerAvailabilityFixture();
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { DEFAULT_HOLD_GOOGLE_CALENDARS, PUBLIC_DTC_EVENTS_CALENDAR } from '../src/calendar/dapierBroker';
+import { cardEventLinksError, dtcEventPageUrlFromText, eventLinkForCard, eventPageUrlError } from '../src/calendar/eventLinks';
+import { HOLD_ORGANIZER } from '../src/calendar/holdGoogleSync';
+import { getClient } from '../src/db/client';
+import { createCard, getCardConsistent } from '../src/db/cards';
+import { buildNewsletterIssue, createNewsletterIssue } from '../src/db/newsletterIssues';
+import { createTemplate } from '../src/db/templates';
+import { handler } from '../src/handler';
+import { loadNewsletterEvents } from '../src/newsletter/eventsList';
+import { setCalendarHoldGoogleDepsForTests } from '../src/routes/calendarHolds';
+import { configureTaskChecklistStore } from '../src/taskChecklist';
+import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
+import { templateLink } from './helpers/cardTemplate';
+import { holdGoogleProvider } from './helpers/hold-google';
+import { createTaskChecklistFixture } from './helpers/task-checklist-fixture';
+
+/**
+ * New events register on the DTC site: a webinar Card's Event page
+ * (`dtc events create`'s public_url) is the link its public DTC events entry,
+ * its silent copies and the newsletter Upcoming Events block use. A legacy Card
+ * already published on Luma keeps its Luma link as the fallback; no Card gains
+ * a new Luma link.
+ */
+
+const EVENT_PAGE = 'https://prod.datatalks.club/events/468/database-ci-cd';
+const LEGACY_LUMA = 'https://luma.com/legacy-webinar';
+const STREAM = 'https://www.youtube.com/datatalksclub';
+
+async function invoke(method: string, path: string, body?: unknown, queryStringParameters = {}) {
+  const res = await handler({ httpMethod: method, path, body: body === undefined ? null : JSON.stringify(body), queryStringParameters }, {});
+  return { code: res.statusCode, data: JSON.parse(res.body), raw: res.body };
+}
+
+describe('Event page link rules', () => {
+  it('accepts only the DTC site public_url form, canonically', () => {
+    assert.equal(dtcEventPageUrlFromText(EVENT_PAGE), EVENT_PAGE);
+    assert.equal(dtcEventPageUrlFromText(`${EVENT_PAGE}/`), EVENT_PAGE);
+    assert.equal(dtcEventPageUrlFromText(`${EVENT_PAGE}?utm_source=newsletter`), EVENT_PAGE);
+    for (const url of [
+      'https://datatalks.club/events/468/database-ci-cd', // apex: not before the DNS cutover
+      'http://prod.datatalks.club/events/468/database-ci-cd',
+      'https://prod.datatalks.club/events.html',
+      'https://prod.datatalks.club/events/468',
+      'https://prod.datatalks.club/events/0/x',
+      'https://prod.datatalks.club/events/468/database-ci-cd/register',
+      'https://prod.datatalks.club/events/468/database-ci-cd#qna',
+      LEGACY_LUMA,
+      '',
+    ]) assert.equal(dtcEventPageUrlFromText(url), null, url);
+    assert.match(eventPageUrlError(LEGACY_LUMA)!, /not Luma/);
+    assert.match(eventPageUrlError('https://datatalks.club/events/468/database-ci-cd')!, /prod\.datatalks\.club until the datatalks\.club DNS cutover/);
+  });
+
+  it('prefers the Event page and falls back only to a Luma link already on the Card', () => {
+    assert.deepEqual(eventLinkForCard({ cardLinks: [{ name: 'Luma', url: LEGACY_LUMA }, { name: 'Event page', url: EVENT_PAGE }] }), { url: EVENT_PAGE, source: 'event-page' });
+    assert.deepEqual(eventLinkForCard({ cardLinks: [{ name: 'Luma', url: LEGACY_LUMA }, { name: 'Event page', url: '' }] }), { url: LEGACY_LUMA, source: 'luma' });
+    assert.equal(eventLinkForCard({ cardLinks: [{ name: 'Event page', url: '' }] }), null);
+    const legacy = { cardLinks: [{ name: 'Luma', url: LEGACY_LUMA }] };
+    assert.equal(cardEventLinksError({ cardLinks: legacy.cardLinks }, legacy), null, 'a legacy Card keeps its Luma link');
+    assert.match(cardEventLinksError({ cardLinks: [{ name: 'Luma', url: 'https://lu.ma/new' }] }, { cardLinks: [] })!, /register on the DTC site, not Luma/);
+  });
+});
+
+describe('site-only webinar and legacy Luma Cards through the product entry points', () => {
+  let db: DynamoDBDocumentClient;
+  let checklistFixture: ReturnType<typeof createTaskChecklistFixture>;
+  let template: Awaited<ReturnType<typeof createTemplate>>;
+  before(async () => {
+    checklistFixture = createTaskChecklistFixture();
+    configureTaskChecklistStore(checklistFixture.store);
+    db = await getClient(await startLocal());
+    await createTables(db);
+    template = await createTemplate(db, {
+      name: 'Webinar', type: 'webinar', origin: 'git', triggerType: 'manual',
+      cardLinkDefinitions: [{ name: 'Event page' }], taskDefinitions: [],
+    } as any);
+  });
+  after(async () => {
+    setCalendarHoldGoogleDepsForTests({});
+    configureTaskChecklistStore(null);
+    checklistFixture.cleanup();
+    await stopLocal();
+  });
+
+  function google() {
+    const provider = holdGoogleProvider();
+    setCalendarHoldGoogleDepsForTests({ fetchImpl: provider.fetchImpl, credential: 'test', connectionId: 'orin' });
+    return provider;
+  }
+  const publicEvents = (provider: ReturnType<typeof holdGoogleProvider>) => [...(provider.events.get(PUBLIC_DTC_EVENTS_CALENDAR)?.values() || [])];
+  const link = async (cardId: string, cardLinks: unknown[]) => {
+    const card = (await getCardConsistent(db, cardId))!;
+    return invoke('PUT', `/api/cards/${cardId}`, { cardLinks, expectedVersion: card.version });
+  };
+  const time = (cardId: string, at: string) => invoke('POST', `/api/cards/${cardId}/time`, { at, duration: 60, tz: 'Europe/Berlin' });
+
+  it('a new site-only webinar takes only its DTC Event page, which drives the calendar entries and the newsletter', async () => {
+    const provider = google();
+    const refusedCreate = await invoke('POST', '/api/cards', {
+      templateId: template.id, title: 'Webinar with a Luma link', anchorDate: '2026-12-16',
+      cardLinks: [{ name: 'Luma', url: 'https://luma.com/never-published' }],
+    });
+    assert.equal(refusedCreate.code, 400, refusedCreate.raw);
+    assert.equal(refusedCreate.data.code, 'event_link_unsupported');
+
+    const created = await invoke('POST', '/api/cards', { templateId: template.id, title: 'Database CI/CD', anchorDate: '2026-12-16', description: 'Ship schema changes safely' });
+    assert.equal(created.code, 201, created.raw);
+    const cardId = created.data.card.id;
+    assert.deepEqual(created.data.card.cardLinks, [{ name: 'Event page', url: '' }]);
+
+    for (const url of ['https://luma.com/database-ci-cd', 'https://datatalks.club/events/468/database-ci-cd', 'https://datatalks.club/events.html']) {
+      const refused = await link(cardId, [{ name: 'Event page', url }]);
+      assert.equal(refused.code, 400, `${url}: ${refused.raw}`);
+      assert.equal(refused.data.code, 'event_link_unsupported');
+    }
+    const luma = await link(cardId, [{ name: 'Event page', url: '' }, { name: 'Luma', url: 'https://luma.com/database-ci-cd' }]);
+    assert.equal(luma.code, 400, 'a site-only Card never gains a Luma link');
+    const saved = await link(cardId, [{ name: 'Event page', url: EVENT_PAGE }]);
+    assert.equal(saved.code, 200, saved.raw);
+
+    const timed = await time(cardId, '2026-12-16 17:00');
+    assert.equal(timed.code, 200, timed.raw);
+    const [entry] = publicEvents(provider);
+    assert.equal(publicEvents(provider).length, 1);
+    assert.equal(entry.description, `Ship schema changes safely\nStream: ${STREAM}\nRegister: ${EVENT_PAGE}`);
+    assert.ok(!entry.attendees?.length);
+    for (const calendar of [HOLD_ORGANIZER, ...DEFAULT_HOLD_GOOGLE_CALENDARS]) {
+      const [copy] = [...(provider.events.get(calendar)?.values() || [])];
+      assert.ok(copy, `silent copy on ${calendar}`);
+      assert.match(copy.description, new RegExp(`Register: ${EVENT_PAGE.replace(/[.]/g, '\\.')}`));
+    }
+    assert.ok(!provider.calls.some((call) => /luma/i.test(call.url.hostname) || /luma/i.test(JSON.stringify(call.body || {}))), 'nothing touches Luma');
+
+    const [event] = (await loadNewsletterEvents(db, '2026-12-16', '2026-12-16')).filter((item) => item.key === `card:${cardId}`);
+    assert.equal(event.link, EVENT_PAGE);
+    assert.equal(event.linkSource, 'event-page');
+    assert.equal(event.registrationMissing, false);
+
+    const issue = buildNewsletterIssue({ kind: 'weekly', issueNumber: 901, publicationDate: '2026-12-07', status: 'drafting', slots: { primary: {}, secondary: {} } }, 'site-event-page-test');
+    await createNewsletterIssue(db, issue);
+    const draftPath = `/api/newsletter-issues/${issue.id}/draft`;
+    assert.equal((await invoke('POST', draftPath)).code, 201);
+    const fill = await invoke('POST', `${draftPath}/events/fill`, { dryRun: true });
+    assert.equal(fill.code, 200, fill.raw);
+    assert.match(fill.data.after, new RegExp(`Webinar \\| Database CI/CD \\| ${EVENT_PAGE.replace(/[.]/g, '\\.')}`));
+    assert.deepEqual(fill.data.noRegistration, []);
+    const check = await invoke('GET', `${draftPath}/events/check`);
+    assert.equal(check.code, 200, check.raw);
+    assert.deepEqual(check.data.eventsCheck.noRegistration, []);
+    assert.equal(check.data.eventsCheck.missing[0].expectedLine.includes(EVENT_PAGE), true);
+  });
+
+  it('a legacy Card already published on Luma keeps its Luma link as the fallback until it gets an Event page', async () => {
+    const provider = google();
+    const legacy = (await createCard(db, {
+      ...templateLink(template as any), title: 'Legacy Luma webinar', anchorDate: '2026-12-17', description: 'Published on Luma before the switch',
+      cardLinks: [{ name: 'Luma', url: LEGACY_LUMA }],
+    }))!;
+    const kept = await link(legacy.id, [{ name: 'Luma', url: LEGACY_LUMA }, { name: 'Notes', url: 'https://example.test/notes' }]);
+    assert.equal(kept.code, 200, `the historic Luma link is retained: ${kept.raw}`);
+
+    const timed = await time(legacy.id, '2026-12-17 17:00');
+    assert.equal(timed.code, 200, timed.raw);
+    const [entry] = publicEvents(provider);
+    assert.equal(entry.description, `Published on Luma before the switch\nStream: ${STREAM}\nLuma: ${LEGACY_LUMA}`);
+    let [event] = (await loadNewsletterEvents(db, '2026-12-17', '2026-12-17')).filter((item) => item.key === `card:${legacy.id}`);
+    assert.equal(event.link, LEGACY_LUMA);
+    assert.equal(event.linkSource, 'luma');
+
+    // Once the site listing exists, the Event page wins; the Luma record stays on the Card.
+    const both = await link(legacy.id, [{ name: 'Luma', url: LEGACY_LUMA }, { name: 'Event page', url: EVENT_PAGE.replace('468/database-ci-cd', '470/legacy-luma-webinar') }]);
+    assert.equal(both.code, 200, both.raw);
+    const retimed = await time(legacy.id, '2026-12-17 17:00');
+    assert.equal(retimed.code, 200, retimed.raw);
+    assert.equal(publicEvents(provider).length, 1, 'the public entry is updated in place');
+    assert.match(publicEvents(provider)[0].description, /Register: https:\/\/prod\.datatalks\.club\/events\/470\/legacy-luma-webinar$/);
+    [event] = (await loadNewsletterEvents(db, '2026-12-17', '2026-12-17')).filter((item) => item.key === `card:${legacy.id}`);
+    assert.equal(event.linkSource, 'event-page');
+    assert.ok((await getCardConsistent(db, legacy.id))!.cardLinks!.some((item) => item.url === LEGACY_LUMA), 'historic Luma link retained');
+  });
+});

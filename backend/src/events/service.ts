@@ -121,7 +121,7 @@ export interface EventWithoutInvitation {
   history: [];
   card: Card;
   episode: PodcastEpisode | null;
-  /** The Card's own attendee-free Luma entries; they stay untouched by a propose. */
+  /** The Card's own attendee-free public event entries; they stay untouched by a propose. */
   listing: EventListing | null;
   nextStep: string;
 }
@@ -1194,7 +1194,7 @@ export async function getEventDetail(
       event: null, hold: null, history: [], card,
       episode: await findEpisodeForCard(client, card.id),
       listing,
-      nextStep: `No private invitation exists for Card '${card.id}'${listing ? `; its ${Object.keys(listing.googleEventIds).length} attendee-free Luma entries stay untouched` : ''}. `
+      nextStep: `No private invitation exists for Card '${card.id}'${listing ? `; its ${Object.keys(listing.googleEventIds).length} attendee-free public event entries stay untouched` : ''}. `
         + `Create one with: dataops event propose ${card.id} --date YYYY-MM-DD --time HH:MM --guest-emails "a@b.c" (add --dry-run to check without writing).`,
     };
   }

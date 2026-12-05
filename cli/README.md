@@ -105,7 +105,7 @@ PowerShell wrapper otherwise receives an array instead of one CSV argument.
 This adds attendees to the Card's existing private Zoom invitation and sends
 Google Calendar updates. Existing attendees, responses, time and meeting details
 are retained. Repeating the command does not send another update when everyone
-is already invited. Public listings and silent Luma calendar entries are rejected;
+is already invited. Public listings and silent public event calendar entries are rejected;
 the command does not create or convert calendar events. On a guest Card created
 with `--skip-email`, the silent proposed hold is sent as the `[Proposed]` calendar
 invitation only (guest plus required attendees, Zoom, Google notification) and the
@@ -113,19 +113,37 @@ first-contact email is never sent; `dataops cards invitation CARD_ID --send-cale
 does the same. Add `--dry-run` to see the planned attendees without changing anything. Use `cards invite list`
 and the calendar readback to verify the invitation afterward.
 
-## Create the private invitation after the Luma entries
+## Event pages: where people register
 
-`cards time` without guests gives a Luma event Card its own attendee-free
-entries: the public DTC events entry and silent personal copies. A private Zoom
+New events are published on the DTC site with `dtc events create`, and people
+register on the site's own Event page. Save the returned `public_url` on the
+Card as its `Event page` link:
+
+```bash
+dataops cards link CARD_ID "Event page" https://prod.datatalks.club/events/<public_id>/<slug> --add
+```
+
+Only `https://prod.datatalks.club/events/<public_id>/<slug>` is accepted (the
+website's supported form until the datatalks.club DNS cutover); a Luma or
+other third-party link is refused. The Event page is the link `cards time` puts
+on the public DTC events calendar entry, the newsletter Upcoming Events block
+uses, and the Q&A announcement shows. Cards already published on Luma keep
+their Luma link and fall back to it while they have no Event page; a Card
+without a Luma link cannot gain one.
+
+## Create the private invitation after the public event entries
+
+`cards time` without guests gives a public event Card (one with an Event page,
+or a legacy Luma link) its own attendee-free entries: the public DTC events entry and silent personal copies. A private Zoom
 invitation can still be added afterwards; those entries stay live and untouched
 beside it and are never converted into the invitation.
 
 ```bash
 dataops event show CARD_ID --json                                    # no invitation yet: lists the entries and the command
 dataops event propose CARD_ID --date 2026-12-01 --time 17:00 \
-  --guest-emails 'speaker@example.test' --document-url https://luma.com/your-event --dry-run
+  --guest-emails 'speaker@example.test' --document-url https://example.test/speaker-doc --dry-run
 dataops event propose CARD_ID --date 2026-12-01 --time 17:00 \
-  --guest-emails 'speaker@example.test' --document-url https://luma.com/your-event
+  --guest-emails 'speaker@example.test' --document-url https://example.test/speaker-doc
 dataops event approve CARD_ID                                        # sends the confirmed invitation
 ```
 
@@ -134,7 +152,7 @@ would make (window, Zoom room, attendees, notifications) and the entries it
 would leave alone, without writing to the Card, Google Calendar or email. A
 refusal is a `409 event_conflict` (exit code 5) whose message names the cause,
 such as an active event on the Card. Re-timing the Card afterwards with
-`cards time` moves the invitation and the Luma entries together; `event release`
+`cards time` moves the invitation and the public event entries together; `event release`
 cancels the invitation only.
 
 ## Reconcile duplicate ledger rows

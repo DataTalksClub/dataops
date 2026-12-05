@@ -54,7 +54,8 @@ closing and utm tracking.
 Upcoming Events: "events fill" writes the events_list block from DataOps (every
 public webinar, workshop, office hours and podcast live stream from the send
 date through the end of the week two weeks on; one line each: day · time CET · type | title | link |
-with guest; the Luma link, or a fallback link when Luma is empty). "approve",
+with guest; the Card's DTC site Event page, the Luma link of a legacy Card already
+published on Luma, or a fallback link when the Card has neither). "approve",
 "test-send" and "schedule" run the same check first and refuse, loudly, while an
 event is missing from the block or has another time; --allow-missing-events
 overrides it.
@@ -436,9 +437,9 @@ export async function delivery(args, io) {
 
 function printEventsCheck(io, check) {
   io.print(`Upcoming Events ${check.from} to ${check.to}: ${check.expected} DataOps events, ${check.missing.length} missing, ${check.different.length} different`);
-  for (const item of check.missing) io.print(`MISSING   ${item.date} ${item.typeLabel}: ${item.title}${item.lumaMissing ? " (empty Luma link)" : ""}\n          ${item.expectedLine}`);
+  for (const item of check.missing) io.print(`MISSING   ${item.date} ${item.typeLabel}: ${item.title}${item.registrationMissing ? " (no Event page)" : ""}\n          ${item.expectedLine}`);
   for (const item of check.different) io.print(`DIFFERENT ${item.date} ${item.typeLabel}: ${item.title}: ${item.problem}`);
-  for (const item of check.noLuma) io.print(`NO LUMA   ${item.date} ${item.typeLabel}: ${item.title}: ${item.problem}`);
+  for (const item of check.noRegistration) io.print(`NO PAGE   ${item.date} ${item.typeLabel}: ${item.title}: ${item.problem}`);
   for (const item of check.excluded) io.print(`EXCLUDED  ${item.date} ${item.typeLabel}: ${item.title}: ${item.problem}`);
   io.print(check.ok ? "ready: the events_list block matches DataOps" : "NOT READY: run dataops newsletter events fill <issue> --dry-run, then without --dry-run");
 }
@@ -457,7 +458,7 @@ export async function eventsCommand(args, io) {
   const result = await apiFor(args).post(draftUrl(issue, "/events/fill"), { dryRun: Boolean(args.dryRun) });
   if (args.json) return result;
   io.print(`events fill ${issue}: ${result.count} events ${result.window.from} to ${result.window.to}${result.dryRun ? " (dry run, nothing written)" : ""}`);
-  for (const item of result.noLuma) io.print(`no Luma link: ${item.date} ${item.title} -> fallback ${item.link}`);
+  for (const item of result.noRegistration) io.print(`no Event page: ${item.date} ${item.title} -> fallback ${item.link}`);
   for (const item of result.excluded) io.print(`left out: ${item.date} ${item.title}: ${item.reason}`);
   if (!result.changed) io.print("events_list block already matches DataOps; no change");
   else for (const line of formatLineDiff(result.before, result.after)) io.print(line);

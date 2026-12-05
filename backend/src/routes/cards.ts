@@ -13,8 +13,8 @@ import { TABLE_ARTIFACTS } from '../db/tableNames';
 import { getGuestIntakeJob, guestIntakeItem } from '../events/guestIntakeStore';
 import { settleSentGuestIntake } from '../events/guestIntakeWorker';
 import { cardEventInterval } from '../calendar/cardEventTime';
-import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, isSilentLumaEvent, parseCardGuests, syncCardInvite, syncCardPublicEntry, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
-import { lumaUrlForEventCard } from '../calendar/lumaEvents';
+import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, isSilentPublicEvent, parseCardGuests, syncCardInvite, syncCardPublicEntry, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
+import { cardEventLinksError, eventLinkForEventCard } from '../calendar/eventLinks';
 import { addPrivateInviteGuests, HOLD_ORGANIZER, mergeHoldGoogleResults, type HoldGoogleResult } from '../calendar/holdGoogleSync';
 import { PUBLIC_DTC_EVENTS_CALENDAR } from '../calendar/dapierBroker';
 import { OwnerAvailabilityError } from '../calendar/assertOwnerAvailable';
@@ -874,6 +874,11 @@ async function handleSingle(
         body: JSON.stringify({ error: peopleError }),
       };
     }
+    const eventLinksError = cardEventLinksError(
+      { cardLinks: body.cardLinks !== undefined ? normalizeCardLinks(body.cardLinks) : undefined, references: body.references },
+      existing,
+    );
+    if (eventLinksError) return json(400, { error: eventLinksError, code: 'event_link_unsupported' });
 
     // Only allow updating known fields
     const allowedFields = [
@@ -1230,21 +1235,21 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
     if (body.allowBusyDay !== undefined && typeof body.allowBusyDay !== 'boolean') throw new Error('allowBusyDay must be boolean');
     allowBusyDay = body.allowBusyDay === true;
     interval = cardEventInterval(body.at, body.duration ?? card.eventTime?.durationMinutes ?? 60, body.tz ?? card.eventTime?.timeZone ?? 'Europe/Berlin');
-    const lumaUrl = await lumaUrlForEventCard(client, card);
-    const holdLinked = lumaUrl ? await cardHasHoldInvite(client, card) : false;
+    const eventLink = await eventLinkForEventCard(client, card);
+    const holdLinked = eventLink ? await cardHasHoldInvite(client, card) : false;
     // The same rule syncCardInvite applies: a podcast keeps its guest invitation beside the public entry.
-    const silent = isSilentLumaEvent(lumaUrl, holdLinked, (await getTemplate(client, card.templateId))?.type);
+    const silent = isSilentPublicEvent(eventLink, holdLinked, (await getTemplate(client, card.templateId))?.type);
     if (silent && body.guestEmails !== undefined && body.guestEmails !== null
       && (!Array.isArray(body.guestEmails) || body.guestEmails.length > 0)) {
-      throw new Error('Luma event Cards create silent calendar entries and do not send guest invitations');
+      throw new Error('Public event Cards create silent calendar entries and do not send guest invitations');
     }
     if (body.guestEmails !== undefined && body.guestEmails !== null) {
       guests = parseCardGuests(body.guestEmails);
     } else if (silent) {
       guests = [];
     } else {
-      // A Card with a guest invitation keeps its guests even when a Luma
-      // promo link exists, so re-timing never drops a live invite's attendees.
+      // A Card with a guest invitation keeps its guests even when an Event
+      // page or Luma promo link exists, so re-timing never drops a live invite's attendees.
       guests = await cardGuests(client, card);
     }
   } catch (error) {
@@ -1277,7 +1282,7 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
             timeZone: moved.event.timeZone, startIso: moved.event.startIso, updatedAt: new Date().toISOString() }) }));
         }
       }
-      // Every Luma-linked Card owns one public DTC events entry at the real event time, beside its invitation.
+      // Every Card with a registration link owns one public DTC events entry at the real event time, beside its invitation.
       const timed = !moved || moved.sync.state === 'synced' ? await getCardConsistent(client, card.id) : null;
       const publicEntry = timed ? await syncCardPublicEntry(client, timed, interval, await calendarInviteDeps({}, client), resolved.actor.id) : null;
       const lifecycleSync: HoldGoogleResult[] = moved ? [moved.sync.state === 'synced' ? { state: 'synced', eventIds: moved.sync.eventIds }

@@ -31,7 +31,7 @@ export async function getEventRecord(client: DynamoDBDocumentClient, id: string,
   return { ...record, operations, history: [], previousGoogleEventIds: [] } as unknown as EventRecord;
 }
 
-/** The Card's own attendee-free Luma entries (`card:<cardId>`): the public DTC events entry and its silent personal copies. */
+/** The Card's own attendee-free public event entries (`card:<cardId>`): the public DTC events entry and its silent personal copies. */
 export interface EventListing {
   eventKey: string;
   googleEventIds: Record<string, string>;
@@ -40,7 +40,7 @@ export interface EventListing {
 /**
  * The listing an event leaves beside its invitation when it takes the Card's
  * `eventTime`. A Card that only holds its own `card:<cardId>` entries — a
- * silent Luma listing, or a plain time with no Google event — hands the slot
+ * silent public event listing, or a plain time with no Google event — hands the slot
  * to the event; those entries stay live and keep their ids in
  * `eventTime.listing`, never in the event's `googleEventIds` (that would put
  * Zoom and guests on the public calendar).

@@ -22,6 +22,7 @@ const SERVICES = [
   { id: "gform", name: "Google Form", icon: "doc", group: "documents", test: (h, p) => h === "docs.google.com" && p.startsWith("/forms/") },
   { id: "gdrive", name: "Google Drive", icon: "file", group: "documents", test: (h) => h === "drive.google.com" },
   { id: "github", name: "GitHub", icon: "code", group: "documents", test: (h) => h === "github.com" },
+  { id: "dtcevent", name: "Event page", icon: "calendar", group: "events", test: (h, p) => h === "prod.datatalks.club" && /^\/events\/[1-9]\d*\/[^/]+\/?$/.test(p) },
   { id: "luma", name: "Luma", icon: "calendar", group: "events", test: (h) => h === "luma.com" || h === "lu.ma" },
   { id: "meetup", name: "Meetup", icon: "calendar", group: "events", test: (h) => h === "meetup.com" },
   { id: "youtube", name: "YouTube", icon: "play", group: "media", test: (h) => h === "youtube.com" || h === "youtu.be" },

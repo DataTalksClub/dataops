@@ -25,10 +25,10 @@ function effectiveCardQna(card) {
 export function buildCardQnaAnnouncement(card) {
   const qnaUrl = effectiveCardQna(card)?.url?.trim();
   if (!qnaUrl) return "";
-  const regLink = (card.cardLinks || []).find((link) => {
-    const name = String(link?.name || "").trim().toLowerCase();
-    return Boolean(link?.url?.trim()) && (name === "luma" || name === "event page");
-  });
+  // The DTC site Event page is where people register; a legacy Card keeps its Luma link.
+  const named = (wanted) => (card.cardLinks || []).find((link) =>
+    Boolean(link?.url?.trim()) && String(link?.name || "").trim().toLowerCase() === wanted);
+  const regLink = named("event page") || named("luma");
   const datePart = card.anchorDate ? ` on ${String(card.anchorDate).slice(0, 10)}` : "";
   const lines = [`Join us for ${card.title || "our upcoming event"}${datePart}!`];
   if (regLink?.url?.trim()) lines.push("", `Register here: ${regLink.url.trim()}`);

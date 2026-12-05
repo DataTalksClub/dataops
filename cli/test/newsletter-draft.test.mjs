@@ -30,18 +30,18 @@ describe("newsletter draft CLI", () => {
   });
 
   test("events fill --dry-run shows the diff and sends dryRun; check lists what is missing", async () => {
-    const fill = { issueId: "iss-900", dryRun: true, window: { from: "2026-12-07", to: "2026-12-21" }, count: 1, noLuma: [{ date: "2026-12-09", title: "Office hours", link: "https://datatalks.club/events.html" }], excluded: [], before: "", after: "Wed, Dec 9 · 17:00 CET · Office hours | Office hours | https://datatalks.club/events.html", changed: true };
-    const check = { eventsCheck: { from: "2026-12-07", to: "2026-12-21", ok: false, expected: 1, hasBlock: true, missing: [{ date: "2026-12-09", typeLabel: "Office hours", title: "Office hours", lumaMissing: true, expectedLine: fill.after }], different: [], noLuma: [], excluded: [] } };
+    const fill = { issueId: "iss-900", dryRun: true, window: { from: "2026-12-07", to: "2026-12-21" }, count: 1, noRegistration: [{ date: "2026-12-09", title: "Office hours", link: "https://datatalks.club/events.html" }], excluded: [], before: "", after: "Wed, Dec 9 · 17:00 CET · Office hours | Office hours | https://datatalks.club/events.html", changed: true };
+    const check = { eventsCheck: { from: "2026-12-07", to: "2026-12-21", ok: false, expected: 1, hasBlock: true, missing: [{ date: "2026-12-09", typeLabel: "Office hours", title: "Office hours", registrationMissing: true, expectedLine: fill.after }], different: [], noRegistration: [], excluded: [] } };
     const calls = fakePortal({ [`POST ${BASE}/events/fill`]: () => fill, [`GET ${BASE}/events/check`]: () => check });
     const io = captureIo();
     assert.equal(await run(["newsletter", "events", "fill", "900", "--dry-run"], io), 0, io.errors.join("\n"));
     assert.deepEqual(calls[0].body, { dryRun: true });
     assert.match(io.text(), /dry run, nothing written/);
-    assert.match(io.text(), /no Luma link: 2026-12-09 Office hours/);
+    assert.match(io.text(), /no Event page: 2026-12-09 Office hours/);
     assert.match(io.text(), /\+ Wed, Dec 9/);
     const io2 = captureIo();
     assert.equal(await run(["newsletter", "events", "check", "900"], io2), 0, io2.errors.join("\n"));
-    assert.match(io2.text(), /MISSING\s+2026-12-09 Office hours: Office hours \(empty Luma link\)/);
+    assert.match(io2.text(), /MISSING\s+2026-12-09 Office hours: Office hours \(no Event page\)/);
     assert.match(io2.text(), /NOT READY/);
   });
 

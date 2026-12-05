@@ -21,12 +21,24 @@ import { resolveEventZoom, ZoomMeetingError } from '../zoom/meetings';
 import { confirmedTitle, HOLD_ZOOM_LOCATION, inviteStartIso, isPodcastInviteTitle, parseHoldDocumentUrl, podcastInviteTitle, HOLD_ATTENDEE_DENY_LIST, type CalendarHold } from './holds';
 import { listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
 import { recordTemplateTypes } from '../cards/cardTitlePattern';
-import { deleteHoldGoogleEvents, fetchGoogleEvent, findGoneGoogleEvents, mergeHoldGoogleResults, syncLumaCalendarEvents, syncSilentGoogleCopies, type HoldGoogleDeps, type HoldGoogleResult } from './holdGoogleSync';
-import { lumaEventSubtitle, lumaUrlForEventCard } from './lumaEvents';
+import { deleteHoldGoogleEvents, fetchGoogleEvent, findGoneGoogleEvents, mergeHoldGoogleResults, syncPublicCalendarEntry, syncSilentGoogleCopies, type HoldGoogleDeps, type HoldGoogleResult } from './holdGoogleSync';
+import { eventLinkForEventCard, type CardEventLink } from './eventLinks';
+import { lumaEventSubtitle } from './lumaEvents';
 import { PUBLIC_DTC_EVENTS_CALENDAR, resolveHoldGoogleCalendars } from './dapierBroker';
 import { decryptSponsorDocAccessCode, getSponsorDocWithAuthMaterial } from '../db/sponsorDocs';
 
 const SUBTITLE_REASON = 'The public DTC events entry needs the event subtitle, and the Luma page did not provide one. Check that the Luma event is public, then rerun.';
+
+/**
+ * The public subtitle of a guest invite Card's entry. A legacy Luma event's
+ * own subtitle (undefined while Luma gives none, so the entry waits); the DTC
+ * site Event page carries the details itself, so its entry needs none.
+ */
+async function publicSubtitle(link: CardEventLink, fetchImpl?: typeof fetch): Promise<{ subtitle?: string; waiting: boolean }> {
+  if (link.source === 'event-page') return { waiting: false };
+  const subtitle = await lumaEventSubtitle(link.url, fetchImpl);
+  return { subtitle, waiting: subtitle === undefined };
+}
 
 /** AISHL workshops are scheduled by the AISHL site event, which sends its own invite and Zoom. */
 const AISHL_TEMPLATE_TYPE = 'aishl-workshop';
@@ -65,7 +77,7 @@ const DATAOPS_GUEST_DOC = /^https:\/\/[^/]+\/(webinar-docs|workshop-docs|podcast
 
 /**
  * True when the Card owns or is linked to a hold invitation, so `cards time`
- * must keep its guests (see `isSilentLumaEvent`).
+ * must keep its guests (see `isSilentPublicEvent`).
  */
 export async function cardHasHoldInvite(client: DynamoDBDocumentClient, card: Card): Promise<boolean> {
   if (card.eventTime?.eventKey.startsWith('hold_')) return true;
@@ -74,13 +86,14 @@ export async function cardHasHoldInvite(client: DynamoDBDocumentClient, card: Ca
 }
 
 /**
- * A Luma event Card is silent (attendee-free entries, no guest invitation)
- * unless it has a hold invitation or is a podcast, whose private guest
- * invitation always sits beside its public entry. `cards time` and
- * syncCardInvite both decide with this rule, so a podcast rerun keeps its guests.
+ * A public event Card (one with an Event page, or a legacy Luma link) is
+ * silent (attendee-free entries, no guest invitation) unless it has a hold
+ * invitation or is a podcast, whose private guest invitation always sits
+ * beside its public entry. `cards time` and syncCardInvite both decide with
+ * this rule, so a podcast rerun keeps its guests.
  */
-export function isSilentLumaEvent(lumaUrl: string | null | undefined, holdLinked: boolean, templateType: string | undefined): boolean {
-  return Boolean(lumaUrl && !holdLinked && templateType !== 'podcast');
+export function isSilentPublicEvent(eventLink: CardEventLink | null | undefined, holdLinked: boolean, templateType: string | undefined): boolean {
+  return Boolean(eventLink && !holdLinked && templateType !== 'podcast');
 }
 
 /** The Card's own DataOps guest document wins over any named external link. */
@@ -325,12 +338,12 @@ export async function syncCardInvite(
   // "<Guest> at DataTalks.Club Podcast", fixed in place (same Google event ids).
   const podcastTitle = await resolvePodcastCardInviteTitle(client, card, template);
   const inviteTitle = podcastTitle || linkedHold?.title || card.title || 'DataTalks.Club event';
-  const lumaUrl = await lumaUrlForEventCard(client, card);
-  const silentLumaEvent = isSilentLumaEvent(lumaUrl, Boolean(linkedHold), template?.type);
-  if (silentLumaEvent && guests.length > 0) {
-    throw new CardInviteInputError('Luma event Cards create silent calendar entries and do not send guest invitations.');
+  const eventLink = await eventLinkForEventCard(client, card);
+  const silentPublicEvent = isSilentPublicEvent(eventLink, Boolean(linkedHold), template?.type);
+  if (silentPublicEvent && guests.length > 0) {
+    throw new CardInviteInputError('Public event Cards create silent calendar entries and do not send guest invitations.');
   }
-  if (silentLumaEvent && !card.eventTime && (card.calendarInvites || []).some(invite =>
+  if (silentPublicEvent && !card.eventTime && (card.calendarInvites || []).some(invite =>
     !invite.staleAt && resolveHoldGoogleCalendars(deps.calendarIds).includes(invite.calendar))) {
     throw new CardInviteConflictError('This Card has adopted manual Google events. Keep those entries linked with cards invite add instead of creating a second event.');
   }
@@ -340,7 +353,7 @@ export async function syncCardInvite(
   };
   let documentUrl: string | undefined;
   let invite: GuestInvite | undefined;
-  if (!silentLumaEvent) {
+  if (!silentPublicEvent) {
     try {
       const cardDocument = cardGuestDocument(card);
       documentUrl = (cardDocument && DATAOPS_GUEST_DOC.test(cardDocument) ? cardDocument : undefined)
@@ -354,7 +367,7 @@ export async function syncCardInvite(
   let zoom: { url: string; meetingId?: string } | undefined;
   // Without a meeting there is no invite to write: that leg defers like any Google outage and a rerun retries it.
   let zoomProblem: string | undefined;
-  if (!silentLumaEvent) {
+  if (!silentPublicEvent) {
     // A synced or confirmed invite from before per-meeting Zoom has no meeting of its own; a Proposal block has no invite yet.
     const invitedBefore = card.eventTime?.sync === 'synced' || linkedHold?.status === 'confirmed';
     const existingUrl = card.eventTime?.zoomUrl || (invitedBefore && Object.keys(eventIds).length ? HOLD_ZOOM_LOCATION : undefined);
@@ -371,56 +384,57 @@ export async function syncCardInvite(
   }
   const reserved = await updateCard(client, card.id, {
     expectedVersion: card.version,
-    patch: { eventTime: pending, guestEmails: silentLumaEvent ? [] : guests },
+    patch: { eventTime: pending, guestEmails: silentPublicEvent ? [] : guests },
   });
-  // Every Luma-linked Card owns one standalone public entry on the DTC events
-  // calendar beside its guest invite or silent copies (SOP
-  // `sop.events.luma.creating-events-on-google-calendar`): attendee-free,
-  // Zoom-free, at the real event time. A silent Luma event (a course cohort
+  // Every Card with a registration link (its Event page, or a legacy Luma
+  // link) owns one standalone public entry on the DTC events calendar beside
+  // its guest invite or silent copies: attendee-free,
+  // Zoom-free, at the real event time. A silent public event (a course cohort
   // Q&A or Launch) adds the same content as silent organizer + personal hold
   // copies. Each leg is idempotent and recovers its partial writes on retry;
   // the hold itself carries the invitation only, never the public entry.
   const personalCopyIds = Object.fromEntries(Object.entries(eventIds).filter(([calendar]) => calendar !== PUBLIC_DTC_EVENTS_CALENDAR));
-  const lumaEvent = {
+  const publicEvent = {
     eventKey,
     summary: card.title || 'DataTalks.Club event',
     startIso: interval.startIso,
     endIso: interval.endIso,
     timeZone: interval.timeZone,
-    lumaUrl: lumaUrl!,
+    eventLink: eventLink!,
   };
   // A silent Card's description is its public subtitle. A guest invite
   // Card's description holds internal scheduling notes and never goes
-  // public: its subtitle is the Luma event's own.
-  const subtitle = lumaUrl ? (silentLumaEvent ? card.description || undefined : await lumaEventSubtitle(lumaUrl, deps.fetchImpl)) : undefined;
-  const waitingForSubtitle = subtitle === undefined && !silentLumaEvent;
-  /** The standalone public entry; a guest invite waits while Luma gives no subtitle. */
+  // public: its subtitle is a legacy Luma event's own, and an Event page needs none.
+  const { subtitle, waiting: waitingForSubtitle } = !eventLink ? { subtitle: undefined, waiting: false }
+    : silentPublicEvent ? { subtitle: card.description || undefined, waiting: false }
+      : await publicSubtitle(eventLink, deps.fetchImpl);
+  /** The standalone public entry; a guest invite waits while a legacy Luma event gives no subtitle. */
   const syncPublicEntry = (): Promise<HoldGoogleResult> => waitingForSubtitle
     ? Promise.resolve({ state: 'deferred', reason: SUBTITLE_REASON, eventIds: { ...publicCopyIds } })
-    : syncLumaCalendarEvents({ ...lumaEvent, subtitle }, deps, publicCopyIds);
+    : syncPublicCalendarEntry({ ...publicEvent, subtitle }, deps, publicCopyIds);
   /** The listing's silent personal copies move with the Card; they wait for the same subtitle. */
   const syncListingCopies = (): Promise<HoldGoogleResult> => waitingForSubtitle
     ? Promise.resolve({ state: 'deferred', reason: SUBTITLE_REASON, eventIds: { ...listingCopyIds } })
-    : syncSilentGoogleCopies({ ...lumaEvent, eventKey: listing!.eventKey, subtitle }, deps, listingCopyIds);
+    : syncSilentGoogleCopies({ ...publicEvent, eventKey: listing!.eventKey, subtitle }, deps, listingCopyIds);
   // One result per Google leg: the public entry first (when the Card has a
-  // Luma link), then the listing's silent copies (beside an invitation), then
+  // registration link), then the listing's silent copies (beside an invitation), then
   // the invitation or the Card's own silent copies.
   const legs: HoldGoogleResult[] = [];
-  // Only the listing's own legs: their entries follow the Luma link, so none runs without one.
+  // Only the listing's own legs: their entries follow the registration link, so none runs without one.
   const listingLegs: HoldGoogleResult[] = [];
   try {
-    if (lumaUrl) {
+    if (eventLink) {
       const publicEntry = await syncPublicEntry();
       legs.push(publicEntry);
       if (listing) listingLegs.push(publicEntry);
     }
     // A listing that holds only the public entry has no silent copies to move.
-    if (listing && lumaUrl && Object.keys(listingCopyIds).length) {
+    if (listing && eventLink && Object.keys(listingCopyIds).length) {
       const copies = await syncListingCopies();
       legs.push(copies);
       listingLegs.push(copies);
     }
-    legs.push(await (silentLumaEvent ? syncSilentGoogleCopies(lumaEvent, deps, personalCopyIds)
+    legs.push(await (silentPublicEvent ? syncSilentGoogleCopies(publicEvent, deps, personalCopyIds)
       : zoomProblem ? Promise.resolve<HoldGoogleResult>({ state: 'deferred', reason: zoomProblem, eventIds: { ...eventIds } })
         : writeGuestInvite(invite!, eventIds, deps)));
   } catch (error) {
@@ -439,7 +453,7 @@ export async function syncCardInvite(
   // exactly what is live. The Card is synced, and its invite Tasks close, only
   // when every leg is.
   const linkedEventIds = legs.filter((leg) => leg.state === 'synced').flatMap((leg) => Object.entries(leg.eventIds));
-  const publicEntryLive = Boolean(lumaUrl) && legs[0].state === 'synced';
+  const publicEntryLive = Boolean(eventLink) && legs[0].state === 'synced';
   const updated = await updateCardAdditive(client, reserved, current => {
     const invites = [...(current.calendarInvites || [])];
     if (publicEntryLive) {
@@ -453,7 +467,7 @@ export async function syncCardInvite(
       const entry = {
         calendar, eventId, url: calendarInviteUrl(calendar, eventId), createdAt: new Date().toISOString(), createdBy: actorId,
         // Silent copies (the Card's own or its listing's) and the public entry are named for the event.
-        ...(silentLumaEvent || calendar === PUBLIC_DTC_EVENTS_CALENDAR || isListingEntry(calendar, eventId) ? { label: card.title || 'Luma event' } : {}),
+        ...(silentPublicEvent || calendar === PUBLIC_DTC_EVENTS_CALENDAR || isListingEntry(calendar, eventId) ? { label: card.title || 'Public event' } : {}),
       };
       if (index < 0) invites.push(entry);
       else {
@@ -493,7 +507,7 @@ export async function syncCardInvite(
       };
   const finalCard = (await getCardConsistent(client, updated.id))!;
   const inviteResult: CardInviteSyncResult = {
-    outcome: sync.state === 'deferred' ? 'deferred' : silentLumaEvent ? 'synced' : 'sent',
+    outcome: sync.state === 'deferred' ? 'deferred' : silentPublicEvent ? 'synced' : 'sent',
     state: sync.state,
     eventKey,
     googleEventIds: sync.eventIds,
@@ -522,20 +536,20 @@ export async function syncCardPublicEntry(
   interval: { startIso: string; endIso: string; timeZone: string },
   deps: HoldGoogleDeps, actorId: string,
 ): Promise<{ card: Card; sync: HoldGoogleResult } | null> {
-  const lumaUrl = await lumaUrlForEventCard(client, card);
-  if (!lumaUrl) return null;
+  const eventLink = await eventLinkForEventCard(client, card);
+  if (!eventLink) return null;
   if (!card.eventTime) throw new CardInviteConflictError('The Card has no event time to place its public entry beside.');
   const listing = card.eventTime.listing;
   const listingKey = listing?.eventKey || `card:${card.id}`;
   // Without a listing, a Card-owned invitation records its public entry beside the invitation's ids.
   const publicCopyIds: Record<string, string> = Object.fromEntries(Object.entries(listing?.googleEventIds || card.eventTime.googleEventIds)
     .filter(([calendar]) => calendar === PUBLIC_DTC_EVENTS_CALENDAR));
-  // A guest invite Card's description is internal; the public subtitle is the Luma event's own.
-  const subtitle = await lumaEventSubtitle(lumaUrl, deps.fetchImpl);
-  const sync: HoldGoogleResult = subtitle === undefined
+  // A guest invite Card's description is internal; the public subtitle is a legacy Luma event's own.
+  const { subtitle, waiting } = await publicSubtitle(eventLink, deps.fetchImpl);
+  const sync: HoldGoogleResult = waiting
     ? { state: 'deferred', reason: SUBTITLE_REASON, eventIds: publicCopyIds }
-    : await syncLumaCalendarEvents({
-      eventKey: listingKey, summary: card.title || 'DataTalks.Club event', subtitle, lumaUrl,
+    : await syncPublicCalendarEntry({
+      eventKey: listingKey, summary: card.title || 'DataTalks.Club event', subtitle, eventLink,
       startIso: interval.startIso, endIso: interval.endIso, timeZone: interval.timeZone,
     }, deps, publicCopyIds);
   if (sync.state !== 'synced') return { card, sync };
@@ -546,7 +560,7 @@ export async function syncCardPublicEntry(
     const invites = (current.calendarInvites || []).filter(invite => invite.calendar !== PUBLIC_DTC_EVENTS_CALENDAR);
     invites.unshift({
       calendar: PUBLIC_DTC_EVENTS_CALENDAR, eventId: publicId, url: calendarInviteUrl(PUBLIC_DTC_EVENTS_CALENDAR, publicId),
-      createdAt: new Date().toISOString(), createdBy: actorId, label: card.title || 'Luma event',
+      createdAt: new Date().toISOString(), createdBy: actorId, label: card.title || 'Public event',
     });
     const currentListing = current.eventTime.listing;
     return {

@@ -333,8 +333,8 @@ export async function handleNewsletterDraftRoutes(
       const before = block?.data?.events || '';
       const { lines, kept } = mergeEventsBlock(before, events);
       const after = lines.join('\n');
-      const noLuma = events.filter((item) => item.lumaMissing && !item.excluded).map((item) => ({ date: item.date, title: item.title, link: item.link }));
-      const summary = { issueId: issue.id, window, count: lines.length, kept, noLuma, excluded: events.filter((item) => item.excluded).map((item) => ({ date: item.date, title: item.title, reason: item.excluded })), before, after, changed: before !== after };
+      const noRegistration = events.filter((item) => item.registrationMissing && !item.excluded).map((item) => ({ date: item.date, title: item.title, link: item.link }));
+      const summary = { issueId: issue.id, window, count: lines.length, kept, noRegistration, excluded: events.filter((item) => item.excluded).map((item) => ({ date: item.date, title: item.title, reason: item.excluded })), before, after, changed: before !== after };
       if (body.dryRun === true) return json(200, { ...summary, dryRun: true });
       if (!events.some((item) => !item.excluded)) return json(422, { error: `No public events between ${window.from} and ${window.to}; the block is left as it is.`, code: 'no_events', ...summary });
       if (summary.changed) {

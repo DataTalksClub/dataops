@@ -2385,7 +2385,7 @@ describe('API — CRUD for tasks', () => {
           templateId: EMPTY_TEMPLATE_ID,
           cardLinks: [
             { name: 'Podcast document', url: '' },
-            { name: 'Luma', url: 'https://lu.ma/pre-filled' },
+            { name: 'Event page', url: 'https://prod.datatalks.club/events/502/pre-filled' },
           ],
         }),
       }, {});
@@ -2430,12 +2430,12 @@ describe('API — CRUD for tasks', () => {
         httpMethod: 'POST',
         path: '/api/tasks',
         body: JSON.stringify({
-          description: 'Create Luma event',
+          description: 'Publish the DTC site event',
           date: '2026-07-11',
           cardId: card.id,
-          requiredLinkName: 'Luma',
-          proofRequirement: { type: 'url', label: 'Luma', required: true },
-          validation: { requiredCardLinks: ['Luma'] },
+          requiredLinkName: 'Event page',
+          proofRequirement: { type: 'url', label: 'Event page', required: true },
+          validation: { requiredCardLinks: ['Event page'] },
         }),
       }, {});
       assert.strictEqual(lumaTaskRes.statusCode, 201, lumaTaskRes.body);
@@ -2450,7 +2450,7 @@ describe('API — CRUD for tasks', () => {
         }),
       }, {});
       assert.strictEqual(doneLumaRes.statusCode, 200, doneLumaRes.body);
-      assert.strictEqual(JSON.parse(doneLumaRes.body).link, 'https://lu.ma/pre-filled');
+      assert.strictEqual(JSON.parse(doneLumaRes.body).link, 'https://prod.datatalks.club/events/502/pre-filled');
     });
   });
 

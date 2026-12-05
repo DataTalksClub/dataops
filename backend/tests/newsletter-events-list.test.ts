@@ -4,7 +4,7 @@ import { mergeEventsBlock, cleanTitle, buildEventLines, checkEventsBlock, eventL
 
 const event = (over: Partial<NewsletterEvent>): NewsletterEvent => ({
   key: 'card:ff4daa7e', kind: 'office-hours', typeLabel: 'Office hours', title: 'Office hours', guests: [],
-  date: '2026-12-09', time: '17:00', startIso: '2026-12-09T16:00:00.000Z', link: FALLBACK_EVENT_LINK, lumaMissing: true, href: '/cards?cardId=ff4daa7e', ...over,
+  date: '2026-12-09', time: '17:00', startIso: '2026-12-09T16:00:00.000Z', link: FALLBACK_EVENT_LINK, linkSource: 'fallback', registrationMissing: true, href: '/cards?cardId=ff4daa7e', ...over,
 });
 const win = eventsWindow('2026-12-07');
 
@@ -33,18 +33,18 @@ describe('newsletter events_list', () => {
   });
 
   it('formats a line: day, time CET, type, title, link, guest', () => {
-    const line = eventLine(event({ kind: 'webinar', typeLabel: 'Webinar', title: 'Building data products', link: 'https://luma.com/x', lumaMissing: false, guests: ['Ana', 'Bo'] }));
-    assert.strictEqual(line, 'Wed, December 9 · 5:00 PM CET · Webinar | Building data products | https://luma.com/x | with Ana, Bo');
+    const line = eventLine(event({ kind: 'webinar', typeLabel: 'Webinar', title: 'Building data products', link: 'https://prod.datatalks.club/events/468/database-ci-cd', linkSource: 'event-page', registrationMissing: false, guests: ['Ana', 'Bo'] }));
+    assert.strictEqual(line, 'Wed, December 9 · 5:00 PM CET · Webinar | Building data products | https://prod.datatalks.club/events/468/database-ci-cd | with Ana, Bo');
     assert.match(eventLine(event({ date: '2026-07-01', time: '18:00', startIso: '2026-07-01T16:00:00.000Z' })), /6:00 PM CEST/);
   });
 
-  it('flags the two office hours with an empty Luma link when the block lacks them', () => {
+  it('flags the two office hours with no Event page when the block lacks them', () => {
     const events = [event({}), event({ key: 'card:97587f07', date: '2026-12-16', startIso: '2026-12-16T16:00:00.000Z' })];
     const check = checkEventsBlock('Mon, Dec 8 · Webinar | Other | https://luma.com/o', events, win);
     assert.strictEqual(check.ok, false);
     assert.deepStrictEqual(check.missing.map((m) => m.eventKey), ['card:ff4daa7e', 'card:97587f07']);
-    assert.strictEqual(check.noLuma.length, 2);
-    assert.match(eventsCheckMessage(check), /MISSING 2026-12-09 Office hours.*empty Luma link/);
+    assert.strictEqual(check.noRegistration.length, 2);
+    assert.match(eventsCheckMessage(check), /MISSING 2026-12-09 Office hours.*no Event page/);
   });
 
   it('matches same-title events by date and reports a different time', () => {

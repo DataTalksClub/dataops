@@ -1,4 +1,5 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { eventLinkForCard } from '../calendar/eventLinks';
 import { getCard, updateCardAdditive } from '../db/cards';
 import { getTask } from '../db/tasks';
 import { getTemplate } from '../db/templates';
@@ -324,11 +325,8 @@ export async function buildCardAnnouncement(db: DynamoDBDocumentClient, card: Ca
     // legacy room so the stream announcement keeps working until it does.
     || (parent ? card.qna?.url?.trim() : undefined);
   if (!qnaUrl) return null;
-  const regLink = (card.cardLinks || []).find((link) => {
-    const name = String(link.name || '').trim().toLowerCase();
-    return Boolean(link.url?.trim()) && (name === 'luma' || name === 'event page');
-  });
-  const registrationUrl = regLink?.url?.trim() || null;
+  // The DTC site Event page is where people register; a legacy Card keeps its Luma link.
+  const registrationUrl = eventLinkForCard(card)?.url || null;
   const datePart = card.anchorDate ? ` on ${String(card.anchorDate).slice(0, 10)}` : '';
   const lines = [`Join us for ${card.title || 'our upcoming event'}${datePart}!`];
   if (registrationUrl) lines.push('', `Register here: ${registrationUrl}`);

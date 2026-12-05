@@ -7,7 +7,7 @@ import { getCard } from '../db/cards';
 import { listTasksByCard } from '../db/tasks';
 import { getTemplate } from '../db/templates';
 import { PUBLIC_DTC_EVENTS_CALENDAR, resolveHoldGoogleCalendars } from '../calendar/dapierBroker';
-import { isLumaEventLink, lumaUrlForCard } from '../calendar/lumaEvents';
+import { eventLinkForCard, isEventRegistrationLink } from '../calendar/eventLinks';
 import { slotName, taskLinkCardDefinition } from '../cards/taskLinkCard';
 import { listFilesByTask } from '../db/files';
 import { requiresError } from '../resources/vocabulary';
@@ -611,13 +611,13 @@ export async function validateLinkedCardRequirement(
     if (!task.linkedCardId) continue;
     const eventCard = await getCard(client, task.linkedCardId);
     if (!eventCard) {
-      if (isLumaEventLink(task.link)) {
+      if (isEventRegistrationLink(task.link)) {
         const slot = slotName(linkCard!, task) || task.description;
         return `Cannot mark task as done: ${slot} links to a missing event Card. Recreate and link it with: dataops cards event-slots ${taskData.cardId} --apply`;
       }
       continue;
     }
-    if (!isLumaEventLink(task.link) && !lumaUrlForCard(eventCard)) continue;
+    if (!isEventRegistrationLink(task.link) && !eventLinkForCard(eventCard)) continue;
     const missing = calendarsMissingInvite(eventCard);
     if (missing.length) {
       const slot = slotName(linkCard!, task) || task.description;
