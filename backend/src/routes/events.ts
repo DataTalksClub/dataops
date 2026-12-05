@@ -24,6 +24,7 @@ import {
   type EventWithoutInvitation,
 } from '../events/service';
 import { json, parseJsonObjectBodyOrEmpty as parseBody } from '../http';
+import { withdrawSameSlotReschedule } from '../events/withdrawReschedule';
 
 async function formatEventResponse(
   client: DynamoDBDocumentClient,
@@ -156,6 +157,24 @@ export async function handleEventRoutes(
         ...(targetId ? { targetId } : {}),
       });
       return json(200, pollResult);
+    }
+
+    // POST /api/events/:targetId/withdraw-reschedule: audited, DynamoDB-only withdrawal of a same-slot reschedule.
+    const withdrawMatch = path.match(/^\/api\/events\/([^/]+)\/withdraw-reschedule\/?$/);
+    if (withdrawMatch) {
+      if (method !== 'POST') return json(405, { error: 'Method not allowed' });
+      const body = parseBody(event.body);
+      if (!body) return json(400, { error: 'Invalid JSON body' });
+      if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') throw new EventInputError('dryRun must be a boolean');
+      return json(200, await withdrawSameSlotReschedule(client, decodeURIComponent(withdrawMatch[1]), {
+        operationKey: typeof body.operationKey === 'string' ? body.operationKey : '',
+        expectedVersion: Number(body.expectedVersion),
+        expectedGeneration: Number(body.expectedGeneration),
+        expectedIdentityGeneration: Number(body.expectedIdentityGeneration),
+        reason: typeof body.reason === 'string' ? body.reason : '',
+        dryRun: body.dryRun === true,
+        actor: actorId,
+      }));
     }
 
     // POST /api/events/:action or POST /api/events/:targetId/:action

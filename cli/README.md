@@ -73,7 +73,7 @@ subcommands, flags, and examples.
 | `speakers` | website speaker/author profiles: `list`, `show`, `create`, `update` |
 | `books` | Book of the Week entries: `list`, `show`, `create`, `update` |
 | `events` | past events archive (Luma descriptions, speakers, recordings): `list` (`--course`, `--date`), `show`, `create`, `update`, `delete`, `import` |
-| `event` | unified Card event lifecycle: `propose`, `approve`, `reschedule`, `update` (silent in-place metadata/Zoom reconciliation with `sendUpdates=none`), `release`, `show`, `retry`, `poll` |
+| `event` | unified Card event lifecycle: `propose`, `approve`, `reschedule`, `update` (silent in-place metadata/Zoom reconciliation with `sendUpdates=none`), `release`, `show`, `retry`, `poll`, `withdraw-reschedule` (audited, DynamoDB-only return of a same-slot reschedule to its approval) |
 | `calendar` | read-only events (Cards, podcast episodes, newsletter issues) and open slots |
 | `promotion` | Promotion plan: `plan`, `gaps`, `queue`, `channels`, `show`, `create`, `update`, `delete`, `approve`/`reject` (owner), `sync` (Typefully ids and status, or `--file`), `copy`, `occasion`, `apply-playbook`, `playbooks`, `playbook`, `import` (`--dry-run`) |
 | `plans` | why and by when: `list`, `show`, `create`, `update`, `note`, `goals add` / `show` / `update` / `remove`. A plan's work is ordinary Tasks: `tasks create --subject-type plan --subject-id <plan>`, `tasks list --subject-type plan --subject-id <plan>` |

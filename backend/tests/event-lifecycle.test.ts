@@ -218,3 +218,27 @@ test('update reconciles title, topic and Zoom metadata in place with sendUpdates
     /Only propose or reschedule/,
   );
 });
+
+test('rescheduling an approved event onto its own slot and guests is a no-op; real moves and proposals still reset', () => {
+  const approved = complete(planEventTransition('hold-test', 'card-test', complete(propose()), command('approve', 1)));
+  approved.googleEventIds = { organizer: 'live' };
+  const same = (extras: Partial<EventCommand> = {}) => command('reschedule', approved.version, {
+    operationKey: 'same-slot', date: '2030-02-01', time: '12:30', proposal: proposal(), zoomUrl: 'https://zoom.us/j/123456789', ...extras,
+  });
+  // Same instant via the named window and with a changed title: still nothing to move.
+  for (const request of [same(), same({ time: undefined, window: 'midday' }), same({ proposal: { ...proposal(), title: 'Renamed' } })]) {
+    const next = planEventTransition(approved.id, approved.cardId, approved, request);
+    assert.deepEqual(next, approved, 'no generation bump, no return to proposed, no operation');
+  }
+  // A different time, date or guest set is a real move: back to proposed with a fresh generation.
+  for (const request of [same({ time: '13:30' }), same({ date: '2030-02-02' }), same({ proposal: { ...proposal(), guestEmails: ['other@example.invalid'] } })]) {
+    const moved = planEventTransition(approved.id, approved.cardId, approved, request);
+    assert.equal(moved.status, 'proposed'); assert.equal(moved.generation, approved.generation + 1);
+    assert.equal(moved.operations.at(-1)!.transition, 'reschedule');
+    assert.equal(moved.operations.at(-1)!.state, 'pending');
+  }
+  // A proposal that was never accepted is not approved: rescheduling it onto the same slot re-proposes it.
+  const proposed = complete(propose());
+  const reproposed = planEventTransition(proposed.id, proposed.cardId, proposed, command('reschedule', 1, { date: '2030-02-01', time: '12:30', proposal: proposal() }));
+  assert.equal(reproposed.status, 'proposed'); assert.equal(reproposed.generation, 2);
+});

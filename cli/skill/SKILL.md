@@ -417,7 +417,12 @@ For a configured Card outside automatic intake, use
 `dataops event propose CARD_ID --date YYYY-MM-DD --window NAME`, inspect
 `dataops event show CARD_ID`, and approve the same event with
 `dataops event approve CARD_ID` after acceptance. Use `event reschedule` for
-an owned event rather than creating a replacement hold. To reconcile title,
+an owned event rather than creating a replacement hold. Rescheduling an approved
+event onto its own date/time with the same guests changes nothing (no new
+generation, no `[Proposed]` invite, no checklist Task). An event left proposed
+by such a same-slot reschedule before that rule is returned to its approval with
+`dataops event withdraw-reschedule` (dry run first; DynamoDB-only, never Google
+or email). To reconcile title,
 topic, guest names, guest form URL, or policy Zoom location/description in place
 on an already-sent proposed or approved event without changing the date/time,
 event identity, or sending duplicate invite/email notifications (`sendUpdates=none`),

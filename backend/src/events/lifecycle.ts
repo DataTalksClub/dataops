@@ -22,7 +22,8 @@ export interface EventOperation {
   key: string;
   fingerprint: string;
   transition: EventOperationTransition;
-  state: 'pending' | 'complete' | 'outcome-unknown';
+  /** `withdrawn`: never applied; an audited withdrawal restored the previous approved generation. */
+  state: 'pending' | 'complete' | 'outcome-unknown' | 'withdrawn';
   result?: { googleEventIds: Record<string, string> };
   /** Fully resolved desired payload: a retry must never reread mutable Card values. */
   desired: {
@@ -116,6 +117,20 @@ function fingerprint(command: EventCommand): string {
   return createHash('sha256').update(JSON.stringify(canonical(intent))).digest('hex');
 }
 
+/** The approved event already occupies exactly this interval, zone and guest set. */
+export function isSameApprovedSlot(
+  current: EventRecord,
+  interval: { startIso: string; endIso: string; durationMinutes: number; timeZone: string },
+  policy: EventPolicy,
+  guestEmails: string[],
+): boolean {
+  return current.status === 'approved'
+    && current.startIso === interval.startIso && current.endIso === interval.endIso
+    && current.durationMinutes === interval.durationMinutes
+    && current.timeZone === interval.timeZone && current.timeZone === policy.timeZone
+    && JSON.stringify(emails(current.guestEmails)) === JSON.stringify(emails(guestEmails));
+}
+
 /** Pure transition planner. The persistence layer commits its result with a CAS transaction. */
 export function planEventTransition(id: string, cardId: string, current: EventRecord | null, command: EventCommand): EventRecord {
   if (!EVENT_OPERATION_TRANSITIONS.includes(command.transition)) throw new Error('Unknown event transition');
@@ -151,6 +166,9 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
     const guestEmails = emails(proposal.guestEmails);
     if (guestEmails.some(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new Error('Guest email addresses must be explicit and valid');
     if (policy.calendarAcceptance.enabled && !guestEmails.length) throw new Error('Calendar acceptance requires at least one guest');
+    // Rescheduling an approved event onto its own slot, guests unchanged, moves nothing:
+    // no new generation, no return to proposed, no invitation write and no checklist.
+    if (transition === 'reschedule' && isSameApprovedSlot(current!, interval, policy, guestEmails)) return structuredClone(current!);
     const generation = (current?.generation ?? 0) + 1;
     const freshIdentity = !current || current.status === 'released';
     next = {

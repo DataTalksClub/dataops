@@ -69,6 +69,7 @@ import {
 } from './store';
 
 export { EventConflictError };
+export const SAME_SLOT_RESCHEDULE_REASON = 'The event is already approved at this time with these guests; nothing changed. Use event update for title, topic or document changes.';
 export class EventInputError extends Error {}
 export class EventNotFoundError extends Error {}
 
@@ -174,7 +175,7 @@ interface ResolvedTarget {
   holdId: string;
 }
 
-async function findEpisodeForCard(
+export async function findEpisodeForCard(
   client: DynamoDBDocumentClient,
   cardId: string,
 ): Promise<PodcastEpisode | null> {
@@ -440,6 +441,9 @@ export async function reconcileEventOperation(
     ...((logRow.emailReceipts as Record<number, EventEmailReceipt>) || {}),
   };
 
+  if (op.state === 'withdrawn') {
+    throw new EventConflictError(`Operation '${operationKey}' was withdrawn without being applied; it is never replayed to Google Calendar or email.`);
+  }
   if (op.state === 'complete') {
     return {
       sync: { state: 'synced', eventIds: op.result?.googleEventIds || current.googleEventIds },
@@ -976,7 +980,10 @@ async function runTransition(
       client,
       planned.id,
       card.id,
-      { state: 'synced', eventIds: planned.googleEventIds },
+      {
+        state: 'synced', eventIds: planned.googleEventIds,
+        ...(transition === 'reschedule' ? { reason: SAME_SLOT_RESCHEDULE_REASON } : {}),
+      },
       {},
     );
   }

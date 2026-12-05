@@ -210,6 +210,11 @@ function deterministicTaskId(sourceKey: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+/** The reschedule checklist Task id for one event operation (`<eventId>:<operationKey>`). */
+export function eventRescheduleTaskId(sourceKey: string): string {
+  return deterministicTaskId(`event-reschedule:${sourceKey}`);
+}
+
 export async function ensureEventRescheduleTask(
   client: DynamoDBDocumentClient,
   input: {
@@ -221,7 +226,7 @@ export async function ensureEventRescheduleTask(
   },
 ): Promise<Task> {
   const source = `event-reschedule:${input.sourceKey}`;
-  const id = deterministicTaskId(source);
+  const id = eventRescheduleTaskId(input.sourceKey);
   const existing = await getTaskConsistent(client, id);
   if (existing) {
     if (existing.source !== source) throw new Error(`Task id collision for event reschedule ${input.sourceKey}`);
