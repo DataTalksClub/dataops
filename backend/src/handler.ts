@@ -1,3 +1,4 @@
+import { resumeSitePublish } from './sitePublish/worker';
 import { processGuestIntake, resumeGuestIntakes, pollGuestIntakeAcceptances } from './events/guestIntakeWorker';
 import { renderBannerJob } from './banners/service';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
@@ -423,6 +424,10 @@ async function handleInvocation(
     }
     if (detail?.dataopsAction === 'guest-event-intake-resume') {
       const result = await resumeGuestIntakes(client!);
+      return { statusCode: 200, headers: {}, body: JSON.stringify(result) };
+    }
+    if (detail?.dataopsAction === 'site-publish-resume') {
+      const result = await resumeSitePublish(client!);
       return { statusCode: 200, headers: {}, body: JSON.stringify(result) };
     }
     if (detail?.dataopsAction === 'guest-event-acceptance-poll') {

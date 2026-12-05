@@ -89,6 +89,8 @@ import {
   CardTemplateUpdateInvalidStateError,
 } from '../templates/cardTemplateUpdates';
 import { json, JSON_HEADERS } from '../http';
+import { publicFieldsError } from '../sitePublish/projection';
+import { kickSitePublish } from '../sitePublish/worker';
 import type { Card, CardCalendarInvite, LambdaEvent, LambdaResponse, Task } from '../types';
 import { recordRequestError } from '../requestErrorLog';
 
@@ -122,7 +124,7 @@ function parseObject(rawBody: string | null): Record<string, unknown> {
  * Card's counters, lifecycle, and audit through the accepted Task/Card
  * transaction, and that never becomes permission to edit the Card itself.
  */
-function mayAdministerCard(actor: VerifiedActor, card: Card | null): boolean {
+export function mayAdministerCard(actor: VerifiedActor, card: Card | null): boolean {
   if (actor.testBypass || actor.isAdmin) return true;
   return Boolean(card && actor.id && card.ownerId === actor.id);
 }
@@ -812,7 +814,7 @@ async function handleSingle(
     const systemOwnedFields = [
       'status', 'taskCount', 'openTaskCount', 'completedAt', 'completedBy',
       'activeStageBeforeCompletion', 'auditEventRefs', 'selectedOptionalGroups',
-      'counts', 'linkedFrom', 'excludedTemplateTasks',
+      'counts', 'linkedFrom', 'excludedTemplateTasks', 'publicSite',
     ];
     const suppliedSystemField = systemOwnedFields.find((field) => Object.hasOwn(body, field));
     if (suppliedSystemField) {
@@ -879,12 +881,15 @@ async function handleSingle(
       existing,
     );
     if (eventLinksError) return json(400, { error: eventLinksError, code: 'event_link_unsupported' });
+    const publicFieldError = publicFieldsError(body, Array.isArray(body.people) ? body.people as string[] : existing.people);
+    if (publicFieldError) return json(400, { error: publicFieldError });
 
     // Only allow updating known fields
     const allowedFields = [
       'title', 'description', 'anchorDate', 'endDate', 'references', 'cardLinks', 'tags', 'stage',
       'sourceDocIds', 'artifactRefs', 'intakeRefs',
       'people', 'sponsor', 'secondarySponsors', 'issueNumber', 'sponsored',
+      'publicDescription', 'publicSpeakers',
     ];
     if (body.sponsored !== undefined && typeof body.sponsored !== 'boolean') {
       return json(400, { error: 'sponsored must be a boolean' });
@@ -996,6 +1001,8 @@ async function handleSingle(
         console.error('Standalone Markdown step sync after Card tagging failed:', failure);
       }
     }
+    // A published Card's public fields follow its saves; the scheduled backstop repeats a failed kick.
+    await kickSitePublish(client, card);
     const withQna = card.anchorDate && !card.qna ? await ensureCardQnaForDatedEvent(client, card) : card;
     const templateIdByType = await getTemplateIdByType(client);
     return json(200, { card: await projectCard(new TeamDirectory(client), withQna, undefined, templateIdByType), ...(body.title !== undefined ? { titleQuality: checkTitle(body.title, card.people) } : {}) });

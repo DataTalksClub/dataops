@@ -420,6 +420,19 @@ export interface CardTemplateTaskExclusion {
 
 export interface Card {
   titleReview?: import('./events/titleQuality').TitleReview;
+  /**
+   * The public DataTalks.Club listing text. Separate from the internal
+   * `description`: only this field is ever sent to the website.
+   */
+  publicDescription?: string;
+  /** Website speaker short keys shown on the public listing, each tied to a People register entry linked to this Card. */
+  publicSpeakers?: { short: string; personId: string }[];
+  /**
+   * Set by the explicit first Publish. The Card is then synced to the website
+   * listing automatically; sync status and retry live in its outbox row
+   * (`SITEPUB#<cardId>`). `siteEventId`/`publicUrl` are filled once the listing exists or is adopted.
+   */
+  publicSite?: { requestedBy: string; requestedAt: string; mode: 'create' | 'adopt'; adoptPublicId?: number; siteEventId?: string; publicId?: number; publicUrl?: string };
   guestIntake?: { jobId: string; taskId: string; status: import('./events/guestIntakeStore').GuestIntakeStatus; skipEmail: boolean; recipient?: string; messageId?: string; sentAt?: string; startIso?: string; error?: string; calendarOnlySentAt?: string };
   id: string;
   /** Monotonic optimistic-concurrency token. */

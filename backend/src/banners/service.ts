@@ -8,6 +8,7 @@ import { getFile } from '../db/files';
 import { getTemplate } from '../db/templates';
 import { createArtifactIfAbsent } from '../db/artifacts';
 import { readFile } from '../storage';
+import { kickSitePublish } from '../sitePublish/worker';
 import { getBannerJob, putBannerJob, transitionBannerJob } from './jobs';
 import { BannerInputError, bannerId, bannerSchedule, checksum, composeBanner, pngDimensions, portraitContentType, type BannerInput, type BannerSpeaker, type BannerJob, type BannerBundle, type BannerLogo } from './model';
 
@@ -147,6 +148,8 @@ export async function renderBannerJob(client: DynamoDBDocumentClient, id: string
     });
     await updateCardAdditive(client, card, current => ({ artifactRefs: [...(current.artifactRefs || []).filter(ref => ref.artifactId !== artifactId), { artifactId, type: artifact.type, title: artifact.title, status: artifact.status }] }));
     await transitionBannerJob(client, claimed, 'succeeded', { artifactId, error: '' });
+    // A published Card waiting for its website cover continues now instead of at the next backstop.
+    await kickSitePublish(client, card);
   } catch (error) {
     // Deliberately exclude provider errors/URLs/payloads from durable status and logs.
     await transitionBannerJob(client, claimed, 'failed', { error: bannerFailureCode(error, stage) });
