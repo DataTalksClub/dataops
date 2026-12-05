@@ -9,6 +9,7 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 
 import type { AuditEventRef, Card, Task, TaskStatus } from '../types';
+import { EventLinkUnsupportedError, taskCardLinkError } from '../calendar/eventLinks';
 import { usesLocalTransactionEmulation } from './client';
 import {
   CardNotFoundError,
@@ -242,6 +243,8 @@ function applyCardAggregateDelta(
 
   if (trigger.cardLinkUpdate) {
     const { name, url } = trigger.cardLinkUpdate;
+    const linkError = taskCardLinkError({ name, url }, card);
+    if (linkError) throw new EventLinkUnsupportedError(linkError);
     const existingLinks = Array.isArray(next.cardLinks) ? next.cardLinks : [];
     const matched = existingLinks.some((entry) => entry.name === name);
     next.cardLinks = matched

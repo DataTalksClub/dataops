@@ -190,4 +190,57 @@ describe('site-only webinar and legacy Luma Cards through the product entry poin
     assert.equal(event.link, apexPage);
     assert.ok((await getCardConsistent(db, legacy.id))!.cardLinks!.some((item) => item.url === LEGACY_LUMA), 'historic Luma link retained');
   });
+
+  it('a done Task fills the Card\'s Event page slot only with a DTC Event page, never a new Luma link', async () => {
+    const provider = google();
+    const created = await invoke('POST', '/api/cards', { templateId: template.id, title: 'Task-filled webinar', anchorDate: '2026-12-18', description: 'Filled through its Task' });
+    assert.equal(created.code, 201, created.raw);
+    const cardId = created.data.card.id;
+    const task = async (requiredLinkName: string) => {
+      const res = await invoke('POST', '/api/tasks', { description: `Fill ${requiredLinkName}`, date: '2026-12-10', cardId, requiredLinkName });
+      assert.equal(res.code, 201, res.raw);
+      return res.data;
+    };
+    const done = (item: { id: string; version: number }, url: string) => invoke('PUT', `/api/tasks/${item.id}`, { expectedVersion: item.version, status: 'done', link: url });
+
+    const eventPageTask = await task('Event page');
+    for (const url of ['https://lu.ma/never-published-webinar', 'https://prod.datatalks.club/events.html', 'https://datatalks.club.example.test/events/471/task-filled-webinar']) {
+      const refused = await done(eventPageTask, url);
+      assert.equal(refused.code, 400, `${url}: ${refused.raw}`);
+      assert.equal(refused.data.code, 'event_link_unsupported');
+    }
+    const lumaTask = await task('Luma');
+    const refusedLuma = await done(lumaTask, 'https://luma.com/task-filled-webinar');
+    assert.equal(refusedLuma.code, 400, `a Luma Task gives a new Card no Luma link: ${refusedLuma.raw}`);
+    assert.equal(refusedLuma.data.code, 'event_link_unsupported');
+    let card = (await getCardConsistent(db, cardId))!;
+    assert.ok(!card.cardLinks!.some((item) => /lu\.?ma/.test(item.url)), 'no Luma link reached the Card');
+    assert.equal((await invoke('GET', `/api/tasks/${eventPageTask.id}`)).data.status, 'todo');
+
+    const page = 'https://prod.datatalks.club/events/471/task-filled-webinar';
+    const accepted = await done(eventPageTask, page);
+    assert.equal(accepted.code, 200, accepted.raw);
+    card = (await getCardConsistent(db, cardId))!;
+    assert.deepEqual(card.cardLinks!.find((item) => item.name === 'Event page'), { name: 'Event page', url: page });
+    assert.deepEqual(eventLinkForCard(card), { url: page, source: 'event-page' });
+    const timed = await time(cardId, '2026-12-18 17:00');
+    assert.equal(timed.code, 200, timed.raw);
+    const entry = publicEvents(provider).find((item) => item.description.startsWith('Filled through its Task'));
+    assert.equal(entry?.description, `Filled through its Task\nStream: ${STREAM}\nRegister: ${page}`);
+  });
+
+  it('a legacy Luma Card\'s Task may record the Luma link the Card already holds', async () => {
+    const legacy = (await createCard(db, {
+      ...templateLink(template as any), title: 'Legacy Luma task', anchorDate: '2026-12-19',
+      cardLinks: [{ name: 'Luma', url: LEGACY_LUMA }],
+    }))!;
+    const created = await invoke('POST', '/api/tasks', { description: 'Record Luma', date: '2026-12-10', cardId: legacy.id, requiredLinkName: 'Luma' });
+    assert.equal(created.code, 201, created.raw);
+    const other = await invoke('PUT', `/api/tasks/${created.data.id}`, { expectedVersion: created.data.version, status: 'done', link: 'https://luma.com/another-event' });
+    assert.equal(other.code, 400, `a different Luma link is still new: ${other.raw}`);
+    const same = await invoke('PUT', `/api/tasks/${created.data.id}`, { expectedVersion: created.data.version, status: 'done' });
+    assert.equal(same.code, 200, `the Task takes the Card's own Luma link: ${same.raw}`);
+    assert.equal(same.data.link, LEGACY_LUMA);
+    assert.deepEqual((await getCardConsistent(db, legacy.id))!.cardLinks, [{ name: 'Luma', url: LEGACY_LUMA }]);
+  });
 });

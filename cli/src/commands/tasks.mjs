@@ -30,6 +30,8 @@ Usage
   dataops tasks check <task-id> <n|item-id> [--link URL] [--note N]
   dataops tasks uncheck <task-id> <n|item-id>
   dataops tasks done <task-id> [--link URL] [--comment C] [--external-status S] [--file PATH] [--force --reason R]
+      A required link is copied onto the Card: an "Event page" link takes only a DTC site
+      Event page, and a Luma link only one the Card already holds (see dataops cards --help)
   dataops tasks reopen <task-id>
   dataops tasks skip <task-id> --reason R        Resolve as not applicable (no proof needed)
   dataops tasks unskip <task-id>                 Back to todo
