@@ -331,17 +331,25 @@ export interface PublicCalendarEvent {
 const YOUTUBE_STREAM_URL = 'https://www.youtube.com/datatalksclub';
 const PRIVATE_DETAIL_PATTERN = /zoom\.us|ops\.dtcdev\.click|conferenceData|passcode/i;
 
-/** The registration link, re-checked at the Google boundary: a supported Event page or a Luma event. */
-function eventLinkOk(link: CardEventLink): boolean {
-  return link.source === 'event-page' ? dtcEventPageUrlFromText(link.url) === link.url : Boolean(lumaUrlFromText(link.url));
+/** The registration link, re-checked at the Google boundary before it is sent. */
+function eventRegistrationUrl(link: CardEventLink): string | null {
+  if (link.source === 'event-page') return dtcEventPageUrlFromText(link.url);
+  return lumaUrlFromText(link.url) ? link.url : null;
 }
 
 /** The public-safe body shared by the DTC events entry and its personal copies. */
-function publicEventBodyParts(event: PublicCalendarEvent): { subtitle: string; description: string } {
+function publicEventBodyParts(event: PublicCalendarEvent, registrationUrl: string): { subtitle: string; description: string } {
   const subtitle = event.subtitle?.trim() || '';
-  const linkLine = event.eventLink.source === 'event-page' ? `Register: ${event.eventLink.url}` : `Luma: ${event.eventLink.url}`;
+  const linkLine = event.eventLink.source === 'event-page' ? `Register: ${registrationUrl}` : `Luma: ${registrationUrl}`;
   const description = [subtitle, `Stream: ${YOUTUBE_STREAM_URL}`, linkLine].filter(Boolean).join('\n');
   return { subtitle, description };
+}
+
+function containsRegistrationUrl(description: string, source: CardEventLink['source'], registrationUrl: string): boolean {
+  if (source === 'luma') return description.includes(registrationUrl);
+  // An existing Google entry may still contain the pre-cutover hostname.
+  const links = description.match(/https:\/\/[^\s<>"']+/g) || [];
+  return links.some((link) => dtcEventPageUrlFromText(link) === registrationUrl);
 }
 
 /**
@@ -373,10 +381,11 @@ export async function syncPublicCalendarEntry(
 ): Promise<HoldGoogleResult> {
   const eventIds = { ...existing };
   const deferred = (reason: string): HoldGoogleResult => ({ state: 'deferred', reason, eventIds });
-  if (!eventLinkOk(event.eventLink)) {
+  const registrationUrl = eventRegistrationUrl(event.eventLink);
+  if (!registrationUrl) {
     return deferred(`Public calendar entries require the DTC site Event page (${DTC_EVENT_PAGE_FORMAT}) or a legacy Luma event URL.`);
   }
-  const { subtitle, description } = publicEventBodyParts(event);
+  const { subtitle, description } = publicEventBodyParts(event, registrationUrl);
   if (PRIVATE_DETAIL_PATTERN.test(subtitle)) {
     return deferred('Public calendar subtitle contains private meeting or document details.');
   }
@@ -435,7 +444,8 @@ export async function syncPublicCalendarEntry(
         item.status !== 'cancelled' && item.summary === event.summary &&
         Date.parse(item.start?.dateTime || '') === Date.parse(event.startIso) &&
         Date.parse(item.end?.dateTime || '') === Date.parse(event.endIso) &&
-        item.location === body.location && String(item.description || '').includes(event.eventLink.url),
+        item.location === body.location &&
+        containsRegistrationUrl(String(item.description || ''), event.eventLink.source, registrationUrl),
       );
       if (matches.length > 1) return deferred('Multiple matching public event entries exist; reconcile them before syncing.');
       current = matches[0];
@@ -470,10 +480,11 @@ export async function syncSilentGoogleCopies(
   deps: HoldGoogleDeps,
   existing: Record<string, string> = {},
 ): Promise<HoldGoogleResult> {
-  if (!eventLinkOk(event.eventLink)) {
+  const registrationUrl = eventRegistrationUrl(event.eventLink);
+  if (!registrationUrl) {
     return { state: 'deferred', reason: `Personal copies of a public event require the DTC site Event page (${DTC_EVENT_PAGE_FORMAT}) or a legacy Luma event URL.`, eventIds: { ...existing } };
   }
-  const { subtitle, description } = publicEventBodyParts(event);
+  const { subtitle, description } = publicEventBodyParts(event, registrationUrl);
   if (PRIVATE_DETAIL_PATTERN.test(`${subtitle}\n${description}`)) {
     return { state: 'deferred', reason: 'Personal copies of a public event cannot contain private meeting or document details.', eventIds: { ...existing } };
   }

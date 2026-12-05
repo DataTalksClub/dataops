@@ -212,6 +212,39 @@ describe('hold google copies: importable payloads, silent copies', () => {
     assert.match(google.events.get(PUBLIC_DTC_EVENTS_CALENDAR)!.get('unsafe-live-copy')!.description, /zoom\.us/);
   });
 
+  it('adopts an unlinked native public entry across both DTC hostnames without duplicating it', async () => {
+    const path = '/events/468/database-ci-cd';
+    const hosts = ['prod.datatalks.club', 'datatalks.club'];
+    const apexUrl = `https://datatalks.club${path}`;
+    const streamUrl = 'https://www.youtube.com/datatalksclub';
+    for (const savedHost of hosts) {
+      for (const inputHost of hosts) {
+        const google = captureGoogle();
+        const event = {
+          eventKey: 'card:site-webinar', summary: 'Site-only webinar',
+          startIso: '2026-12-16T16:00:00.000Z', endIso: '2026-12-16T17:00:00.000Z',
+          timeZone: 'Europe/Berlin',
+          eventLink: { url: `https://${inputHost}${path}`, source: 'event-page' as const },
+        };
+        const publicEntries = new Map([['manual-sop-copy', {
+          id: 'manual-sop-copy', status: 'confirmed', summary: event.summary,
+          description: `Stream: ${streamUrl}\nRegister: https://${savedHost}${path}`,
+          location: streamUrl,
+          start: { dateTime: event.startIso }, end: { dateTime: event.endIso },
+        }]]);
+        google.events.set(PUBLIC_DTC_EVENTS_CALENDAR, publicEntries);
+
+        const synced = await syncPublicCalendarEntry(event, deps(google.fetchImpl));
+
+        assert.equal(synced.state, 'synced');
+        assert.equal(synced.eventIds[PUBLIC_DTC_EVENTS_CALENDAR], 'manual-sop-copy');
+        assert.equal(publicEntries.size, 1);
+        assert.equal(publicEntries.get('manual-sop-copy')!.description, `Stream: ${streamUrl}\nRegister: ${apexUrl}`);
+        assert.equal(google.calls.some((call) => call.method === 'POST' && call.url.pathname.endsWith('/events')), false);
+      }
+    }
+  });
+
   describe('silent personal copies of a public Luma event', () => {
     const cohortEvent = {
       eventKey: 'card:cohort-qa', summary: 'Gen AI 2026: Pre-Course Live Q&A', subtitle: 'Ask anything about the course',

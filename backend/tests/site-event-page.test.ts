@@ -218,16 +218,17 @@ describe('site-only webinar and legacy Luma Cards through the product entry poin
     assert.ok(!card.cardLinks!.some((item) => /lu\.?ma/.test(item.url)), 'no Luma link reached the Card');
     assert.equal((await invoke('GET', `/api/tasks/${eventPageTask.id}`)).data.status, 'todo');
 
-    const page = 'https://datatalks.club/events/471/task-filled-webinar';
+    const page = 'https://prod.datatalks.club/events/471/task-filled-webinar';
+    const canonicalPage = 'https://datatalks.club/events/471/task-filled-webinar';
     const accepted = await done(eventPageTask, page);
     assert.equal(accepted.code, 200, accepted.raw);
     card = (await getCardConsistent(db, cardId))!;
     assert.deepEqual(card.cardLinks!.find((item) => item.name === 'Event page'), { name: 'Event page', url: page });
-    assert.deepEqual(eventLinkForCard(card), { url: page, source: 'event-page' });
+    assert.deepEqual(eventLinkForCard(card), { url: canonicalPage, source: 'event-page' });
     const timed = await time(cardId, '2026-12-18 17:00');
     assert.equal(timed.code, 200, timed.raw);
     const entry = publicEvents(provider).find((item) => item.description.startsWith('Filled through its Task'));
-    assert.equal(entry?.description, `Filled through its Task\nStream: ${STREAM}\nRegister: ${page}`);
+    assert.equal(entry?.description, `Filled through its Task\nStream: ${STREAM}\nRegister: ${canonicalPage}`);
   });
 
   it('a legacy Luma Card\'s Task may record the Luma link the Card already holds', async () => {
