@@ -883,6 +883,105 @@ describe('Promotion plan', () => {
     assert.equal(writeCalls.length, 1);
     assert.deepEqual(writeCalls[0], { method: 'PATCH', url: 'https://api.typefully.com/v2/social-sets/188312/drafts/2001' });
   });
+
+  it('moves a scheduled Typefully draft on date/time change even while the managed unit is still draft in DataOps', async (t) => {
+    process.env.TYPEFULLY_API_KEY = 'test-typefully-token';
+    t.after(() => { delete process.env.TYPEFULLY_API_KEY; });
+    const platforms = {
+      linkedin: { enabled: true, posts: [{ text: 'Draft unit copy for scheduled Typefully draft' }] },
+      x: { enabled: true, posts: [{ text: 'Draft unit copy for scheduled Typefully draft' }] },
+      threads: { enabled: true, posts: [{ text: 'Draft unit copy for scheduled Typefully draft' }] },
+      substack: { enabled: true, posts: [{ text: 'Draft unit copy for scheduled Typefully draft' }] },
+    };
+    const draftUnit = (await unit({
+      title: 'Draft unit with scheduled Typefully draft',
+      channel: 'alexey-social',
+      body: 'Draft unit copy for scheduled Typefully draft',
+      plannedDate: '2090-09-01',
+      plannedTime: '10:00',
+    })).body.unit as PromoUnit;
+    assert.equal(draftUnit.status, 'draft');
+
+    const unscheduledDraft = (await unit({
+      title: 'Draft unit with unscheduled Typefully draft',
+      channel: 'dtc-x',
+      body: 'Unscheduled draft copy for retro-link',
+      plannedDate: '2090-09-02',
+      plannedTime: '10:00',
+    })).body.unit as PromoUnit;
+    assert.equal(unscheduledDraft.status, 'draft');
+
+    const writeCalls: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const method = init.method || 'GET';
+      if (method !== 'GET') {
+        const body = JSON.parse(String(init.body || '{}'));
+        writeCalls.push({ method, url, body });
+        return Response.json({ id: Number(url.split('/').pop()), status: body.publish_at ? 'scheduled' : 'draft', scheduled_date: body.publish_at });
+      }
+      if (url.includes('/social-sets/188312/drafts?status=scheduled')) {
+        return Response.json({
+          results: [{ id: 4101, status: 'scheduled', draft_title: 'Draft scheduled', scheduled_date: '2090-09-01T08:00:00Z', platforms }],
+          count: 1, next: null,
+        });
+      }
+      if (url.includes('/social-sets/182343/drafts?status=draft')) {
+        return Response.json({
+          results: [{ id: 4102, status: 'draft', draft_title: 'Draft unscheduled', scheduled_date: null, platforms: { x: { enabled: true, posts: [{ text: 'Unscheduled draft copy for retro-link' }] } } }],
+          count: 1, next: null,
+        });
+      }
+      if (url.includes('/social-sets/') && url.includes('/drafts?status=')) {
+        return Response.json({ results: [], count: 0, next: null });
+      }
+      if (url.includes('/social-sets/188312/drafts/4101')) {
+        return Response.json({ id: 4101, status: 'scheduled', scheduled_date: '2090-09-01T08:00:00Z', platforms });
+      }
+      if (url.includes('/social-sets/182343/drafts/4102')) {
+        return Response.json({ id: 4102, status: 'draft', scheduled_date: null, platforms: { x: { enabled: true, posts: [{ text: 'Unscheduled draft copy for retro-link' }] } } });
+      }
+      return new Response(null, { status: 404 });
+    });
+
+    const applied = await call('POST', '/typefully/retro-link', { dryRun: false }, undefined, undefined, openTypefully);
+    assert.equal(applied.status, 200);
+    assert.equal(applied.body.counts.applied, 2);
+    assert.equal(writeCalls.length, 0);
+
+    const managedDraft = (await call('GET', `/units/${draftUnit.id}`)).body.unit as PromoUnit;
+    assert.equal(managedDraft.status, 'draft');
+    assert.equal(managedDraft.typefully?.managedDraftId, '4101');
+
+    // Non-owner cannot move a scheduled Typefully draft even when DataOps status is draft
+    const notOwner = await call('PATCH', `/units/${managedDraft.id}`,
+      { version: managedDraft.version, plannedDate: '2090-09-05', plannedTime: '14:00' }, undefined, { 'x-user-id': 'mira' }, openTypefully);
+    assert.equal(notOwner.status, 403);
+    assert.equal(notOwner.body.code, 'promotion_owner_required');
+    assert.equal(writeCalls.length, 0);
+
+    // Owner moving plannedDate/plannedTime moves the scheduled Typefully draft while keeping DataOps status as draft
+    const moved = await call('PATCH', `/units/${managedDraft.id}`,
+      { version: managedDraft.version, plannedDate: '2090-09-05', plannedTime: '14:00' }, undefined, undefined, openTypefully);
+    assert.equal(moved.status, 200);
+    assert.equal(moved.body.unit.status, 'draft');
+    assert.equal(moved.body.unit.plannedDate, '2090-09-05');
+    assert.equal(moved.body.unit.plannedTime, '14:00');
+    assert.equal(moved.body.unit.typefully.scheduledAt, '2090-09-05T12:00:00.000Z');
+    assert.equal(writeCalls.length, 1);
+    assert.deepEqual(writeCalls[0], {
+      method: 'PATCH',
+      url: 'https://api.typefully.com/v2/social-sets/188312/drafts/4101',
+      body: { publish_at: '2090-09-05T12:00:00.000Z' },
+    });
+
+    // Moving an unscheduled Typefully draft on a draft-status unit does NOT schedule it in Typefully
+    const managedUnscheduled = (await call('GET', `/units/${unscheduledDraft.id}`)).body.unit as PromoUnit;
+    const movedUnscheduled = await call('PATCH', `/units/${managedUnscheduled.id}`,
+      { version: managedUnscheduled.version, plannedDate: '2090-09-06', plannedTime: '15:00' }, undefined, undefined, openTypefully);
+    assert.equal(movedUnscheduled.status, 200);
+    assert.equal(movedUnscheduled.body.unit.status, 'draft');
+    assert.equal(writeCalls.length, 1);
+  });
   it('syncs Typefully: links confident matches on its own, asks about the rest one at a time, and remembers ignored drafts', async (t) => {
     process.env.TYPEFULLY_API_KEY = 'test-typefully-token';
     t.after(() => { delete process.env.TYPEFULLY_API_KEY; });

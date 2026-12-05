@@ -571,12 +571,82 @@ async function saveEdit(
       const approval = copyChanged ? { mode: 'manual' as const, by: actor.id, at: now } : unit.approval;
       return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully, copyChanged, log) });
     }
+    if (managed && !approved && (timingChanged || blockerChanged) &&
+        typefullySet(next.channel) && !hasExternalDraft(unit) && unit.status !== 'published' && !unit.typefully?.publishedAt) {
+      return json(200, { unit: await rescheduleManagedDraft(client, unit, next, now, owner, typefully, log) });
+    }
   }
   if (typefully && managedTypefully(unit) && !samePlatforms(unit, next) && next.body && unit.status !== 'published' && !unit.typefully?.publishedAt) {
     return json(200, { unit: await patchDraftPlatforms(client, unit, next, now, typefully, log) });
   }
   await putUnit(client, next, undefined, log(next));
   return json(200, { unit: next });
+}
+
+type SyncLease = Parameters<Parameters<typeof withUnitSyncLease>[2]>[0];
+
+async function syncUnscheduledPlatforms(
+  client: DynamoDBDocumentClient,
+  current: PromoUnit,
+  next: PromoUnit,
+  record: TypefullyDraftRecord,
+  lease: SyncLease,
+  remote: Awaited<ReturnType<typeof openTypefully>>,
+  now: string,
+  log: FeedbackLog,
+): Promise<PromoUnit> {
+  const merge = mergeDraft(current, next, record, true);
+  if (merge.conflicts.length) throw conflictError(merge, current.typefully!.draftId!);
+  const outgoing = merge.fromTypefully.length ? typefullyCopy(next, merge, now) : next;
+  const link = await remote.update(
+    { ...current.typefully!, copyHashes: merge.copyHashes }, null, outgoing, merge.removed, merge.unchanged,
+  );
+  const saved: PromoUnit = { ...outgoing, typefully: link };
+  await putUnit(client, saved, lease, log(saved));
+  return saved;
+}
+
+/**
+ * A managed unit's planned time or blocker changed while the unit is not
+ * approved in DataOps (for instance, a retro-linked draft scheduled by hand
+ * in Typefully). When the Typefully draft is scheduled, move or unschedule
+ * it to match without changing its copy or the unit's DataOps status.
+ */
+async function rescheduleManagedDraft(
+  client: DynamoDBDocumentClient,
+  current: PromoUnit,
+  next: PromoUnit,
+  now: string,
+  owner: boolean,
+  connect: typeof openTypefully,
+  log: FeedbackLog,
+): Promise<PromoUnit> {
+  return withUnitSyncLease(client, current, async (lease) => {
+    const remote = await connect();
+    const record = await remote.getDraft(current.typefully!.socialSetId!, current.typefully!.draftId!);
+    if (!record) {
+      throw new PromotionError(409, 'typefully_draft_missing', `Typefully draft ${current.typefully!.draftId} is gone; unlink it before saving`);
+    }
+    if (record.status === 'published') {
+      await putUnit(client, next, lease, log(next));
+      return next;
+    }
+    if (record.status === 'scheduled' || record.scheduled_date) {
+      if (!owner) {
+        throw new PromotionError(403, 'promotion_owner_required', 'An owner must change the copy, time or blocker on a Typefully-managed unit');
+      }
+      const at = !next.blockedBy ? typefullySchedule(next, now) : null;
+      const link = await remote.update(current.typefully!, at);
+      const saved: PromoUnit = { ...next, typefully: link };
+      await putUnit(client, saved, lease, log(saved));
+      return saved;
+    }
+    if (!samePlatforms(current, next) && next.body) {
+      return syncUnscheduledPlatforms(client, current, next, record, lease, remote, now, log);
+    }
+    await putUnit(client, next, lease, log(next));
+    return next;
+  });
 }
 
 /**
@@ -600,15 +670,7 @@ async function patchDraftPlatforms(
       await putUnit(client, next, lease, log(next));
       return next;
     }
-    const merge = mergeDraft(current, next, record, true);
-    if (merge.conflicts.length) throw conflictError(merge, current.typefully!.draftId!);
-    const outgoing = merge.fromTypefully.length ? typefullyCopy(next, merge, now) : next;
-    const link = await remote.update(
-      { ...current.typefully!, copyHashes: merge.copyHashes }, null, outgoing, merge.removed, merge.unchanged,
-    );
-    const saved: PromoUnit = { ...outgoing, typefully: link };
-    await putUnit(client, saved, lease, log(saved));
-    return saved;
+    return syncUnscheduledPlatforms(client, current, next, record, lease, remote, now, log);
   });
 }
 
