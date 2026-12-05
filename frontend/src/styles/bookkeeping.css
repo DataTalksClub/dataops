@@ -405,6 +405,11 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   .bk-inv-link__no { display: none; }
   .bk-inv-receive { min-height: var(--dk-size-touch); }
 }
+/* Above a phone, Mark received sits right under the amount; a small row gap
+   keeps its focus ring clear of it. The phone layout is unchanged. */
+@media (min-width: 641px) {
+  .bk-inv-row.is-awaiting { row-gap: var(--dk-space-2); }
+}
 /* On a phone the exit badge carries its own date and fills line two beside
    Invoice; the purchase date and vendor would clip to a fragment. */
 @media (max-width: 640px) {

@@ -400,6 +400,23 @@ try {
       const totalBefore = await page.$eval("[data-inv-total]", (el) => el.textContent.replace(/\s+/g, " ").trim());
       assert.equal(totalBefore, "9 items · €6,842.39 + 3,899.00 USD (not converted to EUR)");
       await shot(page, `${name}-pending`);
+      // Keyboard focus on Mark received: its ring clears the amount above it
+      // at every width above a phone (on a phone it sits on its own line).
+      await page.keyboard.press("Tab");
+      await page.focus('[data-inv="i1"] [data-inv-received]');
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      const ring = await page.$eval('[data-inv="i1"]', (row) => {
+        const button = row.querySelector("[data-inv-received]");
+        const style = getComputedStyle(button);
+        const reach = (parseFloat(style.outlineWidth) || 0) + Math.max(parseFloat(style.outlineOffset) || 0, 0);
+        return { focused: document.activeElement === button, ringTop: button.getBoundingClientRect().top - reach,
+          amountBottom: row.querySelector(".bk-inv-amount").getBoundingClientRect().bottom };
+      });
+      assert.equal(ring.focused, true, `${name}: Mark received takes keyboard focus`);
+      if (!phone || viewport.width > 640) assert.ok(ring.ringTop >= ring.amountBottom, `${name}: focus ring overlaps the amount ${JSON.stringify(ring)}`);
+      await page.$eval('[data-inv="i1"]', (el) => el.scrollIntoView({ block: "center" }));
+      await shot(page, `${name}-pending-focus`);
       // Two quick taps still send exactly one request.
       await page.dblclick('[data-inv="i1"] [data-inv-received]');
       await page.waitForFunction(() => !document.querySelector('[data-inv="i1"] [data-inv-received]'));
