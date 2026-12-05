@@ -3,9 +3,9 @@
 // On page load it runs POST /api/promotion/typefully/sync once. The backend
 // links every confident draft/post pair on its own (same set and platform,
 // nearly the same copy, compatible date) and returns the drafts it could not
-// settle. The header button then only reports: "Typefully · 12 to match" or
-// "Typefully in sync". Clicking it asks about the open drafts one at a time
-// ("3 of 12"): the Typefully draft on the left, the best guess on the right
+// settle. The header button then only reports: "Sync Typefully · 12 to match"
+// or "Sync Typefully · in sync". Clicking it asks about the open drafts one at a
+// time ("3 of 12", every count is in drafts): the Typefully draft on the left, the best guess on the right
 // with the differences marked, and three answers with keys:
 //   L  Same post: link            POST /typefully/link
 //   P  Different post: pick another (type-ahead over the set's unlinked posts)
@@ -95,10 +95,16 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
   let lastIgnored = null; // the drafts the last ignore covered, for Undo
   let pickerInput = null;
   let linkedHere = 0;
+  // Focus survives a re-render: the control with the same key, else the step's primary answer.
+  let focusKey = null;
+  let nextFocus = null; // set when a step decides where focus goes (Back returns to P)
+  let focusables = new Map();
 
   const keyOf = (draft) => `${draft.socialSetId}:${draft.draftId}`;
   const unitsById = () => new Map((result?.units || []).map((unit) => [unit.unitId, unit]));
   const open = () => queue.filter((draft) => !answered.has(keyOf(draft)));
+  /** How many drafts a step stands for: the group question covers all of its drafts. */
+  const size = (entry) => (entry.bulk ? entry.drafts.length : 1);
 
   const button = el(documentRef, "button", BUTTON_CLASS);
   button.type = "button";
@@ -126,8 +132,9 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
   const status = el(documentRef, "p", "dk-visually-hidden");
   status.setAttribute("role", "status");
 
+  /** Open drafts, counted one by one (the group question counts as its drafts). */
   function toReview() {
-    return open().length;
+    return open().reduce((sum, entry) => sum + size(entry), 0);
   }
 
   function paintButton() {
@@ -135,13 +142,13 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     button.removeAttribute("aria-busy");
     button.className = BUTTON_CLASS;
     if (running && !result) {
-      button.textContent = "Typefully…";
+      button.textContent = "Sync Typefully…";
       button.setAttribute("aria-busy", "true");
       button.title = "Checking Typefully drafts";
       return;
     }
     if (error && !result) {
-      button.textContent = "Typefully · try again";
+      button.textContent = "Sync Typefully · try again";
       button.title = error;
       return;
     }
@@ -149,11 +156,11 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     if (count) {
       const dot = el(documentRef, "span", "dk-dot dk-dot--warning");
       dot.setAttribute("aria-hidden", "true");
-      button.append(dot, el(documentRef, "span", "", `Typefully · ${count} to match`));
+      button.append(dot, el(documentRef, "span", "", `Sync Typefully · ${count} to match`));
       button.className = `${BUTTON_CLASS} promo-tfs-button--todo`;
       button.title = "Typefully drafts that need a quick answer";
     } else {
-      button.textContent = "Typefully in sync";
+      button.textContent = "Sync Typefully · in sync";
       button.title = SYNC_SENTENCE;
     }
   }
@@ -298,6 +305,7 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
   }
 
   function expandGroup(entry) {
+    if (busy) return;
     const at = queue.indexOf(entry);
     queue.splice(at, 1, ...entry.drafts);
     index = Math.max(0, open().findIndex((item) => item === entry.drafts[0]));
@@ -329,8 +337,7 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       const options = pickOptions(draft).slice(0, PICKER_LIMIT);
       if (event.key === "Escape") {
         event.preventDefault();
-        picking = false;
-        render();
+        closePicker();
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         pickActive = Math.max(0, Math.min(options.length - 1, pickActive + (event.key === "ArrowDown" ? 1 : -1)));
@@ -377,9 +384,16 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
   }
 
   function openPicker() {
+    if (busy) return;
     picking = true;
     pickQuery = "";
     pickActive = 0;
+    render();
+  }
+
+  function closePicker() {
+    picking = false;
+    nextFocus = "p";
     render();
   }
 
@@ -393,10 +407,18 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     const node = el(documentRef, "button", `dk-button dk-button--${tone} promo-tfs-action`);
     node.type = "button";
     node.dataset.action = key.toLowerCase();
-    node.disabled = disabled || busy;
+    node.disabled = disabled;
+    if (busy) node.setAttribute("aria-busy", "true");
     node.append(el(documentRef, "span", "promo-tfs-action__label", label), kbd(key));
     node.setAttribute("aria-keyshortcuts", key);
     node.addEventListener("click", onClick);
+    return focusable(node, key.toLowerCase());
+  }
+
+  /** Register a control so focus can come back to it after the next render. */
+  function focusable(node, key) {
+    node.dataset.focus = key;
+    focusables.set(key, node);
     return node;
   }
 
@@ -485,7 +507,11 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     const side = el(documentRef, "section", "promo-tfs-side promo-tfs-picker");
     side.setAttribute("aria-label", "Pick the post");
     const head = el(documentRef, "div", "promo-tfs-side__head");
-    head.append(el(documentRef, "span", "promo-tfs-side__label", "Which post is it?"));
+    // Back sits in the head so it stays in reach above a long list (Escape does the same).
+    const back = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm promo-tfs-picker__back", "Back");
+    back.type = "button";
+    back.addEventListener("click", () => closePicker());
+    head.append(el(documentRef, "span", "promo-tfs-side__label", "Which post is it?"), focusable(back, "back"));
     const input = el(documentRef, "input", "dk-input");
     input.type = "search";
     input.value = pickQuery;
@@ -528,13 +554,7 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       else if (all.length > options.length) list.append(el(documentRef, "p", "dk-hint promo-tfs-options__more", `${all.length - options.length} more, keep typing`));
     };
     renderOptions();
-    const back = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm promo-tfs-picker__back", "Back");
-    back.type = "button";
-    back.addEventListener("click", () => {
-      picking = false;
-      render();
-    });
-    side.append(head, input, list, back);
+    side.append(head, input, list);
     return side;
   }
 
@@ -544,7 +564,7 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     if (counts.autoLinked) bits.push(`Linked ${plural(counts.autoLinked, "draft")} automatically.`);
     const left = toReview();
     const done = [...answered.values()].filter((item) => item.kind !== "group").length;
-    if (left) bits.push(`${left === 1 ? "One needs" : `${left} need`} you${done ? ` (${done} answered)` : ""}.`);
+    if (left) bits.push(`${left === 1 ? "One draft needs" : `${left} drafts need`} you${done ? ` (${done} answered)` : ""}.`);
     return bits.join(" ");
   }
 
@@ -559,13 +579,17 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     prev.title = "Previous (K)";
     prev.disabled = list.length < 2;
     prev.addEventListener("click", () => step(-1));
+    focusable(prev, "prev");
     const next = el(documentRef, "button", "dk-icon-button dk-icon-button--sm", "›");
     next.type = "button";
     next.setAttribute("aria-label", "Skip for now (J)");
     next.title = "Skip for now (J)";
     next.disabled = list.length < 2;
     next.addEventListener("click", () => step(1));
-    const position = el(documentRef, "span", "dk-mono promo-tfs-position", `${index + 1} of ${list.length}`);
+    focusable(next, "next");
+    const first = list.slice(0, index).reduce((sum, entry) => sum + size(entry), 1);
+    const last = first + size(list[index]) - 1;
+    const position = el(documentRef, "span", "dk-mono promo-tfs-position", `${first === last ? first : `${first}–${last}`} of ${toReview()}`);
     position.dataset.position = "";
     nav.append(prev, position, next);
     bar.append(line, nav);
@@ -587,10 +611,9 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     );
     const list = el(documentRef, "ul", "promo-tfs-group__list");
     for (const draft of entry.drafts) {
-      const first = (draft.title || Object.values(draft.posts || {}).flat()[0] || "(empty draft)").split("\n")[0];
       const item = el(documentRef, "li", "promo-tfs-group__item");
       item.append(
-        el(documentRef, "span", "promo-tfs-group__text", first),
+        el(documentRef, "span", "promo-tfs-group__text", draftLine(draft)),
         el(documentRef, "span", "promo-tfs-group__meta", draft.duplicateOf ? "leftover copy" : SET_LABELS[draft.socialSetId] || `Set ${draft.socialSetId}`),
       );
       list.append(item);
@@ -630,9 +653,55 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     ].filter(Boolean);
     empty.append(el(documentRef, "p", "dk-empty__title", "Typefully is in sync"), el(documentRef, "p", "dk-empty__desc", `${facts.join(" · ")}.`));
     body.append(empty);
+    const links = linkedJustNow();
+    if (!links.length) return;
+    const section = el(documentRef, "section", "promo-tfs-links");
+    section.setAttribute("aria-labelledby", "promo-tfs-links-title");
+    const title = el(documentRef, "h3", "promo-tfs-links__title", "Linked just now");
+    title.id = "promo-tfs-links-title";
+    const list = el(documentRef, "ul", "promo-tfs-links__list");
+    for (const { draft, unit, by } of links) {
+      const item = el(documentRef, "li", "promo-tfs-links__item");
+      const where = el(documentRef, "span", "promo-tfs-links__post");
+      where.append(
+        el(documentRef, "span", "promo-tfs-links__arrow", "→ "),
+        el(documentRef, "span", "", unit?.title || "Post"),
+      );
+      const meta = el(documentRef, "span", "promo-tfs-links__meta");
+      meta.append(
+        el(documentRef, "span", "dk-mono", unit ? whenText(unit.plannedDate, unit.plannedTime) : ""),
+        el(documentRef, "span", "", by),
+      );
+      item.append(el(documentRef, "span", "promo-tfs-links__draft", draftLine(draft)), where, meta);
+      list.append(item);
+    }
+    section.append(title, list);
+    body.append(section);
+  }
+
+  /** The first line a person would recognise a draft by. */
+  function draftLine(draft) {
+    return (draft.title || Object.values(draft.posts || {}).flat()[0] || "(empty draft)").split("\n")[0];
+  }
+
+  /** Drafts this sync linked: automatically, then by the person here. */
+  function linkedJustNow() {
+    const units = unitsById();
+    const auto = (result?.drafts || [])
+      .filter((draft) => draft.state === "auto" && draft.unitId)
+      .map((draft) => ({ draft, unit: units.get(draft.unitId), by: "auto" }));
+    const mine = queue
+      .filter((draft) => !draft.bulk && answered.get(keyOf(draft))?.kind === "linked")
+      .map((draft) => ({ draft, unit: units.get(answered.get(keyOf(draft)).unitId), by: "by you" }));
+    return [...auto, ...mine];
   }
 
   function render() {
+    const active = documentRef.activeElement;
+    if (nextFocus) focusKey = nextFocus;
+    else if (active?.dataset?.focus && dialog.contains?.(active)) focusKey = active.dataset.focus;
+    nextFocus = null;
+    focusables = new Map();
     dialog.replaceChildren();
     const form = el(documentRef, "form", "promo-tfs__form");
     form.method = "dialog";
@@ -646,7 +715,7 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     close.type = "button";
     close.setAttribute("aria-label", "Close");
     close.addEventListener("click", () => dialog.close());
-    head.append(titles, close);
+    head.append(titles, focusable(close, "close"));
 
     const body = el(documentRef, "div", "dk-dialog__body promo-tfs__body");
     body.append(status);
@@ -657,10 +726,14 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       const undo = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm promo-tfs-undo", label);
       undo.type = "button";
       undo.addEventListener("click", () => void undoIgnore());
-      foot.append(undo);
+      foot.append(focusable(undo, "undo"));
     }
     if (running && !result) {
-      body.append(el(documentRef, "p", "dk-loading", "Checking Typefully drafts…"));
+      const loading = el(documentRef, "div", "promo-tfs-loading");
+      const spinner = el(documentRef, "span", "dk-spinner dk-spinner--lg");
+      spinner.setAttribute("aria-hidden", "true");
+      loading.append(spinner, el(documentRef, "p", "promo-tfs-loading__text", "Checking Typefully drafts…"));
+      body.append(loading);
     } else if (error) {
       const callout = el(documentRef, "div", "dk-callout dk-callout--danger", error);
       callout.setAttribute("role", "alert");
@@ -669,7 +742,7 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       again.type = "button";
       again.disabled = running;
       again.addEventListener("click", () => void run());
-      foot.append(again);
+      foot.append(focusable(again, "again"));
     } else if (draft?.bulk) {
       renderGroup(body, draft);
       foot.append(
@@ -679,10 +752,11 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     } else if (draft) {
       renderReview(body, draft);
       const guess = draft.unitId && !taken.has(draft.unitId);
+      const strong = guess && (draft.score || 0) >= STRONG_GUESS;
       foot.append(
-        // A weak guess is a question, not a suggestion: no filled button.
-        action("Same post: link", "L", (draft.score || 0) >= STRONG_GUESS ? "primary" : "secondary", () => void link(draft, draft.unitId), { disabled: !guess || picking }),
-        action("Different post: pick another", "P", "secondary", () => openPicker(), { disabled: picking }),
+        // One primary: link a strong guess; with a weak guess, picking the right post is the likely answer.
+        action("Same post: link", "L", strong ? "primary" : "secondary", () => void link(draft, draft.unitId), { disabled: !guess || picking }),
+        action("Different post: pick another", "P", guess && !strong ? "primary" : "secondary", () => openPicker(), { disabled: picking }),
         action("Not in DataOps: ignore", "I", guess ? "secondary" : "primary", () => void ignore(draft)),
       );
     } else {
@@ -694,14 +768,28 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       const finish = el(documentRef, "button", "dk-button dk-button--primary", "Done");
       finish.type = "button";
       finish.addEventListener("click", () => dialog.close());
-      foot.append(again, finish);
+      foot.append(focusable(again, "again"), focusable(finish, "done"));
     }
-    form.append(head, body, foot);
+    // No empty bordered foot (the loading step has nothing to offer yet).
+    if (foot.children.length) form.append(head, body, foot);
+    else form.append(head, body);
     dialog.append(form);
     if (picking && pickerInput) {
       pickerInput.focus?.();
       pickerInput.setSelectionRange?.(pickQuery.length, pickQuery.length);
+    } else if (dialog.open) {
+      restoreFocus(foot);
     }
+  }
+
+  /** The same control as before the render if it is still there and enabled, else the step's primary answer. */
+  function restoreFocus(foot) {
+    const usable = (node) => node && !node.disabled && !node.hidden;
+    const same = focusKey ? focusables.get(focusKey) : null;
+    const answers = [...foot.children].filter((node) => node.dataset?.focus && usable(node));
+    const primary = answers.find((node) => String(node.className).includes("dk-button--primary"));
+    const target = usable(same) ? same : primary || answers[0] || focusables.get("close");
+    target?.focus?.();
   }
 
   paintButton();

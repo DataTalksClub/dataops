@@ -56,6 +56,12 @@ class Node {
   querySelector() {
     return null;
   }
+  focus() {
+    documentRef.activeElement = this;
+  }
+  contains(node) {
+    return node === this || this.children.some((child) => child.contains?.(node));
+  }
   all(predicate, out = []) {
     for (const child of this.children) {
       if (predicate(child)) out.push(child);
@@ -70,6 +76,7 @@ class Node {
 
 const keyListeners = [];
 const documentRef = {
+  activeElement: null,
   addEventListener: (type, fn) => type === "keydown" && keyListeners.push(fn),
   createElement: (tag) => new Node(tag),
   createElementNS: (_ns, tag) => new Node(tag),
@@ -145,11 +152,11 @@ test("the button syncs once on load, links confident pairs, and only reports a q
   assert.equal(sync.button.hidden, true, "hidden until the plan says the viewer is an owner");
   sync.setOwner(true);
   assert.equal(sync.button.hidden, false);
-  assert.equal(sync.button.textContent, "Typefully…");
+  assert.equal(sync.button.textContent, "Sync Typefully…");
   await flush();
   assert.deepEqual(calls, [{ path: "/typefully/sync", method: "POST", body: {} }]);
   assert.equal(reloads(), 1, "auto-linked drafts reload the queue");
-  assert.equal(sync.button.textContent, "Typefully · 3 to match");
+  assert.equal(sync.button.textContent, "Sync Typefully · 3 to match");
   assert.equal(sync.dialog.open, false, "the sync on load never opens the dialog");
   sync.setOwner(true);
   await flush();
@@ -164,7 +171,7 @@ test("the review step asks one draft at a time: best guess first, L links, I ign
   const { dialog } = sync;
   assert.equal(dialog.open, true);
   assert.match(dialog.textContent, new RegExp(SYNC_SENTENCE.slice(0, 40)));
-  assert.match(dialog.textContent, /Linked 38 drafts automatically\. 3 need you\./);
+  assert.match(dialog.textContent, /Linked 38 drafts automatically\. 3 drafts need you\./);
   assert.equal(position(dialog), "1 of 3");
   // Draft 42 has the strongest guess; the differing words are marked on both sides.
   assert.match(dialog.byClass("promo-tfs-side--unit")[0].textContent, /Post: Product Shipping with AI, Cohort 1/);
@@ -178,7 +185,7 @@ test("the review step asks one draft at a time: best guess first, L links, I ign
   await flush();
   assert.deepEqual(calls.at(-1), { path: "/typefully/link", method: "POST", body: { unitId: "u-7", draftId: "42", socialSetId: "188312" } });
   assert.equal(position(dialog), "1 of 2");
-  assert.equal(sync.button.textContent, "Typefully · 2 to match");
+  assert.equal(sync.button.textContent, "Sync Typefully · 2 to match");
 
   // Draft 43's guess is u-8. Ignore it instead, then undo.
   actionButton(dialog, "i").dispatch("click");
@@ -221,7 +228,7 @@ test("when nothing is left it says Typefully is in sync, and closing reloads aft
   }
   assert.match(sync.dialog.textContent, /Typefully is in sync/);
   assert.match(sync.dialog.textContent, /Linked 38 drafts automatically · 3 ignored · 45 drafts already linked · 1 ignored before/);
-  assert.equal(sync.button.textContent, "Typefully in sync");
+  assert.equal(sync.button.textContent, "Sync Typefully · in sync");
   const before = reloads();
   sync.dialog.close();
   assert.equal(reloads(), before, "ignoring alone changes no post");
@@ -231,7 +238,7 @@ test("a failed sync says so on the button and offers a retry", async () => {
   const sync = createTypefullySync({ documentRef, api: async () => { throw new Error("Typefully is down"); }, onLinked: async () => {} });
   sync.setOwner(true);
   await flush();
-  assert.equal(sync.button.textContent, "Typefully · try again");
+  assert.equal(sync.button.textContent, "Sync Typefully · try again");
   sync.button.dispatch("click");
   await flush();
   assert.equal(sync.dialog.open, true, "the retry opens the dialog with the error");
@@ -263,11 +270,12 @@ test("drafts with no likely post are one question: ignore all (undoable) or go t
   const sync = createTypefullySync({ documentRef, api, onLinked: async () => {} });
   sync.setOwner(true);
   await flush();
-  // One question for the three drafts without a guess, then the two with one.
-  assert.equal(sync.button.textContent, "Typefully · 3 to match");
+  // One question for the three drafts without a guess, then the two with one; every count is in drafts.
+  assert.equal(sync.button.textContent, "Sync Typefully · 5 to match");
   sync.button.dispatch("click");
   const { dialog } = sync;
-  assert.equal(position(dialog), "1 of 3");
+  assert.equal(position(dialog), "1–3 of 5");
+  assert.match(dialog.textContent, /5 drafts need you/);
   assert.match(dialog.textContent, /3 drafts have no matching post here/);
   assert.match(dialog.textContent, /leftover copy/);
   press("i");
@@ -275,13 +283,14 @@ test("drafts with no likely post are one question: ignore all (undoable) or go t
   assert.deepEqual(calls.filter((c) => c.method === "PUT").map((c) => c.path).sort(), [
     "/typefully/ignored/188312/44", "/typefully/ignored/188312/45", "/typefully/ignored/188312/46",
   ]);
-  assert.equal(sync.button.textContent, "Typefully · 2 to match");
+  assert.equal(sync.button.textContent, "Sync Typefully · 2 to match");
+  assert.equal(position(dialog), "1 of 2");
   const undo = dialog.byClass("promo-tfs-undo")[0];
   assert.equal(undo.textContent, "Undo ignore (3)");
   undo.dispatch("click");
   await flush();
   assert.equal(calls.filter((c) => c.method === "DELETE").length, 3);
-  assert.equal(position(dialog), "1 of 3");
+  assert.equal(position(dialog), "1–3 of 5");
 
   // One by one: the leftover copy names the post that already has a draft.
   press("o");
@@ -291,5 +300,76 @@ test("drafts with no likely post are one question: ignore all (undoable) or go t
   assert.match(dialog.textContent, /A leftover copy/);
   assert.match(dialog.textContent, /same text as “Clear”/);
   assert.equal(actionButton(dialog, "i").className.includes("dk-button--primary"), true);
+  dialog.close();
+});
+
+test("focus stays on the control or moves to the step's primary answer after each re-render", async () => {
+  const { sync } = harness();
+  sync.setOwner(true);
+  await flush();
+  sync.button.dispatch("click");
+  const { dialog } = sync;
+  const focused = () => documentRef.activeElement;
+  const byFocus = (key) => dialog.all((node) => node.dataset.focus === key)[0];
+  // Skip keeps focus on Skip.
+  byFocus("next").focus();
+  byFocus("next").dispatch("click");
+  assert.equal(focused().dataset.focus, "next");
+  assert.ok(dialog.contains(focused()), "focus is on the new control, not the body");
+  // An answer: focus lands on the next step's primary answer.
+  actionButton(dialog, "i").focus();
+  actionButton(dialog, "i").dispatch("click");
+  await flush();
+  assert.ok(dialog.contains(focused()));
+  assert.match(focused().className, /dk-button--primary/);
+  // Back from the picker returns to "pick another".
+  press("p");
+  const back = dialog.byClass("promo-tfs-picker__back")[0];
+  back.focus();
+  back.dispatch("click");
+  assert.equal(focused().dataset.focus, "p");
+  dialog.close();
+});
+
+test("a weak guess makes pick another the primary answer", async () => {
+  const { sync } = harness();
+  sync.setOwner(true);
+  await flush();
+  sync.button.dispatch("click");
+  const { dialog } = sync;
+  assert.match(actionButton(dialog, "l").className, /dk-button--primary/, "strong guess: link is primary");
+  press("j"); // draft 43, score 0.3
+  assert.match(actionButton(dialog, "p").className, /dk-button--primary/);
+  assert.doesNotMatch(actionButton(dialog, "l").className, /dk-button--primary/);
+  assert.doesNotMatch(actionButton(dialog, "i").className, /dk-button--primary/);
+  dialog.close();
+});
+
+test("loading shows a spinner in the body and no empty foot; done lists what was linked", async () => {
+  let release;
+  const api = async (path) => {
+    if (path === "/typefully/sync") return new Promise((resolve) => { release = () => resolve(syncResult()); });
+    return { unit: { title: "Linked post" } };
+  };
+  const sync = createTypefullySync({ documentRef, api, onLinked: async () => {} });
+  sync.setOwner(true);
+  sync.button.dispatch("click");
+  await flush();
+  const { dialog } = sync;
+  dialog.open = true;
+  sync.button.dispatch("click");
+  assert.equal(dialog.byClass("dk-loading").length, 0, "not the whole-dialog overlay class");
+  assert.equal(dialog.byClass("dk-spinner").length, 1);
+  assert.equal(dialog.byClass("dk-dialog__foot").length, 0);
+  release();
+  await flush();
+  for (const key of ["l", "i", "i"]) {
+    press(key);
+    await flush();
+  }
+  const links = dialog.byClass("promo-tfs-links__item").map((node) => node.textContent);
+  assert.equal(links.length, 2);
+  assert.match(links[0], /→ Clear.*Thu 10 Dec.*auto/);
+  assert.match(links[1], /→ Post: Product Shipping with AI, Cohort 1.*by you/);
   dialog.close();
 });

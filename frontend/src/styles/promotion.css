@@ -910,10 +910,6 @@ body[data-workspace-view="promotion"] .document-list {
     max-width: none;
   }
 
-  .promo-queue__header .dk-page-header__actions {
-    display: none;
-  }
-
   /* The "where it goes" line keeps room on its right for the versions. */
   .promo-desk__what {
     margin: 0;
@@ -1163,7 +1159,6 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-tfs-position {
-  min-width: 64px;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
   text-align: center;
@@ -1173,7 +1168,7 @@ body[data-workspace-view="promotion"] .document-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--dk-space-3);
-  min-height: 360px;
+  min-height: var(--dk-size-panel);
 }
 
 .promo-tfs-side {
@@ -1253,7 +1248,7 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-tfs-text {
   flex: 1 1 auto;
-  max-height: 320px;
+  max-height: var(--dk-size-split-list);
   margin: 0;
   overflow-y: auto;
   font-size: var(--dk-text-sm);
@@ -1263,14 +1258,14 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-tfs-text del {
-  border-radius: 2px;
+  border-radius: var(--dk-radius-sm);
   background: var(--dk-danger-bg);
   color: var(--dk-danger-text);
   text-decoration: none;
 }
 
 .promo-tfs-text ins {
-  border-radius: 2px;
+  border-radius: var(--dk-radius-sm);
   background: var(--dk-success-bg);
   color: var(--dk-success-text);
   text-decoration: none;
@@ -1290,7 +1285,7 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-tfs-group {
   display: grid;
   gap: var(--dk-space-2);
-  min-height: 360px;
+  min-height: var(--dk-size-panel);
   align-content: start;
   padding: var(--dk-space-4);
   border: 1px solid var(--dk-border-default);
@@ -1313,7 +1308,7 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-tfs-group__list {
   display: grid;
   gap: var(--dk-space-1);
-  max-height: 300px;
+  max-height: var(--dk-size-split-list);
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -1352,8 +1347,6 @@ body[data-workspace-view="promotion"] .document-list {
   flex: 1 1 auto;
   align-content: start;
   gap: var(--dk-space-1);
-  max-height: 300px;
-  overflow-y: auto;
 }
 
 .promo-tfs-option {
@@ -1401,7 +1394,69 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-tfs-picker__back {
-  align-self: flex-start;
+  flex: none;
+}
+
+.promo-tfs-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dk-space-3);
+  min-height: var(--dk-size-panel);
+  color: var(--dk-text-muted);
+}
+
+.promo-tfs-loading__text {
+  margin: 0;
+}
+
+.promo-tfs-links {
+  display: grid;
+  gap: var(--dk-space-2);
+}
+
+.promo-tfs-links__title {
+  margin: 0;
+  font-size: var(--dk-text-md);
+  font-weight: var(--dk-weight-semibold);
+}
+
+.promo-tfs-links__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.promo-tfs-links__item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--dk-space-3);
+  padding: var(--dk-space-2) 0;
+  border-bottom: 1px solid var(--dk-border-default);
+  font-size: var(--dk-text-sm);
+}
+
+.promo-tfs-links__draft {
+  color: var(--dk-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.promo-tfs-links__post {
+  overflow-wrap: anywhere;
+}
+
+.promo-tfs-links__arrow {
+  color: var(--dk-text-muted);
+}
+
+.promo-tfs-links__meta {
+  display: flex;
+  gap: var(--dk-space-2);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+  white-space: nowrap;
 }
 
 .promo-tfs__foot {
@@ -1426,12 +1481,65 @@ body[data-workspace-view="promotion"] .document-list {
     min-height: 0;
   }
 
-  .promo-tfs-group {
+  .promo-tfs-group,
+  .promo-tfs-loading {
     min-height: 0;
   }
 
-  .promo-tfs-text {
-    max-height: 180px;
+  .promo-tfs-loading {
+    padding-block: var(--dk-space-8);
+  }
+
+  /* One scroller on a phone: the dialog body. No nested lists or text boxes. */
+  .promo-tfs-text,
+  .promo-tfs-group__list {
+    max-height: none;
+    overflow: visible;
+  }
+
+  /* Picking comes first on a phone; the draft stays below for reference. */
+  .promo-tfs-picker {
+    order: -1;
+  }
+
+  .promo-tfs-picker__back {
+    min-height: var(--dk-size-touch);
+  }
+
+  /* Option rows: logos and the copy (up to two lines), the date under it. */
+  .promo-tfs-option {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "marks text"
+      ". when";
+    row-gap: var(--dk-space-1);
+    align-items: start;
+    min-height: var(--dk-size-touch);
+  }
+
+  .promo-tfs-option > .promo-tfs-marks {
+    grid-area: marks;
+  }
+
+  .promo-tfs-option__text {
+    grid-area: text;
+  }
+
+  .promo-tfs-option__when {
+    grid-area: when;
+  }
+
+  .promo-tfs-option__title {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+
+  .promo-tfs-links__item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--dk-space-1);
   }
 
   .promo-tfs-action {
