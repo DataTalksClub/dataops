@@ -317,10 +317,26 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     // The one total is everything paid for and still owned: in use, idle and
     // paid-but-pending. Returned and disposed items have left.
     const owned = list.filter((item) => item.status === "in-use" || item.status === "awaiting-delivery");
+    const focused = focusedControl();
     host.innerHTML = html`<p class="bk-inv-total" data-inv-total aria-live="polite">
         ${owned.length} ${owned.length === 1 ? "item" : "items"} · ${totalText(sumItems(owned))}
       </p>
       <ul class="bk-inv-list">${list.map((item) => rowMarkup(item)).join("")}</ul>`;
+    if (focused) host.querySelector(focused)?.focus({ preventScroll: true });
+  }
+
+  // A save that lands re-renders the list; the control that had the focus
+  // (a Details summary, a field) gets it back, found by its row and its
+  // data-inv-* attribute.
+  function focusedControl() {
+    const active = host.ownerDocument?.activeElement;
+    if (!active || active === host || !host.contains(active)) return "";
+    const id = active.closest("[data-inv]")?.dataset.inv;
+    if (!id) return "";
+    const escape = globalThis.CSS?.escape || String;
+    const attr = [...active.attributes].find((candidate) => candidate.name.startsWith("data-inv-"));
+    const own = attr ? `[${attr.name}="${escape(attr.value)}"]` : active.tagName.toLowerCase();
+    return `[data-inv="${escape(id)}"] ${own}`;
   }
 
   // A re-render replaces the control that was clicked; send focus where the
@@ -412,9 +428,25 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     if (details.open) openDetails.add(id);
     else {
       openDetails.delete(id);
-      if (editingId === id) editingId = "";
+      closeEditor(id, details);
     }
   }, true);
+
+  // Collapsing Details ends that item's Edit, inline form and pending
+  // confirmation, so reopening it always reads. Only this Details body is
+  // swapped back to the read view: the summary keeps its focus, other rows
+  // stay as they are, and saved values come from the item as stored.
+  function closeEditor(id, details) {
+    let editing = false;
+    if (editingId === id) { editingId = ""; editing = true; }
+    if (exitForm?.itemId === id) { exitForm = null; editing = true; }
+    if (imageForm?.itemId === id) { imageForm = null; editing = true; }
+    if (confirmRemove?.itemId === id) { confirmRemove = null; editing = true; }
+    const item = items.find((candidate) => candidate.id === id);
+    if (!editing || !item) return;
+    for (const child of [...details.children]) if (child.tagName !== "SUMMARY") child.remove();
+    details.insertAdjacentHTML("beforeend", readMarkup(item));
+  }
 
   host.addEventListener("click", (event) => {
     if (event.target.closest("[data-inv-retry]")) {

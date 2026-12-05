@@ -528,7 +528,89 @@ test("Edit mode survives a saved change and ends when Details closes", async () 
   change("[data-inv-field]", { invField: "type" }, "audio", laptop.id);
   await flush();
   assert.match(detailsOf(host.innerHTML, laptop.id), /data-inv-field="type"/);
-  host.listeners.get("toggle")({ target: { closest: () => ({ dataset: { invDetails: laptop.id }, open: false }) } });
+  collapse(host, laptop.id);
   await view.renderInventory();
   assert.doesNotMatch(detailsOf(host.innerHTML, laptop.id), /data-inv-field/);
+});
+
+// A closed Details element: the toggle handler swaps its body in place.
+function collapse(host, id) {
+  const removed = [];
+  const details = {
+    dataset: { invDetails: id }, open: false, body: "",
+    children: [{ tagName: "SUMMARY", remove: () => removed.push("summary") }, { tagName: "DIV", remove: () => removed.push("div") }],
+    insertAdjacentHTML(where, markup) { this.body += markup; },
+  };
+  host.listeners.get("toggle")({ target: { closest: () => details } });
+  return { details, removed };
+}
+const reopen = (host, id) =>
+  host.listeners.get("toggle")({ target: { closest: () => ({ dataset: { invDetails: id }, open: true }) } });
+
+test("collapsing Details while editing swaps only that body to the read view, and reopening reads", async () => {
+  const { view, host, click, calls } = mount({ inventoryPages: [[pendingWithNote, laptop]] });
+  await view.renderInventory();
+  click(edit(pendingWithNote.id));
+  const before = host.innerHTML;
+  const { details, removed } = collapse(host, pendingWithNote.id);
+  // The summary stays (and keeps focus); the editor body becomes the read view.
+  assert.deepEqual(removed, ["div"]);
+  assert.match(details.body, /bk-inv-note-text">Ships in about two weeks/);
+  assert.match(details.body, /data-inv-received/);
+  assert.doesNotMatch(details.body, /data-inv-field|data-inv-done|<textarea/);
+  // No full re-render, no write.
+  assert.equal(host.innerHTML, before);
+  assert.deepEqual(calls.filter(([, method]) => method === "PUT"), []);
+  reopen(host, pendingWithNote.id);
+  await view.renderInventory();
+  const reopened = detailsOf(host.innerHTML, pendingWithNote.id);
+  assert.match(host.innerHTML, /<details[^>]* open/);
+  assert.match(reopened, /data-inv-edit=/);
+  assert.doesNotMatch(reopened, /data-inv-field|data-inv-done/);
+});
+
+test("collapsing Details drops a pending exit form, picture form or removal question for that item only", async () => {
+  const { view, host, click, calls } = mount({ inventoryPages: [[laptop]] });
+  await view.renderInventory();
+  for (const open of [
+    () => click({ "[data-inv-dispose]": { dataset: { invDispose: laptop.id, invKind: "returned" } } }),
+    () => click({ "[data-inv-image-add]": { dataset: { invImageAdd: laptop.id } } }),
+    () => click(askRemove("disposal", 0, laptop.id)),
+  ]) {
+    click(edit(laptop.id));
+    open();
+    const { details } = collapse(host, laptop.id);
+    assert.doesNotMatch(details.body, /data-inv-disposal|bk-inv-image-form|bk-inv-confirm|data-inv-field/);
+    reopen(host, laptop.id);
+    await view.renderInventory();
+    const reopened = detailsOf(host.innerHTML, laptop.id);
+    assert.doesNotMatch(reopened, /data-inv-disposal|bk-inv-image-form|bk-inv-confirm|data-inv-field|data-inv-done/);
+    assert.match(reopened, /data-inv-edit=/);
+  }
+  assert.deepEqual(calls.filter(([, method]) => method === "PUT"), []);
+});
+
+test("collapsing one row leaves another row's Edit open", async () => {
+  const { view, host, click } = mount({ inventoryPages: [[pendingWithNote, laptop]] });
+  await view.renderInventory();
+  click(edit(laptop.id));
+  collapse(host, pendingWithNote.id);
+  await view.renderInventory();
+  assert.match(detailsOf(host.innerHTML, laptop.id), /data-inv-field="type"/);
+});
+
+test("a note saved on the way out is kept, sent once, and shown when Details reopens", async () => {
+  const saved = { ...pendingWithNote, notes: "Arrives Friday." };
+  const { view, host, click, change, calls } = mount({ inventoryPages: [[pendingWithNote], [saved]], putResponses: [saved] });
+  await view.renderInventory();
+  click(edit(pendingWithNote.id));
+  // The textarea blurs (change) as the summary is clicked; then Details closes.
+  change("[data-inv-field]", { invField: "notes" }, "Arrives Friday.", pendingWithNote.id);
+  collapse(host, pendingWithNote.id);
+  await flush();
+  reopen(host, pendingWithNote.id);
+  const reopened = detailsOf(host.innerHTML, pendingWithNote.id);
+  assert.match(reopened, /bk-inv-note-text">Arrives Friday\./);
+  assert.doesNotMatch(reopened, /data-inv-field/);
+  assert.deepEqual(calls.filter(([, method]) => method === "PUT"), [[`/inventory/${pendingWithNote.id}`, "PUT", { notes: "Arrives Friday." }]]);
 });

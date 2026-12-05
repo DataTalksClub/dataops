@@ -174,5 +174,73 @@ test.describe("Inventory expanded Details", () => {
       expect(accessibility.violations.filter((item) => ["critical", "serious"].includes(item.impact))).toEqual([]);
       await context.close();
     });
+
+    test(`collapsing Details from Edit, an inline form or a confirmation reopens read-only (${viewport.name})`, async ({ browser }) => {
+      const context = await browser.newContext({ baseURL: server.baseURL, viewport });
+      const page = await context.newPage();
+      const requests = [];
+      await routeInventory(page, requests);
+      const root = await page.goto("/inventory");
+      assertOwnedServerResponse(server, root, "inventory root");
+      const pending = page.locator('[data-inv="inv-pending"]');
+      const pendingDetails = pending.locator("[data-inv-details]");
+      const laptop = page.locator('[data-inv="inv-laptop"]');
+      const laptopDetails = laptop.locator("[data-inv-details]");
+      const expectReadOnly = async (details) => {
+        await expect(details.locator("input, select, textarea")).toHaveCount(0);
+        await expect(details.getByRole("button", { name: /^(Done|Return…|Dispose…|Record|Attach|Keep|Add picture…)$/ })).toHaveCount(0);
+        await expect(details.getByRole("button", { name: "Edit" })).toHaveCount(1);
+      };
+
+      // The laptop's Details stays open throughout: collapsing another row leaves it alone.
+      await laptop.locator("summary").click();
+
+      // Pending: edit the note, collapse (the note saves once on blur), reopen.
+      await pending.locator("summary").click();
+      await pendingDetails.getByRole("button", { name: "Edit" }).click();
+      await pendingDetails.locator('[data-inv-field="notes"]').fill("Arrives Friday.");
+      await pending.locator("summary").click();
+      await expect(pendingDetails).toHaveJSProperty("open", false);
+      await expect.poll(() => requests.filter((r) => r.id === "inv-pending").map((r) => r.body)).toEqual([{ notes: "Arrives Friday." }]);
+      await expect(pending.locator("summary")).toBeFocused();
+      await expect(laptopDetails).toHaveJSProperty("open", true);
+      await pending.locator("summary").click();
+      await expectReadOnly(pendingDetails);
+      await expect(pendingDetails).toContainText("Arrives Friday.");
+      await expect(pendingDetails.getByRole("button", { name: /Mark .* received/ })).toHaveCount(1);
+      for (const dark of [false, true]) {
+        await setTheme(page, dark);
+        await pending.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(SCREENSHOTS, `${viewport.name}-${dark ? "dark" : "light"}-pending-reopened.png`) });
+      }
+      await setTheme(page, false);
+      await expectNoPageOverflow(page, viewport.width);
+
+      // In use: an open Return form, then a pending Remove question, each dropped by collapsing.
+      const collapseAndReopen = async () => {
+        await laptop.locator("summary").click();
+        await expect(laptopDetails).toHaveJSProperty("open", false);
+        await laptop.locator("summary").click();
+        await expectReadOnly(laptopDetails);
+        await expect(laptopDetails).toContainText("Shared by the events team.");
+        await expect(laptopDetails.locator("img")).toHaveCount(1);
+      };
+      await laptopDetails.getByRole("button", { name: "Edit" }).click();
+      await laptopDetails.getByRole("button", { name: "Return…" }).click();
+      await expect(laptopDetails.locator("[data-inv-disposal]").first()).toBeVisible();
+      await collapseAndReopen();
+      await laptopDetails.getByRole("button", { name: "Edit" }).click();
+      await laptopDetails.getByRole("button", { name: "Remove picture 1" }).click();
+      await expect(laptopDetails.getByRole("button", { name: "Keep" })).toBeFocused();
+      await collapseAndReopen();
+      for (const dark of [false, true]) {
+        await setTheme(page, dark);
+        await laptop.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(SCREENSHOTS, `${viewport.name}-${dark ? "dark" : "light"}-in-use-reopened.png`) });
+      }
+      // Nothing beyond the one note was written.
+      expect(requests).toEqual([{ id: "inv-pending", body: { notes: "Arrives Friday." } }]);
+      await context.close();
+    });
   }
 });
