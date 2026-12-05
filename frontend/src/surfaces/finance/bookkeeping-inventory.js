@@ -17,6 +17,9 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   let items = [];
   // Why the last load failed; the list shows it until a Retry succeeds.
   let loadError = "";
+  // Items whose receipt request is in flight. Renders replace every row, so
+  // the button's disabled state is derived from this set, not kept on the node.
+  const receiving = new Set();
 
   const today = () => todayIsoDate?.() || new Date().toISOString().slice(0, 10);
   // The item's EUR value as a number, or null when it has none (paid in
@@ -80,7 +83,7 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
   // The only action a row has: a pending item that has arrived is marked
   // received, which moves it to in use and removes the button.
   const receiveMarkup = (item) => (item.status === "awaiting-delivery"
-    ? html`<button type="button" class="dk-button dk-button--secondary bk-inv-receive" data-inv-received="${escapeHtml(item.id)}"
+    ? html`<button type="button" class="dk-button dk-button--secondary bk-inv-receive" data-inv-received="${escapeHtml(item.id)}"${receiving.has(item.id) ? " disabled" : ""}
         aria-label="Mark ${escapeHtml(item.name)} received">Mark received</button>` : "");
 
   // The invoice action stays short: "Invoice" plus the invoice number when
@@ -174,15 +177,16 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
     const received = event.target.closest("[data-inv-received]");
     if (received) {
       const id = received.dataset.invReceived;
-      // One tap, one request: the button stays off until the item re-renders
-      // as received, or comes back if the save fails.
-      received.disabled = true;
+      // One tap, one request per item, across re-renders from other saves.
+      if (receiving.has(id)) return;
+      receiving.add(id);
+      render();
       safeAction(async () => {
         try {
           await save(id, { delivery: "received", receivedDate: today() });
-        } catch (error) {
-          received.disabled = false;
-          throw error;
+        } finally {
+          receiving.delete(id);
+          render();
         }
         setStatus("Marked received; the item is now in use.");
       }, "Could not mark the item received");

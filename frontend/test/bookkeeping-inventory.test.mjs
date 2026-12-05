@@ -28,7 +28,7 @@ const headset = {
   disposals: [{ id: "d-1", kind: "sold", date: "2026-09-01", proceeds: "20.00", currency: "EUR", notes: "eBay" }],
 };
 
-function mount({ inventoryPages, putResponses = [], putFails = false, loadFailures = 0 } = {}) {
+function mount({ inventoryPages, putResponses = [], putFails = false, putGate = null, loadFailures = 0 } = {}) {
   const host = fakeHost();
   const surface = {
     querySelector: (selector) => (selector === "[data-inventory]" ? host : null),
@@ -49,6 +49,11 @@ function mount({ inventoryPages, putResponses = [], putFails = false, loadFailur
       return { items: inventoryPages[Math.min(page++, inventoryPages.length - 1)] };
     }
     if (path.startsWith("/inventory/") && options.method === "PUT" && putFails) throw new Error("boom");
+    if (path.startsWith("/inventory/") && options.method === "PUT" && putGate) {
+      const id = decodeURIComponent(path.split("/").pop());
+      await putGate(id);
+      return { ...pendingSynthetic.find((item) => item.id === id), status: "in-use" };
+    }
     if (path.startsWith("/inventory/") && options.method === "PUT") return putResponses.shift() ?? { ...laptop, ...JSON.parse(options.body) };
     throw new Error(`unexpected ${options.method || "GET"} ${path}`);
   };
@@ -252,22 +257,23 @@ test("a double tap on Mark received sends one request and the total stays", asyn
   });
   await view.renderInventory();
   const total = host.innerHTML.match(/data-inv-total[^>]*>\s*([^<]*?)\s*<\/p>/)[1];
-  const button = { dataset: { invReceived: pendingMac.id }, disabled: false };
+  const button = { dataset: { invReceived: pendingMac.id } };
   click({ "[data-inv-received]": button });
-  assert.equal(button.disabled, true);
+  click({ "[data-inv-received]": button });
   await flush();
   assert.equal(calls.filter(([, method]) => method === "PUT").length, 1);
   assert.equal(host.innerHTML.match(/data-inv-total[^>]*>\s*([^<]*?)\s*<\/p>/)[1], total);
 });
 
 test("a failed Mark received hands the button back", async () => {
-  const { view, errors, click } = mount({ inventoryPages: [[pendingMac]], putFails: true });
+  const { view, host, errors, click } = mount({ inventoryPages: [[pendingMac]], putFails: true });
   await view.renderInventory();
-  const button = { dataset: { invReceived: pendingMac.id }, disabled: false };
+  const button = { dataset: { invReceived: pendingMac.id } };
   click({ "[data-inv-received]": button });
   await flush();
   assert.equal(errors.length, 1);
-  assert.equal(button.disabled, false);
+  // The control is back, enabled, and can be tried again.
+  assert.match(host.innerHTML, /data-inv-received="inv-pending"\s+aria-label/);
 });
 
 const dollarBox = {
@@ -320,4 +326,34 @@ test("a failed load is the list's own state, with a Retry, not a toast", async (
   assert.deepEqual(calls.map(([path, method]) => `${method} ${path}`), ["GET /inventory", "GET /inventory"]);
   assert.match(host.innerHTML, /Laptop/);
   assert.doesNotMatch(host.innerHTML, /data-inv-error/);
+});
+
+const pendingSynthetic = [pendingMac, { ...pendingMac, id: "inv-pending-b", name: "Synthetic Monitor" }];
+
+test("overlapping receipts: A completing never re-enables B, and an Add refresh does not either", async () => {
+  const gates = new Map();
+  const { view, host, calls, click } = mount({
+    inventoryPages: [pendingSynthetic, pendingSynthetic],
+    putGate: (id) => new Promise((resolve) => gates.set(id, resolve)),
+  });
+  await view.renderInventory();
+  const tap = (id) => click({ "[data-inv-received]": { dataset: { invReceived: id } } });
+  const puts = () => calls.filter(([, method]) => method === "PUT").map(([path]) => path);
+  const disabled = (id) => new RegExp(`data-inv-received="${id}" disabled`).test(host.innerHTML);
+  tap("inv-pending");
+  tap("inv-pending-b");
+  assert.deepEqual(puts(), ["/inventory/inv-pending", "/inventory/inv-pending-b"]);
+  // A's response re-renders every row; B is still in flight and stays disabled.
+  gates.get("inv-pending")();
+  await flush();
+  assert.equal(disabled("inv-pending-b"), true);
+  tap("inv-pending-b");
+  // So does a list refresh (Add) while B is unresolved.
+  await view.renderInventory();
+  assert.equal(disabled("inv-pending-b"), true);
+  tap("inv-pending-b");
+  assert.deepEqual(puts(), ["/inventory/inv-pending", "/inventory/inv-pending-b"]);
+  gates.get("inv-pending-b")();
+  await flush();
+  assert.deepEqual(puts(), ["/inventory/inv-pending", "/inventory/inv-pending-b"]);
 });
