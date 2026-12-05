@@ -50,7 +50,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       actions = '<p>It is not your turn yet. The ' + escapeHtml(pendingRole || 'other party') + ' signs first.</p>';
     }
     const doc = contract.document;
-    root.innerHTML = '<h2>' + (doc ? escapeHtml(doc.title) : 'Sponsorship agreement' + (contract.terms && contract.terms.company ? ': ' + escapeHtml(contract.terms.company) : '')) + '</h2>'
+    const company = contract.terms && contract.terms.company ? ': ' + escapeHtml(contract.terms.company) : '';
+    root.innerHTML = '<h2>' + (doc ? escapeHtml(doc.title) : 'Sponsorship agreement' + company) + '</h2>'
       + '<p>Status: <strong>' + escapeHtml(status) + '</strong>' + (pendingRole ? ' · waiting for: ' + escapeHtml(pendingRole) : '') + '</p>'
       + (doc ? documentRows(doc) : '')
       + (contract.terms ? termsRows(contract.terms) : '')
