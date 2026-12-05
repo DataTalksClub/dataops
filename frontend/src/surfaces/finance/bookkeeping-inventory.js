@@ -179,7 +179,8 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, safeActio
         ${images.length ? html`<div class="bk-inv-manage__group">
           <span class="bk-inv-manage__label">Pictures</span>
           ${images.map((image, index) => html`<div class="bk-inv-manage__row">
-            <img class="bk-inv-manage__thumb" src="${escapeHtml(String(image.url))}" loading="lazy" referrerpolicy="no-referrer" alt="" />
+            <img class="bk-inv-manage__thumb" src="${escapeHtml(String(image.url))}" loading="lazy" referrerpolicy="no-referrer"
+              alt="${escapeHtml(String(image.caption || item.name))}" />
             <span class="bk-inv-manage__text">${escapeHtml(String(image.caption || image.url))}</span>
             ${control("image", index, `Remove picture ${index + 1}`, "Remove this picture?")}
           </div>`).join("")}

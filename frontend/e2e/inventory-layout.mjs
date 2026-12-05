@@ -295,6 +295,19 @@ try {
         return { spread: Math.max(top(".bk-inv-sub"), top(".bk-inv-links"), top(".bk-inv-more > summary")) - Math.min(top(".bk-inv-sub"), top(".bk-inv-links"), top(".bk-inv-more > summary")),
           height: row.getBoundingClientRect().height, lineTwoAfterName: rect(".bk-inv-sub").top >= row.querySelector(".bk-who__name").getBoundingClientRect().bottom - 1 };
       }));
+      // Nothing on line two is cut to a fragment (a stray "E" beside an exit
+      // badge): each piece shows in full, or keeps at least a word before
+      // its ellipsis, or is not shown at all.
+      const fragments = await page.$$eval(".bk-inv-sub", (subs) => subs.flatMap((sub) => {
+        const line = sub.getBoundingClientRect();
+        return [...sub.children].filter((el) => {
+          const box = el.getBoundingClientRect();
+          if (box.width === 0) return false;
+          const cut = el.scrollWidth > el.clientWidth + 1 || box.right > line.right + 0.5;
+          return cut && (getComputedStyle(el).textOverflow !== "ellipsis" || Math.min(box.right, line.right) - box.left < 40);
+        }).map((el) => `${sub.closest("[data-inv]").dataset.inv}: ${el.className} "${el.textContent.trim()}"`);
+      }));
+      assert.deepEqual(fragments, [], `${name}: line two shows a fragment`);
       for (const line of lines) {
         assert.ok(line.spread < 8 && line.lineTwoAfterName, `${name}: second line is one line ${JSON.stringify(line)}`);
         if (phone) assert.ok(line.height <= 100, `${name}: resting row is compact ${JSON.stringify(line)}`);

@@ -455,12 +455,16 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   .bookkeeping-surface .bk-inv-row .bk-inv-link,
   .bk-inv-more > summary { min-height: var(--dk-size-touch); align-items: center; padding-inline: var(--dk-space-1); }
   .bk-inv-link__no { display: none; }
-  /* The exit badge carries its own date; the purchase date would clip beside it. */
-  .bk-inv-row.is-disposed .bk-inv-date { display: none; }
   .bk-inv-actions .dk-button,
   .bk-inv-manage .dk-button { min-height: var(--dk-size-touch); }
   .bk-inv-fields .bk-inline-select,
   .bk-inv-note { height: var(--dk-size-touch); }
+}
+/* On a phone the exit badge carries its own date and fills line two beside
+   Invoice and Details; the purchase date and vendor would clip to a fragment. */
+@media (max-width: 640px) {
+  .bk-inv-row.is-disposed .bk-inv-date,
+  .bk-inv-row.is-disposed .bk-inv-vendor { display: none; }
 }
 /* Add-to-inventory picker inside its own dialog. The dialog is not a form,
    so it carries the padding the shared form-dialog rules would have given
