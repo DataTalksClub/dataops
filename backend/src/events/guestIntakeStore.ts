@@ -22,7 +22,7 @@ export const guestIntakeKey = (id: string) => ({ PK: `GUESTINTAKE#${id}`, SK: `G
  * stored inline and make a full Scan expensive).
  */
 export const PENDING_INDEX = 'GSI-Pending';
-export type PendingKind = 'guest-intake' | 'guest-choice';
+export type PendingKind = 'guest-intake' | 'guest-choice' | 'site-publish';
 const RESUMABLE_STATUSES: readonly string[] = ['queued', 'preparing', 'failed', 'paused'];
 export const isGuestIntakePending = (job: Pick<GuestIntakeJob, 'status' | 'retryable'>) =>
   RESUMABLE_STATUSES.includes(job.status) && job.retryable !== false;

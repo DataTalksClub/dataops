@@ -29,6 +29,7 @@ import { renderCardEventTime, renderCardInvitesSection } from "./card-invites.js
 import { renderWebinarMaterialsAction } from "./webinar-materials.js";
 import { renderCardReferencesSection } from "./card-references.js";
 import { renderCardLinksSection } from "./link-rows.js";
+import { renderPublicEventSection } from "./card-public-event.js";
 
 export function createCardPanel(context) {
   const {
@@ -423,6 +424,8 @@ export function createCardPanel(context) {
     if (templateUpdate) main.append(templateUpdate);
 
     main.append(...renderCardLinkedFrom(card));
+    const publicEvent = renderPublicEventSection({ request, workApiUrl, reload: reloadCardIntent }, card, state.workSnapshot.templates);
+    if (publicEvent) main.append(publicEvent);
     if (Array.isArray(card.cardLinks) && card.cardLinks.length > 0) main.append(renderCardLinks(card));
     if (card.templateDefinitionSnapshot?.eventPolicy || card.eventTime || card.calendarInvites?.length || tasks.some(taskRequiresCalendarInvite)) {
       main.append(renderCardEventTime({ request, workApiUrl, reload: reloadCardIntent }, card));

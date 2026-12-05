@@ -65,7 +65,7 @@ subcommands, flags, and examples.
 | --- | --- |
 | `tasks` | the work queue (`list --mine --queue` is the starting point; `batches` or `list --batches` groups same-day Card/subject Tasks into ordered sittings; `--requires`, `--exclude-requires`, `--can-do` filter by required resources), `show` (with the notes log), `create`, `update` (`--depends-on` sets prerequisite Tasks; blocked Tasks cannot be completed), `done` with proof, `reopen`, `wait` / `followed-up` / `followup` / `snooze` / `unsnooze` / `unblock`, `note`, `handover`, `assign`, `delete` |
 | `resources` | `list` the resource ids a Task can require (youtube, luma, mailchimp, ...) |
-| `cards` | `list`, `show` (with Tasks), `create --template`, `update`, `stage`, `link`, `park` / `resume`, `template-update` |
+| `cards` | `list`, `show` (with Tasks), `create --template`, `update`, `stage`, `link`, `public`, `park` / `resume`, `template-update` |
 | `templates` | `list`, `show`, `create`, `update`, `reset`, `delete`, `sync` (see Template editing below) |
 | `kb` | knowledge base: `search`, `related <task|card>`, `show`, `tree`, `ls`, `resolve`, `backlinks`, `history`, `write`, `publish` |
 | `newsletter` | issues, sponsor slots and each issue's email built in DataOps: `list`, `show`, `create`, `update`, `draft`, `block`, `render`, `approve`, `test-send` (to the owner), `test-receipt`, `schedule` (owner, via Relay) |
@@ -115,12 +115,25 @@ and the calendar readback to verify the invitation afterward.
 
 ## Event pages: where people register
 
-New events are published on the DTC site with `dtc events create`, and people
-register on the site's own Event page. Save the returned `public_url` on the
-Card as its `Event page` link:
+New events are published on the DTC site straight from the Card, and people
+register on the site's own Event page. Set the public description and website
+speakers, then publish once; DataOps records the listing's UUID and `public_url`
+on the Card and syncs every later save (see `docs/card-public-event.md`):
+
+```bash
+dataops cards public CARD_ID --description-file public.md --speakers ada=PERSON_ID
+dataops cards public CARD_ID --publish --wait   # the explicit first Publish
+dataops cards public CARD_ID                    # status; --retry repeats a failed sync
+```
+
+A Card whose `Event page` link already points at a native event is adopted by
+that link, never republished. `--check` first compares it with the website
+event (read-only); an empty Public description takes the website text exactly:
 
 ```bash
 dataops cards link CARD_ID "Event page" https://datatalks.club/events/<public_id>/<slug> --add
+dataops cards public CARD_ID --check
+dataops cards public CARD_ID --publish --wait
 ```
 
 Use the native HTTPS event URL returned by the site,

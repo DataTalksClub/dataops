@@ -182,6 +182,7 @@ Rules:
               - !Not [!Equals [!Ref SponsorCommunicationHmacSecretArn, ""]]
         AssertDescription: Sponsor sending requires separate pre-created template and HMAC secret ARNs
 Conditions:
+  IsDataOpsLive: !Equals [!Ref AWS::StackName, dataops-v1]
   HasEmailDocumentExternalSource: !Not [!Equals [!Ref EmailDocumentExternalSourceBucketName, ""]]
   HasEmailDocumentExternalSourceKms: !Not [!Equals [!Ref EmailDocumentExternalSourceKmsKeyArn, ""]]
   HasSponsorTemplateSecret: !Not [!Equals [!Ref SponsorCommunicationTemplateSecretArn, ""]]
@@ -632,7 +633,7 @@ Resources:
       TableName: !Sub ${AWS::StackName}-cards
       BillingMode: PAY_PER_REQUEST
       StreamSpecification:
-        StreamViewType: NEW_IMAGE
+        StreamViewType: NEW_AND_OLD_IMAGES
       DeletionProtectionEnabled: true
       SSESpecification:
         SSEEnabled: true
@@ -1372,6 +1373,8 @@ Resources:
           DATAOPS_PODCAST_EPISODES_TABLE: !Ref DataOpsPodcastEpisodesTable
           DATAOPS_SECRETS_TABLE: !Ref DataOpsSecretsTable
           DATAOPS_SECRETS_KMS_KEY: !Ref SecretsStoreKey
+          # Only the live portal creates listings on datatalks.club.
+          DATAOPS_SITE_CREATE: !If [IsDataOpsLive, enabled, disabled]
           # The only account allowed to use the /secrets viewer (Alexey).
           DATAOPS_PEOPLE_TABLE: !Ref DataOpsPeopleTable
           DATAOPS_BOOKS_TABLE: !Ref DataOpsBooksTable
@@ -1428,7 +1431,8 @@ Resources:
           Type: DynamoDB
           Properties:
             Stream: !GetAtt DataOpsCardsTable.StreamArn
-            StartingPosition: LATEST
+            # A stream view change rotates the ARN; replay retained records on the new stream.
+            StartingPosition: TRIM_HORIZON
             BatchSize: 1
             MaximumRecordAgeInSeconds: 86400
             MaximumRetryAttempts: -1
@@ -1437,6 +1441,9 @@ Resources:
                 - Pattern: '{"eventName":["INSERT"],"dynamodb":{"NewImage":{"guestIntake":{"M":{"jobId":{"S":[{"exists":true}]}}}}}}'
                 # An explicit send/retry re-queues the job on an existing Card.
                 - Pattern: '{"eventName":["MODIFY"],"dynamodb":{"NewImage":{"guestIntake":{"M":{"status":{"S":["queued"]}}}}}}'
+                # Any write of a published Card; the handler dispatches the website sync only when a public
+                # input, the Publish marker or a nudge (Retry, finished cover, batch continuation) changed.
+                - Pattern: '{"eventName":["MODIFY"],"dynamodb":{"NewImage":{"publicSite":{"M":{"requestedAt":{"S":[{"exists":true}]}}}}}}'
         CardBannerJobs:
           Type: SQS
           Properties:
@@ -1505,6 +1512,25 @@ Resources:
       FunctionName: !Ref BackendTargetFunctionName
       Principal: events.amazonaws.com
       SourceArn: !GetAtt BackendFunctionGuestEventIntakeResume.Arn
+
+  BackendFunctionSitePublishResume:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Backstop for the Cards-stream website sync; resumes pending datatalks.club listings first, then the least recently checked.
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      Targets:
+        - Arn: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${BackendTargetFunctionName}
+          Id: BackendFunctionSitePublishResumeLambdaTarget
+          Input: '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"site-publish-resume"}}'
+
+  BackendFunctionSitePublishResumePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref BackendTargetFunctionName
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt BackendFunctionSitePublishResume.Arn
 
   BackendFunctionGuestEventAcceptancePoll:
     Type: AWS::Events::Rule

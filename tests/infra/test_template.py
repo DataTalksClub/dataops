@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 import re
 import pytest
@@ -268,6 +269,27 @@ def test_people_and_books_tables_are_retained_private_state_without_indexes():
         assert f"!GetAtt {table}.Arn" in backend
 
 
+def test_website_publishing_has_old_and_new_card_images_and_preserves_guest_dispatch():
+    template = _load_template()
+    resources = template["Resources"]
+    cards = resources["DataOpsCardsTable"]["Properties"]
+    backend = resources["BackendFunction"]["Properties"]
+    stream = backend["Events"]["GuestEventCardCreated"]["Properties"]
+
+    assert cards["StreamSpecification"]["StreamViewType"] == "NEW_AND_OLD_IMAGES"
+    assert stream["Stream"] == {"GetAtt": "DataOpsCardsTable.StreamArn"}
+    assert stream["StartingPosition"] == "TRIM_HORIZON"
+    filters = [json.loads(entry["Pattern"]) for entry in stream["FilterCriteria"]["Filters"]]
+    assert [entry["eventName"] for entry in filters] == [["INSERT"], ["MODIFY"], ["MODIFY"]]
+    assert [entry["dynamodb"]["NewImage"] for entry in filters] == [
+        {"guestIntake": {"M": {"jobId": {"S": [{"exists": True}]}}}},
+        {"guestIntake": {"M": {"status": {"S": ["queued"]}}}},
+        {"publicSite": {"M": {"requestedAt": {"S": [{"exists": True}]}}}},
+    ]
+    assert template["Conditions"]["IsDataOpsLive"] == {"Equals": [{"Ref": "AWS::StackName"}, "dataops-v1"]}
+    assert backend["Environment"]["Variables"]["DATAOPS_SITE_CREATE"] == {"If": ["IsDataOpsLive", "enabled", "disabled"]}
+
+
 def test_backend_schedules_are_explicit_identity_stable_resources_with_exact_behavior():
     template = _load_template()
     parameters = template["Parameters"]
@@ -317,6 +339,12 @@ def test_backend_schedules_are_explicit_identity_stable_resources_with_exact_beh
             "expression": "rate(10 minutes)", "state": "ENABLED", "target_id": f"{name}LambdaTarget",
             "input": '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"' + action + '"}}',
         }
+    schedules["BackendFunctionSitePublishResume"] = {
+        "target": "BackendTargetFunctionName",
+        "description": "Backstop for the Cards-stream website sync; resumes pending datatalks.club listings first, then the least recently checked.",
+        "expression": "rate(5 minutes)", "state": "ENABLED", "target_id": "BackendFunctionSitePublishResumeLambdaTarget",
+        "input": '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"site-publish-resume"}}',
+    }
     for rule_id, expected in schedules.items():
         target = {
             "Arn": {"Sub": f"arn:${{AWS::Partition}}:lambda:${{AWS::Region}}:${{AWS::AccountId}}:function:${{{expected['target']}}}"},

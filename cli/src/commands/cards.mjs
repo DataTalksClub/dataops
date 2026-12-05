@@ -1,4 +1,5 @@
 import { banner } from './cardBanners.mjs';
+import { publicEvent } from './cardPublic.mjs';
 import { randomUUID } from 'node:crypto';
 import { UsageError } from "../errors.mjs";
 import { calendarLabel, enc, fields, integer, isoDate, linkedCardLabel, list as csv, optionalString, portalUrl, positional, required, table } from "../format.mjs";
@@ -23,6 +24,12 @@ Usage
                                                 Generate a private Card cover using verified portraits
   dataops cards banner <card-id> --job JOB_ID [--wait]
                                                 Read durable progress; completed images need review
+  dataops cards public <card-id> [--description TEXT | --description-file FILE] [--speakers SHORT=PERSON[,SHORT=PERSON]]
+      [--publish | --retry | --check] [--wait]
+                                                Public event on datatalks.club: set the public description (saved
+                                                exactly) and website speakers, --publish once (new event, or adopt its
+                                                linked Event page after --check, a read-only website comparison), then
+                                                saves sync automatically; no flag shows status; --retry repeats
   dataops cards show <card-id>                  The Card, its links, and its Tasks
   dataops cards create --template ID|TYPE|NAME [--date YYYY-MM-DD] [--title T]
       [--end-date YYYY-MM-DD] [--optional-groups a,b] [--count FIELD=N,...] [--stage S] [--description D] [--owner ID] [--tags a,b] [--sponsored true|false]
@@ -122,8 +129,11 @@ date, re-dates its open Tasks and sends the calendar invites.
 Disabled open tasks are skipped with history; completed and operator-skipped tasks stay resolved.
 
 Event pages
-New events are published on the DTC site with \`dtc events create\`; people
-register on its Event page. Put the returned public_url on the Card:
+New events are published on the DTC site straight from the Card
+(\`cards public <card-id> --publish\`, or the Public event section of the Card);
+people register on its Event page. DataOps records the listing's UUID and
+public_url on the Card and keeps it in sync with later saves. A Card whose
+Event page is already linked is adopted, not republished:
   dataops cards link <card-id> "Event page" https://datatalks.club/events/<public_id>/<slug> [--add]
 Use the native HTTPS Event page on datatalks.club.
 The Event page drives the
@@ -777,6 +787,7 @@ export async function formatAudit(args, io) {
 export const commands = {
   invitation,
   banner,
+  public: publicEvent,
   "dedupe-tasks": dedupeTasks,
   "redate-tasks": redateTasks,
   "event-slots": eventSlots,

@@ -6,6 +6,7 @@ import { portalRuntimeSecret } from './runtimeSecret';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { handleCardBannerRoutes } from './routes/cardBanners';
+import { handleCardPublicEventRoutes } from './routes/cardPublicEvent';
 import { handleCardRoutes, resolveCardRoutePath } from './routes/cards';
 import { handleTemplateRoutes } from './routes/templates';
 import { handleRecurringRoutes } from './routes/recurring';
@@ -538,6 +539,8 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
       const cardEvent = cardPath.path === reqPath ? event : { ...event, path: cardPath.path };
       const bannerResult = await handleCardBannerRoutes(cardEvent, client);
       if (bannerResult) return bannerResult;
+      const publicEventResult = await handleCardPublicEventRoutes(cardEvent, client);
+      if (publicEventResult) return publicEventResult;
       const result = await handleCardRoutes(cardPath.path, method, cardEvent.body || null, cardEvent, client);
       if (result) return result;
     }

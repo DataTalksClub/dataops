@@ -1493,3 +1493,18 @@
   gap: var(--dk-space-2);
 }
 
+/* Card public event: the public description spans the row on a muted panel,
+   so it reads as separate from the Card's internal description. */
+.card-public-event__description {
+  grid-column: 1 / -1;
+  border-radius: var(--dk-radius-md);
+  padding: var(--dk-space-3);
+  background: var(--dk-bg-muted);
+}
+.card-public-event__checks {
+  margin: 0;
+  padding-left: var(--dk-space-5);
+}
+.card-public-event__link {
+  overflow-wrap: anywhere;
+}
