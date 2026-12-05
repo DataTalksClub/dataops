@@ -23,6 +23,8 @@ interface ChannelTarget {
   defaults: TypefullyPlatform[];
   /** Platforms every post keeps: the desk offers no toggle for them. */
   fixed?: TypefullyPlatform[];
+  /** Platforms a unit on this channel must always list: a list without them is refused. */
+  required?: TypefullyPlatform[];
   /** Characters per post where the shared text is cut into a thread, beyond THREAD_LIMITS. */
   postLimits?: Partial<Record<TypefullyPlatform, number>>;
 }
@@ -32,7 +34,7 @@ const DTC_LIMITS: Partial<Record<TypefullyPlatform, number>> = { x: 280 };
 
 export const TYPEFULLY_CHANNELS: Record<string, ChannelTarget> = {
   'alexey-social': {
-    socialSetId: '188312', choices: ['linkedin', 'x', 'threads', 'substack'], defaults: ALEXEY_SOCIAL_DEFAULT_PLATFORMS, fixed: ['threads', 'substack'],
+    socialSetId: '188312', choices: ['linkedin', 'x', 'threads', 'substack'], defaults: ALEXEY_SOCIAL_DEFAULT_PLATFORMS, fixed: ['threads', 'substack'], required: ALEXEY_SOCIAL_DEFAULT_PLATFORMS,
   },
   'alexey-x': { socialSetId: '188312', choices: ['x'], defaults: ['x'] },
   'alexey-linkedin': { socialSetId: '188312', choices: ['linkedin'], defaults: ['linkedin'] },

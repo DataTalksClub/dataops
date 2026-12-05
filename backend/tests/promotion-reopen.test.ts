@@ -141,7 +141,7 @@ describe('Promotion: move back to review', () => {
       return Response.json({ id: 8101, status: payload.publish_at ? 'scheduled' : 'draft', scheduled_date: payload.publish_at ?? null });
     });
 
-    const created = await draft({ channel: 'alexey-social', platforms: ['threads'], plannedDate: '2090-07-12', plannedTime: '09:00' });
+    const created = await draft({ channel: 'alexey-social', plannedDate: '2090-07-12', plannedTime: '09:00' });
     const scheduled = (await call('POST', `/units/${created.id}/approve`, { version: created.version }, undefined, openTypefully)).body.unit as PromoUnit;
     assert.equal(scheduled.status, 'scheduled');
     assert.ok(scheduled.typefully?.scheduledAt);

@@ -376,6 +376,13 @@ export function platformsOf(value: unknown, channel: PromoChannel): TypefullyPla
   if (!Array.isArray(value) || !value.length || !value.every(isTypefullyPlatform)) {
     throw bad(`platforms must be a non-empty list of: ${target.choices.join(', ')}`, 'invalid_platforms');
   }
+  const missing = (target.required || []).filter((platform) => !value.includes(platform));
+  if (missing.length) {
+    throw bad(
+      `${channel} posts must go to ${(target.required || []).join(', ')}; platforms is missing ${missing.join(', ')} (leave platforms out to get all of them)`,
+      'invalid_platforms',
+    );
+  }
   return orderPlatforms(value);
 }
 

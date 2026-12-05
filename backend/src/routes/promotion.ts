@@ -503,6 +503,11 @@ async function saveOutbound(
       if (!record) {
         throw new PromotionError(409, 'typefully_draft_missing', `Typefully draft ${current.typefully!.draftId} is gone; unlink it before saving`);
       }
+      if (record.status === 'published') {
+        // Already out: Typefully's published post is never rewritten or rescheduled.
+        await putUnit(client, next, lease, log?.(next));
+        return next;
+      }
       const send = sendCopy && Boolean(next.body);
       const merge = mergeDraft(current, next, record, send);
       if (merge.conflicts.length) throw conflictError(merge, current.typefully!.draftId!);
@@ -562,8 +567,44 @@ async function saveEdit(
       return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully, copyChanged, log) });
     }
   }
+  if (typefully && managedTypefully(unit) && !samePlatforms(unit, next) && next.body && unit.status !== 'published' && !unit.typefully?.publishedAt) {
+    return json(200, { unit: await patchDraftPlatforms(client, unit, next, now, typefully, log) });
+  }
   await putUnit(client, next, undefined, log(next));
   return json(200, { unit: next });
+}
+
+/**
+ * The platforms of a managed unit changed while its draft is not going out
+ * (not approved, or an owner's approved path did not apply): bring the draft's
+ * platforms in step. Only an unscheduled, unpublished Typefully draft is
+ * written, and never rescheduled; any other draft is left as it is.
+ */
+async function patchDraftPlatforms(
+  client: DynamoDBDocumentClient,
+  current: PromoUnit,
+  next: PromoUnit,
+  now: string,
+  connect: typeof openTypefully,
+  log: FeedbackLog,
+): Promise<PromoUnit> {
+  return withUnitSyncLease(client, current, async (lease) => {
+    const remote = await connect();
+    const record = await remote.getDraft(current.typefully!.socialSetId!, current.typefully!.draftId!);
+    if (!record || record.status !== 'draft' || record.scheduled_date) {
+      await putUnit(client, next, lease, log(next));
+      return next;
+    }
+    const merge = mergeDraft(current, next, record, true);
+    if (merge.conflicts.length) throw conflictError(merge, current.typefully!.draftId!);
+    const outgoing = merge.fromTypefully.length ? typefullyCopy(next, merge, now) : next;
+    const link = await remote.update(
+      { ...current.typefully!, copyHashes: merge.copyHashes }, null, outgoing, merge.removed, merge.unchanged,
+    );
+    const saved: PromoUnit = { ...outgoing, typefully: link };
+    await putUnit(client, saved, lease, log(saved));
+    return saved;
+  });
 }
 
 /**

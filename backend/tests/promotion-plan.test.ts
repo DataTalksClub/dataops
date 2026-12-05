@@ -681,7 +681,7 @@ describe('Promotion plan', () => {
     const approvedCall = (id: string, version: number) =>
       call('POST', `/units/${id}/approve`, { version }, undefined, undefined, openTypefully);
     const created = (await unit({
-      title: 'Synthetic Typefully example', body: 'Mock copy', channel: 'alexey-social', platforms: ['threads'],
+      title: 'Synthetic Typefully example', body: 'Mock copy', channel: 'alexey-social',
       plannedDate: '2090-07-12', plannedTime: '09:00',
     })).body.unit;
     const first = approvedCall(created.id, created.version);
@@ -703,7 +703,10 @@ describe('Promotion plan', () => {
     assert.equal(requests.filter(({ method }) => method === 'POST').length, 1);
     assert.deepEqual(requests[0], {
       method: 'POST', url: 'https://api.typefully.com/v2/social-sets/188312/drafts',
-      payload: { draft_title: 'Synthetic Typefully example', platforms: { threads: { enabled: true, posts: [{ text: 'Mock copy' }] } } },
+      payload: {
+        draft_title: 'Synthetic Typefully example',
+        platforms: Object.fromEntries(['linkedin', 'x', 'threads', 'substack'].map((name) => [name, { enabled: true, posts: [{ text: 'Mock copy' }] }])),
+      },
     });
     assert.equal(requests[2].url, 'https://api.typefully.com/v2/social-sets/188312/drafts/912');
 

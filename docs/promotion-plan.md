@@ -205,7 +205,7 @@ a platform changed on both sides stops the write with a conflict.
 |---|---|---|
 | `alexey-x`, `alexey-linkedin` | Alexey's personal posts | yes |
 | `dtc-x`, `dtc-linkedin` | DataTalks.Club posts | yes |
-| `alexey-social`, `dtc-social` | One Typefully draft in Alexey's or the DTC set. `alexey-social` posts to LinkedIn, X, Threads and Substack Notes (`unit.platforms`; `ALEXEY_SOCIAL_DEFAULT_PLATFORMS` is all four, and Threads and Substack Notes are always on: Alexey, 2026-12-04); `dtc-social` to LinkedIn and X | yes |
+| `alexey-social`, `dtc-social` | One Typefully draft in Alexey's or the DTC set. `alexey-social` posts to LinkedIn, X, Threads and Substack Notes (`unit.platforms`; `ALEXEY_SOCIAL_DEFAULT_PLATFORMS` is all four, and Threads and Substack Notes are always on: Alexey, 2026-12-04; the API refuses a list that lacks any of the four, and a change to a managed unit's platforms patches its unpublished, unscheduled Typefully draft, never a published one); `dtc-social` to LinkedIn and X | yes |
 | `alexey-substack` | Alexey's newsletter | no |
 | `dtc-newsletter` | DTC weekly newsletter (Relay) | no |
 | `maven-broadcast` | Maven broadcast email | no |
