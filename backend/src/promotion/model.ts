@@ -880,12 +880,32 @@ export function syncUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string)
 
 /**
  * Bring an existing Typefully draft under DataOps management by setting only
- * management fields (`socialSetId`, `draftId`, `managedDraftId`, `syncedAt`)
- * and what the draft holds (`imported`, typefully.ts draftImport): its
- * platforms, the baseline, and for a live unit its copy. Never changes the
- * unit's date, time or status.
+ * management fields (`socialSetId`, `draftId`, `managedDraftId`, `syncedAt`).
+ * Never changes the unit's copy, platforms, date, time or status.
  */
 export function retroLinkUnit(
+  unit: PromoUnit,
+  socialSetId: string,
+  draftId: string,
+  actor: Actor,
+  now: string,
+): PromoUnit {
+  const typefully: PromoTypefully = strip({
+    ...(unit.typefully || {}),
+    socialSetId,
+    draftId,
+    managedDraftId: draftId,
+    syncedAt: now,
+  });
+  return touch({ ...unit, typefully }, actor, now);
+}
+
+/**
+ * Link an existing Typefully draft and import what the draft holds
+ * (`imported`, typefully.ts draftImport): its platforms, the baseline,
+ * and for a live unit its copy. Never changes the unit's date, time or status.
+ */
+export function linkTypefullyUnit(
   unit: PromoUnit,
   socialSetId: string,
   draftId: string,

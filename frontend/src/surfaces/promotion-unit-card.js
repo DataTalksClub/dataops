@@ -316,7 +316,40 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     const picked = ui.draft?.platforms;
     return picked && picked.join(",") !== unitPlatforms(unit).join(",") ? picked : undefined;
   };
-  const save = (approve) => actions.save(unit, editor.getBody(), { approve, platforms: changedPlatforms(), related: related() });
+  const changedSchedule = () => {
+    const plannedDate = ui.draft?.plannedDate ?? (unit.plannedDate || "");
+    const plannedTime = ui.draft?.plannedTime ?? (unit.plannedTime || "");
+    if (plannedDate === (unit.plannedDate || "") && plannedTime === (unit.plannedTime || "")) return undefined;
+    return { plannedDate, plannedTime };
+  };
+  const save = (approve) => actions.save(unit, editor.getBody(), {
+    approve,
+    platforms: changedPlatforms(),
+    schedule: changedSchedule(),
+    related: related(),
+  });
+  function scheduleRow() {
+    const row = el(documentRef, "div", "dk-cluster promo-desk__schedule");
+    const dateLabel = el(documentRef, "label", "dk-label promo-desk__schedfield", "Planned date");
+    const dateInput = el(documentRef, "input", "dk-input");
+    dateInput.type = "date";
+    dateInput.name = "plannedDate";
+    dateInput.value = ui.draft.plannedDate ?? (unit.plannedDate || "");
+    dateInput.required = true;
+    dateInput.addEventListener("input", () => { ui.draft.plannedDate = dateInput.value; });
+    dateLabel.append(dateInput);
+
+    const timeLabel = el(documentRef, "label", "dk-label promo-desk__schedfield", "Planned time (Berlin)");
+    const timeInput = el(documentRef, "input", "dk-input");
+    timeInput.type = "time";
+    timeInput.name = "plannedTime";
+    timeInput.value = ui.draft.plannedTime ?? (unit.plannedTime || "");
+    timeInput.addEventListener("input", () => { ui.draft.plannedTime = timeInput.value; });
+    timeLabel.append(timeInput);
+
+    row.append(dateLabel, timeLabel);
+    return row;
+  }
   if (editing) {
     editor = createEditor(documentRef, unit, {
       platform,
@@ -329,7 +362,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       },
     });
     editor.element.prepend(rail());
-    body.append(editor.element);
+    body.append(scheduleRow(), editor.element);
     globalThis.setTimeout?.(() => editor.focus(), 0);
   } else if (showDiff) {
     const main = el(documentRef, "div", "promo-desk__diff");

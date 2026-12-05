@@ -75,6 +75,7 @@ import {
   requireDate,
   restoreUnit,
   refreshFromTypefully,
+  linkTypefullyUnit,
   retroLinkUnit,
   samePlatforms,
   typefullyCopy,
@@ -369,7 +370,7 @@ async function syncTypefullyDrafts(
     let reason: 'unit_changed' | 'no_text' = 'unit_changed';
     if (fresh && !fresh.typefully?.draftId) {
       try {
-        await putUnit(client, retroLinkUnit(fresh, draft.socialSetId, draft.draftId, draftImport(fresh, record), actor, now));
+        await putUnit(client, linkTypefullyUnit(fresh, draft.socialSetId, draft.draftId, draftImport(fresh, record), actor, now));
         saved = true;
       } catch (error) {
         if (!(error instanceof PromotionError)) throw error;
@@ -464,7 +465,7 @@ async function linkTypefullyDraft(
   }
   const draft = await (await connect()).getDraft(setId, draftId);
   if (!draft) throw new PromotionError(404, 'draft_not_found', `Typefully draft ${draftId} is not in set ${setId}`);
-  const saved = retroLinkUnit(unit, setId, draftId, draftImport(unit, draft), actor, now);
+  const saved = linkTypefullyUnit(unit, setId, draftId, draftImport(unit, draft), actor, now);
   await putUnit(client, saved);
   return { unit: saved, alreadyLinked: false };
 }
@@ -509,12 +510,16 @@ async function saveOutbound(
         return next;
       }
       const send = sendCopy && Boolean(next.body);
-      const merge = mergeDraft(current, next, record, send);
-      if (merge.conflicts.length) throw conflictError(merge, current.typefully!.draftId!);
-      if (merge.fromTypefully.length) outgoing = typefullyCopy(next, merge, now);
-      removed = merge.removed;
-      skip = merge.unchanged;
-      link = { ...current.typefully!, copyHashes: merge.copyHashes };
+      if (send) {
+        const merge = mergeDraft(current, next, record, true);
+        if (merge.conflicts.length) throw conflictError(merge, current.typefully!.draftId!);
+        if (merge.fromTypefully.length) outgoing = typefullyCopy(next, merge, now);
+        removed = merge.removed;
+        skip = merge.unchanged;
+        link = { ...current.typefully!, copyHashes: merge.copyHashes };
+      } else {
+        link = { ...current.typefully! };
+      }
     } else {
       link = await remote.create(next, setId);
       await saveLink(link);
@@ -914,7 +919,7 @@ async function route(
         const current = records.units.find((u) => u.id === item.unitId);
         const record = draftsBySet.find((set) => set.socialSetId === item.socialSetId)?.drafts.find((draft) => String(draft.id) === item.draftId);
         if (!current || !record) continue;
-        const updated = retroLinkUnit(current, item.socialSetId, item.draftId, draftImport(current, record), actor, now);
+        const updated = retroLinkUnit(current, item.socialSetId, item.draftId, actor, now);
         await putUnit(client, updated);
         applied += 1;
       }

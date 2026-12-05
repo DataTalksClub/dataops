@@ -334,6 +334,18 @@ body[data-workspace-view="promotion"] .document-list {
   color: var(--dk-text-muted);
 }
 
+.promo-desk__schedule {
+  padding-left: var(--promo-rail);
+  gap: var(--dk-space-3);
+  flex-wrap: wrap;
+}
+
+.promo-desk__schedfield {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-1);
+}
+
 .promo-desk__tools {
   display: flex;
   align-items: center;

@@ -362,6 +362,32 @@ test("Edit swaps the bar for Save and approve / Save / Cancel; Save writes the b
   assert.equal(patch.body.version, 1);
   assert.equal(typeof patch.body.body, "string");
   assert.equal(patch.body.platforms, undefined, "platforms are sent only when they changed");
+  assert.equal(patch.body.plannedDate, undefined, "plannedDate is sent only when changed");
+  assert.equal(patch.body.plannedTime, undefined, "plannedTime is sent only when changed");
+});
+
+test("edit mode exposes plannedDate and plannedTime and sends them on Save when changed", async () => {
+  const { root, doc, surface, requests } = mount();
+  await surface.renderPromotionSurface();
+  await press(doc, "e");
+  const dateInput = root.querySelector('input[name="plannedDate"]');
+  const timeInput = root.querySelector('input[name="plannedTime"]');
+  assert.ok(dateInput && timeInput, "plannedDate and plannedTime inputs are shown while editing");
+  assert.equal(dateInput.value, "2026-12-04");
+  dateInput.value = "2090-06-15";
+  await dateInput.dispatch("input");
+  timeInput.value = "14:30";
+  await timeInput.dispatch("input");
+  await root.querySelector('[data-plat="x"]').click();
+  assert.equal(root.querySelector('input[name="plannedDate"]').value, "2090-06-15");
+  assert.equal(root.querySelector('input[name="plannedTime"]').value, "14:30");
+  await root.querySelector('.promo-queue__foot [data-act="save"]').click();
+  await nextTicks(4);
+  const patch = mutations(requests)[0];
+  assert.equal(patch.method, "PATCH");
+  assert.equal(patch.url, "/api/promotion/units/soon");
+  assert.equal(patch.body.plannedDate, "2090-06-15");
+  assert.equal(patch.body.plannedTime, "14:30");
 });
 
 test("editing a post without Threads brings it back with the shared text; its own text wears a dot and resets", async () => {

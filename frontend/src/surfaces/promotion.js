@@ -287,13 +287,18 @@ export function createPromotionSurface(context) {
       verb: "send",
       run: (item) => post(unitPath(item, "/request-changes"), { version: item.version, body }),
     }),
-    async save(unit, body, { approve = false, platforms, related = [] } = {}) {
+    async save(unit, body, { approve = false, platforms, schedule, related = [] } = {}) {
       let saved = null;
       let carried = null;
       const ok = await now(unit, {
         verb: "save",
         run: async () => {
-          const patch = { version: unit.version, body, ...(platforms ? { platforms } : {}) };
+          const patch = {
+            version: unit.version,
+            body,
+            ...(platforms ? { platforms } : {}),
+            ...(schedule ? { plannedDate: schedule.plannedDate, plannedTime: schedule.plannedTime } : {}),
+          };
           saved = (await api(unitPath(unit), { method: "PATCH", body: JSON.stringify(patch) }))?.unit;
           delete ui.version[unit.id];
           ui.diff[unit.id] = false;

@@ -794,7 +794,7 @@ describe('Promotion plan', () => {
     assert.ok(dup1.id && dup2.id);
 
     const writeCalls: Array<{ method: string; url: string }> = [];
-    const handLinkedPlatforms = { x: { enabled: true, posts: [{ text: 'Copy A' }] }, linkedin: { enabled: true, posts: [{ text: 'Copy A' }] } };
+    const handLinkedPlatforms = { x: { enabled: true, posts: [{ text: 'DRAFT COPY (Typefully)' }] } };
     t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
       const method = init.method || 'GET';
       if (method !== 'GET') {
@@ -861,7 +861,9 @@ describe('Promotion plan', () => {
     assert.equal(afterHandLinked.typefully.managedDraftId, '2001');
     assert.equal(afterHandLinked.typefully.socialSetId, '188312');
     assert.equal(afterHandLinked.plannedDate, '2090-08-01');
+    assert.equal(afterHandLinked.plannedTime, '10:00');
     assert.equal(afterHandLinked.body, 'Copy A');
+    assert.deepEqual(afterHandLinked.platforms, ['linkedin', 'x', 'threads', 'substack']);
 
     const afterUnlinked = (await call('GET', `/units/${unlinkedByCopy.id}`)).body.unit;
     assert.equal(afterUnlinked.typefully.draftId, '3001');
