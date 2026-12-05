@@ -33,8 +33,8 @@ describe('newsletter events_list', () => {
   });
 
   it('formats a line: day, time CET, type, title, link, guest', () => {
-    const line = eventLine(event({ kind: 'webinar', typeLabel: 'Webinar', title: 'Building data products', link: 'https://prod.datatalks.club/events/468/database-ci-cd', linkSource: 'event-page', registrationMissing: false, guests: ['Ana', 'Bo'] }));
-    assert.strictEqual(line, 'Wed, December 9 · 5:00 PM CET · Webinar | Building data products | https://prod.datatalks.club/events/468/database-ci-cd | with Ana, Bo');
+    const line = eventLine(event({ kind: 'webinar', typeLabel: 'Webinar', title: 'Building data products', link: 'https://datatalks.club/events/468/database-ci-cd', linkSource: 'event-page', registrationMissing: false, guests: ['Ana', 'Bo'] }));
+    assert.strictEqual(line, 'Wed, December 9 · 5:00 PM CET · Webinar | Building data products | https://datatalks.club/events/468/database-ci-cd | with Ana, Bo');
     assert.match(eventLine(event({ date: '2026-07-01', time: '18:00', startIso: '2026-07-01T16:00:00.000Z' })), /6:00 PM CEST/);
   });
 

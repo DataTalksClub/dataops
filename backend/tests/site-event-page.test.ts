@@ -27,8 +27,8 @@ import { createTaskChecklistFixture } from './helpers/task-checklist-fixture';
  * a new Luma link.
  */
 
-const EVENT_PAGE = 'https://prod.datatalks.club/events/468/database-ci-cd';
-const APEX_EVENT_PAGE = 'https://datatalks.club/events/468/database-ci-cd';
+const EVENT_PAGE = 'https://datatalks.club/events/468/database-ci-cd';
+const LEGACY_PROD_EVENT_PAGE = 'https://prod.datatalks.club/events/468/database-ci-cd';
 const LEGACY_LUMA = 'https://luma.com/legacy-webinar';
 const STREAM = 'https://www.youtube.com/datatalksclub';
 
@@ -42,23 +42,24 @@ describe('Event page link rules', () => {
     assert.equal(dtcEventPageUrlFromText(EVENT_PAGE), EVENT_PAGE);
     assert.equal(dtcEventPageUrlFromText(`${EVENT_PAGE}/`), EVENT_PAGE);
     assert.equal(dtcEventPageUrlFromText(`${EVENT_PAGE}?utm_source=newsletter`), EVENT_PAGE);
-    assert.equal(dtcEventPageUrlFromText(APEX_EVENT_PAGE), APEX_EVENT_PAGE);
-    assert.equal(dtcEventPageUrlFromText(`${APEX_EVENT_PAGE}/`), APEX_EVENT_PAGE);
+    assert.equal(dtcEventPageUrlFromText(LEGACY_PROD_EVENT_PAGE), EVENT_PAGE, 'a pre-cutover link reads as its datatalks.club URL');
+    assert.equal(dtcEventPageUrlFromText(`${LEGACY_PROD_EVENT_PAGE}/`), EVENT_PAGE);
     for (const url of [
       'http://datatalks.club/events/468/database-ci-cd',
       'https://datatalks.club.example.test/events/468/database-ci-cd',
       'https://datatalks.club/events/database-ci-cd.html',
       'http://prod.datatalks.club/events/468/database-ci-cd',
-      'https://prod.datatalks.club/events.html',
-      'https://prod.datatalks.club/events/468',
-      'https://prod.datatalks.club/events/0/x',
-      'https://prod.datatalks.club/events/468/database-ci-cd/register',
-      'https://prod.datatalks.club/events/468/database-ci-cd#qna',
+      'https://datatalks.club/events.html',
+      'https://datatalks.club/events/468',
+      'https://datatalks.club/events/0/x',
+      'https://datatalks.club/events/468/database-ci-cd/register',
+      'https://datatalks.club/events/468/database-ci-cd#qna',
       LEGACY_LUMA,
       '',
     ]) assert.equal(dtcEventPageUrlFromText(url), null, url);
     assert.match(eventPageUrlError(LEGACY_LUMA)!, /not Luma/);
-    assert.equal(eventPageUrlError(APEX_EVENT_PAGE), null);
+    assert.equal(eventPageUrlError(EVENT_PAGE), null);
+    assert.equal(eventPageUrlError(LEGACY_PROD_EVENT_PAGE), null);
   });
 
   it('prefers the Event page and falls back only to a Luma link already on the Card', () => {
@@ -204,7 +205,7 @@ describe('site-only webinar and legacy Luma Cards through the product entry poin
     const done = (item: { id: string; version: number }, url: string) => invoke('PUT', `/api/tasks/${item.id}`, { expectedVersion: item.version, status: 'done', link: url });
 
     const eventPageTask = await task('Event page');
-    for (const url of ['https://lu.ma/never-published-webinar', 'https://prod.datatalks.club/events.html', 'https://datatalks.club.example.test/events/471/task-filled-webinar']) {
+    for (const url of ['https://lu.ma/never-published-webinar', 'https://datatalks.club/events.html', 'https://datatalks.club.example.test/events/471/task-filled-webinar']) {
       const refused = await done(eventPageTask, url);
       assert.equal(refused.code, 400, `${url}: ${refused.raw}`);
       assert.equal(refused.data.code, 'event_link_unsupported');
@@ -217,7 +218,7 @@ describe('site-only webinar and legacy Luma Cards through the product entry poin
     assert.ok(!card.cardLinks!.some((item) => /lu\.?ma/.test(item.url)), 'no Luma link reached the Card');
     assert.equal((await invoke('GET', `/api/tasks/${eventPageTask.id}`)).data.status, 'todo');
 
-    const page = 'https://prod.datatalks.club/events/471/task-filled-webinar';
+    const page = 'https://datatalks.club/events/471/task-filled-webinar';
     const accepted = await done(eventPageTask, page);
     assert.equal(accepted.code, 200, accepted.raw);
     card = (await getCardConsistent(db, cardId))!;

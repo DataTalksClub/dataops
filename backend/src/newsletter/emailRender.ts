@@ -415,7 +415,7 @@ const FOOTER_TEXT = "DataTalks.Club is a global community of data enthusiasts. I
   + "form (https://airtable.com/shrhUBN51Jy10fjJq) , and we'll add you to Slack manually.\n\n"
   + "Do you have any questions? Hit reply, and we'll be glad to answer.\n\nSee you in Slack!\n\n"
   + 'Forward to a friend ({forward_url}) · '
-  + 'Subscribe (https://prod.datatalks.club/newsletter) · '
+  + 'Subscribe (https://datatalks.club/newsletter) · '
   + 'Past issues (https://us19.campaign-archive.com/home/?u=0d7822ab98152f5afc118c176&id=97178021aa) · '
   + 'Sponsor this newsletter '
   + '(https://datatalks.club/blog/sponsor-datatalks-club.html)\n\n'

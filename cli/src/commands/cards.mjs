@@ -124,8 +124,8 @@ Disabled open tasks are skipped with history; completed and operator-skipped tas
 Event pages
 New events are published on the DTC site with \`dtc events create\`; people
 register on its Event page. Put the returned public_url on the Card:
-  dataops cards link <card-id> "Event page" https://prod.datatalks.club/events/<public_id>/<slug> [--add]
-Use the native HTTPS Event page on prod.datatalks.club or datatalks.club.
+  dataops cards link <card-id> "Event page" https://datatalks.club/events/<public_id>/<slug> [--add]
+Use the native HTTPS Event page on datatalks.club.
 The Event page drives the
 public DTC events calendar entry (\`cards time\`), the newsletter Upcoming Events
 link and the Q&A announcement. A Card already published on Luma keeps its Luma
@@ -137,7 +137,7 @@ Examples
   dataops cards create --title "Newsletter 2026-11-02" --date 2026-11-02 --template newsletter-issue
   dataops cards show 542df0a6-...
   dataops cards link 542df0a6-... "Published issue" https://example.com/issue
-  dataops cards link 542df0a6-... "Event page" https://prod.datatalks.club/events/468/database-ci-cd --add
+  dataops cards link 542df0a6-... "Event page" https://datatalks.club/events/468/database-ci-cd --add
 `;
 
 function itemsOf(payload) {

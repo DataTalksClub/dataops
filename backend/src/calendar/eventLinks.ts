@@ -3,8 +3,9 @@
  *
  * New DataTalks.Club events are published only on the DTC site
  * (`dtc events create`), and people register on the site's own Event page.
- * Use the `public_url` the command returns. It uses prod.datatalks.club
- * before the DNS cutover and datatalks.club after it.
+ * Use the `public_url` the command returns, on datatalks.club. Links saved
+ * on prod.datatalks.club before the DNS cutover are still accepted and read
+ * back as their datatalks.club URL.
  *
  * Cards published before the switch keep their Luma link: it stays valid on
  * Luma until the event happens, so those legacy Cards still resolve to it when
@@ -18,8 +19,11 @@ import { liveBackReferences } from '../db/taskCardLinks';
 import type { Card, CardLink } from '../types';
 import { lumaUrlFromText } from './lumaEvents';
 
-const DTC_EVENT_PAGE_ORIGINS = new Set(['https://prod.datatalks.club', 'https://datatalks.club']);
-export const DTC_EVENT_PAGE_FORMAT = 'https://prod.datatalks.club/events/<public_id>/<slug> or https://datatalks.club/events/<public_id>/<slug>';
+const DTC_SITE_ORIGIN = 'https://datatalks.club';
+/** The pre-cutover host; its Event page links map to the same path on datatalks.club. */
+const LEGACY_DTC_SITE_ORIGIN = 'https://prod.datatalks.club';
+const DTC_EVENT_PAGE_ORIGINS = new Set([DTC_SITE_ORIGIN, LEGACY_DTC_SITE_ORIGIN]);
+export const DTC_EVENT_PAGE_FORMAT = `${DTC_SITE_ORIGIN}/events/<public_id>/<slug>`;
 /** The Card link slot that holds the Event page. */
 export const EVENT_PAGE_LINK_NAME = 'Event page';
 
@@ -34,7 +38,7 @@ export interface CardEventLink {
 }
 
 /**
- * The native Event page URL in `raw`, preserving the site's origin.
+ * The native Event page URL in `raw`, always on datatalks.club.
  * The site redirects a trailing slash to the slash-less URL.
  */
 export function dtcEventPageUrlFromText(raw: unknown): string | null {
@@ -45,7 +49,7 @@ export function dtcEventPageUrlFromText(raw: unknown): string | null {
   try { url = new URL(normalized); } catch { return null; }
   if (!DTC_EVENT_PAGE_ORIGINS.has(url.origin) || url.username || url.password || url.search || url.hash) return null;
   const match = EVENT_PAGE_PATH.exec(url.pathname);
-  return match ? `${url.origin}/events/${match[1]}/${match[2]}` : null;
+  return match ? `${DTC_SITE_ORIGIN}/events/${match[1]}/${match[2]}` : null;
 }
 
 /** Why `raw` is not a supported Event page URL, or null when it is one. */

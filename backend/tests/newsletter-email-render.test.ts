@@ -14,7 +14,7 @@ const LEGACY_SUBSCRIBE_HTML =
   'https://club.us19.list-manage.com/subscribe?u=0d7822ab98152f5afc118c176&amp;id=97178021aa';
 const LEGACY_SUBSCRIBE_TEXT =
   'https://club.us19.list-manage.com/subscribe?u=0d7822ab98152f5afc118c176&id=97178021aa';
-const NEW_SUBSCRIBE_URL = 'https://prod.datatalks.club/newsletter';
+const NEW_SUBSCRIBE_URL = 'https://datatalks.club/newsletter';
 const golden = JSON.parse(readFileSync(join(__dirname, 'fixtures/newsletter-relay-golden.json'), 'utf8')) as {
   subject: string;
   preheader: string;

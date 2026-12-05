@@ -2385,7 +2385,7 @@ describe('API — CRUD for tasks', () => {
           templateId: EMPTY_TEMPLATE_ID,
           cardLinks: [
             { name: 'Podcast document', url: '' },
-            { name: 'Event page', url: 'https://prod.datatalks.club/events/502/pre-filled' },
+            { name: 'Event page', url: 'https://datatalks.club/events/502/pre-filled' },
           ],
         }),
       }, {});
@@ -2450,7 +2450,7 @@ describe('API — CRUD for tasks', () => {
         }),
       }, {});
       assert.strictEqual(doneLumaRes.statusCode, 200, doneLumaRes.body);
-      assert.strictEqual(JSON.parse(doneLumaRes.body).link, 'https://prod.datatalks.club/events/502/pre-filled');
+      assert.strictEqual(JSON.parse(doneLumaRes.body).link, 'https://datatalks.club/events/502/pre-filled');
     });
   });
 

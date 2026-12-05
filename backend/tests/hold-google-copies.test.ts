@@ -181,12 +181,12 @@ describe('hold google copies: importable payloads, silent copies', () => {
     const event = {
       eventKey: 'card:site-webinar', summary: 'Site-only webinar',
       startIso: '2026-12-16T16:00:00.000Z', endIso: '2026-12-16T17:00:00.000Z',
-      timeZone: 'Europe/Berlin', eventLink: { url: 'https://prod.datatalks.club/events/468/database-ci-cd', source: 'event-page' as const },
+      timeZone: 'Europe/Berlin', eventLink: { url: 'https://datatalks.club/events/468/database-ci-cd', source: 'event-page' as const },
     };
     const created = await syncPublicCalendarEntry(event, deps(google.fetchImpl));
     assert.equal(created.state, 'synced', JSON.stringify(created));
     const saved = google.events.get(PUBLIC_DTC_EVENTS_CALENDAR)!.get(created.eventIds[PUBLIC_DTC_EVENTS_CALENDAR])!;
-    assert.equal(saved.description, 'Stream: https://www.youtube.com/datatalksclub\nRegister: https://prod.datatalks.club/events/468/database-ci-cd');
+    assert.equal(saved.description, 'Stream: https://www.youtube.com/datatalksclub\nRegister: https://datatalks.club/events/468/database-ci-cd');
     assert.ok(!/luma/i.test(JSON.stringify(saved)), 'a site-only entry never mentions Luma');
     assert.ok(!saved.attendees);
   });
@@ -267,7 +267,7 @@ describe('hold google copies: importable payloads, silent copies', () => {
       assert.equal(noLuma.state, 'deferred');
       assert.match(noLuma.reason, /DTC site Event page .* or a legacy Luma event URL/i);
       // An "Event page" off the supported DTC site form is refused the same way.
-      for (const url of ['https://datatalks.club.example.test/events/468/database-ci-cd', 'https://prod.datatalks.club/events.html']) {
+      for (const url of ['https://datatalks.club.example.test/events/468/database-ci-cd', 'https://datatalks.club/events.html']) {
         const offSite = await syncSilentGoogleCopies({ ...cohortEvent, eventLink: { url, source: 'event-page' as const } }, deps(google.fetchImpl));
         assert.equal(offSite.state, 'deferred', url);
       }

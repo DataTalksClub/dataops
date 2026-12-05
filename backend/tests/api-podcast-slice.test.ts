@@ -132,7 +132,7 @@ describe('API - Podcast end-to-end operator slice (#9)', () => {
     });
     assert.strictEqual(blockedLink.statusCode, 400);
     assert.match(parse(blockedLink).error, /required link 'Synthetic event'/);
-    const eventPageUrl = 'https://prod.datatalks.club/events/501/vector-search';
+    const eventPageUrl = 'https://datatalks.club/events/501/vector-search';
     const savedLink = await invoke('PUT', `/api/tasks/${lumaTask.id}`, {
       link: eventPageUrl, expectedVersion: lumaTask.version,
     });

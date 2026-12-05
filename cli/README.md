@@ -120,12 +120,13 @@ register on the site's own Event page. Save the returned `public_url` on the
 Card as its `Event page` link:
 
 ```bash
-dataops cards link CARD_ID "Event page" https://prod.datatalks.club/events/<public_id>/<slug> --add
+dataops cards link CARD_ID "Event page" https://datatalks.club/events/<public_id>/<slug> --add
 ```
 
-Use the native HTTPS event URL returned by the site. Both
-`prod.datatalks.club` and `datatalks.club` are accepted for
-`/events/<public_id>/<slug>`. The Event page is the link `cards time` puts
+Use the native HTTPS event URL returned by the site,
+`https://datatalks.club/events/<public_id>/<slug>`. Links saved on the
+pre-cutover `prod.datatalks.club` host still work and are read as their
+`datatalks.club` URL. The Event page is the link `cards time` puts
 on the public DTC events calendar entry, the newsletter Upcoming Events block
 uses, and the Q&A announcement shows. Cards already published on Luma keep
 their Luma link and fall back to it while they have no Event page; a Card
