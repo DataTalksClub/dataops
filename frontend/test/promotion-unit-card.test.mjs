@@ -114,4 +114,5 @@ test("shows human, automatic, and unmarked approval badges with by and ref metad
   const unmarked = detail(unit({ status: "approved" }));
   assert.equal(unmarked.body.querySelector("[data-approval-mark]").dataset.approvalMark, "none");
   assert.match(unmarked.body.textContent, /Approval: none/);
+  assert.ok(unmarked.body.querySelector(".promo-desk__statetext .dk-dot"));
 });

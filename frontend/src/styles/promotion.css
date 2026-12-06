@@ -183,9 +183,8 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-queue__meta {
-  flex-wrap: nowrap;
-  overflow: hidden;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  row-gap: var(--dk-space-1);
 }
 
 .promo-queue__plat {
@@ -333,6 +332,16 @@ body[data-workspace-view="promotion"] .document-list {
   margin: 0;
   padding-left: var(--promo-rail);
   color: var(--dk-text-muted);
+}
+
+.promo-desk__statetext {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dk-space-2);
+}
+
+.promo-desk__statetext .dk-dot {
+  flex: none;
 }
 
 .promo-desk__approval {

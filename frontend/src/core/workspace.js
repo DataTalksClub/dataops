@@ -129,7 +129,7 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   // Sales campaigns: the list, and one campaign by id.
   "/sales-campaigns": { view: "sales-campaigns", tasksSection: "queue", params: ["status", "kind", "q"] },
   "/sales-campaigns/:campaignId": { view: "sales-campaigns", tasksSection: "queue", params: [] },
-  "/content": { view: "promotion", tasksSection: "queue", params: ["post", "campaign"] },
+  "/content": { view: "promotion", tasksSection: "queue", params: ["post", "campaign", "approval"] },
   "/processes": {
     view: "docs",
     tasksSection: "queue",

@@ -205,7 +205,11 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
   const badgeInfo = approvalBadgeInfo(unit);
   if (state || badgeInfo.mark !== "none" || ["approved", "scheduled", "published"].includes(unit.status)) {
     const line = el(documentRef, "p", "promo-desk__state");
-    if (state) line.append(el(documentRef, "span", `dk-dot dk-dot--${state[0]}`), state[1]);
+    if (state) {
+      const stateWrap = el(documentRef, "span", "promo-desk__statetext");
+      stateWrap.append(el(documentRef, "span", `dk-dot dk-dot--${state[0]}`), state[1]);
+      line.append(stateWrap);
+    }
     if (badgeInfo.mark !== "none" || ["approved", "scheduled", "published"].includes(unit.status)) {
       const approvalWrap = el(documentRef, "span", "promo-desk__approval");
       const badgeClass = badgeInfo.tone === "neutral" ? "dk-badge" : `dk-badge dk-badge--${badgeInfo.tone}`;

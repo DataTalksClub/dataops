@@ -652,3 +652,18 @@ test("Show collapsed starts from the saved preference and saves a change, deboun
   await new Promise((resolve) => setTimeout(resolve, 700));
   assert.deepEqual(mutations(requests), [{ url: "/api/me/preferences", method: "PATCH", body: { "contentQueue.showCollapsed": true } }]);
 });
+
+test("deep-linking ?approval=human opens All when none are waiting and focuses the first matching post", async () => {
+  const { root, surface } = mount({
+    plan: makePlan([
+      unit("pending", { status: "draft" }),
+      unit("human1", { status: "scheduled", approvalMark: "human", approvedBy: "Alexey", approvalRef: "t168u" }),
+    ]),
+    params: { approval: "human" },
+  });
+  await surface.renderPromotionSurface();
+  assert.equal(root.querySelector('[data-filter="approval"]').value, "human");
+  assert.equal(root.querySelector('.promo-queue__views [data-view="all"]').getAttribute("aria-checked"), "true");
+  assert.deepEqual(quiet(root).map((n) => n.dataset.id), ["human1"]);
+  assert.equal(root.querySelector(".promo-desk")?.dataset.unitId, "human1");
+});

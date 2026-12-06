@@ -352,6 +352,7 @@ export function createPromotionSurface(context) {
   function pageUrl() {
     const params = new URLSearchParams();
     if (campaign) params.set("campaign", campaign);
+    if (approvalFilter) params.set("approval", approvalFilter);
     if (current && view === "detail") params.set("post", current);
     const query = params.toString();
     return `${CONTENT_PATH}${query ? `?${query}` : ""}`;
@@ -511,6 +512,7 @@ export function createPromotionSurface(context) {
       if (value === approvalFilter) opt.selected = true;
       select.append(opt);
     }
+    select.value = approvalFilter;
     select.addEventListener("change", () => {
       approvalFilter = select.value;
       if (approvalFilter && !queueGroups(plan, { campaign, approval: approvalFilter, hidden, pinned }).items.length) {
@@ -824,7 +826,7 @@ export function createPromotionSurface(context) {
       }
     }
     if (!found) {
-      found = items[0] || null;
+      found = items[0] || (listView === "all" ? rows[0] : null) || null;
       current = found?.unit.id || "";
     }
     writeUrl();
@@ -954,6 +956,9 @@ export function createPromotionSurface(context) {
     await Promise.all([load(), loadPreferences()]);
     // A link to a post that is not waiting on the person opens "All" (not saved), so its row shows.
     if (current && plan && !reviewItems(plan).some(({ unit }) => unit.id === current)) {
+      listView = "all";
+      viewPicked = true;
+    } else if (approvalFilter && plan && !queueGroups(plan, { campaign, approval: approvalFilter, hidden, pinned }).items.length) {
       listView = "all";
       viewPicked = true;
     }
