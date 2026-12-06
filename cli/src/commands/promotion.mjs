@@ -193,6 +193,8 @@ function unitFields(args) {
   if (approval !== undefined) body.approval = approval;
   const approvalRef = optionalString(args, "approvalRef");
   if (approvalRef !== undefined) body.approvalRef = approvalRef;
+  const approvedBy = optionalString(args, "approvedBy");
+  if (approvedBy !== undefined) body.approvedBy = approvedBy;
   return body;
 }
 

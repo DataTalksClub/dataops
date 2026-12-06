@@ -146,5 +146,9 @@ describe('Promotion approval marks (human / automatic / none)', () => {
     assert.equal(cleared.status, 'draft');
     assert.equal(cleared.approvalMark, 'none');
     assert.equal(cleared.approvalRef, undefined);
+
+    const byPrefix = await call('GET', `/units/${created.id.slice(0, 8)}`);
+    assert.equal(byPrefix.status, 200);
+    assert.equal(byPrefix.body.unit.id, created.id);
   });
 });

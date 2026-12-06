@@ -165,7 +165,14 @@ function positiveInt(value: string | undefined, field: string, fallback: number)
 }
 
 async function requireUnit(client: DynamoDBDocumentClient, id: string, version?: unknown): Promise<PromoUnit> {
-  const unit = await getUnit(client, id);
+  let unit = await getUnit(client, id);
+  if (!unit && /^[0-9a-f-]{6,}$/i.test(id)) {
+    const matches = (await loadPromotion(client)).units.filter((item) => item.id.startsWith(id));
+    if (matches.length === 1) unit = matches[0];
+    else if (matches.length > 1) {
+      throw new PromotionError(409, 'ambiguous_unit_id', `Promo unit prefix ${id} matches ${matches.length} units`);
+    }
+  }
   if (!unit) throw notFound(`Promo unit ${id}`);
   if (version !== undefined && unit.version !== versionOf(version)) {
     throw new PromotionError(409, 'version_conflict', `Promo unit ${id} is at version ${unit.version}; reload and try again`);
