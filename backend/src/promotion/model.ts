@@ -58,6 +58,9 @@ export type UnitStatus = (typeof UNIT_STATUSES)[number];
 export const ORIGIN_TYPES = ['template', 'copy-bank', 'custom'] as const;
 export type OriginType = (typeof ORIGIN_TYPES)[number];
 
+export const APPROVAL_MARKS = ['human', 'automatic', 'none'] as const;
+export type ApprovalMark = (typeof APPROVAL_MARKS)[number];
+
 export const OCCASION_KINDS = ['launch', 'course', 'lightning-lesson', 'event', 'other'] as const;
 
 /** A plan must start this many days before the occasion (Alexey, 2026-12-02). */
@@ -85,6 +88,8 @@ export interface PromoApproval {
   by: string;
   at: string;
   note?: string;
+  mark?: ApprovalMark;
+  ref?: string;
 }
 
 export interface PromoTypefully {
@@ -210,6 +215,10 @@ export interface PromoUnit {
   status: UnitStatus;
   origin: PromoOrigin;
   approval?: PromoApproval;
+  approvalMark?: ApprovalMark;
+  approvedBy?: string;
+  approvedAt?: string;
+  approvalRef?: string;
   rejection?: { by: string; at: string; note?: string };
   changeRequest?: PromoChangeRequest;
   slopScore?: PromoSlopScore;
@@ -415,6 +424,49 @@ export function originOf(value: unknown): PromoOrigin {
 /** Template and copy-bank copy counts as approved the moment it is planned. */
 export const isAutoApproved = (origin: PromoOrigin) => origin.type !== 'custom';
 
+export function approvalMarkInput(value: unknown, field = 'approval'): ApprovalMark | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !(APPROVAL_MARKS as readonly string[]).includes(value)) {
+    throw bad(`${field} must be one of: ${APPROVAL_MARKS.join(', ')}`, 'invalid_approval');
+  }
+  return value as ApprovalMark;
+}
+
+export function approvalMarkOf(unit: Pick<PromoUnit, 'approval' | 'approvalMark'>): ApprovalMark {
+  if (!unit.approval) return 'none';
+  if (unit.approval.mark && (APPROVAL_MARKS as readonly string[]).includes(unit.approval.mark)) return unit.approval.mark;
+  if (unit.approval.mode === 'auto') return 'automatic';
+  return 'none';
+}
+
+export function withApprovalFields(unit: PromoUnit): PromoUnit {
+  const mark = approvalMarkOf(unit);
+  const next: PromoUnit = { ...unit, approvalMark: mark };
+  if (unit.approval) {
+    next.approvedBy = unit.approval.by;
+    next.approvedAt = unit.approval.at;
+    if (unit.approval.ref) next.approvalRef = unit.approval.ref;
+    else delete next.approvalRef;
+  } else {
+    delete next.approvedBy;
+    delete next.approvedAt;
+    delete next.approvalRef;
+  }
+  return next;
+}
+
+function buildApproval(mark: ApprovalMark, by: string, at: string, ref?: string, note?: string): PromoApproval | undefined {
+  if (mark === 'none') return undefined;
+  return strip({
+    mode: mark === 'automatic' ? 'auto' : 'manual',
+    by,
+    at,
+    mark,
+    ...(ref ? { ref } : {}),
+    ...(note ? { note } : {}),
+  });
+}
+
 export function addDays(date: string, days: number): string {
   const ms = Date.parse(`${date}T00:00:00Z`) + days * 86400000;
   return new Date(ms).toISOString().slice(0, 10);
@@ -445,6 +497,9 @@ export interface UnitDraftInput {
   blockedBy?: string;
   target?: string;
   format?: UnitFormat;
+  approval?: ApprovalMark;
+  approvalRef?: string;
+  approvedBy?: string;
 }
 
 /** Channels whose posts need a `target` (Slack channel, email audience or list, Telegram chat). */
@@ -488,6 +543,9 @@ export function unitInput(body: Dict): UnitDraftInput {
     blockedBy: text(body.blockedBy, 'blockedBy', 300),
     target: text(body.target, 'target', TARGET_MAX),
     format: formatOf(body.format),
+    approval: approvalMarkInput(body.approval),
+    approvalRef: text(body.approvalRef, 'approvalRef', 200),
+    approvedBy: text(body.approvedBy, 'approvedBy', 200),
   };
 }
 
@@ -497,20 +555,25 @@ export interface Actor {
 
 /** A new unit: template and copy-bank units are approved and queued at once. */
 export function newUnit(id: string, input: UnitDraftInput, actor: Actor, now: string, copiedFrom?: string): PromoUnit {
-  const auto = isAutoApproved(input.origin);
-  return strip({
+  const { approval: explicitMark, approvalRef, approvedBy, ...fields } = input;
+  const mark: ApprovalMark = explicitMark ?? (isAutoApproved(fields.origin) ? 'automatic' : 'none');
+  if (approvalRef && mark === 'none') {
+    throw bad('approvalRef requires approval to be human or automatic', 'invalid_approval');
+  }
+  const approval = buildApproval(mark, approvedBy || actor.id || 'system', now, approvalRef);
+  return withApprovalFields(strip({
     id,
-    ...input,
-    status: auto ? 'approved' : 'draft',
-    ...(auto ? { approval: { mode: 'auto', by: actor.id || 'system', at: now } } : {}),
+    ...fields,
+    status: approval ? 'approved' : 'draft',
+    ...(approval ? { approval } : {}),
     ...(copiedFrom ? { copiedFrom } : {}),
-    versions: [{ n: 1, kind: 'draft', at: now, by: actor.id || 'system', body: input.body || '' }],
+    versions: [{ n: 1, kind: 'draft', at: now, by: actor.id || 'system', body: fields.body || '' }],
     version: 1,
     createdAt: now,
     updatedAt: now,
     createdBy: actor.id || 'system',
     updatedBy: actor.id || 'system',
-  } as PromoUnit);
+  } as PromoUnit));
 }
 
 const COPY_FIELDS = ['title', 'body'] as const;
@@ -576,11 +639,39 @@ export function patchUnit(
   } else if ((copyChanged || body.origin !== undefined) && (unit.status === 'approved' || unit.status === 'draft')) {
     if (isAutoApproved(next.origin)) {
       next.status = 'approved';
-      next.approval = { mode: 'auto', by: actor.id || 'system', at: now };
+      next.approval = buildApproval('automatic', actor.id || 'system', now);
     } else if (copyChanged || unit.approval?.mode === 'auto') {
       next.status = 'draft';
       delete next.approval;
     }
+  }
+  const explicitMark = approvalMarkInput(body.approval);
+  const explicitRef = body.approvalRef !== undefined ? text(body.approvalRef, 'approvalRef', 200) : undefined;
+  const explicitBy = body.approvedBy !== undefined ? text(body.approvedBy, 'approvedBy', 200) : undefined;
+  if (explicitMark !== undefined) {
+    if (explicitMark === 'none') {
+      if (explicitRef) throw bad('approvalRef requires approval to be human or automatic', 'invalid_approval');
+      delete next.approval;
+      if (next.status === 'approved') next.status = 'draft';
+    } else {
+      const ref = body.approvalRef !== undefined ? explicitRef : next.approval?.ref;
+      const by = explicitBy || actor.id || 'system';
+      const at = !copyChanged && next.approval?.at ? next.approval.at : now;
+      next.approval = buildApproval(explicitMark, by, at, ref, next.approval?.note);
+      if (next.status === 'draft' || next.status === 'rejected' || next.status === 'changes-requested') {
+        next.status = 'approved';
+        delete next.rejection;
+        delete next.changeRequest;
+        delete next.blockedBy;
+      }
+    }
+  } else if (body.approvalRef !== undefined || body.approvedBy !== undefined) {
+    if (!next.approval) throw bad('Cannot set approvalRef or approvedBy without an approval', 'invalid_approval');
+    next.approval = strip({
+      ...next.approval,
+      ...(body.approvedBy !== undefined && explicitBy ? { by: explicitBy } : {}),
+      ...(body.approvalRef !== undefined ? { ref: explicitRef } : {}),
+    });
   }
   const by = actor.id || 'system';
   next = withVersion(
@@ -710,10 +801,16 @@ export function recordSlopScore(unit: PromoUnit, body: Dict, actor: Actor, now: 
 }
 
 function touch(unit: PromoUnit, actor: Actor, now: string): PromoUnit {
-  return strip({ ...unit, version: unit.version + 1, updatedAt: now, updatedBy: actor.id || 'system' });
+  return withApprovalFields(strip({ ...unit, version: unit.version + 1, updatedAt: now, updatedBy: actor.id || 'system' }));
 }
 
-export function approveUnit(unit: PromoUnit, actor: Actor, now: string, note?: string): PromoUnit {
+export function approveUnit(
+  unit: PromoUnit,
+  actor: Actor,
+  now: string,
+  note?: string,
+  options?: { mark?: ApprovalMark; ref?: string; approvedBy?: string },
+): PromoUnit {
   if (unit.status !== 'draft' && unit.status !== 'rejected' && unit.status !== 'changes-requested') {
     throw new PromotionError(
       409,
@@ -724,10 +821,16 @@ export function approveUnit(unit: PromoUnit, actor: Actor, now: string, note?: s
   if (unit.channel === SHORTS_CHANNEL && !unit.media) {
     throw new PromotionError(409, 'video_missing', 'Attach the video before approving a short');
   }
+  const mark = options?.mark ?? 'human';
+  if (mark === 'none') throw bad('approval must be human or automatic when approving', 'invalid_approval');
   // The owner's approval is the decision that nothing holds this unit back:
   // a blocker left on it is stale from this moment. Keeping it would park the
   // unit approved-but-blocked, out of the queue and out of Typefully.
-  const next: PromoUnit = { ...unit, status: 'approved', approval: { mode: 'manual', by: actor.id, at: now, ...(note ? { note } : {}) } };
+  const next: PromoUnit = {
+    ...unit,
+    status: 'approved',
+    approval: buildApproval(mark, options?.approvedBy || actor.id, now, options?.ref, note),
+  };
   delete next.rejection;
   delete next.changeRequest;
   delete next.blockedBy;

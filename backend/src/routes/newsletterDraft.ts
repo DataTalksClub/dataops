@@ -169,7 +169,11 @@ export function draftView(set: IssueBlockSet, issue: Pick<NewsletterIssue, 'id' 
     sponsorSlots: { primary: Boolean(urls.primary), secondary: Boolean(urls.secondary) },
     problems: render.problems,
     payloadHash: render.payloadHash,
-    approval: { state: approvalState(set, render), ...(set.approval || {}) },
+    approval: {
+      state: approvalState(set, render),
+      ...(set.approval || {}),
+      approval: approvalState(set, render) === 'current' ? (set.approval?.approval || 'human') : 'none',
+    },
     testReceipt: { state: testReceiptState(set, render), ...(set.testReceipt || {}) },
     testRecipients: [...TEST_RECIPIENTS],
     lastTest: set.lastTest || null,
@@ -280,7 +284,15 @@ export async function handleNewsletterDraftRoutes(
       if (method !== 'GET') return json(405, { error: 'Method not allowed' });
       const set = await requireBlockSet(client, issue.id);
       const render = renderDraft(set, { editor: event.queryStringParameters?.mode === 'editor', slots: issue.slots });
-      return json(200, { issueId: issue.id, render, approval: { state: approvalState(set, render), ...(set.approval || {}) } });
+      return json(200, {
+        issueId: issue.id,
+        render,
+        approval: {
+          state: approvalState(set, render),
+          ...(set.approval || {}),
+          approval: approvalState(set, render) === 'current' ? (set.approval?.approval || 'human') : 'none',
+        },
+      });
     }
     if (rest === '/preview') {
       if (method !== 'POST') return json(405, { error: 'Method not allowed' });
@@ -348,7 +360,7 @@ export async function handleNewsletterDraftRoutes(
       if (!owner) return ownerOnly();
       if (rest === '/approve' || rest === '/test-send' || rest === '/schedule') await assertEventsReady(client, issue, body);
       if (rest === '/approve') {
-        const result = await approveDraft(client, issue.id, { expectedVersion: body.version, payloadHash: body.payloadHash, note: body.note }, actor);
+        const result = await approveDraft(client, issue.id, { expectedVersion: body.version, payloadHash: body.payloadHash, note: body.note, approvalRef: body.approvalRef }, actor);
         await syncStandaloneMarkdownTask(client, issue, actor.id, { draftApproved: true });
         return json(200, { issueId: issue.id, draft: view(result.set), payloadHash: result.payload.payloadHash });
       }

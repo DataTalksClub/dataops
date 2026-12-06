@@ -91,3 +91,27 @@ test("a post with no text yet says so and can only be rejected", () => {
   assert.match(body.textContent, /No text yet/);
   assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "reject", "skip", "more"]);
 });
+
+test("shows human, automatic, and unmarked approval badges with by and ref metadata", () => {
+  const human = detail(unit({
+    status: "approved",
+    approvalMark: "human",
+    approvedBy: "alexey",
+    approvalRef: "t168u",
+  }));
+  const humanBadge = human.body.querySelector("[data-approval-mark]");
+  assert.equal(humanBadge.dataset.approvalMark, "human");
+  assert.match(humanBadge.textContent, /Human-approved/);
+  assert.match(human.body.textContent, /by alexey · ref t168u/);
+
+  const auto = detail(unit({
+    status: "approved",
+    approval: { mode: "auto", by: "orin", at: "2026-12-06T12:00:00Z" },
+  }));
+  assert.equal(auto.body.querySelector("[data-approval-mark]").dataset.approvalMark, "automatic");
+  assert.match(auto.body.textContent, /Approved automatically/);
+
+  const unmarked = detail(unit({ status: "approved" }));
+  assert.equal(unmarked.body.querySelector("[data-approval-mark]").dataset.approvalMark, "none");
+  assert.match(unmarked.body.textContent, /Approval: none/);
+});

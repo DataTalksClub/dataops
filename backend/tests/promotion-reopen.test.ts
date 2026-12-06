@@ -161,4 +161,62 @@ describe('Promotion: move back to review', () => {
       method: 'PATCH', url: 'https://api.typefully.com/v2/social-sets/188312/drafts/8101', payload: { publish_at: null },
     });
   });
+
+  it('re-approves a reopened unit with an existing managed draft without sending empty platforms (422), and surfaces Typefully error bodies', async (t) => {
+    const originalKey = process.env.TYPEFULLY_API_KEY;
+    process.env.TYPEFULLY_API_KEY = 'mock-key';
+    t.after(() => {
+      if (originalKey === undefined) delete process.env.TYPEFULLY_API_KEY;
+      else process.env.TYPEFULLY_API_KEY = originalKey;
+    });
+    const requests: { method: string; url: string; payload: Record<string, unknown> }[] = [];
+    let failNextPatch = false;
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const method = init.method || 'GET';
+      const payload = init.body ? JSON.parse(String(init.body)) : {};
+      requests.push({ method, url, payload });
+      if (method === 'GET') {
+        return Response.json({
+          id: 8202,
+          status: 'draft',
+          scheduled_date: null,
+          platforms: {
+            linkedin: { enabled: true, posts: [{ text: 'Draft copy' }] },
+            x: { enabled: true, posts: [{ text: 'Draft copy' }] },
+            threads: { enabled: true, posts: [{ text: 'Draft copy' }] },
+            substack: { enabled: true, posts: [{ text: 'Draft copy' }] },
+          },
+        });
+      }
+      if (method === 'POST') return Response.json({ id: 8202, status: 'draft', scheduled_date: null });
+      if (failNextPatch) {
+        failNextPatch = false;
+        return new Response(JSON.stringify({ detail: 'platforms must not be empty' }), { status: 422 });
+      }
+      if (payload.platforms && Object.keys(payload.platforms).length === 0) {
+        return new Response(JSON.stringify({ detail: 'platforms must not be empty' }), { status: 422 });
+      }
+      return Response.json({ id: 8202, status: payload.publish_at ? 'scheduled' : 'draft', scheduled_date: payload.publish_at ?? null });
+    });
+
+    const created = await draft({ channel: 'alexey-social', plannedDate: '2090-07-12', plannedTime: '09:00' });
+    const scheduled = (await call('POST', `/units/${created.id}/approve`, { version: created.version }, undefined, openTypefully)).body.unit as PromoUnit;
+    const reopened = (await reopen(scheduled, undefined, openTypefully)).body.unit as PromoUnit;
+    assert.equal(reopened.status, 'draft');
+
+    // Simulate an unrelated Typefully 422: error body must be surfaced and unit stays unchanged.
+    failNextPatch = true;
+    const failed = await call('POST', `/units/${reopened.id}/approve`, { version: reopened.version }, undefined, openTypefully);
+    assert.equal(failed.status, 502);
+    assert.equal(failed.body.code, 'typefully_sync_failed');
+    assert.match(failed.body.error, /platforms must not be empty/);
+
+    // Retry re-approve: succeeds because empty platforms: {} is omitted.
+    const reapproved = await call('POST', `/units/${reopened.id}/approve`, { version: reopened.version }, undefined, openTypefully);
+    assert.equal(reapproved.status, 200);
+    assert.equal(reapproved.body.unit.status, 'scheduled');
+    const lastPatch = requests.at(-1)!;
+    assert.equal(lastPatch.method, 'PATCH');
+    assert.equal('platforms' in lastPatch.payload, false);
+  });
 });

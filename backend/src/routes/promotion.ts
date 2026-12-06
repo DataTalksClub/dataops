@@ -53,6 +53,7 @@ import {
   PROMO_CHANNELS,
   PromotionError,
   addComment,
+  approvalMarkInput,
   approveUnit,
   attachMedia,
   copyInput,
@@ -83,6 +84,7 @@ import {
   syncUnit,
   unitInput,
   unitOccasions,
+  withApprovalFields,
   type PromoOccasion,
   type PromoUnit,
 } from '../promotion/model';
@@ -568,8 +570,10 @@ async function saveEdit(
     }
     if (owner && approved && (copyChanged || (managed && (timingChanged || blockerChanged))) &&
         typefullySet(next.channel) && !hasExternalDraft(unit)) {
-      const approval = copyChanged ? { mode: 'manual' as const, by: actor.id, at: now } : unit.approval;
-      return json(200, { unit: await saveOutbound(client, unit, { ...next, status: 'approved', approval }, now, typefully, copyChanged, log) });
+      const approval = copyChanged
+        ? { mode: 'manual' as const, by: actor.id, at: now, mark: 'human' as const }
+        : unit.approval;
+      return json(200, { unit: await saveOutbound(client, unit, withApprovalFields({ ...next, status: 'approved', approval }), now, typefully, copyChanged, log) });
     }
     if (managed && !approved && (timingChanged || blockerChanged) &&
         typefullySet(next.channel) && !hasExternalDraft(unit) && unit.status !== 'published' && !unit.typefully?.publishedAt) {
@@ -906,10 +910,12 @@ async function route(
   if (rest === '/units' && method === 'GET') {
     const from = query.from ? requireDate(query.from, 'from') : '';
     const to = query.to ? requireDate(query.to, 'to') : '';
+    const approval = query.approval ? approvalMarkInput(query.approval) : '';
     const units = (await loadPromotion(client)).units
       .filter((unit) => !query.occasion || unitOccasions(unit).includes(query.occasion))
       .filter((unit) => !query.status || unit.status === query.status)
       .filter((unit) => !query.channel || unit.channel === query.channel)
+      .filter((unit) => !approval || unit.approvalMark === approval)
       .filter((unit) => (!from || unit.plannedDate >= from) && (!to || unit.plannedDate <= to))
       .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.id.localeCompare(b.id));
     return json(200, { units });
@@ -1138,9 +1144,12 @@ async function route(
       }
       const unit = await requireUnit(client, id, payload.version ?? '');
       const note = typeof payload.note === 'string' && payload.note.trim() ? payload.note.trim().slice(0, 1000) : undefined;
+      const approvalMark = payload.approval !== undefined ? approvalMarkInput(payload.approval) : undefined;
+      const approvalRef = typeof payload.approvalRef === 'string' && payload.approvalRef.trim() ? payload.approvalRef.trim().slice(0, 200) : undefined;
+      const approvedBy = typeof payload.approvedBy === 'string' && payload.approvedBy.trim() ? payload.approvedBy.trim().slice(0, 200) : undefined;
       const commentId = randomUUID();
       const next = action === '/approve'
-        ? approveUnit(unit, actor, now, note)
+        ? approveUnit(unit, actor, now, note, { mark: approvalMark, ref: approvalRef, approvedBy })
         : action === '/reject'
           ? rejectUnit(unit, actor, now, note, commentId)
           : action === '/reopen'

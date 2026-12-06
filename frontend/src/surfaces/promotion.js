@@ -44,7 +44,7 @@ import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } 
 import { createVideoDetail, isShortVideo } from "./promotion-video.js";
 import { attachSwipe, isPhone, trackKeyboard } from "./promotion-mobile.js";
 import {
-  NO_CAMPAIGN, allGroups, campaignOf, campaignOptions, dayDiff, excerpt, goingOutThisWeek, leadText, planUnits, plural, queueGroups,
+  NO_CAMPAIGN, allGroups, approvalBadgeInfo, campaignOf, campaignOptions, dayDiff, excerpt, goingOutThisWeek, leadText, planUnits, plural, queueGroups,
   reviewItems, unitStatus,
 } from "./promotion-queue.js";
 
@@ -75,6 +75,7 @@ export function createPromotionSurface(context) {
   let inflight = null;
   let current = "";
   let campaign = "";
+  let approvalFilter = "";
   let view = "detail";
   // The list: "needs-you" (the review queue only) or "all"; saved on the profile.
   let listView = "needs-you";
@@ -495,6 +496,32 @@ export function createPromotionSurface(context) {
     return wrap;
   }
 
+  function approvalSelect() {
+    const select = el(documentRef, "select", "dk-select promo-queue__approvalfilter");
+    select.setAttribute("aria-label", "Filter by approval");
+    select.dataset.filter = "approval";
+    for (const [value, label] of [
+      ["", "All approvals"],
+      ["human", "Human-approved"],
+      ["automatic", "Automatic"],
+      ["none", "Approval: none"],
+    ]) {
+      const opt = el(documentRef, "option", "", label);
+      opt.value = value;
+      if (value === approvalFilter) opt.selected = true;
+      select.append(opt);
+    }
+    select.addEventListener("change", () => {
+      approvalFilter = select.value;
+      if (approvalFilter && !queueGroups(plan, { campaign, approval: approvalFilter, hidden, pinned }).items.length) {
+        listView = "all";
+      }
+      current = "";
+      paint({ top: true });
+    });
+    return select;
+  }
+
   function header(count) {
     const head = el(documentRef, "header", "dk-page-header promo-queue__header");
     const main = el(documentRef, "div", "dk-page-header__main");
@@ -504,6 +531,7 @@ export function createPromotionSurface(context) {
     sub.append(
       el(documentRef, "span", "", `${count ? `${count} to review` : "Nothing to review"} · ${week} going out this week`),
       campaignFilter(),
+      approvalSelect(),
     );
     main.append(sub);
     head.append(main);
@@ -572,6 +600,16 @@ export function createPromotionSurface(context) {
       meta.append(lateNode);
     }
     if (showCamp) meta.append(el(documentRef, "span", "promo-queue__camp", camp ? camp.title : "No campaign"));
+    const badgeInfo = approvalBadgeInfo(unit);
+    if (badgeInfo.mark !== "none" || ["approved", "scheduled", "published"].includes(unit.status)) {
+      const badgeClass = badgeInfo.tone === "neutral" ? "dk-badge" : `dk-badge dk-badge--${badgeInfo.tone}`;
+      const badge = el(documentRef, "span", `${badgeClass} promo-queue__approvalbadge`, badgeInfo.shortLabel);
+      badge.dataset.approvalMark = badgeInfo.mark;
+      const who = unit.approvedBy || unit.approval?.by;
+      const ref = unit.approvalRef || unit.approval?.ref;
+      badge.title = [badgeInfo.label, who ? `by ${who}` : "", ref ? `ref ${ref}` : ""].filter(Boolean).join(" · ");
+      meta.append(badge);
+    }
     link.append(name, meta);
     row.append(link);
     return row;
@@ -621,7 +659,7 @@ export function createPromotionSurface(context) {
     const pane = el(documentRef, "section", "dk-split__list promo-queue__list");
     pane.setAttribute("aria-label", "Content");
     const head = el(documentRef, "header", "dk-split__head promo-queue__listhead");
-    const all = allGroups(plan, { campaign, hidden });
+    const all = allGroups(plan, { campaign, approval: approvalFilter, hidden });
     const shown = shownView(total);
     const everything = all.groups.reduce((sum, day) => sum + day.items.length, 0) + all.published.length;
     // dakit segmented control as a radiogroup (docs/segmented.md).
@@ -770,8 +808,8 @@ export function createPromotionSurface(context) {
       content.replaceChildren(el(documentRef, "p", "dk-loading", "Loading the content queue…"));
       return;
     }
-    const { groups, items, headed } = queueGroups(plan, { campaign, hidden, pinned });
-    const rows = [...items, ...allGroups(plan, { campaign, hidden }).groups.flatMap((day) => day.items)];
+    const { groups, items, headed } = queueGroups(plan, { campaign, approval: approvalFilter, hidden, pinned });
+    const rows = [...items, ...allGroups(plan, { campaign, approval: approvalFilter, hidden }).groups.flatMap((day) => day.items)];
     let found = null;
     if (current && !hidden.has(current)) {
       found = rows.find(({ siblings }) => siblings.some((item) => item.id === current));
@@ -908,6 +946,7 @@ export function createPromotionSurface(context) {
     current = route.params.get("post") || "";
     const linked = Boolean(current);
     campaign = route.params.get("campaign") || "";
+    approvalFilter = route.params.get("approval") || "";
     // A phone opens on the list, or straight on the linked post.
     view = linked ? "detail" : "list";
     resetForms();

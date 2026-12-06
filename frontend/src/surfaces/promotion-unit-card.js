@@ -73,6 +73,7 @@ import { KIND_PLATFORM, PLATFORM_KIND, PLATFORM_LABEL, TYPEFULLY_PLATFORMS, ownP
 import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-comments.js";
 import { destinationParts, siblingLogo } from "./promotion-siblings.js";
 import { createMoreMenu } from "./promotion-mobile.js";
+import { approvalBadgeInfo } from "./promotion-queue.js";
 
 export function el(documentRef, tag, className, text = "") {
   const node = documentRef.createElement(tag);
@@ -201,9 +202,22 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
   what.title = what.textContent;
   body.append(what);
   const state = needsReview(unit) ? null : stateText(unit);
-  if (state) {
+  const badgeInfo = approvalBadgeInfo(unit);
+  if (state || badgeInfo.mark !== "none" || ["approved", "scheduled", "published"].includes(unit.status)) {
     const line = el(documentRef, "p", "promo-desk__state");
-    line.append(el(documentRef, "span", `dk-dot dk-dot--${state[0]}`), state[1]);
+    if (state) line.append(el(documentRef, "span", `dk-dot dk-dot--${state[0]}`), state[1]);
+    if (badgeInfo.mark !== "none" || ["approved", "scheduled", "published"].includes(unit.status)) {
+      const approvalWrap = el(documentRef, "span", "promo-desk__approval");
+      const badgeClass = badgeInfo.tone === "neutral" ? "dk-badge" : `dk-badge dk-badge--${badgeInfo.tone}`;
+      const badge = el(documentRef, "span", badgeClass, badgeInfo.label);
+      badge.dataset.approvalMark = badgeInfo.mark;
+      approvalWrap.append(badge);
+      const who = unit.approvedBy || unit.approval?.by;
+      const ref = unit.approvalRef || unit.approval?.ref;
+      const details = [who ? `by ${who}` : "", ref ? `ref ${ref}` : ""].filter(Boolean).join(" · ");
+      if (details) approvalWrap.append(el(documentRef, "span", "dk-mono promo-desk__approvalmeta", details));
+      line.append(approvalWrap);
+    }
     if (owner && unit.blockedBy) {
       const clear = el(documentRef, "button", "dk-button dk-button--sm dk-button--secondary", "Clear blocker");
       clear.type = "button";

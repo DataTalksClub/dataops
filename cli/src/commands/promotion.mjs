@@ -26,7 +26,7 @@ Usage
   dataops promotion plan [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--json]
   dataops promotion gaps [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--json]
   dataops promotion queue [--json]
-  dataops promotion units [--occasion KEY] [--status ST] [--channel CH] [--from D] [--to D] [--json]
+  dataops promotion units [--occasion KEY] [--status ST] [--channel CH] [--approval human|automatic|none] [--from D] [--to D] [--json]
   dataops promotion channels [--json]
   dataops promotion show <unit-id> [--json]
       The unit, its comments and its copy versions (newest last).
@@ -42,10 +42,11 @@ Usage
   dataops promotion create --occasion KEY --channel CH --title TITLE --date YYYY-MM-DD [--time HH:MM]
       [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
       [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Event page"] [--target "#course-mediagen"]
-      [--format post|article|thread|email|message|video] [--platforms linkedin,x,threads,substack] [--json]
+      [--format post|article|thread|email|message|video] [--platforms linkedin,x,threads,substack]
+      [--approval human|automatic|none] [--approval-ref REF] [--json]
   dataops promotion update <unit-id> [--channel CH] [--title T] [--body TEXT | --body-file PATH] [--date D] [--time HH:MM]
       [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--target TEXT] [--format F]
-      [--platforms P,P] [--version N] [--json]
+      [--platforms P,P] [--approval human|automatic|none] [--approval-ref REF] [--version N] [--json]
       --covers replaces the additional occasions. Pass --covers= to clear them.
       --target says where a Slack, email, newsletter or Telegram post goes: "#course-mediagen", "AISHL members".
       Without one the plan shows a target-missing gap. Pass --target= to clear it.
@@ -55,7 +56,7 @@ Usage
       The body is the shared text every platform gets; a platform with its own text gets a section under a heading
       line ("X", "X thread 2", "Threads", "Substack") and the shared text then sits under "LinkedIn".
   dataops promotion delete <unit-id> [--version N] [--json]
-  dataops promotion approve <unit-id> [--note TEXT] [--json]      (owner, signed in personally)
+  dataops promotion approve <unit-id> [--note TEXT] [--approval human|automatic] [--approval-ref REF] [--json]      (owner, signed in personally)
   dataops promotion reject <unit-id> [--note TEXT] [--json]       (owner, signed in personally)
   dataops promotion request-changes <unit-id> --body TEXT [--json] (owner, signed in personally)
       Sends the unit back for new copy: status changes-requested, approval withdrawn.
@@ -140,6 +141,24 @@ function readJson(path) {
   }
 }
 
+const APPROVAL_MARKS = new Set(["human", "automatic", "none"]);
+
+function approvalArg(args) {
+  const value = optionalString(args, "approval");
+  if (value === undefined) return undefined;
+  if (!APPROVAL_MARKS.has(value)) {
+    throw new UsageError("--approval must be one of: human, automatic, none.");
+  }
+  return value;
+}
+
+function unitApprovalMark(unit) {
+  if (unit?.approvalMark && APPROVAL_MARKS.has(unit.approvalMark)) return unit.approvalMark;
+  if (unit?.approval?.mark && APPROVAL_MARKS.has(unit.approval.mark)) return unit.approval.mark;
+  if (unit?.approval?.mode === "auto") return "automatic";
+  return "none";
+}
+
 function versionArg(args) {
   if (args.version === undefined) return undefined;
   const version = Number(args.version);
@@ -170,6 +189,10 @@ function unitFields(args) {
   const origin = optionalString(args, "origin");
   const ref = optionalString(args, "ref");
   if (origin !== undefined || ref !== undefined) body.origin = { type: origin || "custom", ...(ref ? { ref } : {}) };
+  const approval = approvalArg(args);
+  if (approval !== undefined) body.approval = approval;
+  const approvalRef = optionalString(args, "approvalRef");
+  if (approvalRef !== undefined) body.approvalRef = approvalRef;
   return body;
 }
 
@@ -183,6 +206,10 @@ function unitLine(unit) {
     ["title", unit.title],
     ["planned", `${unit.plannedDate}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`],
     ["status", unit.status],
+    ["approval", unitApprovalMark(unit)],
+    ["approved by", unit.approvedBy || unit.approval?.by],
+    ["approved at", unit.approvedAt || unit.approval?.at],
+    ["approval ref", unit.approvalRef || unit.approval?.ref],
     ["origin", `${unit.origin?.type || "custom"}${unit.origin?.ref ? ` ${unit.origin.ref}` : ""}`],
     ["target", unit.target],
     ["format", unit.format],
@@ -206,6 +233,7 @@ const unitColumns = [
   ["CHANNEL", (u) => u.channel],
   ["TARGET", (u) => u.target || ""],
   ["STATUS", (u) => u.status],
+  ["APPROVAL", (u) => unitApprovalMark(u)],
   ["ORIGIN", (u) => u.origin?.type],
   ["OCCASION", (u) => u.occasionKey],
   ["TITLE", (u) => u.title],
@@ -255,6 +283,8 @@ export async function units(args, io) {
     const value = optionalString(args, name);
     if (value !== undefined) query[name] = value;
   }
+  const approval = approvalArg(args);
+  if (approval !== undefined) query.approval = approval;
   const result = await apiFor(args).get("/api/promotion/units", { query });
   if (!args.json) table(io, result.units || [], unitColumns, "No units match.");
   return result;
@@ -462,9 +492,13 @@ function decide(action) {
   return async (args, io) => {
     const id = positional(args, 0, `dataops promotion ${action} <unit-id> [--note TEXT]`);
     const api = apiFor(args);
+    const approval = action === "approve" ? approvalArg(args) : undefined;
+    const approvalRef = action === "approve" ? optionalString(args, "approvalRef") : undefined;
     const result = await api.post(`/api/promotion/units/${enc(id)}/${action}`, {
       version: await currentVersion(api, id, args),
       ...(optionalString(args, "note") ? { note: optionalString(args, "note") } : {}),
+      ...(approval !== undefined ? { approval } : {}),
+      ...(approvalRef !== undefined ? { approvalRef } : {}),
     });
     if (!args.json) fields(io, unitLine(result.unit));
     return result;

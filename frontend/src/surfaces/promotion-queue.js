@@ -72,8 +72,25 @@ const bySchedule = (a, b) => whenKey(a).localeCompare(whenKey(b)) || String(a.un
  * time, so a group stays in place while its posts are approved one by one
  * and auto-advance never skips the group that came next.
  */
-export function queueGroups(plan, { campaign = "", hidden, pinned = null } = {}) {
-  const items = bundleSiblings(reviewItems(plan, { hidden }).filter(inCampaign(campaign)).sort(bySchedule));
+export function approvalMark(unit) {
+  if (unit?.approvalMark === "human" || unit?.approval?.mark === "human") return "human";
+  if (unit?.approvalMark === "automatic" || unit?.approval?.mark === "automatic" || unit?.approval?.mode === "auto") return "automatic";
+  return "none";
+}
+
+export function approvalBadgeInfo(unit) {
+  const mark = approvalMark(unit);
+  if (mark === "human") return { mark, tone: "success", label: "Human-approved", shortLabel: "Human" };
+  if (mark === "automatic") return { mark, tone: "warning", label: "Approved automatically", shortLabel: "Auto" };
+  return { mark, tone: "neutral", label: "Approval: none", shortLabel: "Unmarked" };
+}
+
+const inApproval = (approval) => ({ unit }) => !approval || approvalMark(unit) === approval;
+
+export function queueGroups(plan, { campaign = "", approval = "", hidden, pinned = null } = {}) {
+  const items = bundleSiblings(
+    reviewItems(plan, { hidden }).filter(inCampaign(campaign)).filter(inApproval(approval)).sort(bySchedule),
+  );
   const byKey = new Map();
   for (const item of items) {
     const camp = campaignOf(item.occasion);
@@ -104,13 +121,14 @@ const RECENT_DAYS = 7;
  * Unpublished posts whose day has passed go to the top of Today. Rejected
  * posts and internal notes (channel "other") are left out.
  */
-export function allGroups(plan, { campaign = "", hidden = new Set() } = {}) {
+export function allGroups(plan, { campaign = "", approval = "", hidden = new Set() } = {}) {
   const today = plan?.window?.today || new Date().toISOString().slice(0, 10);
   const tomorrow = addDays(today, 1);
   const since = addDays(today, -RECENT_DAYS);
   const live = planUnits(plan)
     .filter(({ unit }) => unit.channel !== "other" && unit.status !== "rejected" && !hidden.has(unit.id))
-    .filter(inCampaign(campaign));
+    .filter(inCampaign(campaign))
+    .filter(inApproval(approval));
   // Siblings bundle within the queue and within the rest, never across: a row has one status.
   const rest = [
     ...bundleSiblings(live.filter(({ unit }) => needsReview(unit)).sort(byWhen)),

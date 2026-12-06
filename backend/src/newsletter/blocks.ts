@@ -223,6 +223,8 @@ export interface DraftApproval {
   approvedAt: string;
   approvedBy: string;
   approvedByName: string | null;
+  approval?: 'human' | 'automatic' | 'none';
+  approvalRef?: string;
   note?: string;
 }
 

@@ -328,10 +328,32 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-desk__state {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--dk-space-2);
   margin: 0;
   padding-left: var(--promo-rail);
   color: var(--dk-text-muted);
+}
+
+.promo-desk__approval {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--dk-space-2);
+}
+
+.promo-desk__approvalmeta {
+  font-size: var(--dk-text-xs);
+  color: var(--dk-text-muted);
+}
+
+.promo-queue__approvalfilter {
+  width: auto;
+  max-width: 100%;
+}
+
+.promo-queue__approvalbadge {
+  flex: none;
 }
 
 .promo-desk__schedule {

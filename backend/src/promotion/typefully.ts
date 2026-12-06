@@ -118,6 +118,15 @@ interface DraftListResponse {
   next?: string | null;
 }
 
+async function typefullyErrorDetail(result: Response): Promise<string> {
+  try {
+    const raw = (await result.text()).replace(/\s+/g, ' ').trim();
+    return raw ? raw.slice(0, 500) : '';
+  } catch {
+    return '';
+  }
+}
+
 export async function openTypefully() {
   const token = await apiKey();
   async function requestJson<T>(method: string, url: string, payload?: object): Promise<T> {
@@ -130,7 +139,8 @@ export async function openTypefully() {
         signal: AbortSignal.timeout(8_000),
       });
       if (!result.ok) {
-        throw new PromotionError(502, 'typefully_sync_failed', `Typefully ${method} failed (HTTP ${result.status})`);
+        const detail = await typefullyErrorDetail(result);
+        throw new PromotionError(502, 'typefully_sync_failed', `Typefully ${method} failed (HTTP ${result.status})${detail ? `: ${detail}` : ''}`);
       }
       return await result.json() as T;
     } catch (error) {
@@ -151,7 +161,8 @@ export async function openTypefully() {
       });
       if (method === 'DELETE' && (result.ok || result.status === 404)) return null;
       if (!result.ok) {
-        throw new PromotionError(502, 'typefully_sync_failed', `Typefully ${method} failed (HTTP ${result.status})`);
+        const detail = await typefullyErrorDetail(result);
+        throw new PromotionError(502, 'typefully_sync_failed', `Typefully ${method} failed (HTTP ${result.status})${detail ? `: ${detail}` : ''}`);
       }
       const draft = await result.json() as DraftResponse;
       if (!Number.isSafeInteger(draft?.id) || draft.id < 1 || (id && String(draft.id) !== id)) {
@@ -169,18 +180,21 @@ export async function openTypefully() {
    * Typefully already holds with the same words), plus `enabled: false` for
    * the platforms an owner took off this post (`removed`). Platforms neither
    * names are left alone: Typefully updates only the platforms a PATCH names.
+   * When nothing changed on any platform, omit `platforms` so Typefully does
+   * not reject an empty `platforms: {}` object with HTTP 422.
    */
   function copyPayload(unit: PromoUnit, removed: string[] = [], skip: string[] = []) {
     const posts = Object.fromEntries(Object.entries(unitPosts(unit)).filter(([platform]) => !skip.includes(platform)));
+    const platforms = {
+      ...Object.fromEntries(removed.map((platform) => [platform, { enabled: false }])),
+      ...Object.fromEntries(Object.entries(posts).map(([platform, list]) => [platform, {
+        enabled: true, posts: list.map((text) => ({ text })),
+      }])),
+    };
     return {
       payload: {
         draft_title: unit.title,
-        platforms: {
-          ...Object.fromEntries(removed.map((platform) => [platform, { enabled: false }])),
-          ...Object.fromEntries(Object.entries(posts).map(([platform, list]) => [platform, {
-            enabled: true, posts: list.map((text) => ({ text })),
-          }])),
-        },
+        ...(Object.keys(platforms).length ? { platforms } : {}),
       },
       copyHashes: platformHashes(posts),
     };
@@ -217,7 +231,8 @@ export async function openTypefully() {
         });
         if (result.status === 404) return null;
         if (!result.ok) {
-          throw new PromotionError(502, 'typefully_sync_failed', `Typefully GET failed (HTTP ${result.status})`);
+          const detail = await typefullyErrorDetail(result);
+          throw new PromotionError(502, 'typefully_sync_failed', `Typefully GET failed (HTTP ${result.status})${detail ? `: ${detail}` : ''}`);
         }
         return await result.json() as TypefullyDraftRecord;
       } catch (error) {

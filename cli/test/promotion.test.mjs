@@ -479,3 +479,44 @@ test("promotion feedback follows the cursor and prints JSONL", async () => {
   await assert.rejects(() => promotion.feedback({ _: [], limit: "0" }, io), /--limit must be a positive integer/);
   assert.match(promotion.help, /dataops promotion feedback \[--since DATE\]/);
 });
+
+test("promotion create, update, units filter, and show support approval marks", async () => {
+  const marked = unit({
+    id: "f1530960",
+    status: "approved",
+    approval: { mode: "manual", by: "alexey", at: "2026-12-06T12:00:00Z", mark: "human", ref: "t168u" },
+    approvalMark: "human",
+    approvedBy: "alexey",
+    approvedAt: "2026-12-06T12:00:00Z",
+    approvalRef: "t168u",
+  });
+  const calls = fakePortal({
+    "POST /api/promotion/units": ({ body }) => ({ unit: { ...marked, ...body, approvalMark: body.approval || "none" } }),
+    "GET /api/promotion/units/f1530960": { unit: marked },
+    "PATCH /api/promotion/units/f1530960": ({ body }) => ({ unit: { ...marked, ...body, version: 2 } }),
+    "GET /api/promotion/units": { units: [marked] },
+  });
+
+  await promotion.create({
+    _: [], occasion: "card:c-1", channel: "alexey-x", title: "Post", date: "2026-12-10",
+    approval: "human", approvalRef: "t168u", json: true,
+  }, io);
+  assert.equal(calls[0].body.approval, "human");
+  assert.equal(calls[0].body.approvalRef, "t168u");
+
+  await promotion.update({ _: ["f1530960"], approval: "automatic", approvalRef: "t3447u", json: true }, io);
+  assert.equal(calls[2].body.approval, "automatic");
+  assert.equal(calls[2].body.approvalRef, "t3447u");
+
+  await promotion.units({ _: [], approval: "human", json: true }, io);
+  assert.equal(calls[3].query.approval, "human");
+
+  const shown = [];
+  await promotion.show({ _: ["f1530960"] }, { print: (line) => shown.push(line) });
+  const text = shown.join("\n");
+  assert.match(text, /approval:\s+human/);
+  assert.match(text, /approved by:\s+alexey/);
+  assert.match(text, /approval ref:\s+t168u/);
+
+  await assert.rejects(() => promotion.units({ _: [], approval: "bad" }, io), /--approval must be one of/);
+});

@@ -145,7 +145,7 @@ export function testReceiptState(set: IssueBlockSet, render: Pick<DraftRender, '
 export async function approveDraft(
   client: DynamoDBDocumentClient,
   issueId: string,
-  input: { expectedVersion: unknown; payloadHash: unknown; note?: unknown },
+  input: { expectedVersion: unknown; payloadHash: unknown; note?: unknown; approvalRef?: unknown },
   actor: BlockActor,
 ): Promise<{ set: IssueBlockSet; payload: FrozenPayload }> {
   let set = await requireBlockSet(client, issueId);
@@ -176,6 +176,7 @@ export async function approveDraft(
     );
   }
   const note = typeof input.note === 'string' ? input.note.trim().slice(0, 500) : '';
+  const approvalRef = typeof input.approvalRef === 'string' ? input.approvalRef.trim().slice(0, 200) : '';
   const now = new Date().toISOString();
   const payload: FrozenPayload = {
     issueId,
@@ -198,6 +199,8 @@ export async function approveDraft(
       approvedAt: now,
       approvedBy: actor.id,
       approvedByName: actor.name,
+      approval: 'human',
+      ...(approvalRef ? { approvalRef } : {}),
       ...(note ? { note } : {}),
     },
     testReceipt: null,

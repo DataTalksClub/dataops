@@ -8,7 +8,7 @@ import { DeleteCommand, PutCommand, QueryCommand, UpdateCommand, type DynamoDBDo
 import { TABLE_MARKETING } from '../db/tableNames';
 import { transactWrite } from '../db/transactWrite';
 import type { PromoFeedback } from './feedback';
-import { PromotionError, unitVersions, type PromoOccasion, type PromoPlaybook, type PromoTypefully, type PromoUnit } from './model';
+import { PromotionError, unitVersions, withApprovalFields, type PromoOccasion, type PromoPlaybook, type PromoTypefully, type PromoUnit } from './model';
 import type { TypefullyIgnored } from './typefullyMatch';
 
 const PK = 'PROMO';
@@ -33,7 +33,7 @@ function clean<T>(item: Record<string, unknown>): T {
 /** A unit as the API serves it: always with its copy history. */
 function cleanUnit(item: Record<string, unknown>): PromoUnit {
   const unit = clean<PromoUnit>(item);
-  return { ...unit, versions: unitVersions(unit) };
+  return withApprovalFields({ ...unit, versions: unitVersions(unit) });
 }
 
 export async function loadPromotion(client: DynamoDBDocumentClient): Promise<PromotionRecords> {
