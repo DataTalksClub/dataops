@@ -90,6 +90,7 @@ export function createPromotionSurface(context) {
   const ui = {
     platform: {}, version: {}, diff: {}, sibling: {}, collapsed: true, editing: null, draft: null,
     requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false, more: false,
+    correctionForm: null,
   };
   const windowRef = documentRef.defaultView || globalThis;
 
@@ -202,6 +203,7 @@ export function createPromotionSurface(context) {
     ui.requestText = "";
     ui.quotes = [];
     ui.more = false;
+    ui.correctionForm = null;
   };
 
   /** Every unit of the row this unit belongs to (its siblings), `unit` itself in its place. */
@@ -329,6 +331,30 @@ export function createPromotionSurface(context) {
     clearBlocker: (unit) => now(unit, {
       verb: "clear the blocker on",
       run: () => api(unitPath(unit), { method: "PATCH", body: JSON.stringify({ version: unit.version, blockedBy: null }) }),
+    }),
+    saveCorrection: (unit, { correctionId, rejectedCopy, comment, approvedCopy }) => now(unit, {
+      verb: correctionId ? "update correction on" : "add correction to",
+      run: () => {
+        const payload = {
+          version: unit.version,
+          rejectedCopy,
+          comment,
+          ...(approvedCopy !== undefined ? { approvedCopy } : {}),
+        };
+        if (correctionId) {
+          return api(unitPath(unit, `/corrections/${encodeURIComponent(correctionId)}`), {
+            method: "PATCH",
+            body: JSON.stringify(payload),
+          });
+        }
+        return post(unitPath(unit, "/corrections"), payload);
+      },
+    }),
+    deleteCorrection: (unit, correctionId) => now(unit, {
+      verb: "delete correction from",
+      run: () => api(unitPath(unit, `/corrections/${encodeURIComponent(correctionId)}?version=${encodeURIComponent(String(unit.version))}`), {
+        method: "DELETE",
+      }),
     }),
     skip: () => {
       // Skip: leave this post as it is and move on to the next one in the queue.
@@ -873,7 +899,7 @@ export function createPromotionSurface(context) {
       if (ui.more) {
         ui.more = false;
         paint();
-      } else if (ui.editing || ui.requesting) {
+      } else if (ui.editing || ui.requesting || ui.correctionForm) {
         resetForms();
         paint();
       }

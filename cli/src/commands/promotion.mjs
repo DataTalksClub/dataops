@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { UsageError } from "../errors.mjs";
@@ -71,6 +71,13 @@ Usage
       then add --note as a comment reply.
   dataops promotion comment <unit-id> --body TEXT [--json]
   dataops promotion comments [--occasion KEY] [--unit ID] [--json]
+  dataops promotion corrections [unit-id] [--occasion KEY] [--channel CH] [--approval human|automatic|none] [--json]
+      Per-post copy-bank correction notes (rejected copy, Alexey's comment, final approved version).
+  dataops promotion correction-add <unit-id> (--rejected TEXT | --rejected-file PATH) --comment TEXT [--approved TEXT | --approved-file PATH] [--version N] [--json]
+  dataops promotion correction-edit <unit-id> <correction-id> [--rejected TEXT | --rejected-file PATH] [--comment TEXT] [--approved TEXT | --approved-file PATH] [--version N] [--json]
+  dataops promotion correction-delete <unit-id> <correction-id> [--version N] [--json]
+  dataops promotion copy-bank-sync --dir PATH [--unit ID] [--channel CH] [--approval human|automatic|none] [--dry-run] [--json]
+      Sync DataOps correction notes into copy-bank Markdown files (updates matching files' "Corrections / Rejected versions" section and writes corrections.md).
   dataops promotion feedback [--since DATE] [--until DATE] [--kind K,K] [--channel CH,CH] [--by ID] [--limit N] [--jsonl | --json]
       The permanent feedback log, oldest first: every change request (with its inline quotes), comment, rejection,
       approval, owner edit, rewrite, restore and reopen, each with the copy it was about and the post's channel,
@@ -317,6 +324,18 @@ export async function show(args, io) {
         ["COMMENT", (c) => c.body],
       ]);
     }
+    const correctionsList = result.unit?.corrections || [];
+    if (correctionsList.length) {
+      io.print("");
+      io.print(`Corrections (${correctionsList.length}):`);
+      for (const item of correctionsList) {
+        io.print(`- [${item.id}] (${item.updatedAt} by ${item.updatedBy})`);
+        io.print(`  Comment: ${item.comment}`);
+        io.print(`  Rejected copy: ${item.rejectedCopy}`);
+        const approved = item.approvedCopy || result.unit?.body || "";
+        if (approved) io.print(`  Approved copy: ${approved}${item.approvedCopy ? "" : " (current copy)"}`);
+      }
+    }
     const versions = result.unit?.versions || [];
     if (versions.length) {
       io.print("");
@@ -418,6 +437,279 @@ export async function comments(args, io) {
     ], "No comments.");
   }
   return result;
+}
+
+function readTextFlag(args, textFlag, fileFlag) {
+  const inline = optionalString(args, textFlag);
+  const file = optionalString(args, fileFlag);
+  if (inline !== undefined && file !== undefined) {
+    throw new UsageError(`Use --${textFlag} or --${fileFlag.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}, not both.`);
+  }
+  if (inline !== undefined) return inline;
+  if (file !== undefined) return readText(file);
+  return undefined;
+}
+
+export async function corrections(args, io) {
+  const query = {};
+  const unitId = args._[0] ? String(args._[0]) : optionalString(args, "unit");
+  if (unitId !== undefined) query.unitId = unitId;
+  const occasion = optionalString(args, "occasion");
+  const channel = optionalString(args, "channel");
+  if (occasion !== undefined) query.occasion = occasion;
+  if (channel !== undefined) query.channel = channel;
+  const approval = approvalArg(args);
+  if (approval !== undefined) query.approval = approval;
+  const result = await apiFor(args).get("/api/promotion/corrections", { query });
+  if (!args.json) {
+    const items = result.corrections || [];
+    if (!items.length) {
+      io.print("No corrections.");
+    } else {
+      table(io, items, [
+        ["ID", (item) => item.correction.id.slice(0, 8)],
+        ["UNIT", (item) => item.unitId.slice(0, 8)],
+        ["CHANNEL", (item) => item.channel],
+        ["TITLE", (item) => item.unitTitle],
+        ["COMMENT", (item) => item.correction.comment],
+      ]);
+    }
+  }
+  return result;
+}
+
+export async function correctionAdd(args, io) {
+  const id = positional(args, 0, "dataops promotion correction-add <unit-id> --rejected TEXT --comment TEXT [--approved TEXT]");
+  const rejectedCopy = readTextFlag(args, "rejected", "rejectedFile");
+  if (!rejectedCopy) throw new UsageError("--rejected TEXT (or --rejected-file PATH) is required.");
+  const comment = optionalString(args, "comment");
+  if (!comment) throw new UsageError("--comment TEXT is required.");
+  const approvedCopy = readTextFlag(args, "approved", "approvedFile");
+  const version = versionArg(args);
+  const result = await apiFor(args).post(`/api/promotion/units/${enc(id)}/corrections`, {
+    rejectedCopy,
+    comment,
+    ...(approvedCopy !== undefined ? { approvedCopy } : {}),
+    ...(version !== undefined ? { version } : {}),
+  });
+  if (!args.json) {
+    io.print(`Added correction ${result.correction.id} to ${result.unit.id}.`);
+  }
+  return result;
+}
+
+export async function correctionEdit(args, io) {
+  const usage = "dataops promotion correction-edit <unit-id> <correction-id> [--rejected TEXT] [--comment TEXT] [--approved TEXT]";
+  const unitId = positional(args, 0, usage);
+  const correctionId = positional(args, 1, usage);
+  const rejectedCopy = readTextFlag(args, "rejected", "rejectedFile");
+  const comment = optionalString(args, "comment");
+  const approvedCopy = readTextFlag(args, "approved", "approvedFile");
+  if (rejectedCopy === undefined && comment === undefined && approvedCopy === undefined) {
+    throw new UsageError("Pass at least one of --rejected, --comment, or --approved.");
+  }
+  const version = versionArg(args);
+  const result = await apiFor(args).patch(`/api/promotion/units/${enc(unitId)}/corrections/${enc(correctionId)}`, {
+    ...(rejectedCopy !== undefined ? { rejectedCopy } : {}),
+    ...(comment !== undefined ? { comment } : {}),
+    ...(approvedCopy !== undefined ? { approvedCopy } : {}),
+    ...(version !== undefined ? { version } : {}),
+  });
+  if (!args.json) {
+    io.print(`Updated correction ${result.correction.id} on ${result.unit.id}.`);
+  }
+  return result;
+}
+
+export async function correctionDelete(args, io) {
+  const usage = "dataops promotion correction-delete <unit-id> <correction-id>";
+  const unitId = positional(args, 0, usage);
+  const correctionId = positional(args, 1, usage);
+  const version = versionArg(args);
+  const query = version !== undefined ? { version: String(version) } : undefined;
+  const result = await apiFor(args).delete(`/api/promotion/units/${enc(unitId)}/corrections/${enc(correctionId)}`, { query });
+  if (!args.json) {
+    io.print(`Deleted correction ${result.deleted} from ${result.unit.id}.`);
+  }
+  return result;
+}
+
+function blockquote(text) {
+  return String(text || "")
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => (line.length ? `> ${line}` : ">"))
+    .join("\n");
+}
+
+function formatCorrectionsBlock(entries) {
+  const lines = [
+    "## Corrections / Rejected versions",
+    "",
+    "<!-- dataops-corrections:start -->",
+  ];
+  for (const entry of entries) {
+    const c = entry.correction;
+    const date = (c.updatedAt || c.createdAt || "").slice(0, 10);
+    const approved = c.approvedCopy || entry.unitBody || "";
+    lines.push(
+      "",
+      `### Correction ${c.id.slice(0, 8)}${date ? ` (${date})` : ""}`,
+      "",
+      `**What Alexey didn't like:** ${c.comment}`,
+      "",
+      "**Rejected / earlier copy:**",
+      "",
+      blockquote(c.rejectedCopy),
+    );
+    if (approved) {
+      lines.push(
+        "",
+        "**Final approved version:**",
+        "",
+        blockquote(approved),
+      );
+    }
+  }
+  lines.push("", "<!-- dataops-corrections:end -->");
+  return lines.join("\n");
+}
+
+function upsertCorrectionsSection(markdown, block) {
+  const markerRe = /## Corrections \/ Rejected versions[\s\S]*?<!-- dataops-corrections:end -->/;
+  if (markerRe.test(markdown)) {
+    return markdown.replace(markerRe, block);
+  }
+  const headingRe = /^## Corrections \/ Rejected versions\b[\s\S]*?(?=^## |\Z)/m;
+  if (headingRe.test(markdown)) {
+    return markdown.replace(headingRe, `${block}\n\n`);
+  }
+  return `${markdown.replace(/\s+$/, "")}\n\n${block}\n`;
+}
+
+function formatCorrectionsIndex(grouped) {
+  const lines = [
+    "# Copy bank corrections",
+    "",
+    "Synced from DataOps (`dataops promotion copy-bank-sync`). Read these notes before drafting new posts so rejected patterns are not repeated.",
+  ];
+  if (!grouped.length) {
+    lines.push("", "_No corrections recorded yet._");
+    return `${lines.join("\n")}\n`;
+  }
+  for (const group of grouped) {
+    lines.push(
+      "",
+      `## ${group.unitTitle}`,
+      "",
+      `- DataOps unit: ${group.unitId}`,
+      `- Channel: ${group.channel}`,
+      `- Occasion: ${group.occasionKey}`,
+      ...(group.approvalMark ? [`- Approval: ${group.approvalMark}${group.approvedBy ? ` by ${group.approvedBy}` : ""}`] : []),
+    );
+    for (const entry of group.entries) {
+      const c = entry.correction;
+      const date = (c.updatedAt || c.createdAt || "").slice(0, 10);
+      const approved = c.approvedCopy || entry.unitBody || "";
+      lines.push(
+        "",
+        `### Correction ${c.id.slice(0, 8)}${date ? ` (${date})` : ""}`,
+        "",
+        `**What Alexey didn't like:** ${c.comment}`,
+        "",
+        "**Rejected / earlier copy:**",
+        "",
+        blockquote(c.rejectedCopy),
+      );
+      if (approved) {
+        lines.push(
+          "",
+          "**Final approved version:**",
+          "",
+          blockquote(approved),
+        );
+      }
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export async function copyBankSync(args, io) {
+  const dir = optionalString(args, "dir");
+  if (!dir) throw new UsageError("--dir PATH is required (e.g. context/communications/social/copy-bank).");
+  const dryRun = args.dryRun === true;
+  const query = {};
+  const unitId = optionalString(args, "unit");
+  const channel = optionalString(args, "channel");
+  if (unitId !== undefined) query.unitId = unitId;
+  if (channel !== undefined) query.channel = channel;
+  const approval = approvalArg(args);
+  if (approval !== undefined) query.approval = approval;
+
+  const result = await apiFor(args).get("/api/promotion/corrections", { query });
+  const items = result.corrections || [];
+
+  const byUnit = new Map();
+  for (const item of items) {
+    if (!byUnit.has(item.unitId)) {
+      byUnit.set(item.unitId, {
+        unitId: item.unitId,
+        unitTitle: item.unitTitle,
+        occasionKey: item.occasionKey,
+        channel: item.channel,
+        approvalMark: item.approvalMark,
+        approvedBy: item.approvedBy,
+        origin: item.origin,
+        entries: [],
+      });
+    }
+    byUnit.get(item.unitId).entries.push(item);
+  }
+  const grouped = [...byUnit.values()].sort((a, b) => a.unitTitle.localeCompare(b.unitTitle) || a.unitId.localeCompare(b.unitId));
+
+  const updatedFiles = [];
+  if (existsSync(dir)) {
+    const files = readdirSync(dir).filter((name) => name.endsWith(".md") && name !== "README.md" && name !== "corrections.md");
+    for (const file of files) {
+      const fullPath = path.join(dir, file);
+      const raw = readFileSync(fullPath, "utf8");
+      const unitMatch = /DataOps unit:\s*([0-9a-f-]{8,})/i.exec(raw);
+      const matched = unitMatch
+        ? grouped.find((g) => g.unitId === unitMatch[1] || g.unitId.startsWith(unitMatch[1]))
+        : grouped.find((g) => g.origin?.ref && g.origin.ref.endsWith(`/${file}`));
+      if (!matched) continue;
+      const next = upsertCorrectionsSection(raw, formatCorrectionsBlock(matched.entries));
+      if (next !== raw) {
+        if (!dryRun) writeFileSync(fullPath, next, "utf8");
+        updatedFiles.push({ file: fullPath, unitId: matched.unitId, corrections: matched.entries.length });
+      }
+    }
+  } else if (!dryRun) {
+    mkdirSync(dir, { recursive: true });
+  }
+
+  const indexPath = path.join(dir, "corrections.md");
+  const indexContent = formatCorrectionsIndex(grouped);
+  const prevIndex = existsSync(indexPath) ? readFileSync(indexPath, "utf8") : "";
+  const indexChanged = prevIndex !== indexContent;
+  if (indexChanged && !dryRun) {
+    writeFileSync(indexPath, indexContent, "utf8");
+  }
+
+  const payload = {
+    dir,
+    dryRun,
+    totalCorrections: items.length,
+    unitsWithCorrections: grouped.length,
+    updatedFiles,
+    indexFile: { file: indexPath, changed: indexChanged },
+  };
+  if (!args.json) {
+    io.print(`${dryRun ? "[dry-run] " : ""}Synced ${items.length} correction(s) across ${grouped.length} unit(s) into ${dir}.`);
+    for (const u of updatedFiles) io.print(`  updated ${u.file} (${u.corrections})`);
+    if (indexChanged) io.print(`  ${dryRun ? "would write" : "wrote"} ${indexPath}`);
+  }
+  return payload;
 }
 
 const FEEDBACK_PAGE = 500;
@@ -1189,6 +1481,11 @@ export const commands = {
   revise,
   comment,
   comments,
+  corrections,
+  "correction-add": correctionAdd,
+  "correction-edit": correctionEdit,
+  "correction-delete": correctionDelete,
+  "copy-bank-sync": copyBankSync,
   feedback,
   score,
   sync,

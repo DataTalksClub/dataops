@@ -520,3 +520,110 @@ test("promotion create, update, units filter, and show support approval marks", 
 
   await assert.rejects(() => promotion.units({ _: [], approval: "bad" }, io), /--approval must be one of/);
 });
+
+test("promotion corrections CRUD, show output, and copy-bank-sync", async () => {
+  const corr = {
+    id: "11111111-2222-3333-4444-555555555555",
+    rejectedCopy: "Old draft with 17:00 CET clock times.",
+    comment: "No clock times in event lists.",
+    approvedCopy: "Clean final post without clock times.",
+    createdAt: "2026-12-06T20:00:00Z",
+    createdBy: "alexey",
+    updatedAt: "2026-12-06T20:05:00Z",
+    updatedBy: "alexey",
+  };
+  const withCorr = unit({
+    id: "e955a2f5-10ec-45e1-8ee1-d1dc340311ac",
+    title: "Modern Data Engineering live sessions",
+    body: "Clean final post without clock times.",
+    status: "approved",
+    approvalMark: "human",
+    approvedBy: "alexey",
+    corrections: [corr],
+  });
+  const calls = fakePortal({
+    "POST /api/promotion/units/e955a2f5/corrections": ({ body }) => ({
+      unit: withCorr,
+      correction: { ...corr, ...body },
+    }),
+    "PATCH /api/promotion/units/e955a2f5/corrections/11111111": ({ body }) => ({
+      unit: withCorr,
+      correction: { ...corr, ...body },
+    }),
+    "DELETE /api/promotion/units/e955a2f5/corrections/11111111": () => ({
+      unit: { ...withCorr, corrections: undefined },
+      deleted: corr.id,
+    }),
+    "GET /api/promotion/units/e955a2f5": { unit: withCorr },
+    "GET /api/promotion/corrections": {
+      corrections: [{
+        unitId: withCorr.id,
+        unitTitle: withCorr.title,
+        occasionKey: withCorr.occasionKey,
+        channel: withCorr.channel,
+        plannedDate: withCorr.plannedDate,
+        status: withCorr.status,
+        approvalMark: withCorr.approvalMark,
+        approvedBy: withCorr.approvedBy,
+        origin: withCorr.origin,
+        unitBody: withCorr.body,
+        correction: corr,
+      }],
+    },
+  });
+
+  const added = await promotion.correctionAdd({
+    _: ["e955a2f5"],
+    rejected: corr.rejectedCopy,
+    comment: corr.comment,
+    approved: corr.approvedCopy,
+    json: true,
+  }, io);
+  assert.equal(added.correction.comment, corr.comment);
+  assert.equal(calls[0].body.rejectedCopy, corr.rejectedCopy);
+
+  const edited = await promotion.correctionEdit({
+    _: ["e955a2f5", "11111111"],
+    comment: "Updated comment",
+    json: true,
+  }, io);
+  assert.equal(edited.correction.comment, "Updated comment");
+
+  const shown = [];
+  await promotion.show({ _: ["e955a2f5"] }, { print: (line) => shown.push(line) });
+  const shownText = shown.join("\n");
+  assert.match(shownText, /Corrections \(1\):/);
+  assert.match(shownText, /No clock times in event lists\./);
+  assert.match(shownText, /Old draft with 17:00 CET clock times\./);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "dataops-copy-bank-sync-"));
+  try {
+    const postFile = path.join(dir, "mde.md");
+    writeFileSync(postFile, "# MDE\n\n## Reuse\n\n- DataOps unit: e955a2f5-10ec-45e1-8ee1-d1dc340311ac\n", "utf8");
+    const syncRes = await promotion.copyBankSync({ _: [], dir, json: true }, io);
+    assert.equal(syncRes.totalCorrections, 1);
+    assert.equal(syncRes.updatedFiles.length, 1);
+    assert.equal(syncRes.indexFile.changed, true);
+
+    const { readFileSync } = await import("node:fs");
+    const updatedMd = readFileSync(postFile, "utf8");
+    assert.match(updatedMd, /## Corrections \/ Rejected versions/);
+    assert.match(updatedMd, /What Alexey didn't like:\*\* No clock times in event lists\./);
+    assert.match(updatedMd, /Old draft with 17:00 CET clock times\./);
+    assert.match(updatedMd, /Clean final post without clock times\./);
+
+    const indexMd = readFileSync(path.join(dir, "corrections.md"), "utf8");
+    assert.match(indexMd, /# Copy bank corrections/);
+    assert.match(indexMd, /Modern Data Engineering live sessions/);
+
+    // Re-running sync is idempotent
+    const syncAgain = await promotion.copyBankSync({ _: [], dir, json: true }, io);
+    assert.equal(syncAgain.updatedFiles.length, 0);
+    assert.equal(syncAgain.indexFile.changed, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const deleted = await promotion.correctionDelete({ _: ["e955a2f5", "11111111"], json: true }, io);
+  assert.equal(deleted.deleted, corr.id);
+});

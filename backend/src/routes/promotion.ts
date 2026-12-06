@@ -8,6 +8,7 @@
  *   GET    /api/promotion/requests               changes-requested units, oldest request first
  *   GET    /api/promotion/channels               channel vocabulary
  *   GET    /api/promotion/feedback?since&until&kind&channel&by&limit&cursor   the feedback log, oldest first
+ *   GET    /api/promotion/corrections?unitId&occasion&channel&approval         per-post copy-bank corrections
  *   PUT    /api/promotion/occasions/{key}        create/update an occasion record
  *   DELETE /api/promotion/occasions/{key}?version
  *   POST   /api/promotion/occasions/{key}/apply-playbook {playbookId}
@@ -53,11 +54,13 @@ import {
   PROMO_CHANNELS,
   PromotionError,
   addComment,
+  addCorrection,
   approvalMarkInput,
   approveUnit,
   attachMedia,
   copyInput,
   copyTextHash,
+  deleteCorrection,
   importedUnit,
   isMediaKeyFor,
   isOccasionKey,
@@ -84,6 +87,7 @@ import {
   syncUnit,
   unitInput,
   unitOccasions,
+  updateCorrection,
   withApprovalFields,
   type PromoOccasion,
   type PromoUnit,
@@ -845,6 +849,33 @@ async function route(
       .sort((a, b) => b.comment.at.localeCompare(a.comment.at) || a.unitId.localeCompare(b.unitId));
     return json(200, { comments: items });
   }
+  if (rest === '/corrections' && method === 'GET') {
+    const approval = query.approval ? approvalMarkInput(query.approval) : '';
+    const records = await loadPromotion(client);
+    const items = records.units
+      .filter((unit) => !query.unitId || unit.id === query.unitId || unit.id.startsWith(query.unitId))
+      .filter((unit) => !query.occasion || unitOccasions(unit).includes(query.occasion))
+      .filter((unit) => !query.channel || unit.channel === query.channel)
+      .filter((unit) => !approval || unit.approvalMark === approval)
+      .flatMap((unit) =>
+        (unit.corrections || []).map((correction) => ({
+          unitId: unit.id,
+          unitTitle: unit.title,
+          occasionKey: unit.occasionKey,
+          channel: unit.channel,
+          plannedDate: unit.plannedDate,
+          status: unit.status,
+          approvalMark: unit.approvalMark,
+          approvedBy: unit.approvedBy,
+          approvedAt: unit.approvedAt,
+          origin: unit.origin,
+          unitBody: unit.body || '',
+          correction,
+        })),
+      )
+      .sort((a, b) => b.correction.updatedAt.localeCompare(a.correction.updatedAt) || a.unitId.localeCompare(b.unitId));
+    return json(200, { corrections: items });
+  }
   if (rest === '/queue' && method === 'GET') {
     const records = await loadPromotion(client);
     const units = records.units
@@ -1080,6 +1111,49 @@ async function route(
   }
   const mediaMatch = /^\/units\/([^/]+)\/(media|media\/upload-url|published)$/.exec(rest);
   if (mediaMatch) return mediaRoute(decodeURIComponent(mediaMatch[1]), mediaMatch[2], method, client, actor, now, body);
+  const correctionMatch = /^\/units\/([^/]+)\/corrections(?:\/([^/]+))?$/.exec(rest);
+  if (correctionMatch) {
+    const id = decodeURIComponent(correctionMatch[1]);
+    const rawCorrectionId = correctionMatch[2] ? decodeURIComponent(correctionMatch[2]) : undefined;
+    const resolveCorrectionId = (unit: PromoUnit, cid: string): string => {
+      const list = unit.corrections || [];
+      if (list.some((item) => item.id === cid)) return cid;
+      if (/^[0-9a-f-]{6,}$/i.test(cid)) {
+        const matches = list.filter((item) => item.id.startsWith(cid));
+        if (matches.length === 1) return matches[0].id;
+        if (matches.length > 1) {
+          throw new PromotionError(409, 'ambiguous_correction_id', `Correction prefix ${cid} matches ${matches.length} notes`);
+        }
+      }
+      return cid;
+    };
+    if (!rawCorrectionId && method === 'GET') {
+      const unit = await requireUnit(client, id);
+      return json(200, { corrections: unit.corrections || [] });
+    }
+    if (!rawCorrectionId && method === 'POST') {
+      const payload = body();
+      const unit = await requireUnit(client, id, payload.version);
+      const { unit: next, correction } = addCorrection(unit, payload, actor, now, randomUUID());
+      await putUnit(client, next);
+      return json(201, { unit: next, correction });
+    }
+    if (rawCorrectionId && method === 'PATCH') {
+      const payload = body();
+      const unit = await requireUnit(client, id, payload.version);
+      const { unit: next, correction } = updateCorrection(unit, resolveCorrectionId(unit, rawCorrectionId), payload, actor, now);
+      await putUnit(client, next);
+      return json(200, { unit: next, correction });
+    }
+    if (rawCorrectionId && method === 'DELETE') {
+      const unit = await requireUnit(client, id, query.version);
+      const targetId = resolveCorrectionId(unit, rawCorrectionId);
+      const next = deleteCorrection(unit, targetId, actor, now);
+      await putUnit(client, next);
+      return json(200, { unit: next, deleted: targetId });
+    }
+    return json(405, { error: 'Method not allowed' });
+  }
   const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/reopen|\/sync|\/comments|\/slop-score|\/restore)?$/.exec(rest);
   if (unitMatch) {
     const id = decodeURIComponent(unitMatch[1]);

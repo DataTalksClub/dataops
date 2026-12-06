@@ -119,6 +119,23 @@ export interface PromoComment {
 }
 
 /**
+ * A per-post copy-bank correction note: what copy was rejected or earlier,
+ * what Alexey didn't like about it, and the final approved version (optional;
+ * falls back to the unit's current body when omitted). Agents drafting new
+ * posts read these notes so the same mistakes are not repeated.
+ */
+export interface PromoCorrection {
+  id: string;
+  rejectedCopy: string;
+  comment: string;
+  approvedCopy?: string;
+  createdAt: string;
+  createdBy: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+/**
  * An owner's open request for new copy. `previous` is the copy the request
  * was made against, so the revision can be diffed; `revisedAt`/`revisedBy`
  * are stamped when the copy changes and the unit goes back to draft.
@@ -246,6 +263,8 @@ export interface PromoUnit {
   /** Where each platform of an `alexey-shorts` unit was published by hand. */
   publishedUrls?: Partial<Record<ShortPlatform, string>>;
   comments?: PromoComment[];
+  /** Per-post copy-bank correction notes (rejected copy, Alexey's comment, final approved version). */
+  corrections?: PromoCorrection[];
   copiedFrom?: string;
   /** Copy history, oldest first; the last entry is the current body. */
   versions: PromoUnitVersion[];
@@ -934,6 +953,79 @@ export function addComment(unit: PromoUnit, rawBody: unknown, actor: Actor, now:
     comments: [...(unit.comments || []), comment],
   };
   return { unit: touch(next, actor, now), comment };
+}
+
+/** Add a copy-bank correction note without changing the unit's copy, versions or approval state. */
+export function addCorrection(
+  unit: PromoUnit,
+  raw: Dict,
+  actor: Actor,
+  now: string,
+  id: string,
+): { unit: PromoUnit; correction: PromoCorrection } {
+  const rejectedCopy = text(raw.rejectedCopy, 'rejectedCopy', 20000);
+  if (!rejectedCopy) throw bad('rejectedCopy is required');
+  const comment = text(raw.comment, 'comment', 5000);
+  if (!comment) throw bad('comment is required');
+  const approvedCopy = text(raw.approvedCopy, 'approvedCopy', 20000);
+  const by = actor.id || 'system';
+  const correction: PromoCorrection = strip({
+    id,
+    rejectedCopy,
+    comment,
+    approvedCopy,
+    createdAt: now,
+    createdBy: by,
+    updatedAt: now,
+    updatedBy: by,
+  });
+  const next: PromoUnit = {
+    ...unit,
+    corrections: [...(unit.corrections || []), correction],
+  };
+  return { unit: touch(next, actor, now), correction };
+}
+
+/** Update an existing copy-bank correction note without changing the unit's copy or approval state. */
+export function updateCorrection(
+  unit: PromoUnit,
+  correctionId: string,
+  raw: Dict,
+  actor: Actor,
+  now: string,
+): { unit: PromoUnit; correction: PromoCorrection } {
+  const list = unit.corrections || [];
+  const index = list.findIndex((item) => item.id === correctionId);
+  if (index < 0) throw new PromotionError(404, 'not_found', `Correction ${correctionId} not found`);
+  const existing = list[index];
+  const rejectedCopy = raw.rejectedCopy !== undefined ? text(raw.rejectedCopy, 'rejectedCopy', 20000) : existing.rejectedCopy;
+  if (!rejectedCopy) throw bad('rejectedCopy cannot be empty');
+  const comment = raw.comment !== undefined ? text(raw.comment, 'comment', 5000) : existing.comment;
+  if (!comment) throw bad('comment cannot be empty');
+  const approvedCopy = raw.approvedCopy !== undefined ? text(raw.approvedCopy, 'approvedCopy', 20000) : existing.approvedCopy;
+  const by = actor.id || 'system';
+  const correction: PromoCorrection = strip({
+    ...existing,
+    rejectedCopy,
+    comment,
+    approvedCopy,
+    updatedAt: now,
+    updatedBy: by,
+  });
+  const corrections = list.slice();
+  corrections[index] = correction;
+  return { unit: touch({ ...unit, corrections }, actor, now), correction };
+}
+
+/** Delete a copy-bank correction note without changing the unit's copy or approval state. */
+export function deleteCorrection(unit: PromoUnit, correctionId: string, actor: Actor, now: string): PromoUnit {
+  const list = unit.corrections || [];
+  if (!list.some((item) => item.id === correctionId)) {
+    throw new PromotionError(404, 'not_found', `Correction ${correctionId} not found`);
+  }
+  const corrections = list.filter((item) => item.id !== correctionId);
+  const next: PromoUnit = { ...unit, corrections: corrections.length ? corrections : undefined };
+  return touch(next, actor, now);
 }
 
 const isApproved = (unit: PromoUnit) => unit.status === 'approved' || unit.status === 'scheduled';

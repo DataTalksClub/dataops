@@ -116,3 +116,61 @@ test("shows human, automatic, and unmarked approval badges with by and ref metad
   assert.match(unmarked.body.textContent, /Approval: none/);
   assert.ok(unmarked.body.querySelector(".promo-desk__statetext .dk-dot"));
 });
+
+test("renders copy-bank corrections section and supports add/edit/delete callbacks", () => {
+  const saved = [];
+  const deleted = [];
+  let repainted = 0;
+  const ui = { platform: {}, version: {}, diff: {}, collapsed: true, editing: null, requesting: null, correctionForm: null };
+  const actions = {
+    saveCorrection: (u, payload) => saved.push({ unitId: u.id, payload }),
+    deleteCorrection: (u, id) => deleted.push({ unitId: u.id, id }),
+    repaint: () => { repainted += 1; },
+  };
+  const post = unit({
+    id: "u-corr",
+    status: "approved",
+    body: "Final approved copy without clock times.",
+    versions: [
+      { n: 1, kind: "draft", at: "2026-12-06T10:00:00Z", by: "mira", body: "Earlier draft with 17:00 CET." },
+      { n: 2, kind: "rewrite", at: "2026-12-06T11:00:00Z", by: "mira", body: "Final approved copy without clock times." },
+    ],
+    corrections: [
+      {
+        id: "c-1",
+        rejectedCopy: "Earlier draft with 17:00 CET.",
+        comment: "Do not include clock times.",
+        approvedCopy: "Final approved copy without clock times.",
+        createdAt: "2026-12-06T12:00:00Z",
+        createdBy: "alexey",
+        updatedAt: "2026-12-06T12:00:00Z",
+        updatedBy: "alexey",
+      },
+    ],
+  });
+
+  const first = createUnitDetail(new FakeDocument(), { unit: post, viewer: { owner: true }, ui, actions });
+  const section = first.body.querySelector(".promo-corrections");
+  assert.ok(section);
+  assert.equal(section.dataset.correctionsCount, "1");
+  assert.match(section.textContent, /Do not include clock times\./);
+  assert.match(section.textContent, /Earlier draft with 17:00 CET\./);
+
+  section.querySelector('[data-act="delete-correction"]').click();
+  assert.deepEqual(deleted, [{ unitId: "u-corr", id: "c-1" }]);
+
+  section.querySelector('[data-act="add-correction"]').click();
+  assert.equal(repainted, 1);
+  assert.equal(ui.correctionForm.unitId, "u-corr");
+  assert.equal(ui.correctionForm.rejectedCopy, "Earlier draft with 17:00 CET.");
+  assert.equal(ui.correctionForm.approvedCopy, "Final approved copy without clock times.");
+
+  ui.correctionForm.comment = "Too wordy in the intro.";
+  const second = createUnitDetail(new FakeDocument(), { unit: post, viewer: { owner: true }, ui, actions });
+  const form = second.body.querySelector("[data-correction-form]");
+  assert.ok(form);
+  form.dispatch("submit");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].payload.comment, "Too wordy in the intro.");
+  assert.equal(saved[0].payload.rejectedCopy, "Earlier draft with 17:00 CET.");
+});

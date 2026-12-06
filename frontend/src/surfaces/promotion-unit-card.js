@@ -74,6 +74,7 @@ import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-commen
 import { destinationParts, siblingLogo } from "./promotion-siblings.js";
 import { createMoreMenu } from "./promotion-mobile.js";
 import { approvalBadgeInfo } from "./promotion-queue.js";
+import { createCorrectionsSection } from "./promotion-corrections.js";
 
 export function el(documentRef, tag, className, text = "") {
   const node = documentRef.createElement(tag);
@@ -411,6 +412,15 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       const notes = el(documentRef, "div", "promo-desk__notes");
       notes.append(note);
       body.append(notes);
+    }
+    if (actions?.saveCorrection && actions?.deleteCorrection) {
+      const prevVersion = versions.length >= 2 ? versions[versions.length - 2] : null;
+      body.append(createCorrectionsSection(documentRef, {
+        unit,
+        previousBody: prevVersion?.body || "",
+        ui,
+        actions,
+      }));
     }
   }
 
