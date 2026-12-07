@@ -101,8 +101,8 @@ export function renderDraft(set: IssueBlockSet, options: { editor?: boolean; slo
 
 export type ApprovalState = 'none' | 'current' | 'stale';
 
-/** Delivery states in which Relay holds (or is being given) the approved payload. */
-export const LOCKED_DELIVERY = new Set(['scheduling', 'scheduled']);
+/** Delivery states in which Relay holds (or is being given / has sent) the approved payload. */
+export const LOCKED_DELIVERY = new Set(['scheduling', 'scheduled', 'sending', 'sent', 'paused']);
 
 /** Relay holds the approved email: approving again is meaningless until an edit unschedules it. */
 function assertNotScheduled(set: IssueBlockSet): void {

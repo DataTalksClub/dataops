@@ -88,6 +88,7 @@ import { json, parseJsonObjectEvent } from '../http';
 import { handleNewsletterDraftRoutes, handleNewsletterImageUpload, isNewsletterOwner } from './newsletterDraft';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
 import { deleteBlockSet, getBlockSet } from '../newsletter/blocksStore';
+import { LOCKED_DELIVERY } from '../newsletter/draftApproval';
 import { TEST_RECIPIENTS } from '../newsletter/relayTransport';
 import { releaseRemovedSponsorBlocks } from '../newsletter/sponsorBlocks';
 
@@ -96,7 +97,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 /** Refuse to delete or cancel an issue whose approved email Relay holds for sending. */
 async function relayHoldsEmail(client: DynamoDBDocumentClient, issueId: string): Promise<LambdaResponse | null> {
   const delivery = (await getBlockSet(client, issueId))?.delivery;
-  if (!delivery || (delivery.state !== 'scheduling' && delivery.state !== 'scheduled')) return null;
+  if (!delivery || !LOCKED_DELIVERY.has(delivery.state)) return null;
   return json(409, {
     error: `The issue's approved email is ${delivery.state} in Relay (campaign ${delivery.campaignKey}). Cancel the schedule on the issue's email page first.`,
     code: 'newsletter_scheduled_in_relay',

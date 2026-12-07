@@ -254,7 +254,7 @@ export interface DraftLastTest {
 
 /** Where the approved payload went in Relay (see ./relayTransport.ts). */
 export interface DraftDelivery {
-  state: 'scheduling' | 'scheduled' | 'failed' | 'cancelled';
+  state: 'scheduling' | 'scheduled' | 'sending' | 'sent' | 'paused' | 'failed' | 'cancelled';
   draftVersion: number;
   payloadHash: string;
   campaignKey: string;

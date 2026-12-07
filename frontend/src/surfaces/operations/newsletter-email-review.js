@@ -342,7 +342,7 @@ export function createNewsletterEmailReview({
       const delivery = draft.delivery;
       const box = el("div", "newsletter-review__delivery");
       box.dataset.delivery = delivery.state;
-      const relayState = `${delivery.state}${delivery.relayStatus ? ` (${delivery.relayStatus})` : ""}`;
+      const relayState = `${delivery.state}${delivery.relayStatus && delivery.relayStatus !== delivery.state ? ` (${delivery.relayStatus})` : ""}`;
       const headline = delivery.state === "scheduled"
         ? `Scheduled in Relay for ${berlinLabel(delivery.scheduledAt)} (Relay status: ${delivery.relayStatus || "scheduled"})`
         : delivery.state === "cancelled"
@@ -350,22 +350,25 @@ export function createNewsletterEmailReview({
           : `Relay: ${relayState} · ${berlinLabel(delivery.scheduledAt)}`;
       box.append(el("p", "", headline));
       if (delivery.error) box.append(el("p", "dk-field-error", delivery.error));
-      if (draft.canApprove && (delivery.state === "scheduled" || delivery.state === "failed")) {
+      if (draft.canApprove && delivery.state !== "cancelled") {
         const refresh = button("Refresh status", "secondary", "refresh");
         refresh.addEventListener("click", () => act(async () => {
           await request(api("/delivery?refresh=1"));
           return "Status refreshed from Relay.";
         }, "Reading Relay…"));
-        const cancel = button("Cancel schedule", "danger", "cancel");
-        cancel.dataset.cancelSchedule = "";
-        cancel.addEventListener("click", () => {
-          if (!confirmFn("Cancel the scheduled send in Relay? The email goes back to draft.")) return undefined;
-          return act(async () => {
-            await request(api("/cancel"), { method: "POST", body: "{}" });
-            return "Schedule cancelled in Relay. The email is a draft again.";
-          }, "Cancelling in Relay…");
-        });
-        box.append(refresh, cancel);
+        box.append(refresh);
+        if (delivery.state === "scheduled" || delivery.state === "failed") {
+          const cancel = button("Cancel schedule", "danger", "cancel");
+          cancel.dataset.cancelSchedule = "";
+          cancel.addEventListener("click", () => {
+            if (!confirmFn("Cancel the scheduled send in Relay? The email goes back to draft.")) return undefined;
+            return act(async () => {
+              await request(api("/cancel"), { method: "POST", body: "{}" });
+              return "Schedule cancelled in Relay. The email is a draft again.";
+            }, "Cancelling in Relay…");
+          });
+          box.append(cancel);
+        }
       }
       panel.append(box);
     }

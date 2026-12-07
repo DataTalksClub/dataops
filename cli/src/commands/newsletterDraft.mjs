@@ -431,7 +431,8 @@ export async function delivery(args, io) {
   const result = await apiFor(args).get(draftUrl(issue, "/delivery"), { query: args.refresh ? { refresh: "1" } : undefined });
   if (args.json) return result;
   const value = result.delivery;
-  io.print(value ? `${value.state}${value.relayStatus ? ` (${value.relayStatus})` : ""} · ${value.campaignKey} · ${value.scheduledAt}${value.error ? ` · ${value.error}` : ""}` : "not handed to Relay");
+  const relayDetail = value?.relayStatus && value.relayStatus !== value.state ? ` (${value.relayStatus})` : "";
+  io.print(value ? `${value.state}${relayDetail} · ${value.campaignKey} · ${value.scheduledAt}${value.error ? ` · ${value.error}` : ""}` : "not handed to Relay");
   return result;
 }
 

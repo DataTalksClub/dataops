@@ -209,3 +209,23 @@ test("a refused approval because the draft changed reloads the current email", a
   assert.equal(root.querySelector("[data-email-frame]").srcdoc, "<html>newer</html>");
   assert.match(root.querySelector("[data-review-status]").textContent, /draft changed/);
 });
+
+test("shows sending, sent and paused delivery states cleanly with Refresh status", async () => {
+  for (const deliveryState of ["sending", "sent", "paused"]) {
+    const state = {
+      draft: draft({
+        version: 10,
+        locked: true,
+        approval: APPROVAL,
+        delivery: { state: deliveryState, relayStatus: deliveryState, campaignKey: "dataops-newsletter-900-iss", scheduledAt: "2026-12-01T07:30:00.000Z" },
+      }),
+      render: render(),
+    };
+    const { page, root } = setup(base(state));
+    await page.start();
+    assert.equal(root.querySelector("[data-delivery]").dataset.delivery, deliveryState);
+    assert.ok(findByText(root, `Relay: ${deliveryState} · Tue 1 Dec, 08:30 Berlin`));
+    assert.ok(findByText(root, "Refresh status"));
+    assert.ok(!root.querySelector("[data-cancel-schedule]"));
+  }
+});

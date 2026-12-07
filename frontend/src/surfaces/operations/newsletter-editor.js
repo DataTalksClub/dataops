@@ -366,7 +366,8 @@ export function createNewsletterEditor({
       }
       const delivery = draft.delivery;
       if (delivery) {
-        fact("Relay", [delivery.state, delivery.campaignKey, formatWhen(delivery.scheduledAt), delivery.relayStatus].filter(Boolean).join(" · "));
+        const relayDetail = delivery.relayStatus && delivery.relayStatus !== delivery.state ? delivery.relayStatus : null;
+        fact("Relay", [delivery.state, delivery.campaignKey, formatWhen(delivery.scheduledAt), relayDetail].filter(Boolean).join(" · "));
       }
       const history = el("div", "");
       const historyButton = button("Load history", "secondary", "draft-history");
@@ -389,11 +390,13 @@ export function createNewsletterEditor({
       left.dataset.editorLeft = "";
       if (draft.locked) {
         const when = formatWhen(draft.delivery?.scheduledAt);
-        const lock = el(
-          "p",
-          "newsletter-editor__locked",
-          `Scheduled in Relay for ${when}. Saving any change first cancels that schedule (checked with Relay); then the email needs a new approval, test and schedule.`,
-        );
+        const deliveryState = draft.delivery?.state;
+        const lockMessage = deliveryState === "sending"
+          ? `Sending in Relay (${when}). Edits are locked while Relay is sending.`
+          : deliveryState === "sent"
+            ? `Sent via Relay (${when}). This email has already been sent.`
+            : `Scheduled in Relay for ${when}. Saving any change first cancels that schedule (checked with Relay); then the email needs a new approval, test and schedule.`;
+        const lock = el("p", "newsletter-editor__locked", lockMessage);
         lock.dataset.draftLocked = "";
         left.append(lock);
       }

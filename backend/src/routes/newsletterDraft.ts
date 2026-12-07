@@ -56,7 +56,7 @@ import {
   type BlockActor,
 } from '../newsletter/blocksEdit';
 import { byPosition, docOwned, pinnedIndex, sponsorSlotOf, type SponsorDocUrls } from '../newsletter/blocksLayout';
-import { approvalState, approveDraft, renderDraft, testReceiptState, webViewUrl } from '../newsletter/draftApproval';
+import { approvalState, approveDraft, LOCKED_DELIVERY, renderDraft, testReceiptState, webViewUrl } from '../newsletter/draftApproval';
 import { renderIssueEmail } from '../newsletter/emailRender';
 import {
   cancelScheduled,
@@ -132,7 +132,7 @@ export function draftView(set: IssueBlockSet, issue: Pick<NewsletterIssue, 'id' 
   for (const problem of render.problems) {
     if (problem.blockId) problemsByBlock.set(problem.blockId, [...(problemsByBlock.get(problem.blockId) || []), problem.message]);
   }
-  const locked = Boolean(set.delivery && (set.delivery.state === 'scheduling' || set.delivery.state === 'scheduled'));
+  const locked = Boolean(set.delivery && LOCKED_DELIVERY.has(set.delivery.state));
   return {
     issueId: set.issueId,
     subject: set.subject,

@@ -898,4 +898,37 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     assert.deepStrictEqual(after.blocks.map((b: any) => b.type), ['intro', 'sponsor']);
     assert.deepStrictEqual(relay.calls, []);
   });
+
+  it('maps every Relay campaign status to the matching DataOps delivery state on refresh', async () => {
+    const { issue } = await completeDraft();
+    const approved = await approveAndConfirm(issue, 'status-map');
+    const key = `dataops-newsletter-${issue.number}-${issue.id.slice(0, 12)}`;
+    const at = new Date(NOW + 2 * 86_400_000).toISOString();
+    const sched = await req('POST', `${issue.base}/schedule`, {
+      scheduledAt: at,
+      payloadHash: approved.payloadHash,
+      version: approved.version,
+      requestId: 'sched-status-map',
+    });
+    assert.strictEqual(sched.status, 200, JSON.stringify(sched.body));
+
+    const expected: Array<[string, string, boolean]> = [
+      ['scheduled', 'scheduled', true],
+      ['queued', 'scheduled', true],
+      ['sending', 'sending', true],
+      ['paused', 'paused', true],
+      ['sent', 'sent', true],
+      ['failed', 'failed', false],
+      ['cancelled', 'cancelled', false],
+    ];
+    for (const [relayStatus, deliveryState, locked] of expected) {
+      relay.campaigns.get(key)!.status = relayStatus;
+      const refreshed = await req('GET', `${issue.base}/delivery`, undefined, { query: { refresh: '1' } });
+      assert.strictEqual(refreshed.status, 200);
+      assert.strictEqual(refreshed.body.delivery.state, deliveryState, `Relay ${relayStatus} -> ${deliveryState}`);
+      assert.strictEqual(refreshed.body.delivery.relayStatus, relayStatus);
+      const draft = (await req('GET', issue.base)).body.draft;
+      assert.strictEqual(draft.locked, locked, `locked for ${deliveryState}`);
+    }
+  });
 });

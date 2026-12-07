@@ -361,7 +361,7 @@ export async function testSendApproved(
   const emails = ownerRecipients(input.emails);
   const requestId = cleanRequestId(input.requestId);
   const set = await requireBlockSet(client, issue.id);
-  if (set.delivery && (set.delivery.state === 'scheduling' || set.delivery.state === 'scheduled')) {
+  if (set.delivery && LOCKED_DELIVERY.has(set.delivery.state)) {
     throw new BlocksError('The approved email is already scheduled in Relay; test sends go before scheduling.', 409, 'draft_locked');
   }
   const payload = await approvedPayload(client, set);
@@ -669,7 +669,11 @@ export async function scheduleApproved(
   }
 
   const done = new Date().toISOString();
-  const state: DraftDelivery['state'] = held === 'held' ? 'scheduled' : held === 'unknown' ? 'scheduling' : 'failed';
+  const state: DraftDelivery['state'] = held === 'held'
+    ? (mapRelayStatus(relayStatus) ?? 'scheduled')
+    : held === 'unknown'
+      ? 'scheduling'
+      : 'failed';
   const delivery = {
     ...base,
     campaignKey,
@@ -680,9 +684,9 @@ export async function scheduleApproved(
     ...(failure ? { error: failure.message } : {}),
     updatedAt: done,
   } as DraftDelivery;
-  if (state === 'scheduled') await putWebView(client, payload.webViewToken, issue.id, payload.payloadHash);
+  if (held === 'held') await putWebView(client, payload.webViewToken, issue.id, payload.payloadHash);
   set = await writeDeliveryWithRetry(client, issue.id, delivery);
-  const what = state === 'scheduled'
+  const what = held === 'held'
     ? `payload ${payload.payloadHash.slice(0, 12)} ${adopted || failure ? 'held' : 'scheduled'} in Relay campaign ${campaignKey} for ${actualAt} (audience ${base.audience})`
     : `scheduling payload ${payload.payloadHash.slice(0, 12)} for ${scheduledAt} ${state === 'scheduling' ? 'has an unknown outcome (the draft stays locked)' : 'failed'}`;
   await appendBlockRevisions(client, issue.id, [{
@@ -696,12 +700,33 @@ export async function scheduleApproved(
     before: null,
     after: null,
   }]);
-  if (failure && state !== 'scheduled') throw failure;
+  if (failure && held !== 'held') throw failure;
   return { set, delivery, adopted: adopted || Boolean(failure), replayed: false };
 }
 
 /** Relay statuses in which a campaign holds (or has sent) its payload. */
-const HELD_STATUSES = new Set(['scheduled', 'queued', 'sending', 'sent']);
+const HELD_STATUSES = new Set(['scheduled', 'queued', 'sending', 'sent', 'paused']);
+
+/** Map a Relay campaign status to the DataOps delivery state. */
+export function mapRelayStatus(relayStatus: string): DraftDelivery['state'] | null {
+  switch (relayStatus) {
+    case 'scheduled':
+    case 'queued':
+      return 'scheduled';
+    case 'sending':
+      return 'sending';
+    case 'sent':
+      return 'sent';
+    case 'paused':
+      return 'paused';
+    case 'failed':
+      return 'failed';
+    case 'cancelled':
+      return 'cancelled';
+    default:
+      return null;
+  }
+}
 
 type Hold = 'held' | 'not-held' | 'unknown';
 
@@ -881,12 +906,14 @@ export async function refreshDelivery(client: DynamoDBDocumentClient, issue: { i
   let state: DraftDelivery['state'] = delivery.state;
   let scheduledAt = delivery.scheduledAt;
   if (campaign && payload && HELD_STATUSES.has(campaign.status) && holdsPayload(campaign, payload)) {
-    state = 'scheduled';
+    state = mapRelayStatus(campaign.status) ?? 'scheduled';
     if (campaign.scheduled_at) scheduledAt = new Date(campaign.scheduled_at).toISOString();
     await putWebView(client, payload.webViewToken, issue.id, payload.payloadHash);
   } else if (campaign?.status === 'cancelled') {
     state = 'cancelled';
     await deleteWebView(client, set.webViewToken).catch(() => undefined);
+  } else if (campaign?.status === 'failed') {
+    state = 'failed';
   } else if (delivery.state === 'scheduling' && stuck(delivery) && (!campaign || campaign.status === 'draft')) {
     state = 'failed';
   }

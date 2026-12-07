@@ -141,4 +141,29 @@ describe("newsletter draft CLI", () => {
     assert.match(io.text(), /Nothing is imported from or written to\s+Relay while the draft is built/);
     assert.doesNotMatch(io.text(), /--import|blocks-sync|relay-sync|final-render/);
   });
+
+  test("delivery --refresh prints the mapped state without duplicating matching relayStatus", async () => {
+    const cases = [
+      [{ state: "sending", relayStatus: "sending" }, "sending · dataops-newsletter-900-iss · 2027-03-04T08:00:00.000Z"],
+      [{ state: "scheduled", relayStatus: "scheduled" }, "scheduled · dataops-newsletter-900-iss · 2027-03-04T08:00:00.000Z"],
+      [{ state: "scheduled", relayStatus: "queued" }, "scheduled (queued) · dataops-newsletter-900-iss · 2027-03-04T08:00:00.000Z"],
+      [{ state: "sent", relayStatus: "sent" }, "sent · dataops-newsletter-900-iss · 2027-03-04T08:00:00.000Z"],
+      [{ state: "paused", relayStatus: "paused" }, "paused · dataops-newsletter-900-iss · 2027-03-04T08:00:00.000Z"],
+      [{ state: "failed", relayStatus: "failed" }, "failed · dataops-newsletter-900-iss · 2027-03-04T08:00:00.000Z"],
+      [{ state: "cancelled", relayStatus: "cancelled" }, "cancelled · dataops-newsletter-900-iss · 2027-03-04T08:00:00.000Z"],
+    ];
+    for (const [delivery, expectedLine] of cases) {
+      let query;
+      fakePortal({
+        [`GET ${BASE}/delivery`]: (call) => {
+          query = call.query;
+          return { delivery: { campaignKey: "dataops-newsletter-900-iss", scheduledAt: "2027-03-04T08:00:00.000Z", ...delivery } };
+        },
+      });
+      const io = captureIo();
+      assert.equal(await run(["newsletter", "delivery", "900", "--refresh"], io), 0, io.errors.join("\n"));
+      assert.deepEqual(query, { refresh: "1" });
+      assert.equal(io.text().trim(), expectedLine);
+    }
+  });
 });
