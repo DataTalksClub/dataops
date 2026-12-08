@@ -23,6 +23,7 @@
  * The API key is read from the DataOps secret store, sent only as a header,
  * and never logged or returned.
  */
+import type { NewsletterIssue } from '../db/newsletterIssues';
 import { createHash } from 'crypto';
 import { GetCommand, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
@@ -254,8 +255,8 @@ function currentAttempt(set: IssueBlockSet): number {
 }
 
 /** The frozen payload of the current approval, re-verified byte for byte. */
-async function approvedPayload(client: DynamoDBDocumentClient, set: IssueBlockSet): Promise<FrozenPayload> {
-  const render = renderDraft(set);
+async function approvedPayload(client: DynamoDBDocumentClient, set: IssueBlockSet, kind: NewsletterIssue['kind']): Promise<FrozenPayload> {
+  const render = renderDraft(set, { kind });
   if (approvalState(set, render) !== 'current' || !set.approval) {
     throw new BlocksError(
       set.approval
@@ -354,7 +355,7 @@ function cleanRequestId(input: unknown): string {
  */
 export async function testSendApproved(
   client: DynamoDBDocumentClient,
-  issue: { id: string; issueNumber?: number },
+  issue: Pick<NewsletterIssue, 'id' | 'issueNumber' | 'kind'>,
   input: { emails: unknown; requestId: unknown },
   actor: BlockActor,
 ): Promise<TestSendOutcome> {
@@ -364,7 +365,7 @@ export async function testSendApproved(
   if (set.delivery && LOCKED_DELIVERY.has(set.delivery.state)) {
     throw new BlocksError('The approved email is already scheduled in Relay; test sends go before scheduling.', 409, 'draft_locked');
   }
-  const payload = await approvedPayload(client, set);
+  const payload = await approvedPayload(client, set, issue.kind);
   const campaignKey = campaignKeyFor(set, issue.issueNumber, currentAttempt(set));
   const now = new Date().toISOString();
   const prior = (await client.send(new GetCommand({ TableName: TABLE_ARTIFACTS, Key: testKey(issue.id, requestId), ConsistentRead: true }))).Item;
@@ -465,7 +466,7 @@ export async function testSendApproved(
  */
 export async function recordTestReceipt(
   client: DynamoDBDocumentClient,
-  issue: { id: string },
+  issue: Pick<NewsletterIssue, 'id' | 'kind'>,
   input: { version: unknown; payloadHash: unknown; testRequestId: unknown },
   actor: BlockActor,
 ): Promise<{ set: IssueBlockSet; receipt: DraftTestReceipt }> {
@@ -473,7 +474,7 @@ export async function recordTestReceipt(
   for (let attempt = 0; ; attempt += 1) {
     const set = await requireBlockSet(client, issue.id);
     const approval = set.approval;
-    if (!approval || approvalState(set) !== 'current') {
+    if (!approval || approvalState(set, renderDraft(set, { kind: issue.kind })) !== 'current') {
       throw new BlocksError('The draft has no current owner approval; approve the current email and send a test first.', 409, 'approval_required');
     }
     if (input.version !== approval.draftVersion || input.payloadHash !== approval.payloadHash) {
@@ -564,7 +565,7 @@ async function writeDelivery(client: DynamoDBDocumentClient, set: IssueBlockSet,
  */
 export async function scheduleApproved(
   client: DynamoDBDocumentClient,
-  issue: { id: string; issueNumber?: number },
+  issue: Pick<NewsletterIssue, 'id' | 'issueNumber' | 'kind'>,
   input: { scheduledAt: unknown; payloadHash: unknown; expectedVersion: unknown; requestId: unknown },
   actor: BlockActor,
 ): Promise<{ set: IssueBlockSet; delivery: DraftDelivery; adopted: boolean; replayed: boolean }> {
@@ -580,11 +581,11 @@ export async function scheduleApproved(
     throw new BlocksError(`The draft is at version ${set.version}, not ${String(input.expectedVersion)}: reload before scheduling.`, 409, 'draft_version_conflict', { currentVersion: set.version });
   }
   if (testLocked(set)) throw new BlocksError('A test send is running; schedule once it has finished.', 409, 'test_send_running');
-  const payload = await approvedPayload(client, set);
+  const payload = await approvedPayload(client, set, issue.kind);
   if (input.payloadHash !== payload.payloadHash) {
     throw new BlocksError('The confirmed payload is not the approved one; review the approved email again.', 409, 'payload_not_confirmed');
   }
-  if (testReceiptState(set) !== 'current') {
+  if (testReceiptState(set, payload) !== 'current') {
     throw new BlocksError(
       'Send a test of the approved email to yourself and confirm you received it before scheduling; the receipt must be for this exact approval.',
       409,

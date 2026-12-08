@@ -4,8 +4,8 @@
  * On every sponsor-doc save, the draft's sponsor block for that slot is rebuilt
  * from the doc: title, intro -> body, bullets, closing, ctaText/ctaUrl,
  * graphics -> image_url/image_link. When the doc owns the primary slot,
- * subjectLine/previewText also become the draft's subject (with the
- * " | DataTalks.Club Weekly" suffix) and preview text.
+ * subjectLine/previewText also become the draft's subject and preview text.
+ * Weekly issues append their standard subject suffix.
  *
  * Staging is local: it writes the DataOps draft and nothing else. It never
  * calls Relay, creates no invoice, deal or outreach. Like any content change it
@@ -68,11 +68,11 @@ export function sponsorBlockData(doc: Pick<SponsorDoc, 'template' | 'content'>):
   return Object.fromEntries(Object.entries(data).filter(([, value]) => value));
 }
 
-export function sponsorSubject(doc: Pick<SponsorDoc, 'content'>): { subject: string; previewText: string } | null {
+export function sponsorSubject(doc: Pick<SponsorDoc, 'content'>, kind: NewsletterIssue['kind']): { subject: string; previewText: string } | null {
   const content = (doc.content || {}) as Record<string, string>;
   const line = text(content.subjectLine);
   if (!line) return null;
-  return { subject: `${line}${SUBJECT_SUFFIX}`, previewText: text(content.previewText) };
+  return { subject: kind === 'weekly' ? `${line}${SUBJECT_SUFFIX}` : line, previewText: text(content.previewText) };
 }
 
 export const docIdFromUrl = (url: string | undefined): string => {
@@ -154,7 +154,7 @@ async function recordStatus(
 /** Stage one slot of one issue from its sponsor doc. Throws only for unexpected bugs; expected failures are reported in the result. */
 export async function syncSponsorSlot(
   client: DynamoDBDocumentClient,
-  issue: Pick<NewsletterIssue, 'id' | 'publicationDate'> & { issueNumber?: number },
+  issue: Pick<NewsletterIssue, 'id' | 'publicationDate' | 'kind' | 'issueNumber'>,
   slot: SponsorSlotKind,
   doc: SponsorDoc,
   actor: BlockActor,
@@ -200,7 +200,7 @@ export async function syncSponsorSlot(
     return fail(`Preparing the sponsor block failed: ${(error as Error).message}`);
   }
 
-  const wanted = slot === 'primary' ? sponsorSubject(doc) : null;
+  const wanted = slot === 'primary' ? sponsorSubject(doc, issue.kind) : null;
   const subjectChanges = wanted && (wanted.subject !== set.subject || (wanted.previewText && wanted.previewText !== set.previewText))
     ? { subject: wanted.subject, previewText: wanted.previewText || set.previewText }
     : null;

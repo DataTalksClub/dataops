@@ -352,8 +352,17 @@ function sectionsHtml(items: { type: string; rows: string }[]): string {
   return out.join('');
 }
 
-function fill(markers: Record<string, string>): string {
-  let html = EMAIL_SKELETON;
+const STANDALONE_MASTHEAD = '<div style="text-align:center"><span style="display:inline-block;color:#2056a2;'
+  + 'font-family:Arial,sans-serif;font-size:30px;font-weight:700;line-height:1.25;padding:12px 0">DataTalks.Club</span></div>';
+
+// The shell includes one masthead image for Outlook and one for other clients.
+const STANDALONE_EMAIL_SKELETON = EMAIL_SKELETON.replace(
+  /<img\b[^>]*\balt="DataTalks\.Club Weekly newsletter"[^>]*\/>/g,
+  STANDALONE_MASTHEAD,
+);
+
+function fill(shell: string, markers: Record<string, string>): string {
+  let html = shell;
   for (const [marker, replacement] of Object.entries(markers)) {
     const at = html.indexOf(marker);
     if (at >= 0) html = html.slice(0, at) + replacement + html.slice(at + marker.length);
@@ -437,6 +446,7 @@ export interface RenderBlock {
 }
 
 export interface RenderInput {
+  kind: 'weekly' | 'standalone';
   subject: string;
   previewText: string;
   blocks: RenderBlock[];
@@ -490,7 +500,8 @@ export function renderIssueEmail(input: RenderInput, options: { unfinished?: Map
   const previewText = input.previewText.trim();
   const viewUrl = input.webViewUrl || '#';
   const forward = forwardUrl(subject, viewUrl);
-  const html = fill({
+  const shell = input.kind === 'standalone' ? STANDALONE_EMAIL_SKELETON : EMAIL_SKELETON;
+  const html = fill(shell, {
     '<!--RELAY:TITLE-->': escapeText(subject),
     '<!--RELAY:PREHEADER-->': escapeText(previewText),
     '<!--RELAY:BANNER-->': '',

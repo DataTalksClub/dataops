@@ -123,11 +123,11 @@ const fieldSpecs = (type: string, data: Record<string, string>) => {
 };
 
 /** The draft as the API returns it: ordered blocks with field specs and rules, approval and delivery state. */
-export function draftView(set: IssueBlockSet, issue: Pick<NewsletterIssue, 'id' | 'slots'>, viewer?: { owner: boolean }) {
+export function draftView(set: IssueBlockSet, issue: Pick<NewsletterIssue, 'id' | 'kind' | 'slots'>, viewer?: { owner: boolean }) {
   const urls = sponsorDocUrls(issue);
   const ordered = byPosition(set.blocks);
   const pin = pinnedIndex(ordered);
-  const render = renderDraft(set, { slots: issue.slots });
+  const render = renderDraft(set, { kind: issue.kind, slots: issue.slots });
   const problemsByBlock = new Map<string, string[]>();
   for (const problem of render.problems) {
     if (problem.blockId) problemsByBlock.set(problem.blockId, [...(problemsByBlock.get(problem.blockId) || []), problem.message]);
@@ -208,7 +208,7 @@ function failure(error: unknown): LambdaResponse {
 const MAX_PREVIEW_BLOCKS = 60;
 
 /** Unsaved editor state -> render input; tolerant (it is only a preview) but bounded. */
-function previewInput(body: Record<string, unknown>, set: IssueBlockSet) {
+function previewInput(body: Record<string, unknown>, set: IssueBlockSet, kind: NewsletterIssue['kind']) {
   const rawBlocks = Array.isArray(body.blocks) ? body.blocks.slice(0, MAX_PREVIEW_BLOCKS) : byPosition(set.blocks);
   const blocks = rawBlocks
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
@@ -220,6 +220,7 @@ function previewInput(body: Record<string, unknown>, set: IssueBlockSet) {
     })
     .filter((item) => BLOCK_TYPES[item.type]);
   return {
+    kind,
     subject: typeof body.subject === 'string' ? body.subject.slice(0, 500) : set.subject,
     previewText: typeof body.previewText === 'string' ? body.previewText.slice(0, 500) : set.previewText,
     blocks,
@@ -283,7 +284,7 @@ export async function handleNewsletterDraftRoutes(
     if (rest === '/render') {
       if (method !== 'GET') return json(405, { error: 'Method not allowed' });
       const set = await requireBlockSet(client, issue.id);
-      const render = renderDraft(set, { editor: event.queryStringParameters?.mode === 'editor', slots: issue.slots });
+      const render = renderDraft(set, { kind: issue.kind, editor: event.queryStringParameters?.mode === 'editor', slots: issue.slots });
       return json(200, {
         issueId: issue.id,
         render,
@@ -297,7 +298,7 @@ export async function handleNewsletterDraftRoutes(
     if (rest === '/preview') {
       if (method !== 'POST') return json(405, { error: 'Method not allowed' });
       const set = await requireBlockSet(client, issue.id);
-      const email = renderIssueEmail(previewInput(body, set));
+      const email = renderIssueEmail(previewInput(body, set, issue.kind));
       return json(200, { issueId: issue.id, preview: email });
     }
     if (rest === '/types') {

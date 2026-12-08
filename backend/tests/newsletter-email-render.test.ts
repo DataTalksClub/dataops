@@ -39,6 +39,7 @@ describe('newsletter email renderer (DataOps port of Relay layout)', () => {
 
   it('fills the #302 shell exactly like Relay (subject, preheader, intro, sections, footer)', () => {
     const email = renderIssueEmail({
+      kind: 'weekly',
       subject: golden.subject,
       previewText: golden.preheader,
       blocks: golden.blocks.map(({ type, data }) => ({ type, data })),
@@ -79,7 +80,7 @@ describe('newsletter email renderer (DataOps port of Relay layout)', () => {
   });
 
   it('is deterministic: the same draft always gives the same bytes', () => {
-    const input = { subject: 'S', previewText: 'P', blocks: golden.blocks.slice(0, 3).map(({ type, data }) => ({ type, data })), webViewUrl: '#' };
+    const input = { kind: 'weekly' as const, subject: 'S', previewText: 'P', blocks: golden.blocks.slice(0, 3).map(({ type, data }) => ({ type, data })), webViewUrl: '#' };
     assert.strictEqual(renderIssueEmail(input).html, renderIssueEmail(input).html);
   });
 });

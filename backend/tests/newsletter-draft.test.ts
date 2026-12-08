@@ -117,10 +117,10 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     return { status: res.statusCode, body: parsed, headers: res.headers || {} };
   }
 
-  async function newIssue(slots: Record<string, unknown> = {}) {
+  async function newIssue(slots: Record<string, unknown> = {}, kind: 'weekly' | 'standalone' = 'weekly') {
     seq += 1;
     const issue = buildNewsletterIssue(
-      { kind: 'weekly', publicationDate: new Date(Date.UTC(2027, 2, 1 + seq)).toISOString().slice(0, 10), issueNumber: 800 + seq, status: 'drafting', slots: { primary: {}, secondary: {}, ...slots } },
+      { kind, publicationDate: new Date(Date.UTC(2027, 2, 1 + seq)).toISOString().slice(0, 10), ...(kind === 'weekly' ? { issueNumber: 800 + seq } : {}), status: 'drafting', slots: { primary: {}, secondary: {}, ...slots } },
       `draft-test-${seq}`,
     );
     await createNewsletterIssue(client, issue);
@@ -307,6 +307,52 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     assert.strictEqual(revs[revs.length - 1].origin, 'sponsor-doc');
     assert.deepStrictEqual(relay.calls, [], 'sponsor-doc saves never reach Relay');
     assert.deepStrictEqual(strayRelayFetches, []);
+  });
+
+  it('keeps standalone branding and subject through sponsor saves, preview, approval and Relay handoff', async () => {
+    const { doc } = await createSponsorDoc(client, {
+      cardId: 'standalone-card',
+      template: 'newsletter-standalone',
+      title: 'Sponsor feature',
+      sponsorName: 'Example Sponsor',
+      createdBy: 'test',
+      content: {
+        title: 'Sponsor feature',
+        intro: 'A new way to manage your data model.',
+        graphicsUrl: OWN_PROMO.graphicsUrl,
+        subjectLine: 'Sponsor feature',
+        previewText: 'Read about the latest launch',
+        closingCtaText: 'Get started',
+        closingCtaUrl: 'https://example.com/start',
+      },
+    });
+    const issue = await newIssue({ primary: { sponsor: 'Example Sponsor', documentUrl: DOC_BASE + doc.id } }, 'standalone');
+    const started = await req('POST', issue.base);
+    assert.strictEqual(started.body.draft.subject, 'Sponsor feature');
+    const intro = started.body.draft.blocks.find((block: any) => block.type === 'intro');
+    assert.strictEqual((await req('DELETE', issue.base + '/blocks/' + intro.id, { version: intro.version })).status, 200);
+
+    const saved = await req('PUT', '/api/sponsor-docs/' + doc.id, { content: { subjectLine: 'Updated sponsor feature' } });
+    assert.strictEqual(saved.status, 200, JSON.stringify(saved.body));
+    const { render } = (await req('GET', issue.base + '/render')).body;
+    const { preview } = (await req('POST', issue.base + '/preview', {})).body;
+    for (const email of [render, preview]) {
+      assert.strictEqual(email.subject, 'Updated sponsor feature');
+      assert.match(email.html, />DataTalks\.Club<\/span>/);
+      assert.doesNotMatch(email.html, /DataTalks\.Club Weekly|bf262d0f-68be-b981-422b-e8e5cfc8eeca/);
+    }
+
+    const approved = await approveAndConfirm(issue, 'standalone-branding');
+    const result = await req('POST', issue.base + '/schedule', {
+      scheduledAt: new Date(NOW + 86_400_000).toISOString(),
+      payloadHash: approved.payloadHash,
+      version: approved.version,
+      requestId: 'standalone-branding-schedule',
+    });
+    assert.strictEqual(result.status, 200, JSON.stringify(result.body));
+    const campaign = relay.campaigns.get(result.body.delivery.campaignKey)!;
+    assert.strictEqual(campaign.html_body, render.html);
+    assert.strictEqual(campaign.subject, render.subject);
   });
 
   it('refuses approval until sponsor content comes from a linked doc and the envelope and own promo are review-ready', async () => {

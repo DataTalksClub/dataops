@@ -19,7 +19,7 @@ import { appendBlockRevisions, putBlockSet, putFrozenPayload, requireBlockSet, t
 import type { BlockActor } from './blocksEdit';
 import { renderIssueEmail, type RenderedEmail } from './emailRender';
 import { envelopeProblems, sponsorProblems, type IssueSlots } from './draftReadiness';
-import { getNewsletterIssue } from '../db/newsletterIssues';
+import { getNewsletterIssue, type NewsletterIssue } from '../db/newsletterIssues';
 
 export const WEB_VIEW_PATH = '/api/newsletter-view/';
 
@@ -83,7 +83,7 @@ export interface DraftRender extends RenderedEmail {
  * visible "Needs content" note before incomplete blocks (and changes the
  * hash); the approved and delivered payload is always the plain render.
  */
-export function renderDraft(set: IssueBlockSet, options: { editor?: boolean; slots?: IssueSlots } = {}): DraftRender {
+export function renderDraft(set: IssueBlockSet, options: { kind: NewsletterIssue['kind']; editor?: boolean; slots?: IssueSlots }): DraftRender {
   const problems = draftProblems(set, options.slots);
   const unfinished = new Map<string, string[]>();
   if (options.editor) {
@@ -93,7 +93,7 @@ export function renderDraft(set: IssueBlockSet, options: { editor?: boolean; slo
     }
   }
   const email = renderIssueEmail(
-    { subject: set.subject, previewText: set.previewText, blocks: byPosition(set.blocks), webViewUrl: webViewUrl(set.webViewToken) },
+    { kind: options.kind, subject: set.subject, previewText: set.previewText, blocks: byPosition(set.blocks), webViewUrl: webViewUrl(set.webViewToken) },
     { unfinished },
   );
   return { ...email, payloadHash: payloadHashOf(email), draftVersion: set.version, problems };
@@ -118,7 +118,7 @@ function assertNotScheduled(set: IssueBlockSet): void {
 }
 
 /** Current only while the stored approval still matches what the draft renders now. */
-export function approvalState(set: IssueBlockSet, render: Pick<DraftRender, 'payloadHash'> = renderDraft(set)): ApprovalState {
+export function approvalState(set: IssueBlockSet, render: Pick<DraftRender, 'payloadHash'>): ApprovalState {
   if (!set.approval) return 'none';
   return set.approval.payloadHash === render.payloadHash ? 'current' : 'stale';
 }
@@ -128,7 +128,7 @@ export function approvalState(set: IssueBlockSet, render: Pick<DraftRender, 'pay
  * only for the exact approval it was given for (approved version and payload
  * hash) while that approval is itself current; any edit clears it.
  */
-export function testReceiptState(set: IssueBlockSet, render: Pick<DraftRender, 'payloadHash'> = renderDraft(set)): ApprovalState {
+export function testReceiptState(set: IssueBlockSet, render: Pick<DraftRender, 'payloadHash'>): ApprovalState {
   const receipt = set.testReceipt;
   if (!receipt) return 'none';
   return approvalState(set, render) === 'current'
@@ -158,7 +158,8 @@ export async function approveDraft(
     set = next;
   }
   const issue = await getNewsletterIssue(client, issueId);
-  const render = renderDraft(set, { slots: issue?.slots || {} });
+  if (!issue) throw new BlocksError('Newsletter issue not found.', 404, 'issue_not_found');
+  const render = renderDraft(set, { kind: issue.kind, slots: issue.slots });
   if (input.expectedVersion !== set.version || input.payloadHash !== render.payloadHash) {
     throw new BlocksError(
       `The draft changed since you reviewed it (now version ${set.version}). Review the current email again, then approve.`,
