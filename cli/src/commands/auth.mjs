@@ -58,15 +58,15 @@ function defaultAgentLabel() {
   return `hub-sessions@${hostname()}`;
 }
 
-/** The device-login loop lives in DataTalksClub/auth. Find that checkout. */
-async function sharedDeviceLogin() {
+/** The shared sign-in client lives in DataTalksClub/auth. Find that checkout. */
+function sharedAuthModule(file) {
   const home = process.env.DTC_AUTH_HOME;
   const candidates = [];
-  if (home) candidates.push(path.join(home, "dtc_device_login", "login.mjs"));
+  if (home) candidates.push(path.join(home, "dtc_device_login", file));
   let dir = path.dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 8; i += 1) {
-    candidates.push(path.join(dir, "auth", "dtc_device_login", "login.mjs"));
-    candidates.push(path.join(path.dirname(dir), "auth", "dtc_device_login", "login.mjs"));
+    candidates.push(path.join(dir, "auth", "dtc_device_login", file));
+    candidates.push(path.join(path.dirname(dir), "auth", "dtc_device_login", file));
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -74,10 +74,14 @@ async function sharedDeviceLogin() {
   const found = candidates.find((candidate) => existsSync(candidate));
   if (!found) {
     throw new Error(
-      "Shared device login was not found. Clone DataTalksClub/auth next to this repo or set DTC_AUTH_HOME.",
+      `Shared sign-in (${file}) was not found. Clone or update DataTalksClub/auth next to this repo, or set DTC_AUTH_HOME.`,
     );
   }
   return import(pathToFileURL(found).href);
+}
+
+async function sharedDeviceLogin() {
+  return sharedAuthModule("login.mjs");
 }
 
 /** Claims of a shared-issuer access token, without verifying the signature. */
@@ -91,7 +95,13 @@ function claimsOf(jwt) {
   }
 }
 
-/** Token endpoint calls speak x-www-form-urlencoded (RFC 6749). */
+/**
+ * Token endpoint calls speak x-www-form-urlencoded (RFC 6749). Refresh and
+ * service mints stay in this file on purpose: Hetzner crons and agents run
+ * them unattended, and they must not depend on the DataTalksClub/auth
+ * checkout being present or current. Human sign-in (issuerDeviceLogin) is the
+ * shared client.
+ */
 async function issuerTokenForm(body) {
   const response = await fetch(`${issuerBase()}/oauth/token`, {
     method: "POST",
@@ -119,44 +129,15 @@ function assertHttpsOrLoopback(url) {
 }
 
 /**
- * The portal speaks camelCase device-grant JSON; the shared issuer speaks
- * the RFC names and takes the poll on its form-encoded token endpoint. The
- * shared loop drives both through this translating `post`.
+ * The issuer device grant for the DataOps API resource, run by the shared
+ * client in DataTalksClub/auth (dtc_device_login/issuer.mjs), the same code
+ * `dapier auth login` runs. A refused start names its URL, status and reason.
  */
-async function issuerDeviceLogin({ label, prompt, presentUri }) {
-  const { deviceLogin, DeviceLoginError } = await sharedDeviceLogin();
-  const post = async (target, body) => {
-    if (target.endsWith("/oauth/token")) {
-      return issuerTokenForm(body);
-    }
-    const response = await fetch(target, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(body),
-    });
-    const text = await response.text();
-    let parsed = null;
-    try {
-      parsed = text ? JSON.parse(text) : null;
-    } catch {
-      parsed = null;
-    }
-    if (target.endsWith("/oauth/device") && (response.status !== 200 || !parsed?.device_code || !parsed?.user_code)) {
-      const detail = parsed?.error_description || parsed?.error || text.trim().slice(0, 200) || "missing device_code/user_code";
-      throw new Error(`Device login start failed at ${target} (HTTP ${response.status}): ${detail}`);
-    }
-    return { status: response.status, body: parsed };
-  };
+async function issuerDeviceLogin({ prompt, presentUri }) {
+  const { DeviceLoginError } = await sharedDeviceLogin();
+  const { deviceGrant } = await sharedAuthModule("issuer.mjs");
   try {
-    return await deviceLogin({
-      post,
-      baseUrl: issuerBase(),
-      startPath: "/oauth/device",
-      tokenPath: "/oauth/token",
-      startBody: { client_id: CLI_CLIENT_ID, resource: API_RESOURCE, scope: "openid email profile offline_access mcp admin" },
-      prompt,
-      presentUri,
-    });
+    return await deviceGrant({ resource: API_RESOURCE, issuer: issuerBase(), clientId: CLI_CLIENT_ID, prompt, presentUri });
   } catch (error) {
     if (!(error instanceof DeviceLoginError)) throw error;
     if (error.code === "expired_token" || error.code === "timeout") {
@@ -179,7 +160,6 @@ export async function login(args, io) {
   }
   const label = args.label || defaultLabel();
   const payload = await issuerDeviceLogin({
-    label,
     prompt: (text) => io.print(text),
     presentUri: (uri) => uri,
   });

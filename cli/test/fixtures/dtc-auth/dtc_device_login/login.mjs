@@ -5,6 +5,10 @@
  */
 export const GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
 
+export function isNetworkError() {
+  return false;
+}
+
 export class DeviceLoginError extends Error {
   constructor(message, code = "error") {
     super(message);
