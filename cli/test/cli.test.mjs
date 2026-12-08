@@ -231,6 +231,76 @@ describe("shared-issuer login", () => {
     );
   });
 
+  function fetchFailed(code = "ECONNRESET") {
+    return new TypeError("fetch failed", { cause: Object.assign(new Error(`read ${code}`), { code }) });
+  }
+
+  test("retries a dropped connection and 5xx answers while polling", async () => {
+    const script = [
+      () => { throw fetchFailed(); },
+      () => ({ status: 503, body: { message: "Service Unavailable" } }),
+      () => { throw fetchFailed("UND_ERR_SOCKET"); },
+      () => ({ status: 400, body: { error: "authorization_pending" } }),
+      () => ({ body: { access_token: ACCESS_TOKEN, refresh_token: "rt-1", expires_in: 3600 } }),
+    ];
+    fakeIssuer({
+      tokenResponse: () => script[polls - 1](),
+      me: { body: { user: { id: "u1", name: "Grace", email: "grace@dtc.dev" } } },
+    });
+    const { login } = await import("../src/commands/auth.mjs");
+    const io = captureIo();
+    await login({ url: "https://portal.test", label: "grace@remote" }, { print: io.log });
+    assert.equal(polls, 5);
+    assert.match(io.text(), /Signed in as Grace/);
+  });
+
+  test("names the cause when the network stays down", async () => {
+    fakeIssuer({ tokenResponse: () => { throw fetchFailed("ETIMEDOUT"); }, me: { body: { user: null } } });
+    const { login } = await import("../src/commands/auth.mjs");
+    await assert.rejects(
+      () => login({ url: "https://portal.test" }, { print: () => {} }),
+      (error) => {
+        assert.match(error.message, /Gave up after 20 failed polls of https:\/\/issuer\.test\/oauth\/token/);
+        assert.match(error.message, /fetch failed <- read ETIMEDOUT/);
+        assert.match(error.message, /Check your network/);
+        return true;
+      },
+    );
+    assert.equal(polls, 20);
+  });
+
+  test("names who denied the login and how to retry", async () => {
+    fakeIssuer({
+      tokenResponse: {
+        status: 400,
+        body: { error: "access_denied", error_description: "Denied on the device page by op@datatalks.club." },
+      },
+      me: { body: { user: null } },
+    });
+    const { login } = await import("../src/commands/auth.mjs");
+    await assert.rejects(
+      () => login({ url: "https://portal.test" }, { print: () => {} }),
+      /denied in the browser\. Denied on the device page by op@datatalks\.club\. Nothing was authorized; run `dataops login` again/,
+    );
+  });
+
+  test("explains an expired code", async () => {
+    fakeIssuer({ tokenResponse: { status: 400, body: { error: "expired_token" } }, me: { body: { user: null } } });
+    const { login } = await import("../src/commands/auth.mjs");
+    await assert.rejects(
+      () => login({ url: "https://portal.test" }, { print: () => {} }),
+      /device code expired or was already used .*Run `dataops login` again/,
+    );
+  });
+
+  test("isTransientNetworkError only matches network failures", async () => {
+    const { isTransientNetworkError } = await import("../src/commands/auth.mjs");
+    assert.equal(isTransientNetworkError(fetchFailed()), true);
+    assert.equal(isTransientNetworkError(Object.assign(new Error("x"), { code: "UND_ERR_CONNECT_TIMEOUT" })), true);
+    assert.equal(isTransientNetworkError(new TypeError("x is not a function")), false);
+    assert.equal(isTransientNetworkError(new Error("Device login start failed")), false);
+  });
+
   test("surfaces target URL, HTTP status, and error detail when device start fails", async () => {
     globalThis.fetch = async (url) => {
       assert.equal(String(url), `${issuer}/oauth/device`);

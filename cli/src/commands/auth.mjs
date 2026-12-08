@@ -139,11 +139,74 @@ async function issuerDeviceLogin({ prompt, presentUri }) {
   try {
     return await deviceGrant({ resource: API_RESOURCE, issuer: issuerBase(), clientId: CLI_CLIENT_ID, prompt, presentUri });
   } catch (error) {
-    if (!(error instanceof DeviceLoginError)) throw error;
-    if (error.code === "expired_token" || error.code === "timeout") {
-      throw new Error("The code expired. Run `dataops login` again.");
+    if (error instanceof DeviceLoginError) throw new Error(deviceLoginMessage(error), { cause: error });
+    if (isTransientNetworkError(error)) {
+      // An older shared loop retries nothing: still name the cause.
+      throw new Error(
+        `Could not reach ${issuerBase()}: ${describeCauseChain(error)}. Check your network/VPN and run \`dataops login\` again.`,
+        { cause: error },
+      );
     }
-    throw new Error(error.message);
+    throw error;
+  }
+}
+
+const NETWORK_CODES = new Set([
+  "ECONNRESET", "ECONNREFUSED", "ECONNABORTED", "ETIMEDOUT", "EPIPE", "EHOSTUNREACH",
+  "ENETUNREACH", "ENETDOWN", "ENOTFOUND", "EAI_AGAIN", "EADDRNOTAVAIL",
+]);
+
+/**
+ * A network blip, not a verdict: Node fetch's `TypeError: fetch failed`, an
+ * undici `UND_ERR_*` or socket error code anywhere in the cause chain, or a
+ * timeout/abort. (The shared loop retries these itself; this names them when
+ * an older auth checkout does not.)
+ */
+export function isTransientNetworkError(error) {
+  let current = error;
+  for (let depth = 0; current && depth < 5; depth += 1) {
+    const code = String(current.code || "");
+    if (NETWORK_CODES.has(code) || code.startsWith("UND_ERR_")) return true;
+    if (current.name === "TimeoutError" || current.name === "AbortError") return true;
+    if (current instanceof TypeError && current.message === "fetch failed") return true;
+    current = current.cause;
+  }
+  return false;
+}
+
+/** `fetch failed <- read ECONNRESET` — the message plus its cause chain. */
+export function describeCauseChain(error) {
+  const parts = [];
+  let current = error;
+  for (let depth = 0; current != null && depth < 4; depth += 1) {
+    const message = String(current.message ?? current).trim() || "no detail";
+    const code = current.code ? String(current.code) : "";
+    const text = code && !message.includes(code) ? `${code}: ${message}` : message;
+    if (!parts.includes(text)) parts.push(text);
+    current = current.cause;
+  }
+  return parts.join(" <- ") || "unknown error";
+}
+
+/** One sentence for a terminal device-login failure from the shared loop. */
+export function deviceLoginMessage(error) {
+  const message = String(error?.message || "").trim();
+  switch (error?.code) {
+    case "access_denied":
+      return `${message} Nothing was authorized; run \`dataops login\` again if you meant to sign in.`;
+    case "expired_token":
+      return "The device code expired or was already used (codes last 10 minutes and work once). Run `dataops login` again.";
+    case "timeout":
+      return (
+        "Timed out waiting for approval: nobody approved the code in the browser. If the page said " +
+        "the Google account is not allowed, sign in there with your verified @datatalks.club account. " +
+        "Run `dataops login` again."
+      );
+    case "network_error":
+      // The shared loop's message already ends with the cause chain.
+      return `${message.replace(/\.$/, "")}. Check your network/VPN and run \`dataops login\` again.`;
+    default:
+      return message || `Device login failed (${error?.code || "unknown error"}).`;
   }
 }
 
