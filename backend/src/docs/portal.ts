@@ -307,7 +307,7 @@ export async function handlePortal(event: LambdaEvent, client: DynamoDBDocumentC
   // non-secret relying-party configuration is intentionally absent.
   if (path === '/login' && method === 'GET') return { response: await startLogin(event, client), authorized: false };
   if (path === '/auth/callback' && method === 'GET') return { response: await handleCallback(event, client), authorized: false };
-  if (path === '/auth/error' && method === 'GET') return { response: authErrorPage(signInRefusal(event.queryStringParameters?.reason)), authorized: false };
+  if (path === '/auth/error' && method === 'GET') return { response: authErrorPage(signInRefusal(event.queryStringParameters?.reason), event.queryStringParameters?.account), authorized: false };
   if (path === '/logout' && (method === 'GET' || method === 'POST')) return { response: await logout(event, client), authorized: false };
   if (path === '/auth/switch-account' && method === 'GET') {
     await logout(event, client);

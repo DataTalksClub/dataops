@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { createHash, createSign, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
-import { authErrorPage, handleCallback, logout, resetBrowserAuthCaches, signInRefusal, startLogin } from '../src/auth/browserAuth';
+import { authErrorPage, classifyProviderError, handleCallback, logout, resetBrowserAuthCaches, signInRefusal, startLogin } from '../src/auth/browserAuth';
 import { getClient } from '../src/db/client';
 import { startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { createTables } from '../scripts/local-dynamodb';
@@ -243,10 +243,10 @@ describe('shared Cognito browser authentication', () => {
     const started = await begin();
     const wrong = await handleCallback(event('GET', '/auth/callback', { state: started.state, code: 'code' }, 'dataops_oauth_tx=wrong'), client);
     assert.strictEqual(wrong.statusCode, 303);
-    assert.strictEqual(wrong.headers?.location, '/auth/error');
+    assert.strictEqual(wrong.headers?.location, '/auth/error?reason=state_expired');
     const replay = await handleCallback(event('GET', '/auth/callback', { state: started.state, code: 'code' }, started.txCookie), client);
     assert.strictEqual(replay.statusCode, 303);
-    assert.strictEqual(replay.headers?.location, '/auth/error');
+    assert.strictEqual(replay.headers?.location, '/auth/error?reason=state_expired');
     assert.strictEqual(tokenCalls, 0);
   });
 
@@ -263,15 +263,15 @@ describe('shared Cognito browser authentication', () => {
     assert.strictEqual((await handleCallback(event('GET', '/auth/callback', { state: missing.state }, missing.txCookie), client)).statusCode, 303);
   });
 
-  it('redirects callback failures to a clean, private, generic error page', async () => {
+  it('redirects callback failures to a clean, private error page that names the reason', async () => {
     tokenStatus = 400;
     const started = await begin('/work');
     const code = 'authorization-code-must-disappear';
     const response = await handleCallback(event('GET', '/auth/callback', { state: started.state, code }, started.txCookie), client);
 
     assert.strictEqual(response.statusCode, 303);
-    assert.strictEqual(response.headers?.location, '/auth/error');
-    assert.strictEqual(new URL(response.headers!.location, CONFIG.AUTH_CALLBACK_URL).search, '');
+    assert.strictEqual(response.headers?.location, '/auth/error?reason=exchange_failed');
+    assert.strictEqual(new URL(response.headers!.location, CONFIG.AUTH_CALLBACK_URL).search, '?reason=exchange_failed');
     assert.strictEqual(response.headers?.['cache-control'], 'no-store');
     assert.strictEqual(response.headers?.['referrer-policy'], 'no-referrer');
     assert.match(response.headers?.['set-cookie'] || '', /dataops_oauth_tx=;.*Max-Age=0/);
@@ -347,7 +347,38 @@ describe('shared Cognito browser authentication', () => {
     tokenClaims.email_verified = false;
     const response = await complete('admin@datatalks.club');
     assert.strictEqual(response.statusCode, 303);
-    assert.strictEqual(response.headers?.location, '/auth/error');
+    assert.strictEqual(response.headers?.location, '/auth/error?reason=unverified_account');
+  });
+
+  it('names the Google account the shared domain guard refused', async () => {
+    const guard = 'PreSignUp failed with error Sign-in is restricted to a verified account in the approved Workspace domain (@datatalks.club); someone@gmail.com is not allowed.';
+    const started = await begin();
+    const response = await handleCallback(event('GET', '/auth/callback', { state: started.state, error: 'invalid_request', error_description: guard }, started.txCookie), client);
+    assert.strictEqual(response.statusCode, 303);
+    assert.strictEqual(response.headers?.location, '/auth/error?reason=wrong_account&account=someone%40gmail.com');
+    // The transaction is spent even though the provider failed.
+    assert.strictEqual((await handleCallback(event('GET', '/auth/callback', { state: started.state, code: 'later' }, started.txCookie), client)).headers?.location, '/auth/error?reason=state_expired');
+    // The provider's reason wins even without a sign-in in progress.
+    const cancelled = await handleCallback(event('GET', '/auth/callback', { error: 'access_denied' }), client);
+    assert.strictEqual(cancelled.headers?.location, '/auth/error?reason=cancelled');
+
+    const page = authErrorPage(signInRefusal('wrong_account'), 'someone@gmail.com');
+    assert.match(page.body, /This Google account is not allowed/);
+    assert.match(page.body, /<strong>someone@gmail\.com<\/strong>/);
+    assert.match(page.body, /@datatalks\.club/);
+    assert.match(page.body, /href="\/auth\/switch-account"/);
+  });
+
+  it('never echoes untrusted text from the callback or error URL', async () => {
+    assert.deepStrictEqual(classifyProviderError('x', 'Call +1 555 0100 to unlock your account'), { refusal: 'provider_error', account: '' });
+    assert.deepStrictEqual(
+      classifyProviderError('invalid_request', 'approved Workspace domain (@datatalks.club); <b>x</b>@evil.test is not allowed'),
+      { refusal: 'wrong_account', account: '' },
+    );
+    const page = authErrorPage(signInRefusal('wrong_account'), '<img src=x onerror=alert(1)>@x.io');
+    assert.doesNotMatch(page.body, /<img/);
+    assert.match(page.body, /You signed in with a Google account\./);
+    assert.strictEqual(signInRefusal('<script>'), null);
   });
 
   it('signs in a person an admin added, then refuses them once disabled and once deleted', async () => {

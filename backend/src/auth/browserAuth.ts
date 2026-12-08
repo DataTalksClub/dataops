@@ -147,9 +147,35 @@ const ERROR_HEADERS = {
  * Why a verified identity was turned away. Only people an admin has added can
  * sign in; nothing is created on first sign-in.
  */
-export type SignInRefusal = 'not_added' | 'disabled' | 'deleted';
+export type SignInRefusal =
+  | 'not_added' | 'disabled' | 'deleted'
+  | 'wrong_account' | 'unverified_account' | 'cancelled' | 'provider_error' | 'state_expired' | 'exchange_failed';
 
 const REFUSAL_MESSAGES: Record<SignInRefusal, { title: string; text: string }> = {
+  wrong_account: {
+    title: 'This Google account is not allowed',
+    text: 'You signed in with {account}. DataOps only accepts verified <strong>@datatalks.club</strong> Google accounts.',
+  },
+  unverified_account: {
+    title: 'This Google account is not verified',
+    text: 'You signed in with {account}, but Google does not report its email address as verified. DataOps only accepts verified <strong>@datatalks.club</strong> Google accounts.',
+  },
+  cancelled: {
+    title: 'Sign-in was cancelled',
+    text: 'Google sign-in was cancelled or consent was not given, so you were not signed in.',
+  },
+  provider_error: {
+    title: 'Google sign-in failed',
+    text: 'The sign-in service returned an error before you were signed in. Please try again.',
+  },
+  state_expired: {
+    title: 'Your sign-in attempt expired',
+    text: 'This browser has no matching sign-in in progress: it expired (sign-in attempts last 10 minutes), was already used, or was started in another browser or tab. Please sign in again.',
+  },
+  exchange_failed: {
+    title: 'Sign-in could not be completed',
+    text: 'Google signed you in, but the sign-in code could not be exchanged or verified (it may have expired or been used already). Please try again.',
+  },
   not_added: {
     title: 'You don’t have a DataOps account',
     text: 'Only people an admin has added can sign in. Ask a DataOps admin to add you, then sign in again.',
@@ -220,13 +246,50 @@ function signInPage(statusCode: number, title: string, paragraphs: string[], act
  */
 const SWITCH_ACCOUNT_HINT = 'DataOps signs you in with the Google account an admin added (your DataTalks.Club address). If your phone used a different Google account, switch accounts.';
 
+const ACCOUNT_PATTERN = /^[A-Za-z0-9._%+'-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
+
+/** An email address fit to show back to the person, or ''. */
+export function safeAccount(value: unknown): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return ACCOUNT_PATTERN.test(text) ? text.toLowerCase() : '';
+}
+
+/**
+ * The shared pool's domain guard names the refused account, and Cognito
+ * forwards that text as error_description:
+ *   "PreSignUp failed with error Sign-in is restricted to a verified account in
+ *    the approved Workspace domain (@datatalks.club); x@gmail.com is not allowed."
+ * Query-string text is never echoed: only a validated email address survives.
+ */
+const GUARD_REJECTION = /approved Workspace domain \(@[A-Za-z0-9.-]{1,100}\); (.{1,300}?) is not allowed/;
+
+export function classifyProviderError(error: unknown, description: unknown): { refusal: SignInRefusal; account: string } {
+  const text = typeof description === 'string' ? description : '';
+  const match = GUARD_REJECTION.exec(text);
+  if (match) {
+    const raw = match[1];
+    const refusal: SignInRefusal = raw.endsWith('(email not verified by Google)') ? 'unverified_account' : 'wrong_account';
+    return { refusal, account: safeAccount(raw.split(' ', 1)[0]) };
+  }
+  if (text.includes('Workspace domain')) return { refusal: 'wrong_account', account: '' };
+  if (error === 'access_denied') return { refusal: 'cancelled', account: '' };
+  return { refusal: 'provider_error', account: '' };
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
 /** Render only on the clean route; callback URLs must never contain this HTML. */
-export function authErrorPage(refusal: SignInRefusal | null = null): LambdaResponse {
-  const message = refusal ? REFUSAL_MESSAGES[refusal] : {
+export function authErrorPage(refusal: SignInRefusal | null = null, account: unknown = ''): LambdaResponse {
+  const base = refusal ? REFUSAL_MESSAGES[refusal] : {
     title: 'We couldn’t sign you in',
     text: 'Your sign-in could not be completed. Please try again. If the issue continues, contact the DataOps administrator.',
   };
-  const switchable = refusal === null || refusal === 'not_added';
+  const shown = safeAccount(account);
+  const who = shown ? `<strong>${escapeHtml(shown)}</strong>` : 'a Google account';
+  const message = { title: base.title, text: base.text.replace('{account}', who) };
+  const switchable = refusal === null || refusal === 'not_added' || refusal === 'wrong_account' || refusal === 'unverified_account';
   return signInPage(403, message.title, switchable ? [message.text, SWITCH_ACCOUNT_HINT] : [message.text], [
     { href: '/login', label: 'Try signing in again' },
     ...(switchable ? [{ href: '/auth/switch-account', label: 'Use a different Google account', secondary: true }] : []),
@@ -271,11 +334,15 @@ export function switchAccount(): LambdaResponse {
   };
 }
 
-function callbackFailure(refusal: SignInRefusal | null = null): LambdaResponse {
+function callbackFailure(refusal: SignInRefusal | null = null, account = ''): LambdaResponse {
+  const params = new URLSearchParams();
+  if (refusal) params.set('reason', refusal);
+  if (refusal && account) params.set('account', account);
+  const query = params.toString();
   return {
     statusCode: 303,
     headers: {
-      location: refusal ? `/auth/error?reason=${refusal}` : '/auth/error',
+      location: query ? `/auth/error?${query}` : '/auth/error',
       'set-cookie': secureCookie(TRANSACTION_COOKIE, '', 0),
       'cache-control': 'no-store',
       'referrer-policy': 'no-referrer',
@@ -409,15 +476,33 @@ async function exchangeCode(code: string, verifier: string): Promise<string> {
 
 export async function handleCallback(event: LambdaEvent, client: DynamoDBDocumentClient, now = new Date()): Promise<LambdaResponse> {
   const query = event.queryStringParameters || {};
-  if (!query.state) return callbackFailure();
+  // An error from the sign-in service is the real reason, whatever the
+  // transaction says; the transaction is still spent.
+  if (query.error) {
+    if (query.state) await consumeTransaction(client, query.state);
+    const { refusal, account } = classifyProviderError(query.error, query.error_description);
+    return callbackFailure(refusal, account);
+  }
+  if (!query.state) return callbackFailure('state_expired');
   const transaction = await consumeTransaction(client, query.state);
   const binding = cookieValue(event, TRANSACTION_COOKIE);
   if (!transaction || transaction.stateHash !== sha256(query.state) || transaction.bindingHash !== sha256(binding) || Date.parse(transaction.expiresAt) <= now.getTime()) {
-    return callbackFailure();
+    return callbackFailure('state_expired');
   }
-  if (query.error || !query.code) return callbackFailure();
+  if (!query.code) return callbackFailure('provider_error');
+  let idToken: string;
   try {
-    const claims = await validateIdToken(await exchangeCode(query.code, transaction.verifier), transaction.nonce, now);
+    idToken = await exchangeCode(query.code, transaction.verifier);
+  } catch {
+    return callbackFailure('exchange_failed');
+  }
+  try {
+    let claims: JwtClaims;
+    try {
+      claims = await validateIdToken(idToken, transaction.nonce, now);
+    } catch (error) {
+      return callbackFailure((error as Error)?.message === 'Unverified email' ? 'unverified_account' : 'exchange_failed');
+    }
     // Only an existing, enabled account signs in. Nothing is provisioned here:
     // admins add people from the Users page or `dataops team add-user`.
     const email = normalizeEmail(claims.email!);
