@@ -122,8 +122,7 @@ export async function renderGovernedTemplate(
     if (error instanceof KnowledgeEmailTemplateError) throw new GovernedTemplateError('render_failed', error.message);
     throw error;
   }
-  // The template states its subject as a `Subject:` line; it is the subject, not the first line of the body.
-  const text = rendered.body.replace(/^\s*Subject:.*(?:\n+|$)/i, '').trim();
+  const text = rendered.body.trim();
   if (!text || !rendered.subject.trim()) throw new GovernedTemplateError('render_failed', 'The template rendered an empty email');
   return {
     content: {

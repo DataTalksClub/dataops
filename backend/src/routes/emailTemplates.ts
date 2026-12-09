@@ -1,22 +1,10 @@
-import { randomUUID } from 'node:crypto';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { resolveInteractiveActor } from '../identity/actor';
 import { isBlockedRecipient } from '../identity/operatingIdentities';
-import { getTaskConsistent, TaskVersionConflictError, updateTask } from '../db/tasks';
-import {
-  deliverRenderedEmail,
-  SPONSOR_DOC_EMAIL_CC,
-  SPONSOR_DOC_EMAIL_FROM,
-  type SponsorDocEmailDelivery,
-} from '../sponsorDocs/emailDelivery';
-import {
-  KnowledgeEmailTemplateError,
-  loadKnowledgeEmailTemplate,
-  renderKnowledgeEmailTemplate,
-  type KnowledgeEmailTemplate,
-  type RenderedKnowledgeEmail,
-} from '../sponsorDocs/knowledgeEmailTemplate';
+import { getTaskConsistent } from '../db/tasks';
+import { SPONSOR_DOC_EMAIL_CC, SPONSOR_DOC_EMAIL_FROM } from '../sponsorDocs/emailDelivery';
+import { sendKnowledgeTemplateEmail } from '../emailTemplates/sendTemplate';
 import { recordSponsorRouteAfterSend, SponsorRouteError } from '../newsletter/sponsorRoute';
 import { noStoreJson, parseJsonObjectEventOrEmpty } from '../http';
 import type { LambdaEvent, LambdaResponse } from '../types';
@@ -24,7 +12,7 @@ import type { LambdaEvent, LambdaResponse } from '../types';
 const SEND_PATH = '/api/email-templates/send';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function emailTemplateValues(raw: unknown, recipientName: string): Record<string, string> | null {
+function emailTemplateValues(raw: unknown): Record<string, string> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const values: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
@@ -32,53 +20,7 @@ function emailTemplateValues(raw: unknown, recipientName: string): Record<string
     if (typeof value !== 'string' || value.length > 10000) return null;
     values[key] = value;
   }
-  values.SENDER_NAME = 'Orin';
-  if (recipientName) values.RECIPIENT_NAME = recipientName;
   return values;
-}
-
-async function recordEmailOnTask(
-  client: DynamoDBDocumentClient,
-  taskId: string,
-  templateId: string,
-  delivery: SponsorDocEmailDelivery,
-): Promise<void> {
-  if (delivery.state !== 'sent' || !delivery.messageId) return;
-  const noteText = `Templated email sent (${templateId}; Gmail message ID: ${delivery.messageId})`;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const task = await getTaskConsistent(client, taskId);
-    if (!task) throw new Error(`Task ${taskId} not found after email send`);
-    if ((task.notesLog || []).some((note) => note.text === noteText)) return;
-    const now = new Date().toISOString();
-    try {
-      await updateTask(client, task.id, {
-        currentTask: task,
-        expectedVersion: task.version,
-        patch: {
-          notesLog: [...(task.notesLog || []), {
-            id: randomUUID(),
-            text: noteText,
-            authorId: 'system:templated-email',
-            createdAt: now,
-          }],
-        },
-        historyEvents: [{
-          id: randomUUID(),
-          taskId: task.id,
-          ...(task.cardId ? { cardId: task.cardId } : {}),
-          action: 'noted',
-          actorId: 'system:templated-email',
-          note: noteText,
-          createdAt: now,
-        }],
-        actorId: 'system:templated-email',
-        triggerKind: 'templated-email-sent',
-      });
-      return;
-    } catch (error) {
-      if (!(error instanceof TaskVersionConflictError) || attempt === 2) throw error;
-    }
-  }
 }
 
 export async function handleEmailTemplateRoutes(
@@ -113,42 +55,21 @@ export async function handleEmailTemplateRoutes(
     return noStoreJson(422, { error: `Emails are never sent to ${recipientEmail}`, code: 'blocked_recipient' });
   }
   if (!taskId || taskId.length > 128) return noStoreJson(400, { error: 'An owning taskId is required' });
-  const values = emailTemplateValues(body.values, recipientName);
+  const values = emailTemplateValues(body.values);
   if (!values) return noStoreJson(400, { error: 'values must map uppercase placeholder names to strings; sender and recipient names are server-owned' });
 
   const task = await getTaskConsistent(client, taskId);
   if (!task) return noStoreJson(404, { error: `Task ${taskId} not found` });
 
-  let template: KnowledgeEmailTemplate;
-  try {
-    template = await loadKnowledgeEmailTemplate(templateId);
-  } catch (error) {
-    if (error instanceof KnowledgeEmailTemplateError) return noStoreJson(404, { error: error.message, code: 'email_template_not_found' });
-    return noStoreJson(503, { error: 'The private knowledge template is unavailable', code: 'email_template_unavailable' });
-  }
-
-  let draft: RenderedKnowledgeEmail;
-  try {
-    draft = renderKnowledgeEmailTemplate(template, { sectionHeading, subjectVariant, values });
-  } catch (error) {
-    if (error instanceof KnowledgeEmailTemplateError) return noStoreJson(422, { error: error.message, code: 'email_template_render_failed' });
-    throw error;
-  }
-
-  const emailDelivery = await deliverRenderedEmail(client, {
-    draft,
-    recipientEmail,
-    recipientName: recipientName || null,
-    taskId,
+  const sent = await sendKnowledgeTemplateEmail(client, {
+    templateId, sectionHeading, subjectVariant, values, recipientEmail, recipientName: recipientName || undefined, taskId,
   });
-  const delivery = {
-    ...emailDelivery,
-    templateId: template.id,
-    templateRevision: template.revision,
-    ...(emailDelivery.state === 'sent' ? { taskId } : {}),
-  };
+  if (!sent.ok) {
+    const status = sent.code === 'email_template_not_found' ? 404 : sent.code === 'email_template_unavailable' ? 503 : 422;
+    return noStoreJson(status, { error: sent.message, code: sent.code });
+  }
+  const delivery = sent.delivery;
   if (delivery.state === 'sent') {
-    await recordEmailOnTask(client, taskId, template.id, delivery);
     try {
       await recordSponsorRouteAfterSend(client, taskId, delivery);
     } catch (error) {
