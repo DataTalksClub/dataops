@@ -17,8 +17,10 @@ export interface GuestReminderSection {
   key: GuestReminderSectionKey;
   /** The Template Task this section completes. */
   taskRef: string;
-  /** How the section's heading in the knowledge template reads (case-insensitive, other words allowed). */
-  headingPattern: RegExp;
+  /** The section heading in the knowledge template for an event of this type (podcast, webinar, workshop). */
+  heading: (programType: string) => string;
+  /** The template's subject variant for this section. */
+  subjectVariant: string;
   label: string;
   /** Minutes before the event start the reminder becomes due. */
   opensMinutesBefore: number;
@@ -39,7 +41,8 @@ export const GUEST_REMINDER_SECTIONS: readonly GuestReminderSection[] = Object.f
   {
     key: 'week-before',
     taskRef: 'remind-guest-7d',
-    headingPattern: /\bweek before\b/i,
+    heading: () => 'Week before',
+    subjectVariant: 'Week before',
     label: 'Week-before guest reminder',
     opensMinutesBefore: 7 * DAY,
     closesMinutesBefore: DAY,
@@ -47,7 +50,8 @@ export const GUEST_REMINDER_SECTIONS: readonly GuestReminderSection[] = Object.f
   {
     key: 'day-of',
     taskRef: 'remind-guest-1d',
-    headingPattern: /\bday of\b/i,
+    heading: (programType) => `Day before: ${programType}`,
+    subjectVariant: 'Day before',
     label: 'Day-of guest reminder',
     opensMinutesBefore: 3 * HOUR,
     closesMinutesBefore: 10,

@@ -45,36 +45,42 @@ const WEBINAR: Template = {
 const MARKDOWN = [
   '# Remind a Guest About an Event',
   '',
+  '## Subjects',
+  '',
+  'Use the appropriate subject title for the variant:',
+  '',
+  '1. Week before',
+  'Subject: Your DataTalks.Club <PROGRAM_TYPE> on <EVENT_DATE>',
+  '',
+  '2. Day before',
+  'Subject: Zoom link for your DataTalks.Club <PROGRAM_TYPE> on <EVENT_DATE>',
+  '',
   '## Template',
   '',
   '### Week before',
   '',
   `${fence}text`,
-  'Subject: <GUEST_FIRST_NAME> at DataTalks.Club on <EVENT_DATE>',
+  'Hi <RECIPIENT_NAME>,',
   '',
-  'Hi <GUEST_FIRST_NAME>,',
-  '',
-  'Looking forward to our <PROGRAM_TYPE> on <EVENT_DATE> at <EVENT_TIME_CET><GUEST_LOCAL_TIME_CLAUSE>. <HOST_NAME> hosts; it takes about <DURATION_MINUTES> minutes.',
+  'Looking forward to our <PROGRAM_TYPE>, <EVENT_TITLE>, on <EVENT_DATE> at <EVENT_TIME_BERLIN>. Alexey hosts; it takes about <DURATION_MINUTES> minutes.',
   '',
   'Event page: <EVENT_PAGE_URL>',
   '',
   'Thanks,',
-  'Orin',
+  '<SENDER_NAME>',
   fence,
   '',
-  '### Day of',
+  '### Day before: webinar',
   '',
   `${fence}text`,
-  'Subject: See you today, <GUEST_FIRST_NAME>',
+  'Hi <RECIPIENT_NAME>,',
   '',
-  'Hi <GUEST_FIRST_NAME>,',
+  'See you on <EVENT_DATE> at <EVENT_TIME_BERLIN>. Your Zoom link: <SPEAKER_ZOOM_URL>',
   '',
-  'See you today at <EVENT_TIME_CET>. Your Zoom link: <SPEAKER_ZOOM_URL>',
-  '',
-  'Please join at <JOIN_TIME_CET>. Questions: <QNA_URL>',
+  'Please join at <JOIN_TIME_BERLIN>. Questions: <QNA_URL>',
   '',
   'Thanks,',
-  'Orin',
+  '<SENDER_NAME>',
   fence,
 ].join('\n');
 
@@ -163,7 +169,7 @@ describe('guest reminder automation', () => {
     };
     siteEvent = {
       id: '11111111-2222-3333-4444-555555555555', public_id: 475, slug: 'live-qa', status: 'upcoming', type: 'webinar',
-      public_url: 'https://datatalks.club/events/475/live-qa', start_datetime: '2026-12-16T16:00:00+00:00', end_datetime: '2026-12-16T17:00:00+00:00',
+      title: 'Live Q&A', public_url: 'https://datatalks.club/events/475/live-qa', start_datetime: '2026-12-16T16:00:00+00:00', end_datetime: '2026-12-16T17:00:00+00:00',
       speakers: [{ short: 'alexeygrigorev', name: 'Alexey Grigorev' }, { short: 'janedoe', name: 'Jane Doe' }], zoom_join_url: '',
     } as SiteEvent;
   });
@@ -198,7 +204,7 @@ describe('guest reminder automation', () => {
     assert.equal(guestLocalTimeClause(START, 'not a zone'), '');
     assert.equal(guestLocalTimeClause(START, undefined), '');
     assert.deepEqual(placeholdersIn('Hi <A_B>, {{C}} and <A_B>'), ['A_B', 'C']);
-    assert.equal(findTemplateSection(MARKDOWN, sectionByKey('day-of'))?.heading, 'Day of');
+    assert.equal(findTemplateSection(MARKDOWN, sectionByKey('day-of').heading('webinar'))?.heading, 'Day before: webinar');
     assert.equal(gmailThreadIdFromLink('https://mail.google.com/mail/u/?authuser=orin%40datatalks.club#sent/1a23590739b17b83'), '1a23590739b17b83');
   });
 
@@ -211,8 +217,10 @@ describe('guest reminder automation', () => {
     const preview = await run('2026-12-09T16:30:00Z', { cardId: card.id, dryRun: true });
     const weekPreview = preview.outcomes.find((o) => o.section === 'week-before')!;
     assert.equal(weekPreview.state, 'would-send');
-    assert.equal(weekPreview.email?.subject, 'Jane at DataTalks.Club on Wednesday, 16 December 2026');
-    assert.match(weekPreview.email!.body, /our webinar on Wednesday, 16 December 2026 at 17:00 CET\. Alexey hosts; it takes about 60 minutes\./);
+    assert.equal(weekPreview.email?.subject, 'Your DataTalks.Club webinar on Wednesday, 16 December 2026');
+    assert.match(weekPreview.email!.body, /^Hi Jane,/);
+    assert.match(weekPreview.email!.body, /Thanks,\nOrin$/);
+    assert.match(weekPreview.email!.body, /our webinar, Live Q&A, on Wednesday, 16 December 2026 at 17:00 CET\. Alexey hosts; it takes about 60 minutes\./);
     assert.match(weekPreview.email!.body, /Event page: https:\/\/datatalks\.club\/events\/475\/live-qa/);
     assert.doesNotMatch(weekPreview.email!.body, /Subject:/);
     assert.deepEqual(weekPreview.email!.cc, ['alexey@datatalks.club']);
@@ -292,7 +300,7 @@ describe('guest reminder automation', () => {
     const result = await run('2026-12-09T16:05:00Z', { cardId: card.id });
     const blockers = result.outcomes[0].blockers!.join('\n');
     assert.match(blockers, /"proposed", not "active"/);
-    assert.match(blockers, /<EVENT_PAGE_URL>: the Card has no DTC site "Event page" link/);
+    assert.match(blockers, /^DTC event page: the Card has no DTC site "Event page" link/m);
     assert.match(blockers, /the Card has no guest email/);
     assert.equal(sent.length, 0);
 

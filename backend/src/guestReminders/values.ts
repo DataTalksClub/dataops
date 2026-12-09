@@ -27,6 +27,7 @@ export interface ReminderFacts {
   eventPageUrl: Fact;
   speakerZoomUrl: Fact;
   qnaUrl: Fact;
+  eventTitle: Fact;
   /** IANA zone verified on the guest form; absent leaves the local-time clause out. */
   guestTimeZone?: string;
   /** `today` or `tomorrow`, relative to when the reminder goes out. */
@@ -137,6 +138,7 @@ const RESOLVERS: Record<string, Resolver> = {
   GUEST_FIRST_NAME: (facts) => facts.guestFirstNames,
   GUEST_NAME: (facts) => facts.guestFirstNames,
   PROGRAM_TYPE: (facts) => facts.programType,
+  EVENT_TITLE: (facts) => facts.eventTitle,
   EVENT_TYPE: (facts) => facts.programType,
   EVENT_DATE: fromStart(berlinDateLabel),
   EVENT_TIME: fromStart(berlinTimeLabel),
