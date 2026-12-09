@@ -24,9 +24,10 @@ from Relay, and no block is ever written to Relay.
 ### Flow
 
 1. **Start**: on the issue page (`/newsletter/<issue-id>`) "Start the draft",
-   or `dataops newsletter draft <issue> --create`. The draft starts with one
-   intro block whose label is the issue number and date. No Relay call. Slots
-   that already have a sponsor document get their sponsor block at once.
+   or `dataops newsletter draft <issue> --create`. A weekly draft starts with
+   one intro block whose label is the issue number and date; a stand-alone
+   draft starts with no block. No Relay call. Slots that already have a
+   sponsor document get their sponsor block at once.
 2. **Build**: the left pane holds subject and inbox preview text, the ordered
    block list (each block opens into its form; arrows reorder) and "Add block"
    with a block-type picker. Incomplete blocks may be saved; bad URLs, unknown
@@ -74,9 +75,10 @@ from Relay, and no block is ever written to Relay.
 ### Sponsor content
 
 A sponsor slot with a sponsor document takes its sponsor block from the doc:
-every doc save stages the block (and, for the primary slot, the subject with
-the ` | DataTalks.Club Weekly` suffix and the preview text) into the DataOps
-draft. Staging is local only: no Relay call, no invoice, deal or outreach.
+every doc save stages the block into the DataOps draft and, for the primary
+slot, the doc's subject line and preview text (a weekly issue appends the
+` | DataTalks.Club Weekly` suffix; a stand-alone issue keeps the subject as
+written). Staging is local only: no Relay call, no invoice, deal or outreach.
 The one exception is a scheduled issue: a staff doc save that changes the
 doc first unschedules every linked scheduled draft (step 9); if Relay cannot
 confirm, the doc is not saved. A sponsor's own save of a doc whose issue is

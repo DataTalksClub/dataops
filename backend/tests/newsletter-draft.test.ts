@@ -349,9 +349,10 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     });
     const issue = await newIssue({ primary: { sponsor: 'Example Sponsor', documentUrl: DOC_BASE + doc.id } }, 'standalone');
     const started = await req('POST', issue.base);
+    assert.strictEqual(started.status, 201, JSON.stringify(started.body));
+    // A stand-alone draft is the sponsor card alone: no intro block to remove by hand.
+    assert.deepStrictEqual(started.body.draft.blocks.map((block: any) => block.type), ['sponsor']);
     assert.strictEqual(started.body.draft.subject, 'Sponsor feature');
-    const intro = started.body.draft.blocks.find((block: any) => block.type === 'intro');
-    assert.strictEqual((await req('DELETE', issue.base + '/blocks/' + intro.id, { version: intro.version })).status, 200);
 
     const saved = await req('PUT', '/api/sponsor-docs/' + doc.id, { content: { subjectLine: 'Updated sponsor feature' } });
     assert.strictEqual(saved.status, 200, JSON.stringify(saved.body));
@@ -390,13 +391,12 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     const issue = await newIssue({ primary: { sponsor: 'Example Sponsor', documentUrl: DOC_BASE + doc.id } }, 'standalone');
     const started = await req('POST', issue.base);
     assert.strictEqual(started.status, 201, JSON.stringify(started.body));
+    assert.deepStrictEqual(started.body.draft.blocks.map((block: any) => block.type), ['sponsor'], 'no intro block by default');
     assert.deepStrictEqual(started.body.draft.blocks.find((block: any) => block.type === 'sponsor').data, {
       kicker: 'SPONSORED', title: 'Sponsor feature', image_url: OWN_PROMO.graphicsUrl, image_link: content.closingCtaUrl,
       body: content.intro, early_cta_text: content.earlyCtaText, early_cta_url: content.earlyCtaUrl, main_body: content.mainBodyOpening,
       bullets: 'Draft fixes on a branch\nReview every change', closing: content.closing, cta_text: content.closingCtaText, cta_url: content.closingCtaUrl,
     });
-    const intro = started.body.draft.blocks.find((block: any) => block.type === 'intro');
-    assert.strictEqual((await req('DELETE', issue.base + '/blocks/' + intro.id, { version: intro.version })).status, 200);
 
     // The final email reads in the sponsor doc's order: opening, early button, main body, bullets, closing, closing button.
     const { render } = (await req('GET', issue.base + '/render')).body;
@@ -435,6 +435,36 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     assert.strictEqual(campaign.html_body, render.html);
     assert.strictEqual(campaign.text_body, render.text);
     assert.strictEqual(campaign.subject, 'Sponsor feature');
+  });
+
+  it('starts a stand-alone draft with no block: no Weekly suffix and no intro to remove by hand', async () => {
+    const issue = await newIssue({}, 'standalone');
+    const started = await req('POST', issue.base);
+    assert.strictEqual(started.status, 201, JSON.stringify(started.body));
+    assert.deepStrictEqual(started.body.draft.blocks, []);
+    assert.strictEqual(started.body.draft.subject, '');
+    assert.ok(started.body.draft.problems.some((problem: any) => /no content blocks/.test(problem.message)));
+    const [created] = (await req('GET', issue.base + '/revisions')).body.revisions;
+    assert.deepStrictEqual([created.origin, created.blockId, created.detail], ['create', '', 'draft created in DataOps']);
+
+    // The sponsor doc linked later is the whole email: its card alone, under the doc's plain subject.
+    const { doc } = await createSponsorDoc(client, {
+      cardId: 'standalone-no-intro-card', template: 'newsletter-standalone', title: 'Sponsor feature', sponsorName: 'Example Sponsor', createdBy: 'test',
+      content: {
+        title: 'Sponsor feature', intro: 'A new way to manage your data model.', subjectLine: 'Sponsor feature', previewText: 'Read about the latest launch',
+        closingCtaText: 'Get started', closingCtaUrl: 'https://example.com/start',
+      },
+    });
+    const stored = (await getNewsletterIssue(client, issue.id))!;
+    await updateNewsletterIssue(client, stored, { slots: { ...stored.slots, primary: { sponsor: 'Example Sponsor', documentUrl: DOC_BASE + doc.id } } });
+    const staged = await req('POST', issue.base + '/sponsor-sync', { slot: 'primary' });
+    assert.strictEqual(staged.status, 200, JSON.stringify(staged.body));
+    assert.deepStrictEqual(staged.body.draft.blocks.map((block: any) => block.type), ['sponsor']);
+    assert.strictEqual(staged.body.draft.subject, 'Sponsor feature');
+    assert.deepStrictEqual(staged.body.draft.problems, []);
+    const { render } = (await req('GET', issue.base + '/render')).body;
+    assert.strictEqual(render.subject, 'Sponsor feature');
+    assert.ok(render.html.indexOf('SPONSORED') < render.html.indexOf('<h2 class="last-child">Sponsor feature</h2>'), 'the card is the first content');
   });
 
   it('refuses approval until sponsor content comes from a linked doc and the envelope and own promo are review-ready', async () => {

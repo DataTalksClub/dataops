@@ -123,7 +123,11 @@ export function defaultIssueLabel(issue: { issueNumber?: number; publicationDate
   return issue.issueNumber ? `#${issue.issueNumber} · ${when}` : when;
 }
 
-/** Start an empty draft for `issue`: one intro block with the issue label, nothing else. */
+/**
+ * Start an empty draft for `issue`: one intro block with the issue label and
+ * nothing else. A stand-alone issue is one sponsor's email: its draft starts
+ * with no block, and the sponsor doc fills it.
+ */
 export async function createDraft(
   client: DynamoDBDocumentClient,
   issue: { id: string; issueNumber?: number; publicationDate: string; kind?: string },
@@ -133,7 +137,7 @@ export async function createDraft(
     throw new BlocksError(`Issue ${issue.id} already has a draft.`, 409, 'draft_exists');
   }
   const now = new Date().toISOString();
-  const intro: IssueBlock = {
+  const intro: IssueBlock | null = issue.kind === 'standalone' ? null : {
     id: newBlockId(),
     position: 0,
     type: 'intro',
@@ -147,7 +151,7 @@ export async function createDraft(
     issueId: issue.id,
     subject: '',
     previewText: '',
-    blocks: [intro],
+    blocks: intro ? [intro] : [],
     webViewToken: newWebViewToken(),
     approval: null,
     delivery: null,
@@ -156,17 +160,10 @@ export async function createDraft(
     updatedAt: now,
   };
   await putBlockSet(client, set, 0);
-  await appendBlockRevisions(client, issue.id, [{
-    blockId: intro.id,
-    blockType: 'intro',
-    origin: 'create',
-    createdAt: now,
-    actorUserId: actor.id,
-    actorName: actor.name,
-    detail: 'draft created in DataOps',
-    before: null,
-    after: intro.data,
-  }]);
+  const created = { createdAt: now, actorUserId: actor.id, actorName: actor.name, detail: 'draft created in DataOps', before: null };
+  await appendBlockRevisions(client, issue.id, [intro
+    ? { ...created, blockId: intro.id, blockType: 'intro', origin: 'create', after: intro.data }
+    : { ...created, blockId: '', blockType: 'draft', origin: 'create', after: null }]);
   return set;
 }
 

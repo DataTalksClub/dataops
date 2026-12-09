@@ -36,8 +36,9 @@ Usage
   dataops newsletter cancel-schedule <issue> --yes
   dataops newsletter delivery <issue> [--refresh]
 
-DataOps owns the email. A draft starts empty (one intro block) and is built
-here or on the issue page (/newsletter/<issue-id>): every change is a revision.
+DataOps owns the email. A weekly draft starts empty (one intro block) and a
+stand-alone draft with no block; it is built here or on the issue page
+(/newsletter/<issue-id>): every change is a revision.
 DataOps renders the email itself ("render" prints the subject, preview text
 and payload sha256, --out writes the exact HTML, --text prints the text part;
 --editor marks incomplete blocks). Nothing is imported from or written to
