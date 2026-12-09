@@ -128,6 +128,8 @@ export async function guestReminders(args, io) {
     io.print(`${outcome.state.toUpperCase()}  ${outcome.section}  ${outcome.cardTitle}`);
     io.print(`  Card ${outcome.cardId}  Task ${outcome.taskId}`);
     if (outcome.eventStart) io.print(`  Event ${berlin(outcome.eventStart)} Berlin; sends ${berlin(outcome.opensAt)} to ${berlin(outcome.closesAt)}`);
+    const missing = Object.entries(outcome.fields || {}).filter(([, status]) => status !== "ok");
+    for (const [field, status] of missing) io.print(`  FIELD ${field}: ${status}`);
     for (const blocker of outcome.blockers || []) io.print(`  BLOCKER: ${blocker}`);
     if (outcome.message) io.print(`  ${outcome.message}`);
     if (outcome.gmailMessageId) io.print(`  Gmail message ${outcome.gmailMessageId}`);
