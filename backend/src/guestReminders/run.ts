@@ -625,6 +625,20 @@ async function processReminder(
   const preflight = phase === 'not-yet' && now.getTime() >= Date.parse(window.opensAt) - PREFLIGHT_MINUTES * 60_000;
   if (blockers.length && (phase === 'open' || preflight || dryRun)) {
     if (!dryRun && (phase === 'open' || preflight)) await block(client, task, context, section, blockers, now);
+    // A dry run blocked only on the template's approval still shows the exact email, for review.
+    const onlyApproval = dryRun && found && blockers.length === 1 && blockers[0] === templateProblem && template;
+    if (onlyApproval) {
+      const preview = await renderKnowledgeTemplateSection({
+        templateId: GUEST_REMINDER_TEMPLATE_ID, sectionHeading: found.heading, subjectVariant: section.subjectVariant, values: resolution.values, recipientName,
+      });
+      if (preview.ok) {
+        const threadId = replyThread(section, context.tasks);
+        return { ...timed, state: 'blocked', blockers, email: {
+          to: context.guests, cc: [OWNER_WORK_EMAIL], subject: preview.draft.subject, body: preview.draft.body,
+          ...(threadId ? { threadId } : {}), templateRevision: preview.template.revision,
+        } };
+      }
+    }
     return { ...timed, state: 'blocked', blockers };
   }
 

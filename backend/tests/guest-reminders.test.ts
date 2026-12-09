@@ -299,6 +299,10 @@ describe('guest reminder automation', () => {
     const { card } = await eventCard({ guestEmails: [], cardLinks: [] });
     const result = await run('2026-12-09T16:05:00Z', { cardId: card.id });
     const blockers = result.outcomes[0].blockers!.join('\n');
+    const pending = await eventCard();
+    const approvalPreview = await run('2026-12-09T16:05:00Z', { cardId: pending.card.id, dryRun: true });
+    assert.equal(approvalPreview.outcomes[0].state, 'blocked');
+    assert.match(approvalPreview.outcomes[0].email!.subject, /^Your DataTalks\.Club webinar on /, 'an unapproved template still previews');
     assert.match(blockers, /"proposed", not "active"/);
     assert.match(blockers, /^DTC event page: the Card has no DTC site "Event page" link/m);
     assert.match(blockers, /the Card has no guest email/);
