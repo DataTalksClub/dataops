@@ -20,6 +20,7 @@ import { dealProjectionContext } from './context';
 import { getCrmRecord } from '../db/sponsorCrm';
 import { validateTaskTags } from '../routes/taskValidation';
 import { getTask } from '../db/tasks';
+import { readAllPages } from '../db/readAllPages';
 import { TABLE_SPONSOR_CRM, TABLE_TASKS } from '../db/tableNames';
 import {
   berlinDate,
@@ -150,9 +151,13 @@ export function paymentFollowUpTaskDescription(input: {
 }
 
 /** Open payment follow-up Tasks recorded on the finance state, earliest first. */
-export async function openPaymentFollowUpTasks(client: DynamoDBDocumentClient, state: FinanceState): Promise<Task[]> {
+async function openPaymentFollowUpTasks(
+  client: DynamoDBDocumentClient,
+  state: FinanceState,
+  related: Task[],
+): Promise<Task[]> {
   const found = await Promise.all((state.paymentFollowUpTaskIds || []).map((id) => getTask(client, id)));
-  const tagged = (await relatedDealTasks(client, state.dealId)).filter(isFinanceTask);
+  const tagged = related.filter(isFinanceTask);
   return [...new Map([...found.filter((task): task is Task => Boolean(task)), ...tagged].map((task) => [task.id, task])).values()]
     .filter((task): task is Task => Boolean(task) && OPEN_STATUSES.has(String(task!.status)))
     .sort((left, right) => String(left.date).localeCompare(String(right.date)) || left.id.localeCompare(right.id));
@@ -177,37 +182,30 @@ export async function withPaymentFollowUpTasks(
   projection: FinanceProjection,
   state: FinanceState | null,
 ): Promise<FinanceProjection> {
-  if (!state) {
-    const tasks = await relatedDealTasks(client, projection.dealId);
-    return { ...projection, paymentFollowUp: { tasks: tasks.filter(isFinanceTask).map(paymentFollowUpTaskView), existingTasks: tasks.filter((task) => !isFinanceTask(task)).map(paymentFollowUpTaskView) } };
-  }
-  const open = await openPaymentFollowUpTasks(client, state);
-  const existing = (await relatedDealTasks(client, state.dealId)).filter((task) => !open.some((followUp) => followUp.id === task.id));
+  const related = await relatedDealTasks(client, projection.dealId);
+  const open = state ? await openPaymentFollowUpTasks(client, state, related) : related.filter(isFinanceTask);
+  const openIds = new Set(open.map((task) => task.id));
+  const existing = related.filter((task) => !openIds.has(task.id));
   return { ...projection, paymentFollowUp: { tasks: open.map(paymentFollowUpTaskView), existingTasks: existing.map(paymentFollowUpTaskView) } };
 }
 
 /** Current related work, read consistently before creating another follow-up. */
 export async function relatedDealTasks(client: DynamoDBDocumentClient, dealId: string, openOnly = true): Promise<Task[]> {
-  const result: Task[] = [];
-  let key: Record<string, any> | undefined;
-  let evaluated = 0;
-  let pages = 0;
-  do {
-    const page = await client.send(new ScanCommand({
-      TableName: TABLE_TASKS, ConsistentRead: true, Limit: 200,
-      ...(key ? { ExclusiveStartKey: key } : {}),
-      ProjectionExpression: 'id, #version, description, #date, #status, subject, assigneeId, followUpAt, #source, tags, dependsOn, instructionDocId',
-      ExpressionAttributeNames: { '#version': 'version', '#date': 'date', '#status': 'status', '#source': 'source' },
-    }));
-    evaluated += page.ScannedCount || 0;
-    if (evaluated > 5000 || ++pages > 50) throw Object.assign(new Error('Open task review exceeded its read limit'), { statusCode: 503 });
-    for (const item of page.Items || []) {
-      const task = item as Task;
-      if (task.subject?.type === 'sponsor-deal' && task.subject.id === dealId && (!openOnly || OPEN_STATUSES.has(task.status))) result.push(task);
-    }
-    key = page.LastEvaluatedKey;
-  } while (key);
-  return result.sort((a, b) => a.id.localeCompare(b.id));
+  const items = await readAllPages(client, (key) => new ScanCommand({
+    TableName: TABLE_TASKS,
+    ConsistentRead: true,
+    ExclusiveStartKey: key,
+    FilterExpression: 'subject.#type = :dealType AND subject.id = :dealId'
+      + (openOnly ? ' AND (#status = :todo OR #status = :waiting)' : ''),
+    ExpressionAttributeValues: {
+      ':dealType': 'sponsor-deal',
+      ':dealId': dealId,
+      ...(openOnly ? { ':todo': 'todo', ':waiting': 'waiting' } : {}),
+    },
+    ProjectionExpression: 'id, #version, description, #date, #status, subject, assigneeId, followUpAt, #source, tags, dependsOn, instructionDocId',
+    ExpressionAttributeNames: { '#type': 'type', '#version': 'version', '#date': 'date', '#status': 'status', '#source': 'source' },
+  }));
+  return (items as Task[]).sort((a, b) => a.id.localeCompare(b.id));
 }
 
 function reviewedTaskReferences(value: unknown): Array<{ id: string; version: number }> | undefined {
@@ -253,14 +251,14 @@ export async function createPaymentFollowUpTask(
     : { invoiceState: projection!.invoiceState, paymentState: projection!.paymentState, timingState: projection!.timingState, followUp: projection!.followUp, coherent: true };
   const blocker = paymentFollowUpBlocker(decision);
   if (blocker) throw Object.assign(new Error(blocker), { statusCode: 422 });
-  const open = state ? await openPaymentFollowUpTasks(client, state) : (await relatedDealTasks(client, input.dealId)).filter(isFinanceTask);
+  const related = await relatedDealTasks(client, input.dealId);
+  const open = state ? await openPaymentFollowUpTasks(client, state, related) : related.filter(isFinanceTask);
   if (open.length > 0) {
     throw Object.assign(
       new Error('An open payment follow-up Task already exists for this deal'),
       { statusCode: 409, taskId: open[0].id },
     );
   }
-  const related = await relatedDealTasks(client, input.dealId);
   const existing = input.existingTaskId === undefined ? undefined
     : related.find((task) => task.id === input.existingTaskId);
   if (input.existingTaskId !== undefined && (!existing || input.date !== undefined)) {

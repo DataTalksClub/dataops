@@ -14,6 +14,7 @@ import { handleSponsorFinanceRoutes } from '../src/routes/sponsorFinance';
 import { OMITTED_ENTITIES } from '../src/export/portable';
 import { classifyFinance, listFinanceCandidates, validateEvidence, validateWaitingOn } from '../src/sponsorFinance/repository';
 import { deriveFollowUp, deriveStates } from '../src/sponsorFinance/followUp';
+import { relatedDealTasks } from '../src/sponsorFinance/paymentFollowUp';
 import {
   THANK_YOU_SOP_ID,
   THANK_YOU_TEMPLATE_ID,
@@ -29,6 +30,38 @@ import {
 } from '../src/sponsorFinance/finomPaidTask';
 
 describe('sponsor finance contracts', () => {
+  it('finds related deal Tasks on a page beyond the former 5,000-row limit', async () => {
+    const task = { id: 'synthetic-task', status: 'waiting' };
+    const cursor = (page: number) => ({ PK: `TASK#unrelated-${page}`, SK: `TASK#unrelated-${page}` });
+    let pages = 0;
+    const client = { send: async ({ input }: { input: {
+      ConsistentRead: boolean;
+      FilterExpression: string;
+      ExpressionAttributeValues: Record<string, string>;
+      ExclusiveStartKey?: ReturnType<typeof cursor>;
+    } }) => {
+      assert.equal(input.ConsistentRead, true);
+      assert.match(input.FilterExpression, /subject\.id = :dealId/);
+      assert.equal(input.ExpressionAttributeValues[':dealId'], 'synthetic-deal');
+      assert.equal(input.ExpressionAttributeValues[':waiting'], 'waiting');
+      assert.deepEqual(input.ExclusiveStartKey, pages === 0 ? undefined : cursor(pages));
+      pages++;
+      if (pages <= 26) return { Items: [], ScannedCount: 200, LastEvaluatedKey: cursor(pages) };
+      return { Items: [task], ScannedCount: 1 };
+    } };
+    assert.deepEqual(await relatedDealTasks(client as never, 'synthetic-deal'), [task]);
+    assert.equal(pages, 27);
+  });
+
+  it('propagates an upstream failure during deal Task pagination', async () => {
+    const failure = new Error('DynamoDB unavailable');
+    const client = { send: async ({ input }: { input: { ExclusiveStartKey?: unknown } }) => {
+      if (input.ExclusiveStartKey) throw failure;
+      return { Items: [], LastEvaluatedKey: { PK: 'TASK#cursor', SK: 'TASK#cursor' } };
+    } };
+    await assert.rejects(relatedDealTasks(client as never, 'synthetic-deal'), (error) => error === failure);
+  });
+
   it('uses exact four-place scaled integer money arithmetic', () => {
     assert.equal(scaledMoney('1'), 10_000n);
     assert.equal(scaledMoney('1.0'), 10_000n);
