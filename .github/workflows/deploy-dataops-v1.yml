@@ -153,6 +153,35 @@ jobs:
           use-installer: true
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Set up AWS CLI if missing
+        run: |
+          set -euo pipefail
+          if command -v aws >/dev/null; then
+            aws --version
+            exit 0
+          fi
+          version=2.43.5
+          case "$(uname -m)" in
+            x86_64)
+              arch=x86_64
+              sha=79708dd15abac523dbc878ee4354169651b35c3b7590794402ce9bfe01117606
+              ;;
+            aarch64)
+              arch=aarch64
+              sha=2e962fb09daa93fc89497c5bced4aa8259b007720390335c4583ebc13458ac55
+              ;;
+            *) echo "Unsupported AWS CLI runner architecture: $(uname -m)" >&2; exit 1 ;;
+          esac
+          temp_dir="$(mktemp -d "$RUNNER_TEMP/aws-cli.XXXXXX")"
+          curl --fail --silent --show-error --retry 3 \
+            "https://awscli.amazonaws.com/awscli-exe-linux-$arch-$version.zip" \
+            --output "$temp_dir/awscliv2.zip"
+          printf '%s  %s\n' "$sha" "$temp_dir/awscliv2.zip" | sha256sum --check
+          unzip -q "$temp_dir/awscliv2.zip" -d "$temp_dir"
+          "$temp_dir/aws/install" --install-dir "$temp_dir/install" --bin-dir "$temp_dir/bin"
+          "$temp_dir/bin/aws" --version
+          echo "$temp_dir/bin" >> "$GITHUB_PATH"
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v6.1.0
         with:
