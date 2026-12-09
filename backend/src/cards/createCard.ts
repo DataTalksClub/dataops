@@ -197,6 +197,13 @@ export async function createCardFromInput(
   const template = await getTemplate(client, body.templateId);
   if (!template) return fail(404, { error: 'Template not found' });
 
+  const courseSession = body.courseSession;
+  if (courseSession !== undefined && (
+    template.type !== 'webinar' || (courseSession !== 'course-qa' && courseSession !== 'office-hours')
+  )) {
+    return fail(400, { error: 'courseSession must be course-qa or office-hours on a Webinar Card' });
+  }
+
   let intake: Awaited<ReturnType<typeof prepareGuestIntake>>;
   try {
     intake = await prepareGuestIntake(client, actor.id, template, body);
@@ -368,9 +375,13 @@ export async function createCardFromInput(
       code: 'missing-end-date',
     });
   }
-  if (options.excludedTemplateTasks?.refs.length) {
-    cardData.excludedTemplateTasks = structuredClone(options.excludedTemplateTasks);
-  }
+  const exclusion = courseSession || template.type === 'office-hours'
+    ? {
+        refs: ['create-events-meetup', 'create-events-meetup-global', 'check-meetup-location'],
+        reason: 'Course Q&A and office hours register on the DTC site and do not use Meetup.',
+      }
+    : options.excludedTemplateTasks;
+  if (exclusion?.refs.length) cardData.excludedTemplateTasks = structuredClone(exclusion);
   try {
     const { card, tasks } = await createCardFromTemplate(
       client,

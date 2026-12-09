@@ -71,6 +71,19 @@ export function createQuickCardForm(context) {
       option.value = value;
       return option;
     };
+    const courseSessionLabel = document.createElement("label");
+    courseSessionLabel.className = "quick-form-label";
+    courseSessionLabel.textContent = "Webinar purpose";
+    const courseSession = document.createElement("select");
+    courseSession.className = "quick-form-select";
+    courseSession.append(
+      guestOption("Ordinary webinar", ""),
+      guestOption("Course Q&A", "course-qa"),
+      guestOption("Office hours", "office-hours"),
+    );
+    courseSession.value = options.courseSession || "";
+    courseSessionLabel.append(courseSession);
+    courseSessionLabel.hidden = true;
     const savedGuest = document.createElement("select");
     savedGuest.dataset.savedGuest = "";
     savedGuest.className = "quick-form-select";
@@ -142,6 +155,7 @@ export function createQuickCardForm(context) {
       templateState,
       groupsWrap,
       titleInput.label,
+      courseSessionLabel,
       anchorInput.label,
       guestWrap,
       feedback.node,
@@ -255,6 +269,7 @@ export function createQuickCardForm(context) {
           creationKey,
           template: selected,
           title: titleInput.input.value,
+          ...(!courseSessionLabel.hidden && courseSession.value ? { courseSession: courseSession.value } : {}),
           ...(anchorEdited ? { anchorDate: anchorInput.input.value } : {}),
           guestEmail: guestEmail.input.value,
           guestName: guestName.input.value,
@@ -301,10 +316,16 @@ export function createQuickCardForm(context) {
     form.addEventListener("input", persistDraft);
     form.addEventListener("change", persistDraft);
     skipEmail.input.addEventListener("change", syncTitleField);
+    function syncCourseSession() {
+      courseSessionLabel.hidden = !liveTemplates.some(({ id, type }) => id === templateSelect.value && type === "webinar");
+      if (courseSessionLabel.hidden) courseSession.value = "";
+    }
     templateSelect.addEventListener("change", () => {
+      syncCourseSession();
       syncOptionalGroups();
       syncTitleField();
     });
+    syncCourseSession();
     syncOptionalGroups();
     syncTitleField();
     if (liveTemplates.length > 0) createBtn.disabled = false;
@@ -346,6 +367,7 @@ export function createQuickCardForm(context) {
       const routeToken = getActiveWorkspaceRouteToken();
       try {
         const body = { templateId };
+        if (!courseSessionLabel.hidden && courseSession.value) body.courseSession = courseSession.value;
         if (anchorDate) body.anchorDate = anchorDate;
         if (guestIntake) {
           if (email) body.guestEmail = email.toLowerCase();
@@ -401,6 +423,7 @@ export function createQuickCardForm(context) {
                 requestedTemplate;
               options.template = selectedTemplate;
               options.title = titleInput.input.value;
+              options.courseSession = courseSession.value;
               options.anchorDate = anchorDate;
               options.guestEmail = guestEmail.input.value;
               options.guestName = guestName.input.value;

@@ -16,6 +16,8 @@ import { getCard } from '../db/cards';
 import { listTasksByCardConsistent } from '../db/tasks';
 import { setTaskLinkedCard } from '../db/taskCardLinks';
 import { getTemplate } from '../db/templates';
+import { parseRepeatInstanceRef } from '../templates/repeatedTasks';
+import { isCourseLaunchType } from '../templates/typeFamily';
 import type { VerifiedActor } from '../identity/actor';
 import type { Card, Task } from '../types';
 import { createCardFromInput, getTemplateIdByType } from './createCard';
@@ -75,9 +77,13 @@ export async function ensureEventSlotCards(
     templateIdByType ??= await getTemplateIdByType(client);
     const templateId = templateIdByType.get(linkCard.templateType);
     if (!templateId) throw new Error(`No ${linkCard.templateType} Template exists for the ${slot} event Card`);
+    const taskRef = parseRepeatInstanceRef(task.templateTaskRef)?.refId ?? task.templateTaskRef;
+    const courseWebinar = isCourseLaunchType(template.type) && linkCard.templateType === 'webinar';
+    const courseSession = taskRef === 'pre-course-qa' ? 'course-qa' : taskRef === 'office-hours' ? 'office-hours' : undefined;
     const created = await createCardFromInput(client, actor, {
       templateId,
       title,
+      ...(courseWebinar && courseSession ? { courseSession } : {}),
       // The course owner owns its events, where the actor may assign them.
       ...(card.ownerId && (actor.isAdmin || actor.id === card.ownerId) ? { ownerId: card.ownerId } : {}),
     }, { provisionalAnchorDate: task.date });

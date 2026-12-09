@@ -9,6 +9,7 @@ import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getCardConsistent, updateCard } from '../src/db/cards';
 import { listTasksByCard } from '../src/db/tasks';
 import { createTemplate } from '../src/db/templates';
+import { invalidateTemplateTypeMap } from '../src/cards/createCard';
 import { DEFAULT_HOLD_GOOGLE_CALENDARS, PUBLIC_DTC_EVENTS_CALENDAR } from '../src/calendar/dapierBroker';
 import { HOLD_ORGANIZER } from '../src/calendar/holdGoogleSync';
 import { setCalendarHoldGoogleDepsForTests } from '../src/routes/calendarHolds';
@@ -86,6 +87,68 @@ describe('course event slots: event Cards instead of text', () => {
     assert.equal(response.statusCode, 201, response.body);
     return parsed(response);
   }
+
+  it('omits Meetup for course Q&A and office hours and keeps it for ordinary webinars', async () => {
+    const meetupRefs = ['create-events-meetup', 'create-events-meetup-global', 'check-meetup-location'];
+    const publishRef = 'add-event-to-webpage';
+    const webinar = await createTemplate(client, {
+      name: 'Webinar', type: 'webinar', origin: 'git', triggerType: 'manual',
+      cardLinkDefinitions: [{ name: 'Event page' }],
+      taskDefinitions: [
+        { refId: publishRef, description: 'Publish the DTC Event page', offsetDays: 0 },
+        { refId: meetupRefs[0], description: 'Create Berlin Meetup', dependsOn: [publishRef], offsetDays: 0 },
+        { refId: meetupRefs[1], description: 'Create Global Meetup', dependsOn: [publishRef], offsetDays: 0 },
+        { refId: meetupRefs[2], description: 'Verify Meetup', dependsOn: meetupRefs.slice(0, 2), offsetDays: 0 },
+        { refId: 'announce', description: 'Announce the event', dependsOn: [meetupRefs[2]], offsetDays: 0 },
+      ],
+    });
+    const course = await createTemplate(client, {
+      name: 'Course', type: 'course', origin: 'git', triggerType: 'manual',
+      taskDefinitions: [
+        { refId: 'pre-course-qa', description: 'Course Q&A', offsetDays: -14,
+          linkCard: { templateType: 'webinar', slot: 'Pre-Course Live Q&A' } },
+        { refId: 'office-hours', description: 'Office hours', offsetDays: 0,
+          linkCard: { templateType: 'webinar', slot: 'Office Hours' } },
+        { refId: 'launch-stream', description: 'Launch stream', offsetDays: 0,
+          linkCard: { templateType: 'webinar', slot: 'Launch' } },
+      ],
+    });
+    invalidateTemplateTypeMap();
+    const response = await invoke('POST', '/api/cards', {
+      templateId: course.id, title: 'Synthetic cohort', anchorDate: '2026-11-16',
+    });
+    assert.equal(response.statusCode, 201, response.body);
+    const created = parsed(response);
+    assert.equal(created.eventSlots.length, 3, response.body);
+    for (const { slot, cardId } of created.eventSlots) {
+      const { card } = parsed(await invoke('GET', `/api/cards/${cardId}`));
+      const tasks = await listTasksByCard(client, cardId);
+      const refs = tasks.map((task: any) => task.templateTaskRef);
+      assert.deepEqual(meetupRefs.filter((ref) => refs.includes(ref)), slot === 'Launch' ? meetupRefs : []);
+      assert.deepEqual(card.cardLinks, [{ name: 'Event page', url: '' }]);
+      assert.equal(card.anchorDate, undefined);
+      assert.equal(card.guestIntake, undefined);
+      if (slot !== 'Launch') {
+        const publish = tasks.find((task: any) => task.templateTaskRef === publishRef);
+        const announce = tasks.find((task: any) => task.templateTaskRef === 'announce');
+        assert.deepEqual(announce.dependsOn, [publish.id]);
+      }
+    }
+
+    for (const courseSession of [undefined, 'course-qa', 'office-hours']) {
+      const direct = await invoke('POST', '/api/cards', {
+        templateId: webinar.id, title: 'Synthetic Q&A webinar', anchorDate: '2026-11-16', courseSession,
+      });
+      assert.equal(direct.statusCode, 201, direct.body);
+      const refs = parsed(direct).tasks.map((task: any) => task.templateTaskRef);
+      assert.deepEqual(meetupRefs.filter((ref) => refs.includes(ref)), courseSession ? [] : meetupRefs);
+      assert.ok(refs.includes(publishRef));
+      const { id } = parsed(direct).card;
+      const update = await invoke('GET', `/api/cards/${id}/template-update`);
+      assert.equal(update.statusCode, 200, update.body);
+      assert.equal(parsed(update).preview.counts.added, 0);
+    }
+  });
 
   it('creates each slot as an undated event Card linked to its Task', async () => {
     const created = await createCourse(1);

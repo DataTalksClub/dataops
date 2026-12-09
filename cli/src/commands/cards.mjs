@@ -33,6 +33,7 @@ Usage
   dataops cards show <card-id>                  The Card, its links, and its Tasks
   dataops cards create --template ID|TYPE|NAME [--date YYYY-MM-DD] [--title T]
       [--end-date YYYY-MM-DD] [--optional-groups a,b] [--count FIELD=N,...] [--stage S] [--description D] [--owner ID] [--tags a,b] [--sponsored true|false]
+      [--course-session course-qa|office-hours]
       [--guest-email EMAIL] [--guest-person ID | --guest-contact ID] [--guest-name NAME] [--topic TOPIC] [--time HH:MM] [--time-zone IANA_ZONE]
       [--guest-time-zone IANA_ZONE] [--window WINDOW] [--agreed-from DATE --agreed-to DATE] [--skip-email] [--key KEY]
                                                 Podcast, webinar and workshop guest Cards send email
@@ -107,6 +108,8 @@ date); Tasks anchored to END count their offset from it.
 --title is required unless the Template has a card_title pattern, which
 names the Card when the title is left out.
 Writes read the Card's current version first (or pass --expected-version N).
+For a Webinar covering a course Q&A or office hours, pass --course-session.
+Course event slots set this automatically. Ordinary Webinars include both Meetup groups.
 Optional groups default off. Existing Cards need an explicit option decision;
 --optional-groups sponsored activates sponsor work; none disables all optional work.
 Template updates may also include newer definition changes; review before --apply.
@@ -307,6 +310,8 @@ export async function create(args, io) {
   if (endDate !== undefined) body.endDate = isoDate(endDate, "end-date");
   const title = optionalString(args, "title");
   if (title !== undefined) body.title = title;
+  const courseSession = optionalString(args, "courseSession");
+  if (courseSession !== undefined) body.courseSession = courseSession;
   // Every Card is instantiated from a Template.
   body.templateId = (await findTemplate(api, required(args, "template", "template"))).id;
   if (args.optionalGroups !== undefined) body.optionalGroups = csv(args.optionalGroups);
