@@ -1,5 +1,5 @@
 import { UsageError } from "../errors.mjs";
-import { positional } from "../format.mjs";
+import { optionalString, positional } from "../format.mjs";
 import { apiFor } from "../session.mjs";
 
 export const summary = "Scheduled and triggered automations, and the settings they read";
@@ -16,6 +16,11 @@ Internal plumbing is marked [system].
 Usage
   dataops automations list
   dataops automations set <setting> <value>     Admin only
+  dataops automations guest-reminders [--card CARD-ID] [--at ISO-INSTANT] [--send] [--json]
+      Run the guest reminder automation now. Without --send it is a dry run:
+      every open reminder Task is resolved and rendered (the exact email, or
+      what blocks it) and nothing is written or sent. --at evaluates the dry
+      run as of another instant. --send (admin) is exactly the scheduled run.
 
 <setting> is a key shown by list, for example:
   dataops automations set newsletterCardLeadDays 21
@@ -102,4 +107,40 @@ export async function set(args, io) {
   return result;
 }
 
-export const commands = { list, set };
+function berlin(iso) {
+  if (!iso) return "";
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Berlin", dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+}
+
+export async function guestReminders(args, io) {
+  const send = args.send === true;
+  const cardId = optionalString(args, "card");
+  const at = optionalString(args, "at");
+  if (send && at) throw new UsageError("--at is only for a dry run.");
+  const payload = { dryRun: !send };
+  if (cardId) payload.cardId = cardId;
+  if (at) payload.at = at;
+  const result = await apiFor(args).post("/api/automations/guest-reminders/run", payload);
+  if (args.json) return result;
+  io.print(`${result.dryRun ? "DRY RUN (nothing sent or written)" : "LIVE RUN"} as of ${result.at}`);
+  for (const outcome of result.outcomes || []) {
+    io.print("");
+    io.print(`${outcome.state.toUpperCase()}  ${outcome.section}  ${outcome.cardTitle}`);
+    io.print(`  Card ${outcome.cardId}  Task ${outcome.taskId}`);
+    if (outcome.eventStart) io.print(`  Event ${berlin(outcome.eventStart)} Berlin; sends ${berlin(outcome.opensAt)} to ${berlin(outcome.closesAt)}`);
+    for (const blocker of outcome.blockers || []) io.print(`  BLOCKER: ${blocker}`);
+    if (outcome.message) io.print(`  ${outcome.message}`);
+    if (outcome.gmailMessageId) io.print(`  Gmail message ${outcome.gmailMessageId}`);
+    if (outcome.email) {
+      io.print(`  To: ${outcome.email.to.join(", ")}  Cc: ${outcome.email.cc.join(", ")}${outcome.email.threadId ? `  Thread: ${outcome.email.threadId}` : "  (new thread)"}`);
+      io.print(`  Subject: ${outcome.email.subject}`);
+      for (const line of outcome.email.body.split("\n")) io.print(`  | ${line}`);
+    }
+  }
+  const counts = Object.entries(result.counts || {}).filter(([, count]) => count > 0).map(([state, count]) => `${count} ${state}`);
+  io.print("");
+  io.print(counts.length ? counts.join(", ") : "No open reminder Tasks.");
+  return result;
+}
+
+export const commands = { list, set, "guest-reminders": guestReminders };
