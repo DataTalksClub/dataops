@@ -18,6 +18,10 @@ import {
   isReleaseCadenceDate,
 } from "../src/podcast/releaseSlots";
 import { civilToUtc, todayIn } from "../src/relativeDates";
+import { createCard } from "../src/db/cards";
+import { createTask } from "../src/db/tasks";
+import { createPodcastEpisode } from "../src/db/podcastEpisodes";
+import { templateLink } from "./helpers/cardTemplate";
 
 const invoke = (method: string, path: string, body?: unknown, query: Record<string, string> = {}) =>
   handler(
@@ -308,6 +312,48 @@ describe("podcast next-slot API", () => {
     const next = data(await invoke("GET", "/api/podcast-episodes/next-slot", undefined, { count: "1" }));
     assert.ok(next.takenDates.includes("2026-11-20"));
     assert.ok(next.slots.every((slot: any) => slot.date !== "2026-11-20"));
+  });
+  it("finalizes from the Card-derived recorded status when status is omitted, but not for an unrecorded episode", async () => {
+    const linked = async (title: string, recordingDone: boolean) => {
+      const card = await createCard(client, {
+        ...templateLink(),
+        title,
+        anchorDate: "2026-12-01",
+        templateDefinitionSnapshot: {
+          tags: [], sourceDocIds: [], references: [], cardLinkDefinitions: [],
+          taskRefs: ["actual-stream"],
+          episodeStages: { recorded: "actual-stream" },
+        },
+      });
+      const task = await createTask(client, {
+        description: "Actual stream", date: "2026-12-01", cardId: card.id, templateTaskRef: "actual-stream",
+      });
+      if (recordingDone) {
+        const closed = await invoke("PUT", `/api/tasks/${task.id}`, { expectedVersion: task.version, status: "done" });
+        assert.equal(closed.statusCode, 200, closed.body);
+      }
+      const episode = await createPodcastEpisode(client, {
+        title, guests: [{ name: "Synthetic Guest" }], recordingDate: "2026-12-01", status: "booked", cardId: card.id,
+      } as Parameters<typeof createPodcastEpisode>[1]);
+      return episode;
+    };
+    const slot = { season: 30, episode: 1, releaseDate: "2026-12-11", releaseAssignmentStatus: "final" };
+
+    const done = await linked("Derived recorded", true);
+    assert.equal(data(await invoke("GET", `/api/podcast-episodes/${done.id}`)).status, "recorded");
+    const dry = await invoke("PUT", `/api/podcast-episodes/${done.id}`, { version: done.version, ...slot, dryRun: true });
+    assert.equal(dry.statusCode, 200, dry.body);
+    const written = await invoke("PUT", `/api/podcast-episodes/${done.id}`, { version: done.version, ...slot });
+    assert.equal(written.statusCode, 200, written.body);
+    assert.equal(data(written).releaseAssignmentStatus, "final");
+    assert.equal(data(written).status, "recorded");
+
+    const control = await linked("Unrecorded control", false);
+    const rejected = await invoke("PUT", `/api/podcast-episodes/${control.id}`, {
+      version: control.version, ...slot, season: 30, episode: 2, releaseDate: "2026-12-18",
+    });
+    assert.equal(rejected.statusCode, 400);
+    assert.match(data(rejected).error, /final only after the episode is recorded/);
   });
   it("blocks create and update that invert episode order or double an ISO week, with a logged override and a dry run", async () => {
     const low = data(await invoke("POST", "/api/podcast-episodes", booked({

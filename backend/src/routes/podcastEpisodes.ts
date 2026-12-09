@@ -624,8 +624,14 @@ export async function handlePodcastEpisodeRoutes(
       validate(merged) || applyPublication(merged, Object.hasOwn(changes, "publication"));
     if (error) return json(400, { error });
     const settings = await getWorkspaceSettings(client);
+    // Status omitted from the write: judge the assignment on the status the
+    // response shows, so a stored `booked` episode whose linked Card already
+    // finished the recording is not rejected as unrecorded.
+    const assignmentStatus = Object.hasOwn(changes, "status")
+      ? merged.status
+      : await derivedStatus(client, existing);
     const assignmentError = validateReleaseAssignment(
-      merged,
+      { ...merged, status: assignmentStatus },
       settings.podcastReleaseCadence,
       settings.podcastEpisodesPerSeason,
     );
