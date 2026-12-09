@@ -205,7 +205,7 @@ export async function relatedDealTasks(client: DynamoDBDocumentClient, dealId: s
     ProjectionExpression: 'id, #version, description, #date, #status, subject, assigneeId, followUpAt, #source, tags, dependsOn, instructionDocId',
     ExpressionAttributeNames: { '#type': 'type', '#version': 'version', '#date': 'date', '#status': 'status', '#source': 'source' },
   }));
-  return (items as Task[]).sort((a, b) => a.id.localeCompare(b.id));
+  return (items as unknown as Task[]).sort((a, b) => a.id.localeCompare(b.id));
 }
 
 function reviewedTaskReferences(value: unknown): Array<{ id: string; version: number }> | undefined {
