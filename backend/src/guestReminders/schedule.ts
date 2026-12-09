@@ -1,0 +1,103 @@
+/**
+ * When each guest reminder goes out, measured from the event start.
+ *
+ * The reminder Tasks of an event Card (`remind-guest-7d`, `remind-guest-1d`)
+ * are automation-owned: the guest reminder job sends each one once, inside its
+ * window, from the knowledge template section of the same name. The Task date
+ * is only where the Task sits in a person's queue; the send time comes from the
+ * Card's event start, so a moved event moves its reminders with it.
+ */
+
+export const GUEST_REMINDER_TEMPLATE_ID = 'template.programs.shared-event-operations.remind-guest-about-event';
+export const GUEST_REMINDER_ACTOR = 'system:guest-reminders';
+
+export type GuestReminderSectionKey = 'week-before' | 'day-of';
+
+export interface GuestReminderSection {
+  key: GuestReminderSectionKey;
+  /** The Template Task this section completes. */
+  taskRef: string;
+  /** How the section's heading in the knowledge template reads (case-insensitive, other words allowed). */
+  headingPattern: RegExp;
+  label: string;
+  /** Minutes before the event start the reminder becomes due. */
+  opensMinutesBefore: number;
+  /**
+   * Minutes before the event start after which the reminder is no longer
+   * sent: the week-before reminder is superseded by the day-of one, the
+   * day-of one is missed.
+   */
+  closesMinutesBefore: number;
+  /** The section replies in the event thread the earlier reminder started, when there is one. */
+  replyInThreadOf?: GuestReminderSectionKey;
+}
+
+const HOUR = 60;
+const DAY = 24 * HOUR;
+
+export const GUEST_REMINDER_SECTIONS: readonly GuestReminderSection[] = Object.freeze([
+  {
+    key: 'week-before',
+    taskRef: 'remind-guest-7d',
+    headingPattern: /\bweek before\b/i,
+    label: 'Week-before guest reminder',
+    opensMinutesBefore: 7 * DAY,
+    closesMinutesBefore: DAY,
+  },
+  {
+    key: 'day-of',
+    taskRef: 'remind-guest-1d',
+    headingPattern: /\bday of\b/i,
+    label: 'Day-of guest reminder',
+    opensMinutesBefore: 3 * HOUR,
+    closesMinutesBefore: 10,
+    replyInThreadOf: 'week-before',
+  },
+]);
+
+export const GUEST_REMINDER_TASK_REFS: ReadonlySet<string> = new Set(GUEST_REMINDER_SECTIONS.map((section) => section.taskRef));
+
+/** Blockers on an event closer than this also email Orin and Alexey, not only the Task queue. */
+export const GUEST_REMINDER_ALERT_MINUTES = 2 * DAY;
+
+/** A reminder Task stays out of the queue until this long after it was due, so nobody sends it by hand first. */
+export const GUEST_REMINDER_QUEUE_GRACE_MINUTES = 60;
+
+export function sectionForTaskRef(taskRef: string | undefined): GuestReminderSection | null {
+  return GUEST_REMINDER_SECTIONS.find((section) => section.taskRef === taskRef) || null;
+}
+
+export function sectionByKey(key: GuestReminderSectionKey): GuestReminderSection {
+  return GUEST_REMINDER_SECTIONS.find((section) => section.key === key)!;
+}
+
+export interface ReminderWindow {
+  opensAt: string;
+  closesAt: string;
+  /** When the Task may surface in a person's queue if the automation has not closed it. */
+  surfacesAt: string;
+}
+
+export function reminderWindow(section: GuestReminderSection, eventStartIso: string): ReminderWindow {
+  const start = Date.parse(eventStartIso);
+  const iso = (minutesBefore: number) => new Date(start - minutesBefore * 60_000).toISOString();
+  return {
+    opensAt: iso(section.opensMinutesBefore),
+    closesAt: iso(section.closesMinutesBefore),
+    surfacesAt: iso(section.opensMinutesBefore - GUEST_REMINDER_QUEUE_GRACE_MINUTES),
+  };
+}
+
+export type WindowPhase = 'not-yet' | 'open' | 'closed';
+
+export function windowPhase(window: ReminderWindow, now: Date): WindowPhase {
+  const at = now.getTime();
+  if (at < Date.parse(window.opensAt)) return 'not-yet';
+  if (at >= Date.parse(window.closesAt)) return 'closed';
+  return 'open';
+}
+
+/** The RFC 5322 Message-ID of a reminder: fixed per Task, so a retry can ask Gmail whether it already went out. */
+export function reminderMessageIdHeader(taskId: string, section: GuestReminderSectionKey): string {
+  return `<guest-reminder.${section}.${taskId}@ops.datatalks.club>`;
+}

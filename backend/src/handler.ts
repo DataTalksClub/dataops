@@ -8,6 +8,7 @@ import { getClient } from './db/client';
 import { withCrmReadSnapshot } from './db/sponsorCrm';
 import { runCron } from './cron/runner';
 import { drainEmailQueue } from './emailQueue/drain';
+import { GUEST_REMINDER_AUTOMATION_ID, guestReminderSummary, runGuestReminders } from './guestReminders/run';
 import { recordAutomationRun } from './automations/runs';
 import { expireCalendarHolds } from './db/calendarHolds';
 import { writePortableExportArchive } from './export/archive';
@@ -421,6 +422,21 @@ async function handleInvocation(
         statusCode: 200,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(result),
+      };
+    }
+    if (detail?.dataopsAction === 'guest-reminders') {
+      const dryRun = detail.dryRun === true;
+      const result = await runGuestReminders(client!, { dryRun });
+      if (!dryRun) {
+        await recordAutomationRun(client!, GUEST_REMINDER_AUTOMATION_ID, {
+          ok: result.counts.error === 0,
+          summary: guestReminderSummary(result),
+        });
+      }
+      return {
+        statusCode: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dryRun, at: result.at, counts: result.counts }),
       };
     }
     if (detail?.dataopsAction === 'guest-event-intake-resume') {

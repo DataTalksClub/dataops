@@ -1570,6 +1570,25 @@ Resources:
       Principal: events.amazonaws.com
       SourceArn: !GetAtt BackendFunctionEmailOutboxDrain.Arn
 
+  BackendFunctionGuestReminders:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Send the automated week-before and day-of guest reminders that are due, or raise what blocks them.
+      ScheduleExpression: rate(15 minutes)
+      State: ENABLED
+      Targets:
+        - Arn: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${BackendTargetFunctionName}
+          Id: BackendFunctionGuestRemindersLambdaTarget
+          Input: '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"guest-reminders"}}'
+
+  BackendFunctionGuestRemindersPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref BackendTargetFunctionName
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt BackendFunctionGuestReminders.Arn
+
   BackendFunctionDailyBackendCron:
     Type: AWS::Events::Rule
     Properties:

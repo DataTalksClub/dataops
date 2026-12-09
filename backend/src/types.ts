@@ -251,6 +251,24 @@ export interface TaskSubject {
   id: string;
 }
 
+/** Claim, delivery and blocker record of one automated guest reminder. */
+export interface GuestReminderState {
+  section: 'week-before' | 'day-of';
+  /** `sending`: claimed, outcome not yet recorded; `blocked`: a fact is missing and nothing was sent. */
+  state: 'sending' | 'sent' | 'blocked';
+  /** RFC 5322 Message-ID of the reminder, so a retry can ask Gmail whether it already went out. */
+  messageIdHeader: string;
+  claimedAt?: string;
+  gmailMessageId?: string;
+  threadId?: string;
+  sentAt?: string;
+  blockers?: string[];
+  blockedAt?: string;
+  /** Fingerprint of the blockers last noted on the Task and of the last alert email. */
+  notedFingerprint?: string;
+  alertedFingerprint?: string;
+}
+
 export interface Task {
   id: string;
   /** Monotonic optimistic-concurrency token. */
@@ -272,6 +290,8 @@ export interface Task {
     delivery?: import('./sponsorDocs/emailDelivery').SponsorDocEmailDelivery;
     attempts?: Array<{ claimedAt: string; delivery: import('./sponsorDocs/emailDelivery').SponsorDocEmailDelivery }>;
   };
+  /** Server-owned state of an automation-owned guest reminder Task; see guestReminders/run.ts. */
+  guestReminder?: GuestReminderState;
   /** Sponsor email route copied from the newsletter slot booking; set on the sponsor send Tasks. */
   sponsorRoute?: import('./db/newsletterIssues').SponsorEmailRoute;
   /** The email outbox backlog state this Task was last derived from; see emailQueue/backlogTask.ts. */

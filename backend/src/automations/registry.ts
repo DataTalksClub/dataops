@@ -137,6 +137,16 @@ export const AUTOMATIONS: readonly AutomationDefinition[] = Object.freeze([
     settings: [],
   },
   {
+    id: 'guest-reminders',
+    name: 'Guest reminders',
+    description: 'Sends each confirmed podcast, webinar and workshop guest the week-before reminder (7 days before the start) and the day-of reminder with their private Zoom link (3 hours before, in the same thread), from the knowledge template, and completes the reminder Task with the Gmail message ID. When a field is missing it sends nothing: the Task is marked BLOCKED with what to fill, surfaces in the queue, and an event less than two days away also emails Orin and Alexey.',
+    runsIn: 'Backend Lambda',
+    infraSchedule: 'BackendFunctionGuestReminders',
+    schedule: { kind: 'interval', minutes: 15 },
+    runSource: 'recorded',
+    settings: [],
+  },
+  {
     id: 'execution-export',
     name: 'Execution data export',
     description: 'Exports Cards, Tasks, Templates and the rest of the execution data as a portable archive to the retained archive bucket.',
