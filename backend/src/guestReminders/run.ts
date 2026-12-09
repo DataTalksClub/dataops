@@ -132,6 +132,12 @@ export interface GuestReminderOutcome {
   opensAt?: string;
   closesAt?: string;
   blockers?: string[];
+  /**
+   * Every structured field a reminder can use, independent of the template
+   * text: `ok`, or what is missing and how to fill it. The Zoom link itself is
+   * never echoed here.
+   */
+  fields?: Record<string, string>;
   email?: GuestReminderEmailPreview;
   gmailMessageId?: string;
   message?: string;
@@ -324,6 +330,26 @@ async function loadCardContext(client: DynamoDBDocumentClient, card: Card, deps:
   };
 }
 
+const FIELD_LABELS: Array<[keyof Omit<ReminderFacts, 'timing' | 'guestTimeZone'>, string]> = [
+  ['guestFirstNames', 'guest name'],
+  ['programType', 'event type'],
+  ['eventStart', 'event time'],
+  ['eventPageUrl', 'DTC event page'],
+  ['speakerZoomUrl', 'speaker Zoom link'],
+  ['qnaUrl', 'Q&A room'],
+];
+
+function fieldReport(context: CardContext): Record<string, string> {
+  const report: Record<string, string> = {
+    'guest email': context.guests.length ? 'ok' : 'missing: the Card has no guest email',
+  };
+  for (const [key, label] of FIELD_LABELS) {
+    const fact = context.facts[key];
+    report[label] = fact.ok ? 'ok' : `missing: ${fact.problem}`;
+  }
+  return report;
+}
+
 // ── Template ───────────────────────────────────────────────────────────
 
 /** The section heading in the knowledge template that serves `section`, and its text. */
@@ -510,7 +536,10 @@ async function processReminder(
 ): Promise<GuestReminderOutcome> {
   const { now, dryRun } = options;
   const { card } = context;
-  const base: GuestReminderOutcome = { taskId: task.id, cardId: card.id, cardTitle: card.title || '', section: section.key, state: 'scheduled' };
+  const base: GuestReminderOutcome = {
+    taskId: task.id, cardId: card.id, cardTitle: card.title || '', section: section.key, state: 'scheduled',
+    ...(context.noGuest ? {} : { fields: fieldReport(context) }),
+  };
   if (context.noGuest) {
     if (!dryRun) await skip(client, task, 'Not applicable: the event has no guest speaker, so there is no guest to remind.', now);
     return { ...base, state: 'not-applicable', message: 'The event has no guest speaker.' };

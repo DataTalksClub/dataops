@@ -258,6 +258,8 @@ describe('guest reminder automation', () => {
     const blocked = await run('2026-12-16T13:05:00Z', { cardId: card.id });
     assert.equal(blocked.outcomes[0].state, 'blocked');
     assert.match(blocked.outcomes[0].blockers!.join('\n'), /<SPEAKER_ZOOM_URL>: the guest calendar invite has no Zoom link/);
+    assert.match(blocked.outcomes[0].fields!['speaker Zoom link'], /^missing: the guest calendar invite has no Zoom link/);
+    assert.equal(blocked.outcomes[0].fields!['guest name'], 'ok');
     assert.equal(sent.length, 1, 'only the internal alert goes out');
     assert.match(decoded(0), /^To: orin@datatalks\.club\r$/m);
     assert.match(decoded(0), /^Subject: Guest reminder blocked: Live Q&A with Jane\r$/m);
