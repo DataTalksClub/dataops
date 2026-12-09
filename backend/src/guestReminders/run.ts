@@ -240,19 +240,16 @@ async function speakerZoomFact(card: Card, guests: string[], calendar: HoldGoogl
   }
   const fetched = await fetchGoogleEvent(organizerEventId, HOLD_ORGANIZER, calendar);
   if (fetched.state === 'gone') return { fact: unknown(`the guest calendar invite ${organizerEventId} is cancelled or gone; ${fix}`) };
-  if (fetched.state === 'deferred') {
-    if (isZoomUrl(stored)) return { fact: known(stored) };
-    return { fact: unknown(`the guest calendar invite could not be read (${fetched.reason}) and the Card records no Zoom link`) };
-  }
+  // Unreadable is not verified: the next run tries again.
+  if (fetched.state === 'deferred') return { fact: unknown(`the guest calendar invite could not be read (${fetched.reason})`) };
   const live = fetched.event;
   const location = String(live.location || '').trim();
   if (!isZoomUrl(location)) return { fact: unknown(`the guest calendar invite has no Zoom link as its location; ${fix}`) };
   const attendees = new Set((live.attendees || []).map((attendee) => String(attendee.email || '').toLowerCase()));
   const absent = guests.filter((guest) => !attendees.has(guest));
   if (absent.length) return { fact: unknown(`${absent.join(', ')} ${absent.length === 1 ? 'is' : 'are'} not on the guest calendar invite; add with \`dataops cards invite guests\``) };
-  if (card.eventTime?.startIso && live.start?.dateTime && !sameInstant(live.start.dateTime, inviteStartIso(card.eventTime.startIso))
-    && !sameInstant(live.start.dateTime, card.eventTime.startIso)) {
-    return { fact: unknown(`the guest calendar invite starts at ${live.start.dateTime}, not at the Card event time; ${fix}`) };
+  if (!card.eventTime?.startIso || !sameInstant(live.start?.dateTime, inviteStartIso(card.eventTime.startIso))) {
+    return { fact: unknown(`the guest calendar invite starts at ${live.start?.dateTime || 'an unknown time'}, not five minutes before the event start; ${fix}`) };
   }
   if (stored && zoomMeetingNumber(stored) !== zoomMeetingNumber(location)) {
     return { fact: unknown('the Zoom link on the guest calendar invite differs from the one the Card records; repair the invite through DataOps') };
@@ -325,6 +322,7 @@ async function loadCardContext(client: DynamoDBDocumentClient, card: Card, deps:
       eventPageUrl,
       speakerZoomUrl: zoom.fact,
       qnaUrl: await qnaFact(client, card),
+      eventTitle: siteEvent?.title?.trim() ? known(siteEvent.title.trim()) : unknown(site.problem || 'the DTC event has no title'),
       ...(names.guestTimeZone ? { guestTimeZone: names.guestTimeZone } : {}),
     },
   };
@@ -352,20 +350,33 @@ function fieldReport(context: CardContext): Record<string, string> {
 
 // ── Template ───────────────────────────────────────────────────────────
 
-/** The section heading in the knowledge template that serves `section`, and its text. */
-export function findTemplateSection(markdown: string, section: GuestReminderSection): { heading: string; text: string } | null {
+/** The `heading` section of the knowledge template and its text block. */
+export function findTemplateSection(markdown: string, heading: string): { heading: string; text: string } | null {
   const lines = markdown.split(/\r?\n/);
   for (let index = 0; index < lines.length; index += 1) {
-    const heading = lines[index].match(/^(#{2,6})\s+(.+?)\s*#*\s*$/);
-    if (!heading || !section.headingPattern.test(heading[2])) continue;
-    const level = heading[1].length;
+    const match = lines[index].match(/^(#{2,6})\s+(.+?)\s*#*\s*$/);
+    if (!match || match[2].trim().toLowerCase() !== heading.toLowerCase()) continue;
+    const level = match[1].length;
     let end = lines.length;
     for (let next = index + 1; next < lines.length; next += 1) {
       const nested = /^#+(?=\s)/.exec(lines[next])?.[0].length;
       if (nested && nested <= level) { end = next; break; }
     }
     const fence = lines.slice(index + 1, end).join('\n').match(/```(?:text|txt)?\s*\r?\n([\s\S]*?)\r?\n```/i);
-    if (fence) return { heading: heading[2], text: fence[1] };
+    if (fence) return { heading: match[2].trim(), text: fence[1] };
+  }
+  return null;
+}
+
+/** The `Subject:` line the template gives a subject variant (`1. Week before` then `Subject: ...`). */
+export function subjectLine(markdown: string, variant: string): string | null {
+  const lines = markdown.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index += 1) {
+    const item = lines[index].match(/^\s*\d+\.\s+(.+?)\s*$/);
+    if (!item || item[1].toLowerCase() !== variant.toLowerCase()) continue;
+    for (let next = index + 1; next < lines.length; next += 1) {
+      if (lines[next].trim()) return /^\s*Subject:/i.test(lines[next]) ? lines[next].trim() : null;
+    }
   }
   return null;
 }
@@ -590,10 +601,23 @@ async function processReminder(
   // Resolve everything. Before the window, this is the preflight that raises a missing field early.
   const blockers = [...context.blockers];
   if (templateProblem) blockers.push(templateProblem);
-  const found = template ? findTemplateSection(template.markdown, section) : null;
-  if (template && !found) blockers.push(`the template ${GUEST_REMINDER_TEMPLATE_ID} has no "${section.label}" section with a text block`);
-  const resolution = found ? resolvePlaceholders(placeholdersIn(found.text), { ...context.facts, timing: 'today' }) : { values: {}, missing: [] };
+  const programType = context.facts.programType.ok ? context.facts.programType.value : null;
+  const heading = programType ? section.heading(programType) : null;
+  const found = template && heading ? findTemplateSection(template.markdown, heading) : null;
+  if (template && heading && !found) blockers.push(`the template ${GUEST_REMINDER_TEMPLATE_ID} has no "${heading}" section with a text block`);
+  if (!programType) {
+    // Without the event type there is no section to read; name every missing field instead.
+    for (const [field, status] of Object.entries(fieldReport(context))) {
+      if (status !== 'ok' && field !== 'guest email') blockers.push(`${field}: ${status.replace(/^missing: /, '')}`);
+    }
+  }
+  // The subject line of the section's variant uses placeholders too.
+  const subjectText = template ? (subjectLine(template.markdown, section.subjectVariant) || '') : '';
+  const resolution = found ? resolvePlaceholders([...new Set([...placeholdersIn(subjectText), ...placeholdersIn(found.text)])], { ...context.facts, timing: 'today' }) : { values: {}, missing: [] };
   blockers.push(...resolution.missing);
+  // RECIPIENT_NAME is server-owned: it is the guest first name(s), passed as the recipient name.
+  if (programType && !context.facts.guestFirstNames.ok) blockers.push(`<RECIPIENT_NAME>: ${context.facts.guestFirstNames.problem}`);
+  const recipientName = context.facts.guestFirstNames.ok ? context.facts.guestFirstNames.value : undefined;
   const deps = openPrerequisites(task, context.tasks);
   for (const other of deps.others) blockers.push(`prerequisite Task "${other.description}" (${other.id}) is still ${other.status}`);
   if (!context.guests.length) blockers.push('the Card has no guest email');
@@ -615,7 +639,9 @@ async function processReminder(
   const rendered = await renderKnowledgeTemplateSection({
     templateId: GUEST_REMINDER_TEMPLATE_ID,
     sectionHeading: found!.heading,
+    subjectVariant: section.subjectVariant,
     values: resolution.values,
+    recipientName,
   });
   if (!rendered.ok) {
     const renderBlockers = [`the template section did not render: ${rendered.message}`];
@@ -656,8 +682,10 @@ async function processReminder(
   const send = (thread?: string) => sendKnowledgeTemplateEmail(client, {
     templateId: GUEST_REMINDER_TEMPLATE_ID,
     sectionHeading: found!.heading,
+    subjectVariant: section.subjectVariant,
     values: resolution.values,
     recipientEmail: context.guests[0],
+    recipientName,
     recipients: context.guests,
     taskId: task.id,
     cc,
