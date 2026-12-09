@@ -76,6 +76,21 @@ describe("speaker job title and company", () => {
   });
 });
 
+describe("speakers publish-title", () => {
+  test("posts to the site-title route with an optional short and prints the website title", async () => {
+    const calls = fakePortal({
+      "POST /api/people/p-1/site-title": ({ body }) => ({ personId: "p-1", short: body.short || "adaexample", name: "Ada Example", title: "Founder at Example Co" }),
+    });
+    const io = captureIo();
+    assert.equal(await run(["speakers", "publish-title", "p-1"], io), 0);
+    assert.deepEqual(calls.at(-1).body, {});
+    assert.match(io.text(), /Website speaker adaexample \(Ada Example\) title: Founder at Example Co/);
+    assert.equal(await run(["speakers", "publish-title", "p-1", "--short", "ada-site"], captureIo()), 0);
+    assert.deepEqual(calls.at(-1).body, { short: "ada-site" });
+    assert.equal(await run(["speakers", "publish-title"], captureIo()), 2);
+  });
+});
+
 describe("books", () => {
   test("parses authors with optional slugs", () => {
     assert.deepEqual(parseAuthors("Jane Doe:jane-doe, Bob"), [

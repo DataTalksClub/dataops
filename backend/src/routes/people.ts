@@ -12,12 +12,14 @@ import {
   deletePerson,
   getPerson,
   listPeople,
+  personHeadline,
   updatePerson,
   type Person,
 } from "../db/people";
 import { json, parseJsonObjectEventOrEmpty as parse } from "../http";
 import { resolveInteractiveActor } from "../identity/actor";
 import { assertHostedGuestPhoto, GuestPhotoError } from "../guestPhoto";
+import { SiteError, SPEAKER_SHORT, SPEAKER_TITLE_MAX, updateSpeakerTitle } from "../sitePublish/siteClient";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,199}$/;
@@ -100,9 +102,9 @@ export async function handlePeopleRoutes(
   event: LambdaEvent,
   client: DynamoDBDocumentClient,
 ): Promise<LambdaResponse> {
-  const match = path.match(/^\/api\/people(?:\/([^/]+))?\/?$/);
+  const match = path.match(/^\/api\/people(?:\/([^/]+)(\/site-title)?)?\/?$/);
   if (!match) return json(404, { error: "Not found" });
-  const [, id] = match;
+  const [, id, siteTitle] = match;
   if (id && !ID.test(id)) return json(404, { error: "Not found" });
   const resolved = await resolveInteractiveActor(
     client,
@@ -110,6 +112,11 @@ export async function handlePeopleRoutes(
     method === "GET" ? "work-read" : "work-write",
   );
   if (!resolved.ok) return resolved.response;
+
+  if (siteTitle) {
+    if (method !== "POST") return json(405, { error: "Method not allowed" });
+    return publishSiteTitle(client, id, parse(event));
+  }
 
   if (method === "GET" && !id) {
     return json(200, { items: await listPeople(client) });
@@ -175,4 +182,41 @@ export async function handlePeopleRoutes(
     }
   }
   return json(405, { error: "Method not allowed" });
+}
+
+/**
+ * Push the stored "<job title> at <company>" headline to the website speaker
+ * with this profile's slug (or an explicit `short`). Only the website title is
+ * written; the profile, and the speaker's bio, photo, name and event links on
+ * the website, are left untouched. Repeating it is harmless.
+ */
+async function publishSiteTitle(
+  client: DynamoDBDocumentClient,
+  id: string,
+  body: Record<string, any> | null,
+): Promise<LambdaResponse> {
+  if (!body) return json(400, { error: "Invalid JSON" });
+  const unknown = Object.keys(body).find((name) => name !== "short");
+  if (unknown) return json(400, { error: `Unknown field: ${unknown}` });
+  if (body.short !== undefined && (typeof body.short !== "string" || !SPEAKER_SHORT.test(body.short)))
+    return json(400, { error: "Invalid short" });
+  const person = await getPerson(client, id);
+  if (!person) return json(404, { error: "Not found" });
+  const title = personHeadline(person);
+  if (!title)
+    return json(400, { error: "The profile has no job title or company; set them with speakers update first" });
+  if (title.length > SPEAKER_TITLE_MAX)
+    return json(400, {
+      error: `The headline "${title}" is ${title.length} characters; the website allows ${SPEAKER_TITLE_MAX}. Shorten the job title or company`,
+    });
+  const short = (body.short as string | undefined) ?? person.slug;
+  if (!SPEAKER_SHORT.test(short)) return json(400, { error: "The profile slug is not a website speaker short key; pass short" });
+  try {
+    const speaker = await updateSpeakerTitle(short, title);
+    return json(200, { personId: person.id, short: speaker.short, name: speaker.name, title: speaker.title });
+  } catch (error) {
+    if (!(error instanceof SiteError)) throw error;
+    const status = error.status === 404 ? 404 : error.code === "site-rejected" ? 422 : error.retryable ? 503 : 502;
+    return json(status, { error: error.message, code: error.code, retryable: error.retryable });
+  }
 }

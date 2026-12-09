@@ -99,6 +99,7 @@ const KNOWN_ERROR_CODES: Record<string, () => SiteError> = {
   event_picture_required: () => new SiteError('picture-required', 'The staged website picture expired; DataOps stages it again.', true, 400),
   banner_upload_not_initialized: () => new SiteError('picture-required', 'The staged website picture expired; DataOps stages it again.', true, 400),
   dataops_card_identity_retired: () => new SiteError('identity-retired', "This Card's website event was merged into another one. Link the Card to the current Event page.", false, 409),
+  speaker_not_found: () => new SiteError('speaker-not-found', 'The website has no speaker with this short key.', false, 404),
 };
 
 function failureForStatus(status: number): SiteError {
@@ -172,6 +173,33 @@ export async function findSpeaker(short: string): Promise<SiteSpeaker | null> {
   const data = await request('GET', '/events/speakers', { query: { search: short } });
   const item = (Array.isArray(data.items) ? data.items : []).find((entry: any) => String(entry?.short) === short);
   return item ? { short, name: String(item.name || short) } : null;
+}
+
+export const SPEAKER_SHORT = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+export const SPEAKER_TITLE_MAX = 80;
+
+/**
+ * Set only the headline of an existing website speaker. The website writes
+ * nothing else (bio, photo, name and event links stay as they are) and
+ * answers with the stored speaker, which must echo the short key and title.
+ */
+export async function updateSpeakerTitle(short: string, title: string): Promise<SiteSpeaker & { title: string }> {
+  if (!SPEAKER_SHORT.test(short)) throw new SiteError('speaker-invalid', 'Invalid website speaker short key.', false);
+  if (!title || title !== title.trim() || title.length > SPEAKER_TITLE_MAX || /[\u0000-\u001f\u007f<>]/.test(title)) {
+    throw new SiteError('speaker-invalid', `The website speaker title must be 1-${SPEAKER_TITLE_MAX} characters of plain text.`, false);
+  }
+  let data: Record<string, any>;
+  try { data = await request('PATCH', `/events/speakers/${encodeURIComponent(short)}`, { body: { title } }); }
+  catch (error) {
+    if (error instanceof SiteError && error.code === 'site-not-found') throw new SiteError('speaker-not-found', 'The website has no speaker with this short key.', false, 404);
+    if (error instanceof SiteError && error.code === 'site-rejected') throw new SiteError('site-rejected', 'The website rejected the speaker title; it must be 1-80 characters of plain Latin-script text.', false, error.status);
+    throw error;
+  }
+  const speaker = data.speaker ?? data;
+  if (String(speaker?.short ?? '') !== short || speaker?.title !== title) {
+    throw new SiteError('site-response', 'The website did not confirm the speaker title.', false);
+  }
+  return { short, name: String(speaker.name || short), title };
 }
 
 function sniffImage(bytes: Buffer): 'image/png' | 'image/jpeg' | 'image/webp' | null {

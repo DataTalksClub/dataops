@@ -15,6 +15,9 @@ Usage
   dataops speakers update <person-id> [same flags as create]
                                   "none" clears the bio, job title, company,
                                   photo or a link
+  dataops speakers publish-title <person-id> [--short WEBSITE_SHORT]
+                                  set the datatalks.club speaker title to the
+                                  stored "<job title> at <company>"
 
 --job-title and --company are plain text, at most 80 characters each, set
 only from what the guest or staff stated (never guessed from a bio). The
@@ -22,6 +25,12 @@ website speaker headline is "<job title> at <company>".
 A guest's submitted form values live on the guest document, not here:
   dataops podcast doc update <doc-id> --field guestRole=TEXT --field guestCompany=TEXT
 and are copied to the profile by staff with the flags above.
+
+publish-title writes only the website speaker's title (shown on event and
+podcast pages) for the speaker whose short key is the profile slug, or
+--short when the website uses another key. It never changes the website
+bio, photo, name or event links, nor the profile; repeating it is harmless.
+The headline must fit the website's 80 characters.
 
 A profile holds only public facts: name, bio, photo and social links.
 Private contact details never live here. The website script resolves
@@ -115,9 +124,19 @@ export async function update(args, io) {
   return person;
 }
 
+export async function publishTitle(args, io) {
+  const id = positional(args, 0, "dataops speakers publish-title <person-id> [--short WEBSITE_SHORT]");
+  const short = optionalString(args, "short");
+  const result = await apiFor(args).post(`/api/people/${enc(id)}/site-title`, short === undefined ? {} : { short });
+  if (args.json) return result;
+  io.print(`Website speaker ${result.short} (${result.name}) title: ${result.title}`);
+  return result;
+}
+
 export const commands = {
   list,
   show,
   create,
   update,
+  "publish-title": publishTitle,
 };

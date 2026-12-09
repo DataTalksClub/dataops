@@ -5,6 +5,7 @@ import { handler } from "../src/handler";
 import { createTables, startLocal, stopLocal } from "../scripts/local-dynamodb";
 import { personHeadline } from "../src/db/people";
 import { getClient } from "../src/db/client";
+import { setSiteTransportForTests } from "../src/sitePublish/siteClient";
 
 const invoke = (method: string, path: string, body?: unknown) =>
   handler(
@@ -39,6 +40,69 @@ describe("people and books registers", () => {
     assert.equal(cleared.company, "Example Co");
     for (const person of data(await invoke("GET", "/api/people")).items) {
       assert.equal((await invoke("DELETE", `/api/people/${person.id}`, { version: person.version })).statusCode, 204);
+    }
+  });
+
+  it("publishes only the stored headline as the website speaker title", async () => {
+    const requests: Array<{ method: string; url: string; auth: string; body: any }> = [];
+    const speakers = new Map([["titleexample", { short: "titleexample", name: "Title Example", title: "Old headline", bio: "Kept bio" }]]);
+    setSiteTransportForTests({
+      credential: async () => "synthetic-token",
+      fetch: (async (url: string, init: any) => {
+        const body = init.body ? JSON.parse(init.body) : undefined;
+        requests.push({ method: init.method, url, auth: init.headers.Authorization, body });
+        const short = decodeURIComponent(new URL(url).pathname.split("/").pop()!);
+        const speaker = speakers.get(short);
+        if (!speaker) return new Response(JSON.stringify({ error: { code: "speaker_not_found" } }), { status: 404 });
+        speaker.title = body.title;
+        return new Response(JSON.stringify({ speaker: { id: 7, short, name: speaker.name, kind: "person", title: speaker.title, public_path: `/people/${short}` } }), { status: 200 });
+      }) as typeof fetch,
+    });
+    try {
+      const person = data(await invoke("POST", "/api/people", { name: "Title Example", slug: "titleexample", bio: "Profile bio", photoUrl: "https://example.com/t.jpg", jobTitle: "CEO & Founder", company: "Example Co" }));
+      const published = await invoke("POST", `/api/people/${person.id}/site-title`, {});
+      assert.equal(published.statusCode, 200, published.body);
+      assert.deepEqual(data(published), { personId: person.id, short: "titleexample", name: "Title Example", title: "CEO & Founder at Example Co" });
+      assert.deepEqual(requests, [{
+        method: "PATCH",
+        url: "https://datatalks.club/api/v1/admin/events/speakers/titleexample",
+        auth: "Bearer synthetic-token",
+        body: { title: "CEO & Founder at Example Co" },
+      }]);
+      assert.equal(speakers.get("titleexample")!.bio, "Kept bio");
+      // The profile itself is not written.
+      const after = data(await invoke("GET", `/api/people/${person.id}`));
+      assert.equal(after.version, person.version);
+      assert.equal(after.bio, "Profile bio");
+
+      // Repeating is harmless; an explicit short targets another website key.
+      speakers.set("other-key", { short: "other-key", name: "Other", title: "", bio: "" });
+      assert.equal((await invoke("POST", `/api/people/${person.id}/site-title`, { short: "other-key" })).statusCode, 200);
+      assert.equal(requests.at(-1)!.url, "https://datatalks.club/api/v1/admin/events/speakers/other-key");
+
+      const missing = await invoke("POST", `/api/people/${person.id}/site-title`, { short: "nobody" });
+      assert.equal(missing.statusCode, 404);
+      assert.equal(data(missing).code, "speaker-not-found");
+      assert.equal((await invoke("POST", `/api/people/${person.id}/site-title`, { short: "../x" })).statusCode, 400);
+      assert.equal((await invoke("POST", `/api/people/${person.id}/site-title`, { title: "Spoofed" })).statusCode, 400);
+      assert.equal((await invoke("GET", `/api/people/${person.id}/site-title`)).statusCode, 405);
+      assert.equal((await invoke("POST", "/api/people/nope/site-title", {})).statusCode, 404);
+
+      const count = requests.length;
+      const bare = data(await invoke("POST", "/api/people", { name: "Bare", slug: "bareexample" }));
+      const none = await invoke("POST", `/api/people/${bare.id}/site-title`, {});
+      assert.equal(none.statusCode, 400);
+      assert.match(data(none).error, /no job title or company/);
+      const long = data(await invoke("POST", "/api/people", { name: "Long", slug: "longexample", jobTitle: "x".repeat(60), company: "y".repeat(30) }));
+      const tooLong = await invoke("POST", `/api/people/${long.id}/site-title`, {});
+      assert.equal(tooLong.statusCode, 400);
+      assert.match(data(tooLong).error, /94 characters/);
+      assert.equal(requests.length, count, "refused headlines never reach the website");
+    } finally {
+      setSiteTransportForTests();
+      for (const person of data(await invoke("GET", "/api/people")).items) {
+        await invoke("DELETE", `/api/people/${person.id}`, { version: person.version });
+      }
     }
   });
 
