@@ -149,7 +149,8 @@ export function renderKnowledgeEmailTemplate(
   const sectionHeading = normalizeHeading(options.sectionHeading);
   const sectionBody = extractSection(template.markdown, sectionHeading);
   const subject = interpolate(subjectForVariant(template.markdown, sectionBody, options.subjectVariant), options.values);
-  const body = interpolate(sectionBody, options.values)
+  // A section that states its subject as a `Subject:` line keeps it out of the body.
+  const body = interpolate(sectionBody.replace(/^\s*Subject:.*(?:\r?\n)+/i, ''), options.values)
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '$2')
     .replace(/\r\n?/g, '\n');
   return { subject, body };
