@@ -131,7 +131,8 @@ const UPDATABLE_FIELDS = [
 ] as const;
 const CREATE_FIELDS = new Set<string>([...UPDATABLE_FIELDS, 'kind', 'sourceType', 'sourceKey']);
 const CONFIRMATIONS = ['confirmCardDeletion', 'confirmSlotRemoval'];
-const SLOT_FIELDS = new Set(['sponsor', 'organizationId', 'bookedByUserId', 'sheetId', 'documentUrl', 'stats']);
+// `route` is recorded by the email-sponsor send (../newsletter/sponsorRoute.ts); an issue write keeps it as stored.
+const SLOT_FIELDS = new Set(['sponsor', 'organizationId', 'bookedByUserId', 'sheetId', 'documentUrl', 'stats', 'route']);
 const ISSUE_STATS_COUNTS = new Set(['sent', 'opens', 'clicks', 'uniqueClicks']);
 const ISSUE_STATS_RATES = new Set(['openRate', 'clickRate']);
 const ISSUE_STATS_FIELDS = new Set([...ISSUE_STATS_COUNTS, ...ISSUE_STATS_RATES, 'recordedAt']);
@@ -325,6 +326,10 @@ function normalizedSlots(
       continue;
     }
     const slot = { ...rawSlot } as NewsletterSlot;
+    // A client never sets a slot's route: a write keeps the recorded one, or leaves it unset.
+    const route = previousSlots?.[position]?.route;
+    if (route) slot.route = route;
+    else delete slot.route;
     if (typeof slot.sponsor === 'string') slot.sponsor = slot.sponsor.trim();
     if ('stats' in slot) {
       const normalized = normalizedStatsObject<NewsletterSlotStats>(slot.stats, previousSlots?.[position]?.stats);

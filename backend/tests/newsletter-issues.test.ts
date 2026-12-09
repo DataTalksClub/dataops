@@ -12,6 +12,7 @@ import { createTemplate } from "../src/db/templates";
 import { listTasksByCard, updateTask } from "../src/db/tasks";
 import { TABLE_CARDS, TABLE_NEWSLETTER_SLOTS, TABLE_TASKS } from "../src/db/tableNames";
 import { createCrmRecord, getCrmRecord } from "../src/db/sponsorCrm";
+import { getNewsletterIssue, updateNewsletterIssue } from "../src/db/newsletterIssues";
 import { newsletterOverlayItem } from "../src/calendar/newsletterOverlay";
 import { handleNewsletterIssueRoutes } from "../src/routes/newsletterIssues";
 import { setMailchimpMetricsDepsForTests } from "../src/newsletter/mailchimpMetrics";
@@ -319,6 +320,37 @@ describe("newsletter issues", () => {
     }
     const stale = await invoke("PUT", `/api/newsletter-issues/${issue.id}`, { version: 1, planningNote: "x" });
     assert.equal(stale.statusCode, 409);
+  });
+
+  it("updates an issue whose slot has a recorded route, and no write ever sets that route", async () => {
+    const route = { to: "sponsor@example.com", cc: ["ops@example.com"], sender: "orin@datatalks.club", threadRef: "gmail-thread-1" };
+    let issue = await createWithCard(weekly({ issueNumber: 359 }));
+    // Recorded the way the email-sponsor send records it (src/newsletter/sponsorRoute.ts).
+    const booked = (await getNewsletterIssue(client, issue.id))!;
+    await updateNewsletterIssue(client, booked, { slots: { ...booked.slots, primary: { ...booked.slots.primary, route } } });
+    // Every update of the issue used to stop on the stored route: "Unknown primary slot field: route".
+    const linked = await invoke("PUT", `/api/newsletter-issues/${issue.id}`, {
+      version: booked.version + 1,
+      publicUrl: "https://datatalks.club/newsletter/issue-359",
+    });
+    assert.equal(linked.statusCode, 200, linked.body);
+    issue = data(linked);
+    assert.equal(issue.publicUrl, "https://datatalks.club/newsletter/issue-359");
+    assert.deepEqual(issue.slots.primary.route, route);
+
+    // The editor and the CLI send a slot back as they read it: the recorded route is kept, whatever they send.
+    const echoed = { ...issue.slots.primary, documentUrl: "https://ops.dtcdev.click/sponsor-docs/sdoc-1", route: { ...route, threadRef: "another-thread" } };
+    const rewritten = await invoke("PUT", `/api/newsletter-issues/${issue.id}`, { version: issue.version, slots: { ...issue.slots, primary: echoed } });
+    assert.equal(rewritten.statusCode, 200, rewritten.body);
+    issue = data(rewritten);
+    assert.equal(issue.slots.primary.documentUrl, "https://ops.dtcdev.click/sponsor-docs/sdoc-1");
+    assert.deepEqual(issue.slots.primary.route, route, "a route sent by a client is not recorded");
+    const bare = await invoke("PUT", `/api/newsletter-issues/${issue.id}`, { version: issue.version, slots: { ...issue.slots, primary: { sponsor: "Sponsor A" } } });
+    assert.equal(bare.statusCode, 200, bare.body);
+    assert.deepEqual(data(bare).slots.primary.route, route, "a slot sent without its route keeps the recorded one");
+
+    const created = await create(weekly({ issueNumber: 360, slots: { primary: { sponsor: "Sponsor B", route }, secondary: {} } }));
+    assert.equal(created.slots.primary.route, undefined, "a new issue cannot arrive with a route");
   });
 
   it("refuses to delete an issue's Card on its own", async () => {
