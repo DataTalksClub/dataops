@@ -62,6 +62,20 @@ describe("speakers", () => {
   });
 });
 
+describe("speaker job title and company", () => {
+  test("update sends them, none clears one, show prints the headline", async () => {
+    const calls = fakePortal({
+      "GET /api/people/p-1": speaker({ jobTitle: "Founder", company: "Example Co" }),
+      "PUT /api/people/p-1": ({ body }) => speaker({ ...body }),
+    });
+    assert.equal(await run(["speakers", "update", "p-1", "--job-title", "Founder and CEO", "--company", "none"], captureIo()), 0);
+    assert.deepEqual(calls.at(-1).body, { jobTitle: "Founder and CEO", company: null, version: 2 });
+    const io = captureIo();
+    assert.equal(await run(["speakers", "show", "p-1"], io), 0);
+    assert.match(io.text(), /headline:\s+Founder at Example Co/);
+  });
+});
+
 describe("books", () => {
   test("parses authors with optional slugs", () => {
     assert.deepEqual(parseAuthors("Jane Doe:jane-doe, Bob"), [

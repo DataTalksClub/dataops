@@ -27,12 +27,22 @@ export type Person = {
   slug: string;
   bio?: string | null;
   bioShort?: string | null;
+  /** Public job title as the guest or staff stated it; blank stays absent, never inferred from the bio. */
+  jobTitle?: string | null;
+  company?: string | null;
   photoUrl?: string | null;
   links?: PersonLinks;
   version: number;
   createdAt: string;
   updatedAt: string;
 };
+
+/** The website speaker headline, "<job title> at <company>"; either part alone when only one is set. */
+export function personHeadline(person: Pick<Person, "jobTitle" | "company">): string {
+  const title = person.jobTitle?.trim() || "";
+  const company = person.company?.trim() || "";
+  return title && company ? `${title} at ${company}` : title || company;
+}
 
 const key = (id: string) => `PERSON#${id}`;
 const clean = cleanItem<Person>;

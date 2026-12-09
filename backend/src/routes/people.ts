@@ -21,7 +21,7 @@ import { assertHostedGuestPhoto, GuestPhotoError } from "../guestPhoto";
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,199}$/;
-const WRITABLE = new Set(["name", "slug", "bio", "bioShort", "photoUrl", "links", "version"]);
+const WRITABLE = new Set(["name", "slug", "bio", "bioShort", "jobTitle", "company", "photoUrl", "links", "version"]);
 
 const httpsUrl = (value: unknown) => {
   try {
@@ -45,6 +45,18 @@ function validate(body: Record<string, any>): string {
   for (const name of ["bio", "bioShort", "photoUrl"] as const) {
     if (body[name] === null || body[name] === undefined) continue;
     if (typeof body[name] !== "string") return `Invalid ${name}`;
+  }
+  for (const name of ["jobTitle", "company"] as const) {
+    const value = body[name];
+    if (value === null || value === undefined) continue;
+    if (
+      typeof value !== "string" ||
+      !value.trim() ||
+      value.length > 80 ||
+      value !== value.trim() ||
+      /[\u0000-\u001f\u007f<>]/.test(value)
+    )
+      return `Invalid ${name}`;
   }
   if (typeof body.bio === "string" && (body.bio.length > 20000)) return "Invalid bio";
   if (typeof body.bioShort === "string" && (!body.bioShort.trim() || body.bioShort.length > 500))

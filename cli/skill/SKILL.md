@@ -400,6 +400,7 @@ The questionnaire collects bio, photo, profiles and preparation materials after
 first contact, with Berlin and guest-local times. Guest photos feed the event
 picture, so ask for one up front at least 800 px on the shorter side (square
 headshot, one face, no text or logos; JPG, PNG or WebP under 10 MB). The form and
+`speakers create/update --job-title/--company` store plain text (max 80 chars) from what the guest submitted; never infer them from a bio.
 `speakers create/update --photo-url` refuse a DataOps-hosted photo below 800 px;
 a photo linked from elsewhere (LinkedIn thumbnails are 100-200 px) is not measured,
 so check it before using it. Explicit **Save time choice**

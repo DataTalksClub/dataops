@@ -10,10 +10,18 @@ Usage
   dataops speakers list
   dataops speakers show <person-id>
   dataops speakers create --name NAME --slug SLUG [--bio TEXT] [--bio-short TEXT]
-      [--photo-url URL] [--github HANDLE] [--twitter HANDLE]
+      [--job-title TEXT] [--company TEXT] [--photo-url URL] [--github HANDLE] [--twitter HANDLE]
       [--linkedin HANDLE] [--website URL]
   dataops speakers update <person-id> [same flags as create]
-                                  "none" clears the bio, photo or a link
+                                  "none" clears the bio, job title, company,
+                                  photo or a link
+
+--job-title and --company are plain text, at most 80 characters each, set
+only from what the guest or staff stated (never guessed from a bio). The
+website speaker headline is "<job title> at <company>".
+A guest's submitted form values live on the guest document, not here:
+  dataops podcast doc update <doc-id> --field guestRole=TEXT --field guestCompany=TEXT
+and are copied to the profile by staff with the flags above.
 
 A profile holds only public facts: name, bio, photo and social links.
 Private contact details never live here. The website script resolves
@@ -37,7 +45,7 @@ function speakerBody(args, current = {}) {
   if (name !== undefined) body.name = name;
   const slug = optionalString(args, "slug");
   if (slug !== undefined) body.slug = slug;
-  for (const [flag, key] of [["bio", "bio"], ["bioShort", "bioShort"], ["photoUrl", "photoUrl"]]) {
+  for (const [flag, key] of [["bio", "bio"], ["bioShort", "bioShort"], ["jobTitle", "jobTitle"], ["company", "company"], ["photoUrl", "photoUrl"]]) {
     const value = optionalString(args, flag);
     if (value !== undefined) body[key] = value === "none" ? null : value;
   }
@@ -69,6 +77,9 @@ export async function show(args, io) {
     ["id", person.id],
     ["slug", person.slug],
     ["name", person.name],
+    ["jobTitle", person.jobTitle],
+    ["company", person.company],
+    ["headline", [person.jobTitle, person.company].filter(Boolean).join(" at ")],
     ["bioShort", person.bioShort],
     ["bio", person.bio ? `${person.bio.length} chars` : ""],
     ["photo", person.photoUrl],

@@ -3,6 +3,7 @@ import assert from "node:assert";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { handler } from "../src/handler";
 import { createTables, startLocal, stopLocal } from "../scripts/local-dynamodb";
+import { personHeadline } from "../src/db/people";
 import { getClient } from "../src/db/client";
 
 const invoke = (method: string, path: string, body?: unknown) =>
@@ -19,6 +20,27 @@ describe("people and books registers", () => {
     await createTables(client);
   });
   after(stopLocal);
+
+  it("stores a plain-text job title and company, up to 80 characters, and clears them with null", async () => {
+    const created = data(await invoke("POST", "/api/people", { name: "Job Example", slug: "jobexample", jobTitle: "Founder and CEO", company: "Example Co" }));
+    assert.equal(created.jobTitle, "Founder and CEO");
+    assert.equal(created.company, "Example Co");
+    assert.equal(personHeadline(created), "Founder and CEO at Example Co");
+    assert.equal(personHeadline({ company: "Example Co" }), "Example Co");
+    assert.equal(personHeadline({}), "");
+    for (const jobTitle of ["x".repeat(81), "  ", " padded", "<b>CEO</b>", 5]) {
+      const bad = await invoke("POST", "/api/people", { name: "Bad", slug: "badjob", jobTitle });
+      assert.equal(bad.statusCode, 400, String(jobTitle));
+    }
+    const ok = await invoke("POST", "/api/people", { name: "Max", slug: "maxjob", company: "x".repeat(80) });
+    assert.equal(ok.statusCode, 201, ok.body);
+    const cleared = data(await invoke("PUT", `/api/people/${created.id}`, { version: 1, jobTitle: null }));
+    assert.equal(cleared.jobTitle, undefined);
+    assert.equal(cleared.company, "Example Co");
+    for (const person of data(await invoke("GET", "/api/people")).items) {
+      assert.equal((await invoke("DELETE", `/api/people/${person.id}`, { version: person.version })).statusCode, 204);
+    }
+  });
 
   it("creates, reads, updates with versions, and deletes speaker profiles", async () => {
     const created = await invoke("POST", "/api/people", {
