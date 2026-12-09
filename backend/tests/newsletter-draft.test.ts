@@ -11,6 +11,7 @@ import { TABLE_ARTIFACTS } from '../src/db/tableNames';
 import { createUser } from '../src/db/users';
 import { setRelayDepsForTests } from '../src/newsletter/relayTransport';
 import { isNewsletterOwner } from '../src/routes/newsletterDraft';
+import { sponsorBlockData } from '../src/newsletter/sponsorBlocks';
 import type { VerifiedActor } from '../src/identity/actor';
 import type { LambdaEvent } from '../src/types';
 import { humanBearer } from './helpers/human-bearer';
@@ -40,6 +41,26 @@ it('shares owner identities while refusing tokens, non-admins and every other id
     assert.strictEqual(isNewsletterOwner({ ...actor, isAdmin: false }, { headers: {} } as LambdaEvent), false);
   }
   assert.strictEqual(isNewsletterOwner({ isAdmin: true, user: { email: 'other@datatalks.club' } } as VerifiedActor, { headers: {} } as LambdaEvent), false);
+});
+
+it('stages an early CTA only for a stand-alone doc that has both CTAs', () => {
+  const early = { earlyCtaText: 'Start building for free', earlyCtaUrl: 'https://example.com/early', mainBodyOpening: 'Main body.' };
+  const weekly = { title: 'T', intro: 'Opening.', bullets: '- One', closing: 'Closing.', ctaText: 'Go', ctaUrl: 'https://example.com/go' };
+  const staged = { kicker: 'SPONSORED', title: 'T', body: 'Opening.\n\nMain body.', bullets: 'One', closing: 'Closing.', cta_text: 'Go', cta_url: 'https://example.com/go' };
+  // Weekly sponsor docs keep their one button: early-CTA fields change nothing.
+  assert.deepStrictEqual(sponsorBlockData({ template: 'newsletter-main', content: { ...weekly, ...early } }), sponsorBlockData({ template: 'newsletter-main', content: weekly }));
+  // A stand-alone doc without an early CTA is staged as before.
+  const standalone = { title: 'T', intro: 'Opening.', mainBodyOpening: 'Main body.', bullets: '- One', closing: 'Closing.', closingCtaText: 'Go', closingCtaUrl: 'https://example.com/go' };
+  assert.deepStrictEqual(sponsorBlockData({ template: 'newsletter-standalone', content: standalone }), staged);
+  // With both CTAs the early one is its own button after the opening, and the main body follows it.
+  assert.deepStrictEqual(sponsorBlockData({ template: 'newsletter-standalone', content: { ...standalone, ...early } }), {
+    ...staged, body: 'Opening.', early_cta_text: 'Start building for free', early_cta_url: 'https://example.com/early', main_body: 'Main body.',
+  });
+  // An early CTA on its own is the one button, not a second one.
+  assert.deepStrictEqual(
+    sponsorBlockData({ template: 'newsletter-standalone', content: { ...standalone, closingCtaText: '', closingCtaUrl: '', ...early } }),
+    { ...staged, cta_text: 'Start building for free', cta_url: 'https://example.com/early' },
+  );
 });
 
 describe('Newsletter drafts: built in DataOps, approved by the owner, sent through Relay', () => {
@@ -353,6 +374,67 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     const campaign = relay.campaigns.get(result.body.delivery.campaignKey)!;
     assert.strictEqual(campaign.html_body, render.html);
     assert.strictEqual(campaign.subject, render.subject);
+  });
+
+  it("stages a stand-alone sponsor doc's early CTA as a second button after the opening, through approval and the Relay handoff", async () => {
+    const content = {
+      subjectLine: 'Sponsor feature', previewText: 'Read about the latest launch', title: 'Sponsor feature', graphicsUrl: OWN_PROMO.graphicsUrl,
+      intro: 'A new way to manage your data model.',
+      earlyCtaText: 'Start building for free', earlyCtaUrl: 'https://example.com/start?utm_content=standalone-early',
+      mainBodyOpening: 'Today Example Sponsor launches Automations.', bullets: '- Draft fixes on a branch\n- Review every change',
+      closing: 'Sign up and connect your warehouse.', closingCtaText: 'Get started', closingCtaUrl: 'https://example.com/start?utm_content=standalone-closing',
+    };
+    const { doc } = await createSponsorDoc(client, {
+      cardId: 'standalone-early-cta-card', template: 'newsletter-standalone', title: 'Sponsor feature', sponsorName: 'Example Sponsor', createdBy: 'test', content,
+    });
+    const issue = await newIssue({ primary: { sponsor: 'Example Sponsor', documentUrl: DOC_BASE + doc.id } }, 'standalone');
+    const started = await req('POST', issue.base);
+    assert.strictEqual(started.status, 201, JSON.stringify(started.body));
+    assert.deepStrictEqual(started.body.draft.blocks.find((block: any) => block.type === 'sponsor').data, {
+      kicker: 'SPONSORED', title: 'Sponsor feature', image_url: OWN_PROMO.graphicsUrl, image_link: content.closingCtaUrl,
+      body: content.intro, early_cta_text: content.earlyCtaText, early_cta_url: content.earlyCtaUrl, main_body: content.mainBodyOpening,
+      bullets: 'Draft fixes on a branch\nReview every change', closing: content.closing, cta_text: content.closingCtaText, cta_url: content.closingCtaUrl,
+    });
+    const intro = started.body.draft.blocks.find((block: any) => block.type === 'intro');
+    assert.strictEqual((await req('DELETE', issue.base + '/blocks/' + intro.id, { version: intro.version })).status, 200);
+
+    // The final email reads in the sponsor doc's order: opening, early button, main body, bullets, closing, closing button.
+    const { render } = (await req('GET', issue.base + '/render')).body;
+    const positions = (email: string, needles: string[]) =>
+      needles.map((needle) => {
+        const at = email.indexOf(needle);
+        assert.ok(at >= 0, `missing ${needle}`);
+        return at;
+      });
+    const htmlOrder = positions(render.html, [
+      '<h2 class="last-child">Sponsor feature</h2>', `src="${OWN_PROMO.graphicsUrl}"`, '<p class="last-child">A new way to manage your data model.</p>',
+      `href="${content.earlyCtaUrl}" target="_blank" class="mceButtonLink"`, '<p>Today Example Sponsor launches Automations.</p>',
+      '<li><p>Draft fixes on a branch</p></li>', '<p class="last-child">Sign up and connect your warehouse.</p>',
+      `href="${content.closingCtaUrl}" target="_blank" class="mceButtonLink"`,
+    ]);
+    const textOrder = positions(render.text, [
+      content.intro, `Start building for free (${content.earlyCtaUrl})`, content.mainBodyOpening, '* Draft fixes on a branch', content.closing,
+      `Get started (${content.closingCtaUrl})`,
+    ]);
+    assert.deepStrictEqual(htmlOrder, [...htmlOrder].sort((a, b) => a - b));
+    assert.deepStrictEqual(textOrder, [...textOrder].sort((a, b) => a - b));
+    // Both exact URLs once each as a button; the text part adds the image's link to the closing CTA.
+    assert.deepStrictEqual([content.earlyCtaUrl, content.closingCtaUrl].map((url) => render.text.split(url).length - 1), [1, 2]);
+    assert.strictEqual(render.subject, 'Sponsor feature');
+    assert.match(render.html, />DataTalks\.Club<\/span>/);
+
+    const approved = await approveAndConfirm(issue, 'standalone-early-cta');
+    const result = await req('POST', issue.base + '/schedule', {
+      scheduledAt: new Date(NOW + 86_400_000).toISOString(),
+      payloadHash: approved.payloadHash,
+      version: approved.version,
+      requestId: 'standalone-early-cta-schedule',
+    });
+    assert.strictEqual(result.status, 200, JSON.stringify(result.body));
+    const campaign = relay.campaigns.get(result.body.delivery.campaignKey)!;
+    assert.strictEqual(campaign.html_body, render.html);
+    assert.strictEqual(campaign.text_body, render.text);
+    assert.strictEqual(campaign.subject, 'Sponsor feature');
   });
 
   it('refuses approval until sponsor content comes from a linked doc and the envelope and own promo are review-ready', async () => {

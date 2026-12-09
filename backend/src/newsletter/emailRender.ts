@@ -306,9 +306,14 @@ export function blockRows(type: string, data: BlockData): string {
   const imageUrl = get('image_url');
   const imageLink = get('image_link');
   const body = markdownBlocks(get('body'));
+  const earlyButton = buttonRow(get('early_cta_text'), get('early_cta_url'));
   const bullets = lines(get('bullets'));
-  if (bullets.length) body.push(`<ul>${bullets.map((item) => `<li><p>${escapeHtml(item)}</p></li>`).join('')}</ul>`);
-  body.push(...markdownBlocks(get('closing')));
+  // After the early button: the main body, the bullets and the closing text.
+  const rest = markdownBlocks(get('main_body'));
+  if (bullets.length) rest.push(`<ul>${bullets.map((item) => `<li><p>${escapeHtml(item)}</p></li>`).join('')}</ul>`);
+  rest.push(...markdownBlocks(get('closing')));
+  // Without an early button all of it is one text block.
+  if (!earlyButton) body.push(...rest);
   const meta = get('meta') ? `<p><strong>${escapeHtml(get('meta'))}</strong></p>` : '';
   const image = imageRow(imageUrl, imageLink, title);
   const button = buttonRow(get('cta_text'), get('cta_url'));
@@ -317,7 +322,7 @@ export function blockRows(type: string, data: BlockData): string {
     return kicker + image + textRow(heading ? joinText([heading]) : '') + textRow(joinText([meta, ...body])) + button;
   }
   const heading = title ? headingHtml(title, 'h2', imageUrl ? '' : imageLink) : '';
-  return kicker + textRow(heading ? joinText([heading]) : '') + textRow(meta ? joinText([meta]) : '') + image + textRow(joinText(body)) + button;
+  return kicker + textRow(heading ? joinText([heading]) : '') + textRow(meta ? joinText([meta]) : '') + image + textRow(joinText(body)) + (earlyButton ? earlyButton + textRow(joinText(rest)) : '') + button;
 }
 
 /**
@@ -410,7 +415,9 @@ export function blockText(type: string, data: BlockData): string {
   } else {
     if (get('meta')) parts.push(get('meta'));
     if (get('image_link')) parts.push(get('image_link'));
-    parts.push(textMarkdown(get('body')));
+    const earlyCta = get('early_cta_text') && get('early_cta_url') ? `${get('early_cta_text')} (${get('early_cta_url')})` : '';
+    parts.push(textMarkdown([get('body'), earlyCta ? '' : get('main_body')].filter(Boolean).join('\n\n')));
+    if (earlyCta) parts.push(earlyCta, textMarkdown(get('main_body')));
     parts.push(lines(get('bullets')).map((item) => `* ${item}`).join('\n'));
     parts.push(textMarkdown(get('closing')));
     if (get('cta_text') && get('cta_url')) parts.push(`${get('cta_text')} (${get('cta_url')})`);

@@ -24,6 +24,9 @@ export const FIELD_KINDS: Record<string, BlockFieldKind> = {
   image_url: 'url',
   image_link: 'url',
   body: 'markdown',
+  early_cta_text: 'text',
+  early_cta_url: 'url',
+  main_body: 'markdown',
   bullets: 'lines',
   closing: 'markdown',
   cta_text: 'text',
@@ -43,6 +46,9 @@ export const FIELD_LABELS: Record<string, string> = {
   image_url: 'Image URL',
   image_link: 'Image link',
   body: 'Text (Markdown)',
+  early_cta_text: 'Early button text',
+  early_cta_url: 'Early button link',
+  main_body: 'Main text after the early button (Markdown)',
   bullets: 'Bullet points (one per line)',
   closing: 'Closing text (Markdown)',
   cta_text: 'Button text',
@@ -64,6 +70,8 @@ export const MAX_LENGTHS: Record<BlockFieldKind, number> = {
 };
 
 const CARD_FIELDS = ['kicker', 'title', 'meta', 'image_url', 'image_link', 'body', 'bullets', 'closing', 'cta_text', 'cta_url'];
+/** A sponsor block can carry the early CTA of a stand-alone sponsor doc: a second button after its opening, then the main body. */
+const SPONSOR_FIELDS = ['kicker', 'title', 'meta', 'image_url', 'image_link', 'body', 'early_cta_text', 'early_cta_url', 'main_body', 'bullets', 'closing', 'cta_text', 'cta_url'];
 
 export interface BlockTypeSpec {
   label: string;
@@ -72,17 +80,17 @@ export interface BlockTypeSpec {
   defaults: Record<string, string>;
 }
 
-const card = (label: string, kicker = '', required: string[] = ['title']): BlockTypeSpec => ({
+const card = (label: string, kicker = '', required: string[] = ['title'], fields = CARD_FIELDS): BlockTypeSpec => ({
   label,
-  fields: CARD_FIELDS,
+  fields,
   required,
   defaults: kicker ? { kicker } : {},
 });
 
 export const BLOCK_TYPES: Record<string, BlockTypeSpec> = {
   intro: { label: 'Intro', fields: ['issue_label', 'summary'], required: ['summary'], defaults: {} },
-  sponsor: card('Sponsor (main)', 'SPONSORED', ['title', 'cta_text', 'cta_url']),
-  sponsor_secondary: card('Sponsor (secondary)', 'SPONSORED', ['title', 'cta_url']),
+  sponsor: card('Sponsor (main)', 'SPONSORED', ['title', 'cta_text', 'cta_url'], SPONSOR_FIELDS),
+  sponsor_secondary: card('Sponsor (secondary)', 'SPONSORED', ['title', 'cta_url'], SPONSOR_FIELDS),
   course_promo: card('Course promo', '', ['title', 'cta_text', 'cta_url']),
   own_promo: card('Own promo', '', ['title']),
   course_update: card('Course update'),

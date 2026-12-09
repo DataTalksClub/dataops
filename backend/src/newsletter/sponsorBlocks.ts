@@ -3,7 +3,9 @@
  *
  * On every sponsor-doc save, the draft's sponsor block for that slot is rebuilt
  * from the doc: title, intro -> body, bullets, closing, ctaText/ctaUrl,
- * graphics -> image_url/image_link. When the doc owns the primary slot,
+ * graphics -> image_url/image_link. A stand-alone doc's early CTA becomes a
+ * second button (early_cta_text/early_cta_url) after its intro, with the main
+ * body after it (main_body). When the doc owns the primary slot,
  * subjectLine/previewText also become the draft's subject and preview text.
  * Weekly issues append their standard subject suffix.
  *
@@ -50,16 +52,22 @@ export function normalizeBullets(raw: unknown): string {
 export function sponsorBlockData(doc: Pick<SponsorDoc, 'template' | 'content'>): BlockData {
   const content = (doc.content || {}) as Record<string, string>;
   const standalone = doc.template === 'newsletter-standalone';
-  const body = standalone ? [text(content.intro), text(content.mainBodyOpening)].filter(Boolean).join('\n\n') : text(content.intro);
+  const opening = text(content.intro);
+  const mainBody = standalone ? text(content.mainBodyOpening) : '';
   const ctaText = standalone ? text(content.closingCtaText) || text(content.earlyCtaText) : text(content.ctaText);
   const ctaUrl = standalone ? text(content.closingCtaUrl) || text(content.earlyCtaUrl) : text(content.ctaUrl);
+  // A stand-alone doc's early CTA is its own button after the opening, beside a complete closing CTA; alone it stays the one button.
+  const earlyCta = Boolean(standalone && text(content.closingCtaText) && text(content.closingCtaUrl) && text(content.earlyCtaText) && text(content.earlyCtaUrl));
   const imageUrl = text(content.graphicsUrl);
   const data: Record<string, string> = {
     kicker: 'SPONSORED',
     title: text(content.title),
     image_url: imageUrl,
     image_link: imageUrl ? ctaUrl : '',
-    body,
+    body: earlyCta ? opening : [opening, mainBody].filter(Boolean).join('\n\n'),
+    early_cta_text: earlyCta ? text(content.earlyCtaText) : '',
+    early_cta_url: earlyCta ? text(content.earlyCtaUrl) : '',
+    main_body: earlyCta ? mainBody : '',
     bullets: normalizeBullets(content.bullets),
     closing: text(content.closing),
     cta_text: ctaText,

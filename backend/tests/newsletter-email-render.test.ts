@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { validateBlockData } from '../src/newsletter/blocks';
 import { blockRows, blockText, markdownBlocks, renderIssueEmail } from '../src/newsletter/emailRender';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -77,6 +78,60 @@ describe('newsletter email renderer (DataOps port of Relay layout)', () => {
   it('writes the plain-text part with links in brackets and the CTA', () => {
     const text = blockText('sponsor', { title: 'T', body: 'See [docs](https://d.example).', cta_text: 'Go', cta_url: 'https://g.example' });
     assert.strictEqual(text, `SPONSORED\n\n\n** T\n${'-'.repeat(60)}\n\nSee docs (https://d.example).\n\nGo (https://g.example)`);
+  });
+
+  it("renders a stand-alone sponsor's early CTA as a second button between its opening and its main body", () => {
+    const data = {
+      kicker: 'SPONSORED', title: 'Sponsor feature', image_url: 'https://datatalks.club/images/sponsor.png', image_link: 'https://c.example/x',
+      body: 'A new way to manage your data model.', early_cta_text: 'Start building for free', early_cta_url: 'https://e.example/x',
+      main_body: 'Today Example Sponsor launches Automations.', bullets: 'Draft fixes on a branch\nReview every change',
+      closing: 'Sign up and connect your warehouse.', cta_text: 'Get started', cta_url: 'https://c.example/x',
+    };
+    const html = blockRows('sponsor', data);
+    const htmlOrder = [
+      '<h2 class="last-child">Sponsor feature</h2>',
+      `src="${data.image_url}"`,
+      '<p class="last-child">A new way to manage your data model.</p>',
+      `href="${data.early_cta_url}" target="_blank" class="mceButtonLink"`,
+      '<p>Today Example Sponsor launches Automations.</p>',
+      '<li><p>Draft fixes on a branch</p></li>',
+      '<p class="last-child">Sign up and connect your warehouse.</p>',
+      `href="${data.cta_url}" target="_blank" class="mceButtonLink"`,
+    ].map((needle) => {
+      const at = html.indexOf(needle);
+      assert.ok(at >= 0, `missing ${needle}`);
+      return at;
+    });
+    assert.deepStrictEqual(htmlOrder, [...htmlOrder].sort((a, b) => a - b), 'the card reads in the sponsor doc order');
+    // Each button twice (the non-Outlook link and the Outlook VML); the image links to the closing CTA.
+    assert.strictEqual(html.split(data.early_cta_url).length - 1, 2);
+    assert.strictEqual(html.split(data.cta_url).length - 1, 4);
+    assert.strictEqual(
+      blockText('sponsor', data),
+      `SPONSORED\n\n\n** Sponsor feature\n${'-'.repeat(60)}\n\nhttps://c.example/x\n\nA new way to manage your data model.\n\n`
+        + 'Start building for free (https://e.example/x)\n\nToday Example Sponsor launches Automations.\n\n'
+        + '* Draft fixes on a branch\n* Review every change\n\nSign up and connect your warehouse.\n\nGet started (https://c.example/x)',
+    );
+    // The early button belongs to sponsor blocks only.
+    assert.throws(() => validateBlockData('course_promo', data), /early_cta_text unknown_field/);
+    // Without a usable early button the main body just continues the text.
+    const single = { ...data, body: `${data.body}\n\n${data.main_body}`, early_cta_text: '', early_cta_url: '', main_body: '' };
+    assert.strictEqual(blockRows('sponsor', { ...data, early_cta_url: '' }), blockRows('sponsor', single));
+    assert.strictEqual(blockText('sponsor', { ...data, early_cta_url: '' }), blockText('sponsor', single));
+  });
+
+  it('renders sponsor blocks staged before the early button existed byte for byte', () => {
+    // sha256 of what main produced for this stand-alone card before early_cta_text/early_cta_url/main_body existed:
+    // a draft approved or scheduled before the early CTA keeps its payload hash.
+    const staged = {
+      kicker: 'SPONSORED', title: 'Sponsor feature', image_url: 'https://datatalks.club/images/sponsor.png',
+      image_link: 'https://example.com/start?utm_source=datatalksclub-newsletter&utm_content=standalone-closing',
+      body: 'A new way to manage your data model.\n\nToday Example Sponsor launches Automations.',
+      bullets: 'Draft fixes on a branch\nReview every change', closing: 'Sign up and connect your warehouse.',
+      cta_text: 'Get started', cta_url: 'https://example.com/start?utm_source=datatalksclub-newsletter&utm_content=standalone-closing',
+    };
+    assert.strictEqual(sha(blockRows('sponsor', staged)), '7aad62aee107746af29d78f7f8b3f7d01ea263f4d69e3d865e14d4804d60aec7');
+    assert.strictEqual(sha(blockText('sponsor', staged)), '68b783ebdadba8f4154e92b62a5ef3171a3d16d67f3064ad6785b765541f964e');
   });
 
   it('is deterministic: the same draft always gives the same bytes', () => {

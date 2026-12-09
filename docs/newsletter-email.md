@@ -83,6 +83,12 @@ confirm, the doc is not saved. A sponsor's own save of a doc whose issue is
 scheduled is refused (`409 newsletter_scheduled`).
 The block is read-only in the editor and links to its doc.
 
+A stand-alone sponsor doc's early CTA (`earlyCtaText`/`earlyCtaUrl`) is a
+second button: the card reads opening, early button, main body, bullets,
+closing, closing button, in the HTML and the plain text alike. The closing
+CTA stays the card's last button and the image's link. A doc without an early
+CTA, and every weekly sponsor doc, is one text block with one button.
+
 The linked sponsor document is the only way to change a sponsor block's copy.
 Sponsor blocks are not in the "Add block" picker and cannot be edited in the
 draft (`409 sponsor_block_doc_only` / `sponsor_block_readonly`). An own
