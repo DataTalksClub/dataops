@@ -11,12 +11,14 @@ import assert from 'node:assert/strict';
 import { PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { getClient } from '../src/db/client';
-import { createCard, getCardConsistent } from '../src/db/cards';
-import { createTask, getTaskConsistent, updateTask } from '../src/db/tasks';
+import { createCard, getCardConsistent, updateCard } from '../src/db/cards';
+import { createTask, getTaskConsistent, listTasksByCardConsistent, updateTask } from '../src/db/tasks';
 import { TABLE_TEMPLATES } from '../src/db/tableNames';
 import { createUserWithId } from '../src/db/users';
 import { runGuestReminders, findTemplateSection, gmailThreadIdFromLink, type GuestReminderDeps } from '../src/guestReminders/run';
-import { reminderMessageIdHeader, sectionByKey } from '../src/guestReminders/schedule';
+import { occurrenceReminderTaskId, reminderMessageIdHeader, sectionByKey } from '../src/guestReminders/schedule';
+import { buildCardTemplateUpdatePlan } from '../src/templates/cardTemplateUpdates';
+import { templateCardDefinitionSnapshot, templateTaskDefinitionSnapshot } from '../src/templates/cardTemplateProjection';
 import { berlinDateLabel, berlinTimeLabel, guestLocalTimeClause, placeholdersIn } from '../src/guestReminders/values';
 import { setSponsorDocEmailDepsForTests } from '../src/sponsorDocs/emailDelivery';
 import { setKnowledgeEmailTemplateLoaderForTests } from '../src/sponsorDocs/knowledgeEmailTemplate';
@@ -38,6 +40,19 @@ const WEBINAR: Template = {
   type: 'webinar',
   version: 1,
   taskDefinitions: [],
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+} as Template;
+
+const PODCAST: Template = {
+  id: 'synthetic-podcast-template',
+  name: 'Podcast',
+  type: 'podcast',
+  version: 2,
+  taskDefinitions: [
+    { refId: 'remind-guest-7d', description: 'Remind the guest about the event', offsetDays: -7, phase: 'pre-event-reminders', isMilestone: true },
+    { refId: 'remind-guest-1d', description: 'Remind the guest about the event', offsetDays: -1, phase: 'pre-event-reminders', dependsOn: ['remind-guest-7d'], isMilestone: true },
+  ],
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
 } as Template;
@@ -65,6 +80,19 @@ const MARKDOWN = [
   'Looking forward to our <PROGRAM_TYPE>, <EVENT_TITLE>, on <EVENT_DATE> at <EVENT_TIME_BERLIN>. Alexey hosts; it takes about <DURATION_MINUTES> minutes.',
   '',
   'Event page: <EVENT_PAGE_URL>',
+  '',
+  'Thanks,',
+  '<SENDER_NAME>',
+  fence,
+  '',
+  '### Day before: podcast',
+  '',
+  `${fence}text`,
+  'Hi <RECIPIENT_NAME>,',
+  '',
+  'See you on <EVENT_DATE> at <EVENT_TIME_BERLIN> for our podcast, <EVENT_TITLE>. Your Zoom link: <SPEAKER_ZOOM_URL>',
+  '',
+  'Please join at <JOIN_TIME_BERLIN>. Duration: <DURATION_MINUTES> minutes. Questions: <QNA_URL> Event page: <EVENT_PAGE_URL>',
   '',
   'Thanks,',
   '<SENDER_NAME>',
@@ -106,6 +134,7 @@ describe('guest reminder automation', () => {
     await createTables(client);
     await createUserWithId(client, ORIN, { name: 'Orin Test', email: 'orin@datatalks.club', role: 'admin' });
     await client.send(new PutCommand({ TableName: TABLE_TEMPLATES, Item: { PK: `TEMPLATE#${WEBINAR.id}`, SK: `TEMPLATE#${WEBINAR.id}`, ...WEBINAR } }));
+    await client.send(new PutCommand({ TableName: TABLE_TEMPLATES, Item: { PK: `TEMPLATE#${PODCAST.id}`, SK: `TEMPLATE#${PODCAST.id}`, ...PODCAST } }));
     setKnowledgeEmailTemplateLoaderForTests(async (id) => ({ id, revision: 'kb-rev-1', markdown: MARKDOWN, status: templateStatus }));
     setSponsorDocEmailDepsForTests({
       brokerUrl: 'https://dapier.example.test',
@@ -340,5 +369,358 @@ describe('guest reminder automation', () => {
     const solo = await eventCard({ guestEmails: ['alexey@datatalks.club'] });
     const result = await run('2026-12-09T16:05:00Z', { cardId: solo.card.id });
     assert.deepEqual(result.outcomes.map((o) => o.state), ['not-applicable', 'not-applicable']);
+  });
+
+  async function rescheduledPodcastCard(): Promise<{ card: Card; novWeek: Task; novDay: Task; stream: Task }> {
+    const defs = PODCAST.taskDefinitions!;
+    const card = await createCard(client, {
+      templateId: PODCAST.id,
+      templateVersion: PODCAST.version,
+      templateDefinitionSnapshot: templateCardDefinitionSnapshot(PODCAST, defs.map((d) => d.refId)),
+      selectedOptionalGroups: [],
+      title: 'Reliable Systems Engineering',
+      stage: 'announced',
+      anchorDate: '2026-12-15',
+      ownerId: ORIN,
+      guestEmails: [GUEST],
+      cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/957/reliable-systems-engineering' },
+        { name: 'Q&A', url: 'https://qna.dtcdev.click/r/podcast-reliable-systems' },
+      ],
+      eventTime: {
+        startIso: '2026-12-15T14:00:00.000Z',
+        endIso: '2026-12-15T15:00:00.000Z',
+        timeZone: 'Europe/Berlin',
+        durationMinutes: 60,
+        eventKey: 'hold_synthetic_reschedule',
+        googleEventIds: { 'orin@datatalks.club': 'invite-dec15' },
+        sync: 'synced',
+        syncStartedAt: '2026-11-03T07:17:26.328Z',
+      },
+    });
+    const novWeekCreated = await createTask(client, {
+      description: 'Remind the guest about the event',
+      date: '2026-10-26',
+      cardId: card.id,
+      templateId: PODCAST.id,
+      templateVersion: PODCAST.version,
+      templateTaskRef: 'remind-guest-7d',
+      templateOffsetDays: -7,
+      templateTaskOrder: 0,
+      templateDefinitionSnapshot: templateTaskDefinitionSnapshot(PODCAST, defs[0], 0, '2026-11-02'),
+      assigneeId: ORIN,
+    });
+    const novWeek = await updateTask(client, novWeekCreated.id, {
+      expectedVersion: novWeekCreated.version,
+      patch: {
+        status: 'done',
+        completedAt: '2026-10-26T09:22:52.545Z',
+        completedBy: ORIN,
+        link: 'https://mail.google.com/mail/u/0/#all/1a11111111111111',
+        comment: 'Manual week-before reminder sent for Nov 2 occurrence (msg 1a11111111111111).',
+        notesLog: [{ id: 'note-nov-week', authorId: ORIN, createdAt: '2026-10-26T09:22:52.545Z', text: 'Manual week-before reminder sent for Nov 2 occurrence.' }],
+      },
+    });
+    const novDayCreated = await createTask(client, {
+      description: 'Remind the guest about the event',
+      date: '2026-11-01',
+      cardId: card.id,
+      templateId: PODCAST.id,
+      templateVersion: PODCAST.version,
+      templateTaskRef: 'remind-guest-1d',
+      templateOffsetDays: -1,
+      templateTaskOrder: 1,
+      templateDefinitionSnapshot: templateTaskDefinitionSnapshot(PODCAST, defs[1], 1, '2026-11-02'),
+      dependsOn: [novWeek.id],
+      assigneeId: ORIN,
+    });
+    const novDay = await updateTask(client, novDayCreated.id, {
+      expectedVersion: novDayCreated.version,
+      patch: {
+        status: 'done',
+        completedAt: '2026-11-01T07:25:24.296Z',
+        completedBy: ORIN,
+        link: 'https://mail.google.com/mail/u/0/#all/1a22222222222222',
+        comment: 'Manual day-before reminder sent for Nov 2 occurrence (msg 1a22222222222222).',
+        notesLog: [{ id: 'note-nov-day', authorId: ORIN, createdAt: '2026-11-01T07:25:24.296Z', text: 'Manual day-before reminder sent for Nov 2 occurrence.' }],
+      },
+    });
+    const stream = await createTask(client, {
+      description: 'Actual stream',
+      date: '2026-12-15',
+      status: 'waiting',
+      waitingFor: 'Recording Tue 15 Dec 2026 15:00 Berlin',
+      followUpAt: '2026-12-15',
+      followUpChannel: 'calendar',
+      cardId: card.id,
+      templateTaskRef: 'actual-stream',
+      templateOffsetDays: 0,
+      assigneeId: ORIN,
+    });
+    return { card: (await getCardConsistent(client, card.id))!, novWeek, novDay, stream };
+  }
+
+  it('recovers one Dec 15 day-of reminder after a confirmed reschedule from November without touching historical DONE Tasks or replaying November threads', async () => {
+    templateStatus = 'proposed';
+    invite = {
+      id: 'invite-dec15',
+      status: 'confirmed',
+      location: ZOOM,
+      organizer: { email: 'orin@datatalks.club' },
+      start: { dateTime: '2026-12-15T13:55:00Z' },
+      attendees: [{ email: GUEST, responseStatus: 'accepted' }, { email: 'alexey@datatalks.club', responseStatus: 'accepted' }],
+    };
+    siteEvent = {
+      id: '22222222-3333-4444-5555-666666666666',
+      public_id: 957,
+      slug: 'reliable-systems-engineering',
+      status: 'upcoming',
+      type: 'podcast',
+      title: 'Reliable Systems Engineering',
+      public_url: 'https://datatalks.club/events/957/reliable-systems-engineering',
+      start_datetime: '2026-12-15T15:00:00+01:00',
+      end_datetime: '2026-12-15T16:00:00+01:00',
+      speakers: [{ short: 'alexeygrigorev', name: 'Alexey Grigorev' }, { short: 'janedoe', name: 'Jane Doe' }],
+      zoom_join_url: '',
+    } as SiteEvent;
+
+    const { card, novWeek, novDay } = await rescheduledPodcastCard();
+    const expectedDayTaskId = occurrenceReminderTaskId(card.id, 'day-of', '2026-12-15T14:00:00.000Z');
+
+    // Dry-run across the 12:00 to 14:50 CET (11:00 to 13:50 UTC) window writes nothing and sends nothing.
+    for (const instant of ['2026-12-15T11:00:00Z', '2026-12-15T12:30:00Z', '2026-12-15T13:49:00Z']) {
+      const dry = await run(instant, { cardId: card.id, dryRun: true });
+      assert.equal(dry.dryRun, true);
+      assert.equal(dry.outcomes.length, 1, `expected exactly one Dec 15 day-of outcome at ${instant}`);
+      const [outcome] = dry.outcomes;
+      assert.equal(outcome.taskId, expectedDayTaskId);
+      assert.equal(outcome.section, 'day-of');
+      assert.equal(outcome.state, 'blocked', 'proposed template blocks send');
+      assert.equal(outcome.eventStart, '2026-12-15T14:00:00.000Z');
+      assert.equal(outcome.opensAt, '2026-12-15T11:00:00.000Z');
+      assert.equal(outcome.closesAt, '2026-12-15T13:50:00.000Z');
+      assert.match(outcome.blockers!.join('\n'), /"proposed", not "active"/);
+      assert.equal(outcome.email?.subject, 'Zoom link for your DataTalks.Club podcast on Tuesday, 15 December 2026');
+      assert.match(outcome.email!.body, /Tuesday, 15 December 2026 at 15:00 CET/);
+      assert.match(outcome.email!.body, /Please join at 14:55 CET/);
+      assert.equal(outcome.email?.threadId, undefined, 'must not replay the November week-before Gmail thread');
+    }
+    assert.equal(await getTaskConsistent(client, expectedDayTaskId), null, 'dry run must not persist a Task');
+    assert.equal(sent.length, 0);
+
+    // Global dry-run (without cardId) also discovers the rescheduled Card before any occurrence Task is persisted.
+    const globalDry = await run('2026-12-15T11:00:00Z', { dryRun: true });
+    assert.deepEqual(
+      globalDry.outcomes.filter((o) => o.cardId === card.id).map((o) => [o.section, o.state, o.taskId]),
+      [['day-of', 'blocked', expectedDayTaskId]],
+    );
+    assert.equal(await getTaskConsistent(client, expectedDayTaskId), null, 'global dry run must not persist a Task');
+
+    // Concurrent scheduled background runs >2 days ahead (with expired week-before lead time) create only the day-of Task quietly, with no send and no alert.
+    const [scheduledA, scheduledB] = await Promise.all([
+      run('2026-12-11T00:15:00Z', { cardId: card.id }),
+      run('2026-12-11T00:15:00Z', { cardId: card.id }),
+    ]);
+    assert.deepEqual(scheduledA.outcomes.map((o) => [o.section, o.state, o.taskId]), [['day-of', 'scheduled', expectedDayTaskId]]);
+    assert.deepEqual(scheduledB.outcomes.map((o) => [o.section, o.state, o.taskId]), [['day-of', 'scheduled', expectedDayTaskId]]);
+    assert.equal(sent.length, 0, 'no email or alert sent during scheduled pre-window run');
+
+    const cardTasksAfterSchedule = await listTasksByCardConsistent(client, card.id);
+    assert.equal(cardTasksAfterSchedule.length, 4, 'only one deterministic occurrence Task added alongside the 3 existing Tasks');
+
+    // Template update planning stays clean because occurrence-scoped Tasks do not collide with Template taskRefs.
+    const freshCard = (await getCardConsistent(client, card.id))!;
+    const plan = buildCardTemplateUpdatePlan(freshCard, cardTasksAfterSchedule, PODCAST);
+    assert.equal(plan.taskUpdates.some((u) => u.action === 'conflict'), false);
+    assert.equal(plan.taskUpdates.some((u) => u.before?.id === expectedDayTaskId), false);
+
+    // Dry-run after background creation still returns the exact single Dec 15 day-of outcome.
+    const dryAfterSchedule = await run('2026-12-15T11:00:00Z', { cardId: card.id, dryRun: true });
+    assert.equal(dryAfterSchedule.outcomes.length, 1);
+    assert.equal(dryAfterSchedule.outcomes[0].taskId, expectedDayTaskId);
+    assert.equal(dryAfterSchedule.outcomes[0].state, 'blocked');
+
+    // Once the template becomes active, dry-run reports would-send without delivering anything.
+    templateStatus = 'active';
+    const dryActive = await run('2026-12-15T11:00:00Z', { cardId: card.id, dryRun: true });
+    assert.equal(dryActive.outcomes.length, 1);
+    assert.equal(dryActive.outcomes[0].state, 'would-send');
+    assert.equal(dryActive.outcomes[0].email?.threadId, undefined);
+    assert.equal(sent.length, 0);
+
+    // Historical November Tasks remain completely untouched across every run.
+    const afterNovWeek = (await getTaskConsistent(client, novWeek.id))!;
+    const afterNovDay = (await getTaskConsistent(client, novDay.id))!;
+    assert.deepEqual(afterNovWeek, novWeek);
+    assert.deepEqual(afterNovDay, novDay);
+  });
+
+  it('supports repeated reschedules (including back to an earlier future slot), existing open reminders, and >7d occurrence pairs without duplicate tasks', async () => {
+    templateStatus = 'proposed';
+    invite = {
+      id: 'invite-dec15',
+      status: 'confirmed',
+      location: ZOOM,
+      organizer: { email: 'orin@datatalks.club' },
+      start: { dateTime: '2026-12-22T13:55:00Z' },
+      attendees: [{ email: GUEST, responseStatus: 'accepted' }],
+    };
+    siteEvent = {
+      id: '33333333-4444-5555-6666-777777777777',
+      public_id: 958,
+      slug: 'repeated-reschedule-podcast',
+      status: 'upcoming',
+      type: 'podcast',
+      title: 'Repeated Reschedule Podcast',
+      public_url: 'https://datatalks.club/events/958/repeated-reschedule-podcast',
+      start_datetime: '2026-12-22T15:00:00+01:00',
+      end_datetime: '2026-12-22T16:00:00+01:00',
+      speakers: [{ short: 'alexeygrigorev', name: 'Alexey Grigorev' }, { short: 'janedoe', name: 'Jane Doe' }],
+      zoom_join_url: '',
+    } as SiteEvent;
+
+    const { card, novWeek, novDay } = await rescheduledPodcastCard();
+    await updateCard(client, card.id, {
+      expectedVersion: card.version,
+      patch: {
+        anchorDate: '2026-12-22',
+        cardLinks: [
+          { name: 'Event page', url: 'https://datatalks.club/events/958/repeated-reschedule-podcast' },
+          { name: 'Q&A', url: 'https://qna.dtcdev.click/r/podcast-reliable-systems' },
+        ],
+        eventTime: {
+          ...card.eventTime!,
+          startIso: '2026-12-22T14:00:00.000Z',
+          endIso: '2026-12-22T15:00:00.000Z',
+          syncStartedAt: '2026-12-10T10:00:00.000Z',
+        },
+      },
+    });
+
+    // Reschedule B (>7d away at 2026-12-12): both week-before and day-of are scheduled for Dec 22.
+    const firstMove = await run('2026-12-12T10:00:00Z', { cardId: card.id });
+    assert.deepEqual(firstMove.outcomes.map((o) => [o.section, o.state]), [['week-before', 'scheduled'], ['day-of', 'scheduled']]);
+    const dec22Week0 = occurrenceReminderTaskId(card.id, 'week-before', '2026-12-22T14:00:00.000Z', 0);
+    const dec22Day0 = occurrenceReminderTaskId(card.id, 'day-of', '2026-12-22T14:00:00.000Z', 0);
+    assert.equal(firstMove.outcomes[0].taskId, dec22Week0);
+    assert.equal(firstMove.outcomes[1].taskId, dec22Day0);
+
+    // Reschedule C (<7d away: moved to 2026-12-15 at 15:00 CET while evaluated on 2026-12-12).
+    const cardB = (await getCardConsistent(client, card.id))!;
+    invite = { ...invite!, start: { dateTime: '2026-12-15T13:55:00Z' } };
+    siteEvent = { ...siteEvent!, start_datetime: '2026-12-15T15:00:00+01:00', end_datetime: '2026-12-15T16:00:00+01:00' };
+    await updateCard(client, card.id, {
+      expectedVersion: cardB.version,
+      patch: {
+        anchorDate: '2026-12-15',
+        eventTime: { ...cardB.eventTime!, startIso: '2026-12-15T14:00:00.000Z', endIso: '2026-12-15T15:00:00.000Z', syncStartedAt: '2026-12-12T11:00:00.000Z' },
+      },
+    });
+
+    // Dry-run immediately sees only C's day-of reminder without persisting or sending.
+    const drySecondMove = await run('2026-12-15T11:00:00Z', { cardId: card.id, dryRun: true });
+    assert.deepEqual(drySecondMove.outcomes.map((o) => [o.section, o.state, o.eventStart]), [['day-of', 'blocked', '2026-12-15T14:00:00.000Z']]);
+
+    // Live run supersedes B's unsent Tasks without reopening anything, and schedules only C's day-of Task.
+    const liveSecondMove = await run('2026-12-12T12:00:00Z', { cardId: card.id });
+    assert.deepEqual(liveSecondMove.outcomes.map((o) => [o.section, o.state]), [['day-of', 'scheduled']]);
+    assert.equal((await getTaskConsistent(client, dec22Week0))?.status, 'skipped');
+    assert.equal((await getTaskConsistent(client, dec22Day0))?.status, 'skipped');
+    assert.equal((await getTaskConsistent(client, dec22Day0))?.guestReminder?.state, 'superseded-occurrence');
+
+    // Reschedule back to B (2026-12-22): creates attempt-1 Tasks without reopening skipped attempt-0 Tasks.
+    const cardC = (await getCardConsistent(client, card.id))!;
+    invite = { ...invite!, start: { dateTime: '2026-12-22T13:55:00Z' } };
+    siteEvent = { ...siteEvent!, start_datetime: '2026-12-22T15:00:00+01:00', end_datetime: '2026-12-22T16:00:00+01:00' };
+    await updateCard(client, card.id, {
+      expectedVersion: cardC.version,
+      patch: {
+        anchorDate: '2026-12-22',
+        eventTime: { ...cardC.eventTime!, startIso: '2026-12-22T14:00:00.000Z', endIso: '2026-12-22T15:00:00.000Z', syncStartedAt: '2026-12-12T13:00:00.000Z' },
+      },
+    });
+    const moveBack = await run('2026-12-12T14:00:00Z', { cardId: card.id });
+    const dec22Day1 = occurrenceReminderTaskId(card.id, 'day-of', '2026-12-22T14:00:00.000Z', 1);
+    assert.equal(moveBack.outcomes.find((o) => o.section === 'day-of')?.taskId, dec22Day1);
+    assert.equal((await getTaskConsistent(client, dec22Day0))?.status, 'skipped', 'attempt-0 Task stays skipped, never reopened');
+    assert.deepEqual(await getTaskConsistent(client, novWeek.id), novWeek);
+    assert.deepEqual(await getTaskConsistent(client, novDay.id), novDay);
+    assert.equal(sent.length, 0);
+  });
+
+  it('keeps non-rescheduled manual receipts, unconfirmed proposals, closed/past/after-event Cards and fail-closed invite/site checks safe with zero sends', async () => {
+    // 1. Non-rescheduled Card where week-before was manually completed for the current occurrence (no guestReminder field) and day-of is already open: no duplicate Task created.
+    const normal = await eventCard();
+    await updateTask(client, normal.week.id, {
+      expectedVersion: normal.week.version,
+      patch: {
+        status: 'done',
+        completedAt: '2026-12-09T14:20:00.000Z',
+        completedBy: ORIN,
+        link: 'https://mail.google.com/mail/u/0/#all/1a33333333333333',
+        comment: 'Manual week-before reminder sent for Dec 16.',
+      },
+    });
+    templateStatus = 'proposed';
+    const normalDry = await run('2026-12-16T13:05:00Z', { cardId: normal.card.id, dryRun: true });
+    assert.equal(normalDry.outcomes.length, 1, 'no duplicate week-before or day-of Task synthesized');
+    assert.equal(normalDry.outcomes[0].taskId, normal.day.id, 'reuses the existing open day-of Task');
+    assert.equal(normalDry.outcomes[0].email?.threadId, '1a33333333333333', 'same-occurrence manual week-before thread is still used');
+
+    // 2. Unconfirmed proposed reschedule: no occurrence Task synthesized or created.
+    const proposed = await rescheduledPodcastCard();
+    await updateCard(client, proposed.card.id, {
+      expectedVersion: proposed.card.version,
+      patch: { eventTime: { ...proposed.card.eventTime!, status: 'proposed' } },
+    });
+    const proposedDry = await run('2026-12-15T11:00:00Z', { cardId: proposed.card.id, dryRun: true });
+    assert.equal(proposedDry.outcomes.length, 0, 'unconfirmed proposed reschedule creates nothing');
+
+    // 3. Past / in-progress window (at or after 14:50 CET = 13:50 UTC) and after-event stage: no occurrence Task synthesized or created.
+    const closedWindow = await rescheduledPodcastCard();
+    assert.equal((await run('2026-12-15T13:50:00Z', { cardId: closedWindow.card.id, dryRun: true })).outcomes.length, 0);
+    assert.equal((await run('2026-12-15T14:30:00Z', { cardId: closedWindow.card.id, dryRun: true })).outcomes.length, 0);
+    await updateCard(client, closedWindow.card.id, {
+      expectedVersion: closedWindow.card.version,
+      patch: { stage: 'after-event' },
+    });
+    assert.equal((await run('2026-12-15T11:00:00Z', { cardId: closedWindow.card.id, dryRun: true })).outcomes.length, 0);
+
+    // 4. Fail-closed checks on a confirmed rescheduled occurrence: declined private invite, missing Q&A, and stale published DTC date all block send even when template is active.
+    templateStatus = 'active';
+    const failClosed = await rescheduledPodcastCard();
+    await updateCard(client, failClosed.card.id, {
+      expectedVersion: failClosed.card.version,
+      patch: { cardLinks: [{ name: 'Event page', url: 'https://datatalks.club/events/957/reliable-systems-engineering' }] },
+    });
+    invite = {
+      id: 'invite-dec15',
+      status: 'confirmed',
+      location: ZOOM,
+      organizer: { email: 'orin@datatalks.club' },
+      start: { dateTime: '2026-12-15T13:55:00Z' },
+      attendees: [{ email: GUEST, responseStatus: 'declined' }],
+    };
+    siteEvent = {
+      id: '22222222-3333-4444-5555-666666666666',
+      public_id: 957,
+      slug: 'reliable-systems-engineering',
+      status: 'upcoming',
+      type: 'podcast',
+      title: 'Reliable Systems Engineering',
+      public_url: 'https://datatalks.club/events/957/reliable-systems-engineering',
+      start_datetime: '2026-11-02T15:00:00+01:00',
+      end_datetime: '2026-11-02T16:00:00+01:00',
+      speakers: [{ short: 'alexeygrigorev', name: 'Alexey Grigorev' }, { short: 'janedoe', name: 'Jane Doe' }],
+      zoom_join_url: '',
+    } as SiteEvent;
+    const blockedDry = await run('2026-12-15T11:00:00Z', { cardId: failClosed.card.id, dryRun: true });
+    assert.equal(blockedDry.outcomes.length, 1);
+    assert.equal(blockedDry.outcomes[0].state, 'blocked');
+    const reasons = blockedDry.outcomes[0].blockers!.join('\n');
+    assert.match(reasons, /the DTC event .* and the Card event time .* differ/);
+    assert.match(reasons, /declined the guest calendar invite/);
+    assert.match(reasons, /<QNA_URL>: the Card has no audience Q&A room/);
+    assert.equal(sent.length, 0);
   });
 });

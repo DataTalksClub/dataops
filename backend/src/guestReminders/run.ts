@@ -29,8 +29,10 @@ import { inviteStartIso } from '../calendar/holds';
 import { fetchGoogleEvent, HOLD_ORGANIZER, type HoldGoogleDeps } from '../calendar/holdGoogleSync';
 import { EVENT_CARD_FORMATS, type EventCardFormat } from '../cards/eventFormats';
 import { calendarInviteDeps } from '../db/calendarHolds';
-import { getCardConsistent, updateCardAdditive } from '../db/cards';
+import { getCardConsistent, listAllCards, updateCardAdditive } from '../db/cards';
+import { CardLifecycleConflictError } from '../db/taskCardLifecycle';
 import {
+  createTask,
   getTaskConsistent,
   listTasksByCardConsistent,
   listTasksByStatus,
@@ -47,17 +49,19 @@ import { getEventByPublicId, publicIdFromEventUrl, type SiteEvent } from '../sit
 import { berlinDate } from '../sponsorFinance/core';
 import { deliverRenderedEmail, lookupGmailMessageById } from '../sponsorDocs/emailDelivery';
 import { loadKnowledgeEmailTemplate, type KnowledgeEmailTemplate } from '../sponsorDocs/knowledgeEmailTemplate';
-import type { Card, GuestReminderState, Task } from '../types';
+import type { Card, GuestReminderState, Task, Template } from '../types';
 import {
   GUEST_REMINDER_ACTOR,
   GUEST_REMINDER_ALERT_MINUTES,
   GUEST_REMINDER_SECTIONS,
   GUEST_REMINDER_TEMPLATE_ID,
-  GUEST_REMINDER_TASK_REFS,
+  occurrenceReminderSource,
+  occurrenceReminderTaskId,
+  parseOccurrenceReminderSource,
   reminderMessageIdHeader,
   reminderWindow,
   sectionByKey,
-  sectionForTaskRef,
+  sectionForTask,
   windowPhase,
   type GuestReminderSection,
   type ReminderWindow,
@@ -156,6 +160,7 @@ interface CardContext {
   templateType: string | undefined;
   tasks: Task[];
   guests: string[];
+  siteEvent: SiteEvent | null;
   facts: Omit<ReminderFacts, 'timing'>;
   /** Problems that block every reminder of this Card, beyond the placeholders. */
   blockers: string[];
@@ -184,6 +189,11 @@ function sameInstant(left: string | null | undefined, right: string | null | und
   const a = Date.parse(String(left || ''));
   const b = Date.parse(String(right || ''));
   return Number.isFinite(a) && Number.isFinite(b) && a === b;
+}
+
+function normalizeIso(value: string | null | undefined): string | null {
+  const ms = Date.parse(String(value || ''));
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
 // ── Facts ──────────────────────────────────────────────────────────────
@@ -245,9 +255,16 @@ async function speakerZoomFact(card: Card, guests: string[], calendar: HoldGoogl
   const live = fetched.event;
   const location = String(live.location || '').trim();
   if (!isZoomUrl(location)) return { fact: unknown(`the guest calendar invite has no Zoom link as its location; ${fix}`) };
-  const attendees = new Set((live.attendees || []).map((attendee) => String(attendee.email || '').toLowerCase()));
+  const attendees = new Map(
+    (live.attendees || []).map((attendee) => [
+      String(attendee.email || '').toLowerCase(),
+      attendee as { email?: string; responseStatus?: string },
+    ]),
+  );
   const absent = guests.filter((guest) => !attendees.has(guest));
   if (absent.length) return { fact: unknown(`${absent.join(', ')} ${absent.length === 1 ? 'is' : 'are'} not on the guest calendar invite; add with \`dataops cards invite guests\``) };
+  const declined = guests.filter((guest) => String(attendees.get(guest)?.responseStatus || '').toLowerCase() === 'declined');
+  if (declined.length) return { fact: unknown(`${declined.join(', ')} declined the guest calendar invite; confirm a new time before sending a reminder`) };
   if (!card.eventTime?.startIso || !sameInstant(live.start?.dateTime, inviteStartIso(card.eventTime.startIso))) {
     return { fact: unknown(`the guest calendar invite starts at ${live.start?.dateTime || 'an unknown time'}, not five minutes before the event start; ${fix}`) };
   }
@@ -266,9 +283,14 @@ async function qnaFact(client: DynamoDBDocumentClient, card: Card): Promise<Fact
   return url ? known(url) : unknown('the Card has no audience Q&A room; create it with `dataops cards qna` or add the Card link "Q&A"');
 }
 
-async function loadCardContext(client: DynamoDBDocumentClient, card: Card, deps: GuestReminderDeps): Promise<CardContext> {
-  const template = card.templateId ? await getTemplate(client, card.templateId) : null;
-  const tasks = await listTasksByCardConsistent(client, card.id);
+async function loadCardContext(
+  client: DynamoDBDocumentClient,
+  card: Card,
+  deps: GuestReminderDeps,
+  preloaded: { template?: Template | null; tasks?: Task[] } = {},
+): Promise<CardContext> {
+  const template = preloaded.template !== undefined ? preloaded.template : (card.templateId ? await getTemplate(client, card.templateId) : null);
+  const tasks = preloaded.tasks ?? await listTasksByCardConsistent(client, card.id);
   const guests = [...new Set((card.guestEmails || []).map((email) => email.trim().toLowerCase()).filter((email) => email && !HOUSE_ADDRESSES.has(email)))];
   const blockers: string[] = [];
 
@@ -311,6 +333,7 @@ async function loadCardContext(client: DynamoDBDocumentClient, card: Card, deps:
     templateType: template?.type,
     tasks,
     guests,
+    siteEvent,
     noGuest: names.noGuest,
     blockers,
     ...(zoom.backfill ? { zoomBackfill: zoom.backfill } : {}),
@@ -409,14 +432,22 @@ function note(text: string) {
 async function keepScheduled(client: DynamoDBDocumentClient, task: Task, window: ReminderWindow): Promise<void> {
   const wasBlocked = task.guestReminder?.state === 'blocked';
   if (task.notBeforeAt === window.surfacesAt && !wasBlocked) return;
-  await patchTask(client, task, {
-    notBeforeAt: window.surfacesAt,
-    ...(wasBlocked ? {
-      guestReminder: null,
-      comment: 'Automatic: DataOps sends this reminder on its own; every field it needs is filled.',
-      notesLog: [...(task.notesLog || []), note('Blocker cleared: every field the reminder needs is filled; DataOps sends it when it is due.')],
-    } : {}),
-  }, { triggerKind: 'guest-reminder-scheduled' });
+  try {
+    await patchTask(client, task, {
+      notBeforeAt: window.surfacesAt,
+      ...(wasBlocked ? {
+        guestReminder: null,
+        comment: 'Automatic: DataOps sends this reminder on its own; every field it needs is filled.',
+        notesLog: [...(task.notesLog || []), note('Blocker cleared: every field the reminder needs is filled; DataOps sends it when it is due.')],
+      } : {}),
+    }, { triggerKind: 'guest-reminder-scheduled' });
+  } catch (error) {
+    if (error instanceof TaskVersionConflictError) {
+      const latest = await getTaskConsistent(client, task.id);
+      if (latest && latest.notBeforeAt === window.surfacesAt && latest.guestReminder?.state !== 'blocked') return;
+    }
+    throw error;
+  }
 }
 
 async function alertBlocked(client: DynamoDBDocumentClient, task: Task, context: CardContext, section: GuestReminderSection, blockers: string[]): Promise<boolean> {
@@ -446,10 +477,12 @@ async function block(
   section: GuestReminderSection,
   blockers: string[],
   now: Date,
+  occurrenceOverride?: string | null,
 ): Promise<void> {
   const print = fingerprint(blockers);
   const prior = task.guestReminder;
-  const eventStart = context.card.eventTime?.startIso;
+  const eventStart = occurrenceOverride ?? context.card.eventTime?.startIso;
+  const occurrenceStart = normalizeIso(eventStart) || taskRecordedOccurrenceStart(task);
   const soon = eventStart ? Date.parse(eventStart) - now.getTime() <= GUEST_REMINDER_ALERT_MINUTES * 60_000 : true;
   const alert = soon && prior?.alertedFingerprint !== print;
   const alerted = alert ? await alertBlocked(client, task, context, section, blockers) : false;
@@ -458,6 +491,7 @@ async function block(
   const comment = `BLOCKED, not sent: ${blockers.join(' | ')}`;
   const state: GuestReminderState = {
     section: section.key,
+    ...(occurrenceStart ? { occurrenceStart } : {}),
     state: 'blocked',
     messageIdHeader: reminderMessageIdHeader(task.id, section.key),
     blockers,
@@ -474,14 +508,21 @@ async function block(
   }, { triggerKind: 'guest-reminder-blocked' });
 }
 
-async function skip(client: DynamoDBDocumentClient, task: Task, reason: string, now: Date): Promise<void> {
-  await patchTask(client, task, {
+async function skip(
+  client: DynamoDBDocumentClient,
+  task: Task,
+  reason: string,
+  now: Date,
+  guestReminder?: GuestReminderState,
+): Promise<Task> {
+  return patchTask(client, task, {
     status: 'skipped',
     skipReason: reason,
     skippedAt: now.toISOString(),
     skippedBy: GUEST_REMINDER_ACTOR,
     notBeforeAt: null,
     comment: reason,
+    ...(guestReminder ? { guestReminder } : {}),
   }, { history: [makeTaskHistoryEvent('skipped', task, { actorId: GUEST_REMINDER_ACTOR, note: reason })], triggerKind: 'guest-reminder-skipped' });
 }
 
@@ -490,10 +531,12 @@ async function complete(
   task: Task,
   section: GuestReminderSection,
   sent: { gmailMessageId: string; threadId?: string; sentAt: string; to?: string },
-): Promise<void> {
+  occurrenceStartIso?: string | null,
+): Promise<Task> {
   const fresh = (await getTaskConsistent(client, task.id)) || task;
+  const occurrenceStart = normalizeIso(occurrenceStartIso) || taskRecordedOccurrenceStart(fresh);
   const comment = `Sent automatically by DataOps${sent.to ? ` to ${sent.to}` : ''} (${section.label.toLowerCase()}; Gmail message ID: ${sent.gmailMessageId}${sent.threadId ? `, thread ${sent.threadId}` : ''}).`;
-  await patchTask(client, fresh, {
+  return patchTask(client, fresh, {
     status: 'done',
     completedAt: sent.sentAt,
     completedBy: GUEST_REMINDER_ACTOR,
@@ -503,6 +546,7 @@ async function complete(
     notBeforeAt: null,
     guestReminder: {
       section: section.key,
+      ...(occurrenceStart ? { occurrenceStart } : {}),
       state: 'sent',
       messageIdHeader: reminderMessageIdHeader(task.id, section.key),
       gmailMessageId: sent.gmailMessageId,
@@ -512,27 +556,425 @@ async function complete(
   }, { history: [makeTaskHistoryEvent('completed', fresh, { actorId: GUEST_REMINDER_ACTOR, note: comment })], triggerKind: 'guest-reminder-sent' });
 }
 
+// ── Occurrence scoping ─────────────────────────────────────────────────
+
+function confirmedFutureOccurrenceStart(card: Card, now: Date): string | null {
+  const time = card.eventTime;
+  if (!time?.startIso || !time.endIso) return null;
+  if (time.status === 'proposed' || time.status === 'released') return null;
+  const startMs = Date.parse(time.startIso);
+  const endMs = Date.parse(time.endIso);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return null;
+  if (startMs <= now.getTime()) return null;
+  return new Date(startMs).toISOString();
+}
+
+function taskBoundOccurrenceStart(task: Task): string | null {
+  return parseOccurrenceReminderSource(task.source)?.occurrenceStart || null;
+}
+
+function taskRecordedOccurrenceStart(task: Task): string | null {
+  return normalizeIso(task.guestReminder?.occurrenceStart) || taskBoundOccurrenceStart(task);
+}
+
+function occurrenceTaskDate(section: GuestReminderSection, occurrenceStartIso: string): string {
+  const targetIso = section.key === 'week-before'
+    ? reminderWindow(section, occurrenceStartIso).opensAt
+    : occurrenceStartIso;
+  return berlinDate(new Date(targetIso));
+}
+
+function occurrenceCreationWindowOpen(section: GuestReminderSection, occurrenceStartIso: string, now: Date): boolean {
+  const phase = windowPhase(reminderWindow(section, occurrenceStartIso), now);
+  return section.key === 'week-before' ? phase === 'not-yet' : phase !== 'closed';
+}
+
+function impliedOccurrenceDates(task: Task, section: GuestReminderSection): string[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(task.date || ''))) return [];
+  const offset = typeof task.templateOffsetDays === 'number'
+    ? task.templateOffsetDays
+    : task.templateDefinitionSnapshot?.templateOffsetDays;
+  if (typeof offset === 'number') return [addDays(task.date, -offset)];
+  return section.key === 'week-before' ? [addDays(task.date, 7)] : [task.date, addDays(task.date, 1)];
+}
+
+/**
+ * Whether a closed (`done` or `skipped`) reminder Task already covers
+ * `occurrenceStartIso`. Legacy manual Tasks carry no `guestReminder` metadata,
+ * so their implied anchor date and completion timestamp preserve historical
+ * receipts without treating an earlier occurrence's send as the new one's.
+ */
+export function isClosedTaskCoveringOccurrence(
+  task: Task,
+  section: GuestReminderSection,
+  card: Card,
+  occurrenceStartIso: string,
+): boolean {
+  if (task.status !== 'done' && task.status !== 'skipped') return false;
+  if (task.guestReminder?.state === 'superseded-occurrence') return false;
+  const recorded = taskRecordedOccurrenceStart(task);
+  if (recorded) return sameInstant(recorded, occurrenceStartIso);
+
+  const occurrenceAnchorDate = berlinDate(new Date(occurrenceStartIso));
+  const implied = impliedOccurrenceDates(task, section);
+  if (implied.includes(occurrenceAnchorDate)) return true;
+
+  const resolvedAt = normalizeIso(task.completedAt || task.skippedAt);
+  const window = reminderWindow(section, occurrenceStartIso);
+  if (resolvedAt && Date.parse(resolvedAt) >= Date.parse(window.opensAt)) return true;
+
+  const syncStartedAt = normalizeIso(card.eventTime?.syncStartedAt);
+  const latestImplied = [...implied].sort().at(-1);
+  if (
+    resolvedAt
+    && syncStartedAt
+    && Date.parse(resolvedAt) >= Date.parse(syncStartedAt)
+    && (!latestImplied || berlinDate(new Date(resolvedAt)) > latestImplied)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function hasCompletedEventStream(tasks: Task[], siteEvent?: SiteEvent | null): boolean {
+  if (tasks.some((task) => task.templateTaskRef === 'actual-stream' && (task.status === 'done' || task.status === 'skipped'))) {
+    return true;
+  }
+  if (siteEvent) {
+    const status = String(siteEvent.status || '').toLowerCase();
+    if (['past', 'completed', 'cancelled', 'archived'].includes(status)) return true;
+    if (String((siteEvent as { recording_url?: unknown }).recording_url || '').trim()) return true;
+  }
+  return false;
+}
+
+function isOpenTaskForOccurrence(task: Task, currentStartIso: string | null): boolean {
+  if (task.status !== 'todo' && task.status !== 'waiting') return false;
+  const bound = taskBoundOccurrenceStart(task);
+  return !bound || !currentStartIso || sameInstant(bound, currentStartIso);
+}
+
+function isDateInGlobalRange(date: string, today: string): boolean {
+  return date >= addDays(today, -TASK_DATE_LOOKBACK_DAYS) && date <= addDays(today, TASK_DATE_LOOKAHEAD_DAYS);
+}
+
+function mayNeedOccurrenceSynthesis(card: Card, tasks: Task[], now: Date, explicitCard: boolean): boolean {
+  if (card.status !== 'active' || card.stage === 'after-event') return false;
+  const confirmedStartIso = confirmedFutureOccurrenceStart(card, now);
+  if (!confirmedStartIso || hasCompletedEventStream(tasks)) return false;
+  const today = berlinDate(now);
+  for (const section of GUEST_REMINDER_SECTIONS) {
+    if ((card.excludedTemplateTasks?.refs || []).includes(section.taskRef)) continue;
+    const sectionTasks = tasks.filter((task) => sectionForTask(task)?.key === section.key);
+    if (sectionTasks.length === 0) continue;
+    if (sectionTasks.some((task) => isOpenTaskForOccurrence(task, confirmedStartIso))) continue;
+    if (sectionTasks.some((task) => isClosedTaskCoveringOccurrence(task, section, card, confirmedStartIso))) continue;
+    if (!occurrenceCreationWindowOpen(section, confirmedStartIso, now)) continue;
+    if (!explicitCard && !isDateInGlobalRange(occurrenceTaskDate(section, confirmedStartIso), today)) continue;
+    return true;
+  }
+  return false;
+}
+
+function buildOccurrenceReminderTaskData(
+  card: Card,
+  section: GuestReminderSection,
+  occurrenceStartIso: string,
+  attempt: number,
+  seedTask: Task | undefined,
+  dependsOnTaskId: string | undefined,
+) {
+  const id = occurrenceReminderTaskId(card.id, section.key, occurrenceStartIso, attempt);
+  const window = reminderWindow(section, occurrenceStartIso);
+  const date = occurrenceTaskDate(section, occurrenceStartIso);
+  const description = section.key === 'week-before'
+    ? `Automatic: week-before guest reminder (${date})`
+    : `Automatic: day-of guest reminder with Zoom (${date})`;
+  const assigneeId = seedTask?.assigneeId || card.ownerId;
+  return {
+    id,
+    cardId: card.id,
+    description,
+    date,
+    status: 'todo' as const,
+    source: occurrenceReminderSource(section.key, occurrenceStartIso),
+    comment: 'Automatic: DataOps sends this reminder on its own for the rescheduled event; keep the Card fields filled.',
+    notBeforeAt: window.surfacesAt,
+    instructionDocId: GUEST_REMINDER_TEMPLATE_ID,
+    phase: seedTask?.phase || 'pre-event-reminders',
+    isMilestone: true,
+    proofRequirement: {
+      label: 'Gmail message ID of the automated reminder',
+      required: true,
+      type: 'comment' as const,
+    },
+    ...(assigneeId ? { assigneeId } : {}),
+    ...(seedTask?.tags?.length ? { tags: [...seedTask.tags] } : {}),
+    ...(seedTask?.sourceDocIds?.length ? { sourceDocIds: [...seedTask.sourceDocIds] } : {}),
+    ...(dependsOnTaskId ? { dependsOn: [dependsOnTaskId] } : {}),
+  };
+}
+
+async function ensureOccurrenceReminderTask(
+  client: DynamoDBDocumentClient,
+  card: Card,
+  section: GuestReminderSection,
+  occurrenceStartIso: string,
+  attempt: number,
+  seedTask: Task | undefined,
+  dependsOnTaskId: string | undefined,
+  now: Date,
+): Promise<Task> {
+  const data = buildOccurrenceReminderTaskData(card, section, occurrenceStartIso, attempt, seedTask, dependsOnTaskId);
+  for (let retry = 0; retry < 3; retry += 1) {
+    const existing = await getTaskConsistent(client, data.id);
+    if (existing) return existing;
+    try {
+      return await createTask(client, data, {
+        actorId: GUEST_REMINDER_ACTOR,
+        triggerKind: 'guest-reminder-occurrence-created',
+        historyEvents: [{
+          id: randomUUID(),
+          taskId: data.id,
+          cardId: card.id,
+          action: 'scheduled',
+          actorId: GUEST_REMINDER_ACTOR,
+          note: `Scheduled ${section.label.toLowerCase()} for rescheduled occurrence ${occurrenceStartIso}.`,
+          createdAt: now.toISOString(),
+        }],
+      });
+    } catch (error) {
+      const after = await getTaskConsistent(client, data.id);
+      if (after) return after;
+      if (error instanceof CardLifecycleConflictError && retry < 2) continue;
+      if (/already exists/i.test((error as Error).message || '') && retry < 2) continue;
+      throw error;
+    }
+  }
+  const finalRead = await getTaskConsistent(client, data.id);
+  if (finalRead) return finalRead;
+  throw new Error(`Could not create occurrence reminder Task ${data.id} for Card ${card.id}`);
+}
+
+async function supersedeOccurrenceTask(
+  client: DynamoDBDocumentClient,
+  task: Task,
+  section: GuestReminderSection,
+  previousOccurrenceStart: string,
+  nextOccurrenceStart: string,
+  now: Date,
+): Promise<Task> {
+  const reason = `Superseded: event rescheduled from ${previousOccurrenceStart} to ${nextOccurrenceStart}.`;
+  return skip(client, task, reason, now, {
+    section: section.key,
+    occurrenceStart: previousOccurrenceStart,
+    state: 'superseded-occurrence',
+    supersededByOccurrence: nextOccurrenceStart,
+    messageIdHeader: reminderMessageIdHeader(task.id, section.key),
+  });
+}
+
+function replaceTaskInList(tasks: Task[], updated: Task): void {
+  const index = tasks.findIndex((item) => item.id === updated.id);
+  if (index >= 0) tasks[index] = updated;
+  else tasks.push(updated);
+}
+
+async function prepareCardReminderTasks(
+  client: DynamoDBDocumentClient,
+  context: CardContext,
+  options: { now: Date; dryRun: boolean; explicitCard: boolean },
+): Promise<{
+  entries: Array<{ section: GuestReminderSection; task: Task }>;
+  outcomes: GuestReminderOutcome[];
+  tasks: Task[];
+}> {
+  const { now, dryRun, explicitCard } = options;
+  const { card } = context;
+  const workingTasks = [...context.tasks];
+  const entries: Array<{ section: GuestReminderSection; task: Task }> = [];
+  const outcomes: GuestReminderOutcome[] = [];
+  const today = berlinDate(now);
+  const currentCardStartIso = normalizeIso(card.eventTime?.startIso);
+  const confirmedStartIso = confirmedFutureOccurrenceStart(card, now);
+  const canSynthesize = confirmedStartIso !== null
+    && card.stage !== 'after-event'
+    && !context.noGuest
+    && !hasCompletedEventStream(workingTasks, context.siteEvent);
+
+  for (const section of GUEST_REMINDER_SECTIONS) {
+    const sectionTasks = workingTasks.filter((task) => sectionForTask(task)?.key === section.key);
+    let blockedOnStaleClaim = false;
+
+    for (const openTask of sectionTasks.filter((task) => task.status === 'todo' || task.status === 'waiting')) {
+      const boundStart = taskBoundOccurrenceStart(openTask);
+      if (!boundStart || !currentCardStartIso || sameInstant(boundStart, currentCardStartIso)) continue;
+
+      const prior = openTask.guestReminder;
+      if (prior?.state === 'sent' && prior.gmailMessageId) {
+        if (!dryRun) {
+          const done = await complete(client, openTask, section, {
+            gmailMessageId: prior.gmailMessageId,
+            threadId: prior.threadId,
+            sentAt: prior.sentAt || now.toISOString(),
+          }, boundStart);
+          replaceTaskInList(workingTasks, done);
+        }
+        continue;
+      }
+      if (prior?.state === 'sending') {
+        if (dryRun) {
+          const blockers = [`an earlier send for ${boundStart} is still unconfirmed; check Orin's Gmail Sent before rescheduling reminders`];
+          outcomes.push({
+            taskId: openTask.id,
+            cardId: card.id,
+            cardTitle: card.title || '',
+            section: section.key,
+            state: 'blocked',
+            eventStart: boundStart,
+            blockers,
+          });
+          blockedOnStaleClaim = true;
+          break;
+        }
+        const lookup = await lookupGmailMessageById({
+          messageId: prior.messageIdHeader || reminderMessageIdHeader(openTask.id, section.key),
+        });
+        if (lookup.state === 'found') {
+          const done = await complete(client, openTask, section, {
+            gmailMessageId: lookup.messageId,
+            threadId: lookup.threadId,
+            sentAt: prior.claimedAt || now.toISOString(),
+          }, boundStart);
+          replaceTaskInList(workingTasks, done);
+          continue;
+        }
+        if (lookup.state === 'unknown') {
+          const blockers = [`an earlier send's outcome for ${boundStart} is unknown (${lookup.reason}); check Orin's Gmail Sent for the reminder before anything is resent`];
+          await block(client, openTask, { ...context, tasks: workingTasks }, section, blockers, now, boundStart);
+          outcomes.push({
+            taskId: openTask.id,
+            cardId: card.id,
+            cardTitle: card.title || '',
+            section: section.key,
+            state: 'blocked',
+            eventStart: boundStart,
+            blockers,
+          });
+          blockedOnStaleClaim = true;
+          break;
+        }
+        const skipped = await supersedeOccurrenceTask(client, openTask, section, boundStart, currentCardStartIso, now);
+        replaceTaskInList(workingTasks, skipped);
+        continue;
+      }
+      if (!dryRun) {
+        const skipped = await supersedeOccurrenceTask(client, openTask, section, boundStart, currentCardStartIso, now);
+        replaceTaskInList(workingTasks, skipped);
+      }
+    }
+
+    if (blockedOnStaleClaim) continue;
+
+    const activeOpen = workingTasks.find((task) => sectionForTask(task)?.key === section.key
+      && isOpenTaskForOccurrence(task, currentCardStartIso));
+    if (activeOpen) {
+      if (explicitCard || isDateInGlobalRange(activeOpen.date, today)) {
+        entries.push({ section, task: activeOpen });
+      }
+      continue;
+    }
+
+    if (!canSynthesize || !confirmedStartIso) continue;
+    if ((card.excludedTemplateTasks?.refs || []).includes(section.taskRef)) continue;
+    const updatedSectionTasks = workingTasks.filter((task) => sectionForTask(task)?.key === section.key);
+    if (updatedSectionTasks.length === 0) continue;
+    if (updatedSectionTasks.some((task) => isClosedTaskCoveringOccurrence(task, section, card, confirmedStartIso))) continue;
+    if (!occurrenceCreationWindowOpen(section, confirmedStartIso, now)) continue;
+
+    const targetDate = occurrenceTaskDate(section, confirmedStartIso);
+    if (!explicitCard && !isDateInGlobalRange(targetDate, today)) continue;
+
+    const attempt = updatedSectionTasks.filter((task) => task.guestReminder?.state === 'superseded-occurrence'
+      && sameInstant(taskBoundOccurrenceStart(task), confirmedStartIso)).length;
+    const seedTask = updatedSectionTasks.find((task) => task.templateTaskRef === section.taskRef) || updatedSectionTasks[0];
+    const dependsOnWeekId = section.key === 'day-of'
+      ? entries.find((entry) => entry.section.key === 'week-before')?.task.id
+      : undefined;
+    const expectedId = occurrenceReminderTaskId(card.id, section.key, confirmedStartIso, attempt);
+
+    if (dryRun) {
+      const existing = workingTasks.find((task) => task.id === expectedId) || await getTaskConsistent(client, expectedId);
+      if (existing) {
+        if (existing.status === 'todo' || existing.status === 'waiting') {
+          replaceTaskInList(workingTasks, existing);
+          entries.push({ section, task: existing });
+        }
+        continue;
+      }
+      const synthetic: Task = {
+        ...buildOccurrenceReminderTaskData(card, section, confirmedStartIso, attempt, seedTask, dependsOnWeekId),
+        version: 1,
+        taskHistory: [],
+        createdAt: now.toISOString(),
+        updatedAt: now.toISOString(),
+      };
+      workingTasks.push(synthetic);
+      entries.push({ section, task: synthetic });
+      continue;
+    }
+
+    const created = await ensureOccurrenceReminderTask(
+      client,
+      card,
+      section,
+      confirmedStartIso,
+      attempt,
+      seedTask,
+      dependsOnWeekId,
+      now,
+    );
+    replaceTaskInList(workingTasks, created);
+    if (created.status === 'todo' || created.status === 'waiting') {
+      entries.push({ section, task: created });
+    }
+  }
+
+  return { entries, outcomes, tasks: workingTasks };
+}
+
 // ── One reminder ───────────────────────────────────────────────────────
 
 function emptyCounts(): Record<GuestReminderOutcomeState, number> {
   return { scheduled: 0, 'would-send': 0, sent: 0, blocked: 0, superseded: 0, missed: 0, 'not-applicable': 0, busy: 0, error: 0 };
 }
 
-/** The Gmail thread a section replies in: the earlier reminder's, from its recorded send or its saved Gmail link. */
-function replyThread(section: GuestReminderSection, tasks: Task[]): string | undefined {
+/** The Gmail thread a section replies in: the earlier reminder's for the same occurrence, from its recorded send or its saved Gmail link. */
+function replyThread(section: GuestReminderSection, tasks: Task[], card: Card, occurrenceStartIso?: string | null): string | undefined {
   if (!section.replyInThreadOf) return undefined;
-  const earlier = tasks.find((task) => task.templateTaskRef === sectionByKey(section.replyInThreadOf!).taskRef);
-  if (!earlier || earlier.status !== 'done') return undefined;
+  const earlierSection = sectionByKey(section.replyInThreadOf);
+  const matching = tasks.filter((task) => sectionForTask(task)?.key === earlierSection.key
+    && task.status === 'done'
+    && (!occurrenceStartIso || isClosedTaskCoveringOccurrence(task, earlierSection, card, occurrenceStartIso)));
+  const earlier = matching.at(-1);
+  if (!earlier) return undefined;
   return earlier.guestReminder?.threadId || gmailThreadIdFromLink(earlier.link);
 }
 
 /** Open prerequisites other than an earlier reminder, which the day-of send supersedes. */
-function openPrerequisites(task: Task, tasks: Task[]): { siblings: Task[]; others: Task[] } {
+function openPrerequisites(task: Task, section: GuestReminderSection, tasks: Task[], currentStartIso: string | null): { siblings: Task[]; others: Task[] } {
   const byId = new Map(tasks.map((candidate) => [candidate.id, candidate]));
   const open = (task.dependsOn || []).map((id) => byId.get(id)).filter((candidate): candidate is Task => Boolean(candidate) && !['done', 'skipped'].includes(candidate!.status));
+  const depSiblings = open.filter((candidate) => Boolean(sectionForTask(candidate)));
+  const extraSiblings = section.key === 'day-of'
+    ? tasks.filter((candidate) => candidate.id !== task.id
+      && sectionForTask(candidate)?.key === 'week-before'
+      && isOpenTaskForOccurrence(candidate, currentStartIso)
+      && !depSiblings.some((entry) => entry.id === candidate.id))
+    : [];
   return {
-    siblings: open.filter((candidate) => GUEST_REMINDER_TASK_REFS.has(candidate.templateTaskRef || '')),
-    others: open.filter((candidate) => !GUEST_REMINDER_TASK_REFS.has(candidate.templateTaskRef || '')),
+    siblings: [...depSiblings, ...extraSiblings],
+    others: open.filter((candidate) => !sectionForTask(candidate)),
   };
 }
 
@@ -551,35 +993,42 @@ async function processReminder(
     taskId: task.id, cardId: card.id, cardTitle: card.title || '', section: section.key, state: 'scheduled',
     ...(context.noGuest ? {} : { fields: fieldReport(context) }),
   };
+  const startIso = card.eventTime?.startIso;
+  const normalizedStartIso = normalizeIso(startIso);
+  const messageIdHeader = reminderMessageIdHeader(task.id, section.key);
+  const skipState = (): GuestReminderState => ({
+    section: section.key,
+    ...(normalizedStartIso ? { occurrenceStart: normalizedStartIso } : {}),
+    state: 'skipped',
+    messageIdHeader,
+  });
   if (context.noGuest) {
-    if (!dryRun) await skip(client, task, 'Not applicable: the event has no guest speaker, so there is no guest to remind.', now);
+    if (!dryRun) await skip(client, task, 'Not applicable: the event has no guest speaker, so there is no guest to remind.', now, skipState());
     return { ...base, state: 'not-applicable', message: 'The event has no guest speaker.' };
   }
-  const startIso = card.eventTime?.startIso;
-  if (!startIso) {
+  if (!startIso || !normalizedStartIso) {
     const blockers = ['the Card has no event time; set it with `dataops cards time`'];
     if (!dryRun) await block(client, task, context, section, blockers, now);
     return { ...base, state: 'blocked', blockers };
   }
   const window = reminderWindow(section, startIso);
   const timed = { ...base, eventStart: startIso, opensAt: window.opensAt, closesAt: window.closesAt };
-  const messageIdHeader = reminderMessageIdHeader(task.id, section.key);
 
   // A send that was claimed but never recorded: ask Gmail before anything else.
   const prior = task.guestReminder;
   if (prior?.state === 'sent' && prior.gmailMessageId) {
-    if (!dryRun) await complete(client, task, section, { gmailMessageId: prior.gmailMessageId, threadId: prior.threadId, sentAt: prior.sentAt || now.toISOString() });
+    if (!dryRun) await complete(client, task, section, { gmailMessageId: prior.gmailMessageId, threadId: prior.threadId, sentAt: prior.sentAt || now.toISOString() }, normalizedStartIso);
     return { ...timed, state: 'sent', gmailMessageId: prior.gmailMessageId, message: 'Already sent; Task completed.' };
   }
   if (prior?.state === 'sending' && !dryRun) {
     const lookup = await lookupGmailMessageById({ messageId: prior.messageIdHeader || messageIdHeader });
     if (lookup.state === 'found') {
-      await complete(client, task, section, { gmailMessageId: lookup.messageId, threadId: lookup.threadId, sentAt: prior.claimedAt || now.toISOString() });
+      await complete(client, task, section, { gmailMessageId: lookup.messageId, threadId: lookup.threadId, sentAt: prior.claimedAt || now.toISOString() }, normalizedStartIso);
       return { ...timed, state: 'sent', gmailMessageId: lookup.messageId, message: 'Found the earlier send in Gmail; Task completed.' };
     }
     if (lookup.state === 'unknown') {
       const blockers = [`an earlier send's outcome is unknown (${lookup.reason}); check Orin's Gmail Sent for the reminder before anything is resent`];
-      await block(client, task, context, section, blockers, now);
+      await block(client, task, context, section, blockers, now, normalizedStartIso);
       return { ...timed, state: 'blocked', blockers };
     }
   }
@@ -593,7 +1042,7 @@ async function processReminder(
       if (section.key === 'day-of') {
         await alertBlocked(client, task, context, section, [reason]);
       }
-      await skip(client, task, reason, now);
+      await skip(client, task, reason, now, skipState());
     }
     return { ...timed, state: section.key === 'week-before' ? 'superseded' : 'missed', message: reason };
   }
@@ -618,13 +1067,13 @@ async function processReminder(
   // RECIPIENT_NAME is server-owned: it is the guest first name(s), passed as the recipient name.
   if (programType && !context.facts.guestFirstNames.ok) blockers.push(`<RECIPIENT_NAME>: ${context.facts.guestFirstNames.problem}`);
   const recipientName = context.facts.guestFirstNames.ok ? context.facts.guestFirstNames.value : undefined;
-  const deps = openPrerequisites(task, context.tasks);
+  const deps = openPrerequisites(task, section, context.tasks, normalizedStartIso);
   for (const other of deps.others) blockers.push(`prerequisite Task "${other.description}" (${other.id}) is still ${other.status}`);
   if (!context.guests.length) blockers.push('the Card has no guest email');
 
   const preflight = phase === 'not-yet' && now.getTime() >= Date.parse(window.opensAt) - PREFLIGHT_MINUTES * 60_000;
   if (blockers.length && (phase === 'open' || preflight || dryRun)) {
-    if (!dryRun && (phase === 'open' || preflight)) await block(client, task, context, section, blockers, now);
+    if (!dryRun && (phase === 'open' || preflight)) await block(client, task, context, section, blockers, now, normalizedStartIso);
     // A dry run blocked only on the template's approval still shows the exact email, for review.
     const onlyApproval = dryRun && found && blockers.length === 1 && blockers[0] === templateProblem && template;
     if (onlyApproval) {
@@ -632,7 +1081,7 @@ async function processReminder(
         templateId: GUEST_REMINDER_TEMPLATE_ID, sectionHeading: found.heading, subjectVariant: section.subjectVariant, values: resolution.values, recipientName,
       });
       if (preview.ok) {
-        const threadId = replyThread(section, context.tasks);
+        const threadId = replyThread(section, context.tasks, card, normalizedStartIso);
         return { ...timed, state: 'blocked', blockers, email: {
           to: context.guests, cc: [OWNER_WORK_EMAIL], subject: preview.draft.subject, body: preview.draft.body,
           ...(threadId ? { threadId } : {}), templateRevision: preview.template.revision,
@@ -642,7 +1091,7 @@ async function processReminder(
     return { ...timed, state: 'blocked', blockers };
   }
 
-  const threadId = replyThread(section, context.tasks);
+  const threadId = replyThread(section, context.tasks, card, normalizedStartIso);
   const cc = [OWNER_WORK_EMAIL];
   if (phase === 'not-yet') {
     if (!dryRun) await keepScheduled(client, task, window);
@@ -659,7 +1108,7 @@ async function processReminder(
   });
   if (!rendered.ok) {
     const renderBlockers = [`the template section did not render: ${rendered.message}`];
-    if (!dryRun) await block(client, task, context, section, renderBlockers, now);
+    if (!dryRun) await block(client, task, context, section, renderBlockers, now, normalizedStartIso);
     return { ...timed, state: 'blocked', blockers: renderBlockers };
   }
   const email: GuestReminderEmailPreview = {
@@ -676,10 +1125,28 @@ async function processReminder(
   let claimed: Task;
   try {
     for (const sibling of deps.siblings) {
-      await skip(client, sibling, `Superseded: the day-of reminder went out first and repeats what the week-before reminder says.`, now);
+      const siblingSection = sectionForTask(sibling) || sectionByKey('week-before');
+      await skip(
+        client,
+        sibling,
+        `Superseded: the day-of reminder went out first and repeats what the week-before reminder says.`,
+        now,
+        {
+          section: siblingSection.key,
+          occurrenceStart: normalizedStartIso,
+          state: 'skipped',
+          messageIdHeader: reminderMessageIdHeader(sibling.id, siblingSection.key),
+        },
+      );
     }
     claimed = await patchTask(client, task, {
-      guestReminder: { section: section.key, state: 'sending', messageIdHeader, claimedAt: now.toISOString() },
+      guestReminder: {
+        section: section.key,
+        occurrenceStart: normalizedStartIso,
+        state: 'sending',
+        messageIdHeader,
+        claimedAt: now.toISOString(),
+      },
     }, { triggerKind: 'guest-reminder-claim' });
   } catch (error) {
     if (error instanceof TaskVersionConflictError) return { ...timed, state: 'busy', message: 'Another run is handling this Task.' };
@@ -712,12 +1179,12 @@ async function processReminder(
   if (result.ok && threadId && result.delivery.state !== 'sent' && result.delivery.reason === 'thread_not_found') result = await send();
   if (!result.ok) {
     const failed = [`the template did not render: ${result.message}`];
-    await block(client, claimed, context, section, failed, now);
+    await block(client, claimed, context, section, failed, now, normalizedStartIso);
     return { ...timed, state: 'blocked', blockers: failed };
   }
   const delivery = result.delivery;
   if (delivery.state === 'sent' && delivery.messageId) {
-    await complete(client, claimed, section, { gmailMessageId: delivery.messageId, threadId: delivery.threadId, sentAt: delivery.sentAt || now.toISOString(), to: context.guests.join(', ') });
+    await complete(client, claimed, section, { gmailMessageId: delivery.messageId, threadId: delivery.threadId, sentAt: delivery.sentAt || now.toISOString(), to: context.guests.join(', ') }, normalizedStartIso);
     return { ...timed, state: 'sent', gmailMessageId: delivery.messageId, email: { ...email, ...(delivery.threadId ? { threadId: delivery.threadId } : {}) } };
   }
   // Not sent. A failure Gmail may still have delivered stays `sending`, so the next run asks Gmail first.
@@ -725,29 +1192,42 @@ async function processReminder(
   const current = (await getTaskConsistent(client, task.id)) || claimed;
   const definitelyNotSent = !['gmail_unreachable', 'gmail_message_id_missing'].includes(String(delivery.reason)) && !/^gmail_http_5/.test(String(delivery.reason));
   if (definitelyNotSent) {
-    await block(client, current, context, section, [`email delivery failed (${reason})`], now);
+    await block(client, current, context, section, [`email delivery failed (${reason})`], now, normalizedStartIso);
   }
   return { ...timed, state: 'error', message: `Delivery not confirmed (${reason})` };
 }
 
 // ── Run ────────────────────────────────────────────────────────────────
 
-async function candidateTasks(client: DynamoDBDocumentClient, now: Date, cardId?: string): Promise<Task[]> {
-  const open = (task: Task) => (task.status === 'todo' || task.status === 'waiting') && GUEST_REMINDER_TASK_REFS.has(task.templateTaskRef || '') && Boolean(task.cardId);
-  if (cardId) return (await listTasksByCardConsistent(client, cardId)).filter(open);
+async function candidateCardIds(client: DynamoDBDocumentClient, now: Date, cardId?: string): Promise<string[]> {
+  if (cardId) return [cardId];
+  const open = (task: Task) => (task.status === 'todo' || task.status === 'waiting') && Boolean(sectionForTask(task)) && Boolean(task.cardId);
   const today = berlinDate(now);
   const range = { startDate: addDays(today, -TASK_DATE_LOOKBACK_DAYS), endDate: addDays(today, TASK_DATE_LOOKAHEAD_DAYS) };
-  const [todo, waiting] = await Promise.all([
+  const horizonCardDate = addDays(today, TASK_DATE_LOOKAHEAD_DAYS + 7);
+  const [todo, waiting, cards] = await Promise.all([
     listTasksByStatus(client, 'todo', range),
     listTasksByStatus(client, 'waiting', range),
+    listAllCards(client),
   ]);
-  return [...todo, ...waiting].filter(open);
+  const ids = new Set<string>();
+  for (const task of [...todo, ...waiting]) {
+    if (open(task)) ids.add(task.cardId!);
+  }
+  for (const card of cards) {
+    if (card.status !== 'active' || card.stage === 'after-event') continue;
+    const confirmedStart = confirmedFutureOccurrenceStart(card, now);
+    if (!confirmedStart) continue;
+    if (berlinDate(new Date(confirmedStart)) <= horizonCardDate) ids.add(card.id);
+  }
+  return [...ids];
 }
 
 export async function runGuestReminders(client: DynamoDBDocumentClient, options: GuestReminderRunOptions = {}): Promise<GuestReminderRunResult> {
   const now = options.now || new Date();
   const dryRun = options.dryRun === true;
   const deps = options.deps || {};
+  const explicitCard = Boolean(options.cardId);
   const outcomes: GuestReminderOutcome[] = [];
 
   let template: KnowledgeEmailTemplate | null = null;
@@ -761,34 +1241,58 @@ export async function runGuestReminders(client: DynamoDBDocumentClient, options:
     templateProblem = `the reminder template ${GUEST_REMINDER_TEMPLATE_ID} could not be loaded (${(error as Error).message})`;
   }
 
-  const tasks = await candidateTasks(client, now, options.cardId);
-  const byCard = new Map<string, Task[]>();
-  for (const task of tasks) byCard.set(task.cardId!, [...(byCard.get(task.cardId!) || []), task]);
+  const cardIds = await candidateCardIds(client, now, options.cardId);
+  const today = berlinDate(now);
 
-  for (const [cardId, cardTasks] of byCard) {
+  for (const cardId of cardIds) {
     const card = await getCardConsistent(client, cardId);
     if (!card || card.status !== 'active') continue;
+    const allCardTasks = await listTasksByCardConsistent(client, cardId);
+    const openReminders = allCardTasks.filter((task) => (task.status === 'todo' || task.status === 'waiting')
+      && Boolean(sectionForTask(task))
+      && (explicitCard || isDateInGlobalRange(task.date, today)));
+    if (openReminders.length === 0 && !mayNeedOccurrenceSynthesis(card, allCardTasks, now, explicitCard)) {
+      continue;
+    }
+    const cardTemplate = card.templateId ? await getTemplate(client, card.templateId) : null;
+    if (!(EVENT_CARD_FORMATS as readonly string[]).includes(String(cardTemplate?.type))) continue;
+
     let context: CardContext;
     try {
-      context = await loadCardContext(client, card, deps);
+      context = await loadCardContext(client, card, deps, { template: cardTemplate, tasks: allCardTasks });
     } catch (error) {
-      for (const task of cardTasks) {
-        outcomes.push({ taskId: task.id, cardId, cardTitle: card.title || '', section: sectionForTaskRef(task.templateTaskRef)!.key, state: 'error', message: (error as Error).message });
+      for (const task of openReminders) {
+        outcomes.push({ taskId: task.id, cardId, cardTitle: card.title || '', section: sectionForTask(task)!.key, state: 'error', message: (error as Error).message });
       }
       continue;
     }
-    if (!(EVENT_CARD_FORMATS as readonly string[]).includes(String(context.templateType)) ) continue;
-    const ordered = GUEST_REMINDER_SECTIONS
-      .map((section) => ({ section, task: cardTasks.find((task) => task.templateTaskRef === section.taskRef) }))
-      .filter((entry): entry is { section: GuestReminderSection; task: Task } => Boolean(entry.task));
-    for (const { section, task } of ordered) {
+
+    let prepared: Awaited<ReturnType<typeof prepareCardReminderTasks>>;
+    try {
+      prepared = await prepareCardReminderTasks(client, context, { now, dryRun, explicitCard });
+    } catch (error) {
+      console.error(`Guest reminder occurrence preparation for Card ${cardId} failed: ${(error as Error).message}`);
+      for (const task of openReminders) {
+        outcomes.push({ taskId: task.id, cardId, cardTitle: card.title || '', section: sectionForTask(task)!.key, state: 'error', message: (error as Error).message });
+      }
+      continue;
+    }
+    outcomes.push(...prepared.outcomes);
+
+    for (const { section, task } of prepared.entries) {
       try {
-        // Re-read: an earlier section of this Card may have changed it (a superseded week-before reminder).
+        // Re-read on live runs: an earlier section of this Card may have changed it (a superseded week-before reminder).
         const fresh = dryRun ? task : await getTaskConsistent(client, task.id);
         if (!fresh || !['todo', 'waiting'].includes(fresh.status)) continue;
-        const contextNow = dryRun ? context : { ...context, tasks: await listTasksByCardConsistent(client, card.id) };
+        const contextNow = dryRun
+          ? { ...context, tasks: prepared.tasks }
+          : { ...context, tasks: await listTasksByCardConsistent(client, card.id) };
         outcomes.push(await processReminder(client, fresh, section, contextNow, template, templateProblem, { now, dryRun }));
       } catch (error) {
+        if (error instanceof TaskVersionConflictError || error instanceof CardLifecycleConflictError) {
+          outcomes.push({ taskId: task.id, cardId, cardTitle: card.title || '', section: section.key, state: 'busy', message: 'Another run is handling this Task.' });
+          continue;
+        }
         console.error(`Guest reminder for Task ${task.id} failed: ${(error as Error).message}`);
         outcomes.push({ taskId: task.id, cardId, cardTitle: card.title || '', section: section.key, state: 'error', message: (error as Error).message });
       }

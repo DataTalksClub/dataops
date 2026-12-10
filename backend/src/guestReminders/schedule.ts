@@ -7,6 +7,7 @@
  * is only where the Task sits in a person's queue; the send time comes from the
  * Card's event start, so a moved event moves its reminders with it.
  */
+import { createHash } from 'node:crypto';
 
 export const GUEST_REMINDER_TEMPLATE_ID = 'template.programs.shared-event-operations.remind-guest-about-event';
 export const GUEST_REMINDER_ACTOR = 'system:guest-reminders';
@@ -104,4 +105,63 @@ export function windowPhase(window: ReminderWindow, now: Date): WindowPhase {
 /** The RFC 5322 Message-ID of a reminder: fixed per Task, so a retry can ask Gmail whether it already went out. */
 export function reminderMessageIdHeader(taskId: string, section: GuestReminderSectionKey): string {
   return `<guest-reminder.${section}.${taskId}@ops.datatalks.club>`;
+}
+
+const OCCURRENCE_REMINDER_SOURCE = /^guest-reminder:(week-before|day-of):(\S+)$/;
+
+function canonicalOccurrenceIso(occurrenceStartIso: string): string {
+  const ms = Date.parse(occurrenceStartIso);
+  if (!Number.isFinite(ms)) throw new Error(`Invalid occurrence start ISO: ${occurrenceStartIso}`);
+  return new Date(ms).toISOString();
+}
+
+/** Immutable `Task.source` tag identifying an automation-created reminder Task for one rescheduled occurrence. */
+export function occurrenceReminderSource(section: GuestReminderSectionKey, occurrenceStartIso: string): string {
+  return `guest-reminder:${section}:${canonicalOccurrenceIso(occurrenceStartIso)}`;
+}
+
+export function parseOccurrenceReminderSource(
+  source: string | undefined,
+): { section: GuestReminderSectionKey; occurrenceStart: string } | null {
+  const match = OCCURRENCE_REMINDER_SOURCE.exec(String(source || '').trim());
+  if (!match) return null;
+  const ms = Date.parse(match[2]);
+  if (!Number.isFinite(ms)) return null;
+  return {
+    section: match[1] as GuestReminderSectionKey,
+    occurrenceStart: new Date(ms).toISOString(),
+  };
+}
+
+/** Deterministic UUID for one Card's occurrence-scoped guest reminder Task. */
+export function occurrenceReminderTaskId(
+  cardId: string,
+  section: GuestReminderSectionKey,
+  occurrenceStartIso: string,
+  attempt = 0,
+): string {
+  const start = canonicalOccurrenceIso(occurrenceStartIso);
+  const suffix = attempt > 0 ? `:${attempt}` : '';
+  const bytes = createHash('sha256')
+    .update(`dataops-guest-reminder:${cardId}:${section}:${start}${suffix}`)
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** Resolve which guest reminder section a Task serves, whether Template-instantiated or occurrence-scoped. */
+export function sectionForTask(task: {
+  source?: string;
+  guestReminder?: { section?: GuestReminderSectionKey } | null;
+  templateTaskRef?: string;
+}): GuestReminderSection | null {
+  const parsed = parseOccurrenceReminderSource(task.source);
+  if (parsed) return sectionByKey(parsed.section);
+  if (task.guestReminder?.section === 'week-before' || task.guestReminder?.section === 'day-of') {
+    return sectionByKey(task.guestReminder.section);
+  }
+  return sectionForTaskRef(task.templateTaskRef);
 }
