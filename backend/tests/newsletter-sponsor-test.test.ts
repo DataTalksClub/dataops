@@ -246,7 +246,7 @@ describe('Newsletter sponsor test copy: approved email to the booked sponsor, Cc
     const noRoute = await approvedIssue({});
     const view = await req('GET', `${noRoute.base}/sponsor-test`, undefined, { query: { slot: 'primary' } });
     assert.strictEqual(view.body.sponsorTest.ready, false);
-    assert.match(view.body.sponsorTest.reason, /no sponsor email route/);
+    assert.match(view.body.sponsorTest.reason, /No sponsor address is recorded yet\. Send the sponsor email \(email-sponsor\) first/);
     assert.strictEqual((await send(noRoute, 'sponsor-noroute-1')).body.code, 'sponsor_test_not_ready');
 
     const otherSender = await approvedIssue({ route: { ...ROUTE, sender: 'someone@datatalks.club' } });

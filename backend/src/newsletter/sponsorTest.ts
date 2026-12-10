@@ -109,7 +109,9 @@ function slotTarget(issue: Pick<NewsletterIssue, 'id' | 'slots'>, slot: Newslett
   try {
     route = requireSponsorRoute(booked?.route, `The ${slot} slot of ${issue.id}`);
   } catch (error) {
-    if (error instanceof SponsorRouteError) return { ...base, ready: false, reason: error.message };
+    if (error instanceof SponsorRouteError) {
+      return { ...base, ready: false, reason: 'No sponsor address is recorded yet. Send the sponsor email (email-sponsor) first; the test goes to the address and thread it used.' };
+    }
     throw error;
   }
   const recipient = route.to.trim().toLowerCase();

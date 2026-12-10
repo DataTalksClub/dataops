@@ -5,7 +5,9 @@
 // approval, and the owner's steps: approve this exact revision, send a test to
 // Alexey and dev+orin@dtcdev.click, confirm it arrived and looks right, then schedule
 // the frozen payload through Relay with one action (default: the next Monday
-// 10:00 Berlin, adjustable in place), or cancel a schedule.
+// 10:00 Berlin, adjustable in place), or cancel a schedule. When a booked
+// sponsor asks to see the email, the owner sends them the approved version
+// from Orin with a copy for Alexey ("Sponsor test copy"; never Relay).
 // Staff-only (the page needs a DataOps session); nothing here edits content.
 
 import { createDom, failureText, formatWhen } from "./newsletter-editor-dom.js";
@@ -96,6 +98,8 @@ export function createNewsletterEmailReview({
   let issue = null;
   let draft = null;
   let render = null;
+  /** One `GET /draft/sponsor-test` answer per booked slot, for an owner with a current approval. */
+  let sponsor = [];
   let width = "desktop";
   let note = { text: "", tone: "info" };
   /** The send time the owner picked with "Change time"; empty means the default. */
@@ -122,6 +126,12 @@ export function createNewsletterEmailReview({
     issue = issueData;
     draft = draftData.draft;
     render = renderData.render;
+    sponsor = [];
+    if (draft.canApprove && draft.approval?.state === "current") {
+      const slots = issue.kind === "standalone" ? ["primary"] : ["primary", "secondary"];
+      const booked = slots.filter((slot) => issue.slots?.[slot]?.sponsor);
+      sponsor = await Promise.all(booked.map((slot) => request(api(`/sponsor-test?slot=${slot}`))));
+    }
   }
 
   async function act(run, busyText) {
@@ -132,7 +142,7 @@ export function createNewsletterEmailReview({
       paint();
       say(message, "success");
     } catch (error) {
-      if (["draft_changed", "approval_required", "test_receipt_required", "test_send_required"].includes(error.code)) {
+      if (["draft_changed", "approval_required", "test_receipt_required", "test_send_required", "sponsor_recipient_changed", "sponsor_test_failed", "sponsor_test_unknown"].includes(error.code)) {
         // Show the current email instead of the one that is no longer current.
         try {
           await load();
@@ -291,6 +301,70 @@ export function createNewsletterEmailReview({
     return box;
   }
 
+  const SLOT_LABELS = { primary: "main slot", secondary: "secondary slot" };
+  const SPONSOR_TEST_STATES = { sent: "sent", sending: "sending", failed: "not sent", unknown: "outcome unknown, check Orin's Sent folder" };
+
+  /** A booked sponsor asked to see the email: the approved version to them from Orin, Cc Alexey. */
+  function sponsorStep() {
+    const box = el("div", "newsletter-review__step newsletter-review__sponsor");
+    box.dataset.sponsorTestStep = "";
+    box.append(
+      el("h3", "newsletter-review__step-title", "Sponsor test copy"),
+      el("p", "dk-hint", "If a booked sponsor asks to see the email first, send them this approved version. Relay, your test receipt and any schedule stay as they are."),
+    );
+    const records = (sponsor[0]?.sponsorTests || []).filter((record) => record.payloadHash === draft.approval.payloadHash);
+    for (const { sponsorTest: target } of sponsor) {
+      const row = el("div", "newsletter-review__sponsor-slot");
+      row.dataset.sponsorTestSlot = target.slot;
+      row.append(el("p", "newsletter-review__sponsor-name", `${target.sponsor || "No sponsor"} · ${SLOT_LABELS[target.slot] || target.slot}`));
+      if (target.ready) {
+        const who = el("dl", "newsletter-review__sponsor-who");
+        who.append(
+          el("dt", "", "To"), el("dd", "", target.recipient),
+          el("dt", "", "Cc"), el("dd", "", target.cc.join(", ")),
+          el("dt", "", "From"), el("dd", "", target.sender),
+        );
+        const send = button(`Send test to ${target.sponsor}`, "secondary", `sponsor-test-${target.slot}`);
+        send.dataset.sponsorTest = target.slot;
+        send.addEventListener("click", () => {
+          const question = `Send approved version ${target.approvedVersion} to ${target.recipient}, with a copy to ${target.cc.join(", ")}? `
+            + `It goes from ${target.sender} in the sponsor's email thread, with the subject marked [TEST].`;
+          if (!confirmFn(question)) return undefined;
+          return act(async () => {
+            const body = { slot: target.slot, recipient: target.recipient, version: target.approvedVersion, payloadHash: target.payloadHash, requestId: requestId(cryptoRef) };
+            let result;
+            try {
+              result = await request(api("/sponsor-test"), { method: "POST", body: JSON.stringify(body) });
+            } catch (error) {
+              if (typeof error.status === "number" && error.status < 500) throw error;
+              // A 5xx or lost response hides the server's detail: the recorded result is reloaded into the list below.
+              throw Object.assign(new Error(`The test to ${target.recipient} may not have gone out. Its recorded result is listed below; if the outcome is unknown, check Orin's Sent folder before sending another.`), { code: "sponsor_test_unknown" });
+            }
+            return `Test sent to ${result.sponsorTest.recipient} with a copy to ${result.sponsorTest.cc.join(", ")}.`;
+          }, `Sending the test to ${target.sponsor}…`);
+        });
+        row.append(who, send);
+      } else {
+        const why = el("p", "dk-hint", target.reason);
+        why.dataset.sponsorTestReason = "";
+        row.append(why);
+      }
+      const sent = records.filter((record) => record.slot === target.slot);
+      if (sent.length) {
+        const list = el("ul", "newsletter-review__sponsor-log");
+        list.dataset.sponsorTests = target.slot;
+        for (const record of sent) {
+          const item = el("li", "", `${formatWhen(record.finishedAt || record.requestedAt)} · ${SPONSOR_TEST_STATES[record.state] || record.state} · ${record.recipient}`);
+          item.dataset.sponsorTestState = record.state;
+          list.append(item);
+        }
+        row.append(el("p", "dk-hint", "Sent for this approval:"), list);
+      }
+      box.append(row);
+    }
+    return box;
+  }
+
   function approvalPanel() {
     const panel = el("section", "dk-card newsletter-review__panel");
     panel.dataset.reviewPanel = "";
@@ -372,6 +446,7 @@ export function createNewsletterEmailReview({
       }
       panel.append(box);
     }
+    if (draft.canApprove && state === "current" && sponsor.length) panel.append(sponsorStep());
     const tech = el("details", "newsletter-review__tech");
     const techLines = [`Draft v${draft.version} · payload sha256 ${render.payloadHash}`];
     if (draft.delivery?.campaignKey) techLines.push(`Relay campaign ${draft.delivery.campaignKey} · ${formatWhen(draft.delivery.scheduledAt)} UTC`);

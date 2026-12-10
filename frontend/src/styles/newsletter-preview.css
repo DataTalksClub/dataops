@@ -40,6 +40,7 @@
 .newsletter-review__panel,
 .newsletter-review__approve,
 .newsletter-review__step,
+.newsletter-review__sponsor-slot,
 .newsletter-review__when,
 .newsletter-review__delivery {
   display: grid;
@@ -108,6 +109,65 @@
   margin: 0;
   padding-left: var(--dk-space-5);
   color: var(--dk-warning-text);
+}
+
+/* Sponsor test copy: a secondary step, set apart from the approve/test/schedule flow above it. */
+.newsletter-review__sponsor {
+  padding-top: var(--dk-space-3);
+  border-top: 1px solid var(--dk-border-default);
+}
+
+.newsletter-review__step-title {
+  margin: 0;
+  font-size: var(--dk-text-body);
+  color: var(--dk-text-heading);
+}
+
+/* Each booked slot is its own labelled group, so a not-ready slot never reads as a note on the button above it. */
+.newsletter-review__sponsor-slot {
+  gap: var(--dk-space-2);
+}
+
+.newsletter-review__sponsor-slot + .newsletter-review__sponsor-slot {
+  padding-top: var(--dk-space-3);
+  border-top: 1px solid var(--dk-border-default);
+}
+
+.newsletter-review__sponsor-name {
+  margin: 0;
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-sm);
+  font-weight: 600;
+}
+
+.newsletter-review__sponsor-who {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--dk-space-1) var(--dk-space-3);
+  margin: 0;
+  font-size: var(--dk-text-sm);
+}
+
+.newsletter-review__sponsor-who dt {
+  color: var(--dk-text-muted);
+}
+
+.newsletter-review__sponsor-who dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.newsletter-review__sponsor-log {
+  margin: 0;
+  padding-left: var(--dk-space-5);
+  font-size: var(--dk-text-sm);
+  overflow-wrap: anywhere;
+}
+
+.newsletter-review__sponsor-log [data-sponsor-test-state="failed"],
+.newsletter-review__sponsor-log [data-sponsor-test-state="unknown"] {
+  color: var(--dk-danger-text);
 }
 
 .newsletter-review__tech {
