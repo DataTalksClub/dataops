@@ -29,7 +29,8 @@ import { renderCardEventTime, renderCardInvitesSection } from "./card-invites.js
 import { renderWebinarMaterialsAction } from "./webinar-materials.js";
 import { renderCardReferencesSection } from "./card-references.js";
 import { renderCardLinksSection } from "./link-rows.js";
-import { renderPublicEventSection } from "./card-public-event.js";
+import { isPublicEventCard, renderPublicEventSection } from "./card-public-event.js";
+import { renderCardLivestream } from "./card-livestream.js";
 
 export function createCardPanel(context) {
   const {
@@ -426,6 +427,10 @@ export function createCardPanel(context) {
     main.append(...renderCardLinkedFrom(card));
     const publicEvent = renderPublicEventSection({ request, workApiUrl, reload: reloadCardIntent }, card, state.workSnapshot.templates);
     if (publicEvent) main.append(publicEvent);
+    // The livestream opt-in sits with the public listing it streams for.
+    if (isPublicEventCard(card, state.workSnapshot.templates) || card.livestream) {
+      main.append(renderCardLivestream({ request, workApiUrl, reload: reloadCardIntent }, card));
+    }
     if (Array.isArray(card.cardLinks) && card.cardLinks.length > 0) main.append(renderCardLinks(card));
     if (card.templateDefinitionSnapshot?.eventPolicy || card.eventTime || card.calendarInvites?.length || tasks.some(taskRequiresCalendarInvite)) {
       main.append(renderCardEventTime({ request, workApiUrl, reload: reloadCardIntent }, card));

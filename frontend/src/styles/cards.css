@@ -1508,3 +1508,24 @@
 .card-public-event__link {
   overflow-wrap: anywhere;
 }
+
+/* Card livestream: the Event time head and field grid, read-back as a
+   definition list above the opt-in. Status is the shared fill-only pill. */
+.card-livestream__readback-slot[hidden] {
+  display: none;
+}
+.card-livestream__link {
+  overflow-wrap: anywhere;
+}
+.card-livestream--task {
+  display: grid;
+  gap: var(--dk-space-2);
+}
+.card-livestream__message:empty {
+  display: none;
+}
+@media (min-width: 640px) {
+  .card-livestream__grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

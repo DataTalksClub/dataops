@@ -12,6 +12,7 @@ import { createTaskRequires } from "./task-requires.js";
 import { createTaskBrowser } from "./task-browser.js";
 import { renderTaskLinkedCard } from "./task-linked-card.js";
 import { renderTaskChecklist } from "./task-checklist.js";
+import { renderTaskLivestream, STREAM_LINK_SOP } from "./card-livestream.js";
 
 export function createTaskPanel(context) {
   const {
@@ -436,6 +437,10 @@ export function createTaskPanel(context) {
       busy: panelMutationBusy,
     });
     if (checklist) taskPanelBody.append(checklist);
+    // The stream-link Task reads the Card's livestream back; it is changed on the Card.
+    if (task.cardId && task.instructionDocId === STREAM_LINK_SOP) {
+      taskPanelBody.append(renderTaskLivestream({ request, workApiUrl }, task.cardId));
+    }
 
     const actor = getCurrentOperator();
     const assignee = task.assigneeId
