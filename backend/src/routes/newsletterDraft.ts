@@ -403,7 +403,7 @@ export async function handleNewsletterDraftRoutes(
       const result = await sendSponsorTest(
         client,
         issue,
-        { slot: body.slot, recipient: body.recipient, version: body.version, payloadHash: body.payloadHash, requestId: body.requestId },
+        { slot: body.slot, sponsor: body.sponsor, recipient: body.recipient, version: body.version, payloadHash: body.payloadHash, requestId: body.requestId },
         actor,
       );
       const state = result.record.state;

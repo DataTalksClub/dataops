@@ -131,7 +131,8 @@ const UPDATABLE_FIELDS = [
 ] as const;
 const CREATE_FIELDS = new Set<string>([...UPDATABLE_FIELDS, 'kind', 'sourceType', 'sourceKey']);
 const CONFIRMATIONS = ['confirmCardDeletion', 'confirmSlotRemoval'];
-// `route` is recorded by the email-sponsor send (../newsletter/sponsorRoute.ts); an issue write keeps it as stored.
+// `route` is recorded by the email-sponsor send (../newsletter/sponsorRoute.ts); an issue write keeps it as stored
+// while the slot stays booked for the same sponsor and company, and drops it otherwise.
 const SLOT_FIELDS = new Set(['sponsor', 'organizationId', 'bookedByUserId', 'sheetId', 'documentUrl', 'stats', 'route']);
 const ISSUE_STATS_COUNTS = new Set(['sent', 'opens', 'clicks', 'uniqueClicks']);
 const ISSUE_STATS_RATES = new Set(['openRate', 'clickRate']);
@@ -326,11 +327,14 @@ function normalizedSlots(
       continue;
     }
     const slot = { ...rawSlot } as NewsletterSlot;
-    // A client never sets a slot's route: a write keeps the recorded one, or leaves it unset.
-    const route = previousSlots?.[position]?.route;
-    if (route) slot.route = route;
-    else delete slot.route;
     if (typeof slot.sponsor === 'string') slot.sponsor = slot.sponsor.trim();
+    // A client never sets a slot's route: a write keeps the recorded one, or leaves it unset.
+    // The route belongs to the booking it was recorded for: another sponsor or company drops it.
+    const previous = previousSlots?.[position];
+    const sameBooking = String(previous?.sponsor || '').trim() === String(slot.sponsor || '')
+      && String(previous?.organizationId || '') === String(slot.organizationId || '');
+    if (previous?.route && sameBooking) slot.route = previous.route;
+    else delete slot.route;
     if ('stats' in slot) {
       const normalized = normalizedStatsObject<NewsletterSlotStats>(slot.stats, previousSlots?.[position]?.stats);
       if (normalized === undefined) delete slot.stats;

@@ -6,10 +6,13 @@
  * fixed owner destinations, and Relay's campaign test-send refuses any other
  * address, so a sponsor copy goes through DataOps' sponsor mail channel
  * instead: Orin's mailbox via the Gmail API (`deliverRenderedEmail`), as a
- * reply in the slot's recorded sponsor thread.
+ * new email with a "[TEST]" subject. It is not a reply in the booking thread:
+ * Gmail threads a message only when its subject matches the thread's.
  *
- * The server fixes every recipient: To is the slot's recorded sponsor route,
- * Cc is the owner, nothing else. The content is the current approval's frozen
+ * The server fixes every recipient: To is the slot's recorded sponsor route
+ * (the address `email-sponsor` used for this booking), Cc is the owner,
+ * nothing else. The request names the sponsor, recipient, version and payload
+ * hash the owner confirmed; any of them changing refuses the send. The content is the current approval's frozen
  * payload, re-verified against its hash, with only the per-recipient
  * Mailchimp account links disabled (as on the public web view).
  *
@@ -49,7 +52,6 @@ export interface SponsorTestRecord {
   recipient: string;
   cc: string[];
   sender: string;
-  threadRef: string;
   payloadHash: string;
   approvedVersion: number;
   subject: string;
@@ -73,7 +75,6 @@ export interface SponsorTestTarget {
   recipient: string | null;
   cc: string[];
   sender: string;
-  threadRef: string | null;
   approvedVersion: number | null;
   payloadHash: string | null;
 }
@@ -100,7 +101,7 @@ function cleanRequestId(input: unknown): string {
 function slotTarget(issue: Pick<NewsletterIssue, 'id' | 'slots'>, slot: NewsletterSlotPosition): Omit<SponsorTestTarget, 'approvedVersion' | 'payloadHash'> {
   const booked = issue.slots?.[slot];
   const sponsor = String(booked?.sponsor || '').trim();
-  const base = { slot, sponsor, cc: [...SPONSOR_TEST_CC], sender: SPONSOR_DOC_EMAIL_FROM, recipient: null, threadRef: null };
+  const base = { slot, sponsor, cc: [...SPONSOR_TEST_CC], sender: SPONSOR_DOC_EMAIL_FROM, recipient: null };
   if (!sponsor) return { ...base, ready: false, reason: `The ${slot} slot has no booked sponsor.` };
   if (isOwnOrganization({ organizationId: booked?.organizationId, name: sponsor })) {
     return { ...base, ready: false, reason: 'The slot is booked for DataTalks.Club itself; use "Send test to me".' };
@@ -110,18 +111,18 @@ function slotTarget(issue: Pick<NewsletterIssue, 'id' | 'slots'>, slot: Newslett
     route = requireSponsorRoute(booked?.route, `The ${slot} slot of ${issue.id}`);
   } catch (error) {
     if (error instanceof SponsorRouteError) {
-      return { ...base, ready: false, reason: 'No sponsor address is recorded yet. Send the sponsor email (email-sponsor) first; the test goes to the address and thread it used.' };
+      return { ...base, ready: false, reason: 'No sponsor address is recorded yet. Send the sponsor email (email-sponsor) first; the test goes to the address it used.' };
     }
     throw error;
   }
   const recipient = route.to.trim().toLowerCase();
   if (route.sender !== SPONSOR_DOC_EMAIL_FROM) {
-    return { ...base, recipient, threadRef: route.threadRef, ready: false, reason: `The sponsor route was sent from ${route.sender}, not ${SPONSOR_DOC_EMAIL_FROM}.` };
+    return { ...base, recipient, ready: false, reason: `The sponsor route was sent from ${route.sender}, not ${SPONSOR_DOC_EMAIL_FROM}.` };
   }
   if (isBlockedRecipient(recipient) || SPONSOR_TEST_CC.includes(recipient)) {
-    return { ...base, recipient, threadRef: route.threadRef, ready: false, reason: `The sponsor route address ${recipient} is not a sponsor mailbox.` };
+    return { ...base, recipient, ready: false, reason: `The sponsor route address ${recipient} is not a sponsor mailbox.` };
   }
-  return { ...base, recipient, threadRef: route.threadRef, ready: true };
+  return { ...base, recipient, ready: true };
 }
 
 /** Every sponsor test recorded for the issue, newest first. Read-only. */
@@ -213,12 +214,12 @@ export interface SponsorTestOutcome {
 
 /**
  * Send the approved payload to the slot's booked sponsor with a copy for the
- * owner. `recipient`, `version` and `payloadHash` are what the owner saw.
+ * owner. `sponsor`, `recipient`, `version` and `payloadHash` are what the owner saw.
  */
 export async function sendSponsorTest(
   client: DynamoDBDocumentClient,
   issue: Pick<NewsletterIssue, 'id' | 'kind' | 'slots' | 'cardId'>,
-  input: { slot: unknown; recipient: unknown; version: unknown; payloadHash: unknown; requestId: unknown },
+  input: { slot: unknown; sponsor: unknown; recipient: unknown; version: unknown; payloadHash: unknown; requestId: unknown },
   actor: BlockActor,
 ): Promise<SponsorTestOutcome> {
   const slot = cleanSlot(input.slot, issue);
@@ -227,8 +228,17 @@ export async function sendSponsorTest(
   if (prior) return { record: publicRecord(prior), replayed: true };
 
   const target = slotTarget(issue, slot);
-  if (!target.ready || !target.recipient || !target.threadRef) {
+  if (!target.ready || !target.recipient) {
     throw new BlocksError(target.reason || 'The slot has no sponsor to test.', 422, 'sponsor_test_not_ready');
+  }
+  const confirmedSponsor = String(input.sponsor || '').trim();
+  if (confirmedSponsor !== target.sponsor) {
+    throw new BlocksError(
+      `The ${slot} slot is now booked for ${target.sponsor}, not ${confirmedSponsor || '(none)'}; reload and confirm the sponsor again.`,
+      409,
+      'sponsor_changed',
+      { sponsor: target.sponsor, recipient: target.recipient },
+    );
   }
   const confirmed = String(input.recipient || '').trim().toLowerCase();
   if (confirmed !== target.recipient) {
@@ -262,7 +272,6 @@ export async function sendSponsorTest(
     recipient: target.recipient,
     cc: [...target.cc],
     sender: target.sender,
-    threadRef: target.threadRef,
     payloadHash: payload.payloadHash,
     approvedVersion,
     subject,
@@ -295,9 +304,6 @@ export async function sendSponsorTest(
         draft: { subject, body: text, html },
         recipients: [target.recipient],
         cc: [...target.cc],
-        exactCc: true,
-        exactSubject: true,
-        threadId: target.threadRef,
         taskId,
       });
       state = outcomeOf(delivery);

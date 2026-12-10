@@ -232,7 +232,7 @@ test("shows sending, sent and paused delivery states cleanly with Refresh status
 
 test("a sponsor test copy goes to the booked sponsor with a copy for Alexey, also on a scheduled email, after a confirmation", async () => {
   const HASH = "p".repeat(64);
-  const target = (overrides = {}) => ({ slot: "primary", sponsor: "Synthetic Cloud", ready: true, recipient: "contact@sponsor.example", cc: ["alexey@datatalks.club"], sender: "orin@datatalks.club", threadRef: "thread-1", approvedVersion: 6, payloadHash: HASH, ...overrides });
+  const target = (overrides = {}) => ({ slot: "primary", sponsor: "Synthetic Cloud", ready: true, recipient: "contact@sponsor.example", cc: ["alexey@datatalks.club"], sender: "orin@datatalks.club", approvedVersion: 6, payloadHash: HASH, ...overrides });
   const state = {
     draft: draft({ version: 9, locked: true, approval: APPROVAL, testReceipt: { state: "current" }, delivery: { state: "scheduled", scheduledAt: "2026-11-30T09:00:00.000Z", relayStatus: "scheduled" } }),
     render: render(),
@@ -244,7 +244,7 @@ test("a sponsor test copy goes to the booked sponsor with a copy for Alexey, als
     [`GET ${BASE}`]: () => ({ draft: state.draft }),
     [`GET ${BASE}/render`]: () => ({ render: state.render }),
     [`GET ${BASE}/sponsor-test?slot=primary`]: () => ({ sponsorTest: target(), sponsorTests: state.tests }),
-    [`GET ${BASE}/sponsor-test?slot=secondary`]: () => ({ sponsorTest: target({ slot: "secondary", sponsor: "Other Co", ready: false, reason: "No sponsor address is recorded yet. Send the sponsor email (email-sponsor) first; the test goes to the address and thread it used.", recipient: null, threadRef: null }), sponsorTests: state.tests }),
+    [`GET ${BASE}/sponsor-test?slot=secondary`]: () => ({ sponsorTest: target({ slot: "secondary", sponsor: "Other Co", ready: false, reason: "No sponsor address is recorded yet. Send the sponsor email (email-sponsor) first; the test goes to the address it used.", recipient: null }), sponsorTests: state.tests }),
     [`POST ${BASE}/sponsor-test`]: (call) => {
       state.tests = [{ requestId: call.body.requestId, state: "sent", slot: "primary", recipient: "contact@sponsor.example", cc: ["alexey@datatalks.club"], payloadHash: HASH, approvedVersion: 6, requestedAt: "2026-11-27T20:42:00Z", finishedAt: "2026-11-27T20:42:01Z" }];
       return { sponsorTest: { ...target(), ...state.tests[0] } };
@@ -265,8 +265,8 @@ test("a sponsor test copy goes to the booked sponsor with a copy for Alexey, als
   assert.equal(root.querySelector('[data-sponsor-test-slot="primary"] .newsletter-review__sponsor-name').textContent, "Synthetic Cloud · main slot");
 
   await send.dispatch("click");
-  assert.match(confirmed, /Send approved version 6 to contact@sponsor\.example, with a copy to alexey@datatalks\.club\?/);
-  assert.deepEqual(calls.find((c) => c.method === "POST").body, { slot: "primary", recipient: "contact@sponsor.example", version: 6, payloadHash: HASH, requestId: "req-0000-1111" });
+  assert.match(confirmed, /Send approved version 6 to Synthetic Cloud at contact@sponsor\.example, with a copy to alexey@datatalks\.club\? It goes from orin@datatalks\.club as a new email/);
+  assert.deepEqual(calls.find((c) => c.method === "POST").body, { slot: "primary", sponsor: "Synthetic Cloud", recipient: "contact@sponsor.example", version: 6, payloadHash: HASH, requestId: "req-0000-1111" });
   assert.match(root.querySelector("[data-review-status]").textContent, /Test sent to contact@sponsor\.example with a copy to alexey@datatalks\.club/);
   assert.equal(root.querySelector("[data-sponsor-tests] li").dataset.sponsorTestState, "sent");
   assert.ok(!calls.some((c) => /\/(test-send|schedule|cancel|test-receipt)$/.test(c.url)), "nothing else is called");

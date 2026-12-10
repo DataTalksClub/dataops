@@ -98,8 +98,8 @@ describe("newsletter draft CLI", () => {
     assert.match(io.text(), new RegExp(`payload sha256: ${HASH}`));
   });
 
-  test("sponsor-test shows the recipients without sending; --yes sends only with the confirmed --to, --version and --hash", async () => {
-    const target = { slot: "primary", sponsor: "Synthetic Cloud", ready: true, recipient: "contact@sponsor.example", cc: ["alexey@datatalks.club"], sender: "orin@datatalks.club", threadRef: "thread-1", approvedVersion: 4, payloadHash: HASH };
+  test("sponsor-test shows the recipients without sending; --yes sends only with the confirmed --sponsor, --to, --version and --hash", async () => {
+    const target = { slot: "primary", sponsor: "Synthetic Cloud", ready: true, recipient: "contact@sponsor.example", cc: ["alexey@datatalks.club"], sender: "orin@datatalks.club", approvedVersion: 4, payloadHash: HASH };
     const calls = fakePortal({
       [`GET ${BASE}/sponsor-test`]: () => ({ sponsorTest: target, sponsorTests: [] }),
       [`POST ${BASE}/sponsor-test`]: (call) => ({ sponsorTest: { ...target, requestId: call.body.requestId, state: "sent", gmailMessageId: "msg-1" }, replayed: false }),
@@ -109,16 +109,17 @@ describe("newsletter draft CLI", () => {
     assert.equal(await run(["newsletter", "sponsor-test", "900", "--slot", "primary"], dry), 0, dry.errors.join("\n"));
     assert.deepEqual(calls.map((c) => `${c.method} ${c.route}`), [`GET ${BASE}/sponsor-test`], "a dry run only reads");
     assert.deepEqual(calls[0].query, { slot: "primary" });
-    assert.match(dry.text(), /from orin@datatalks\.club to contact@sponsor\.example, cc alexey@datatalks\.club/);
-    assert.match(dry.text(), new RegExp(`nothing sent\\. To send: dataops newsletter sponsor-test 900 --slot primary --version 4 --hash ${HASH} --to contact@sponsor\\.example --yes`));
+    assert.match(dry.text(), /from orin@datatalks\.club to contact@sponsor\.example, cc alexey@datatalks\.club, as a new email/);
+    assert.match(dry.text(), new RegExp(`nothing sent\\. To send: dataops newsletter sponsor-test 900 --slot primary --sponsor "Synthetic Cloud" --version 4 --hash ${HASH} --to contact@sponsor\\.example --yes`));
 
-    assert.notEqual(await run(["newsletter", "sponsor-test", "900", "--slot", "primary", "--yes", "--version", "4", "--hash", HASH], captureIo()), 0, "--to is required with --yes");
+    assert.notEqual(await run(["newsletter", "sponsor-test", "900", "--slot", "primary", "--yes", "--sponsor", "Synthetic Cloud", "--version", "4", "--hash", HASH], captureIo()), 0, "--to is required with --yes");
+    assert.notEqual(await run(["newsletter", "sponsor-test", "900", "--slot", "primary", "--yes", "--to", "contact@sponsor.example", "--version", "4", "--hash", HASH], captureIo()), 0, "--sponsor is required with --yes");
     assert.ok(calls.every((c) => c.method === "GET"), "nothing posted without --to");
     const io = captureIo();
-    assert.equal(await run(["newsletter", "sponsor-test", "900", "--slot", "primary", "--version", "4", "--hash", HASH, "--to", "contact@sponsor.example", "--yes"], io), 0, io.errors.join("\n"));
+    assert.equal(await run(["newsletter", "sponsor-test", "900", "--slot", "primary", "--sponsor", "Synthetic Cloud", "--version", "4", "--hash", HASH, "--to", "contact@sponsor.example", "--yes"], io), 0, io.errors.join("\n"));
     const posted = calls.at(-1);
     assert.equal(posted.method, "POST");
-    assert.deepEqual({ ...posted.body, requestId: undefined }, { slot: "primary", recipient: "contact@sponsor.example", version: 4, payloadHash: HASH, requestId: undefined });
+    assert.deepEqual({ ...posted.body, requestId: undefined }, { slot: "primary", sponsor: "Synthetic Cloud", recipient: "contact@sponsor.example", version: 4, payloadHash: HASH, requestId: undefined });
     assert.match(posted.body.requestId, /^cli-[0-9a-f-]{36}$/);
     assert.match(io.text(), /sponsor test sent: from orin@datatalks\.club to contact@sponsor\.example, cc alexey@datatalks\.club \(Gmail message msg-1\)/);
   });

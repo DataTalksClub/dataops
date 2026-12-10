@@ -333,11 +333,14 @@ export function createNewsletterEmailReview({
         const send = button(`Send test to ${target.sponsor}`, "secondary", `sponsor-test-${target.slot}`);
         send.dataset.sponsorTest = target.slot;
         send.addEventListener("click", () => {
-          const question = `Send approved version ${target.approvedVersion} to ${target.recipient}, with a copy to ${target.cc.join(", ")}? `
-            + `It goes from ${target.sender} in the sponsor's email thread, with the subject marked [TEST].`;
+          const question = `Send approved version ${target.approvedVersion} to ${target.sponsor} at ${target.recipient}, with a copy to ${target.cc.join(", ")}? `
+            + `It goes from ${target.sender} as a new email, with the subject marked [TEST].`;
           if (!confirmFn(question)) return undefined;
           return act(async () => {
-            const body = { slot: target.slot, recipient: target.recipient, version: target.approvedVersion, payloadHash: target.payloadHash, requestId: requestId(cryptoRef) };
+            const body = {
+              slot: target.slot, sponsor: target.sponsor, recipient: target.recipient,
+              version: target.approvedVersion, payloadHash: target.payloadHash, requestId: requestId(cryptoRef),
+            };
             let result;
             try {
               result = await request(api("/sponsor-test"), { method: "POST", body: JSON.stringify(body) });

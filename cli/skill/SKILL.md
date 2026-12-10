@@ -299,8 +299,8 @@ schedule an issue yourself.
 When a booked sponsor asks for a test, the owner sends one with
 `dataops newsletter sponsor-test <issue> --slot primary|secondary`. Without
 `--yes` it only shows who would get it. With `--yes` and the printed
-`--version`, `--hash` and `--to`, it sends the approved email from Orin to the
-sponsor, with a copy for Alexey only. It never touches Relay, the receipt or
+`--sponsor`, `--version`, `--hash` and `--to`, it sends the approved email from
+Orin to the sponsor as a new `[TEST]` email, with a copy for Alexey only. It never touches Relay, the receipt or
 the schedule. Never convert or forward the email by hand.
 
 For sponsored slots, edit the slot's sponsor document: every save stages its

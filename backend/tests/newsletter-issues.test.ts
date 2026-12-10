@@ -348,6 +348,12 @@ describe("newsletter issues", () => {
     const bare = await invoke("PUT", `/api/newsletter-issues/${issue.id}`, { version: issue.version, slots: { ...issue.slots, primary: { sponsor: "Sponsor A" } } });
     assert.equal(bare.statusCode, 200, bare.body);
     assert.deepEqual(data(bare).slots.primary.route, route, "a slot sent without its route keeps the recorded one");
+    // The route belongs to the booking it was recorded for: another sponsor never inherits it.
+    const rebooked = await invoke("PUT", `/api/newsletter-issues/${issue.id}`, { version: data(bare).version, slots: { primary: { ...data(bare).slots.primary, sponsor: "Sponsor C" } } });
+    assert.equal(rebooked.statusCode, 200, rebooked.body);
+    assert.equal(data(rebooked).slots.primary.route, undefined, "another sponsor drops the previous booking's route");
+    const back = await invoke("PUT", `/api/newsletter-issues/${issue.id}`, { version: data(rebooked).version, slots: { primary: { sponsor: "Sponsor A", route } } });
+    assert.equal(data(back).slots.primary.route, undefined, "rebooking the first sponsor does not bring its old route back");
 
     const created = await create(weekly({ issueNumber: 360, slots: { primary: { sponsor: "Sponsor B", route }, secondary: {} } }));
     assert.equal(created.slots.primary.route, undefined, "a new issue cannot arrive with a route");

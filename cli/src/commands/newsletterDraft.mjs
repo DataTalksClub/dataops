@@ -76,12 +76,13 @@ print the server's message and exit non-zero.
 
 When a booked sponsor asks for a test, "sponsor-test" sends them the approved
 email (subject "[TEST] ..."), with a copy for alexey@datatalks.club only. It
-goes from orin@datatalks.club as a reply in the slot's recorded sponsor thread
-(the route of the booking's email-sponsor send). It never calls Relay and
-leaves the approval, the owner test and receipt, and any schedule untouched.
-Without --yes it only shows who would receive it. With --yes it needs the
---version, --hash and --to that the dry run printed. A changed recipient or
-approval is refused. A "failed" result sent nothing; an "unknown" one may
+goes from orin@datatalks.club as a new email (not a reply in the booking
+thread) to the address the booking's email-sponsor send used; changing the
+slot's sponsor drops that address. It never calls Relay and leaves the
+approval, the owner test and receipt, and any schedule untouched. Without
+--yes it only shows who would receive it. With --yes it needs the --sponsor,
+--version, --hash and --to that the dry run printed. A changed sponsor,
+recipient or approval is refused. A "failed" result sent nothing; an "unknown" one may
 have gone out, so check Orin's Sent folder before trying again.
 `;
 
@@ -404,7 +405,7 @@ export async function testSend(args, io) {
 }
 
 export async function sponsorTest(args, io) {
-  const usage = "dataops newsletter sponsor-test <issue> --slot primary|secondary [--version N --hash <payload-sha256> --to <confirmed address> --yes]";
+  const usage = "dataops newsletter sponsor-test <issue> --slot primary|secondary [--sponsor <confirmed sponsor> --version N --hash <payload-sha256> --to <confirmed address> --yes]";
   const issue = issueArg(args, usage);
   const slot = optionalString(args, "slot");
   if (!slot) throw new UsageError(`--slot primary|secondary is required. Usage: ${usage}`);
@@ -414,19 +415,21 @@ export async function sponsorTest(args, io) {
   if (!args.yes) {
     if (args.json) return current;
     io.print(`sponsor test of the ${target.slot} slot (${target.sponsor || "no sponsor"}): ${target.ready ? "ready" : `not ready: ${target.reason}`}`);
-    if (target.recipient) io.print(`  from ${target.sender} to ${target.recipient}, cc ${target.cc.join(", ")}, in Gmail thread ${target.threadRef}`);
+    if (target.recipient) io.print(`  from ${target.sender} to ${target.recipient}, cc ${target.cc.join(", ")}, as a new email`);
     if (target.approvedVersion) io.print(`  approved version ${target.approvedVersion}, payload sha256 ${target.payloadHash}`);
     for (const record of current.sponsorTests || []) {
       io.print(`  ${record.requestedAt} ${record.state} ${record.slot} to ${record.recipient} (v${record.approvedVersion}${record.gmailMessageId ? `, Gmail message ${record.gmailMessageId}` : ""})`);
     }
     if (target.ready) {
-      io.print(`nothing sent. To send: dataops newsletter sponsor-test ${issue} --slot ${target.slot} --version ${target.approvedVersion} --hash ${target.payloadHash} --to ${target.recipient} --yes`);
+      io.print(`nothing sent. To send: dataops newsletter sponsor-test ${issue} --slot ${target.slot} --sponsor ${JSON.stringify(target.sponsor)} --version ${target.approvedVersion} --hash ${target.payloadHash} --to ${target.recipient} --yes`);
     }
     return current;
   }
+  const sponsor = optionalString(args, "sponsor");
+  if (!sponsor) throw new UsageError(`--sponsor <the sponsor shown without --yes> is required with --yes. Usage: ${usage}`);
   const to = optionalString(args, "to");
   if (!to) throw new UsageError(`--to <the sponsor address shown without --yes> is required with --yes. Usage: ${usage}`);
-  const body = { slot, recipient: to, version: versionArg(args, usage), payloadHash: hashArg(args, usage), requestId: `cli-${randomUUID()}` };
+  const body = { slot, sponsor, recipient: to, version: versionArg(args, usage), payloadHash: hashArg(args, usage), requestId: `cli-${randomUUID()}` };
   const result = await api.post(draftUrl(issue, "/sponsor-test"), body);
   if (args.json) return result;
   const sent = result.sponsorTest;

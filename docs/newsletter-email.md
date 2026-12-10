@@ -267,10 +267,19 @@ called at all.
 request. To: the slot's recorded sponsor route (`slot.route.to`), which is
 the address that the booking's `email-sponsor` send reached from Orin. Cc:
 exactly `alexey@datatalks.club`. There are no other Cc or Bcc recipients.
-The email is a reply in the route's Gmail thread (`route.threadRef`), with
-subject `[TEST] <approved subject>`. The request must name the recipient the
-owner confirmed on screen. If the route changed in the meantime, the request
-is refused (`409 sponsor_recipient_changed`). A slot without a booked sponsor,
+The email is a new message with subject `[TEST] <approved subject>`, not a
+reply in the booking thread: Gmail adds a message to a thread only when its
+subject matches the thread's, and the `[TEST]` subject is what tells the
+sponsor this is a preview.
+
+The route belongs to the booking it was recorded for. An issue write keeps a
+slot's route only while the slot stays booked for the same sponsor and
+company (`organizationId`); re-booking it, through the slot endpoint or a
+plain issue update, drops the route until the new booking's `email-sponsor`
+send records one. The request must name the sponsor and recipient the owner
+confirmed on screen. A different booked sponsor is refused
+(`409 sponsor_changed`), and so is a changed route address
+(`409 sponsor_recipient_changed`). A slot without a booked sponsor,
 without a route, with a route that was not sent from Orin, or booked for
 DataTalks.Club itself is refused before anything is sent.
 
