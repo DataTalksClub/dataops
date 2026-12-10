@@ -1511,9 +1511,6 @@
 
 /* Card livestream: the Event time head and field grid, read-back as a
    definition list above the opt-in. Status is the shared fill-only pill. */
-.card-livestream__readback-slot[hidden] {
-  display: none;
-}
 .card-livestream__link {
   overflow-wrap: anywhere;
 }
@@ -1524,8 +1521,30 @@
 .card-livestream__message:empty {
   display: none;
 }
+.card-livestream__problem-text {
+  margin: 0;
+}
+.card-livestream__problem-time {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+/* Mode and visibility are short and side by side; the Zoom meeting takes its own row. */
 @media (min-width: 640px) {
   .card-livestream__grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 639px) {
+  .card-livestream__problem {
+    flex-wrap: wrap;
+  }
+  /* Every read-back row is one touch target tall, so link and text rows keep one rhythm. */
+  .card-livestream__readback {
+    row-gap: 0;
+  }
+  .card-livestream__readback > :is(dt, dd) {
+    display: flex;
+    align-items: center;
+    min-height: var(--dk-size-touch);
   }
 }

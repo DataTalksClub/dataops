@@ -12,14 +12,14 @@ export const STREAM_LINK_SOP = "sop.website.add-the-link-of-the-stream-to-the-we
 const MODE_LABELS = { off: "Off", auto: "Automatic", manual: "Manual" };
 const PRIVACY_LABELS = { public: "Public", unlisted: "Unlisted" };
 const MODE_HINTS = {
-  off: "No livestream for this event.",
-  auto: "The website prepares the stream an hour before and goes live when the host starts Zoom.",
-  manual: "The website prepares the stream; the host starts it from Studio.",
+  off: "",
+  auto: "Prepared an hour before; goes live when the host starts Zoom.",
+  manual: "No automation: the team runs the stream by hand.",
 };
 // The website's states, worded for operators; the pill reuses the Event time fill-only styles.
 const STATE_WORDS = {
   off: "Off", waiting: "Scheduled", prepared: "Prepared", starting: "Starting", live: "Live",
-  sent: "Live, email sent", manual: "Manual", failed: "Needs attention", cancelled: "Cancelled", finished: "Finished",
+  sent: "Live, email sent", manual: "Manual", failed: "Failed", cancelled: "Cancelled", finished: "Finished",
 };
 const STATE_STYLE = {
   off: "released", waiting: "proposed", prepared: "proposed", starting: "proposed", live: "approved",
@@ -32,7 +32,7 @@ const SYNC_WORDS = {
   "not-ready": ["Website not ready", "proposed"],
   "not-configured": ["Not connected", "proposed"],
   blocked: ["Needs attention", "deferred"],
-  failed: ["Needs attention", "deferred"],
+  failed: ["Not sent", "deferred"],
 };
 const POLL_MS = 3000;
 const POLL_LIMIT = 10;
@@ -68,7 +68,7 @@ function field(id, labelText, control, hint) {
 function formatInstant(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
 }
 
 /** The pill: the website's state when it answered, else what DataOps knows about sending. */
@@ -84,11 +84,22 @@ export function livestreamStatus(view) {
   return { text: "Sending", style: "proposed", state: "pending" };
 }
 
-/** The one sentence the operator needs, if any: the website's last error, else why it is not sent. */
-export function livestreamMessage(view) {
+/** What went wrong, when something did: the website's last error, else why DataOps could not send. */
+export function livestreamProblem(view) {
   const website = view?.website?.available ? view.website : null;
-  if (website?.state === "failed" && website.lastError?.message) return website.lastError.message;
-  if ((view?.config?.mode || "off") === "off") return "";
+  if (website?.state === "failed") {
+    return { text: website.lastError?.message || "The website could not run the livestream.", at: website.lastError?.at || null };
+  }
+  const status = view?.sync?.status;
+  if ((view?.config?.mode || "off") !== "off" && (status === "failed" || status === "blocked")) {
+    return { text: view.sync.message || "The livestream settings could not be sent.", at: null };
+  }
+  return null;
+}
+
+/** A neutral note on why nothing is happening yet, if any. */
+export function livestreamMessage(view) {
+  if ((view?.config?.mode || "off") === "off" || livestreamProblem(view)) return "";
   const status = view?.sync?.status;
   if (status && status !== "synced" && status !== "pending" && view.sync.message) return view.sync.message;
   if (!view?.listing) return "Sent once the Card is published to datatalks.club.";
@@ -96,6 +107,12 @@ export function livestreamMessage(view) {
 }
 
 export const livestreamNeedsRetry = (view) => view?.website?.state === "failed" || view?.sync?.status === "failed";
+
+/** A watch link reads as its short form (youtu.be/ID), which fits a phone row; the href stays as given. */
+function watchText(url) {
+  const id = /[?&]v=([A-Za-z0-9_-]{6,20})/.exec(url)?.[1] || /(?:youtu\.be\/|\/live\/)([A-Za-z0-9_-]{6,20})/.exec(url)?.[1];
+  return id ? `youtu.be/${id}` : url.replace(/^https:\/\/(www\.)?/, "");
+}
 
 function link(href, text) {
   const anchor = el("a", "card-livestream__link", text);
@@ -108,16 +125,18 @@ function link(href, text) {
 function readBack(view) {
   const website = view?.website?.available ? view.website : null;
   const rows = [];
-  if (website?.watchUrl) rows.push(["Watch", link(website.watchUrl, website.watchUrl.replace(/^https:\/\/(www\.)?/, ""))]);
-  const studio = website?.studioPageUrl || website?.studioUrl;
-  if (studio) rows.push(["Studio", link(studio, "Open Studio")]);
+  if (website?.watchUrl) rows.push(["Watch", link(website.watchUrl, watchText(website.watchUrl))]);
+  if (website?.studioPageUrl) rows.push(["Studio", link(website.studioPageUrl, "Open on datatalks.club")]);
+  else if (website?.studioUrl) rows.push(["Studio", link(website.studioUrl, "Open YouTube Studio")]);
   const when = (label, value) => {
     const time = el("time", "", formatInstant(value));
     time.setAttribute("datetime", value);
     rows.push([label, time]);
   };
   if (website?.liveAt && (website.state === "live" || website.state === "sent")) when("Live since", website.liveAt);
-  else if (website?.prepareAt && ["waiting", "prepared", "starting", "failed"].includes(website.state)) when("Prepares", website.prepareAt);
+  else if (website?.prepareAt && ["waiting", "prepared", "starting", "failed"].includes(website.state)) {
+    when("Prepare time", website.prepareAt);
+  }
   if (!rows.length) return null;
   const list = el("dl", "dk-dl card-livestream__readback");
   for (const [term, value] of rows) {
@@ -133,6 +152,8 @@ function paintPill(pill, view) {
   pill.textContent = status.text;
   pill.setAttribute("data-eventLifecycleStatus", status.style);
   pill.dataset.livestreamState = status.state;
+  // Off is said once, by the Mode control; the pill appears once there is something to report.
+  pill.hidden = status.state === "off" && !pill.closest?.("[data-task-livestream]");
 }
 
 export function renderCardLivestream({ request, workApiUrl, reload, schedule = setTimeout }, card) {
@@ -153,6 +174,16 @@ export function renderCardLivestream({ request, workApiUrl, reload, schedule = s
   const readBackSlot = el("div", "card-livestream__readback-slot");
   section.append(readBackSlot);
 
+  // A failure is the reason this section needs attention: it leads, with Retry beside it.
+  const problem = el("div", "dk-callout dk-callout--warning card-livestream__problem");
+  problem.setAttribute("role", "alert");
+  problem.dataset.livestreamProblem = "";
+  const problemText = el("p", "dk-callout__body card-livestream__problem-text");
+  const problemActions = el("div", "dk-callout__actions");
+  problem.append(problemText, problemActions);
+  problem.hidden = true;
+  section.append(problem);
+
   const grid = el("div", "card-event-time__grid card-livestream__grid");
   const mode = select(MODE_LABELS, card.livestream?.mode || "off");
   const modeHint = el("p", "dk-hint");
@@ -164,7 +195,7 @@ export function renderCardLivestream({ request, workApiUrl, reload, schedule = s
   zoom.spellcheck = false;
   zoom.maxLength = 16;
   const zoomHint = el("p", "dk-hint");
-  const modeField = field(`card-livestream-mode-${card.id}`, "Livestream", mode, modeHint);
+  const modeField = field(`card-livestream-mode-${card.id}`, "Mode", mode, modeHint);
   const privacyField = field(`card-livestream-privacy-${card.id}`, "YouTube visibility", privacy);
   const zoomField = field(`card-livestream-zoom-${card.id}`, "Zoom meeting", zoom, zoomHint);
   grid.append(modeField, privacyField, zoomField);
@@ -173,15 +204,16 @@ export function renderCardLivestream({ request, workApiUrl, reload, schedule = s
   const actions = el("div", "card-event-time__save");
   const save = el("button", "dk-button dk-button--primary dk-button--sm", "Save livestream");
   save.type = "submit";
-  save.disabled = true;
-  const retry = el("button", "dk-button dk-button--secondary dk-button--sm", "Retry");
+  save.hidden = true;
+  const retry = el("button", "dk-button dk-button--primary dk-button--sm", "Retry");
   retry.type = "button";
   retry.hidden = true;
   retry.dataset.livestreamRetry = "";
+  problemActions.append(retry);
   const message = el("p", "dk-hint card-event-time__feedback");
   message.setAttribute("role", "status");
   message.dataset.livestreamMessage = "";
-  actions.append(save, retry, message);
+  actions.append(save, message);
   section.append(actions);
 
   const saved = () => ({
@@ -200,15 +232,22 @@ export function renderCardLivestream({ request, workApiUrl, reload, schedule = s
     // Off has nothing else to choose: the details appear once a livestream is wanted.
     privacyField.hidden = off;
     zoomField.hidden = off;
-    modeHint.textContent = closed() ? "This Card is closed or its event was released, so it does not stream." : MODE_HINTS[mode.value] || "";
+    // Guidance is for before the stream: once it has started, the read-back says what happened.
+    const started = ["starting", "live", "sent", "finished"].includes(view?.website?.state);
+    modeHint.textContent = closed() ? "This Card is closed or its event was released, so it does not stream." : started ? "" : MODE_HINTS[mode.value] || "";
+    modeHint.hidden = !modeHint.textContent;
     const eventMeeting = view?.config?.eventZoomMeetingId;
-    zoom.placeholder = eventMeeting || "Meeting ID";
+    zoom.placeholder = eventMeeting ? "Event's Zoom meeting" : "Meeting ID";
     zoomHint.textContent = eventMeeting
-      ? "Empty uses the meeting from the event's Zoom link."
-      : "Add a Zoom link to the event, or enter the meeting ID.";
+      ? "Leave empty to use the event's Zoom meeting."
+      : "The event has no Zoom link yet: enter the meeting ID.";
     mode.disabled = saving || (closed() && mode.value === "off");
     privacy.disabled = zoom.disabled = saving || closed();
-    save.disabled = saving || !dirty();
+    // One action at a time: Save appears once something changed; otherwise Retry, when shown, is the action.
+    save.hidden = !saving && !dirty();
+    save.disabled = saving;
+    retry.className = `dk-button dk-button--${save.hidden ? "primary" : "secondary"} dk-button--sm`;
+    actions.hidden = save.hidden && !message.textContent;
   };
 
   const paint = (next, { keepInput = true } = {}) => {
@@ -226,6 +265,17 @@ export function renderCardLivestream({ request, workApiUrl, reload, schedule = s
       privacy.value = current.privacy;
       zoom.value = current.zoom;
     }
+    const trouble = livestreamProblem(view);
+    problem.hidden = !trouble;
+    problemText.replaceChildren();
+    if (trouble) {
+      problemText.append(trouble.text);
+      if (trouble.at) {
+        const time = el("time", "card-livestream__problem-time", ` Failed at ${formatInstant(trouble.at)}.`);
+        time.setAttribute("datetime", trouble.at);
+        problemText.append(time);
+      }
+    }
     retry.hidden = !livestreamNeedsRetry(view);
     message.textContent = livestreamMessage(view);
     layout();
@@ -242,6 +292,7 @@ export function renderCardLivestream({ request, workApiUrl, reload, schedule = s
     } catch (error) {
       pill.textContent = "Unavailable";
       message.textContent = error?.message || "Could not load the livestream.";
+      layout();
     }
   };
   schedule(() => { if (section.isConnected) refresh(); }, 0);
@@ -257,6 +308,7 @@ export function renderCardLivestream({ request, workApiUrl, reload, schedule = s
     const zoomValue = typedZoom();
     if (mode.value !== "off" && zoomValue && !/^\d{9,12}$/.test(zoomValue)) {
       message.textContent = "A Zoom meeting ID has 9 to 12 digits.";
+      layout();
       zoom.focus?.();
       return;
     }
@@ -270,12 +322,13 @@ export function renderCardLivestream({ request, workApiUrl, reload, schedule = s
       saving = false;
       paint(data.livestream, { keepInput: false });
       message.textContent = "Saved. The website follows within a minute.";
+      layout();
       // The Card's version moved: the rest of the panel reloads to stay current.
       await reload?.();
     } catch (error) {
       saving = false;
-      layout();
       message.textContent = error?.message || "Could not save the livestream.";
+      layout();
     }
   });
 
@@ -319,7 +372,7 @@ export function renderTaskLivestream({ request, workApiUrl, schedule = setTimeou
       paintPill(pill, view);
       const rows = readBack(view);
       if (rows) slot.append(rows);
-      message.textContent = livestreamMessage(view) || (view?.config?.mode === "off" ? "Turn the livestream on from the Card." : "");
+      message.textContent = livestreamProblem(view)?.text || livestreamMessage(view) || (view?.config?.mode === "off" ? "Turn the livestream on from the Card." : "");
     } catch (error) {
       pill.textContent = "Unavailable";
       message.textContent = error?.message || "Could not load the livestream.";

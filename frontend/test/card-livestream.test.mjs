@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import {
-  livestreamMessage, livestreamNeedsRetry, livestreamStatus, renderCardLivestream, renderTaskLivestream,
+  livestreamMessage, livestreamNeedsRetry, livestreamProblem, livestreamStatus, renderCardLivestream, renderTaskLivestream,
 } from "../src/surfaces/work-detail/card-livestream.js";
 import { FakeDocument, FakeElement } from "./support/fake-dom.mjs";
 
@@ -58,9 +58,10 @@ test("Off shows only the mode, with nothing to save", async () => {
   assert.equal(mode.value, "off");
   assert.equal(privacy.parentElement.hidden, true);
   assert.equal(zoom.parentElement.hidden, true);
-  assert.equal(save.disabled, true);
+  assert.equal(save.hidden, true, "nothing changed, so there is no Save");
   assert.equal(retry.hidden, true);
-  assert.ok(section.textContent.includes("Off"));
+  assert.equal(save.parentElement.hidden, true, "no empty footer");
+  assert.equal(section.querySelector(".card-event-lifecycle-status").hidden, true, "Off is said once, by the select");
 });
 
 test("choosing Automatic saves the opt-in at the Card version; an empty Zoom field follows the event meeting", async () => {
@@ -70,13 +71,13 @@ test("choosing Automatic saves the opt-in at the Card version; an empty Zoom fie
   mode.value = "auto";
   await mode.dispatch("change");
   assert.equal(zoom.parentElement.hidden, false);
-  assert.equal(zoom.placeholder, "123456789");
-  assert.equal(save.disabled, false);
+  assert.equal(zoom.placeholder, "Event's Zoom meeting");
+  assert.equal(save.hidden, false);
   await section.dispatch("submit");
   const post = calls.find((call) => call.method === "POST");
   assert.deepEqual(post.body, { action: "set", expectedVersion: 4, mode: "auto", privacy: "public", zoomMeetingId: null });
   assert.equal(reloads(), 1);
-  assert.equal(save.disabled, true);
+  assert.equal(save.hidden, true);
 });
 
 test("an invalid Zoom meeting id is refused before anything is sent", async () => {
@@ -93,7 +94,7 @@ test("waiting reads back the prepare time; live reads back the watch and Studio 
   const waiting = view({ config: { ...view().config, mode: "auto" }, website: website({ prepareAt: "2030-06-01T15:00:00Z" }) });
   assert.deepEqual(livestreamStatus(waiting), { text: "Scheduled", style: "proposed", state: "waiting" });
   const first = await mount(waiting);
-  assert.ok(first.section.textContent.includes("Prepares"));
+  assert.ok(first.section.textContent.includes("Prepare time"));
   assert.equal(first.section.querySelector("time").getAttribute("datetime"), "2030-06-01T15:00:00Z");
 
   const live = view({ config: { ...view().config, mode: "auto" }, website: website({
@@ -109,14 +110,18 @@ test("waiting reads back the prepare time; live reads back the watch and Studio 
 test("a website failure shows its safe message and Retry, which proxies the website retry", async () => {
   const failed = view({ config: { ...view().config, mode: "auto" }, website: website({ state: "failed", lastError: { code: "zoom_not_started", message: "The host did not start Zoom.", at: null } }) });
   assert.equal(livestreamNeedsRetry(failed), true);
-  assert.equal(livestreamMessage(failed), "The host did not start Zoom.");
+  assert.deepEqual(livestreamProblem(failed), { text: "The host did not start Zoom.", at: null });
+  assert.equal(livestreamMessage(failed), "", "the failure is said once, in the callout");
   const recovered = view({ config: failed.config, website: website({ state: "prepared" }) });
   const { section, calls } = await mount(failed, async () => ({ livestream: recovered }));
   const { retry } = controls(section);
   assert.equal(retry.hidden, false);
+  assert.equal(section.querySelector("[data-livestream-problem]").hidden, false);
+  assert.match(retry.className, /dk-button--primary/, "Retry is the one action while nothing else changed");
   await retry.click();
   assert.deepEqual(calls.find((call) => call.method === "POST").body, { action: "retry" });
   assert.equal(retry.hidden, true);
+  assert.equal(section.querySelector("[data-livestream-problem]").hidden, true);
 });
 
 test("before the website answers, the send status is named honestly", () => {
@@ -124,7 +129,7 @@ test("before the website answers, the send status is named honestly", () => {
   assert.equal(livestreamStatus(view({ config: on, sync: { status: "not-ready" } })).text, "Website not ready");
   assert.equal(livestreamStatus(view({ config: on, sync: { status: "waiting-listing" }, listing: false })).text, "Waiting for the listing");
   assert.equal(livestreamMessage(view({ config: on, listing: false })), "Sent once the Card is published to datatalks.club.");
-  assert.equal(livestreamStatus(view({ config: on, website: { available: false, code: "site-not-ready" }, sync: { status: "failed" } })).text, "Needs attention");
+  assert.equal(livestreamStatus(view({ config: on, website: { available: false, code: "site-not-ready" }, sync: { status: "failed" } })).text, "Not sent");
 });
 
 test("the Task view reads the same state back without any controls", async () => {
