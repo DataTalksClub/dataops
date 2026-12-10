@@ -97,9 +97,8 @@ jobs:
       - name: Set up SAM
         uses: aws-actions/setup-sam@v3
         with:
-          # Pinned: SAM CLI 1.175.0 reads the managed aws-sam-cli-managed-default stack
-          # (cloudformation:GetTemplate), which the deploy role may not do; 1.174.1 deployed fine.
-          version: 1.174.1
+          # samconfig.toml names the artifact bucket, so SAM never reads the managed stack.
+          version: 1.175.0
           use-installer: true
           token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -153,9 +152,8 @@ jobs:
       - name: Set up SAM
         uses: aws-actions/setup-sam@v3
         with:
-          # Pinned: SAM CLI 1.175.0 reads the managed aws-sam-cli-managed-default stack
-          # (cloudformation:GetTemplate), which the deploy role may not do; 1.174.1 deployed fine.
-          version: 1.174.1
+          # samconfig.toml names the artifact bucket, so SAM never reads the managed stack.
+          version: 1.175.0
           use-installer: true
           token: ${{ secrets.GITHUB_TOKEN }}
 

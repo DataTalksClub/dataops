@@ -9,7 +9,8 @@ template_file = "infra/template.full.yaml"
 
 [full-sandbox.deploy.parameters]
 template_file = ".aws-sam/build/template.yaml"
-resolve_s3 = true
+# The deploy role may use this bucket but not read the aws-sam-cli-managed-default stack.
+s3_bucket = "aws-sam-cli-managed-default-samclisourcebucket-dgwncwijmnpd"
 capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
 confirm_changeset = false
 fail_on_empty_changeset = false

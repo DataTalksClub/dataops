@@ -4,6 +4,7 @@ import copy
 import json
 from pathlib import Path
 import re
+import tomllib
 import pytest
 import yaml
 
@@ -386,6 +387,13 @@ def test_deploy_workflow_pins_toolchain_and_resolves_only_existing_schedule_targ
     assert (REPO_ROOT / ".node-version").read_text(encoding="utf-8") == "20.20.2\n"
     assert workflow.count('node-version-file: ".node-version"') == 2
     assert 'node-version: "20"' not in workflow
+    assert workflow.count("version: 1.175.0\n") == 2
+    deploy_config = tomllib.loads((REPO_ROOT / "samconfig.toml").read_text(encoding="utf-8"))
+    deploy_parameters = deploy_config["full-sandbox"]["deploy"]["parameters"]
+    # resolve_s3 makes SAM read aws-sam-cli-managed-default, which the deploy role may not.
+    assert "resolve_s3" not in deploy_parameters
+    assert "s3_prefix" not in deploy_parameters
+    assert deploy_parameters["s3_bucket"] == "aws-sam-cli-managed-default-samclisourcebucket-dgwncwijmnpd"
     resolver = workflow.split("      - name: Resolve stable scheduled Lambda targets", 1)[1].split(
         "      - name: Build SAM artifact", 1
     )[0]
