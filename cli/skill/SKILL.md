@@ -302,6 +302,8 @@ When a booked sponsor asks for a test, the owner sends one with
 `--sponsor`, `--version`, `--hash` and `--to`, it sends the approved email from
 Orin to the sponsor as a new `[TEST]` email, with a copy for Alexey only. It never touches Relay, the receipt or
 the schedule. Never convert or forward the email by hand.
+If the sponsor's own contact (not the booking address) asks for the test, record their request first with
+`dataops newsletter sponsor-test-recipient <issue> --slot primary|secondary --message <Gmail id>` (dry run without `--yes`).
 
 For sponsored slots, edit the slot's sponsor document: every save stages its
 sponsor block into the DataOps draft (nothing goes to Relay). A sponsor block

@@ -13,10 +13,13 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getNewsletterIssue, updateNewsletterIssue } from '../src/db/newsletterIssues';
+import { createContactAtomic, createOrganizationAtomic } from '../src/db/sponsorCrm';
 import { createSponsorDoc } from '../src/db/sponsorDocs';
 import { createTemplate } from '../src/db/templates';
 import { createUser } from '../src/db/users';
 import { setRelayDepsForTests } from '../src/newsletter/relayTransport';
+import { setSponsorProofMessageReaderForTests } from '../src/newsletter/sponsorProof';
+import { GmailMessageRouteError } from '../src/sponsorDocs/gmailMessageRoute';
 import { setSponsorDocEmailDepsForTests } from '../src/sponsorDocs/emailDelivery';
 import { humanBearer } from './helpers/human-bearer';
 import { FakeRelay, SECRETS } from './helpers/fake-relay';
@@ -37,6 +40,9 @@ const CONTENT = {
   previewText: 'Pipelines without the ops',
 };
 
+const COORDINATOR = 'coordinator@sponsor.example';
+type Inbound = { threadId: string; from: string; to: string[]; cc?: string[] };
+
 type GmailMode = 'ok' | 'unreachable' | 'http500' | 'http400';
 
 describe('Newsletter sponsor test copy: approved email to the booked sponsor, Cc Alexey, from Orin', () => {
@@ -48,6 +54,7 @@ describe('Newsletter sponsor test copy: approved email to the booked sponsor, Cc
   let gmailSends: Array<{ raw: string; threadId?: string }> = [];
   let gmailMode: GmailMode = 'ok';
   let seq = 0;
+  const inbound = new Map<string, Inbound>();
 
   before(async () => {
     client = await getClient(await startLocal());
@@ -66,6 +73,11 @@ describe('Newsletter sponsor test copy: approved email to the booked sponsor, Cc
         slotTask('email-sponsor', 'primary-slot'), slotTask('send-performance-to-sponsor', 'primary-slot'),
         slotTask('secondary-email-sponsor', 'secondary-slot'),
       ],
+    });
+    setSponsorProofMessageReaderForTests(async (messageId) => {
+      const found = inbound.get(messageId);
+      if (!found) throw new GmailMessageRouteError(`Gmail message ${messageId} could not be read from orin@datatalks.club (HTTP 404).`);
+      return { threadId: found.threadId, from: found.from, to: found.to, cc: found.cc || [] };
     });
     setSponsorDocEmailDepsForTests({
       brokerUrl: 'https://dapier.example.test',
@@ -94,6 +106,7 @@ describe('Newsletter sponsor test copy: approved email to the booked sponsor, Cc
   });
 
   after(async () => {
+    setSponsorProofMessageReaderForTests();
     setSponsorDocEmailDepsForTests({});
     restoreRelay?.();
     await stopLocal();
@@ -364,5 +377,92 @@ describe('Newsletter sponsor test copy: approved email to the booked sponsor, Cc
     // The sponsor test never counts as the owner's internal test.
     const asReceipt = await req('POST', `${issue.base}/test-receipt`, { version: approval.draftVersion, payloadHash: approval.payloadHash, testRequestId: 'sponsor-after-0001' });
     assert.strictEqual(asReceipt.body.code, 'test_send_required');
+  });
+
+  /** A booked organization with a live Contact for the coordinator and one for the booking address. */
+  async function bookedOrganization(issueId: string, route: unknown = ROUTE) {
+    const { item: organization } = await createOrganizationAtomic(client, { displayName: `Proof Org ${issueId}` }, 'test');
+    await createContactAtomic(client, { organizationId: organization.id, name: 'Coordinator', emails: [COORDINATOR] }, 'test');
+    await createContactAtomic(client, { organizationId: organization.id, name: 'Booker', emails: [SPONSOR_MAILBOX] }, 'test');
+    const issue = (await getNewsletterIssue(client, issueId))!;
+    const { route: _drop, ...primary } = issue.slots.primary as Record<string, unknown>;
+    await updateNewsletterIssue(client, issue, { slots: { ...issue.slots, primary: { ...primary, organizationId: organization.id, ...(route ? { route } : {}) } } });
+    inbound.set('reqmsg0001', { threadId: 'thread-sponsor', from: COORDINATOR, to: ['orin@datatalks.club'] });
+    return organization.id;
+  }
+
+  const recipientUrl = (issue: { base: string }) => `${issue.base}/sponsor-test/recipient`;
+
+  it('records the sponsor coordinator from their own request, keeps the route, and the test goes only to them', async () => {
+    const issue = await approvedIssue();
+    await bookedOrganization(issue.id);
+    const before = (await req('GET', issue.base)).body.draft;
+    const routeBefore = JSON.stringify((await getNewsletterIssue(client, issue.id))!.slots.primary!.route);
+
+    const dry = await req('POST', recipientUrl(issue), { slot: 'primary', messageId: 'reqmsg0001', dryRun: true });
+    assert.strictEqual(dry.status, 200, JSON.stringify(dry.body));
+    assert.strictEqual(dry.body.dryRun, true);
+    assert.strictEqual(dry.body.sponsorProofRecipient.recipient, COORDINATOR);
+    assert.strictEqual(dry.body.sponsorTest.recipient, SPONSOR_MAILBOX, 'a dry run records nothing');
+
+    const recorded = await req('POST', recipientUrl(issue), { slot: 'primary', messageId: 'reqmsg0001' });
+    assert.strictEqual(recorded.status, 200, JSON.stringify(recorded.body));
+    assert.strictEqual(recorded.body.sponsorTest.recipient, COORDINATOR);
+    assert.deepStrictEqual(recorded.body.sponsorTest.cc, ['alexey@datatalks.club']);
+    const again = await req('POST', recipientUrl(issue), { slot: 'primary', messageId: 'reqmsg0001' });
+    assert.strictEqual(again.body.replayed, true);
+
+    assert.strictEqual(JSON.stringify((await getNewsletterIssue(client, issue.id))!.slots.primary!.route), routeBefore, 'the booking route is retained');
+    assert.deepStrictEqual(untouched((await req('GET', issue.base)).body.draft), untouched(before));
+    assert.strictEqual(gmailSends.length, 0, 'recording sends nothing');
+    assert.deepStrictEqual(relay.calls, []);
+
+    // The old address is no longer confirmable; the coordinator is.
+    assert.strictEqual((await send(issue, 'proof-old-0001')).body.code, 'sponsor_recipient_changed');
+    const sent = await send(issue, 'proof-new-0001', { recipient: COORDINATOR });
+    assert.strictEqual(sent.status, 200, JSON.stringify(sent.body));
+    const raw = Buffer.from(gmailSends[0].raw, 'base64url').toString('utf8');
+    assert.match(raw, /^To: coordinator@sponsor\.example\r?$/m);
+    assert.doesNotMatch(raw, /contact@sponsor\.example/);
+  });
+
+  it('serves a booking with no recorded route', async () => {
+    const issue = await approvedIssue({});
+    await bookedOrganization(issue.id, null);
+    inbound.set('reqmsg0001', { threadId: 'thread-anything', from: COORDINATOR, to: ['orin@datatalks.club'] });
+    assert.strictEqual((await req('GET', `${issue.base}/sponsor-test`, undefined, { query: { slot: 'primary' } })).body.sponsorTest.ready, false);
+    assert.strictEqual((await req('POST', recipientUrl(issue), { slot: 'primary', messageId: 'reqmsg0001' })).status, 200);
+    const sent = await send(issue, 'proof-noroute-1', { recipient: COORDINATOR });
+    assert.strictEqual(sent.status, 200, JSON.stringify(sent.body));
+  });
+
+  it('refuses non-owners, unknown contacts, other threads, outbound mail, the route address and a rebooked slot', async () => {
+    const issue = await approvedIssue();
+    const orgId = await bookedOrganization(issue.id);
+    const record = (messageId = 'reqmsg0001', as = 'owner', slot = 'primary') => req('POST', recipientUrl(issue), { slot, messageId }, { as });
+    assert.strictEqual((await record('reqmsg0001', 'agent')).status, 403);
+    inbound.set('reqother001', { threadId: 'thread-sponsor', from: 'stranger@else.example', to: ['orin@datatalks.club'] });
+    assert.strictEqual((await record('reqother001')).body.code, 'sponsor_proof_contact_unknown');
+    inbound.set('reqthread001', { threadId: 'thread-other', from: COORDINATOR, to: ['orin@datatalks.club'] });
+    assert.strictEqual((await record('reqthread001')).body.code, 'sponsor_proof_wrong_thread');
+    inbound.set('reqout00001', { threadId: 'thread-sponsor', from: 'orin@datatalks.club', to: [COORDINATOR] });
+    assert.strictEqual((await record('reqout00001')).body.code, 'sponsor_proof_sender_invalid');
+    inbound.set('reqnotto001', { threadId: 'thread-sponsor', from: COORDINATOR, to: ['someone@else.example'] });
+    assert.strictEqual((await record('reqnotto001')).body.code, 'sponsor_proof_not_inbound');
+    inbound.set('reqroute001', { threadId: 'thread-sponsor', from: SPONSOR_MAILBOX, to: ['orin@datatalks.club'] });
+    assert.strictEqual((await record('reqroute001')).body.code, 'sponsor_proof_is_route');
+    assert.strictEqual((await record('missing0001')).body.code, 'sponsor_proof_message_unreadable');
+    assert.strictEqual((await record('reqmsg0001', 'owner', 'secondary')).body.code, 'sponsor_proof_not_ready');
+
+    // A typed address is ignored: the recipient is always the request's sender.
+    const typed = await req('POST', recipientUrl(issue), { slot: 'primary', messageId: 'reqmsg0001', recipient: 'x@else.example' });
+    assert.strictEqual(typed.body.sponsorProofRecipient.recipient, COORDINATOR);
+
+    // The slot is then rebooked for another sponsor: the proof no longer applies.
+    const current = (await getNewsletterIssue(client, issue.id))!;
+    await updateNewsletterIssue(client, current, { slots: { ...current.slots, primary: { ...current.slots.primary!, sponsor: 'Other Sponsor', organizationId: orgId } } });
+    const view = (await req('GET', `${issue.base}/sponsor-test`, undefined, { query: { slot: 'primary' } })).body.sponsorTest;
+    assert.notStrictEqual(view.recipient, COORDINATOR);
+    assert.strictEqual(gmailSends.length, 0);
   });
 });

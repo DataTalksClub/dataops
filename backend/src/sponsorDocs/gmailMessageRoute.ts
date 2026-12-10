@@ -19,10 +19,18 @@ export class GmailMessageRouteError extends Error {
 
 const addresses = (value: string): string[] => (value.match(ADDRESS) || []).map((item) => item.toLowerCase());
 
-export async function resolveGmailMessageRoute(
+export interface GmailMessageHeaders {
+  threadId: string;
+  from: string;
+  to: string[];
+  cc: string[];
+}
+
+/** From, To, Cc and thread of one message in Orin's mailbox (sent or received). */
+export async function readOrinMessageHeaders(
   messageId: string,
   deps: { fetchImpl?: typeof fetch; credential?: string } = {},
-): Promise<SponsorEmailRoute> {
+): Promise<GmailMessageHeaders> {
   const runFetch = deps.fetchImpl || fetch;
   const connectionId = (process.env.DATAOPS_ORIN_GMAIL_CONNECTION_ID || DEFAULT_ORIN_GMAIL_CONNECTION_ID).trim();
   const token = await getDapierAccessToken(connectionId, deps);
@@ -49,9 +57,16 @@ export async function resolveGmailMessageRoute(
   if (!res?.ok) throw new GmailMessageRouteError(`Gmail message ${messageId} could not be read from ${SPONSOR_DOC_EMAIL_FROM} (HTTP ${res?.status ?? 'unreachable'}).`);
   const message = (await res.json().catch(() => ({}))) as { threadId?: string; payload?: { headers?: Array<{ name?: string; value?: string }> } };
   const header = (name: string) => message.payload?.headers?.find((item) => item.name?.toLowerCase() === name)?.value || '';
-  const [sender] = addresses(header('from'));
-  const [to] = addresses(header('to'));
-  if (sender !== SPONSOR_DOC_EMAIL_FROM) throw new GmailMessageRouteError(`Gmail message ${messageId} was sent from ${sender || 'an unknown sender'}, not ${SPONSOR_DOC_EMAIL_FROM}.`);
+  return { threadId: message.threadId || '', from: addresses(header('from'))[0] || '', to: addresses(header('to')), cc: addresses(header('cc')) };
+}
+
+export async function resolveGmailMessageRoute(
+  messageId: string,
+  deps: { fetchImpl?: typeof fetch; credential?: string } = {},
+): Promise<SponsorEmailRoute> {
+  const message = await readOrinMessageHeaders(messageId, deps);
+  const [to] = message.to;
+  if (message.from !== SPONSOR_DOC_EMAIL_FROM) throw new GmailMessageRouteError(`Gmail message ${messageId} was sent from ${message.from || 'an unknown sender'}, not ${SPONSOR_DOC_EMAIL_FROM}.`);
   if (!to || !message.threadId) throw new GmailMessageRouteError(`Gmail message ${messageId} has no recipient or thread id.`);
-  return { to, cc: addresses(header('cc')), sender, threadRef: message.threadId };
+  return { to, cc: message.cc, sender: message.from, threadRef: message.threadId };
 }

@@ -321,6 +321,21 @@ CLI: `dataops newsletter sponsor-test <issue> --slot primary|secondary
 [--version N --hash <sha256> --to <confirmed address> --yes]`. Without
 `--yes` it only prints who would receive it, and nothing is sent.
 
+**Proof recipient.** When the sponsor's production contact is not the address
+`email-sponsor` used (or the slot has no recorded route), the sponsor asks
+Orin for the proof themselves. The owner records that request:
+`dataops newsletter sponsor-test-recipient <issue> --slot primary|secondary
+--message <Gmail message id>`; without `--yes` it is a dry run. The address is
+never typed: it is the sender of that message in Orin's mailbox, which must
+be addressed to Orin, come from a live Contact of the slot's booked
+organization, and sit in the booking thread when the slot has a route. The
+slot's route is not edited; the proof is a separate record bound to the
+current sponsor, organization and route, so rebooking retires it, and
+`sponsor-test` then goes to that address (still Cc Alexey, still
+confirmed with `--to`). Owner only, `POST /draft/sponsor-test/recipient`
+`{slot, messageId, dryRun?}`; recording sends nothing and adds a draft
+revision.
+
 **UI plan (small action, design-review contract).** On the preview page's
 Review panel, below the internal test and schedule steps, add a "Sponsor test
 copy" step for each booked slot. It shows to owners only, and only while the

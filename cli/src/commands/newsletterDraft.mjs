@@ -34,6 +34,7 @@ Usage
   dataops newsletter test-receipt <issue> --test <request-id> --version N --hash <payload-sha256>
   dataops newsletter sponsor-test <issue> --slot primary|secondary                       Who a sponsor test would reach (sends nothing)
   dataops newsletter sponsor-test <issue> --slot primary|secondary --version N --hash <payload-sha256> --to <address> --yes
+  dataops newsletter sponsor-test-recipient <issue> --slot primary|secondary --message <gmail-id> [--yes]   Validate (dry run) or record the sponsor's own request as the proof recipient
   dataops newsletter schedule <issue> --at <ISO time with offset> --version N --hash <payload-sha256> --yes [--allow-missing-events]
   dataops newsletter cancel-schedule <issue> --yes
   dataops newsletter delivery <issue> [--refresh]
@@ -434,6 +435,22 @@ export async function sponsorTest(args, io) {
   if (args.json) return result;
   const sent = result.sponsorTest;
   io.print(`sponsor test ${sent.state}: from ${sent.sender} to ${sent.recipient}, cc ${sent.cc.join(", ")}${sent.gmailMessageId ? ` (Gmail message ${sent.gmailMessageId})` : ""}`);
+  return result;
+}
+
+export async function sponsorTestRecipient(args, io) {
+  const usage = "dataops newsletter sponsor-test-recipient <issue> --slot primary|secondary --message <gmail message id> [--yes]";
+  const issue = issueArg(args, usage);
+  const slot = optionalString(args, "slot");
+  if (!slot) throw new UsageError(`--slot primary|secondary is required. Usage: ${usage}`);
+  const messageId = optionalString(args, "message");
+  if (!messageId) throw new UsageError(`--message <the Gmail message id of the sponsor's request in Orin's mailbox> is required; the address is read from it, never typed. Usage: ${usage}`);
+  if (args.to !== undefined) throw new UsageError(`The recipient is read from the request message; --to is not accepted. Usage: ${usage}`);
+  const result = await apiFor(args).post(draftUrl(issue, "/sponsor-test/recipient"), { slot, messageId, dryRun: !args.yes });
+  if (args.json) return result;
+  const proof = result.sponsorProofRecipient;
+  io.print(`${result.dryRun ? "valid (dry run, nothing recorded)" : result.replayed ? "already recorded" : "recorded"}: sponsor test of the ${proof.slot} slot (${proof.sponsor}) goes to ${proof.recipient} (Contact ${proof.contactId}, Gmail message ${proof.messageId})${proof.routeTo ? `; booking route ${proof.routeTo} kept` : "; the slot has no recorded route"}`);
+  if (result.dryRun) io.print(`To record it: dataops newsletter sponsor-test-recipient ${issue} --slot ${proof.slot} --message ${proof.messageId} --yes (sends nothing)`);
   return result;
 }
 

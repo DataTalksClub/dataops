@@ -10,7 +10,8 @@
  * Gmail threads a message only when its subject matches the thread's.
  *
  * The server fixes every recipient: To is the slot's recorded sponsor route
- * (the address `email-sponsor` used for this booking), Cc is the owner,
+ * (the address `email-sponsor` used for this booking), or the proof recipient
+ * the owner recorded from the sponsor's own request (./sponsorProof.ts), Cc is the owner,
  * nothing else. The request names the sponsor, recipient, version and payload
  * hash the owner confirmed; any of them changing refuses the send. The content is the current approval's frozen
  * payload, re-verified against its hash, with only the per-recipient
@@ -36,6 +37,7 @@ import { appendBlockRevisions, requireBlockSet } from './blocksStore';
 import { approvalState, renderDraft } from './draftApproval';
 import { disableAccountLinks, disableAccountLinksText } from './emailRender';
 import { approvedPayload } from './relayTransport';
+import { currentSponsorProof, type SponsorProofRecipient } from './sponsorProof';
 import { requireSponsorRoute, ROUTE_SOURCE_TASK_REFS, SponsorRouteError } from './sponsorRoute';
 
 /** The only copy: the owner's work mailbox. */
@@ -77,6 +79,8 @@ export interface SponsorTestTarget {
   sender: string;
   approvedVersion: number | null;
   payloadHash: string | null;
+  /** Set when the recipient is a recorded proof recipient rather than the booking route. */
+  proofRecipient?: { contactId: string; messageId: string };
 }
 
 const recordKey = (issueId: string, requestId: string) => ({ PK: `NL_DELIVERY#${issueId}`, SK: `SPONSOR_TEST#${requestId}` });
@@ -98,13 +102,21 @@ function cleanRequestId(input: unknown): string {
 }
 
 /** Who a sponsor test of `slot` goes to, from the booking alone; `reason` says why it cannot go yet. */
-function slotTarget(issue: Pick<NewsletterIssue, 'id' | 'slots'>, slot: NewsletterSlotPosition): Omit<SponsorTestTarget, 'approvedVersion' | 'payloadHash'> {
+function slotTarget(issue: Pick<NewsletterIssue, 'id' | 'slots'>, slot: NewsletterSlotPosition, proof: SponsorProofRecipient | null = null): Omit<SponsorTestTarget, 'approvedVersion' | 'payloadHash'> {
   const booked = issue.slots?.[slot];
   const sponsor = String(booked?.sponsor || '').trim();
   const base = { slot, sponsor, cc: [...SPONSOR_TEST_CC], sender: SPONSOR_DOC_EMAIL_FROM, recipient: null };
   if (!sponsor) return { ...base, ready: false, reason: `The ${slot} slot has no booked sponsor.` };
   if (isOwnOrganization({ organizationId: booked?.organizationId, name: sponsor })) {
     return { ...base, ready: false, reason: 'The slot is booked for DataTalks.Club itself; use "Send test to me".' };
+  }
+  if (proof) {
+    const recipient = proof.recipient.trim().toLowerCase();
+    const proofBase = { ...base, recipient, proofRecipient: { contactId: proof.contactId, messageId: proof.messageId } };
+    if (isBlockedRecipient(recipient) || SPONSOR_TEST_CC.includes(recipient)) {
+      return { ...proofBase, ready: false, reason: `The proof recipient ${recipient} is not a sponsor mailbox.` };
+    }
+    return { ...proofBase, ready: true };
   }
   let route;
   try {
@@ -155,7 +167,7 @@ export async function sponsorTestTarget(
   slotInput: unknown,
 ): Promise<SponsorTestTarget> {
   const slot = cleanSlot(slotInput, issue);
-  const target = slotTarget(issue, slot);
+  const target = slotTarget(issue, slot, await currentSponsorProof(client, issue, slot));
   const set = await requireBlockSet(client, issue.id);
   const current = set.approval && approvalState(set, renderDraft(set, { kind: issue.kind })) === 'current' ? set.approval : null;
   return {
@@ -227,7 +239,7 @@ export async function sendSponsorTest(
   const prior = (await client.send(new GetCommand({ TableName: TABLE_ARTIFACTS, Key: recordKey(issue.id, requestId), ConsistentRead: true }))).Item;
   if (prior) return { record: publicRecord(prior), replayed: true };
 
-  const target = slotTarget(issue, slot);
+  const target = slotTarget(issue, slot, await currentSponsorProof(client, issue, slot));
   if (!target.ready || !target.recipient) {
     throw new BlocksError(target.reason || 'The slot has no sponsor to test.', 422, 'sponsor_test_not_ready');
   }

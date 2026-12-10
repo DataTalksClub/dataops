@@ -124,6 +124,24 @@ describe("newsletter draft CLI", () => {
     assert.match(io.text(), /sponsor test sent: from orin@datatalks\.club to contact@sponsor\.example, cc alexey@datatalks\.club \(Gmail message msg-1\)/);
   });
 
+  test("sponsor-test-recipient is a dry run without --yes, reads the address from the Gmail request and refuses --to", async () => {
+    const proof = { slot: "primary", sponsor: "Synthetic Cloud", recipient: "coordinator@sponsor.example", contactId: "c1", messageId: "reqmsg0001", routeTo: null };
+    const calls = fakePortal({
+      [`POST ${BASE}/sponsor-test/recipient`]: (call) => ({ dryRun: call.body.dryRun, replayed: false, sponsorProofRecipient: proof }),
+    });
+    assert.notEqual(await run(["newsletter", "sponsor-test-recipient", "900", "--slot", "primary"], captureIo()), 0, "--message is required");
+    assert.notEqual(await run(["newsletter", "sponsor-test-recipient", "900", "--slot", "primary", "--message", "reqmsg0001", "--to", "x@else.example"], captureIo()), 0, "--to is refused");
+    assert.equal(calls.length, 0);
+    const dry = captureIo();
+    assert.equal(await run(["newsletter", "sponsor-test-recipient", "900", "--slot", "primary", "--message", "reqmsg0001"], dry), 0, dry.errors.join("\n"));
+    assert.deepEqual(calls[0].body, { slot: "primary", messageId: "reqmsg0001", dryRun: true });
+    assert.match(dry.text(), /valid \(dry run, nothing recorded\).*coordinator@sponsor\.example/);
+    const io = captureIo();
+    assert.equal(await run(["newsletter", "sponsor-test-recipient", "900", "--slot", "primary", "--message", "reqmsg0001", "--yes"], io), 0, io.errors.join("\n"));
+    assert.deepEqual(calls[1].body, { slot: "primary", messageId: "reqmsg0001", dryRun: false });
+    assert.match(io.text(), /^recorded:/);
+  });
+
   test("approve needs the reviewed version and hash; the test goes to the owner and is confirmed; schedule needs --yes", async () => {
     const calls = fakePortal({
       [`POST ${BASE}/approve`]: () => ({ payloadHash: HASH, ...draftOf([intro], { approval: { state: "current", draftVersion: 4 } }) }),

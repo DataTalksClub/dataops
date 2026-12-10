@@ -317,7 +317,7 @@ export async function run(argv, io = console) {
       print(sponsorDocs.newsletterDocHelp);
       return EXIT.ok;
     }
-    if (commandName === "newsletter" && ["draft", "block", "events", "block-types", "render", "sponsor-sync", "revisions", "approve", "test-send", "test-receipt", "sponsor-test", "schedule", "cancel-schedule", "delivery"].includes(rest[0])) {
+    if (commandName === "newsletter" && ["draft", "block", "events", "block-types", "render", "sponsor-sync", "revisions", "approve", "test-send", "test-receipt", "sponsor-test", "sponsor-test-recipient", "schedule", "cancel-schedule", "delivery"].includes(rest[0])) {
       print(newsletter.draftHelp);
       return EXIT.ok;
     }

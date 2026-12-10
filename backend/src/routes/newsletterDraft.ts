@@ -22,6 +22,10 @@
  *   GET    /draft/sponsor-test          ?slot=primary|secondary: who a sponsor test would reach, and the tests sent (read-only)
  *   POST   /draft/sponsor-test          owner: {slot, recipient, version, payloadHash, requestId}: the approved email to the
  *                                       booked sponsor from Orin, Cc Alexey; never Relay, never the draft's state
+ *   POST   /draft/sponsor-test/recipient
+ *                                       owner: {slot, messageId, dryRun?}: record the sender of the sponsor's own request (a Gmail
+ *                                       message in Orin's mailbox, from a Contact of the booked organization) as the slot's proof
+ *                                       recipient; the booking route is kept and nothing is sent
  *   POST   /draft/schedule              owner: {scheduledAt, payloadHash, version, requestId}; needs a current receipt
  *   POST   /draft/cancel                owner: cancel the Relay schedule
  *   GET    /draft/delivery              delivery status (?refresh=1 reads Relay; owner)
@@ -71,6 +75,7 @@ import {
   TEST_RECIPIENTS,
   testSendApproved,
 } from '../newsletter/relayTransport';
+import { recordSponsorProofRecipient } from '../newsletter/sponsorProof';
 import { listSponsorTests, sendSponsorTest, sponsorTestTarget } from '../newsletter/sponsorTest';
 import { mergeEventsBlock, checkEventsBlock, eventsCheckMessage, eventsWindow, loadNewsletterEvents, type EventsCheck } from '../newsletter/eventsList';
 import { docIdFromUrl, syncSponsorSlot } from '../newsletter/sponsorBlocks';
@@ -414,6 +419,23 @@ export async function handleNewsletterDraftRoutes(
         sponsorTest: result.record,
         replayed: result.replayed,
         draft: view(await requireBlockSet(client, issue.id)),
+      });
+    }
+    if (rest === '/sponsor-test/recipient') {
+      if (method !== 'POST') return json(405, { error: 'Method not allowed' });
+      if (!owner) return ownerOnly();
+      const result = await recordSponsorProofRecipient(
+        client,
+        issue,
+        { slot: body.slot, messageId: body.messageId, dryRun: body.dryRun === true },
+        actor,
+      );
+      return json(200, {
+        issueId: issue.id,
+        dryRun: result.dryRun,
+        replayed: result.replayed,
+        sponsorProofRecipient: result.proof,
+        sponsorTest: await sponsorTestTarget(client, issue, body.slot),
       });
     }
     if (rest === '/delivery') {

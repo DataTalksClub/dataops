@@ -19,6 +19,7 @@ import {
   schedule,
   sponsorSync,
   sponsorTest,
+  sponsorTestRecipient,
   testReceipt,
   testSend,
 } from "./newsletterDraft.mjs";
@@ -93,6 +94,7 @@ Usage
   dataops newsletter test-send <issue>                                          (Alexey or Orin; to alexey@datatalks.club and dev+orin@dtcdev.click)
   dataops newsletter test-receipt <issue> --test <id> --version N --hash <sha>  (Alexey or Orin; the test arrived)
   dataops newsletter sponsor-test <issue> --slot primary|secondary [... --yes]  (Alexey or Orin; to the booked sponsor, cc alexey@datatalks.club)
+  dataops newsletter sponsor-test-recipient <issue> --slot primary|secondary --message <gmail-id> [--yes]  (Alexey or Orin; dry run without --yes)
   dataops newsletter schedule <issue> --at <ISO> --version N --hash <sha> --yes (Alexey or Orin)
   dataops newsletter cancel-schedule <issue> --yes | delivery <issue> [--refresh]
                                   The issue's email, built block by block in DataOps and
@@ -969,6 +971,7 @@ export const commands = {
   "test-send": testSend,
   "test-receipt": testReceipt,
   "sponsor-test": sponsorTest,
+  "sponsor-test-recipient": sponsorTestRecipient,
   schedule,
   "cancel-schedule": cancelSchedule,
   delivery,
