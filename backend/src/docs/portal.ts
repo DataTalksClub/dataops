@@ -28,7 +28,7 @@ import { isAnonymousDocumentReviewAsset, isAnonymousDocumentReviewRequest } from
 import { isAnonymousSponsorDocAsset, isAnonymousSponsorDocRequest } from '../routes/sponsorDocs';
 import { isAnonymousPublicImageRequest } from '../routes/publicImages';
 import { isClientErrorReport } from '../routes/clientErrors';
-import { isAnonymousSponsorContractAsset } from '../routes/sponsorContracts';
+import { isAnonymousSponsorContractAsset, isAnonymousSponsorContractRequest } from '../routes/sponsorContracts';
 import { isAnonymousNewsletterViewRequest } from '../newsletter/webView';
 import { handleDocsRoutes, isDocsRoute } from './contentApi';
 import { DEPLOYED_FRONTEND_FILES } from './frontendAssets';
@@ -340,7 +340,7 @@ export async function handlePortal(event: LambdaEvent, client: DynamoDBDocumentC
       const fe = serveFrontend(event, method, path);
       if (fe) return { response: fe, authorized: false };
     }
-    if (isAnonymousDocumentReviewRequest(method, path) || isAnonymousSponsorDocRequest(method, path) || isAnonymousPublicImageRequest(method, path) || isClientErrorReport(method, path) || isAnonymousNewsletterViewRequest(method, path)) {
+    if (isAnonymousDocumentReviewRequest(method, path) || isAnonymousSponsorDocRequest(method, path) || isAnonymousSponsorContractRequest(method, path) || isAnonymousPublicImageRequest(method, path) || isClientErrorReport(method, path) || isAnonymousNewsletterViewRequest(method, path)) {
       return { authorized: false };
     }
     // Existing non-browser bearer clients continue through the router's own

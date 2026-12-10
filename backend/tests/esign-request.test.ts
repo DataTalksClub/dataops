@@ -164,7 +164,19 @@ describe('esign request', () => {
     assert.ok(request.link.includes('/contracts/' + request.id + '?token='));
 
     const token = new URL(request.link).searchParams.get('token');
+    const savedAuthEnv = {
+      AUTH_BASE_URL: process.env.AUTH_BASE_URL,
+      AUTH_ISSUER: process.env.AUTH_ISSUER,
+      AUTH_CLIENT_ID: process.env.AUTH_CLIENT_ID,
+      AUTH_CALLBACK_URL: process.env.AUTH_CALLBACK_URL,
+      AUTH_LOGOUT_URL: process.env.AUTH_LOGOUT_URL,
+    };
     process.env.SKIP_AUTH = 'false';
+    process.env.AUTH_BASE_URL = 'https://auth.example.test';
+    process.env.AUTH_ISSUER = 'https://auth.example.test';
+    process.env.AUTH_CLIENT_ID = 'test-client';
+    process.env.AUTH_CALLBACK_URL = 'https://portal.example.test/auth/callback';
+    process.env.AUTH_LOGOUT_URL = 'https://portal.example.test/login';
     try {
       const view = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?token=' + token);
       assert.equal(view.statusCode, 200, view.body);
@@ -174,6 +186,10 @@ describe('esign request', () => {
       assert.equal(data(signed).contract.status, 'signed');
     } finally {
       process.env.SKIP_AUTH = 'true';
+      for (const [k, v] of Object.entries(savedAuthEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
     }
 
     const status = data(await invoke('GET', '/api/sponsor-crm/contracts/' + request.id));
