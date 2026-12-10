@@ -7,10 +7,13 @@ import { assertOwnerAvailable, OwnerAvailabilityError, type OwnerAvailabilityClo
  * configured personal Google calendar; confirm turns the organizer mirror
  * into the guest invite — Zoom location + description, required attendees, window
  * start −5 min, `sendUpdates=all`; never Google Meet (no conferenceData is
- * ever sent). Release deletes it. DataOps is the source of truth: when the broker
- * credential is unavailable the hold is still created locally and the Google
- * leg stays `deferred` instead of failing the request — with an operator path
- * in the reason (connection selection, Dapier grant or machine credential).
+ * ever sent). Release deletes it. A personal copy Google cancelled or deleted
+ * is restored on the same event identity by the next sync; a cancelled or
+ * missing organizer event still defers. DataOps is the source of truth: when
+ * the broker credential is unavailable the hold is still created locally and
+ * the Google leg stays `deferred` instead of failing the request — with an
+ * operator path in the reason (connection selection, Dapier grant or machine
+ * credential).
  */
 
 import { createHash } from 'node:crypto';
@@ -210,6 +213,26 @@ async function syncEvents(
       throw new Error('Google Calendar returned an unreadable response; retry the hold after checking the Orin connection.');
     }
   }
+  /** Whether `request` failed with that HTTP status (it names the status first in its message). */
+  const httpStatusIs = (error: unknown, status: number): boolean =>
+    error instanceof Error && error.message.startsWith(`Google Calendar returned HTTP ${status}`);
+  /** The stored personal copy as Google has it now; undefined once Google deleted it (404/410). */
+  const readStoredCopy = async (calendar: string, eventId: string): Promise<any> => {
+    try {
+      return await request(`${eventsUrl(calendar)}/${encodeURIComponent(eventId)}`);
+    } catch (error) {
+      if (httpStatusIs(error, 404) || httpStatusIs(error, 410)) return undefined;
+      throw error;
+    }
+  };
+  /** Delete a copy silently. A copy Google deleted already answers 404 or 410, which counts as dropped. */
+  const dropCopy = async (calendar: string, eventId: string): Promise<void> => {
+    const dropped = await googleFetch(deps, `${eventsUrl(calendar)}/${encodeURIComponent(eventId)}?sendUpdates=none`,
+      { method: 'DELETE', headers, signal: AbortSignal.timeout(15000) });
+    if (!dropped.ok && dropped.status !== 404 && dropped.status !== 410) {
+      throw new Error(googleErrorDetail(dropped.status, await readBodyText(dropped, GOOGLE_ERROR_BODY_LIMIT)));
+    }
+  };
   try {
     // Fail before writing anything with a token for the wrong Google identity.
     const account = await request(`${GOOGLE}/calendars/primary`);
@@ -224,12 +247,27 @@ async function syncEvents(
     // Stable opaque UID enables recovery after partial writes without leaking the hold id.
     const uid = `${createHash('sha256').update(event.eventKey).digest('hex')}@google.com`;
     const body = eventBody(event);
+    const { attendees, guestsCanModify, ...copyBody } = body;
     let organizer: any;
     for (const calendar of [HOLD_ORGANIZER, ...calendars]) {
       let current: any;
+      /** A stored personal copy Google no longer has: `stub` while its cancelled stub is still there, else deleted (404/410). */
+      let goneCopy: { eventId: string; stub: boolean } | undefined;
       if (eventIds[calendar]) {
-        current = await request(`${eventsUrl(calendar)}/${encodeURIComponent(eventIds[calendar])}`);
-      } else {
+        // The organizer event is the invitation itself: cancelled or missing,
+        // the sync still defers on it. A personal copy Google cancelled or
+        // deleted is recovered below on the same iCalUID, so one dead copy no
+        // longer defers the organizer invitation with it.
+        if (calendar === HOLD_ORGANIZER) {
+          current = await request(`${eventsUrl(calendar)}/${encodeURIComponent(eventIds[calendar])}`);
+        } else {
+          const stored = await readStoredCopy(calendar, eventIds[calendar]);
+          if (stored?.status === 'cancelled') goneCopy = { eventId: eventIds[calendar], stub: true };
+          else if (stored) current = stored;
+          else goneCopy = { eventId: eventIds[calendar], stub: false };
+        }
+      }
+      if (!current) {
         const found = await request(`${eventsUrl(calendar)}?iCalUID=${encodeURIComponent(uid)}`);
         const matches = (found.items || []).filter((item: any) => item.status !== 'cancelled');
         if (matches.length > 1) throw new Error('Google event identity has multiple calendar copies; reconcile before sending.');
@@ -251,14 +289,34 @@ async function syncEvents(
         // below is the single guest invitation (sendUpdates=all), and a retry
         // after a lost invite response must find a silent organizer block.
         const isCopy = calendar !== HOLD_ORGANIZER;
-        current = await request(`${eventsUrl(calendar)}/import`, 'POST', {
-          ...body,
-          attendees: isCopy ? [{ email: calendar }] : [],
-          iCalUID: uid,
-          organizer: { email: HOLD_ORGANIZER },
-        });
+        // Google names an imported event after the local part of an
+        // "@google.com" iCalUID, so the re-import lands on the gone copy's
+        // id. A cancelled stub still holds that id: it is already gone, and
+        // the delete is silent, so it is dropped first.
+        if (goneCopy?.stub) await dropCopy(calendar, goneCopy.eventId);
+        try {
+          current = await request(`${eventsUrl(calendar)}/import`, 'POST', {
+            ...body,
+            attendees: isCopy ? [{ email: calendar }] : [],
+            iCalUID: uid,
+            organizer: { email: HOLD_ORGANIZER },
+          });
+        } catch (error) {
+          // Google can still hold the id and refuse the re-import as a
+          // duplicate, answering "use the update method": the stored copy is
+          // restored in place instead, silently.
+          if (!goneCopy || !httpStatusIs(error, 409)) throw error;
+          current = await request(`${eventsUrl(calendar)}/${encodeURIComponent(goneCopy.eventId)}?sendUpdates=none`,
+            'PATCH', { ...copyBody, status: 'confirmed' });
+          if (current.iCalUID !== uid || current.organizer?.email?.toLowerCase() !== HOLD_ORGANIZER) {
+            // Not the invitation after all: leave the copy gone rather than a
+            // foreign live event on the invitation's id.
+            await dropCopy(calendar, goneCopy.eventId);
+            throw new Error('Google Calendar refused to re-import the stored copy and did not restore it as the invitation; reconcile the copy before sending.');
+          }
+        }
       }
-      if (!current.id || current.organizer?.email?.toLowerCase() !== HOLD_ORGANIZER || current.iCalUID !== uid) {
+      if (!current.id || current.status === 'cancelled' || current.organizer?.email?.toLowerCase() !== HOLD_ORGANIZER || current.iCalUID !== uid) {
         throw new Error('Google event organizer or identity does not match the Orin invitation.');
       }
       eventIds[calendar] = current.id;
@@ -288,7 +346,6 @@ async function syncEvents(
         return JSON.stringify(organizer[key]) === JSON.stringify(value);
       });
       if (sameInvite) continue;
-      const { attendees, guestsCanModify, ...copyBody } = body;
       const organizerUpdates = deps.sendUpdates ?? (event.attendees?.length ? 'all' : 'none');
       await request(`${url}${isOrganizer ? `?sendUpdates=${organizerUpdates}` : '?sendUpdates=none'}`,
         'PATCH', isOrganizer ? body : copyBody);
