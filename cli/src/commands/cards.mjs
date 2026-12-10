@@ -1,5 +1,6 @@
 import { banner } from './cardBanners.mjs';
 import { publicEvent } from './cardPublic.mjs';
+import { livestream } from './cardLivestream.mjs';
 import { randomUUID } from 'node:crypto';
 import { UsageError } from "../errors.mjs";
 import { calendarLabel, enc, fields, integer, isoDate, linkedCardLabel, list as csv, optionalString, portalUrl, positional, required, table } from "../format.mjs";
@@ -30,6 +31,10 @@ Usage
                                                 exactly) and website speakers, --publish once (new event, or adopt its
                                                 linked Event page after --check, a read-only website comparison), then
                                                 saves sync automatically; no flag shows status; --retry repeats
+  dataops cards livestream <card-id> [--mode off|auto|manual] [--privacy public|unlisted]
+      [--zoom-meeting ID|event] [--retry]
+                                                Livestream opt-in sent to datatalks.club, which runs the stream;
+                                                no flag shows the website's state; --retry after a failure
   dataops cards show <card-id>                  The Card, its links, and its Tasks
   dataops cards create --template ID|TYPE|NAME [--date YYYY-MM-DD] [--title T]
       [--end-date YYYY-MM-DD] [--optional-groups a,b] [--count FIELD=N,...] [--stage S] [--description D] [--owner ID] [--tags a,b] [--sponsored true|false]
@@ -793,6 +798,7 @@ export const commands = {
   invitation,
   banner,
   public: publicEvent,
+  livestream,
   "dedupe-tasks": dedupeTasks,
   "redate-tasks": redateTasks,
   "event-slots": eventSlots,

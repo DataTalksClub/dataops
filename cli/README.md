@@ -136,6 +136,18 @@ dataops cards public CARD_ID --check
 dataops cards public CARD_ID --publish --wait
 ```
 
+A published event Card also holds the livestream opt-in; datatalks.club runs
+the stream and its schedule, and DataOps shows its state read back (see
+`docs/card-livestream.md`):
+
+```bash
+dataops cards livestream CARD_ID                          # opt-in, sync and website state
+dataops cards livestream CARD_ID --mode auto              # or manual / off
+dataops cards livestream CARD_ID --privacy unlisted --zoom-meeting 81234567890
+dataops cards livestream CARD_ID --zoom-meeting event     # use the event's Zoom link again
+dataops cards livestream CARD_ID --retry                  # after the website reports a failure
+```
+
 Use the native HTTPS event URL returned by the site,
 `https://datatalks.club/events/<public_id>/<slug>`. Links saved on the
 pre-cutover `prod.datatalks.club` host still work and are read as their
