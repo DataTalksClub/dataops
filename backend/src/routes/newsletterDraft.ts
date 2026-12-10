@@ -19,6 +19,9 @@
  *   POST   /draft/approve               owner: {version, payloadHash, note?}
  *   POST   /draft/test-send             owner: {requestId}; the test goes to Alexey and dev+orin@dtcdev.click
  *   POST   /draft/test-receipt          owner: {version, payloadHash, testRequestId}: the test email arrived and is right
+ *   GET    /draft/sponsor-test          ?slot=primary|secondary: who a sponsor test would reach, and the tests sent (read-only)
+ *   POST   /draft/sponsor-test          owner: {slot, recipient, version, payloadHash, requestId}: the approved email to the
+ *                                       booked sponsor from Orin, Cc Alexey; never Relay, never the draft's state
  *   POST   /draft/schedule              owner: {scheduledAt, payloadHash, version, requestId}; needs a current receipt
  *   POST   /draft/cancel                owner: cancel the Relay schedule
  *   GET    /draft/delivery              delivery status (?refresh=1 reads Relay; owner)
@@ -68,6 +71,7 @@ import {
   TEST_RECIPIENTS,
   testSendApproved,
 } from '../newsletter/relayTransport';
+import { listSponsorTests, sendSponsorTest, sponsorTestTarget } from '../newsletter/sponsorTest';
 import { mergeEventsBlock, checkEventsBlock, eventsCheckMessage, eventsWindow, loadNewsletterEvents, type EventsCheck } from '../newsletter/eventsList';
 import { docIdFromUrl, syncSponsorSlot } from '../newsletter/sponsorBlocks';
 import { syncStandaloneMarkdownTask } from '../newsletter/markdownTask';
@@ -388,6 +392,29 @@ export async function handleNewsletterDraftRoutes(
       }
       const result = await cancelScheduled(client, issue, actor);
       return json(200, { issueId: issue.id, delivery: result.delivery, draft: view(result.set) });
+    }
+    if (rest === '/sponsor-test') {
+      if (method === 'GET') {
+        const target = await sponsorTestTarget(client, issue, event.queryStringParameters?.slot || 'primary');
+        return json(200, { issueId: issue.id, sponsorTest: target, sponsorTests: await listSponsorTests(client, issue.id) });
+      }
+      if (method !== 'POST') return json(405, { error: 'Method not allowed' });
+      if (!owner) return ownerOnly();
+      const result = await sendSponsorTest(
+        client,
+        issue,
+        { slot: body.slot, recipient: body.recipient, version: body.version, payloadHash: body.payloadHash, requestId: body.requestId },
+        actor,
+      );
+      const state = result.record.state;
+      const ok = result.replayed || state === 'sent';
+      return json(ok ? 200 : state === 'failed' ? 502 : 504, {
+        issueId: issue.id,
+        ...(ok ? {} : { error: result.record.error || `The sponsor test was ${state}.`, code: state === 'failed' ? 'sponsor_test_failed' : 'sponsor_test_unknown' }),
+        sponsorTest: result.record,
+        replayed: result.replayed,
+        draft: view(await requireBlockSet(client, issue.id)),
+      });
     }
     if (rest === '/delivery') {
       if (method !== 'GET') return json(405, { error: 'Method not allowed' });

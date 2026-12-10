@@ -9,7 +9,7 @@ import { enc, optionalString, positional, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
 import { formatLineDiff } from "./sponsorDocs.mjs";
 
-export const draftHelp = `dataops newsletter draft / block / render / approve / test-send / test-receipt / schedule - the issue's email
+export const draftHelp = `dataops newsletter draft / block / render / approve / test-send / test-receipt / sponsor-test / schedule - the issue's email
 
 Usage
   dataops newsletter draft <issue> [--show] [--json]          The draft: subject, blocks, approval
@@ -32,6 +32,8 @@ Usage
   dataops newsletter approve <issue> --version N --hash <payload-sha256> [--note <text>] [--allow-missing-events]
   dataops newsletter test-send <issue> [--allow-missing-events]                          Send the approved email to alexey@datatalks.club and dev+orin@dtcdev.click
   dataops newsletter test-receipt <issue> --test <request-id> --version N --hash <payload-sha256>
+  dataops newsletter sponsor-test <issue> --slot primary|secondary                       Who a sponsor test would reach (sends nothing)
+  dataops newsletter sponsor-test <issue> --slot primary|secondary --version N --hash <payload-sha256> --to <address> --yes
   dataops newsletter schedule <issue> --at <ISO time with offset> --version N --hash <payload-sha256> --yes [--allow-missing-events]
   dataops newsletter cancel-schedule <issue> --yes
   dataops newsletter delivery <issue> [--refresh]
@@ -71,6 +73,16 @@ arrives and looks right, "test-receipt" confirms it with the request id
 only then does "schedule" queue it. Editing a scheduled draft cancels the
 schedule in Relay first (verified), or fails and changes nothing. Refusals
 print the server's message and exit non-zero.
+
+When a booked sponsor asks for a test, "sponsor-test" sends them the approved
+email (subject "[TEST] ..."), with a copy for alexey@datatalks.club only. It
+goes from orin@datatalks.club as a reply in the slot's recorded sponsor thread
+(the route of the booking's email-sponsor send). It never calls Relay and
+leaves the approval, the owner test and receipt, and any schedule untouched.
+Without --yes it only shows who would receive it. With --yes it needs the
+--version, --hash and --to that the dry run printed. A changed recipient or
+approval is refused. A "failed" result sent nothing; an "unknown" one may
+have gone out, so check Orin's Sent folder before trying again.
 `;
 
 const overrideFlag = (args) => (args.allowMissingEvents ? { allowMissingEvents: true } : {});
@@ -388,6 +400,37 @@ export async function testSend(args, io) {
   if (sent.status === "provider_accepted") {
     io.print(`when it arrives and looks right: dataops newsletter test-receipt ${issue} --test ${sent.requestId} --version ${approval.draftVersion} --hash ${approval.payloadHash}`);
   }
+  return result;
+}
+
+export async function sponsorTest(args, io) {
+  const usage = "dataops newsletter sponsor-test <issue> --slot primary|secondary [--version N --hash <payload-sha256> --to <confirmed address> --yes]";
+  const issue = issueArg(args, usage);
+  const slot = optionalString(args, "slot");
+  if (!slot) throw new UsageError(`--slot primary|secondary is required. Usage: ${usage}`);
+  const api = apiFor(args);
+  const current = await api.get(`${draftUrl(issue, "/sponsor-test")}?slot=${enc(slot)}`);
+  const target = current.sponsorTest;
+  if (!args.yes) {
+    if (args.json) return current;
+    io.print(`sponsor test of the ${target.slot} slot (${target.sponsor || "no sponsor"}): ${target.ready ? "ready" : `not ready: ${target.reason}`}`);
+    if (target.recipient) io.print(`  from ${target.sender} to ${target.recipient}, cc ${target.cc.join(", ")}, in Gmail thread ${target.threadRef}`);
+    if (target.approvedVersion) io.print(`  approved version ${target.approvedVersion}, payload sha256 ${target.payloadHash}`);
+    for (const record of current.sponsorTests || []) {
+      io.print(`  ${record.requestedAt} ${record.state} ${record.slot} to ${record.recipient} (v${record.approvedVersion}${record.gmailMessageId ? `, Gmail message ${record.gmailMessageId}` : ""})`);
+    }
+    if (target.ready) {
+      io.print(`nothing sent. To send: dataops newsletter sponsor-test ${issue} --slot ${target.slot} --version ${target.approvedVersion} --hash ${target.payloadHash} --to ${target.recipient} --yes`);
+    }
+    return current;
+  }
+  const to = optionalString(args, "to");
+  if (!to) throw new UsageError(`--to <the sponsor address shown without --yes> is required with --yes. Usage: ${usage}`);
+  const body = { slot, recipient: to, version: versionArg(args, usage), payloadHash: hashArg(args, usage), requestId: `cli-${randomUUID()}` };
+  const result = await api.post(draftUrl(issue, "/sponsor-test"), body);
+  if (args.json) return result;
+  const sent = result.sponsorTest;
+  io.print(`sponsor test ${sent.state}: from ${sent.sender} to ${sent.recipient}, cc ${sent.cc.join(", ")}${sent.gmailMessageId ? ` (Gmail message ${sent.gmailMessageId})` : ""}`);
   return result;
 }
 

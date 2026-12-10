@@ -31,6 +31,7 @@ export type BlockRevisionOrigin =
   | 'approval-withdrawn'
   | 'test-send'
   | 'test-receipt'
+  | 'sponsor-test'
   | 'schedule'
   | 'cancel'
   // Archived origins written by the retired Relay import/sync; shown in history only.

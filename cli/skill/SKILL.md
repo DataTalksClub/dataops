@@ -296,6 +296,12 @@ Editing a scheduled issue (a block, the subject, its sponsor document) cancels
 the Relay schedule first and sends it back to review; if Relay cannot confirm
 the cancel, the edit fails and nothing changes. Never test, confirm, send or
 schedule an issue yourself.
+When a booked sponsor asks for a test, the owner sends one with
+`dataops newsletter sponsor-test <issue> --slot primary|secondary`. Without
+`--yes` it only shows who would get it. With `--yes` and the printed
+`--version`, `--hash` and `--to`, it sends the approved email from Orin to the
+sponsor, with a copy for Alexey only. It never touches Relay, the receipt or
+the schedule. Never convert or forward the email by hand.
 
 For sponsored slots, edit the slot's sponsor document: every save stages its
 sponsor block into the DataOps draft (nothing goes to Relay). A sponsor block

@@ -255,7 +255,7 @@ function currentAttempt(set: IssueBlockSet): number {
 }
 
 /** The frozen payload of the current approval, re-verified byte for byte. */
-async function approvedPayload(client: DynamoDBDocumentClient, set: IssueBlockSet, kind: NewsletterIssue['kind']): Promise<FrozenPayload> {
+export async function approvedPayload(client: DynamoDBDocumentClient, set: IssueBlockSet, kind: NewsletterIssue['kind']): Promise<FrozenPayload> {
   const render = renderDraft(set, { kind });
   if (approvalState(set, render) !== 'current' || !set.approval) {
     throw new BlocksError(

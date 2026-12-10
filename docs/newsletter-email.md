@@ -246,6 +246,109 @@ DataTalksClub/aws-infra#182 (`main/edge-live`, needs a credentialed
 plan/apply). Until it is applied, test sends and schedules fail loudly with a
 bare 403 and nothing is recorded as sent.
 
+### Sponsor test copy
+
+When a booked sponsor asks to see the email before it goes out, an owner
+sends them a test copy of the approved email from DataOps. Nobody converts
+or forwards it by hand in Gmail.
+
+**Transport.** The internal test cannot reach a sponsor. Relay's campaign
+`test-send` accepts only its own fixed tester allowlist (owner mailboxes,
+`dev+…@dtcdev.click`, SES simulator), and DataOps does not widen its own
+`TEST_RECIPIENTS` either. A Relay recipient-list campaign would enrol the
+sponsor as a Relay contact, which touches audience data. So the sponsor
+copy goes out through DataOps' existing sponsor mail channel instead: Orin's
+mailbox (`orin@datatalks.club`) through the Gmail API, with the token brokered
+by Dapier (`sponsorDocs/emailDelivery.ts` `deliverRenderedEmail`, the same
+path that sends `email-sponsor` and the performance report). Relay is not
+called at all.
+
+**Recipients.** Recipients are fixed by the server, never taken from the
+request. To: the slot's recorded sponsor route (`slot.route.to`), which is
+the address that the booking's `email-sponsor` send reached from Orin. Cc:
+exactly `alexey@datatalks.club`. There are no other Cc or Bcc recipients.
+The email is a reply in the route's Gmail thread (`route.threadRef`), with
+subject `[TEST] <approved subject>`. The request must name the recipient the
+owner confirmed on screen. If the route changed in the meantime, the request
+is refused (`409 sponsor_recipient_changed`). A slot without a booked sponsor,
+without a route, with a route that was not sent from Orin, or booked for
+DataTalks.Club itself is refused before anything is sent.
+
+**Content.** The content is the current approval's frozen payload,
+re-verified byte for byte against its hash. The request must name the
+`version` and `payloadHash` on screen (`409 draft_changed` otherwise). The
+only change is the public web view's: the per-recipient Mailchimp
+preferences and unsubscribe links are disabled, in the HTML (`href="#"`)
+and in the text part. The record stores the sha256 of the HTML actually sent.
+
+**What it does not touch.** The draft item (no version bump, no lock), the
+approval, `lastTest`, `testReceipt`, `delivery`, the Relay campaign, its
+schedule and the audience all stay as they are. A sponsor test works whether
+or not the email is scheduled. It never counts as the owner's internal test:
+the receipt reads only `TEST#` records.
+
+**Outcomes.** Each request is recorded once under its `requestId`
+(`NL_DELIVERY#<issue>/SPONSOR_TEST#<requestId>`), and a replay returns that
+record without sending again. One sponsor test per slot runs at a time (a
+2-minute lock item, `SPONSOR_TEST_LOCK#<slot>`). The record ends in one of
+three states:
+
+- `sent`: Gmail accepted it and returned a message id.
+- `failed`: refused before or by Gmail with a 4xx; nothing was sent.
+- `unknown`: Gmail could not be reached, answered 5xx, or returned no message
+  id. The email may have gone out. DataOps never retries this on its own.
+  Check Orin's Sent folder before sending another test under a new request id.
+
+Each attempt also adds a draft revision (`origin: sponsor-test`).
+
+**API.**
+
+| Method | Path | Body | Notes |
+|---|---|---|---|
+| GET | `/draft/sponsor-test?slot=primary\|secondary` | | read-only: `{sponsorTest: {slot, sponsor, ready, reason?, recipient, cc, sender, threadRef, approvedVersion, payloadHash}, sponsorTests: [records]}` |
+| POST | `/draft/sponsor-test` | `{slot, recipient, version, payloadHash, requestId}` | owner; `200 {sponsorTest: record, draft}` when sent or replayed; `502 sponsor_test_failed` or `504 sponsor_test_unknown` with `error` and the record |
+
+CLI: `dataops newsletter sponsor-test <issue> --slot primary|secondary
+[--version N --hash <sha256> --to <confirmed address> --yes]`. Without
+`--yes` it only prints who would receive it, and nothing is sent.
+
+**UI plan (small action, design-review contract).** On the preview page's
+Review panel, below the internal test and schedule steps, add a "Sponsor test
+copy" step for each booked slot. It shows to owners only, and only while the
+approval is current. Acceptance contract:
+
+- One secondary button per booked slot, labelled "Send test to <sponsor>".
+  It never looks like the primary action of the panel (Approve, Send test to
+  me, Schedule).
+- Above the button, a hint shows exactly who gets it: To the route address,
+  Cc Alexey, from Orin. When the slot is not ready, the button is absent and
+  the reason is shown instead (no route yet, own course).
+- Clicking asks for confirmation naming the address and the approved version.
+  On success the status line names the recipient and the Gmail message. A
+  failure or unknown outcome shows the server's message in the danger tone,
+  and the unknown outcome says to check Orin's Sent folder.
+- Sponsor tests already sent for this approval are listed with time, state
+  and recipient. The list is read-only.
+- It reuses `dk-*` components and the existing step layout. At 375 px the
+  step does not overflow, the button is at least 44 px tall, and the focus
+  ring is visible.
+
+**QA plan.**
+
+- Backend tests (local DynamoDB, fake Gmail and Dapier, fake Relay) check:
+  the recipient scoping (To = route, Cc = owner only, request recipients
+  ignored, a changed route refused); the version and hash gates; idempotent
+  replay; the lock; the `failed` and `unknown` mapping; zero Relay calls; the
+  draft item, receipt, `lastTest`, delivery and Relay campaign unchanged
+  before and after, also on a scheduled draft; non-owner 403; the read-only
+  GET.
+- A frontend unit test for the step. A CLI unit test for `sponsor-test`.
+- Rendered screenshots of the step at desktop and 375 px width with synthetic
+  data, reviewed by an independent reviewer (ACCEPT or REVISE).
+- Live: after the regular CI/CD deploy, only read-only checks (GET
+  `/draft/sponsor-test`, the CLI dry run without `--yes`). A real sponsor is
+  never sent a test as part of verification.
+
 ### Storage
 
 In the artifacts table: the draft `NL_BLOCKS#<issue>/SET` (one item,
@@ -253,7 +356,9 @@ optimistic `version`; holds `approval`, `testReceipt`, `lastTest`,
 `delivery`), revisions `NL_BLOCK_REV#<issue>/REV#nnnnnnnn`, frozen payloads
 `NL_PAYLOAD#<issue>/HASH#<sha256>`, test-send records
 `NL_DELIVERY#<issue>/TEST#<requestId>` (with `receivedAt` once confirmed),
-web views `NL_WEBVIEW#<token>/VIEW`.
+sponsor test copies `NL_DELIVERY#<issue>/SPONSOR_TEST#<requestId>` and their
+per-slot lock `NL_DELIVERY#<issue>/SPONSOR_TEST_LOCK#<slot>`, web views
+`NL_WEBVIEW#<token>/VIEW`.
 
 ### Retired, and what happened to the data
 

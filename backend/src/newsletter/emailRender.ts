@@ -549,3 +549,10 @@ const ACCOUNT_HREF = /href="https:\/\/[^"]*list-manage\.com\/(?:profile|unsubscr
 export function disableAccountLinks(html: string): string {
   return html.replace(ACCOUNT_HREF, 'href="#"');
 }
+
+/** The same links in the text part, written " (<url>)" after their label: dropped, the label stays. */
+const ACCOUNT_TEXT_URL = / \(https:\/\/[^\s)]*list-manage\.com\/(?:profile|unsubscribe)\?[^\s)]*\[UNIQID\][^\s)]*\)/g;
+
+export function disableAccountLinksText(text: string): string {
+  return text.replace(ACCOUNT_TEXT_URL, '');
+}

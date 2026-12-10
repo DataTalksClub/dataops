@@ -1,0 +1,338 @@
+/**
+ * The sponsor test copy (docs/newsletter-email.md "Sponsor test copy"): the
+ * owner sends the approved, frozen newsletter to the slot's booked sponsor
+ * from Orin's mailbox with a copy for Alexey. It never reaches Relay and never
+ * changes the draft's approval, test receipt, last test, delivery or version.
+ * Every sponsor, address and thread here is synthetic; Gmail, Dapier and
+ * Relay are fakes.
+ */
+import { after, before, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert';
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+
+import { getClient } from '../src/db/client';
+import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
+import { getNewsletterIssue, updateNewsletterIssue } from '../src/db/newsletterIssues';
+import { createSponsorDoc } from '../src/db/sponsorDocs';
+import { createTemplate } from '../src/db/templates';
+import { createUser } from '../src/db/users';
+import { setRelayDepsForTests } from '../src/newsletter/relayTransport';
+import { setSponsorDocEmailDepsForTests } from '../src/sponsorDocs/emailDelivery';
+import { humanBearer } from './helpers/human-bearer';
+import { FakeRelay, SECRETS } from './helpers/fake-relay';
+import { decodeMimeBody } from './helpers/raw-mime';
+
+const DOC_BASE = 'https://ops.dtcdev.click/sponsor-docs/';
+const SPONSOR_MAILBOX = 'contact@sponsor.example';
+const ROUTE = { to: SPONSOR_MAILBOX, cc: ['valeriia@datatalks.club'], sender: 'orin@datatalks.club', threadRef: 'thread-sponsor' };
+const CONTENT = {
+  title: 'Build pipelines with Synthetic Cloud',
+  intro: 'Synthetic Cloud runs your data pipelines.',
+  bullets: '- Managed orchestration\n- Streaming\n- Lineage',
+  closing: 'Try it free for a month.',
+  ctaText: 'Start free',
+  ctaUrl: 'https://sponsor.example/start?utm_source=datatalksclub-newsletter',
+  graphicsUrl: 'https://sponsor.example/banner.png',
+  subjectLine: 'Synthetic Cloud for data teams',
+  previewText: 'Pipelines without the ops',
+};
+
+type GmailMode = 'ok' | 'unreachable' | 'http500' | 'http400' | 'no-thread';
+
+describe('Newsletter sponsor test copy: approved email to the booked sponsor, Cc Alexey, from Orin', () => {
+  let client: DynamoDBDocumentClient;
+  let handler: typeof import('../src/handler').handler;
+  const users: Record<string, { id: string; token: string }> = {};
+  let relay: FakeRelay;
+  let restoreRelay: () => void;
+  let gmailSends: Array<{ raw: string; threadId?: string }> = [];
+  let gmailMode: GmailMode = 'ok';
+  let seq = 0;
+
+  before(async () => {
+    client = await getClient(await startLocal());
+    await createTables(client);
+    process.env.IS_LOCAL = 'true';
+    handler = (await import('../src/handler')).handler;
+    for (const [name, email] of [['owner', 'alexey@datatalks.club'], ['agent', 'other@datatalks.club']] as const) {
+      const user = await createUser(client, { email, name, passwordHash: 'x', role: 'admin' });
+      users[name] = { id: user.id, token: await humanBearer(client, user.id) };
+    }
+    const slotTask = (refId: string, group: string) => ({ refId, description: refId, offsetDays: 1, optionalGroup: group });
+    await createTemplate(client, {
+      name: 'Newsletter', type: 'newsletter', cardTitle: '{date} · #{issue} · {sponsors}',
+      taskDefinitions: [
+        { refId: 'write-issue', description: 'Write the issue', offsetDays: -3 },
+        slotTask('email-sponsor', 'primary-slot'), slotTask('send-performance-to-sponsor', 'primary-slot'),
+        slotTask('secondary-email-sponsor', 'secondary-slot'),
+      ],
+    });
+    setSponsorDocEmailDepsForTests({
+      brokerUrl: 'https://dapier.example.test',
+      credential: 'dp_test',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+        if (url === 'https://dapier.example.test/api/agent/token') return json({ access_token: 'ya29.test', provider_account_id: 'orin@datatalks.club' });
+        if (url.startsWith('https://gmail.googleapis.com/gmail/v1/users/me/threads/')) {
+          if (gmailMode === 'no-thread') return json({ error: { message: 'not found' } }, 404);
+          return json({ messages: [{ payload: { headers: [
+            { name: 'Subject', value: 'Sponsorship document' },
+            { name: 'Message-ID', value: '<first@mail.example>' },
+            { name: 'Cc', value: 'valeriia@datatalks.club' },
+          ] } }] });
+        }
+        if (url === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') {
+          if (gmailMode === 'unreachable') throw new TypeError('fetch failed');
+          gmailSends.push(JSON.parse(String(init?.body)));
+          if (gmailMode === 'http500') return json({ error: { message: 'backend error' } }, 500);
+          if (gmailMode === 'http400') return json({ error: { message: 'invalid to header' } }, 400);
+          return json({ id: `msg-sponsor-${gmailSends.length}`, threadId: 'thread-sponsor' });
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      }) as typeof fetch,
+    });
+  });
+
+  after(async () => {
+    setSponsorDocEmailDepsForTests({});
+    restoreRelay?.();
+    await stopLocal();
+    delete process.env.IS_LOCAL;
+  });
+
+  beforeEach(() => {
+    restoreRelay?.();
+    relay = new FakeRelay();
+    gmailSends = [];
+    gmailMode = 'ok';
+    restoreRelay = setRelayDepsForTests({
+      fetchImpl: relay.fetch as typeof fetch,
+      readSecret: async (name) => SECRETS[name],
+      now: () => Date.now(),
+    });
+  });
+
+  async function req(method: string, path: string, body?: unknown, options: { as?: string; query?: Record<string, string> } = {}) {
+    const user = users[options.as || 'owner'];
+    const res = await handler({
+      httpMethod: method,
+      path,
+      headers: { authorization: `Bearer ${user.token}`, 'x-user-id': user.id, host: 'ops.dtcdev.click', 'x-forwarded-proto': 'https' },
+      queryStringParameters: options.query || null,
+      body: body === undefined ? null : JSON.stringify(body),
+    }, {});
+    return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
+  }
+
+  /** A weekly issue with a Card, its primary slot booked for a sponsor with a linked doc, an approved draft. */
+  async function approvedIssue(slot: Record<string, unknown> = { route: ROUTE }) {
+    seq += 1;
+    const created = await req('POST', '/api/newsletter-issues', {
+      kind: 'weekly', publicationDate: new Date(Date.now() + (10 + seq) * 86_400_000).toISOString().slice(0, 10), issueNumber: 700 + seq,
+      slots: { primary: { sponsor: 'Synthetic Cloud' }, secondary: {} },
+    });
+    assert.strictEqual(created.status, 201, JSON.stringify(created.body));
+    const { doc } = await createSponsorDoc(client, {
+      cardId: created.body.cardId, template: 'newsletter-main', title: 'Synthetic Cloud', sponsorName: 'Synthetic Cloud', createdBy: 'test', content: CONTENT,
+    });
+    const issue = (await getNewsletterIssue(client, created.body.id))!;
+    await updateNewsletterIssue(client, issue, {
+      slots: { ...issue.slots, primary: { ...issue.slots.primary, sponsor: 'Synthetic Cloud', documentUrl: `${DOC_BASE}${doc.id}`, ...slot } },
+    });
+    const base = `/api/newsletter-issues/${issue.id}/draft`;
+    let draft = (await req('POST', base)).body.draft;
+    draft = (await req('PUT', base, { version: draft.version, subject: 'Pipelines | DataTalks.Club Weekly', previewText: 'This week in data' })).body.draft;
+    const intro = draft.blocks.find((b: any) => b.type === 'intro');
+    draft = (await req('PUT', `${base}/blocks/${intro.id}`, { version: intro.version, data: { ...intro.data, summary: 'This week: pipelines.' } })).body.draft;
+    const approved = await req('POST', `${base}/approve`, { version: draft.version, payloadHash: draft.payloadHash, allowMissingEvents: true });
+    assert.strictEqual(approved.status, 200, JSON.stringify(approved.body));
+    return { id: issue.id, base, approved: approved.body.draft };
+  }
+
+  const send = (issue: { base: string; approved: any }, requestId: string, overrides: Record<string, unknown> = {}, as = 'owner') => req('POST', `${issue.base}/sponsor-test`, {
+    slot: 'primary', recipient: SPONSOR_MAILBOX, version: issue.approved.approval.draftVersion, payloadHash: issue.approved.approval.payloadHash, requestId, ...overrides,
+  }, { as });
+
+  /** What a sponsor test must never change. */
+  const untouched = (draft: any) => ({ version: draft.version, approval: draft.approval, testReceipt: draft.testReceipt, lastTest: draft.lastTest, delivery: draft.delivery, locked: draft.locked });
+
+  it('sends the exact approved email to the booked sponsor only, Cc Alexey, in the sponsor thread, once per request id', async () => {
+    const issue = await approvedIssue();
+    const before = (await req('GET', issue.base)).body.draft;
+
+    const preview = await req('GET', `${issue.base}/sponsor-test`, undefined, { query: { slot: 'primary' } });
+    assert.strictEqual(preview.status, 200, JSON.stringify(preview.body));
+    assert.deepStrictEqual(
+      { ...preview.body.sponsorTest },
+      { slot: 'primary', sponsor: 'Synthetic Cloud', ready: true, recipient: SPONSOR_MAILBOX, cc: ['alexey@datatalks.club'], sender: 'orin@datatalks.club', threadRef: 'thread-sponsor', approvedVersion: issue.approved.approval.draftVersion, payloadHash: issue.approved.approval.payloadHash },
+    );
+    assert.deepStrictEqual(preview.body.sponsorTests, []);
+    assert.strictEqual(gmailSends.length, 0, 'the read-only view sends nothing');
+
+    const sent = await send(issue, 'sponsor-test-0001', { emails: ['someone@else.example'], cc: ['x@else.example'] });
+    assert.strictEqual(sent.status, 200, JSON.stringify(sent.body));
+    assert.strictEqual(sent.body.sponsorTest.state, 'sent');
+    assert.strictEqual(sent.body.sponsorTest.gmailMessageId, 'msg-sponsor-1');
+    assert.strictEqual(gmailSends.length, 1);
+    assert.strictEqual(gmailSends[0].threadId, 'thread-sponsor');
+    const raw = Buffer.from(gmailSends[0].raw, 'base64url').toString('utf8');
+    assert.match(raw, /^From: Orin <orin@datatalks\.club>$/m);
+    assert.match(raw, /^To: contact@sponsor\.example\r?$/m, 'only the recorded route address, whatever the request named');
+    assert.match(raw, /^Cc: alexey@datatalks\.club\r?$/m, 'only Alexey is copied: not the thread Cc, not the request');
+    assert.doesNotMatch(raw, /^Bcc:/m);
+    assert.doesNotMatch(raw, /else\.example|valeriia/);
+    assert.match(raw, /^Subject: \[TEST\] Pipelines \| DataTalks\.Club Weekly\r?$/m);
+    assert.match(raw, /^In-Reply-To: <first@mail\.example>\r?$/m);
+
+    // The body is the frozen approved payload, only the per-recipient account links disabled.
+    const render = (await req('GET', `${issue.base}/render`)).body.render;
+    assert.strictEqual(render.payloadHash, issue.approved.approval.payloadHash);
+    const html = decodeMimeBody(raw, 'text/html');
+    const text = decodeMimeBody(raw, 'text/plain');
+    assert.ok(render.html.includes('list-manage.com/unsubscribe'), 'the approved HTML has the account links');
+    assert.strictEqual(html, render.html.replace(/href="https:\/\/[^"]*list-manage\.com\/(?:profile|unsubscribe)\?[^"]*\[UNIQID\][^"]*"/g, 'href="#"'));
+    assert.ok(html.includes('Build pipelines with Synthetic Cloud'));
+    assert.ok(!text.includes('[UNIQID]') && text.includes('You can update your preferences or unsubscribe'));
+    assert.strictEqual(text.replace('You can update your preferences or unsubscribe', ''), render.text.replace(/You can update your preferences \(.*?\) or\s*unsubscribe \(.*?\)/s, ''));
+
+    const replay = await send(issue, 'sponsor-test-0001');
+    assert.strictEqual(replay.status, 200);
+    assert.strictEqual(replay.body.replayed, true);
+    assert.strictEqual(replay.body.sponsorTest.gmailMessageId, 'msg-sponsor-1');
+    assert.strictEqual(gmailSends.length, 1, 'a replayed request id never sends again');
+
+    assert.deepStrictEqual(relay.calls, [], 'a sponsor test never calls Relay');
+    const afterDraft = (await req('GET', issue.base)).body.draft;
+    assert.deepStrictEqual(untouched(afterDraft), untouched(before), 'approval, receipt, last test, delivery and version are untouched');
+
+    const listed = await req('GET', `${issue.base}/sponsor-test`, undefined, { query: { slot: 'primary' } });
+    assert.deepStrictEqual(listed.body.sponsorTests.map((r: any) => [r.requestId, r.state, r.recipient, r.cc, r.payloadHash]), [
+      ['sponsor-test-0001', 'sent', SPONSOR_MAILBOX, ['alexey@datatalks.club'], issue.approved.approval.payloadHash],
+    ]);
+    assert.match(listed.body.sponsorTests[0].sentHtmlSha256, /^[0-9a-f]{64}$/);
+    const revisions = (await req('GET', `${issue.base}/revisions`)).body.revisions;
+    assert.ok(revisions.some((r: any) => r.origin === 'sponsor-test' && /to contact@sponsor\.example, cc alexey@datatalks\.club: sent \(Gmail message msg-sponsor-1\)/.test(r.detail)));
+  });
+
+  it('refuses a stale version or hash, a changed recipient and a non-owner before anything is sent', async () => {
+    const issue = await approvedIssue();
+    const staleHash = await send(issue, 'sponsor-gate-001', { payloadHash: 'b'.repeat(64) });
+    assert.strictEqual(staleHash.status, 409);
+    assert.strictEqual(staleHash.body.code, 'draft_changed');
+    const staleVersion = await send(issue, 'sponsor-gate-002', { version: issue.approved.approval.draftVersion - 1 });
+    assert.strictEqual(staleVersion.body.code, 'draft_changed');
+    const otherRecipient = await send(issue, 'sponsor-gate-003', { recipient: 'someone@else.example' });
+    assert.strictEqual(otherRecipient.status, 409);
+    assert.strictEqual(otherRecipient.body.code, 'sponsor_recipient_changed');
+    assert.strictEqual(otherRecipient.body.recipient, SPONSOR_MAILBOX);
+    assert.strictEqual((await send(issue, 'sponsor-gate-004', {}, 'agent')).status, 403);
+    assert.strictEqual((await send(issue, 'short')).body.code, 'request_id_missing');
+    assert.strictEqual((await send(issue, 'sponsor-gate-005', { slot: 'tertiary' })).body.code, 'slot_invalid');
+
+    // An edit after approval: the old approval is gone, so nothing is sent.
+    const draft = (await req('GET', issue.base)).body.draft;
+    const edited = await req('PUT', issue.base, { version: draft.version, subject: 'Changed | DataTalks.Club Weekly' });
+    assert.strictEqual(edited.status, 200);
+    const afterEdit = await send(issue, 'sponsor-gate-006');
+    assert.strictEqual(afterEdit.status, 409);
+    assert.strictEqual(afterEdit.body.code, 'approval_required');
+    assert.strictEqual((await req('GET', `${issue.base}/sponsor-test`, undefined, { query: { slot: 'primary' } })).body.sponsorTest.ready, false);
+    assert.strictEqual(gmailSends.length, 0);
+    assert.deepStrictEqual(relay.calls, []);
+  });
+
+  it('refuses a slot without a route, a route not sent from Orin, and a slot booked for DataTalks.Club', async () => {
+    const noRoute = await approvedIssue({});
+    const view = await req('GET', `${noRoute.base}/sponsor-test`, undefined, { query: { slot: 'primary' } });
+    assert.strictEqual(view.body.sponsorTest.ready, false);
+    assert.match(view.body.sponsorTest.reason, /no sponsor email route/);
+    assert.strictEqual((await send(noRoute, 'sponsor-noroute-1')).body.code, 'sponsor_test_not_ready');
+
+    const otherSender = await approvedIssue({ route: { ...ROUTE, sender: 'someone@datatalks.club' } });
+    assert.strictEqual((await send(otherSender, 'sponsor-sender-01')).body.code, 'sponsor_test_not_ready');
+
+    const toOwner = await approvedIssue({ route: { ...ROUTE, to: 'alexey@datatalks.club' } });
+    assert.strictEqual((await send(toOwner, 'sponsor-owner-001', { recipient: 'alexey@datatalks.club' })).body.code, 'sponsor_test_not_ready');
+
+    const unbooked = await req('GET', `${noRoute.base}/sponsor-test`, undefined, { query: { slot: 'secondary' } });
+    assert.strictEqual(unbooked.body.sponsorTest.ready, false);
+    assert.match(unbooked.body.sponsorTest.reason, /no booked sponsor/);
+    assert.strictEqual(gmailSends.length, 0);
+  });
+
+  it('records failed and unknown outcomes once, never retries them, and leaves the draft untouched', async () => {
+    const issue = await approvedIssue();
+    const before = untouched((await req('GET', issue.base)).body.draft);
+
+    gmailMode = 'http400';
+    const failed = await send(issue, 'sponsor-fail-0001');
+    assert.strictEqual(failed.status, 502, JSON.stringify(failed.body));
+    assert.strictEqual(failed.body.sponsorTest.state, 'failed');
+    assert.strictEqual(failed.body.sponsorTest.reason, 'gmail_http_400');
+    assert.strictEqual(failed.body.code, 'sponsor_test_failed');
+    assert.match(failed.body.error, /HTTP 400/);
+
+    gmailMode = 'no-thread';
+    const noThread = await send(issue, 'sponsor-fail-0002');
+    assert.strictEqual(noThread.body.sponsorTest.state, 'failed');
+    assert.strictEqual(noThread.body.sponsorTest.reason, 'thread_not_found');
+
+    gmailMode = 'unreachable';
+    const unknown = await send(issue, 'sponsor-unknown-01');
+    assert.strictEqual(unknown.status, 504, JSON.stringify(unknown.body));
+    assert.strictEqual(unknown.body.sponsorTest.state, 'unknown');
+    assert.match(unknown.body.sponsorTest.error, /check Orin's Sent folder/);
+    assert.strictEqual(unknown.body.code, 'sponsor_test_unknown');
+    assert.match(unknown.body.error, /check Orin's Sent folder/);
+
+    gmailMode = 'http500';
+    const unknown500 = await send(issue, 'sponsor-unknown-02');
+    assert.strictEqual(unknown500.body.sponsorTest.state, 'unknown');
+
+    gmailMode = 'ok';
+    const sendsBefore = gmailSends.length;
+    for (const id of ['sponsor-fail-0001', 'sponsor-unknown-01', 'sponsor-unknown-02']) {
+      const replay = await send(issue, id);
+      assert.strictEqual(replay.status, 200);
+      assert.strictEqual(replay.body.replayed, true);
+      assert.notStrictEqual(replay.body.sponsorTest.state, 'sent', 'a replay reports the recorded outcome');
+    }
+    assert.strictEqual(gmailSends.length, sendsBefore, 'a replay of a failed or unknown request never sends');
+    assert.deepStrictEqual(untouched((await req('GET', issue.base)).body.draft), before);
+    assert.deepStrictEqual(relay.calls, []);
+  });
+
+  it('works on a scheduled email without touching the Relay campaign, its schedule or the receipt; one test per slot at a time', async () => {
+    const issue = await approvedIssue();
+    const approval = issue.approved.approval;
+    const test = await req('POST', `${issue.base}/test-send`, { requestId: 'internal-test-01', allowMissingEvents: true });
+    assert.strictEqual(test.status, 200, JSON.stringify(test.body));
+    const receipt = await req('POST', `${issue.base}/test-receipt`, { version: approval.draftVersion, payloadHash: approval.payloadHash, testRequestId: 'internal-test-01' });
+    assert.strictEqual(receipt.status, 200, JSON.stringify(receipt.body));
+    const at = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    const scheduled = await req('POST', `${issue.base}/schedule`, { scheduledAt: at, payloadHash: approval.payloadHash, version: receipt.body.draft.version, requestId: 'sched-sponsor-01', allowMissingEvents: true });
+    assert.strictEqual(scheduled.status, 200, JSON.stringify(scheduled.body));
+    const key = scheduled.body.delivery.campaignKey;
+    const campaignBefore = JSON.stringify(relay.campaigns.get(key));
+    const before = untouched((await req('GET', issue.base)).body.draft);
+    assert.strictEqual(before.locked, true);
+    relay.calls = [];
+
+    // Two concurrent sponsor tests of the same slot: one sends, the other is refused.
+    const [a, b] = await Promise.all([send(issue, 'sponsor-race-0001'), send(issue, 'sponsor-race-0002')]);
+    const statuses = [a, b].map((r) => r.status).sort();
+    assert.deepStrictEqual(statuses, [200, 409], JSON.stringify([a.body, b.body]));
+    assert.strictEqual([a, b].find((r) => r.status === 409)!.body.code, 'sponsor_test_running');
+    assert.strictEqual(gmailSends.length, 1);
+    // The lock is released afterwards.
+    assert.strictEqual((await send(issue, 'sponsor-after-0001')).status, 200);
+
+    assert.deepStrictEqual(relay.calls, [], 'no Relay call at all');
+    assert.strictEqual(JSON.stringify(relay.campaigns.get(key)), campaignBefore, 'the Relay campaign and its schedule are unchanged');
+    assert.deepStrictEqual(untouched((await req('GET', issue.base)).body.draft), before);
+    // The sponsor test never counts as the owner's internal test.
+    const asReceipt = await req('POST', `${issue.base}/test-receipt`, { version: approval.draftVersion, payloadHash: approval.payloadHash, testRequestId: 'sponsor-after-0001' });
+    assert.strictEqual(asReceipt.body.code, 'test_send_required');
+  });
+});
