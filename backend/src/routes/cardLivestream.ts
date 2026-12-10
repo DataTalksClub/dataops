@@ -16,7 +16,7 @@ import { json, parseJsonObjectBody } from '../http';
 import { resolveInteractiveActor, workAdminForbidden } from '../identity/actor';
 import { getWebsiteLivestream, retryWebsiteLivestream, type WebsiteLivestream } from '../livestream/client';
 import { recordLivestreamEvidence, recordLivestreamRetry } from '../livestream/evidence';
-import { LIVESTREAM_MODES, LIVESTREAM_PRIVACY, livestreamClosed, livestreamZoom, ZOOM_MEETING_ID } from '../livestream/model';
+import { eventZoomMeetingId, LIVESTREAM_MODES, LIVESTREAM_PRIVACY, livestreamClosed, livestreamZoom, ZOOM_MEETING_ID } from '../livestream/model';
 import { getLivestreamRow, LIVESTREAM_PENDING, livestreamKey, syncCardLivestream } from '../livestream/sync';
 import { SiteError } from '../sitePublish/siteClient';
 import type { Card, CardLivestream, LambdaEvent, LambdaResponse } from '../types';
@@ -92,7 +92,7 @@ export async function handleCardLivestreamRoutes(event: LambdaEvent, db: DynamoD
   const current = card.livestream;
   const mode = (body.mode ?? current?.mode ?? 'off') as CardLivestream['mode'];
   if (mode !== 'off' && livestreamClosed(card)) return json(409, { error: 'This Card is closed or its event was released; it cannot stream.', code: 'card-closed' });
-  const eventId = livestreamZoom({ eventTime: card.eventTime }).id;
+  const eventId = eventZoomMeetingId(card);
   const override = zoomInput === undefined ? current?.zoomMeetingId : zoomInput || undefined;
   const next: CardLivestream = {
     mode,
@@ -102,7 +102,7 @@ export async function handleCardLivestreamRoutes(event: LambdaEvent, db: DynamoD
     updatedBy: resolved.actor.id || 'system',
     updatedAt: new Date().toISOString(),
   };
-  if (mode === 'auto' && !livestreamZoom({ livestream: next, eventTime: card.eventTime }).id) {
+  if (mode === 'auto' && !livestreamZoom({ ...card, livestream: next }).id) {
     return json(422, { error: 'Automation needs a Zoom meeting: give the event a Zoom link or enter the meeting id.', code: 'zoom-meeting-required' });
   }
   try {

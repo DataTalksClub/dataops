@@ -30,9 +30,17 @@ export function zoomMeetingIdFromUrl(url: string | undefined | null): string | n
   return match ? match[1] : null;
 }
 
+type ZoomSource = Pick<Card, 'livestream' | 'eventTime'> & { templateDefinitionSnapshot?: Pick<Card['templateDefinitionSnapshot'], 'eventPolicy'> };
+
+/** The event's own meeting: the one its calendar event carries, else the shared room of its event policy. */
+export function eventZoomMeetingId(card: ZoomSource): string | null {
+  const policy = card.templateDefinitionSnapshot?.eventPolicy?.zoom;
+  return zoomMeetingIdFromUrl(card.eventTime?.zoomUrl) ?? (policy?.enabled ? zoomMeetingIdFromUrl(policy.url) : null);
+}
+
 /** The Zoom meeting the website should stream: the operator override, else the event's own meeting. */
-export function livestreamZoom(card: Pick<Card, 'livestream' | 'eventTime'>): { id: string | null; source: 'override' | 'event' | 'none'; eventId: string | null } {
-  const eventId = zoomMeetingIdFromUrl(card.eventTime?.zoomUrl);
+export function livestreamZoom(card: ZoomSource): { id: string | null; source: 'override' | 'event' | 'none'; eventId: string | null } {
+  const eventId = eventZoomMeetingId(card);
   if (card.livestream?.zoomMeetingId) return { id: card.livestream.zoomMeetingId, source: 'override', eventId };
   return eventId ? { id: eventId, source: 'event', eventId } : { id: null, source: 'none', eventId };
 }

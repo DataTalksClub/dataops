@@ -11,7 +11,7 @@ import { createUser } from '../src/db/users';
 import { TABLE_CARDS, TABLE_TEMPLATES } from '../src/db/tableNames';
 import { templateLink } from './helpers/cardTemplate';
 import { handleCardLivestreamRoutes } from '../src/routes/cardLivestream';
-import { desiredLivestream, zoomMeetingIdFromUrl } from '../src/livestream/model';
+import { desiredLivestream, eventZoomMeetingId, zoomMeetingIdFromUrl } from '../src/livestream/model';
 import { getLivestreamRow, livestreamDispatchCardId, resumeLivestreamSync, syncCardLivestream } from '../src/livestream/sync';
 import { STREAM_LINK_SOP, recordLivestreamEvidence } from '../src/livestream/evidence';
 import { sanitizeWebsiteLivestream } from '../src/livestream/client';
@@ -88,6 +88,23 @@ test('the Zoom meeting comes from the event link unless the operator overrides i
   assert.equal(zoomMeetingIdFromUrl('https://zoom.us/w/98765432101'), '98765432101');
   assert.equal(zoomMeetingIdFromUrl('https://evil.example/j/123456789'), null);
   assert.equal(zoomMeetingIdFromUrl('http://zoom.us/j/123456789'), null);
+  // A Card still on its event policy's shared room streams that room.
+  const shared = { templateDefinitionSnapshot: { eventPolicy: { zoom: { enabled: true, url: 'https://us06web.zoom.us/j/11122233344?pwd=x' } } } } as any;
+  assert.equal(eventZoomMeetingId(shared), '11122233344');
+  assert.equal(eventZoomMeetingId({ ...shared, eventTime: { zoomUrl: 'https://zoom.us/j/123456789' } }), '123456789', 'the event\'s own meeting wins');
+  assert.equal(eventZoomMeetingId({ templateDefinitionSnapshot: { eventPolicy: { zoom: { enabled: false, url: 'https://zoom.us/j/11122233344' } } } } as any), null);
+});
+
+test('automation accepts a Card whose only meeting is its event policy room', async () => {
+  const card = await newCard({
+    eventTime: Object.fromEntries(Object.entries(cardFields().eventTime).filter(([key]) => key !== 'zoomUrl')),
+    templateDefinitionSnapshot: { ...(templateLink(WORKSHOP) as any).templateDefinitionSnapshot, eventPolicy: { zoom: { enabled: true, url: 'https://us06web.zoom.us/j/11122233344?pwd=x' } } },
+  });
+  const saved = await set(card, { mode: 'auto' });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(JSON.parse(saved.body).livestream.config.eventZoomMeetingId, '11122233344');
+  const stored = (await getCardConsistent(db, card.id))!;
+  assert.equal((desiredLivestream(stored) as any).body.zoom_meeting_id, '11122233344');
 });
 
 test('the opt-in is stored on the Card with its version; conflicts and bad input are refused', async () => {
