@@ -7,6 +7,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { handleCardBannerRoutes } from './routes/cardBanners';
 import { handleCardPublicEventRoutes } from './routes/cardPublicEvent';
+import { handleCardLivestreamRoutes } from './routes/cardLivestream';
 import { handleCardRoutes, resolveCardRoutePath } from './routes/cards';
 import { handleTemplateRoutes } from './routes/templates';
 import { handleRecurringRoutes } from './routes/recurring';
@@ -541,6 +542,8 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
       if (bannerResult) return bannerResult;
       const publicEventResult = await handleCardPublicEventRoutes(cardEvent, client);
       if (publicEventResult) return publicEventResult;
+      const livestreamResult = await handleCardLivestreamRoutes(cardEvent, client);
+      if (livestreamResult) return livestreamResult;
       const result = await handleCardRoutes(cardPath.path, method, cardEvent.body || null, cardEvent, client);
       if (result) return result;
     }

@@ -1,5 +1,6 @@
 import { processSitePublish, resumeSitePublish } from './sitePublish/worker';
 import { siteDispatchCardId } from './sitePublish/trigger';
+import { livestreamDispatchCardId, resumeLivestreamSync, syncCardLivestream } from './livestream/sync';
 import { processGuestIntake, resumeGuestIntakes, pollGuestIntakeAcceptances } from './events/guestIntakeWorker';
 import { renderBannerJob } from './banners/service';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
@@ -445,7 +446,10 @@ async function handleInvocation(
     }
     if (detail?.dataopsAction === 'site-publish-resume') {
       const result = await resumeSitePublish(client!, { deadline: invocationDeadline(context) });
-      return { statusCode: 200, headers: {}, body: JSON.stringify(result) };
+      // The livestream opt-in rides the same backstop; its failure never affects the listing sync above.
+      const livestream = await resumeLivestreamSync(client!, { deadline: invocationDeadline(context) })
+        .catch((error) => { console.error('livestream backstop failed', { error: (error as Error)?.name }); return null; });
+      return { statusCode: 200, headers: {}, body: JSON.stringify({ ...result, livestream }) };
     }
     if (detail?.dataopsAction === 'guest-event-acceptance-poll') {
       const result = await pollGuestIntakeAcceptances(client!);
@@ -500,6 +504,12 @@ async function handler(
       if (siteCardId) {
         try { await processSitePublish(db, siteCardId, { deadline: invocationDeadline(context) }); }
         catch (error) { console.error('site publish dispatch failed', { cardId: siteCardId, error: (error as Error)?.name }); }
+      }
+      // A change to the livestream opt-in, the Zoom link, the event release or the Card's closing sends the opt-in.
+      const livestreamCardId = livestreamDispatchCardId(raw as Parameters<typeof livestreamDispatchCardId>[0]);
+      if (livestreamCardId) {
+        try { await syncCardLivestream(db, livestreamCardId); }
+        catch (error) { console.error('livestream dispatch failed', { cardId: livestreamCardId, error: (error as Error)?.name }); }
       }
       const record = raw as unknown as { eventName: string; dynamodb?: { NewImage?: { guestIntake?: { M?: { jobId?: { S?: string }; status?: { S?: string } } } } } };
       const intake = record.dynamodb?.NewImage?.guestIntake?.M;

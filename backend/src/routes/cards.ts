@@ -813,7 +813,7 @@ async function handleSingle(
     const systemOwnedFields = [
       'status', 'taskCount', 'openTaskCount', 'completedAt', 'completedBy',
       'activeStageBeforeCompletion', 'auditEventRefs', 'selectedOptionalGroups',
-      'counts', 'linkedFrom', 'excludedTemplateTasks', 'publicSite',
+      'counts', 'linkedFrom', 'excludedTemplateTasks', 'publicSite', 'livestream',
     ];
     const suppliedSystemField = systemOwnedFields.find((field) => Object.hasOwn(body, field));
     if (suppliedSystemField) {

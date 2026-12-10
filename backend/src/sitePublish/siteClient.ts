@@ -7,10 +7,12 @@
  * response body, URL with a query, or the token. The credential is the
  * website-scoped Orin token held in the encrypted DataOps team store.
  */
-import { createSecretReader } from '../secrets/reader';
+import { createSecretReader, SecretNotFoundError } from '../secrets/reader';
 
 export const SITE_ORIGIN = 'https://datatalks.club';
 export const SITE_CREDENTIAL_SECRET = 'website-production.orin-dtc-token';
+/** A separate website token scoped to events.livestream.read/write only; the publish token is never widened for it. */
+export const SITE_LIVESTREAM_CREDENTIAL_SECRET = 'website-production.orin-dtc-livestream-token';
 const API = '/api/v1/admin';
 const RESPONSE_LIMIT = 1024 * 1024;
 const PORTRAIT_LIMIT = 4 * 1024 * 1024;
@@ -48,18 +50,24 @@ export interface SiteEvent {
 
 export interface SiteTransport {
   fetch: typeof fetch;
-  credential: () => Promise<string>;
+  /** The bearer token held in the named team-store secret. */
+  credential: (secret: string) => Promise<string>;
 }
 
-async function readCredential(): Promise<string> {
+async function readCredential(secret: string): Promise<string> {
   const read = createSecretReader({
     tableName: process.env.DATAOPS_SECRETS_TABLE || '',
     keyId: process.env.DATAOPS_SECRETS_KMS_KEY || '',
     region: process.env.AWS_REGION || '',
   });
   let fields: Record<string, string>;
-  try { fields = await read(SITE_CREDENTIAL_SECRET); }
-  catch { throw new SiteError('credential-unavailable', 'The website credential could not be read from the DataOps team store.', true); }
+  try { fields = await read(secret); }
+  catch (error) {
+    if (error instanceof SecretNotFoundError && secret !== SITE_CREDENTIAL_SECRET) {
+      throw new SiteError('credential-not-configured', 'The website connection for this feature is not configured yet.', false);
+    }
+    throw new SiteError('credential-unavailable', 'The website credential could not be read from the DataOps team store.', true);
+  }
   if (String(fields.url || '').replace(/\/+$/, '') !== SITE_ORIGIN) {
     throw new SiteError('credential-origin', 'The stored website credential is not for https://datatalks.club.', false);
   }
@@ -84,10 +92,10 @@ export async function withSiteBatch<T>(run: () => Promise<T>): Promise<T> {
   try { return await run(); }
   finally { if (--batchDepth === 0) batchCredential = undefined; }
 }
-function credential(): Promise<string> {
-  if (!batchDepth) return transport.credential();
+function credential(secret: string): Promise<string> {
+  if (!batchDepth || secret !== SITE_CREDENTIAL_SECRET) return transport.credential(secret);
   if (!batchCredential) {
-    const pending = transport.credential();
+    const pending = transport.credential(secret);
     batchCredential = pending;
     pending.catch(() => { if (batchCredential === pending) batchCredential = undefined; });
   }
@@ -112,11 +120,11 @@ function failureForStatus(status: number): SiteError {
   return new SiteError('site-unavailable', 'The website is temporarily unavailable; retrying shortly.', true, status);
 }
 
-async function request(method: string, path: string, options: { query?: Record<string, string>; body?: unknown; headers?: Record<string, string> } = {}): Promise<Record<string, any>> {
+export async function request(method: string, path: string, options: { query?: Record<string, string>; body?: unknown; headers?: Record<string, string>; secret?: string } = {}): Promise<Record<string, any>> {
   const url = new URL(`${SITE_ORIGIN}${API}${path}`);
   for (const [key, value] of Object.entries(options.query || {})) url.searchParams.set(key, value);
   if (url.origin !== SITE_ORIGIN) throw new SiteError('site-origin', 'Refusing a request outside datatalks.club.', false);
-  const token = await credential();
+  const token = await credential(options.secret ?? SITE_CREDENTIAL_SECRET);
   let response: Response;
   try {
     response = await transport.fetch(url.toString(), {

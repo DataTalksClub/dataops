@@ -2,6 +2,14 @@ import { DynamoDBClient, GetItemCommand } from '@aws-sdk/client-dynamodb';
 import { DecryptCommand, KMSClient } from '@aws-sdk/client-kms';
 import { decodeFields } from './cipher';
 
+/** The named secret has no stored row: it was never provisioned (or was deleted). */
+export class SecretNotFoundError extends Error {
+  constructor(readonly secretName: string) {
+    super(`Secret '${secretName}' does not exist or has no ciphertext`);
+    this.name = 'SecretNotFoundError';
+  }
+}
+
 /** Read an imported SecretString verbatim using this Lambda's workload identity. */
 export async function readRuntimeSecret(name: string): Promise<string> {
   const read = createSecretReader({
@@ -37,7 +45,7 @@ export function createSecretReader(options: {
       ExpressionAttributeNames: { '#data': 'data' },
     }));
     const ciphertext = result.Item?.data?.S;
-    if (!ciphertext) throw new Error(`Secret '${name}' does not exist or has no ciphertext`);
+    if (!ciphertext) throw new SecretNotFoundError(name);
     const decrypted = await kms.send(new DecryptCommand({
       KeyId: options.keyId,
       CiphertextBlob: Buffer.from(ciphertext, 'base64'),

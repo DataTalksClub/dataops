@@ -438,7 +438,23 @@ export interface CardTemplateTaskExclusion {
   reason: string;
 }
 
+/**
+ * The Card's livestream opt-in, the business input DataOps sends to the
+ * website. The website owns the livestream state machine and schedule;
+ * DataOps only stores what the operator chose and reads the state back.
+ */
+export interface CardLivestream {
+  mode: 'off' | 'auto' | 'manual';
+  privacy: 'public' | 'unlisted';
+  /** Operator override of the Zoom meeting; absent means the meeting of the event's own Zoom link. */
+  zoomMeetingId?: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
 export interface Card {
+  /** Livestream opt-in; see CardLivestream. */
+  livestream?: CardLivestream;
   titleReview?: import('./events/titleQuality').TitleReview;
   /**
    * The public DataTalks.Club listing text. Separate from the internal
