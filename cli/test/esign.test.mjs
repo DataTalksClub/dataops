@@ -53,3 +53,48 @@ test("esign resend refuses without --send; status joins the audit trail", async 
   assert.equal(result.status, "signed");
   assert.equal(result.audit.length, 1);
 });
+
+test("esign request dry-run and status display tuition-agreement record kind and attachment", async () => {
+  lines.length = 0;
+  const calls = fakePortal({
+    "POST /api/sponsor-crm/contracts/esign": ({ body }) => ({
+      dryRun: true,
+      status: "not-created",
+      document: {
+        title: "Tuition Agreement",
+        pages: 2,
+        sizeBytes: 13,
+        sha256: "deadbeef",
+        alreadySignedBy: ["Alexey Grigorev (DataTalks.Club)"],
+        signer: body.signer,
+        recordId: body.recordId,
+        recordKind: "tuition-agreement",
+      },
+    }),
+  });
+  const dry = await esign.request({ _: [pdfPath], signer: "dev@example.test", record: "tuition-1" }, io);
+  assert.equal(dry.dryRun, true);
+  assert.equal(calls[0].body.send, false);
+  assert.equal(calls[0].body.recordId, "tuition-1");
+  assert.ok(lines.some((line) => line.includes("tuition-agreement tuition-1")));
+
+  lines.length = 0;
+  fakePortal({
+    "GET /api/sponsor-crm/contracts/e2": {
+      id: "e2",
+      status: "signed",
+      recordId: "tuition-1",
+      recordKind: "tuition-agreement",
+      recordAttachmentId: "esign-e2",
+      document: { title: "Tuition Agreement" },
+      signers: [{ name: "Student", email: "dev@example.test", signedAt: "2026-12-10T10:00:00Z" }],
+      signedPdf: { sha256: "abc123" },
+    },
+    "GET /api/sponsor-crm/contracts/e2/audit": { items: [{ createdAt: "2026-12-10T10:00:00Z", action: "completed" }] },
+  });
+  const status = await esign.status({ _: ["e2"] }, io);
+  assert.equal(status.recordKind, "tuition-agreement");
+  assert.equal(status.recordAttachmentId, "esign-e2");
+  assert.ok(lines.some((line) => line.includes("tuition-agreement tuition-1")));
+  assert.ok(lines.some((line) => line.includes("esign-e2")));
+});

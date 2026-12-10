@@ -3,6 +3,7 @@ import type { LambdaEvent, LambdaResponse } from '../types';
 import { berlinDate } from '../sponsorFinance/core';
 import { realDate } from '../sponsorCrm/model';
 import { getCrmRecord } from '../db/sponsorCrm';
+import { addTuitionEvidence, getTuitionAgreement } from '../db/tuition';
 import {
   appendContractAudit,
   checkContractRateLimit,
@@ -390,7 +391,11 @@ async function handleEsignRequest(body: Record<string, unknown>, event: LambdaEv
       const found = await getCrmRecord(client, kind, recordId);
       if (found && !found.archivedAt) { recordKind = kind; break; }
     }
-    if (!recordKind) return json(422, { error: 'recordId is not a CRM deal, organization or contact', code: 'record_not_found' });
+    if (!recordKind) {
+      const agreement = await getTuitionAgreement(client, recordId);
+      if (agreement) recordKind = 'tuition-agreement';
+    }
+    if (!recordKind) return json(422, { error: 'recordId is not a CRM deal, organization, contact or tuition agreement', code: 'record_not_found' });
   }
   const expiresDays = Number(body.expiresDays || DEFAULT_TOKEN_TTL_DAYS);
   if (!Number.isInteger(expiresDays) || expiresDays < 1 || expiresDays > 60) return json(400, { error: 'expiresDays must be a whole number from 1 to 60' });
@@ -401,7 +406,7 @@ async function handleEsignRequest(body: Record<string, unknown>, event: LambdaEv
   }
   const staffActor = actor(event) || 'test-staff';
   const created = await createContract(client, {
-    kind: 'document', status: 'draft', ...(recordId ? { recordId } : {}),
+    kind: 'document', status: 'draft', ...(recordId ? { recordId, recordKind } : {}),
     document: { title, filename, sha256, sizeBytes: pdfBytes.length, alreadySignedBy },
     signers: [{ role: 'external', name: signerName, email: signerEmail, order: 0 }],
   }, staffActor);
@@ -571,7 +576,9 @@ async function handleSigningRequest(
   const stored = await saveFile(contractId, 'contract-signed.pdf', Buffer.from(bytes), 'application/pdf');
   const signedPdf = { storageProvider: stored.storageProvider, storagePath: stored.storagePath, storageUri: stored.storageUri, sha256: sha256Hex(bytes) };
   await appendContractAudit(client, contractId, finalSignAudit);
-  const recordAttachmentId = contract.document && contract.recordId ? await attachSignedPdfToDeal(client, contract, Buffer.from(bytes), signedPdf.sha256) : undefined;
+  const recordAttachmentId = contract.document && contract.recordId
+    ? await attachSignedPdfToRecord(client, contract, Buffer.from(bytes), signedPdf.sha256, nextSigners, auditEvents, now)
+    : undefined;
   const updated = await updateContract(
     client,
     contract,
@@ -581,9 +588,72 @@ async function handleSigningRequest(
   return json(200, { contract: publicContract(updated), sha256: signedPdf.sha256 });
 }
 
-/** Files the signed PDF on the CRM deal the esign request was made for.
- * Best effort: the signature is already recorded, so a failure here is
- * written to the audit trail instead of failing the signer's request. */
+/** Files the signed PDF on the CRM deal or tuition agreement the esign request
+ * was made for. Best effort: the signature is already recorded, so a failure
+ * here is written to the audit trail instead of failing the signer's request. */
+async function attachSignedPdfToRecord(
+  client: DynamoDBDocumentClient,
+  contract: Record<string, any>,
+  bytes: Buffer,
+  sha256: string,
+  signers: ContractSigner[],
+  auditEvents: AuditEvent[],
+  signedAt: string,
+): Promise<string | undefined> {
+  if (contract.recordKind === 'tuition-agreement') {
+    return await attachSignedPdfToTuition(client, contract, bytes, sha256, signers, auditEvents, signedAt);
+  }
+  return await attachSignedPdfToDeal(client, contract, bytes, sha256);
+}
+
+async function attachSignedPdfToTuition(
+  client: DynamoDBDocumentClient,
+  contract: Record<string, any>,
+  bytes: Buffer,
+  sha256: string,
+  signers: ContractSigner[],
+  auditEvents: AuditEvent[],
+  signedAt: string,
+): Promise<string | undefined> {
+  const agreement = await getTuitionAgreement(client, String(contract.recordId));
+  if (!agreement) return undefined;
+  const filename = String(contract.document.filename).replace(/\.pdf$/i, '') + '-signed.pdf';
+  const evidenceId = 'esign-' + contract.id;
+  try {
+    await addTuitionEvidence(client, agreement.id, {
+      id: evidenceId,
+      sourceKind: 'ESIGN_SIGNED_PDF',
+      contractId: contract.id,
+      title: String(contract.document.title || filename),
+      filename,
+      contentType: 'application/pdf',
+      sizeBytes: bytes.length,
+      sha256,
+      checksum: 'sha256:' + sha256,
+      alreadySignedBy: contract.document.alreadySignedBy || [],
+      signers: signers.map((signer) => ({
+        role: signer.role,
+        name: signer.name,
+        email: signer.email,
+        ...(signer.signedAt ? { signedAt: signer.signedAt } : {}),
+      })),
+      auditTrail: auditEvents,
+      pdfPath: '/api/sponsor-crm/contracts/' + encodeURIComponent(contract.id) + '/pdf',
+      signedAt,
+      createdAt: signedAt,
+      note: 'Signed via esign request ' + contract.id + ' (sha256 ' + sha256 + ')',
+    });
+    return evidenceId;
+  } catch (error) {
+    await appendContractAudit(client, contract.id, {
+      actorId: 'system',
+      action: 'attach-failed',
+      detail: 'Signed PDF could not be attached to tuition agreement ' + agreement.id + ': ' + String((error as Error).message || error).slice(0, 200),
+    });
+    return undefined;
+  }
+}
+
 async function attachSignedPdfToDeal(client: DynamoDBDocumentClient, contract: Record<string, any>, bytes: Buffer, sha256: string): Promise<string | undefined> {
   const deal = await getCrmRecord(client, 'deal', String(contract.recordId));
   if (!deal) return undefined;

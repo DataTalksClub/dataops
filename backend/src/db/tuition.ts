@@ -36,3 +36,35 @@ export async function tuitionEvidence(client: DynamoDBDocumentClient, id: string
     ConsistentRead: true, ...(ExclusiveStartKey ? { ExclusiveStartKey } : {}),
   }));
 }
+
+export type TuitionEsignEvidence = {
+  id: string;
+  sourceKind: 'ESIGN_SIGNED_PDF';
+  contractId: string;
+  title: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+  checksum: string;
+  alreadySignedBy: string[];
+  signers: Array<{ role: string; name: string; email: string; signedAt?: string }>;
+  auditTrail: Array<{ action: string; at: string; role?: string; detail?: string; ip?: string; userAgent?: string }>;
+  pdfPath: string;
+  signedAt: string;
+  createdAt: string;
+  note: string;
+};
+
+export async function addTuitionEvidence(
+  client: DynamoDBDocumentClient,
+  agreementId: string,
+  entry: TuitionEsignEvidence,
+): Promise<TuitionEsignEvidence> {
+  await client.send(new PutCommand({
+    TableName: TABLE_BOOKKEEPING,
+    Item: { PK: `TUITION#${agreementId}`, SK: `ESIGN#${entry.contractId}`, ...entry },
+    ConditionExpression: 'attribute_not_exists(PK) AND attribute_not_exists(SK)',
+  }));
+  return entry;
+}

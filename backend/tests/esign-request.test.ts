@@ -118,4 +118,93 @@ describe('esign request', () => {
     assert.equal(attachments[0].checksum, 'sha256:' + status.signedPdf.sha256);
     assert.equal(sentMail.length, 1);
   });
+
+  it('accepts a tuition-agreement record in dry-run and attaches the signed PDF + audit trail + SHA-256 to TUITION#<id> evidence on completion', async () => {
+    const mailCountBefore = sentMail.length;
+    const tuitionCreated = await invoke('POST', '/api/tuition', {
+      studentName: 'Synthetic Tuition Student',
+      title: 'Product Shipping with AI Cohort 1',
+      trigger: 'Installment schedule per signed agreement',
+      status: 'conditional',
+      amount: '1200',
+      currency: 'EUR',
+    });
+    assert.equal(tuitionCreated.statusCode, 201, tuitionCreated.body);
+    const agreement = data(tuitionCreated);
+    const pdf = await samplePdf();
+
+    const dryRun = await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+      filename: 'tuition-agreement.pdf',
+      pdfBase64: pdf.toString('base64'),
+      title: 'Student Tuition Agreement',
+      signer: { email: TEST_SIGNER, name: 'Synthetic Tuition Student' },
+      recordId: agreement.id,
+    });
+    assert.equal(dryRun.statusCode, 200, dryRun.body);
+    const dryBody = data(dryRun);
+    assert.equal(dryBody.dryRun, true);
+    assert.equal(dryBody.document.recordId, agreement.id);
+    assert.equal(dryBody.document.recordKind, 'tuition-agreement');
+    assert.equal(sentMail.length, mailCountBefore, 'dry run must not send email');
+
+    const created = await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+      filename: 'tuition-agreement.pdf',
+      pdfBase64: pdf.toString('base64'),
+      title: 'Student Tuition Agreement',
+      signer: { email: TEST_SIGNER, name: 'Synthetic Tuition Student' },
+      recordId: agreement.id,
+      send: true,
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    const request = data(created);
+    assert.equal(request.status, 'sent');
+    assert.equal(request.contract.recordId, agreement.id);
+    assert.equal(request.contract.recordKind, 'tuition-agreement');
+    assert.equal(sentMail.length, mailCountBefore + 1);
+    assert.ok(request.link.includes('/contracts/' + request.id + '?token='));
+
+    const token = new URL(request.link).searchParams.get('token');
+    process.env.SKIP_AUTH = 'false';
+    try {
+      const view = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?token=' + token);
+      assert.equal(view.statusCode, 200, view.body);
+      assert.equal(data(view).contract.status, 'viewed');
+      const signed = await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/sign', { token });
+      assert.equal(signed.statusCode, 200, signed.body);
+      assert.equal(data(signed).contract.status, 'signed');
+    } finally {
+      process.env.SKIP_AUTH = 'true';
+    }
+
+    const status = data(await invoke('GET', '/api/sponsor-crm/contracts/' + request.id));
+    assert.equal(status.status, 'signed');
+    assert.equal(status.recordId, agreement.id);
+    assert.equal(status.recordKind, 'tuition-agreement');
+    assert.equal(status.recordAttachmentId, 'esign-' + request.id);
+    assert.ok(status.signedPdf.sha256);
+
+    const verify = data(await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/verify'));
+    assert.equal(verify.intact, true);
+
+    const tuitionAfter = data(await invoke('GET', '/api/tuition/' + agreement.id));
+    assert.equal(tuitionAfter.evidence.length, 1);
+    const evidence = tuitionAfter.evidence[0];
+    assert.equal(evidence.id, 'esign-' + request.id);
+    assert.equal(evidence.sourceKind, 'ESIGN_SIGNED_PDF');
+    assert.equal(evidence.contractId, request.id);
+    assert.equal(evidence.filename, 'tuition-agreement-signed.pdf');
+    assert.equal(evidence.sha256, status.signedPdf.sha256);
+    assert.equal(evidence.checksum, 'sha256:' + status.signedPdf.sha256);
+    assert.equal(evidence.pdfPath, '/api/sponsor-crm/contracts/' + request.id + '/pdf');
+    assert.equal(evidence.signers.length, 1);
+    assert.equal(evidence.signers[0].email, TEST_SIGNER);
+    assert.ok(evidence.signers[0].signedAt);
+    for (const action of ['created', 'sent', 'viewed', 'signed', 'completed']) {
+      assert.ok(evidence.auditTrail.some((event: any) => event.action === action), 'audit trail has ' + action);
+    }
+
+    const signedResponse = await invoke('GET', evidence.pdfPath);
+    assert.equal(signedResponse.statusCode, 200);
+    assert.equal(sha256Hex(Buffer.from(signedResponse.body, 'base64')), evidence.sha256);
+  });
 });

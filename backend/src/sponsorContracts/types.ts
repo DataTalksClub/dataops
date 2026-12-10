@@ -71,8 +71,9 @@ export interface ContractRecord {
   organizationId?: string;
   kind?: 'document';
   document?: EsignDocument;
-  /** CRM record the esign request was filed against (--record). */
+  /** CRM record or tuition agreement the esign request was filed against (--record). */
   recordId?: string;
+  recordKind?: string;
   recordAttachmentId?: string;
   status: ContractStatus;
   terms?: ContractTerms;

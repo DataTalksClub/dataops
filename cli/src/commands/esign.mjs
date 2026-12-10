@@ -9,7 +9,7 @@ export const summary = "E-sign a PDF: send an already-signed PDF to one external
 export const help = `dataops esign - electronic signature for one PDF and one external signer
 
 Usage
-  dataops esign request <pdf> --signer EMAIL [--name NAME] [--title TEXT] [--record CRM-ID]
+  dataops esign request <pdf> --signer EMAIL [--name NAME] [--title TEXT] [--record RECORD-ID]
                               [--signed-by "Alexey Grigorev (DataTalks.Club)"] [--expires-days N] [--send]
       The PDF is expected to be signed by DataTalks.Club already (inside the PDF);
       the external signer adds a Simple Electronic Signature (eIDAS) on a
@@ -17,8 +17,10 @@ Usage
       shows what would happen; nothing is created and no email goes out.
       --send creates the signing request, emails the signer their unique link
       from orin@datatalks.club and prints the link and status.
-      --record files the signed PDF on that CRM record (deal id: attached to
-      the deal; organization or contact id: linked on the signing request).
+      --record files the signed PDF on that CRM record or tuition agreement
+      (deal id: attached to the deal; tuition agreement id: attached as signed
+      PDF evidence on the tuition record; organization or contact id: linked
+      on the signing request).
   dataops esign status <id>
       Status, signer progress, signed PDF hash, attachment and audit trail.
   dataops esign resend <id> --send [--expires-days N]
@@ -49,7 +51,7 @@ function printStatus(io, result, audit) {
     ["id", result.id],
     ["status", result.status],
     ["document", result.document?.title],
-    ["record", result.recordId],
+    ["record", result.recordId ? (result.recordKind ? result.recordKind + " " + result.recordId : result.recordId) : undefined],
     ["signer", signer.email ? signer.name + " <" + signer.email + ">" : undefined],
     ["email", signer.emailDeliveryState ? signer.emailDeliveryState + (signer.emailSentAt ? " " + signer.emailSentAt : "") + (signer.emailReason ? " (" + signer.emailReason + ")" : "") : undefined],
     ["viewed", signer.viewedAt],
@@ -72,7 +74,7 @@ function printStatus(io, result, audit) {
 
 export async function request(args, io) {
   const send = takeSend(args);
-  const file = positional(args, 0, "dataops esign request <pdf> --signer EMAIL [--record CRM-ID] [--send]");
+  const file = positional(args, 0, "dataops esign request <pdf> --signer EMAIL [--record RECORD-ID] [--send]");
   const signer = required(args, "signer", "signer");
   const bytes = await readFile(file).catch((error) => { throw new UsageError("Cannot read " + file + ": " + error.message); });
   const days = optionalString(args, "expiresDays");
