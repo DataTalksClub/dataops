@@ -6,6 +6,7 @@ import { TABLE_CARDS, TABLE_TEMPLATES } from '../src/db/tableNames';
 import { invokeHistoricalHoldFixture as handler } from './helpers/historical-card-hold';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
+import { getCardConsistent } from '../src/db/cards';
 import { getCalendarHold, putCalendarHold } from '../src/db/calendarHolds';
 import { saveCalendarOverlaySettings } from '../src/db/calendar';
 import { setCalendarHoldGoogleDepsForTests } from '../src/routes/calendarHolds';
@@ -135,6 +136,56 @@ describe('calendar invite SOP contract', () => {
     const organizer = [...google.events.get(HOLD_ORGANIZER)!.values()][0];
     assert.match(organizer.description, /Workshop document:/);
     assert.equal(Date.parse(organizer.end.dateTime) - Date.parse(organizer.start.dateTime), 95 * 60000);
+  });
+
+  it('confirm recovers a personal copy Google cancelled since the proposal, on the same organizer event', async () => {
+    const personal = DEFAULT_HOLD_GOOGLE_CALENDARS[0];
+    const google = holdGoogleProvider();
+    setCalendarHoldGoogleDepsForTests({ credential: 'test-machine', fetchImpl: google.fetchImpl });
+    const { hold } = await invoke('POST', '/api/calendar-holds', {
+      ...input, title: 'Guest at DataTalks.Club Workshop', duration: 90, cardId: 'cancelled-copy',
+    });
+    assert.equal(hold.googleSync.state, 'synced', hold.googleSync.reason);
+    const organizerId = hold.googleEventIds[HOLD_ORGANIZER];
+    const cancelledId = hold.googleEventIds[personal];
+    // Google cancels the personal copy, and the Card's link to it is marked stale.
+    google.events.get(personal)!.set(cancelledId, { id: cancelledId, status: 'cancelled' });
+    await client.send(new PutCommand({ TableName: TABLE_CARDS, Item: {
+      PK: 'CARD#cancelled-copy', SK: 'CARD#cancelled-copy', id: 'cancelled-copy',
+      ...templateLink(), version: 1, status: 'active', stage: 'preparation', taskCount: 0, openTaskCount: 0,
+      calendarInvites: [
+        { calendar: HOLD_ORGANIZER, eventId: organizerId, url: 'https://calendar.example/organizer' },
+        { calendar: personal, eventId: cancelledId, url: 'https://calendar.example/copy', staleAt: '2026-11-04T00:00:00.000Z' },
+      ],
+    } }));
+    google.calls.length = 0;
+
+    const confirmed = await invoke('POST', `/api/calendar-holds/${hold.id}/confirm`);
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed));
+    assert.equal(confirmed.hold.googleSync.state, 'synced', confirmed.hold.googleSync.reason);
+    assert.equal(confirmed.hold.googleEventIds[HOLD_ORGANIZER], organizerId, 'the same organizer event');
+    assert.notEqual(confirmed.hold.googleEventIds[personal], cancelledId);
+    // One invitation, from the organizer; the dropped stub and the re-import are silent.
+    const invitations = google.calls.filter((c) => c.method === 'PATCH' && c.url.searchParams.get('sendUpdates') === 'all');
+    assert.equal(invitations.length, 1);
+    assert.ok(decodeURIComponent(invitations[0].url.pathname).includes(HOLD_ORGANIZER));
+    assert.ok(google.calls.filter((c) => c.method === 'DELETE').every((c) => c.url.searchParams.get('sendUpdates') === 'none'));
+    const organizer = google.events.get(HOLD_ORGANIZER)!.get(organizerId)!;
+    assert.equal(google.events.get(personal)!.size, 1, 'one live copy, no duplicate');
+    const copy = [...google.events.get(personal)!.values()][0];
+    assert.deepEqual([copy.iCalUID, copy.summary, copy.start, copy.end, copy.location],
+      [organizer.iCalUID, organizer.summary, organizer.start, organizer.end, organizer.location]);
+
+    // The Card links the restored copy and keeps no stale row.
+    const card = (await getCardConsistent(client, 'cancelled-copy'))!;
+    assert.deepEqual(card.calendarInvites!.map(invite => [invite.calendar, invite.eventId, Boolean(invite.staleAt)]).sort(),
+      [[HOLD_ORGANIZER, organizerId, false], [personal, confirmed.hold.googleEventIds[personal], false]].sort());
+    assert.equal(card.eventTime?.sync, 'synced');
+
+    const callCount = google.calls.length;
+    const repeated = await invoke('POST', `/api/calendar-holds/${hold.id}/confirm`);
+    assert.equal(repeated.status, 200, JSON.stringify(repeated));
+    assert.equal(google.calls.length, callCount, 'a repeated confirm invites nobody again');
   });
 
   it('uses the team store and the stored connection when propose was deferred', async () => {

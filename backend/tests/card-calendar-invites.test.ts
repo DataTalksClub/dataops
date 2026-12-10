@@ -13,6 +13,8 @@ import { createPodcastEpisode } from '../src/db/podcastEpisodes';
 import { EMPTY_TEMPLATE_ID, putEmptyTemplate } from './helpers/cardTemplate';
 import { setCalendarHoldGoogleDepsForTests } from '../src/routes/calendarHolds';
 import { DEFAULT_HOLD_GOOGLE_CALENDARS, PUBLIC_DTC_EVENTS_CALENDAR, setDapierBrokerClientsForTests } from '../src/calendar/dapierBroker';
+import { HOLD_ORGANIZER } from '../src/calendar/holdGoogleSync';
+import { withoutSupersededInvites } from '../src/calendar/cardInvite';
 import { getCardConsistent, updateCard } from '../src/db/cards';
 import { saveCalendarOverlaySettings } from '../src/db/calendar';
 import { holdGoogleProvider } from './helpers/hold-google';
@@ -600,5 +602,48 @@ describe('Card calendar invites (unlink + stale check + invite-task done-gate + 
         setCalendarHoldGoogleDepsForTests({});
       }
     });
+  });
+});
+
+describe('Card invite links after a copy was restored', () => {
+  /** A synthetic personal calendar holding a copy of the invitation. */
+  const COPY = 'personal-copy@example.invalid';
+  const organizerLink = { calendar: HOLD_ORGANIZER, eventId: 'shared-id', url: 'https://calendar.example/organizer' };
+  const copyLink = { calendar: COPY, eventId: 'shared-id', url: 'https://calendar.example/copy' };
+  const staleCopyLink = { ...copyLink, staleAt: '2027-01-01T00:00:00.000Z' };
+  // The listing's own entries are not the invitation's, even on the same calendar.
+  const listingLink = { calendar: COPY, eventId: 'listing-id', url: 'https://calendar.example/listing' };
+  const otherLink = { calendar: 'other@example.invalid', eventId: 'shared-id', staleAt: '2027-01-01T00:00:00.000Z' };
+  const adoptedLink = { ...copyLink, eventId: 'adopted-id', url: 'https://calendar.example/adopted' };
+  const card = {
+    eventTime: {
+      startIso: '2027-04-05T15:00:00.000Z', endIso: '2027-04-05T16:00:00.000Z', timeZone: 'Europe/Berlin', durationMinutes: 60,
+      eventKey: 'hold_synthetic', googleEventIds: { [COPY]: 'listing-id' },
+      sync: 'synced' as const, syncStartedAt: '2027-01-01T00:00:00.000Z',
+      listing: { eventKey: 'card:synthetic', googleEventIds: { [COPY]: 'listing-id' } },
+    },
+  };
+  const restored = { [COPY]: 'fresh-id', [HOLD_ORGANIZER]: 'shared-id' };
+
+  it('drop the link the sync replaced, whether or not it was marked stale', () => {
+    for (const link of [copyLink, staleCopyLink]) {
+      assert.deepStrictEqual(withoutSupersededInvites({ ...card, calendarInvites: [organizerLink, link] }, { [COPY]: 'shared-id' }, restored),
+        [organizerLink]);
+    }
+  });
+
+  it('drop a stale link on a calendar the invitation now records, and keep every other link', () => {
+    assert.deepStrictEqual(
+      withoutSupersededInvites({ ...card, calendarInvites: [organizerLink, staleCopyLink, listingLink, otherLink, adoptedLink] },
+        { [COPY]: 'earlier-id' }, restored),
+      [organizerLink, listingLink, otherLink, adoptedLink],
+    );
+  });
+
+  it('change nothing when no link is superseded', () => {
+    const links = [organizerLink, copyLink, listingLink, otherLink, adoptedLink];
+    assert.deepStrictEqual(withoutSupersededInvites({ ...card, calendarInvites: links },
+      { [COPY]: 'shared-id' }, { [COPY]: 'shared-id', [HOLD_ORGANIZER]: 'shared-id' }), links);
+    assert.deepStrictEqual(withoutSupersededInvites({ ...card, calendarInvites: links }, {}, {}), links);
   });
 });

@@ -162,8 +162,12 @@ function buildTemplatePolicy(kind: 'podcast' | 'webinar' | 'workshop'): EventPol
   };
 }
 
-/** In-memory Google Calendar mock tracking organizer + both target calendars. */
-function createMockGoogleCalendar() {
+/**
+ * In-memory Google Calendar mock tracking organizer + both target calendars.
+ * `googleDerivedIds` mirrors Google naming an imported event after the local
+ * part of an "@google.com" iCalUID, so a re-import lands on the id it had.
+ */
+function createMockGoogleCalendar({ googleDerivedIds = false }: { googleDerivedIds?: boolean } = {}) {
   const calendars = new Map<string, Map<string, any>>();
   const ensureCal = (calId: string) => {
     if (!calendars.has(calId)) calendars.set(calId, new Map());
@@ -209,7 +213,9 @@ function createMockGoogleCalendar() {
 
     // POST /import
     if (method === 'POST' && secondSeg === 'import') {
-      const id = `gev_${calendarId.split('@')[0]}_${seq++}`;
+      const id = googleDerivedIds && body.iCalUID.endsWith('@google.com')
+        ? body.iCalUID.slice(0, -'@google.com'.length)
+        : `gev_${calendarId.split('@')[0]}_${seq++}`;
       const record = {
         id,
         status: 'confirmed',
@@ -849,4 +855,99 @@ describe('Unified Event Lifecycle Service & API (AC3, AC4, AC5, AC7, AC8, AC9)',
     const guestAttendee = orgEv.attendees.find((a: any) => a.email === 'guest@example.invalid');
     assert.equal(guestAttendee?.responseStatus, 'tentative');
   });
+
+  for (const googleDerivedIds of [false, true]) {
+    it(`retry of an approved invitation whose stored personal copy Google cancelled restores the copy, relinks the Card and closes the invite Task (re-imported under ${googleDerivedIds ? 'the same id' : 'a fresh id'})`, async () => {
+      sentEmails = [];
+      googleMock = createMockGoogleCalendar({ googleDerivedIds });
+      const personal = DEFAULT_HOLD_GOOGLE_CALENDARS[0];
+      // One Google error defers the approve after its personal copy was written.
+      let failOrganizerPatch = false;
+      const flaky = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (failOrganizerPatch && (init?.method || 'GET').toUpperCase() === 'PATCH'
+          && String(input).includes(`${encodeURIComponent(HOLD_ORGANIZER)}/events/`)) {
+          failOrganizerPatch = false;
+          return new Response(JSON.stringify({ error: { message: 'Backend error' } }), { status: 503 });
+        }
+        return googleMock.fetchImpl(input, init);
+      }) as typeof fetch;
+      setCalendarHoldGoogleDepsForTests({ credential: 'test-machine', connectionId: 'orin-calendar', fetchImpl: flaky });
+      const card = await createCard(client, {
+        ...templateLink({ id: podcastTemplateId, version: 1 } as any),
+        title: 'Synthetic cancelled copy', anchorDate: '2027-04-05', people: ['Synthetic Guest'],
+        guestEmails: ['synthetic-guest@example.invalid'],
+      });
+      const inviteTask = await createTask(client, {
+        description: 'Create a calendar invite for guest speaker', date: '2027-04-05', status: 'todo',
+        cardId: card.id, requiresCalendarInvite: true,
+      });
+      const proposed = parse(await invoke('POST', `/api/events/${card.id}/propose`, { date: '2027-04-05', time: '17:00' }));
+      assert.equal(proposed.sync.state, 'synced', JSON.stringify(proposed.sync));
+      const storedIds = proposed.event.googleEventIds;
+
+      // Approved in DataOps, deferred in Google: the invitation was never sent.
+      failOrganizerPatch = true;
+      const deferredApprove = parse(await invoke('POST', `/api/events/${card.id}/approve`, {}));
+      assert.equal(deferredApprove.event.status, 'approved');
+      assert.equal(deferredApprove.sync.state, 'deferred');
+      assert.match(deferredApprove.sync.reason, /HTTP 503/);
+      assert.equal(sentEmails.length, 1, 'the approve email waits for the invitation');
+      assert.equal((await getTask(client, inviteTask.id))?.status, 'todo');
+
+      // Google cancels the stored personal copy; a verification marks the Card's link stale.
+      googleMock.calendars.get(personal)!.set(storedIds[personal], { id: storedIds[personal], status: 'cancelled' });
+      const checked = parse(await invoke('GET', `/api/cards/${card.id}/calendar-invites`, {}, { verify: '1' }));
+      assert.deepEqual(checked.check.stale.map((invite: any) => invite.calendar), [personal]);
+
+      const callsBeforeRetry = googleMock.calls.length;
+      const retried = parse(await invoke('POST', `/api/events/${card.id}/retry`, {}));
+      assert.equal(retried.sync.state, 'synced', JSON.stringify(retried.sync));
+      assert.equal(retried.event.status, 'approved');
+      assert.equal(retried.event.operations.at(-1).state, 'complete');
+      assert.equal(retried.event.googleEventIds[HOLD_ORGANIZER], storedIds[HOLD_ORGANIZER], 'the same organizer event');
+      assert.equal(retried.event.googleEventIds[personal] !== storedIds[personal], !googleDerivedIds);
+      const finalIds = retried.event.googleEventIds;
+
+      // The invitation: one organizer update, the five-minute join lead, the guest; the copy back on the personal calendar.
+      const guestEmails = ['host@example.invalid', 'synthetic-guest@example.invalid'];
+      const retryWrites = googleMock.calls.slice(callsBeforeRetry)
+        .filter(call => call.method !== 'GET' && call.url.includes('/calendar/v3/'));
+      const sendUpdates = (call: { url: string }) => new URL(call.url).searchParams.get('sendUpdates');
+      const invitations = retryWrites.filter(call => sendUpdates(call) === 'all');
+      assert.deepEqual(invitations.map(call => [call.method, decodeURIComponent(new URL(call.url).pathname.split('/')[4])]),
+        [['PATCH', HOLD_ORGANIZER]]);
+      // Everything else in the recovery is silent: the dropped stub, the re-import, the copy PATCH.
+      assert.ok(retryWrites.filter(call => !invitations.includes(call))
+        .every(call => sendUpdates(call) === 'none' || call.url.endsWith('/import')));
+      const organizer = googleMock.getOrganizerEvent(finalIds[HOLD_ORGANIZER]);
+      assert.equal(organizer.summary, 'Podcast: Synthetic cancelled copy');
+      assert.deepEqual(organizer.attendees.map((a: any) => a.email).sort(), guestEmails);
+      assert.equal(organizer.start.dateTime, '2027-04-05T14:55:00.000Z');
+      assert.equal(organizer.end.dateTime, '2027-04-05T16:00:00.000Z');
+      assert.ok(organizer.location, 'the Zoom room is kept on the invitation');
+      const copies = [...googleMock.calendars.get(personal)!.values()];
+      assert.equal(copies.length, 1, 'one live copy, no duplicate');
+      assert.deepEqual(
+        [copies[0].iCalUID, copies[0].summary, copies[0].start.dateTime, copies[0].end.dateTime, copies[0].location],
+        [organizer.iCalUID, organizer.summary, organizer.start.dateTime, organizer.end.dateTime, organizer.location],
+      );
+
+      // The Card: one live link per calendar, no stale row, the invitation recorded as synced.
+      const syncedCard = (await getCardConsistent(client, card.id))!;
+      assert.deepEqual(syncedCard.calendarInvites!.map(invite => [invite.calendar, invite.eventId, invite.staleAt || null]).sort(),
+        [[personal, finalIds[personal], null], [HOLD_ORGANIZER, finalIds[HOLD_ORGANIZER], null]].sort());
+      assert.equal(syncedCard.eventTime?.sync, 'synced');
+      assert.deepEqual(syncedCard.eventTime?.googleEventIds, finalIds);
+      assert.equal((await getTask(client, inviteTask.id))?.status, 'done', 'the invite Task closes by itself');
+      assert.equal(sentEmails.filter(message => /Confirmed podcast/.test(message.subject)).length, 1, 'the approve email is sent exactly once');
+
+      // A repeated retry finds the operation complete: no Google write, no second email.
+      const callsBeforeRepeat = googleMock.calls.length;
+      const repeated = parse(await invoke('POST', `/api/events/${card.id}/retry`, {}));
+      assert.equal(repeated.sync.state, 'synced');
+      assert.deepEqual(repeated.event.googleEventIds, finalIds);
+      assert.equal(googleMock.calls.length, callsBeforeRepeat);
+      assert.equal(sentEmails.length, 2);
+    });
+  }
 });

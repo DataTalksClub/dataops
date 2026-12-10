@@ -32,6 +32,7 @@ import {
   parseCardGuests,
   resolveGuestDocumentUrlWithCode,
   resolvePodcastCardInviteTitle,
+  withoutSupersededInvites,
 } from '../calendar/cardInvite';
 import { GuestInviteValidationError, isPodcastTemplateType, type GuestInvite } from '../calendar/guestInvite';
 import { reportGuestInviteFailure, writeGuestInvite } from '../calendar/guestInviteSync';
@@ -462,6 +463,10 @@ export async function reconcileEventOperation(
   if (op.transition !== 'release' && (op.desired.endIso !== current.endIso || cardSnapshot?.eventTime?.startIso !== current.startIso)) throw new EventConflictError('Invitation journal differs from the Card event time; reconcile the moved invitation before retrying. The old slot was not replayed.');
   const googleEventKey =
     current.identityGeneration === 1 ? current.id : `${current.id}:gen:${current.identityGeneration}`;
+  // A retry resumes from a partial write's ids, so a copy restored there is
+  // already the stored one.
+  const previousInviteIds =
+    (logRow.partialGoogleEventIds as Record<string, string>) || current.googleEventIds || {};
 
   let sync: HoldGoogleResult;
   if (op.transition === 'release') {
@@ -488,10 +493,8 @@ export async function reconcileEventOperation(
       },
       resetAttendeeResponses: op.transition === 'reschedule',
     };
-    const existingIds =
-      (logRow.partialGoogleEventIds as Record<string, string>) || current.googleEventIds || {};
     try {
-      sync = await writeGuestInvite(invite, existingIds, { ...deps, sendUpdates: op.desired.sendUpdates },
+      sync = await writeGuestInvite(invite, previousInviteIds, { ...deps, sendUpdates: op.desired.sendUpdates },
         extras,
         { validate: invite.attendees.length > 0 });
     } catch (error) {
@@ -663,7 +666,8 @@ export async function reconcileEventOperation(
         const kept = new Set(Object.values(latestCard.eventTime?.listing?.googleEventIds || {}));
         return { calendarInvites: (latestCard.calendarInvites || []).filter(invite => kept.has(invite.eventId)) };
       }
-      const invites = [...(latestCard.calendarInvites || [])];
+      // A copy the sync restored under a new id leaves the Card's link to the old one dead.
+      const invites = withoutSupersededInvites(latestCard, previousInviteIds, finalEventIds);
       for (const [calendar, gEventId] of Object.entries(finalEventIds)) {
         const idx = invites.findIndex((i) => i.calendar === calendar && i.eventId === gEventId);
         const entry = {
@@ -675,7 +679,11 @@ export async function reconcileEventOperation(
           createdBy: actor,
         };
         if (idx < 0) invites.push(entry);
-        else invites[idx] = { ...invites[idx], url: entry.url, label: entry.label };
+        else {
+          // Google may revive a cancelled copy under its stored id: it is live again, so its stale mark goes.
+          const { staleAt: _staleAt, ...linked } = invites[idx];
+          invites[idx] = { ...linked, url: entry.url, label: entry.label };
+        }
       }
       return {
         calendarInvites: invites,

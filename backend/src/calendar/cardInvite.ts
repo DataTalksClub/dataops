@@ -455,7 +455,8 @@ export async function syncCardInvite(
   const linkedEventIds = legs.filter((leg) => leg.state === 'synced').flatMap((leg) => Object.entries(leg.eventIds));
   const publicEntryLive = Boolean(eventLink) && legs[0].state === 'synced';
   const updated = await updateCardAdditive(client, reserved, current => {
-    const invites = [...(current.calendarInvites || [])];
+    // A copy a synced leg restored under a new id leaves the Card's link to the old one dead.
+    const invites = withoutSupersededInvites(current, { ...listingCopyIds, ...eventIds }, Object.fromEntries(linkedEventIds));
     if (publicEntryLive) {
       // Exactly one DTC events row: the standalone entry the public leg owns.
       for (let index = invites.length - 1; index >= 0; index--) {
@@ -598,6 +599,27 @@ export interface CardInviteCheck {
   /** Linked invites Google no longer has (marked `staleAt`). */
   stale: CardCalendarInvite[];
   reason?: string;
+}
+
+/**
+ * The Card's invite links without the ones a calendar sync leaves dead. On a
+ * calendar where the sync now records an event id, a link to another id is
+ * dead when the sync started from it — Google no longer had that copy and the
+ * sync restored the event under a new id — or when it was already marked
+ * stale. A listing's own entries are not the invitation's and stay.
+ */
+export function withoutSupersededInvites(
+  card: Pick<Card, 'calendarInvites' | 'eventTime'>,
+  previousIds: Record<string, string>,
+  currentIds: Record<string, string>,
+): CardCalendarInvite[] {
+  const listing = new Set(Object.entries(card.eventTime?.listing?.googleEventIds || {})
+    .map(([calendar, eventId]) => `${calendar} ${eventId}`));
+  return (card.calendarInvites || []).filter(invite =>
+    !currentIds[invite.calendar]
+    || currentIds[invite.calendar] === invite.eventId
+    || listing.has(`${invite.calendar} ${invite.eventId}`)
+    || (!invite.staleAt && previousIds[invite.calendar] !== invite.eventId));
 }
 
 /**
