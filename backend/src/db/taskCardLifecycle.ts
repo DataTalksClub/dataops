@@ -127,7 +127,7 @@ function isOpenStatus(status: TaskStatus): boolean {
 /** Optional Task attributes a `null` patch value removes instead of storing. */
 const REMOVABLE_TASK_FIELDS = new Set([
   'cardId', 'subject', 'completedAt', 'completedBy', 'skipReason', 'skippedAt', 'skippedBy', 'dependsOn',
-  'browserRequirement', 'snoozedUntil', 'snoozeReason', 'notBeforeAt',
+  'browserRequirement', 'snoozedUntil', 'snoozeReason', 'notBeforeAt', 'guestReminder',
 ]);
 
 function taskKey(id: string) {

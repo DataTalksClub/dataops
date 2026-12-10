@@ -254,8 +254,15 @@ export interface TaskSubject {
 /** Claim, delivery and blocker record of one automated guest reminder. */
 export interface GuestReminderState {
   section: 'week-before' | 'day-of';
-  /** `sending`: claimed, outcome not yet recorded; `blocked`: a fact is missing and nothing was sent. */
-  state: 'sending' | 'sent' | 'blocked';
+  /** Confirmed event start ISO instant this reminder state belongs to. */
+  occurrenceStart?: string;
+  /**
+   * `sending`: claimed, outcome not yet recorded;
+   * `blocked`: a fact is missing and nothing was sent;
+   * `skipped`: window elapsed or guest-less for this occurrence;
+   * `superseded-occurrence`: unsent occurrence Task retired when the event moved to another slot.
+   */
+  state: 'sending' | 'sent' | 'blocked' | 'skipped' | 'superseded-occurrence';
   /** RFC 5322 Message-ID of the reminder, so a retry can ask Gmail whether it already went out. */
   messageIdHeader: string;
   claimedAt?: string;
@@ -264,6 +271,8 @@ export interface GuestReminderState {
   sentAt?: string;
   blockers?: string[];
   blockedAt?: string;
+  /** New event start ISO instant that superseded an unsent occurrence Task. */
+  supersededByOccurrence?: string;
   /** Fingerprint of the blockers last noted on the Task and of the last alert email. */
   notedFingerprint?: string;
   alertedFingerprint?: string;
