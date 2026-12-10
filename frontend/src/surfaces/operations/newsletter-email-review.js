@@ -134,6 +134,12 @@ export function createNewsletterEmailReview({
     }
   }
 
+  /** Refusals after which the page shows the current state instead of the stale one. */
+  const RELOAD_ON = new Set([
+    "draft_changed", "approval_required", "test_receipt_required", "test_send_required",
+    "sponsor_recipient_changed", "sponsor_test_failed", "sponsor_test_unknown",
+  ]);
+
   async function act(run, busyText) {
     say(busyText);
     try {
@@ -142,7 +148,7 @@ export function createNewsletterEmailReview({
       paint();
       say(message, "success");
     } catch (error) {
-      if (["draft_changed", "approval_required", "test_receipt_required", "test_send_required", "sponsor_recipient_changed", "sponsor_test_failed", "sponsor_test_unknown"].includes(error.code)) {
+      if (RELOAD_ON.has(error.code)) {
         // Show the current email instead of the one that is no longer current.
         try {
           await load();
@@ -338,7 +344,9 @@ export function createNewsletterEmailReview({
             } catch (error) {
               if (typeof error.status === "number" && error.status < 500) throw error;
               // A 5xx or lost response hides the server's detail: the recorded result is reloaded into the list below.
-              throw Object.assign(new Error(`The test to ${target.recipient} may not have gone out. Its recorded result is listed below; if the outcome is unknown, check Orin's Sent folder before sending another.`), { code: "sponsor_test_unknown" });
+              const message = `The test to ${target.recipient} may not have gone out. Its recorded result is listed below; `
+                + "if the outcome is unknown, check Orin's Sent folder before sending another.";
+              throw Object.assign(new Error(message), { code: "sponsor_test_unknown" });
             }
             return `Test sent to ${result.sponsorTest.recipient} with a copy to ${result.sponsorTest.cc.join(", ")}.`;
           }, `Sending the test to ${target.sponsor}…`);
