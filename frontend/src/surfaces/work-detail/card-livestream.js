@@ -240,7 +240,7 @@ export function renderCardLivestream({ request, workApiUrl, reload, schedule = s
     zoom.placeholder = eventMeeting ? "Event's Zoom meeting" : "Meeting ID";
     zoomHint.textContent = eventMeeting
       ? "Leave empty to use the event's Zoom meeting."
-      : "The event has no Zoom link yet: enter the meeting ID.";
+      : "Leave empty to create a Zoom meeting an hour before.";
     mode.disabled = saving || (closed() && mode.value === "off");
     privacy.disabled = zoom.disabled = saving || closed();
     // One action at a time: Save appears once something changed; otherwise Retry, when shown, is the action.

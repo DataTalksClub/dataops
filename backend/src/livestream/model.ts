@@ -66,9 +66,7 @@ export function desiredLivestream(card: Card): DesiredLivestream | null {
   if (!config || !siteEventId) return null;
   const zoom = livestreamZoom(card);
   const mode = livestreamClosed(card) ? 'off' : config.mode;
-  if (mode === 'auto' && !zoom.id) {
-    return { ok: false, code: 'zoom-meeting-missing', message: 'Automation needs a Zoom meeting: give the event a Zoom link or enter the meeting id.' };
-  }
+  // No meeting of its own: the website has Dapier create one marked meeting at T-60 and reuses it after.
   return { ok: true, siteEventId, body: { mode, zoom_meeting_id: zoom.id, source_ref: `dataops:card:${card.id}`, privacy: config.privacy } };
 }
 

@@ -133,9 +133,9 @@ test('the opt-in is stored on the Card with its version; conflicts and bad input
 
   const { zoomUrl: _zoom, ...withoutZoom } = cardFields().eventTime;
   const noZoom = await newCard({ eventTime: withoutZoom });
-  const refused = await set(noZoom, { mode: 'auto' });
-  assert.equal(refused.statusCode, 422);
-  assert.equal(JSON.parse(refused.body).code, 'zoom-meeting-required');
+  const created = await set(noZoom, { mode: 'auto' });
+  assert.equal(created.statusCode, 200, 'auto without a meeting lets the website create one at T-60');
+  assert.equal(JSON.parse(created.body).livestream.config.zoomMeetingSource, 'none');
   assert.equal((await set(noZoom, { mode: 'manual' })).statusCode, 200, 'manual needs no meeting');
 });
 

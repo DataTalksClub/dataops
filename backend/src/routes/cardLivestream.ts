@@ -102,9 +102,6 @@ export async function handleCardLivestreamRoutes(event: LambdaEvent, db: DynamoD
     updatedBy: resolved.actor.id || 'system',
     updatedAt: new Date().toISOString(),
   };
-  if (mode === 'auto' && !livestreamZoom({ ...card, livestream: next }).id) {
-    return json(422, { error: 'Automation needs a Zoom meeting: give the event a Zoom link or enter the meeting id.', code: 'zoom-meeting-required' });
-  }
   try {
     // The opt-in and its reconciliation row commit together; the Cards stream then sends it to the website.
     await transactWrite(db, [
