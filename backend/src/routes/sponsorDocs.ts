@@ -12,6 +12,7 @@ import { cardTemplateType, hydrateStructuredCardFields } from '../cards/cardTitl
 import { eventFormatDocTemplateError } from '../cards/eventFormats';
 import { getTemplateIdByType } from '../cards/createCard';
 import { DOCX_CONTENT_TYPE, markdownToDocx } from '../docs/docxExport';
+import { resolveCardQnaProjection } from '../qna/service';
 import { getCardConsistent, updateCard } from '../db/cards';
 import { getTaskConsistent, listTasksByCardConsistent, TaskVersionConflictError, updateTask } from '../db/tasks';
 import {
@@ -585,10 +586,19 @@ async function buildDocResponsePayload(
       } catch {
         // Keep the document readable when host context lookup fails.
       }
+      let projectedQna: Card['qna'] | null = null;
+      if (ownerCard) {
+        try {
+          const projection = await resolveCardQnaProjection(client, ownerCard);
+          projectedQna = projection.shared?.room ?? projection.qna ?? null;
+        } catch {
+          projectedQna = ownerCard.qna?.questionsSavedAt ? ownerCard.qna : null;
+        }
+      }
       hostContext = {
         cardId: ownerCard?.id || null,
         sponsored: ownerCard?.sponsored === true,
-        qna: ownerCard?.qna || null,
+        qna: projectedQna,
       };
     }
     return {

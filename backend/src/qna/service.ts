@@ -1,14 +1,21 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { eventLinkForCard } from '../calendar/eventLinks';
+import {
+  dtcEventPageUrlFromText,
+  dtcEventPageUrlsForCard,
+  dtcEventPageUrlsForEventCard,
+  eventLinkForCard,
+} from '../calendar/eventLinks';
 import { getCard, updateCardAdditive } from '../db/cards';
-import { getTask } from '../db/tasks';
+import { liveBackReferences } from '../db/taskCardLinks';
+import { getTask, listTasksByCard } from '../db/tasks';
 import { getTemplate } from '../db/templates';
+import { getEventByPublicId, publicIdFromEventUrl, type SiteEvent } from '../sitePublish/siteClient';
 import { parseRepeatInstanceRef } from '../templates/repeatedTasks';
 import { isCourseLaunchType } from '../templates/typeFamily';
-import type { Card, CardQna, CardQnaQuestion } from '../types';
+import type { Card, CardLink, CardQna, CardQnaQuestion } from '../types';
 import { createQnaClient, type QnaClient } from './client';
 
-/** Event formats that get an audience Q&A room (sponsorship is only a flag). */
+/** Event formats that carry an audience Q&A room (sponsorship is only a flag). */
 export const QNA_EVENT_TYPES = ['podcast', 'webinar', 'workshop', 'office-hours'] as const;
 
 /**
@@ -21,9 +28,45 @@ export const COURSE_STREAM_TASK_REFS = ['pre-course-qa', 'launch-stream', 'offic
 /** Card link on a stream Card pointing at its parent cohort Card. */
 export const PARENT_COHORT_LINK_NAME = 'Parent cohort Card';
 
-/** Card links on a course Card holding the shared room (backfilled by Mira). */
+/** Card links on a course Card holding the shared room. */
 export const COURSE_QNA_LINK_NAME = 'Course Q&A';
 export const COURSE_QNA_HOST_VIEW_LINK_NAME = 'Course Q&A host view';
+
+const NATIVE_ORIGIN = 'https://datatalks.club';
+const NATIVE_EVENT_QNA_PATH = /^\/events\/([1-9]\d*)\/([a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*)\/qna\/?$/;
+const NATIVE_SERIES_QNA_PATH = /^\/events\/series\/qna\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
+const LEGACY_EXTERNAL_QNA_URL = /^https:\/\/qna\.dtcdev\.click\/r\/([^/?#\s]+)\/?$/i;
+const LEGACY_EXTERNAL_PRESENT_URL = /^https:\/\/qna\.dtcdev\.click\/(?:admin\/)?rooms\/([^/?#\s]+)\/present\/?$/i;
+const AUDIENCE_QNA_SLOT_NAME = /^(?:audience\s+|course\s+|event\s+|series\s+)?q\s*&\s*a(?:\s+(?:room|link|url))?$/i;
+const HOST_VIEW_SLOT_NAME = /\b(?:course\s+)?q\s*&\s*a\s+host\s+view\b/i;
+
+export type ParsedNativeQnaUrl =
+  | {
+      kind: 'event';
+      publicId: number;
+      slug: string;
+      /** Exact trimmed URL string (shared-room and own-room URLs preserved verbatim). */
+      url: string;
+      /** Trailing-slash canonical key for conflict comparison only. */
+      canonicalUrl: string;
+    }
+  | {
+      kind: 'series';
+      roomId: string;
+      /** Exact trimmed URL string (series shared-room URL preserved verbatim). */
+      url: string;
+      /** Trailing-slash canonical key for conflict comparison only. */
+      canonicalUrl: string;
+    };
+
+export class NativeQnaManagedError extends Error {
+  readonly code = 'qna_native_managed';
+  readonly statusCode = 409;
+  constructor(message = 'Audience Q&A for datatalks.club events is managed natively on datatalks.club; external DataQnA create/close is disabled for native Cards') {
+    super(message);
+    this.name = 'NativeQnaManagedError';
+  }
+}
 
 let client: QnaClient | null = null;
 export function setQnaClientForTests(next: QnaClient | null): void {
@@ -43,68 +86,146 @@ export async function cardHasQnaCardType(db: DynamoDBDocumentClient, card: Card)
   return isQnaEventType(template?.type) || isCourseLaunchType(template?.type);
 }
 
-function slugFor(card: Card): string {
-  const base = String(card.title || 'event').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 39).replace(/-+$/g, '');
-  return `${base || 'event'}-${card.id.replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase()}`;
+/**
+ * Parse a website native Q&A URL (either `/events/<public_id>/<slug>/qna/` or
+ * `/events/series/qna/<uuid>/` on `https://datatalks.club`). Rejects any other
+ * origin, scheme, credentials, port, query string, fragment or path, and
+ * preserves the trimmed URL verbatim.
+ */
+export function parseNativeQnaUrl(raw: unknown): ParsedNativeQnaUrl | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith(`${NATIVE_ORIGIN}/`)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.origin !== NATIVE_ORIGIN
+    || parsed.username
+    || parsed.password
+    || parsed.search
+    || parsed.hash
+  ) {
+    return null;
+  }
+  const seriesMatch = NATIVE_SERIES_QNA_PATH.exec(parsed.pathname);
+  if (seriesMatch) {
+    const roomId = seriesMatch[1].toLowerCase();
+    return {
+      kind: 'series',
+      roomId,
+      url: trimmed,
+      canonicalUrl: `${NATIVE_ORIGIN}/events/series/qna/${roomId}/`,
+    };
+  }
+  const eventMatch = NATIVE_EVENT_QNA_PATH.exec(parsed.pathname);
+  if (eventMatch) {
+    const publicId = Number(eventMatch[1]);
+    const slug = eventMatch[2];
+    return {
+      kind: 'event',
+      publicId,
+      slug,
+      url: trimmed,
+      canonicalUrl: `${NATIVE_ORIGIN}/events/${publicId}/${slug}/qna/`,
+    };
+  }
+  return null;
 }
 
-/** Host account granted admin access on every DataOps-created Q&A room. */
-export function hostAdminEmail(): string {
-  return (process.env.DATAQNA_HOST_ADMIN_EMAIL || 'alexey@datatalks.club').trim().toLowerCase();
+export function isNativeQnaUrl(raw: unknown): boolean {
+  return parseNativeQnaUrl(raw) !== null;
 }
 
-function courseQnaLinkUrls(card: Card): { url: string; presentUrl: string } | null {
+export function isLegacyExternalQnaUrl(raw: unknown): boolean {
+  return typeof raw === 'string' && LEGACY_EXTERNAL_QNA_URL.test(raw.trim());
+}
+
+function allCardLinks(card: Pick<Card, 'cardLinks' | 'references'>): CardLink[] {
+  return [...(card.cardLinks || []), ...(card.references || [])];
+}
+
+export interface CardNativeQnaInspection {
+  nativeLinks: Array<ParsedNativeQnaUrl & { linkName: string }>;
+  invalidQnaLinks: Array<{ name: string; url: string }>;
+  hostViewUrl: string;
+}
+
+/**
+ * Inspect a Card's links for native `datatalks.club` Q&A links and malformed
+ * audience Q&A slots. Retired `qna.dtcdev.click` links are ignored here (never
+ * treated as native candidates) so pre-migration links on native Cards do not
+ * leak into reminders or announcements.
+ */
+export function inspectCardNativeQnaLinks(card: Pick<Card, 'cardLinks' | 'references'>): CardNativeQnaInspection {
+  const nativeLinks: Array<ParsedNativeQnaUrl & { linkName: string }> = [];
+  const invalidQnaLinks: Array<{ name: string; url: string }> = [];
+  let hostViewUrl = '';
+
+  for (const link of allCardLinks(card)) {
+    const name = String(link.name || '').trim();
+    const url = String(link.url || '').trim();
+    if (!url) continue;
+    if (HOST_VIEW_SLOT_NAME.test(name)) {
+      if (!hostViewUrl && url.startsWith(`${NATIVE_ORIGIN}/`)) {
+        hostViewUrl = url;
+      }
+      continue;
+    }
+    const parsed = parseNativeQnaUrl(url);
+    if (parsed) {
+      nativeLinks.push({ ...parsed, linkName: name || 'Q&A' });
+      continue;
+    }
+    if (AUDIENCE_QNA_SLOT_NAME.test(name) && !isLegacyExternalQnaUrl(url)) {
+      invalidQnaLinks.push({ name: name || 'Q&A', url });
+    }
+  }
+  return { nativeLinks, invalidQnaLinks, hostViewUrl };
+}
+
+function hasDirectNativeSignal(card: Pick<Card, 'cardLinks' | 'references'>): boolean {
+  if (dtcEventPageUrlsForCard(card).length > 0) return true;
+  for (const link of allCardLinks(card)) {
+    const name = String(link.name || '').trim();
+    const url = String(link.url || '').trim();
+    if (!url) continue;
+    if (parseNativeQnaUrl(url)) return true;
+    if ((AUDIENCE_QNA_SLOT_NAME.test(name) || HOST_VIEW_SLOT_NAME.test(name)) && url.startsWith(`${NATIVE_ORIGIN}/`)) {
+      return true;
+    }
+    if (AUDIENCE_QNA_SLOT_NAME.test(name) && !isLegacyExternalQnaUrl(url)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function legacyCourseQnaLinkUrls(card: Pick<Card, 'cardLinks'>): { url: string; presentUrl: string } | null {
   const url = (card.cardLinks || []).find((link) => String(link.name || '').trim() === COURSE_QNA_LINK_NAME)?.url?.trim();
-  if (!url) return null;
+  if (!url || !isLegacyExternalQnaUrl(url)) return null;
   const presentUrl = (card.cardLinks || []).find((link) => String(link.name || '').trim() === COURSE_QNA_HOST_VIEW_LINK_NAME)?.url?.trim() || '';
   return { url, presentUrl };
 }
 
-/** Adopt the already-shared Course Q&A room from the Card's links (Mira's backfill), without calling create. */
+/** Adopt an already-existing legacy external (`qna.dtcdev.click`) Course Q&A room from the Card's links, without calling create. */
 export function adoptableCourseQna(card: Card): CardQna | null {
-  const links = courseQnaLinkUrls(card);
+  const links = legacyCourseQnaLinkUrls(card);
   if (!links) return null;
-  const roomMatch = /\/rooms\/([^/]+)\/present/.exec(links.presentUrl);
-  const slugMatch = /\/r\/([^/?#]+)/.exec(links.url);
+  const roomMatch = LEGACY_EXTERNAL_PRESENT_URL.exec(links.presentUrl);
+  const slugMatch = LEGACY_EXTERNAL_QNA_URL.exec(links.url);
   if (!roomMatch || !slugMatch) return null;
   const roomId = roomMatch[1].trim();
   const slug = decodeURIComponent(slugMatch[1].trim());
   if (!roomId || !slug) return null;
-  return { roomId, slug, url: links.url, presentUrl: links.presentUrl, createdAt: new Date().toISOString() };
+  return { roomId, slug, url: links.url, presentUrl: links.presentUrl, createdAt: card.updatedAt || card.createdAt || new Date().toISOString() };
 }
 
-/** Create the course Card's single shared room once, adopting the backfilled link where supplied. */
-export async function ensureCourseQna(db: DynamoDBDocumentClient, courseCard: Card): Promise<Card> {
-  if (courseCard.qna) return courseCard;
-  const adopted = adoptableCourseQna(courseCard);
-  if (adopted) {
-    try {
-      await qna().addRoomAdmin(adopted.roomId, hostAdminEmail());
-    } catch {
-      // Best-effort: the room already exists, the admin grant is a convenience.
-    }
-    return updateCardAdditive(db, courseCard, (current) => ({ qna: current.qna ?? adopted }));
-  }
-  const room = await qna().createRoom({
-    title: `${courseCard.title || 'Course'} — live Q&A`,
-    slug: slugFor(courseCard),
-    description: 'Ask your questions for the live event. Upvote the ones you want answered.',
-    idempotencyKey: `dataops-card-${courseCard.id}`,
-  });
-  const adminEmail = hostAdminEmail();
-  if (adminEmail) await qna().addRoomAdmin(room.roomId, adminEmail);
-  const created: CardQna = { roomId: room.roomId, slug: room.slug, url: room.url, presentUrl: room.presentUrl, createdAt: new Date().toISOString() };
-  return updateCardAdditive(db, courseCard, (current) => ({ qna: current.qna ?? created }));
-}
-
-/** Best-effort variant: a Q&A outage must never block the Card. */
-export async function ensureCourseQnaQuietly(db: DynamoDBDocumentClient, courseCard: Card): Promise<Card> {
-  try {
-    return await ensureCourseQna(db, courseCard);
-  } catch (error) {
-    console.warn(`Course Q&A room for Card ${courseCard.id} was not created: ${(error as Error).message}`);
-    return courseCard;
-  }
+function hasPersistedLegacyRoom(card: Card): boolean {
+  return Boolean((card.qna && isLegacyExternalQnaUrl(card.qna.url)) || adoptableCourseQna(card));
 }
 
 function cardIdFromParentCohortUrl(url: string): string | null {
@@ -128,10 +249,7 @@ function cardIdFromParentCohortUrl(url: string): string | null {
  * The parent course Card when this Card is a course stream: either linked
  * from a course Card's `pre-course-qa`/`launch-stream`/`office-hours` Task (`linkedFrom`
  * confirmed against the live Task), or carrying an explicit `Parent cohort
- * Card` link to a course Card. Creation, dating and linking happen in any
- * order, so this is resolved live at each Q&A operation; scope is never
- * inferred from title keywords, and standalone webinars, podcasts,
- * workshops, office-hours and promotional workshop Cards never match.
+ * Card` link to a course Card.
  */
 export async function resolveParentCourseCard(db: DynamoDBDocumentClient, card: Card): Promise<Card | null> {
   for (const reference of card.linkedFrom || []) {
@@ -167,10 +285,277 @@ export async function resolveParentCourseCard(db: DynamoDBDocumentClient, card: 
 }
 
 /**
- * The shared course Q&A room for Card detail display: the parent course
- * Card's room (stored or backfilled Course Q&A link) when this Card is a
- * course stream, otherwise null. Read-only: never creates rooms and never
- * writes onto either Card.
+ * Classify whether a Card uses native website Q&A (`native`) or is an existing
+ * pre-cutover historical legacy DataQnA record (`legacy`).
+ *
+ * A Card is `native` whenever:
+ * - it (or a linked course-slot Task, parent Course Card, or child course-slot
+ *   Card) carries a `datatalks.club` Event page or native Q&A link, OR
+ * - it has no pre-existing legacy `qna.dtcdev.click` room at all.
+ *
+ * Only pre-existing `qna.dtcdev.click` records with no `datatalks.club` Event
+ * page or native Q&A links remain `legacy`.
+ */
+export async function classifyCardQnaMode(
+  db: DynamoDBDocumentClient,
+  card: Card,
+): Promise<'native' | 'legacy'> {
+  if (hasDirectNativeSignal(card)) return 'native';
+
+  const backRefs = await liveBackReferences(db, card.id, card.linkedFrom).catch(() => []);
+  for (const { task } of backRefs) {
+    if (dtcEventPageUrlFromText(task.link) || parseNativeQnaUrl(task.link)) {
+      return 'native';
+    }
+  }
+
+  const parent = await resolveParentCourseCard(db, card).catch(() => null);
+  if (parent && hasDirectNativeSignal(parent)) return 'native';
+
+  const template = card.templateId ? await getTemplate(db, card.templateId).catch(() => null) : null;
+  if (isCourseLaunchType(template?.type)) {
+    const tasks = await listTasksByCard(db, card.id).catch(() => []);
+    for (const task of tasks) {
+      if (dtcEventPageUrlFromText(task.link) || parseNativeQnaUrl(task.link)) return 'native';
+      if (task.linkedCardId) {
+        const child = await getCard(db, task.linkedCardId).catch(() => null);
+        if (child && hasDirectNativeSignal(child)) return 'native';
+      }
+    }
+  }
+
+  if (hasPersistedLegacyRoom(card) || (parent && hasPersistedLegacyRoom(parent))) {
+    return 'legacy';
+  }
+  return 'native';
+}
+
+export async function isNativeQnaCard(db: DynamoDBDocumentClient, card: Card): Promise<boolean> {
+  return (await classifyCardQnaMode(db, card)) === 'native';
+}
+
+export type NativeQnaResolution =
+  | { ok: true; url: string; shared: boolean; presentUrl?: string }
+  | { ok: false; reason: 'missing' | 'ambiguous' | 'invalid'; problem: string };
+
+function uniqueNativeCandidates(
+  candidates: Array<ParsedNativeQnaUrl & { linkName: string }>,
+): Array<ParsedNativeQnaUrl & { linkName: string }> {
+  const byCanonical = new Map<string, ParsedNativeQnaUrl & { linkName: string }>();
+  for (const candidate of candidates) {
+    if (!byCanonical.has(candidate.canonicalUrl)) {
+      byCanonical.set(candidate.canonicalUrl, candidate);
+    }
+  }
+  return [...byCanonical.values()];
+}
+
+/**
+ * Resolve and validate the website native Q&A URL for a Card.
+ *
+ * Fails closed whenever:
+ * - the Card links multiple distinct DTC site Event pages,
+ * - any audience Q&A link slot on the Card or parent Course Card holds a
+ *   non-native, non-legacy malformed URL,
+ * - multiple distinct native Q&A URLs exist across the Card and parent Course
+ *   Card,
+ * - `requireSiteEvent` is set and `siteEvent` is missing,
+ * - `siteEvent` is provided and its `qna_url` is missing/empty, malformed,
+ *   inconsistent with `qna_shared` / `public_id`, or disagrees with an
+ *   explicit native Q&A link on the Card / parent Course Card.
+ *
+ * Preserves `siteEvent.qna_url` (including shared series and shared cohort-host
+ * event URLs) verbatim.
+ */
+export async function resolveNativeEventQna(
+  db: DynamoDBDocumentClient,
+  card: Card,
+  options: {
+    siteEvent?: SiteEvent | null;
+    siteProblem?: string;
+    requireSiteEvent?: boolean;
+  } = {},
+): Promise<NativeQnaResolution> {
+  const eventPages = await dtcEventPageUrlsForEventCard(db, card);
+  if (eventPages.length > 1) {
+    return {
+      ok: false,
+      reason: 'ambiguous',
+      problem: `the Card links multiple DTC site Event pages (${eventPages.join(', ')}); keep only one Event page`,
+    };
+  }
+
+  const own = inspectCardNativeQnaLinks(card);
+  if (own.invalidQnaLinks.length > 0) {
+    const bad = own.invalidQnaLinks[0];
+    return {
+      ok: false,
+      reason: 'invalid',
+      problem: `the Card "${bad.name}" link (${bad.url}) is not a valid datatalks.club Q&A URL`,
+    };
+  }
+
+  const parent = await resolveParentCourseCard(db, card).catch(() => null);
+  const parentInspection = parent ? inspectCardNativeQnaLinks(parent) : null;
+  if (parentInspection && parentInspection.invalidQnaLinks.length > 0) {
+    const bad = parentInspection.invalidQnaLinks[0];
+    return {
+      ok: false,
+      reason: 'invalid',
+      problem: `the parent course Card "${bad.name}" link (${bad.url}) is not a valid datatalks.club Q&A URL`,
+    };
+  }
+
+  const explicit = uniqueNativeCandidates([
+    ...own.nativeLinks,
+    ...(parentInspection ? parentInspection.nativeLinks : []),
+  ]);
+  if (explicit.length > 1) {
+    return {
+      ok: false,
+      reason: 'ambiguous',
+      problem: `the Card has conflicting native Q&A links (${explicit.map((item) => item.url).join(', ')}); keep one matching Q&A URL`,
+    };
+  }
+  const presentUrl = own.hostViewUrl || parentInspection?.hostViewUrl || undefined;
+
+  if (options.requireSiteEvent && !options.siteEvent) {
+    return {
+      ok: false,
+      reason: 'missing',
+      problem: options.siteProblem || 'the Card has no DTC site "Event page" link to read its native Q&A URL',
+    };
+  }
+
+  if (options.siteEvent) {
+    const siteEvent = options.siteEvent;
+    const rawQnaUrl = typeof siteEvent.qna_url === 'string' ? siteEvent.qna_url.trim() : '';
+    if (!rawQnaUrl) {
+      return {
+        ok: false,
+        reason: 'missing',
+        problem: `DTC event ${siteEvent.public_id} has no public Q&A URL on datatalks.club (qna_url is empty); open its Q&A room in Studio`,
+      };
+    }
+    const parsedSite = parseNativeQnaUrl(rawQnaUrl);
+    if (!parsedSite) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        problem: `DTC event ${siteEvent.public_id} returned an invalid native qna_url (${rawQnaUrl})`,
+      };
+    }
+    if (parsedSite.kind === 'event' && parsedSite.publicId !== siteEvent.public_id && siteEvent.qna_shared !== true) {
+      return {
+        ok: false,
+        reason: 'ambiguous',
+        problem: `DTC event ${siteEvent.public_id} returned a qna_url for event ${parsedSite.publicId} without qna_shared=true`,
+      };
+    }
+    if (parsedSite.kind === 'series' && siteEvent.qna_shared === false) {
+      return {
+        ok: false,
+        reason: 'ambiguous',
+        problem: `DTC event ${siteEvent.public_id} returned a series qna_url while marking qna_shared=false`,
+      };
+    }
+    if (explicit.length === 1 && explicit[0].canonicalUrl !== parsedSite.canonicalUrl) {
+      return {
+        ok: false,
+        reason: 'ambiguous',
+        problem: `the Card native Q&A link (${explicit[0].url}) disagrees with DTC event ${siteEvent.public_id} qna_url (${rawQnaUrl})`,
+      };
+    }
+    return {
+      ok: true,
+      url: rawQnaUrl,
+      shared: siteEvent.qna_shared === true || parsedSite.kind === 'series',
+      ...(presentUrl ? { presentUrl } : {}),
+    };
+  }
+
+  if (explicit.length === 1) {
+    return {
+      ok: true,
+      url: explicit[0].url,
+      shared: Boolean(parent) || explicit[0].kind === 'series',
+      ...(presentUrl ? { presentUrl } : {}),
+    };
+  }
+
+  return {
+    ok: false,
+    reason: 'missing',
+    problem: options.siteProblem || 'the Card has no native datatalks.club Q&A URL; publish the event on datatalks.club and open its Q&A room in Studio',
+  };
+}
+
+/**
+ * Validate that a Native Card's local Event page and native Q&A links are
+ * unambiguous and present before completing the post-event close-Q&A Task.
+ * Never calls external DataQnA.
+ */
+export async function validateNativeCardQnaCloseout(
+  db: DynamoDBDocumentClient,
+  card: Card,
+): Promise<string | null> {
+  const eventPages = await dtcEventPageUrlsForEventCard(db, card);
+  if (eventPages.length > 1) {
+    return `the Card links multiple DTC site Event pages (${eventPages.join(', ')}); keep only one Event page`;
+  }
+
+  const own = inspectCardNativeQnaLinks(card);
+  if (own.invalidQnaLinks.length > 0) {
+    const bad = own.invalidQnaLinks[0];
+    return `the Card "${bad.name}" link (${bad.url}) is not a valid datatalks.club Q&A URL`;
+  }
+
+  const parent = await resolveParentCourseCard(db, card).catch(() => null);
+  const parentInspection = parent ? inspectCardNativeQnaLinks(parent) : null;
+  if (parentInspection && parentInspection.invalidQnaLinks.length > 0) {
+    const bad = parentInspection.invalidQnaLinks[0];
+    return `the parent course Card "${bad.name}" link (${bad.url}) is not a valid datatalks.club Q&A URL`;
+  }
+
+  const explicit = uniqueNativeCandidates([
+    ...own.nativeLinks,
+    ...(parentInspection ? parentInspection.nativeLinks : []),
+  ]);
+  if (explicit.length > 1) {
+    return `the Card has conflicting native Q&A links (${explicit.map((item) => item.url).join(', ')}); keep one matching Q&A URL`;
+  }
+
+  let hasLinkedTaskEventPage = false;
+  if (eventPages.length === 0 && explicit.length === 0) {
+    const backRefs = await liveBackReferences(db, card.id, card.linkedFrom).catch(() => []);
+    hasLinkedTaskEventPage = backRefs.some(({ task }) => Boolean(dtcEventPageUrlFromText(task.link) || parseNativeQnaUrl(task.link)));
+  }
+
+  if (eventPages.length === 0 && explicit.length === 0 && !hasLinkedTaskEventPage) {
+    return 'this Card has no DTC site "Event page" or native datatalks.club Q&A URL; link the Event page or skip the Task if no Q&A ran';
+  }
+
+  return null;
+}
+
+function nativeLinkAsCardQna(card: Card, url: string, presentUrl = ''): CardQna {
+  return {
+    roomId: 'native',
+    slug: '',
+    url,
+    presentUrl,
+    createdAt: card.updatedAt || card.createdAt || new Date().toISOString(),
+  };
+}
+
+/**
+ * The shared course Q&A room for Card detail display:
+ * - On a Native course stream: the parent Course Card's unambiguous native
+ *   `Course Q&A` link (fails closed to `null` if missing or ambiguous; never
+ *   exposes a retired `qna.dtcdev.click` room).
+ * - On a Historical Legacy course stream: the parent Course Card's legacy
+ *   `qna.dtcdev.click` room (`parent.qna ?? adoptableCourseQna(parent)`).
+ * Read-only: never creates rooms and never writes onto either Card.
  */
 export async function resolveSharedCourseQna(
   db: DynamoDBDocumentClient,
@@ -178,70 +563,121 @@ export async function resolveSharedCourseQna(
 ): Promise<{ room: CardQna; courseCardId: string } | null> {
   const parent = await resolveParentCourseCard(db, card).catch(() => null);
   if (!parent) return null;
-  const room = parent.qna ?? adoptableCourseQna(parent);
-  if (!room) return null;
-  return { room, courseCardId: parent.id };
+  const mode = await classifyCardQnaMode(db, card);
+  if (mode === 'legacy') {
+    const room = (parent.qna && isLegacyExternalQnaUrl(parent.qna.url) ? parent.qna : null) ?? adoptableCourseQna(parent);
+    if (!room) return null;
+    return { room, courseCardId: parent.id };
+  }
+  if ((await dtcEventPageUrlsForEventCard(db, card)).length > 1) return null;
+  const own = inspectCardNativeQnaLinks(card);
+  const parentInspection = inspectCardNativeQnaLinks(parent);
+  if (own.invalidQnaLinks.length > 0 || parentInspection.invalidQnaLinks.length > 0) return null;
+  const parentNative = uniqueNativeCandidates(parentInspection.nativeLinks);
+  if (parentNative.length !== 1) return null;
+  const ownNative = uniqueNativeCandidates(own.nativeLinks);
+  if (ownNative.length > 1 || (ownNative.length === 1 && ownNative[0].canonicalUrl !== parentNative[0].canonicalUrl)) {
+    return null;
+  }
+  return {
+    room: nativeLinkAsCardQna(parent, parentNative[0].url, own.hostViewUrl || parentInspection.hostViewUrl),
+    courseCardId: parent.id,
+  };
 }
 
-/** Create the Card's Q&A room once; the room's idempotency key is the Card id, so retries return the same room. */
+/**
+ * Read-only Q&A view projection for `GET /api/cards/:id` and podcast document
+ * `hostContext`:
+ * - Historical legacy Cards keep their `card.qna` and legacy `sharedQna`.
+ * - Native Cards suppress any stale unsaved `qna.dtcdev.click` `card.qna`,
+ *   preserve already-saved `questionsSavedAt` historical snapshots if any, and
+ *   surface unambiguous native `Q&A` / shared `Course Q&A` links saved on the
+ *   Card.
+ */
+export async function resolveCardQnaProjection(
+  db: DynamoDBDocumentClient,
+  card: Card,
+): Promise<{
+  mode: 'native' | 'legacy';
+  qna: CardQna | undefined;
+  shared: { room: CardQna; courseCardId: string } | null;
+}> {
+  const mode = await classifyCardQnaMode(db, card);
+  if (mode === 'legacy') {
+    const shared = await resolveSharedCourseQna(db, card).catch(() => null);
+    return { mode, qna: card.qna, shared };
+  }
+
+  const shared = await resolveSharedCourseQna(db, card).catch(() => null);
+  if (card.qna?.questionsSavedAt) {
+    return { mode, qna: card.qna, shared };
+  }
+
+  if ((await dtcEventPageUrlsForEventCard(db, card)).length > 1) {
+    return { mode, qna: undefined, shared: null };
+  }
+  const own = inspectCardNativeQnaLinks(card);
+  if (own.invalidQnaLinks.length > 0) {
+    return { mode, qna: undefined, shared: null };
+  }
+  const ownNative = uniqueNativeCandidates(own.nativeLinks);
+  if (ownNative.length > 1) {
+    return { mode, qna: undefined, shared: null };
+  }
+  if (shared && ownNative.length === 1 && ownNative[0].canonicalUrl !== parseNativeQnaUrl(shared.room.url)?.canonicalUrl) {
+    return { mode, qna: undefined, shared: null };
+  }
+  const qnaView = !shared && ownNative.length === 1
+    ? nativeLinkAsCardQna(card, ownNative[0].url, own.hostViewUrl)
+    : undefined;
+  return { mode, qna: qnaView, shared };
+}
+
+async function ensureLegacyCourseQna(db: DynamoDBDocumentClient, courseCard: Card): Promise<Card> {
+  if (courseCard.qna) return courseCard;
+  const adopted = adoptableCourseQna(courseCard);
+  if (!adopted) {
+    throw new NativeQnaManagedError();
+  }
+  return updateCardAdditive(db, courseCard, (current) => ({ qna: current.qna ?? adopted }));
+}
+
+/**
+ * Return or adopt an already-existing legacy DataQnA room on a historical
+ * legacy Card. Native Cards are refused with `NativeQnaManagedError`, and new
+ * external `qna.dtcdev.click` rooms are never created.
+ */
 export async function ensureCardQna(db: DynamoDBDocumentClient, card: Card): Promise<Card> {
+  if (await isNativeQnaCard(db, card)) {
+    throw new NativeQnaManagedError();
+  }
   const template = await getTemplate(db, card.templateId);
-  if (isCourseLaunchType(template?.type)) return ensureCourseQna(db, card);
+  if (isCourseLaunchType(template?.type)) return ensureLegacyCourseQna(db, card);
   if (isQnaEventType(template?.type)) {
     const parent = await resolveParentCourseCard(db, card).catch(() => null);
     if (parent) {
-      const ensured = await ensureCourseQna(db, parent);
+      const ensured = await ensureLegacyCourseQna(db, parent);
       const room = ensured.qna;
       if (!room) return card;
-      // No per-child room ongoing: the child uses the parent's room without writing it onto itself.
       return { ...card, qna: room };
     }
   }
   if (card.qna) return card;
-  const room = await qna().createRoom({
-    title: `${card.title || 'Event'} — live Q&A`,
-    slug: slugFor(card),
-    description: 'Ask your questions for the live event. Upvote the ones you want answered.',
-    idempotencyKey: `dataops-card-${card.id}`,
-  });
-  const adminEmail = hostAdminEmail();
-  if (adminEmail) await qna().addRoomAdmin(room.roomId, adminEmail);
-  const created: CardQna = { roomId: room.roomId, slug: room.slug, url: room.url, presentUrl: room.presentUrl, createdAt: new Date().toISOString() };
-  return updateCardAdditive(db, card, (current) => ({ qna: current.qna ?? created }));
+  throw new NativeQnaManagedError();
 }
 
-/** Best-effort variant for card creation: a Q&A outage must never block the Card. */
-export async function ensureCardQnaQuietly(db: DynamoDBDocumentClient, card: Card): Promise<Card> {
-  try {
-    return await ensureCardQna(db, card);
-  } catch (error) {
-    console.warn(`Q&A room for Card ${card.id} was not created: ${(error as Error).message}`);
-    return card;
-  }
-}
-
-/** Auto-create the Q&A room once a Card has a date (`anchorDate`); never blocks the caller. */
-export async function ensureCardQnaForDatedEvent(db: DynamoDBDocumentClient, card: Card): Promise<Card> {
-  if (!card.anchorDate || card.status === 'archived' || card.stage === 'done') return card;
-  const template = await getTemplate(db, card.templateId);
-  if (isCourseLaunchType(template?.type)) {
-    if (card.qna) return card;
-    return ensureCourseQnaQuietly(db, card);
-  }
-  if (!isQnaEventType(template?.type)) return card;
-  const parent = await resolveParentCourseCard(db, card).catch(() => null);
-  if (parent) {
-    // Course streams share the parent room: no ongoing per-child rooms.
-    // The child's own legacy room, if any, is preserved untouched here.
-    await ensureCourseQnaQuietly(db, parent);
-    return card;
-  }
-  if (card.qna) return card;
-  return ensureCardQnaQuietly(db, card);
-}
-
-/** Close the room and keep every audience question on the Card. Idempotent: a saved Card is returned unchanged. */
+/**
+ * Close an existing historical legacy `qna.dtcdev.click` room and save its
+ * audience questions onto the Card. Native Cards never invoke external create
+ * or close (`NativeQnaManagedError` when called directly via the legacy close
+ * route).
+ */
 export async function closeCardQna(db: DynamoDBDocumentClient, card: Card): Promise<Card> {
+  if (await isNativeQnaCard(db, card)) {
+    throw new NativeQnaManagedError(
+      'Audience Q&A for datatalks.club events is closed in datatalks.club Studio; external DataQnA close is disabled for native Cards',
+    );
+  }
   const template = await getTemplate(db, card.templateId);
   if (!isCourseLaunchType(template?.type)) {
     const parent = await resolveParentCourseCard(db, card).catch(() => null);
@@ -260,7 +696,7 @@ export async function closeCardQna(db: DynamoDBDocumentClient, card: Card): Prom
       return card;
     }
   }
-  const base = card.qna ? card : await ensureCardQna(db, card);
+  const base = card.qna ? card : await ensureLegacyCourseQna(db, card);
   const current = base.qna!;
   if (current.questionsSavedAt) return base;
   await qna().closeRoom(current.roomId);
@@ -275,14 +711,35 @@ export interface CardQnaQuestions {
   roomUrl: string;
   presentUrl: string;
   state: 'open' | 'closed';
-  /** `live` while the room is open, `saved` once the Card holds the permanent copy. */
+  /** `live` while an existing historical legacy room is open, `saved` once the Card holds the permanent copy. */
   source: 'live' | 'saved';
   savedAt: string | null;
   questions: CardQnaQuestion[];
 }
 
-/** The stable read model behind the Card's live-questions preview (course streams read the parent room). */
+/**
+ * Read audience questions for a Card:
+ * - Native Cards never query external `qna.dtcdev.click` (only already-saved
+ *   historical snapshots in DynamoDB, if any, are returned).
+ * - Historical legacy Cards serve saved questions once closed, or live
+ *   questions from their existing `qna.dtcdev.click` room while still open.
+ */
 export async function readCardQnaQuestions(db: DynamoDBDocumentClient, card: Card): Promise<CardQnaQuestions | null> {
+  const mode = await classifyCardQnaMode(db, card);
+  if (mode === 'native') {
+    if (card.qna?.questionsSavedAt) {
+      return {
+        roomUrl: card.qna.url,
+        presentUrl: card.qna.presentUrl,
+        state: 'closed',
+        source: 'saved',
+        savedAt: card.qna.questionsSavedAt,
+        questions: card.qna.questions ?? [],
+      };
+    }
+    return null;
+  }
+
   const parent = await resolveParentCourseCard(db, card).catch(() => null);
   const effective = parent ?? card;
   const room = effective.qna;
@@ -298,8 +755,6 @@ export async function readCardQnaQuestions(db: DynamoDBDocumentClient, card: Car
     const questions = await qna().listQuestions(adopted.roomId);
     return { roomUrl: adopted.url, presentUrl: adopted.presentUrl, state: 'open', source: 'live', savedAt: null, questions };
   }
-  // The parent course room does not exist yet: serve the child's own legacy
-  // room when it has one, so streams keep working until the parent is ensured.
   if (parent && card.qna) {
     if (card.qna.questionsSavedAt) {
       return { roomUrl: card.qna.url, presentUrl: card.qna.presentUrl, state: 'closed', source: 'saved', savedAt: card.qna.questionsSavedAt, questions: card.qna.questions ?? [] };
@@ -316,17 +771,7 @@ export interface CardQnaAnnouncement {
   text: string;
 }
 
-/** Build the announcement snippet with the shared course room link (course streams use the parent URL). */
-export async function buildCardAnnouncement(db: DynamoDBDocumentClient, card: Card): Promise<CardQnaAnnouncement | null> {
-  const parent = await resolveParentCourseCard(db, card).catch(() => null);
-  const effective = parent ?? card;
-  const qnaUrl = effective.qna?.url?.trim() || adoptableCourseQna(effective)?.url?.trim()
-    // The parent course room does not exist yet: fall back to the child's own
-    // legacy room so the stream announcement keeps working until it does.
-    || (parent ? card.qna?.url?.trim() : undefined);
-  if (!qnaUrl) return null;
-  // The DTC site Event page is where people register; a legacy Card keeps its Luma link.
-  const registrationUrl = eventLinkForCard(card)?.url || null;
+function formatAnnouncement(card: Card, qnaUrl: string, registrationUrl: string | null): CardQnaAnnouncement {
   const datePart = card.anchorDate ? ` on ${String(card.anchorDate).slice(0, 10)}` : '';
   const lines = [`Join us for ${card.title || 'our upcoming event'}${datePart}!`];
   if (registrationUrl) lines.push('', `Register here: ${registrationUrl}`);
@@ -334,47 +779,62 @@ export async function buildCardAnnouncement(db: DynamoDBDocumentClient, card: Ca
   return { qnaUrl, registrationUrl, text: lines.join('\n') };
 }
 
+/**
+ * Build the announcement snippet:
+ * - Native Cards resolve the website native `qna_url` (reading `siteEvent` when
+ *   an `Event page` is linked, verifying against any explicit native `Q&A` /
+ *   parent `Course Q&A` links, failing closed to `null` if missing or
+ *   ambiguous, and preserving shared-room URLs verbatim).
+ * - Historical legacy Cards keep their existing legacy room URL and Luma link.
+ */
+export async function buildCardAnnouncement(
+  db: DynamoDBDocumentClient,
+  card: Card,
+  deps: { siteEvent?: (publicId: number) => Promise<SiteEvent | null> } = {},
+): Promise<CardQnaAnnouncement | null> {
+  const mode = await classifyCardQnaMode(db, card);
+  if (mode === 'legacy') {
+    const parent = await resolveParentCourseCard(db, card).catch(() => null);
+    const effective = parent ?? card;
+    const qnaUrl = effective.qna?.url?.trim()
+      || adoptableCourseQna(effective)?.url?.trim()
+      || (parent ? card.qna?.url?.trim() : undefined);
+    if (!qnaUrl) return null;
+    const registrationUrl = eventLinkForCard(card)?.url || null;
+    return formatAnnouncement(card, qnaUrl, registrationUrl);
+  }
+
+  const eventPages = await dtcEventPageUrlsForEventCard(db, card);
+  if (eventPages.length > 1) return null;
+
+  let siteEvent: SiteEvent | null = null;
+  if (eventPages.length === 1) {
+    const publicId = publicIdFromEventUrl(eventPages[0]);
+    if (!publicId) return null;
+    try {
+      siteEvent = await (deps.siteEvent || getEventByPublicId)(publicId);
+    } catch {
+      return null;
+    }
+    if (!siteEvent) return null;
+  }
+
+  const resolved = await resolveNativeEventQna(db, card, {
+    siteEvent,
+    requireSiteEvent: eventPages.length === 1,
+  });
+  if (!resolved.ok) return null;
+  const registrationUrl = siteEvent?.public_url || (eventPages.length === 1 ? eventPages[0] : null);
+  return formatAnnouncement(card, resolved.url, registrationUrl);
+}
+
 export interface QnaBackfillResult { created: string[]; skipped: number; failed: Array<{ cardId: string; error: string }> }
 
-/** Give every upcoming dated Card a Q&A room (course Cards hold one shared room; streams reuse it). */
-export async function backfillCardQna(db: DynamoDBDocumentClient, cards: Card[]): Promise<QnaBackfillResult> {
-  const result: QnaBackfillResult = { created: [], skipped: 0, failed: [] };
-  for (const card of cards) {
-    if (
-      card.qna
-      || !card.anchorDate
-      || card.status === 'archived'
-      || card.stage === 'done'
-      || card.stage === 'after-event'
-    ) {
-      result.skipped += 1;
-      continue;
-    }
-    const template = await getTemplate(db, card.templateId);
-    if (!isQnaEventType(template?.type) && !isCourseLaunchType(template?.type)) {
-      result.skipped += 1;
-      continue;
-    }
-    if (isQnaEventType(template?.type)) {
-      const parent = await resolveParentCourseCard(db, card).catch(() => null);
-      if (parent) {
-        try {
-          await ensureCourseQna(db, parent);
-        } catch (error) {
-          result.failed.push({ cardId: card.id, error: (error as Error).message });
-          continue;
-        }
-        result.skipped += 1;
-        continue;
-      }
-    }
-    try {
-      if (isCourseLaunchType(template?.type)) await ensureCourseQna(db, card);
-      else await ensureCardQna(db, card);
-      result.created.push(card.id);
-    } catch (error) {
-      result.failed.push({ cardId: card.id, error: (error as Error).message });
-    }
-  }
-  return result;
+/**
+ * External DataQnA room backfill is retired: native `datatalks.club` events and
+ * series provision their own Q&A natively on the website, so DataOps never
+ * creates external rooms here.
+ */
+export async function backfillCardQna(_db: DynamoDBDocumentClient, cards: Card[]): Promise<QnaBackfillResult> {
+  return { created: [], skipped: cards.length, failed: [] };
 }

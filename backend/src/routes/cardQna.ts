@@ -1,19 +1,27 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getCardConsistent, listAllCards } from '../db/cards';
 import { resolveInteractiveActor, workAdminForbidden } from '../identity/actor';
-import { backfillCardQna, buildCardAnnouncement, cardHasQnaCardType, closeCardQna, ensureCardQna, readCardQnaQuestions } from '../qna/service';
+import {
+  backfillCardQna,
+  buildCardAnnouncement,
+  cardHasQnaCardType,
+  closeCardQna,
+  ensureCardQna,
+  NativeQnaManagedError,
+  readCardQnaQuestions,
+} from '../qna/service';
 import type { LambdaEvent, LambdaResponse } from '../types';
 import { JSON_HEADERS } from '../http';
 
 const json = (statusCode: number, body: unknown): LambdaResponse => ({ statusCode, headers: JSON_HEADERS, body: JSON.stringify(body) });
 
 /**
- * Card Q&A routes (audience Q&A on qna.dtcdev.click):
- *   POST /api/cards/qna/backfill          admin: give every upcoming dated Card a room (courses hold one shared room)
- *   GET  /api/cards/:id/qna/questions     stable read model: live while open, saved copy once closed (streams read the parent course room)
- *   GET  /api/cards/:id/qna/announcement  announcement snippet with the shared course Q&A link
- *   POST /api/cards/:id/qna               create the Card's room (idempotent; streams ensure the parent course room)
- *   POST /api/cards/:id/qna/close         close the room and save every question on the Card (a stream close never closes the course room)
+ * Card Q&A routes:
+ *   POST /api/cards/qna/backfill          retired external room backfill (no-op; native Q&A lives on datatalks.club)
+ *   GET  /api/cards/:id/qna/questions     saved historical questions or live legacy questions (native Cards never query external DataQnA)
+ *   GET  /api/cards/:id/qna/announcement  announcement snippet (native `qna_url` for native Cards, legacy URL for historical records)
+ *   POST /api/cards/:id/qna               return/adopt existing legacy historical room (refused on native Cards)
+ *   POST /api/cards/:id/qna/close         close existing legacy historical room and save questions (refused on native Cards)
  */
 export async function handleCardQnaRoute(
   method: string,
@@ -47,7 +55,16 @@ export async function handleCardQnaRoute(
   if (!actor.testBypass && !actor.isAdmin && !(actor.id && card.ownerId === actor.id)) {
     return workAdminForbidden('Managing the Q&A requires the Card owner or an admin');
   }
-  if (!(await cardHasQnaCardType(client, card))) return json(422, { error: 'Only podcast, webinar, workshop, office-hours and course Cards have a Q&A', code: 'qna_not_event_card' });
-  const updated = action === 'close' ? await closeCardQna(client, card) : await ensureCardQna(client, card);
-  return json(200, { qna: updated.qna });
+  if (!(await cardHasQnaCardType(client, card))) {
+    return json(422, { error: 'Only podcast, webinar, workshop, office-hours and course Cards have a Q&A', code: 'qna_not_event_card' });
+  }
+  try {
+    const updated = action === 'close' ? await closeCardQna(client, card) : await ensureCardQna(client, card);
+    return json(200, { qna: updated.qna });
+  } catch (error) {
+    if (error instanceof NativeQnaManagedError) {
+      return json(error.statusCode, { error: error.message, code: error.code });
+    }
+    throw error;
+  }
 }

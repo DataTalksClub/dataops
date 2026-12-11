@@ -202,6 +202,7 @@ describe('guest reminder automation', () => {
       id: '11111111-2222-3333-4444-555555555555', public_id: 475, slug: 'live-qa', status: 'upcoming', type: 'webinar',
       title: 'Live Q&A', public_url: 'https://datatalks.club/events/475/live-qa', start_datetime: '2026-12-16T16:00:00+00:00', end_datetime: '2026-12-16T17:00:00+00:00',
       speakers: [{ short: 'alexeygrigorev', name: 'Alexey Grigorev' }, { short: 'janedoe', name: 'Jane Doe' }], zoom_join_url: '',
+      qna_url: 'https://datatalks.club/events/475/live-qa/qna/', qna_shared: false,
     } as SiteEvent;
   });
 
@@ -484,6 +485,8 @@ describe('guest reminder automation', () => {
       end_datetime: '2026-12-15T16:00:00+01:00',
       speakers: [{ short: 'alexeygrigorev', name: 'Alexey Grigorev' }, { short: 'janedoe', name: 'Jane Doe' }],
       zoom_join_url: '',
+      qna_url: 'https://datatalks.club/events/957/reliable-systems-engineering/qna/',
+      qna_shared: false,
     } as SiteEvent;
 
     const { card, novWeek, novDay } = await rescheduledPodcastCard();
@@ -579,6 +582,8 @@ describe('guest reminder automation', () => {
       end_datetime: '2026-12-22T16:00:00+01:00',
       speakers: [{ short: 'alexeygrigorev', name: 'Alexey Grigorev' }, { short: 'janedoe', name: 'Jane Doe' }],
       zoom_join_url: '',
+      qna_url: 'https://datatalks.club/events/958/repeated-reschedule-podcast/qna/',
+      qna_shared: false,
     } as SiteEvent;
 
     const { card, novWeek, novDay } = await rescheduledPodcastCard();
@@ -722,7 +727,7 @@ describe('guest reminder automation', () => {
     const reasons = blockedDry.outcomes[0].blockers!.join('\n');
     assert.match(reasons, /the DTC event .* and the Card event time .* differ/);
     assert.match(reasons, /declined the guest calendar invite/);
-    assert.match(reasons, /<QNA_URL>: the Card has no audience Q&A room/);
+    assert.match(reasons, /<QNA_URL>: DTC event 957 has no public Q&A URL on datatalks\.club/);
     assert.equal(sent.length, 0);
   });
 
@@ -899,5 +904,169 @@ describe('guest reminder automation', () => {
       claims: [{ email: 'jose@example.test', name: 'Jose Antonio Lopez', source: 'CRM contact' }, { email: 'raj@example.test', name: 'raj patel', source: 'CRM contact' }],
     });
     assert.deepEqual(accents.ok && accents.speakers.map((s) => s.email), ['jose@example.test', 'raj@example.test']);
+  });
+
+  it('resolves distinct and shared native datatalks.club qna_url values verbatim, ignores stale qna.dtcdev.click rooms, and fails closed when missing or ambiguous', async () => {
+    // 1. Distinct native event with stale legacy card.qna + cardLinks Q&A (SerpApi shape) + proposed template:
+    //    resolves native qna_url, keeps Q&A room field ok, blocks solely on proposed template, sends nothing.
+    templateStatus = 'proposed';
+    siteEvent = {
+      ...siteEvent!,
+      public_id: 469,
+      slug: 'giving-ai-agents-reliable-access-to-the-web',
+      type: 'podcast',
+      title: 'Giving AI Agents Reliable Access to the Web',
+      public_url: 'https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web',
+      qna_url: 'https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web/qna/',
+      qna_shared: false,
+    };
+    const distinct = await dayOnly({
+      ...templateLink(PODCAST),
+      cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web' },
+        { name: 'Q&A', url: 'https://qna.dtcdev.click/r/podcast-ai-agents-web-access' },
+      ],
+      qna: {
+        roomId: 'legacy-room-469',
+        slug: 'web-scraping-at-scale-f13683f7',
+        url: 'https://qna.dtcdev.click/r/web-scraping-at-scale-f13683f7',
+        presentUrl: 'https://qna.dtcdev.click/admin/rooms/legacy-room-469/present',
+        createdAt: '2026-11-21T00:00:00.000Z',
+      },
+    });
+    const distinctDry = await run('2026-12-16T13:05:00Z', { cardId: distinct.card.id, dryRun: true });
+    assert.equal(distinctDry.outcomes.length, 1);
+    assert.equal(distinctDry.outcomes[0].state, 'blocked');
+    assert.equal(distinctDry.outcomes[0].fields!['Q&A room'], 'ok');
+    assert.equal(distinctDry.outcomes[0].blockers!.length, 1);
+    assert.match(distinctDry.outcomes[0].blockers![0], PROPOSED_BLOCKER);
+    assert.match(
+      distinctDry.outcomes[0].email!.body,
+      /Questions: https:\/\/datatalks\.club\/events\/469\/giving-ai-agents-reliable-access-to-the-web\/qna\//,
+    );
+    assert.doesNotMatch(distinctDry.outcomes[0].email!.body, /qna\.dtcdev\.click/);
+
+    // 2. Shared series room URL (`/events/series/qna/<uuid>/`) and shared cohort-host event URL (`/events/473/.../qna/` on event 474):
+    //    both preserve the exact shared-room URL verbatim.
+    templateStatus = 'active';
+    const sharedSeriesUrl = 'https://datatalks.club/events/series/qna/e374a220-ea64-41c0-acaf-55e7b9efdd7a/';
+    siteEvent = {
+      ...siteEvent!,
+      public_id: 472,
+      slug: 'de-zoomcamp-pre-course-qa-1',
+      type: 'webinar',
+      title: 'DE Zoomcamp Pre-Course Q&A 1',
+      public_url: 'https://datatalks.club/events/472/de-zoomcamp-pre-course-qa-1',
+      qna_url: sharedSeriesUrl,
+      qna_shared: true,
+    };
+    const seriesEvent = await dayOnly({
+      cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/472/de-zoomcamp-pre-course-qa-1' },
+        { name: 'Q&A', url: sharedSeriesUrl },
+      ],
+    });
+    const seriesDry = await run('2026-12-16T13:05:00Z', { cardId: seriesEvent.card.id, dryRun: true });
+    assert.equal(seriesDry.outcomes[0].state, 'would-send');
+    assert.equal(seriesDry.outcomes[0].fields!['Q&A room'], 'ok');
+    assert.ok(seriesDry.outcomes[0].email!.body.includes(`Questions: ${sharedSeriesUrl}`));
+
+    const sharedHostUrl = 'https://datatalks.club/events/473/de-zoomcamp-cohort-host/qna/';
+    siteEvent = {
+      ...siteEvent!,
+      public_id: 474,
+      slug: 'de-zoomcamp-office-hours',
+      type: 'webinar',
+      title: 'DE Zoomcamp Office Hours',
+      public_url: 'https://datatalks.club/events/474/de-zoomcamp-office-hours',
+      qna_url: sharedHostUrl,
+      qna_shared: true,
+    };
+    const cohortHostEvent = await dayOnly({
+      cardLinks: [{ name: 'Event page', url: 'https://datatalks.club/events/474/de-zoomcamp-office-hours' }],
+    });
+    const cohortHostDry = await run('2026-12-16T13:05:00Z', { cardId: cohortHostEvent.card.id, dryRun: true });
+    assert.equal(cohortHostDry.outcomes[0].state, 'would-send');
+    assert.ok(cohortHostDry.outcomes[0].email!.body.includes(`Questions: ${sharedHostUrl}`));
+
+    // 3. Fail-closed checks:
+    // 3a. Empty siteEvent.qna_url even when stale qna.dtcdev.click AND explicit Card native Q&A link exist.
+    siteEvent = { ...siteEvent!, qna_url: '', qna_shared: false };
+    const missingSiteQna = await dayOnly({
+      cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/474/de-zoomcamp-office-hours' },
+        { name: 'Q&A', url: 'https://datatalks.club/events/474/de-zoomcamp-office-hours/qna/' },
+      ],
+      qna: {
+        roomId: 'legacy-474',
+        slug: 'legacy-474',
+        url: 'https://qna.dtcdev.click/r/legacy-474',
+        presentUrl: 'https://qna.dtcdev.click/admin/rooms/legacy-474/present',
+        createdAt: '2026-11-20T00:00:00.000Z',
+      },
+    });
+    const missingRes = await run('2026-12-16T13:05:00Z', { cardId: missingSiteQna.card.id, dryRun: true });
+    assert.equal(missingRes.outcomes[0].state, 'blocked');
+    assert.equal(missingRes.outcomes[0].email, undefined);
+    assert.match(missingRes.outcomes[0].blockers!.join('\n'), /<QNA_URL>: DTC event 474 has no public Q&A URL on datatalks\.club/);
+
+    // 3b. Malformed or non-native siteEvent.qna_url (legacy host, query string).
+    for (const badSiteUrl of [
+      'https://qna.dtcdev.click/r/legacy-474',
+      'https://datatalks.club/events/474/de-zoomcamp-office-hours/qna/?utm=1',
+    ]) {
+      siteEvent = { ...siteEvent!, qna_url: badSiteUrl, qna_shared: false };
+      const badSiteRes = await run('2026-12-16T13:05:00Z', { cardId: cohortHostEvent.card.id, dryRun: true });
+      assert.equal(badSiteRes.outcomes[0].state, 'blocked');
+      assert.match(badSiteRes.outcomes[0].blockers!.join('\n'), /<QNA_URL>: DTC event 474 returned an invalid native qna_url/);
+    }
+
+    // 3c. Foreign event qna_url without qna_shared=true, or series qna_url with qna_shared=false.
+    siteEvent = { ...siteEvent!, qna_url: sharedHostUrl, qna_shared: false };
+    const unsharedForeign = await run('2026-12-16T13:05:00Z', { cardId: cohortHostEvent.card.id, dryRun: true });
+    assert.equal(unsharedForeign.outcomes[0].state, 'blocked');
+    assert.match(unsharedForeign.outcomes[0].blockers!.join('\n'), /<QNA_URL>: DTC event 474 returned a qna_url for event 473 without qna_shared=true/);
+
+    siteEvent = { ...siteEvent!, qna_url: sharedSeriesUrl, qna_shared: false };
+    const unsharedSeries = await run('2026-12-16T13:05:00Z', { cardId: cohortHostEvent.card.id, dryRun: true });
+    assert.equal(unsharedSeries.outcomes[0].state, 'blocked');
+    assert.match(unsharedSeries.outcomes[0].blockers!.join('\n'), /<QNA_URL>: DTC event 474 returned a series qna_url while marking qna_shared=false/);
+
+    // 3d. Explicit Card native Q&A link disagrees with siteEvent.qna_url, or Card holds malformed Q&A link, or multiple Event pages.
+    siteEvent = {
+      ...siteEvent!,
+      qna_url: 'https://datatalks.club/events/474/de-zoomcamp-office-hours/qna/',
+      qna_shared: false,
+    };
+    const disagreeCard = await dayOnly({
+      cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/474/de-zoomcamp-office-hours' },
+        { name: 'Q&A', url: sharedSeriesUrl },
+      ],
+    });
+    const disagreeRes = await run('2026-12-16T13:05:00Z', { cardId: disagreeCard.card.id, dryRun: true });
+    assert.equal(disagreeRes.outcomes[0].state, 'blocked');
+    assert.match(disagreeRes.outcomes[0].blockers!.join('\n'), /<QNA_URL>: the Card native Q&A link .* disagrees with DTC event 474 qna_url/);
+
+    const malformedCardLink = await dayOnly({
+      cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/474/de-zoomcamp-office-hours' },
+        { name: 'Q&A', url: 'https://example.com/qna' },
+      ],
+    });
+    const malformedRes = await run('2026-12-16T13:05:00Z', { cardId: malformedCardLink.card.id, dryRun: true });
+    assert.equal(malformedRes.outcomes[0].state, 'blocked');
+    assert.match(malformedRes.outcomes[0].blockers!.join('\n'), /<QNA_URL>: the Card "Q&A" link \(https:\/\/example\.com\/qna\) is not a valid datatalks\.club Q&A URL/);
+
+    const twoEventPages = await dayOnly({
+      cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/474/de-zoomcamp-office-hours' },
+        { name: 'Previous Event page', url: 'https://datatalks.club/events/475/live-qa' },
+      ],
+    });
+    const twoPagesRes = await run('2026-12-16T13:05:00Z', { cardId: twoEventPages.card.id, dryRun: true });
+    assert.equal(twoPagesRes.outcomes[0].state, 'blocked');
+    assert.match(twoPagesRes.outcomes[0].blockers!.join('\n'), /multiple DTC site Event pages/);
+    assert.equal(sent.length, 0);
   });
 });

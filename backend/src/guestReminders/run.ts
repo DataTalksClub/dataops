@@ -24,7 +24,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
-import { eventPageUrlForCard } from '../calendar/eventLinks';
+import { dtcEventPageUrlsForEventCard } from '../calendar/eventLinks';
 import { inviteStartIso } from '../calendar/holds';
 import { fetchGoogleEvent, HOLD_ORGANIZER, type HoldGoogleDeps } from '../calendar/holdGoogleSync';
 import { EVENT_CARD_FORMATS, type EventCardFormat } from '../cards/eventFormats';
@@ -45,7 +45,7 @@ import { getGuestIntakeJob, type GuestIntakeJob } from '../events/guestIntakeSto
 import { getPerson } from '../db/people';
 import { listCrmRecords } from '../db/sponsorCrm';
 import { OPERATIONS_SENDER, OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
-import { resolveSharedCourseQna } from '../qna/service';
+import { resolveNativeEventQna } from '../qna/service';
 import { makeTaskHistoryEvent } from '../routes/taskValidation';
 import { getEventByPublicId, publicIdFromEventUrl, type SiteEvent } from '../sitePublish/siteClient';
 import { berlinDate } from '../sponsorFinance/core';
@@ -209,8 +209,15 @@ function normalizeIso(value: string | null | undefined): string | null {
 
 // ── Facts ──────────────────────────────────────────────────────────────
 
-async function readSiteEvent(card: Card, deps: GuestReminderDeps): Promise<{ event: SiteEvent | null; problem?: string }> {
-  const pageUrl = eventPageUrlForCard(card);
+async function readSiteEvent(client: DynamoDBDocumentClient, card: Card, deps: GuestReminderDeps): Promise<{ event: SiteEvent | null; problem?: string }> {
+  const pageUrls = await dtcEventPageUrlsForEventCard(client, card);
+  if (pageUrls.length > 1) {
+    return {
+      event: null,
+      problem: `the Card links multiple DTC site Event pages (${pageUrls.join(', ')}); keep only this event's public_url`,
+    };
+  }
+  const pageUrl = pageUrls[0] || null;
   const publicId = pageUrl ? publicIdFromEventUrl(pageUrl) : null;
   if (!publicId) return { event: null, problem: 'the Card has no DTC site "Event page" link; publish the event on datatalks.club and save its public_url as the Card "Event page" link' };
   try {
@@ -334,13 +341,18 @@ async function speakerZoomFact(card: Card, guests: string[], calendar: HoldGoogl
   return { fact: known(location), ...(stored ? {} : { backfill: location }) };
 }
 
-async function qnaFact(client: DynamoDBDocumentClient, card: Card): Promise<Fact> {
-  const shared = await resolveSharedCourseQna(client, card).catch(() => null);
-  const own = card.qna && !card.qna.closedAt ? card.qna : null;
-  const fromLink = [...(card.cardLinks || []), ...(card.references || [])]
-    .find((link) => /\bq\s*&\s*a\b/i.test(link.name || '') && /^https:\/\/qna\.dtcdev\.click\/r\//.test(link.url || ''))?.url;
-  const url = shared?.room.url || own?.url || fromLink;
-  return url ? known(url) : unknown('the Card has no audience Q&A room; create it with `dataops cards qna` or add the Card link "Q&A"');
+async function qnaFact(
+  client: DynamoDBDocumentClient,
+  card: Card,
+  siteEvent: SiteEvent | null,
+  siteProblem?: string,
+): Promise<Fact> {
+  const resolved = await resolveNativeEventQna(client, card, {
+    siteEvent,
+    siteProblem,
+    requireSiteEvent: true,
+  });
+  return resolved.ok ? known(resolved.url) : unknown(resolved.problem);
 }
 
 async function loadCardContext(
@@ -354,7 +366,7 @@ async function loadCardContext(
   const guests = [...new Set((card.guestEmails || []).map((email) => email.trim().toLowerCase()).filter((email) => email && !HOUSE_ADDRESSES.has(email)))];
   const blockers: string[] = [];
 
-  const site = await readSiteEvent(card, deps);
+  const site = await readSiteEvent(client, card, deps);
   const siteEvent = site.event;
   const eventPageUrl: Fact = siteEvent?.public_url ? known(siteEvent.public_url) : unknown(site.problem || 'the DTC event has no public page');
   if (siteEvent && ['draft', 'cancelled', 'archived'].includes(String(siteEvent.status || ''))) {
@@ -407,7 +419,7 @@ async function loadCardContext(
       eventEnd,
       eventPageUrl,
       speakerZoomUrl: zoom.fact,
-      qnaUrl: await qnaFact(client, card),
+      qnaUrl: await qnaFact(client, card, siteEvent, site.problem),
       eventTitle: siteEvent?.title?.trim() ? known(siteEvent.title.trim()) : unknown(site.problem || 'the DTC event has no title'),
       ...(names.guestTimeZone ? { guestTimeZone: names.guestTimeZone } : {}),
     },

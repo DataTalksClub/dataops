@@ -1,7 +1,7 @@
 import { inspectEventTitle, TitleReviewInputError } from '../events/titleReview';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
-import { closeCardQna } from '../qna/service';
+import { classifyCardQnaMode, closeCardQna, validateNativeCardQnaCloseout } from '../qna/service';
 import { getArtifact, listArtifacts } from '../db/artifacts';
 import { getCard } from '../db/cards';
 import { listTasksByCard } from '../db/tasks';
@@ -732,21 +732,40 @@ export async function validateDoneProofOnCreate(client: DynamoDBDocumentClient, 
 /** Template task id of the post-event step 'Close Q&A and save all audience questions'. */
 export const CLOSE_QNA_TASK_REF = 'close-qna-save-questions';
 
+export interface CloseQnaOnDoneError {
+  statusCode: 400 | 502;
+  error: string;
+}
+
 /**
- * Completing the close-Q&A step closes the Card's Q&A room and stores every
- * audience question on the Card first; the Task closes only if that worked.
+ * Completing the close-Q&A step:
+ * - On a Native Card: validates that the Card's DTC Event page / native Q&A
+ *   links are present and unambiguous, and never invokes external DataQnA
+ *   create or close.
+ * - On an existing historical legacy record: closes the existing legacy
+ *   DataQnA room and stores every audience question on the Card first.
  */
 export async function closeQnaOnDone(
   client: DynamoDBDocumentClient,
   taskData: Record<string, unknown>,
-): Promise<string | null> {
+): Promise<CloseQnaOnDoneError | null> {
   if (taskData.templateTaskRef !== CLOSE_QNA_TASK_REF || !isNonEmptyString(taskData.cardId)) return null;
   const card = await getCard(client, String(taskData.cardId).trim());
   if (!card) return null;
+  const mode = await classifyCardQnaMode(client, card);
+  if (mode === 'native') {
+    const validationError = await validateNativeCardQnaCloseout(client, card);
+    return validationError
+      ? { statusCode: 400, error: `Cannot mark task as done: ${validationError}` }
+      : null;
+  }
   try {
     await closeCardQna(client, card);
     return null;
   } catch (error) {
-    return `Cannot mark task as done: closing the Q&A and saving its questions failed (${(error as Error).message}). Retry.`;
+    return {
+      statusCode: 502,
+      error: `Cannot mark task as done: closing the Q&A and saving its questions failed (${(error as Error).message}). Retry.`,
+    };
   }
 }

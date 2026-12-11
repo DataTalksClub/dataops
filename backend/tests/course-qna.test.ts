@@ -1,4 +1,4 @@
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
@@ -12,12 +12,13 @@ import { createUser } from '../src/db/users';
 import { humanBearer } from './helpers/human-bearer';
 import { setQnaClientForTests } from '../src/qna/service';
 import type { QnaClient, QnaQuestion } from '../src/qna/client';
+import { setSiteTransportForTests, type SiteEvent } from '../src/sitePublish/siteClient';
 import { setTaskLinkedCard } from '../src/db/taskCardLinks';
 import { listTasksByCard } from '../src/db/tasks';
-import { getCardConsistent } from '../src/db/cards';
+import { getCardConsistent, updateCard } from '../src/db/cards';
 import type { LambdaResponse } from '../src/types';
 
-describe('Course cohort shares one Q&A room across its streams', () => {
+describe('Course cohort shares one Q&A room across its streams (native datatalks.club + historical legacy)', () => {
   let client: DynamoDBDocumentClient;
   let handler: typeof import('../src/handler').handler;
   let adminUserId: string;
@@ -25,29 +26,35 @@ describe('Course cohort shares one Q&A room across its streams', () => {
   let course: any;
   let webinar: any;
   let workshop: any;
-  const rooms = new Map<string, { slug: string; state: string; key: string; admins: string[] }>();
+  let officeHours: any;
+
+  const siteEvents = new Map<number, SiteEvent>();
+  const rooms = new Map<string, { slug: string; state: string; admins: string[] }>();
   const questions: QnaQuestion[] = [
     { questionId: 'q1', text: 'What is the course about?', authorName: 'Maria', status: 'visible', score: 4, pinned: false, createdAt: '2026-12-01T18:00:00Z', answeredAt: null },
   ];
   let creates = 0;
+  let closes = 0;
   const fake: QnaClient = {
     async createRoom(input) {
       creates += 1;
-      for (const [id, r] of rooms) if (r.key === input.idempotencyKey) return { roomId: id, slug: r.slug, url: `https://qna.dtcdev.click/r/${r.slug}`, presentUrl: `https://qna.dtcdev.click/admin/rooms/${id}/present`, state: 'open' };
       const id = `room-${rooms.size + 1}`;
-      rooms.set(id, { slug: input.slug, state: 'open', key: input.idempotencyKey, admins: [] });
+      rooms.set(id, { slug: input.slug, state: 'open', admins: [] });
       return { roomId: id, slug: input.slug, url: `https://qna.dtcdev.click/r/${input.slug}`, presentUrl: `https://qna.dtcdev.click/admin/rooms/${id}/present`, state: 'open' };
     },
     async addRoomAdmin(roomId, email) {
-      const r = rooms.get(roomId)!;
-      if (!r.admins.includes(email)) r.admins.push(email);
+      const r = rooms.get(roomId);
+      if (r && !r.admins.includes(email)) r.admins.push(email);
     },
     async closeRoom(roomId) {
-      const r = rooms.get(roomId)!;
-      r.state = 'closed';
-      return { roomId, slug: r.slug, url: '', presentUrl: '', state: 'closed' };
+      closes += 1;
+      const r = rooms.get(roomId);
+      if (r) r.state = 'closed';
+      return { roomId, slug: r?.slug || roomId, url: '', presentUrl: '', state: 'closed' };
     },
-    async listQuestions() { return questions; },
+    async listQuestions() {
+      return questions;
+    },
   };
 
   before(async () => {
@@ -60,12 +67,25 @@ describe('Course cohort shares one Q&A room across its streams', () => {
     adminUserId = user.id;
     adminToken = await humanBearer(client, adminUserId);
     setQnaClientForTests(fake);
+    setSiteTransportForTests({
+      credential: async () => 'site-test-token',
+      fetch: (async (input: string | URL | Request) => {
+        const url = new URL(String(input));
+        if (url.pathname === '/api/v1/admin/events') {
+          const publicId = Number(url.searchParams.get('public_id'));
+          const found = siteEvents.get(publicId);
+          return new Response(JSON.stringify({ items: found ? [found] : [] }), { status: 200 });
+        }
+        return new Response('{}', { status: 404 });
+      }) as typeof fetch,
+    });
     const eventTasks = [
       { refId: 'run', description: 'Run the event', offsetDays: 0 },
       { refId: 'close-qna-save-questions', description: 'Close Q&A and save all audience questions', offsetDays: 1 },
     ];
     webinar = await createTemplate(client, { name: 'Webinar', type: 'webinar', origin: 'git', sourcePath: 'workflow-templates/webinar.yaml', sourceRevision: 'sha-webinar', triggerType: 'manual', taskDefinitions: eventTasks });
-    workshop = await createTemplate(client, { name: 'Workshop', type: 'workshop', origin: 'git', sourcePath: 'workflow-templates/workflow.yaml', sourceRevision: 'sha-workshop', triggerType: 'manual', taskDefinitions: eventTasks });
+    workshop = await createTemplate(client, { name: 'Workshop', type: 'workshop', origin: 'git', sourcePath: 'workflow-templates/workshop.yaml', sourceRevision: 'sha-workshop', triggerType: 'manual', taskDefinitions: eventTasks });
+    officeHours = await createTemplate(client, { name: 'Office Hours', type: 'office-hours', origin: 'git', sourcePath: 'workflow-templates/office-hours.yaml', sourceRevision: 'sha-office-hours', triggerType: 'manual', taskDefinitions: eventTasks });
     course = await createTemplate(client, {
       name: 'Course', type: 'course', origin: 'git', sourcePath: 'workflow-templates/course.yaml', sourceRevision: 'sha-course', triggerType: 'manual',
       taskDefinitions: [
@@ -80,8 +100,13 @@ describe('Course cohort shares one Q&A room across its streams', () => {
 
   after(async () => {
     setQnaClientForTests(null);
+    setSiteTransportForTests();
     await stopLocal();
     delete process.env.IS_LOCAL;
+  });
+
+  beforeEach(() => {
+    siteEvents.clear();
   });
 
   function req(method: string, path: string, body?: unknown) {
@@ -101,223 +126,207 @@ describe('Course cohort shares one Q&A room across its streams', () => {
     await setTaskLinkedCard(client, task, childId);
   }
 
-  it('creates one room on the course Card and adopts the backfilled Course Q&A link', async () => {
-    const before = creates;
-    const res = await req('POST', '/api/cards', { templateId: course.id, title: 'Gen Media 2026', anchorDate: '2026-11-16' });
-    assert.strictEqual(res.statusCode, 201, res.body);
-    const card = payload(res).card ?? payload(res);
-    assert.ok(card.qna?.url?.startsWith('https://qna.dtcdev.click/r/'), `course room created: ${JSON.stringify(card.qna)}`);
-    assert.strictEqual(creates, before + 1);
-    const parentRoom = card.qna;
+  it('shares the native datatalks.club series Q&A URL verbatim across course streams while keeping standalone workshops distinct and invoking zero external calls', async () => {
+    const sharedSeriesUrl = 'https://datatalks.club/events/series/qna/e374a220-ea64-41c0-acaf-55e7b9efdd7a/';
+    const beforeCreates = creates;
+    const beforeCloses = closes;
 
-    // Adopt the same shared room on a second course Card that already carries the backfilled links.
-    const beforeAdopt = creates;
-    const adopted = await req('POST', '/api/cards', {
-      templateId: course.id, title: 'DE 2027', anchorDate: '2027-01-18',
+    // Course Card carries Course Q&A + an internal portal Card link whose label contains "Q&A" ("Pre-Course Q&A 2 Card").
+    const courseRes = await req('POST', '/api/cards', {
+      templateId: course.id,
+      title: 'DE Zoomcamp 2027',
+      anchorDate: '2027-01-12',
+      counts: { workshops: 1 },
       cardLinks: [
-        { name: 'Course Q&A', url: parentRoom.url },
-        { name: 'Course Q&A host view', url: parentRoom.presentUrl },
+        { name: 'Course Q&A', url: sharedSeriesUrl },
+        { name: 'Pre-Course Q&A 2 Card', url: 'https://ops.dtcdev.click/cards?cardId=8c482920-5843-4c9d-9388-0be75304c349' },
       ],
     });
-    assert.strictEqual(adopted.statusCode, 201, adopted.body);
-    const adoptedCard = payload(adopted).card ?? payload(adopted);
-    assert.strictEqual(adoptedCard.qna.roomId, parentRoom.roomId, 'adopts the existing room instead of creating a duplicate');
-    assert.strictEqual(creates, beforeAdopt, 'adoption never calls createRoom');
-  });
+    assert.strictEqual(courseRes.statusCode, 201, courseRes.body);
+    const courseCard = payload(courseRes).card ?? payload(courseRes);
 
-  it('reuses the parent room for pre-course-qa and launch-stream children, with no per-child room', async () => {
-    const courseRes = payload(await req('POST', '/api/cards', { templateId: course.id, title: 'Stream Course', anchorDate: '2026-11-16' }));
-    const courseCard = courseRes.card ?? courseRes;
-    const parentUrl = courseCard.qna.url;
-    const before = creates;
-
-    // Undated child linked first (creation/linking order), then dated: still no child room.
+    // 1. Pre-course Q&A stream linked via link_card slot
+    siteEvents.set(472, {
+      id: '11111111-2222-4333-8444-555555555472',
+      public_id: 472,
+      slug: 'de-zoomcamp-2027-pre-course-live-qa-1',
+      public_url: 'https://datatalks.club/events/472/de-zoomcamp-2027-pre-course-live-qa-1',
+      qna_url: sharedSeriesUrl,
+      qna_shared: true,
+    });
     const { createCardFromInput } = await import('../src/cards/createCard');
-    const undated = await createCardFromInput(
+    const preQa = await createCardFromInput(
       client,
       { id: adminUserId, isAdmin: true, testBypass: false },
-      { templateId: webinar.id, title: 'Stream Course: Pre-Course Live Q&A' },
-      { provisionalAnchorDate: '2026-11-02' },
+      {
+        templateId: webinar.id,
+        title: 'DE Zoomcamp 2027: Pre-Course Live Q&A 1',
+        cardLinks: [{ name: 'Event page', url: 'https://datatalks.club/events/472/de-zoomcamp-2027-pre-course-live-qa-1' }],
+      },
+      { provisionalAnchorDate: '2026-12-08' },
     );
-    assert.strictEqual(undated.ok, true);
-    if (!undated.ok) return;
-    assert.strictEqual(undated.card.qna, undefined, 'undated slot child has no room');
-    await linkChildToCourseTask(courseCard.id, 'pre-course-qa', undated.card.id);
+    assert.strictEqual(preQa.ok, true);
+    if (!preQa.ok) return;
+    await linkChildToCourseTask(courseCard.id, 'pre-course-qa', preQa.card.id);
+    await req('PUT', `/api/cards/${preQa.card.id}`, {
+      anchorDate: '2026-12-08',
+      expectedVersion: (await getCardConsistent(client, preQa.card.id))!.version,
+    });
 
-    const datedRes = await req('PUT', `/api/cards/${undated.card.id}`, { anchorDate: '2026-11-02', expectedVersion: (await getCardConsistent(client, undated.card.id))!.version });
-    assert.strictEqual(datedRes.statusCode, 200, datedRes.body);
-    const dated = payload(datedRes).card ?? payload(datedRes);
-    assert.strictEqual(dated.qna, undefined, 'dating a linked stream child creates no per-child room');
-    assert.strictEqual(creates, before, 'no new room for the stream child');
+    const preDetail = payload(await req('GET', `/api/cards/${preQa.card.id}`)).card;
+    assert.strictEqual(preDetail.qna, undefined);
+    assert.strictEqual(preDetail.sharedQna?.url, sharedSeriesUrl);
+    assert.strictEqual(preDetail.sharedQnaCourseCardId, courseCard.id);
 
-    const ann = payload(await req('GET', `/api/cards/${undated.card.id}/qna/announcement`));
-    assert.strictEqual(ann.qnaUrl, parentUrl, 'stream announcement uses the parent course URL');
-    assert.match(ann.text, /Pre-Course Live Q&A/);
-    assert.match(ann.text, new RegExp(parentUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'announcement content carries the parent URL');
-    const qs = payload(await req('GET', `/api/cards/${undated.card.id}/qna/questions`));
-    assert.strictEqual(qs.roomUrl, parentUrl, 'stream questions read the parent room');
+    const preAnn = payload(await req('GET', `/api/cards/${preQa.card.id}/qna/announcement`));
+    assert.strictEqual(preAnn.qnaUrl, sharedSeriesUrl);
+    assert.ok(preAnn.text.includes(`Ask questions live: ${sharedSeriesUrl}`));
 
-    // Launch-stream child via its link_card slot reuses the same parent room for content.
-    const launch = await createCardFromInput(
-      client,
-      { id: adminUserId, isAdmin: true, testBypass: false },
-      { templateId: webinar.id, title: 'Stream Course: Course Launch' },
-      { provisionalAnchorDate: '2026-11-16' },
-    );
-    assert.strictEqual(launch.ok, true);
-    if (!launch.ok) return;
-    await linkChildToCourseTask(courseCard.id, 'launch-stream', launch.card.id);
-    const launchDated = payload(await req('PUT', `/api/cards/${launch.card.id}`, { anchorDate: '2026-11-16', expectedVersion: (await getCardConsistent(client, launch.card.id))!.version }));
-    assert.strictEqual((launchDated.card ?? launchDated).qna, undefined, 'launch child creates no per-child room');
-    assert.strictEqual(creates, before, 'no new room for the launch child');
-    const launchAnn = payload(await req('GET', `/api/cards/${launch.card.id}/qna/announcement`));
-    assert.strictEqual(launchAnn.qnaUrl, parentUrl, 'launch announcement uses the parent course URL');
-    assert.match(launchAnn.text, /Course Launch/);
-    const launchDetail = payload(await req('GET', `/api/cards/${launch.card.id}`));
-    assert.strictEqual((launchDetail.card ?? launchDetail).sharedQna?.url, parentUrl, 'launch detail exposes the shared parent room');
+    // 2. Office-hours stream linked via explicit Parent cohort Card link also preserves exact shared URL
+    siteEvents.set(474, {
+      id: '11111111-2222-4333-8444-555555555474',
+      public_id: 474,
+      slug: 'de-zoomcamp-2027-office-hours',
+      public_url: 'https://datatalks.club/events/474/de-zoomcamp-2027-office-hours',
+      qna_url: sharedSeriesUrl,
+      qna_shared: true,
+    });
+    const officeStream = payload(await req('POST', '/api/cards', {
+      templateId: officeHours.id,
+      title: 'DE Zoomcamp 2027: Office Hours',
+      anchorDate: '2027-01-19',
+      cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/474/de-zoomcamp-2027-office-hours' },
+        { name: 'Parent cohort Card', url: `https://ops.dtcdev.click/cards?cardId=${courseCard.id}` },
+      ],
+    })).card;
+    const officeDetail = payload(await req('GET', `/api/cards/${officeStream.id}`)).card;
+    assert.strictEqual(officeDetail.sharedQna?.url, sharedSeriesUrl);
+    assert.strictEqual(payload(await req('GET', `/api/cards/${officeStream.id}/qna/announcement`)).qnaUrl, sharedSeriesUrl);
 
-    // Explicit ensure on the child returns the parent room without writing it onto the child.
-    const ensured = payload(await req('POST', `/api/cards/${undated.card.id}/qna`));
-    assert.strictEqual(ensured.qna.roomId, courseCard.qna.roomId);
-    assert.strictEqual((await getCardConsistent(client, undated.card.id))!.qna, undefined, 'child Card keeps no own room');
+    // If siteEvent.qna_url disagrees with parent Course Q&A, announcement fails closed (404).
+    siteEvents.set(474, {
+      ...siteEvents.get(474)!,
+      qna_url: 'https://datatalks.club/events/474/de-zoomcamp-2027-office-hours/qna/',
+      qna_shared: false,
+    });
+    assert.strictEqual((await req('GET', `/api/cards/${officeStream.id}/qna/announcement`)).statusCode, 404);
 
-    // Child close never closes the shared course room.
-    const closed = payload(await req('POST', `/api/cards/${undated.card.id}/qna/close`));
-    assert.strictEqual(closed.qna ?? null, null as unknown);
-    const parentQs = payload(await req('GET', `/api/cards/${courseCard.id}/qna/questions`));
-    assert.strictEqual(parentQs.source, 'live', 'parent room stays open after a child close');
+    // Native stream cards reject external create/close and complete close-qna-save-questions with 0 external calls.
+    assert.strictEqual((await req('POST', `/api/cards/${preQa.card.id}/qna`)).statusCode, 409);
+    assert.strictEqual((await req('POST', `/api/cards/${preQa.card.id}/qna/close`)).statusCode, 409);
+    const preTasks = payload(await req('GET', `/api/cards/${preQa.card.id}/tasks`)).tasks;
+    const preCloseTask = preTasks.find((t: any) => t.templateTaskRef === 'close-qna-save-questions');
+    const preDone = await req('PUT', `/api/tasks/${preCloseTask.id}`, { status: 'done', expectedVersion: preCloseTask.version });
+    assert.strictEqual(preDone.statusCode, 200, preDone.body);
+
+    // 3. Promotional workshop linked via workshop#1 keeps its own distinct native event Q&A URL
+    const workshopUrl = 'https://datatalks.club/events/490/promo-media-agent-workshop/qna/';
+    siteEvents.set(490, {
+      id: '11111111-2222-4333-8444-555555555490',
+      public_id: 490,
+      slug: 'promo-media-agent-workshop',
+      public_url: 'https://datatalks.club/events/490/promo-media-agent-workshop',
+      qna_url: workshopUrl,
+      qna_shared: false,
+    });
+    const promo = payload(await req('POST', '/api/cards', {
+      templateId: workshop.id,
+      title: 'DE Zoomcamp Promo Workshop',
+      anchorDate: '2026-12-20',
+      cardLinks: [{ name: 'Event page', url: 'https://datatalks.club/events/490/promo-media-agent-workshop' }],
+    })).card;
+    await linkChildToCourseTask(courseCard.id, 'workshop#1', promo.id);
+    const promoAnn = payload(await req('GET', `/api/cards/${promo.id}/qna/announcement`));
+    assert.strictEqual(promoAnn.qnaUrl, workshopUrl, 'workshop slot keeps its own distinct native room');
+    assert.notStrictEqual(promoAnn.qnaUrl, sharedSeriesUrl);
+
+    assert.strictEqual(creates, beforeCreates, 'zero external createRoom calls');
+    assert.strictEqual(closes, beforeCloses, 'zero external closeRoom calls');
   });
 
-  it('reuses the parent room for an office-hours link_card slot, with no per-child room', async () => {
-    const courseRes = payload(await req('POST', '/api/cards', { templateId: course.id, title: 'Office Slot Course', anchorDate: '2026-11-16' }));
-    const courseCard = courseRes.card ?? courseRes;
-    const parentUrl = courseCard.qna.url;
-    const before = creates;
+  it('preserves historical legacy shared Course Q&A adoption, child announcements/questions, and child-close safety without creating new rooms', async () => {
+    rooms.set('room-legacy-course', { slug: 'legacy-course-2026', state: 'open', admins: ['alexey@datatalks.club'] });
+    rooms.set('room-legacy-solo', { slug: 'legacy-solo-office', state: 'open', admins: ['alexey@datatalks.club'] });
+    const beforeCreates = creates;
 
-    const { createCardFromInput } = await import('../src/cards/createCard');
-    const child = await createCardFromInput(
-      client,
-      { id: adminUserId, isAdmin: true, testBypass: false },
-      { templateId: webinar.id, title: 'Office Slot Course: Office Hours' },
-      { provisionalAnchorDate: '2026-11-23' },
-    );
-    assert.strictEqual(child.ok, true);
-    if (!child.ok) return;
-    await linkChildToCourseTask(courseCard.id, 'office-hours', child.card.id);
-
-    const dated = payload(await req('PUT', `/api/cards/${child.card.id}`, { anchorDate: '2026-11-23', expectedVersion: (await getCardConsistent(client, child.card.id))!.version }));
-    assert.strictEqual((dated.card ?? dated).qna, undefined, 'office-hours slot child creates no per-child room');
-    assert.strictEqual(creates, before, 'no new room for the office-hours slot child');
-
-    const ann = payload(await req('GET', `/api/cards/${child.card.id}/qna/announcement`));
-    assert.strictEqual(ann.qnaUrl, parentUrl, 'office-hours slot announcement uses the parent course URL');
-    assert.match(ann.text, new RegExp(parentUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'office-hours content carries the parent URL');
-    const qs = payload(await req('GET', `/api/cards/${child.card.id}/qna/questions`));
-    assert.strictEqual(qs.roomUrl, parentUrl, 'office-hours slot questions read the parent room');
-    const detail = payload(await req('GET', `/api/cards/${child.card.id}`));
-    assert.strictEqual((detail.card ?? detail).sharedQna?.url, parentUrl, 'office-hours slot detail exposes the shared parent room');
-    assert.strictEqual((detail.card ?? detail).sharedQnaCourseCardId, courseCard.id);
-
-    const closed = payload(await req('POST', `/api/cards/${child.card.id}/qna/close`));
-    assert.strictEqual(closed.qna ?? null, null as unknown);
-    const parentQs = payload(await req('GET', `/api/cards/${courseCard.id}/qna/questions`));
-    assert.strictEqual(parentQs.source, 'live', 'parent room stays open after an office-hours slot child close');
-  });
-
-  it('scopes office-hours streams via the explicit Parent cohort Card link and preserves legacy history', async () => {
-    const courseRes = payload(await req('POST', '/api/cards', { templateId: course.id, title: 'Office Course', anchorDate: '2026-11-16' }));
-    const courseCard = courseRes.card ?? courseRes;
-
-    // Standalone webinar first: own room and own announcement.
-    const solo = payload(await req('POST', '/api/cards', { templateId: webinar.id, title: 'Standalone Webinar', anchorDate: '2026-12-09' }));
-    const soloCard = solo.card ?? solo;
-    assert.ok(soloCard.qna?.url);
-    assert.notStrictEqual(soloCard.qna.url, courseCard.qna.url);
-    const soloAnn = payload(await req('GET', `/api/cards/${soloCard.id}/qna/announcement`));
-    assert.strictEqual(soloAnn.qnaUrl, soloCard.qna.url, 'standalone keeps its own room');
-
-    // The same Card becomes a course office-hours stream once the Parent link is added.
-    const withLegacy = soloCard;
-    const patched = payload(await req('PUT', `/api/cards/${soloCard.id}`, {
-      expectedVersion: (await getCardConsistent(client, soloCard.id))!.version,
-      cardLinks: [...(soloCard.cardLinks || []), { name: 'Parent cohort Card', url: `https://ops.dtcdev.click/cards?cardId=${courseCard.id}` }],
-    }));
-    const linked = patched.card ?? patched;
-    assert.ok((linked.cardLinks || []).some((l: any) => l.name === 'Parent cohort Card'));
-
-    const ann = payload(await req('GET', `/api/cards/${soloCard.id}/qna/announcement`));
-    assert.strictEqual(ann.qnaUrl, courseCard.qna.url, 'Parent-linked stream uses the parent URL for content');
-    // Legacy room is preserved on the Card even though content uses the parent.
-    assert.strictEqual((await getCardConsistent(client, soloCard.id))!.qna?.url, withLegacy.qna.url, 'legacy per-child room history is preserved');
-  });
-
-  it('keeps standalone workshops, including promotional ones, on their own rooms', async () => {
-    const courseRes = payload(await req('POST', '/api/cards', { templateId: course.id, title: 'Promo Course', anchorDate: '2026-11-16', counts: { workshops: 1 } }));
-    const courseCard = courseRes.card ?? courseRes;
-
-    const promo = payload(await req('POST', '/api/cards', { templateId: workshop.id, title: 'Promo Course: Build a Media Agent', anchorDate: '2026-11-03' }));
-    const promoCard = promo.card ?? promo;
-    assert.ok(promoCard.qna?.url);
-    await linkChildToCourseTask(courseCard.id, 'workshop#1', promoCard.id);
-
-    const ann = payload(await req('GET', `/api/cards/${promoCard.id}/qna/announcement`));
-    assert.strictEqual(ann.qnaUrl, promoCard.qna.url, 'workshop slot keeps its own room');
-    assert.notStrictEqual(ann.qnaUrl, courseCard.qna.url);
-  });
-
-  it('gives office-hours Cards their own room standalone and the parent room as a course stream', async () => {
-    const officeHours = await createTemplate(client, {
-      name: 'Office Hours', type: 'office-hours', origin: 'git', sourcePath: 'workflow-templates/office-hours.yaml',
-      sourceRevision: 'sha-office-hours', triggerType: 'manual',
-      taskDefinitions: [
-        { refId: 'run', description: 'Run the event', offsetDays: 0 },
-        { refId: 'close-qna-save-questions', description: 'Close Q&A and save all audience questions', offsetDays: 1 },
+    // Historical legacy course Card carrying existing backfilled qna.dtcdev.click links (and no datatalks.club links).
+    const adoptedRes = await req('POST', '/api/cards', {
+      templateId: course.id,
+      title: 'Historical Legacy Course 2026',
+      anchorDate: '2026-11-16',
+      cardLinks: [
+        { name: 'Course Q&A', url: 'https://qna.dtcdev.click/r/legacy-course-2026' },
+        { name: 'Course Q&A host view', url: 'https://qna.dtcdev.click/admin/rooms/room-legacy-course/present' },
       ],
     });
-    const courseRes = payload(await req('POST', '/api/cards', { templateId: course.id, title: 'Office Stream Course', anchorDate: '2026-11-16' }));
-    const courseCard = courseRes.card ?? courseRes;
+    assert.strictEqual(adoptedRes.statusCode, 201, adoptedRes.body);
+    const courseCard = payload(adoptedRes).card ?? payload(adoptedRes);
 
-    // Standalone office-hours: own room.
-    const solo = payload(await req('POST', '/api/cards', { templateId: officeHours.id, title: 'Standalone Office Hours', anchorDate: '2026-12-10' }));
-    const soloCard = solo.card ?? solo;
-    assert.ok(soloCard.qna?.url, 'standalone office-hours has its own room');
-    assert.notStrictEqual(soloCard.qna.url, courseCard.qna.url);
+    const ensuredCourse = payload(await req('POST', `/api/cards/${courseCard.id}/qna`));
+    assert.strictEqual(ensuredCourse.qna.roomId, 'room-legacy-course', 'adopts existing legacy course room');
+    assert.strictEqual(creates, beforeCreates, 'adoption never calls createRoom');
 
-    // Same Card becomes a course office-hours stream via the Parent cohort link.
-    await req('PUT', `/api/cards/${soloCard.id}`, {
-      expectedVersion: (await getCardConsistent(client, soloCard.id))!.version,
-      cardLinks: [...(soloCard.cardLinks || []), { name: 'Parent cohort Card', url: `https://ops.dtcdev.click/cards?cardId=${courseCard.id}` }],
-    });
-    const ann = payload(await req('GET', `/api/cards/${soloCard.id}/qna/announcement`));
-    assert.strictEqual(ann.qnaUrl, courseCard.qna.url, 'Parent-linked office-hours stream uses the parent URL');
-    assert.strictEqual((await getCardConsistent(client, soloCard.id))!.qna?.url, soloCard.qna.url, 'legacy office-hours room history is preserved');
-
-    // Explicit ensure on the stream returns the parent room without writing it on.
-    const ensured = payload(await req('POST', `/api/cards/${soloCard.id}/qna`));
-    assert.strictEqual(ensured.qna.roomId, courseCard.qna.roomId);
-    assert.strictEqual((await getCardConsistent(client, soloCard.id))!.qna?.url, soloCard.qna.url);
-  });
-
-  it('exposes the shared parent room on GET /api/cards/:id for stream Cards', async () => {
-    const courseRes = payload(await req('POST', '/api/cards', { templateId: course.id, title: 'Detail Course', anchorDate: '2026-11-16' }));
-    const courseCard = courseRes.card ?? courseRes;
+    // Link pre-course-qa, launch-stream, and office-hours children
     const { createCardFromInput } = await import('../src/cards/createCard');
-    const created = await createCardFromInput(
-      client,
-      { id: adminUserId, isAdmin: true, testBypass: false },
-      { templateId: webinar.id, title: 'Detail Course: Pre-Course Live Q&A', anchorDate: '2026-11-02' },
-      {},
-    );
-    assert.strictEqual(created.ok, true);
-    if (!created.ok) return;
-    await linkChildToCourseTask(courseCard.id, 'pre-course-qa', created.card.id);
-    const detail = payload(await req('GET', `/api/cards/${created.card.id}`));
-    const detailCard = detail.card ?? detail;
-    assert.strictEqual(detailCard.sharedQna?.url, courseCard.qna.url, 'card detail exposes the shared parent room');
-    assert.strictEqual(detailCard.sharedQnaCourseCardId, courseCard.id);
+    for (const [slotRef, title] of [
+      ['pre-course-qa', 'Legacy Course: Pre-Course Live Q&A'],
+      ['launch-stream', 'Legacy Course: Course Launch'],
+      ['office-hours', 'Legacy Course: Office Hours'],
+    ] as const) {
+      const child = await createCardFromInput(
+        client,
+        { id: adminUserId, isAdmin: true, testBypass: false },
+        { templateId: webinar.id, title, anchorDate: '2026-11-16' },
+        {},
+      );
+      assert.strictEqual(child.ok, true);
+      if (!child.ok) return;
+      await linkChildToCourseTask(courseCard.id, slotRef, child.card.id);
+
+      const detail = payload(await req('GET', `/api/cards/${child.card.id}`)).card;
+      assert.strictEqual(detail.sharedQna?.url, 'https://qna.dtcdev.click/r/legacy-course-2026');
+      assert.strictEqual(detail.sharedQnaCourseCardId, courseCard.id);
+
+      const ann = payload(await req('GET', `/api/cards/${child.card.id}/qna/announcement`));
+      assert.strictEqual(ann.qnaUrl, 'https://qna.dtcdev.click/r/legacy-course-2026');
+
+      const qs = payload(await req('GET', `/api/cards/${child.card.id}/qna/questions`));
+      assert.strictEqual(qs.roomUrl, 'https://qna.dtcdev.click/r/legacy-course-2026');
+
+      // Child close never closes the shared parent course room.
+      const closed = payload(await req('POST', `/api/cards/${child.card.id}/qna/close`));
+      assert.strictEqual(closed.qna ?? null, null as unknown);
+      const parentQs = payload(await req('GET', `/api/cards/${courseCard.id}/qna/questions`));
+      assert.strictEqual(parentQs.source, 'live', 'parent legacy room stays open after child close');
+    }
+
+    // Standalone legacy office-hours Card reparented via Parent cohort Card link uses parent URL while keeping its own stored history.
+    const soloBase = payload(await req('POST', '/api/cards', {
+      templateId: officeHours.id,
+      title: 'Historical Standalone Office Hours',
+      anchorDate: '2026-11-20',
+    })).card;
+    await updateCard(client, soloBase.id, {
+      expectedVersion: (await getCardConsistent(client, soloBase.id))!.version,
+      patch: {
+        qna: {
+          roomId: 'room-legacy-solo',
+          slug: 'legacy-solo-office',
+          url: 'https://qna.dtcdev.click/r/legacy-solo-office',
+          presentUrl: 'https://qna.dtcdev.click/admin/rooms/room-legacy-solo/present',
+          createdAt: '2026-11-10T00:00:00.000Z',
+        },
+        cardLinks: [{ name: 'Parent cohort Card', url: `https://ops.dtcdev.click/cards?cardId=${courseCard.id}` }],
+      },
+    });
+    const reparentedAnn = payload(await req('GET', `/api/cards/${soloBase.id}/qna/announcement`));
+    assert.strictEqual(reparentedAnn.qnaUrl, 'https://qna.dtcdev.click/r/legacy-course-2026');
+    assert.strictEqual((await getCardConsistent(client, soloBase.id))!.qna?.url, 'https://qna.dtcdev.click/r/legacy-solo-office');
+    assert.strictEqual(creates, beforeCreates);
   });
 
-  it('projects every course launch clone with the course playbook and shares its room with the linked launch', async () => {
+  it('projects every course launch clone with the course playbook and shares its native room with the linked launch', async () => {
     const { createCardFromInput } = await import('../src/cards/createCard');
     const types = [
       'course-ai-dev-tools',
@@ -330,6 +339,7 @@ describe('Course cohort shares one Q&A room across its streams', () => {
     ];
     const anchorDate = '2031-02-10';
     const window = { from: anchorDate, to: anchorDate, today: anchorDate };
+    const sharedSeriesUrl = 'https://datatalks.club/events/series/qna/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/';
     const playbook = await req('PUT', '/api/promotion/playbooks/course-event', {
       name: 'Course event',
       steps: [{ key: 'announce', title: 'Announce', channel: 'telegram', offsetDays: -1 }],
@@ -338,10 +348,15 @@ describe('Course cohort shares one Q&A room across its streams', () => {
     const cohorts = [];
     for (const type of types) {
       const template = await createTemplate(client, { name: type, type, taskDefinitions: course.taskDefinitions, countFields: course.countFields });
-      const response = await req('POST', '/api/cards', { templateId: template.id, title: 'Synthetic cohort', anchorDate });
+      const response = await req('POST', '/api/cards', {
+        templateId: template.id,
+        title: 'Synthetic cohort',
+        anchorDate,
+        cardLinks: [{ name: 'Course Q&A', url: sharedSeriesUrl }],
+      });
       assert.equal(response.statusCode, 201, response.body);
       const card = payload(response).card;
-      assert.ok(card.qna?.roomId, type);
+      assert.equal(card.qna?.url, sharedSeriesUrl, type);
       assert.equal(card.templateId, template.id);
       assert.equal(playbookIdFor(type), 'course-event', type);
       cohorts.push({ card, type });
@@ -371,7 +386,7 @@ describe('Course cohort shares one Q&A room across its streams', () => {
       assert.equal(response.statusCode, 200, response.body);
       const detail = payload(await req('GET', `/api/cards/${launch.card.id}`)).card;
       assert.equal(detail.qna, undefined, type);
-      assert.equal(detail.sharedQna?.roomId, card.qna.roomId, type);
+      assert.equal(detail.sharedQna?.url, sharedSeriesUrl, type);
       assert.equal(detail.sharedQnaCourseCardId, card.id, type);
       launches.push({ card, launch: launch.card });
     }

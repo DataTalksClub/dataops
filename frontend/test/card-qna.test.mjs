@@ -31,3 +31,28 @@ test("a Card with a room shows its link and loads questions on one click", async
   assert.deepEqual(calls, ["/api/cards/c1/qna/questions"]);
   assert.ok(section.textContent.includes("Why? — Anonymous (+3)"));
 });
+
+test("a native datatalks.club Q&A room renders the link and announcement without the legacy live-questions button", () => {
+  globalThis.document = new FakeDocument(new FakeElement("main"));
+  const calls = [];
+  const card = {
+    id: "c-native",
+    title: "Giving AI Agents Reliable Access to the Web",
+    anchorDate: "2026-12-15",
+    cardLinks: [{ name: "Event page", url: "https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web" }],
+    qna: {
+      url: "https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web/qna/",
+      presentUrl: "",
+    },
+  };
+  const section = renderCardQna({
+    request: async (url) => { calls.push(url); return { questions: [] }; },
+    workApiUrl: (p) => p,
+  }, card);
+  assert.ok(section.textContent.includes("https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web/qna/"));
+  assert.ok(section.textContent.includes("Register here: https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web"));
+  assert.ok(section.textContent.includes("Ask questions live: https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web/qna/"));
+  assert.equal(section.querySelector("[data-card-qna-questions]"), null);
+  assert.equal(section.querySelector("button").textContent, "Copy announcement");
+  assert.deepEqual(calls, []);
+});
