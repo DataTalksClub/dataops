@@ -194,3 +194,33 @@ test('Typefully receives per-platform posts, switch-offs, and nothing for a body
     (error: unknown) => error instanceof PromotionError && error.status === 409);
   assert.equal(sent.length, 3, 'no request is made for copy that cannot be split');
 });
+
+test('Cube X-only five-part thread round-trips through composeCopy and platformPosts with current and canonical headings', () => {
+  const parts = [
+    'Cube turns raw warehouse tables into a semantic layer your BI tools and AI agents share.',
+    'Without a semantic layer, every dashboard and agent re-invents metrics slightly differently.',
+    'With Cube, definitions live in code: measures, dimensions, joins, and access policies in one place.',
+    'That means faster queries, governed data access, and consistent answers across SQL, REST, and MCP.',
+    'Try Cube with your stack and see how teams keep analytics reliable: https://cube.dev/',
+  ];
+
+  // Canonical headings: X thread 1..5
+  const canonical = parts.map((text, idx) => `X thread ${idx + 1}\n${text}`).join('\n\n');
+  assert.equal(composeCopy({ x: parts }), canonical, 'composeCopy must preserve X-only thread boundaries');
+  assert.deepEqual(platformPosts(canonical, ['x']), { x: parts });
+
+  // Current headings: part 1 as preamble + X thread 2..5
+  const currentHeadings = [parts[0], ...parts.slice(1).map((text, idx) => `X thread ${idx + 2}\n${text}`)].join('\n\n');
+  assert.deepEqual(platformPosts(currentHeadings, ['x']), { x: parts });
+
+  // Legitimate inbound Typefully edit on an X-only 5-part thread must not collapse the thread
+  const baseUnit = linked({ channel: 'alexey-x', platforms: ['x'], body: currentHeadings }, { x: parts });
+  const editedParts = [...parts];
+  editedParts[2] = 'With Cube, definitions live in versioned code: measures, dimensions, joins, and access policies.';
+  const merge = mergeDraft(baseUnit, baseUnit, record({ x: editedParts }), false);
+  assert.deepEqual(merge.conflicts, []);
+  assert.deepEqual(merge.fromTypefully, ['x']);
+  assert.deepEqual(platformPosts(merge.body!, ['x']), { x: editedParts });
+  assert.match(merge.body!, /^X thread 1\n/);
+  assert.match(merge.body!, /\n\nX thread 5\n/);
+});

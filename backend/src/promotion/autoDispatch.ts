@@ -6,6 +6,7 @@
  * (`promo-unit:<unit.id>`) so a promo email can never be duplicated or replayed.
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { getTextTemplatesRecord } from '../db/textTemplates';
 import {
   emailContentHash,
   validateEmailContent,
@@ -26,10 +27,12 @@ import {
   approvalMarkOf,
   copyTextHash,
   effectiveScheduleMode,
+  playbookRef,
   strip,
   withApprovalFields,
   withScheduleMode,
   type PromoAutoDispatch,
+  type PromoPlaybook,
   type PromoUnit,
 } from './model';
 import { loadPromotion, putUnit } from './store';
@@ -42,7 +45,46 @@ export interface AutoDispatchResult {
 }
 
 export const MAX_AUTO_DISPATCH_RECIPIENTS = 20;
+/** Hard ceiling for automatic template dispatch regardless of caller-supplied threshold. */
+export const MAX_AUTO_DISPATCH_SLOP_SCORE = 0.5;
 const NON_HUMAN_APPROVERS = new Set(['system', 'import', 'typefully', 'system:typefully-sync', 'system:promotion-auto-dispatch']);
+
+export interface MaintainedProvenanceCatalog {
+  playbooks: PromoPlaybook[];
+  textTemplateIds: Set<string>;
+  reviewedUnitIds: Set<string>;
+}
+
+function hasMaintainedProvenance(unit: PromoUnit, catalog?: MaintainedProvenanceCatalog): boolean {
+  const provenanceRef = String(unit.origin?.ref || '').trim();
+  if (!provenanceRef || provenanceRef === 'typefully-import' || !catalog) return false;
+
+  const matchesTextTemplate = (ref: string): boolean => {
+    if (catalog.textTemplateIds.has(ref)) return true;
+    if (ref.startsWith('text-template:')) {
+      return catalog.textTemplateIds.has(ref.slice('text-template:'.length));
+    }
+    return false;
+  };
+
+  if (unit.origin.type === 'template') {
+    const matchesPlaybook = catalog.playbooks.some((pb) =>
+      pb.steps.some((step) => step.channel === unit.channel && playbookRef(pb.id, step.key) === provenanceRef),
+    );
+    return matchesPlaybook || matchesTextTemplate(provenanceRef);
+  }
+
+  if (unit.origin.type === 'copy-bank') {
+    const matchesPlaybookCopy = catalog.playbooks.some((pb) =>
+      pb.steps.some((step) => step.channel === unit.channel && step.copyRef === provenanceRef),
+    );
+    const unitRefId = provenanceRef.startsWith('unit:') ? provenanceRef.slice('unit:'.length) : provenanceRef;
+    const matchesReviewedUnit = unitRefId !== unit.id && catalog.reviewedUnitIds.has(unitRefId);
+    return matchesPlaybookCopy || matchesTextTemplate(provenanceRef) || matchesReviewedUnit;
+  }
+
+  return false;
+}
 
 export interface AutoDispatchEligibility {
   ok: true;
@@ -56,6 +98,7 @@ export interface AutoDispatchEligibility {
 export function validateAutoDispatchEligibility(
   unit: PromoUnit,
   now: string,
+  catalog?: MaintainedProvenanceCatalog,
 ): AutoDispatchEligibility | { ok: false; reason: string } {
   if (!unit.approval) {
     return { ok: false, reason: 'Missing approval evidence; cannot auto-dispatch' };
@@ -81,17 +124,18 @@ export function validateAutoDispatchEligibility(
   }
 
   if (unit.approval.mode === 'auto' || mark === 'automatic') {
-    // 1. Genuine reviewed template provenance required.
+    // 1. Genuine reviewed template/copy-bank provenance validated against maintained records.
     const validOrigin = unit.origin?.type === 'template' || unit.origin?.type === 'copy-bank';
     const provenanceRef = String(unit.origin?.ref || '').trim();
-    if (!validOrigin || !provenanceRef || provenanceRef === 'typefully-import') {
+    if (!validOrigin || !provenanceRef || provenanceRef === 'typefully-import' || !hasMaintainedProvenance(unit, catalog)) {
       return {
         ok: false,
-        reason: 'Automatic template dispatch requires reviewed template or copy-bank provenance (origin.ref)',
+        reason: 'Automatic template dispatch requires provenance matching a maintained eligible template or copy-bank record',
       };
     }
 
-    // 2. Fresh exact-copy Standing/style verdict required.
+    // 2. Fresh exact-copy Standing/style verdict required, with score strictly below 0.50
+    //    even if the score writer supplied a more permissive threshold.
     const slop = unit.slopScore;
     if (!slop) {
       return {
@@ -99,10 +143,16 @@ export function validateAutoDispatchEligibility(
         reason: 'Automatic template dispatch requires a passing Standing slop-detect check on the exact copy',
       };
     }
-    if (!slop.pass || (slop.hardTells && Object.keys(slop.hardTells).length > 0)) {
+    if (
+      !slop.pass ||
+      typeof slop.score !== 'number' ||
+      !Number.isFinite(slop.score) ||
+      slop.score >= MAX_AUTO_DISPATCH_SLOP_SCORE ||
+      (slop.hardTells && Object.keys(slop.hardTells).length > 0)
+    ) {
       return {
         ok: false,
-        reason: 'Standing slop-detect check did not pass; automatic dispatch withheld',
+        reason: `Standing slop-detect check did not pass (score must be strictly below ${MAX_AUTO_DISPATCH_SLOP_SCORE.toFixed(2)}); automatic dispatch withheld`,
       };
     }
     const currentHash = copyTextHash(unit);
@@ -154,7 +204,19 @@ export async function reconcileAutoDispatch(
 ): Promise<AutoDispatchResult> {
   const now = options.now || new Date().toISOString();
   const filterIds = options.unitIds ? new Set(options.unitIds) : null;
-  const records = await loadPromotion(client);
+  const [records, textTemplates] = await Promise.all([
+    loadPromotion(client),
+    getTextTemplatesRecord(client),
+  ]);
+  const provenanceCatalog: MaintainedProvenanceCatalog = {
+    playbooks: records.playbooks,
+    textTemplateIds: new Set(textTemplates.templates.map((t) => t.id)),
+    reviewedUnitIds: new Set(
+      records.units
+        .filter((u) => approvalMarkOf(u) === 'human' && (u.status === 'approved' || u.status === 'scheduled' || u.status === 'published'))
+        .map((u) => u.id),
+    ),
+  };
 
   const queued: string[] = [];
   const sent: string[] = [];
@@ -182,7 +244,7 @@ export async function reconcileAutoDispatch(
       unit.autoDispatch?.status !== 'queued' &&
       unit.autoDispatch?.status !== 'sent'
     ) {
-      const eligibility = validateAutoDispatchEligibility(unit, now);
+      const eligibility = validateAutoDispatchEligibility(unit, now, provenanceCatalog);
       if (!eligibility.ok) {
         const nextDispatch: PromoAutoDispatch = strip({
           executor: 'email-outbox' as const,

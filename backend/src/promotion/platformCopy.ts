@@ -147,7 +147,14 @@ export function platformPosts(
     // A post over the platform's limit is cut into a thread, own text included.
     const fit = (list: string[]) => (limit ? list.flatMap((post) => threadPosts(post, limit, LINK_WEIGHTS[platform])) : list);
     const posts = own[platform as TypefullyPlatform];
-    if (posts) { out[platform] = fit(posts); continue; }
+    if (posts) {
+      if (platforms.length === 1 && THREAD_PLATFORMS.has(platform as TypefullyPlatform) && shared) {
+        out[platform] = fit([adaptShared(shared, platform), ...posts]);
+      } else {
+        out[platform] = fit(posts);
+      }
+      continue;
+    }
     if (!shared) throw refuse(`The copy has platform sections but no text for ${platform}`);
     out[platform] = fit([adaptShared(shared, platform)]);
   }
@@ -203,7 +210,17 @@ export function composeCopy(posts: Record<string, string[]>): string {
   const platforms = orderPlatforms(Object.keys(posts));
   if (!platforms.length) return '';
   const base = platforms[0];
-  const shared = posts[base].join('\n\n').trim();
+  const basePosts = posts[base];
+  const baseIsThread = THREAD_PLATFORMS.has(base) && basePosts.length > 1;
+  if (baseIsThread) {
+    const sections: string[] = [];
+    for (const platform of platforms) {
+      const list = posts[platform];
+      list.forEach((post, index) => sections.push(`${sectionHeading(platform, index, list.length)}\n${post.trim()}`));
+    }
+    return sections.join('\n\n');
+  }
+  const shared = basePosts.join('\n\n').trim();
   const sections: string[] = [];
   for (const platform of platforms.slice(1)) {
     const list = posts[platform];

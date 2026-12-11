@@ -14,6 +14,7 @@ import {
   PromotionError,
   UNASSIGNED_TYPEFULLY_OCCASION,
   berlinToday,
+  effectiveScheduleMode,
   strip,
   typefullyCopy,
   withApprovalFields,
@@ -22,7 +23,7 @@ import {
   type PromoTypefully,
   type PromoUnit,
 } from './model';
-import { composeCopy, platformHashes } from './platformCopy';
+import { composeCopy, platformHashes, platformPosts } from './platformCopy';
 import { orderPlatforms, type TypefullyPlatform } from './platforms';
 import {
   ensureUnassignedTypefullyOccasion,
@@ -41,6 +42,7 @@ import {
   extractPublishedUrls,
   normalizeRemoteStatus,
   openTypefully,
+  postLimits,
   typefullySet,
   utcToBerlinDateTime,
   type TypefullyDraftRecord,
@@ -79,6 +81,51 @@ function sameStringArray(a: readonly string[] | undefined, b: readonly string[] 
   const lb = b || [];
   if (la.length !== lb.length) return false;
   return la.every((v, i) => v === lb[i]);
+}
+
+function normalizePostPart(text: string): string {
+  return String(text ?? '').replace(/\r\n/g, '\n').trim();
+}
+
+function exactPlatformPostsMatch(a: Record<string, string[]>, b: Record<string, string[]>): boolean {
+  const keysA = orderPlatforms(Object.keys(a));
+  const keysB = orderPlatforms(Object.keys(b));
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((platform, i) => {
+    if (platform !== keysB[i]) return false;
+    const listA = (a[platform] || []).map(normalizePostPart);
+    const listB = (b[platform] || []).map(normalizePostPart);
+    if (listA.length !== listB.length) return false;
+    return listA.every((part, idx) => part === listB[idx]);
+  });
+}
+
+function localStructuredPosts(unit: PromoUnit, fallbackPlatforms: TypefullyPlatform[]): Record<string, string[]> | null {
+  const localBody = (unit.body || '').trim();
+  if (!localBody) return null;
+  const targetPlatforms = unit.platforms?.length ? orderPlatforms(unit.platforms) : fallbackPlatforms;
+  if (!targetPlatforms.length) return null;
+  try {
+    return platformPosts(localBody, targetPlatforms, postLimits(unit.channel));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when a unit's scheduling authority is explicitly outside Typefully
+ * (e.g. a native LinkedIn article with `scheduleMode: 'external'` + `externalSchedule`,
+ * or a `manual` / `dataops-auto` unit) so any historical `typefully.draftId` is
+ * reference-only and must never be reconciled or overwritten by inbound polling.
+ * Genuine legacy Typefully rows (no `externalSchedule`, missing `managedDraftId`)
+ * return false and continue to reconcile inbound read-only.
+ */
+function isExternalNativeAuthority(unit: PromoUnit): boolean {
+  const mode = effectiveScheduleMode(unit);
+  if (mode === 'manual' || mode === 'dataops-auto') return true;
+  if (mode !== 'external') return false;
+  const provider = unit.externalSchedule?.provider?.trim().toLowerCase();
+  return Boolean(unit.externalSchedule && provider !== 'typefully');
 }
 
 function isMissingInCooldown(unit: PromoUnit, now: string, cooldownMs: number): boolean {
@@ -298,22 +345,24 @@ function reconcileLinkedUnit(
         else throw error;
       }
     } else {
-      // Legacy linked unit without copyHashes: establish baseline if copy matches, else flag conflict.
-      const remoteBody = composeCopy(posts);
+      // Legacy linked unit without copyHashes: compare structured platform posts part-by-part
+      // so exact matches establish a baseline without false conflicts or provider writes.
+      const remotePlatforms = orderPlatforms(Object.keys(posts));
       const localBody = (unit.body || '').trim();
-      if (!localBody || localBody === remoteBody.trim()) {
+      const localPosts = localStructuredPosts(unit, remotePlatforms);
+      if (!localBody || (localPosts && exactPlatformPostsMatch(localPosts, posts))) {
         copyMerge = {
-          platforms: orderPlatforms(Object.keys(posts)),
-          body: localBody ? unit.body : remoteBody,
+          platforms: remotePlatforms,
+          body: localBody ? unit.body : composeCopy(posts),
           posts,
-          fromTypefully: localBody ? [] : orderPlatforms(Object.keys(posts)),
+          fromTypefully: localBody ? [] : remotePlatforms,
           removed: [],
           conflicts: [],
-          unchanged: orderPlatforms(Object.keys(posts)),
+          unchanged: remotePlatforms,
           copyHashes: platformHashes(posts),
         };
       } else {
-        copyConflictPlatforms = orderPlatforms([...(unit.platforms || []), ...Object.keys(posts)]);
+        copyConflictPlatforms = orderPlatforms([...(unit.platforms || []), ...remotePlatforms]);
         copyErrorDetail = 'Copy baseline missing and DataOps copy differs from Typefully; resolve conflict explicitly';
       }
     }
@@ -339,11 +388,16 @@ function reconcileLinkedUnit(
 
   // If a unit is already in conflict (e.g. from linking differing copy/platforms), keep it in conflict until
   // an owner resolves it explicitly (or the draft publishes).
+  const remotePlatforms = posts ? orderPlatforms(Object.keys(posts)) : [];
+  const localPostsForConflictCheck = posts ? localStructuredPosts(unit, remotePlatforms) : null;
+  const postsDiffer = Boolean(
+    posts && (!localPostsForConflictCheck || !exactPlatformPostsMatch(localPostsForConflictCheck, posts)),
+  );
   const unresolvedExistingConflict =
     unit.typefully?.syncState === 'conflict' &&
     (Boolean(copyMerge?.fromTypefully.length) ||
-      Boolean(posts && (unit.body || '').trim() !== composeCopy(posts).trim()) ||
-      Boolean(posts && (unit.platforms || []).join(',') !== orderPlatforms(Object.keys(posts)).join(',')) ||
+      postsDiffer ||
+      Boolean(posts && (unit.platforms || []).join(',') !== remotePlatforms.join(',')) ||
       !sameInstant(localScheduledAt, remoteScheduledAt));
 
   if (copyConflictPlatforms.length > 0 || copyErrorDetail || scheduleConflict || blockedOrRejectedConflict || unresolvedExistingConflict) {
@@ -536,10 +590,12 @@ export async function runTypefullyReconcile(
           }
 
           // Include every unit linked to a Typefully draft in this set (including legacy linked rows
-          // missing `managedDraftId` and read-only external Typefully links). Inbound reconciliation
-          // is strictly read-only and never sets `managedDraftId` or claims outbound control.
+          // missing `managedDraftId`), while excluding explicitly external-native / manual / dataops-auto
+          // units whose historical Typefully draft is reference-only. Inbound reconciliation is strictly
+          // read-only and never sets `managedDraftId` or claims outbound control.
           const linkedUnits = records.units.filter((unit) => {
             if (!unit.typefully?.draftId) return false;
+            if (isExternalNativeAuthority(unit)) return false;
             const unitSet = unit.typefully.socialSetId || typefullySet(unit.channel);
             return unitSet === setId;
           });

@@ -2,6 +2,7 @@ import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { DynamoDBDocumentClient, PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
+import { upsertTextTemplate } from '../src/db/textTemplates';
 import { TABLE_CARDS, TABLE_INTAKE, TABLE_MARKETING, TABLE_TEMPLATES, TABLE_USERS } from '../src/db/tableNames';
 import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
 import { handler } from '../src/handler';
@@ -744,7 +745,16 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     assert.equal(await getUnit(client, 'tf-188312-12434738'), null);
   });
 
-  it('enforces template provenance, fresh exact-copy Standing check, governed basis, and audience validation on dataops-auto (event 33)', async () => {
+  it('enforces template provenance, fresh exact-copy Standing check (<0.50), governed basis, and audience validation on dataops-auto (event 33, AC 5)', async () => {
+    // Seed a maintained eligible text template record in SETTINGS#text-templates
+    await upsertTextTemplate(client, {
+      id: 'webinar-reminder-v2',
+      patch: { title: 'Webinar reminder v2', body: 'Clean factual reminder text for the workshop.' },
+      expectedVersion: 0,
+      allowCreate: true,
+      actorId: 'alexey',
+    });
+
     // 1. Template auto-approved unit WITHOUT Standing slopScore is withheld
     const tplCreated = await call('POST', '/units', {
       occasionKey: 'card:evt1',
@@ -780,10 +790,29 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     assert.equal(r2.queued.length, 0);
     assert.ok(r2.failed.includes(tplId));
 
+    // 2b. Score 0.50 with permissive caller threshold 1 (pass=true) MUST STILL be withheld (strictly < 0.50)
+    const afterFail2 = await getUnit(client, tplId);
+    const permissiveSlop = await call('POST', `/units/${tplId}/slop-score`, {
+      version: afterFail2!.version,
+      score: 0.50,
+      threshold: 1,
+      band: 'ai-edited',
+      pass: true,
+      textHash: copyTextHash(afterFail2!),
+    });
+    assert.equal(permissiveSlop.status, 200);
+    assert.equal(permissiveSlop.body.unit.slopScore.pass, true);
+    assert.equal(permissiveSlop.body.unit.slopScore.threshold, 1);
+    const rPermissive = await reconcileAutoDispatch(client, { now: '2092-08-01T10:07:00Z', unitIds: [tplId] });
+    assert.equal(rPermissive.queued.length, 0);
+    assert.ok(rPermissive.failed.includes(tplId));
+    const afterPermissive = await getUnit(client, tplId);
+    assert.equal(afterPermissive?.status, 'approved');
+    assert.match(afterPermissive?.autoDispatch?.lastError || '', /0\.50/);
+
     // 3. Stale Standing score (textHash mismatch) is withheld
-    const afterFail = await getUnit(client, tplId);
     const staleSlop = await call('POST', `/units/${tplId}/slop-score`, {
-      version: afterFail!.version,
+      version: afterPermissive!.version,
       score: 0.05,
       band: 'human',
       pass: true,
@@ -794,7 +823,7 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     assert.equal(r3.queued.length, 0);
     assert.ok(r3.failed.includes(tplId));
 
-    // 4. Fresh exact-copy passing Standing score enqueues with basis='governed' (NOT 'alexey')
+    // 4. Fresh exact-copy passing Standing score (< 0.50) + maintained template enqueues with basis='governed' (NOT 'alexey')
     const afterStale = await getUnit(client, tplId);
     const passSlop = await call('POST', `/units/${tplId}/slop-score`, {
       version: afterStale!.version,
@@ -812,6 +841,35 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     assert.ok(outboxTpl);
     assert.equal(outboxTpl.basis, 'governed');
     assert.equal(outboxTpl.approval?.basis, 'governed');
+
+    // 4b. Invented template ref is withheld even with fresh exact-copy passing Standing score < 0.50
+    const inventedCreated = await call('POST', '/units', {
+      occasionKey: 'card:evt1',
+      channel: 'email',
+      title: 'Invented template reminder',
+      body: 'Clean factual reminder text from an invented ref.',
+      target: 'attendee@example.test',
+      plannedDate: '2092-08-11',
+      plannedTime: '10:00',
+      origin: { type: 'template', ref: 'invented-template-ref-does-not-exist' },
+      scheduleMode: 'dataops-auto',
+    });
+    assert.equal(inventedCreated.status, 201);
+    const inventedId = inventedCreated.body.unit.id;
+    const inventedSlop = await call('POST', `/units/${inventedId}/slop-score`, {
+      version: inventedCreated.body.unit.version,
+      score: 0.04,
+      band: 'human',
+      pass: true,
+      textHash: copyTextHash(inventedCreated.body.unit),
+    });
+    assert.equal(inventedSlop.status, 200);
+    const rInvented = await reconcileAutoDispatch(client, { now: '2092-08-01T10:18:00Z', unitIds: [inventedId] });
+    assert.equal(rInvented.queued.length, 0);
+    assert.ok(rInvented.failed.includes(inventedId));
+    const afterInvented = await getUnit(client, inventedId);
+    assert.equal(afterInvented?.status, 'approved');
+    assert.match(afterInvented?.autoDispatch?.lastError || '', /maintained eligible template or copy-bank/);
 
     // 5. Imported approval NEVER authorizes automatic dispatch
     const importedEmail: PromoUnit = {
@@ -1115,5 +1173,189 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     assert.equal(retryRes.status, 409);
     assert.equal(retryRes.body.code, 'typefully_partial_delivery');
     assert.match(retryRes.body.error, /threads/);
+  });
+
+  it('preserves explicitly external-native LinkedIn article authority with historical unscheduled Typefully draft across ticks (AC 4)', async (t) => {
+    process.env.TYPEFULLY_API_KEY = 'mock-key';
+    t.after(() => { delete process.env.TYPEFULLY_API_KEY; });
+
+    const nativeUnit: PromoUnit = {
+      id: 'ext-native-43b4d005',
+      occasionKey: 'card:evt1',
+      channel: 'alexey-social',
+      platforms: ['linkedin'],
+      format: 'article',
+      title: 'Personal LinkedIn Article (native)',
+      body: 'Full native LinkedIn article body scheduled directly on LinkedIn.',
+      plannedDate: '2092-12-09',
+      plannedTime: '11:01',
+      status: 'scheduled',
+      origin: { type: 'custom' },
+      scheduleMode: 'external',
+      externalSchedule: {
+        provider: 'linkedin',
+        externalId: 'li-article-43b4d005',
+        url: 'https://www.linkedin.com/pulse/personal-article-43b4d005',
+        scheduledAt: '2092-12-09T10:01:02Z',
+        note: 'Verified native LinkedIn Article schedule; Typefully draft is historical reference only',
+      },
+      externalUrl: 'https://www.linkedin.com/pulse/personal-article-43b4d005',
+      typefully: {
+        socialSetId: '188312',
+        draftId: '12486240',
+        syncedAt: '2092-12-01T08:00:00Z',
+        remoteStatus: 'draft',
+      },
+      versions: [{ n: 1, kind: 'draft', at: '2092-12-01T08:00:00Z', by: 'alexey', body: 'Full native LinkedIn article body scheduled directly on LinkedIn.' }],
+      version: 1,
+      createdAt: '2092-12-01T08:00:00Z',
+      updatedAt: '2092-12-01T08:00:00Z',
+      createdBy: 'alexey',
+      updatedBy: 'alexey',
+    };
+    await putUnit(client, nativeUnit);
+
+    const fetchedDetailIds: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      const detailMatch = url.match(/social-sets\/188312\/drafts\/(\d+)(?:\?|$)/);
+      if (detailMatch) {
+        fetchedDetailIds.push(detailMatch[1]);
+        if (detailMatch[1] === '12486240') {
+          return Response.json(makeDraft(12486240, {
+            linkedin: ['Old unscheduled historical Typefully draft text'],
+          }, {
+            status: 'draft',
+            scheduled_date: null,
+            updated_at: '2092-12-01T09:00:00Z',
+          }));
+        }
+      }
+      return Response.json({ results: [], count: 0, next: null });
+    });
+
+    // Run two consecutive inbound sync ticks
+    for (const tickNow of ['2092-12-02T10:00:00Z', '2092-12-02T10:10:00Z']) {
+      const tick = await runTypefullyReconcile(client, {
+        socialSetIds: ['188312'],
+        now: tickNow,
+        force: true,
+      });
+      assert.equal(tick.updated.includes('ext-native-43b4d005'), false);
+      assert.equal(tick.conflicts.includes('ext-native-43b4d005'), false);
+      assert.equal(tick.imported.includes('tf-188312-12486240'), false);
+    }
+
+    assert.equal(fetchedDetailIds.includes('12486240'), false, 'historical reference draft on external-native unit must not be polled');
+
+    const preserved = await getUnit(client, 'ext-native-43b4d005');
+    assert.ok(preserved);
+    assert.equal(preserved.version, 1, 'unit must remain untouched across ticks');
+    assert.equal(preserved.status, 'scheduled');
+    assert.equal(preserved.scheduleMode, 'external');
+    assert.equal(preserved.plannedDate, '2092-12-09');
+    assert.equal(preserved.plannedTime, '11:01');
+    assert.equal(preserved.body, 'Full native LinkedIn article body scheduled directly on LinkedIn.');
+    assert.equal(preserved.externalSchedule?.provider, 'linkedin');
+    assert.equal(preserved.externalSchedule?.scheduledAt, '2092-12-09T10:01:02Z');
+    assert.equal(preserved.externalSchedule?.url, 'https://www.linkedin.com/pulse/personal-article-43b4d005');
+    assert.equal(preserved.externalUrl, 'https://www.linkedin.com/pulse/personal-article-43b4d005');
+  });
+
+  it('establishes baseline without false conflict or provider writes for Cube X-only five-part linked thread without copyHashes (AC 7)', async (t) => {
+    process.env.TYPEFULLY_API_KEY = 'mock-key';
+    t.after(() => { delete process.env.TYPEFULLY_API_KEY; });
+
+    const cubeParts = [
+      'Cube part 1: Semantic layer for BI and AI agents.',
+      'Cube part 2: Consistent metrics across SQL, REST, and MCP.',
+      'Cube part 3: Governed access policies in code.',
+      'Cube part 4: Pre-aggregations keep queries fast at scale.',
+      'Cube part 5: Explore Cube here https://cube.dev/',
+    ];
+    const currentHeadingsBody = [cubeParts[0], ...cubeParts.slice(1).map((p, i) => `X thread ${i + 2}\n${p}`)].join('\n\n');
+    const canonicalHeadingsBody = cubeParts.map((p, i) => `X thread ${i + 1}\n${p}`).join('\n\n');
+
+    const currentUnit: PromoUnit = {
+      id: 'cube-x-current',
+      occasionKey: 'card:evt1',
+      channel: 'alexey-x',
+      platforms: ['x'],
+      title: 'Cube X thread (current headings)',
+      body: currentHeadingsBody,
+      plannedDate: '2092-11-10',
+      plannedTime: '14:00',
+      status: 'scheduled',
+      origin: { type: 'custom' },
+      scheduleMode: 'typefully',
+      typefully: {
+        socialSetId: '188312',
+        draftId: '12990001',
+        managedDraftId: '12990001',
+        scheduledAt: '2092-11-10T13:00:00Z',
+        syncedAt: '2092-11-01T08:00:00Z',
+        remoteStatus: 'scheduled',
+      },
+      versions: [{ n: 1, kind: 'draft', at: '2092-11-01T08:00:00Z', by: 'alexey', body: currentHeadingsBody }],
+      version: 1,
+      createdAt: '2092-11-01T08:00:00Z',
+      updatedAt: '2092-11-01T08:00:00Z',
+      createdBy: 'alexey',
+      updatedBy: 'alexey',
+    };
+    const canonicalUnit: PromoUnit = {
+      ...currentUnit,
+      id: 'cube-x-canonical',
+      title: 'Cube X thread (canonical headings)',
+      body: canonicalHeadingsBody,
+      typefully: {
+        socialSetId: '188312',
+        draftId: '12990002',
+        managedDraftId: '12990002',
+        scheduledAt: '2092-11-10T13:00:00Z',
+        syncedAt: '2092-11-01T08:00:00Z',
+        remoteStatus: 'scheduled',
+      },
+      versions: [{ n: 1, kind: 'draft', at: '2092-11-01T08:00:00Z', by: 'alexey', body: canonicalHeadingsBody }],
+    };
+    await putUnit(client, currentUnit);
+    await putUnit(client, canonicalUnit);
+
+    const writeMethods: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+      const method = String(init?.method || 'GET').toUpperCase();
+      if (method !== 'GET') writeMethods.push(`${method} ${url}`);
+      if (url.includes('/social-sets/188312/drafts?status=scheduled')) {
+        return Response.json({
+          results: [
+            makeDraft(12990001, { x: cubeParts }, { scheduled_date: '2092-11-10T13:00:00Z', updated_at: '2092-11-01T08:00:00Z' }),
+            makeDraft(12990002, { x: cubeParts }, { scheduled_date: '2092-11-10T13:00:00Z', updated_at: '2092-11-01T08:00:00Z' }),
+          ],
+          count: 2,
+          next: null,
+        });
+      }
+      return Response.json({ results: [], count: 0, next: null });
+    });
+
+    const tick = await runTypefullyReconcile(client, {
+      socialSetIds: ['188312'],
+      now: '2092-11-02T09:00:00Z',
+      force: true,
+    });
+    assert.deepEqual(writeMethods, [], 'baseline establishment must perform zero provider writes');
+    assert.equal(tick.conflicts.includes('cube-x-current'), false);
+    assert.equal(tick.conflicts.includes('cube-x-canonical'), false);
+    assert.ok(tick.updated.includes('cube-x-current'));
+    assert.ok(tick.updated.includes('cube-x-canonical'));
+
+    const afterCurrent = await getUnit(client, 'cube-x-current');
+    const afterCanonical = await getUnit(client, 'cube-x-canonical');
+    assert.equal(afterCurrent?.typefully?.syncState, 'in_sync');
+    assert.ok(afterCurrent?.typefully?.copyHashes?.x);
+    assert.equal(afterCurrent?.body, currentHeadingsBody, 'exact current headings copy preserved without flattening');
+    assert.equal(afterCanonical?.typefully?.syncState, 'in_sync');
+    assert.ok(afterCanonical?.typefully?.copyHashes?.x);
+    assert.equal(afterCanonical?.body, canonicalHeadingsBody, 'exact canonical headings copy preserved without flattening');
+    assert.equal(afterCurrent?.typefully?.copyHashes?.x, afterCanonical?.typefully?.copyHashes?.x);
   });
 });
