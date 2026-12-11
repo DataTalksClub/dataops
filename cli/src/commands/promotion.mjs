@@ -13,12 +13,15 @@ export const summary = "Promotion plan: occasions, promo units, approvals, Typef
 export const help = `dataops promotion - the Promotion plan (docs/promotion-plan.md)
 
 Every info-occasion (event Cards, podcast live streams, standalone launches)
-with its promo units across channels. Template and copy-bank units are
-approved on creation and queued when unblocked; custom units are drafts until an owner
-approves them, and DataOps refuses to mark an unapproved unit scheduled.
-DataOps manages Typefully drafts for Typefully-channel units: approving schedules (or creates)
-the draft, updating copy or --date/--time moves the managed draft, sync records external
-Typefully ids and statuses, and typefully-sync links drafts no unit links to yet (run it any time).
+with its promo units across channels. New units are drafts by default. A
+template or copy-bank draft earns automatic approval only after DataOps verifies
+its maintained source and stores a fresh Standing pass for the exact copy.
+The score must be strictly below 0.50 and pass any configured stricter
+threshold, with no hard tells. Human approval is separate and the owner
+reviews custom copy. Scheduling requires approval.
+DataOps manages Typefully drafts and records provider evidence. Check the live
+Promotion plan SOP before running Typefully reconciliation commands that write:
+  dataops kb show sop.audience-growth.manage-the-promotion-plan
 
 Occasion keys: card:<card-id>, podcast-episode:<episode-id>, standalone:<id>
 
@@ -49,7 +52,7 @@ Usage
       [--format post|article|thread|email|message|video] [--platforms linkedin,x,threads,substack]
       [--schedule-mode typefully|external|dataops-auto|manual] [--provider NAME] [--external-id ID]
       [--external-url URL] [--external-scheduled-at ISO] [--external-published-at ISO] [--external-note TEXT]
-      [--approval human|automatic|none] [--approval-ref REF] [--json]
+      [--approval human|none] [--approval-ref REF] [--json]
   dataops promotion update <unit-id> [--channel CH] [--title T] [--body TEXT | --body-file PATH] [--date D] [--time HH:MM]
       [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--target TEXT] [--format F]
       [--platforms P,P] [--schedule-mode MODE] [--provider NAME] [--external-id ID] [--external-url URL]
@@ -95,6 +98,7 @@ Usage
   dataops promotion score --pending [--stale-only] [--threshold N] [--slop-detect PATH] [--dry-run] [--json]
       Score English draft copy with slop-detect (voi-slop-detect-380M, default threshold 0.18)
       and store score, flagged phrases, scored-at, and text hash on the draft. Non-English drafts are skipped.
+      A stored pass can approve source-backed copy. Use --dry-run to preview without saving.
   dataops promotion sync <unit-id> [--status scheduled|published|approved] [--schedule-mode MODE]
       [--typefully-draft ID] [--typefully-post ID] [--typefully-set ID] [--typefully-url URL]
       [--provider NAME] [--external-id ID] [--external-url URL] [--external-scheduled-at ISO]
@@ -114,7 +118,7 @@ Usage
       ignore a draft that is not in DataOps (remembered). --dry-run shows what it would do. Linking takes in the draft's
       enabled platforms (and, for an approved or scheduled post, its per-platform text). A linked draft changed in
       Typefully since the last sync (platform switched on or off, text edited) is brought into its post. Typefully
-      drafts are never published, moved or edited.
+      drafts are never published, moved or edited by this command. Follow the live Promotion plan SOP before applying changes.
   dataops promotion copy (--units ID,ID | --from KEY) --to KEY [--keep-dates] [--json]
   dataops promotion occasion <key> [--title T --date D --kind launch|course|lightning-lesson|event|other --card ID]
       [--not-needed REASON | --required] [--notes TEXT] [--json]
@@ -143,8 +147,7 @@ Examples
   dataops promotion resolve 1b2c --resolution take-typefully
   dataops promotion typefully-status
   dataops promotion copy --from card:6f1c --to card:9a7e
-  dataops promotion typefully-sync --pick
-  dataops promotion typefully-sync --link 11708415:1b2c
+  dataops promotion typefully-sync --dry-run
 `;
 
 function readText(path) {

@@ -579,12 +579,18 @@ execution linked to a Task or external URL).
 Keep execution notes out of the copy: `--notes TEXT` and `--blocked-by "Orin: Q&A Luma link"`
 on `create`/`update` never touch the approval; editing `--title` or `--body` does.
 
-Rules the API enforces: template and copy-bank units (`--origin template|copy-bank
---ref REF`) are approved on creation and queued when unblocked. Custom units are drafts until
-Alexey approves them in DataOps. Only an owner signed in personally can
-`approve`, `reject`, `request-changes` or `reopen`, so do not try with a service token.
-Editing an approved unit's title or body sends it back to draft. A
-`changes-requested` unit cannot be scheduled (409 `not_approved`).
+New units are drafts by default. A template or copy-bank origin (`--origin
+template|copy-bank --ref REF`) records the source. Automatic approval requires
+verified provenance from a maintained source and a fresh Standing pass stored
+for the exact title and body. Run `dataops promotion score <unit-id>` to store
+the result. The score must be strictly below 0.50 and pass any configured
+stricter threshold, with no hard tells. `--dry-run` previews the score. Approval
+and scheduling are separate steps.
+
+Human approval is recorded separately. Alexey reviews custom copy in DataOps.
+Only an owner signed in personally can `approve`, `reject`, `request-changes`
+or `reopen`. Editing an approved unit's title or body sends it back to draft.
+A `changes-requested` unit cannot be scheduled (409 `not_approved`).
 
 Typefully sync: DataOps reconciles Typefully-channel units two-way with
 Typefully (sets 188312 and 182343): approving schedules (or creates) the draft,
@@ -602,21 +608,21 @@ dataops promotion sync <unit-id> --url <telegram/slack/email link> --status publ
 dataops promotion sync --file sync.json   # {"records": [{"typefully": {"draftId": "..", "postId": ".."}, "status": "published"}]}
 ```
 
-Inspect Typefully sync health, resolve conflicts, and attach native-only
-imported drafts to their occasion:
+Inspect Typefully sync health with `typefully-status` and preview reconciliation
+with `typefully-sync --dry-run`. Follow the live Promotion plan SOP
+(`dataops kb show sop.audience-growth.manage-the-promotion-plan`) before using
+reconciliation commands that write. Attach native-only imports and resolve
+conflicts as appropriate:
 
 ```bash
 dataops promotion typefully-status              # per-set freshness, conflicts, unassigned imported units
 dataops promotion typefully-sync --dry-run      # preview links, imports, publications, conflicts
-dataops promotion typefully-sync                # run two-way sync (links, imports, publications, conflicts)
-dataops promotion typefully-sync --link 11708415:<unit-id>
-dataops promotion typefully-sync --ignore 188312:11708416
 dataops promotion attach <unit-id> --occasion card:<id>
 dataops promotion resolve <unit-id> --resolution keep-dataops|take-typefully|unlink
 ```
 
-`--status scheduled` is refused (409 `not_approved`) for a unit Alexey has not
-approved. A publication is always recorded; one that skipped approval is
+`--status scheduled` is refused (409 `not_approved`) for a unit without approval.
+A publication is always recorded. One that skipped approval is
 flagged. Import an inventory with `dataops promotion import --file
 inventory.json|inventory-and-spec.md --dry-run` and review each row before
 applying the import. Use `scheduledAt` in the inventory to keep the schedule
