@@ -96,6 +96,7 @@ describe("dakit adoption contract", () => {
         "/src/styles/period-nav.css",
         "/src/styles/podcast.css",
         "/src/styles/inbox.css",
+        "/src/styles/documents.css",
         "/src/styles/bookkeeping.css",
         "/src/styles/marketing.css",
         "/src/styles/metrics.css",
