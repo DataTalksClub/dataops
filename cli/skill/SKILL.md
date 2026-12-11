@@ -673,18 +673,20 @@ deferral rules. An undated wait stays visible so it can receive a follow-up date
 Only what can be done right now:
 
 ```bash
-dataops tasks ready            # due, not snoozed or timed for later, every prerequisite done or skipped
-dataops tasks ready --mine     # yours only
+dataops tasks ready                     # bounded first page: yours first, teammates second
+dataops tasks ready --mine --limit 12   # yours only, bounded to 12 ready Tasks
 ```
 
 It leaves out Tasks still waiting on another step, deferred ones and future-dated
-ones, and does not read them either: the portal looks at what is due, never at the
-blocked backlog. Your own ready Tasks come first, your teammates' second.
-`UNLOCKS +N` is how many open Tasks on the same Card directly depend on one, an
-exact count that is left out when its Card is too large to read cheaply.
-`--can-do` / `DATAOPS_CAPABILITIES` apply as everywhere. `--json` is one compact
-summary per Task; `tasks show <id>` has the whole record. Every page is followed;
-`--limit N` pages by hand.
+ones, and does not read them either: the portal streams bounded due slices from
+the sparse open-work index (`owner=me` reads only your slices and skips future
+waiting follow-ups) and stops at the page limit (`25` by default). Your own ready
+Tasks come first, your teammates' second. `UNLOCKS +N` is how many open Tasks on
+the same Card directly depend on one, left out when its Card is too large to read
+cheaply (`--no-downstream` skips counting). `--can-do` / `DATAOPS_CAPABILITIES`
+apply as everywhere. `--json` is one compact summary per Task; `tasks show <id>`
+has the whole record. Follow `--cursor` when you need the next page, or pass
+`--all` for a full audit.
 
 Dates take `+7d`, `tomorrow`, or a weekday (`mon` is the next Monday,
 Europe/Berlin) everywhere: `tasks create --date +3d`, `tasks wait --follow-up fri`.
