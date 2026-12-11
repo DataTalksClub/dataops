@@ -13,6 +13,7 @@ export const summary = "List, inspect, and complete Tasks and their checklists";
 export const help = `dataops tasks - Manage work items, including Tasks inside Cards
 
 Usage
+  dataops tasks ready [filters]             Only what can be done right now: yours first, teammates second
   dataops tasks list [view] [filters] [--batches]
   dataops tasks batches [view] [filters]
   dataops tasks show <task-id>               A unique 8+ character id prefix works
@@ -70,6 +71,24 @@ your work needing attention today. Future follow-ups stay hidden even when the
 original deadline is overdue. Use \`tasks list --mine --waiting\` to inspect parked
 waits, like expanding "Waiting & snoozed" in the web queue. Snoozed and timed
 Tasks still wait for their wakeup; --status waiting lists the full inventory.
+
+Ready (the backlog view)
+  dataops tasks ready
+  Only the Tasks someone can do right now: open, due (overdue, due today, or a follow-up that has
+  come due), not snoozed or timed for later, and every prerequisite done or skipped. Tasks still
+  waiting on another step, deferred ones and future-dated ones are left out, and so are their
+  reads: the portal looks at what is due, never at the blocked backlog. Your own ready Tasks come
+  first, your teammates' second. A Task needing a resource you lack is someone else's work:
+  --can-do / DATAOPS_CAPABILITIES apply here too.
+  UNLOCKS +N     N open Tasks on the same Card directly depend on this one, so finishing it lets
+                 them move. An exact count, left out when its Card is too large to read cheaply.
+  --owner me|team|unassigned|<member>   One owner's ready Tasks (default: everyone, yours first)
+  --can-do, --requires, --exclude-requires, --browser    The same filters as list
+  Every page is followed (each one reuses the first page's read); --limit N pages by hand and
+  prints the next cursor.
+  --json is one compact summary per Task; \`tasks show <id>\` has the full record.
+  Blocked, deferred and future work is still listed by \`tasks list --status\`, \`--date\`, \`--card\`
+  and \`--waiting\`.
 
 Dates (Europe/Berlin)
   Every date flag also takes +7d (days ahead), tomorrow, or a weekday name
@@ -583,6 +602,101 @@ export async function list(args, io) {
 
 export async function batches(args, io) {
   return list({ ...args, batches: true }, io);
+}
+
+/** What an agent needs to pick the next step; `tasks show` has the rest of the record. */
+export function readySummary(task) {
+  return {
+    id: task.id,
+    description: task.description,
+    when: task.queueSegment,
+    due: taskAttentionDate(task),
+    status: task.status,
+    mine: Boolean(task.mine),
+    assignee: task.assignee ? { id: task.assignee.id, name: task.assignee.name } : null,
+    requires: task.requires || [],
+    browser: browserMark(task.browserRequirement),
+    checklist: checklistProgress(task),
+    ...(task.cardId ? { cardId: task.cardId } : {}),
+    ...(task.subject ? { subject: task.subject.label || task.subject.type, subjectType: task.subject.type, subjectId: task.subject.id } : {}),
+    ...(task.downstream !== undefined ? { downstream: task.downstream } : {}),
+    ...(Array.isArray(task.prerequisites) ? { prerequisites: task.prerequisites.map((entry) => ({ id: entry.id, status: entry.status })) } : {}),
+    ...(task.instructionDocId ? { sop: task.instructionDocId } : {}),
+    ...(task.waitingFor ? { waitingFor: task.waitingFor } : {}),
+  };
+}
+
+function readySection(io, title, tasks) {
+  io.print("");
+  io.print(`${title} (${tasks.length})`);
+  table(
+    io,
+    tasks,
+    [
+      ["WHEN", (task) => task.queueSegment],
+      ["DUE", (task) => taskAttentionDate(task)],
+      ["ID", (task) => task.id],
+      ["UNLOCKS", (task) => (task.downstream > 0 ? `+${task.downstream}` : "")],
+      ...(title === "YOURS" ? [] : [["ASSIGNEE", (task) => task.assignee?.name || "unassigned"]]),
+      ["REQUIRES", (task) => (task.requires || []).join(",")],
+      ["BROWSER", (task) => browserMark(task.browserRequirement)],
+      ["CHECKLIST", checklistProgress],
+      ["DESCRIPTION", (task) => task.description],
+    ],
+    "None.",
+  );
+}
+
+/**
+ * The ready list: what can be done right now, the caller's own Tasks first.
+ * The portal selects, filters and orders it (GET /api/tasks/ready), so the
+ * blocked backlog is neither transferred nor paid for here.
+ */
+export async function ready(args, io) {
+  const api = apiFor(args);
+  const owner = ownerOf(args);
+  const resources = requiresQuery(args);
+  const browser = browserQuery(args);
+  const limit = args.limit !== undefined ? integer(args.limit, "limit") : undefined;
+  const cursor = optionalString(args, "cursor");
+  const query = { owner, ...resources, ...browser, ...(limit !== undefined ? { limit } : {}), ...(cursor !== undefined ? { cursor } : {}) };
+  const page = await api.get("/api/tasks/ready", { query });
+  const pages = [page];
+  // The whole ready list by default: a page that cut work off behind a cursor
+  // would hide some of what can be done now. --limit pages by hand.
+  if (args.all || (limit === undefined && cursor === undefined)) {
+    let next = page?.nextCursor;
+    while (next) {
+      const following = await api.get("/api/tasks/ready", { query: { ...query, cursor: next } });
+      pages.push(following);
+      next = following?.nextCursor;
+    }
+  }
+  // Timed Tasks surface at their moment, as in the queue views.
+  const nowIso = new Date().toISOString();
+  const tasks = pages.flatMap(tasksOf).map((task) => ({ ...task, queueSegment: queueSegment(task, today(), nowIso) }));
+  const mine = tasks.filter((task) => task.mine);
+  const others = tasks.filter((task) => !task.mine);
+  const last = pages.at(-1);
+  const result = {
+    view: "ready",
+    today: today(),
+    owner: owner || null,
+    ...(resources.canDo !== undefined ? { canDo: csv(resources.canDo) } : {}),
+    counts: last?.counts || { mine: mine.length, others: others.length },
+    // Any page may have run into the budget; a later small one does not undo that.
+    downstream: pages.some((fetched) => fetched?.downstream === "partial") ? "partial" : "complete",
+    tasks: tasks.map(readySummary),
+    ...(last?.nextCursor ? { nextCursor: last.nextCursor } : {}),
+  };
+  if (args.json) return result;
+  io.print(`Ready now: ${tasks.length} of ${result.counts.mine + result.counts.others} (yours ${result.counts.mine}, teammates ${result.counts.others}). Today is ${result.today}.`);
+  if (tasks.length === 0) io.print("Nothing can be done right now: the rest is blocked, deferred or not due yet.");
+  if (mine.length > 0 || others.length === 0) readySection(io, "YOURS", mine);
+  readySection(io, "TEAMMATES", others);
+  if (result.downstream === "partial") io.print("\nUNLOCKS is left out where the Card was too large to read cheaply.");
+  if (result.nextCursor) io.print(`\nMore: dataops tasks ready --cursor ${result.nextCursor}`);
+  return result;
 }
 
 async function getTask(api, id) {
@@ -1139,6 +1253,7 @@ export async function remove(args, io) {
 }
 
 export const commands = {
+  ready,
   list,
   batches,
   show,
