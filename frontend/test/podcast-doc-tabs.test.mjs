@@ -597,6 +597,26 @@ test("Host View renders Guest Snapshot, Run Sheet, Topics to Avoid warning, empt
   );
   hWithDoc.controller.destroy();
   emptyHostH.controller.destroy();
+
+  // Native datatalks.club Q&A link renders Audience link without legacy live-questions load button
+  const nativeHostH = createHarness({
+    href: "https://ops.example.test/podcast-docs/sdoc-pod-1?tab=internal&view=questions",
+    docOverrides: {
+      hostContext: {
+        cardId: "card-pod-native",
+        qna: {
+          url: "https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web/qna/",
+          presentUrl: "",
+        },
+      },
+      content: { introScript: "Welcome!" },
+    },
+  });
+  await nativeHostH.controller.start();
+  const nativeQnaBox = nativeHostH.root.querySelector("[data-podcast-host-qna]");
+  assert.match(nativeQnaBox.textContent, /https:\/\/datatalks\.club\/events\/469\/giving-ai-agents-reliable-access-to-the-web\/qna\//);
+  assert.equal(nativeQnaBox.querySelector('[data-podcast-action="load-qna"]'), null);
+  nativeHostH.controller.destroy();
 });
 
 test("staff header shows Sponsored badge only when sponsored, clean guest wording, View questions shortcut, and collapsible export", async () => {

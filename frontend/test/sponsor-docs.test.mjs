@@ -984,6 +984,28 @@ test("podcast cards hide legacy prep templates, never show Sponsorship documents
   assert.equal(panel.hidden, false);
   assert.match(panel.textContent, /1\. What is FDE\?/);
   assert.match(panel.textContent, /How do you test agents\?/);
+
+  const nativeCalls = [];
+  const nativeBar = renderCardEventQuickBar({
+    card: {
+      ...card,
+      id: "card-pod-native",
+      qna: {
+        url: "https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web/qna/",
+        presentUrl: "https://datatalks.club/studio/events/469/qna/",
+      },
+    },
+    workApiUrl: (p) => p,
+    reload: async () => {},
+    request: async (url) => {
+      nativeCalls.push(url);
+      return { doc: { content: { interviewQuestions: "1. Native Q?" } } };
+    },
+  });
+  await nativeBar.querySelector('[data-card-live-questions-trigger]').click();
+  await nextTicks();
+  assert.equal(nativeCalls.some((u) => u.includes("/qna/questions")), false);
+  assert.match(nativeBar.querySelector('[data-card-live-questions-panel]').textContent, /datatalks\.club/);
   } finally {
     globalThis.document = prevDoc;
   }

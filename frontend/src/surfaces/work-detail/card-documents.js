@@ -237,9 +237,11 @@ export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
       qBtn.textContent = 'Loading questions…';
       previewPanel.replaceChildren();
       try {
+        const isNativeWebsiteRoom = /^https:\/\/datatalks\.club\//i.test(String(effectiveQna?.url || '').trim());
+        const canFetchQuestions = Boolean(effectiveQna?.url) && (!isNativeWebsiteRoom || Boolean(effectiveQna?.questionsSavedAt));
         const [docResult, qnaResult] = await Promise.allSettled([
           podcastDoc ? request(workApiUrl(`/api/sponsor-docs/${encodeURIComponent(podcastDoc.id)}`)) : Promise.resolve(null),
-          effectiveQna?.url ? request(workApiUrl(`/api/cards/${encodeURIComponent(card.id)}/qna/questions`)) : Promise.resolve(null),
+          canFetchQuestions ? request(workApiUrl(`/api/cards/${encodeURIComponent(card.id)}/qna/questions`)) : Promise.resolve(null),
         ]);
         const docContent = docResult.status === 'fulfilled' ? (docResult.value?.doc?.content || {}) : {};
         const preparedFields = [
@@ -291,7 +293,9 @@ export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
         } else {
           const emptyQna = document.createElement('p');
           emptyQna.className = 'dk-hint';
-          emptyQna.textContent = effectiveQna?.url ? 'No audience questions yet.' : 'No Q&A room linked to this card.';
+          emptyQna.textContent = isNativeWebsiteRoom && !effectiveQna?.questionsSavedAt
+            ? `Audience Q&A runs on datatalks.club (${effectiveQna.presentUrl || effectiveQna.url}).`
+            : (effectiveQna?.url ? 'No audience questions yet.' : 'No Q&A room linked to this card.');
           previewPanel.append(emptyQna);
         }
 

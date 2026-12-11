@@ -37,7 +37,7 @@ import {
 import { attachLinkedCards, cardBackReferences } from '../cards/taskCardLinkView';
 import { ensureEventSlotCards } from '../cards/eventSlots';
 import { buildFormatAuditReport } from '../cards/formatAudit';
-import { ensureCardQnaForDatedEvent, resolveSharedCourseQna } from '../qna/service';
+import { resolveCardQnaProjection } from '../qna/service';
 import { handleCardQnaRoute } from './cardQna';
 import { redateCardTemplateTasks } from '../cards/redateTemplateTasks';
 import {
@@ -688,7 +688,18 @@ async function handleCollection(
     const slots = await eventSlotsAfterWrite(client, createActor.actor, created.card);
     const templateIdByType = await getTemplateIdByType(client);
     const tasks = slots.eventSlots.length ? await listTasksByCardConsistent(client, created.card.id) : created.tasks;
-    const card = await projectCard(new TeamDirectory(client), created.card, tasks, templateIdByType);
+    const projected = await projectCard(new TeamDirectory(client), created.card, tasks, templateIdByType);
+    const qnaProjection = await resolveCardQnaProjection(client, created.card).catch(() => ({
+      mode: 'native' as const,
+      qna: created.card.qna?.questionsSavedAt ? created.card.qna : undefined,
+      shared: null,
+    }));
+    const { qna: _rawQna, ...projectedWithoutRawQna } = projected;
+    const card = {
+      ...projectedWithoutRawQna,
+      ...(qnaProjection.qna ? { qna: qnaProjection.qna } : {}),
+      ...(qnaProjection.shared ? { sharedQna: qnaProjection.shared.room, sharedQnaCourseCardId: qnaProjection.shared.courseCardId } : {}),
+    };
     return json(201, { card, tasks, ...slots, titleQuality: checkTitle(created.card.title, created.card.people) });
   }
 
@@ -767,15 +778,18 @@ async function handleSingle(
     const tasks = await listTasksByCard(client, card.id);
     const projected = await projectCard(new TeamDirectory(client), card, tasks, templateIdByType);
     const linkedFrom = await cardBackReferences(client, card);
-    // Course streams display the parent course room: new stream Cards have no
-    // own room, and legacy stream Cards keep their stale per-child room in
-    // storage while the UI shows the shared parent URL.
-    const shared = await resolveSharedCourseQna(client, card).catch(() => null);
+    const qnaProjection = await resolveCardQnaProjection(client, card).catch(() => ({
+      mode: 'native' as const,
+      qna: card.qna?.questionsSavedAt ? card.qna : undefined,
+      shared: null,
+    }));
+    const { qna: _rawQna, ...projectedWithoutRawQna } = projected;
     return json(200, {
       card: {
-        ...projected,
+        ...projectedWithoutRawQna,
+        ...(qnaProjection.qna ? { qna: qnaProjection.qna } : {}),
         linkedFrom,
-        ...(shared ? { sharedQna: shared.room, sharedQnaCourseCardId: shared.courseCardId } : {}),
+        ...(qnaProjection.shared ? { sharedQna: qnaProjection.shared.room, sharedQnaCourseCardId: qnaProjection.shared.courseCardId } : {}),
       },
     });
   }
@@ -1000,9 +1014,17 @@ async function handleSingle(
         console.error('Standalone Markdown step sync after Card tagging failed:', failure);
       }
     }
-    const withQna = card.anchorDate && !card.qna ? await ensureCardQnaForDatedEvent(client, card) : card;
     const templateIdByType = await getTemplateIdByType(client);
-    return json(200, { card: await projectCard(new TeamDirectory(client), withQna, undefined, templateIdByType), ...(body.title !== undefined ? { titleQuality: checkTitle(body.title, card.people) } : {}) });
+    const projectedUpdated = await projectCard(new TeamDirectory(client), card, undefined, templateIdByType);
+    const updatedQna = await resolveCardQnaProjection(client, card).catch(() => ({ mode: 'native' as const, qna: card.qna?.questionsSavedAt ? card.qna : undefined, shared: null }));
+    const { qna: _rawUpdatedQna, ...updatedWithoutRawQna } = projectedUpdated;
+    return json(200, {
+      card: {
+        ...updatedWithoutRawQna,
+        ...(updatedQna.qna ? { qna: updatedQna.qna } : {}),
+      },
+      ...(body.title !== undefined ? { titleQuality: checkTitle(body.title, card.people) } : {}),
+    });
   }
 
   if (method === 'DELETE') {
@@ -1352,8 +1374,13 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
       })
       : null;
     const dated = await adoptEventDate(client, result.card, card.eventTime);
-    const withQna = await ensureCardQnaForDatedEvent(client, dated.card);
-    const projected = await projectCard(new TeamDirectory(client), withQna, undefined, await getTemplateIdByType(client));
+    const projectedDated = await projectCard(new TeamDirectory(client), dated.card, undefined, await getTemplateIdByType(client));
+    const datedQna = await resolveCardQnaProjection(client, dated.card).catch(() => ({ mode: 'native' as const, qna: dated.card.qna?.questionsSavedAt ? dated.card.qna : undefined, shared: null }));
+    const { qna: _rawDatedQna, ...datedWithoutRawQna } = projectedDated;
+    const projected = {
+      ...datedWithoutRawQna,
+      ...(datedQna.qna ? { qna: datedQna.qna } : {}),
+    };
     return json(result.sync.state === 'synced' ? 200 : 502, {
       ...result, card: projected, inviteCheck: verified.check, movedTasks: dated.movedTasks,
       ...(rescheduleTask ? { rescheduleTaskId: rescheduleTask.id } : {}),

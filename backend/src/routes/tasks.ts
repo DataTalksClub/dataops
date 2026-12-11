@@ -1327,7 +1327,7 @@ export async function handleTaskRoutes(
       if (proofError) return jsonResponse(400, { error: proofError });
 
       const qnaError = await closeQnaOnDone(client, taskData);
-      if (qnaError) return jsonResponse(502, { error: qnaError });
+      if (qnaError) return jsonResponse(qnaError.statusCode, { error: qnaError.error });
 
       updates.completedAt = now;
       if (actorId) updates.completedBy = actorId;
@@ -1629,7 +1629,7 @@ export async function handleTaskRoutes(
 
       if (existing.status !== 'done') {
         const qnaError = await closeQnaOnDone(client, taskData);
-        if (qnaError) return jsonResponse(502, { error: qnaError });
+        if (qnaError) return jsonResponse(qnaError.statusCode, { error: qnaError.error });
       }
 
       updates.completedAt = completedAt;

@@ -47,45 +47,48 @@ export function renderCardQna({ request, workApiUrl }, card) {
   section.append(heading, linkRow("Audience link", qna.url));
   if (qna.presentUrl && !qna.questionsSavedAt) section.append(linkRow("Presenter view", qna.presentUrl));
 
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "btn btn-secondary";
-  toggle.dataset.cardQnaQuestions = "";
-  const label = qna.questionsSavedAt && qna.questions ? `Show saved questions (${qna.questions.length})` : "Show audience questions";
-  toggle.textContent = label;
-  const list = document.createElement("ol");
-  list.className = "card-qna__questions";
-  list.hidden = true;
-  const status = document.createElement("p");
-  status.hidden = true;
-  toggle.addEventListener("click", async () => {
-    if (!list.hidden) {
-      list.hidden = true;
-      toggle.textContent = label;
-      return;
-    }
-    toggle.disabled = true;
-    try {
-      const data = await request(workApiUrl(`/api/cards/${encodeURIComponent(card.id)}/qna/questions`));
-      list.replaceChildren(...data.questions.map((question) => {
-        const item = document.createElement("li");
-        const score = question.score > 1 ? ` (+${question.score})` : "";
-        const answered = question.status === "answered" ? " ✓ answered" : "";
-        item.textContent = `${question.text} — ${question.authorName || "Anonymous"}${score}${answered}`;
-        return item;
-      }));
-      status.hidden = data.questions.length > 0;
-      status.textContent = data.questions.length ? "" : "No questions yet.";
-      list.hidden = false;
-      toggle.textContent = "Hide audience questions";
-    } catch (error) {
-      status.hidden = false;
-      status.textContent = `Could not load questions: ${error?.message || error}`;
-    } finally {
-      toggle.disabled = false;
-    }
-  });
-  section.append(toggle, status, list);
+  const isNativeWebsiteRoom = /^https:\/\/datatalks\.club\//i.test(String(qna.url || "").trim());
+  if (!isNativeWebsiteRoom || qna.questionsSavedAt) {
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "btn btn-secondary";
+    toggle.dataset.cardQnaQuestions = "";
+    const label = qna.questionsSavedAt && qna.questions ? `Show saved questions (${qna.questions.length})` : "Show audience questions";
+    toggle.textContent = label;
+    const list = document.createElement("ol");
+    list.className = "card-qna__questions";
+    list.hidden = true;
+    const status = document.createElement("p");
+    status.hidden = true;
+    toggle.addEventListener("click", async () => {
+      if (!list.hidden) {
+        list.hidden = true;
+        toggle.textContent = label;
+        return;
+      }
+      toggle.disabled = true;
+      try {
+        const data = await request(workApiUrl(`/api/cards/${encodeURIComponent(card.id)}/qna/questions`));
+        list.replaceChildren(...data.questions.map((question) => {
+          const item = document.createElement("li");
+          const score = question.score > 1 ? ` (+${question.score})` : "";
+          const answered = question.status === "answered" ? " ✓ answered" : "";
+          item.textContent = `${question.text} — ${question.authorName || "Anonymous"}${score}${answered}`;
+          return item;
+        }));
+        status.hidden = data.questions.length > 0;
+        status.textContent = data.questions.length ? "" : "No questions yet.";
+        list.hidden = false;
+        toggle.textContent = "Hide audience questions";
+      } catch (error) {
+        status.hidden = false;
+        status.textContent = `Could not load questions: ${error?.message || error}`;
+      } finally {
+        toggle.disabled = false;
+      }
+    });
+    section.append(toggle, status, list);
+  }
   const announcementText = buildCardQnaAnnouncement(card);
   if (announcementText && !qna.questionsSavedAt) {
     const details = document.createElement("details");

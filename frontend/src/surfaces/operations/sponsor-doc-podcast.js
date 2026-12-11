@@ -362,6 +362,11 @@ function buildHostQnaSection({ el, actionBtn, doc, qnaState, onLoadQna }) {
   }
   qnaWrap.append(links);
 
+  const isNativeWebsiteRoom = /^https:\/\/datatalks\.club\//i.test(String(qna.url || "").trim());
+  if (isNativeWebsiteRoom && !qna.questionsSavedAt) {
+    return qnaWrap;
+  }
+
   const loading = Boolean(qnaState?.loading);
   const loaded = Boolean(qnaState?.loaded);
   let btnLabel = "Load live Q&A questions";

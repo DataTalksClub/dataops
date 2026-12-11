@@ -68,13 +68,45 @@ function linksOf(card: Pick<Card, 'cardLinks' | 'references'>): CardLink[] {
   return [...(card.cardLinks || []), ...(card.references || [])];
 }
 
-/** The Card's saved Event page, if any (in its Event page slot or any other link). */
-export function eventPageUrlForCard(card: Pick<Card, 'cardLinks' | 'references'>): string | null {
+/** Every distinct DTC site Event page URL saved on the Card (deduplicated by public_id). */
+export function dtcEventPageUrlsForCard(card: Pick<Card, 'cardLinks' | 'references'>): string[] {
+  const byId = new Map<string, string>();
   for (const link of linksOf(card)) {
     const url = dtcEventPageUrlFromText(link.url);
-    if (url) return url;
+    if (!url) continue;
+    const id = url.split('/')[4] || url;
+    if (!byId.has(id)) byId.set(id, url);
   }
-  return null;
+  return [...byId.values()];
+}
+
+/**
+ * Every distinct DTC site Event page URL saved on the Card or on a live Task
+ * that links to the Card (deduplicated by public_id).
+ */
+export async function dtcEventPageUrlsForEventCard(
+  client: DynamoDBDocumentClient,
+  card: Card,
+): Promise<string[]> {
+  const byId = new Map<string, string>();
+  for (const url of dtcEventPageUrlsForCard(card)) {
+    const id = url.split('/')[4] || url;
+    if (!byId.has(id)) byId.set(id, url);
+  }
+  const backRefs = await liveBackReferences(client, card.id, card.linkedFrom).catch(() => []);
+  for (const { task } of backRefs) {
+    const url = dtcEventPageUrlFromText(task.link);
+    if (!url) continue;
+    const id = url.split('/')[4] || url;
+    if (!byId.has(id)) byId.set(id, url);
+  }
+  return [...byId.values()];
+}
+
+/** The Card's saved Event page when unambiguous, else null. */
+export function eventPageUrlForCard(card: Pick<Card, 'cardLinks' | 'references'>): string | null {
+  const urls = dtcEventPageUrlsForCard(card);
+  return urls.length === 1 ? urls[0] : null;
 }
 
 /** The first Luma link saved on the Card: a legacy, already published Luma event. */

@@ -45,6 +45,8 @@ export interface SiteEvent {
   start_datetime?: string | null;
   end_datetime?: string | null;
   timezone?: string;
+  qna_url?: string | null;
+  qna_shared?: boolean;
   [key: string]: unknown;
 }
 
