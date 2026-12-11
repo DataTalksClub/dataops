@@ -33,6 +33,34 @@ function paginationFailure(error: unknown): LambdaResponse | null {
   return jsonResponse(400, { error: 'Invalid pagination input', code: 'invalid_pagination_input' });
 }
 
+/**
+ * The document library is not attached to any Task: uploads filed under the
+ * reserved task id `library` skip the task lookup and land under
+ * `tasks/library/…`, so listing, download, content and delete work unchanged.
+ */
+export const LIBRARY_TASK_ID = 'library';
+
+export const LIBRARY_DOC_TYPES = Object.freeze([
+  'contract',
+  'invoice',
+  'receipt',
+  'statement',
+  'policy',
+  'certificate',
+  'report',
+  'other',
+]);
+
+function parseLibraryLabel(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string') throw new FileStorageError(`${field} must be a string`, 400, 'invalid_library_label');
+  const label = value.trim();
+  if (!label || label.length > 80 || !/^[A-Za-z0-9 _\-/()&.]+$/.test(label)) {
+    throw new FileStorageError(`${field} must be 1-80 characters of letters, numbers, spaces and _-/()&.`, 400, 'invalid_library_label');
+  }
+  return label;
+}
+
 function fileViewer(actorId: string): string {
   return actorId || 'test-bypass';
 }
@@ -222,10 +250,17 @@ async function handleUpload(event: LambdaEvent, client: DynamoDBDocumentClient):
   }
   validateFilename(parsed.file.filename);
 
-  // Validate that task exists
-  const task = await getTask(client, taskId);
-  if (!task) {
-    return jsonResponse(404, { error: 'Task not found' });
+  const isLibrary = taskId === LIBRARY_TASK_ID;
+  let cardId: string | undefined;
+  if (isLibrary) {
+    // The document library files under the reserved id and needs no Task.
+  } else {
+    // Validate that task exists
+    const task = await getTask(client, taskId);
+    if (!task) {
+      return jsonResponse(404, { error: 'Task not found' });
+    }
+    cardId = task.cardId;
   }
 
   const category = parsed.fields.category || 'document';
@@ -248,7 +283,7 @@ async function handleUpload(event: LambdaEvent, client: DynamoDBDocumentClient):
   // Create metadata record
   const fileData: Record<string, unknown> = {
     taskId,
-    cardId: task.cardId,
+    ...(cardId ? { cardId } : {}),
     filename: parsed.file.filename,
     category,
     ...location,
@@ -256,6 +291,23 @@ async function handleUpload(event: LambdaEvent, client: DynamoDBDocumentClient):
     checksum: `sha256:${crypto.createHash('sha256').update(parsed.file.content).digest('hex')}`,
     sizeBytes: parsed.file.content.length,
   };
+
+  if (isLibrary) {
+    try {
+      const dossier = parseLibraryLabel(parsed.fields.dossier, 'dossier');
+      if (dossier) fileData.dossier = dossier;
+      const docType = parseLibraryLabel(parsed.fields.docType, 'docType');
+      if (docType) {
+        if (!LIBRARY_DOC_TYPES.includes(docType.toLowerCase())) {
+          return jsonResponse(400, { error: `Invalid docType. Must be one of: ${LIBRARY_DOC_TYPES.join(', ')}` });
+        }
+        fileData.docType = docType.toLowerCase();
+      }
+    } catch (error) {
+      if (error instanceof FileStorageError) return jsonResponse(error.statusCode, { error: error.message, code: error.code });
+      throw error;
+    }
+  }
 
   if (tags) {
     fileData.tags = tags;
