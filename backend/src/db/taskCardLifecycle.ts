@@ -18,6 +18,7 @@ import {
   isActiveCardStage,
 } from './cards';
 import { TABLE_AUDIT_EVENTS, TABLE_CARDS, TABLE_TASKS } from './tableNames';
+import { applyOpenQueueUpdateParts } from './taskOpenQueueIndex';
 import type { TaskDependencyPlan, TaskGuard } from './taskDependencies';
 import { compact } from './plannedWrite';
 
@@ -369,6 +370,7 @@ function taskTransactionItem(mutation: TaskCardMutation): TransactionItems[numbe
     index += 1;
   }
   setParts.push('#version = :nextVersion');
+  applyOpenQueueUpdateParts(mutation.afterTask as unknown as Dict, setParts, removeParts, names, values);
   if (mutation.historyEvents.length > 0) {
     names['#taskHistory'] = 'taskHistory';
     values[':historyEvents'] = mutation.historyEvents;

@@ -341,11 +341,14 @@ async function createRepresentativeTaskTable(client) {
       { AttributeName: 'date', AttributeType: 'S' },
       { AttributeName: 'status', AttributeType: 'S' },
       { AttributeName: 'cardId', AttributeType: 'S' },
+      { AttributeName: 'openQueuePK', AttributeType: 'S' },
+      { AttributeName: 'openQueueSK', AttributeType: 'S' },
     ],
     GlobalSecondaryIndexes: [
       { IndexName: 'GSI-Date', KeySchema: [{ AttributeName: 'date', KeyType: 'HASH' }, { AttributeName: 'status', KeyType: 'RANGE' }], Projection: { ProjectionType: 'ALL' } },
       { IndexName: 'GSI-Card', KeySchema: [{ AttributeName: 'cardId', KeyType: 'HASH' }, { AttributeName: 'date', KeyType: 'RANGE' }], Projection: { ProjectionType: 'ALL' } },
       { IndexName: 'GSI-Status', KeySchema: [{ AttributeName: 'status', KeyType: 'HASH' }, { AttributeName: 'date', KeyType: 'RANGE' }], Projection: { ProjectionType: 'ALL' } },
+      { IndexName: 'GSI-OpenQueue', KeySchema: [{ AttributeName: 'openQueuePK', KeyType: 'HASH' }, { AttributeName: 'openQueueSK', KeyType: 'RANGE' }], Projection: { ProjectionType: 'ALL' } },
     ],
     BillingMode: 'PAY_PER_REQUEST',
   }));

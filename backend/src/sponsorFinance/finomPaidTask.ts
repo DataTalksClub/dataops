@@ -22,6 +22,7 @@ import {
 
 import { getCrmRecord, listBookingHistory } from '../db/sponsorCrm';
 import { TABLE_TASKS } from '../db/tableNames';
+import { deriveTaskOpenQueueKeys } from '../db/taskOpenQueueIndex';
 import { loadAssignmentPolicy } from '../db/workspaceSettings';
 import { berlinDate, digest } from './core';
 import { relatedDealTasks } from './paymentFollowUp';
@@ -95,6 +96,7 @@ export async function finomPaidTaskActions(
   const adopted = open[0];
   if (adopted) {
     const nextDependsOn = [...new Set([...(adopted.dependsOn || []), input.sourceId])];
+    const adoptedQueueKeys = deriveTaskOpenQueueKeys(adopted as unknown as Record<string, unknown>);
     return {
       taskId: adopted.id,
       created: false,
@@ -102,7 +104,8 @@ export async function finomPaidTaskActions(
         Update: {
           TableName: TABLE_TASKS,
           Key: { PK: `TASK#${adopted.id}`, SK: `TASK#${adopted.id}` },
-          UpdateExpression: 'SET dependsOn = :dependsOn, updatedAt = :now, #version = :nextVersion',
+          UpdateExpression: 'SET dependsOn = :dependsOn, updatedAt = :now, #version = :nextVersion'
+            + (adoptedQueueKeys ? ', openQueuePK = :openQueuePK, openQueueSK = :openQueueSK' : ''),
           ConditionExpression: '#version = :version AND (#status = :todo OR #status = :waiting)',
           ExpressionAttributeNames: { '#version': 'version', '#status': 'status' },
           ExpressionAttributeValues: {
@@ -112,6 +115,7 @@ export async function finomPaidTaskActions(
             ':version': adopted.version,
             ':todo': 'todo',
             ':waiting': 'waiting',
+            ...(adoptedQueueKeys ? { ':openQueuePK': adoptedQueueKeys.openQueuePK, ':openQueueSK': adoptedQueueKeys.openQueueSK } : {}),
           },
         },
       }],

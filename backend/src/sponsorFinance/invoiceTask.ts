@@ -20,6 +20,7 @@ import { GetCommand, ScanCommand, TransactWriteCommand, type DynamoDBDocumentCli
 import { getCrmRecord, listCrmItems } from '../db/sponsorCrm';
 import { getTaskConsistent, updateTask } from '../db/tasks';
 import { TABLE_SPONSOR_CRM, TABLE_TASKS } from '../db/tableNames';
+import { deriveTaskOpenQueueKeys } from '../db/taskOpenQueueIndex';
 import { makeTaskHistoryEvent } from '../routes/taskValidation';
 import { berlinDate, digest, INVOICE_TASK_SOURCE, INVOICE_TASK_TAG } from './core';
 import { dealProjectionContext, deliveredOn } from './context';
@@ -212,16 +213,19 @@ export async function syncDealInvoiceTask(
         actorId: INVOICE_TASK_ACTOR,
         note: `Linked as the deal's invoice action${date !== adopt.date ? `; moved from ${adopt.date} to ${date}` : ''}. Previous description: ${adopt.description}`.slice(0, 1000),
       });
+      const adoptedQueueKeys = deriveTaskOpenQueueKeys({ ...adopt, date });
       await client.send(new TransactWriteCommand({ TransactItems: [claim, { Update: {
         TableName: TABLE_TASKS, Key: { PK: `TASK#${adopt.id}`, SK: `TASK#${adopt.id}` },
         UpdateExpression: 'SET tags = :tags, description = :description, #date = :date, #version = :next, updatedAt = :now, taskHistory = list_append(if_not_exists(taskHistory, :empty), :event)'
-          + (adopt.instructionDocId ? '' : ', instructionDocId = :doc'),
+          + (adopt.instructionDocId ? '' : ', instructionDocId = :doc')
+          + (adoptedQueueKeys ? ', openQueuePK = :openQueuePK, openQueueSK = :openQueueSK' : ''),
         ConditionExpression: '#version = :version AND (#status = :todo OR #status = :waiting)',
         ExpressionAttributeNames: { '#version': 'version', '#status': 'status', '#date': 'date' },
         ExpressionAttributeValues: {
           ':tags': tags, ':description': decision.description, ':date': date, ':next': adopt.version + 1, ':version': adopt.version,
           ':now': now, ':event': [event], ':empty': [], ':todo': 'todo', ':waiting': 'waiting',
           ...(adopt.instructionDocId ? {} : { ':doc': INVOICE_TASK_INSTRUCTION_DOC_ID }),
+          ...(adoptedQueueKeys ? { ':openQueuePK': adoptedQueueKeys.openQueuePK, ':openQueueSK': adoptedQueueKeys.openQueueSK } : {}),
         },
       } }] }));
       return { outcome: 'adopted', taskId };

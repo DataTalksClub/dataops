@@ -587,6 +587,10 @@ Resources:
           AttributeType: S
         - AttributeName: cardId
           AttributeType: S
+        - AttributeName: openQueuePK
+          AttributeType: S
+        - AttributeName: openQueueSK
+          AttributeType: S
       KeySchema:
         - AttributeName: PK
           KeyType: HASH
@@ -614,6 +618,18 @@ Resources:
             - AttributeName: status
               KeyType: HASH
             - AttributeName: date
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        # Sparse open-work index: only todo and waiting Tasks carry openQueuePK
+        # and openQueueSK (<ownerToken>|<kind>|<attentionDay>|<id>), so ready
+        # reads query one owner's due ranges without reading other owners,
+        # future waits, or closed Tasks.
+        - IndexName: GSI-OpenQueue
+          KeySchema:
+            - AttributeName: openQueuePK
+              KeyType: HASH
+            - AttributeName: openQueueSK
               KeyType: RANGE
           Projection:
             ProjectionType: ALL

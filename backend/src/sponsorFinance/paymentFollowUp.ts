@@ -22,6 +22,7 @@ import { validateTaskTags } from '../routes/taskValidation';
 import { getTask } from '../db/tasks';
 import { readAllPages } from '../db/readAllPages';
 import { TABLE_SPONSOR_CRM, TABLE_TASKS } from '../db/tableNames';
+import { deriveTaskOpenQueueKeys } from '../db/taskOpenQueueIndex';
 import {
   berlinDate,
   financeKey,
@@ -315,13 +316,20 @@ export async function createPaymentFollowUpTask(
       ExpressionAttributeNames: { '#version': 'version', '#status': 'status' },
       ExpressionAttributeValues: { ':version': version, ':todo': 'todo', ':waiting': 'waiting' },
     } })),
-    ...(adoptedTags && existing ? [{ Update: {
-      TableName: TABLE_TASKS, Key: { PK: `TASK#${existing.id}`, SK: `TASK#${existing.id}` },
-      UpdateExpression: 'SET tags = :tags, #version = :next, updatedAt = :now',
-      ConditionExpression: '#version = :prior AND (#status = :todo OR #status = :waiting)',
-      ExpressionAttributeNames: { '#version': 'version', '#status': 'status' },
-      ExpressionAttributeValues: { ':tags': adoptedTags, ':next': existing.version + 1, ':prior': existing.version, ':now': now, ':todo': 'todo', ':waiting': 'waiting' },
-    } }] : []),
+    ...(adoptedTags && existing ? (() => {
+      const adoptedQueueKeys = deriveTaskOpenQueueKeys(existing as unknown as Record<string, unknown>);
+      return [{ Update: {
+        TableName: TABLE_TASKS, Key: { PK: `TASK#${existing.id}`, SK: `TASK#${existing.id}` },
+        UpdateExpression: 'SET tags = :tags, #version = :next, updatedAt = :now'
+          + (adoptedQueueKeys ? ', openQueuePK = :openQueuePK, openQueueSK = :openQueueSK' : ''),
+        ConditionExpression: '#version = :prior AND (#status = :todo OR #status = :waiting)',
+        ExpressionAttributeNames: { '#version': 'version', '#status': 'status' },
+        ExpressionAttributeValues: {
+          ':tags': adoptedTags, ':next': existing.version + 1, ':prior': existing.version, ':now': now, ':todo': 'todo', ':waiting': 'waiting',
+          ...(adoptedQueueKeys ? { ':openQueuePK': adoptedQueueKeys.openQueuePK, ':openQueueSK': adoptedQueueKeys.openQueueSK } : {}),
+        },
+      } }];
+    })() : []),
     ...(existing ? [] : [{ Put: {
       TableName: TABLE_TASKS, Item: item, ConditionExpression: 'attribute_not_exists(PK)',
     } }]),
