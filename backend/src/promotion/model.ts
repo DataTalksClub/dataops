@@ -491,7 +491,7 @@ export function originOf(value: unknown): PromoOrigin {
   return { type: raw.type as OriginType, ...(ref ? { ref } : {}) };
 }
 
-/** Template and copy-bank copy counts as approved the moment it is planned. */
+/** A template or copy-bank origin is eligible for automatic approval, but only through automaticApprovalBlocker. */
 export const isAutoApproved = (origin: PromoOrigin) => origin.type !== 'custom';
 
 export function approvalMarkInput(value: unknown, field = 'approval'): ApprovalMark | undefined {
@@ -535,6 +535,82 @@ function buildApproval(mark: ApprovalMark, by: string, at: string, ref?: string,
     ...(ref ? { ref } : {}),
     ...(note ? { note } : {}),
   });
+}
+
+/** Automatic approval and automatic dispatch need a Standing score strictly below this, whatever threshold the scorer used. */
+export const MAX_AUTO_APPROVAL_SLOP_SCORE = 0.5;
+
+/** The maintained records a template or copy-bank origin must point at to count as source-backed. */
+export interface MaintainedProvenanceCatalog {
+  playbooks: PromoPlaybook[];
+  textTemplateIds: Set<string>;
+  /** Units a human approved (approved, scheduled or published): the copy-bank. */
+  reviewedUnitIds: Set<string>;
+}
+
+export function hasMaintainedProvenance(unit: PromoUnit, catalog?: MaintainedProvenanceCatalog): boolean {
+  const provenanceRef = String(unit.origin?.ref || '').trim();
+  if (!provenanceRef || provenanceRef === 'typefully-import' || !catalog) return false;
+
+  const matchesTextTemplate = (ref: string): boolean => {
+    if (catalog.textTemplateIds.has(ref)) return true;
+    if (ref.startsWith('text-template:')) return catalog.textTemplateIds.has(ref.slice('text-template:'.length));
+    return false;
+  };
+
+  if (unit.origin.type === 'template') {
+    const matchesPlaybook = catalog.playbooks.some((pb) =>
+      pb.steps.some((step) => step.channel === unit.channel && playbookRef(pb.id, step.key) === provenanceRef),
+    );
+    return matchesPlaybook || matchesTextTemplate(provenanceRef);
+  }
+
+  if (unit.origin.type === 'copy-bank') {
+    const matchesPlaybookCopy = catalog.playbooks.some((pb) =>
+      pb.steps.some((step) => step.channel === unit.channel && step.copyRef === provenanceRef),
+    );
+    const unitRefId = provenanceRef.startsWith('unit:') ? provenanceRef.slice('unit:'.length) : provenanceRef;
+    // A unit is never its own source.
+    const matchesReviewedUnit = unitRefId !== unit.id && catalog.reviewedUnitIds.has(unitRefId);
+    return matchesPlaybookCopy || matchesTextTemplate(provenanceRef) || matchesReviewedUnit;
+  }
+
+  return false;
+}
+
+/** Why the unit's Standing score does not allow automatic approval or dispatch, or null when it does. */
+export function standingBlocker(unit: Pick<PromoUnit, 'title' | 'body' | 'slopScore'>): string | null {
+  const slop = unit.slopScore;
+  if (!slop) return 'Requires a passing Standing slop-detect check on the exact copy';
+  if (
+    !slop.pass ||
+    typeof slop.score !== 'number' ||
+    !Number.isFinite(slop.score) ||
+    slop.score >= MAX_AUTO_APPROVAL_SLOP_SCORE ||
+    (slop.hardTells && Object.keys(slop.hardTells).length > 0)
+  ) {
+    return `Standing slop-detect check did not pass (score must be strictly below ${MAX_AUTO_APPROVAL_SLOP_SCORE.toFixed(2)})`;
+  }
+  if (slop.stale || slop.textHash !== copyTextHash(unit)) {
+    return 'Standing slop-detect check is stale for the current copy; re-score the exact copy';
+  }
+  return null;
+}
+
+/**
+ * Automatic approval needs source-backed template/copy-bank provenance and a
+ * fresh exact-copy Standing pass. Returns the reason it is refused, or null.
+ * Without a catalog nothing can be proven, so it is refused.
+ */
+export function automaticApprovalBlocker(unit: PromoUnit, catalog?: MaintainedProvenanceCatalog): string | null {
+  if (!isAutoApproved(unit.origin) || !hasMaintainedProvenance(unit, catalog)) {
+    return 'Automatic approval requires provenance matching a maintained template or copy-bank record';
+  }
+  return standingBlocker(unit);
+}
+
+function automaticApprovalRefused(reason: string): PromotionError {
+  return new PromotionError(409, 'automatic_approval_blocked', reason);
 }
 
 export function addDays(date: string, days: number): string {
@@ -695,10 +771,15 @@ export interface Actor {
   id: string;
 }
 
-/** A new unit: template and copy-bank units are approved and queued at once. */
+/** A new unit is a draft; template and copy-bank units are approved automatically only once an exact-copy Standing pass is recorded. */
 export function newUnit(id: string, input: UnitDraftInput, actor: Actor, now: string, copiedFrom?: string): PromoUnit {
   const { approval: explicitMark, approvalRef, approvedBy, ...fields } = input;
-  const mark: ApprovalMark = explicitMark ?? (isAutoApproved(fields.origin) ? 'automatic' : 'none');
+  // A new unit has no Standing score yet, so it can never be approved
+  // automatically at creation; it stays a draft until an exact-copy pass is recorded.
+  if (explicitMark === 'automatic') {
+    throw automaticApprovalRefused('A new unit has no Standing slop-detect check yet; score its exact copy before automatic approval');
+  }
+  const mark: ApprovalMark = explicitMark ?? 'none';
   if (approvalRef && mark === 'none') {
     throw bad('approvalRef requires approval to be human or automatic', 'invalid_approval');
   }
@@ -734,6 +815,7 @@ export function patchUnit(
   actor: Actor,
   now: string,
   restoreFrom?: number,
+  catalog?: MaintainedProvenanceCatalog,
 ): PromoUnit {
   let next: PromoUnit = { ...unit };
   if (body.channel !== undefined) next.channel = channelOf(body.channel);
@@ -795,10 +877,10 @@ export function patchUnit(
     delete next.approval;
     next.changeRequest = { ...unit.changeRequest!, revisedAt: now, revisedBy: actor.id || 'system' };
   } else if ((copyChanged || body.origin !== undefined) && (unit.status === 'approved' || unit.status === 'draft')) {
-    if (isAutoApproved(next.origin)) {
+    if (isAutoApproved(next.origin) && !automaticApprovalBlocker(next, catalog)) {
       next.status = 'approved';
       next.approval = buildApproval('automatic', actor.id || 'system', now);
-    } else if (copyChanged || unit.approval?.mode === 'auto') {
+    } else if (copyChanged || unit.approval?.mode === 'auto' || (body.origin !== undefined && approvalMarkOf(unit) !== 'human')) {
       next.status = 'draft';
       delete next.approval;
     }
@@ -812,6 +894,10 @@ export function patchUnit(
       delete next.approval;
       if (next.status === 'approved') next.status = 'draft';
     } else {
+      if (explicitMark === 'automatic') {
+        const reason = automaticApprovalBlocker(next, catalog);
+        if (reason) throw automaticApprovalRefused(reason);
+      }
       const ref = body.approvalRef !== undefined ? explicitRef : next.approval?.ref;
       const by = explicitBy || actor.id || 'system';
       const at = !copyChanged && next.approval?.at ? next.approval.at : now;
@@ -852,7 +938,7 @@ export function patchUnit(
  * Make version `n` the current body again, as a new `restore` version. Goes
  * through the same rules as any other copy change.
  */
-export function restoreUnit(unit: PromoUnit, rawN: unknown, actor: Actor, now: string): PromoUnit {
+export function restoreUnit(unit: PromoUnit, rawN: unknown, actor: Actor, now: string, catalog?: MaintainedProvenanceCatalog): PromoUnit {
   const n = Number(rawN);
   const history = unitVersions(unit);
   const target = history.find((entry) => entry.n === n);
@@ -860,7 +946,7 @@ export function restoreUnit(unit: PromoUnit, rawN: unknown, actor: Actor, now: s
   if (target.body === (unit.body || '')) {
     throw new PromotionError(409, 'already_current', `Version ${n} is the same as the current copy`);
   }
-  return patchUnit(unit, { body: target.body }, actor, now, n);
+  return patchUnit(unit, { body: target.body }, actor, now, n, catalog);
 }
 
 /** Deterministic SHA-256 digest of a unit's copy (title + body) for stale-score detection. */
@@ -894,7 +980,13 @@ function defaultFlaggedPhrases(
 }
 
 /** Record a slop-detect score on a unit without changing its copy or approval state. */
-export function recordSlopScore(unit: PromoUnit, body: Dict, actor: Actor, now: string): PromoUnit {
+export function recordSlopScore(
+  unit: PromoUnit,
+  body: Dict,
+  actor: Actor,
+  now: string,
+  catalog?: MaintainedProvenanceCatalog,
+): PromoUnit {
   const score = Number(body.score);
   if (!Number.isFinite(score) || score < 0 || score > 1) {
     throw bad('score must be a number between 0 and 1');
@@ -955,7 +1047,15 @@ export function recordSlopScore(unit: PromoUnit, body: Dict, actor: Actor, now: 
     textHash,
     stale,
   });
-  return touch({ ...unit, slopScore }, actor, now);
+  const scored: PromoUnit = { ...unit, slopScore };
+  // A template or copy-bank draft waits for this check: an exact-copy pass on
+  // source-backed provenance is what approves it automatically. Nothing is
+  // scheduled here, and a unit that has an approval or a decision keeps it.
+  if (unit.status === 'draft' && !unit.approval && !unit.changeRequest && !unit.rejection && !automaticApprovalBlocker(scored, catalog)) {
+    scored.status = 'approved';
+    scored.approval = buildApproval('automatic', actor.id || 'system', now);
+  }
+  return touch(scored, actor, now);
 }
 
 function touch(unit: PromoUnit, actor: Actor, now: string): PromoUnit {
@@ -968,6 +1068,7 @@ export function approveUnit(
   now: string,
   note?: string,
   options?: { mark?: ApprovalMark; ref?: string; approvedBy?: string },
+  catalog?: MaintainedProvenanceCatalog,
 ): PromoUnit {
   if (unit.status !== 'draft' && unit.status !== 'rejected' && unit.status !== 'changes-requested') {
     throw new PromotionError(
@@ -981,6 +1082,10 @@ export function approveUnit(
   }
   const mark = options?.mark ?? 'human';
   if (mark === 'none') throw bad('approval must be human or automatic when approving', 'invalid_approval');
+  if (mark === 'automatic') {
+    const reason = automaticApprovalBlocker(unit, catalog);
+    if (reason) throw automaticApprovalRefused(reason);
+  }
   // The owner's approval is the decision that nothing holds this unit back:
   // a blocker left on it is stale from this moment. Keeping it would park the
   // unit approved-but-blocked, out of the queue and out of Typefully.

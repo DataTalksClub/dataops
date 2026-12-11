@@ -23,16 +23,18 @@ import { isBlockedRecipient, OPERATIONS_SENDER } from '../identity/operatingIden
 import { civilToUtc } from '../relativeDates';
 import {
   DATAOPS_AUTO_CHANNELS,
+  MAX_AUTO_APPROVAL_SLOP_SCORE,
   PromotionError,
   approvalMarkOf,
   copyTextHash,
   effectiveScheduleMode,
-  playbookRef,
+  hasMaintainedProvenance,
+  standingBlocker,
   strip,
   withApprovalFields,
   withScheduleMode,
   type PromoAutoDispatch,
-  type PromoPlaybook,
+  type MaintainedProvenanceCatalog,
   type PromoUnit,
 } from './model';
 import { loadPromotion, putUnit } from './store';
@@ -46,44 +48,26 @@ export interface AutoDispatchResult {
 
 export const MAX_AUTO_DISPATCH_RECIPIENTS = 20;
 /** Hard ceiling for automatic template dispatch regardless of caller-supplied threshold. */
-export const MAX_AUTO_DISPATCH_SLOP_SCORE = 0.5;
+export const MAX_AUTO_DISPATCH_SLOP_SCORE = MAX_AUTO_APPROVAL_SLOP_SCORE;
 const NON_HUMAN_APPROVERS = new Set(['system', 'import', 'typefully', 'system:typefully-sync', 'system:promotion-auto-dispatch']);
 
-export interface MaintainedProvenanceCatalog {
-  playbooks: PromoPlaybook[];
-  textTemplateIds: Set<string>;
-  reviewedUnitIds: Set<string>;
-}
+export type { MaintainedProvenanceCatalog };
 
-function hasMaintainedProvenance(unit: PromoUnit, catalog?: MaintainedProvenanceCatalog): boolean {
-  const provenanceRef = String(unit.origin?.ref || '').trim();
-  if (!provenanceRef || provenanceRef === 'typefully-import' || !catalog) return false;
-
-  const matchesTextTemplate = (ref: string): boolean => {
-    if (catalog.textTemplateIds.has(ref)) return true;
-    if (ref.startsWith('text-template:')) {
-      return catalog.textTemplateIds.has(ref.slice('text-template:'.length));
-    }
-    return false;
+/** The maintained templates, copy-bank entries and human-reviewed units automatic approval is checked against. */
+export async function loadProvenanceCatalog(
+  client: DynamoDBDocumentClient,
+  records?: Pick<Awaited<ReturnType<typeof loadPromotion>>, 'playbooks' | 'units'>,
+): Promise<MaintainedProvenanceCatalog> {
+  const [loaded, textTemplates] = await Promise.all([records ?? loadPromotion(client), getTextTemplatesRecord(client)]);
+  return {
+    playbooks: loaded.playbooks,
+    textTemplateIds: new Set(textTemplates.templates.map((t) => t.id)),
+    reviewedUnitIds: new Set(
+      loaded.units
+        .filter((u) => approvalMarkOf(u) === 'human' && (u.status === 'approved' || u.status === 'scheduled' || u.status === 'published'))
+        .map((u) => u.id),
+    ),
   };
-
-  if (unit.origin.type === 'template') {
-    const matchesPlaybook = catalog.playbooks.some((pb) =>
-      pb.steps.some((step) => step.channel === unit.channel && playbookRef(pb.id, step.key) === provenanceRef),
-    );
-    return matchesPlaybook || matchesTextTemplate(provenanceRef);
-  }
-
-  if (unit.origin.type === 'copy-bank') {
-    const matchesPlaybookCopy = catalog.playbooks.some((pb) =>
-      pb.steps.some((step) => step.channel === unit.channel && step.copyRef === provenanceRef),
-    );
-    const unitRefId = provenanceRef.startsWith('unit:') ? provenanceRef.slice('unit:'.length) : provenanceRef;
-    const matchesReviewedUnit = unitRefId !== unit.id && catalog.reviewedUnitIds.has(unitRefId);
-    return matchesPlaybookCopy || matchesTextTemplate(provenanceRef) || matchesReviewedUnit;
-  }
-
-  return false;
 }
 
 export interface AutoDispatchEligibility {
@@ -136,32 +120,11 @@ export function validateAutoDispatchEligibility(
 
     // 2. Fresh exact-copy Standing/style verdict required, with score strictly below 0.50
     //    even if the score writer supplied a more permissive threshold.
-    const slop = unit.slopScore;
-    if (!slop) {
-      return {
-        ok: false,
-        reason: 'Automatic template dispatch requires a passing Standing slop-detect check on the exact copy',
-      };
-    }
-    if (
-      !slop.pass ||
-      typeof slop.score !== 'number' ||
-      !Number.isFinite(slop.score) ||
-      slop.score >= MAX_AUTO_DISPATCH_SLOP_SCORE ||
-      (slop.hardTells && Object.keys(slop.hardTells).length > 0)
-    ) {
-      return {
-        ok: false,
-        reason: `Standing slop-detect check did not pass (score must be strictly below ${MAX_AUTO_DISPATCH_SLOP_SCORE.toFixed(2)}); automatic dispatch withheld`,
-      };
+    const standing = standingBlocker(unit);
+    if (standing) {
+      return { ok: false, reason: `${standing}; automatic dispatch withheld` };
     }
     const currentHash = copyTextHash(unit);
-    if (slop.stale || slop.textHash !== currentHash) {
-      return {
-        ok: false,
-        reason: 'Standing slop-detect check is stale for the current copy; re-score exact copy before automatic dispatch',
-      };
-    }
 
     const reviewer = String(unit.approval.by || 'system:template').trim();
     return {
@@ -204,19 +167,8 @@ export async function reconcileAutoDispatch(
 ): Promise<AutoDispatchResult> {
   const now = options.now || new Date().toISOString();
   const filterIds = options.unitIds ? new Set(options.unitIds) : null;
-  const [records, textTemplates] = await Promise.all([
-    loadPromotion(client),
-    getTextTemplatesRecord(client),
-  ]);
-  const provenanceCatalog: MaintainedProvenanceCatalog = {
-    playbooks: records.playbooks,
-    textTemplateIds: new Set(textTemplates.templates.map((t) => t.id)),
-    reviewedUnitIds: new Set(
-      records.units
-        .filter((u) => approvalMarkOf(u) === 'human' && (u.status === 'approved' || u.status === 'scheduled' || u.status === 'published'))
-        .map((u) => u.id),
-    ),
-  };
+  const records = await loadPromotion(client);
+  const provenanceCatalog = await loadProvenanceCatalog(client, records);
 
   const queued: string[] = [];
   const sent: string[] = [];

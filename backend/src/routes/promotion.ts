@@ -127,7 +127,7 @@ import {
 import { composeCopy, platformHashes } from '../promotion/platformCopy';
 import { orderPlatforms } from '../promotion/platforms';
 import { runTypefullyReconcile } from '../promotion/typefullySyncJob';
-import { reconcileAutoDispatch } from '../promotion/autoDispatch';
+import { loadProvenanceCatalog, reconcileAutoDispatch } from '../promotion/autoDispatch';
 import {
   REVIEW_REASONS,
   linkableUnits,
@@ -1256,12 +1256,12 @@ async function route(
       if (payload.status !== undefined) {
         throw new PromotionError(400, 'status_not_patchable', 'Change status with approve, reject, request-changes or sync');
       }
-      return saveEdit(client, unit, patchUnit(unit, payload, actor, now), actor, event, now, typefully, 'edit');
+      return saveEdit(client, unit, patchUnit(unit, payload, actor, now, undefined, await loadProvenanceCatalog(client)), actor, event, now, typefully, 'edit');
     }
     if (action === '/restore' && method === 'POST') {
       const payload = body();
       const unit = await requireUnit(client, id, payload.version);
-      return saveEdit(client, unit, restoreUnit(unit, payload.n, actor, now), actor, event, now, typefully, 'restore');
+      return saveEdit(client, unit, restoreUnit(unit, payload.n, actor, now, await loadProvenanceCatalog(client)), actor, event, now, typefully, 'restore');
     }
     if (!action && method === 'DELETE') {
       const unit = await requireUnit(client, id, query.version ?? '');
@@ -1300,7 +1300,7 @@ async function route(
       }
       if (action === '/slop-score') {
         const unit = await requireUnit(client, id, payload.version);
-        const next = recordSlopScore(unit, payload, actor, now);
+        const next = recordSlopScore(unit, payload, actor, now, await loadProvenanceCatalog(client));
         await putUnit(client, next);
         return json(200, { unit: next });
       }
@@ -1437,7 +1437,7 @@ async function route(
       const approvedBy = typeof payload.approvedBy === 'string' && payload.approvedBy.trim() ? payload.approvedBy.trim().slice(0, 200) : undefined;
       const commentId = randomUUID();
       const next = action === '/approve'
-        ? approveUnit(unit, actor, now, note, { mark: approvalMark, ref: approvalRef, approvedBy })
+        ? approveUnit(unit, actor, now, note, { mark: approvalMark, ref: approvalRef, approvedBy }, approvalMark === 'automatic' ? await loadProvenanceCatalog(client) : undefined)
         : action === '/reject'
           ? rejectUnit(unit, actor, now, note, commentId)
           : action === '/reopen'

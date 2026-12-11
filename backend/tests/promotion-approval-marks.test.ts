@@ -62,12 +62,21 @@ describe('Promotion approval marks (human / automatic / none)', () => {
     assert.ok(human.approvedAt);
     assert.equal(human.approvalRef, 't168u');
 
+    assert.equal((await call('PUT', '/playbooks/tpl', {
+      name: 'Template', steps: [{ key: 'reminder', offsetDays: -2, channel: 'telegram', title: 'Auto template' }],
+    })).status, 201);
     const autoRes = await call('POST', '/units', {
       occasionKey: 'card:w1', channel: 'telegram', title: 'Auto template', body: 'Template copy',
-      plannedDate: addDays(today, 13), origin: { type: 'template', ref: 'tpl:reminder' },
+      plannedDate: addDays(today, 13), origin: { type: 'template', ref: 'playbook:tpl#reminder' },
     });
     assert.equal(autoRes.status, 201);
-    const autoUnit = autoRes.body.unit as PromoUnit;
+    assert.equal(autoRes.body.unit.status, 'draft', 'no Standing score yet, so no automatic approval');
+    assert.equal(autoRes.body.unit.approvalMark, 'none');
+    const scoredRes = await call('POST', `/units/${autoRes.body.unit.id}/slop-score`, {
+      version: autoRes.body.unit.version, score: 0.1,
+    });
+    const autoUnit = scoredRes.body.unit as PromoUnit;
+    assert.equal(autoUnit.status, 'approved');
     assert.equal(autoUnit.approval?.mode, 'auto');
     assert.equal(autoUnit.approvalMark, 'automatic');
 
@@ -133,12 +142,12 @@ describe('Promotion approval marks (human / automatic / none)', () => {
     assert.equal(reapproved.approval?.mode, 'manual');
     assert.equal(reapproved.approvalRef, 't170u');
 
-    const switchedAuto = (await call('PATCH', `/units/${reapproved.id}`, {
+    const refusedAuto = await call('PATCH', `/units/${reapproved.id}`, {
       version: reapproved.version, approval: 'automatic', approvalRef: 't3447u',
-    })).body.unit as PromoUnit;
-    assert.equal(switchedAuto.approvalMark, 'automatic');
-    assert.equal(switchedAuto.approval?.mode, 'auto');
-    assert.equal(switchedAuto.approvalRef, 't3447u');
+    });
+    assert.equal(refusedAuto.status, 409);
+    assert.equal(refusedAuto.body.code, 'automatic_approval_blocked');
+    const switchedAuto = reapproved;
 
     const cleared = (await call('PATCH', `/units/${switchedAuto.id}`, {
       version: switchedAuto.version, approval: 'none',

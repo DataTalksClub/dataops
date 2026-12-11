@@ -68,8 +68,13 @@ describe('Promotion plan', () => {
     return { status: res.statusCode, body: JSON.parse(res.body) };
   }
 
-  const unit = (fields: Record<string, unknown>) => call('POST', '/units', {
-    occasionKey: 'card:webinar-ok', channel: 'alexey-x', title: 'Announcement', plannedDate: addDays(today, 20), ...fields,
+  // Template and copy-bank origins are only approved automatically after a Standing pass
+  // (see promotion-auto-approval.test.ts); these fixtures just need an approved unit.
+  const unit = ({ gated, ...fields }: Record<string, unknown>) => call('POST', '/units', {
+    occasionKey: 'card:webinar-ok', channel: 'alexey-x', title: 'Announcement', plannedDate: addDays(today, 20),
+    ...(!gated && fields.origin && (fields.origin as { type: string }).type !== 'custom' && fields.approval === undefined
+      ? { approval: 'human', approvedBy: 'alexey' } : {}),
+    ...fields,
   });
 
 
@@ -115,10 +120,12 @@ describe('Promotion plan', () => {
     assert.equal((await call('PUT', '/occasions/card%3Awebinar-internal', { title: 'x' })).status, 400, 'Card title is not editable here');
   });
 
-  it('auto-approves template and copy-bank units into the queue; custom units wait for an owner', async () => {
+  it('queues approved template and copy-bank units; custom units wait for an owner', async () => {
     const template = await unit({ origin: { type: 'copy-bank', ref: 'bots-management:context/courses/x/copy-bank/social/phrases.md#H1' } });
     assert.equal(template.body.unit.status, 'approved');
-    assert.equal(template.body.unit.approval.mode, 'auto');
+    const unscored = await unit({ gated: true, origin: { type: 'copy-bank', ref: 'bots-management:context/courses/x/copy-bank/social/phrases.md#H1' } });
+    assert.equal(unscored.body.unit.status, 'draft', 'template/copy-bank origin alone no longer approves');
+    assert.equal(unscored.body.unit.approval, undefined);
     assert.equal((await unit({ origin: { type: 'template' } })).status, 400, 'a template origin needs a ref');
 
     const custom = (await unit({ title: 'Custom angle', body: 'Hello' })).body.unit as PromoUnit;
@@ -306,7 +313,7 @@ describe('Promotion plan', () => {
     assert.equal(copy.typefully, undefined);
   });
 
-  it('applies a playbook once per step, as auto-approved template units', async () => {
+  it('applies a playbook once per step, as template units awaiting their Standing score', async () => {
     const put = await call('PUT', '/playbooks/general-event', {
       name: 'General event',
       steps: [
@@ -318,7 +325,7 @@ describe('Promotion plan', () => {
     const first = await call('POST', '/occasions/card%3All-soon/apply-playbook', { playbookId: 'general-event' });
     assert.equal(first.status, 201);
     assert.equal(first.body.created.length, 2);
-    assert.ok(first.body.created.every((item: PromoUnit) => item.status === 'approved'));
+    assert.ok(first.body.created.every((item: PromoUnit) => item.status === 'draft' && !item.approval), 'planned units wait for a Standing score');
     assert.equal(first.body.created[0].plannedDate, addDays(today, 2 - 10));
     assert.equal(first.body.created[1].origin.type, 'copy-bank');
     const second = await call('POST', '/occasions/card%3All-soon/apply-playbook', { playbookId: 'general-event' });

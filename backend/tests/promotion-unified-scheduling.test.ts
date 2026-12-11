@@ -769,14 +769,22 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     });
     assert.equal(tplCreated.status, 201);
     const tplId = tplCreated.body.unit.id;
-    assert.equal(tplCreated.body.unit.status, 'approved');
+    assert.equal(tplCreated.body.unit.status, 'draft', 'no Standing score: not automatically approved');
+    assert.equal(tplCreated.body.unit.approval, undefined);
 
     const r1 = await reconcileAutoDispatch(client, { now: '2092-08-01T10:00:00Z', unitIds: [tplId] });
     assert.equal(r1.queued.length, 0);
-    assert.ok(r1.failed.includes(tplId));
     const afterMissingSlop = await getUnit(client, tplId);
-    assert.equal(afterMissingSlop?.status, 'approved');
-    assert.match(afterMissingSlop?.autoDispatch?.lastError || '', /Standing slop-detect/);
+    assert.equal(afterMissingSlop?.status, 'draft');
+
+    // 1b. A legacy automatic approval without a score is still withheld at dispatch
+    await putUnit(client, {
+      ...tplCreated.body.unit, id: 'legacy-auto-no-score', status: 'approved',
+      approval: { mode: 'auto', mark: 'automatic', by: 'system', at: '2092-08-01T00:00:00Z' },
+    });
+    const rLegacy = await reconcileAutoDispatch(client, { now: '2092-08-01T10:00:00Z', unitIds: ['legacy-auto-no-score'] });
+    assert.ok(rLegacy.failed.includes('legacy-auto-no-score'));
+    assert.match((await getUnit(client, 'legacy-auto-no-score'))?.autoDispatch?.lastError || '', /Standing slop-detect/);
 
     // 2. Failing Standing score is still withheld
     const failSlop = await call('POST', `/units/${tplId}/slop-score`, {
@@ -786,9 +794,9 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
       pass: false,
     });
     assert.equal(failSlop.status, 200);
+    assert.equal((await getUnit(client, tplId))?.status, 'draft');
     const r2 = await reconcileAutoDispatch(client, { now: '2092-08-01T10:05:00Z', unitIds: [tplId] });
     assert.equal(r2.queued.length, 0);
-    assert.ok(r2.failed.includes(tplId));
 
     // 2b. Score 0.50 with permissive caller threshold 1 (pass=true) MUST STILL be withheld (strictly < 0.50)
     const afterFail2 = await getUnit(client, tplId);
@@ -805,10 +813,8 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     assert.equal(permissiveSlop.body.unit.slopScore.threshold, 1);
     const rPermissive = await reconcileAutoDispatch(client, { now: '2092-08-01T10:07:00Z', unitIds: [tplId] });
     assert.equal(rPermissive.queued.length, 0);
-    assert.ok(rPermissive.failed.includes(tplId));
     const afterPermissive = await getUnit(client, tplId);
-    assert.equal(afterPermissive?.status, 'approved');
-    assert.match(afterPermissive?.autoDispatch?.lastError || '', /0\.50/);
+    assert.equal(afterPermissive?.status, 'draft', 'score 0.50 is not below the limit');
 
     // 3. Stale Standing score (textHash mismatch) is withheld
     const staleSlop = await call('POST', `/units/${tplId}/slop-score`, {
@@ -821,7 +827,7 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     assert.equal(staleSlop.status, 200);
     const r3 = await reconcileAutoDispatch(client, { now: '2092-08-01T10:10:00Z', unitIds: [tplId] });
     assert.equal(r3.queued.length, 0);
-    assert.ok(r3.failed.includes(tplId));
+    assert.equal((await getUnit(client, tplId))?.status, 'draft', 'a stale score does not approve');
 
     // 4. Fresh exact-copy passing Standing score (< 0.50) + maintained template enqueues with basis='governed' (NOT 'alexey')
     const afterStale = await getUnit(client, tplId);
@@ -833,6 +839,8 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
       textHash: copyTextHash(afterStale!),
     });
     assert.equal(passSlop.status, 200);
+    assert.equal(passSlop.body.unit.status, 'approved');
+    assert.equal(passSlop.body.unit.approvalMark, 'automatic');
     const r4 = await reconcileAutoDispatch(client, { now: '2092-08-01T10:15:00Z', unitIds: [tplId] });
     assert.ok(r4.queued.includes(tplId));
     const queuedTpl = await getUnit(client, tplId);
@@ -864,12 +872,10 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
       textHash: copyTextHash(inventedCreated.body.unit),
     });
     assert.equal(inventedSlop.status, 200);
+    assert.equal(inventedSlop.body.unit.status, 'draft', 'an invented ref is not source-backed');
     const rInvented = await reconcileAutoDispatch(client, { now: '2092-08-01T10:18:00Z', unitIds: [inventedId] });
     assert.equal(rInvented.queued.length, 0);
-    assert.ok(rInvented.failed.includes(inventedId));
-    const afterInvented = await getUnit(client, inventedId);
-    assert.equal(afterInvented?.status, 'approved');
-    assert.match(afterInvented?.autoDispatch?.lastError || '', /maintained eligible template or copy-bank/);
+    assert.equal((await getUnit(client, inventedId))?.status, 'draft');
 
     // 5. Imported approval NEVER authorizes automatic dispatch
     const importedEmail: PromoUnit = {
