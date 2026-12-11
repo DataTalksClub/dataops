@@ -47,6 +47,10 @@ export interface HoldGoogleEvent {
   extendedProperties?: { private?: Record<string, string> };
   /** Reset attendee responseStatus to needsAction on reschedule so prior accepts cannot carry over. */
   resetAttendeeResponses?: boolean;
+  /** True when updating a reconciled pre-existing DataOps invitation: require matching stored provider IDs on every target calendar; never import, create, or delete. */
+  preserveExistingIdentity?: boolean;
+  /** True on silent metadata-only reconciliation (`event update`): verify live slot/attendees when preserving adopted identity and omit attendees/start/end when unchanged. */
+  metadataOnly?: boolean;
 }
 
 export interface HoldGoogleDeps {
@@ -195,6 +199,18 @@ async function syncEvents(
   if (calendars.includes(PUBLIC_DTC_EVENTS_CALENDAR) || eventIds[PUBLIC_DTC_EVENTS_CALENDAR]) {
     return deferred('Guest invites and holds cannot be written to the public DTC events calendar.');
   }
+  if (event.metadataOnly && deps.sendUpdates && deps.sendUpdates !== 'none') {
+    return deferred('Silent metadata updates cannot send calendar notifications.');
+  }
+  if (event.preserveExistingIdentity) {
+    const targetCalendars = [HOLD_ORGANIZER, ...calendars];
+    if (
+      targetCalendars.some((cal) => !eventIds[cal]) ||
+      Object.keys(eventIds).some((cal) => !targetCalendars.includes(cal))
+    ) {
+      return deferred('Google event organizer or identity does not match the Orin invitation.');
+    }
+  }
   const resolved = await accessToken(deps);
   if ('problem' in resolved) return deferred(resolved.problem);
   const headers = { Authorization: `Bearer ${resolved.token}`, 'Content-Type': 'application/json' };
@@ -246,14 +262,46 @@ async function syncEvents(
     await assertOwnerAvailable(undefined, event.startIso, event.endIso, eventIds, deps.clock, deps.allowBusyDay === true);
     // Stable opaque UID enables recovery after partial writes without leaking the hold id.
     const uid = `${createHash('sha256').update(event.eventKey).digest('hex')}@google.com`;
+    const normNonOrganizerEmails = (values: string[]) =>
+      [...new Set(values.map((v) => v.trim().toLowerCase()).filter((v) => v && v !== HOLD_ORGANIZER))].sort();
+    const desiredNonOrganizerGuests = normNonOrganizerEmails(event.attendees || []);
     const body = eventBody(event);
     const { attendees, guestsCanModify, ...copyBody } = body;
+    const liveByCalendar = new Map<string, any>();
     let organizer: any;
     for (const calendar of [HOLD_ORGANIZER, ...calendars]) {
       let current: any;
       /** A stored personal copy Google no longer has: `stub` while its cancelled stub is still there, else deleted (404/410). */
       let goneCopy: { eventId: string; stub: boolean } | undefined;
-      if (eventIds[calendar]) {
+      if (event.preserveExistingIdentity) {
+        const stored = await readStoredCopy(calendar, eventIds[calendar]);
+        if (
+          !stored ||
+          stored.id !== eventIds[calendar] ||
+          stored.status === 'cancelled' ||
+          stored.organizer?.email?.toLowerCase() !== HOLD_ORGANIZER ||
+          stored.iCalUID !== uid
+        ) {
+          throw new Error('Google event organizer or identity does not match the Orin invitation.');
+        }
+        if (event.metadataOnly) {
+          const sameSlot =
+            Date.parse(stored.start?.dateTime || '') === Date.parse(event.startIso) &&
+            Date.parse(stored.end?.dateTime || '') === Date.parse(event.endIso);
+          if (!sameSlot) {
+            throw new Error('Google event organizer or identity does not match the Orin invitation.');
+          }
+          if (calendar === HOLD_ORGANIZER) {
+            const liveGuests = normNonOrganizerEmails(
+              (stored.attendees || []).map((a: any) => String(a?.email || '')),
+            );
+            if (JSON.stringify(liveGuests) !== JSON.stringify(desiredNonOrganizerGuests)) {
+              throw new Error('Google event organizer or identity does not match the Orin invitation.');
+            }
+          }
+        }
+        current = stored;
+      } else if (eventIds[calendar]) {
         // The organizer event is the invitation itself: cancelled or missing,
         // the sync still defers on it. A personal copy Google cancelled or
         // deleted is recovered below on the same iCalUID, so one dead copy no
@@ -320,20 +368,27 @@ async function syncEvents(
         throw new Error('Google event organizer or identity does not match the Orin invitation.');
       }
       eventIds[calendar] = current.id;
+      liveByCalendar.set(calendar, current);
       if (calendar === HOLD_ORGANIZER) organizer = current;
     }
+    const liveOrganizerGuests = normNonOrganizerEmails(
+      (organizer.attendees || []).map((a: any) => String(a?.email || '')),
+    );
+    const organizerAttendeesUnchanged =
+      !event.resetAttendeeResponses &&
+      JSON.stringify(liveOrganizerGuests) === JSON.stringify(desiredNonOrganizerGuests);
     // Update organizer last, once both target blocks exist. On a retry after
     // an uncertain response, compare the live event before sending updates.
     for (const calendar of [...calendars, HOLD_ORGANIZER]) {
       const isOrganizer = calendar === HOLD_ORGANIZER;
+      const liveCurrent = liveByCalendar.get(calendar);
       const url = `${eventsUrl(calendar)}/${encodeURIComponent(eventIds[calendar])}`;
       const sameInvite = isOrganizer && Object.entries(body).every(([key, value]) => {
         if (key === 'attendees') {
           if (event.resetAttendeeResponses && (organizer.attendees || []).some((a: any) => a.responseStatus && a.responseStatus !== 'needsAction')) {
             return false;
           }
-          return JSON.stringify((organizer.attendees || []).map((a: any) => a.email.toLowerCase()).sort()) ===
-            JSON.stringify((event.attendees || []).map((email) => email.toLowerCase()).sort());
+          return organizerAttendeesUnchanged;
         }
         if (key === 'start' || key === 'end') {
           return Date.parse(organizer[key]?.dateTime) === Date.parse((value as { dateTime: string }).dateTime) &&
@@ -347,8 +402,23 @@ async function syncEvents(
       });
       if (sameInvite) continue;
       const organizerUpdates = deps.sendUpdates ?? (event.attendees?.length ? 'all' : 'none');
+      const sameLiveSlot =
+        event.metadataOnly === true &&
+        Boolean(liveCurrent) &&
+        Date.parse(liveCurrent.start?.dateTime || '') === Date.parse(event.startIso) &&
+        Date.parse(liveCurrent.end?.dateTime || '') === Date.parse(event.endIso) &&
+        (!liveCurrent.start?.timeZone || liveCurrent.start.timeZone === event.timeZone) &&
+        (!liveCurrent.end?.timeZone || liveCurrent.end.timeZone === event.timeZone);
+      let patchBody: Record<string, unknown> = isOrganizer ? { ...body } : { ...copyBody };
+      if (isOrganizer && organizerAttendeesUnchanged) {
+        delete patchBody.attendees;
+      }
+      if (sameLiveSlot) {
+        delete patchBody.start;
+        delete patchBody.end;
+      }
       await request(`${url}${isOrganizer ? `?sendUpdates=${organizerUpdates}` : '?sendUpdates=none'}`,
-        'PATCH', isOrganizer ? body : copyBody);
+        'PATCH', patchBody);
     }
     return { state: 'synced', eventIds };
   } catch (error) {

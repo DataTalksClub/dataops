@@ -20,7 +20,10 @@ export async function writeGuestInvite(
   invite: GuestInvite,
   existingEventIds: Record<string, string>,
   deps: HoldGoogleDeps,
-  extras: Pick<HoldGoogleEvent, 'extendedProperties' | 'resetAttendeeResponses'> = {},
+  extras: Pick<
+    HoldGoogleEvent,
+    'extendedProperties' | 'resetAttendeeResponses' | 'preserveExistingIdentity' | 'metadataOnly'
+  > = {},
   options: { validate?: boolean } = {},
 ): Promise<HoldGoogleResult> {
   const { calendars: _calendars, ...payload } = invite;

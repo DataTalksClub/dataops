@@ -69,6 +69,7 @@ import {
   listingBesideEvent,
   type EventListing,
 } from './store';
+import { resolveValidatedGoogleEventKey } from './reconcileCard';
 
 export { EventConflictError };
 export const SAME_SLOT_RESCHEDULE_REASON = 'The event is already approved at this time with these guests; nothing changed. Use event update for title, topic or document changes.';
@@ -462,15 +463,18 @@ export async function reconcileEventOperation(
   current = (await getEventRecord(client, eventId, operationKey))!;
   const cardSnapshot = await getCardConsistent(client, current.cardId);
   if (op.transition !== 'release' && (op.desired.endIso !== current.endIso || cardSnapshot?.eventTime?.startIso !== current.startIso)) throw new EventConflictError('Invitation journal differs from the Card event time; reconcile the moved invitation before retrying. The old slot was not replayed.');
-  const googleEventKey =
-    current.identityGeneration === 1 ? current.id : `${current.id}:gen:${current.identityGeneration}`;
+  const targetCalendars = resolveHoldGoogleCalendars(deps.calendarIds);
+  const rawPartialIds = logRow.partialGoogleEventIds as Record<string, string> | undefined;
   // A retry resumes from a partial write's ids, so a copy restored there is
   // already the stored one.
   const previousInviteIds =
-    (logRow.partialGoogleEventIds as Record<string, string>) || current.googleEventIds || {};
+    (rawPartialIds && Object.keys(rawPartialIds).length ? rawPartialIds : undefined) || current.googleEventIds || {};
+  const identity = await resolveValidatedGoogleEventKey(client, current, targetCalendars, rawPartialIds);
 
   let sync: HoldGoogleResult;
-  if (op.transition === 'release') {
+  if (!identity.ok) {
+    sync = { state: 'deferred', reason: identity.reason, eventIds: { ...previousInviteIds } };
+  } else if (op.transition === 'release') {
     sync = await deleteHoldGoogleEvents(current.googleEventIds, {
       ...deps,
       sendUpdates: op.desired.sendUpdates,
@@ -478,9 +482,9 @@ export async function reconcileEventOperation(
   } else {
     // Guest invites are written, then read back from Google and validated.
     const invite: GuestInvite = {
-      eventKey: googleEventKey, summary: op.desired.summary, description: op.desired.description,
+      eventKey: identity.googleEventKey, summary: op.desired.summary, description: op.desired.description,
       location: op.desired.location, attendees: op.desired.attendees,
-      calendars: resolveHoldGoogleCalendars(deps.calendarIds),
+      calendars: targetCalendars,
       startIso: op.desired.startIso, endIso: op.desired.endIso, timeZone: op.desired.timeZone,
     };
     const extras = {
@@ -493,6 +497,8 @@ export async function reconcileEventOperation(
         },
       },
       resetAttendeeResponses: op.transition === 'reschedule' && !op.quietHoldActivation,
+      ...(identity.adopted ? { preserveExistingIdentity: true } : {}),
+      ...(op.transition === 'update' ? { metadataOnly: true } : {}),
     };
     try {
       sync = await writeGuestInvite(invite, previousInviteIds, { ...deps, sendUpdates: op.desired.sendUpdates },
@@ -738,12 +744,12 @@ async function runTransition(
   }
   const actor = input.actor || 'authenticated-operator';
   const now = input.now || new Date().toISOString();
-  const { card, episode, event: current, holdId } = await resolveEventTarget(client, targetId);
+  let { card, episode, event: current, holdId } = await resolveEventTarget(client, targetId);
   if (input.expectedEventVersion !== undefined && current?.version !== input.expectedEventVersion) throw new EventConflictError('The proposal changed; reload the guest form before accepting a time');
   const deps = input.deps || (await calendarInviteDeps({}, client));
 
   // If the same operationKey was already committed and is pending/deferred, reconcile it
-  const operationKey =
+  let operationKey =
     input.operationKey ||
     `${transition}-${holdId}-v${current?.version ?? 0}-${randomUUID().slice(0, 8)}`;
 
@@ -911,6 +917,30 @@ async function runTransition(
         ? input.documentUrl
         : current.renderValues.documentUrl || cardGuestDocument(card) || '';
     const documentUrl = (await resolveGuestDocumentUrlWithCode(client, rawDocUrl)) || '';
+    const pendingUpdate =
+      !input.dryRun &&
+      !input.operationKey &&
+      current.operations.at(-1)?.transition === 'update' &&
+      current.operations.at(-1)?.state === 'pending'
+        ? current.operations.at(-1)!
+        : null;
+    if (pendingUpdate) {
+      const reconciled = await reconcileEventOperation(client, current.id, pendingUpdate.key, deps, actor);
+      if (reconciled.sync.state !== 'synced') {
+        return buildResult(client, current.id, card.id, reconciled.sync, reconciled.emailReceipts);
+      }
+      ({ card, episode, event: current } = await resolveEventTarget(client, targetId));
+      if (!current) throw new EventConflictError('Propose an event before updating its metadata');
+      if (
+        current.renderValues.title === title &&
+        current.renderValues.topic === topic &&
+        current.renderValues.guestNames === guestNames &&
+        current.renderValues.documentUrl === documentUrl
+      ) {
+        return buildResult(client, current.id, card.id, reconciled.sync, reconciled.emailReceipts);
+      }
+      operationKey = `${transition}-${holdId}-v${current.version}-${randomUUID().slice(0, 8)}`;
+    }
     command = {
       transition: 'update',
       operationKey,

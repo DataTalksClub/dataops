@@ -49,6 +49,8 @@ export interface EventRecord {
   generation: number;
   /** Changes after release; ordinary reschedules retain Google identity. */
   identityGeneration: number;
+  /** Pre-adoption DataOps eventKey (`card:<cardId>`) preserved only for reconciled invitations in identityGeneration 1. */
+  reconciledFromEventKey?: string;
   status: EventStatus;
   date: string;
   time: string;
@@ -216,6 +218,7 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
       id, cardId, templateId: proposal.templateId, templateVersion: proposal.templateVersion,
       version: (current?.version ?? 0) + 1, generation,
       identityGeneration: freshIdentity ? generation : current.identityGeneration,
+      ...(!freshIdentity && current?.reconciledFromEventKey ? { reconciledFromEventKey: current.reconciledFromEventKey } : {}),
       status: 'proposed', date: command.date!, time, ...interval,
       expiresAt: new Date(Date.parse(command.now) + policy.expiresDays * 86400000).toISOString(),
       policy, guestEmails,

@@ -43,6 +43,105 @@ const sameIds = (a: Record<string, string> = {}, b: Record<string, string> = {})
   JSON.stringify(Object.entries(a).sort(([x], [y]) => x.localeCompare(y))) ===
   JSON.stringify(Object.entries(b).sort(([x], [y]) => x.localeCompare(y)));
 
+export function reconcileCardOperationHash(cardEventKey: string, eventIds: Record<string, string>): string {
+  return createHash('sha256')
+    .update(
+      `${cardEventKey}:${Object.entries(eventIds)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}=${v}`)
+        .join(',')}`,
+    )
+    .digest('hex')
+    .slice(0, 12);
+}
+
+export function reconcileCardOperationKey(cardId: string, opHash: string): string {
+  return `reconcile-${cardId}-${opHash}`;
+}
+
+export type AdoptedIdentityResolution =
+  | { ok: true; adopted: boolean; googleEventKey: string }
+  | { ok: false; reason: string };
+
+/**
+ * Resolve the Google Calendar `eventKey` for an `EventRecord`, preserving a
+ * pre-adoption `card:<cardId>` provider identity ONLY when backed by complete,
+ * matching reconciliation evidence in `TABLE_CALENDAR`. Fails closed on any
+ * foreign, partial, or unverified identity before external writes.
+ */
+export async function resolveValidatedGoogleEventKey(
+  client: DynamoDBDocumentClient,
+  current: EventRecord,
+  targetCalendars: string[],
+  partialGoogleEventIds?: Record<string, string>,
+): Promise<AdoptedIdentityResolution> {
+  if (current.reconciledFromEventKey === undefined) {
+    return {
+      ok: true,
+      adopted: false,
+      googleEventKey:
+        current.identityGeneration === 1 ? current.id : `${current.id}:gen:${current.identityGeneration}`,
+    };
+  }
+
+  const fail = (reason = 'Google event organizer or identity does not match the Orin invitation.'): AdoptedIdentityResolution => ({
+    ok: false,
+    reason,
+  });
+
+  const expectedCardEventKey = `card:${current.cardId}`;
+  if (
+    current.identityGeneration !== 1 ||
+    current.id !== `hold_${current.cardId}` ||
+    current.reconciledFromEventKey !== expectedCardEventKey
+  ) {
+    return fail();
+  }
+
+  const ids = current.googleEventIds || {};
+  const expectedCalendars = [HOLD_ORGANIZER, ...targetCalendars];
+  if (
+    !ids[HOLD_ORGANIZER] ||
+    Boolean(ids[PUBLIC_DTC_EVENTS_CALENDAR]) ||
+    expectedCalendars.some((cal) => !ids[cal]) ||
+    Object.keys(ids).some((cal) => !expectedCalendars.includes(cal))
+  ) {
+    return fail();
+  }
+
+  if (partialGoogleEventIds && Object.keys(partialGoogleEventIds).length > 0 && !sameIds(partialGoogleEventIds, ids)) {
+    return fail();
+  }
+
+  const opHash = reconcileCardOperationHash(expectedCardEventKey, ids);
+  const opKey = reconcileCardOperationKey(current.cardId, opHash);
+  const journalRow = await client.send(
+    new GetCommand({
+      TableName: TABLE_CALENDAR,
+      Key: logKey(current.id, opKey),
+      ConsistentRead: true,
+    }),
+  );
+  const journalOp = journalRow.Item?.operation as EventOperation | undefined;
+  if (
+    !journalOp ||
+    journalOp.key !== opKey ||
+    journalOp.fingerprint !== opHash ||
+    journalOp.transition !== 'approve' ||
+    journalOp.state !== 'complete' ||
+    !journalOp.result?.googleEventIds ||
+    !sameIds(journalOp.result.googleEventIds, ids)
+  ) {
+    return fail();
+  }
+
+  return {
+    ok: true,
+    adopted: true,
+    googleEventKey: expectedCardEventKey,
+  };
+}
+
 const sameInstant = (a: string | undefined, b: string | undefined) =>
   Boolean(a && b) && Date.parse(a!) === Date.parse(b!);
 
@@ -493,11 +592,8 @@ export async function reconcileCardInvitation(
   }
 
   const { date, time: localTime } = formatLocalDateAndTime(time!.startIso, time!.timeZone);
-  const opHash = createHash('sha256')
-    .update(`${cardEventKey}:${Object.entries(eventIds).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join(',')}`)
-    .digest('hex')
-    .slice(0, 12);
-  const opKey = `reconcile-${card.id}-${opHash}`;
+  const opHash = reconcileCardOperationHash(cardEventKey, eventIds);
+  const opKey = reconcileCardOperationKey(card.id, opHash);
   const operation: EventOperation = {
     key: opKey,
     fingerprint: opHash,
@@ -533,6 +629,7 @@ export async function reconcileCardInvitation(
     version: 1,
     generation: 1,
     identityGeneration: 1,
+    reconciledFromEventKey: cardEventKey,
     status: 'approved',
     date,
     time: localTime,
