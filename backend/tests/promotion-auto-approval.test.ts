@@ -25,7 +25,7 @@ describe('Automatic approval needs a fresh exact-copy Standing pass and source-b
 
   const make = async (fields: Record<string, unknown>) => {
     const res = await call('POST', '/units', {
-      occasionKey: 'standalone:gate', channel: 'telegram', title: 'Reminder', body: 'Clean factual reminder.',
+      occasionKey: 'standalone:gate', channel: 'telegram', title: 'Reminder', body: 'Reviewed text.',
       plannedDate: addDays(today, 10), ...fields,
     });
     assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -37,7 +37,8 @@ describe('Automatic approval needs a fresh exact-copy Standing pass and source-b
     return res.body.unit as PromoUnit;
   };
   const fetchUnit = async (id: string) => (await call('GET', `/units/${id}`)).body.unit as PromoUnit;
-  const template = { type: 'template', ref: 'playbook:gate#reminder' };
+  const template = { type: 'template', ref: 'text-template:gate-text' };
+  const playbookStep = { type: 'template', ref: 'playbook:gate#reminder' };
 
   before(async () => {
     process.env.SKIP_AUTH = 'true';
@@ -107,8 +108,8 @@ describe('Automatic approval needs a fresh exact-copy Standing pass and source-b
 
     const unrelatedUnit = await score(await make({ origin: { type: 'copy-bank', ref: `unit:${unreviewed.id}` } }), { score: 0.01 });
     assert.equal(unrelatedUnit.status, 'draft', 'a real unit nobody approved is no source');
-    const otherChannel = await score(await make({ channel: 'alexey-x', origin: template }), { score: 0.01 });
-    assert.equal(otherChannel.status, 'draft', 'a real template of another channel is unrelated');
+    const stepOnly = await score(await make({ origin: playbookStep }), { score: 0.01 });
+    assert.equal(stepOnly.status, 'draft', 'a playbook step carries no copy, so it cannot prove approval');
     const invented = await score(await make({ origin: { type: 'template', ref: 'playbook:gate#nope' } }), { score: 0.01 });
     assert.equal(invented.status, 'draft');
 
@@ -123,9 +124,13 @@ describe('Automatic approval needs a fresh exact-copy Standing pass and source-b
 
   it('refuses a real, same-channel reference whose governed copy is not this copy', async () => {
     const reviewed = await make({ title: 'Reviewed source', body: 'Written by hand.', approval: 'human', approvedBy: 'alexey' });
-    // Template step is titled "Reminder"; a different title is not its rendering.
-    const wrongTitle = await score(await make({ title: 'Something else entirely', origin: template }), { score: 0.01 });
-    assert.equal(wrongTitle.status, 'draft');
+    // Real playbook step, unchanged title, arbitrary replacement body: metadata cannot vouch for the copy.
+    const sameTitleStep = await score(await make({ title: 'Reminder', body: 'Arbitrary replacement body.', origin: playbookStep }), { score: 0.01 });
+    assert.equal(sameTitleStep.status, 'draft');
+    const sameTitleCopyRef = await score(await make({ title: 'Reminder', body: 'Arbitrary replacement body.', origin: { type: 'copy-bank', ref: 'playbook:gate#reminder' } }), { score: 0.01 });
+    assert.equal(sameTitleCopyRef.status, 'draft');
+    const playbookBody = await score(await make({ body: 'Arbitrary replacement body.', origin: template }), { score: 0.01 });
+    assert.equal(playbookBody.status, 'draft', 'a real text template is not this body');
     // Real reviewed unit, but this body is not its copy.
     const wrongCopy = await score(await make({ origin: { type: 'copy-bank', ref: `unit:${reviewed.id}` } }), { score: 0.01 });
     assert.equal(wrongCopy.status, 'draft');
@@ -162,9 +167,8 @@ describe('Automatic approval needs a fresh exact-copy Standing pass and source-b
     assert.equal(edited.slopScore?.stale, true);
 
     // Restoring the template origin together with new copy still waits for a score of that copy.
-    const again = (await call('PATCH', `/units/${edited.id}`, { version: edited.version, body: 'Third copy.', origin: template })).body.unit as PromoUnit;
+    const again = (await call('PATCH', `/units/${edited.id}`, { version: edited.version, body: 'Reviewed text.', origin: template })).body.unit as PromoUnit;
     assert.equal(again.status, 'draft');
-    assert.equal(again.slopScore?.stale, true);
     assert.equal((await score(again, { score: 0.5 })).status, 'draft');
     const rescored = await score(await fetchUnit(again.id), { score: 0.3, threshold: 1 });
     assert.equal(rescored.status, 'approved');

@@ -561,35 +561,29 @@ function rendersTextTemplate(templateBody: string, body: string): boolean {
 }
 
 /**
- * The reference must exist AND the unit's current copy must be what that
- * reference governs: the playbook step's title, a rendering of the text
- * template, or the exact copy of a different human-reviewed unit. A real but
- * unrelated reference proves nothing.
+ * The reference must exist AND the unit's current copy must be provably
+ * derived from it: a rendering of the maintained text template, or the exact
+ * copy of a different human-reviewed unit. A playbook step only carries
+ * metadata (title, channel, copyRef), so it cannot prove textual approval on its
+ * own; a step's copyRef counts only when it points at one of those two sources.
  */
 export function hasMaintainedProvenance(unit: PromoUnit, catalog?: MaintainedProvenanceCatalog): boolean {
   const provenanceRef = String(unit.origin?.ref || '').trim();
   if (!provenanceRef || provenanceRef === 'typefully-import' || !catalog) return false;
 
-  const title = squash(unit.title || '');
-  const stepMatches = (ref: (pb: PromoPlaybook, step: PlaybookStep) => string) =>
-    catalog.playbooks.some((pb) =>
-      pb.steps.some((step) => step.channel === unit.channel && ref(pb, step) === provenanceRef && squash(step.title) === title),
-    );
   const matchesTextTemplate = (): boolean => {
     const id = provenanceRef.startsWith('text-template:') ? provenanceRef.slice('text-template:'.length) : provenanceRef;
     const templateBody = catalog.textTemplates.get(id);
     return templateBody !== undefined && rendersTextTemplate(templateBody, unit.body || '');
   };
 
-  if (unit.origin.type === 'template') {
-    return stepMatches((pb, step) => playbookRef(pb.id, step.key)) || matchesTextTemplate();
-  }
+  if (unit.origin.type === 'template') return matchesTextTemplate();
 
   if (unit.origin.type === 'copy-bank') {
     const unitRefId = provenanceRef.startsWith('unit:') ? provenanceRef.slice('unit:'.length) : provenanceRef;
     // A unit is never its own source; the reviewed copy must be this exact copy.
     const matchesReviewedUnit = unitRefId !== unit.id && catalog.reviewedUnits.get(unitRefId) === copyTextHash(unit);
-    return stepMatches((_pb, step) => step.copyRef ?? '') || matchesTextTemplate() || matchesReviewedUnit;
+    return matchesTextTemplate() || matchesReviewedUnit;
   }
 
   return false;

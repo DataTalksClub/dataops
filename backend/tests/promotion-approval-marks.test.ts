@@ -1,6 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { upsertTextTemplate } from '../src/db/textTemplates';
 import { getClient } from '../src/db/client';
 import { TABLE_CARDS, TABLE_MARKETING, TABLE_TEMPLATES } from '../src/db/tableNames';
 import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
@@ -62,12 +63,12 @@ describe('Promotion approval marks (human / automatic / none)', () => {
     assert.ok(human.approvedAt);
     assert.equal(human.approvalRef, 't168u');
 
-    assert.equal((await call('PUT', '/playbooks/tpl', {
-      name: 'Template', steps: [{ key: 'reminder', offsetDays: -2, channel: 'telegram', title: 'Auto template' }],
-    })).status, 201);
+    await upsertTextTemplate(client, {
+      id: 'tpl-text', patch: { title: 'Auto template', body: 'Template copy' }, expectedVersion: 0, allowCreate: true, actorId: 'alexey',
+    });
     const autoRes = await call('POST', '/units', {
       occasionKey: 'card:w1', channel: 'telegram', title: 'Auto template', body: 'Template copy',
-      plannedDate: addDays(today, 13), origin: { type: 'template', ref: 'playbook:tpl#reminder' },
+      plannedDate: addDays(today, 13), origin: { type: 'template', ref: 'text-template:tpl-text' },
     });
     assert.equal(autoRes.status, 201);
     assert.equal(autoRes.body.unit.status, 'draft', 'no Standing score yet, so no automatic approval');
