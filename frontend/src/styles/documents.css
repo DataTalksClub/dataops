@@ -1,0 +1,63 @@
+/* Documents: the library + signing surface. Dakit owns buttons, tabs, tables,
+   cards, dialogs and empty states; this file only lays out the panes. */
+body[data-workspace-view="documents"] .document-list {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+.doc-library {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-gap-block);
+  min-width: 0;
+}
+
+.doc-results {
+  gap: var(--dk-gap-block);
+  min-width: 0;
+}
+
+.doc-group {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.doc-group table {
+  min-width: 36rem;
+}
+
+.doc-actions {
+  white-space: nowrap;
+}
+
+.doc-actions .dk-button + .dk-button {
+  margin-left: var(--dk-space-1);
+}
+
+.doc-toolbar > .dk-input,
+.doc-toolbar > .dk-select {
+  width: auto;
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.doc-toolbar .doc-search {
+  flex: 2 1 16rem;
+}
+
+.doc-field {
+  display: grid;
+  gap: var(--dk-space-1);
+  min-width: 0;
+}
+
+.doc-audit {
+  margin: 0;
+  padding-left: var(--dk-space-4);
+  color: var(--dk-text-muted);
+}
+
+.doc-sign-preview {
+  gap: var(--dk-space-2);
+}
