@@ -890,12 +890,248 @@ describe('API — GET /api/tasks/ready', () => {
       headers: { 'x-user-id': 'focused-owner' },
     }, await db());
     assert.strictEqual(JSON.parse(rebound.body).code, 'invalid_pagination_input');
-    for (const query of [{ browser: 'sometimes' }, { canDo: 'not an id!' }, { limit: '0' }, { downstream: 'maybe' }]) {
+    for (const query of [
+      { browser: 'sometimes' },
+      { canDo: 'not an id!' },
+      { limit: '0' },
+      { downstream: 'maybe' },
+      { status: 'done' },
+      { status: 'skipped' },
+      { status: 'invalid' },
+    ]) {
       const refused = await handleReadyTasksRoute({
         httpMethod: 'GET', path: '/api/tasks/ready', queryStringParameters: query, headers: { 'x-user-id': 'orin' },
       }, await db());
       assert.strictEqual(refused.statusCode, 400, JSON.stringify(query));
     }
+  });
+
+  it('honors indexed status=todo (skipping parked waiting slices before limit without mutating them) and retains status=waiting across long nonactionable waits', async () => {
+    const actor = 'status-lane-orin';
+    const peer = 'status-lane-peer';
+
+    const overdueTodos: Task[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      overdueTodos.push(await newTask({
+        id: `sl-overdue-todo-${i}`,
+        description: `overdue todo ${i}`,
+        date: yesterday,
+        assigneeId: actor,
+        requires: ['gmail'],
+      }));
+    }
+
+    // 145 nonactionable due waiting rows (exceeding READY_CANDIDATE_READ_BUDGET = 128)
+    // sitting in seg 1 (`F`) + 10 undated nonactionable waiting rows in seg 3 (`U`),
+    // plus 4 actionable due follow-up checks in seg 1 (`F`).
+    let sampleWaiting: Task | null = null;
+    for (let i = 0; i < 145; i += 1) {
+      const parked = await newTask({
+        id: `a-sl-wait-nonactionable-${String(i).padStart(3, '0')}`,
+        description: `waiting on counterpart ${i}`,
+        date: addDays(today, -15),
+        status: 'waiting',
+        waitingFor: 'Alexey',
+        followUpAt: yesterday,
+        comment: 'Waiting on explicit owner decision',
+        assigneeId: actor,
+        requires: ['luma'], // nonactionable for `canDo=gmail`, yet due in seg 1 when canDo is unrestricted
+      });
+      if (i === 0) sampleWaiting = parked;
+    }
+    for (let i = 0; i < 10; i += 1) {
+      await newTask({
+        id: `a-sl-wait-undated-${String(i).padStart(2, '0')}`,
+        description: `undated wait ${i}`,
+        date: addDays(today, -12),
+        status: 'waiting',
+        waitingFor: 'Counterpart',
+        comment: 'Undated wait',
+        assigneeId: actor,
+        requires: ['luma'],
+      });
+    }
+    const actionableFollowUps: Task[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      actionableFollowUps.push(await newTask({
+        id: `z-sl-wait-actionable-${i}`,
+        description: `due follow-up check ${i}`,
+        date: addDays(today, -10),
+        status: 'waiting',
+        waitingFor: 'Sponsor',
+        followUpAt: yesterday,
+        comment: 'Check inbox for reply',
+        assigneeId: actor,
+        requires: ['gmail'],
+      }));
+    }
+
+    const todayTodos: Task[] = [];
+    for (let i = 0; i < 7; i += 1) {
+      todayTodos.push(await newTask({
+        id: `sl-today-todo-${i}`,
+        description: `today todo ${i}`,
+        date: today,
+        assigneeId: actor,
+        requires: ['gmail'],
+      }));
+    }
+
+    const peerTodo = await newTask({
+      id: 'sl-peer-todo',
+      description: 'teammate ready todo',
+      date: yesterday,
+      assigneeId: peer,
+      requires: ['gmail'],
+    });
+    await newTask({
+      id: 'sl-peer-waiting',
+      description: 'teammate waiting row',
+      date: addDays(today, -8),
+      status: 'waiting',
+      waitingFor: 'Guest',
+      followUpAt: yesterday,
+      comment: 'Waiting on guest',
+      assigneeId: peer,
+      requires: ['gmail'],
+    });
+
+    // 1) `status=todo` (even WITHOUT `canDo`, so all 159 due waiting rows would
+    // otherwise dominate the first 20 pages of limit=8!) must query ONLY `|T|`
+    // slices, read ZERO waiting rows, fill page 1 with overdue + today todos,
+    // page cleanly to the end, and never reopen, mutate or count waiting rows.
+    const todoPaged: ReadyRow[] = [];
+    let todoCursor: string | undefined;
+    let todoPages = 0;
+    let firstTodoCursor = '';
+    do {
+      todoPages += 1;
+      assert.ok(todoPages <= 5);
+      const page = await ready(
+        {
+          owner: 'me',
+          status: 'todo',
+          limit: '4',
+          downstream: 'false',
+          ...(todoCursor ? { cursor: todoCursor } : {}),
+        },
+        actor,
+      );
+      if (todoPages === 1) {
+        assert.deepStrictEqual(
+          page.body.tasks.map((t) => t.id),
+          [overdueTodos[0].id, overdueTodos[1].id, todayTodos[0].id, todayTodos[1].id],
+          'page 1 skips all 159 due waiting rows before the page limit and bridges overdue + today todos',
+        );
+        assert.deepStrictEqual(page.body.counts, { returned: 4, mine: 4, others: 0 });
+        firstTodoCursor = page.body.nextCursor || '';
+        assert.ok(firstTodoCursor);
+      }
+      assert.ok(
+        page.reads.openQueue.every((q) => {
+          const vals = q.input.ExpressionAttributeValues as Record<string, string>;
+          return vals[':start']?.includes('|T|') && vals[':end']?.includes('|T|');
+        }),
+        'status=todo queries strictly |T| index slices (never |F| or |U|)',
+      );
+      const scanned = page.reads.openQueue.flatMap((q) => q.items);
+      assert.ok(scanned.every((item) => item.status === 'todo'), 'zero waiting rows read from GSI-OpenQueue');
+      todoPaged.push(...page.body.tasks);
+      todoCursor = page.body.nextCursor;
+    } while (todoCursor);
+
+    assert.strictEqual(todoPages, 3);
+    assert.deepStrictEqual(
+      todoPaged.map((t) => t.id),
+      [...overdueTodos.map((t) => t.id), ...todayTodos.map((t) => t.id)],
+    );
+
+    // Cursor from `status=todo` cannot be replayed against `status=waiting` or unfiltered ready.
+    const crossStatus = await handleReadyTasksRoute({
+      httpMethod: 'GET',
+      path: '/api/tasks/ready',
+      queryStringParameters: { owner: 'me', status: 'waiting', limit: '4', cursor: firstTodoCursor },
+      headers: { 'x-user-id': actor },
+    }, await db());
+    assert.strictEqual(crossStatus.statusCode, 400);
+
+    // Verify waiting records were not reopened or mutated.
+    const untouchedWaiting = (await rawClient.send(new GetCommand({
+      TableName: TABLE_TASKS,
+      Key: { PK: `TASK#${sampleWaiting!.id}`, SK: `TASK#${sampleWaiting!.id}` },
+    }))).Item!;
+    assert.strictEqual(untouchedWaiting.status, 'waiting');
+    assert.strictEqual(untouchedWaiting.version, sampleWaiting!.version);
+
+    // 2) `status=waiting` retains the explicit indexed path for due follow-up checks,
+    // and pages cleanly across the >128 nonactionable waiting prefix (`requires: luma`
+    // vs `canDo: gmail`) without exceeding candidate budgets or reading `|T|` slices.
+    const waitingCollected: ReadyRow[] = [];
+    let waitCursor: string | undefined;
+    let waitPages = 0;
+    let sawZeroRowWaitWindow = false;
+    do {
+      waitPages += 1;
+      assert.ok(waitPages <= 8);
+      const page = await ready(
+        {
+          owner: 'me',
+          status: 'waiting',
+          canDo: 'gmail',
+          limit: '3',
+          downstream: 'false',
+          ...(waitCursor ? { cursor: waitCursor } : {}),
+        },
+        actor,
+      );
+      const candidateRows = page.reads.openQueue.reduce((sum, q) => sum + q.rows, 0);
+      assert.ok(candidateRows <= READY_CANDIDATE_READ_BUDGET);
+      assert.ok(
+        page.reads.openQueue.every((q) => {
+          const vals = q.input.ExpressionAttributeValues as Record<string, string>;
+          return (vals[':start']?.includes('|F|') || vals[':start']?.includes('|U|'));
+        }),
+        'status=waiting queries strictly |F| and |U| slices (never |T|)',
+      );
+      if (page.body.tasks.length === 0) {
+        sawZeroRowWaitWindow = true;
+        assert.strictEqual(page.body.hasMore, true);
+      }
+      waitingCollected.push(...page.body.tasks);
+      waitCursor = page.body.nextCursor;
+    } while (waitCursor);
+
+    assert.strictEqual(sawZeroRowWaitWindow, true, 'long nonactionable waiting prefix emits honest zero-row continuation cursor');
+    assert.deepStrictEqual(
+      waitingCollected.map((t) => t.id),
+      actionableFollowUps.map((t) => t.id),
+      'all actionable due follow-up checks are reached after long nonactionable waiting prefix',
+    );
+
+    // 3) Unfiltered owner=me with canDo=gmail also continues past the 145+10
+    // nonactionable waits to reach today's todos in exact segment order.
+    const combinedAll = await readyAll(
+      { owner: 'me', canDo: 'gmail', limit: '5', downstream: 'false' },
+      actor,
+    );
+    assert.deepStrictEqual(
+      combinedAll.map((t) => t.id),
+      [
+        ...overdueTodos.map((t) => t.id),
+        ...actionableFollowUps.map((t) => t.id),
+        ...todayTodos.map((t) => t.id),
+      ],
+    );
+
+    // 4) Default owner-first `status=todo` puts Orin's todos first and teammates' todos second, excluding teammate waiting rows.
+    const ownerFirstTodos = await readyAll(
+      { status: 'todo', canDo: 'gmail', requires: 'gmail', downstream: 'false' },
+      actor,
+    );
+    assert.ok(ownerFirstTodos.every((t) => t.status === 'todo'));
+    assert.strictEqual(ownerFirstTodos[0]?.mine, true);
+    assert.ok(ownerFirstTodos.some((t) => t.id === peerTodo.id && !t.mine));
+    assert.strictEqual(ownerFirstTodos.some((t) => t.id === 'sl-peer-waiting'), false);
   });
 
   it('agrees with the web queue about what is deferred and when it needs action', async () => {

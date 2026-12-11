@@ -673,14 +673,17 @@ deferral rules. An undated wait stays visible so it can receive a follow-up date
 Only what can be done right now:
 
 ```bash
-dataops tasks ready                     # bounded first page: yours first, teammates second
-dataops tasks ready --mine --limit 12   # yours only, bounded to 12 ready Tasks
+dataops tasks ready                                   # bounded first page: yours first, teammates second
+dataops tasks ready --mine --status todo --limit 12   # ready to-dos only (skips parked waiting slices before limit)
+dataops tasks ready --mine --status waiting --limit 12 # due follow-up checks only
 ```
 
 It leaves out Tasks still waiting on another step, deferred ones and future-dated
 ones: closed Tasks, future to-dos and future waiting follow-ups stay outside the
-due slices of the sparse open-work index (`owner=me` reads only your slices),
-while due candidates (including due blocked rows) are sampled in urgency order
+due slices of the sparse open-work index (`owner=me` reads only your slices;
+`--status todo` queries only to-do slices so parked waiting rows never consume
+the page limit, while `--status waiting` selects only due follow-up checks),
+and due candidates (including due blocked rows) are sampled in urgency order
 to check prerequisites within fixed per-request candidate and prerequisite-read
 budgets, stopping at the page limit (`25` by default) instead of materializing
 the blocked backlog. Your own ready Tasks come first, your teammates' second.

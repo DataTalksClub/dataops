@@ -185,3 +185,31 @@ test("a partial UNLOCKS count is said out loud", async () => {
   assert.equal(calls.length, 1);
   assert.match(io.text(), /UNLOCKS is left out where the Card was too large to read cheaply\./);
 });
+
+test("--status todo and --status waiting forward status and preserve it on continuation; invalid --status fails with usage error", async () => {
+  process.env.DATAOPS_TODAY = "2026-10-31";
+  const calls = fakePortal({
+    "GET /api/tasks/ready": ({ query }) => (
+      query.status === "waiting"
+        ? page([row("due-check-1", { status: "waiting", waitingFor: "Alexey", followUpAt: "2026-10-30" })])
+        : page([row("todo-1", { date: "2026-10-30" }), row("todo-2", { date: "2026-10-31" })], { nextCursor: "todo-p2" })
+    ),
+  });
+
+  const todoIo = captureIo();
+  assert.equal(await run(["tasks", "ready", "--mine", "--status", "todo", "--limit", "8"], todoIo), 0);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].query, { owner: "me", status: "todo", limit: "8" });
+  assert.match(todoIo.text(), /More: dataops tasks ready --mine --status todo --limit 8 --cursor todo-p2/);
+
+  calls.length = 0;
+  const waitingJson = captureIo();
+  assert.equal(await run(["tasks", "ready", "--mine", "--status", "waiting", "--json"], waitingJson), 0);
+  assert.deepEqual(calls[0].query, { owner: "me", status: "waiting" });
+  assert.equal(waitingJson.json().status, "waiting");
+  assert.deepEqual(waitingJson.json().tasks.map((t) => t.id), ["due-check-1"]);
+
+  const badStatus = captureIo();
+  assert.equal(await run(["tasks", "ready", "--status", "done"], badStatus), 2);
+  assert.match(badStatus.errors.join("\n"), /--status for tasks ready must be todo or waiting/);
+});

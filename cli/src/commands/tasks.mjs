@@ -73,7 +73,7 @@ waits, like expanding "Waiting & snoozed" in the web queue. Snoozed and timed
 Tasks still wait for their wakeup; --status waiting lists the full inventory.
 
 Ready (the backlog view)
-  dataops tasks ready [--mine | --owner M] [--limit N] [--cursor C] [--all] [--no-downstream]
+  dataops tasks ready [--mine | --owner M] [--status todo|waiting] [--limit N] [--cursor C] [--all] [--no-downstream]
   Only the Tasks someone can do right now: open, due (overdue, due today, or a follow-up that has
   come due), not snoozed or timed for later, and every prerequisite done or skipped. Tasks still
   waiting on another step, deferred ones and future-dated ones are left out: closed and future work
@@ -86,6 +86,8 @@ Ready (the backlog view)
                  them move. An exact count, left out when its Card is too large to read cheaply;
                  --no-downstream skips counting altogether.
   --mine | --owner me|team|unassigned|<member>   One owner's ready Tasks (reads only that owner)
+  --status todo|waiting                          todo: direct ready execution only (skips waiting slices before the page limit);
+                                                 waiting: due follow-up checks only
   --limit N      Bounded page size (default: 25); follow nextCursor only when you need more
   --all          Follow every page for a full ready audit
   --can-do, --requires, --exclude-requires, --browser    The same filters as list
@@ -658,6 +660,13 @@ function readySection(io, title, tasks, { showUnlocks = true } = {}) {
 export async function ready(args, io) {
   const api = apiFor(args);
   const owner = ownerOf(args);
+  let status;
+  if (args.status !== undefined) {
+    status = optionalString(args, "status");
+    if (status !== "todo" && status !== "waiting") {
+      throw new UsageError("--status for tasks ready must be todo or waiting.");
+    }
+  }
   const resources = requiresQuery(args);
   const browser = browserQuery(args);
   const limit = args.limit !== undefined ? integer(args.limit, "limit") : undefined;
@@ -665,6 +674,7 @@ export async function ready(args, io) {
   const noDownstream = Boolean(args.noDownstream);
   const query = {
     owner,
+    ...(status ? { status } : {}),
     ...resources,
     ...browser,
     ...(noDownstream ? { downstream: "false" } : {}),
@@ -692,6 +702,7 @@ export async function ready(args, io) {
     view: "ready",
     today: today(),
     owner: owner || null,
+    ...(status ? { status } : {}),
     ...(resources.canDo !== undefined ? { canDo: csv(resources.canDo) } : {}),
     hasMore,
     counts: { returned: tasks.length, mine: mine.length, others: others.length },
@@ -728,6 +739,7 @@ export async function ready(args, io) {
   if (result.nextCursor) {
     const flags = [
       owner === "me" ? "--mine" : owner ? `--owner ${owner}` : "",
+      status ? `--status ${status}` : "",
       limit !== undefined ? `--limit ${limit}` : "",
       noDownstream ? "--no-downstream" : "",
       `--cursor ${result.nextCursor}`,

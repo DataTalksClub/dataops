@@ -62,9 +62,11 @@ import {
  */
 
 type ReadyTask = Task & Pick<ProjectedTask, 'prerequisites' | 'blocked'>;
+type ReadyStatusFilter = 'todo' | 'waiting' | undefined;
 
 interface ReadyFilters {
   owner: OwnerFilter | null;
+  status: ReadyStatusFilter;
   requires: RequiresFilter;
   browser: BrowserRequirementFilter | undefined;
 }
@@ -107,6 +109,24 @@ export const READY_QUERY_BUDGET = 96;
 
 type SegmentIndex = 0 | 1 | 2 | 3;
 type PhaseIndex = 0 | 1;
+
+function activeSegmentsForStatus(status: ReadyStatusFilter): readonly SegmentIndex[] {
+  if (status === 'todo') return [0, 2];
+  if (status === 'waiting') return [1, 3];
+  return [0, 1, 2, 3];
+}
+
+function matchesFreeReadyFilters(
+  task: Task,
+  filters: ReadyFilters,
+  today: string,
+  nowMs: number,
+): boolean {
+  if (filters.status !== undefined && task.status !== filters.status) return false;
+  return isTaskDue(task, today, nowMs)
+    && matchesRequiresFilter(task.requires, filters.requires)
+    && matchesBrowserRequirementFilter(task.browserRequirement, filters.browser);
+}
 
 interface ReadyItemCoordinates {
   phase: PhaseIndex;
@@ -166,9 +186,13 @@ function cursorToExclusiveStartKey(cursor: ReadyCursorPosition): ExclusiveStartK
   return key;
 }
 
-function parseReadyCursor(decoded: Record<string, unknown>): ReadyCursorPosition | null {
+function parseReadyCursor(
+  decoded: Record<string, unknown>,
+  activeSegments: readonly SegmentIndex[],
+): ReadyCursorPosition | null {
   const { phase, seg, mode, day, id, ownerAfter } = decoded;
   if ((phase !== 0 && phase !== 1) || (seg !== 0 && seg !== 1 && seg !== 2 && seg !== 3)) return null;
+  if (!activeSegments.includes(seg)) return null;
   if (ownerAfter !== undefined && (phase !== 1 || typeof ownerAfter !== 'string')) return null;
   const ownerPart = typeof ownerAfter === 'string' && ownerAfter.length > 0 ? { ownerAfter } : {};
   if (mode === 'start') {
@@ -640,9 +664,7 @@ async function streamSegment(
       }
       const chosen = streams[bestIdx];
       const head = chosen.buffer[0];
-      const eligibleByFreeFilters = isTaskDue(head.task, today, nowMs)
-        && matchesRequiresFilter(head.task.requires, filters.requires)
-        && matchesBrowserRequirementFilter(head.task.browserRequirement, filters.browser);
+      const eligibleByFreeFilters = matchesFreeReadyFilters(head.task, filters, today, nowMs);
 
       if (!eligibleByFreeFilters) {
         chosen.buffer.shift();
@@ -692,9 +714,7 @@ async function streamSegment(
         }
         const nextStream = streams[nextBestIdx];
         const nextEntry = nextStream.buffer[0];
-        const nextPassesFree = isTaskDue(nextEntry.task, today, nowMs)
-          && matchesRequiresFilter(nextEntry.task.requires, filters.requires)
-          && matchesBrowserRequirementFilter(nextEntry.task.browserRequirement, filters.browser);
+        const nextPassesFree = matchesFreeReadyFilters(nextEntry.task, filters, today, nowMs);
         if (!nextPassesFree || !nextEntry.task.dependsOn?.length) break;
 
         const estimate = worstCasePrereqReadsForCandidate(
@@ -834,8 +854,11 @@ async function streamReadyTasks(
     );
   }
 
+  const activeSegments = activeSegmentsForStatus(filters.status);
+  const firstSeg = activeSegments[0];
+
   const initialCursor: ReadyCursorPosition = cursor
-    ?? (phase0Owners.length > 0 ? { phase: 0, seg: 0, mode: 'start' } : { phase: 1, seg: 0, mode: 'start' });
+    ?? (phase0Owners.length > 0 ? { phase: 0, seg: firstSeg, mode: 'start' } : { phase: 1, seg: firstSeg, mode: 'start' });
 
   const state: ReadyReadBudgetState = {
     candidatesRemaining: READY_CANDIDATE_READ_BUDGET,
@@ -857,12 +880,13 @@ async function streamReadyTasks(
   if (initialCursor.phase === 0) {
     if (phase0Owners.length === 0) {
       if (hasPossiblePhase1) {
-        setFrontier(state, { phase: 1, seg: 0, mode: 'start' });
+        setFrontier(state, { phase: 1, seg: firstSeg, mode: 'start' });
       } else {
         exhausted = true;
       }
     } else {
-      for (const seg of [0, 1, 2, 3] as const) {
+      for (let segIdx = 0; segIdx < activeSegments.length; segIdx += 1) {
+        const seg = activeSegments[segIdx];
         if (seg < initialCursor.seg) continue;
         const resume = initialCursor.seg === seg && initialCursor.mode === 'after'
           ? { day: initialCursor.day, id: initialCursor.id }
@@ -883,10 +907,11 @@ async function streamReadyTasks(
           state,
         );
         if (state.stoppedEarly) break;
-        if (seg < 3) {
-          setFrontier(state, { phase: 0, seg: (seg + 1) as SegmentIndex, mode: 'start' });
+        const nextSeg = activeSegments[segIdx + 1];
+        if (nextSeg !== undefined) {
+          setFrontier(state, { phase: 0, seg: nextSeg, mode: 'start' });
         } else if (hasPossiblePhase1) {
-          setFrontier(state, { phase: 1, seg: 0, mode: 'start' });
+          setFrontier(state, { phase: 1, seg: firstSeg, mode: 'start' });
         } else {
           exhausted = true;
         }
@@ -929,7 +954,7 @@ async function streamReadyTasks(
           if (cohort.nextOwnerAfter !== null) {
             cohortAfter = cohort.nextOwnerAfter;
             isInitialCohort = false;
-            setFrontier(state, { phase: 1, seg: 0, mode: 'start', ownerAfter: cohortAfter });
+            setFrontier(state, { phase: 1, seg: firstSeg, mode: 'start', ownerAfter: cohortAfter });
             continue;
           }
           exhausted = true;
@@ -937,8 +962,9 @@ async function streamReadyTasks(
         }
 
         const ownerCursorPart = cohortAfter ? { ownerAfter: cohortAfter } : {};
-        const startSeg: SegmentIndex = isInitialCohort ? initialCursor.seg : 0;
-        for (const seg of [0, 1, 2, 3] as const) {
+        const startSeg: SegmentIndex = isInitialCohort ? initialCursor.seg : firstSeg;
+        for (let segIdx = 0; segIdx < activeSegments.length; segIdx += 1) {
+          const seg = activeSegments[segIdx];
           if (seg < startSeg) continue;
           const resume = isInitialCohort && initialCursor.seg === seg && initialCursor.mode === 'after'
             ? { day: initialCursor.day, id: initialCursor.id }
@@ -959,10 +985,11 @@ async function streamReadyTasks(
             state,
           );
           if (state.stoppedEarly) break;
-          if (seg < 3) {
+          const nextSeg = activeSegments[segIdx + 1];
+          if (nextSeg !== undefined) {
             setFrontier(state, {
               phase: 1,
-              seg: (seg + 1) as SegmentIndex,
+              seg: nextSeg,
               mode: 'start',
               ...ownerCursorPart,
             });
@@ -971,7 +998,7 @@ async function streamReadyTasks(
             isInitialCohort = false;
             setFrontier(state, {
               phase: 1,
-              seg: 0,
+              seg: firstSeg,
               mode: 'start',
               ownerAfter: cohortAfter,
             });
@@ -1023,6 +1050,14 @@ export async function handleReadyTasksRoute(
   const ownerParse = await resolveOwnerFilter(client, params.owner, actor);
   if (!ownerParse.ok) return jsonResponse(400, { error: ownerParse.error });
 
+  let status: ReadyStatusFilter;
+  if (params.status !== undefined) {
+    if (params.status !== 'todo' && params.status !== 'waiting') {
+      return jsonResponse(400, { error: 'status must be todo or waiting' });
+    }
+    status = params.status;
+  }
+
   const requires: RequiresFilter = {};
   for (const [param, key] of [['requires', 'anyOf'], ['excludeRequires', 'noneOf'], ['canDo', 'within']] as const) {
     const raw = params[param];
@@ -1055,7 +1090,8 @@ export async function handleReadyTasksRoute(
   }
 
   const today = berlinToday();
-  const filters: ReadyFilters = { owner: ownerParse.filter, requires, browser };
+  const filters: ReadyFilters = { owner: ownerParse.filter, status, requires, browser };
+  const activeSegments = activeSegmentsForStatus(status);
   const binding: CursorBinding = {
     collection: 'tasks-ready',
     filters: { ...filters, today },
@@ -1066,7 +1102,7 @@ export async function handleReadyTasksRoute(
   if (params.cursor !== undefined) {
     try {
       const decoded = await decodeCollectionCursor(binding, params.cursor);
-      cursor = parseReadyCursor(decoded);
+      cursor = parseReadyCursor(decoded, activeSegments);
       if (!cursor) {
         return jsonResponse(400, { error: 'Invalid pagination input', code: 'invalid_pagination_input' });
       }
