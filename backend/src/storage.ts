@@ -334,6 +334,122 @@ export async function createDealAttachmentDownloadAuthorization(
   return { url: localDealAttachmentDownloadUrl(dealId, attachment.id), expiresIn: DOWNLOAD_URL_SECONDS };
 }
 
+// ── Document library (important operations documents) ──────────────────────
+// Library objects live under `library/` in the same TaskFilesBucket as task
+// files and deal attachments, so the bucket's durability and backup posture
+// covers them; the Lambda role needs the matching `library/*` grant in
+// infra/template.full.yaml. Metadata reuses the files table with
+// `library: true` (see db/documentLibrary.ts), never the task-file shape, so
+// a library record exists independently of any Task.
+
+function libraryS3Key(file: FileLocation): string {
+  const key = file.storagePath;
+  if (!key.startsWith('library/') || key.split('/').some(part => !part || part === '.' || part === '..')
+      || file.storageUri !== `s3://${bucket()}/${key}`) {
+    throw new FileStorageError('Object does not belong to the document library storage', 409, 'file_storage_mismatch');
+  }
+  return key;
+}
+
+export async function saveLibraryFile(
+  filename: string,
+  data: Buffer,
+  contentType: string,
+): Promise<StoredFile> {
+  validateFilename(filename);
+  if (data.length > MAX_TASK_FILE_BYTES) {
+    throw new FileStorageError('File exceeds the 4 MiB upload limit', 413, 'file_too_large');
+  }
+  const key = `library/${randomUUID()}/${encodeURIComponent(filename)}`;
+  const provider = process.env.DATAOPS_FILE_STORAGE_PROVIDER;
+  if (provider && provider !== 's3' && provider !== 'local-dev') {
+    throw new FileStorageError('Unsupported DATAOPS_FILE_STORAGE_PROVIDER', 503, 'file_storage_unavailable');
+  }
+  if (provider === 's3' || process.env.TASK_FILES_BUCKET) {
+    const name = bucket();
+    await client().send(new PutObjectCommand({ Bucket: name, Key: key, Body: data, ContentType: contentType, IfNoneMatch: '*' }));
+    return { storageProvider: 's3', storagePath: key, storageUri: `s3://${name}/${key}` };
+  }
+  if (!isLocalFilesystemStorageAllowed()) {
+    throw new FileStorageError('TASK_FILES_BUCKET is not configured; local filesystem file storage is disabled', 503, 'file_storage_unavailable');
+  }
+  const target = localPath(key);
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, data, { flag: 'wx' });
+  return { storageProvider: 'local-dev', storagePath: key, storageUri: `local-dev://${key}` };
+}
+
+export async function readLibraryFile(file: FileLocation): Promise<Buffer> {
+  if (file.storageProvider === 's3') {
+    try {
+      const result = await client().send(new GetObjectCommand({ Bucket: bucket(), Key: libraryS3Key(file) }));
+      if (!result.Body) throw new FileStorageError('Stored file has no content', 404, 'file_not_found');
+      return Buffer.from(await result.Body.transformToByteArray());
+    } catch (error) {
+      if ((error as { name?: string }).name === 'NoSuchKey') throw new FileStorageError('Stored file not found', 404, 'file_not_found');
+      throw error;
+    }
+  }
+  if (file.storageProvider !== 'local-dev' || !isLocalFilesystemStorageAllowed()) {
+    throw new FileStorageError('File storage provider is unavailable', 409, 'file_storage_unavailable');
+  }
+  try { return await fs.readFile(localPath(file.storagePath)); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new FileStorageError('Stored file not found', 404, 'file_not_found');
+    throw error;
+  }
+}
+
+export async function removeLibraryFile(file: FileLocation): Promise<void> {
+  if (file.storageProvider === 's3') {
+    await client().send(new DeleteObjectCommand({ Bucket: bucket(), Key: libraryS3Key(file) }));
+    return;
+  }
+  if (file.storageProvider !== 'local-dev' || !isLocalFilesystemStorageAllowed()) {
+    throw new FileStorageError('File storage provider is unavailable', 409, 'file_storage_unavailable');
+  }
+  await fs.rm(localPath(file.storagePath), { force: true });
+}
+
+function localLibraryDownloadMac(fileId: string, expires: number): string {
+  return createHmac('sha256', localKey()).update(`library:${fileId}:${expires}`).digest('hex');
+}
+
+export function localLibraryDownloadUrl(fileId: string, atMs: number = Date.now()): string {
+  const expires = Math.floor(atMs / 1000) + DOWNLOAD_URL_SECONDS;
+  return `/api/document-library/${encodeURIComponent(fileId)}/content?expires=${expires}&mac=${localLibraryDownloadMac(fileId, expires)}`;
+}
+
+export function verifyLocalLibraryDownloadLink(
+  fileId: string,
+  expires: unknown,
+  mac: unknown,
+): boolean {
+  const seconds = Number(expires);
+  if (!Number.isSafeInteger(seconds) || seconds * 1000 <= Date.now() || typeof mac !== 'string') return false;
+  const expected = Buffer.from(localLibraryDownloadMac(fileId, seconds), 'hex');
+  const provided = Buffer.from(mac, 'hex');
+  return expected.length === provided.length && timingSafeEqual(expected, provided);
+}
+
+export async function createLibraryDownloadAuthorization(
+  file: FileLocation & { id: string; filename: string; contentType?: string },
+): Promise<FileDownloadAuthorization> {
+  if (file.storageProvider === 's3') {
+    const url = await signDownloadUrl(client(), new GetObjectCommand({
+      Bucket: bucket(),
+      Key: libraryS3Key(file),
+      ResponseContentType: file.contentType || getMimeType(file.filename),
+      ResponseContentDisposition: contentDispositionFor(file.filename),
+    }), { expiresIn: DOWNLOAD_URL_SECONDS });
+    return { url, expiresIn: DOWNLOAD_URL_SECONDS };
+  }
+  if (file.storageProvider !== 'local-dev' || !isLocalFilesystemStorageAllowed()) {
+    throw new FileStorageError('File storage provider is unavailable', 409, 'file_storage_unavailable');
+  }
+  return { url: localLibraryDownloadUrl(file.id), expiresIn: DOWNLOAD_URL_SECONDS };
+}
+
 // ── Promotion media (short videos and their poster frames) ─────────────────
 // Videos run to ~1 GB, far over the Lambda payload limit, so the browser and
 // the CLI PUT them straight to S3 with a presigned URL; the Lambda only signs

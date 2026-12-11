@@ -85,6 +85,7 @@ import { handleSponsorContractRoutes, isAnonymousSponsorContractRequest } from '
 import { getDocument } from './db/documents';
 import { handleCardDocumentRoutes } from './routes/cardDocuments';
 import { handleCampaignCalendarRoutes } from './routes/campaignCalendar';
+import { handleDocumentLibraryRoutes } from './routes/documentLibrary';
 import { handleDocumentRoutes } from './routes/documents';
 import { handleInboxRoutes } from './routes/inbox';
 import { ADHOC_QUEUE_POST_PATH, handleAdhocQueueRoutes } from './routes/adhocQueue';
@@ -117,6 +118,7 @@ function isAuthExempt(method: string, path: string): boolean {
   // local-dev storage, which production cannot create, so the link is the
   // credential and bearer middleware has nothing to add.
   if (method === 'GET' && /^\/api\/files\/[^/]+\/content$/.test(path)) return true;
+  if (method === 'GET' && /^\/api\/document-library\/[^/]+\/content$/.test(path)) return true;
   if (method === 'GET' && /^\/api\/sponsor-crm\/deals\/[^/]+\/attachments\/[^/]+\/content$/.test(path)) return true;
   return false;
 }
@@ -496,6 +498,11 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     if (reqPath.startsWith('/api/campaign-calendar')) {
       const result = await handleCampaignCalendarRoutes(event, client);
       if (result) return result;
+    }
+
+    if (reqPath === '/api/document-library' || reqPath.startsWith('/api/document-library/')) {
+      const library = await handleDocumentLibraryRoutes(event, client);
+      if (library) return library;
     }
 
     if (reqPath.startsWith('/api/documents')) {
