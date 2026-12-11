@@ -25,6 +25,7 @@ import {
 } from '../events/service';
 import { json, parseJsonObjectBodyOrEmpty as parseBody } from '../http';
 import { withdrawSameSlotReschedule } from '../events/withdrawReschedule';
+import { reconcileCardInvitation } from '../events/reconcileCard';
 
 async function formatEventResponse(
   client: DynamoDBDocumentClient,
@@ -157,6 +158,28 @@ export async function handleEventRoutes(
         ...(targetId ? { targetId } : {}),
       });
       return json(200, pollResult);
+    }
+
+    // POST /api/events/:targetId/reconcile-card: preview-first, DynamoDB-only recovery for a DataOps-origin card:<id> invitation.
+    const reconcileCardMatch = path.match(/^\/api\/events\/([^/]+)\/reconcile-card\/?$/);
+    if (reconcileCardMatch) {
+      if (method !== 'POST') return json(405, { error: 'Method not allowed' });
+      const body = parseBody(event.body);
+      if (!body) return json(400, { error: 'Invalid JSON body' });
+      if (body.apply !== undefined && typeof body.apply !== 'boolean') throw new EventInputError('apply must be a boolean');
+      if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') throw new EventInputError('dryRun must be a boolean');
+      if (body.apply === true && body.dryRun === true) throw new EventInputError('Cannot pass both apply=true and dryRun=true');
+      return json(200, await reconcileCardInvitation(client, decodeURIComponent(reconcileCardMatch[1]), {
+        apply: body.apply === true && body.dryRun !== true,
+        ...(body.expectedCardVersion !== undefined ? { expectedCardVersion: Number(body.expectedCardVersion) } : {}),
+        ...(body.expectedEpisodeVersion !== undefined ? { expectedEpisodeVersion: Number(body.expectedEpisodeVersion) } : {}),
+        ...(typeof body.title === 'string' && body.title.trim() ? { title: body.title.trim() } : {}),
+        ...(typeof body.topic === 'string' && body.topic.trim() ? { topic: body.topic.trim() } : {}),
+        ...(typeof body.guestNames === 'string' && body.guestNames.trim() ? { guestNames: body.guestNames.trim() } : {}),
+        ...(typeof body.documentUrl === 'string' ? { documentUrl: body.documentUrl.trim() } : {}),
+        ...(typeof body.reason === 'string' && body.reason.trim() ? { reason: body.reason.trim() } : {}),
+        actor: actorId,
+      }));
     }
 
     // POST /api/events/:targetId/withdraw-reschedule: audited, DynamoDB-only withdrawal of a same-slot reschedule.

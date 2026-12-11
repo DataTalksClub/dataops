@@ -302,3 +302,36 @@ test("event withdraw-reschedule sends the exact reviewed identity and prints eve
   const missing = captureIo();
   assert.notEqual(await run(["event", "withdraw-reschedule", "hold_card-1", "--operation-key", "k", "--reason", "Same slot"], missing), 0);
 });
+
+test("event reconcile-card is preview-first and requires --expected-card-version on --apply", async () => {
+  const calls = fakePortal({
+    "POST /api/events/card-1/reconcile-card": (call) => ({
+      mode: call.body.apply ? "apply" : "dry-run",
+      dryRun: !call.body.apply,
+      written: Boolean(call.body.apply),
+      alreadyReconciled: false,
+      cardId: "card-1",
+      eventId: "hold_card-1",
+      expectedCardVersion: 5,
+      title: "Synthetic Episode Title",
+      topic: "Synthetic Episode Title",
+      guestEmails: ["dev+guest@dtcdev.click"],
+      checks: [{ check: "google-readback", ok: true, detail: "verified 2 linked private Google Calendar copies" }],
+      historicalRecords: [],
+      externalWrites: { googleCalendar: 0, email: 0 },
+    }),
+  });
+  const previewIo = captureIo();
+  assert.equal(await run(["event", "reconcile-card", "card-1"], previewIo), 0);
+  assert.deepEqual(calls[0].body, { apply: false });
+  assert.match(previewIo.text(), /Dry run/);
+  assert.match(previewIo.text(), /Nothing was written/);
+
+  const missingVersionIo = captureIo();
+  assert.notEqual(await run(["event", "reconcile-card", "card-1", "--apply"], missingVersionIo), 0);
+
+  const applyIo = captureIo();
+  assert.equal(await run(["event", "reconcile-card", "card-1", "--apply", "--expected-card-version", "5"], applyIo), 0);
+  assert.deepEqual(calls[1].body, { apply: true, expectedCardVersion: 5 });
+  assert.match(applyIo.text(), /Committed\. Google Calendar and email were not written/);
+});

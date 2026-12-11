@@ -56,6 +56,9 @@ Usage
   dataops event withdraw-reschedule <card|hold|episode> --operation-key KEY
       --expected-version N --expected-generation G --expected-identity-generation I
       --reason "why" [--dry-run]
+  dataops event reconcile-card <cardId> [--title T] [--topic TOPIC]
+      [--guest-names "Name, Name"] [--document-url URL] [--reason "why"]
+      [--apply --expected-card-version N [--expected-episode-version N]] [--dry-run]
 
 A reschedule to the slot an approved event already holds is a no-op. A record
 left proposed by such a reschedule before that fix can be returned to its
@@ -397,6 +400,65 @@ export async function approveTitle(args, io) {
   return result;
 }
 
+export async function reconcileCard(args, io) {
+  const usage =
+    "dataops event reconcile-card <cardId> [--title T] [--topic TOPIC] [--document-url URL] [--reason TEXT] [--apply --expected-card-version N [--expected-episode-version N]] [--dry-run]";
+  const target = resolveTarget(args, usage);
+  const apply = Boolean(args.apply);
+  const dryRun = Boolean(args.dryRun || args["dry-run"]);
+  if (apply && dryRun) throw new UsageError("Cannot combine --apply and --dry-run.");
+  const readNonNegInt = (camel, kebab) => {
+    const raw = args[camel] ?? args[kebab];
+    if (raw === undefined) return undefined;
+    const value = Number(raw);
+    if (raw === true || !Number.isSafeInteger(value) || value < 0) {
+      throw new UsageError(`--${kebab} must be a nonnegative integer. Usage: ${usage}`);
+    }
+    return value;
+  };
+  const expectedCardVersion = readNonNegInt("expectedCardVersion", "expected-card-version");
+  const expectedEpisodeVersion = readNonNegInt("expectedEpisodeVersion", "expected-episode-version");
+  if (apply && expectedCardVersion === undefined) {
+    throw new UsageError(`Preview first, then pass --apply --expected-card-version N. Usage: ${usage}`);
+  }
+  const title = optionalString(args, "title");
+  const topic = optionalString(args, "topic");
+  const guestNames = optionalString(args, "guestNames") ?? optionalString(args, "guest-names");
+  const documentUrl = optionalString(args, "documentUrl") ?? optionalString(args, "document-url");
+  const reason = optionalString(args, "reason");
+  const result = await apiFor(args).post(`/api/events/${enc(target)}/reconcile-card`, {
+    apply,
+    ...(dryRun ? { dryRun: true } : {}),
+    ...(expectedCardVersion !== undefined ? { expectedCardVersion } : {}),
+    ...(expectedEpisodeVersion !== undefined ? { expectedEpisodeVersion } : {}),
+    ...(title ? { title } : {}),
+    ...(topic ? { topic } : {}),
+    ...(guestNames ? { guestNames } : {}),
+    ...(documentUrl !== undefined ? { documentUrl } : {}),
+    ...(reason ? { reason } : {}),
+  });
+  if (args.json) return result;
+  io.print(`${result.dryRun ? "Dry run — " : ""}reconcile ${result.cardId} -> ${result.eventId}`);
+  fields(io, [
+    ["title", result.title],
+    ["topic", result.topic],
+    ["guests", (result.guestEmails || []).join(", ")],
+    ["expectedCardVersion", result.expectedCardVersion],
+    ["expectedEpisodeVersion", result.expectedEpisodeVersion],
+    ["externalWrites", `googleCalendar=${result.externalWrites?.googleCalendar ?? 0}, email=${result.externalWrites?.email ?? 0}`],
+  ]);
+  for (const c of result.checks || []) io.print(`  ${c.ok ? "ok  " : "FAIL"} ${c.check}: ${c.detail}`);
+  for (const h of result.historicalRecords || []) io.print(`  hist ${h.kind} ${h.id} (${h.status}): ${h.detail}`);
+  io.print(
+    result.written
+      ? "Committed. Google Calendar and email were not written."
+      : result.alreadyReconciled
+        ? "Already reconciled; nothing else to do."
+        : "Nothing was written.",
+  );
+  return result;
+}
+
 export const commands = {
   "title-check": titleCheck,
   "approve-title": approveTitle,
@@ -409,4 +471,5 @@ export const commands = {
   retry,
   poll,
   "withdraw-reschedule": withdrawReschedule,
+  "reconcile-card": reconcileCard,
 };
