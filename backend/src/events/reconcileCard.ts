@@ -15,7 +15,6 @@ import { HOLD_ATTENDEE_DENY_LIST, HOLD_INVITE_LEAD_MINUTES, HOLD_ZOOM_LOCATION }
 import { PUBLIC_DTC_EVENTS_CALENDAR } from '../calendar/dapierBroker';
 import { fetchGoogleEvent, HOLD_ORGANIZER, type HoldGoogleDeps, type LiveGoogleEvent } from '../calendar/holdGoogleSync';
 import { calendarInviteDeps } from '../db/calendarHolds';
-import { ensureCardQnaForDatedEvent } from '../qna/service';
 import type { Card } from '../types';
 import {
   EventConflictError,
@@ -653,7 +652,6 @@ export async function reconcileCardInvitation(
 
   const linked = (await getCardConsistent(client, card.id))!;
   const dated = await adoptEventDate(client, linked, card.eventTime);
-  await ensureCardQnaForDatedEvent(client, dated.card);
   await closeCardInviteTasks(client, dated.card, input.actor);
 
   const finalCard = (await getCardConsistent(client, card.id))!;
