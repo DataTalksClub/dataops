@@ -73,19 +73,21 @@ waits, like expanding "Waiting & snoozed" in the web queue. Snoozed and timed
 Tasks still wait for their wakeup; --status waiting lists the full inventory.
 
 Ready (the backlog view)
-  dataops tasks ready
+  dataops tasks ready [--mine | --owner M] [--limit N] [--cursor C] [--all] [--no-downstream]
   Only the Tasks someone can do right now: open, due (overdue, due today, or a follow-up that has
   come due), not snoozed or timed for later, and every prerequisite done or skipped. Tasks still
   waiting on another step, deferred ones and future-dated ones are left out, and so are their
-  reads: the portal looks at what is due, never at the blocked backlog. Your own ready Tasks come
-  first, your teammates' second. A Task needing a resource you lack is someone else's work:
-  --can-do / DATAOPS_CAPABILITIES apply here too.
+  reads: the portal streams bounded due slices from the open-work index under fixed per-request
+  candidate and prerequisite budgets and stops at the page limit instead of materializing the
+  backlog. Your own ready Tasks come first, teammates' second. A Task needing a resource you lack
+  is someone else's work: --can-do / DATAOPS_CAPABILITIES apply here too.
   UNLOCKS +N     N open Tasks on the same Card directly depend on this one, so finishing it lets
-                 them move. An exact count, left out when its Card is too large to read cheaply.
-  --owner me|team|unassigned|<member>   One owner's ready Tasks (default: everyone, yours first)
+                 them move. An exact count, left out when its Card is too large to read cheaply;
+                 --no-downstream skips counting altogether.
+  --mine | --owner me|team|unassigned|<member>   One owner's ready Tasks (reads only that owner)
+  --limit N      Bounded page size (default: 25); follow nextCursor only when you need more
+  --all          Follow every page for a full ready audit
   --can-do, --requires, --exclude-requires, --browser    The same filters as list
-  Every page is followed (each one reuses the first page's read); --limit N pages by hand and
-  prints the next cursor.
   --json is one compact summary per Task; \`tasks show <id>\` has the full record.
   Blocked, deferred and future work is still listed by \`tasks list --status\`, \`--date\`, \`--card\`
   and \`--waiting\`.
@@ -626,7 +628,7 @@ export function readySummary(task) {
   };
 }
 
-function readySection(io, title, tasks) {
+function readySection(io, title, tasks, { showUnlocks = true } = {}) {
   io.print("");
   io.print(`${title} (${tasks.length})`);
   table(
@@ -636,7 +638,7 @@ function readySection(io, title, tasks) {
       ["WHEN", (task) => task.queueSegment],
       ["DUE", (task) => taskAttentionDate(task)],
       ["ID", (task) => task.id],
-      ["UNLOCKS", (task) => (task.downstream > 0 ? `+${task.downstream}` : "")],
+      ...(showUnlocks ? [["UNLOCKS", (task) => (task.downstream > 0 ? `+${task.downstream}` : "")]] : []),
       ...(title === "YOURS" ? [] : [["ASSIGNEE", (task) => task.assignee?.name || "unassigned"]]),
       ["REQUIRES", (task) => (task.requires || []).join(",")],
       ["BROWSER", (task) => browserMark(task.browserRequirement)],
@@ -649,8 +651,8 @@ function readySection(io, title, tasks) {
 
 /**
  * The ready list: what can be done right now, the caller's own Tasks first.
- * The portal selects, filters and orders it (GET /api/tasks/ready), so the
- * blocked backlog is neither transferred nor paid for here.
+ * Fetches one bounded page by default so routine triage pays only for the page
+ * it can act on; `--all` drains every page when a full audit is requested.
  */
 export async function ready(args, io) {
   const api = apiFor(args);
@@ -659,12 +661,18 @@ export async function ready(args, io) {
   const browser = browserQuery(args);
   const limit = args.limit !== undefined ? integer(args.limit, "limit") : undefined;
   const cursor = optionalString(args, "cursor");
-  const query = { owner, ...resources, ...browser, ...(limit !== undefined ? { limit } : {}), ...(cursor !== undefined ? { cursor } : {}) };
+  const noDownstream = Boolean(args.noDownstream);
+  const query = {
+    owner,
+    ...resources,
+    ...browser,
+    ...(noDownstream ? { downstream: "false" } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+    ...(cursor !== undefined ? { cursor } : {}),
+  };
   const page = await api.get("/api/tasks/ready", { query });
   const pages = [page];
-  // The whole ready list by default: a page that cut work off behind a cursor
-  // would hide some of what can be done now. --limit pages by hand.
-  if (args.all || (limit === undefined && cursor === undefined)) {
+  if (args.all) {
     let next = page?.nextCursor;
     while (next) {
       const following = await api.get("/api/tasks/ready", { query: { ...query, cursor: next } });
@@ -672,30 +680,59 @@ export async function ready(args, io) {
       next = following?.nextCursor;
     }
   }
-  // Timed Tasks surface at their moment, as in the queue views.
   const nowIso = new Date().toISOString();
   const tasks = pages.flatMap(tasksOf).map((task) => ({ ...task, queueSegment: queueSegment(task, today(), nowIso) }));
   const mine = tasks.filter((task) => task.mine);
   const others = tasks.filter((task) => !task.mine);
   const last = pages.at(-1);
+  const nextCursor = !args.all ? last?.nextCursor : undefined;
+  const hasMore = Boolean(nextCursor);
   const result = {
     view: "ready",
     today: today(),
     owner: owner || null,
     ...(resources.canDo !== undefined ? { canDo: csv(resources.canDo) } : {}),
-    counts: last?.counts || { mine: mine.length, others: others.length },
-    // Any page may have run into the budget; a later small one does not undo that.
-    downstream: pages.some((fetched) => fetched?.downstream === "partial") ? "partial" : "complete",
+    hasMore,
+    counts: { returned: tasks.length, mine: mine.length, others: others.length },
+    downstream: noDownstream
+      ? "skipped"
+      : pages.some((fetched) => fetched?.downstream === "partial")
+        ? "partial"
+        : "complete",
     tasks: tasks.map(readySummary),
-    ...(last?.nextCursor ? { nextCursor: last.nextCursor } : {}),
+    ...(nextCursor ? { nextCursor } : {}),
   };
   if (args.json) return result;
-  io.print(`Ready now: ${tasks.length} of ${result.counts.mine + result.counts.others} (yours ${result.counts.mine}, teammates ${result.counts.others}). Today is ${result.today}.`);
-  if (tasks.length === 0) io.print("Nothing can be done right now: the rest is blocked, deferred or not due yet.");
-  if (mine.length > 0 || others.length === 0) readySection(io, "YOURS", mine);
-  readySection(io, "TEAMMATES", others);
+  const shown = hasMore ? `showing ${tasks.length} (more available)` : String(tasks.length);
+  const breakdown = owner === "me"
+    ? `yours ${mine.length}`
+    : `yours ${mine.length}, teammates ${others.length}`;
+  io.print(`Ready now: ${shown} (${breakdown}). Today is ${result.today}.`);
+  if (tasks.length === 0) {
+    io.print(hasMore
+      ? "No ready Tasks in this bounded read window; more due candidates remain behind --cursor (or pass --all)."
+      : "Nothing can be done right now: the rest is blocked, deferred or not due yet.");
+  }
+  if (owner === "me") {
+    readySection(io, "YOURS", mine, { showUnlocks: !noDownstream });
+  } else if (owner && mine.length === 0) {
+    readySection(io, "TEAMMATES", others, { showUnlocks: !noDownstream });
+  } else {
+    readySection(io, "YOURS", mine, { showUnlocks: !noDownstream });
+    if (others.length > 0 || !hasMore) {
+      readySection(io, "TEAMMATES", others, { showUnlocks: !noDownstream });
+    }
+  }
   if (result.downstream === "partial") io.print("\nUNLOCKS is left out where the Card was too large to read cheaply.");
-  if (result.nextCursor) io.print(`\nMore: dataops tasks ready --cursor ${result.nextCursor}`);
+  if (result.nextCursor) {
+    const flags = [
+      owner === "me" ? "--mine" : owner ? `--owner ${owner}` : "",
+      limit !== undefined ? `--limit ${limit}` : "",
+      noDownstream ? "--no-downstream" : "",
+      `--cursor ${result.nextCursor}`,
+    ].filter(Boolean).join(" ");
+    io.print(`\nMore: dataops tasks ready ${flags}`);
+  }
   return result;
 }
 

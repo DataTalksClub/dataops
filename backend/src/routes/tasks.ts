@@ -4,7 +4,6 @@ import { resolveInteractiveActor, workAdminForbidden } from '../identity/actor';
 import { TeamDirectory } from '../identity/directory';
 import { projectTask, projectTasks } from '../identity/projections';
 import { attachPrerequisites, normalizeDependsOn } from '../db/taskDependencies';
-import { countOpenQueueIndexRows, populateTaskOpenQueueKeys } from '../db/taskOpenQueueIndex';
 import { attachSubjects, parseTaskSubject } from '../db/taskSubjects';
 import {
   matchesOwnerFilter,
@@ -124,7 +123,7 @@ export const RESPONSE_ENVELOPE_RESERVE_BYTES = 16 * 1024;
 const LIST_SNAPSHOT_TTL_MS = 60_000;
 const LIST_SNAPSHOT_MAX = 8;
 
-export interface ListSnapshot {
+interface ListSnapshot {
   binding: string;
   expiresAt: number;
   tasks: Task[];
@@ -133,7 +132,7 @@ export interface ListSnapshot {
 
 const listSnapshots = new Map<string, ListSnapshot>();
 
-export function takeListSnapshot(id: string | undefined, binding: string): ListSnapshot | null {
+function takeListSnapshot(id: string | undefined, binding: string): ListSnapshot | null {
   const now = Date.now();
   for (const [key, snapshot] of listSnapshots) {
     if (snapshot.expiresAt <= now) listSnapshots.delete(key);
@@ -143,7 +142,7 @@ export function takeListSnapshot(id: string | undefined, binding: string): ListS
   return snapshot && snapshot.binding === binding ? snapshot : null;
 }
 
-export function storeListSnapshot(snapshot: Omit<ListSnapshot, 'expiresAt'>): string {
+function storeListSnapshot(snapshot: Omit<ListSnapshot, 'expiresAt'>): string {
   while (listSnapshots.size >= LIST_SNAPSHOT_MAX) {
     listSnapshots.delete(listSnapshots.keys().next().value as string);
   }
@@ -320,48 +319,6 @@ export async function handleTaskRoutes(
   event: LambdaEvent,
   client: DynamoDBDocumentClient,
 ): Promise<LambdaResponse | null> {
-  // One-off Stage 1 migration route: populates openQueuePK/openQueueSK via GSI-Status
-  // before GET /api/tasks/ready switches to GSI-OpenQueue; deleted in Stage 2 once verified.
-  if (reqPath === '/api/tasks/admin/open-queue/backfill') {
-    if (method !== 'POST') return jsonResponse(405, { error: 'Method not allowed' });
-    const auth = await resolveInteractiveActor(client, event, 'work-write');
-    if (!auth.ok) return auth.response;
-    if (!auth.actor.isAdmin) return workAdminForbidden('Populating GSI-OpenQueue requires an active admin');
-    const body = parseBody(event) ?? {};
-    if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') {
-      return jsonResponse(400, { error: 'dryRun must be true or false' });
-    }
-    if (body.cursor !== undefined && typeof body.cursor !== 'string') {
-      return jsonResponse(400, { error: 'cursor must be a string' });
-    }
-    if (body.pageLimit !== undefined && (!Number.isInteger(body.pageLimit) || Number(body.pageLimit) < 1 || Number(body.pageLimit) > 250)) {
-      return jsonResponse(400, { error: 'pageLimit must be an integer between 1 and 250' });
-    }
-    if (body.maxPages !== undefined && (!Number.isInteger(body.maxPages) || Number(body.maxPages) < 1 || Number(body.maxPages) > 10)) {
-      return jsonResponse(400, { error: 'maxPages must be an integer between 1 and 10' });
-    }
-    if (body.includeIndexCount !== undefined && typeof body.includeIndexCount !== 'boolean') {
-      return jsonResponse(400, { error: 'includeIndexCount must be true or false' });
-    }
-    try {
-      const report = await populateTaskOpenQueueKeys(client, {
-        apply: body.dryRun === false,
-        ...(typeof body.cursor === 'string' ? { cursor: body.cursor } : {}),
-        ...(typeof body.pageLimit === 'number' ? { pageLimit: body.pageLimit } : {}),
-        ...(typeof body.maxPages === 'number' ? { maxPages: body.maxPages } : {}),
-      });
-      const indexCount = body.includeIndexCount === true ? await countOpenQueueIndexRows(client) : undefined;
-      return jsonResponse(200, {
-        ...report,
-        ...(indexCount !== undefined ? { indexCount } : {}),
-      });
-    } catch (error) {
-      const status = (error as { statusCode?: number }).statusCode;
-      if (status) return jsonResponse(status, { error: (error as Error).message });
-      throw error;
-    }
-  }
-
   // POST /api/tasks — Create a task
   if (method === 'POST' && reqPath === '/api/tasks') {
     const createActor = await resolveInteractiveActor(client, event, 'work-write');

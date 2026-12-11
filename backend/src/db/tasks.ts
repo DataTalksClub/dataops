@@ -686,22 +686,6 @@ function listTasksByStatus(
   }));
 }
 
-/**
- * Every Task of one status dated at most `day`, from the single GSI-Status
- * range `status = … AND date <= …`: the work that has come due, without
- * reading what is scheduled for later days.
- */
-function listTasksByStatusDueThrough(client: DynamoDBDocumentClient, status: string, day: string): Promise<Task[]> {
-  return readAllTaskPages(client, (exclusiveStartKey) => new QueryCommand({
-    TableName: TABLE_TASKS,
-    IndexName: 'GSI-Status',
-    KeyConditionExpression: '#s = :status AND #d <= :day',
-    ExpressionAttributeNames: { '#s': 'status', '#d': 'date' },
-    ExpressionAttributeValues: { ':status': status, ':day': day },
-    ExclusiveStartKey: exclusiveStartKey,
-  }));
-}
-
 /** Every Task write below drops this container's search cache once it settles. */
 function invalidatingSearch<Args extends unknown[], Result>(
   write: (...args: Args) => Promise<Result>,
@@ -732,7 +716,6 @@ export {
   listTasksByCard,
   listTasksByCardConsistent,
   listTasksByStatus,
-  listTasksByStatusDueThrough,
   listTasksByOwner,
   listTaskSearchRows,
   listTaskSearchRowsCached,

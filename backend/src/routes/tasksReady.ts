@@ -1,5 +1,5 @@
-import { QueryCommand } from '@aws-sdk/lib-dynamodb';
-import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import type { DynamoDBDocumentClient, QueryCommandOutput } from '@aws-sdk/lib-dynamodb';
 
 import { attachLinkedCards } from '../cards/taskCardLinkView';
 import { matchesBrowserRequirementFilter, parseBrowserRequirementFilter } from '../browserRequirement';
@@ -10,48 +10,58 @@ import {
   encodeCollectionCursor,
   parseCollectionLimit,
   type CursorBinding,
+  type ExclusiveStartKey,
 } from '../db/collectionPagination';
-import { TABLE_TASKS } from '../db/tableNames';
-import { attachPrerequisites } from '../db/taskDependencies';
+import { TABLE_BOOKKEEPING, TABLE_CARDS, TABLE_SPONSOR_CRM, TABLE_TASKS } from '../db/tableNames';
+import { isResolvedStatus, type TaskReference } from '../db/taskDependencies';
+import {
+  OPEN_QUEUE_INDEX,
+  OPEN_QUEUE_PARTITION,
+  encodeOpenQueueOwner,
+  extractOwnerTokenFromSortKey,
+  parseOpenQueueSortKey,
+} from '../db/taskOpenQueueIndex';
 import { attachSubjects } from '../db/taskSubjects';
-import { listTasksByStatus, listTasksByStatusDueThrough } from '../db/tasks';
+import { cleanTaskRecord, getTaskConsistent } from '../db/tasks';
 import { resolveInteractiveActor } from '../identity/actor';
 import { TeamDirectory } from '../identity/directory';
 import {
-  matchesOwnerFilter,
   resolveOwnerFilter,
   type OwnerFilter,
 } from '../identity/ownerFilter';
-import { projectTasks } from '../identity/projections';
-import { berlinToday } from '../relativeDates';
+import { projectTasks, type ProjectedTask } from '../identity/projections';
+import { addDays, berlinToday } from '../relativeDates';
 import { matchesRequiresFilter, parseResourceList } from '../resources/vocabulary';
 import type { RequiresFilter } from '../resources/vocabulary';
-import { DUE_SEGMENT_ORDER, dueSegment, isTaskDue, taskAttentionDay } from '../taskReadiness';
+import { isTaskDue, taskAttentionDay } from '../taskReadiness';
 import type { LambdaEvent, LambdaResponse, Task } from '../types';
 import { jsonResponse, JSON_HEADERS } from '../http';
 import {
   MAX_TASKS_LIST_BYTES,
   RESPONSE_ENVELOPE_RESERVE_BYTES,
-  storeListSnapshot,
-  takeListSnapshot,
 } from './tasks';
 
 /**
- * `GET /api/tasks/ready`: the work someone can do right now, and nothing
- * else. An open Task is ready when it is due (overdue, due today, or a
- * follow-up that has come due), is not snoozed or timed for later, and every
- * prerequisite is done or skipped. The caller's own Tasks come first, then
- * their teammates'.
+ * `GET /api/tasks/ready`: only work someone can execute right now.
  *
- * The reads stay proportional to what is due, never to the backlog behind
- * it. Two bounded GSI-Status ranges select the candidates (every to-do dated
- * up to today, and the waiting Tasks); prerequisites are resolved only for
- * the candidates that survive the free filters; subjects, linked Cards and
- * names are projected only for the page that is returned. Nothing is
- * scanned, and a Task that is still blocked is never enriched or returned.
+ * Candidates stream in bounded pages from `GSI-OpenQueue`, where only open
+ * (`todo` and `waiting`) Tasks live, keyed by
+ * `<ownerToken>|<kind>|<attentionDay>|<id>`:
+ * - an owner-scoped request (`owner=me`, `owner=<member>`, `owner=unassigned`)
+ *   queries only that owner's due slices (`<= today`), reading zero rows of
+ *   other owners, zero future to-dos, zero future waiting follow-ups, and zero
+ *   closed Tasks;
+ * - the default owner-first request streams the caller's own slices first and
+ *   touches teammates' slices only when the caller's ready work does not fill
+ *   the requested page;
+ * - every request enforces fixed backend input read budgets for both candidate
+ *   index rows (`READY_CANDIDATE_READ_BUDGET`) and prerequisite lookups
+ *   (`READY_PREREQUISITE_READ_BUDGET`), independent of the requested output
+ *   `limit`, and preserves the exact last-examined cursor frontier even when an
+ *   entire bounded window was blocked or lacked caller capabilities.
  */
 
-type ReadyTask = Awaited<ReturnType<typeof attachPrerequisites<Task>>>[number];
+type ReadyTask = Task & Pick<ProjectedTask, 'prerequisites' | 'blocked'>;
 
 interface ReadyFilters {
   owner: OwnerFilter | null;
@@ -59,33 +69,146 @@ interface ReadyFilters {
   browser: BrowserRequirementFilter | undefined;
 }
 
+/** Default bounded first-page output limit when `limit` is omitted. */
+export const DEFAULT_READY_LIMIT = 25;
+
 /**
- * Rows a ready page may read to count what depends on its Tasks (see
- * `countDownstream`): the same order as the candidate reads themselves, so
- * the count never costs more than the list it decorates.
+ * Hard per-request cap on `GSI-OpenQueue` rows scanned across candidate
+ * slice queries and owner-discovery leaps (never scaled by output `limit`).
+ */
+export const READY_CANDIDATE_READ_BUDGET = 128;
+
+/**
+ * Hard per-request cap on prerequisite DynamoDB `GetCommand` reads across
+ * `TABLE_TASKS` and deal-payment verification (never scaled by output `limit`).
+ */
+export const READY_PREREQUISITE_READ_BUDGET = 64;
+
+/**
+ * Maximum `GSI-Card` rows a single ready page reads to decorate Tasks with
+ * direct open-dependent counts (`downstream`).
  */
 export const READY_DOWNSTREAM_ROW_BUDGET = 300;
 
+type SegmentIndex = 0 | 1 | 2 | 3;
+type PhaseIndex = 0 | 1;
+
+interface ReadyItemCoordinates {
+  phase: PhaseIndex;
+  seg: SegmentIndex;
+  day: string;
+  id: string;
+}
+
+type ReadyCursorPosition =
+  | { phase: PhaseIndex; seg: SegmentIndex; mode: 'start' }
+  | { phase: PhaseIndex; seg: SegmentIndex; mode: 'after'; day: string; id: string };
+
+interface PositionedReadyTask {
+  task: ReadyTask;
+  pos: ReadyItemCoordinates;
+}
+
+interface ReadyReadBudgetState {
+  candidatesRemaining: number;
+  prereqBudget: number;
+  prereqReadsUsed: number;
+  queriesInRequest: number;
+  examinedInRequest: number;
+  filteredOutInRequest: number;
+  stoppedEarly: boolean;
+  frontier: ReadyCursorPosition;
+  prereqCache: Map<string, Task | null>;
+  dealPaymentCache: Map<string, TaskReference | null>;
+}
+
+function cursorToExclusiveStartKey(cursor: ReadyCursorPosition): ExclusiveStartKey {
+  if (cursor.mode === 'start') {
+    return { phase: cursor.phase, seg: cursor.seg, mode: 'start' };
+  }
+  return {
+    phase: cursor.phase,
+    seg: cursor.seg,
+    mode: 'after',
+    day: cursor.day,
+    id: cursor.id,
+  };
+}
+
+function parseReadyCursor(decoded: Record<string, unknown>): ReadyCursorPosition | null {
+  const { phase, seg, mode, day, id } = decoded;
+  if ((phase !== 0 && phase !== 1) || (seg !== 0 && seg !== 1 && seg !== 2 && seg !== 3)) return null;
+  if (mode === 'start') {
+    if (day !== undefined || id !== undefined) return null;
+    return { phase, seg, mode: 'start' };
+  }
+  if (mode === 'after' || mode === undefined) {
+    if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+    if (typeof id !== 'string' || id.length === 0) return null;
+    return { phase, seg, mode: 'after', day, id };
+  }
+  return null;
+}
+
+async function readCardTaskCounts(
+  client: DynamoDBDocumentClient,
+  cardId: string,
+): Promise<{ taskCount?: number; openTaskCount?: number }> {
+  const result = await client.send(new GetCommand({
+    TableName: TABLE_CARDS,
+    Key: { PK: `CARD#${cardId}`, SK: `CARD#${cardId}` },
+    ProjectionExpression: 'taskCount, openTaskCount',
+  }));
+  const item = result.Item as { taskCount?: unknown; openTaskCount?: unknown } | undefined;
+  return {
+    ...(Number.isInteger(item?.taskCount) ? { taskCount: item!.taskCount as number } : {}),
+    ...(Number.isInteger(item?.openTaskCount) ? { openTaskCount: item!.openTaskCount as number } : {}),
+  };
+}
+
 /**
- * Exact number of open Tasks that directly depend on each ready Task of the
- * page, read from its Card's task list as `id`, `status` and `dependsOn`
- * only: a count, never a dependent's details. One bounded index read per
- * Card, in queue order, until the row budget is spent; a Card that does not
- * fit is left uncounted, and so are the Cards after it.
+ * Exact number of open Tasks on the same Card that directly depend on each
+ * ready Task of `page`, read as `id`, `status` and `dependsOn` only.
+ *
+ * Uses the Card's maintained `openTaskCount` / `taskCount` aggregate first:
+ * - when `openTaskCount <= 1`, no other open Task exists on the Card, so the
+ *   count is 0 without querying `GSI-Card`;
+ * - when `taskCount` exceeds the remaining row budget, the oversized Card is
+ *   skipped without wasting `GSI-Card` reads, leaving remaining budget for
+ *   smaller Cards on the page.
  */
 export async function countDownstream(
   client: DynamoDBDocumentClient,
   page: ReadyTask[],
 ): Promise<{ counts: Map<string, number>; complete: boolean }> {
   const counts = new Map<string, number>();
+  let complete = true;
   let budget = READY_DOWNSTREAM_ROW_BUDGET;
-  const cards = [...new Set(page.map((task) => task.cardId).filter((id): id is string => Boolean(id)))];
+  const pageCountByCard = new Map<string, number>();
+  for (const task of page) {
+    if (task.cardId) pageCountByCard.set(task.cardId, (pageCountByCard.get(task.cardId) || 0) + 1);
+  }
+  const cards = [...pageCountByCard.keys()];
+  const aggregates = new Map(
+    await Promise.all(cards.map(async (cardId) => [cardId, await readCardTaskCounts(client, cardId)] as const)),
+  );
+
   for (const cardId of cards) {
-    if (budget <= 0) return { counts, complete: false };
+    const agg = aggregates.get(cardId);
+    const onPage = pageCountByCard.get(cardId) || 1;
+    if (agg?.openTaskCount !== undefined && agg.openTaskCount <= 1 && agg.openTaskCount >= onPage) {
+      continue;
+    }
+    if (budget <= 0 || (agg?.taskCount !== undefined && agg.taskCount > budget)) {
+      complete = false;
+      continue;
+    }
+
     const ofCard = new Map<string, number>();
     let exclusiveStartKey: Record<string, unknown> | undefined;
+    let fits = true;
     for (;;) {
-      const result = await client.send(new QueryCommand({
+      const result: QueryCommandOutput = await client.send(new QueryCommand({
         TableName: TABLE_TASKS,
         IndexName: 'GSI-Card',
         KeyConditionExpression: 'cardId = :cardId',
@@ -95,72 +218,625 @@ export async function countDownstream(
         Limit: budget,
         ExclusiveStartKey: exclusiveStartKey,
       }));
-      budget -= result.ScannedCount ?? 0;
+      budget -= result.ScannedCount ?? (result.Items?.length ?? 0);
       for (const item of result.Items || []) {
         if (item.status !== 'todo' && item.status !== 'waiting') continue;
         for (const id of Array.isArray(item.dependsOn) ? item.dependsOn : []) {
           if (id !== item.id) ofCard.set(String(id), (ofCard.get(String(id)) || 0) + 1);
         }
       }
-      exclusiveStartKey = result.LastEvaluatedKey;
-      // A Card larger than what is left of the budget would only give a
-      // floor, so it is not counted at all.
+      exclusiveStartKey = result.LastEvaluatedKey as Record<string, unknown> | undefined;
       if (!exclusiveStartKey) break;
-      if (budget <= 0) return { counts, complete: false };
+      if (budget <= 0) {
+        fits = false;
+        complete = false;
+        break;
+      }
     }
-    for (const [id, count] of ofCard) counts.set(id, count);
+    if (fits) {
+      for (const [id, count] of ofCard) counts.set(id, count);
+    }
   }
-  return { counts, complete: true };
+  return { counts, complete };
 }
 
 function isMine(task: Pick<Task, 'assigneeId'>, actorId: string): boolean {
   return actorId !== '' && (task.assigneeId || '').trim() === actorId;
 }
 
-/** Most urgent first: the caller's own Tasks, then their teammates'. */
-function byUrgency(today: string, actorId: string) {
-  return (left: ReadyTask, right: ReadyTask): number => (
-    Number(isMine(right, actorId)) - Number(isMine(left, actorId))
-    || DUE_SEGMENT_ORDER.indexOf(dueSegment(left, today)) - DUE_SEGMENT_ORDER.indexOf(dueSegment(right, today))
-    || taskAttentionDay(left).localeCompare(taskAttentionDay(right))
-    || left.id.localeCompare(right.id)
-  );
+function segmentBounds(
+  ownerToken: string,
+  seg: SegmentIndex,
+  today: string,
+  yesterday: string,
+  resume: { day: string; id: string } | null,
+): { start: string; end: string } | null {
+  let defaultStart: string;
+  let end: string;
+  let kind: 'T' | 'F' | 'U';
+  if (seg === 0) {
+    kind = 'T';
+    defaultStart = `${ownerToken}|T|0000-00-00`;
+    end = `${ownerToken}|T|${yesterday}~`;
+  } else if (seg === 1) {
+    kind = 'F';
+    defaultStart = `${ownerToken}|F|0000-00-00`;
+    end = `${ownerToken}|F|${today}~`;
+  } else if (seg === 2) {
+    kind = 'T';
+    defaultStart = `${ownerToken}|T|${today}|`;
+    end = `${ownerToken}|T|${today}~`;
+  } else {
+    kind = 'U';
+    defaultStart = `${ownerToken}|U|0000-00-00|`;
+    end = `${ownerToken}|U|0000-00-00~`;
+  }
+  let start = defaultStart;
+  if (resume) {
+    // `\u0001` sorts strictly after `resume.id` and strictly before every
+    // printable ASCII suffix, avoiding re-reading the cursor boundary row.
+    const resumeAfterKey = `${ownerToken}|${kind}|${resume.day}|${resume.id}\u0001`;
+    if (resumeAfterKey > start) start = resumeAfterKey;
+  }
+  return start <= end ? { start, end } : null;
+}
+
+function compareDayId(left: { day: string; id: string }, right: { day: string; id: string }): number {
+  if (left.day !== right.day) return left.day < right.day ? -1 : 1;
+  if (left.id !== right.id) return left.id < right.id ? -1 : 1;
+  return 0;
 }
 
 /**
- * Every ready Task, in queue order. The candidate reads are the two status
- * ranges; the prerequisite reads are paid only by the candidates that
- * passed the free filters.
+ * Discover distinct open-work owner tokens in `GSI-OpenQueue` in one 1-row
+ * B-tree leap per owner (`openQueueSK > '<ownerToken>|~'`, `Limit: 1`), bounded
+ * by the request's remaining candidate read budget.
  */
-async function loadReady(
+async function discoverOtherOpenOwnerTokens(
+  client: DynamoDBDocumentClient,
+  excludeToken: string | null,
+  state: ReadyReadBudgetState,
+): Promise<{ owners: string[]; complete: boolean }> {
+  const owners: string[] = [];
+  let after = '';
+  for (;;) {
+    if (state.candidatesRemaining <= 0) {
+      return { owners, complete: false };
+    }
+    const result: QueryCommandOutput = await client.send(new QueryCommand({
+      TableName: TABLE_TASKS,
+      IndexName: OPEN_QUEUE_INDEX,
+      KeyConditionExpression: after
+        ? 'openQueuePK = :pk AND openQueueSK > :after'
+        : 'openQueuePK = :pk',
+      ExpressionAttributeValues: {
+        ':pk': OPEN_QUEUE_PARTITION,
+        ...(after ? { ':after': after } : {}),
+      },
+      ProjectionExpression: 'openQueueSK',
+      Limit: 1,
+    }));
+    state.queriesInRequest += 1;
+    state.candidatesRemaining -= result.ScannedCount ?? (result.Items?.length ?? 0);
+    const token = extractOwnerTokenFromSortKey(result.Items?.[0]?.openQueueSK);
+    if (!token) return { owners, complete: true };
+    if (token !== excludeToken) owners.push(token);
+    after = `${token}|~`;
+  }
+}
+
+async function resolveDealPaymentPrerequisiteBounded(
+  client: DynamoDBDocumentClient,
+  dealId: string,
+  sourceId: string,
+  state: ReadyReadBudgetState,
+): Promise<TaskReference | null> {
+  const linkKey = `SPONSOR_FINANCE_LINK#${dealId}#transaction#${sourceId}`;
+  state.prereqReadsUsed += 1;
+  const linkResult = await client.send(new GetCommand({
+    TableName: TABLE_SPONSOR_CRM,
+    Key: { PK: linkKey, SK: linkKey },
+    ConsistentRead: true,
+  }));
+  if (!linkResult.Item) return null;
+  const sourceKey = `BOOKKEEPING#${sourceId}`;
+  state.prereqReadsUsed += 1;
+  const sourceResult = await client.send(new GetCommand({
+    TableName: TABLE_BOOKKEEPING,
+    Key: { PK: sourceKey, SK: sourceKey },
+    ConsistentRead: true,
+  }));
+  const ref = typeof sourceResult.Item?.statementRef === 'string' && sourceResult.Item.statementRef.trim()
+    ? sourceResult.Item.statementRef.trim()
+    : sourceId;
+  return {
+    id: sourceId,
+    description: `Payment receipt ${ref}`,
+    status: 'done',
+  };
+}
+
+function worstCasePrereqReadsForCandidate(
+  task: Task,
+  plannedTaskIds: Set<string>,
+  plannedDealKeys: Set<string>,
+  state: ReadyReadBudgetState,
+): { extraReads: number; taskIds: string[]; dealKeys: string[] } {
+  const taskIds: string[] = [];
+  const dealKeys: string[] = [];
+  let extraReads = 0;
+  const isDeal = task.subject?.type === 'sponsor-deal' ? task.subject.id : null;
+  for (const id of new Set(task.dependsOn || [])) {
+    if (!state.prereqCache.has(id) && !plannedTaskIds.has(id)) {
+      taskIds.push(id);
+      extraReads += 1;
+    }
+    if (isDeal && state.prereqCache.get(id) === undefined) {
+      const dealKey = `${isDeal}#${id}`;
+      if (!state.dealPaymentCache.has(dealKey) && !plannedDealKeys.has(dealKey)) {
+        dealKeys.push(dealKey);
+        extraReads += 2;
+      }
+    }
+  }
+  return { extraReads, taskIds, dealKeys };
+}
+
+async function attachPrerequisitesBounded(
+  client: DynamoDBDocumentClient,
+  batch: Array<{ task: Task; day: string }>,
+  state: ReadyReadBudgetState,
+): Promise<Array<{ resolved: ReadyTask; day: string }>> {
+  for (const { task } of batch) {
+    if (!state.prereqCache.has(task.id)) state.prereqCache.set(task.id, task);
+  }
+  const wanted = [...new Set(batch.flatMap(({ task }) => task.dependsOn || []))]
+    .filter((id) => !state.prereqCache.has(id));
+  if (wanted.length > 0) {
+    state.prereqReadsUsed += wanted.length;
+    const loaded = await Promise.all(
+      wanted.map(async (id) => [id, await getTaskConsistent(client, id)] as const),
+    );
+    for (const [id, found] of loaded) state.prereqCache.set(id, found);
+  }
+
+  const wantedDealPayments: Array<{ key: string; dealId: string; sourceId: string }> = [];
+  for (const { task } of batch) {
+    if (task.subject?.type !== 'sponsor-deal' || !task.dependsOn?.length) continue;
+    for (const id of task.dependsOn) {
+      if (state.prereqCache.get(id)) continue;
+      const key = `${task.subject.id}#${id}`;
+      if (!state.dealPaymentCache.has(key) && !wantedDealPayments.some((entry) => entry.key === key)) {
+        wantedDealPayments.push({ key, dealId: task.subject.id, sourceId: id });
+      }
+    }
+  }
+  if (wantedDealPayments.length > 0) {
+    const resolved = await Promise.all(
+      wantedDealPayments.map(async ({ key, dealId, sourceId }) => (
+        [key, await resolveDealPaymentPrerequisiteBounded(client, dealId, sourceId, state)] as const
+      )),
+    );
+    for (const [key, ref] of resolved) state.dealPaymentCache.set(key, ref);
+  }
+
+  return batch.map(({ task, day }) => {
+    if (!task.dependsOn?.length) return { resolved: task as ReadyTask, day };
+    const dealId = task.subject?.type === 'sponsor-deal' ? task.subject.id : null;
+    const prerequisites = task.dependsOn.map((id): TaskReference => {
+      const found = state.prereqCache.get(id);
+      if (found) return { id: found.id, description: found.description, status: found.status };
+      if (dealId) {
+        const paymentRef = state.dealPaymentCache.get(`${dealId}#${id}`);
+        if (paymentRef) return paymentRef;
+      }
+      return { id, description: id, status: 'missing' };
+    });
+    return {
+      day,
+      resolved: {
+        ...task,
+        prerequisites,
+        blocked: (task.status === 'todo' || task.status === 'waiting')
+          && prerequisites.some((entry) => !isResolvedStatus(entry.status)),
+      },
+    };
+  });
+}
+
+interface OwnerSliceStream {
+  ownerToken: string;
+  start: string;
+  end: string;
+  buffer: Array<{ task: Task; day: string }>;
+  eks: Record<string, unknown> | undefined;
+  done: boolean;
+}
+
+function advanceFrontierToNextSegment(
+  state: ReadyReadBudgetState,
+  phase: PhaseIndex,
+  seg: SegmentIndex,
+  hasPossiblePhase1: boolean,
+): boolean {
+  if (seg < 3) {
+    state.frontier = { phase, seg: (seg + 1) as SegmentIndex, mode: 'start' };
+    return false;
+  }
+  if (phase === 0 && hasPossiblePhase1) {
+    state.frontier = { phase: 1, seg: 0, mode: 'start' };
+    return false;
+  }
+  return true;
+}
+
+async function streamSegment(
+  client: DynamoDBDocumentClient,
+  ownerTokens: string[],
+  phase: PhaseIndex,
+  seg: SegmentIndex,
+  filters: ReadyFilters,
+  today: string,
+  yesterday: string,
+  nowMs: number,
+  resume: { day: string; id: string } | null,
+  collected: PositionedReadyTask[],
+  outputLimit: number,
+  state: ReadyReadBudgetState,
+): Promise<void> {
+  const streams: OwnerSliceStream[] = [];
+  for (const ownerToken of ownerTokens) {
+    const bounds = segmentBounds(ownerToken, seg, today, yesterday, resume);
+    if (bounds) {
+      streams.push({
+        ownerToken,
+        start: bounds.start,
+        end: bounds.end,
+        buffer: [],
+        eks: undefined,
+        done: false,
+      });
+    }
+  }
+  if (streams.length === 0) return;
+
+  const refillOnce = async (stream: OwnerSliceStream, pageLimit: number): Promise<void> => {
+    const result: QueryCommandOutput = await client.send(new QueryCommand({
+      TableName: TABLE_TASKS,
+      IndexName: OPEN_QUEUE_INDEX,
+      KeyConditionExpression: 'openQueuePK = :pk AND openQueueSK BETWEEN :start AND :end',
+      ExpressionAttributeValues: {
+        ':pk': OPEN_QUEUE_PARTITION,
+        ':start': stream.start,
+        ':end': stream.end,
+      },
+      Limit: pageLimit,
+      ExclusiveStartKey: stream.eks,
+    }));
+    state.queriesInRequest += 1;
+    state.candidatesRemaining -= result.ScannedCount ?? (result.Items?.length ?? 0);
+    for (const raw of result.Items || []) {
+      const record = raw as Record<string, unknown>;
+      const parsedSk = parseOpenQueueSortKey(record.openQueueSK);
+      const task = cleanTaskRecord(record);
+      if (!task) continue;
+      const day = seg === 3
+        ? '0000-00-00'
+        : (parsedSk?.day || taskAttentionDay(task) || '0000-00-00');
+      if (resume && compareDayId({ day, id: task.id }, resume) <= 0) continue;
+      stream.buffer.push({ task, day });
+    }
+    stream.eks = result.LastEvaluatedKey as Record<string, unknown> | undefined;
+    if (!stream.eks) stream.done = true;
+  };
+
+  while (streams.length > 0) {
+    const empty = streams.filter((s) => s.buffer.length === 0 && !s.done);
+    if (collected.length >= outputLimit) {
+      // If any stream already has buffered rows or unread DynamoDB pages we know
+      // more candidates exist without spending another query.
+      if (streams.some((s) => s.buffer.length > 0 || (s.eks !== undefined && !s.done))) {
+        state.stoppedEarly = true;
+        return;
+      }
+    }
+
+    if (empty.length > 0) {
+      if (state.candidatesRemaining < empty.length) {
+        if (state.examinedInRequest > 0 || state.queriesInRequest > 0) {
+          state.stoppedEarly = true;
+          return;
+        }
+      }
+      let perStreamLimit: number;
+      if (collected.length >= outputLimit) {
+        perStreamLimit = 1;
+      } else {
+        const needed = outputLimit - collected.length;
+        const maxByBudget = Math.max(1, Math.floor(Math.max(state.candidatesRemaining, 1) / empty.length));
+        const desired = state.filteredOutInRequest > 0
+          ? (streams.length === 1 ? 64 : 32)
+          : (streams.length === 1
+            ? Math.min(Math.max(needed + 4, 16), 64)
+            : Math.min(Math.max(Math.ceil(needed / streams.length) + 3, 6), 32));
+        perStreamLimit = Math.min(desired, maxByBudget);
+      }
+      await Promise.all(empty.map((s) => refillOnce(s, perStreamLimit)));
+    }
+
+    for (let i = streams.length - 1; i >= 0; i -= 1) {
+      if (streams[i].buffer.length === 0 && streams[i].done) streams.splice(i, 1);
+    }
+    if (streams.length === 0) break;
+    if (streams.some((s) => s.buffer.length === 0 && !s.done)) continue;
+
+    if (collected.length >= outputLimit) {
+      state.stoppedEarly = true;
+      return;
+    }
+
+    while (streams.length > 0 && collected.length < outputLimit) {
+      let bestIdx = 0;
+      for (let i = 1; i < streams.length; i += 1) {
+        const left = streams[i].buffer[0];
+        const right = streams[bestIdx].buffer[0];
+        if (compareDayId({ day: left.day, id: left.task.id }, { day: right.day, id: right.task.id }) < 0) {
+          bestIdx = i;
+        }
+      }
+      const chosen = streams[bestIdx];
+      const head = chosen.buffer[0];
+      const eligibleByFreeFilters = isTaskDue(head.task, today, nowMs)
+        && matchesRequiresFilter(head.task.requires, filters.requires)
+        && matchesBrowserRequirementFilter(head.task.browserRequirement, filters.browser);
+
+      if (!eligibleByFreeFilters) {
+        chosen.buffer.shift();
+        state.examinedInRequest += 1;
+        state.filteredOutInRequest += 1;
+        state.frontier = { phase, seg, mode: 'after', day: head.day, id: head.task.id };
+        if (chosen.buffer.length === 0) {
+          if (chosen.done) streams.splice(bestIdx, 1);
+          else break;
+        }
+        continue;
+      }
+
+      if (!head.task.dependsOn?.length) {
+        chosen.buffer.shift();
+        state.examinedInRequest += 1;
+        state.frontier = { phase, seg, mode: 'after', day: head.day, id: head.task.id };
+        collected.push({
+          task: head.task as ReadyTask,
+          pos: { phase, seg, day: head.day, id: head.task.id },
+        });
+        if (chosen.buffer.length === 0) {
+          if (chosen.done) streams.splice(bestIdx, 1);
+          else break;
+        }
+        continue;
+      }
+
+      // Build a bounded batch of consecutive prerequisite-bearing candidates
+      // (at most `needed` items so we never discard an already-popped ready item,
+      // and strictly within `state.prereqBudget`).
+      const needed = outputLimit - collected.length;
+      const prereqBatch: Array<{ task: Task; day: string }> = [];
+      const plannedTaskIds = new Set<string>();
+      const plannedDealKeys = new Set<string>();
+      let plannedExtraReads = 0;
+      let mustRefillAfterBatch = false;
+
+      while (prereqBatch.length < needed && streams.length > 0) {
+        let nextBestIdx = 0;
+        for (let i = 1; i < streams.length; i += 1) {
+          const left = streams[i].buffer[0];
+          const right = streams[nextBestIdx].buffer[0];
+          if (compareDayId({ day: left.day, id: left.task.id }, { day: right.day, id: right.task.id }) < 0) {
+            nextBestIdx = i;
+          }
+        }
+        const nextStream = streams[nextBestIdx];
+        const nextEntry = nextStream.buffer[0];
+        const nextPassesFree = isTaskDue(nextEntry.task, today, nowMs)
+          && matchesRequiresFilter(nextEntry.task.requires, filters.requires)
+          && matchesBrowserRequirementFilter(nextEntry.task.browserRequirement, filters.browser);
+        if (!nextPassesFree || !nextEntry.task.dependsOn?.length) break;
+
+        const estimate = worstCasePrereqReadsForCandidate(
+          nextEntry.task,
+          plannedTaskIds,
+          plannedDealKeys,
+          state,
+        );
+        const alreadyUsedOrPlanned = state.prereqReadsUsed + plannedExtraReads;
+        if (alreadyUsedOrPlanned > 0 && alreadyUsedOrPlanned + estimate.extraReads > state.prereqBudget) {
+          if (prereqBatch.length === 0) {
+            state.stoppedEarly = true;
+            return;
+          }
+          break;
+        }
+
+        nextStream.buffer.shift();
+        prereqBatch.push(nextEntry);
+        plannedExtraReads += estimate.extraReads;
+        for (const id of estimate.taskIds) plannedTaskIds.add(id);
+        for (const key of estimate.dealKeys) plannedDealKeys.add(key);
+
+        if (nextStream.buffer.length === 0) {
+          if (nextStream.done) {
+            streams.splice(nextBestIdx, 1);
+          } else {
+            mustRefillAfterBatch = true;
+            break;
+          }
+        }
+      }
+
+      const resolvedBatch = await attachPrerequisitesBounded(client, prereqBatch, state);
+      for (const { resolved, day } of resolvedBatch) {
+        state.examinedInRequest += 1;
+        state.frontier = { phase, seg, mode: 'after', day, id: resolved.id };
+        if (!resolved.blocked) {
+          collected.push({
+            task: resolved,
+            pos: { phase, seg, day, id: resolved.id },
+          });
+        } else {
+          state.filteredOutInRequest += 1;
+        }
+      }
+
+      if (mustRefillAfterBatch) break;
+    }
+  }
+}
+
+async function streamReadyTasks(
   client: DynamoDBDocumentClient,
   directory: TeamDirectory,
   filters: ReadyFilters,
   actorId: string,
   today: string,
   nowMs: number,
-): Promise<ReadyTask[]> {
-  const [todos, waiting] = await Promise.all([
-    listTasksByStatusDueThrough(client, 'todo', today),
-    listTasksByStatus(client, 'waiting'),
-  ]);
-  await directory.loadAll();
-  const activeMemberIds = await directory.activeMemberIds();
-  const due = [...todos, ...waiting].filter((task) => (
-    isTaskDue(task, today, nowMs)
-    && (!filters.owner || matchesOwnerFilter(task.assigneeId, filters.owner, activeMemberIds))
-    && matchesRequiresFilter(task.requires, filters.requires)
-    && matchesBrowserRequirementFilter(task.browserRequirement, filters.browser)
-  ));
-  return (await attachPrerequisites(client, due))
-    .filter((task) => !task.blocked)
-    .sort(byUrgency(today, actorId));
+  outputLimit: number,
+  cursor: ReadyCursorPosition | null,
+): Promise<{
+  collected: PositionedReadyTask[];
+  exhausted: boolean;
+  frontier: ReadyCursorPosition;
+}> {
+  const yesterday = addDays(today, -1);
+  const callerToken = actorId ? encodeOpenQueueOwner(actorId) : null;
+
+  let phase0Owners: string[] = [];
+  let hasPossiblePhase1 = false;
+  let loadPhase1Owners: (state: ReadyReadBudgetState) => Promise<{ owners: string[]; complete: boolean }>;
+
+  if (filters.owner?.kind === 'me') {
+    phase0Owners = [encodeOpenQueueOwner(filters.owner.userId)];
+    loadPhase1Owners = async () => ({ owners: [], complete: true });
+  } else if (filters.owner?.kind === 'user') {
+    const token = encodeOpenQueueOwner(filters.owner.userId);
+    if (callerToken && token === callerToken) {
+      phase0Owners = [token];
+      loadPhase1Owners = async () => ({ owners: [], complete: true });
+    } else {
+      hasPossiblePhase1 = true;
+      loadPhase1Owners = async () => ({ owners: [token], complete: true });
+    }
+  } else if (filters.owner?.kind === 'unassigned') {
+    hasPossiblePhase1 = true;
+    loadPhase1Owners = async () => ({ owners: ['_'], complete: true });
+  } else if (filters.owner?.kind === 'team') {
+    const activeMemberIds = await directory.activeMemberIds();
+    if (callerToken && activeMemberIds.has(actorId)) {
+      phase0Owners = [callerToken];
+    }
+    const others = [...activeMemberIds]
+      .filter((id) => id !== actorId)
+      .map((id) => encodeOpenQueueOwner(id))
+      .sort();
+    hasPossiblePhase1 = others.length > 0;
+    loadPhase1Owners = async () => ({ owners: others, complete: true });
+  } else {
+    phase0Owners = callerToken ? [callerToken] : [];
+    hasPossiblePhase1 = true;
+    loadPhase1Owners = (state) => discoverOtherOpenOwnerTokens(client, callerToken, state);
+  }
+
+  const initialCursor: ReadyCursorPosition = cursor
+    ?? (phase0Owners.length > 0 ? { phase: 0, seg: 0, mode: 'start' } : { phase: 1, seg: 0, mode: 'start' });
+
+  const state: ReadyReadBudgetState = {
+    candidatesRemaining: READY_CANDIDATE_READ_BUDGET,
+    prereqBudget: READY_PREREQUISITE_READ_BUDGET,
+    prereqReadsUsed: 0,
+    queriesInRequest: 0,
+    examinedInRequest: 0,
+    filteredOutInRequest: 0,
+    stoppedEarly: false,
+    frontier: initialCursor,
+    prereqCache: new Map(),
+    dealPaymentCache: new Map(),
+  };
+
+  const collected: PositionedReadyTask[] = [];
+  const startPhase: PhaseIndex = initialCursor.phase;
+  let exhausted = false;
+
+  for (const phase of [0, 1] as const) {
+    if (phase < startPhase) continue;
+    if (phase === 1 && !hasPossiblePhase1) {
+      exhausted = true;
+      break;
+    }
+    // Never touch teammate partitions or owner discovery when the caller's own
+    // ready Tasks already filled the requested page.
+    if (phase === 1 && collected.length >= outputLimit && phase0Owners.length > 0) {
+      state.stoppedEarly = true;
+      break;
+    }
+
+    let owners: string[];
+    if (phase === 0) {
+      owners = phase0Owners;
+    } else {
+      const discovery = await loadPhase1Owners(state);
+      if (!discovery.complete) {
+        state.stoppedEarly = true;
+        break;
+      }
+      owners = discovery.owners;
+    }
+
+    if (owners.length === 0) {
+      if (phase === 0 && hasPossiblePhase1) {
+        state.frontier = { phase: 1, seg: 0, mode: 'start' };
+        continue;
+      }
+      exhausted = true;
+      break;
+    }
+
+    const startSeg: SegmentIndex = initialCursor.phase === phase ? initialCursor.seg : 0;
+    for (const seg of [0, 1, 2, 3] as const) {
+      if (seg < startSeg) continue;
+      const resume = initialCursor.phase === phase && initialCursor.seg === seg && initialCursor.mode === 'after'
+        ? { day: initialCursor.day, id: initialCursor.id }
+        : null;
+      await streamSegment(
+        client,
+        owners,
+        phase,
+        seg,
+        filters,
+        today,
+        yesterday,
+        nowMs,
+        resume,
+        collected,
+        outputLimit,
+        state,
+      );
+      if (state.stoppedEarly) break;
+      if (advanceFrontierToNextSegment(state, phase, seg, hasPossiblePhase1)) {
+        exhausted = true;
+      }
+    }
+    if (state.stoppedEarly || exhausted) break;
+  }
+
+  return {
+    collected,
+    exhausted: !state.stoppedEarly && exhausted,
+    frontier: state.frontier,
+  };
 }
 
 /**
- * What a ready row leaves to `GET /api/tasks/:id`. A ready list is read to
- * pick the next step, so the audit trails and provenance that make a full
- * row several times larger stay behind a pointer: the Task id.
+ * Detail-only provenance left to `GET /api/tasks/:id`.
  */
 const READY_ROW_DETAIL_FIELDS = [
   'templateDefinitionSnapshot',
@@ -173,7 +849,6 @@ const READY_ROW_DETAIL_FIELDS = [
   'auditEventRefs',
 ] as const;
 
-/** The ready row: the projected Task without its detail-only trails. */
 function readyRow(task: ReadyTask): Record<string, unknown> {
   const row: Record<string, unknown> = { ...task };
   for (const field of READY_ROW_DETAIL_FIELDS) delete row[field];
@@ -192,7 +867,6 @@ export async function handleReadyTasksRoute(
   const ownerParse = await resolveOwnerFilter(client, params.owner, actor);
   if (!ownerParse.ok) return jsonResponse(400, { error: ownerParse.error });
 
-  // The same required-resource and browser filters as `GET /api/tasks`.
   const requires: RequiresFilter = {};
   for (const [param, key] of [['requires', 'anyOf'], ['excludeRequires', 'noneOf'], ['canDo', 'within']] as const) {
     const raw = params[param];
@@ -207,9 +881,16 @@ export async function handleReadyTasksRoute(
     if (!parsed.ok) return jsonResponse(400, { error: parsed.error });
     browser = parsed.filter;
   }
+  if (params.downstream !== undefined && params.downstream !== 'true' && params.downstream !== 'false') {
+    return jsonResponse(400, { error: 'downstream must be true or false' });
+  }
+  const includeDownstream = params.downstream !== 'false';
+
   let limit: number;
   try {
-    limit = parseCollectionLimit(params.limit);
+    limit = params.limit === undefined || params.limit === ''
+      ? DEFAULT_READY_LIMIT
+      : parseCollectionLimit(params.limit);
   } catch (error) {
     if (error instanceof CollectionCursorError) {
       return jsonResponse(400, { error: 'Invalid pagination input', code: 'invalid_pagination_input' });
@@ -221,18 +902,16 @@ export async function handleReadyTasksRoute(
   const filters: ReadyFilters = { owner: ownerParse.filter, requires, browser };
   const binding: CursorBinding = {
     collection: 'tasks-ready',
-    // The day is part of the binding: a cursor kept past midnight re-reads.
     filters: { ...filters, today },
     principal: actor.id || 'test-bypass',
   };
-  let offset = 0;
-  let snapshotId: string | undefined;
+
+  let cursor: ReadyCursorPosition | null = null;
   if (params.cursor !== undefined) {
     try {
       const decoded = await decodeCollectionCursor(binding, params.cursor);
-      offset = Number(decoded.offset ?? 0);
-      snapshotId = typeof decoded.snapshot === 'string' ? decoded.snapshot : undefined;
-      if (!Number.isSafeInteger(offset) || offset < 0) {
+      cursor = parseReadyCursor(decoded);
+      if (!cursor) {
         return jsonResponse(400, { error: 'Invalid pagination input', code: 'invalid_pagination_input' });
       }
     } catch (error) {
@@ -243,31 +922,39 @@ export async function handleReadyTasksRoute(
     }
   }
 
-  // A later page of one listing reuses what its first page read (see
-  // `takeListSnapshot`); only a cursor that lands elsewhere reads again.
-  const snapshotBinding = JSON.stringify(binding);
-  const snapshot = takeListSnapshot(snapshotId, snapshotBinding);
   const directory = new TeamDirectory(client);
-  const ready = snapshot
-    ? snapshot.tasks as ReadyTask[]
-    : await loadReady(client, directory, filters, actor.id, today, Date.now());
-  const page = ready.slice(offset, offset + limit);
+  const streamResult = await streamReadyTasks(
+    client,
+    directory,
+    filters,
+    actor.id,
+    today,
+    Date.now(),
+    limit,
+    cursor,
+  );
+  const pageEntries = streamResult.collected;
+  const page = pageEntries.map((entry) => entry.task);
 
   const rows = await projectTasks(
     directory,
     await attachLinkedCards(client, await attachSubjects(client, page)),
   );
-  const { counts, complete } = page.some((task) => task.cardId)
-    ? await countDownstream(client, page)
-    : { counts: new Map<string, number>(), complete: true };
+  const downstreamResult = !includeDownstream
+    ? { counts: new Map<string, number>(), status: 'skipped' as const }
+    : page.some((task) => task.cardId)
+      ? await (async () => {
+        const { counts, complete } = await countDownstream(client, page);
+        return { counts, status: complete ? 'complete' as const : 'partial' as const };
+      })()
+      : { counts: new Map<string, number>(), status: 'complete' as const };
+
   const listTasks = rows.map((row) => ({
     ...readyRow(row),
     mine: isMine(row, actor.id),
-    ...(row.cardId && counts.has(row.id) ? { downstream: counts.get(row.id) } : {}),
+    ...(row.cardId && downstreamResult.counts.has(row.id) ? { downstream: downstreamResult.counts.get(row.id) } : {}),
   }));
 
-  // The same byte budget as every tasks list: emit the largest prefix that
-  // fits; the cursor continues after the last emitted row.
   let take = 0;
   let rowsBytes = RESPONSE_ENVELOPE_RESERVE_BYTES;
   while (take < listTasks.length) {
@@ -277,17 +964,30 @@ export async function handleReadyTasksRoute(
     take += 1;
   }
 
-  const mine = ready.filter((task) => isMine(task, actor.id)).length;
+  const emitted = listTasks.slice(0, take);
+  const truncatedByBytes = take < pageEntries.length;
+  const hasMore = truncatedByBytes || !streamResult.exhausted;
+  const mine = emitted.filter((row) => Boolean(row.mine)).length;
   const responseBody: Record<string, unknown> = {
-    tasks: listTasks.slice(0, take),
-    counts: { mine, others: ready.length - mine },
-    downstream: complete ? 'complete' : 'partial',
+    tasks: emitted,
+    hasMore,
+    counts: { returned: emitted.length, mine, others: emitted.length - mine },
+    downstream: downstreamResult.status,
   };
-  const nextOffset = offset + take;
-  if (nextOffset < ready.length) {
-    const nextSnapshotId = snapshotId
-      || storeListSnapshot({ binding: snapshotBinding, tasks: ready as Task[], prereqsAttached: true });
-    responseBody.nextCursor = await encodeCollectionCursor(binding, { offset: nextOffset, snapshot: nextSnapshotId });
+  if (hasMore) {
+    const nextPos: ReadyCursorPosition = truncatedByBytes
+      ? {
+        phase: pageEntries[take - 1].pos.phase,
+        seg: pageEntries[take - 1].pos.seg,
+        mode: 'after',
+        day: pageEntries[take - 1].pos.day,
+        id: pageEntries[take - 1].pos.id,
+      }
+      : streamResult.frontier;
+    responseBody.nextCursor = await encodeCollectionCursor(
+      binding,
+      cursorToExclusiveStartKey(nextPos),
+    );
   }
   return { statusCode: 200, headers: JSON_HEADERS, body: JSON.stringify(responseBody) };
 }
