@@ -8,7 +8,8 @@ import { berlinToday, addDays } from '../src/relativeDates';
 import { deriveFollowUp } from '../src/sponsorFinance/followUp';
 import { ensurePaymentFollowUpTask, paymentTasksByDeal } from '../src/sponsorFinance/overdueTasks';
 import { chaseDates } from '../src/sponsorFinance/chase';
-import { isPaymentFollowUpDue, isPaymentFollowUpTask, paymentDeferralError } from '../src/paymentTaskGuard';
+import { isPaymentFollowUpDue, isPaymentFollowUpTask, paymentDeferral, paymentDeferralError, PAYMENT_NO_SEND_MAX_DAYS } from '../src/paymentTaskGuard';
+import { isTaskDue } from '../src/taskReadiness';
 import type { Task } from '../src/types';
 
 const today = berlinToday();
@@ -35,6 +36,63 @@ describe('payment follow-up guard (pure)', () => {
     assert.strictEqual(paymentDeferralError(due, { raisedCardId: 'card-1' }, today), null);
     assert.strictEqual(paymentDeferralError({ ...due, date: addDays(today, 2) }, {}, today), null);
     assert.strictEqual(paymentDeferralError({ ...due, source: 'x', tags: [], description: 'Send logo' } as Task, {}, today), null);
+  });
+});
+
+describe('no-send verification waits (pure, synthetic historical dates)', () => {
+  // Synthetic replay of the Astronomer case: invoice due 2026-11-15, Task due
+  // 2026-11-20, under two weeks overdue, so verify + note + re-check on the
+  // 14-day mark (2026-11-29) without any chase email.
+  const astronomer = {
+    id: 'synthetic-astronomer', status: 'todo', date: '2026-11-20', source: 'sponsor-finance', tags: ['payment-follow-up'],
+    subject: { type: 'sponsor-deal', id: 'synthetic-deal' }, description: 'Payment follow-up: synthetic invoice',
+  } as unknown as Task;
+  const asOf = '2026-11-20';
+  const verify = { noSendKind: 'verification', noSendReason: 'Under 14 days overdue: verified no receipt in bank feed; re-check on the 14-day mark' };
+
+  it('still rejects the plain snooze the CLI sent on 20 Nov', () => {
+    assert.match(String(paymentDeferralError(astronomer, { reason: 'later' }, asOf, '2026-11-29')), /emailRef.*noSendKind/);
+  });
+  it('accepts a verification wait to 29 Nov and returns the audited justification', () => {
+    const result = paymentDeferral(astronomer, verify, asOf, '2026-11-29');
+    assert.deepStrictEqual(result, { ok: true, noSend: { kind: 'verification', reason: verify.noSendReason } });
+  });
+  it('accepts a not-a-chase reason (internal decision pending)', () => {
+    const result = paymentDeferral(astronomer, { noSendKind: 'not-a-chase', noSendReason: 'Waiting on Alexey decision about vendor onboarding' }, asOf, '2026-11-24');
+    assert.ok(result.ok && result.noSend?.kind === 'not-a-chase');
+  });
+  it('rejects malformed no-send requests', () => {
+    const reject = (body: Record<string, unknown>, next: string, pattern: RegExp) => {
+      const result = paymentDeferral(astronomer, body, asOf, next);
+      assert.ok(!result.ok, JSON.stringify(body));
+      assert.strictEqual(result.status, 400);
+      assert.match(result.error, pattern);
+    };
+    reject({ noSendKind: 'chased', noSendReason: verify.noSendReason }, '2026-11-29', /noSendKind must be one of/);
+    reject({ noSendReason: verify.noSendReason }, '2026-11-29', /noSendKind must be one of/);
+    reject({ noSendKind: 'verification' }, '2026-11-29', /noSendReason/);
+    reject({ noSendKind: 'verification', noSendReason: 'short' }, '2026-11-29', /at least/);
+    reject({ ...verify, emailRef: 'msg-1' }, '2026-11-29', /cannot also cite/);
+    reject({ ...verify, raisedCardId: 'card-1' }, '2026-11-29', /cannot also cite/);
+    reject(verify, '', /real next check date/);
+    reject(verify, asOf, /real next check date/);
+    reject(verify, '2026-11-19', /real next check date/);
+    reject(verify, addDays(asOf, PAYMENT_NO_SEND_MAX_DAYS + 1), /within 14 days/);
+    assert.ok(paymentDeferral(astronomer, verify, asOf, addDays(asOf, PAYMENT_NO_SEND_MAX_DAYS)).ok);
+  });
+  it('never lets follow-up-sent (an actual send) take the no-send path', () => {
+    const result = paymentDeferral(astronomer, verify, asOf, '2026-11-27', { allowNoSend: false });
+    assert.ok(!result.ok && /follow-up-sent records an email/.test(result.error));
+  });
+  it('rejects no-send fields on a Task that is not a payment follow-up', () => {
+    const other = { ...astronomer, source: 'manual', tags: [], subject: undefined, description: 'Send logo' } as unknown as Task;
+    assert.ok(!paymentDeferral(other, verify, asOf, '2026-11-29').ok);
+    assert.ok(paymentDeferral(other, {}, asOf, '2026-11-29').ok);
+  });
+  it('keeps the ordinary chase wait requiring send evidence', () => {
+    assert.strictEqual(paymentDeferral(astronomer, { emailRef: 'msg-1' }, asOf, '2026-11-27').ok, true);
+    const plain = paymentDeferral(astronomer, { note: 'Chased by phone' }, asOf, '2026-11-27');
+    assert.ok(!plain.ok && plain.status === 422);
   });
 });
 
@@ -125,6 +183,69 @@ describe('overdue payment tasks and chase evidence (local DynamoDB)', () => {
       })).statusCode, 422);
       const ok = await act(task.id, 'snooze', { ...request, raisedCardId: 'card-1' });
       assert.strictEqual(ok.statusCode, 200);
+    });
+
+    it('a due payment follow-up waits and snoozes on a verification note only, audited and not a chase', async () => {
+      const dealId = 'deal-verify';
+      const task = await paymentTask({ status: 'todo', waitingFor: undefined, followUpAt: undefined, subject: { type: 'sponsor-deal', id: dealId } });
+      const today = berlinToday();
+      const reason = 'Verify receiving account (Revolut + Finom) before any chase; no email sent';
+
+      // Malformed and ordinary chase waits leave the Task untouched.
+      const noDate = await act(task.id, 'snooze', { snoozedUntil: today, reason: 'r', noSendKind: 'verification', noSendReason: reason, expectedVersion: task.version });
+      assert.strictEqual(noDate.statusCode, 400);
+      const tooFar = await act(task.id, 'snooze', { snoozedUntil: '+15d', reason: 'r', noSendKind: 'verification', noSendReason: reason, expectedVersion: task.version });
+      assert.strictEqual(tooFar.statusCode, 400);
+      const mixed = await act(task.id, 'snooze', { snoozedUntil: '+3d', reason: 'r', emailRef: 'msg-1', noSendKind: 'verification', noSendReason: reason, expectedVersion: task.version });
+      assert.strictEqual(mixed.statusCode, 400);
+      const plain = await act(task.id, 'mark-waiting', { waitingFor: 'Sponsor', followUpAt: '+3d', channel: 'other', note: 'checking', expectedVersion: task.version });
+      assert.strictEqual(plain.statusCode, 422);
+      assert.strictEqual((await getTask(client, task.id))?.version, task.version);
+
+      const snoozed = await act(task.id, 'snooze', { snoozedUntil: '+3d', reason: 'Bank check pending', noSendKind: 'verification', noSendReason: reason, expectedVersion: task.version });
+      assert.strictEqual(snoozed.statusCode, 200, snoozed.body);
+      const afterSnooze = await getTask(client, task.id);
+      assert.strictEqual(afterSnooze?.snoozedUntil, addDays(today, 3));
+      assert.strictEqual(afterSnooze?.status, 'todo');
+      const snoozeEvent = afterSnooze!.taskHistory.at(-1)!;
+      assert.strictEqual(snoozeEvent.action, 'snoozed');
+      assert.strictEqual(snoozeEvent.noSendKind, 'verification');
+      assert.strictEqual(snoozeEvent.noSendReason, reason);
+      assert.match(String(snoozeEvent.note), /no email sent - verification/);
+      // Scheduler: hidden until the check date, due again on it.
+      assert.strictEqual(isTaskDue(afterSnooze!, today, Date.now()), false);
+      assert.strictEqual(isTaskDue(afterSnooze!, addDays(today, 3), Date.parse(`${addDays(today, 3)}T12:00:00Z`)), true);
+
+      // Wait form: atomic status + follow-up date + audited event in one write.
+      await act(task.id, 'unsnooze', { expectedVersion: afterSnooze!.version });
+      const current = (await getTask(client, task.id))!;
+      const waited = await act(task.id, 'mark-waiting', {
+        waitingFor: 'Receiving-account verification', followUpAt: '+3d', channel: 'other', note: 'Checked AP approval; bank feed incomplete',
+        noSendKind: 'verification', noSendReason: reason, expectedVersion: current.version,
+      });
+      assert.strictEqual(waited.statusCode, 200, waited.body);
+      const afterWait = (await getTask(client, task.id))!;
+      assert.strictEqual(afterWait.status, 'waiting');
+      assert.strictEqual(afterWait.followUpAt, addDays(today, 3));
+      assert.strictEqual(afterWait.version, current.version + 1);
+      const waitEvent = afterWait.taskHistory.at(-1)!;
+      assert.strictEqual(waitEvent.action, 'waiting-started');
+      assert.strictEqual(waitEvent.noSendKind, 'verification');
+      assert.strictEqual(isTaskDue(afterWait, today, Date.now()), false);
+      assert.strictEqual(isTaskDue(afterWait, addDays(today, 3), Date.parse(`${addDays(today, 3)}T12:00:00Z`)), true);
+
+      // A stale version cannot apply a second no-send wait.
+      const stale = await act(task.id, 'mark-waiting', {
+        waitingFor: 'x', followUpAt: '+2d', channel: 'other', note: 'n', noSendKind: 'verification', noSendReason: reason, expectedVersion: current.version,
+      });
+      assert.strictEqual(stale.statusCode, 409);
+
+      // follow-up-sent is an actual send: no-send is refused there.
+      const sentWithout = await act(task.id, 'follow-up-sent', { channel: 'email', note: 'n', noSendKind: 'verification', noSendReason: reason, expectedVersion: afterWait.version });
+      assert.strictEqual(sentWithout.statusCode, 400);
+
+      // No-send waits are not chases.
+      assert.strictEqual((await chaseDates(client, dealId)).has(dealId), false);
     });
 
     it('leaves non-payment tasks and not-yet-due payment tasks alone', async () => {

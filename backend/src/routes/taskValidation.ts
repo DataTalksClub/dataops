@@ -144,6 +144,7 @@ export function makeTaskHistoryEvent(
     followUpAt?: string;
     previousFollowUpAt?: string;
     note?: string;
+    noSend?: { kind: string; reason: string };
     createdAt?: string;
   } = {}
 ): TaskHistoryEvent {
@@ -160,6 +161,10 @@ export function makeTaskHistoryEvent(
   if (data.followUpAt) event.followUpAt = data.followUpAt;
   if (data.previousFollowUpAt) event.previousFollowUpAt = data.previousFollowUpAt;
   if (data.note) event.note = data.note;
+  if (data.noSend) {
+    event.noSendKind = data.noSend.kind;
+    event.noSendReason = data.noSend.reason;
+  }
   return event;
 }
 

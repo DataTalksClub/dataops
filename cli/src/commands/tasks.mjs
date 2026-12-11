@@ -36,12 +36,18 @@ Usage
   dataops tasks reopen <task-id>
   dataops tasks skip <task-id> --reason R        Resolve as not applicable (no proof needed)
   dataops tasks unskip <task-id>                 Back to todo
-  dataops tasks wait <task-id> --for WHO --follow-up YYYY-MM-DD --channel CHANNEL --note NOTE [--email-ref REF | --card ID]
+  dataops tasks wait <task-id> --for WHO --follow-up YYYY-MM-DD --channel CHANNEL --note NOTE
+      [--email-ref REF | --card ID | --verify-first WHAT | --no-send WHY]
   dataops tasks followed-up <task-id> --channel CHANNEL --note NOTE [--next YYYY-MM-DD] [--email-ref REF | --card ID]
   dataops tasks followup --about <task|card|sponsor-deal|company|person id> --on +7d --description "check X" [--note "context"]
       Linked to its subject, assigned to you, due that day
-  dataops tasks snooze <task-id> --until +7d --reason R [--email-ref REF | --card ID]   Hide from today/overdue until then
-  Payment follow-ups: followed-up defaults --next to +7d; waiting/snoozing a due one needs --email-ref or --card
+  dataops tasks snooze <task-id> --until +7d --reason R [--email-ref REF | --card ID | --verify-first WHAT | --no-send WHY]
+      Hide from today/overdue until then
+  Payment follow-ups: followed-up defaults --next to +7d and always records a sent email. Waiting/snoozing a
+  due one needs --email-ref or --card, or (when no email is sent) --verify-first "what is checked first"
+  (e.g. receiving bank account; under 2 weeks overdue = verify, note, re-check) or --no-send "why nothing is
+  owed now", with a next check date after today and within 14 days. No-send waits are kept in Task history
+  and never count as a chase.
   dataops tasks unsnooze <task-id>                       Back in the queue now
   dataops tasks unblock <task-id> --note NOTE [--unblocked]   (default: response received)
   dataops tasks note <task-id> "text"                 Append to the notes log
@@ -1094,11 +1100,24 @@ async function action(args, io, name, body, verb) {
   return report(io, args, task, verb);
 }
 
-/** The outgoing email or raised card a due payment follow-up needs before it is deferred again. */
-function paymentEvidence(args) {
+/**
+ * The outgoing email or raised card a due payment follow-up needs before it is
+ * deferred again, or the audited reason no email goes out now
+ * (--verify-first: a check must happen before any chase; --no-send: nothing is
+ * owed to the counterparty yet). The server enforces exclusivity and the date window.
+ */
+function paymentEvidence(args, { allowNoSend = true } = {}) {
+  const verifyFirst = optionalString(args, "verifyFirst");
+  const noSend = optionalString(args, "noSend");
+  if (verifyFirst && noSend) throw new UsageError("Use either --verify-first or --no-send, not both");
+  if (!allowNoSend && (verifyFirst || noSend)) {
+    throw new UsageError("followed-up records an email that went out; use tasks wait or tasks snooze with --verify-first/--no-send when nothing was sent");
+  }
   return {
     ...(optionalString(args, "emailRef") ? { emailRef: optionalString(args, "emailRef") } : {}),
     ...(optionalString(args, "card") ? { raisedCardId: optionalString(args, "card") } : {}),
+    ...(verifyFirst ? { noSendKind: "verification", noSendReason: verifyFirst } : {}),
+    ...(noSend ? { noSendKind: "not-a-chase", noSendReason: noSend } : {}),
   };
 }
 
@@ -1119,7 +1138,7 @@ export async function followedUp(args, io) {
     channel: required(args, "channel", "channel"),
     note: required(args, "note", "note"),
     nextFollowUpAt: isoDate(args.next, "next"),
-    ...paymentEvidence(args),
+    ...paymentEvidence(args, { allowNoSend: false }),
   }, "Recorded follow-up on");
 }
 

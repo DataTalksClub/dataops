@@ -49,3 +49,23 @@ test("followed-up, wait and snooze forward the email ref or raised card", async 
   assert.equal(posts[0].body.nextFollowUpAt, undefined);
   assert.equal(posts[1].body.raisedCardId, "card-9");
 });
+
+test("wait and snooze send an audited verification or no-send reason; followed-up refuses it", async () => {
+  const calls = fakePortal({
+    "GET /api/tasks/t2": { id: "t2", status: "todo", version: 5 },
+    "POST /api/tasks/t2/actions/snooze": { id: "t2", status: "todo", version: 6 },
+    "POST /api/tasks/t2/actions/mark-waiting": { id: "t2", status: "waiting", version: 6 },
+  });
+  const io = captureIo();
+  assert.equal(await run(["tasks", "snooze", "t2", "--until", "2026-11-29", "--reason", "Verified, re-check at 14 days",
+    "--verify-first", "Under 14 days overdue; bank feed checked, no receipt yet", "--json"], io), 0);
+  assert.equal(await run(["tasks", "wait", "t2", "--for", "Alexey decision", "--follow-up", "2026-11-24", "--channel", "other",
+    "--note", "n", "--no-send", "Vendor onboarding waits on internal decision", "--json"], io), 0);
+  const posts = calls.filter((c) => c.method === "POST");
+  assert.deepEqual([posts[0].body.noSendKind, posts[0].body.snoozedUntil, posts[0].body.emailRef], ["verification", "2026-11-29", undefined]);
+  assert.match(posts[0].body.noSendReason, /bank feed/);
+  assert.equal(posts[1].body.noSendKind, "not-a-chase");
+  assert.notEqual(await run(["tasks", "followed-up", "t2", "--channel", "email", "--note", "n", "--verify-first", "something to verify"], captureIo()), 0);
+  assert.notEqual(await run(["tasks", "snooze", "t2", "--until", "+3d", "--reason", "r", "--verify-first", "a b c d e f", "--no-send", "x y z w v u"], captureIo()), 0);
+  assert.equal(calls.filter((c) => c.method === "POST").length, 2);
+});

@@ -52,7 +52,7 @@ import {
   TaskChecklistSourceError,
 } from '../taskChecklist';
 import { resolveTaskDate, resolveTaskDateTime, addDays, isValidTimezone, berlinToday } from '../relativeDates';
-import { defaultPaymentNextFollowUp, isPaymentFollowUpTask, noteWithEvidence, paymentDeferralError, paymentEvidence } from '../paymentTaskGuard';
+import { defaultPaymentNextFollowUp, isPaymentFollowUpTask, noteWithEvidence, paymentDeferral, paymentEvidence } from '../paymentTaskGuard';
 import {
   ALLOWED_UPDATE_FIELDS,
   INVALID_STATUS_ERROR,
@@ -1076,12 +1076,12 @@ export async function handleTaskRoutes(
       }
       const followUpAt = resolvedFollowUpAt && 'date' in resolvedFollowUpAt ? resolvedFollowUpAt.date : rawFollowUpAt;
       const channel = trimmedString(body.channel);
-      const note = noteWithEvidence(trimmedString(body.note), paymentEvidence(body));
+      const deferral = paymentDeferral(existing, body, berlinToday(), followUpAt);
+      if (!deferral.ok) return jsonResponse(deferral.status, { error: deferral.error });
+      const note = noteWithEvidence(trimmedString(body.note), paymentEvidence(body), deferral.noSend);
       const noteError = validateActionNote(note);
       const channelError = validateActionChannel(channel);
       const dateError = validateDateOrTimestampValue(followUpAt, 'followUpAt');
-      const deferralError = paymentDeferralError(existing, body, berlinToday());
-      if (deferralError) return jsonResponse(422, { error: deferralError });
       if (!waitingFor) return jsonResponse(400, { error: 'waitingFor is required' });
       if (waitingFor.length > 160) return jsonResponse(400, { error: 'waitingFor must be 160 characters or fewer' });
       if (dateError) return jsonResponse(400, { error: dateError });
@@ -1094,6 +1094,7 @@ export async function handleTaskRoutes(
         waitingFor,
         followUpAt,
         note,
+        noSend: deferral.noSend,
         createdAt: now,
       });
       const updated = await updateTask(client, existing.id, {
@@ -1117,7 +1118,6 @@ export async function handleTaskRoutes(
         return jsonResponse(400, { error: 'Task must be waiting before recording a follow-up' });
       }
       const channel = trimmedString(body.channel);
-      const note = noteWithEvidence(trimmedString(body.note), paymentEvidence(body));
       const rawNextFollowUpAt = trimmedString(body.nextFollowUpAt || body.followUpAt);
       const resolvedNext = rawNextFollowUpAt ? resolveDateInput(rawNextFollowUpAt, 'nextFollowUpAt') : null;
       if (resolvedNext && 'error' in resolvedNext) {
@@ -1126,8 +1126,9 @@ export async function handleTaskRoutes(
       const today = berlinToday();
       const nextFollowUpAt = resolvedNext && 'date' in resolvedNext ? resolvedNext.date
         : rawNextFollowUpAt || (isPaymentFollowUpTask(existing) ? defaultPaymentNextFollowUp(today) : rawNextFollowUpAt);
-      const deferralError = paymentDeferralError(existing, body, today);
-      if (deferralError) return jsonResponse(422, { error: deferralError });
+      const deferral = paymentDeferral(existing, body, today, nextFollowUpAt, { allowNoSend: false });
+      if (!deferral.ok) return jsonResponse(deferral.status, { error: deferral.error });
+      const note = noteWithEvidence(trimmedString(body.note), paymentEvidence(body));
       const noteError = validateActionNote(note);
       const channelError = validateActionChannel(channel);
       const dateError = validateDateOrTimestampValue(nextFollowUpAt, 'nextFollowUpAt');
@@ -1171,16 +1172,17 @@ export async function handleTaskRoutes(
       if (!resolvedUntil || 'error' in resolvedUntil) {
         return jsonResponse(400, { error: resolvedUntil && 'error' in resolvedUntil ? resolvedUntil.error : 'snoozedUntil is required' });
       }
-      const reason = noteWithEvidence(trimmedString(body.reason), paymentEvidence(body));
+      const deferral = paymentDeferral(existing, body, berlinToday(), resolvedUntil.date);
+      if (!deferral.ok) return jsonResponse(deferral.status, { error: deferral.error });
+      const reason = noteWithEvidence(trimmedString(body.reason), paymentEvidence(body), deferral.noSend);
       const reasonError = validateSkipReason(reason);
       if (reasonError) return jsonResponse(400, { error: reasonError });
-      const deferralError = paymentDeferralError(existing, body, berlinToday());
-      if (deferralError) return jsonResponse(422, { error: deferralError });
 
       const historyEvent = makeTaskHistoryEvent('snoozed', existing, {
         actorId,
         followUpAt: resolvedUntil.date,
         note: reason,
+        noSend: deferral.noSend,
         createdAt: now,
       });
       const updated = await updateTask(client, existing.id, {

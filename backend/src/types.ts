@@ -211,6 +211,9 @@ export interface TaskHistoryEvent {
   followUpAt?: string;
   previousFollowUpAt?: string;
   note?: string;
+  /** Set on a payment wait/snooze that deliberately sent nothing (see paymentTaskGuard); never a chase. */
+  noSendKind?: string;
+  noSendReason?: string;
   createdAt: string;
 }
 
