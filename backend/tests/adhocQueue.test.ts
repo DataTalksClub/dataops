@@ -179,12 +179,20 @@ describe('Ad-hoc queue', () => {
       idempotencyKey: `ban-request:${key}`,
       task: {
         description: 'Slack ban: deactivate U0SYNTH0001',
-        checklist: ['Run the guarded action', 'Verify inactive', 'Resolve the source request'],
+        checklist: ['Verify the exact request and member', 'Deactivate in the Slack admin browser', 'Verify inactive and reconcile'],
         instructionDocId: 'sop.community.slack.process-slack-moderation-ban-requests',
         comment: 'Source: synthetic request',
-        browserRequirement: 'headless',
+        browserRequirement: 'required',
       },
       ...extra,
+    });
+    // What the generator deployed before 2026-12-11 sent: a headless CLI instead of the browser.
+    const legacyBan = (key: string) => ban(key, {
+      task: {
+        ...(ban(key).task as Record<string, unknown>),
+        checklist: ['Run the guarded action', 'Verify inactive', 'Resolve the source request'],
+        browserRequirement: 'headless',
+      },
     });
 
     before(async () => {
@@ -205,9 +213,9 @@ describe('Ad-hoc queue', () => {
       assert.equal(task.queueItemId, itemId);
       assert.equal(task.status, 'todo');
       assert.equal(task.instructionDocId, 'sop.community.slack.process-slack-moderation-ban-requests');
-      assert.equal(task.browserRequirement, 'headless');
+      assert.equal(task.browserRequirement, 'required');
       assert.deepEqual(task.tags, ['slack-ban']);
-      assert.deepEqual(task.checklistItems?.map((row) => row.text), ['Run the guarded action', 'Verify inactive', 'Resolve the source request']);
+      assert.deepEqual(task.checklistItems?.map((row) => row.text), ['Verify the exact request and member', 'Deactivate in the Slack admin browser', 'Verify inactive and reconcile']);
       assert.ok(task.checklistItems?.every((row) => row.instructionDocId === task.instructionDocId && !row.checked));
       assert.equal(task.comment, 'Source: synthetic request');
       assert.equal(task.materials?.[0].url, 'https://mod.dtcdev.click/?view=bans&request=synthetic-1');
@@ -244,8 +252,8 @@ describe('Ad-hoc queue', () => {
       const cases: [Record<string, unknown>, RegExp][] = [
         [{ ...good, task: { ...task, instructionDocId: undefined } }, /registered SOP/],
         [{ ...good, task: { ...task, instructionDocId: 'sop.other.document' } }, /registered SOP/],
-        [{ ...good, task: { ...task, browserRequirement: undefined } }, /browserRequirement must be headless/],
-        [{ ...good, task: { ...task, browserRequirement: 'required' } }, /browserRequirement must be headless/],
+        [{ ...good, task: { ...task, browserRequirement: undefined } }, /browserRequirement must be required/],
+        [{ ...good, task: { ...task, browserRequirement: 'maybe' } }, /browserRequirement must be required/],
         [{ ...good, idempotencyKey: 'pin-1' }, /idempotencyKey must be ban-request:/],
         [{ ...good, idempotencyKey: 'ban-request:../x y' }, /invalid request id/],
         [{ ...good, payload: { decision_digest: 'd' } }, /payload.decision is required/],
@@ -268,6 +276,63 @@ describe('Ad-hoc queue', () => {
       const itemId = adhocQueueItemId('slack-mod-app', 'ban-request:pin-1');
       assert.equal(await getAdhocQueueItem(client, itemId), null);
       assert.equal(await getTask(client, adhocQueueTaskId(itemId)), null);
+    });
+
+    it('still takes the previous generator\'s headless post as declared, and never rewrites what it stored', async () => {
+      secrets({ 'adhoc-queue.slack-mod-app': BAN_TOKEN });
+      const legacy = legacyBan('legacy-1');
+      const itemId = adhocQueueItemId('slack-mod-app', 'ban-request:legacy-1');
+      const taskId = adhocQueueTaskId(itemId);
+      const first = await post(legacy, BAN_TOKEN);
+      assert.equal(first.status, 201);
+      assert.equal(first.body.item.task?.browserRequirement, 'headless');
+      assert.equal((await getTask(client, taskId))?.browserRequirement, 'headless');
+
+      // Its own retry stays a no-op on the one stored item and Task.
+      const retry = await post(legacy, BAN_TOKEN);
+      assert.equal(retry.status, 200);
+      assert.equal(retry.body.duplicate, true);
+
+      // The same decision posted in the current form is a different Task, never a silent replacement.
+      const current = await post(ban('legacy-1'), BAN_TOKEN);
+      assert.equal(current.status, 409);
+      assert.equal(current.body.error.code, 'conflict');
+      assert.equal(current.body.item.task?.browserRequirement, 'headless');
+      assert.equal((await getTask(client, taskId))?.browserRequirement, 'headless');
+      assert.equal((await getTask(client, taskId))?.version, 1);
+      assert.equal((await getTask(client, taskId))?.checklistItems?.[0].text, 'Run the guarded action');
+    });
+
+    it('finishes a stored headless item\'s Task from the stored spec when its producer retries', async () => {
+      secrets({ 'adhoc-queue.slack-mod-app': BAN_TOKEN });
+      const legacy = legacyBan('legacy-2');
+      const itemId = adhocQueueItemId('slack-mod-app', 'ban-request:legacy-2');
+      const taskId = adhocQueueTaskId(itemId);
+      const originalError = console.error;
+      console.error = () => {};
+      setAdhocQueueOperatorPagerForTests(async () => ({ published: true, topicArn: 'arn:test' }));
+      await updateUser(client, orinId, { disabled: true });
+      try {
+        assert.equal((await post(legacy, BAN_TOKEN)).status, 503);
+      } finally {
+        await updateUser(client, orinId, { disabled: false });
+        console.error = originalError;
+        setAdhocQueueOperatorPagerForTests(null);
+      }
+      assert.equal((await getAdhocQueueItem(client, itemId))?.taskId, undefined);
+      const retry = await post(legacy, BAN_TOKEN);
+      assert.equal(retry.status, 200);
+      assert.equal(retry.body.item.taskId, taskId);
+      assert.equal((await getTask(client, taskId))?.browserRequirement, 'headless');
+    });
+
+    it('classifies every new post from this source as browser work', async () => {
+      secrets({ 'adhoc-queue.slack-mod-app': BAN_TOKEN });
+      const first = await post(ban('browser-1'), BAN_TOKEN);
+      assert.equal(first.status, 201);
+      assert.equal(first.body.item.task?.browserRequirement, 'required');
+      const taskId = adhocQueueTaskId(adhocQueueItemId('slack-mod-app', 'ban-request:browser-1'));
+      assert.equal((await getTask(client, taskId))?.browserRequirement, 'required');
     });
 
     it('never creates a late Task for an item an operator closed before its Task existed', async () => {

@@ -86,6 +86,13 @@ interface AdhocQueueTaskSource {
   instructionDocId: string;
   /** How the operator carries the Task out; a post must declare exactly this. */
   browserRequirement: BrowserRequirement;
+  /**
+   * Earlier `browserRequirement` declarations the same producer may still send
+   * while it is replaced after this route. A post is stored as declared and
+   * never rewritten, so a retry of a stored item still compares equal and an
+   * existing Task keeps what its producer sent.
+   */
+  legacyBrowserRequirements?: readonly BrowserRequirement[];
   /** idempotencyKey is `<keyPrefix><request id>`; the request id must match requestIdPattern. */
   keyPrefix: string;
   requestIdPattern: RegExp;
@@ -103,15 +110,18 @@ interface AdhocQueueTaskSource {
  * is a reviewed code change; its token alone never lets it create Tasks.
  */
 export const ADHOC_QUEUE_TASK_SOURCES: Readonly<Record<string, AdhocQueueTaskSource>> = {
-  // Approved Slack ban requests from slack-mod-app, carried out by Orin.
-  // The operator path is the headless `scripts/ban-action.py` CLI on the moderation host;
-  // it reads the source decision itself and never acts on this Task's editable text.
+  // Approved Slack ban requests from slack-mod-app, carried out by Orin in the Slack
+  // admin browser: the workspace has no API deactivation, so the Task needs a browser.
+  // The operator re-reads the source decision itself and never acts on this Task's editable text.
   'slack-mod-app': {
     kinds: ['slack.ban-request'],
     assigneeEmail: OPERATIONS_SENDER,
     tags: ['slack-ban'],
     instructionDocId: 'sop.community.slack.process-slack-moderation-ban-requests',
-    browserRequirement: 'headless',
+    browserRequirement: 'required',
+    // The generator deployed before 2026-12-11 declared `headless`. It stays accepted so
+    // that producer can be replaced after this route; what it sends is stored as declared.
+    legacyBrowserRequirements: ['headless'],
     keyPrefix: 'ban-request:',
     requestIdPattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/,
     sourceLink: { origin: 'https://mod.dtcdev.click', path: '/', param: 'request' },
@@ -198,7 +208,10 @@ function validTask(value: unknown, registered: AdhocQueueTaskSource): AdhocQueue
   if (comment !== undefined && (typeof comment !== 'string' || comment.length > MAX_TASK_COMMENT)) {
     return `task.comment must be text of ${MAX_TASK_COMMENT} characters or less`;
   }
-  if (browserRequirement !== registered.browserRequirement) {
+  const acceptedBrowserRequirements: readonly unknown[] = [
+    registered.browserRequirement, ...(registered.legacyBrowserRequirements ?? []),
+  ];
+  if (!acceptedBrowserRequirements.includes(browserRequirement)) {
     return `task.browserRequirement must be ${registered.browserRequirement} for this source`;
   }
   return {
@@ -206,7 +219,7 @@ function validTask(value: unknown, registered: AdhocQueueTaskSource): AdhocQueue
     checklist: (checklist as string[]).map((row) => row.trim()),
     instructionDocId: registered.instructionDocId,
     ...(comment && (comment as string).trim() ? { comment: (comment as string).trim() } : {}),
-    browserRequirement: registered.browserRequirement,
+    browserRequirement: browserRequirement as BrowserRequirement,
   };
 }
 
