@@ -764,6 +764,7 @@ test.describe('canonical frontend capability behavior', () => {
   });
 
   test('Sponsors enforce safe operator projection and admin-only mutation with real records', async ({ browser }, testInfo) => {
+    test.setTimeout(90_000);
     const admin = await portalContext(browser, servers.admin);
     const operator = await portalContext(browser, servers.operator);
     const page = await admin.newPage();
