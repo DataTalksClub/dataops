@@ -1492,8 +1492,14 @@ export async function pollEventCalendarAcceptances(
 /** Format an EventLifecycleResult into a legacy-compatible CalendarHold view for existing callers. */
 export function toCalendarHoldView(result: EventLifecycleResult) {
   const { event, sync } = result;
+  // Stored records may carry the legacy 'confirmed' spelling directly; it is not part of EventStatus.
+  const storedStatus: string = event.status;
   const legacyStatus =
-    event.status === 'approved' ? 'confirmed' : event.status === 'proposed' ? 'tentative' : 'released';
+    storedStatus === 'approved' || storedStatus === 'confirmed'
+      ? 'confirmed'
+      : storedStatus === 'proposed'
+        ? 'tentative'
+        : 'released';
   const windowName =
     Object.entries(event.policy.windows).find(([, t]) => t === event.time)?.[0] || 'midday';
   const latestOp = event.operations.at(-1);
