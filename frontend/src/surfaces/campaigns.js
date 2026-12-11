@@ -19,6 +19,7 @@ import {
   channelMarks,
   countsLine,
   coverageLine,
+  deliveryLine,
   diffDays,
   firstLine,
   fullDay,
@@ -83,7 +84,11 @@ export function createCampaignsSurface(context) {
   }
 
   const dot = (tone) => h("span", `dk-dot dk-dot--${tone}`);
-  const badge = (status) => h("span", `dk-badge${status.tone ? ` dk-badge--${status.tone}` : ""}`, status.label);
+  const badge = (status) => {
+    const node = h("span", `dk-badge${status.tone ? ` dk-badge--${status.tone}` : ""}`, status.label);
+    if (status.lifecycle) node.title = [`${status.lifecycle} · partly delivered`, status.blocker].filter(Boolean).join(" — ");
+    return node;
+  };
   const marks = (channel) => {
     const node = h("span", "cg-plat", ...channelMarks(channel).map((mark) => h("span", "", mark)));
     node.title = channelLabel(channel);
@@ -324,7 +329,9 @@ export function createCampaignsSurface(context) {
         list.append(eventRow());
         placed = true;
       }
-      const auth = h("span", "cg-pauth", scheduleAuthorityLabel(unit));
+      const delivered = deliveryLine(unit);
+      const auth = h("span", "cg-pauth", [scheduleAuthorityLabel(unit), delivered].filter(Boolean).join(" · "));
+      if (delivered) auth.dataset.delivery = "partial";
       const item = h("li", "", link("cg-post", postHref(unit),
         h("span", "dk-mono cg-pwhen", `${monthDay(unit.plannedDate)}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`),
         marks(unit.channel),

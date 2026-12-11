@@ -165,8 +165,58 @@ export function allGroups(plan, { campaign = "", approval = "", hidden = new Set
   return { groups, published: published.reverse() };
 }
 
+// ── Delivery by platform ──────────────────────────────────────────────────
+// One post can go to several places, and each place has its own outcome. The
+// stored status stays the post's lifecycle; this reads what each platform shows.
+const SHORT_CHANNELS = new Set(["alexey-shorts", "dtc-shorts"]);
+const SHORT_PLATFORM_LABELS = [["tiktok", "TikTok"], ["instagram", "Instagram"], ["youtube", "YouTube"]];
+const TYPEFULLY_PLATFORM_LABELS = {
+  linkedin: "LinkedIn", x: "X", threads: "Threads", substack: "Substack", bluesky: "Bluesky", mastodon: "Mastodon",
+};
+
+/**
+ * Per-platform delivery of a post that has gone out to some of its platforms
+ * and not all: { platforms: [{ key, label, state: "live" | "failed" | "pending" }], live, total }.
+ * Null when it has not gone out anywhere, or went out everywhere.
+ */
+export function platformDelivery(unit) {
+  let platforms = null;
+  if (SHORT_CHANNELS.has(unit?.channel)) {
+    const urls = unit.publishedUrls || {};
+    platforms = SHORT_PLATFORM_LABELS.map(([key, label]) => ({ key, label, state: urls[key] ? "live" : "pending" }));
+  } else if (unit?.typefully && Array.isArray(unit.platforms) && unit.platforms.length) {
+    const urls = unit.typefully.publishedUrls || {};
+    const failed = new Set(unit.typefully.failedPlatforms || []);
+    platforms = unit.platforms.map((key) => ({
+      key,
+      label: TYPEFULLY_PLATFORM_LABELS[key] || key,
+      state: urls[key] ? "live" : failed.has(key) ? "failed" : "pending",
+    }));
+  }
+  if (!platforms) return null;
+  const live = platforms.filter((item) => item.state === "live").length;
+  if (live === 0 || live === platforms.length) return null;
+  return { platforms, live, total: platforms.length };
+}
+
+/** "Live: TikTok, YouTube · Pending: Instagram" for a partly delivered post, else "". */
+export function deliveryLine(unit) {
+  const delivery = platformDelivery(unit);
+  if (!delivery) return "";
+  const names = (state) => delivery.platforms.filter((item) => item.state === state).map((item) => item.label).join(", ");
+  return [["live", "Live"], ["failed", "Failed"], ["pending", "Pending"]]
+    .filter(([state]) => names(state))
+    .map(([state, word]) => `${word}: ${names(state)}`)
+    .join(" · ");
+}
+
 /** The dot and word a row not waiting on Alexey shows: { tone, word, title? }. */
 export function unitStatus(unit) {
+  // Gone out to some platforms and not others: say how many; the lifecycle stays as stored.
+  const delivery = platformDelivery(unit);
+  if (delivery && ["published", "scheduled", "approved", "draft"].includes(unit.status)) {
+    return { tone: "warning", word: `Partial ${delivery.live}/${delivery.total}`, title: deliveryLine(unit) };
+  }
   if (unit.status === "published") return { tone: "neutral", word: "Published" };
   if (unit.status === "changes-requested") return { tone: "info", word: "With Mira" };
   if (unit.blockedBy) {

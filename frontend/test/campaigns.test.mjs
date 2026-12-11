@@ -5,6 +5,8 @@ import {
   assessCampaign,
   countsLine,
   coverageLine,
+  deliveryLine,
+  platformDelivery,
   firstLine,
   nextLine,
   trackPercent,
@@ -298,4 +300,68 @@ test("campaign detail shows concise schedule authority labels for all four modes
     m.root.all("cg-pauth").map((n) => n.textContent),
     ["Typefully", "External · Maven", "Auto", "Manual"],
   );
+});
+
+// Shapes of the existing production units named in Hub note 74 (a09ef4bb, 6df7cee2) and the
+// partial Typefully post 8b7f8c7f: ids, channels, statuses and receipts as stored, URLs trimmed.
+const shortsPartial = unit("a09ef4bb", {
+  channel: "dtc-shorts", status: "draft", plannedDate: "2026-12-05", scheduleMode: "external", body: undefined,
+  publishedUrls: { tiktok: "https://www.tiktok.com/@datatalksclub/video/1", youtube: "https://www.youtube.com/shorts/CLMBBtra-7I" },
+  blockedBy: "Instagram direct composer awaits an account-wide Meta ads data choice. YouTube and TikTok are already published.",
+  externalSchedule: { provider: "youtube", externalId: "CLMBBtra-7I" },
+});
+const shortsAll = unit("6df7cee2", {
+  channel: "dtc-shorts", status: "published", plannedDate: "2026-12-07", scheduleMode: "external",
+  publishedUrls: { instagram: "https://www.instagram.com/reel/x/", tiktok: "https://www.tiktok.com/@datatalksclub/video/2", youtube: "https://www.youtube.com/shorts/zMxwIAwDjks" },
+  externalSchedule: { provider: "youtube" },
+});
+const typefullyPartial = unit("8b7f8c7f", {
+  channel: "alexey-social", status: "scheduled", plannedDate: "2026-12-09", scheduleMode: "typefully",
+  platforms: ["linkedin", "x", "threads", "substack"],
+  typefully: {
+    syncState: "partial", partialDelivery: true, failedPlatforms: ["threads"], remoteStatus: "error",
+    publishedUrls: { linkedin: "https://www.linkedin.com/feed/update/1", substack: "https://substack.com/@a/note/c-1", x: "https://x.com/a/status/1" },
+  },
+});
+
+test("a partly published short shows which platforms are live and keeps the lifecycle and the blocker", () => {
+  const status = unitStatus(shortsPartial);
+  assert.equal(status.label, "Partial 2/3");
+  assert.equal(status.tone, "warning");
+  assert.equal(status.bucket, "mira", "the stored lifecycle is untouched (a draft with no text)");
+  assert.equal(status.lifecycle, "No text yet");
+  assert.match(status.blocker, /Instagram direct composer/);
+  assert.equal(deliveryLine(shortsPartial), "Live: TikTok, YouTube · Pending: Instagram");
+  assert.deepEqual(platformDelivery(shortsPartial).platforms.map((p) => [p.key, p.state]),
+    [["tiktok", "live"], ["instagram", "pending"], ["youtube", "live"]]);
+});
+
+test("a short live on every platform keeps its Published status; one live nowhere is not partial", () => {
+  assert.equal(unitStatus(shortsAll).label, "Published");
+  assert.equal(platformDelivery(shortsAll), null);
+  const none = { ...shortsPartial, publishedUrls: {} };
+  assert.equal(platformDelivery(none), null);
+  assert.notEqual(unitStatus(none).label, "Partial 0/3");
+});
+
+test("a scheduled Typefully post with a failed platform shows partial, naming the live and the failed ones", () => {
+  const status = unitStatus(typefullyPartial);
+  assert.equal(status.label, "Partial 3/4");
+  assert.equal(status.bucket, "scheduled");
+  assert.equal(status.lifecycle, "Scheduled");
+  assert.equal(deliveryLine(typefullyPartial), "Live: LinkedIn, X, Substack · Failed: Threads");
+  // A post with nothing recorded yet reads as before.
+  assert.equal(unitStatus({ ...typefullyPartial, typefully: { syncState: "in_sync" } }).label, "Scheduled");
+});
+
+test("calendar detail renders partial delivery by platform without changing the stored posts", async () => {
+  const campaign = { ...webinar, units: [shortsPartial, shortsAll, typefullyPartial] };
+  const before = JSON.stringify(campaign.units);
+  const m = mount(campaignPath("card:webinar-1"), () => ({ campaign }));
+  await m.surface.renderCampaignsSurface();
+  const lines = m.root.all("cg-pauth").map((n) => n.textContent);
+  assert.ok(lines.some((line) => line.endsWith("Live: TikTok, YouTube · Pending: Instagram")), lines.join("|"));
+  assert.ok(lines.some((line) => line.endsWith("Live: LinkedIn, X, Substack · Failed: Threads")), lines.join("|"));
+  assert.equal(lines.filter((line) => /Pending|Failed/.test(line)).length, 2, "the fully published short shows no partial line");
+  assert.equal(JSON.stringify(campaign.units), before);
 });

@@ -1,7 +1,9 @@
 // Campaigns model: pure helpers that turn a campaign from
 // GET /api/promotion/campaigns (an occasion with its units, `playbook` and
 // `coverage`) into what the overview row and the detail page show. No DOM.
-import { scheduleModeInfo } from "./promotion-queue.js";
+import { deliveryLine, platformDelivery, scheduleModeInfo } from "./promotion-queue.js";
+
+export { deliveryLine, platformDelivery };
 
 /** A plan must start this many days before the event (PLAN_LEAD_DAYS in the backend). */
 export const PLAN_LEAD_DAYS = 10;
@@ -77,7 +79,13 @@ export function unitStatus(unit) {
   let label = BUCKET_LABEL[bucket];
   if (bucket === "blocked") label = blockedLabel(unit);
   if (bucket === "mira") label = unit.status === "changes-requested" ? "With Mira" : "No text yet";
-  return { bucket, label, tone: BUCKET_TONE[bucket], dot: BUCKET_DOT[bucket] };
+  const status = { bucket, label, tone: BUCKET_TONE[bucket], dot: BUCKET_DOT[bucket] };
+  // The lifecycle (bucket, stored status) is kept; the badge says how much went out.
+  const delivery = platformDelivery(unit);
+  if (delivery && (bucket === "published" || bucket === "scheduled" || unit.status === "draft" || unit.status === "approved")) {
+    return { ...status, lifecycle: label, blocker: unit.blockedBy || "", label: `Partial ${delivery.live}/${delivery.total}`, tone: "warning", dot: "warning", delivery };
+  }
+  return status;
 }
 
 const NEEDS_REVIEW = new Set(["review", "revised"]);
