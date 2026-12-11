@@ -330,6 +330,29 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     controls.append(unlinkBtn);
     callout.append(controls);
     body.append(callout);
+  } else if (unit.typefully?.syncState === "partial" || unit.typefully?.syncState === "error") {
+    const callout = el(documentRef, "div", "dk-callout dk-callout--warning promo-desk__callout");
+    callout.dataset.promoTypefullyPartial = "";
+    callout.setAttribute("role", "alert");
+    const publishedEntries = Object.entries(unit.typefully.publishedUrls || {});
+    const failed = unit.typefully.failedPlatforms || [];
+    const summary = unit.typefully.syncState === "partial"
+      ? `Partial Typefully delivery${failed.length ? `: ${failed.join(", ")} unresolved` : ""}. Already-published platforms will not be reposted.`
+      : `Typefully publish error${failed.length ? ` (${failed.join(", ")})` : ""}.`;
+    callout.append(el(documentRef, "p", "promo-desk__callout-text", summary));
+    if (publishedEntries.length) {
+      const receipts = el(documentRef, "div", "promo-desk__callout-actions");
+      for (const [platform, href] of publishedEntries) {
+        if (!/^https?:\/\//i.test(String(href || ""))) continue;
+        const link = el(documentRef, "a", "dk-button dk-button--secondary", `${platform} receipt`);
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        receipts.append(link);
+      }
+      if (receipts.childNodes.length) callout.append(receipts);
+    }
+    body.append(callout);
   }
   const state = needsReview(unit) ? null : stateText(unit);
   const badgeInfo = approvalBadgeInfo(unit);

@@ -19,6 +19,8 @@
 import { AVATAR_ALEXEY } from "./promotion-avatars.js";
 
 export const SHORTS_CHANNEL = "alexey-shorts";
+export const DTC_SHORTS_CHANNEL = "dtc-shorts";
+export const SHORTS_CHANNELS = [SHORTS_CHANNEL, DTC_SHORTS_CHANNEL];
 export const SHORT_PLATFORMS = [["tiktok", "TikTok"], ["instagram", "Instagram Reels"], ["youtube", "YouTube Shorts"]];
 
 /** Platform limits (Dec 2026): video length in seconds and caption characters. */
@@ -28,7 +30,7 @@ export const LIMITS = {
   youtube: { classicSec: 60, maxSec: 180, title: 100, description: 5000 },
 };
 
-export const isShortVideo = (unit) => unit?.channel === SHORTS_CHANNEL;
+export const isShortVideo = (unit) => SHORTS_CHANNELS.includes(unit?.channel);
 
 const HEADINGS = {
   tiktok: "tiktok",

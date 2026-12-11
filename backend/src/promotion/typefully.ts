@@ -171,6 +171,7 @@ async function apiKey(): Promise<string> {
 interface DraftResponse {
   id: number;
   status: string;
+  publish_state?: string | null;
   scheduled_date?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
@@ -188,6 +189,7 @@ interface DraftResponse {
 export interface TypefullyDraftRecord {
   id: number;
   status: string;
+  publish_state?: string | null;
   draft_title?: string | null;
   scheduled_date?: string | null;
   created_at?: string | null;

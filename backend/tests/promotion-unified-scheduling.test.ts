@@ -11,11 +11,12 @@ import {
   UNASSIGNED_TYPEFULLY_OCCASION,
   addDays,
   berlinToday,
+  copyTextHash,
   effectiveScheduleMode,
   type PromoUnit,
 } from '../src/promotion/model';
 import { getTypefullySyncStates, getUnit, putUnit } from '../src/promotion/store';
-import { openTypefully, utcToBerlinDateTime } from '../src/promotion/typefully';
+import { managedTypefully, openTypefully, utcToBerlinDateTime } from '../src/promotion/typefully';
 import { runTypefullyReconcile } from '../src/promotion/typefullySyncJob';
 import { reconcileAutoDispatch } from '../src/promotion/autoDispatch';
 import { handlePromotionRoutes } from '../src/routes/promotion';
@@ -206,8 +207,11 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     assert.equal(created.body.unit.scheduleMode, 'dataops-auto');
     assert.equal(created.body.unit.status, 'draft');
 
-    // Approving enqueues into emailQueue with deterministic idempotencyKey
-    const approved = await call('POST', `/units/${created.body.unit.id}/approve`, { version: created.body.unit.version });
+    // Approving with explicit human reviewer enqueues into emailQueue with deterministic idempotencyKey
+    const approved = await call('POST', `/units/${created.body.unit.id}/approve`, {
+      version: created.body.unit.version,
+      approvedBy: 'alexey',
+    });
     assert.equal(approved.status, 200);
     assert.equal(approved.body.unit.status, 'scheduled');
     assert.equal(approved.body.unit.autoDispatch.executor, 'email-outbox');
@@ -220,6 +224,9 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     const queuedItem = await getEmailQueueItem(client, queueId);
     assert.ok(queuedItem);
     assert.equal(queuedItem.status, 'scheduled');
+    assert.equal(queuedItem.basis, 'custom');
+    assert.equal(queuedItem.approval?.basis, 'alexey');
+    assert.equal(queuedItem.approval?.reviewedBy, 'alexey');
     assert.equal(queuedItem.sendAfter, '2092-07-15T09:00:00.000Z');
     assert.equal(queuedItem.content.recipients[0].email, 'subscriber@example.test');
 
@@ -624,5 +631,452 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     assert.deepEqual(utcToBerlinDateTime('2026-07-15T07:00:00Z'), { plannedDate: '2026-07-15', plannedTime: '09:00' });
     assert.equal(effectiveScheduleMode({ channel: 'alexey-social' }), 'typefully');
     assert.equal(effectiveScheduleMode({ channel: 'maven-broadcast' }), 'manual');
+  });
+
+  it('reconciles legacy linked Typefully rows without managedDraftId inbound without claiming outbound control or duplicating (event 32)', async (t) => {
+    process.env.TYPEFULLY_API_KEY = 'mock-key';
+    t.after(() => { delete process.env.TYPEFULLY_API_KEY; });
+
+    // Legacy linked row matching e57012b6 (set 188312, draft 12434738, missing managedDraftId)
+    const legacyUnit: PromoUnit = {
+      id: 'legacy-e57012b6',
+      occasionKey: 'card:evt1',
+      channel: 'alexey-social',
+      platforms: ['linkedin', 'x', 'threads', 'substack'],
+      title: 'Legacy linked personal post',
+      body: 'Legacy personal post body',
+      plannedDate: '2092-07-15',
+      plannedTime: '09:00',
+      status: 'scheduled',
+      origin: { type: 'custom' },
+      typefully: {
+        socialSetId: '188312',
+        draftId: '12434738',
+        syncedAt: '2092-07-01T08:00:00Z',
+        remoteStatus: 'scheduled',
+      },
+      versions: [{ n: 1, kind: 'draft', at: '2092-07-01T08:00:00Z', by: 'alexey', body: 'Legacy personal post body' }],
+      version: 1,
+      createdAt: '2092-07-01T08:00:00Z',
+      updatedAt: '2092-07-01T08:00:00Z',
+      createdBy: 'alexey',
+      updatedBy: 'alexey',
+    };
+    await putUnit(client, legacyUnit);
+    assert.equal(effectiveScheduleMode(legacyUnit), 'external');
+    assert.equal(managedTypefully(legacyUnit), false);
+
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url.includes('/social-sets/188312/drafts/12434738')) {
+        return Response.json(makeDraft(12434738, {
+          linkedin: ['Legacy personal post body'],
+          x: ['Legacy personal post body'],
+          threads: ['Legacy personal post body'],
+          substack: ['Legacy personal post body'],
+        }, {
+          status: 'published',
+          published_at: '2092-07-15T07:05:00Z',
+          linkedin_published_url: 'https://linkedin.com/posts/legacy-12434738',
+          x_published_url: 'https://x.com/alexey/status/12434738',
+          updated_at: '2092-07-15T07:05:00Z',
+        }));
+      }
+      if (url.includes('/social-sets/188312/drafts?status=scheduled')) {
+        return Response.json({ results: [], count: 0, next: null });
+      }
+      return Response.json({ results: [], count: 0, next: null });
+    });
+
+    const res = await runTypefullyReconcile(client, {
+      socialSetIds: ['188312'],
+      now: '2092-07-15T07:10:00Z',
+      force: true,
+    });
+    assert.ok(res.published.includes('legacy-e57012b6'));
+    assert.equal(res.imported.includes('tf-188312-12434738'), false);
+
+    const updated = await getUnit(client, 'legacy-e57012b6');
+    assert.ok(updated);
+    assert.equal(updated.status, 'published');
+    assert.equal(updated.scheduleMode, 'external');
+    assert.equal(updated.typefully?.managedDraftId, undefined);
+    assert.equal(managedTypefully(updated), false);
+    assert.equal(updated.typefully?.publishedAt, '2092-07-15T07:05:00Z');
+    assert.equal(updated.typefully?.publishedUrls?.linkedin, 'https://linkedin.com/posts/legacy-12434738');
+    assert.equal(updated.typefully?.publishedUrls?.x, 'https://x.com/alexey/status/12434738');
+    assert.equal(await getUnit(client, 'tf-188312-12434738'), null);
+  });
+
+  it('enforces template provenance, fresh exact-copy Standing check, governed basis, and audience validation on dataops-auto (event 33)', async () => {
+    // 1. Template auto-approved unit WITHOUT Standing slopScore is withheld
+    const tplCreated = await call('POST', '/units', {
+      occasionKey: 'card:evt1',
+      channel: 'email',
+      title: 'Governed reminder',
+      body: 'Clean factual reminder text for the workshop.',
+      target: 'attendee@example.test',
+      plannedDate: '2092-08-10',
+      plannedTime: '10:00',
+      origin: { type: 'template', ref: 'webinar-reminder-v2' },
+      scheduleMode: 'dataops-auto',
+    });
+    assert.equal(tplCreated.status, 201);
+    const tplId = tplCreated.body.unit.id;
+    assert.equal(tplCreated.body.unit.status, 'approved');
+
+    const r1 = await reconcileAutoDispatch(client, { now: '2092-08-01T10:00:00Z', unitIds: [tplId] });
+    assert.equal(r1.queued.length, 0);
+    assert.ok(r1.failed.includes(tplId));
+    const afterMissingSlop = await getUnit(client, tplId);
+    assert.equal(afterMissingSlop?.status, 'approved');
+    assert.match(afterMissingSlop?.autoDispatch?.lastError || '', /Standing slop-detect/);
+
+    // 2. Failing Standing score is still withheld
+    const failSlop = await call('POST', `/units/${tplId}/slop-score`, {
+      version: afterMissingSlop!.version,
+      score: 0.42,
+      band: 'ai-generated',
+      pass: false,
+    });
+    assert.equal(failSlop.status, 200);
+    const r2 = await reconcileAutoDispatch(client, { now: '2092-08-01T10:05:00Z', unitIds: [tplId] });
+    assert.equal(r2.queued.length, 0);
+    assert.ok(r2.failed.includes(tplId));
+
+    // 3. Stale Standing score (textHash mismatch) is withheld
+    const afterFail = await getUnit(client, tplId);
+    const staleSlop = await call('POST', `/units/${tplId}/slop-score`, {
+      version: afterFail!.version,
+      score: 0.05,
+      band: 'human',
+      pass: true,
+      textHash: '0000000000000000000000000000000000000000000000000000000000000000',
+    });
+    assert.equal(staleSlop.status, 200);
+    const r3 = await reconcileAutoDispatch(client, { now: '2092-08-01T10:10:00Z', unitIds: [tplId] });
+    assert.equal(r3.queued.length, 0);
+    assert.ok(r3.failed.includes(tplId));
+
+    // 4. Fresh exact-copy passing Standing score enqueues with basis='governed' (NOT 'alexey')
+    const afterStale = await getUnit(client, tplId);
+    const passSlop = await call('POST', `/units/${tplId}/slop-score`, {
+      version: afterStale!.version,
+      score: 0.04,
+      band: 'human',
+      pass: true,
+      textHash: copyTextHash(afterStale!),
+    });
+    assert.equal(passSlop.status, 200);
+    const r4 = await reconcileAutoDispatch(client, { now: '2092-08-01T10:15:00Z', unitIds: [tplId] });
+    assert.ok(r4.queued.includes(tplId));
+    const queuedTpl = await getUnit(client, tplId);
+    assert.equal(queuedTpl?.status, 'scheduled');
+    const outboxTpl = await getEmailQueueItem(client, queuedTpl!.autoDispatch!.queueId!);
+    assert.ok(outboxTpl);
+    assert.equal(outboxTpl.basis, 'governed');
+    assert.equal(outboxTpl.approval?.basis, 'governed');
+
+    // 5. Imported approval NEVER authorizes automatic dispatch
+    const importedEmail: PromoUnit = {
+      id: 'imported-email-auto',
+      occasionKey: 'card:evt1',
+      channel: 'email',
+      title: 'Imported newsletter',
+      body: 'Imported copy',
+      target: 'attendee@example.test',
+      plannedDate: '2092-08-12',
+      plannedTime: '10:00',
+      status: 'approved',
+      origin: { type: 'template', ref: 'legacy-tpl' },
+      approval: { mode: 'imported', by: 'import', at: '2092-08-01T00:00:00Z' },
+      scheduleMode: 'dataops-auto',
+      versions: [{ n: 1, kind: 'draft', at: '2092-08-01T00:00:00Z', by: 'import', body: 'Imported copy' }],
+      version: 1,
+      createdAt: '2092-08-01T00:00:00Z',
+      updatedAt: '2092-08-01T00:00:00Z',
+      createdBy: 'import',
+      updatedBy: 'import',
+    };
+    await putUnit(client, importedEmail);
+    const r5 = await reconcileAutoDispatch(client, { now: '2092-08-01T10:20:00Z', unitIds: ['imported-email-auto'] });
+    assert.equal(r5.queued.length, 0);
+    assert.ok(r5.failed.includes('imported-email-auto'));
+    const importedAfter = await getUnit(client, 'imported-email-auto');
+    assert.match(importedAfter?.autoDispatch?.lastError || '', /Imported approval/);
+  });
+
+  it('supports distinct dtc-shorts organizational destination for verified short-video receipts without dispatch (event 34)', async () => {
+    const channelsRes = await call('GET', '/channels');
+    assert.equal(channelsRes.status, 200);
+    const ids = channelsRes.body.channels.map((c: { id: string }) => c.id);
+    assert.ok(ids.includes('alexey-shorts'));
+    assert.ok(ids.includes('dtc-shorts'));
+
+    // Rejects dataops-auto and typefully on dtc-shorts
+    const badAuto = await call('POST', '/units', {
+      occasionKey: 'card:evt1',
+      channel: 'dtc-shorts',
+      title: 'DTC Short bad auto',
+      plannedDate: addDays(today, 5),
+      scheduleMode: 'dataops-auto',
+    });
+    assert.equal(badAuto.status, 400);
+    assert.equal(badAuto.body.code, 'unsupported_auto_channel');
+
+    // Accepts verified external/native receipts without video re-upload
+    const created = await call('POST', '/units', {
+      occasionKey: 'card:evt1',
+      channel: 'dtc-shorts',
+      title: 'DTC Podcast Clip #1',
+      plannedDate: addDays(today, 5),
+      scheduleMode: 'external',
+      externalSchedule: {
+        provider: 'youtube-shorts',
+        externalId: 'yt-short-12345',
+        url: 'https://www.youtube.com/shorts/yt-short-12345',
+        publishedAt: '2026-12-10T15:00:00Z',
+      },
+    });
+    assert.equal(created.status, 201);
+    assert.equal(created.body.unit.channel, 'dtc-shorts');
+    assert.equal(created.body.unit.scheduleMode, 'external');
+
+    // Records TikTok, Instagram Reels, and YouTube Shorts receipts directly on dtc-shorts
+    const yt = await call('POST', `/units/${created.body.unit.id}/published`, {
+      version: created.body.unit.version,
+      platform: 'youtube',
+      url: 'https://www.youtube.com/shorts/yt-short-12345',
+    });
+    assert.equal(yt.status, 200);
+    const tt = await call('POST', `/units/${created.body.unit.id}/published`, {
+      version: yt.body.unit.version,
+      platform: 'tiktok',
+      url: 'https://www.tiktok.com/@datatalksclub/video/987654',
+    });
+    assert.equal(tt.status, 200);
+    const ig = await call('POST', `/units/${created.body.unit.id}/published`, {
+      version: tt.body.unit.version,
+      platform: 'instagram',
+      url: 'https://www.instagram.com/reel/abc123/',
+    });
+    assert.equal(ig.status, 200);
+    assert.equal(ig.body.unit.status, 'published');
+    assert.equal(ig.body.unit.publishedUrls.youtube, 'https://www.youtube.com/shorts/yt-short-12345');
+    assert.equal(ig.body.unit.publishedUrls.tiktok, 'https://www.tiktok.com/@datatalksclub/video/987654');
+    assert.equal(ig.body.unit.publishedUrls.instagram, 'https://www.instagram.com/reel/abc123/');
+  });
+
+  it('enforces bounded per-tick detail budget, durable repair cursor, and missing-draft cooldown across a large queue (event 35)', async (t) => {
+    process.env.TYPEFULLY_API_KEY = 'mock-key';
+    t.after(() => { delete process.env.TYPEFULLY_API_KEY; });
+
+    // Seed 30 unseen linked units + 6 already-missing units within cooldown on set 182343
+    for (let i = 1; i <= 30; i += 1) {
+      const draftId = `900${String(i).padStart(3, '0')}`;
+      await putUnit(client, {
+        id: `bulk-unit-${i}`,
+        occasionKey: 'card:evt1',
+        channel: 'dtc-social',
+        platforms: ['linkedin', 'x'],
+        title: `Bulk post ${i}`,
+        body: `Bulk body ${i}`,
+        plannedDate: '2092-09-01',
+        plannedTime: '10:00',
+        status: 'scheduled',
+        origin: { type: 'custom' },
+        scheduleMode: 'typefully',
+        typefully: {
+          socialSetId: '182343',
+          draftId,
+          managedDraftId: draftId,
+          syncedAt: '2092-08-01T00:00:00Z',
+          remoteStatus: 'scheduled',
+        },
+        versions: [{ n: 1, kind: 'draft', at: '2092-08-01T00:00:00Z', by: 'alexey', body: `Bulk body ${i}` }],
+        version: 1,
+        createdAt: '2092-08-01T00:00:00Z',
+        updatedAt: '2092-08-01T00:00:00Z',
+        createdBy: 'alexey',
+        updatedBy: 'alexey',
+      });
+    }
+    for (let i = 1; i <= 6; i += 1) {
+      const draftId = `800${String(i).padStart(3, '0')}`;
+      await putUnit(client, {
+        id: `missing-cooldown-${i}`,
+        occasionKey: 'card:evt1',
+        channel: 'dtc-social',
+        platforms: ['linkedin'],
+        title: `Missing post ${i}`,
+        body: `Missing body ${i}`,
+        plannedDate: '2092-09-01',
+        status: 'scheduled',
+        origin: { type: 'custom' },
+        scheduleMode: 'typefully',
+        typefully: {
+          socialSetId: '182343',
+          draftId,
+          managedDraftId: draftId,
+          syncedAt: '2092-08-10T09:50:00Z',
+          missingCheckedAt: '2092-08-10T09:50:00Z',
+          remoteStatus: 'missing',
+          syncState: 'missing',
+        },
+        versions: [{ n: 1, kind: 'draft', at: '2092-08-01T00:00:00Z', by: 'alexey', body: `Missing body ${i}` }],
+        version: 1,
+        createdAt: '2092-08-01T00:00:00Z',
+        updatedAt: '2092-08-01T00:00:00Z',
+        createdBy: 'alexey',
+        updatedBy: 'alexey',
+      });
+    }
+
+    const fetchedIds: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      const detailMatch = url.match(/social-sets\/182343\/drafts\/(\d+)(?:\?|$)/);
+      if (detailMatch) {
+        const id = detailMatch[1];
+        fetchedIds.push(id);
+        if (id.startsWith('800')) return new Response('Not found', { status: 404 });
+        if (id === '900028') {
+          return Response.json(makeDraft(900028, { linkedin: ['Bulk body 28'], x: ['Bulk body 28'] }, {
+            status: 'published',
+            published_at: '2092-08-10T09:00:00Z',
+            linkedin_published_url: 'https://linkedin.com/posts/900028',
+          }));
+        }
+        return Response.json(makeDraft(Number(id), { linkedin: [`Bulk body ${Number(id) - 900000}`], x: [`Bulk body ${Number(id) - 900000}`] }));
+      }
+      return Response.json({ results: [], count: 0, next: null });
+    });
+
+    // Tick 1: maxDetailFetches = 10 -> fetches at most 10, skips all 6 missing drafts in cooldown, persists repair cursor
+    const tick1 = await runTypefullyReconcile(client, {
+      socialSetIds: ['182343'],
+      now: '2092-08-10T10:00:00Z',
+      maxDetailFetches: 10,
+      missingCooldownMs: 6 * 3600_000,
+    });
+    assert.ok(fetchedIds.length <= 10, `expected <= 10 fetches, got ${fetchedIds.length}`);
+    assert.equal(fetchedIds.some((id) => id.startsWith('800')), false, 'missing drafts in cooldown must be skipped');
+    const state1 = tick1.sets.find((s) => s.socialSetId === '182343');
+    assert.ok(state1?.repairCursorDraftId, 'repairCursorDraftId should be persisted when work is deferred');
+    assert.ok((state1?.lastCounts?.deferred || 0) > 0);
+
+    // Run ticks 1..6 to walk the ring cursor and discover the published receipt on bulk-unit-28 (draft 900028)
+    let discoveredPublished = tick1.published.includes('bulk-unit-28');
+    for (let step = 2; step <= 6 && !discoveredPublished; step += 1) {
+      const beforeCount = fetchedIds.length;
+      const tick = await runTypefullyReconcile(client, {
+        socialSetIds: ['182343'],
+        now: `2092-08-10T10:${String(step * 10).padStart(2, '0')}:00Z`,
+        maxDetailFetches: 10,
+        missingCooldownMs: 6 * 3600_000,
+      });
+      assert.ok(fetchedIds.length - beforeCount <= 10);
+      if (tick.published.includes('bulk-unit-28')) discoveredPublished = true;
+    }
+    assert.equal(discoveredPublished, true, 'repair cursor must eventually discover linked published receipt');
+
+    // After cooldown expires (7 hours later), missing drafts become eligible again
+    const beforeCooldownEnd = fetchedIds.length;
+    await runTypefullyReconcile(client, {
+      socialSetIds: ['182343'],
+      now: '2092-08-10T17:00:00Z',
+      maxDetailFetches: 10,
+      missingCooldownMs: 6 * 3600_000,
+    });
+    const newlyFetched = fetchedIds.slice(beforeCooldownEnd);
+    assert.ok(newlyFetched.some((id) => id.startsWith('800')), 'missing drafts should be re-checked after cooldown');
+  });
+
+  it('surfaces partial Typefully delivery with all published receipts and blocks reposting already-published platforms (event 45)', async (t) => {
+    process.env.TYPEFULLY_API_KEY = 'mock-key';
+    t.after(() => { delete process.env.TYPEFULLY_API_KEY; });
+
+    const partialUnit: PromoUnit = {
+      id: 'partial-8b7f8c7f',
+      occasionKey: 'card:evt1',
+      channel: 'alexey-social',
+      platforms: ['linkedin', 'x', 'threads', 'substack'],
+      title: 'Partial delivery post',
+      body: 'Shared copy across four platforms',
+      plannedDate: '2092-09-10',
+      plannedTime: '11:00',
+      status: 'scheduled',
+      origin: { type: 'custom' },
+      scheduleMode: 'typefully',
+      typefully: {
+        socialSetId: '188312',
+        draftId: '11978069',
+        managedDraftId: '11978069',
+        syncedAt: '2092-09-10T08:00:00Z',
+        remoteStatus: 'scheduled',
+      },
+      versions: [{ n: 1, kind: 'draft', at: '2092-09-10T08:00:00Z', by: 'alexey', body: 'Shared copy across four platforms' }],
+      version: 1,
+      createdAt: '2092-09-10T08:00:00Z',
+      updatedAt: '2092-09-10T08:00:00Z',
+      createdBy: 'alexey',
+      updatedBy: 'alexey',
+    };
+    await putUnit(client, partialUnit);
+
+    const partialDraft = makeDraft(11978069, {
+      linkedin: ['Shared copy across four platforms'],
+      x: ['Shared copy across four platforms'],
+      threads: ['Shared copy across four platforms'],
+      substack: ['Shared copy across four platforms'],
+    }, {
+      status: 'error',
+      publish_state: 'finished',
+      linkedin_published_url: 'https://linkedin.com/posts/11978069',
+      x_published_url: 'https://x.com/alexey/status/11978069',
+      substack_published_url: 'https://substack.com/note/11978069',
+      threads_published_url: null,
+      updated_at: '2092-09-10T09:05:00Z',
+    });
+
+    t.mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url.includes('/social-sets/188312/drafts/11978069')) {
+        return Response.json(partialDraft);
+      }
+      return Response.json({ results: [], count: 0, next: null });
+    });
+
+    const res = await runTypefullyReconcile(client, {
+      socialSetIds: ['188312'],
+      now: '2092-09-10T09:10:00Z',
+      force: true,
+    });
+    assert.ok(res.updated.includes('partial-8b7f8c7f'));
+
+    const saved = await getUnit(client, 'partial-8b7f8c7f');
+    assert.ok(saved);
+    assert.equal(saved.typefully?.remoteStatus, 'error');
+    assert.equal(saved.typefully?.syncState, 'partial');
+    assert.equal(saved.typefully?.partialDelivery, true);
+    assert.equal(saved.typefully?.publishState, 'finished');
+    assert.deepEqual(saved.typefully?.failedPlatforms, ['threads']);
+    assert.equal(saved.typefully?.publishedUrls?.linkedin, 'https://linkedin.com/posts/11978069');
+    assert.equal(saved.typefully?.publishedUrls?.x, 'https://x.com/alexey/status/11978069');
+    assert.equal(saved.typefully?.publishedUrls?.substack, 'https://substack.com/note/11978069');
+
+    // Surfaces in /typefully/status
+    const statusRes = await call('GET', '/typefully/status');
+    assert.equal(statusRes.status, 200);
+    assert.ok(statusRes.body.conflictUnits.some((u: PromoUnit) => u.id === 'partial-8b7f8c7f'));
+
+    // Refuses keep-dataops / outbound push that would repost already-published platforms
+    const retryRes = await call(
+      'POST',
+      '/units/partial-8b7f8c7f/typefully/resolve',
+      { version: saved.version, resolution: 'keep-dataops' },
+      undefined,
+      openTypefully,
+    );
+    assert.equal(retryRes.status, 409);
+    assert.equal(retryRes.body.code, 'typefully_partial_delivery');
+    assert.match(retryRes.body.error, /threads/);
   });
 });

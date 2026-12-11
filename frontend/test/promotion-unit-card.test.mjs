@@ -274,4 +274,28 @@ test("detail pane renders schedule authority evidence, attach-to-occasion, and c
   assert.match(missingBox.textContent, /Typefully draft not found\. Not assumed cancelled\./);
   missingBox.querySelector('[data-act="resolve-unlink"]').click();
   assert.deepEqual(missing.calls.filter((c) => c[0] === "resolveTypefully").map((c) => c[2]), ["unlink"]);
+
+  const partial = detail(unit({
+    scheduleMode: "typefully",
+    typefully: {
+      syncState: "partial",
+      remoteStatus: "error",
+      partialDelivery: true,
+      failedPlatforms: ["threads"],
+      publishedUrls: {
+        linkedin: "https://linkedin.com/posts/11978069",
+        x: "https://x.com/alexey/status/11978069",
+        substack: "https://substack.com/note/11978069",
+      },
+    },
+  }));
+  const partialBox = partial.body.querySelector("[data-promo-typefully-partial]");
+  assert.ok(partialBox);
+  assert.match(partialBox.textContent, /threads unresolved/);
+  const receiptLinks = partialBox.querySelectorAll("a").map((a) => a.href);
+  assert.deepEqual(receiptLinks, [
+    "https://linkedin.com/posts/11978069",
+    "https://x.com/alexey/status/11978069",
+    "https://substack.com/note/11978069",
+  ]);
 });

@@ -100,13 +100,14 @@ const CHANNEL_MARKS = {
   "dtc-newsletter": ["@"], "maven-broadcast": ["@"], "aishl-newsletter": ["@"], email: ["@"],
   "alexey-substack": ["S"], "youtube-community": ["YT"],
   "alexey-shorts": ["▶"],
+  "dtc-shorts": ["▶"],
 };
 const CHANNEL_LABELS = {
   "alexey-social": "Alexey X + LinkedIn", "dtc-social": "DTC X + LinkedIn", "alexey-x": "Alexey X",
   "dtc-x": "DTC X", "alexey-linkedin": "Alexey LinkedIn", "dtc-linkedin": "DTC LinkedIn",
   "alexey-substack": "Substack",
   "dtc-newsletter": "Newsletter", "maven-broadcast": "Maven broadcast", "aishl-newsletter": "AISHL newsletter",
-  email: "Email", "dtc-slack": "Slack", "youtube-community": "YouTube", telegram: "Telegram", "alexey-shorts": "Short video", other: "Other",
+  email: "Email", "dtc-slack": "Slack", "youtube-community": "YouTube", telegram: "Telegram", "alexey-shorts": "Short video", "dtc-shorts": "DTC short video", other: "Other",
 };
 export const channelMarks = (channel) => CHANNEL_MARKS[channel] || ["•"];
 export const channelLabel = (channel) => CHANNEL_LABELS[channel] || channel || "Other";

@@ -538,6 +538,16 @@ async function saveOutbound(
         await putUnit(client, next, lease, log?.(next));
         return next;
       }
+      const alreadyPublished = extractPublishedUrls(record) || current.typefully?.publishedUrls;
+      const publishedPlatforms = Object.keys(alreadyPublished || {});
+      if (publishedPlatforms.length > 0) {
+        const unresolved = unitPlatforms(next).filter((p) => !alreadyPublished?.[p]);
+        throw new PromotionError(
+          409,
+          'typefully_partial_delivery',
+          `Already published on ${publishedPlatforms.join(', ')}; refusing to repost or overwrite draft.${unresolved.length ? ` Retry only unresolved platforms (${unresolved.join(', ')}) explicitly.` : ''}`,
+        );
+      }
       const send = sendCopy && Boolean(next.body);
       if (send) {
         const merge = mergeDraft(current, next, record, true);
@@ -816,7 +826,9 @@ async function route(
       .sort()
       .at(-1) || null;
     const hasFailures = syncStates.some((s) => s.consecutiveFailures > 0 || Boolean(s.lastError));
-    const conflictCount = records.units.filter((u) => u.typefully?.syncState === 'conflict').length;
+    const conflictCount = records.units.filter(
+      (u) => u.typefully?.syncState === 'conflict' || u.typefully?.syncState === 'partial',
+    ).length;
     const unassignedCount = records.units.filter((u) => Boolean(u.needsOccasion) || u.occasionKey === UNASSIGNED_TYPEFULLY_OCCASION).length;
     return json(200, {
       ...plan,
@@ -827,7 +839,11 @@ async function route(
   if (rest === '/typefully/status' && method === 'GET') {
     const [records, syncStates] = await Promise.all([loadPromotion(client), getTypefullySyncStates(client)]);
     const conflictUnits = records.units.filter(
-      (u) => u.typefully?.syncState === 'conflict' || u.typefully?.syncState === 'missing' || u.typefully?.syncState === 'error',
+      (u) =>
+        u.typefully?.syncState === 'conflict' ||
+        u.typefully?.syncState === 'missing' ||
+        u.typefully?.syncState === 'error' ||
+        u.typefully?.syncState === 'partial',
     );
     const unassignedUnits = records.units.filter(
       (u) => Boolean(u.needsOccasion) || u.occasionKey === UNASSIGNED_TYPEFULLY_OCCASION,
@@ -1355,6 +1371,16 @@ async function route(
         // keep-dataops: push DataOps copy & schedule to Typefully
         if (record.status === 'published') {
           throw new PromotionError(409, 'typefully_already_published', 'Typefully draft is already published and cannot be overwritten; choose take-typefully');
+        }
+        const alreadyPublished = extractPublishedUrls(record) || unit.typefully?.publishedUrls;
+        const publishedPlatforms = Object.keys(alreadyPublished || {});
+        if (publishedPlatforms.length > 0) {
+          const unresolved = unitPlatforms(unit).filter((p) => !alreadyPublished?.[p]);
+          throw new PromotionError(
+            409,
+            'typefully_partial_delivery',
+            `Typefully draft already published on ${publishedPlatforms.join(', ')}; refusing to repost.${unresolved.length ? ` Retry only unresolved platforms (${unresolved.join(', ')}) explicitly.` : ''}`,
+          );
         }
         return withUnitSyncLease(client, unit, async (lease) => {
           const at = (unit.status === 'approved' || unit.status === 'scheduled') && !unit.blockedBy
