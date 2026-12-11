@@ -53,6 +53,7 @@ import type { LambdaEvent, LambdaResponse } from '../types';
 import {
   PROMO_CHANNELS,
   PromotionError,
+  SCHEDULE_MODES,
   UNASSIGNED_TYPEFULLY_OCCASION,
   addComment,
   addCorrection,
@@ -1004,11 +1005,16 @@ async function route(
     const from = query.from ? requireDate(query.from, 'from') : '';
     const to = query.to ? requireDate(query.to, 'to') : '';
     const approval = query.approval ? approvalMarkInput(query.approval) : '';
+    const scheduleMode = query.scheduleMode;
+    if (scheduleMode && !SCHEDULE_MODES.some((mode) => mode === scheduleMode)) {
+      throw new PromotionError(400, 'invalid_query', `scheduleMode must be one of: ${SCHEDULE_MODES.join(', ')}`);
+    }
     const units = (await loadPromotion(client)).units
       .filter((unit) => !query.occasion || unitOccasions(unit).includes(query.occasion))
       .filter((unit) => !query.status || unit.status === query.status)
       .filter((unit) => !query.channel || unit.channel === query.channel)
       .filter((unit) => !approval || unit.approvalMark === approval)
+      .filter((unit) => !scheduleMode || effectiveScheduleMode(unit) === scheduleMode)
       .filter((unit) => (!from || unit.plannedDate >= from) && (!to || unit.plannedDate <= to))
       .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.id.localeCompare(b.id));
     return json(200, { units });

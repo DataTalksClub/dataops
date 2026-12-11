@@ -101,6 +101,43 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     };
   }
 
+  it('filters units by effective schedule mode alongside the date and channel', async () => {
+    const plannedDate = addDays(today, 30);
+    const fixtures = [
+      { title: 'Legacy Typefully', channel: 'dtc-social' },
+      { title: 'Legacy manual', channel: 'dtc-slack' },
+      { title: 'Legacy external', channel: 'maven-broadcast', externalSchedule: { provider: 'maven', externalId: 'legacy-broadcast' } },
+      { title: 'Explicit Typefully', channel: 'alexey-social', scheduleMode: 'typefully' },
+      { title: 'Explicit manual', channel: 'dtc-social', scheduleMode: 'manual' },
+      { title: 'Explicit external', channel: 'dtc-slack', scheduleMode: 'external' },
+      { title: 'Explicit automatic', channel: 'email', scheduleMode: 'dataops-auto' },
+    ];
+    for (const fixture of fixtures) {
+      const created = await call('POST', '/units', { occasionKey: 'card:evt1', plannedDate, ...fixture });
+      assert.equal(created.status, 201, fixture.title);
+    }
+
+    const dateRange = { from: plannedDate, to: plannedDate };
+    const expected = {
+      typefully: ['Explicit Typefully', 'Legacy Typefully'],
+      manual: ['Explicit manual', 'Legacy manual'],
+      external: ['Explicit external', 'Legacy external'],
+      'dataops-auto': ['Explicit automatic'],
+    };
+    for (const [scheduleMode, titles] of Object.entries(expected)) {
+      const result = await call('GET', '/units', undefined, undefined, null, { ...dateRange, scheduleMode });
+      assert.equal(result.status, 200);
+      assert.deepEqual(result.body.units.map((unit: PromoUnit) => unit.title).sort(), titles);
+    }
+    const combined = await call('GET', '/units', undefined, undefined, null, { ...dateRange, scheduleMode: 'manual', channel: 'dtc-social' });
+    assert.equal(combined.status, 200);
+    assert.deepEqual(combined.body.units.map((unit: PromoUnit) => unit.title), ['Explicit manual']);
+
+    const invalid = await call('GET', '/units', undefined, undefined, null, { ...dateRange, scheduleMode: 'unknown' });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.code, 'invalid_query');
+  });
+
   it('validates all 4 scheduleMode values and rejects dataops-auto on unsupported channels', async () => {
     // 1. typefully rejected on non-Typefully channel
     const badTypefully = await call('POST', '/units', {
