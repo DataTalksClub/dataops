@@ -22,6 +22,8 @@ export interface EventOperation {
   key: string;
   fingerprint: string;
   transition: EventOperationTransition;
+  /** True when a reschedule operation only activates guest notifications on a proposed quiet hold at the exact same instant. */
+  quietHoldActivation?: boolean;
   /** `withdrawn`: never applied; an audited withdrawal restored the previous approved generation. */
   state: 'pending' | 'complete' | 'outcome-unknown' | 'withdrawn';
   result?: { googleEventIds: Record<string, string> };
@@ -131,6 +133,43 @@ export function isSameApprovedSlot(
     && JSON.stringify(emails(current.guestEmails)) === JSON.stringify(emails(guestEmails));
 }
 
+/** A proposed quiet hold (guests suppressed) receiving its first guest invitation at the exact same instant. */
+export function isQuietHoldActivation(
+  current: EventRecord,
+  interval: { startIso: string; endIso: string; durationMinutes: number; timeZone: string },
+  policy: EventPolicy,
+  guestEmails: string[],
+): boolean {
+  return current.status === 'proposed'
+    && !current.policy.guests.proposal
+    && policy.guests.proposal
+    && guestEmails.length > 0
+    && current.startIso === interval.startIso && current.endIso === interval.endIso
+    && current.durationMinutes === interval.durationMinutes
+    && current.timeZone === interval.timeZone && current.timeZone === policy.timeZone;
+}
+
+/**
+ * True when an operation represents a real schedule change that needs a reschedule checklist Task.
+ * Initial guest activation of a proposed quiet hold at the exact same instant is not a reschedule,
+ * including historical operations recorded before `quietHoldActivation` existed.
+ */
+export function operationRequiresRescheduleChecklist(event: EventRecord, op: EventOperation): boolean {
+  if (op.transition !== 'reschedule') return false;
+  if (op.quietHoldActivation) return false;
+  const index = event.operations.findIndex((o) => o.key === op.key);
+  if (index <= 0) return true;
+  const prior = event.operations.slice(0, index).filter((o) => o.transition !== 'update').at(-1);
+  if (!prior) return true;
+  const wasQuietProposal = (prior.transition === 'propose' || prior.transition === 'reschedule')
+    && prior.desired.attendees.length === 0
+    && prior.desired.sendUpdates === 'none';
+  if (!wasQuietProposal) return true;
+  const sameInstant = op.desired.endIso === prior.desired.endIso && op.desired.timeZone === prior.desired.timeZone;
+  const activatesGuests = op.desired.attendees.length > 0;
+  return !(sameInstant && activatesGuests);
+}
+
 /** Pure transition planner. The persistence layer commits its result with a CAS transaction. */
 export function planEventTransition(id: string, cardId: string, current: EventRecord | null, command: EventCommand): EventRecord {
   if (!EVENT_OPERATION_TRANSITIONS.includes(command.transition)) throw new Error('Unknown event transition');
@@ -155,6 +194,7 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
   if (!isProposal && (command.date !== undefined || command.time !== undefined || command.window !== undefined || command.proposal !== undefined)) throw new Error('Only propose or reschedule can change event time or policy');
   if (transition !== 'update' && command.metadata !== undefined) throw new Error('Only update can reconcile event metadata');
   let next = structuredClone(current) as EventRecord;
+  let quietHoldActivation = false;
   if (isProposal) {
     if (!command.proposal) throw new Error('The Card Template must supply event policy and render inputs');
     const proposal = command.proposal;
@@ -169,6 +209,7 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
     // Rescheduling an approved event onto its own slot, guests unchanged, moves nothing:
     // no new generation, no return to proposed, no invitation write and no checklist.
     if (transition === 'reschedule' && isSameApprovedSlot(current!, interval, policy, guestEmails)) return structuredClone(current!);
+    quietHoldActivation = transition === 'reschedule' && isQuietHoldActivation(current!, interval, policy, guestEmails);
     const generation = (current?.generation ?? 0) + 1;
     const freshIdentity = !current || current.status === 'released';
     next = {
@@ -238,6 +279,7 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
     : null;
   next.operations.push({
     key: command.operationKey, fingerprint: hash, transition, state: 'pending',
+    ...(quietHoldActivation ? { quietHoldActivation: true } : {}),
     desired: {
       ...(canonical ? {
         summary: canonical.summary, description: canonical.description, location: canonical.location, attendees: canonical.attendees,

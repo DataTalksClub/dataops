@@ -1,10 +1,10 @@
 import { decodeMimeBody } from './helpers/raw-mime';
 import { withOwnerAvailability } from './helpers/owner-availability';
-import { rescheduleEvent, approveEvent } from '../src/events/service';
-import { configureTaskChecklistStore } from '../src/taskChecklist';
+import { rescheduleEvent, approveEvent, retryEventOperation } from '../src/events/service';
+import { configureTaskChecklistStore, eventRescheduleTaskId } from '../src/taskChecklist';
 import { createTaskChecklistFixture } from './helpers/task-checklist-fixture';
 import { guestPortalSlots, recordGuestPortalTimeChoice, processGuestChoice } from '../src/events/guestIntakePortal';
-import { before, after, test } from 'node:test';
+import { before, after, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PutCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
@@ -598,5 +598,136 @@ test('GET /api/calendar-items/next-free-day honors all-day summit blockers and r
     assert.equal(body.durationMinutes, 60);
   } finally {
     ownerEvents = [];
+  }
+});
+
+test('initial guest notification on an unchanged quiet hold creates no reschedule checklist on initial execution, replay, deferred retry, or historical replay; real move still does', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2030-11-26T09:00:00.000Z') });
+  try {
+    // 1. Create a quiet hold (--skip-email)
+    const created = await card('podcast', { skipEmail: true, anchorDate: '2030-12-09' });
+    const jobId = created.card.guestIntake.jobId as string;
+    const cardId = created.card.id as string;
+    await processGuestIntake(db, jobId);
+    const quietJob = (await getGuestIntakeJob(db, jobId))!;
+    assert.equal(quietJob.status, 'skipped');
+    const quietEvent = (await getEventRecord(db, quietJob.holdId!))!;
+    assert.equal(quietEvent.status, 'proposed');
+    assert.equal(quietEvent.policy.guests.proposal, false);
+    const quietEventId = quietEvent.googleEventIds[HOLD_ORGANIZER];
+    assert.ok(quietEventId);
+    const opKey = `guest-intake-notify-${jobId.slice(0, 32)}`;
+
+    // 2. Activate guest notification at the exact same instant (initial execution + replay)
+    mock.timers.tick(60 * 60 * 1000);
+    const beforeMails = mails;
+    const beforeCalls = google.calls.length;
+    const sendRes = await invoke('POST', `/api/cards/${cardId}/guest-intake/send`, {});
+    assert.equal(sendRes.statusCode, 202, sendRes.body);
+    await processGuestIntake(db, jobId);
+    assert.equal(mails, beforeMails + 1, 'first-contact email sent once');
+    const notifiedEvent = (await getEventRecord(db, quietEvent.id))!;
+    assert.equal(notifiedEvent.status, 'proposed');
+    assert.equal(notifiedEvent.policy.guests.proposal, true);
+    assert.equal(notifiedEvent.startIso, quietEvent.startIso);
+    assert.equal(notifiedEvent.endIso, quietEvent.endIso);
+    assert.equal(notifiedEvent.identityGeneration, quietEvent.identityGeneration);
+    assert.equal(notifiedEvent.googleEventIds[HOLD_ORGANIZER], quietEventId);
+    assert.ok(
+      google.calls.slice(beforeCalls).some((c) => c.method === 'PATCH' && c.url.includes(quietEventId) && new URL(c.url).searchParams.get('sendUpdates') === 'all'),
+      'Calendar notification sent with sendUpdates=all',
+    );
+    assert.equal(await getTaskConsistent(db, eventRescheduleTaskId(`${quietEvent.id}:${opKey}`)), null, 'no reschedule checklist on initial activation');
+    assert.ok(!(await listTasksByCardConsistent(db, cardId)).some((t) => (t.description || '').toLowerCase().includes('reschedule')));
+
+    // Replay with the same operationKey must remain idempotent and create no reschedule checklist
+    const replay = await rescheduleEvent(db, cardId, {
+      date: notifiedEvent.date,
+      time: notifiedEvent.time,
+      guestEmails: [quietJob.guestEmail!],
+      operationKey: opKey,
+      actor: 'synthetic-actor',
+    });
+    assert.equal(replay.rescheduleTaskId, undefined);
+    assert.equal(await getTaskConsistent(db, eventRescheduleTaskId(`${quietEvent.id}:${opKey}`)), null);
+    assert.equal(mails, beforeMails + 1);
+
+    // 3. Deferred activation + virtual-time retry on another quiet hold
+    const deferredCreated = await card('podcast', { skipEmail: true, anchorDate: '2030-12-10' });
+    const dJobId = deferredCreated.card.guestIntake.jobId as string;
+    const dCardId = deferredCreated.card.id as string;
+    await processGuestIntake(db, dJobId);
+    const dQuietJob = (await getGuestIntakeJob(db, dJobId))!;
+    const dQuietEvent = (await getEventRecord(db, dQuietJob.holdId!))!;
+    const dOpKey = `guest-intake-notify-${dJobId.slice(0, 32)}`;
+
+    const mailsBeforeDeferred = mails;
+    setCalendarHoldGoogleDepsForTests({
+      credential: 'synthetic',
+      connectionId: 'synthetic-google',
+      fetchImpl: (async (url: RequestInfo | URL, init?: RequestInit) => {
+        if ((init?.method || 'GET').toUpperCase() === 'PATCH' && String(url).includes('/calendar/v3/')) {
+          return new Response(JSON.stringify({ error: { message: 'synthetic transient outage' } }), { status: 503 });
+        }
+        return google.fetchImpl(url, init);
+      }) as typeof fetch,
+    });
+    try {
+      const deferredSend = await invoke('POST', `/api/cards/${dCardId}/guest-intake/send`, {});
+      assert.equal(deferredSend.statusCode, 202, deferredSend.body);
+      await assert.rejects(processGuestIntake(db, dJobId), /Calendar invitation is pending/);
+    } finally {
+      setCalendarHoldGoogleDepsForTests({ credential: 'synthetic', connectionId: 'synthetic-google', fetchImpl: google.fetchImpl });
+    }
+    assert.equal(mails, mailsBeforeDeferred, 'no email sent while calendar activation is deferred');
+    assert.equal(await getTaskConsistent(db, eventRescheduleTaskId(`${dQuietEvent.id}:${dOpKey}`)), null, 'no reschedule checklist while deferred');
+
+    // Advance virtual time and retry
+    mock.timers.tick(5 * 60 * 1000);
+    const retryRes = await invoke('POST', `/api/cards/${dCardId}/guest-intake/retry`, {});
+    assert.equal(retryRes.statusCode, 202, retryRes.body);
+    await processGuestIntake(db, dJobId);
+    assert.equal(mails, mailsBeforeDeferred + 1, 'email sent on recovered retry');
+    assert.equal(await getTaskConsistent(db, eventRescheduleTaskId(`${dQuietEvent.id}:${dOpKey}`)), null, 'no reschedule checklist on deferred retry');
+
+    // Explicit retryEventOperation on the same operation (simulating historical record without quietHoldActivation flag)
+    const dAfter = (await getEventRecord(db, dQuietEvent.id))!;
+    const strippedOps = dAfter.operations.map((o) => {
+      const copy = { ...o };
+      delete copy.quietHoldActivation;
+      return copy;
+    });
+    await db.send(new UpdateCommand({
+      TableName: TABLE_ARTIFACTS,
+      Key: { PK: `CALEVENT#${dQuietEvent.id}`, SK: 'STATE' },
+      UpdateExpression: 'SET operations = :ops',
+      ExpressionAttributeValues: { ':ops': strippedOps },
+    }));
+    const historicalRetry = await retryEventOperation(db, dCardId, { operationKey: dOpKey, actor: 'synthetic-actor' });
+    assert.equal(historicalRetry.rescheduleTaskId, undefined);
+    assert.equal(await getTaskConsistent(db, eventRescheduleTaskId(`${dQuietEvent.id}:${dOpKey}`)), null, 'no reschedule checklist on historical operation retry');
+
+    // 4. Real date/time move still creates exactly-once reschedule checklist
+    const realMoveKey = 'real-move-after-activation';
+    const moved = await rescheduleEvent(db, dCardId, {
+      date: '2030-12-16',
+      time: '17:00',
+      guestEmails: [dQuietJob.guestEmail!],
+      operationKey: realMoveKey,
+      actor: 'synthetic-actor',
+    });
+    assert.ok(moved.rescheduleTaskId, 'real move creates reschedule checklist');
+    const moveTask = await getTaskConsistent(db, eventRescheduleTaskId(`${dQuietEvent.id}:${realMoveKey}`));
+    assert.ok(moveTask);
+    const movedReplay = await rescheduleEvent(db, dCardId, {
+      date: '2030-12-16',
+      time: '17:00',
+      guestEmails: [dQuietJob.guestEmail!],
+      operationKey: realMoveKey,
+      actor: 'synthetic-actor',
+    });
+    assert.equal(movedReplay.rescheduleTaskId, moved.rescheduleTaskId);
+  } finally {
+    mock.timers.reset();
   }
 });

@@ -1,7 +1,7 @@
 import { installOwnerAvailabilityFixture, withOwnerAvailability } from './helpers/owner-availability';
 installOwnerAvailabilityFixture();
 import { rescheduleEvent } from '../src/events/service';
-import { configureTaskChecklistStore } from '../src/taskChecklist';
+import { configureTaskChecklistStore, eventRescheduleTaskId } from '../src/taskChecklist';
 import { createTaskChecklistFixture } from './helpers/task-checklist-fixture';
 import { before, after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -143,6 +143,10 @@ test('send-calendar route is idempotent, dry-run safe, and leaves the event, for
   assert.deepEqual(after.googleEventIds, event.googleEventIds);
   assert.equal(after.startIso, event.startIso);
   assert.equal(after.renderValues.documentUrl, event.renderValues.documentUrl);
+  const calendarOp = after.operations.at(-1)!;
+  assert.equal(calendarOp.quietHoldActivation, true);
+  assert.equal(await getTaskConsistent(db, eventRescheduleTaskId(`${event.id}:${calendarOp.key}`)), null);
+  assert.ok(!(await listTasksByCardConsistent(db, cardId)).some((t) => (t.description || '').toLowerCase().includes('reschedule')));
   const again = await invoke('POST', `/api/cards/${cardId}/guest-intake/send-calendar`, {});
   assert.equal(again.statusCode, 200, again.body);
   assert.equal(JSON.parse(again.body).alreadyNotified, true); assert.equal(JSON.parse(again.body).sent, false);
@@ -176,4 +180,5 @@ test('a Google failure surfaces as a visible error and is not recorded as sent',
   const retried = await invoke('POST', `/api/cards/${cardId}/guest-intake/send-calendar`, {});
   assert.equal(retried.statusCode, 200, retried.body);
   assert.ok((await getGuestIntakeJob(db, job.id))!.calendarOnly?.sentAt);
+  assert.ok(!(await listTasksByCardConsistent(db, cardId)).some((t) => (t.description || '').toLowerCase().includes('reschedule')));
 });

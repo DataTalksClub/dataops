@@ -52,6 +52,7 @@ import type { Card } from '../types';
 import { parseEventPolicy, type EventPolicy } from './policy';
 import {
   EventConflictError,
+  operationRequiresRescheduleChecklist,
   planEventTransition,
   type EventCommand,
   type EventHistoryEntry,
@@ -491,7 +492,7 @@ export async function reconcileEventOperation(
           dataopsStatus: current.status,
         },
       },
-      resetAttendeeResponses: op.transition === 'reschedule',
+      resetAttendeeResponses: op.transition === 'reschedule' && !op.quietHoldActivation,
     };
     try {
       sync = await writeGuestInvite(invite, previousInviteIds, { ...deps, sendUpdates: op.desired.sendUpdates },
@@ -750,7 +751,7 @@ async function runTransition(
     const existingOp = current.operations.find((o) => o.key === operationKey);
     if (existingOp) {
       const reconciled = await reconcileEventOperation(client, current.id, operationKey, deps, actor);
-      const task = existingOp.transition === 'reschedule'
+      const task = operationRequiresRescheduleChecklist(current, existingOp)
         ? await ensureEventRescheduleTask(client, {
           sourceKey: `${current.id}:${operationKey}`,
           title: existingOp.desired.summary,
@@ -1011,7 +1012,9 @@ async function runTransition(
   }
   const freshEpisode = episode ? await getPodcastEpisode(client, episode.id) : null;
   const relatedWrites = buildEpisodeTransactionWrite(freshEpisode, planned, now);
-  const checklist = transition === 'reschedule'
+  const plannedOp = planned.operations.at(-1)!;
+  const needsRescheduleChecklist = operationRequiresRescheduleChecklist(planned, plannedOp);
+  const checklist = needsRescheduleChecklist
     ? await loadTaskChecklistDefinition(EVENT_RESCHEDULE_CHECKLIST_ID)
     : undefined;
 
@@ -1028,7 +1031,7 @@ async function runTransition(
     );
   }
 
-  const rescheduleTask = transition === 'reschedule'
+  const rescheduleTask = needsRescheduleChecklist
     ? await ensureEventRescheduleTask(client, {
       sourceKey: `${planned.id}:${operationKey}`,
       title: String(planned.renderValues.title || card.title || 'Event'),
@@ -1178,7 +1181,7 @@ export async function retryEventOperation(
   const reconciled = await reconcileEventOperation(client, event.id, opKey, deps, actor, {
     forceEmailRetry: input.forceEmailRetry,
   });
-  const task = op.transition === 'reschedule'
+  const task = operationRequiresRescheduleChecklist(event, op)
     ? await ensureEventRescheduleTask(client, {
       sourceKey: `${event.id}:${opKey}`,
       title: op.desired.summary,
