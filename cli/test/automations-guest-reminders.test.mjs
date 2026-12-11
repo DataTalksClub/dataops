@@ -13,6 +13,7 @@ const RESULT = {
     {
       taskId: 'task-week', cardId: 'card-1', cardTitle: 'Live Q&A', section: 'week-before', state: 'would-send',
       eventStart: '2026-12-16T16:00:00.000Z', opensAt: '2026-12-09T16:00:00.000Z', closesAt: '2026-12-15T16:00:00.000Z',
+      recipients: { speakers: [{ short: 'janedoe', name: 'Jane Doe', email: 'guest@example.test', source: 'Card "Guest email" link' }], otherAttendees: ['pr@example.test'] },
       email: { to: ['guest@example.test'], cc: ['alexey@datatalks.club'], subject: 'See you', body: 'Hi Jane,\n\nThanks', templateRevision: 'r1' },
     },
     {
@@ -32,6 +33,8 @@ test('automations guest-reminders is a dry run unless --send', async () => {
   assert.match(text, /WOULD-SEND {2}week-before {2}Live Q&A/);
   assert.match(text, /To: guest@example\.test {2}Cc: alexey@datatalks\.club {2}\(new thread\)/);
   assert.match(text, /\| Hi Jane,/);
+  assert.match(text, /SPEAKER Jane Doe <guest@example\.test> \(Card "Guest email" link\)/);
+  assert.match(text, /Also on the invite, not reminded: pr@example\.test/);
   assert.match(text, /BLOCKER: <SPEAKER_ZOOM_URL>: the guest calendar invite has no Zoom link/);
   assert.match(text, /1 blocked, 1 would-send/);
 });

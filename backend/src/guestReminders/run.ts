@@ -41,7 +41,9 @@ import {
 } from '../db/tasks';
 import { getTemplate } from '../db/templates';
 import { renderKnowledgeTemplateSection, sendKnowledgeTemplateEmail } from '../emailTemplates/sendTemplate';
-import { getGuestIntakeJob } from '../events/guestIntakeStore';
+import { getGuestIntakeJob, type GuestIntakeJob } from '../events/guestIntakeStore';
+import { getPerson } from '../db/people';
+import { listCrmRecords } from '../db/sponsorCrm';
 import { OPERATIONS_SENDER, OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
 import { resolveSharedCourseQna } from '../qna/service';
 import { makeTaskHistoryEvent } from '../routes/taskValidation';
@@ -78,6 +80,7 @@ import {
   type Fact,
   type ReminderFacts,
 } from './values';
+import { mailtoAddresses, resolveSpeakerRecipients, type EmailClaim, type SpeakerIdentity, type SpeakerResolution } from './speakers';
 
 export const GUEST_REMINDER_AUTOMATION_ID = 'guest-reminders';
 
@@ -142,6 +145,12 @@ export interface GuestReminderOutcome {
    * never echoed here.
    */
   fields?: Record<string, string>;
+  /**
+   * The DTC speakers the reminder is addressed to, each with the guest email
+   * verified as theirs, and the other guests of the invite, who stay on it
+   * but are not reminder recipients.
+   */
+  recipients?: { speakers: Array<{ short: string; name: string; email: string; source: string }>; otherAttendees: string[] };
   email?: GuestReminderEmailPreview;
   gmailMessageId?: string;
   message?: string;
@@ -159,7 +168,10 @@ interface CardContext {
   card: Card;
   templateType: string | undefined;
   tasks: Task[];
+  /** Every guest on the private guest invite (`Card.guestEmails`), speakers or not. */
   guests: string[];
+  /** Who the reminder goes to: one verified email per DTC speaker, a subset of `guests`. */
+  speakers: SpeakerResolution;
   siteEvent: SiteEvent | null;
   facts: Omit<ReminderFacts, 'timing'>;
   /** Problems that block every reminder of this Card, beyond the placeholders. */
@@ -171,7 +183,6 @@ interface CardContext {
 }
 
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const known = (value: string): Fact => ({ ok: true, value });
 const unknown = (problem: string): Fact => ({ ok: false, problem });
 
@@ -211,27 +222,76 @@ async function readSiteEvent(card: Card, deps: GuestReminderDeps): Promise<{ eve
   }
 }
 
-interface GuestNames { names: Fact; noGuest: boolean }
+interface GuestSpeakers {
+  names: Fact;
+  noGuest: boolean;
+  resolution: SpeakerResolution;
+  guestTimeZone?: string;
+}
 
-async function guestNames(client: DynamoDBDocumentClient, card: Card, guests: string[], siteEvent: SiteEvent | null): Promise<GuestNames & { guestTimeZone?: string }> {
-  const speakers = (siteEvent?.speakers || [])
+/** The public DTC speakers of the event, the host excluded, named from the event or the People register. */
+async function eventSpeakers(client: DynamoDBDocumentClient, card: Card, siteEvent: SiteEvent | null): Promise<SpeakerIdentity[]> {
+  const listed = (siteEvent?.speakers || [])
     .map((speaker) => (typeof speaker === 'string' ? { short: speaker, name: '' } : speaker as { short?: string; name?: string }))
-    .filter((speaker) => speaker.short !== DTC_HOST.short);
+    .map((speaker) => ({ short: String(speaker.short || '').trim(), name: String(speaker.name || '').trim() }))
+    .filter((speaker) => speaker.short && speaker.short !== DTC_HOST.short);
+  if (listed.every((speaker) => speaker.name)) return listed;
+  const people = (await Promise.all((card.people || []).map((id) => getPerson(client, id).catch(() => undefined))))
+    .filter((person): person is NonNullable<typeof person> => Boolean(person));
+  return listed.map((speaker) => speaker.name ? speaker : { ...speaker, name: people.find((person) => person.slug === speaker.short)?.name?.trim() || '' });
+}
+
+/** Structured records tying a guest email to a person: the guest intake, the Card "Guest email" link, CRM contacts. */
+async function guestEmailClaims(client: DynamoDBDocumentClient, card: Card, guests: string[], intake: GuestIntakeJob | null): Promise<{ claims: EmailClaim[]; problem?: string }> {
+  const claims: EmailClaim[] = [];
+  if (intake?.guestEmail) claims.push({ email: intake.guestEmail.toLowerCase(), ...(intake.guestName?.trim() ? { name: intake.guestName.trim() } : {}), source: 'guest intake' });
+  for (const link of card.cardLinks || []) {
+    if (link.name?.trim().toLowerCase() !== 'guest email') continue;
+    for (const email of mailtoAddresses(link.url)) claims.push({ email, source: 'Card "Guest email" link' });
+  }
+  if (guests.length) {
+    const wanted = new Set(guests);
+    let contacts: Awaited<ReturnType<typeof listCrmRecords>>;
+    // Unread is not verified: without CRM, a guest email could belong to someone else.
+    try { contacts = await listCrmRecords(client, 'contact'); } catch (error) {
+      return { claims, problem: `the CRM contacts could not be read to verify the speaker's address (${(error as Error).message}); the next run tries again` };
+    }
+    for (const contact of contacts) {
+      const name = typeof contact.name === 'string' ? contact.name.trim() : '';
+      const emails = Array.isArray(contact.emails) ? contact.emails : [];
+      for (const value of emails) {
+        const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+        if (wanted.has(email)) claims.push({ email, ...(name ? { name } : {}), source: 'CRM contact' });
+      }
+    }
+  }
+  return { claims };
+}
+
+async function guestSpeakers(client: DynamoDBDocumentClient, card: Card, guests: string[], siteEvent: SiteEvent | null): Promise<GuestSpeakers> {
+  const speakers = await eventSpeakers(client, card, siteEvent);
   const intake = card.guestIntake?.jobId ? await getGuestIntakeJob(client, card.guestIntake.jobId).catch(() => null) : null;
-  const guestTimeZone = guests.length === 1 ? intake?.guestTimezone : undefined;
-  if (guests.length === 0) {
-    if (siteEvent && speakers.length === 0) return { names: unknown('the event has no guest'), noGuest: true };
-    return { names: unknown('the Card has no guest email; add it with `dataops cards invite guests <card> --guests EMAIL`'), noGuest: false, guestTimeZone };
+  if (guests.length === 0 && siteEvent && speakers.length === 0) {
+    return { names: unknown('the event has no guest'), noGuest: true, resolution: { ok: false, problem: 'the event has no guest', otherAttendees: [] } };
   }
-  if (guests.length === 1 && intake?.guestName?.trim() && intake.guestEmail?.toLowerCase() === guests[0]) {
-    return { names: known(firstName(intake.guestName)), noGuest: false, guestTimeZone };
-  }
-  const named = speakers.map((speaker) => firstName(String(speaker.name || ''))).filter(Boolean);
-  if (named.length === guests.length) return { names: known(joinNames(named)), noGuest: false, guestTimeZone };
+  const claimed = await guestEmailClaims(client, card, guests, intake);
+  const resolution: SpeakerResolution = claimed.problem
+    ? { ok: false, problem: claimed.problem, otherAttendees: guests }
+    : resolveSpeakerRecipients({ speakers, guests, claims: claimed.claims });
+  if (!resolution.ok) return { names: unknown(resolution.problem), noGuest: false, resolution };
+  const intakeEmail = intake?.guestEmail?.toLowerCase();
+  const names = resolution.speakers.map((speaker) => speaker.name
+    ? firstName(speaker.name)
+    : (intakeEmail === speaker.email && intake?.guestName?.trim() ? firstName(intake.guestName) : ''));
+  const unnamed = resolution.speakers.filter((_, index) => !names[index]).map((speaker) => speaker.short);
+  const guestTimeZone = resolution.speakers.length === 1 && intakeEmail === resolution.speakers[0].email ? intake?.guestTimezone : undefined;
   return {
-    names: unknown(`the Card has ${plural(guests.length, 'guest email')} but the DTC event lists ${plural(named.length, 'guest speaker')}; make the DTC event speakers match the guests`),
+    names: unnamed.length
+      ? unknown(`DTC speaker ${unnamed.join(', ')} has no name on the event or the People register; set the speaker name`)
+      : known(joinNames(names)),
     noGuest: false,
-    guestTimeZone,
+    resolution,
+    ...(guestTimeZone ? { guestTimeZone } : {}),
   };
 }
 
@@ -321,9 +381,11 @@ async function loadCardContext(
     eventEnd = known(time.endIso);
   }
 
-  const names = await guestNames(client, card, guests, siteEvent);
+  const names = await guestSpeakers(client, card, guests, siteEvent);
   const calendar = deps.calendar || await calendarInviteDeps({}, client);
-  const zoom = guests.length ? await speakerZoomFact(card, guests, calendar) : { fact: unknown('the Card has no guest, so no guest calendar invite') };
+  // The speakers must be on the invite and not have declined it; other guests are theirs to keep.
+  const invitees = names.resolution.ok ? names.resolution.speakers.map((speaker) => speaker.email) : guests;
+  const zoom = guests.length ? await speakerZoomFact(card, invitees, calendar) : { fact: unknown('the Card has no guest, so no guest calendar invite') };
   if (zoom.fact.ok && siteEvent && zoomMeetingNumber(String(siteEvent.zoom_join_url || '')) === zoomMeetingNumber(zoom.fact.value)) {
     blockers.push(`PRIVACY: the speaker's private Zoom room is set as the public join URL of DTC event ${siteEvent.public_id}, which the site emails to every registrant; clear it with \`dtc events update ${siteEvent.public_id} --join-url ""\` and keep the speaker room only on the guest invite`);
   }
@@ -333,6 +395,7 @@ async function loadCardContext(
     templateType: template?.type,
     tasks,
     guests,
+    speakers: names.resolution,
     siteEvent,
     noGuest: names.noGuest,
     blockers,
@@ -362,7 +425,7 @@ const FIELD_LABELS: Array<[keyof Omit<ReminderFacts, 'timing' | 'guestTimeZone'>
 
 function fieldReport(context: CardContext): Record<string, string> {
   const report: Record<string, string> = {
-    'guest email': context.guests.length ? 'ok' : 'missing: the Card has no guest email',
+    'guest email': context.speakers.ok ? 'ok' : `missing: ${context.speakers.problem}`,
   };
   for (const [key, label] of FIELD_LABELS) {
     const fact = context.facts[key];
@@ -992,7 +1055,9 @@ async function processReminder(
   const base: GuestReminderOutcome = {
     taskId: task.id, cardId: card.id, cardTitle: card.title || '', section: section.key, state: 'scheduled',
     ...(context.noGuest ? {} : { fields: fieldReport(context) }),
+    ...(context.speakers.ok ? { recipients: { speakers: context.speakers.speakers, otherAttendees: context.speakers.otherAttendees } } : {}),
   };
+  const recipients = context.speakers.ok ? context.speakers.speakers.map((speaker) => speaker.email) : [];
   const startIso = card.eventTime?.startIso;
   const normalizedStartIso = normalizeIso(startIso);
   const messageIdHeader = reminderMessageIdHeader(task.id, section.key);
@@ -1057,7 +1122,7 @@ async function processReminder(
   if (!programType) {
     // Without the event type there is no section to read; name every missing field instead.
     for (const [field, status] of Object.entries(fieldReport(context))) {
-      if (status !== 'ok' && field !== 'guest email') blockers.push(`${field}: ${status.replace(/^missing: /, '')}`);
+      if (status !== 'ok' && field !== 'guest email' && !(field === 'guest name' && !context.speakers.ok)) blockers.push(`${field}: ${status.replace(/^missing: /, '')}`);
     }
   }
   // The subject line of the section's variant uses placeholders too.
@@ -1065,11 +1130,12 @@ async function processReminder(
   const resolution = found ? resolvePlaceholders([...new Set([...placeholdersIn(subjectText), ...placeholdersIn(found.text)])], { ...context.facts, timing: 'today' }) : { values: {}, missing: [] };
   blockers.push(...resolution.missing);
   // RECIPIENT_NAME is server-owned: it is the guest first name(s), passed as the recipient name.
-  if (programType && !context.facts.guestFirstNames.ok) blockers.push(`<RECIPIENT_NAME>: ${context.facts.guestFirstNames.problem}`);
+  // The recipients are the verified DTC speakers; without them nothing goes out.
+  if (!context.speakers.ok) blockers.push(`guest email: ${context.speakers.problem}`);
+  else if (programType && !context.facts.guestFirstNames.ok) blockers.push(`<RECIPIENT_NAME>: ${context.facts.guestFirstNames.problem}`);
   const recipientName = context.facts.guestFirstNames.ok ? context.facts.guestFirstNames.value : undefined;
   const deps = openPrerequisites(task, section, context.tasks, normalizedStartIso);
   for (const other of deps.others) blockers.push(`prerequisite Task "${other.description}" (${other.id}) is still ${other.status}`);
-  if (!context.guests.length) blockers.push('the Card has no guest email');
 
   const preflight = phase === 'not-yet' && now.getTime() >= Date.parse(window.opensAt) - PREFLIGHT_MINUTES * 60_000;
   if (blockers.length && (phase === 'open' || preflight || dryRun)) {
@@ -1083,7 +1149,7 @@ async function processReminder(
       if (preview.ok) {
         const threadId = replyThread(section, context.tasks, card, normalizedStartIso);
         return { ...timed, state: 'blocked', blockers, email: {
-          to: context.guests, cc: [OWNER_WORK_EMAIL], subject: preview.draft.subject, body: preview.draft.body,
+          to: recipients, cc: [OWNER_WORK_EMAIL], subject: preview.draft.subject, body: preview.draft.body,
           ...(threadId ? { threadId } : {}), templateRevision: preview.template.revision,
         } };
       }
@@ -1112,7 +1178,7 @@ async function processReminder(
     return { ...timed, state: 'blocked', blockers: renderBlockers };
   }
   const email: GuestReminderEmailPreview = {
-    to: context.guests,
+    to: recipients,
     cc,
     subject: rendered.draft.subject,
     body: rendered.draft.body,
@@ -1165,9 +1231,9 @@ async function processReminder(
     sectionHeading: found!.heading,
     subjectVariant: section.subjectVariant,
     values: resolution.values,
-    recipientEmail: context.guests[0],
+    recipientEmail: recipients[0],
     recipientName,
-    recipients: context.guests,
+    recipients,
     taskId: task.id,
     cc,
     exactCc: true,
@@ -1184,7 +1250,7 @@ async function processReminder(
   }
   const delivery = result.delivery;
   if (delivery.state === 'sent' && delivery.messageId) {
-    await complete(client, claimed, section, { gmailMessageId: delivery.messageId, threadId: delivery.threadId, sentAt: delivery.sentAt || now.toISOString(), to: context.guests.join(', ') }, normalizedStartIso);
+    await complete(client, claimed, section, { gmailMessageId: delivery.messageId, threadId: delivery.threadId, sentAt: delivery.sentAt || now.toISOString(), to: recipients.join(', ') }, normalizedStartIso);
     return { ...timed, state: 'sent', gmailMessageId: delivery.messageId, email: { ...email, ...(delivery.threadId ? { threadId: delivery.threadId } : {}) } };
   }
   // Not sent. A failure Gmail may still have delivered stays `sending`, so the next run asks Gmail first.

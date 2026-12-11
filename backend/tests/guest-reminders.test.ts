@@ -24,6 +24,8 @@ import { setSponsorDocEmailDepsForTests } from '../src/sponsorDocs/emailDelivery
 import { setKnowledgeEmailTemplateLoaderForTests } from '../src/sponsorDocs/knowledgeEmailTemplate';
 import { templateLink } from './helpers/cardTemplate';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
+import { createCrmRecord } from '../src/db/sponsorCrm';
+import { resolveSpeakerRecipients } from '../src/guestReminders/speakers';
 import type { Card, Task, Template } from '../src/types';
 import type { SiteEvent } from '../src/sitePublish/siteClient';
 
@@ -722,5 +724,180 @@ describe('guest reminder automation', () => {
     assert.match(reasons, /declined the guest calendar invite/);
     assert.match(reasons, /<QNA_URL>: the Card has no audience Q&A room/);
     assert.equal(sent.length, 0);
+  });
+
+  const PROPOSED_BLOCKER = /^the reminder template .* is "proposed", not "active": Alexey approves its wording by setting it active$/;
+  const contact = (name: string, ...emails: string[]) => createCrmRecord(client, 'contact', { name, emails, active: true });
+  const withInvitees = (...emails: string[]) => {
+    invite = { ...invite!, attendees: [...emails.map((email) => ({ email, responseStatus: 'accepted' })), { email: 'alexey@datatalks.club' }] };
+  };
+  async function dayOnly(overrides: Record<string, unknown>) {
+    const made = await eventCard(overrides);
+    await updateTask(client, made.week.id, { expectedVersion: made.week.version, patch: { status: 'done', comment: 'Manual week-before reminder.' } });
+    return made;
+  }
+
+  it('addresses only the sole DTC speaker when a coordinator is on the same invite, and keeps the coordinator there', async () => {
+    const speaker = 'speaker.solo@example.test';
+    const coordinator = 'pr.coordinator@example.test';
+    await contact('Casey Coordinator', coordinator);
+    withInvitees(speaker, coordinator);
+    const { card, day } = await dayOnly({
+      guestEmails: [speaker, coordinator],
+      cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/475/live-qa' },
+        { name: 'Q&A', url: 'https://qna.dtcdev.click/r/live-qa' },
+        { name: 'Guest email', url: `mailto:${speaker}` },
+      ],
+    });
+
+    // The proposed template is the only blocker left; the dry run shows who it would go to.
+    templateStatus = 'proposed';
+    const dry = await run('2026-12-16T13:05:00Z', { cardId: card.id, dryRun: true });
+    const outcome = dry.outcomes[0];
+    assert.equal(outcome.taskId, day.id);
+    assert.equal(outcome.state, 'blocked');
+    assert.equal(outcome.blockers!.length, 1);
+    assert.match(outcome.blockers![0], PROPOSED_BLOCKER);
+    assert.deepEqual(outcome.email!.to, [speaker], 'the coordinator is not a reminder recipient');
+    assert.deepEqual(outcome.email!.cc, ['alexey@datatalks.club']);
+    assert.match(outcome.email!.body, /^Hi Jane,/);
+    assert.deepEqual(outcome.recipients, {
+      speakers: [{ short: 'janedoe', name: 'Jane Doe', email: speaker, source: 'Card "Guest email" link' }],
+      otherAttendees: [coordinator],
+    });
+    assert.equal(outcome.fields!['guest email'], 'ok');
+    assert.equal(outcome.fields!['guest name'], 'ok');
+    assert.deepEqual((await getCardConsistent(client, card.id))!.guestEmails, [speaker, coordinator], 'the coordinator stays on the Card');
+    assert.equal(sent.length, 0);
+
+    // A declined or pending coordinator does not block the speaker's reminder.
+    invite = { ...invite!, attendees: [{ email: speaker, responseStatus: 'accepted' }, { email: coordinator, responseStatus: 'declined' }] };
+    templateStatus = 'active';
+    const live = await run('2026-12-16T13:05:00Z', { cardId: card.id });
+    assert.equal(live.outcomes[0].state, 'sent');
+    assert.equal(sent.length, 1);
+    assert.match(decoded(0), /^To: speaker\.solo@example\.test\r$/m);
+    assert.doesNotMatch(decoded(0), /pr\.coordinator@example\.test/);
+    assert.equal((await getTaskConsistent(client, day.id))?.status, 'done');
+  });
+
+  it('maps several DTC speakers to one verified email each through CRM contacts', async () => {
+    const jane = 'jane.multi@example.test';
+    const raj = 'raj.multi@example.test';
+    const assistant = 'assistant.multi@example.test';
+    await contact('Jane Doe', jane);
+    await contact('Raj Patel', raj);
+    siteEvent = { ...siteEvent!, speakers: [{ short: 'alexeygrigorev', name: 'Alexey Grigorev' }, { short: 'janedoe', name: 'Jane Doe' }, { short: 'rajpatel', name: 'Raj Patel' }] };
+    withInvitees(jane, raj, assistant);
+    const { card } = await dayOnly({ guestEmails: [assistant, raj, jane] });
+    const dry = await run('2026-12-16T13:05:00Z', { cardId: card.id, dryRun: true });
+    const outcome = dry.outcomes[0];
+    assert.equal(outcome.state, 'would-send');
+    assert.deepEqual(outcome.email!.to, [jane, raj], 'speakers in the DTC event order');
+    assert.match(outcome.email!.body, /^Hi Jane and Raj,/);
+    assert.deepEqual(outcome.recipients!.otherAttendees, [assistant]);
+    assert.deepEqual(outcome.recipients!.speakers.map((s) => [s.short, s.email, s.source]), [['janedoe', jane, 'CRM contact'], ['rajpatel', raj, 'CRM contact']]);
+    assert.equal(sent.length, 0);
+  });
+
+  it('fails closed on an unmatched, ambiguous or shared speaker address and on a missing private invite', async () => {
+    const two = [{ short: 'alexeygrigorev', name: 'Alexey Grigorev' }, { short: 'janedoe', name: 'Jane Doe' }, { short: 'rajpatel', name: 'Raj Patel' }];
+    const blockersOf = async (overrides: Record<string, unknown>, resolved = false) => {
+      const { card } = await dayOnly(overrides);
+      const result = await run('2026-12-16T13:05:00Z', { cardId: card.id, dryRun: true });
+      assert.equal(result.outcomes[0].state, 'blocked');
+      assert.equal(result.outcomes[0].email, undefined, 'no preview');
+      if (!resolved) assert.equal(result.outcomes[0].recipients, undefined, 'no recipients');
+      return result.outcomes[0].blockers!.join('\n');
+    };
+
+    // Two guests, one speaker, nothing says which is the speaker: the attendee count is not an identity.
+    withInvitees('first.unmatched@example.test', 'second.unmatched@example.test');
+    assert.match(
+      await blockersOf({ guestEmails: ['first.unmatched@example.test', 'second.unmatched@example.test'] }),
+      /^guest email: no verified email among the 2 guest emails for DTC speaker Jane Doe; /m,
+    );
+
+    // The Card "Guest email" link names an address CRM ties to someone else.
+    await contact('Casey Other', 'casey.other@example.test');
+    withInvitees('casey.other@example.test', 'jane.unknown@example.test');
+    assert.match(
+      await blockersOf({ guestEmails: ['casey.other@example.test', 'jane.unknown@example.test'], cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/475/live-qa' }, { name: 'Q&A', url: 'https://qna.dtcdev.click/r/live-qa' },
+        { name: 'Guest email', url: 'mailto:casey.other@example.test' },
+      ] }),
+      /no verified email among the 2 guest emails for DTC speaker Jane Doe/,
+    );
+
+    // Equal counts of guests and speakers are not a mapping either: one speaker stays unmatched.
+    siteEvent = { ...siteEvent!, speakers: two };
+    await contact('Jane Doe', 'jane.partial@example.test');
+    withInvitees('jane.partial@example.test', 'someone.partial@example.test');
+    const partial = await blockersOf({ guestEmails: ['jane.partial@example.test', 'someone.partial@example.test'] });
+    assert.match(partial, /no verified email among the 2 guest emails for DTC speaker Raj Patel/);
+    assert.doesNotMatch(partial, /speaker Jane Doe/);
+
+    // Two addresses for one speaker.
+    await contact('Raj Patel', 'raj.one@example.test');
+    await contact('Raj Patel', 'raj.two@example.test');
+    withInvitees('jane.partial@example.test', 'raj.one@example.test', 'raj.two@example.test');
+    assert.match(
+      await blockersOf({ guestEmails: ['jane.partial@example.test', 'raj.one@example.test', 'raj.two@example.test'] }),
+      /DTC speaker Raj Patel matches several guest emails \(raj\.one@example\.test, raj\.two@example\.test\)/,
+    );
+
+    // One address shared by two people.
+    await contact('Jane Doe', 'team.shared@example.test');
+    await contact('Raj Patel', 'team.shared@example.test');
+    withInvitees('team.shared@example.test');
+    assert.match(
+      await blockersOf({ guestEmails: ['team.shared@example.test'] }),
+      /team\.shared@example\.test is shared by several CRM contacts \(Jane Doe, Raj Patel\)/,
+    );
+
+    // No private guest invite: the verified speaker still gets nothing.
+    siteEvent = { ...siteEvent!, speakers: [{ short: 'alexeygrigorev', name: 'Alexey Grigorev' }, { short: 'janedoe', name: 'Jane Doe' }] };
+    const noInvite = await blockersOf({
+      guestEmails: [GUEST, 'pr.noinvite@example.test'],
+      cardLinks: [
+        { name: 'Event page', url: 'https://datatalks.club/events/475/live-qa' }, { name: 'Q&A', url: 'https://qna.dtcdev.click/r/live-qa' },
+        { name: 'Guest email', url: `mailto:${GUEST}` },
+      ],
+      eventTime: { startIso: START, endIso: END, timeZone: 'Europe/Berlin', durationMinutes: 60, eventKey: 'card:x', googleEventIds: {}, sync: 'synced', syncStartedAt: '2026-12-01T00:00:00.000Z' },
+    }, true);
+    assert.match(noInvite, /<SPEAKER_ZOOM_URL>: the Card has no private guest calendar invite/);
+    assert.equal(sent.length, 0);
+  });
+
+  it('refuses one address for two speakers and keeps the sole-guest and intake mappings', () => {
+    const speakers = [{ short: 'janedoe', name: 'Jane Doe' }, { short: 'rajpatel', name: 'Raj Patel' }];
+    const duplicate = resolveSpeakerRecipients({
+      speakers,
+      guests: ['same@example.test'],
+      claims: [
+        { email: 'same@example.test', name: 'Jane Doe', source: 'CRM contact' },
+        { email: 'same@example.test', name: 'Raj Patel', source: 'guest intake' },
+      ],
+    });
+    assert.equal(duplicate.ok, false);
+    assert.match(!duplicate.ok ? duplicate.problem : '', /same@example\.test is the address of several DTC speakers \(Jane Doe, Raj Patel\)/);
+
+    const sole = resolveSpeakerRecipients({ speakers: [speakers[0]], guests: ['only@example.test'], claims: [] });
+    assert.deepEqual(sole.ok && sole.speakers.map((s) => [s.email, s.source]), [['only@example.test', 'the only guest on the private invite']]);
+
+    const intake = resolveSpeakerRecipients({
+      speakers: [{ short: 'janedoe', name: 'Jane Doe' }],
+      guests: ['pr@example.test', 'JANE@example.test'.toLowerCase()],
+      claims: [{ email: 'JANE@example.test', name: 'Jane', source: 'guest intake' }],
+    });
+    assert.deepEqual(intake.ok && [intake.speakers.map((s) => s.email), intake.otherAttendees], [['jane@example.test'], ['pr@example.test']]);
+
+    const accents = resolveSpeakerRecipients({
+      speakers: [{ short: 'jlopez', name: 'José López' }, { short: 'rajpatel', name: 'Raj Patel' }],
+      guests: ['jose@example.test', 'raj@example.test'],
+      claims: [{ email: 'jose@example.test', name: 'Jose Antonio Lopez', source: 'CRM contact' }, { email: 'raj@example.test', name: 'raj patel', source: 'CRM contact' }],
+    });
+    assert.deepEqual(accents.ok && accents.speakers.map((s) => s.email), ['jose@example.test', 'raj@example.test']);
   });
 });
