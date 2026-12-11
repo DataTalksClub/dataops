@@ -26,10 +26,14 @@ Usage
   dataops promotion plan [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--json]
   dataops promotion gaps [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--json]
   dataops promotion queue [--json]
-  dataops promotion units [--occasion KEY] [--status ST] [--channel CH] [--approval human|automatic|none] [--from D] [--to D] [--json]
+  dataops promotion units [--occasion KEY] [--status ST] [--channel CH] [--schedule-mode MODE] [--unassigned] [--approval human|automatic|none] [--from D] [--to D] [--json]
   dataops promotion channels [--json]
   dataops promotion show <unit-id> [--json]
-      The unit, its comments and its copy versions (newest last).
+      The unit, its schedule authority & provider evidence, its comments and its copy versions (newest last).
+  dataops promotion attach <unit-id> --occasion KEY [--version N] [--json]
+      Attach an unassigned imported Typefully unit to an occasion.
+  dataops promotion resolve <unit-id> --resolution keep-dataops|take-typefully|unlink [--version N] [--json]
+      Resolve a Typefully sync conflict on a unit.
   dataops promotion restore <unit-id> <n> [--version N] [--json]
       Make version n the current copy again, as a new version (approval is withdrawn as for any copy change).
   dataops promotion attach-video <unit-id> <file> [--no-probe] [--version N] [--json]
@@ -43,10 +47,14 @@ Usage
       [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
       [--covers KEY,KEY] [--notes TEXT] [--blocked-by "Orin: Q&A Event page"] [--target "#course-mediagen"]
       [--format post|article|thread|email|message|video] [--platforms linkedin,x,threads,substack]
+      [--schedule-mode typefully|external|dataops-auto|manual] [--provider NAME] [--external-id ID]
+      [--external-url URL] [--external-scheduled-at ISO] [--external-published-at ISO] [--external-note TEXT]
       [--approval human|automatic|none] [--approval-ref REF] [--json]
   dataops promotion update <unit-id> [--channel CH] [--title T] [--body TEXT | --body-file PATH] [--date D] [--time HH:MM]
       [--occasion KEY] [--covers KEY,KEY] [--origin O --ref REF] [--task TASK-ID] [--url URL] [--notes TEXT] [--blocked-by TEXT] [--target TEXT] [--format F]
-      [--platforms P,P] [--approval human|automatic|none] [--approval-ref REF] [--version N] [--json]
+      [--platforms P,P] [--schedule-mode MODE] [--provider NAME] [--external-id ID] [--external-url URL]
+      [--external-scheduled-at ISO] [--external-published-at ISO] [--external-note TEXT]
+      [--approval human|automatic|none] [--approval-ref REF] [--version N] [--json]
       --covers replaces the additional occasions. Pass --covers= to clear them.
       --target says where a Slack, email, newsletter or Telegram post goes: "#course-mediagen", "AISHL members".
       Without one the plan shows a target-missing gap. Pass --target= to clear it.
@@ -87,12 +95,16 @@ Usage
   dataops promotion score --pending [--stale-only] [--threshold N] [--slop-detect PATH] [--dry-run] [--json]
       Score English draft copy with slop-detect (voi-slop-detect-380M, default threshold 0.18)
       and store score, flagged phrases, scored-at, and text hash on the draft. Non-English drafts are skipped.
-  dataops promotion sync <unit-id> [--status scheduled|published|approved] [--typefully-draft ID] [--typefully-post ID]
-      [--typefully-set ID] [--typefully-url URL] [--scheduled-at ISO] [--published-at ISO] [--url URL] [--json]
+  dataops promotion sync <unit-id> [--status scheduled|published|approved] [--schedule-mode MODE]
+      [--typefully-draft ID] [--typefully-post ID] [--typefully-set ID] [--typefully-url URL]
+      [--provider NAME] [--external-id ID] [--external-url URL] [--external-scheduled-at ISO]
+      [--external-published-at ISO] [--external-note TEXT] [--scheduled-at ISO] [--published-at ISO] [--url URL] [--json]
   dataops promotion sync --file sync.json [--json]
       sync.json: {"records": [{"unitId" | "typefully": {"draftId", ...}, "status", "externalUrl"}]}
   dataops promotion retro-link [--apply] [--set ID,ID] [--json]
       Match existing Typefully drafts (default sets 188312,182343) to DataOps units. Dry-run by default; pass --apply to set management fields only.
+  dataops promotion typefully-status [--json]
+      Show per-set Typefully sync freshness, conflicted units, and unassigned imported Typefully units.
   dataops promotion typefully-sync [--dry-run] [--set ID,ID] [--pick] [--json]
   dataops promotion typefully-sync --link DRAFT:UNIT[,DRAFT:UNIT] [--json]
   dataops promotion typefully-sync --ignore SET:DRAFT[,SET:DRAFT] | --unignore SET:DRAFT [--json]
@@ -126,6 +138,10 @@ Examples
   dataops promotion create --occasion card:6f1c --channel alexey-linkedin --title "Main announcement" --date 2026-12-10 --body-file post.md
   dataops promotion create --occasion card:6f1c --channel telegram --title Reminder --date 2026-12-18 --origin copy-bank --ref bots-management:context/courses/llm-zoomcamp/copy-bank/telegram/reminder.md
   dataops promotion sync 1b2c --typefully-draft 8812 --scheduled-at 2026-12-10T09:00:00Z --status scheduled
+  dataops promotion create --occasion card:6f1c --channel maven-broadcast --title "Cohort reminder" --date 2026-12-15 --schedule-mode external --provider maven --external-id mb-42 --external-scheduled-at 2026-12-15T14:00:00Z
+  dataops promotion attach 9f8e --occasion card:6f1c
+  dataops promotion resolve 1b2c --resolution take-typefully
+  dataops promotion typefully-status
   dataops promotion copy --from card:6f1c --to card:9a7e
   dataops promotion typefully-sync --pick
   dataops promotion typefully-sync --link 11708415:1b2c
@@ -149,6 +165,8 @@ function readJson(path) {
 }
 
 const APPROVAL_MARKS = new Set(["human", "automatic", "none"]);
+const SCHEDULE_MODES = new Set(["typefully", "external", "dataops-auto", "manual"]);
+const TYPEFULLY_RESOLUTIONS = new Set(["keep-dataops", "take-typefully", "unlink"]);
 
 function approvalArg(args) {
   const value = optionalString(args, "approval");
@@ -157,6 +175,59 @@ function approvalArg(args) {
     throw new UsageError("--approval must be one of: human, automatic, none.");
   }
   return value;
+}
+
+function scheduleModeArg(args) {
+  const primary = optionalString(args, "scheduleMode");
+  const alias = optionalString(args, "mode");
+  if (primary !== undefined && alias !== undefined) {
+    throw new UsageError("Use --schedule-mode or --mode, not both.");
+  }
+  const value = primary !== undefined ? primary : alias;
+  if (value === undefined) return undefined;
+  if (!SCHEDULE_MODES.has(value)) {
+    throw new UsageError("--schedule-mode must be one of: typefully, external, dataops-auto, manual.");
+  }
+  return value;
+}
+
+function externalScheduleArg(args, { allowPlainTimestamps = true } = {}) {
+  const ext = {};
+  const provider = optionalString(args, "provider");
+  if (provider !== undefined) ext.provider = provider;
+  const externalId = optionalString(args, "externalId");
+  if (externalId !== undefined) ext.externalId = externalId;
+  const externalUrl = optionalString(args, "externalUrl");
+  if (externalUrl !== undefined) ext.url = externalUrl;
+  const extSched = optionalString(args, "externalScheduledAt");
+  const plainSched = allowPlainTimestamps ? optionalString(args, "scheduledAt") : undefined;
+  if (extSched !== undefined && plainSched !== undefined) {
+    throw new UsageError("Use --external-scheduled-at or --scheduled-at, not both.");
+  }
+  const scheduledAt = extSched !== undefined ? extSched : plainSched;
+  if (scheduledAt !== undefined) ext.scheduledAt = scheduledAt;
+  const extPub = optionalString(args, "externalPublishedAt");
+  const plainPub = allowPlainTimestamps ? optionalString(args, "publishedAt") : undefined;
+  if (extPub !== undefined && plainPub !== undefined) {
+    throw new UsageError("Use --external-published-at or --published-at, not both.");
+  }
+  const publishedAt = extPub !== undefined ? extPub : plainPub;
+  if (publishedAt !== undefined) ext.publishedAt = publishedAt;
+  const externalNote = optionalString(args, "externalNote");
+  if (externalNote !== undefined) ext.note = externalNote;
+  return Object.keys(ext).length ? ext : undefined;
+}
+
+function normalizeSyncStates(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "object") {
+    return Object.entries(raw).map(([socialSetId, state]) => ({
+      socialSetId,
+      ...(state && typeof state === "object" ? state : {}),
+    }));
+  }
+  return [];
 }
 
 function unitApprovalMark(unit) {
@@ -202,19 +273,95 @@ function unitFields(args) {
   if (approvalRef !== undefined) body.approvalRef = approvalRef;
   const approvedBy = optionalString(args, "approvedBy");
   if (approvedBy !== undefined) body.approvedBy = approvedBy;
+  const scheduleMode = scheduleModeArg(args);
+  if (scheduleMode !== undefined) body.scheduleMode = scheduleMode;
+  const externalSchedule = externalScheduleArg(args, { allowPlainTimestamps: true });
+  if (externalSchedule !== undefined) body.externalSchedule = externalSchedule;
   return body;
+}
+
+function formatTypefullyEvidence(tf) {
+  if (!tf) return "";
+  return [
+    tf.socialSetId && `set ${tf.socialSetId}`,
+    tf.draftId && `draft ${tf.draftId}`,
+    tf.postId && `post ${tf.postId}`,
+    tf.syncState && `sync:${tf.syncState}`,
+    tf.remoteUpdatedAt && `remote ${tf.remoteUpdatedAt}`,
+  ].filter(Boolean).join(", ");
+}
+
+function formatExternalSchedule(ext) {
+  if (!ext) return "";
+  return [
+    ext.provider,
+    ext.externalId && `id ${ext.externalId}`,
+    ext.scheduledAt && `scheduled ${ext.scheduledAt}`,
+    ext.publishedAt && `published ${ext.publishedAt}`,
+    ext.url,
+    ext.note && `(${ext.note})`,
+  ].filter(Boolean).join(" · ");
+}
+
+function formatAutoDispatch(ad) {
+  if (!ad) return "";
+  return [
+    ad.status,
+    ad.queueId && `queue ${ad.queueId}`,
+    ad.messageId && `msg ${ad.messageId}`,
+    ad.scheduledAt && `at ${ad.scheduledAt}`,
+    ad.sentAt && `sent ${ad.sentAt}`,
+    ad.error && `error: ${ad.error}`,
+  ].filter(Boolean).join(" · ");
+}
+
+function unitScheduleSummary(unit) {
+  const mode = unit?.scheduleMode;
+  if (mode === "typefully" || (!mode && unit?.typefully)) {
+    const tf = unit?.typefully;
+    const parts = [
+      tf?.draftId && `draft:${tf.draftId}`,
+      tf?.syncState && tf.syncState !== "in_sync" && tf.syncState,
+    ].filter(Boolean);
+    return parts.length ? `${mode || "typefully"} (${parts.join(", ")})` : (mode || "typefully");
+  }
+  if (mode === "external" || (!mode && unit?.externalSchedule)) {
+    const ext = unit?.externalSchedule;
+    const parts = [ext?.provider, ext?.externalId].filter(Boolean);
+    return parts.length ? `external (${parts.join(":")})` : "external";
+  }
+  if (mode === "dataops-auto" || (!mode && unit?.autoDispatch)) {
+    const ad = unit?.autoDispatch;
+    const parts = [ad?.status, ad?.queueId && `q:${ad.queueId}`].filter(Boolean);
+    return parts.length ? `dataops-auto (${parts.join(", ")})` : "dataops-auto";
+  }
+  if (mode === "manual") {
+    const parts = [unit?.taskId && `task:${unit.taskId}`, unit?.externalUrl && "url"].filter(Boolean);
+    return parts.length ? `manual (${parts.join(", ")})` : "manual";
+  }
+  return "";
+}
+
+function summarizeModes(unitList) {
+  const counts = new Map();
+  for (const u of unitList || []) {
+    if (!u?.scheduleMode) continue;
+    counts.set(u.scheduleMode, (counts.get(u.scheduleMode) || 0) + 1);
+  }
+  return [...counts.entries()].map(([mode, count]) => `${mode}:${count}`).join(",");
 }
 
 function unitLine(unit) {
   return [
     ["id", unit.id],
-    ["occasion", unit.occasionKey],
+    ["occasion", unit.needsOccasion ? `${unit.occasionKey || "(none)"} (unassigned)` : unit.occasionKey],
     ["covers", unit.covers?.join(", ")],
     ["channel", unit.channel],
     ["platforms", unit.platforms?.join(", ")],
     ["title", unit.title],
     ["planned", `${unit.plannedDate}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`],
     ["status", unit.status],
+    ["schedule mode", unit.scheduleMode],
     ["approval", unitApprovalMark(unit)],
     ["approved by", unit.approvedBy || unit.approval?.by],
     ["approved at", unit.approvedAt || unit.approval?.at],
@@ -225,8 +372,12 @@ function unitLine(unit) {
     ["blocked by", unit.blockedBy],
     ["video", unit.media ? `${unit.media.name} (${(unit.media.size / 1024 ** 2).toFixed(1)} MB${unit.media.durationSec ? `, ${unit.media.durationSec}s` : ""}${unit.media.width ? `, ${unit.media.width}×${unit.media.height}` : ""})` : ""],
     ["published", unit.publishedUrls ? Object.entries(unit.publishedUrls).map(([platform, url]) => `${platform} ${url}`).join(", ") : ""],
-    ["typefully", unit.typefully ? [unit.typefully.draftId && `draft ${unit.typefully.draftId}`, unit.typefully.postId && `post ${unit.typefully.postId}`].filter(Boolean).join(", ") : ""],
-    ["scheduled at", unit.typefully?.scheduledAt],
+    ["typefully", formatTypefullyEvidence(unit.typefully)],
+    ["external schedule", formatExternalSchedule(unit.externalSchedule)],
+    ["auto dispatch", formatAutoDispatch(unit.autoDispatch)],
+    ["scheduled at", unit.typefully?.scheduledAt || unit.externalSchedule?.scheduledAt || unit.autoDispatch?.scheduledAt],
+    ["task", unit.taskId],
+    ["external url", unit.externalUrl],
     ["rejection", unit.rejection?.note],
     ["change request", unit.changeRequest ? `${unit.changeRequest.body} (${unit.changeRequest.by}, ${unit.changeRequest.at}${unit.changeRequest.revisedAt ? `; revised ${unit.changeRequest.revisedAt}` : ""}${unit.changeRequest.withdrawnAt ? `; withdrawn ${unit.changeRequest.withdrawnAt}` : ""})` : ""],
     ["notes", unit.notes],
@@ -242,9 +393,10 @@ const unitColumns = [
   ["CHANNEL", (u) => u.channel],
   ["TARGET", (u) => u.target || ""],
   ["STATUS", (u) => u.status],
+  ["SCHEDULE", (u) => unitScheduleSummary(u)],
   ["APPROVAL", (u) => unitApprovalMark(u)],
   ["ORIGIN", (u) => u.origin?.type],
-  ["OCCASION", (u) => u.occasionKey],
+  ["OCCASION", (u) => (u.needsOccasion ? "(unassigned)" : u.occasionKey)],
   ["TITLE", (u) => u.title],
 ];
 
@@ -257,9 +409,13 @@ export async function plan(args, io) {
       ["KEY", (o) => o.key],
       ["UNITS", (o) => o.units.length],
       ["DRAFT", (o) => o.counts.draft],
+      ["MODES", (o) => summarizeModes(o.units)],
       ["GAPS", (o) => o.gaps.map((gap) => gap.code).join(",")],
       ["TITLE", (o) => o.title],
     ], "No occasions in the window.");
+    if (result.unassignedUnits?.length) {
+      io.print(`\nUnassigned Typefully units: ${result.unassignedUnits.length} (run: dataops promotion units --unassigned)`);
+    }
   }
   return result;
 }
@@ -294,6 +450,9 @@ export async function units(args, io) {
   }
   const approval = approvalArg(args);
   if (approval !== undefined) query.approval = approval;
+  const scheduleMode = scheduleModeArg(args);
+  if (scheduleMode !== undefined) query.scheduleMode = scheduleMode;
+  if (args.unassigned === true) query.unassigned = "true";
   const result = await apiFor(args).get("/api/promotion/units", { query });
   if (!args.json) table(io, result.units || [], unitColumns, "No units match.");
   return result;
@@ -755,7 +914,7 @@ export async function create(args, io) {
   for (const [key, flag] of [["occasionKey", "--occasion"], ["channel", "--channel"], ["title", "--title"], ["plannedDate", "--date"]]) {
     if (!body[key]) throw new UsageError(`${flag} is required.`);
   }
-  const result = await apiFor(args).post("/api/promotion/units", body);
+  const result = await apiFor({ ...args, url: undefined }).post("/api/promotion/units", body);
   if (!args.json) fields(io, unitLine(result.unit));
   return result;
 }
@@ -766,7 +925,7 @@ async function currentVersion(api, id, args) {
 
 export async function update(args, io) {
   const id = positional(args, 0, "dataops promotion update <unit-id> [fields]");
-  const api = apiFor(args);
+  const api = apiFor({ ...args, url: undefined });
   const patch = unitFields(args);
   if (!Object.keys(patch).length) throw new UsageError("Nothing to update.");
   const result = await api.patch(`/api/promotion/units/${enc(id)}`, { ...patch, version: await currentVersion(api, id, args) });
@@ -857,7 +1016,7 @@ export async function revise(args, io) {
 }
 
 export async function sync(args, io) {
-  const api = apiFor(args);
+  const api = apiFor({ ...args, url: undefined });
   const file = optionalString(args, "file");
   if (file) {
     const payload = readJson(file);
@@ -870,23 +1029,116 @@ export async function sync(args, io) {
     return result;
   }
   const id = positional(args, 0, "dataops promotion sync <unit-id> [flags] | --file sync.json");
+  const scheduleMode = scheduleModeArg(args);
+  const hasTypefullyFlags = ["typefullyDraft", "typefullyPost", "typefullySet", "typefullyUrl"]
+    .some((flag) => optionalString(args, flag) !== undefined);
+  const hasExternalFlags = ["provider", "externalId", "externalUrl", "externalScheduledAt", "externalPublishedAt", "externalNote"]
+    .some((flag) => optionalString(args, flag) !== undefined);
+  const useExternalForPlainTimestamps = !hasTypefullyFlags && (hasExternalFlags || scheduleMode === "external");
+
   const typefully = {};
-  const map = [["typefullyDraft", "draftId"], ["typefullyPost", "postId"], ["typefullySet", "socialSetId"], ["typefullyUrl", "url"], ["scheduledAt", "scheduledAt"], ["publishedAt", "publishedAt"]];
+  const map = [
+    ["typefullyDraft", "draftId"],
+    ["typefullyPost", "postId"],
+    ["typefullySet", "socialSetId"],
+    ["typefullyUrl", "url"],
+    ...(useExternalForPlainTimestamps ? [] : [["scheduledAt", "scheduledAt"], ["publishedAt", "publishedAt"]]),
+  ];
   for (const [flag, key] of map) {
     const value = optionalString(args, flag);
     if (value !== undefined) typefully[key] = value;
   }
   const body = {};
+  if (scheduleMode !== undefined) body.scheduleMode = scheduleMode;
   if (Object.keys(typefully).length) body.typefully = typefully;
+  const externalSchedule = externalScheduleArg(args, { allowPlainTimestamps: useExternalForPlainTimestamps });
+  if (externalSchedule !== undefined) body.externalSchedule = externalSchedule;
   const status = optionalString(args, "status");
   if (status !== undefined) body.status = status;
   const url = optionalString(args, "url");
   if (url !== undefined) body.externalUrl = url;
-  if (!Object.keys(body).length) throw new UsageError("Nothing to sync: give --status, --typefully-* or --url.");
+  if (!Object.keys(body).length) {
+    throw new UsageError("Nothing to sync: give --status, --schedule-mode, --typefully-*, --provider/--external-* or --url.");
+  }
   const version = versionArg(args);
   if (version !== undefined) body.version = version;
   const result = await api.post(`/api/promotion/units/${enc(id)}/sync`, body);
   if (!args.json) fields(io, unitLine(result.unit));
+  return result;
+}
+
+export async function attach(args, io) {
+  const id = positional(args, 0, "dataops promotion attach <unit-id> --occasion <key>");
+  const occasionKey = optionalString(args, "occasion");
+  if (!occasionKey) throw new UsageError("--occasion KEY is required.");
+  const version = versionArg(args);
+  const result = await apiFor(args).post(`/api/promotion/units/${enc(id)}/attach-occasion`, {
+    occasionKey,
+    ...(version !== undefined ? { version } : {}),
+  });
+  if (!args.json) fields(io, unitLine(result.unit));
+  return result;
+}
+
+export async function resolve(args, io) {
+  const id = positional(args, 0, "dataops promotion resolve <unit-id> --resolution keep-dataops|take-typefully|unlink");
+  const resolution = optionalString(args, "resolution");
+  if (!resolution || !TYPEFULLY_RESOLUTIONS.has(resolution)) {
+    throw new UsageError("--resolution must be one of: keep-dataops, take-typefully, unlink.");
+  }
+  const version = versionArg(args);
+  const result = await apiFor(args).post(`/api/promotion/units/${enc(id)}/typefully/resolve`, {
+    resolution,
+    ...(version !== undefined ? { version } : {}),
+  });
+  if (!args.json) fields(io, unitLine(result.unit));
+  return result;
+}
+
+export async function typefullyStatus(args, io) {
+  const result = await apiFor(args).get("/api/promotion/typefully/status");
+  if (args.json) return result;
+  const sets = normalizeSyncStates(result.sets ?? result.syncState);
+  const conflicts = result.conflicts || [];
+  const unassigned = result.unassigned || result.needsOccasion || [];
+  if (!sets.length && !conflicts.length && !unassigned.length) {
+    io.print("No Typefully sync state recorded yet.");
+    return result;
+  }
+  if (sets.length) {
+    table(io, sets, [
+      ["SET", (s) => s.socialSetId || s.setId || ""],
+      ["LAST SUCCESS", (s) => s.lastSuccessAt || ""],
+      ["CURSOR", (s) => s.cursorUpdatedAt || ""],
+      ["FAILURES", (s) => String(s.consecutiveFailures ?? 0)],
+      ["NEXT RETRY", (s) => s.nextRetryAt || ""],
+      ["LAST ERROR", (s) => s.lastError || ""],
+    ]);
+  }
+  if (conflicts.length) {
+    io.print(`\nConflicts (${conflicts.length}):`);
+    table(io, conflicts, [
+      ["ID", (u) => u.id || u.unitId || ""],
+      ["DATE", (u) => u.plannedDate || ""],
+      ["CHANNEL", (u) => u.channel || ""],
+      ["DRAFT", (u) => u.typefully?.draftId || u.draftId || ""],
+      ["SYNC STATE", (u) => u.typefully?.syncState || u.syncState || "conflict"],
+      ["TITLE", (u) => u.title || ""],
+    ]);
+    io.print("Resolve with: dataops promotion resolve <unit-id> --resolution keep-dataops|take-typefully|unlink");
+  }
+  if (unassigned.length) {
+    io.print(`\nUnassigned Typefully units (${unassigned.length}):`);
+    table(io, unassigned, [
+      ["ID", (u) => u.id || u.unitId || ""],
+      ["DATE", (u) => u.plannedDate || ""],
+      ["CHANNEL", (u) => u.channel || ""],
+      ["DRAFT", (u) => u.typefully?.draftId || u.draftId || ""],
+      ["STATUS", (u) => u.status || ""],
+      ["TITLE", (u) => u.title || ""],
+    ]);
+    io.print("Attach with: dataops promotion attach <unit-id> --occasion <key>");
+  }
   return result;
 }
 
@@ -1033,14 +1285,56 @@ export async function typefullySync(args, io) {
   const units = new Map((result.units || []).map((unit) => [unit.unitId, unit]));
   const auto = (result.drafts || []).filter((draft) => draft.state === "auto");
   const review = (result.drafts || []).filter((draft) => draft.state === "review");
+  const importedCount = c.imported ?? (result.imported?.length || 0);
+  const publishedCount = c.published ?? (result.published?.length || 0);
+  const conflictCount = c.conflicts ?? (result.conflicts?.length || 0);
+  const extras = [
+    importedCount ? `${importedCount} imported` : "",
+    publishedCount ? `${publishedCount} published` : "",
+    conflictCount ? `${conflictCount} conflict${conflictCount === 1 ? "" : "s"}` : "",
+  ].filter(Boolean);
   io.print(
     `Typefully sync${result.applied ? "" : " (dry run)"}: ${result.applied ? "linked" : "would link"} ${c.autoLinked || 0} ` +
     `draft${c.autoLinked === 1 ? "" : "s"} automatically · ${c.alreadyLinked || 0} already linked · ` +
-    `${c.toReview || 0} to review · ${c.ignored || 0} ignored.`,
+    `${c.toReview || 0} to review · ${c.ignored || 0} ignored` +
+    (extras.length ? ` · ${extras.join(" · ")}` : "") + ".",
   );
   if (auto.length) {
     io.print(result.applied ? "\nLinked automatically:" : "\nWould link automatically:");
     for (const draft of auto) io.print(`  ${draft.draftId} → ${syncUnitLine(units.get(draft.unitId), draft.score)}`);
+  }
+  if (result.imported?.length) {
+    io.print(`\n${result.applied ? "Imported" : "Would import"} native Typefully drafts (${result.imported.length}):`);
+    for (const item of result.imported) {
+      io.print(`  [${item.socialSetId || ""}] draft ${item.draftId} → ${item.unitId || "(new)"} · ${item.title || "(untitled)"}${item.needsOccasion ? " (needs occasion)" : ""}`);
+    }
+  }
+  if (result.published?.length) {
+    io.print(`\n${result.applied ? "Marked published" : "Would mark published"} from Typefully (${result.published.length}):`);
+    for (const item of result.published) {
+      io.print(`  ${item.draftId} → ${item.unitId}${item.publishedAt ? ` · published ${item.publishedAt}` : ""}${item.url ? ` · ${item.url}` : ""}`);
+    }
+  }
+  if (result.conflicts?.length) {
+    io.print(`\nConflicts (${result.conflicts.length}):`);
+    for (const item of result.conflicts) {
+      io.print(`  ${item.unitId} (draft ${item.draftId}) · ${item.message || item.reason || "both sides changed"}`);
+      io.print(`    resolve: dataops promotion resolve ${item.unitId} --resolution keep-dataops|take-typefully|unlink`);
+    }
+  }
+  const syncStates = normalizeSyncStates(result.syncState);
+  if (syncStates.length) {
+    io.print("\nTypefully sync freshness:");
+    for (const s of syncStates) {
+      const parts = [
+        s.lastSuccessAt && `last ok ${s.lastSuccessAt}`,
+        s.cursorUpdatedAt && `cursor ${s.cursorUpdatedAt}`,
+        s.consecutiveFailures ? `${s.consecutiveFailures} failure${s.consecutiveFailures === 1 ? "" : "s"}` : "",
+        s.nextRetryAt && `next retry ${s.nextRetryAt}`,
+        s.lastError && `error: ${s.lastError}`,
+      ].filter(Boolean);
+      io.print(`  [${s.socialSetId || s.setId || ""}] ${parts.join(" · ") || "never synced"}`);
+    }
   }
   for (const item of result.skipped || []) io.print(`Skipped draft ${item.draftId}: ${REVIEW_REASON_TEXT[item.reason] || item.reason}; run again.`);
   const drifted = (result.drafts || []).filter((draft) => draft.drift && !["in_sync", "external"].includes(draft.drift.state));
@@ -1467,6 +1761,8 @@ export const commands = {
   units,
   channels,
   show,
+  attach,
+  resolve,
   restore,
   "attach-video": attachVideoCommand,
   "mark-published": markPublished,
@@ -1490,6 +1786,7 @@ export const commands = {
   score,
   sync,
   "retro-link": retroLink,
+  "typefully-status": typefullyStatus,
   "typefully-sync": typefullySync,
   copy,
   occasion,

@@ -552,17 +552,29 @@ dataops promotion mark-published <unit-id> --platform tiktok --link https://www.
 
 ```bash
 dataops promotion gaps --json          # missing or late plans and approval alerts
-dataops promotion plan --json          # every occasion, its units, statuses and gaps
-dataops promotion units --occasion card:<id> --status draft --json   # units by occasion/status/channel/date
+dataops promotion plan --json          # every occasion, its units, statuses, schedule modes and gaps
+dataops promotion units --occasion card:<id> --status draft --json   # filter by occasion/status/channel/schedule-mode/date
+dataops promotion units --schedule-mode external --json              # filter by schedule authority
+dataops promotion units --unassigned --json                          # imported Typefully units awaiting an occasion
 dataops promotion channels             # alexey-x, alexey-linkedin, dtc-x, dtc-linkedin, alexey-substack,
                                        # dtc-newsletter, maven-broadcast, email, telegram, dtc-slack, ...
 dataops promotion create --occasion card:<id> --channel alexey-linkedin --title "Main announcement"   --date 2026-12-10 --body-file post.md --json                       # custom copy: a draft for Alexey
 dataops promotion create --occasion card:<id> --channel telegram --title Reminder --date 2026-12-18   --origin copy-bank --ref bots-management:context/courses/<course>/copy-bank/telegram/<file>.md --json
+dataops promotion create --occasion card:<id> --channel maven-broadcast --title "Cohort reminder"   --date 2026-12-15 --schedule-mode external --provider maven --external-id mb-42   --external-url https://maven.com/broadcasts/42 --external-scheduled-at 2026-12-15T14:00:00Z --json
 dataops promotion apply-playbook --occasion card:<id> --playbook <playbook-id> --json
 dataops promotion copy --from card:<old-id> --to card:<new-id> --json   # keeps days-before-event
 dataops promotion update <unit-id> --covers card:<additional-id>,card:<another-id> --json
 dataops promotion occasion card:<id> --not-needed "Internal session" --json
 ```
+
+Schedule authority (`--schedule-mode` / `--mode`): every unit has one explicit
+scheduling authority — `typefully` (managed two-way with Typefully), `external`
+(scheduled in a native external tool such as Maven, Relay, or Substack, with
+evidence in `--provider`, `--external-id`, `--external-url`,
+`--external-scheduled-at`, `--external-published-at`, `--external-note`),
+`dataops-auto` (automatic dispatch through DataOps `emailQueue` for `email`
+units only — never speculative Maven/Slack automation), or `manual` (human/agent
+execution linked to a Task or external URL).
 
 Keep execution notes out of the copy: `--notes TEXT` and `--blocked-by "Orin: Q&A Luma link"`
 on `create`/`update` never touch the approval; editing `--title` or `--body` does.
@@ -574,32 +586,33 @@ Alexey approves them in DataOps. Only an owner signed in personally can
 Editing an approved unit's title or body sends it back to draft. A
 `changes-requested` unit cannot be scheduled (409 `not_approved`).
 
-Typefully sync: DataOps manages Typefully drafts for approved/scheduled Typefully-channel
-units (scheduling on approval and moving the draft when an owner updates copy or
-`--date`/`--time`). For externally linked drafts or post-publication updates, take
-`dataops promotion queue --json` or record external IDs/statuses with `sync`:
+Typefully sync: DataOps reconciles Typefully-channel units two-way with
+Typefully (sets 188312 and 182343): approving schedules (or creates) the draft,
+updating copy or `--date`/`--time` updates the managed draft, incremental sync
+pulls remote edits, publications, and native-only Typefully drafts (marked
+unassigned until attached to an occasion), and flags conflicts when both sides
+changed. For external native schedules or manual post-publication updates, take
+`dataops promotion queue --json` or record evidence with `sync`:
 
 ```bash
 dataops promotion sync <unit-id> --typefully-draft <draft-id> --scheduled-at 2026-12-10T09:00:00Z --status scheduled
 dataops promotion sync <unit-id> --typefully-post <post-id> --typefully-url <post-url> --status published
+dataops promotion sync <unit-id> --schedule-mode external --provider maven --external-id mb-42 --external-scheduled-at 2026-12-15T14:00:00Z --status scheduled
 dataops promotion sync <unit-id> --url <telegram/slack/email link> --status published   # non-Typefully channels
 dataops promotion sync --file sync.json   # {"records": [{"typefully": {"draftId": "..", "postId": ".."}, "status": "published"}]}
 ```
 
-Drafts made by hand in Typefully (sets 188312 and 182343) come under DataOps
-with `typefully-sync`, as often as needed. It links every confident pair on its
-own (same set and platform, nearly the same copy, compatible date) and lists the
-rest one at a time with the best guess; answer with `--pick` in a terminal,
-`--link DRAFT:UNIT`, or `--ignore SET:DRAFT` for a draft that is not in DataOps
-(remembered; `--unignore` asks again). Owners only. It sets link fields only and
-never publishes, moves or edits a Typefully draft. The Content queue runs the
-same sync and shows "Typefully · N to match" when something needs an answer.
+Inspect Typefully sync health, resolve conflicts, and attach native-only
+imported drafts to their occasion:
 
 ```bash
-dataops promotion typefully-sync --dry-run      # what it would link and ask
-dataops promotion typefully-sync                # link confident pairs, list the rest
+dataops promotion typefully-status              # per-set freshness, conflicts, unassigned imported units
+dataops promotion typefully-sync --dry-run      # preview links, imports, publications, conflicts
+dataops promotion typefully-sync                # run two-way sync (links, imports, publications, conflicts)
 dataops promotion typefully-sync --link 11708415:<unit-id>
 dataops promotion typefully-sync --ignore 188312:11708416
+dataops promotion attach <unit-id> --occasion card:<id>
+dataops promotion resolve <unit-id> --resolution keep-dataops|take-typefully|unlink
 ```
 
 `--status scheduled` is refused (409 `not_approved`) for a unit Alexey has not

@@ -627,3 +627,269 @@ test("promotion corrections CRUD, show output, and copy-bank-sync", async () => 
   const deleted = await promotion.correctionDelete({ _: ["e955a2f5", "11111111"], json: true }, io);
   assert.equal(deleted.deleted, corr.id);
 });
+
+test("promotion create, update, and sync support --schedule-mode and externalSchedule (Maven example)", async () => {
+  const mavenUnit = unit({
+    id: "u-maven",
+    channel: "maven-broadcast",
+    title: "Cohort reminder",
+    plannedDate: "2026-12-15",
+    status: "scheduled",
+    scheduleMode: "external",
+    externalSchedule: {
+      provider: "maven",
+      externalId: "mb-42",
+      url: "https://maven.com/broadcasts/42",
+      scheduledAt: "2026-12-15T14:00:00Z",
+      note: "Scheduled in Maven UI",
+    },
+    version: 2,
+  });
+  const calls = fakePortal({
+    "POST /api/promotion/units": ({ body }) => ({ unit: { ...mavenUnit, ...body, version: 1 } }),
+    "GET /api/promotion/units/u-maven": { unit: mavenUnit },
+    "PATCH /api/promotion/units/u-maven": ({ body }) => ({ unit: { ...mavenUnit, ...body, version: body.version + 1 } }),
+    "POST /api/promotion/units/u-maven/sync": ({ body }) => ({ unit: { ...mavenUnit, ...body, version: 3 } }),
+  });
+
+  await promotion.create({
+    _: [],
+    occasion: "card:c-1",
+    channel: "maven-broadcast",
+    title: "Cohort reminder",
+    date: "2026-12-15",
+    scheduleMode: "external",
+    provider: "maven",
+    externalId: "mb-42",
+    externalUrl: "https://maven.com/broadcasts/42",
+    externalScheduledAt: "2026-12-15T14:00:00Z",
+    externalNote: "Scheduled in Maven UI",
+    json: true,
+  }, io);
+  assert.equal(calls[0].body.scheduleMode, "external");
+  assert.deepEqual(calls[0].body.externalSchedule, {
+    provider: "maven",
+    externalId: "mb-42",
+    url: "https://maven.com/broadcasts/42",
+    scheduledAt: "2026-12-15T14:00:00Z",
+    note: "Scheduled in Maven UI",
+  });
+
+  await promotion.update({
+    _: ["u-maven"],
+    mode: "external",
+    provider: "maven",
+    publishedAt: "2026-12-15T14:05:00Z",
+    version: "2",
+    json: true,
+  }, io);
+  assert.deepEqual(calls[1].body, {
+    scheduleMode: "external",
+    externalSchedule: { provider: "maven", publishedAt: "2026-12-15T14:05:00Z" },
+    version: 2,
+  });
+
+  await promotion.sync({
+    _: ["u-maven"],
+    scheduleMode: "external",
+    provider: "maven",
+    externalId: "mb-42",
+    externalUrl: "https://maven.com/broadcasts/42",
+    scheduledAt: "2026-12-15T14:00:00Z",
+    url: "https://maven.com/public/42",
+    status: "scheduled",
+    json: true,
+  }, io);
+  assert.deepEqual(calls[2].body, {
+    scheduleMode: "external",
+    externalSchedule: {
+      provider: "maven",
+      externalId: "mb-42",
+      url: "https://maven.com/broadcasts/42",
+      scheduledAt: "2026-12-15T14:00:00Z",
+    },
+    status: "scheduled",
+    externalUrl: "https://maven.com/public/42",
+  });
+
+  await assert.rejects(
+    () => promotion.create({ _: [], occasion: "card:c-1", channel: "email", title: "x", date: "2026-12-15", scheduleMode: "bogus" }, io),
+    /--schedule-mode must be one of/,
+  );
+  await assert.rejects(
+    () => promotion.update({ _: ["u-maven"], scheduleMode: "manual", mode: "external" }, io),
+    /Use --schedule-mode or --mode, not both/,
+  );
+});
+
+test("promotion attach, resolve, and typefully-status hit the new endpoints and format output", async () => {
+  const attachedUnit = unit({ id: "u-imp", occasionKey: "card:c-9", scheduleMode: "typefully", needsOccasion: false, version: 2 });
+  const resolvedUnit = unit({
+    id: "u-conf",
+    scheduleMode: "typefully",
+    typefully: { socialSetId: "188312", draftId: "99", syncState: "in_sync", remoteUpdatedAt: "2026-12-11T09:00:00Z" },
+    version: 5,
+  });
+  const calls = fakePortal({
+    "POST /api/promotion/units/u-imp/attach-occasion": ({ body }) => ({ unit: { ...attachedUnit, occasionKey: body.occasionKey } }),
+    "POST /api/promotion/units/u-conf/typefully/resolve": ({ body }) => ({ unit: resolvedUnit, resolution: body.resolution }),
+    "GET /api/promotion/typefully/status": {
+      sets: [
+        {
+          socialSetId: "188312",
+          lastSuccessAt: "2026-12-11T09:30:00Z",
+          cursorUpdatedAt: "2026-12-11T09:29:00Z",
+          consecutiveFailures: 0,
+          lastError: null,
+          nextRetryAt: null,
+        },
+        {
+          socialSetId: "182343",
+          lastSuccessAt: "2026-12-11T08:00:00Z",
+          cursorUpdatedAt: "2026-12-11T07:55:00Z",
+          consecutiveFailures: 2,
+          lastError: "429 rate limited",
+          nextRetryAt: "2026-12-11T09:45:00Z",
+        },
+      ],
+      conflicts: [
+        { id: "u-conf", plannedDate: "2026-12-14", channel: "alexey-social", title: "Launch thread", typefully: { draftId: "99", syncState: "conflict" } },
+      ],
+      unassigned: [
+        { id: "u-imp", plannedDate: "2026-12-16", channel: "alexey-social", status: "scheduled", title: "Native draft", typefully: { draftId: "101" } },
+      ],
+    },
+  });
+
+  await promotion.commands.attach({ _: ["u-imp"], occasion: "card:c-9", version: "1", json: true }, io);
+  assert.deepEqual(calls[0].body, { occasionKey: "card:c-9", version: 1 });
+  await assert.rejects(() => promotion.commands.attach({ _: ["u-imp"] }, io), /--occasion KEY is required/);
+
+  await promotion.commands.resolve({ _: ["u-conf"], resolution: "take-typefully", version: "4", json: true }, io);
+  assert.deepEqual(calls[1].body, { resolution: "take-typefully", version: 4 });
+  await assert.rejects(() => promotion.commands.resolve({ _: ["u-conf"], resolution: "nope" }, io), /--resolution must be one of/);
+
+  const statusOut = [];
+  await promotion.commands["typefully-status"]({ _: [] }, { print: (line) => statusOut.push(line) });
+  const text = statusOut.join("\n");
+  assert.match(text, /188312/);
+  assert.match(text, /2026-12-11T09:30:00Z/);
+  assert.match(text, /429 rate limited/);
+  assert.match(text, /2026-12-11T09:45:00Z/);
+  assert.match(text, /Conflicts \(1\):/);
+  assert.match(text, /u-conf/);
+  assert.match(text, /Unassigned Typefully units \(1\):/);
+  assert.match(text, /u-imp/);
+  assert.match(text, /dataops promotion attach <unit-id> --occasion <key>/);
+});
+
+test("promotion typefully-sync prints imported, published, conflicts, and syncState freshness", async () => {
+  fakePortal({
+    "POST /api/promotion/typefully/sync": {
+      applied: true,
+      socialSetIds: ["188312"],
+      counts: { autoLinked: 0, alreadyLinked: 5, toReview: 0, ignored: 0, imported: 1, published: 1, conflicts: 1 },
+      drafts: [],
+      units: [],
+      imported: [{ socialSetId: "188312", draftId: "201", unitId: "u-new", title: "Native post", needsOccasion: true }],
+      published: [{ draftId: "202", unitId: "u-pub", publishedAt: "2026-12-11T08:00:00Z", url: "https://x.com/a/202" }],
+      conflicts: [{ draftId: "203", unitId: "u-c", message: "linkedin edited on both sides" }],
+      syncState: [{ socialSetId: "188312", lastSuccessAt: "2026-12-11T09:35:00Z", cursorUpdatedAt: "2026-12-11T09:34:00Z", consecutiveFailures: 0 }],
+    },
+  });
+
+  const out = [];
+  await promotion.typefullySync({ _: [] }, { print: (line) => out.push(line) });
+  const text = out.join("\n");
+  assert.match(text, /1 imported · 1 published · 1 conflict/);
+  assert.match(text, /Imported native Typefully drafts \(1\):/);
+  assert.match(text, /draft 201 → u-new · Native post \(needs occasion\)/);
+  assert.match(text, /Marked published from Typefully \(1\):/);
+  assert.match(text, /202 → u-pub · published 2026-12-11T08:00:00Z/);
+  assert.match(text, /Conflicts \(1\):/);
+  assert.match(text, /u-c \(draft 203\) · linkedin edited on both sides/);
+  assert.match(text, /Typefully sync freshness:/);
+  assert.match(text, /\[188312\] last ok 2026-12-11T09:35:00Z · cursor 2026-12-11T09:34:00Z/);
+});
+
+test("promotion show, units, queue, and plan display scheduleMode and provider evidence", async () => {
+  const tfUnit = unit({
+    id: "u-tf",
+    channel: "alexey-social",
+    scheduleMode: "typefully",
+    typefully: { socialSetId: "188312", draftId: "77", syncState: "conflict", remoteUpdatedAt: "2026-12-11T09:00:00Z", scheduledAt: "2026-12-12T10:00:00Z" },
+  });
+  const extUnit = unit({
+    id: "u-ext",
+    channel: "maven-broadcast",
+    scheduleMode: "external",
+    externalSchedule: { provider: "maven", externalId: "mb-9", url: "https://maven.com/b/9", scheduledAt: "2026-12-13T12:00:00Z", note: "Maven UI" },
+  });
+  const autoUnit = unit({
+    id: "u-auto",
+    channel: "email",
+    scheduleMode: "dataops-auto",
+    autoDispatch: { status: "queued", queueId: "eq-1", messageId: "msg-5", scheduledAt: "2026-12-14T09:00:00Z" },
+  });
+  const manualUnit = unit({
+    id: "u-man",
+    channel: "dtc-slack",
+    scheduleMode: "manual",
+    taskId: "t-42",
+    externalUrl: "https://slack.example/p1",
+    needsOccasion: true,
+  });
+
+  const calls = fakePortal({
+    "GET /api/promotion/units/u-tf": { unit: tfUnit },
+    "GET /api/promotion/units/u-ext": { unit: extUnit },
+    "GET /api/promotion/units/u-auto": { unit: autoUnit },
+    "GET /api/promotion/units/u-man": { unit: manualUnit },
+    "GET /api/promotion/units": { units: [tfUnit, extUnit, autoUnit, manualUnit] },
+    "GET /api/promotion/queue": { units: [autoUnit, extUnit] },
+    "GET /api/promotion/plan": {
+      occasions: [{
+        key: "card:c-1", kind: "webinar", date: "2026-12-20", title: "Webinar",
+        units: [tfUnit, extUnit], counts: { draft: 2 }, gaps: [],
+      }],
+      unassignedUnits: [manualUnit],
+    },
+  });
+
+  const showTf = [];
+  await promotion.show({ _: ["u-tf"] }, { print: (line) => showTf.push(line) });
+  assert.match(showTf.join("\n"), /schedule mode:\s+typefully/);
+  assert.match(showTf.join("\n"), /set 188312, draft 77, sync:conflict, remote 2026-12-11T09:00:00Z/);
+
+  const showExt = [];
+  await promotion.show({ _: ["u-ext"] }, { print: (line) => showExt.push(line) });
+  assert.match(showExt.join("\n"), /schedule mode:\s+external/);
+  assert.match(showExt.join("\n"), /maven · id mb-9 · scheduled 2026-12-13T12:00:00Z · https:\/\/maven\.com\/b\/9 · \(Maven UI\)/);
+
+  const showAuto = [];
+  await promotion.show({ _: ["u-auto"] }, { print: (line) => showAuto.push(line) });
+  assert.match(showAuto.join("\n"), /schedule mode:\s+dataops-auto/);
+  assert.match(showAuto.join("\n"), /queued · queue eq-1 · msg msg-5 · at 2026-12-14T09:00:00Z/);
+
+  const showMan = [];
+  await promotion.show({ _: ["u-man"] }, { print: (line) => showMan.push(line) });
+  assert.match(showMan.join("\n"), /schedule mode:\s+manual/);
+  assert.match(showMan.join("\n"), /task:\s+t-42/);
+  assert.match(showMan.join("\n"), /external url:\s+https:\/\/slack\.example\/p1/);
+
+  const unitsOut = [];
+  await promotion.units({ _: [], scheduleMode: "external", unassigned: true }, { print: (line) => unitsOut.push(line) });
+  assert.deepEqual(calls[4].query, { scheduleMode: "external", unassigned: "true" });
+  const unitsText = unitsOut.join("\n");
+  assert.match(unitsText, /SCHEDULE/);
+  assert.match(unitsText, /typefully \(draft:77, conflict\)/);
+  assert.match(unitsText, /external \(maven:mb-9\)/);
+  assert.match(unitsText, /dataops-auto \(queued, q:eq-1\)/);
+  assert.match(unitsText, /manual \(task:t-42, url\)/);
+  assert.match(unitsText, /\(unassigned\)/);
+
+  const planOut = [];
+  await promotion.plan({ _: [] }, { print: (line) => planOut.push(line) });
+  assert.match(planOut.join("\n"), /typefully:1,external:1/);
+  assert.match(planOut.join("\n"), /Unassigned Typefully units: 1/);
+});
