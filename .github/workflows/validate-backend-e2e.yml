@@ -83,6 +83,14 @@ jobs:
           echo "::error::Playwright install failed after ${#delays[@]} attempts"
           exit 1
 
+      # Self-hosted runners share one host, so a fixed port 3001 collides with
+      # a concurrent job (EADDRINUSE). Ask the OS for a free port per job.
+      - name: Reserve an isolated test-server port
+        run: |
+          port="$(node -e "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close();})")"
+          echo "DATAOPS_E2E_SERVER_PORT=${port}" >> "$GITHUB_ENV"
+          echo "Test server port: ${port}"
+
       - name: Run backend Playwright E2E
         run: npm --prefix backend run test:e2e
 
