@@ -402,7 +402,14 @@ function reconcileLinkedUnit(
 
   if (copyConflictPlatforms.length > 0 || copyErrorDetail || scheduleConflict || blockedOrRejectedConflict || unresolvedExistingConflict) {
     const details: string[] = [];
-    if (copyConflictPlatforms.length > 0) {
+    if (!hasBaseline && copyErrorDetail) {
+      // No baseline means we cannot tell which side changed; never claim both sides did.
+      details.push(
+        copyConflictPlatforms.length > 0
+          ? `${copyErrorDetail} (${copyConflictPlatforms.join(', ')})`
+          : copyErrorDetail,
+      );
+    } else if (copyConflictPlatforms.length > 0) {
       details.push(`Copy changed on both sides (${copyConflictPlatforms.join(', ')})`);
     } else if (copyErrorDetail) {
       details.push(copyErrorDetail);

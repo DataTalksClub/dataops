@@ -1364,4 +1364,64 @@ describe('Promotion: unified scheduling and two-way Typefully sync', () => {
     assert.equal(afterCanonical?.body, canonicalHeadingsBody, 'exact canonical headings copy preserved without flattening');
     assert.equal(afterCurrent?.typefully?.copyHashes?.x, afterCanonical?.typefully?.copyHashes?.x);
   });
+  it('reports a missing copy baseline (not both-sides change) for differing first-link copy and leaves the draft untouched (#22)', async (t) => {
+    process.env.TYPEFULLY_API_KEY = 'mock-key';
+    t.after(() => { delete process.env.TYPEFULLY_API_KEY; });
+
+    const localBody = 'Local MediaGen clip caption written in DataOps';
+    const unit: PromoUnit = {
+      id: 'clip-no-baseline',
+      occasionKey: 'card:evt1',
+      channel: 'alexey-x',
+      platforms: ['x'],
+      title: 'MediaGen clip without baseline',
+      body: localBody,
+      plannedDate: '2092-11-12',
+      plannedTime: '14:00',
+      status: 'scheduled',
+      origin: { type: 'custom' },
+      scheduleMode: 'typefully',
+      typefully: {
+        socialSetId: '188312',
+        draftId: '12990101',
+        managedDraftId: '12990101',
+        scheduledAt: '2092-11-12T13:00:00Z',
+        syncedAt: '2092-11-01T08:00:00Z',
+        remoteStatus: 'scheduled',
+      },
+      versions: [{ n: 1, kind: 'draft', at: '2092-11-01T08:00:00Z', by: 'alexey', body: localBody }],
+      version: 1,
+      createdAt: '2092-11-01T08:00:00Z',
+      updatedAt: '2092-11-01T08:00:00Z',
+      createdBy: 'alexey',
+      updatedBy: 'alexey',
+    };
+    await putUnit(client, unit);
+
+    const writeMethods: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (url: string, init?: RequestInit) => {
+      const method = String(init?.method || 'GET').toUpperCase();
+      if (method !== 'GET') writeMethods.push(`${method} ${url}`);
+      if (url.includes('/social-sets/188312/drafts?status=scheduled')) {
+        return Response.json({
+          results: [
+            makeDraft(12990101, { x: ['Native Typefully caption written earlier'] }, { scheduled_date: '2092-11-12T13:00:00Z', updated_at: '2092-11-01T07:00:00Z' }),
+          ],
+          count: 1,
+          next: null,
+        });
+      }
+      return Response.json({ results: [], count: 0, next: null });
+    });
+
+    const tick = await runTypefullyReconcile(client, { socialSetIds: ['188312'], now: '2092-11-02T09:00:00Z', force: true });
+    assert.deepEqual(writeMethods, [], 'no-baseline conflict must perform zero provider writes');
+    assert.ok(tick.conflicts.includes('clip-no-baseline'));
+    const after = await getUnit(client, 'clip-no-baseline');
+    assert.equal(after?.typefully?.syncState, 'conflict');
+    assert.match(after?.typefully?.conflictDetail || '', /Copy baseline missing/);
+    assert.doesNotMatch(after?.typefully?.conflictDetail || '', /changed on both sides/);
+    assert.equal(after?.body, localBody);
+    assert.equal(after?.status, 'scheduled');
+  });
 });
