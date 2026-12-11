@@ -903,6 +903,7 @@ async function handleSingle(
       'sourceDocIds', 'artifactRefs', 'intakeRefs',
       'people', 'sponsor', 'secondarySponsors', 'issueNumber', 'sponsored',
       'publicDescription', 'publicSpeakers',
+      'weeklyNewsletterExclusionReason',
     ];
     if (body.sponsored !== undefined && typeof body.sponsored !== 'boolean') {
       return json(400, { error: 'sponsored must be a boolean' });
@@ -914,6 +915,11 @@ async function handleSingle(
     if (body.endDate !== undefined && body.endDate !== null
       && !/^\d{4}-\d{2}-\d{2}$/.test(body.endDate as string)) {
       return json(400, { error: 'Invalid endDate format, expected YYYY-MM-DD' });
+    }
+    const weeklyExclusion = body.weeklyNewsletterExclusionReason;
+    if (weeklyExclusion !== undefined && weeklyExclusion !== null
+      && (typeof weeklyExclusion !== 'string' || !weeklyExclusion.trim() || weeklyExclusion.trim().length > 500)) {
+      return json(400, { error: 'weeklyNewsletterExclusionReason must be a non-empty reason of up to 500 characters or null' });
     }
     if (body.sponsored !== undefined && typeof body.sponsored !== 'boolean') {
       return json(400, { error: 'sponsored must be a boolean' });
@@ -956,6 +962,8 @@ async function handleSingle(
           updates[field] = String(body[field]).trim();
         } else if (field === 'cardLinks') {
           updates[field] = normalizeCardLinks(body[field]);
+        } else if (field === 'weeklyNewsletterExclusionReason' && typeof weeklyExclusion === 'string') {
+          updates[field] = weeklyExclusion.trim();
         } else {
           updates[field] = body[field];
         }

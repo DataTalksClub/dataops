@@ -10,12 +10,12 @@
  * A line is `day · time CET · type | title | link | with guest`. The link is the
  * event's DTC site Event page (where people register), the Luma page of a
  * legacy Card already published on Luma, or else a fallback (the podcast's
- * YouTube/website page, else the public events page). An event without a
- * registration link is never skipped: the check lists it.
+ * YouTube/website page, else the public events page). A missing registration
+ * link never excludes an otherwise eligible event.
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { projectCalendarEntities } from '../calendar/entities';
-import { eventLinkForEventCard, type CardEventLink } from '../calendar/eventLinks';
+import { dtcEventPageUrlFromText, eventLinkForEventCard, type CardEventLink } from '../calendar/eventLinks';
 import { listAllCards } from '../db/cards';
 import { listPeople } from '../db/people';
 import { listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
@@ -50,8 +50,9 @@ export interface NewsletterEvent {
   linkSource: 'event-page' | 'luma' | 'fallback';
   /** True when the Card has neither an Event page nor a legacy Luma link. */
   registrationMissing: boolean;
-  /** Why a dated event is left out of the block (a proposed, not yet confirmed time). */
+  /** Why a dated event is left out of the block. */
   excluded?: string;
+  weeklyExclusionReason?: string;
   href: string;
 }
 
@@ -112,7 +113,7 @@ function podcastLink(episode: PodcastEpisode): string {
 }
 
 /** Public events from `from` to `to` (inclusive): the calendar's event Cards and podcast recordings. */
-export async function loadNewsletterEvents(client: DynamoDBDocumentClient, from: string, to: string): Promise<NewsletterEvent[]> {
+export async function loadNewsletterEvents(client: DynamoDBDocumentClient, from: string, to: string, honorWeeklyExclusions = true): Promise<NewsletterEvent[]> {
   const [entries, cards, episodes, people] = await Promise.all([
     projectCalendarEntities(client, from, to),
     listAllCards(client),
@@ -130,8 +131,9 @@ export async function loadNewsletterEvents(client: DynamoDBDocumentClient, from:
     let guests: string[] = [];
     let registration: CardEventLink | null = null;
     let fallback = FALLBACK_EVENT_LINK;
+    let card: Card | undefined;
     if (entry.entity.type === 'card') {
-      const card = cardById.get(entry.entity.id);
+      card = cardById.get(entry.entity.id);
       if (!card || card.status !== 'active') continue;
       title = card.title || title;
       guests = (card.people || []).map((person) => personName.get(person) || person);
@@ -144,11 +146,13 @@ export async function loadNewsletterEvents(client: DynamoDBDocumentClient, from:
       if (!episode || entry.kind !== 'podcast-recording') continue;
       title = episode.title || title;
       guests = episode.guests.map((guest) => guest.name).filter(Boolean);
-      const card = episode.cardId ? cardById.get(episode.cardId) : undefined;
+      card = episode.cardId ? cardById.get(episode.cardId) : undefined;
       registration = card ? await eventLinkForEventCard(client, card) : null;
       fallback = podcastLink(episode);
     }
     const date = entry.startsAt ? berlinDateOf(entry.startsAt) : entry.date;
+    const weeklyExclusionReason = honorWeeklyExclusions ? card?.weeklyNewsletterExclusionReason : undefined;
+    const excluded = weeklyExclusionReason || (entry.timeStatus === 'proposed' ? 'its time is only proposed, not confirmed' : undefined);
     events.push({
       key: entry.id,
       kind,
@@ -162,7 +166,8 @@ export async function loadNewsletterEvents(client: DynamoDBDocumentClient, from:
       registrationMissing: !registration,
       href: entry.href,
       startIso: entry.startsAt || null,
-      ...(entry.timeStatus === 'proposed' ? { excluded: 'its time is only proposed, not confirmed' } : {}),
+      excluded,
+      weeklyExclusionReason,
     });
   }
   return events
@@ -191,10 +196,11 @@ export function buildEventLines(events: NewsletterEvent[]): string[] {
  * lines that match no DataOps event (hand-added webinars and the like), which
  * are kept rather than dropped. All sorted by day and time.
  */
-export function mergeEventsBlock(before: string, events: NewsletterEvent[]): { lines: string[]; kept: string[] } {
+export function mergeEventsBlock(before: string, events: NewsletterEvent[]): { lines: string[]; kept: string[]; removedWeeklyExclusions: number } {
   const existing = before.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map(parseBlockLine);
   const included = events.filter((event) => !event.excluded);
-  const used = new Set<number>();
+  const used = weeklyExcludedLineIndices(existing, events);
+  const removedWeeklyExclusions = used.size;
   for (const event of included) {
     const pick = findBlockLine(existing, used, event);
     if (pick) used.add(pick.index);
@@ -206,7 +212,11 @@ export function mergeEventsBlock(before: string, events: NewsletterEvent[]): { l
     ...kept.map((line) => ({ key: rank(line), line: line.raw })),
   ];
   rows.sort((a, b) => a.key.localeCompare(b.key));
-  return { lines: rows.map((row) => row.line), kept: kept.map((line) => line.raw) };
+  return {
+    lines: rows.map((row) => row.line),
+    kept: kept.map((line) => line.raw),
+    removedWeeklyExclusions,
+  };
 }
 
 // ------------------------------------------------------------------ the check
@@ -245,6 +255,17 @@ function findBlockLine(lines: BlockLine[], used: Set<number>, event: NewsletterE
   return candidates.find(({ line }) => line.month === month && line.day === day) || candidates[0];
 }
 
+function matchesWeeklyExclusion(line: BlockLine, event: NewsletterEvent): boolean {
+  if (!event.registrationMissing) return (dtcEventPageUrlFromText(line.url) || line.url) === event.link;
+  const [, month, day] = event.date.split('-').map(Number);
+  return line.month === month && line.day === day && norm(line.title) === norm(event.title);
+}
+
+function weeklyExcludedLineIndices(lines: BlockLine[], events: NewsletterEvent[]): Set<number> {
+  const excluded = events.filter((event) => event.weeklyExclusionReason);
+  return new Set(lines.flatMap((line, index) => excluded.some((event) => matchesWeeklyExclusion(line, event)) ? [index] : []));
+}
+
 export interface EventsFinding {
   eventKey: string;
   date: string;
@@ -274,7 +295,7 @@ export interface EventsCheck {
 /** Compare the `events` text of the block with DataOps' events. */
 export function checkEventsBlock(eventsText: string | null, events: NewsletterEvent[], window: { from: string; to: string }): EventsCheck {
   const lines = (eventsText || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map(parseBlockLine);
-  const used = new Set<number>();
+  const used = weeklyExcludedLineIndices(lines, events);
   const finding = (event: NewsletterEvent, problem: string): EventsFinding => ({
     eventKey: event.key,
     date: event.date,
@@ -291,6 +312,9 @@ export function checkEventsBlock(eventsText: string | null, events: NewsletterEv
   const excluded: EventsFinding[] = [];
   const included = events.filter((event) => {
     if (event.excluded) excluded.push(finding(event, event.excluded));
+    if (event.weeklyExclusionReason && lines.some((line) => matchesWeeklyExclusion(line, event))) {
+      different.push(finding(event, `the block includes an event excluded from Weekly: ${event.weeklyExclusionReason}`));
+    }
     return !event.excluded;
   });
   for (const event of included) {

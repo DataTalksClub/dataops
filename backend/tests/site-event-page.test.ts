@@ -10,13 +10,15 @@ import { getClient } from '../src/db/client';
 import { createCard, getCardConsistent } from '../src/db/cards';
 import { buildNewsletterIssue, createNewsletterIssue } from '../src/db/newsletterIssues';
 import { createTemplate } from '../src/db/templates';
+import { createUser } from '../src/db/users';
 import { handler } from '../src/handler';
-import { loadNewsletterEvents } from '../src/newsletter/eventsList';
+import { loadNewsletterEvents, type EventsCheck } from '../src/newsletter/eventsList';
 import { setCalendarHoldGoogleDepsForTests } from '../src/routes/calendarHolds';
 import { configureTaskChecklistStore } from '../src/taskChecklist';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { templateLink } from './helpers/cardTemplate';
 import { holdGoogleProvider } from './helpers/hold-google';
+import { humanBearer } from './helpers/human-bearer';
 import { createTaskChecklistFixture } from './helpers/task-checklist-fixture';
 
 /**
@@ -32,8 +34,8 @@ const LEGACY_PROD_EVENT_PAGE = 'https://prod.datatalks.club/events/468/database-
 const LEGACY_LUMA = 'https://luma.com/legacy-webinar';
 const STREAM = 'https://www.youtube.com/datatalksclub';
 
-async function invoke(method: string, path: string, body?: unknown, queryStringParameters = {}) {
-  const res = await handler({ httpMethod: method, path, body: body === undefined ? null : JSON.stringify(body), queryStringParameters }, {});
+async function invoke(method: string, path: string, body?: unknown, queryStringParameters = {}, headers?: Record<string, string>) {
+  const res = await handler({ httpMethod: method, path, body: body === undefined ? null : JSON.stringify(body), queryStringParameters, headers }, {});
   return { code: res.statusCode, data: JSON.parse(res.body), raw: res.body };
 }
 
@@ -190,6 +192,54 @@ describe('site-only webinar and legacy Luma Cards through the product entry poin
     assert.equal(event.linkSource, 'event-page');
     assert.equal(event.link, apexPage);
     assert.ok((await getCardConsistent(db, legacy.id))!.cardLinks!.some((item) => item.url === LEGACY_LUMA), 'historic Luma link retained');
+  });
+
+  it('omits a course-only event from Weekly fill and readiness while requiring another public event', async () => {
+    const date = '2027-01-13';
+    const courseUrl = 'https://datatalks.club/events/101/course-qa';
+    const publicUrl = 'https://datatalks.club/events/102/community-qa';
+    const course = await createCard(db, {
+      ...templateLink(template as any), title: 'Course Q&A', anchorDate: date,
+      cardLinks: [{ name: 'Event page', url: courseUrl }],
+    });
+    const required = await createCard(db, {
+      ...templateLink(template as any), title: 'Community Webinar', anchorDate: date,
+      cardLinks: [{ name: 'Event page', url: publicUrl }],
+    });
+    const cardPath = `/api/cards/${course.id}`;
+    const reason = 'Course channels only (recorded owner decision)';
+    assert.equal((await invoke('PUT', cardPath, { expectedVersion: course.version, weeklyNewsletterExclusionReason: ' ' })).code, 400);
+    const saved = await invoke('PUT', cardPath, { expectedVersion: course.version, weeklyNewsletterExclusionReason: reason });
+    assert.equal(saved.code, 200, saved.raw);
+    assert.equal(saved.data.card.weeklyNewsletterExclusionReason, reason);
+    assert.deepEqual(saved.data.card.cardLinks, course.cardLinks);
+    assert.equal(saved.data.card.status, 'active');
+
+    const issue = buildNewsletterIssue({ kind: 'weekly', issueNumber: 902, publicationDate: '2027-01-11', status: 'drafting', slots: { primary: {}, secondary: {} } }, 'course-only-events-test');
+    await createNewsletterIssue(db, issue);
+    const draftPath = `/api/newsletter-issues/${issue.id}/draft`;
+    assert.equal((await invoke('POST', draftPath)).code, 201);
+    const check = async (): Promise<EventsCheck> => (await invoke('GET', `${draftPath}/events/check`)).data.eventsCheck;
+    const incomplete = await check();
+    assert.deepEqual(incomplete.excluded.map((event) => [event.eventKey, event.problem]), [[`card:${course.id}`, reason]]);
+    assert.deepEqual(incomplete.missing.map((event) => event.eventKey), [`card:${required.id}`]);
+    const owner = await createUser(db, { email: 'alexey@datatalks.club', name: 'Newsletter test owner', passwordHash: 'test', role: 'admin' });
+    const headers = { authorization: `Bearer ${await humanBearer(db, owner.id)}`, 'x-user-id': owner.id };
+    for (const route of ['approve', 'test-send', 'schedule']) {
+      const blocked = await invoke('POST', `${draftPath}/${route}`, {}, {}, headers);
+      assert.equal(blocked.code, 422, blocked.raw);
+      assert.equal(blocked.data.code, 'events_list_incomplete');
+    }
+
+    const filled = await invoke('POST', `${draftPath}/events/fill`, {});
+    assert.equal(filled.code, 200, filled.raw);
+    assert.ok(filled.data.after.includes(publicUrl));
+    assert.ok(!filled.data.after.includes(courseUrl));
+    assert.equal((await check()).ok, true);
+
+    const cleared = await invoke('PUT', cardPath, { expectedVersion: saved.data.card.version, weeklyNewsletterExclusionReason: null });
+    assert.equal(cleared.code, 200, cleared.raw);
+    assert.deepEqual((await check()).missing.map((event) => event.eventKey), [`card:${course.id}`]);
   });
 
   it('a done Task fills the Card\'s Event page slot only with a DTC Event page, never a new Luma link', async () => {

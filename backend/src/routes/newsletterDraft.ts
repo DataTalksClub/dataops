@@ -241,7 +241,7 @@ function previewInput(body: Record<string, unknown>, set: IssueBlockSet, kind: N
 async function eventsReadiness(client: DynamoDBDocumentClient, issue: NewsletterIssue, set: IssueBlockSet): Promise<EventsCheck> {
   const window = eventsWindow(issue.publicationDate);
   const block = set.blocks.find((item) => item.type === 'events_list');
-  return checkEventsBlock(block ? block.data?.events || '' : null, await loadNewsletterEvents(client, window.from, window.to), window);
+  return checkEventsBlock(block ? block.data?.events || '' : null, await loadNewsletterEvents(client, window.from, window.to, issue.kind === 'weekly'), window);
 }
 
 /** Approve, test-send and schedule refuse an issue whose Upcoming Events block misses events, unless overridden. */
@@ -349,16 +349,16 @@ export async function handleNewsletterDraftRoutes(
     if (rest === '/events/fill') {
       if (method !== 'POST') return json(405, { error: 'Method not allowed' });
       const window = eventsWindow(issue.publicationDate);
-      const events = await loadNewsletterEvents(client, window.from, window.to);
+      const events = await loadNewsletterEvents(client, window.from, window.to, issue.kind === 'weekly');
       const set = await requireBlockSet(client, issue.id);
       const block = set.blocks.find((item) => item.type === 'events_list');
       const before = block?.data?.events || '';
-      const { lines, kept } = mergeEventsBlock(before, events);
+      const { lines, kept, removedWeeklyExclusions } = mergeEventsBlock(before, events);
       const after = lines.join('\n');
       const noRegistration = events.filter((item) => item.registrationMissing && !item.excluded).map((item) => ({ date: item.date, title: item.title, link: item.link }));
       const summary = { issueId: issue.id, window, count: lines.length, kept, noRegistration, excluded: events.filter((item) => item.excluded).map((item) => ({ date: item.date, title: item.title, reason: item.excluded })), before, after, changed: before !== after };
       if (body.dryRun === true) return json(200, { ...summary, dryRun: true });
-      if (!events.some((item) => !item.excluded)) return json(422, { error: `No public events between ${window.from} and ${window.to}; the block is left as it is.`, code: 'no_events', ...summary });
+      if (!removedWeeklyExclusions && !events.some((item) => !item.excluded)) return json(422, { error: `No public events between ${window.from} and ${window.to}; the block is left as it is.`, code: 'no_events', ...summary });
       if (summary.changed) {
         if (block) await editBlock(client, issue.id, block.id, { data: { ...block.data, events: after }, expectedVersion: block.version }, actor, urls);
         else await addBlock(client, issue.id, { type: 'events_list', data: { events: after } }, urls, actor);

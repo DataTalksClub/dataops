@@ -527,6 +527,8 @@ export interface Card {
    * templates, or validation.
    */
   sponsored?: boolean;
+  /** Operator's recorded decision to omit this event from Weekly Upcoming Events. */
+  weeklyNewsletterExclusionReason?: string;
   /** Issue number for recurring publications, e.g. "298". */
   issueNumber?: string;
   references?: CardLink[];

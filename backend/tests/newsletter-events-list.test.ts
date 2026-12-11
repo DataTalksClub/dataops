@@ -71,4 +71,26 @@ describe('newsletter events_list', () => {
     assert.strictEqual(check.ok, true);
     assert.strictEqual(check.excluded.length, 1);
   });
+
+  it('removes a course-only event already in the block without consuming the required same-title event', () => {
+    const reason = 'Course channels only';
+    const hidden = event({
+      key: 'card:course', link: 'https://datatalks.club/events/101/qa', linkSource: 'event-page',
+      registrationMissing: false, excluded: reason, weeklyExclusionReason: reason,
+    });
+    const visible = event({
+      key: 'card:public', link: 'https://datatalks.club/events/102/qa', linkSource: 'event-page',
+      registrationMissing: false,
+    });
+    const hiddenLine = eventLine(hidden).replace(hidden.link, `${hidden.link}?utm_source=weekly`);
+    const hand = 'Tue, December 15 · 5:00 PM CET · Webinar | Hand-added event | https://example.com/hand-added';
+    const events = [hidden, visible];
+    const check = checkEventsBlock(hiddenLine, events, win);
+    assert.deepStrictEqual(check.missing.map((finding) => finding.eventKey), [visible.key]);
+    assert.deepStrictEqual(check.different.map((finding) => finding.eventKey), [hidden.key]);
+    const merged = mergeEventsBlock(`${hiddenLine}\n${hand}`, events);
+    assert.deepStrictEqual(merged.lines, [eventLine(visible), hand]);
+    assert.strictEqual(merged.removedWeeklyExclusions, 1);
+    assert.strictEqual(checkEventsBlock(merged.lines.join('\n'), events, win).ok, true);
+  });
 });

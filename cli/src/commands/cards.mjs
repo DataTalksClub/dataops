@@ -62,6 +62,7 @@ Usage
   dataops cards update <card-id> [--title T] [--description D] [--date D|none] [--end-date D]
       [--event-time "YYYY-MM-DD HH:MM"|none] [--duration M] [--tz IANA_ZONE]
       [--owner ID|none] [--tags a,b] [--people PERSON_ID,PERSON_ID|none] [--sponsored true|false]
+      [--weekly-newsletter-exclusion REASON|none]
   dataops cards update <card-id> --count FIELD=N[,FIELD=N] [--apply]
                                                 Change a count (e.g. workshops=3); preview by default
   dataops cards time <card-id> --at "YYYY-MM-DD HH:MM" [--duration 60] [--tz Europe/Berlin]
@@ -225,6 +226,7 @@ export async function show(args, io) {
     ["description", card.description],
     ["tags", card.tags],
     ["sponsored", card.sponsored === true ? "yes" : undefined],
+    ["Weekly exclusion", card.weeklyNewsletterExclusionReason],
     ["source docs", card.sourceDocIds],
     ["version", card.version],
     ["Q&A link", card.qna?.url],
@@ -398,7 +400,7 @@ export function parseCounts(value) {
 export async function update(args, io) {
   const id = positional(args, 0, "dataops cards update <card-id> [--title T] ...");
   if (args.count !== undefined) {
-    const other = ["title", "description", "date", "endDate", "eventTime", "duration", "tz", "owner", "tags"].find((flag) => args[flag] !== undefined);
+    const other = ["title", "description", "date", "endDate", "eventTime", "duration", "tz", "owner", "tags", "weeklyNewsletterExclusion"].find((flag) => args[flag] !== undefined);
     if (other) throw new UsageError(`--count is a reviewed change of its own; run --${other} separately.`);
     return templateUpdate(args, io);
   }
@@ -432,6 +434,8 @@ export async function update(args, io) {
   if (owner !== undefined) body.ownerId = owner === "none" ? null : owner;
   if (args.tags !== undefined) body.tags = csv(args.tags);
   if (args.people !== undefined) body.people = args.people === "none" ? [] : csv(args.people);
+  const weeklyExclusion = optionalString(args, "weeklyNewsletterExclusion");
+  if (weeklyExclusion !== undefined) body.weeklyNewsletterExclusionReason = weeklyExclusion === "none" ? null : weeklyExclusion;
   if (args.sponsored !== undefined) {
     if (![true, false, "true", "false"].includes(args.sponsored)) {
       throw new UsageError("--sponsored is a boolean flag.");
