@@ -112,10 +112,43 @@ describe('Automatic approval needs a fresh exact-copy Standing pass and source-b
     const invented = await score(await make({ origin: { type: 'template', ref: 'playbook:gate#nope' } }), { score: 0.01 });
     assert.equal(invented.status, 'draft');
 
-    const fromReviewed = await score(await make({ origin: { type: 'copy-bank', ref: `unit:${reviewed.id}` } }), { score: 0.01 });
+    const fromReviewed = await score(
+      await make({ title: reviewed.title, body: reviewed.body, origin: { type: 'copy-bank', ref: `unit:${reviewed.id}` } }), { score: 0.01 },
+    );
     assert.equal(fromReviewed.status, 'approved');
-    const fromText = await score(await make({ origin: { type: 'copy-bank', ref: 'gate-text' } }), { score: 0.01 });
+    assert.equal(fromReviewed.approvalMark, 'automatic');
+    const fromText = await score(await make({ body: 'Reviewed text.', origin: { type: 'copy-bank', ref: 'gate-text' } }), { score: 0.01 });
     assert.equal(fromText.status, 'approved');
+  });
+
+  it('refuses a real, same-channel reference whose governed copy is not this copy', async () => {
+    const reviewed = await make({ title: 'Reviewed source', body: 'Written by hand.', approval: 'human', approvedBy: 'alexey' });
+    // Template step is titled "Reminder"; a different title is not its rendering.
+    const wrongTitle = await score(await make({ title: 'Something else entirely', origin: template }), { score: 0.01 });
+    assert.equal(wrongTitle.status, 'draft');
+    // Real reviewed unit, but this body is not its copy.
+    const wrongCopy = await score(await make({ origin: { type: 'copy-bank', ref: `unit:${reviewed.id}` } }), { score: 0.01 });
+    assert.equal(wrongCopy.status, 'draft');
+    // Real text template, but this body does not render it.
+    const wrongText = await score(await make({ body: 'Unrelated words.', origin: { type: 'copy-bank', ref: 'gate-text' } }), { score: 0.01 });
+    assert.equal(wrongText.status, 'draft');
+    const refused = await call('POST', `/units/${wrongText.id}/approve`, { version: wrongText.version, approval: 'automatic' });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.code, 'automatic_approval_blocked');
+  });
+
+  it('accepts a body that fills the placeholders of a text template, and a title edited away loses it', async () => {
+    await upsertTextTemplate(client, {
+      id: 'gate-filled', patch: { title: 'Filled', body: 'Join us on <DATE> for <TOPIC>.' }, expectedVersion: 1, allowCreate: true, actorId: 'alexey',
+    });
+    const rendered = await score(
+      await make({ body: 'Join us on 12 March for data contracts.', origin: { type: 'template', ref: 'text-template:gate-filled' } }), { score: 0.2, threshold: 1 },
+    );
+    assert.equal(rendered.status, 'approved');
+    const departed = await score(
+      await make({ body: 'Come along sometime.', origin: { type: 'template', ref: 'text-template:gate-filled' } }), { score: 0.2, threshold: 1 },
+    );
+    assert.equal(departed.status, 'draft');
   });
 
   it('withdraws the approval on an edit and needs a new exact-copy pass', async () => {

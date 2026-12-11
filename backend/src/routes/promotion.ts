@@ -608,10 +608,18 @@ async function saveEdit(
     }
     if (owner && approved && (copyChanged || (managed && (timingChanged || blockerChanged))) &&
         typefullySet(next.channel) && !hasExternalDraft(unit)) {
-      const approval = copyChanged
-        ? { mode: 'manual' as const, by: actor.id, at: now, mark: 'human' as const }
-        : unit.approval;
-      return json(200, { unit: await saveOutbound(client, unit, withApprovalFields({ ...next, status: 'approved', approval }), now, typefully, copyChanged, log) });
+      // An edit never mints an approval: what the model left on `next` (a withdrawn draft, or an
+      // explicit or gate-passing mark the caller asked for) decides whether the copy may be scheduled.
+      if (!copyChanged) {
+        const approval = next.approval ?? unit.approval;
+        return json(200, { unit: await saveOutbound(client, unit, withApprovalFields({ ...next, status: 'approved', approval }), now, typefully, copyChanged, log) });
+      }
+      if (next.status === 'approved' && next.approval) {
+        return json(200, { unit: await saveOutbound(client, unit, withApprovalFields(next), now, typefully, copyChanged, log) });
+      }
+      if (managed && copyChanged && unit.status !== 'published' && !unit.typefully?.publishedAt) {
+        return json(200, { unit: await syncManagedDraftCopy(client, unit, next, now, typefully, log) });
+      }
     }
     if (managed && !approved && (timingChanged || blockerChanged) &&
         typefullySet(next.channel) && !hasExternalDraft(unit) && unit.status !== 'published' && !unit.typefully?.publishedAt) {
@@ -646,6 +654,29 @@ async function syncUnscheduledPlatforms(
   const saved: PromoUnit = { ...outgoing, typefully: link };
   await putUnit(client, saved, lease, log(saved));
   return saved;
+}
+
+/** Push edited copy to the managed Typefully draft without scheduling it: the unit is not approved. */
+async function syncManagedDraftCopy(
+  client: DynamoDBDocumentClient,
+  current: PromoUnit,
+  next: PromoUnit,
+  now: string,
+  connect: typeof openTypefully,
+  log: FeedbackLog,
+): Promise<PromoUnit> {
+  return withUnitSyncLease(client, current, async (lease) => {
+    const remote = await connect();
+    const record = await remote.getDraft(current.typefully!.socialSetId!, current.typefully!.draftId!);
+    if (!record) {
+      throw new PromotionError(409, 'typefully_draft_missing', `Typefully draft ${current.typefully!.draftId} is gone; unlink it before saving`);
+    }
+    if (record.status === 'published') {
+      await putUnit(client, next, lease, log(next));
+      return next;
+    }
+    return syncUnscheduledPlatforms(client, current, next, record, lease, remote, now, log);
+  });
 }
 
 /**

@@ -543,36 +543,53 @@ export const MAX_AUTO_APPROVAL_SLOP_SCORE = 0.5;
 /** The maintained records a template or copy-bank origin must point at to count as source-backed. */
 export interface MaintainedProvenanceCatalog {
   playbooks: PromoPlaybook[];
-  textTemplateIds: Set<string>;
-  /** Units a human approved (approved, scheduled or published): the copy-bank. */
-  reviewedUnitIds: Set<string>;
+  /** Text template id -> body with its `<UPPER_SNAKE>` placeholders. */
+  textTemplates: Map<string, string>;
+  /** Units a human approved (approved, scheduled or published), id -> hash of their copy: the copy-bank. */
+  reviewedUnits: Map<string, string>;
 }
 
+const PLACEHOLDER = /<[A-Z][A-Z0-9_]*(?:\/[A-Z][A-Z0-9_]*)*>/g;
+const squash = (value: string) => value.replace(/\s+/g, ' ').trim();
+
+/** True when `body` is the template body with each placeholder filled by some text. */
+function rendersTextTemplate(templateBody: string, body: string): boolean {
+  const target = squash(body);
+  if (!target) return false;
+  const parts = squash(templateBody).split(PLACEHOLDER).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(`^${parts.join('.+?')}$`, 's').test(target);
+}
+
+/**
+ * The reference must exist AND the unit's current copy must be what that
+ * reference governs: the playbook step's title, a rendering of the text
+ * template, or the exact copy of a different human-reviewed unit. A real but
+ * unrelated reference proves nothing.
+ */
 export function hasMaintainedProvenance(unit: PromoUnit, catalog?: MaintainedProvenanceCatalog): boolean {
   const provenanceRef = String(unit.origin?.ref || '').trim();
   if (!provenanceRef || provenanceRef === 'typefully-import' || !catalog) return false;
 
-  const matchesTextTemplate = (ref: string): boolean => {
-    if (catalog.textTemplateIds.has(ref)) return true;
-    if (ref.startsWith('text-template:')) return catalog.textTemplateIds.has(ref.slice('text-template:'.length));
-    return false;
+  const title = squash(unit.title || '');
+  const stepMatches = (ref: (pb: PromoPlaybook, step: PlaybookStep) => string) =>
+    catalog.playbooks.some((pb) =>
+      pb.steps.some((step) => step.channel === unit.channel && ref(pb, step) === provenanceRef && squash(step.title) === title),
+    );
+  const matchesTextTemplate = (): boolean => {
+    const id = provenanceRef.startsWith('text-template:') ? provenanceRef.slice('text-template:'.length) : provenanceRef;
+    const templateBody = catalog.textTemplates.get(id);
+    return templateBody !== undefined && rendersTextTemplate(templateBody, unit.body || '');
   };
 
   if (unit.origin.type === 'template') {
-    const matchesPlaybook = catalog.playbooks.some((pb) =>
-      pb.steps.some((step) => step.channel === unit.channel && playbookRef(pb.id, step.key) === provenanceRef),
-    );
-    return matchesPlaybook || matchesTextTemplate(provenanceRef);
+    return stepMatches((pb, step) => playbookRef(pb.id, step.key)) || matchesTextTemplate();
   }
 
   if (unit.origin.type === 'copy-bank') {
-    const matchesPlaybookCopy = catalog.playbooks.some((pb) =>
-      pb.steps.some((step) => step.channel === unit.channel && step.copyRef === provenanceRef),
-    );
     const unitRefId = provenanceRef.startsWith('unit:') ? provenanceRef.slice('unit:'.length) : provenanceRef;
-    // A unit is never its own source.
-    const matchesReviewedUnit = unitRefId !== unit.id && catalog.reviewedUnitIds.has(unitRefId);
-    return matchesPlaybookCopy || matchesTextTemplate(provenanceRef) || matchesReviewedUnit;
+    // A unit is never its own source; the reviewed copy must be this exact copy.
+    const matchesReviewedUnit = unitRefId !== unit.id && catalog.reviewedUnits.get(unitRefId) === copyTextHash(unit);
+    return stepMatches((_pb, step) => step.copyRef ?? '') || matchesTextTemplate() || matchesReviewedUnit;
   }
 
   return false;
@@ -876,7 +893,7 @@ export function patchUnit(
     next.status = 'draft';
     delete next.approval;
     next.changeRequest = { ...unit.changeRequest!, revisedAt: now, revisedBy: actor.id || 'system' };
-  } else if ((copyChanged || body.origin !== undefined) && (unit.status === 'approved' || unit.status === 'draft')) {
+  } else if ((copyChanged || body.origin !== undefined) && (unit.status === 'approved' || unit.status === 'draft' || (copyChanged && unit.status === 'scheduled'))) {
     if (isAutoApproved(next.origin) && !automaticApprovalBlocker(next, catalog)) {
       next.status = 'approved';
       next.approval = buildApproval('automatic', actor.id || 'system', now);

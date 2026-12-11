@@ -119,4 +119,41 @@ describe('Promotion: Alexey\'s social posts keep all four platforms', () => {
     assert.equal(res.status, 200);
     assert.deepEqual(requests.map(({ method }) => method), ['GET']);
   });
+
+  it('does not mint an approval for edited copy: the managed draft gets the words but stays unscheduled', async (t) => {
+    const originalKey = process.env.TYPEFULLY_API_KEY;
+    process.env.TYPEFULLY_API_KEY = 'mock-key';
+    t.after(() => {
+      if (originalKey === undefined) delete process.env.TYPEFULLY_API_KEY;
+      else process.env.TYPEFULLY_API_KEY = originalKey;
+    });
+    const requests: { method: string; payload: Record<string, any> }[] = [];
+    const held = Object.fromEntries(['linkedin', 'x', 'threads', 'substack'].map((name) => [name, { enabled: true, posts: [{ text: 'Draft copy' }] }]));
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      const payload = JSON.parse(String(init.body || '{}'));
+      requests.push({ method: init.method!, payload });
+      if (init.method === 'POST') return Response.json({ id: 8202, status: 'draft', scheduled_date: null });
+      if (init.method === 'GET') return Response.json({ id: 8202, status: 'draft', scheduled_date: null, platforms: held });
+      return Response.json({ id: 8202, status: payload.publish_at ? 'scheduled' : 'draft', scheduled_date: payload.publish_at ?? null });
+    });
+    const created = (await draft({ plannedDate: '2090-07-13', plannedTime: '09:00' })).body.unit as PromoUnit;
+    const approved = (await call('POST', `/units/${created.id}/approve`, { version: created.version, approval: 'human', approvedBy: 'alexey' }, undefined, openTypefully)).body.unit as PromoUnit;
+    assert.equal(approved.approvalMark, 'human');
+    requests.length = 0;
+
+    const edited = await call('PATCH', `/units/${approved.id}`, {
+      version: approved.version, body: 'Corrected copy', blockedBy: 'waiting for the speaker',
+    }, undefined, openTypefully);
+    assert.equal(edited.status, 200, JSON.stringify(edited.body));
+    assert.equal(edited.body.unit.status, 'draft');
+    assert.equal(edited.body.unit.approval, undefined);
+    assert.equal(edited.body.unit.approvalMark, 'none');
+    assert.equal(edited.body.unit.typefully.draftId, '8202');
+    const writes = requests.filter(({ method }) => method === 'PATCH');
+    assert.ok(writes.length, 'the corrected copy reached the draft');
+    assert.ok(writes.every(({ payload }) => !payload.publish_at), 'nothing was scheduled');
+    assert.equal(writes[0].payload.platforms.linkedin.posts[0].text, 'Corrected copy');
+    const reread = (await call('GET', `/units/${approved.id}`)).body.unit as PromoUnit;
+    assert.equal(reread.approvalMark, 'none');
+  });
 });

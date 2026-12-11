@@ -61,11 +61,11 @@ export async function loadProvenanceCatalog(
   const [loaded, textTemplates] = await Promise.all([records ?? loadPromotion(client), getTextTemplatesRecord(client)]);
   return {
     playbooks: loaded.playbooks,
-    textTemplateIds: new Set(textTemplates.templates.map((t) => t.id)),
-    reviewedUnitIds: new Set(
+    textTemplates: new Map(textTemplates.templates.map((t) => [t.id, t.body] as const)),
+    reviewedUnits: new Map(
       loaded.units
         .filter((u) => approvalMarkOf(u) === 'human' && (u.status === 'approved' || u.status === 'scheduled' || u.status === 'published'))
-        .map((u) => u.id),
+        .map((u) => [u.id, copyTextHash(u)] as const),
     ),
   };
 }

@@ -718,7 +718,7 @@ describe('Promotion plan', () => {
     assert.equal(requests[2].url, 'https://api.typefully.com/v2/social-sets/188312/drafts/912');
 
     const edit = (headers?: Record<string, string>) => call(
-      'PATCH', `/units/${created.id}`, { version: scheduled.version, body: 'Updated mock copy' }, undefined, headers, openTypefully,
+      'PATCH', `/units/${created.id}`, { version: scheduled.version, body: 'Updated mock copy', approval: 'human' }, undefined, headers, openTypefully,
     );
     assert.equal((await edit({ 'x-user-id': 'mira' })).status, 403);
     const edited = (await edit()).body.unit;
