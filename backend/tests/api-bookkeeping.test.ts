@@ -83,6 +83,25 @@ describe('bookkeeping API',()=>{
     assert.equal(updated.category,'Software');
     assert.equal(updated.comment,'Keep existing comment');
     assert.equal(updated.invoiceId,'synthetic-inv-5189');
+
+    const vatCleared=await invoke('PUT',`/api/bookkeeping/transactions/${seeded.id}`,{vatAmount:null},{'x-user-id':'synthetic-operator'});
+    assert.equal(vatCleared.statusCode,200,vatCleared.body);
+    const afterVatClear=JSON.parse(vatCleared.body);
+    assert.equal(afterVatClear.grossAmountEur,'46.05');
+    assert.equal(afterVatClear.vatAmountEur,undefined);
+    assert.equal(afterVatClear.netAmountEur,undefined);
+    assert.equal(afterVatClear.netAmount,undefined);
+    assert.equal(afterVatClear.comment,'Keep existing comment');
+
+    const eurCleared=await invoke('PUT',`/api/bookkeeping/transactions/${seeded.id}`,{amountEur:null,rateSource:null},{'x-user-id':'synthetic-operator'});
+    assert.equal(eurCleared.statusCode,200,eurCleared.body);
+    const afterEurClear=JSON.parse(eurCleared.body);
+    assert.equal(afterEurClear.amountEur,null);
+    assert.equal(afterEurClear.grossAmountEur,undefined);
+    assert.equal(afterEurClear.vatAmountEur,undefined);
+    assert.equal(afterEurClear.netAmountEur,undefined);
+    assert.equal(afterEurClear.category,'Software');
+    assert.equal(afterEurClear.invoiceId,'synthetic-inv-5189');
   });
   it('validates and persists taxYearAttribution on a tax refund transaction without mutating other fields',async()=>{
     const refund=JSON.parse((await invoke('POST','/api/bookkeeping/transactions',{...valid,transactionDate:'2026-10-15',paidDate:'2026-10-15',counterparty:'Finanzamt Example',description:'Synthetic tax refund',amount:'1234.56',currency:'EUR',entryType:'income',category:'Taxes',sourceType:'statement'})).body);

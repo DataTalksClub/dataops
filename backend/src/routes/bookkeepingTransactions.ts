@@ -32,7 +32,9 @@ import {
   type AllocationDocumentContext,
 } from "../bookkeepingAllocations";
 import {
+  centsToText,
   EUR_COMPONENT_FIELDS,
+  textToCents,
   withConsistentEurComponents,
   type EurComponentFields,
 } from "../invoices/eurComponents";
@@ -783,18 +785,48 @@ export async function handleBookkeepingTransactionRoutes(
       if (errors.length)
         return json(400, { error: "Validation failed", fields: errors });
 
+      if (
+        match[1] &&
+        previous?.netAmount != null &&
+        (body.amount !== undefined || body.vatAmount !== undefined)
+      ) {
+        const amountCents = textToCents(value.amount);
+        const vatCents =
+          value.vatAmount == null || value.vatAmount === ""
+            ? null
+            : textToCents(value.vatAmount);
+        value.netAmount =
+          amountCents !== null && vatCents !== null && amountCents >= vatCents
+            ? centsToText(amountCents - vatCents)
+            : undefined;
+      }
+
       const conversionTouched = !match[1]
         ? value.amountEur !== undefined
         : ["amount", "currency", "amountEur", "rateSource", "vatAmount"].some(
             (field) => body[field] !== undefined,
           );
       if (conversionTouched) {
-        const synced = withConsistentEurComponents(value as EurComponentFields);
-        for (const field of EUR_COMPONENT_FIELDS) {
-          if (synced[field] !== undefined) {
-            value[field] = synced[field];
-          } else if (previous?.[field] !== undefined) {
-            value[field] = undefined;
+        const isEur =
+          typeof value.currency === "string" &&
+          value.currency.trim().toUpperCase() === "EUR";
+        const amountEurCleared =
+          (body.amountEur !== undefined || isEur) &&
+          (value.amountEur == null || value.amountEur === "");
+        if (amountEurCleared) {
+          for (const field of EUR_COMPONENT_FIELDS) {
+            if (previous?.[field] !== undefined || value[field] !== undefined) {
+              value[field] = undefined;
+            }
+          }
+        } else {
+          const synced = withConsistentEurComponents(value as EurComponentFields);
+          for (const field of EUR_COMPONENT_FIELDS) {
+            if (synced[field] !== undefined) {
+              value[field] = synced[field];
+            } else if (previous?.[field] !== undefined) {
+              value[field] = undefined;
+            }
           }
         }
       }
@@ -865,9 +897,9 @@ export async function handleBookkeepingTransactionRoutes(
 
       if (match[1]) {
         try {
-          const derivedComponentChanges = EUR_COMPONENT_FIELDS.filter(
-            (field) => (previous![field] ?? null) !== (value[field] ?? null),
-          );
+          const derivedComponentChanges = (
+            ["netAmount", ...EUR_COMPONENT_FIELDS] as const
+          ).filter((field) => (previous![field] ?? null) !== (value[field] ?? null));
           const changedFields = [
             ...new Set([
               ...Object.keys(safeData(body)),
