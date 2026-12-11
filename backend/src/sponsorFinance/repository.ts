@@ -287,15 +287,24 @@ export async function executeMutation(
   }
 }
 
+/** Money in a request body must be a decimal string; a JSON number or malformed value is a 400, never a state conflict. */
+function requestMoney(value: unknown, allowZero = false): bigint {
+  try {
+    return scaledMoney(value, allowZero);
+  } catch {
+    throw Object.assign(new Error('Money amounts must be positive decimal strings such as "500" or "500.00"'), { statusCode: 400 });
+  }
+}
+
 export function validateClassification(body: Record<string, unknown>) {
   if (!['required', 'not-required'].includes(String(body.invoiceRequirement))) throw Object.assign(new Error('Invalid finance classification'), { statusCode: 400 });
   if (body.invoiceRequirement === 'not-required') return {
     invoiceRequirement: 'not-required' as const,
   };
-  scaledMoney(body.amountDue);
+  requestMoney(body.amountDue);
   if (!CURRENCY.test(String(body.currency))) throw Object.assign(new Error('Invalid finance classification'), { statusCode: 400 });
   if (!['unknown', 'included', 'added', 'not-applicable'].includes(String(body.taxMode))) throw Object.assign(new Error('Invalid finance classification'), { statusCode: 400 });
-  if (body.taxAmount !== undefined && scaledMoney(body.taxAmount, true) > scaledMoney(body.amountDue)) {
+  if (body.taxAmount !== undefined && requestMoney(body.taxAmount, true) > requestMoney(body.amountDue)) {
     throw Object.assign(new Error('Invalid finance classification'), { statusCode: 400 });
   }
   for (const date of ['requestBy', 'expectedInvoiceBy'] as const) {
