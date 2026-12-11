@@ -20,6 +20,26 @@ async function api(path, options = {}) {
   return body;
 }
 
+// Dapier reports every inbox issue through lead intake, sponsors or not. The
+// message id is the issue key, so redelivering the same message is idempotent.
+function deliverInboxIssue290() {
+  return fetch(`${server.baseURL}/api/v1/intake/leads`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-dataops-intake-secret": INTAKE_SECRET },
+    body: JSON.stringify({
+      version: "2026-10-10",
+      messageId: "e2e-dew-290",
+      newsletter: {
+        name: "Data Engineering Weekly",
+        sender: "dataengineeringweekly@substack.com",
+        subject: "Data Engineering Weekly #290",
+        receivedAt: new Date(Date.now() - 60_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+      },
+      sponsors: [],
+    }),
+  });
+}
+
 test.describe("sponsor newsletter catalog", () => {
   test.beforeAll(async () => {
     server = await startOwnedTestServer({
@@ -101,22 +121,7 @@ test.describe("sponsor newsletter catalog", () => {
     await expect(dialog).toBeHidden();
     await expect(page.locator(".crm-newsletter-row").filter({ hasText: "Data Elixir" })).toBeVisible();
 
-    // Dapier reports every inbox issue through lead intake, sponsors or not.
-    const intake = await fetch(`${server.baseURL}/api/v1/intake/leads`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-dataops-intake-secret": INTAKE_SECRET },
-      body: JSON.stringify({
-        version: "2026-10-10",
-        messageId: "e2e-dew-290",
-        newsletter: {
-          name: "Data Engineering Weekly",
-          sender: "dataengineeringweekly@substack.com",
-          subject: "Data Engineering Weekly #290",
-          receivedAt: new Date(Date.now() - 60_000).toISOString().replace(/\.\d{3}Z$/, "Z"),
-        },
-        sponsors: [],
-      }),
-    });
+    const intake = await deliverInboxIssue290();
     expect(intake.status, await intake.text()).toBe(201);
     await page.reload();
     await expect(page).toHaveURL(/\/sponsors\/newsletters$/);
@@ -132,6 +137,12 @@ test.describe("sponsor newsletter catalog", () => {
     test.setTimeout(300_000);
     const newsletters = (await api("/newsletters?search=data-engineering-weekly")).items;
     const weekly = newsletters.find((item) => item.slug === "data-engineering-weekly");
+    // This scenario owns both issues it checks: #290 from the inbox (already
+    // delivered when the previous scenario ran first, so this redelivery is a
+    // duplicate) and #289 from the public archive with a sponsor.
+    const inbox = await deliverInboxIssue290();
+    const inboxBody = await inbox.json();
+    expect([200, 201], JSON.stringify(inboxBody)).toContain(inbox.status);
     await api(`/newsletters/${weekly.id}/issues`, {
       method: "POST",
       body: JSON.stringify({
