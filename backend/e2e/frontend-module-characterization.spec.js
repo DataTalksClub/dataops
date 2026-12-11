@@ -48,6 +48,12 @@ async function expectVisibleRouteHeading(page, routeTitle) {
   ).toBeVisible();
 }
 
+function assertSameRoutes(grouped, expected) {
+  if (JSON.stringify([...grouped].sort()) !== JSON.stringify([...expected].sort())) {
+    throw new Error(`Route groups must cover each route exactly once: ${grouped} vs ${expected}`);
+  }
+}
+
 function observeErrors(page) {
   const errors = [];
   page.on("pageerror", (error) =>
@@ -218,7 +224,11 @@ test.describe("pre-refactor frontend module characterization", () => {
     await context.close();
   });
 
-  test("retained top-level surfaces keep canonical route, title, marker, and primary interaction", async ({ browser }) => {
+  // Each group is its own test so it gets an independent 30s budget. The app
+  // is served as unbundled ES modules, so every fresh browser context pays a
+  // cold module-load cost per page; one test walking every surface plus all
+  // interactions could exceed a single budget on a loaded runner.
+  async function openRetainedSurfaces(browser) {
     const context = await ownedContext(browser, { width: 1440, height: 900 });
     const page = await context.newPage();
     // Overlays are fail-closed on the owner's calendar (503 without a broker); see
@@ -226,36 +236,56 @@ test.describe("pre-refactor frontend module characterization", () => {
     await page.route("**/api/calendar-items/overlays*", (route) =>
       route.fulfill({ json: { items: [], sources: {} } }),
     );
-    const errors = observeErrors(page);
-    const routes = [
-      ["/tasks", "Work Queue", ".ops-work-queue"],
-      ["/templates", "Templates", ".runtime-template-inspector"],
-      ["/recurring", "Recurring", ".ops-recurring-section"],
-      ["/newsletter", "Newsletter", ".newsletter-surface"],
-      ["/calendar", "Calendar", ".calendar-surface"],
-      ["/bookkeeping", "Bookkeeping", ".bookkeeping-surface"],
-      // Bare /sponsors opens its default tab at /sponsors/pipeline.
-      ["/sponsors", "Sponsors", ".sponsor-crm-surface", "/sponsors/pipeline"],
-      ["/processes", "Process Docs", ".ops-surface-docs"],
-      ["/admin", "Admin", ".ops-surface-admin"],
-      ["/users", "Users", ".ops-surface-users"],
-    ];
-    for (const [route, title, marker, canonical = route] of routes) {
-      await page.goto(`${baseURL}${route}`);
-      await expect(page).toHaveURL(`${baseURL}${canonical}`);
-      await expectVisibleRouteHeading(page, title);
-      await expect(page.locator(marker)).toBeVisible();
-      if (route === "/processes") {
-        // The docs surface must list the spec's own corpus. Without this the
-        // suite would pass just as happily against an empty or wrongly pointed
-        // content root.
-        await expect(
-          page.locator(".ops-surface-docs .ops-docs-catalog-row", { hasText: FIXTURE_DOC_TITLE }),
-        ).toBeVisible();
-        await page.screenshot({ path: path.join(SCREENSHOT_DIR, "processes.png"), fullPage: true });
+    return { context, page, errors: observeErrors(page) };
+  }
+
+  const RETAINED_ROUTES = [
+    ["/tasks", "Work Queue", ".ops-work-queue"],
+    ["/templates", "Templates", ".runtime-template-inspector"],
+    ["/recurring", "Recurring", ".ops-recurring-section"],
+    ["/newsletter", "Newsletter", ".newsletter-surface"],
+    ["/calendar", "Calendar", ".calendar-surface"],
+    ["/bookkeeping", "Bookkeeping", ".bookkeeping-surface"],
+    // Bare /sponsors opens its default tab at /sponsors/pipeline.
+    ["/sponsors", "Sponsors", ".sponsor-crm-surface", "/sponsors/pipeline"],
+    ["/processes", "Process Docs", ".ops-surface-docs"],
+    ["/admin", "Admin", ".ops-surface-admin"],
+    ["/users", "Users", ".ops-surface-users"],
+  ];
+  const RETAINED_ROUTE_GROUPS = [
+    ["/tasks", "/templates", "/recurring"],
+    ["/newsletter", "/calendar", "/bookkeeping"],
+    ["/sponsors", "/processes", "/admin", "/users"],
+  ];
+  // Every retained route must belong to exactly one group.
+  assertSameRoutes(RETAINED_ROUTE_GROUPS.flat(), RETAINED_ROUTES.map(([route]) => route));
+
+  for (const group of RETAINED_ROUTE_GROUPS) {
+    test(`retained top-level surfaces keep canonical route, title, marker, and primary interaction [routes ${group.join(", ")}]`, async ({ browser }) => {
+      const { context, page, errors } = await openRetainedSurfaces(browser);
+      for (const [route, title, marker, canonical = route] of RETAINED_ROUTES.filter(([r]) => group.includes(r))) {
+        await page.goto(`${baseURL}${route}`);
+        await expect(page).toHaveURL(`${baseURL}${canonical}`);
+        await expectVisibleRouteHeading(page, title);
+        await expect(page.locator(marker)).toBeVisible();
+        if (route === "/processes") {
+          // The docs surface must list the spec's own corpus. Without this the
+          // suite would pass just as happily against an empty or wrongly pointed
+          // content root.
+          await expect(
+            page.locator(".ops-surface-docs .ops-docs-catalog-row", { hasText: FIXTURE_DOC_TITLE }),
+          ).toBeVisible();
+          await page.screenshot({ path: path.join(SCREENSHOT_DIR, "processes.png"), fullPage: true });
+        }
+        await expectNoHorizontalOverflow(page, route);
       }
-      await expectNoHorizontalOverflow(page, route);
-    }
+      expect(errors).toEqual([]);
+      await context.close();
+    });
+  }
+
+  test("retained top-level surfaces keep canonical route, title, marker, and primary interaction [templates and newsletter]", async ({ browser }) => {
+    const { context, page, errors } = await openRetainedSurfaces(browser);
     await page.goto(`${baseURL}/templates`);
     await page.locator(".runtime-template-row").first().click();
     await expect(page.locator(".runtime-template-projection")).toBeVisible();
@@ -263,6 +293,12 @@ test.describe("pre-refactor frontend module characterization", () => {
     await page.goto(`${baseURL}/newsletter`);
     await page.getByRole("button", { name: "Add issue" }).click();
     await expect(page.locator(".newsletter-surface dialog")).toBeVisible();
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test("retained top-level surfaces keep canonical route, title, marker, and primary interaction [calendar and bookkeeping]", async ({ browser }) => {
+    const { context, page, errors } = await openRetainedSurfaces(browser);
     await page.goto(`${baseURL}/calendar`);
     await expect(page.locator(".calendar-surface")).toBeVisible();
     await expect(page.getByRole("button", { name: "Add activity" })).toHaveCount(0);
@@ -273,6 +309,12 @@ test.describe("pre-refactor frontend module characterization", () => {
     await page.goto(`${baseURL}/bookkeeping`);
     await page.getByRole("button", { name: "Add transaction" }).click();
     await expect(page.locator(".bookkeeping-entry-dialog")).toBeVisible();
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test("retained top-level surfaces keep canonical route, title, marker, and primary interaction [admin diagnostics]", async ({ browser }) => {
+    const { context, page, errors } = await openRetainedSurfaces(browser);
     await page.goto(`${baseURL}/admin`);
     await page.getByRole("button", { name: /Diagnostics/ }).click();
     await expect(page.getByRole("heading", { name: "Read-only diagnostics" })).toBeFocused();
@@ -298,7 +340,33 @@ test.describe("pre-refactor frontend module characterization", () => {
     await context.close();
   });
 
-  test("all retained routes avoid page overflow and runtime errors at mobile width", async ({ browser }) => {
+  // Independently budgeted route groups; see the retained-surfaces note above.
+  const MOBILE_ROUTES = [
+    "/",
+    "/tasks",
+    "/cards",
+    "/cards/archive",
+    "/templates",
+    "/recurring",
+    "/artifacts",
+    "/newsletter",
+    "/calendar",
+    "/bookkeeping",
+    "/sponsors",
+    "/processes",
+    "/admin",
+    "/users",
+  ];
+  const MOBILE_ROUTE_GROUPS = [
+    ["/", "/tasks", "/cards", "/cards/archive"],
+    ["/templates", "/recurring", "/artifacts", "/newsletter"],
+    ["/calendar", "/bookkeeping", "/sponsors"],
+    ["/processes", "/admin", "/users"],
+  ];
+  assertSameRoutes(MOBILE_ROUTE_GROUPS.flat(), MOBILE_ROUTES);
+
+  for (const routes of MOBILE_ROUTE_GROUPS) {
+  test(`all retained routes avoid page overflow and runtime errors at mobile width [routes ${routes.join(", ")}]`, async ({ browser }) => {
     const context = await ownedContext(browser, { width: 390, height: 844 });
     const page = await context.newPage();
     // The overlays endpoint is fail-closed on the owner's calendar (503 without a
@@ -308,22 +376,6 @@ test.describe("pre-refactor frontend module characterization", () => {
       route.fulfill({ json: { items: [], sources: {} } }),
     );
     const errors = observeErrors(page);
-    const routes = [
-      "/",
-      "/tasks",
-      "/cards",
-      "/cards/archive",
-      "/templates",
-      "/recurring",
-      "/artifacts",
-      "/newsletter",
-      "/calendar",
-      "/bookkeeping",
-      "/sponsors",
-      "/processes",
-      "/admin",
-      "/users",
-    ];
     for (const route of routes) {
       await page.goto(`${baseURL}${route}`);
       await expect(page.locator("body")).toBeVisible();
@@ -357,4 +409,5 @@ test.describe("pre-refactor frontend module characterization", () => {
     expect(errors).toEqual([]);
     await context.close();
   });
+  }
 });
