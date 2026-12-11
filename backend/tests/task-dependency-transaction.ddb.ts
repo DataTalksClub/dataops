@@ -36,6 +36,8 @@ const TASK_TABLE: CreateTableCommandInput = {
     { AttributeName: 'date', AttributeType: 'S' },
     { AttributeName: 'status', AttributeType: 'S' },
     { AttributeName: 'cardId', AttributeType: 'S' },
+    { AttributeName: 'openQueuePK', AttributeType: 'S' },
+    { AttributeName: 'openQueueSK', AttributeType: 'S' },
   ],
   KeySchema: [
     { AttributeName: 'PK', KeyType: 'HASH' },
@@ -63,6 +65,14 @@ const TASK_TABLE: CreateTableCommandInput = {
       KeySchema: [
         { AttributeName: 'status', KeyType: 'HASH' },
         { AttributeName: 'SK', KeyType: 'RANGE' },
+      ],
+      Projection: { ProjectionType: 'ALL' },
+    },
+    {
+      IndexName: 'GSI-OpenQueue',
+      KeySchema: [
+        { AttributeName: 'openQueuePK', KeyType: 'HASH' },
+        { AttributeName: 'openQueueSK', KeyType: 'RANGE' },
       ],
       Projection: { ProjectionType: 'ALL' },
     },

@@ -198,9 +198,12 @@ def test_dataops_execution_tables_match_backend_access_patterns():
     assert "IndexName: GSI-Date" in tasks
     assert "IndexName: GSI-Card" in tasks
     assert "IndexName: GSI-Status" in tasks
+    assert "IndexName: GSI-OpenQueue" in tasks
     assert "AttributeName: date" in tasks
     assert "AttributeName: status" in tasks
     assert "AttributeName: cardId" in tasks
+    assert "AttributeName: openQueuePK" in tasks
+    assert "AttributeName: openQueueSK" in tasks
 
     assert "IndexName: GSI-Task" in files
     assert "AttributeName: taskId" in files

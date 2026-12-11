@@ -1,6 +1,7 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { invalidateCrmReadSnapshot, stampSponsorCrmWrite } from './sponsorCrmTypeIndex';
+import { stampTaskWrite } from './taskOpenQueueIndex';
 
 const PRODUCTION_MAX_ATTEMPTS = 6;
 
@@ -97,6 +98,7 @@ function failLoudlyOnMissingTable(client: DynamoDBDocumentClient): DynamoDBDocum
 function stampSponsorCrmTypeIndex(client: DynamoDBDocumentClient): DynamoDBDocumentClient {
   const send = client.send.bind(client) as (...args: unknown[]) => Promise<unknown>;
   (client as unknown as { send: unknown }).send = async (...args: unknown[]) => {
+    stampTaskWrite(args[0] as Parameters<typeof stampTaskWrite>[0]);
     const written = stampSponsorCrmWrite(args[0] as Parameters<typeof stampSponsorCrmWrite>[0]);
     if (!written.length) return send(...args);
     // Drop memoized lists of the written types before and after the write, so

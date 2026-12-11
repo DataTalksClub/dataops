@@ -123,7 +123,7 @@ export const RESPONSE_ENVELOPE_RESERVE_BYTES = 16 * 1024;
 const LIST_SNAPSHOT_TTL_MS = 60_000;
 const LIST_SNAPSHOT_MAX = 8;
 
-export interface ListSnapshot {
+interface ListSnapshot {
   binding: string;
   expiresAt: number;
   tasks: Task[];
@@ -132,7 +132,7 @@ export interface ListSnapshot {
 
 const listSnapshots = new Map<string, ListSnapshot>();
 
-export function takeListSnapshot(id: string | undefined, binding: string): ListSnapshot | null {
+function takeListSnapshot(id: string | undefined, binding: string): ListSnapshot | null {
   const now = Date.now();
   for (const [key, snapshot] of listSnapshots) {
     if (snapshot.expiresAt <= now) listSnapshots.delete(key);
@@ -142,7 +142,7 @@ export function takeListSnapshot(id: string | undefined, binding: string): ListS
   return snapshot && snapshot.binding === binding ? snapshot : null;
 }
 
-export function storeListSnapshot(snapshot: Omit<ListSnapshot, 'expiresAt'>): string {
+function storeListSnapshot(snapshot: Omit<ListSnapshot, 'expiresAt'>): string {
   while (listSnapshots.size >= LIST_SNAPSHOT_MAX) {
     listSnapshots.delete(listSnapshots.keys().next().value as string);
   }

@@ -11,6 +11,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { readAllPages } from './readAllPages';
 import { TABLE_CARDS, TABLE_TASKS } from './tableNames';
+import { applyOpenQueueUpdateParts } from './taskOpenQueueIndex';
 import type { Task, TaskHistoryEvent, TaskStatus } from '../types';
 import {
   CardLifecycleConflictError,
@@ -60,7 +61,7 @@ class TaskVersionConflictError extends Error {
  */
 function cleanItem(item: Record<string, unknown> | undefined): Task | null {
   if (!item) return null;
-  const { PK, SK, ...rest } = item;
+  const { PK, SK, openQueuePK: _openPk, openQueueSK: _openSk, ...rest } = item;
   if (!Number.isInteger(rest.version) || Number(rest.version) < 1 || !Array.isArray(rest.taskHistory)) {
     throw new Error(`Task ${String(rest.id || PK || 'unknown')} is not in the canonical versioned shape`);
   }
@@ -205,11 +206,17 @@ async function writeTaskUpdate(
   const suppliedForbiddenField = forbiddenFields.find((field) => Object.hasOwn(mutation.patch, field));
   if (suppliedForbiddenField) throw new TypeError(`${suppliedForbiddenField} is not an allowed Task patch field`);
 
-  if (
-    mutation.patch.status !== undefined
+  const cardOrDependencyChanged = mutation.patch.status !== undefined
     || Object.hasOwn(mutation.patch, 'cardId')
-    || Object.hasOwn(mutation.patch, 'dependsOn')
-  ) {
+    || Object.hasOwn(mutation.patch, 'dependsOn');
+  const openQueueChanged = cardOrDependencyChanged
+    || Object.hasOwn(mutation.patch, 'assigneeId')
+    || Object.hasOwn(mutation.patch, 'date')
+    || Object.hasOwn(mutation.patch, 'followUpAt')
+    || Object.hasOwn(mutation.patch, 'waitingFor');
+
+  let afterOpenQueueTask: Task | null = null;
+  if (openQueueChanged || mutation.currentTask) {
     const beforeTask = mutation.currentTask || await getTaskConsistent(client, id);
     if (!beforeTask || beforeTask.version !== mutation.expectedVersion) {
       throw new TaskVersionConflictError(id, mutation.expectedVersion);
@@ -227,38 +234,42 @@ async function writeTaskUpdate(
         delete (afterTask as unknown as Record<string, unknown>)[field];
       }
     }
-    const beforeCardId = typeof beforeTask.cardId === 'string' && beforeTask.cardId.length > 0
-      ? beforeTask.cardId
-      : null;
-    const afterCardId = typeof afterTask.cardId === 'string' && afterTask.cardId.length > 0
-      ? afterTask.cardId
-      : null;
-    const aggregateChanged = beforeCardId !== afterCardId
-      || (beforeCardId !== null && isOpenStatus(beforeTask.status) !== isOpenStatus(afterTask.status));
-    // Dependency rules run on every Task write, whichever route got here;
-    // their guards ride in the same transaction as the write.
-    const dependency = await planTaskDependencyChecks(client, beforeTask, afterTask);
-    if (aggregateChanged || dependency.guards.length > 0 || dependency.touchCardId) {
-      try {
-        const result = await executeTaskCardTransaction(client, {
-          kind: 'update',
-          beforeTask,
-          afterTask,
-          expectedVersion: mutation.expectedVersion,
-          patch: mutation.patch as Record<string, unknown>,
-          historyEvents,
-          guards: dependency.guards,
-          dependency,
-          actorId: mutation.actorId,
-          triggerKind: mutation.triggerKind || 'task-updated',
-        });
-        return result.task as Task;
-      } catch (error) {
-        if (error instanceof TaskCardTransactionConflictError) {
-          if (error.reason === 'task') throw new TaskVersionConflictError(id, mutation.expectedVersion);
-          throw new CardLifecycleConflictError(id, error.cardIds);
+    afterOpenQueueTask = afterTask;
+
+    if (cardOrDependencyChanged) {
+      const beforeCardId = typeof beforeTask.cardId === 'string' && beforeTask.cardId.length > 0
+        ? beforeTask.cardId
+        : null;
+      const afterCardId = typeof afterTask.cardId === 'string' && afterTask.cardId.length > 0
+        ? afterTask.cardId
+        : null;
+      const aggregateChanged = beforeCardId !== afterCardId
+        || (beforeCardId !== null && isOpenStatus(beforeTask.status) !== isOpenStatus(afterTask.status));
+      // Dependency rules run on every Task write, whichever route got here;
+      // their guards ride in the same transaction as the write.
+      const dependency = await planTaskDependencyChecks(client, beforeTask, afterTask);
+      if (aggregateChanged || dependency.guards.length > 0 || dependency.touchCardId) {
+        try {
+          const result = await executeTaskCardTransaction(client, {
+            kind: 'update',
+            beforeTask,
+            afterTask,
+            expectedVersion: mutation.expectedVersion,
+            patch: mutation.patch as Record<string, unknown>,
+            historyEvents,
+            guards: dependency.guards,
+            dependency,
+            actorId: mutation.actorId,
+            triggerKind: mutation.triggerKind || 'task-updated',
+          });
+          return result.task as Task;
+        } catch (error) {
+          if (error instanceof TaskCardTransactionConflictError) {
+            if (error.reason === 'task') throw new TaskVersionConflictError(id, mutation.expectedVersion);
+            throw new CardLifecycleConflictError(id, error.cardIds);
+          }
+          throw error;
         }
-        throw error;
       }
     }
   }
@@ -285,6 +296,15 @@ async function writeTaskUpdate(
   expressionAttrNames['#version'] = 'version';
   expressionAttrValues[':expectedVersion'] = mutation.expectedVersion;
   expressionAttrValues[':nextVersion'] = mutation.expectedVersion + 1;
+  if (afterOpenQueueTask) {
+    applyOpenQueueUpdateParts(
+      afterOpenQueueTask as unknown as Record<string, unknown>,
+      expressionParts,
+      removeParts,
+      expressionAttrNames,
+      expressionAttrValues,
+    );
+  }
 
   if (mutation.historyEvents?.length) {
     expressionParts.push('#taskHistory = list_append(#taskHistory, :historyEvents)');
@@ -666,22 +686,6 @@ function listTasksByStatus(
   }));
 }
 
-/**
- * Every Task of one status dated at most `day`, from the single GSI-Status
- * range `status = … AND date <= …`: the work that has come due, without
- * reading what is scheduled for later days.
- */
-function listTasksByStatusDueThrough(client: DynamoDBDocumentClient, status: string, day: string): Promise<Task[]> {
-  return readAllTaskPages(client, (exclusiveStartKey) => new QueryCommand({
-    TableName: TABLE_TASKS,
-    IndexName: 'GSI-Status',
-    KeyConditionExpression: '#s = :status AND #d <= :day',
-    ExpressionAttributeNames: { '#s': 'status', '#d': 'date' },
-    ExpressionAttributeValues: { ':status': status, ':day': day },
-    ExclusiveStartKey: exclusiveStartKey,
-  }));
-}
-
 /** Every Task write below drops this container's search cache once it settles. */
 function invalidatingSearch<Args extends unknown[], Result>(
   write: (...args: Args) => Promise<Result>,
@@ -700,6 +704,7 @@ const updateTask = invalidatingSearch(writeTaskUpdate);
 const deleteTask = invalidatingSearch(writeTaskDelete);
 
 export {
+  cleanItem as cleanTaskRecord,
   createTask,
   getTask,
   getTaskConsistent,
@@ -711,7 +716,6 @@ export {
   listTasksByCard,
   listTasksByCardConsistent,
   listTasksByStatus,
-  listTasksByStatusDueThrough,
   listTasksByOwner,
   listTaskSearchRows,
   listTaskSearchRowsCached,

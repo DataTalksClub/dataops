@@ -136,6 +136,8 @@ async function createTables(client: DynamoDBDocumentClient): Promise<void> {
         { AttributeName: 'date', AttributeType: 'S' as const },
         { AttributeName: 'status', AttributeType: 'S' as const },
         { AttributeName: 'cardId', AttributeType: 'S' as const },
+        { AttributeName: 'openQueuePK', AttributeType: 'S' as const },
+        { AttributeName: 'openQueueSK', AttributeType: 'S' as const },
       ],
       GlobalSecondaryIndexes: [
         {
@@ -159,6 +161,14 @@ async function createTables(client: DynamoDBDocumentClient): Promise<void> {
           KeySchema: [
             { AttributeName: 'status', KeyType: 'HASH' as const },
             { AttributeName: 'date', KeyType: 'RANGE' as const },
+          ],
+          Projection: { ProjectionType: 'ALL' as const },
+        },
+        {
+          IndexName: 'GSI-OpenQueue',
+          KeySchema: [
+            { AttributeName: 'openQueuePK', KeyType: 'HASH' as const },
+            { AttributeName: 'openQueueSK', KeyType: 'RANGE' as const },
           ],
           Projection: { ProjectionType: 'ALL' as const },
         },
