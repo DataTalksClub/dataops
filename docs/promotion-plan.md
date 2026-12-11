@@ -148,11 +148,31 @@ interface PromoUnit {
   };
   comments?: { id: string; by: string; at: string; body: string; kind?: 'change-request' }[];
   publishedWithoutApproval?: boolean;
+  scheduleMode?: 'typefully' | 'external' | 'dataops-auto' | 'manual';
+  needsOccasion?: boolean;     // true for native-only Typefully drafts imported before an occasion is assigned
   typefully?: {
     socialSetId?: string; draftId?: string; postId?: string;
     url?: string; scheduledAt?: string; publishedAt?: string; syncedAt: string;
+    syncState?: 'in_sync' | 'conflict' | 'missing_remote' | 'pending_push';
+    remoteUpdatedAt?: string;
   };
-  externalUrl?: string;        // published link for non-Typefully channels
+  externalSchedule?: {         // scheduleMode = 'external' (Maven broadcast, Relay, Substack, etc.)
+    provider?: string;
+    externalId?: string;
+    url?: string;
+    scheduledAt?: string;
+    publishedAt?: string;
+    note?: string;
+  };
+  autoDispatch?: {             // scheduleMode = 'dataops-auto' (email via emailQueue only)
+    status?: string;
+    queueId?: string;
+    messageId?: string;
+    scheduledAt?: string;
+    sentAt?: string;
+    error?: string;
+  };
+  externalUrl?: string;        // published link for manual / non-Typefully channels
   taskId?: string;             // linked DataOps Task
   notes?: string;              // working notes for the executor, never part of the approved copy
   blockedBy?: string;          // who or what the unit waits on; keeps it out of the queue, never hides Approve (rule 10)
@@ -216,6 +236,18 @@ a platform changed on both sides stops the write with a conflict.
 | `youtube-community` | YouTube Community post | no |
 | `alexey-shorts` | One vertical video for TikTok, Instagram Reels and YouTube Shorts, posted by hand (see [Short videos](#short-videos)) | no |
 | `other` | Anything else, described in the title | no |
+
+### Schedule authority (`scheduleMode`)
+
+Every promo unit names one explicit scheduling authority in `scheduleMode`, so
+the portal, CLI and operators never guess which system owns delivery:
+
+| `scheduleMode` | Owner & scope | Evidence stored on unit |
+|---|---|---|
+| `typefully` | Two-way managed with Typefully for Typefully channels (`alexey-x`, `alexey-linkedin`, `alexey-social`, `dtc-x`, `dtc-linkedin`, `dtc-social`). | `typefully` (`socialSetId`, `draftId`, `postId`, `url`, `scheduledAt`, `publishedAt`, `syncState`, `remoteUpdatedAt`). |
+| `external` | Scheduled natively in an external platform (e.g. Maven broadcasts, Relay newsletters, Substack) that DataOps does not dispatch directly. | `externalSchedule` (`provider`, `externalId`, `url`, `scheduledAt`, `publishedAt`, `note`). |
+| `dataops-auto` | Automatic dispatch owned by DataOps. **Safe scope:** restricted strictly to `email` units dispatched through DataOps's existing `emailQueue` — never speculative Maven, Slack, Telegram or other channel automation. | `autoDispatch` (`status`, `queueId`, `messageId`, `scheduledAt`, `sentAt`, `error`). |
+| `manual` | Executed by hand by a person or agent (e.g. Slack, Telegram, YouTube Community, `alexey-shorts`). | `taskId` (linked DataOps Task), `externalUrl` (or `publishedUrls` for `alexey-shorts`). |
 
 ### Playbook record (`SK = PLAYBOOK#<id>`)
 
@@ -449,7 +481,7 @@ writes). Approve, reject, request changes and reopen also need an owner (rule 3)
 | `GET /api/promotion/requests` | `{units}`: `changes-requested` units, oldest request first |
 | `GET /api/promotion/channels` | The channel vocabulary |
 | `GET /api/promotion/feedback?since&until&kind&channel&by&limit&cursor` | `{entries, nextCursor}`: the [feedback log](#feedback-log), oldest first |
-| `GET /api/promotion/units?occasion&status&channel&from&to` | Units by filter |
+| `GET /api/promotion/units?occasion&status&channel&scheduleMode&unassigned&from&to` | Units by filter (including `scheduleMode` and `unassigned=true` for `needsOccasion` units) |
 | `PUT /api/promotion/occasions/{key}` | Create or update an occasion record (standalone or card metadata) |
 | `DELETE /api/promotion/occasions/{key}?version` | Delete a standalone occasion with no units |
 | `POST /api/promotion/occasions/{key}/apply-playbook` | `{playbookId}` create the playbook's units (idempotent per step) |
@@ -462,7 +494,9 @@ writes). Approve, reject, request changes and reopen also need an owner (rule 3)
 | `POST /api/promotion/units/{id}/reject` | Owner: reject (`{version, note?}`); a note is also left on the thread as a `rejection` comment |
 | `POST /api/promotion/units/{id}/request-changes` | Owner: request changes (`{version, body}` → `{unit}`) |
 | `POST /api/promotion/units/{id}/reopen` | Owner: move an approved, scheduled, rejected or changes-requested unit back to `draft` for review (`{version}` → `{unit}`). Clears the approval and rejection; an open change request stays with `withdrawnAt`/`withdrawnBy`. A scheduled unit is unscheduled in Typefully when DataOps manages its draft, otherwise refused (409 `typefully_scheduled`); published units are refused (409 `cannot_reopen`). The copy is unchanged, so no version is added |
-| `POST /api/promotion/units/{id}/sync` | Record Typefully ids and status (`{typefully, status?, externalUrl?}`) |
+| `POST /api/promotion/units/{id}/sync` | Record schedule authority, Typefully ids, external schedule evidence, and status (`{scheduleMode?, typefully?, externalSchedule?, status?, externalUrl?}`) |
+| `POST /api/promotion/units/{id}/attach-occasion` | Attach an unassigned (`needsOccasion`) imported Typefully unit to an occasion (`{occasionKey, version?}`) |
+| `POST /api/promotion/units/{id}/typefully/resolve` | Owner: resolve a Typefully sync conflict (`{resolution: 'keep-dataops' \| 'take-typefully' \| 'unlink', version?}`) |
 | `POST /api/promotion/units/{id}/media/upload-url` | `alexey-shorts`: `{name, contentType, size, kind?: 'video' \| 'poster'}` → `{url, key, headers, expiresIn}`, a presigned S3 PUT (send `headers` as given) |
 | `PUT /api/promotion/units/{id}/media` | `alexey-shorts`: attach the uploaded video `{key, name, contentType, size?, durationSec?, width?, height?, posterKey?, version?}` → `{unit}` |
 | `GET /api/promotion/units/{id}/media` | `alexey-shorts`: `{media, url, downloadUrl, posterUrl?, expiresIn}`, signed playback and download links |
@@ -470,8 +504,9 @@ writes). Approve, reject, request changes and reopen also need an owner (rule 3)
 | `POST /api/promotion/units/copy` | Copy units to another occasion |
 | `POST /api/promotion/import` | Bulk-create occasions and units, including Typefully schedule timestamps. `dryRun` returns a row-by-row preview |
 | `GET/PUT/DELETE /api/promotion/playbooks[/{id}]` | Manage playbooks |
-| `GET /api/promotion/typefully/sync?set=ID,ID` | Owner: what a sync would link and what it would ask, without writing |
-| `POST /api/promotion/typefully/sync` | Owner: link every confident draft-to-unit pair in sets 188312 and 182343, return the drafts to review (`{socialSetIds?}`) |
+| `GET /api/promotion/typefully/status` | Per-set Typefully sync freshness (`lastSuccessAt`, `cursorUpdatedAt`, `lastError`, `consecutiveFailures`, `nextRetryAt`), conflicted units, and unassigned imported units |
+| `GET /api/promotion/typefully/sync?set=ID,ID` | Owner: dry-run two-way sync preview (links, imports, publications, conflicts) without writing |
+| `POST /api/promotion/typefully/sync` | Owner: run two-way incremental sync for sets 188312 and 182343 (link confident pairs, pull remote edits/publications, import native-only drafts, surface conflicts, update sync state) (`{socialSetIds?}`) |
 | `POST /api/promotion/typefully/link` | Owner: link one Typefully draft to one unit (`{unitId, draftId, socialSetId?, version?}`) |
 | `PUT/DELETE /api/promotion/typefully/ignored/{setId}/{draftId}` | Owner: mark a draft as not in DataOps so the sync stops asking, or ask again |
 
@@ -515,43 +550,24 @@ Content queue offers the video download and each caption to copy, and
 Coverage treats `alexey-shorts` as its own channel family; no playbook asks
 for it yet.
 
-### Typefully sync
+### Typefully sync (two-way reconciliation)
 
-An owner's approval clears any blocker and creates a Typefully draft for supported channels that have copy. With a future planned date and time in Europe/Berlin, DataOps schedules the draft and records its ID and scheduled time. Without a time it creates an unscheduled draft. An owner can edit the copy of an approved unit and update its DataOps-managed draft. Withdrawing approval clears a DataOps-managed schedule.
+An owner's approval clears any blocker and creates a Typefully draft for supported channels that have copy. With a future planned date and time in Europe/Berlin, DataOps schedules the draft and records its ID and scheduled time. Without a time it creates an unscheduled draft. An owner can edit the copy or date/time of an approved unit and update its DataOps-managed draft. Withdrawing approval clears a DataOps-managed schedule.
 
-Mira can still record facts about drafts she manages by hand:
+Two-way reconciliation (`POST /api/promotion/typefully/sync` and `dataops promotion typefully-sync`) keeps sets 188312 and 182343 aligned with DataOps incrementally:
 
-1. Mira reads `dataops promotion queue --json`.
-2. For each unit she creates or schedules the Typefully draft, then records
-   `dataops promotion sync <unit> --typefully-draft <id> --scheduled-at <iso>
-   --status scheduled`. DataOps refuses `scheduled` for unapproved units.
-3. After publication she records `--status published --typefully-post <id>
-   --url <post url>`.
-4. `dataops promotion sync --file <sync.json>` applies many records at once,
-   matching a unit by `unitId` or by `typefully.draftId`.
+1. **Per-set sync freshness & backoff.** Each social set records `lastSuccessAt`, `cursorUpdatedAt`, `lastError`, `consecutiveFailures`, and `nextRetryAt`. Inspect health anytime with `GET /api/promotion/typefully/status` (`dataops promotion typefully-status`).
+2. **Matching & linking.** Every remote draft is classified as **linked** (already linked to a unit), **auto** (confident match by set, platform, word-trigram Dice >= `AUTO_LINK_SCORE`, margin >= `AUTO_LINK_MARGIN`, compatible date within `AUTO_LINK_DAYS`), **ignored** (`TYPEFULLY_IGNORED#<set>#<draft>`), or **review** (listed with best guess and alternatives).
+3. **Remote edits, publications, and conflicts.** Linked drafts edited only in Typefully pull their changes into DataOps; published drafts transition the unit to `published` with `publishedAt` and `url`. When both DataOps and Typefully changed since the last synced baseline (`typefully.copyHashes`), the unit is marked `syncState: 'conflict'` and never silently overwritten. Owners resolve conflicts explicitly via `POST /api/promotion/units/{id}/typefully/resolve` (`dataops promotion resolve <unit-id> --resolution keep-dataops|take-typefully|unlink`).
+4. **Missing remote drafts.** If a linked draft disappears from Typefully, sync flags it (`missing_remote` / `missing` list) instead of silently unlinking or recreating it.
+5. **Native-only draft import & attach-to-occasion.** Drafts created directly in Typefully that do not match an existing DataOps unit (and are not ignored) can be imported into DataOps with `scheduleMode: 'typefully'` and `needsOccasion: true`. List them with `dataops promotion units --unassigned` (or `typefully-status`) and attach each one to its occasion with `POST /api/promotion/units/{id}/attach-occasion` (`dataops promotion attach <unit-id> --occasion <key>`).
 
-Drafts made by hand come under DataOps with the repeatable Typefully sync
-(t126u): the Content queue runs it and `dataops promotion typefully-sync` runs
-it from a terminal. Each run reads the drafts and scheduled posts in sets
-188312 and 182343 and sorts every draft into one of four states:
+For external native schedules (e.g. Maven broadcasts, Relay, Substack) or manual post-publication updates, record evidence with `sync`:
 
-- **linked**: a unit already links it;
-- **auto**: a confident match, linked by the sync itself. Confident means the
-  unit posts through the draft's set on a platform the draft has enabled, the
-  normalized copy is nearly the same (word-trigram Dice of at least
-  `AUTO_LINK_SCORE`, compared per platform section), no other unit or draft
-  comes within `AUTO_LINK_MARGIN`, and a scheduled draft is at most
-  `AUTO_LINK_DAYS` from the planned date (`backend/src/promotion/typefullyMatch.ts`);
-- **ignored**: an owner said the draft is not in DataOps
-  (`TYPEFULLY_IGNORED#<set>#<draft>` rows in the `PROMO` partition);
-- **review**: everything else, with the best guess and up to four alternatives.
-
-The Content queue shows "Typefully · N to match" (or "Typefully in sync") and
-asks about review drafts one at a time: same post (link), a different post
-(type-ahead over the set's unlinked posts), or not in DataOps (ignore). The sync
-and link calls set link fields only (`draftId`, `managedDraftId`,
-`socialSetId`, `syncedAt`). They never publish, move or edit a Typefully
-draft, and they never change a unit's copy, date, time or status.
+1. Read `dataops promotion queue --json`.
+2. Record external schedule evidence with `dataops promotion sync <unit> --schedule-mode external --provider maven --external-id <id> --external-scheduled-at <iso> --status scheduled` (or `--typefully-draft <id> --scheduled-at <iso> --status scheduled` for Typefully). DataOps refuses `scheduled` for unapproved units.
+3. After publication, record `--status published` with `--typefully-post`/`--typefully-url`, `--external-published-at`, or `--url`.
+4. `dataops promotion sync --file <sync.json>` applies many records at once, matching a unit by `unitId` or by `typefully.draftId`.
 
 ### Change requests (Mira)
 
@@ -604,9 +620,9 @@ Approve / Request changes / Edit / Reject. `?post=<id>` opens a post and
 - **Campaign rows.** Mira found campaign rows on two Cards (the MediaGen
   parent and Buildcamp Cohort 5). They are migrated into units, and the
   campaign calendar is deleted in the follow-up described above.
-- **Typefully snapshots.** The inventory's Typefully ids come from queue
-  snapshots taken on the morning of 2026-12-02. Mira re-syncs them with
-  `dataops promotion sync`. DataOps does not read Typefully itself.
+- **Typefully snapshots.** Historical inventory Typefully ids came from queue
+  snapshots taken on 2026-12-02; ongoing reconciliation runs through two-way
+  `typefully-sync` and `typefully-status`.
 - **Mira's spec, later items.** Placeholders that re-resolve from the target
   Card on copy, copy lint against the writing rules, standing rules as data
   (Maven items only on Alexey's accounts, course Q&As on Luma only), and a

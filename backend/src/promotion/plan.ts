@@ -18,6 +18,7 @@ import {
   PROMOTABLE_EXTRA_CARD_TYPES,
   NON_OCCASION_KINDS,
   PLAN_LEAD_DAYS,
+  UNASSIGNED_TYPEFULLY_OCCASION,
   UNIT_STATUSES,
   addDays,
   berlinToday,
@@ -201,18 +202,21 @@ export async function buildPlan(
     if (!where) {
       where = { kind: subject.type, kindLabel: 'Missing', title: `${key} (no longer exists)`, date: null, href: null, cardId: null };
     }
-    const visible = located.has(key) || inWindow(where.date) || units.some((unit) => inWindow(unit.plannedDate));
+    const isUnassigned = key === UNASSIGNED_TYPEFULLY_OCCASION;
+    const visible = located.has(key) || (isUnassigned && units.length > 0) || (!isUnassigned && (inWindow(where.date) || units.some((unit) => inWindow(unit.plannedDate))));
     if (!visible || (where.cancelled && units.length === 0)) continue;
     const defaultReason = where.cancelled
       ? 'The Card is archived before its date'
-      : (where.kind === 'podcast-recording' || where.kind === 'podcast') && units.every((unit) => unit.status === 'rejected')
-        ? 'Podcast promotion is outside the default plan'
-        : undefined;
-    const promotion = where.cancelled ? 'not-needed' : record?.promotion || (defaultReason ? 'not-needed' : 'required');
-    const notNeededReason = where.cancelled ? defaultReason : record?.notNeededReason || defaultReason;
+      : isUnassigned
+        ? 'Imported Typefully posts awaiting occasion assignment'
+        : (where.kind === 'podcast-recording' || where.kind === 'podcast') && units.every((unit) => unit.status === 'rejected')
+          ? 'Podcast promotion is outside the default plan'
+          : undefined;
+    const promotion = where.cancelled || isUnassigned ? 'not-needed' : record?.promotion || (defaultReason ? 'not-needed' : 'required');
+    const notNeededReason = where.cancelled || isUnassigned ? defaultReason : record?.notNeededReason || defaultReason;
     const counts = zeroCounts();
     for (const unit of units) counts[unit.status] += 1;
-    const playbookId = where.kindLabel === 'Missing' ? null : playbookIdFor(where.kind, record?.playbookId);
+    const playbookId = where.kindLabel === 'Missing' || isUnassigned ? null : playbookIdFor(where.kind, record?.playbookId);
     const playbook = playbookId ? playbookById.get(playbookId) || null : null;
     occasions.push({
       key,
@@ -231,9 +235,9 @@ export async function buildPlan(
       record,
       units,
       counts,
-      gaps: coverageGaps({ date: where.date, promotion, leadDays: where.kind === 'newsletter' ? 0 : PLAN_LEAD_DAYS }, units, today),
+      gaps: isUnassigned ? [] : coverageGaps({ date: where.date, promotion, leadDays: where.kind === 'newsletter' ? 0 : PLAN_LEAD_DAYS }, units, today),
       playbook: playbook ? { id: playbook.id, name: playbook.name } : null,
-      coverage: playbook && where.date && promotion === 'required' ? playbookCoverage(playbook, where.date, units, today) : null,
+      coverage: !isUnassigned && playbook && where.date && promotion === 'required' ? playbookCoverage(playbook, where.date, units, today) : null,
     });
   }
   occasions.sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')) || a.title.localeCompare(b.title));

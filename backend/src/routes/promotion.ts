@@ -53,14 +53,17 @@ import type { LambdaEvent, LambdaResponse } from '../types';
 import {
   PROMO_CHANNELS,
   PromotionError,
+  UNASSIGNED_TYPEFULLY_OCCASION,
   addComment,
   addCorrection,
   approvalMarkInput,
   approveUnit,
   attachMedia,
+  attachOccasion,
   copyInput,
   copyTextHash,
   deleteCorrection,
+  effectiveScheduleMode,
   importedUnit,
   isMediaKeyFor,
   isOccasionKey,
@@ -77,6 +80,7 @@ import {
   reopenUnit,
   requestChanges,
   requireDate,
+  resolveTypefullyConflict,
   restoreUnit,
   refreshFromTypefully,
   linkTypefullyUnit,
@@ -84,6 +88,7 @@ import {
   samePlatforms,
   typefullyCopy,
   type PromoTypefully,
+  type TypefullyConflictResolution,
   syncUnit,
   unitInput,
   unitOccasions,
@@ -104,15 +109,24 @@ import {
 import { FEEDBACK_KINDS, changeFeedback, type FeedbackKind, type PromoFeedback } from '../promotion/feedback';
 import {
   TYPEFULLY_SOCIAL_SETS,
+  draftImport,
+  draftPosts,
+  extractDraftUrl,
+  extractPublishedUrls,
   managedTypefully,
+  normalizeRemoteStatus,
   openTypefully,
   planTypefullyRetroLink,
   typefullySchedule,
   typefullySet,
-  draftImport,
   unitPlatforms,
+  utcToBerlinDateTime,
   type TypefullyDraftRecord,
 } from '../promotion/typefully';
+import { composeCopy, platformHashes } from '../promotion/platformCopy';
+import { orderPlatforms } from '../promotion/platforms';
+import { runTypefullyReconcile } from '../promotion/typefullySyncJob';
+import { reconcileAutoDispatch } from '../promotion/autoDispatch';
 import {
   REVIEW_REASONS,
   linkableUnits,
@@ -129,6 +143,7 @@ import {
   deleteUnit,
   getOccasion,
   getPlaybook,
+  getTypefullySyncStates,
   getUnit,
   listFeedback,
   loadPromotion,
@@ -224,6 +239,7 @@ async function assertOccasion(client: DynamoDBDocumentClient, key: string, recor
 
 
 function hasExternalDraft(unit: PromoUnit): boolean {
+  if (effectiveScheduleMode(unit) !== 'typefully') return true;
   const link = unit.typefully;
   return !managedTypefully(unit) && Boolean(link?.draftId || link?.scheduledAt || link?.postId || link?.publishedAt);
 }
@@ -792,8 +808,31 @@ async function route(
   if (rest === '/plan' && method === 'GET') {
     const from = query.from ? requireDate(query.from, 'from') : undefined;
     const to = query.to ? requireDate(query.to, 'to') : undefined;
-    const plan = await buildPlan(client, { from, to });
-    return json(200, { ...plan, viewer: { owner: isPromotionOwner(actor, event) } });
+    const [records, syncStates] = await Promise.all([loadPromotion(client), getTypefullySyncStates(client)]);
+    const plan = await buildPlan(client, { from, to, records });
+    const lastSuccessAt = syncStates
+      .map((s) => s.lastSuccessAt)
+      .filter((v): v is string => Boolean(v))
+      .sort()
+      .at(-1) || null;
+    const hasFailures = syncStates.some((s) => s.consecutiveFailures > 0 || Boolean(s.lastError));
+    const conflictCount = records.units.filter((u) => u.typefully?.syncState === 'conflict').length;
+    const unassignedCount = records.units.filter((u) => Boolean(u.needsOccasion) || u.occasionKey === UNASSIGNED_TYPEFULLY_OCCASION).length;
+    return json(200, {
+      ...plan,
+      typefullySync: { sets: syncStates, lastSuccessAt, hasFailures, conflictCount, unassignedCount },
+      viewer: { owner: isPromotionOwner(actor, event) },
+    });
+  }
+  if (rest === '/typefully/status' && method === 'GET') {
+    const [records, syncStates] = await Promise.all([loadPromotion(client), getTypefullySyncStates(client)]);
+    const conflictUnits = records.units.filter(
+      (u) => u.typefully?.syncState === 'conflict' || u.typefully?.syncState === 'missing' || u.typefully?.syncState === 'error',
+    );
+    const unassignedUnits = records.units.filter(
+      (u) => Boolean(u.needsOccasion) || u.occasionKey === UNASSIGNED_TYPEFULLY_OCCASION,
+    );
+    return json(200, { sets: syncStates, conflictUnits, unassignedUnits });
   }
   if (rest === '/campaigns' && method === 'GET') {
     const scope = query.scope === undefined ? 'current' : query.scope;
@@ -1025,7 +1064,17 @@ async function route(
         const current = records.units.find((u) => u.id === item.unitId);
         const record = draftsBySet.find((set) => set.socialSetId === item.socialSetId)?.drafts.find((draft) => String(draft.id) === item.draftId);
         if (!current || !record) continue;
-        const updated = retroLinkUnit(current, item.socialSetId, item.draftId, actor, now);
+        const posts = draftPosts(record);
+        const meta = {
+          ...(Object.keys(posts).length ? { copyHashes: platformHashes(posts) } : {}),
+          ...(record.updated_at ? { remoteUpdatedAt: record.updated_at } : {}),
+          ...(normalizeRemoteStatus(record.status) ? { remoteStatus: normalizeRemoteStatus(record.status) } : {}),
+          ...(extractDraftUrl(record) ? { url: extractDraftUrl(record) } : {}),
+          ...(record.scheduled_date ? { scheduledAt: record.scheduled_date } : {}),
+          ...(record.published_at ? { publishedAt: record.published_at } : {}),
+          ...(extractPublishedUrls(record) ? { publishedUrls: extractPublishedUrls(record) } : {}),
+        };
+        const updated = retroLinkUnit(current, item.socialSetId, item.draftId, actor, now, meta);
         await putUnit(client, updated);
         applied += 1;
       }
@@ -1080,7 +1129,23 @@ async function route(
       const sets = query.set ? query.set.split(',') : undefined;
       return json(200, await syncTypefullyDrafts(client, { socialSetIds: sets }, actor, now, typefully, false));
     }
-    return json(200, await syncTypefullyDrafts(client, payload || {}, actor, now, typefully, true));
+    const syncPayload = payload || {};
+    const socialSetIds = requestedSocialSets(syncPayload.socialSetIds);
+    const syncResult = await syncTypefullyDrafts(client, syncPayload, actor, now, typefully, true);
+    const reconciled = await runTypefullyReconcile(client, {
+      connect: typefully,
+      socialSetIds,
+      now,
+      actor,
+      force: true,
+    });
+    return json(200, {
+      ...syncResult,
+      imported: reconciled.imported,
+      published: reconciled.published,
+      conflicts: reconciled.conflicts,
+      syncState: reconciled.sets,
+    });
   }
   if (rest === '/sync' && method === 'POST') {
     const payload = body();
@@ -1154,7 +1219,7 @@ async function route(
     }
     return json(405, { error: 'Method not allowed' });
   }
-  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/reopen|\/sync|\/comments|\/slop-score|\/restore)?$/.exec(rest);
+  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/reopen|\/sync|\/comments|\/slop-score|\/restore|\/attach-occasion|\/typefully\/resolve)?$/.exec(rest);
   if (unitMatch) {
     const id = decodeURIComponent(unitMatch[1]);
     const action = unitMatch[2];
@@ -1217,6 +1282,116 @@ async function route(
         await putUnit(client, next);
         return json(200, { unit: next });
       }
+      if (action === '/attach-occasion') {
+        const unit = await requireUnit(client, id, payload.version);
+        const occasionKey = typeof payload.occasionKey === 'string' ? payload.occasionKey.trim() : '';
+        if (!isOccasionKey(occasionKey)) {
+          throw new PromotionError(400, 'invalid_occasion', 'occasionKey must be card:<id>, podcast-episode:<id> or standalone:<id>');
+        }
+        const records = await loadPromotion(client);
+        await assertOccasion(client, occasionKey, records);
+        const next = attachOccasion(unit, occasionKey, actor, now);
+        await putUnit(client, next);
+        return json(200, { unit: next });
+      }
+      if (action === '/typefully/resolve') {
+        if (!isPromotionOwner(actor, event)) {
+          return json(403, {
+            error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can resolve Typefully conflicts.`,
+            code: 'promotion_owner_required',
+          });
+        }
+        const resolution = payload.resolution as TypefullyConflictResolution;
+        if (resolution !== 'keep-dataops' && resolution !== 'take-typefully' && resolution !== 'unlink') {
+          throw new PromotionError(400, 'invalid_resolution', 'resolution must be keep-dataops, take-typefully or unlink');
+        }
+        const unit = await requireUnit(client, id, payload.version);
+        if (resolution === 'unlink') {
+          const saved = resolveTypefullyConflict(unit, null, 'unlink', actor, now);
+          await putUnit(client, saved);
+          return json(200, { unit: saved });
+        }
+        if (!typefully) {
+          throw new PromotionError(503, 'typefully_credentials_missing', 'Typefully integration is unavailable');
+        }
+        const draftId = unit.typefully?.draftId;
+        const setId = unit.typefully?.socialSetId || typefullySet(unit.channel);
+        if (!draftId || !setId) {
+          throw new PromotionError(409, 'not_linked', 'Unit is not linked to a Typefully draft');
+        }
+        const remote = await typefully();
+        const record = await remote.getDraft(setId, draftId);
+        if (!record) {
+          throw new PromotionError(409, 'typefully_draft_missing', `Typefully draft ${draftId} is missing; choose unlink instead`);
+        }
+        const posts = draftPosts(record);
+        const platforms = orderPlatforms(Object.keys(posts));
+        const remoteBody = Object.keys(posts).length ? composeCopy(posts) : String(record.preview || '').trim();
+        const berlin = utcToBerlinDateTime(record.scheduled_date);
+        const remoteStatus = normalizeRemoteStatus(record.status);
+        if (resolution === 'take-typefully') {
+          const saved = resolveTypefullyConflict(
+            unit,
+            {
+              platforms: platforms.length ? platforms : unitPlatforms(unit),
+              body: remoteBody,
+              copyHashes: platformHashes(posts),
+              scheduledAt: record.scheduled_date ?? null,
+              publishedAt: record.published_at ?? null,
+              remoteStatus,
+              remoteUpdatedAt: record.updated_at || undefined,
+              url: extractDraftUrl(record),
+              publishedUrls: extractPublishedUrls(record),
+              plannedDate: berlin?.plannedDate,
+              plannedTime: berlin?.plannedTime,
+            },
+            'take-typefully',
+            actor,
+            now,
+          );
+          await putUnit(client, saved);
+          return json(200, { unit: saved });
+        }
+        // keep-dataops: push DataOps copy & schedule to Typefully
+        if (record.status === 'published') {
+          throw new PromotionError(409, 'typefully_already_published', 'Typefully draft is already published and cannot be overwritten; choose take-typefully');
+        }
+        return withUnitSyncLease(client, unit, async (lease) => {
+          const at = (unit.status === 'approved' || unit.status === 'scheduled') && !unit.blockedBy
+            ? typefullySchedule(unit, now)
+            : null;
+          const desired = unitPlatforms(unit);
+          const removed = Object.keys(posts).filter((p) => !desired.includes(p as any));
+          const updatedLink = await remote.update(
+            { ...unit.typefully!, socialSetId: setId, draftId, managedDraftId: draftId },
+            at,
+            unit.body ? unit : undefined,
+            removed,
+            [],
+          );
+          const saved = resolveTypefullyConflict(
+            unit,
+            {
+              platforms: desired,
+              body: unit.body || '',
+              copyHashes: updatedLink.copyHashes || {},
+              scheduledAt: updatedLink.scheduledAt ?? null,
+              remoteStatus: updatedLink.remoteStatus,
+              remoteUpdatedAt: updatedLink.remoteUpdatedAt,
+              url: updatedLink.url,
+            },
+            'keep-dataops',
+            actor,
+            now,
+          );
+          const withStatus: PromoUnit = {
+            ...saved,
+            ...(at ? { status: 'scheduled' as const } : unit.status === 'scheduled' ? { status: 'approved' as const } : {}),
+          };
+          await putUnit(client, withStatus, lease);
+          return json(200, { unit: withStatus });
+        });
+      }
       if (!isPromotionOwner(actor, event)) {
         return json(403, {
           error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can approve, reject, request changes on or reopen promo units.`,
@@ -1247,7 +1422,19 @@ async function route(
         throw new PromotionError(409, 'typefully_scheduled', 'Typefully has this post queued; remove the schedule in Typefully first');
       }
       if (typefully && action === '/approve') {
-        return json(200, { unit: await saveOutbound(client, unit, next, now, typefully, true, log) });
+        const saved = await saveOutbound(client, unit, next, now, typefully, true, log);
+        if (effectiveScheduleMode(saved) === 'dataops-auto') {
+          await reconcileAutoDispatch(client, { now, unitIds: [saved.id] });
+          const refreshed = (await getUnit(client, saved.id)) || saved;
+          return json(200, { unit: refreshed });
+        }
+        return json(200, { unit: saved });
+      }
+      if (action === '/approve' && effectiveScheduleMode(next) === 'dataops-auto') {
+        await putUnit(client, next, undefined, log(next));
+        await reconcileAutoDispatch(client, { now, unitIds: [next.id] });
+        const refreshed = (await getUnit(client, next.id)) || next;
+        return json(200, { unit: refreshed });
       }
       if (typefully && managedTypefully(unit)) {
         return withUnitSyncLease(client, unit, async (lease) => {

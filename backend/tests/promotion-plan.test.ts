@@ -1062,13 +1062,22 @@ describe('Promotion plan', () => {
       { draftId: afterClear.typefully.draftId, managedDraftId: afterClear.typefully.managedDraftId, socialSetId: afterClear.typefully.socialSetId },
       { draftId: '4001', managedDraftId: '4001', socialSetId: '182343' },
     );
-    // An approved post's copy is what its draft will post: the draft's platforms and text come in.
-    assert.deepEqual(afterClear.platforms, ['linkedin']);
-    assert.equal(afterClear.body, clearCopy.replace('. ', '!  ').toUpperCase());
-    assert.equal(afterClear.versions.at(-1).kind, 'typefully');
+    // An approved post whose DataOps copy/platforms differ from the linked draft is flagged as a conflict rather than silently overwritten.
+    assert.deepEqual(afterClear.platforms, ['linkedin', 'x']);
+    assert.equal(afterClear.body, clear.body);
+    assert.equal(afterClear.typefully.syncState, 'conflict');
     assert.ok(afterClear.typefully.copyHashes.linkedin);
     assert.equal(afterClear.plannedDate, clear.plannedDate);
-    assert.equal(afterClear.status, clear.status);
+    // Explicitly taking Typefully's version resolves the conflict and records a 'typefully' version.
+    const resolvedClear = await call('POST', `/units/${clear.id}/typefully/resolve`, { version: afterClear.version, resolution: 'take-typefully' }, undefined, undefined, openTypefully);
+    assert.equal(resolvedClear.status, 200);
+    assert.deepEqual(resolvedClear.body.unit.platforms, ['linkedin']);
+    assert.equal(resolvedClear.body.unit.body, clearCopy.replace('. ', '!  ').toUpperCase());
+    assert.equal(resolvedClear.body.unit.versions.at(-1).kind, 'typefully');
+    assert.equal(resolvedClear.body.unit.typefully.syncState, 'in_sync');
+    assert.equal(resolvedClear.body.unit.status, 'scheduled');
+    // Unlinked scheduled draft 4005 was imported into standalone:typefully-unassigned so no scheduled Typefully post is invisible.
+    assert.ok(synced.body.imported.includes('tf-188312-4005'));
 
     // Link one by hand; a second claim on the draft is refused.
     const picked = await call('POST', '/typefully/link', { unitId: twinA.id, draftId: '4002', socialSetId: '188312' }, undefined, undefined, openTypefully);
@@ -1096,13 +1105,14 @@ describe('Promotion plan', () => {
     assert.equal(byId(rerun.body, '4001').state, 'linked');
     assert.equal(byId(rerun.body, '4002').state, 'linked');
     assert.equal(byId(rerun.body, '4004').state, 'ignored');
+    assert.equal(byId(rerun.body, '4005').state, 'linked');
     assert.deepEqual({ ...rerun.body.counts, missing: 0 }, {
-      autoLinked: 0, alreadyLinked: 2, toReview: 3, ignored: 1, missing: 0, editedInTypefully: 0, conflicts: 0, refreshed: 0,
+      autoLinked: 0, alreadyLinked: 3, toReview: 2, ignored: 1, missing: 0, editedInTypefully: 0, conflicts: 0, refreshed: 0,
     });
     // Every draft left for review says why.
     const reasons = Object.fromEntries(rerun.body.drafts.filter((item: Draft) => item.state === 'review')
       .map((item: Draft & { reason: string }) => [item.draftId, item.reason]));
-    assert.deepEqual(reasons, { 4003: 'low_score', 4005: 'date_far', 4006: 'duplicate_of_linked' });
+    assert.deepEqual(reasons, { 4003: 'low_score', 4006: 'duplicate_of_linked' });
     assert.ok(rerun.body.reasons.date_far);
 
     // Edited in Typefully: the dry run says so, the sync brings the new text in.

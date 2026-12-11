@@ -8,7 +8,19 @@ import { DeleteCommand, PutCommand, QueryCommand, UpdateCommand, type DynamoDBDo
 import { TABLE_MARKETING } from '../db/tableNames';
 import { transactWrite } from '../db/transactWrite';
 import type { PromoFeedback } from './feedback';
-import { PromotionError, unitVersions, withApprovalFields, type PromoOccasion, type PromoPlaybook, type PromoTypefully, type PromoUnit } from './model';
+import {
+  PromotionError,
+  UNASSIGNED_TYPEFULLY_OCCASION,
+  berlinToday,
+  strip,
+  unitVersions,
+  withApprovalFields,
+  withScheduleMode,
+  type PromoOccasion,
+  type PromoPlaybook,
+  type PromoTypefully,
+  type PromoUnit,
+} from './model';
 import type { TypefullyIgnored } from './typefullyMatch';
 
 const PK = 'PROMO';
@@ -16,6 +28,26 @@ const unitSk = (id: string) => `UNIT#${id}`;
 const occasionSk = (key: string) => `OCCASION#${key}`;
 const playbookSk = (id: string) => `PLAYBOOK#${id}`;
 const ignoredSk = (socialSetId: string, draftId: string) => `TYPEFULLY_IGNORED#${socialSetId}#${draftId}`;
+const syncStateSk = (socialSetId: string) => `TYPEFULLY_SYNC_STATE#${socialSetId}`;
+const SYNC_LEASE_SK = 'TYPEFULLY_SYNC_LEASE';
+
+export interface TypefullySyncState {
+  socialSetId: string;
+  cursorUpdatedAt?: string;
+  lastAttemptAt?: string;
+  lastSuccessAt?: string;
+  lastError?: string;
+  consecutiveFailures: number;
+  nextRetryAt?: string;
+  lastCounts?: {
+    checked: number;
+    updated: number;
+    imported: number;
+    published: number;
+    conflicts: number;
+    missing: number;
+  };
+}
 
 export interface PromotionRecords {
   units: PromoUnit[];
@@ -30,10 +62,10 @@ function clean<T>(item: Record<string, unknown>): T {
   return rest as T;
 }
 
-/** A unit as the API serves it: always with its copy history. */
+/** A unit as the API serves it: always with its copy history and scheduleMode. */
 function cleanUnit(item: Record<string, unknown>): PromoUnit {
   const unit = clean<PromoUnit>(item);
-  return withApprovalFields({ ...unit, versions: unitVersions(unit) });
+  return withScheduleMode(withApprovalFields({ ...unit, versions: unitVersions(unit) }));
 }
 
 export async function loadPromotion(client: DynamoDBDocumentClient): Promise<PromotionRecords> {
@@ -159,6 +191,105 @@ export async function putIgnoredDraft(client: DynamoDBDocumentClient, ignored: T
 
 export async function deleteIgnoredDraft(client: DynamoDBDocumentClient, socialSetId: string, draftId: string): Promise<void> {
   await client.send(new DeleteCommand({ TableName: TABLE_MARKETING, Key: { PK, SK: ignoredSk(socialSetId, draftId) } }));
+}
+
+export async function putUnitIfAbsent(client: DynamoDBDocumentClient, unit: PromoUnit): Promise<boolean> {
+  try {
+    await client.send(new PutCommand({
+      TableName: TABLE_MARKETING,
+      Item: { PK, SK: unitSk(unit.id), ...unit },
+      ConditionExpression: 'attribute_not_exists(PK)',
+    }));
+    return true;
+  } catch (error) {
+    if ((error as Error).name === 'ConditionalCheckFailedException') return false;
+    throw error;
+  }
+}
+
+export async function ensureUnassignedTypefullyOccasion(client: DynamoDBDocumentClient, now: string): Promise<void> {
+  const occasion: PromoOccasion = {
+    key: UNASSIGNED_TYPEFULLY_OCCASION,
+    title: 'Unassigned Typefully posts',
+    date: berlinToday(new Date(now)),
+    kind: 'other',
+    promotion: 'not-needed',
+    notNeededReason: 'Imported Typefully posts awaiting occasion assignment',
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    updatedBy: 'system:typefully-sync',
+  };
+  try {
+    await client.send(new PutCommand({
+      TableName: TABLE_MARKETING,
+      Item: { PK, SK: occasionSk(occasion.key), ...occasion },
+      ConditionExpression: 'attribute_not_exists(PK)',
+    }));
+  } catch (error) {
+    if ((error as Error).name !== 'ConditionalCheckFailedException') throw error;
+  }
+}
+
+export async function getTypefullySyncStates(client: DynamoDBDocumentClient): Promise<TypefullySyncState[]> {
+  const page = await client.send(
+    new QueryCommand({
+      TableName: TABLE_MARKETING,
+      ConsistentRead: true,
+      KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+      ExpressionAttributeValues: { ':pk': PK, ':prefix': 'TYPEFULLY_SYNC_STATE#' },
+    }),
+  );
+  return (page.Items || [])
+    .map((item) => clean<TypefullySyncState>(item))
+    .sort((a, b) => a.socialSetId.localeCompare(b.socialSetId));
+}
+
+export async function putTypefullySyncState(client: DynamoDBDocumentClient, state: TypefullySyncState): Promise<void> {
+  await client.send(new PutCommand({
+    TableName: TABLE_MARKETING,
+    Item: { PK, SK: syncStateSk(state.socialSetId), ...strip(state) },
+  }));
+}
+
+/** Serialize full/incremental Typefully sync runs so concurrent ticks or manual syncs never race. */
+export async function withTypefullySyncLease<T>(
+  client: DynamoDBDocumentClient,
+  run: () => Promise<T>,
+  options: { ttlMs?: number; nowMs?: number } = {},
+): Promise<T> {
+  const leaseId = randomUUID();
+  const ttlMs = options.ttlMs ?? 120_000;
+  const nowMs = options.nowMs ?? Date.now();
+  try {
+    await client.send(new PutCommand({
+      TableName: TABLE_MARKETING,
+      Item: { PK, SK: SYNC_LEASE_SK, leaseId, leaseUntil: nowMs + ttlMs },
+      ConditionExpression: 'attribute_not_exists(PK) OR leaseUntil < :now',
+      ExpressionAttributeValues: { ':now': nowMs },
+    }));
+  } catch (error) {
+    if ((error as Error).name === 'ConditionalCheckFailedException') {
+      throw new PromotionError(409, 'typefully_sync_busy', 'A Typefully sync is already running');
+    }
+    throw error;
+  }
+  try {
+    return await run();
+  } finally {
+    try {
+      await client.send(new DeleteCommand({
+        TableName: TABLE_MARKETING,
+        Key: { PK, SK: SYNC_LEASE_SK },
+        ConditionExpression: 'leaseId = :leaseId',
+        ExpressionAttributeValues: { ':leaseId': leaseId },
+      }));
+    } catch (error) {
+      if ((error as Error).name !== 'ConditionalCheckFailedException') {
+        console.warn('Typefully sync lease release failed');
+      }
+    }
+  }
 }
 
 // ── Feedback log ───────────────────────────────────────────────

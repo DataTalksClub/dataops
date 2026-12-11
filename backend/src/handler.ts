@@ -9,6 +9,9 @@ import { getClient } from './db/client';
 import { withCrmReadSnapshot } from './db/sponsorCrm';
 import { runCron } from './cron/runner';
 import { drainEmailQueue } from './emailQueue/drain';
+import { openTypefully } from './promotion/typefully';
+import { runTypefullyReconcile } from './promotion/typefullySyncJob';
+import { reconcileAutoDispatch } from './promotion/autoDispatch';
 import { GUEST_REMINDER_AUTOMATION_ID, guestReminderSummary, runGuestReminders } from './guestReminders/run';
 import { recordAutomationRun } from './automations/runs';
 import { expireCalendarHolds } from './db/calendarHolds';
@@ -419,6 +422,26 @@ async function handleInvocation(
       const dryRun = detail.dryRun === true;
       const result = await recordedRun('email-outbox-drain', () => drainEmailQueue(client!, { dryRun }),
         (run) => `${run.sent} sent, ${run.failed} deferred, ${run.unknown} unknown, ${run.blocked} blocked${run.capReached ? ', daily cap reached' : ''}`);
+      return {
+        statusCode: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(result),
+      };
+    }
+    if (detail?.dataopsAction === 'promotion-reconcile') {
+      const force = detail.force === true;
+      const result = await recordedRun(
+        'promotion-reconcile',
+        async () => {
+          const typefully = await runTypefullyReconcile(client!, { connect: openTypefully, force });
+          const autoDispatch = await reconcileAutoDispatch(client!);
+          return { typefully, autoDispatch };
+        },
+        ({ typefully, autoDispatch }) =>
+          `Typefully: ${typefully.imported.length} imported, ${typefully.updated.length} updated, ${typefully.published.length} published, ${typefully.conflicts.length} conflicts` +
+          (typefully.errors.length ? `, ${typefully.errors.length} errors` : '') +
+          `; auto-dispatch: ${autoDispatch.queued.length} queued, ${autoDispatch.sent.length} sent`,
+      );
       return {
         statusCode: 200,
         headers: { 'Content-Type': 'application/json' },

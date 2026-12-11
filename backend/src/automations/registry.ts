@@ -147,6 +147,16 @@ export const AUTOMATIONS: readonly AutomationDefinition[] = Object.freeze([
     settings: [],
   },
   {
+    id: 'promotion-reconcile',
+    name: 'Promotion sync & auto-dispatch',
+    description: 'Reconciles linked Typefully drafts (edits, reschedules, publish receipts, missing drafts), imports native-only Typefully schedules into DataOps, and dispatches approved auto-email promo units through the email outbox.',
+    runsIn: 'Backend Lambda',
+    infraSchedule: 'BackendFunctionPromotionReconcile',
+    schedule: { kind: 'interval', minutes: 10 },
+    runSource: 'recorded',
+    settings: [],
+  },
+  {
     id: 'execution-export',
     name: 'Execution data export',
     description: 'Exports Cards, Tasks, Templates and the rest of the execution data as a portable archive to the retained archive bucket.',

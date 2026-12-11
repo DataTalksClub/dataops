@@ -61,6 +61,15 @@ export type OriginType = (typeof ORIGIN_TYPES)[number];
 export const APPROVAL_MARKS = ['human', 'automatic', 'none'] as const;
 export type ApprovalMark = (typeof APPROVAL_MARKS)[number];
 
+export const SCHEDULE_MODES = ['typefully', 'external', 'dataops-auto', 'manual'] as const;
+export type ScheduleMode = (typeof SCHEDULE_MODES)[number];
+
+/** Only channels with a verified safe DataOps automatic executor (email outbox). */
+export const DATAOPS_AUTO_CHANNELS = ['email'] as const;
+
+/** Occasion holding native-only Typefully schedules imported into DataOps until attached. */
+export const UNASSIGNED_TYPEFULLY_OCCASION = 'standalone:typefully-unassigned';
+
 export const OCCASION_KINDS = ['launch', 'course', 'lightning-lesson', 'event', 'other'] as const;
 
 /** A plan must start this many days before the occasion (Alexey, 2026-12-02). */
@@ -92,6 +101,29 @@ export interface PromoApproval {
   ref?: string;
 }
 
+export interface PromoExternalSchedule {
+  provider: string;
+  externalId?: string;
+  url?: string;
+  scheduledAt?: string;
+  publishedAt?: string;
+  verifiedAt?: string;
+  verifiedBy?: string;
+  note?: string;
+}
+
+export interface PromoAutoDispatch {
+  executor: 'email-outbox';
+  queueId?: string;
+  idempotencyKey?: string;
+  scheduledAt?: string;
+  dispatchedAt?: string;
+  messageId?: string;
+  status: 'pending' | 'queued' | 'sent' | 'failed';
+  lastError?: string;
+  updatedAt: string;
+}
+
 export interface PromoTypefully {
   socialSetId?: string;
   draftId?: string;
@@ -107,6 +139,13 @@ export interface PromoTypefully {
    * matches, or that was switched on or off, was changed in Typefully.
    */
   copyHashes?: Record<string, string>;
+  remoteUpdatedAt?: string;
+  remoteStatus?: 'draft' | 'scheduled' | 'planned' | 'publishing' | 'published' | 'error' | 'missing';
+  syncState?: 'in_sync' | 'conflict' | 'missing' | 'error';
+  conflictDetail?: string;
+  conflictPlatforms?: TypefullyPlatform[];
+  conflictSchedule?: { local?: string | null; remote?: string | null };
+  publishedUrls?: Partial<Record<TypefullyPlatform, string>>;
 }
 
 export interface PromoComment {
@@ -240,6 +279,10 @@ export interface PromoUnit {
   changeRequest?: PromoChangeRequest;
   slopScore?: PromoSlopScore;
   publishedWithoutApproval?: boolean;
+  scheduleMode?: ScheduleMode;
+  externalSchedule?: PromoExternalSchedule;
+  autoDispatch?: PromoAutoDispatch;
+  needsOccasion?: boolean;
   typefully?: PromoTypefully;
   externalUrl?: string;
   taskId?: string;
@@ -500,6 +543,72 @@ export function berlinToday(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Berlin' }).format(now);
 }
 
+/** The workflow/scheduling authority of a unit, independent of its lifecycle `status`. */
+export function effectiveScheduleMode(
+  unit: Pick<PromoUnit, 'channel' | 'scheduleMode' | 'typefully' | 'externalSchedule'>,
+): ScheduleMode {
+  if (unit.scheduleMode && (SCHEDULE_MODES as readonly string[]).includes(unit.scheduleMode)) {
+    return unit.scheduleMode;
+  }
+  if (TYPEFULLY_CHANNELS[unit.channel]) {
+    if (unit.typefully?.draftId && unit.typefully.draftId !== unit.typefully.managedDraftId) {
+      return 'external';
+    }
+    return 'typefully';
+  }
+  if (unit.externalSchedule) return 'external';
+  return 'manual';
+}
+
+export function withScheduleMode(unit: PromoUnit): PromoUnit {
+  return { ...unit, scheduleMode: effectiveScheduleMode(unit) };
+}
+
+export function validateScheduleMode(value: unknown, channel: PromoChannel): ScheduleMode | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string' || !(SCHEDULE_MODES as readonly string[]).includes(value)) {
+    throw bad(`scheduleMode must be one of: ${SCHEDULE_MODES.join(', ')}`, 'invalid_schedule_mode');
+  }
+  if (value === 'typefully' && !TYPEFULLY_CHANNELS[channel]) {
+    throw bad(`Channel ${channel} does not post through Typefully; cannot use scheduleMode=typefully`, 'invalid_schedule_mode');
+  }
+  if (value === 'dataops-auto' && !(DATAOPS_AUTO_CHANNELS as readonly string[]).includes(channel)) {
+    throw bad(`Channel ${channel} has no safe DataOps automatic executor; use external or manual`, 'unsupported_auto_channel');
+  }
+  return value as ScheduleMode;
+}
+
+function isoTimestamp(value: unknown, field: string): string | undefined {
+  const raw = text(value, field, 64);
+  if (!raw) return undefined;
+  if (Number.isNaN(Date.parse(raw))) throw bad(`${field} must be a valid ISO timestamp`, 'invalid_external_schedule');
+  return raw;
+}
+
+export function externalScheduleInput(value: unknown): PromoExternalSchedule | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw bad('externalSchedule must be an object', 'invalid_external_schedule');
+  }
+  const raw = value as Dict;
+  const provider = text(raw.provider, 'externalSchedule.provider', 120);
+  if (!provider) throw bad('externalSchedule.provider is required', 'invalid_external_schedule');
+  const url = text(raw.url, 'externalSchedule.url', 2000);
+  if (url && !/^https?:\/\/\S+$/i.test(url)) {
+    throw bad('externalSchedule.url must be an http(s) URL', 'invalid_url');
+  }
+  return strip({
+    provider,
+    externalId: text(raw.externalId, 'externalSchedule.externalId', 200),
+    url,
+    scheduledAt: isoTimestamp(raw.scheduledAt, 'externalSchedule.scheduledAt'),
+    publishedAt: isoTimestamp(raw.publishedAt, 'externalSchedule.publishedAt'),
+    verifiedAt: isoTimestamp(raw.verifiedAt, 'externalSchedule.verifiedAt'),
+    verifiedBy: text(raw.verifiedBy, 'externalSchedule.verifiedBy', 200),
+    note: text(raw.note, 'externalSchedule.note', 2000),
+  });
+}
+
 export interface UnitDraftInput {
   occasionKey: string;
   covers?: string[];
@@ -516,6 +625,8 @@ export interface UnitDraftInput {
   blockedBy?: string;
   target?: string;
   format?: UnitFormat;
+  scheduleMode?: ScheduleMode;
+  externalSchedule?: PromoExternalSchedule;
   approval?: ApprovalMark;
   approvalRef?: string;
   approvedBy?: string;
@@ -546,6 +657,8 @@ export function unitInput(body: Dict): UnitDraftInput {
   const plannedTime = text(body.plannedTime, 'plannedTime', 5);
   if (plannedTime && !TIME.test(plannedTime)) throw bad('plannedTime must be HH:MM');
   const channel = channelOf(body.channel);
+  const scheduleMode = validateScheduleMode(body.scheduleMode, channel);
+  const externalSchedule = externalScheduleInput(body.externalSchedule);
   return {
     occasionKey: body.occasionKey,
     covers: additionalOccasions(body.covers, body.occasionKey),
@@ -562,6 +675,8 @@ export function unitInput(body: Dict): UnitDraftInput {
     blockedBy: text(body.blockedBy, 'blockedBy', 300),
     target: text(body.target, 'target', TARGET_MAX),
     format: formatOf(body.format),
+    ...(scheduleMode ? { scheduleMode } : {}),
+    ...(externalSchedule ? { externalSchedule } : {}),
     approval: approvalMarkInput(body.approval),
     approvalRef: text(body.approvalRef, 'approvalRef', 200),
     approvedBy: text(body.approvedBy, 'approvedBy', 200),
@@ -580,7 +695,7 @@ export function newUnit(id: string, input: UnitDraftInput, actor: Actor, now: st
     throw bad('approvalRef requires approval to be human or automatic', 'invalid_approval');
   }
   const approval = buildApproval(mark, approvedBy || actor.id || 'system', now, approvalRef);
-  return withApprovalFields(strip({
+  return withScheduleMode(withApprovalFields(strip({
     id,
     ...fields,
     status: approval ? 'approved' : 'draft',
@@ -592,7 +707,7 @@ export function newUnit(id: string, input: UnitDraftInput, actor: Actor, now: st
     updatedAt: now,
     createdBy: actor.id || 'system',
     updatedBy: actor.id || 'system',
-  } as PromoUnit));
+  } as PromoUnit)));
 }
 
 const COPY_FIELDS = ['title', 'body'] as const;
@@ -632,6 +747,9 @@ export function patchUnit(
   if (body.occasionKey !== undefined) {
     if (!isOccasionKey(body.occasionKey)) throw bad('occasionKey is not a valid occasion key');
     next.occasionKey = body.occasionKey;
+    if (body.occasionKey !== UNASSIGNED_TYPEFULLY_OCCASION && next.needsOccasion) {
+      delete next.needsOccasion;
+    }
   }
   if (body.covers !== undefined || next.occasionKey !== unit.occasionKey) {
     next.covers = additionalOccasions(body.covers === undefined ? unit.covers : body.covers, next.occasionKey);
@@ -642,6 +760,19 @@ export function patchUnit(
   if (body.blockedBy !== undefined) next.blockedBy = text(body.blockedBy, 'blockedBy', 300);
   if (body.target !== undefined) next.target = text(body.target, 'target', TARGET_MAX);
   if (body.format !== undefined) next.format = formatOf(body.format);
+  if (body.externalSchedule !== undefined) {
+    if (body.externalSchedule === null) delete next.externalSchedule;
+    else next.externalSchedule = externalScheduleInput(body.externalSchedule);
+  }
+  if (body.scheduleMode !== undefined) {
+    next.scheduleMode = validateScheduleMode(body.scheduleMode, next.channel);
+  } else if (next.channel !== unit.channel) {
+    if (next.scheduleMode === 'typefully' && !TYPEFULLY_CHANNELS[next.channel]) {
+      next.scheduleMode = next.externalSchedule ? 'external' : 'manual';
+    } else if (next.scheduleMode === 'dataops-auto' && !(DATAOPS_AUTO_CHANNELS as readonly string[]).includes(next.channel)) {
+      throw bad(`Channel ${next.channel} has no safe DataOps automatic executor; use external or manual`, 'unsupported_auto_channel');
+    }
+  }
 
   // Where the post goes is part of what Alexey approves, like its copy.
   const copyChanged = COPY_FIELDS.some((field) => (next[field] || '') !== (unit[field] || '')) || !samePlatforms(unit, next);
@@ -820,7 +951,7 @@ export function recordSlopScore(unit: PromoUnit, body: Dict, actor: Actor, now: 
 }
 
 function touch(unit: PromoUnit, actor: Actor, now: string): PromoUnit {
-  return withApprovalFields(strip({ ...unit, version: unit.version + 1, updatedAt: now, updatedBy: actor.id || 'system' }));
+  return withScheduleMode(withApprovalFields(strip({ ...unit, version: unit.version + 1, updatedAt: now, updatedBy: actor.id || 'system' })));
 }
 
 export function approveUnit(
@@ -1052,6 +1183,13 @@ export function syncUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string)
   }
   if (body.externalUrl !== undefined) next.externalUrl = text(body.externalUrl, 'externalUrl', 2000);
   if (body.plannedDate !== undefined) next.plannedDate = requireDate(body.plannedDate, 'plannedDate');
+  if (body.externalSchedule !== undefined) {
+    if (body.externalSchedule === null) delete next.externalSchedule;
+    else next.externalSchedule = externalScheduleInput(body.externalSchedule);
+  }
+  if (body.scheduleMode !== undefined) {
+    next.scheduleMode = validateScheduleMode(body.scheduleMode, next.channel);
+  }
   if (body.status !== undefined) {
     const status = body.status;
     if (status === 'scheduled') {
@@ -1073,9 +1211,20 @@ export function syncUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string)
   return touch(next, actor, now);
 }
 
+export interface TypefullyLinkMeta {
+  copyHashes?: Record<string, string>;
+  remoteUpdatedAt?: string;
+  remoteStatus?: PromoTypefully['remoteStatus'];
+  url?: string;
+  scheduledAt?: string;
+  publishedAt?: string;
+  publishedUrls?: PromoTypefully['publishedUrls'];
+}
+
 /**
- * Bring an existing Typefully draft under DataOps management by setting only
- * management fields (`socialSetId`, `draftId`, `managedDraftId`, `syncedAt`).
+ * Bring an existing Typefully draft under DataOps management by setting
+ * management fields (`socialSetId`, `draftId`, `managedDraftId`, `syncedAt`)
+ * and the remote baseline (`copyHashes`, `remoteUpdatedAt`, `remoteStatus`, `url`).
  * Never changes the unit's copy, platforms, date, time or status.
  */
 export function retroLinkUnit(
@@ -1084,6 +1233,7 @@ export function retroLinkUnit(
   draftId: string,
   actor: Actor,
   now: string,
+  meta?: TypefullyLinkMeta,
 ): PromoUnit {
   const typefully: PromoTypefully = strip({
     ...(unit.typefully || {}),
@@ -1091,32 +1241,170 @@ export function retroLinkUnit(
     draftId,
     managedDraftId: draftId,
     syncedAt: now,
+    syncState: 'in_sync' as const,
+    ...(meta?.copyHashes ? { copyHashes: meta.copyHashes } : {}),
+    ...(meta?.remoteUpdatedAt ? { remoteUpdatedAt: meta.remoteUpdatedAt } : {}),
+    ...(meta?.remoteStatus ? { remoteStatus: meta.remoteStatus } : {}),
+    ...(meta?.url ? { url: meta.url } : {}),
+    ...(meta?.scheduledAt && !unit.typefully?.scheduledAt ? { scheduledAt: meta.scheduledAt } : {}),
+    ...(meta?.publishedAt ? { publishedAt: meta.publishedAt } : {}),
+    ...(meta?.publishedUrls ? { publishedUrls: meta.publishedUrls } : {}),
   });
   return touch({ ...unit, typefully }, actor, now);
 }
 
 /**
- * Link an existing Typefully draft and import what the draft holds
- * (`imported`, typefully.ts draftImport): its platforms, the baseline,
- * and for a live unit its copy. Never changes the unit's date, time or status.
+ * Link an existing Typefully draft and store its baseline (`copyHashes`) and
+ * remote metadata. Never silently clobbers DataOps copy or platforms when they
+ * differ from Typefully: drafts/changes-requested keep DataOps copy, and
+ * live units (`approved`/`scheduled`/`published`) with differing copy/platforms
+ * record a conflict unless `options.takeTypefully` is explicitly true.
  */
 export function linkTypefullyUnit(
   unit: PromoUnit,
   socialSetId: string,
   draftId: string,
-  imported: Pick<PromoUnit, 'platforms' | 'body'> & { copyHashes: Record<string, string> },
+  imported: Pick<PromoUnit, 'platforms' | 'body'> & TypefullyLinkMeta & { copyHashes: Record<string, string> },
   actor: Actor,
   now: string,
+  options?: { takeTypefully?: boolean },
 ): PromoUnit {
-  const typefully: PromoTypefully = strip({
+  const baseTypefully: PromoTypefully = strip({
     ...(unit.typefully || {}),
     socialSetId,
     draftId,
     managedDraftId: draftId,
     syncedAt: now,
     copyHashes: imported.copyHashes,
+    ...(imported.remoteUpdatedAt ? { remoteUpdatedAt: imported.remoteUpdatedAt } : {}),
+    ...(imported.remoteStatus ? { remoteStatus: imported.remoteStatus } : {}),
+    ...(imported.url ? { url: imported.url } : {}),
+    ...(imported.scheduledAt ? { scheduledAt: imported.scheduledAt } : {}),
+    ...(imported.publishedAt ? { publishedAt: imported.publishedAt } : {}),
+    ...(imported.publishedUrls ? { publishedUrls: imported.publishedUrls } : {}),
+    conflictDetail: undefined,
+    conflictPlatforms: undefined,
+    conflictSchedule: undefined,
   });
+
+  const isPending = unit.status === 'draft' || unit.status === 'changes-requested';
+  if (isPending && !options?.takeTypefully) {
+    return touch({ ...unit, typefully: strip({ ...baseTypefully, syncState: 'in_sync' as const }) }, actor, now);
+  }
+
+  const hasLocalBody = Boolean((unit.body || '').trim());
+  const bodyDiffers = hasLocalBody && (unit.body || '').trim() !== (imported.body || '').trim();
+  const platformsDiffer = Boolean(unit.platforms?.length) && Boolean(imported.platforms?.length) && !samePlatforms(unit, imported);
+
+  if (!options?.takeTypefully && (bodyDiffers || platformsDiffer)) {
+    const conflictPlatforms = orderPlatforms([...(unit.platforms || []), ...(imported.platforms || [])]);
+    const typefully: PromoTypefully = strip({
+      ...baseTypefully,
+      syncState: 'conflict' as const,
+      conflictDetail: 'DataOps copy or platforms differ from the linked Typefully draft; choose Keep DataOps or Take Typefully',
+      ...(conflictPlatforms.length ? { conflictPlatforms } : {}),
+    });
+    return touch({ ...unit, typefully }, actor, now);
+  }
+
+  const typefully: PromoTypefully = strip({ ...baseTypefully, syncState: 'in_sync' as const });
   return touch(typefullyCopy({ ...unit, typefully }, imported, now), actor, now);
+}
+
+/** Attach a unit (such as an imported unassigned Typefully post) to an occasion, clearing `needsOccasion`. */
+export function attachOccasion(unit: PromoUnit, occasionKey: string, actor: Actor, now: string): PromoUnit {
+  if (!isOccasionKey(occasionKey)) {
+    throw bad('occasionKey must be card:<id>, podcast-episode:<id> or standalone:<id>', 'invalid_occasion');
+  }
+  const next: PromoUnit = { ...unit, occasionKey };
+  delete next.needsOccasion;
+  if (next.covers?.length) {
+    const filtered = next.covers.filter((key) => key !== occasionKey);
+    if (filtered.length) next.covers = filtered;
+    else delete next.covers;
+  }
+  return touch(next, actor, now);
+}
+
+export type TypefullyConflictResolution = 'keep-dataops' | 'take-typefully' | 'unlink';
+
+export interface TypefullyRemoteResolutionData {
+  platforms: TypefullyPlatform[];
+  body: string;
+  copyHashes: Record<string, string>;
+  scheduledAt?: string | null;
+  publishedAt?: string | null;
+  remoteStatus?: PromoTypefully['remoteStatus'];
+  remoteUpdatedAt?: string;
+  url?: string;
+  publishedUrls?: PromoTypefully['publishedUrls'];
+  plannedDate?: string;
+  plannedTime?: string;
+}
+
+/** Resolve a Typefully sync conflict or missing-draft state cleanly without losing history. */
+export function resolveTypefullyConflict(
+  unit: PromoUnit,
+  remote: TypefullyRemoteResolutionData | null,
+  resolution: TypefullyConflictResolution,
+  actor: Actor,
+  now: string,
+): PromoUnit {
+  if (resolution === 'unlink') {
+    const next: PromoUnit = { ...unit };
+    delete next.typefully;
+    if (next.status === 'scheduled') {
+      next.status = next.approval ? 'approved' : 'draft';
+    }
+    return touch(next, actor, now);
+  }
+  if (!remote) {
+    throw new PromotionError(409, 'typefully_draft_missing', 'Typefully draft is missing; choose unlink instead');
+  }
+  if (resolution === 'take-typefully') {
+    const typefully: PromoTypefully = strip({
+      ...(unit.typefully || {}),
+      syncedAt: now,
+      copyHashes: remote.copyHashes,
+      syncState: 'in_sync' as const,
+      remoteStatus: remote.remoteStatus,
+      remoteUpdatedAt: remote.remoteUpdatedAt,
+      url: remote.url || unit.typefully?.url,
+      publishedUrls: remote.publishedUrls || unit.typefully?.publishedUrls,
+      scheduledAt: remote.scheduledAt || undefined,
+      publishedAt: remote.publishedAt || unit.typefully?.publishedAt,
+      conflictDetail: undefined,
+      conflictPlatforms: undefined,
+      conflictSchedule: undefined,
+    });
+    let next: PromoUnit = typefullyCopy({ ...unit, typefully }, { platforms: remote.platforms, body: remote.body }, now);
+    if (remote.remoteStatus === 'published') {
+      next.status = 'published';
+      if (!next.externalUrl && typefully.url) next.externalUrl = typefully.url;
+    } else if (remote.remoteStatus === 'scheduled' && remote.scheduledAt) {
+      if (remote.plannedDate) next.plannedDate = remote.plannedDate;
+      if (remote.plannedTime) next.plannedTime = remote.plannedTime;
+      if (next.status !== 'rejected') next.status = 'scheduled';
+    } else if (remote.remoteStatus === 'draft' && next.status === 'scheduled') {
+      next.status = next.approval ? 'approved' : 'draft';
+    }
+    return touch(next, actor, now);
+  }
+  // keep-dataops
+  const typefully: PromoTypefully = strip({
+    ...(unit.typefully || {}),
+    syncedAt: now,
+    copyHashes: remote.copyHashes,
+    syncState: 'in_sync' as const,
+    remoteStatus: remote.remoteStatus,
+    remoteUpdatedAt: remote.remoteUpdatedAt,
+    url: remote.url || unit.typefully?.url,
+    scheduledAt: remote.scheduledAt === null ? undefined : (remote.scheduledAt ?? unit.typefully?.scheduledAt),
+    conflictDetail: undefined,
+    conflictPlatforms: undefined,
+    conflictSchedule: undefined,
+  });
+  return touch({ ...unit, typefully }, actor, now);
 }
 
 /** A linked unit brought up to date with what changed in its draft (the sync's inbound half). */
