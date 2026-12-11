@@ -110,9 +110,16 @@ for (const [width, height] of [[1440, 900], [1280, 800], [375, 667], [390, 844]]
     await expect(page.locator('.runtime-template-row-open')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Start card', exact: true })).toHaveCount(0);
     if (width > 1000) {
-      const listBox = await page.locator('.runtime-template-inspector .dk-split__list').boundingBox();
-      const emptyBox = await empty.boundingBox();
-      expect(emptyBox.x).toBeGreaterThanOrEqual(listBox.x + listBox.width);
+      // Both panes must be laid out (not merely present in the DOM) before
+      // measuring; a bounding box is null while the surface is still rendering.
+      const list = page.locator('.runtime-template-inspector .dk-split__list');
+      await expect(list).toBeVisible();
+      await expect(empty).toBeVisible();
+      await expect.poll(async () => {
+        const listBox = await list.boundingBox();
+        const emptyBox = await empty.boundingBox();
+        return listBox && emptyBox ? emptyBox.x - (listBox.x + listBox.width) : null;
+      }).toBeGreaterThanOrEqual(0);
     }
     await page.screenshot({ path: path.join(out, `templates-${width}x${height}.png`) });
     await page.locator('.runtime-template-row').first().click();
