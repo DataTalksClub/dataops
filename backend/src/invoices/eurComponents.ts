@@ -40,8 +40,8 @@ export function deriveEurComponents(fields: EurComponentFields): EurDerivation {
   if (!amount || amount <= 0n) return { ok: false, error: 'amount must be a positive 2-decimal value' };
   if (!gross || gross <= 0n) return { ok: false, error: 'amountEur must be a positive 2-decimal value' };
   const components: EurComponents = { grossAmountEur: centsToText(gross) };
-  const net = fields.netAmount === undefined || fields.netAmount === '' ? undefined : textToCents(fields.netAmount);
-  const vat = fields.vatAmount === undefined || fields.vatAmount === '' ? undefined : textToCents(fields.vatAmount);
+  const net = fields.netAmount == null || fields.netAmount === '' ? undefined : textToCents(fields.netAmount);
+  const vat = fields.vatAmount == null || fields.vatAmount === '' ? undefined : textToCents(fields.vatAmount);
   if (net === null) return { ok: false, error: 'netAmount is not a valid 2-decimal value' };
   if (vat === null) return { ok: false, error: 'vatAmount is not a valid 2-decimal value' };
   if (vat !== undefined) components.vatAmountEur = centsToText(ratio(gross * vat, amount));
@@ -80,9 +80,10 @@ export function validateEurComponents(fields: EurComponentFields, proposed: Reco
   return errors;
 }
 
-/** Publication and draft-correction guard: stored components never keep a stale indicative conversion. */
+/** Publication, draft-correction, and payment-rate confirmation guard: stored components never keep a stale indicative conversion. */
 export function withConsistentEurComponents<T extends EurComponentFields>(fields: T): T {
-  if (fields.currency === 'EUR' && fields.amountEur === undefined) return fields;
+  const isEur = typeof fields.currency === 'string' && fields.currency.trim().toUpperCase() === 'EUR';
+  if (isEur && !EUR_COMPONENT_FIELDS.some((name) => fields[name] !== undefined)) return fields;
   const derived = deriveEurComponents(fields);
   if (!derived.ok) return fields;
   const next = { ...fields } as Record<string, unknown>;

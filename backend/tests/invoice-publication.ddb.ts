@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import { Readable } from 'stream';
 import { createHash } from 'crypto';
 import { S3Client } from '@aws-sdk/client-s3';
-import { PutCommand, GetCommand } from '@aws-sdk/lib-dynamodb';
+import { PutCommand, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
 import { createTables } from '../scripts/local-dynamodb';
 import { TABLE_ARTIFACTS, TABLE_INTAKE, TABLE_BOOKKEEPING } from '../src/db/tableNames';
+import { getBookkeepingItem, putBookkeepingItem } from '../src/db/bookkeeping';
 import { getIntakeItem } from '../src/db/intake';
+import { correctLedgerEurComponents } from '../src/reconcile/eurComponentCorrection';
+import { getMonth, MonthClosedError } from '../src/reconcile/monthService';
 import { processInvoiceIntake, setInvoiceServiceForTests, confirmInvoice, publishInvoice } from '../src/invoices/service';
 import { createInvoice, getInvoice, approveInvoice, saveInvoice, invoiceKey } from '../src/invoices/store';
 import { publicInvoice, type Invoice } from '../src/invoices/model';
@@ -114,4 +117,76 @@ test('a credit note books once as contra-expense keyed credit-note:<number>, lin
   const again=await publishInvoice(client,(await getInvoice(client,linked.id))!,'operator');
   assert.equal(again.ledgerTransactionId,'manual-cn');
   assert.equal((await client.send(new GetCommand({TableName:TABLE_BOOKKEEPING,Key:{PK:`BOOKKEEPING#${linked.id}`,SK:`BOOKKEEPING#${linked.id}`}}))).Item,undefined);
+});
+
+test('real DynamoDB TransactWriteItems atomically applies EUR component correction + open-month log and aborts on concurrent month close',async()=>{
+  const period='2026-06';
+  const id='c'.repeat(64);
+  const now=new Date().toISOString();
+  await createInvoice(client,{
+    id,revision:2,status:'confirmed',confirmedRevision:2,
+    fields:{amount:'518.02',currency:'USD',amountEur:'461.86',paidDate:'2026-06-10',transactionDate:'2026-06-02'},
+    extraction:{method:'manual',evidence:[],issues:[]},
+    source:{intakeItemIds:[],artifactId:`artifact-${id}`,checksum:'sha256:synthetic'},
+    destinations:{dropbox:{state:'verified',operationId:'d'},sheets:{state:'verified',operationId:'s'}},
+    audit:[],createdAt:now,updatedAt:now,
+  });
+  const seeded=(await putBookkeepingItem(client,'bookkeeping',{
+    id,transactionDate:'2026-06-02',paidDate:'2026-06-10',counterparty:'Synthetic Real DDB AWS',description:'Synthetic cloud',
+    entryType:'expense',amount:'518.02',currency:'USD',amountEur:'461.86',netAmount:'435.31',vatAmount:'82.71',vatCurrency:'USD',
+    grossAmountEur:'480.10',netAmountEur:'403.45',vatAmountEur:'76.65',sourceType:'invoice',sourceKey:id,invoiceId:id,
+  },`invoice#${id}`)).item;
+  await client.send(new PutCommand({
+    TableName:TABLE_BOOKKEEPING,
+    Item:{PK:`RECONCILE-MONTH#${period}`,SK:`RECONCILE-MONTH#${period}`,id:period,recordType:'reconcile-month',period,state:'open',
+      decisions:{pairs:[],rejected:[],exceptions:{},proofs:{}},log:[],version:1,createdAt:now,updatedAt:now},
+  }));
+
+  const preview=await correctLedgerEurComponents(client,period,'ddb-admin',id,{reason:'stale components',proof:'synthetic-proof',confirm:false});
+  assert.equal(preview.mode,'dry-run');
+
+  // Concurrent month close wins after the initial getMonth read and before TransactWriteCommand commits.
+  let closedBetweenReadAndCommit=false;
+  const realSend=client.send.bind(client);
+  const racingClient=new Proxy(client,{
+    get(target,prop,receiver){
+      if(prop==='send')return async(command:unknown)=>{
+        if(!closedBetweenReadAndCommit && command instanceof TransactWriteCommand){
+          closedBetweenReadAndCommit=true;
+          await realSend(new PutCommand({
+            TableName:TABLE_BOOKKEEPING,
+            Item:{PK:`RECONCILE-MONTH#${period}`,SK:`RECONCILE-MONTH#${period}`,id:period,recordType:'reconcile-month',period,state:'closed',
+              closed:{by:'closer',at:now},decisions:{pairs:[],rejected:[],exceptions:{},proofs:{}},log:[],version:2,createdAt:now,updatedAt:now},
+          }));
+        }
+        return realSend(command as Parameters<DynamoDBDocumentClient['send']>[0]);
+      };
+      return Reflect.get(target,prop,receiver);
+    },
+  });
+
+  await assert.rejects(
+    ()=>correctLedgerEurComponents(racingClient,period,'ddb-admin',id,{reason:'stale components',proof:'synthetic-proof',confirm:true,expectedUpdatedAt:preview.expectedUpdatedAt}),
+    (err:unknown)=>err instanceof MonthClosedError && err.statusCode===409,
+  );
+  const untouched=(await getBookkeepingItem(client,'bookkeeping',id))!;
+  assert.equal(untouched.grossAmountEur,'480.10');
+  assert.equal(untouched.updatedAt,seeded.updatedAt);
+  assert.equal(untouched.audit,undefined);
+
+  // Reopen month (version 3, open) and verify real TransactWriteItems commits row + audit + month log together.
+  await client.send(new PutCommand({
+    TableName:TABLE_BOOKKEEPING,
+    Item:{PK:`RECONCILE-MONTH#${period}`,SK:`RECONCILE-MONTH#${period}`,id:period,recordType:'reconcile-month',period,state:'open',
+      decisions:{pairs:[],rejected:[],exceptions:{},proofs:{}},log:[],version:3,createdAt:now,updatedAt:now},
+  }));
+  const applied=await correctLedgerEurComponents(client,period,'ddb-admin',id,{reason:'stale components',proof:'synthetic-proof',confirm:true,expectedUpdatedAt:preview.expectedUpdatedAt});
+  assert.equal(applied.mode,'corrected');
+  const after=(await getBookkeepingItem(client,'bookkeeping',id))!;
+  assert.equal(after.grossAmountEur,'461.86');
+  assert.equal(after.netAmountEur,'388.12');
+  assert.equal(after.vatAmountEur,'73.74');
+  const monthAfter=await getMonth(client,period);
+  assert.equal(monthAfter.version,4);
+  assert.equal(monthAfter.log.at(-1)?.action,'correct-eur-components');
 });

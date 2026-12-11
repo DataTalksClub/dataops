@@ -22,6 +22,7 @@ import {
   putBookkeepingItem,
   transactionSponsorDeal,
   updateBookkeepingTransaction,
+  type BookkeepingTransactItem,
 } from "../db/bookkeeping";
 import {
   bankKeyFor,
@@ -185,6 +186,41 @@ export async function mutateMonth(
   change(record);
   record.log.push({ at: new Date().toISOString(), by, action, detail });
   return writeMonth(client, record, expected);
+}
+
+/**
+ * Build a transactional month Put item that logs an action on an open month,
+ * conditioned atomically on the month remaining open and at its read version.
+ */
+export function buildOpenMonthLogTransactItem(
+  record: MonthRecord,
+  by: string,
+  action: MonthAction,
+  detail: Record<string, unknown>,
+  at = new Date().toISOString(),
+): BookkeepingTransactItem {
+  if (record.state === "closed") throw new MonthClosedError(record.period);
+  const expectedVersion = record.version;
+  const next: MonthRecord = {
+    ...record,
+    state: "open",
+    version: expectedVersion + 1,
+    updatedAt: at,
+    log: [...record.log, { at, by, action, detail }].slice(-LOG_LIMIT),
+  };
+  return {
+    Put: {
+      TableName: TABLE_BOOKKEEPING,
+      Item: { ...monthKey(record.period), ...next },
+      ...(expectedVersion === 0
+        ? { ConditionExpression: "attribute_not_exists(PK)" }
+        : {
+            ConditionExpression: "#version = :version AND #state = :open",
+            ExpressionAttributeNames: { "#version": "version", "#state": "state" },
+            ExpressionAttributeValues: { ":version": expectedVersion, ":open": "open" },
+          }),
+    },
+  };
 }
 
 export async function getConfig(client: DynamoDBDocumentClient): Promise<ReconcileConfig> {

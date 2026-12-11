@@ -334,6 +334,7 @@ export async function putBookkeepingTransactionWithItems(
         const existing = await getBookkeepingItem(client, "bookkeeping", id, true);
         const generatedFields = new Set([
           "PK", "SK", "id", "createdAt", "updatedAt", "addedAt", "counterpartyCanonical",
+          "grossAmountEur", "netAmountEur", "vatAmountEur",
         ]);
         const sameInput = existing && Object.entries(value)
           .filter(([field]) => !generatedFields.has(field))

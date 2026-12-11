@@ -31,6 +31,11 @@ import {
   validateAndNormalizeAllocations,
   type AllocationDocumentContext,
 } from "../bookkeepingAllocations";
+import {
+  EUR_COMPONENT_FIELDS,
+  withConsistentEurComponents,
+  type EurComponentFields,
+} from "../invoices/eurComponents";
 
 const CURRENCY = /^[A-Z]{3}$/;
 const MAX_AUDIT_REASON_BYTES = 2 * 1024;
@@ -778,6 +783,22 @@ export async function handleBookkeepingTransactionRoutes(
       if (errors.length)
         return json(400, { error: "Validation failed", fields: errors });
 
+      const conversionTouched = !match[1]
+        ? value.amountEur !== undefined
+        : ["amount", "currency", "amountEur", "rateSource", "vatAmount"].some(
+            (field) => body[field] !== undefined,
+          );
+      if (conversionTouched) {
+        const synced = withConsistentEurComponents(value as EurComponentFields);
+        for (const field of EUR_COMPONENT_FIELDS) {
+          if (synced[field] !== undefined) {
+            value[field] = synced[field];
+          } else if (previous?.[field] !== undefined) {
+            value[field] = undefined;
+          }
+        }
+      }
+
       let allocationsChanged = false;
       let allocationWriteItems: BookkeepingTransactItem[] = [];
       try {
@@ -844,9 +865,15 @@ export async function handleBookkeepingTransactionRoutes(
 
       if (match[1]) {
         try {
+          const derivedComponentChanges = EUR_COMPONENT_FIELDS.filter(
+            (field) => (previous![field] ?? null) !== (value[field] ?? null),
+          );
           const changedFields = [
-            ...Object.keys(safeData(body)),
-            ...(allocationsChanged ? ["allocations"] : []),
+            ...new Set([
+              ...Object.keys(safeData(body)),
+              ...derivedComponentChanges,
+              ...(allocationsChanged ? ["allocations"] : []),
+            ]),
           ];
           const audit = boundedAudit([...(Array.isArray(previous!.audit) ? previous!.audit : []), {
             action: "updated",

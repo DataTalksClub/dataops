@@ -10,7 +10,7 @@ import { getBookkeepingItem, updateBookkeepingTransaction, BookkeepingItemLocked
 import { toEntry } from "../finance/summary";
 import { deriveEurComponents, EUR_COMPONENT_FIELDS, validateEurComponents, type EurComponentFields, type EurComponents } from "../invoices/eurComponents";
 import { getInvoice } from "../invoices/store";
-import { getMonth, mutateMonth, MonthClosedError } from "./monthService";
+import { buildOpenMonthLogTransactItem, getMonth, MonthClosedError, MonthConflictError } from "./monthService";
 
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 const PROTECTED = ["amount", "currency", "amountEur", "netAmount", "vatAmount", "vatCurrency", "vatRate", "reverseCharge",
@@ -85,20 +85,49 @@ export async function correctLedgerEurComponents(
   const audit = [...(Array.isArray(raw.audit) ? raw.audit : []), {
     action: "eur-components-corrected", actor: by, at, period, reason, proof, changes,
   }].slice(-100);
+  const monthLogItem = buildOpenMonthLogTransactItem(
+    month,
+    by,
+    "correct-eur-components",
+    { transactionId, reason, proof, changes, correctedAt: at },
+    at,
+  );
   try {
-    await updateBookkeepingTransaction(client, transactionId, String(raw.updatedAt),
-      { ...Object.fromEntries(Object.entries(changes).map(([name, change]) => [name, change.to])), audit });
+    await updateBookkeepingTransaction(
+      client,
+      transactionId,
+      String(raw.updatedAt),
+      { ...Object.fromEntries(Object.entries(changes).map(([name, change]) => [name, change.to])), audit },
+      "active",
+      undefined,
+      [monthLogItem],
+    );
   } catch (error) {
-    if (error instanceof BookkeepingItemLockedError) throw fail(409, `Ledger row ${transactionId} is claimed or changed; read it again`);
+    if (error instanceof BookkeepingItemLockedError) {
+      const [latestMonth, latestRow] = await Promise.all([
+        getMonth(client, period),
+        getBookkeepingItem(client, "bookkeeping", transactionId),
+      ]);
+      if (latestMonth.state === "closed") throw new MonthClosedError(period);
+      if (!latestRow || String(latestRow.updatedAt) !== String(raw.updatedAt) || latestRow.voidStatus === "voided") {
+        throw fail(409, `Ledger row ${transactionId} is claimed or changed; read it again`);
+      }
+      if (latestMonth.version !== month.version) throw new MonthConflictError();
+      throw fail(409, `Ledger row ${transactionId} is claimed or changed; read it again`);
+    }
     throw error;
   }
-  const after = await getBookkeepingItem(client, "bookkeeping", transactionId);
+  const [after, afterMonth] = await Promise.all([
+    getBookkeepingItem(client, "bookkeeping", transactionId),
+    getMonth(client, period),
+  ]);
   if (!after) throw fail(500, "Read-back failed: ledger row missing after correction");
   for (const name of PROTECTED) if (JSON.stringify(after[name]) !== JSON.stringify(raw[name])) throw fail(500, `Read-back failed: ${name} changed`);
   const readbackComponents = stored(after);
   for (const name of EUR_COMPONENT_FIELDS) if (readbackComponents[name] !== proposed[name]) throw fail(500, `Read-back failed: ${name} was not stored`);
+  if (!afterMonth.log.some((entry) => entry.action === "correct-eur-components" && entry.detail.transactionId === transactionId && entry.detail.correctedAt === at))
+    throw fail(500, "Read-back failed: month audit log entry missing after correction");
   const entry = toEntry({ ...after, id: String(after.id) }, () => null);
-  await mutateMonth(client, period, by, "correct-eur-components", { transactionId, reason, proof, changes, correctedAt: at }, () => {}, { allowClosed: true });
   return {
     mode: "corrected", ...base, updatedAt: String(after.updatedAt),
     readback: { components: readbackComponents, eur: entry?.eur ?? null, vatEur: entry?.vatEur ?? null, protectedFieldsUnchanged: true },

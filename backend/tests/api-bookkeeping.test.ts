@@ -66,6 +66,24 @@ describe('bookkeeping API',()=>{
     assert.deepEqual(updated.audit.at(-1),{action:'updated',actor:'synthetic-operator',at:updated.audit.at(-1).at,changes:{category:{from:null,to:'Work-related'},subtype:{from:null,to:'Subscription'},amountEur:{from:null,to:'9.25'},rateSource:{from:null,to:'ECB 23 Oct 2026'}}});
     assert.ok(Number.isFinite(Date.parse(updated.audit.at(-1).at)));
   });
+  it('recomputes foreign-currency gross/net/VAT EUR components on payment-rate confirmation while preserving unrelated fields',async()=>{
+    const seeded=(await putBookkeepingItem(client,'bookkeeping',{
+      transactionDate:'2025-11-02',paidDate:'2025-11-10',counterparty:'Synthetic USD SaaS',description:'Monthly subscription',
+      entryType:'expense',amount:'51.89',currency:'USD',netAmount:'43.61',vatAmount:'8.28',vatCurrency:'USD',
+      grossAmountEur:'48.00',netAmountEur:'40.34',vatAmountEur:'7.66',category:'Software',comment:'Keep existing comment',
+      sourceType:'invoice',sourceKey:'synthetic-inv-5189',invoiceId:'synthetic-inv-5189',
+    })).item;
+    const response=await invoke('PUT',`/api/bookkeeping/transactions/${seeded.id}`,{amountEur:'46.05',rateSource:'Verified bank debit 2025-11-10'},{'x-user-id':'synthetic-operator'});
+    assert.equal(response.statusCode,200,response.body);
+    const updated=JSON.parse(response.body);
+    assert.equal(updated.amountEur,'46.05');
+    assert.equal(updated.grossAmountEur,'46.05');
+    assert.equal(updated.vatAmountEur,'7.35');
+    assert.equal(updated.netAmountEur,'38.70');
+    assert.equal(updated.category,'Software');
+    assert.equal(updated.comment,'Keep existing comment');
+    assert.equal(updated.invoiceId,'synthetic-inv-5189');
+  });
   it('validates and persists taxYearAttribution on a tax refund transaction without mutating other fields',async()=>{
     const refund=JSON.parse((await invoke('POST','/api/bookkeeping/transactions',{...valid,transactionDate:'2026-10-15',paidDate:'2026-10-15',counterparty:'Finanzamt Example',description:'Synthetic tax refund',amount:'1234.56',currency:'EUR',entryType:'income',category:'Taxes',sourceType:'statement'})).body);
     const badSum=await invoke('PUT',`/api/bookkeeping/transactions/${refund.id}`,{taxYearAttribution:{'2024':'700.00','2025':'534.00'},expectedUpdatedAt:refund.updatedAt});

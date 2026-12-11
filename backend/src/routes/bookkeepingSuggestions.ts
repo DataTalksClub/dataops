@@ -17,6 +17,7 @@ import {
 } from "../db/bookkeeping";
 import { planEvidenceAutoMatches, type AutoMatchDocument, type AutoMatchEvidenceLink, type AutoMatchTransaction } from "../bookkeepingAutoMatch";
 import { pdfText } from "../invoices/extract";
+import { EUR_COMPONENT_FIELDS, withConsistentEurComponents, type EurComponentFields } from "../invoices/eurComponents";
 import { extractFinancePdf } from "../invoices/financeExtraction";
 import type { InvoiceFields, Invoice } from "../invoices/model";
 import { financeLedger, type LedgerRow } from "../sponsorFinance/ledger";
@@ -301,6 +302,10 @@ export async function applyDocumentFinance(client:DynamoDBDocumentClient, facts:
     if(!facts.extraction?.needsReview && facts.currency===row.currency) {
       for(const field of ['netAmount','vatAmount','vatCurrency','vatRate','reverseCharge','grossAmountEur','netAmountEur','vatAmountEur','exchangeRate','exchangeRateDate','exchangeRateSource'] as const) {
         if(facts[field]!==undefined && row[field]===undefined) patch[field]=facts[field];
+      }
+      const synced = withConsistentEurComponents({ ...row, ...patch } as EurComponentFields);
+      for (const field of EUR_COMPONENT_FIELDS) {
+        if (synced[field] !== undefined) patch[field] = synced[field];
       }
     }
     try {
