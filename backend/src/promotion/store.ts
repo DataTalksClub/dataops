@@ -34,6 +34,7 @@ const SYNC_LEASE_SK = 'TYPEFULLY_SYNC_LEASE';
 export interface TypefullySyncState {
   socialSetId: string;
   cursorUpdatedAt?: string;
+  repairCursorDraftId?: string;
   lastAttemptAt?: string;
   lastSuccessAt?: string;
   lastError?: string;
@@ -46,6 +47,8 @@ export interface TypefullySyncState {
     published: number;
     conflicts: number;
     missing: number;
+    deferred?: number;
+    detailFetches?: number;
   };
 }
 

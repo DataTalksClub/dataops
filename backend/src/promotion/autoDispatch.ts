@@ -23,6 +23,8 @@ import { civilToUtc } from '../relativeDates';
 import {
   DATAOPS_AUTO_CHANNELS,
   PromotionError,
+  approvalMarkOf,
+  copyTextHash,
   effectiveScheduleMode,
   strip,
   withApprovalFields,
@@ -37,6 +39,92 @@ export interface AutoDispatchResult {
   sent: string[];
   failed: string[];
   skipped: string[];
+}
+
+export const MAX_AUTO_DISPATCH_RECIPIENTS = 20;
+const NON_HUMAN_APPROVERS = new Set(['system', 'import', 'typefully', 'system:typefully-sync', 'system:promotion-auto-dispatch']);
+
+export interface AutoDispatchEligibility {
+  ok: true;
+  outboxBasis: 'governed' | 'custom';
+  approvalBasis: 'governed' | 'alexey';
+  reviewedBy: string;
+  reviewedAt: string;
+  note: string;
+}
+
+export function validateAutoDispatchEligibility(
+  unit: PromoUnit,
+  now: string,
+): AutoDispatchEligibility | { ok: false; reason: string } {
+  if (!unit.approval) {
+    return { ok: false, reason: 'Missing approval evidence; cannot auto-dispatch' };
+  }
+  if (unit.approval.mode === 'imported') {
+    return { ok: false, reason: 'Imported approval does not authorize automatic dispatch; require explicit review' };
+  }
+
+  const mark = approvalMarkOf(unit);
+  if (unit.approval.mode === 'manual' && mark === 'human') {
+    const reviewer = String(unit.approval.by || '').trim();
+    if (!reviewer || NON_HUMAN_APPROVERS.has(reviewer.toLowerCase())) {
+      return { ok: false, reason: 'Manual approval requires an explicit human reviewer before automatic dispatch' };
+    }
+    return {
+      ok: true,
+      outboxBasis: 'custom',
+      approvalBasis: 'alexey',
+      reviewedBy: reviewer,
+      reviewedAt: unit.approval.at || now,
+      note: `Queued from manually approved promo unit ${unit.id} (reviewed by ${reviewer})`,
+    };
+  }
+
+  if (unit.approval.mode === 'auto' || mark === 'automatic') {
+    // 1. Genuine reviewed template provenance required.
+    const validOrigin = unit.origin?.type === 'template' || unit.origin?.type === 'copy-bank';
+    const provenanceRef = String(unit.origin?.ref || '').trim();
+    if (!validOrigin || !provenanceRef || provenanceRef === 'typefully-import') {
+      return {
+        ok: false,
+        reason: 'Automatic template dispatch requires reviewed template or copy-bank provenance (origin.ref)',
+      };
+    }
+
+    // 2. Fresh exact-copy Standing/style verdict required.
+    const slop = unit.slopScore;
+    if (!slop) {
+      return {
+        ok: false,
+        reason: 'Automatic template dispatch requires a passing Standing slop-detect check on the exact copy',
+      };
+    }
+    if (!slop.pass || (slop.hardTells && Object.keys(slop.hardTells).length > 0)) {
+      return {
+        ok: false,
+        reason: 'Standing slop-detect check did not pass; automatic dispatch withheld',
+      };
+    }
+    const currentHash = copyTextHash(unit);
+    if (slop.stale || slop.textHash !== currentHash) {
+      return {
+        ok: false,
+        reason: 'Standing slop-detect check is stale for the current copy; re-score exact copy before automatic dispatch',
+      };
+    }
+
+    const reviewer = String(unit.approval.by || 'system:template').trim();
+    return {
+      ok: true,
+      outboxBasis: 'governed',
+      approvalBasis: 'governed',
+      reviewedBy: reviewer,
+      reviewedAt: unit.approval.at || now,
+      note: `Queued from governed template promo unit ${unit.id} (ref ${provenanceRef}, standing hash ${currentHash.slice(0, 12)})`,
+    };
+  }
+
+  return { ok: false, reason: 'Unrecognized approval state; cannot auto-dispatch' };
 }
 
 function parseEmailRecipients(target: string): Array<{ email: string }> {
@@ -94,7 +182,47 @@ export async function reconcileAutoDispatch(
       unit.autoDispatch?.status !== 'queued' &&
       unit.autoDispatch?.status !== 'sent'
     ) {
+      const eligibility = validateAutoDispatchEligibility(unit, now);
+      if (!eligibility.ok) {
+        const nextDispatch: PromoAutoDispatch = strip({
+          executor: 'email-outbox' as const,
+          status: 'failed' as const,
+          lastError: eligibility.reason,
+          updatedAt: now,
+        });
+        if (unit.autoDispatch?.status !== 'failed' || unit.autoDispatch?.lastError !== eligibility.reason) {
+          try {
+            await putUnit(client, bumpAutoUnit({ ...unit, autoDispatch: nextDispatch }, now));
+          } catch (err) {
+            if (!(err instanceof PromotionError && err.code === 'version_conflict')) throw err;
+          }
+        }
+        failed.push(unit.id);
+        continue;
+      }
+
       const recipients = parseEmailRecipients(unit.target);
+      if (recipients.length === 0 || recipients.length > MAX_AUTO_DISPATCH_RECIPIENTS) {
+        const audienceError = recipients.length === 0
+          ? 'Authorized audience target must include at least one valid email address'
+          : `Authorized audience target exceeds automatic dispatch limit (${MAX_AUTO_DISPATCH_RECIPIENTS} recipients)`;
+        const nextDispatch: PromoAutoDispatch = strip({
+          executor: 'email-outbox' as const,
+          status: 'failed' as const,
+          lastError: audienceError,
+          updatedAt: now,
+        });
+        if (unit.autoDispatch?.status !== 'failed' || unit.autoDispatch?.lastError !== audienceError) {
+          try {
+            await putUnit(client, bumpAutoUnit({ ...unit, autoDispatch: nextDispatch }, now));
+          } catch (err) {
+            if (!(err instanceof PromotionError && err.code === 'version_conflict')) throw err;
+          }
+        }
+        failed.push(unit.id);
+        continue;
+      }
+
       const validated = validateEmailContent(
         {
           from: OPERATIONS_SENDER,
@@ -141,14 +269,12 @@ export async function reconcileAutoDispatch(
           ...(validated.threadId ? { threadId: validated.threadId } : {}),
           attachments: validated.attachments,
         };
-        const approvedBy = unit.approval?.by || unit.updatedBy || 'owner';
-        const approvedAt = unit.approval?.at || now;
         const candidate: EmailQueueItem = {
           id: queueId,
           revision: 1,
           version: 1,
           status: 'scheduled',
-          basis: 'custom',
+          basis: eligibility.outboxBasis,
           kind: 'outreach',
           channel: 'email',
           content,
@@ -162,12 +288,12 @@ export async function reconcileAutoDispatch(
           createdAt: now,
           updatedAt: now,
           approval: {
-            basis: 'alexey',
-            reviewedBy: approvedBy,
-            reviewedAt: approvedAt,
+            basis: eligibility.approvalBasis,
+            reviewedBy: eligibility.reviewedBy,
+            reviewedAt: eligibility.reviewedAt,
             revision: 1,
           },
-          approvedAt,
+          approvedAt: eligibility.reviewedAt,
           sendAfter,
           attempts: 0,
           history: [
@@ -176,7 +302,7 @@ export async function reconcileAutoDispatch(
               action: 'created',
               by: 'system:promotion-auto-dispatch',
               revision: 1,
-              note: `Queued from promo unit ${unit.id}`,
+              note: eligibility.note,
             },
           ],
         };

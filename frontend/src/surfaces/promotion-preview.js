@@ -161,6 +161,7 @@ const CHANNEL_META = {
   telegram: { kind: "chat", who: "dtc", label: "Telegram" },
   "youtube-community": { kind: "chat", who: "dtc", label: "YouTube Community", room: "Community" },
   "alexey-shorts": { kind: "video", who: "alexey", label: "Short video" },
+  "dtc-shorts": { kind: "video", who: "dtc", label: "DTC short video" },
   other: { kind: "chat", who: "alexey", label: "Other", room: "Other" },
 };
 

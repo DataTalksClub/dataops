@@ -14,7 +14,6 @@ import {
   PromotionError,
   UNASSIGNED_TYPEFULLY_OCCASION,
   berlinToday,
-  effectiveScheduleMode,
   strip,
   typefullyCopy,
   withApprovalFields,
@@ -40,7 +39,6 @@ import {
   draftPosts,
   extractDraftUrl,
   extractPublishedUrls,
-  managedTypefully,
   normalizeRemoteStatus,
   openTypefully,
   typefullySet,
@@ -56,6 +54,8 @@ export interface TypefullyReconcileOptions {
   actor?: Actor;
   force?: boolean;
   maxPages?: number;
+  maxDetailFetches?: number;
+  missingCooldownMs?: number;
 }
 
 export interface TypefullyReconcileResult {
@@ -71,6 +71,33 @@ export interface TypefullyReconcileResult {
 
 const DEFAULT_ACTOR: Actor = { id: 'system:typefully-sync' };
 const DETAIL_CONCURRENCY = 6;
+export const DEFAULT_MAX_DETAIL_FETCHES_PER_SET = 25;
+export const DEFAULT_MISSING_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+function sameStringArray(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+  const la = a || [];
+  const lb = b || [];
+  if (la.length !== lb.length) return false;
+  return la.every((v, i) => v === lb[i]);
+}
+
+function isMissingInCooldown(unit: PromoUnit, now: string, cooldownMs: number): boolean {
+  if (unit.typefully?.remoteStatus !== 'missing') return false;
+  const checkedAt = unit.typefully.missingCheckedAt || unit.typefully.syncedAt;
+  if (!checkedAt) return false;
+  const checkedMs = Date.parse(checkedAt);
+  const nowMs = Date.parse(now);
+  if (Number.isNaN(checkedMs) || Number.isNaN(nowMs)) return false;
+  return nowMs - checkedMs < cooldownMs;
+}
+
+function rotateAfterCursor<T>(items: T[], keyOf: (item: T) => string, cursor: string | undefined): T[] {
+  const sorted = [...items].sort((a, b) => keyOf(a).localeCompare(keyOf(b)));
+  if (!cursor) return sorted;
+  const idx = sorted.findIndex((item) => keyOf(item) > cursor);
+  if (idx <= 0) return sorted;
+  return [...sorted.slice(idx), ...sorted.slice(0, idx)];
+}
 
 function safeCivilToUtc(date: string | undefined, time: string | undefined): string | null {
   if (!date || !time) return null;
@@ -169,6 +196,10 @@ function reconcileLinkedUnit(
       url,
       publishedUrls,
       syncState: 'in_sync' as const,
+      publishState: undefined,
+      failedPlatforms: undefined,
+      partialDelivery: undefined,
+      missingCheckedAt: undefined,
       conflictDetail: undefined,
       conflictPlatforms: undefined,
       conflictSchedule: undefined,
@@ -196,20 +227,58 @@ function reconcileLinkedUnit(
     return { next, changed: true, kind: 'published' };
   }
 
-  // 2. Provider error state: surface visibly without mutating copy/status.
+  // 2. Provider error / partial delivery state: surface all published receipts and unresolved platforms visibly without auto-retry.
   if (remoteStatus === 'error') {
-    if (unit.typefully?.remoteStatus === 'error' && unit.typefully?.syncState === 'error') {
-      return { next: unit, changed: false, kind: 'noop' };
-    }
+    const enabledPlatforms = record.platforms
+      ? orderPlatforms(Object.keys(draftPosts(record)))
+      : orderPlatforms(unit.platforms || []);
+    const publishedKeys = Object.keys(publishedUrls || {});
+    const failedPlatforms = enabledPlatforms.filter((platform) => !publishedUrls?.[platform]);
+    const partialDelivery = publishedKeys.length > 0;
+    const syncState: PromoTypefully['syncState'] = partialDelivery ? 'partial' : 'error';
+    const publishState = typeof record.publish_state === 'string' && record.publish_state.trim()
+      ? record.publish_state.trim()
+      : unit.typefully?.publishState;
+    const nextExternalUrl = unit.externalUrl || url;
+
+    const alreadyRecorded =
+      unit.typefully?.remoteStatus === 'error' &&
+      unit.typefully?.syncState === syncState &&
+      unit.typefully?.remoteUpdatedAt === remoteUpdatedAt &&
+      unit.typefully?.url === url &&
+      unit.typefully?.publishState === publishState &&
+      Boolean(unit.typefully?.partialDelivery) === partialDelivery &&
+      sameStringArray(unit.typefully?.failedPlatforms, failedPlatforms.length ? failedPlatforms : undefined) &&
+      sameRecord(unit.typefully?.publishedUrls as Record<string, string> | undefined, publishedUrls as Record<string, string> | undefined) &&
+      unit.externalUrl === nextExternalUrl;
+    if (alreadyRecorded) return { next: unit, changed: false, kind: 'noop' };
+
     const nextTypefully: PromoTypefully = strip({
       ...(unit.typefully || { syncedAt: now }),
       syncedAt: now,
       remoteStatus: 'error' as const,
       remoteUpdatedAt,
+      ...(publishState ? { publishState } : {}),
       url,
-      syncState: 'error' as const,
+      publishedUrls,
+      ...(failedPlatforms.length ? { failedPlatforms } : { failedPlatforms: undefined }),
+      ...(partialDelivery ? { partialDelivery: true } : { partialDelivery: undefined }),
+      missingCheckedAt: undefined,
+      syncState,
     });
-    return { next: bumpUnit({ ...unit, typefully: nextTypefully }, actor, now), changed: true, kind: 'updated' };
+    return {
+      next: bumpUnit(
+        {
+          ...unit,
+          ...(nextExternalUrl ? { externalUrl: nextExternalUrl } : {}),
+          typefully: nextTypefully,
+        },
+        actor,
+        now,
+      ),
+      changed: true,
+      kind: 'updated',
+    };
   }
 
   // 3. Copy & schedule 3-way reconciliation for draft / scheduled / planned / publishing.
@@ -406,6 +475,8 @@ export async function runTypefullyReconcile(
   const socialSetIds = options.socialSetIds?.length ? options.socialSetIds : [...TYPEFULLY_SOCIAL_SETS];
   const connect = options.connect || openTypefully;
   const maxPages = options.maxPages ?? 5;
+  const maxDetailFetches = Math.max(1, options.maxDetailFetches ?? DEFAULT_MAX_DETAIL_FETCHES_PER_SET);
+  const missingCooldownMs = Math.max(0, options.missingCooldownMs ?? DEFAULT_MISSING_COOLDOWN_MS);
 
   const existingStates = await getTypefullySyncStates(client);
   const stateBySet = new Map(existingStates.map((s) => [s.socialSetId, s]));
@@ -464,26 +535,29 @@ export async function runTypefullyReconcile(
             seen.set(String(item.id), item);
           }
 
+          // Include every unit linked to a Typefully draft in this set (including legacy linked rows
+          // missing `managedDraftId` and read-only external Typefully links). Inbound reconciliation
+          // is strictly read-only and never sets `managedDraftId` or claims outbound control.
           const linkedUnits = records.units.filter((unit) => {
             if (!unit.typefully?.draftId) return false;
             const unitSet = unit.typefully.socialSetId || typefullySet(unit.channel);
-            if (unitSet !== setId) return false;
-            return managedTypefully(unit) || effectiveScheduleMode(unit) === 'typefully';
+            return unitSet === setId;
           });
 
           const missingIds = new Set<string>();
-          const unseenLinked = linkedUnits.filter(
+          const unseenAll = linkedUnits.filter(
             (unit) => unit.status !== 'published' && !seen.has(unit.typefully!.draftId!),
           );
+          const unseenEligible = unseenAll.filter(
+            (unit) => options.force || !isMissingInCooldown(unit, now, missingCooldownMs),
+          );
+          const unseenOrdered = rotateAfterCursor(
+            unseenEligible,
+            (unit) => unit.typefully!.draftId!,
+            prevState.repairCursorDraftId,
+          );
 
-          await runBounded(unseenLinked, DETAIL_CONCURRENCY, async (unit) => {
-            const draftId = unit.typefully!.draftId!;
-            const fetched = await remote!.getDraft(setId, draftId);
-            if (fetched) seen.set(String(fetched.id), fetched);
-            else missingIds.add(draftId);
-          });
-
-          // Fetch full detail (with `platforms`) for linked units and unlinked scheduled drafts lacking platforms.
+          // Collect `seen` items that lack full `platforms` detail.
           const needDetailIds: string[] = [];
           const linkedByDraftId = new Map(linkedUnits.map((u) => [u.typefully!.draftId!, u]));
           for (const [draftId, record] of seen.entries()) {
@@ -495,10 +569,36 @@ export async function runTypefullyReconcile(
             }
           }
 
-          await runBounded(needDetailIds, DETAIL_CONCURRENCY, async (draftId) => {
+          // Enforce a hard per-tick detail GET budget split between active `seen` items and
+          // `unseenOrdered` repair so neither starves and ticks stay bounded inside Lambda timeout.
+          const reservedForUnseen = unseenOrdered.length > 0
+            ? Math.min(unseenOrdered.length, Math.max(1, Math.floor(maxDetailFetches / 2)))
+            : 0;
+          const seenBudget = Math.max(1, maxDetailFetches - reservedForUnseen);
+          const seenDetailSlice = needDetailIds.slice(0, seenBudget);
+          const remainingBudget = Math.max(0, maxDetailFetches - seenDetailSlice.length);
+          const unseenSlice = unseenOrdered.slice(0, remainingBudget);
+
+          await runBounded(seenDetailSlice, DETAIL_CONCURRENCY, async (draftId) => {
             const full = await remote!.getDraft(setId, draftId);
             if (full) seen.set(draftId, full);
           });
+
+          await runBounded(unseenSlice, DETAIL_CONCURRENCY, async (unit) => {
+            const draftId = unit.typefully!.draftId!;
+            const fetched = await remote!.getDraft(setId, draftId);
+            if (fetched) seen.set(String(fetched.id), fetched);
+            else missingIds.add(draftId);
+          });
+
+          const detailFetches = seenDetailSlice.length + unseenSlice.length;
+          const deferredUnseen = Math.max(0, unseenOrdered.length - unseenSlice.length);
+          const deferredSeen = Math.max(0, needDetailIds.length - seenDetailSlice.length);
+          const deferredCount = deferredUnseen + deferredSeen;
+          const nextRepairCursorDraftId =
+            deferredUnseen > 0 && unseenSlice.length > 0
+              ? unseenSlice[unseenSlice.length - 1].typefully!.draftId!
+              : undefined;
 
           let setChecked = 0;
           let setUpdated = 0;
@@ -509,29 +609,29 @@ export async function runTypefullyReconcile(
 
           // 1. Reconcile linked units
           for (const unit of linkedUnits) {
-            setChecked += 1;
             const draftId = unit.typefully!.draftId!;
             if (missingIds.has(draftId)) {
+              setChecked += 1;
               setMissing += 1;
               missing.push(unit.id);
-              if (unit.typefully?.remoteStatus !== 'missing' || unit.typefully?.syncState !== 'missing') {
-                const nextTypefully: PromoTypefully = strip({
-                  ...unit.typefully!,
-                  syncedAt: now,
-                  remoteStatus: 'missing' as const,
-                  syncState: 'missing' as const,
-                });
-                try {
-                  await putUnit(client, bumpUnit({ ...unit, typefully: nextTypefully }, actor, now));
-                } catch (err) {
-                  if (!(err instanceof PromotionError && err.code === 'version_conflict')) throw err;
-                }
+              const nextTypefully: PromoTypefully = strip({
+                ...unit.typefully!,
+                syncedAt: now,
+                missingCheckedAt: now,
+                remoteStatus: 'missing' as const,
+                syncState: 'missing' as const,
+              });
+              try {
+                await putUnit(client, bumpUnit({ ...unit, typefully: nextTypefully }, actor, now));
+              } catch (err) {
+                if (!(err instanceof PromotionError && err.code === 'version_conflict')) throw err;
               }
               continue;
             }
 
             const record = seen.get(draftId);
             if (!record) continue;
+            setChecked += 1;
 
             const outcome = reconcileLinkedUnit(unit, record, actor, now);
             if (outcome.kind === 'conflict') {
@@ -628,6 +728,7 @@ export async function runTypefullyReconcile(
           const nextState: TypefullySyncState = strip({
             socialSetId: setId,
             cursorUpdatedAt,
+            ...(nextRepairCursorDraftId ? { repairCursorDraftId: nextRepairCursorDraftId } : {}),
             lastAttemptAt: now,
             lastSuccessAt: now,
             consecutiveFailures: 0,
@@ -638,6 +739,8 @@ export async function runTypefullyReconcile(
               published: setPublished,
               conflicts: setConflicts,
               missing: setMissing,
+              deferred: deferredCount,
+              detailFetches,
             },
           });
           await putTypefullySyncState(client, nextState);
@@ -649,6 +752,7 @@ export async function runTypefullyReconcile(
           const failedState: TypefullySyncState = strip({
             socialSetId: setId,
             cursorUpdatedAt: prevState.cursorUpdatedAt,
+            ...(prevState.repairCursorDraftId ? { repairCursorDraftId: prevState.repairCursorDraftId } : {}),
             lastSuccessAt: prevState.lastSuccessAt,
             lastAttemptAt: now,
             lastError: message,

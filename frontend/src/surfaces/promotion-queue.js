@@ -252,6 +252,12 @@ export function scheduleModeInfo(unit) {
  * Quiet attention indicator when a unit needs sync reconciliation or campaign assignment.
  */
 export function syncAttention(unit) {
+  if (unit?.typefully?.syncState === "partial") {
+    return { kind: "partial", tone: "warning", label: "Partial delivery" };
+  }
+  if (unit?.typefully?.syncState === "error") {
+    return { kind: "error", tone: "warning", label: "Publish error" };
+  }
   if (unit?.typefully?.syncState === "conflict") {
     return { kind: "conflict", tone: "warning", label: "Sync conflict" };
   }

@@ -28,6 +28,7 @@ export const PROMO_CHANNELS = [
   { id: 'dtc-slack', label: 'DTC Slack', typefully: false },
   { id: 'youtube-community', label: 'YouTube Community', typefully: false },
   { id: 'alexey-shorts', label: "Alexey's short video: TikTok + Instagram + YouTube Shorts", typefully: false },
+  { id: 'dtc-shorts', label: 'DTC short video: TikTok + Instagram + YouTube Shorts', typefully: false },
   { id: 'other', label: 'Other', typefully: false },
 ] as const;
 
@@ -39,6 +40,9 @@ export const PROMO_CHANNELS = [
  * URL recorded in `publishedUrls`.
  */
 export const SHORTS_CHANNEL = 'alexey-shorts';
+export const DTC_SHORTS_CHANNEL = 'dtc-shorts';
+export const SHORTS_CHANNELS = ['alexey-shorts', 'dtc-shorts'] as const;
+export const isShortsChannel = (channel: string): boolean => (SHORTS_CHANNELS as readonly string[]).includes(channel);
 export const SHORT_PLATFORMS = ['tiktok', 'instagram', 'youtube'] as const;
 export type ShortPlatform = (typeof SHORT_PLATFORMS)[number];
 export const VIDEO_CONTENT_TYPES = ['video/mp4', 'video/quicktime', 'video/webm'] as const;
@@ -141,11 +145,15 @@ export interface PromoTypefully {
   copyHashes?: Record<string, string>;
   remoteUpdatedAt?: string;
   remoteStatus?: 'draft' | 'scheduled' | 'planned' | 'publishing' | 'published' | 'error' | 'missing';
-  syncState?: 'in_sync' | 'conflict' | 'missing' | 'error';
+  publishState?: string;
+  syncState?: 'in_sync' | 'conflict' | 'missing' | 'error' | 'partial';
   conflictDetail?: string;
   conflictPlatforms?: TypefullyPlatform[];
   conflictSchedule?: { local?: string | null; remote?: string | null };
   publishedUrls?: Partial<Record<TypefullyPlatform, string>>;
+  failedPlatforms?: TypefullyPlatform[];
+  partialDelivery?: boolean;
+  missingCheckedAt?: string;
 }
 
 export interface PromoComment {
@@ -1432,8 +1440,8 @@ export function typefullyCopy(unit: PromoUnit, copy: Pick<PromoUnit, 'platforms'
 // ── Short videos ───────────────────────────────────────────────
 
 function requireShort(unit: PromoUnit): void {
-  if (unit.channel !== SHORTS_CHANNEL) {
-    throw new PromotionError(409, 'not_video_channel', `Only ${SHORTS_CHANNEL} units carry a video; this one is ${unit.channel}`);
+  if (!isShortsChannel(unit.channel)) {
+    throw new PromotionError(409, 'not_video_channel', `Only ${SHORTS_CHANNELS.join(' or ')} units carry a video; this one is ${unit.channel}`);
   }
 }
 

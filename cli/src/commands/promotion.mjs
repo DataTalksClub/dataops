@@ -37,11 +37,11 @@ Usage
   dataops promotion restore <unit-id> <n> [--version N] [--json]
       Make version n the current copy again, as a new version (approval is withdrawn as for any copy change).
   dataops promotion attach-video <unit-id> <file> [--no-probe] [--version N] [--json]
-      Upload an .mp4, .mov or .webm (up to 1 GB) as the video of an alexey-shorts unit, straight to storage.
+      Upload an .mp4, .mov or .webm (up to 1 GB) as the video of an alexey-shorts or dtc-shorts unit, straight to storage.
       With ffprobe/ffmpeg installed it also records the duration and size and uploads a poster frame (--no-probe skips).
       A different video withdraws an approval.
   dataops promotion mark-published <unit-id> --platform tiktok|instagram|youtube --link URL [--json]
-      Record where one platform of an alexey-shorts unit was posted by hand (--link= clears it).
+      Record where one platform of an alexey-shorts or dtc-shorts unit was posted by hand (--link= clears it).
       The unit is published once all three platforms have a link.
   dataops promotion create --occasion KEY --channel CH --title TITLE --date YYYY-MM-DD [--time HH:MM]
       [--body TEXT | --body-file PATH] [--origin custom|template|copy-bank --ref REF] [--task TASK-ID] [--url URL]
@@ -287,6 +287,8 @@ function formatTypefullyEvidence(tf) {
     tf.draftId && `draft ${tf.draftId}`,
     tf.postId && `post ${tf.postId}`,
     tf.syncState && `sync:${tf.syncState}`,
+    tf.publishState && `publish:${tf.publishState}`,
+    tf.failedPlatforms?.length && `failed:${tf.failedPlatforms.join(",")}`,
     tf.remoteUpdatedAt && `remote ${tf.remoteUpdatedAt}`,
   ].filter(Boolean).join(", ");
 }
@@ -372,6 +374,8 @@ function unitLine(unit) {
     ["blocked by", unit.blockedBy],
     ["video", unit.media ? `${unit.media.name} (${(unit.media.size / 1024 ** 2).toFixed(1)} MB${unit.media.durationSec ? `, ${unit.media.durationSec}s` : ""}${unit.media.width ? `, ${unit.media.width}×${unit.media.height}` : ""})` : ""],
     ["published", unit.publishedUrls ? Object.entries(unit.publishedUrls).map(([platform, url]) => `${platform} ${url}`).join(", ") : ""],
+    ["typefully receipts", unit.typefully?.publishedUrls ? Object.entries(unit.typefully.publishedUrls).map(([platform, url]) => `${platform} ${url}`).join(", ") : ""],
+    ["typefully failed", unit.typefully?.failedPlatforms?.length ? unit.typefully.failedPlatforms.join(", ") : ""],
     ["typefully", formatTypefullyEvidence(unit.typefully)],
     ["external schedule", formatExternalSchedule(unit.externalSchedule)],
     ["auto dispatch", formatAutoDispatch(unit.autoDispatch)],
