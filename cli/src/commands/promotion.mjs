@@ -59,6 +59,9 @@ Usage
       [--external-scheduled-at ISO] [--external-published-at ISO] [--external-note TEXT]
       [--approval human|automatic|none] [--approval-ref REF] [--version N] [--json]
       --covers replaces the additional occasions. Pass --covers= to clear them.
+      External --*-at values need ISO-8601 with Z or an offset (2026-12-11T17:00:00Z); locale and date-only values are refused.
+      On an already external unit, --external-note alone (or any single --external-* flag) keeps the saved provider, ID, URL
+      and timestamps. A different --provider or --external-id replaces the external evidence.
       --target says where a Slack, email, newsletter or Telegram post goes: "#course-mediagen", "AISHL members".
       Without one the plan shows a target-missing gap. Pass --target= to clear it.
       --format says what kind of piece it is: post, article, thread, email, message or video (optional; --format= clears it).

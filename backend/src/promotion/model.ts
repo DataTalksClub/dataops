@@ -673,35 +673,88 @@ export function validateScheduleMode(value: unknown, channel: PromoChannel): Sch
   return value as ScheduleMode;
 }
 
-function isoTimestamp(value: unknown, field: string): string | undefined {
+const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+/**
+ * An instant written as ISO-8601 with an explicit offset or Z, e.g.
+ * 2026-12-11T17:00:00Z or 2026-12-11T18:00:00+01:00. Locale strings such as
+ * "12/11/2026 17:00:00", date-only values and impossible dates are refused:
+ * Date.parse would read them in the server's own zone (or not at all).
+ */
+export function isIsoInstant(value: string): boolean {
+  const match = ISO_INSTANT.exec(value);
+  if (!match) return false;
+  const [, y, mo, d, h, mi, sec, oh, om] = match;
+  const year = Number(y);
+  const month = Number(mo);
+  const day = Number(d);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth) return false;
+  if (Number(h) > 23 || Number(mi) > 59 || (sec !== undefined && Number(sec) > 59)) return false;
+  if (oh !== undefined && (Number(oh) > 23 || Number(om) > 59)) return false;
+  return !Number.isNaN(Date.parse(value));
+}
+
+function isoTimestamp(value: unknown, field: string, previous?: string): string | undefined {
   const raw = text(value, field, 64);
   if (!raw) return undefined;
-  if (Number.isNaN(Date.parse(raw))) throw bad(`${field} must be a valid ISO timestamp`, 'invalid_external_schedule');
+  // Re-sending the value already on record is not a replacement: historical
+  // evidence stays as written even when it predates this check.
+  if (previous !== undefined && raw === previous) return raw;
+  if (!isIsoInstant(raw)) {
+    throw bad(
+      `${field} must be an ISO-8601 datetime with an explicit offset or Z (e.g. 2026-12-11T17:00:00Z), got "${raw}"`,
+      'invalid_external_schedule',
+    );
+  }
   return raw;
 }
 
-export function externalScheduleInput(value: unknown): PromoExternalSchedule | undefined {
+const EXTERNAL_SCHEDULE_FIELDS = ['provider', 'externalId', 'url', 'scheduledAt', 'publishedAt', 'verifiedAt', 'verifiedBy', 'note'] as const;
+
+const sameIdentity = (a: unknown, b: unknown) =>
+  typeof a === 'string' && typeof b === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Validate external schedule evidence. With `existing`, the input is a patch
+ * of the same external item: fields the caller leaves out keep their saved
+ * values, so a note-only update needs no provider, ID, URL or timestamps.
+ * Naming a different provider or external ID describes a different item and
+ * replaces the evidence outright. A field sent as "" or null clears it.
+ */
+export function externalScheduleInput(value: unknown, existing?: PromoExternalSchedule): PromoExternalSchedule | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'object' || Array.isArray(value)) {
     throw bad('externalSchedule must be an object', 'invalid_external_schedule');
   }
   const raw = value as Dict;
-  const provider = text(raw.provider, 'externalSchedule.provider', 120);
+  const sameItem = Boolean(existing)
+    && (raw.provider === undefined || sameIdentity(raw.provider, existing!.provider))
+    && (raw.externalId === undefined || existing!.externalId === undefined || sameIdentity(raw.externalId, existing!.externalId));
+  const base: Partial<PromoExternalSchedule> = sameItem ? existing! : {};
+  const given = (field: typeof EXTERNAL_SCHEDULE_FIELDS[number]) => Object.prototype.hasOwnProperty.call(raw, field) && raw[field] !== undefined;
+  const pick = <T>(field: typeof EXTERNAL_SCHEDULE_FIELDS[number], parse: () => T): T | string | undefined =>
+    given(field) ? parse() : base[field];
+
+  const provider = pick('provider', () => text(raw.provider, 'externalSchedule.provider', 120));
   if (!provider) throw bad('externalSchedule.provider is required', 'invalid_external_schedule');
-  const url = text(raw.url, 'externalSchedule.url', 2000);
-  if (url && !/^https?:\/\/\S+$/i.test(url)) {
-    throw bad('externalSchedule.url must be an http(s) URL', 'invalid_url');
-  }
+  const url = pick('url', () => {
+    const next = text(raw.url, 'externalSchedule.url', 2000);
+    if (next && !/^https?:\/\/\S+$/i.test(next)) {
+      throw bad('externalSchedule.url must be an http(s) URL', 'invalid_url');
+    }
+    return next;
+  });
   return strip({
     provider,
-    externalId: text(raw.externalId, 'externalSchedule.externalId', 200),
+    externalId: pick('externalId', () => text(raw.externalId, 'externalSchedule.externalId', 200)),
     url,
-    scheduledAt: isoTimestamp(raw.scheduledAt, 'externalSchedule.scheduledAt'),
-    publishedAt: isoTimestamp(raw.publishedAt, 'externalSchedule.publishedAt'),
-    verifiedAt: isoTimestamp(raw.verifiedAt, 'externalSchedule.verifiedAt'),
-    verifiedBy: text(raw.verifiedBy, 'externalSchedule.verifiedBy', 200),
-    note: text(raw.note, 'externalSchedule.note', 2000),
-  });
+    scheduledAt: pick('scheduledAt', () => isoTimestamp(raw.scheduledAt, 'externalSchedule.scheduledAt', base.scheduledAt)),
+    publishedAt: pick('publishedAt', () => isoTimestamp(raw.publishedAt, 'externalSchedule.publishedAt', base.publishedAt)),
+    verifiedAt: pick('verifiedAt', () => isoTimestamp(raw.verifiedAt, 'externalSchedule.verifiedAt', base.verifiedAt)),
+    verifiedBy: pick('verifiedBy', () => text(raw.verifiedBy, 'externalSchedule.verifiedBy', 200)),
+    note: pick('note', () => text(raw.note, 'externalSchedule.note', 2000)),
+  }) as PromoExternalSchedule;
 }
 
 export interface UnitDraftInput {
@@ -863,7 +916,7 @@ export function patchUnit(
   if (body.format !== undefined) next.format = formatOf(body.format);
   if (body.externalSchedule !== undefined) {
     if (body.externalSchedule === null) delete next.externalSchedule;
-    else next.externalSchedule = externalScheduleInput(body.externalSchedule);
+    else next.externalSchedule = externalScheduleInput(body.externalSchedule, unit.externalSchedule);
   }
   if (body.scheduleMode !== undefined) {
     next.scheduleMode = validateScheduleMode(body.scheduleMode, next.channel);
@@ -1309,7 +1362,7 @@ export function syncUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string)
   if (body.plannedDate !== undefined) next.plannedDate = requireDate(body.plannedDate, 'plannedDate');
   if (body.externalSchedule !== undefined) {
     if (body.externalSchedule === null) delete next.externalSchedule;
-    else next.externalSchedule = externalScheduleInput(body.externalSchedule);
+    else next.externalSchedule = externalScheduleInput(body.externalSchedule, unit.externalSchedule);
   }
   if (body.scheduleMode !== undefined) {
     next.scheduleMode = validateScheduleMode(body.scheduleMode, next.channel);
