@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeDocument } from "./support/fake-dom.mjs";
 import { createUnitDetail, isRevised, needsReview, shortDate, unitVersions, versionLabel } from "../src/surfaces/promotion-unit-card.js";
+import { scheduleModeInfo, syncAttention } from "../src/surfaces/promotion-queue.js";
 
 const unit = (extra = {}) => ({
   id: "u-1",
@@ -20,11 +21,11 @@ const unit = (extra = {}) => ({
 
 const ui = () => ({ platform: {}, version: {}, diff: {}, collapsed: true, editing: null, draft: null, requesting: null, requestText: "" });
 
-function detail(u, { owner = true } = {}) {
+function detail(u, { owner = true, campaignOptions = [] } = {}) {
   const calls = [];
   const actions = new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) });
   const doc = new FakeDocument();
-  const out = createUnitDetail(doc, { unit: u, viewer: { owner }, ui: ui(), actions });
+  const out = createUnitDetail(doc, { unit: u, viewer: { owner }, ui: ui(), actions, campaignOptions });
   return { ...out, calls };
 }
 
@@ -173,4 +174,104 @@ test("renders copy-bank corrections section and supports add/edit/delete callbac
   assert.equal(saved.length, 1);
   assert.equal(saved[0].payload.comment, "Too wordy in the intro.");
   assert.equal(saved[0].payload.rejectedCopy, "Earlier draft with 17:00 CET.");
+});
+
+test("scheduleModeInfo and syncAttention classify all four schedule modes and sync states", () => {
+  assert.deepEqual(
+    scheduleModeInfo({ channel: "alexey-social", scheduleMode: "typefully", typefully: { url: "https://typefully.com/d/1" } }),
+    { mode: "typefully", label: "Typefully", shortLabel: "Typefully", detail: "", url: "https://typefully.com/d/1" },
+  );
+  assert.deepEqual(
+    scheduleModeInfo({
+      channel: "maven-broadcast",
+      scheduleMode: "external",
+      externalSchedule: { provider: "maven", url: "https://maven.com/broadcasts/9", note: "Scheduled in Maven" },
+    }),
+    { mode: "external", label: "External · Maven", shortLabel: "Maven", detail: "Scheduled in Maven", url: "https://maven.com/broadcasts/9" },
+  );
+  assert.equal(scheduleModeInfo({ channel: "email", scheduleMode: "dataops-auto", status: "scheduled" }).label, "DataOps auto");
+  assert.equal(scheduleModeInfo({ channel: "email", scheduleMode: "dataops-auto", status: "scheduled" }).shortLabel, "Auto");
+  assert.equal(scheduleModeInfo({ channel: "dtc-slack", scheduleMode: "manual", taskId: "task-42" }).label, "Manual");
+  // Legacy fallback without scheduleMode:
+  assert.equal(scheduleModeInfo({ channel: "alexey-linkedin" }).mode, "typefully");
+  assert.equal(scheduleModeInfo({ channel: "alexey-linkedin", typefully: { draftId: "99", managed: false } }).mode, "external");
+  assert.equal(scheduleModeInfo({ channel: "dtc-slack" }).mode, "manual");
+
+  assert.deepEqual(syncAttention({ typefully: { syncState: "conflict" } }), { kind: "conflict", tone: "warning", label: "Sync conflict" });
+  assert.deepEqual(syncAttention({ typefully: { syncState: "missing" } }), { kind: "missing", tone: "warning", label: "Draft missing" });
+  assert.deepEqual(syncAttention({ needsOccasion: true }), { kind: "unassigned", tone: "info", label: "Needs campaign" });
+  assert.equal(syncAttention({ status: "scheduled" }), null);
+});
+
+test("detail pane renders schedule authority evidence, attach-to-occasion, and conflict/missing callouts", () => {
+  const maven = detail(unit({
+    channel: "maven-broadcast",
+    scheduleMode: "external",
+    status: "scheduled",
+    externalSchedule: {
+      provider: "maven",
+      externalId: "mvn-901",
+      url: "https://maven.com/broadcasts/901",
+      scheduledAt: "2026-12-12T14:00:00Z",
+    },
+  }));
+  const auth = maven.body.querySelector(".promo-desk__authority");
+  assert.ok(auth);
+  assert.match(auth.textContent, /External · Maven/);
+  assert.match(auth.textContent, /Open in Maven/);
+  assert.doesNotMatch(auth.textContent, /mvn-901/, "raw provider ID stays in tooltip, not inline");
+  assert.match(auth.querySelector("a").title, /mvn-901/);
+  assert.match(auth.textContent, /Scheduled 12 Dec/);
+
+  const autoMail = detail(unit({ channel: "email", scheduleMode: "dataops-auto", status: "scheduled" }));
+  assert.match(autoMail.body.querySelector(".promo-desk__authority").textContent, /DataOps auto · Queued in email outbox/);
+
+  const manualTask = detail(unit({ channel: "dtc-slack", scheduleMode: "manual", taskId: "t-77" }));
+  const taskLink = manualTask.body.querySelector(".promo-desk__authority a");
+  assert.equal(taskLink.textContent, "Owning task");
+  assert.equal(taskLink.href, "/tasks?taskId=t-77");
+
+  const imported = detail(unit({
+    scheduleMode: "typefully",
+    needsOccasion: true,
+    typefully: { draftId: "tf-44", url: "https://typefully.com/d/tf-44" },
+  }), {
+    campaignOptions: [
+      { key: "card:webinar-1", name: "AI Agents Webinar", date: "2026-12-15" },
+      { key: "standalone:launch", name: "Cohort Launch", date: "2026-12-20" },
+    ],
+  });
+  const attachBox = imported.body.querySelector("[data-promo-attach-occasion]");
+  assert.ok(attachBox);
+  assert.match(attachBox.textContent, /Imported from Typefully\. Attach to a campaign:/);
+  const select = attachBox.querySelector('[data-act="attach-occasion-select"]');
+  const attachBtn = attachBox.querySelector('[data-act="attach-occasion"]');
+  assert.equal(attachBtn.disabled, true);
+  select.value = "card:webinar-1";
+  select.dispatch("change");
+  assert.equal(attachBtn.disabled, false);
+  attachBtn.click();
+  assert.deepEqual(imported.calls.filter((c) => c[0] === "attachOccasion").map((c) => [c[1].id, c[2]]), [["u-1", "card:webinar-1"]]);
+
+  const conflict = detail(unit({
+    scheduleMode: "typefully",
+    typefully: { syncState: "conflict", conflictDetail: "Schedule time differs from Typefully (15:00 vs 17:00)." },
+  }));
+  const conflictBox = conflict.body.querySelector("[data-promo-typefully-conflict]");
+  assert.ok(conflictBox);
+  assert.match(conflictBox.textContent, /15:00 vs 17:00/);
+  conflictBox.querySelector('[data-act="resolve-keep-dataops"]').click();
+  conflictBox.querySelector('[data-act="resolve-take-typefully"]').click();
+  assert.deepEqual(
+    conflict.calls.filter((c) => c[0] === "resolveTypefully").map((c) => c[2]),
+    ["keep-dataops", "take-typefully"],
+  );
+  assert.equal(detail(unit({ typefully: { syncState: "conflict" } }), { owner: false }).body.querySelector("[data-promo-typefully-conflict]"), null);
+
+  const missing = detail(unit({ scheduleMode: "typefully", typefully: { syncState: "missing" } }));
+  const missingBox = missing.body.querySelector("[data-promo-typefully-missing]");
+  assert.ok(missingBox);
+  assert.match(missingBox.textContent, /Typefully draft not found\. Not assumed cancelled\./);
+  missingBox.querySelector('[data-act="resolve-unlink"]').click();
+  assert.deepEqual(missing.calls.filter((c) => c[0] === "resolveTypefully").map((c) => c[2]), ["unlink"]);
 });

@@ -27,6 +27,7 @@ import {
   nextLine,
   planSteps,
   relativeDay,
+  scheduleAuthorityLabel,
   stageLabel,
   trackPercent,
   trackSlots,
@@ -323,10 +324,12 @@ export function createCampaignsSurface(context) {
         list.append(eventRow());
         placed = true;
       }
+      const auth = h("span", "cg-pauth", scheduleAuthorityLabel(unit));
       const item = h("li", "", link("cg-post", postHref(unit),
         h("span", "dk-mono cg-pwhen", `${monthDay(unit.plannedDate)}${unit.plannedTime ? ` ${unit.plannedTime}` : ""}`),
         marks(unit.channel),
         h("span", "cg-pline", firstLine(unit)),
+        auth,
         badge(unitStatus(unit))));
       item.dataset.unitId = unit.id;
       list.append(item);

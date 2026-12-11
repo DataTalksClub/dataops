@@ -1,6 +1,7 @@
 // Campaigns model: pure helpers that turn a campaign from
 // GET /api/promotion/campaigns (an occasion with its units, `playbook` and
 // `coverage`) into what the overview row and the detail page show. No DOM.
+import { scheduleModeInfo } from "./promotion-queue.js";
 
 /** A plan must start this many days before the event (PLAN_LEAD_DAYS in the backend). */
 export const PLAN_LEAD_DAYS = 10;
@@ -109,6 +110,12 @@ const CHANNEL_LABELS = {
 };
 export const channelMarks = (channel) => CHANNEL_MARKS[channel] || ["•"];
 export const channelLabel = (channel) => CHANNEL_LABELS[channel] || channel || "Other";
+
+/** Concise schedule authority label for campaign detail rows ("Typefully", "External · Maven", "Auto", "Manual"). */
+export function scheduleAuthorityLabel(unit) {
+  const info = scheduleModeInfo(unit);
+  return info.mode === "dataops-auto" ? info.shortLabel : info.label;
+}
 
 const COVERAGE_GROUP = {
   "alexey-x": "X", "dtc-x": "X", "alexey-linkedin": "LinkedIn", "dtc-linkedin": "LinkedIn",

@@ -201,6 +201,19 @@ body[data-workspace-view="promotion"] .document-list {
   text-overflow: ellipsis;
 }
 
+.promo-queue__mode {
+  flex: none;
+  color: var(--dk-text-muted);
+}
+
+.promo-queue__attention {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--dk-space-1);
+  color: var(--dk-text-primary);
+}
+
 /* The detail head: campaign, date and lead time, tabs, position, arrows.
    The campaign name gives way first (ellipsis). The date, "N days late",
    tabs, position and arrows never shrink. Only once the name is down to
@@ -261,12 +274,63 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-desk__what {
-  margin: 0 0 var(--dk-space-2) calc(32px + var(--dk-space-3));
+  margin: 0 0 var(--dk-space-1) calc(32px + var(--dk-space-3));
   overflow: hidden;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.promo-desk__authority {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-1);
+  margin: 0;
+  padding-left: var(--promo-rail);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+
+.promo-desk__authority-label {
+  color: var(--dk-text-primary);
+  font-weight: var(--dk-weight-bold);
+}
+
+.promo-desk__authority-link {
+  display: inline-flex;
+  align-items: center;
+  color: var(--dk-text-link);
+  text-decoration: none;
+}
+
+.promo-desk__authority-link:hover {
+  text-decoration: underline;
+}
+
+.promo-desk__callout {
+  display: grid;
+  gap: var(--dk-space-2);
+  max-width: 556px;
+  margin-left: var(--promo-rail);
+}
+
+.promo-desk__callout-text {
+  margin: 0;
+}
+
+.promo-desk__callout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-2);
+}
+
+.promo-desk__occasion-select {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 320px;
 }
 
 /* The account marker sits in the same 14px box as the platform marks, in
@@ -946,6 +1010,20 @@ body[data-workspace-view="promotion"] .document-list {
     margin: 0;
     padding-block: var(--dk-space-2);
     line-height: 20px;
+  }
+
+  .promo-desk__callout {
+    max-width: none;
+    margin-left: 0;
+  }
+
+  .promo-desk__callout .dk-button,
+  .promo-desk__callout .dk-select {
+    min-height: var(--dk-size-touch);
+  }
+
+  .promo-desk__occasion-select {
+    max-width: none;
   }
 
   /* Each version button is a 44px tap target, then Diff. */

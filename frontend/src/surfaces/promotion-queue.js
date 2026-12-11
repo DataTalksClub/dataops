@@ -2,7 +2,7 @@
 // on Alexey and in what order (queueGroups: one group per campaign), the
 // "All" list by day (allGroups), the status a row shows, the campaign filter
 // options, lead text and excerpts. Pure functions of the plan.
-import { adaptShared, parseCopy } from "./promotion-platform-copy.js";
+import { adaptShared, isTypefullyChannel, parseCopy } from "./promotion-platform-copy.js";
 import { bundleSiblings } from "./promotion-siblings.js";
 import { hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
 import { isShortVideo, shortExcerpt } from "./promotion-video.js";
@@ -189,6 +189,119 @@ export function goingOutThisWeek(plan) {
     unit.channel !== "other"
     && !["rejected", "published"].includes(unit.status)
     && unit.plannedDate >= today && unit.plannedDate <= sunday).length;
+}
+
+const capitalize = (value) => {
+  const text = String(value || "").trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
+};
+
+const VALID_SCHEDULE_MODES = new Set(["typefully", "external", "dataops-auto", "manual"]);
+
+/**
+ * Schedule authority for a promotion unit: who owns its schedule and execution.
+ * Reads `unit.scheduleMode` with a safe fallback for older records.
+ */
+export function scheduleModeInfo(unit) {
+  let mode = VALID_SCHEDULE_MODES.has(unit?.scheduleMode) ? unit.scheduleMode : "";
+  if (!mode) {
+    if (unit?.externalSchedule) mode = "external";
+    else if (unit?.typefully?.draftId && unit?.typefully?.managed === false) mode = "external";
+    else if (isTypefullyChannel(unit?.channel)) mode = "typefully";
+    else mode = "manual";
+  }
+  if (mode === "typefully") {
+    return {
+      mode,
+      label: "Typefully",
+      shortLabel: "Typefully",
+      detail: unit?.typefully?.scheduledAt || unit?.typefully?.publishedAt || "",
+      url: unit?.typefully?.url || unit?.externalUrl || "",
+    };
+  }
+  if (mode === "external") {
+    const provider = unit?.externalSchedule?.provider || (unit?.typefully?.managed === false ? "typefully" : "");
+    const providerLabel = capitalize(provider);
+    return {
+      mode,
+      label: providerLabel ? `External · ${providerLabel}` : "External",
+      shortLabel: providerLabel || "External",
+      detail: unit?.externalSchedule?.note || "",
+      url: unit?.externalSchedule?.url || unit?.externalUrl || unit?.typefully?.url || "",
+    };
+  }
+  if (mode === "dataops-auto") {
+    return {
+      mode,
+      label: "DataOps auto",
+      shortLabel: "Auto",
+      detail: unit?.emailOutbox?.status || (unit?.outboxId || unit?.status === "scheduled" ? "Queued in email outbox" : ""),
+      url: unit?.externalUrl || "",
+    };
+  }
+  return {
+    mode: "manual",
+    label: "Manual",
+    shortLabel: "Manual",
+    detail: unit?.taskId ? "Owning task" : "",
+    url: unit?.taskId ? `/tasks?taskId=${encodeURIComponent(unit.taskId)}` : (unit?.externalUrl || ""),
+  };
+}
+
+/**
+ * Quiet attention indicator when a unit needs sync reconciliation or campaign assignment.
+ */
+export function syncAttention(unit) {
+  if (unit?.typefully?.syncState === "conflict") {
+    return { kind: "conflict", tone: "warning", label: "Sync conflict" };
+  }
+  if (unit?.typefully?.syncState === "missing") {
+    return { kind: "missing", tone: "warning", label: "Draft missing" };
+  }
+  if (unit?.needsOccasion) {
+    return { kind: "unassigned", tone: "info", label: "Needs campaign" };
+  }
+  return null;
+}
+
+/** Campaigns available to attach an unassigned imported post to. */
+export function attachCampaignOptions(plan) {
+  return (plan?.occasions || [])
+    .filter((item) => campaignOf(item))
+    .map((item) => ({ key: item.key, name: item.title || item.key, date: item.date || "" }))
+    .sort((a, b) => String(a.date || "9999").localeCompare(String(b.date || "9999")) || a.name.localeCompare(b.name));
+}
+
+/** Append schedule authority, sync attention, and approval badges to a queue row's meta strip. */
+export function appendUnitMetaBadges(documentRef, meta, unit) {
+  const mk = (className, text) => {
+    const node = documentRef.createElement("span");
+    node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const modeInfo = scheduleModeInfo(unit);
+  const modeNode = mk("promo-queue__mode", modeInfo.shortLabel);
+  modeNode.dataset.scheduleMode = modeInfo.mode;
+  modeNode.title = modeInfo.label;
+  meta.append(modeNode);
+  const attention = syncAttention(unit);
+  if (attention) {
+    const attnNode = mk("promo-queue__attention");
+    attnNode.dataset.syncAttention = attention.kind;
+    attnNode.append(mk(`dk-dot dk-dot--${attention.tone}`), attention.label);
+    meta.append(attnNode);
+  }
+  const badgeInfo = approvalBadgeInfo(unit);
+  if (badgeInfo.mark !== "none" || ["approved", "scheduled", "published"].includes(unit.status)) {
+    const badgeClass = badgeInfo.tone === "neutral" ? "dk-badge" : `dk-badge dk-badge--${badgeInfo.tone}`;
+    const badge = mk(`${badgeClass} promo-queue__approvalbadge`, badgeInfo.shortLabel);
+    badge.dataset.approvalMark = badgeInfo.mark;
+    const who = unit.approvedBy || unit.approval?.by;
+    const ref = unit.approvalRef || unit.approval?.ref;
+    badge.title = [badgeInfo.label, who ? `by ${who}` : "", ref ? `ref ${ref}` : ""].filter(Boolean).join(" · ");
+    meta.append(badge);
+  }
 }
 
 /** Filter options: campaigns with posts to review, soonest first, then "No campaign". */

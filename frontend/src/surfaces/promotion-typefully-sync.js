@@ -1,12 +1,15 @@
 // Typefully sync on the Content queue, owners only.
 //
-// On page load it runs POST /api/promotion/typefully/sync once. The backend
-// links every confident draft/post pair on its own (same set and platform,
-// nearly the same copy, compatible date) and returns the drafts it could not
-// settle. The header button then only reports: "Sync Typefully · 12 to match"
-// or "Sync Typefully · in sync". Clicking it asks about the open drafts one at a
-// time ("3 of 12", every count is in drafts): the Typefully draft on the left, the best guess on the right
-// with the differences marked, and three answers with keys:
+// Freshness, conflicts, failures and unassigned counts are read from
+// `plan.typefullySync` via `syncState(...)` so page load never triggers a
+// mutating POST. Clicking the header button runs POST /api/promotion/typefully/sync
+// on demand and opens the reconciliation modal.
+//
+// The backend links every confident draft/post pair on its own (same set and
+// platform, nearly the same copy, compatible date) and returns the drafts it
+// could not settle. Clicking asks about the open drafts one at a time
+// ("3 of 12", every count is in drafts): the Typefully draft on the left, the
+// best guess on the right with the differences marked, and three answers with keys:
 //   L  Same post: link            POST /typefully/link
 //   P  Different post: pick another (type-ahead over the set's unlinked posts)
 //   I  Not in DataOps: ignore      PUT /typefully/ignored/{set}/{draft} (remembered)
@@ -79,9 +82,9 @@ function likeness(score) {
 
 export function createTypefullySync({ documentRef, api, onLinked }) {
   let result = null;
+  let planSync = null;
   let error = "";
   let running = false;
-  let started = false;
   // The review step: the open drafts in order, where we are, and what was answered here.
   let queue = [];
   let index = 0;
@@ -137,6 +140,12 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     return open().reduce((sum, entry) => sum + size(entry), 0);
   }
 
+  function formatSyncTooltip(iso) {
+    const when = berlinSchedule(iso);
+    if (!when) return SYNC_SENTENCE;
+    return `Last synced ${whenText(when.date, when.time)} (Europe/Berlin). ${SYNC_SENTENCE}`;
+  }
+
   function paintButton() {
     button.replaceChildren();
     button.removeAttribute("aria-busy");
@@ -148,7 +157,10 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       return;
     }
     if (error && !result) {
-      button.textContent = "Sync Typefully · try again";
+      const dot = el(documentRef, "span", "dk-dot dk-dot--danger");
+      dot.setAttribute("aria-hidden", "true");
+      button.append(dot, el(documentRef, "span", "", "Sync Typefully · try again"));
+      button.className = `${BUTTON_CLASS} promo-tfs-button--todo`;
       button.title = error;
       return;
     }
@@ -159,10 +171,44 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
       button.append(dot, el(documentRef, "span", "", `Sync Typefully · ${count} to match`));
       button.className = `${BUTTON_CLASS} promo-tfs-button--todo`;
       button.title = "Typefully drafts that need a quick answer";
-    } else {
-      button.textContent = "Sync Typefully · in sync";
-      button.title = SYNC_SENTENCE;
+      return;
     }
+    if (planSync?.hasFailures) {
+      const dot = el(documentRef, "span", "dk-dot dk-dot--danger");
+      dot.setAttribute("aria-hidden", "true");
+      button.append(dot, el(documentRef, "span", "", "Typefully · sync error"));
+      button.className = `${BUTTON_CLASS} promo-tfs-button--todo`;
+      button.title = planSync.lastError || "Last Typefully sync failed";
+      return;
+    }
+    if ((planSync?.conflictCount || 0) > 0) {
+      const dot = el(documentRef, "span", "dk-dot dk-dot--warning");
+      dot.setAttribute("aria-hidden", "true");
+      button.append(dot, el(documentRef, "span", "", `Typefully · ${plural(planSync.conflictCount, "conflict")}`));
+      button.className = `${BUTTON_CLASS} promo-tfs-button--todo`;
+      button.title = "Typefully sync conflicts need resolution";
+      return;
+    }
+    if ((planSync?.unassignedCount || 0) > 0) {
+      const dot = el(documentRef, "span", "dk-dot dk-dot--info");
+      dot.setAttribute("aria-hidden", "true");
+      button.append(dot, el(documentRef, "span", "", `Typefully · ${planSync.unassignedCount} unassigned`));
+      button.className = `${BUTTON_CLASS} promo-tfs-button--todo`;
+      button.title = "Imported Typefully drafts need a campaign";
+      return;
+    }
+    if (planSync?.lastSuccessAt) {
+      button.textContent = "Typefully · synced";
+      button.title = formatSyncTooltip(planSync.lastSuccessAt);
+      return;
+    }
+    if (result) {
+      button.textContent = "Typefully · synced";
+      button.title = SYNC_SENTENCE;
+      return;
+    }
+    button.textContent = "Sync Typefully";
+    button.title = SYNC_SENTENCE;
   }
 
   function startReview() {
@@ -802,13 +848,14 @@ export function createTypefullySync({ documentRef, api, onLinked }) {
     button,
     dialog,
     run,
-    /** Show the button to an owner only (the API refuses everyone else) and sync once per page load. */
+    /** Update button freshness/status from plan.typefullySync without triggering a POST. */
+    syncState(info) {
+      planSync = info || null;
+      paintButton();
+    },
+    /** Show the button to an owner only (the API refuses everyone else). Never auto-POSTs on load. */
     setOwner(value) {
       button.hidden = !value;
-      if (value && !started) {
-        started = true;
-        void run();
-      }
     },
   };
 }

@@ -147,27 +147,47 @@ function harness() {
 const position = (dialog) => dialog.all((node) => "position" in node.dataset)[0]?.textContent;
 const actionButton = (dialog, key) => dialog.all((node) => node.dataset.action === key)[0];
 
-test("the button syncs once on load, links confident pairs, and only reports a quiet count", async () => {
+test("the button never auto-POSTs on load and reflects plan.typefullySync freshness states", async () => {
   const { sync, calls, reloads } = harness();
   assert.equal(sync.button.hidden, true, "hidden until the plan says the viewer is an owner");
   sync.setOwner(true);
+  await flush();
   assert.equal(sync.button.hidden, false);
-  assert.equal(sync.button.textContent, "Sync Typefully…");
+  assert.equal(calls.length, 0, "page load never triggers a mutating POST");
+  assert.equal(sync.button.textContent, "Sync Typefully");
+
+  sync.syncState({ lastSuccessAt: "2026-12-12T14:00:00Z", conflictCount: 0, unassignedCount: 0, hasFailures: false });
+  assert.equal(sync.button.textContent, "Typefully · synced");
+  assert.match(sync.button.title, /Sat 12 Dec, 15:00/);
+
+  sync.syncState({ lastSuccessAt: "2026-12-12T14:00:00Z", unassignedCount: 2 });
+  assert.equal(sync.button.textContent, "Typefully · 2 unassigned");
+  assert.equal(sync.button.byClass("dk-dot--info").length, 1);
+
+  sync.syncState({ lastSuccessAt: "2026-12-12T14:00:00Z", conflictCount: 3, unassignedCount: 2 });
+  assert.equal(sync.button.textContent, "Typefully · 3 conflicts");
+  assert.equal(sync.button.byClass("dk-dot--warning").length, 1);
+
+  sync.syncState({ hasFailures: true, lastError: "Rate limited", conflictCount: 3 });
+  assert.equal(sync.button.textContent, "Typefully · sync error");
+  assert.equal(sync.button.byClass("dk-dot--danger").length, 1);
+  assert.equal(sync.button.title, "Rate limited");
+
+  // Clicking runs POST /typefully/sync on demand and opens the dialog.
+  sync.button.dispatch("click");
   await flush();
   assert.deepEqual(calls, [{ path: "/typefully/sync", method: "POST", body: {} }]);
   assert.equal(reloads(), 1, "auto-linked drafts reload the queue");
   assert.equal(sync.button.textContent, "Sync Typefully · 3 to match");
-  assert.equal(sync.dialog.open, false, "the sync on load never opens the dialog");
-  sync.setOwner(true);
-  await flush();
-  assert.equal(calls.length, 1, "repainting does not sync again");
+  assert.equal(sync.dialog.open, true, "clicking the button opens the reconciliation modal");
+  sync.dialog.close();
 });
 
 test("the review step asks one draft at a time: best guess first, L links, I ignores (undoable), P picks another", async () => {
   const { sync, calls } = harness();
   sync.setOwner(true);
-  await flush();
   sync.button.dispatch("click");
+  await flush();
   const { dialog } = sync;
   assert.equal(dialog.open, true);
   assert.match(dialog.textContent, new RegExp(SYNC_SENTENCE.slice(0, 40)));
@@ -220,15 +240,15 @@ test("the review step asks one draft at a time: best guess first, L links, I ign
 test("when nothing is left it says Typefully is in sync, and closing reloads after links", async () => {
   const { sync, reloads } = harness();
   sync.setOwner(true);
-  await flush();
   sync.button.dispatch("click");
+  await flush();
   for (let i = 0; i < 3; i += 1) {
     press("i");
     await flush();
   }
   assert.match(sync.dialog.textContent, /Typefully is in sync/);
   assert.match(sync.dialog.textContent, /Linked 38 drafts automatically · 3 ignored · 45 drafts already linked · 1 ignored before/);
-  assert.equal(sync.button.textContent, "Sync Typefully · in sync");
+  assert.equal(sync.button.textContent, "Typefully · synced");
   const before = reloads();
   sync.dialog.close();
   assert.equal(reloads(), before, "ignoring alone changes no post");
@@ -237,12 +257,12 @@ test("when nothing is left it says Typefully is in sync, and closing reloads aft
 test("a failed sync says so on the button and offers a retry", async () => {
   const sync = createTypefullySync({ documentRef, api: async () => { throw new Error("Typefully is down"); }, onLinked: async () => {} });
   sync.setOwner(true);
-  await flush();
-  assert.equal(sync.button.textContent, "Sync Typefully · try again");
   sync.button.dispatch("click");
   await flush();
-  assert.equal(sync.dialog.open, true, "the retry opens the dialog with the error");
+  assert.equal(sync.button.textContent, "Sync Typefully · try again");
+  assert.equal(sync.dialog.open, true, "clicking opens the dialog with the error");
   assert.match(sync.dialog.textContent, /Typefully is down/);
+  sync.dialog.close();
 });
 
 test("comparableTexts compares like with like and berlinSchedule reads Berlin time", () => {
@@ -269,10 +289,10 @@ test("drafts with no likely post are one question: ignore all (undoable) or go t
   };
   const sync = createTypefullySync({ documentRef, api, onLinked: async () => {} });
   sync.setOwner(true);
+  sync.button.dispatch("click");
   await flush();
   // One question for the three drafts without a guess, then the two with one; every count is in drafts.
   assert.equal(sync.button.textContent, "Sync Typefully · 5 to match");
-  sync.button.dispatch("click");
   const { dialog } = sync;
   assert.equal(position(dialog), "1–3 of 5");
   assert.match(dialog.textContent, /5 drafts need you/);
@@ -306,8 +326,8 @@ test("drafts with no likely post are one question: ignore all (undoable) or go t
 test("focus stays on the control or moves to the step's primary answer after each re-render", async () => {
   const { sync } = harness();
   sync.setOwner(true);
-  await flush();
   sync.button.dispatch("click");
+  await flush();
   const { dialog } = sync;
   const focused = () => documentRef.activeElement;
   const byFocus = (key) => dialog.all((node) => node.dataset.focus === key)[0];
@@ -334,8 +354,8 @@ test("focus stays on the control or moves to the step's primary answer after eac
 test("a weak guess makes pick another the primary answer", async () => {
   const { sync } = harness();
   sync.setOwner(true);
-  await flush();
   sync.button.dispatch("click");
+  await flush();
   const { dialog } = sync;
   assert.match(actionButton(dialog, "l").className, /dk-button--primary/, "strong guess: link is primary");
   press("j"); // draft 43, score 0.3

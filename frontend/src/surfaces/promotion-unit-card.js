@@ -73,7 +73,7 @@ import { KIND_PLATFORM, PLATFORM_KIND, PLATFORM_LABEL, TYPEFULLY_PLATFORMS, ownP
 import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-comments.js";
 import { destinationParts, siblingLogo } from "./promotion-siblings.js";
 import { createMoreMenu } from "./promotion-mobile.js";
-import { approvalBadgeInfo } from "./promotion-queue.js";
+import { approvalBadgeInfo, scheduleModeInfo } from "./promotion-queue.js";
 import { createCorrectionsSection } from "./promotion-corrections.js";
 
 export function el(documentRef, tag, className, text = "") {
@@ -153,7 +153,7 @@ function stateText(unit) {
   return null;
 }
 
-export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer, ui, actions }) {
+export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer, ui, actions, campaignOptions = [] }) {
   const group = siblings.length > 1 ? siblings : null;
   const owner = Boolean(viewer?.owner);
   const button = (label, className, act, key, onClick) => {
@@ -202,6 +202,135 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
   // A narrow screen cuts the line short; the tooltip keeps all of it.
   what.title = what.textContent;
   body.append(what);
+
+  // One quiet, compact metadata line: schedule authority, verified provider evidence, and remote timestamp.
+  const modeInfo = scheduleModeInfo(unit);
+  const authority = el(documentRef, "p", "promo-desk__authority");
+  authority.dataset.scheduleMode = modeInfo.mode;
+  const authParts = [];
+  authParts.push(el(documentRef, "span", "promo-desk__authority-label", modeInfo.label));
+
+  const extProvider = unit.externalSchedule?.provider
+    ? unit.externalSchedule.provider.charAt(0).toUpperCase() + unit.externalSchedule.provider.slice(1)
+    : "";
+  if (modeInfo.mode === "typefully" && unit.typefully?.url) {
+    const link = el(documentRef, "a", "promo-desk__authority-link", "Open in Typefully");
+    link.href = unit.typefully.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    if (unit.typefully.draftId) link.title = `Typefully draft ${unit.typefully.draftId}`;
+    authParts.push(link);
+  } else if (modeInfo.mode === "external" && modeInfo.url) {
+    const link = el(documentRef, "a", "promo-desk__authority-link", extProvider ? `Open in ${extProvider}` : "Open external schedule");
+    link.href = modeInfo.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    if (unit.externalSchedule?.externalId) link.title = `${extProvider || "External"} ID ${unit.externalSchedule.externalId}`;
+    authParts.push(link);
+  } else if (unit.status === "published" && (unit.externalUrl || unit.typefully?.url)) {
+    const link = el(documentRef, "a", "promo-desk__authority-link", "Open published post");
+    link.href = unit.externalUrl || unit.typefully.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    authParts.push(link);
+  }
+
+  if (modeInfo.mode === "external" && unit.externalSchedule?.externalId && !modeInfo.url) {
+    authParts[0].title = `${extProvider || "External"} ID ${unit.externalSchedule.externalId}`;
+  } else if (modeInfo.mode === "dataops-auto") {
+    const outboxText = unit.status === "published"
+      ? "Sent via email outbox"
+      : (unit.emailOutbox?.status || unit.outboxId || unit.status === "scheduled" ? "Queued in email outbox" : "");
+    if (outboxText) authParts.push(el(documentRef, "span", "", outboxText));
+  } else if (modeInfo.mode === "manual" && unit.taskId) {
+    const taskLink = el(documentRef, "a", "promo-desk__authority-link", "Owning task");
+    taskLink.href = `/tasks?taskId=${encodeURIComponent(unit.taskId)}`;
+    authParts.push(taskLink);
+  }
+
+  const remotePublished = unit.typefully?.publishedAt || unit.externalSchedule?.publishedAt || (unit.status === "published" ? unit.publishedAt : "");
+  const remoteScheduled = unit.typefully?.scheduledAt || unit.externalSchedule?.scheduledAt;
+  if (remotePublished) {
+    authParts.push(el(documentRef, "span", "", `Published ${stamp(remotePublished)}`));
+  } else if (remoteScheduled) {
+    authParts.push(el(documentRef, "span", "", `Scheduled ${stamp(remoteScheduled)}`));
+  }
+
+  authParts.forEach((part, idx) => {
+    if (idx) authority.append(" · ");
+    authority.append(part);
+  });
+  body.append(authority);
+
+  if (unit.needsOccasion) {
+    const attach = el(documentRef, "div", "dk-callout promo-desk__callout");
+    attach.dataset.promoAttachOccasion = "";
+    attach.append(el(documentRef, "p", "promo-desk__callout-text", "Imported from Typefully. Attach to a campaign:"));
+    if (owner && actions?.attachOccasion) {
+      const controls = el(documentRef, "div", "promo-desk__callout-actions");
+      const select = el(documentRef, "select", "dk-select promo-desk__occasion-select");
+      select.setAttribute("aria-label", "Choose a campaign");
+      select.dataset.act = "attach-occasion-select";
+      const placeholder = el(documentRef, "option", "", "Select campaign…");
+      placeholder.value = "";
+      select.append(placeholder);
+      for (const opt of campaignOptions) {
+        const option = el(documentRef, "option", "", opt.date ? `${opt.name} (${shortDate(opt.date)})` : opt.name);
+        option.value = opt.key;
+        select.append(option);
+      }
+      const attachBtn = el(documentRef, "button", "dk-button dk-button--secondary", "Attach");
+      attachBtn.type = "button";
+      attachBtn.dataset.act = "attach-occasion";
+      attachBtn.disabled = true;
+      select.addEventListener("change", () => {
+        attachBtn.disabled = !select.value;
+      });
+      attachBtn.addEventListener("click", () => {
+        if (select.value) actions.attachOccasion(unit, select.value);
+      });
+      controls.append(select, attachBtn);
+      attach.append(controls);
+    }
+    body.append(attach);
+  }
+
+  if (owner && unit.typefully?.syncState === "conflict" && actions?.resolveTypefully) {
+    const callout = el(documentRef, "div", "dk-callout dk-callout--warning promo-desk__callout");
+    callout.dataset.promoTypefullyConflict = "";
+    callout.setAttribute("role", "alert");
+    callout.append(el(
+      documentRef,
+      "p",
+      "promo-desk__callout-text",
+      unit.typefully.conflictDetail || "This post changed in both DataOps and Typefully.",
+    ));
+    const controls = el(documentRef, "div", "promo-desk__callout-actions");
+    const keepBtn = el(documentRef, "button", "dk-button dk-button--secondary", "Keep DataOps");
+    keepBtn.type = "button";
+    keepBtn.dataset.act = "resolve-keep-dataops";
+    keepBtn.addEventListener("click", () => actions.resolveTypefully(unit, "keep-dataops"));
+    const takeBtn = el(documentRef, "button", "dk-button dk-button--secondary", "Take Typefully");
+    takeBtn.type = "button";
+    takeBtn.dataset.act = "resolve-take-typefully";
+    takeBtn.addEventListener("click", () => actions.resolveTypefully(unit, "take-typefully"));
+    controls.append(keepBtn, takeBtn);
+    callout.append(controls);
+    body.append(callout);
+  } else if (owner && unit.typefully?.syncState === "missing" && actions?.resolveTypefully) {
+    const callout = el(documentRef, "div", "dk-callout dk-callout--warning promo-desk__callout");
+    callout.dataset.promoTypefullyMissing = "";
+    callout.setAttribute("role", "alert");
+    callout.append(el(documentRef, "p", "promo-desk__callout-text", "Typefully draft not found. Not assumed cancelled."));
+    const controls = el(documentRef, "div", "promo-desk__callout-actions");
+    const unlinkBtn = el(documentRef, "button", "dk-button dk-button--secondary", "Unlink");
+    unlinkBtn.type = "button";
+    unlinkBtn.dataset.act = "resolve-unlink";
+    unlinkBtn.addEventListener("click", () => actions.resolveTypefully(unit, "unlink"));
+    controls.append(unlinkBtn);
+    callout.append(controls);
+    body.append(callout);
+  }
   const state = needsReview(unit) ? null : stateText(unit);
   const badgeInfo = approvalBadgeInfo(unit);
   if (state || badgeInfo.mark !== "none" || ["approved", "scheduled", "published"].includes(unit.status)) {

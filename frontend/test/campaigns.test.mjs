@@ -246,6 +246,7 @@ test("detail shows cards, coverage, the playbook checklist and posts linking to 
   assert.deepEqual(posts.map((li) => li.dataset.unitId || "event"), ["u2", "u1", "event", "u3"]);
   assert.match(posts[1].textContent, /Dec 7 15:00/);
   assert.match(posts[1].textContent, /Join us on Wednesday/);
+  assert.equal(m.root.all("cg-pauth").map((n) => n.textContent).join("|"), "Manual|Typefully|Manual");
   assert.equal(m.root.all("cg-post")[0].href, "/content?post=u2");
   const review = m.root.all("cg-review-link")[0];
   assert.equal(review.textContent, "Review 1 post");
@@ -279,4 +280,22 @@ test("detail with no playbook skips the checklist; an unknown campaign shows an 
   const missing = mount(campaignPath("standalone:y"), () => new Error("Campaign standalone:y not found"));
   await missing.surface.renderCampaignsSurface();
   assert.match(missing.root.textContent, /not found/);
+});
+
+test("campaign detail shows concise schedule authority labels for all four modes", async () => {
+  const mixed = {
+    ...webinar,
+    units: [
+      unit("u-tf", { channel: "alexey-social", scheduleMode: "typefully", plannedDate: "2026-12-04", status: "scheduled" }),
+      unit("u-ext", { channel: "maven-broadcast", scheduleMode: "external", externalSchedule: { provider: "maven" }, plannedDate: "2026-12-05", status: "scheduled" }),
+      unit("u-auto", { channel: "email", scheduleMode: "dataops-auto", plannedDate: "2026-12-06", status: "scheduled" }),
+      unit("u-man", { channel: "dtc-slack", scheduleMode: "manual", plannedDate: "2026-12-07", status: "draft" }),
+    ],
+  };
+  const m = mount(campaignPath("card:webinar-1"), () => ({ campaign: mixed }));
+  await m.surface.renderCampaignsSurface();
+  assert.deepEqual(
+    m.root.all("cg-pauth").map((n) => n.textContent),
+    ["Typefully", "External · Maven", "Auto", "Manual"],
+  );
 });

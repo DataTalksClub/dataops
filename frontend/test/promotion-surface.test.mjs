@@ -667,3 +667,65 @@ test("deep-linking ?approval=human opens All when none are waiting and focuses t
   assert.deepEqual(quiet(root).map((n) => n.dataset.id), ["human1"]);
   assert.equal(root.querySelector(".promo-desk")?.dataset.unitId, "human1");
 });
+
+test("page load reads plan.typefullySync without auto-POSTing, rows show schedule authority and syncAttention, and attach/resolve call their endpoints", async () => {
+  const plan = makePlan([
+    unit("tf-conflict", {
+      scheduleMode: "typefully",
+      typefully: { draftId: "d-1", url: "https://typefully.com/d/1", syncState: "conflict", conflictDetail: "Copy differs from Typefully." },
+    }),
+    unit("tf-import", {
+      occasionKey: "standalone:x",
+      scheduleMode: "typefully",
+      needsOccasion: true,
+      typefully: { draftId: "d-2", url: "https://typefully.com/d/2", syncState: "synced" },
+    }),
+    unit("maven-1", {
+      channel: "maven-broadcast",
+      scheduleMode: "external",
+      status: "scheduled",
+      externalSchedule: { provider: "maven", externalId: "mvn-77", url: "https://maven.com/b/77", scheduledAt: "2026-12-10T12:00:00Z" },
+    }),
+    unit("auto-1", {
+      channel: "email",
+      scheduleMode: "dataops-auto",
+      status: "scheduled",
+    }),
+  ]);
+  plan.typefullySync = { lastSuccessAt: "2026-12-03T09:00:00Z", conflictCount: 1, unassignedCount: 1, hasFailures: false };
+  const { root, requests, surface } = mount({ plan });
+  await surface.renderPromotionSurface();
+
+  // Never auto-POSTs /typefully/sync on page load.
+  assert.equal(requests.some((r) => r.url === "/api/promotion/typefully/sync"), false);
+  const syncBtn = root.querySelector("[data-promo-sync]");
+  assert.equal(syncBtn.textContent, "Typefully · 1 conflict");
+
+  // List rows show concise schedule authority short label and quiet syncAttention.
+  const conflictRow = root.querySelector('.promo-queue__item[data-id="tf-conflict"]');
+  assert.equal(conflictRow.querySelector(".promo-queue__mode").textContent, "Typefully");
+  assert.equal(conflictRow.querySelector("[data-sync-attention]").textContent, "Sync conflict");
+
+  const importRow = root.querySelector('.promo-queue__item[data-id="tf-import"]');
+  assert.equal(importRow.querySelector("[data-sync-attention]").textContent, "Needs campaign");
+
+  // Resolving conflict POSTs /typefully/resolve.
+  root.querySelector('[data-act="resolve-take-typefully"]').click();
+  await nextTicks();
+  assert.deepEqual(
+    requests.find((r) => r.url.includes("/typefully/resolve")),
+    { url: "/api/promotion/units/tf-conflict/typefully/resolve", method: "POST", body: { resolution: "take-typefully", version: 1 } },
+  );
+
+  // Opening the imported unit and attaching to a campaign POSTs /attach-occasion.
+  root.querySelector('.promo-queue__item[data-id="tf-import"]').click();
+  const select = root.querySelector('[data-act="attach-occasion-select"]');
+  select.value = "card:ws";
+  select.dispatch("change");
+  root.querySelector('[data-act="attach-occasion"]').click();
+  await nextTicks();
+  assert.deepEqual(
+    requests.find((r) => r.url.includes("/attach-occasion")),
+    { url: "/api/promotion/units/tf-import/attach-occasion", method: "POST", body: { occasionKey: "card:ws", version: 1 } },
+  );
+});

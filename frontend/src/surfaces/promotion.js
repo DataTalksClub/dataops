@@ -44,7 +44,7 @@ import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } 
 import { createVideoDetail, isShortVideo } from "./promotion-video.js";
 import { attachSwipe, isPhone, trackKeyboard } from "./promotion-mobile.js";
 import {
-  NO_CAMPAIGN, allGroups, approvalBadgeInfo, campaignOf, campaignOptions, dayDiff, excerpt, goingOutThisWeek, leadText, planUnits, plural, queueGroups,
+  NO_CAMPAIGN, allGroups, appendUnitMetaBadges, attachCampaignOptions, campaignOf, campaignOptions, dayDiff, excerpt, goingOutThisWeek, leadText, planUnits, plural, queueGroups,
   reviewItems, unitStatus,
 } from "./promotion-queue.js";
 
@@ -331,6 +331,14 @@ export function createPromotionSurface(context) {
     clearBlocker: (unit) => now(unit, {
       verb: "clear the blocker on",
       run: () => api(unitPath(unit), { method: "PATCH", body: JSON.stringify({ version: unit.version, blockedBy: null }) }),
+    }),
+    attachOccasion: (unit, occasionKey) => now(unit, {
+      verb: "attach",
+      run: () => post(unitPath(unit, "/attach-occasion"), { occasionKey, version: unit.version }),
+    }),
+    resolveTypefully: (unit, resolution) => now(unit, {
+      verb: "resolve Typefully sync for",
+      run: () => post(unitPath(unit, "/typefully/resolve"), { resolution, version: unit.version }),
     }),
     saveCorrection: (unit, { correctionId, rejectedCopy, comment, approvedCopy }) => now(unit, {
       verb: correctionId ? "update correction on" : "add correction to",
@@ -628,16 +636,7 @@ export function createPromotionSurface(context) {
       meta.append(lateNode);
     }
     if (showCamp) meta.append(el(documentRef, "span", "promo-queue__camp", camp ? camp.title : "No campaign"));
-    const badgeInfo = approvalBadgeInfo(unit);
-    if (badgeInfo.mark !== "none" || ["approved", "scheduled", "published"].includes(unit.status)) {
-      const badgeClass = badgeInfo.tone === "neutral" ? "dk-badge" : `dk-badge dk-badge--${badgeInfo.tone}`;
-      const badge = el(documentRef, "span", `${badgeClass} promo-queue__approvalbadge`, badgeInfo.shortLabel);
-      badge.dataset.approvalMark = badgeInfo.mark;
-      const who = unit.approvedBy || unit.approval?.by;
-      const ref = unit.approvalRef || unit.approval?.ref;
-      badge.title = [badgeInfo.label, who ? `by ${who}` : "", ref ? `ref ${ref}` : ""].filter(Boolean).join(" · ");
-      meta.append(badge);
-    }
+    appendUnitMetaBadges(documentRef, meta, unit);
     link.append(name, meta);
     row.append(link);
     return row;
@@ -803,7 +802,7 @@ export function createPromotionSurface(context) {
     };
     const detail = isShortVideo(unit)
       ? createVideoDetail(documentRef, { unit, viewer: plan?.viewer, ui, actions, api })
-      : createUnitDetail(documentRef, { unit, siblings, viewer: plan?.viewer, ui, actions });
+      : createUnitDetail(documentRef, { unit, siblings, viewer: plan?.viewer, ui, actions, campaignOptions: attachCampaignOptions(plan) });
     // The date line and the platform tabs: one line under the title on a phone, inline on a desktop.
     const sub = el(documentRef, "div", "promo-queue__sub");
     sub.append(ctx, detail.tabs);
@@ -826,6 +825,7 @@ export function createPromotionSurface(context) {
     const detailScroll = content.querySelector(".promo-queue__scroll")?.scrollTop || 0;
     const shownBefore = content.querySelector(".promo-desk")?.dataset.unitId;
     typefullySync.setOwner(Boolean(plan?.viewer?.owner));
+    typefullySync.syncState(plan?.typefullySync || null);
     if (error) {
       const callout = el(documentRef, "div", "dk-callout dk-callout--danger", error);
       callout.setAttribute("role", "alert");
