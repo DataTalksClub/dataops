@@ -253,6 +253,57 @@ describe("dataops CLI against a local backend", () => {
     assert.equal(cli("newsletter", "show", issue.json.id).code, 4);
   });
 
+  test("bookkeeping set --amount-eur --rate-source recomputes foreign-currency EUR components and preserves unrelated fields", async () => {
+    const createRes = await fetch(`${baseUrl}/api/bookkeeping/transactions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        transactionDate: "2026-11-05",
+        paidDate: "2026-11-06",
+        counterparty: "Synthetic Cloud E2E",
+        description: "Synthetic subscription",
+        amount: "100.00",
+        currency: "USD",
+        vatAmount: "20.00",
+        vatCurrency: "USD",
+        entryType: "expense",
+        category: "Infrastructure",
+        comment: "Preserve E2E comment",
+        sourceType: "manual",
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created = await createRes.json();
+
+    const preview = cli(
+      "bookkeeping", "set", created.id,
+      "--amount-eur", "90.00",
+      "--rate-source", "Synthetic Revolut 2026-11-06",
+      "--json",
+    );
+    assert.equal(preview.code, 0, preview.stderr);
+    assert.equal(preview.json.mode, "dry-run");
+
+    const applied = cli(
+      "bookkeeping", "set", created.id,
+      "--amount-eur", "90.00",
+      "--rate-source", "Synthetic Revolut 2026-11-06",
+      "--apply",
+      "--json",
+    );
+    assert.equal(applied.code, 0, applied.stderr);
+    assert.equal(applied.json.mode, "apply");
+
+    const shown = cli("bookkeeping", "show", created.id, "--json");
+    assert.equal(shown.code, 0, shown.stderr);
+    assert.equal(shown.json.amountEur, "90.00");
+    assert.equal(shown.json.rateSource, "Synthetic Revolut 2026-11-06");
+    assert.equal(shown.json.grossAmountEur, "90.00");
+    assert.equal(shown.json.vatAmountEur, "18.00");
+    assert.equal(shown.json.category, "Infrastructure");
+    assert.equal(shown.json.comment, "Preserve E2E comment");
+  });
+
   test("unknown records and bad input use their exit codes", () => {
     assert.equal(cli("tasks", "show", "00000000-0000-0000-0000-00000000dead").code, 4);
     assert.equal(cli("cards", "stage", cardId, "nowhere").code, 2);

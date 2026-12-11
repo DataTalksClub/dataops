@@ -10,7 +10,7 @@ import { createInvoice } from "../src/invoices/store";
 import type { Invoice } from "../src/invoices/model";
 import { deriveEurComponents, validateEurComponents, withConsistentEurComponents } from "../src/invoices/eurComponents";
 import { TABLE_BOOKKEEPING } from "../src/db/tableNames";
-import { getMonth, MonthClosedError, reopenMonth } from "../src/reconcile/monthService";
+import { getMonth, MonthClosedError, MonthConflictError, reopenMonth } from "../src/reconcile/monthService";
 import { correctLedgerEurComponents } from "../src/reconcile/eurComponentCorrection";
 import { handleBookkeepingTransactionRoutes } from "../src/routes/bookkeepingTransactions";
 import { handleReconcileRoutes } from "../src/routes/reconcile";
@@ -336,6 +336,26 @@ describe("ledger EUR component correction and standard rate confirmation", () =>
     const monthAfterTxFail = await getMonth(client, conflictPeriod);
     assert.equal(monthAfterTxFail.version, 2);
     assert.equal(monthAfterTxFail.log.length, 0);
+
+    // 4. Concurrent open-month version bump: aborts with MonthConflictError (409) without mutating ledger row.
+    const racedMonthVersionClient = interceptNextTransactWrite(client, async (command, realSend) => {
+      await writeMonthDirect(conflictPeriod, "open", 3, [
+        { at: "2026-07-11T00:00:00.000Z", by: ADMIN, action: "summary", detail: {} },
+      ]);
+      return realSend(command);
+    });
+    await assert.rejects(
+      () => correctLedgerEurComponents(racedMonthVersionClient, conflictPeriod, ADMIN, idConflict, {
+        reason: "month cas check", proof: "synthetic-proof", confirm: true, expectedUpdatedAt: latestPreview.expectedUpdatedAt,
+      }),
+      (err: unknown) => err instanceof MonthConflictError && err.statusCode === 409,
+    );
+    const afterMonthConflict = (await getBookkeepingItem(client, "bookkeeping", idConflict))!;
+    assert.equal(afterMonthConflict.updatedAt, latestPreview.expectedUpdatedAt);
+    assert.equal(afterMonthConflict.grossAmountEur, CASES[2].staleGross);
+    const monthAfterVersionConflict = await getMonth(client, conflictPeriod);
+    assert.equal(monthAfterVersionConflict.version, 3);
+    assert.equal(monthAfterVersionConflict.log.some((entry) => entry.action === "correct-eur-components"), false);
   });
 
   it("refuses a closed month, non-invoice rows and wrong periods; the route exposes the preview", async () => {
