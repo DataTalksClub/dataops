@@ -41,6 +41,7 @@ import { createEmailQueueSurface } from "../surfaces/email-queue.js";
 import { createSalesCampaignsSurface } from "../surfaces/sales-campaigns.js";
 import { createCampaignsSurface } from "../surfaces/campaigns.js";
 import { createInboxSurface } from "../surfaces/inbox.js";
+import { createDocumentsSurface } from "../surfaces/documents.js";
 import { createOperatingModelSurface } from "../surfaces/operating-model.js";
 import { createApiClient, resolveApiBase } from "../shell/api.js";
 import { createFeedbackShell } from "../shell/feedback.js";
@@ -65,6 +66,7 @@ let emailQueueSurface;
 let salesCampaignsSurface;
 let campaignsSurface;
 let inboxSurface;
+let documentsSurface;
 let operatingModelSurface;
 let navigationShell;
 
@@ -176,6 +178,7 @@ const {
   getRenderCalendarSurface: () => renderCalendarSurface,
   getRenderDocsSurface: () => renderDocsSurface,
   getRenderInboxSurface: () => inboxSurface?.renderInbox || (() => undefined),
+  getRenderDocumentsSurface: () => documentsSurface?.renderDocumentsSurface || (() => undefined),
   getRenderPlansSurface: () => plansSurface?.renderPlansSurface || (() => undefined),
   getRenderMetricsSurface: () => metricsSurface?.renderMetricsSurface || (() => undefined),
   getRenderCampaignsSurface: () => campaignsSurface?.renderCampaignsSurface || (() => undefined),
@@ -619,6 +622,15 @@ promotionSurface = createPromotionSurface({
 
 inboxSurface = createInboxSurface({
   apiUrl,
+  documentList,
+  getActiveWorkspaceRoute,
+  navigateCanonicalWorkspace,
+  request,
+  setRouteTitle,
+  workApiUrl,
+});
+
+documentsSurface = createDocumentsSurface({
   documentList,
   getActiveWorkspaceRoute,
   navigateCanonicalWorkspace,

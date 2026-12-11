@@ -25,6 +25,7 @@ export {
 export const WORKSPACE_PATH_BY_VIEW = Object.freeze({
   "operating-model": "/operating-model",
   docs: "/processes",
+  documents: "/documents",
   admin: "/admin",
   users: "/users",
   finance: "/finance",
@@ -130,6 +131,12 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   "/sales-campaigns": { view: "sales-campaigns", tasksSection: "queue", params: ["status", "kind", "q"] },
   "/sales-campaigns/:campaignId": { view: "sales-campaigns", tasksSection: "queue", params: [] },
   "/content": { view: "promotion", tasksSection: "queue", params: ["post", "campaign", "approval"] },
+  "/documents": {
+    view: "documents",
+    tasksSection: "queue",
+    params: ["q", "dossier", "type"],
+  },
+  "/documents/signing": { view: "documents", tasksSection: "queue", params: [] },
   "/processes": {
     view: "docs",
     tasksSection: "queue",
