@@ -285,4 +285,38 @@ describe('sponsor deal invoice action Task', () => {
     assert.strictEqual(second.invoiceTaskFailures, 0);
     assert.strictEqual((await dealTasks(String(recent.item.id))).length, 1, 'a second sweep run does not duplicate');
   });
+
+  it('classifies the first finance state of a fresh sourceKey deal agreed on creation, leaving unknown tax unknown', async () => {
+    const organizationId = await organization();
+    const contact = await invoke('POST', '/api/sponsor-crm/contacts', { organizationId, name: 'Synthetic Contact', emails: [`c${sequence}@example.invalid`] });
+    assert.strictEqual(contact.status, 201, JSON.stringify(contact.body));
+    const created = await invoke('POST', '/api/sponsor-crm/deals', {
+      organizationId, contactId: contact.body.id, status: 'agreed', productKind: 'one-off', title: 'Synthetic sourceKey deal', amountEur: 500,
+      scope: 'One sponsored post. Billing instructions require verification.',
+      sourceKey: `email:synthetic${sequence}:classify-${Date.now()}`,
+    });
+    assert.ok([200, 201].includes(created.status), JSON.stringify(created.body));
+    const dealId = String(created.body.id);
+    assert.strictEqual(created.body.version, 1);
+    const [action] = await invoiceActions(dealId);
+    assert.ok(action, 'creation projects the invoice action');
+    const request = {
+      dealVersion: 1, expectedVersion: 0, invoiceRequirement: 'required', amountDue: '500', currency: 'EUR', taxMode: 'unknown',
+    };
+    // A JSON-number amount used to surface as 409 "Finance state changed"; it is a 400 and writes nothing.
+    const numeric = await invoke('PUT', `/api/sponsor-crm/deals/${dealId}/finance`, { ...request, amountDue: 500 }, { 'idempotency-key': key('numeric-classify') });
+    assert.strictEqual(numeric.status, 400, JSON.stringify(numeric.body));
+    assert.match(numeric.body.error, /decimal strings/);
+    assert.strictEqual((await finance(dealId)).finance, undefined);
+    // The optimistic checks still hold: a stale expectedVersion is a conflict.
+    const stale = await invoke('PUT', `/api/sponsor-crm/deals/${dealId}/finance`, { ...request, expectedVersion: 3 }, { 'idempotency-key': key('stale-classify') });
+    assert.strictEqual(stale.status, 409, JSON.stringify(stale.body));
+    const headers = { 'idempotency-key': key('first-classify') };
+    const first = await invoke('PUT', `/api/sponsor-crm/deals/${dealId}/finance`, request, headers);
+    assert.strictEqual(first.status, 200, JSON.stringify(first.body));
+    assert.strictEqual(first.body.projection.finance.taxMode, 'unknown');
+    const replay = await invoke('PUT', `/api/sponsor-crm/deals/${dealId}/finance`, request, headers);
+    assert.strictEqual(replay.status, 200, JSON.stringify(replay.body));
+    assert.deepStrictEqual((await dealTasks(dealId)).map((item) => item.id), [action.id]);
+  });
 });

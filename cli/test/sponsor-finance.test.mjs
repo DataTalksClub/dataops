@@ -41,6 +41,16 @@ test("new finance classification previews only and applies with reviewed version
   });
 });
 
+test("classification rejects a JSON-number amount before any write instead of letting the API report a conflict", async () => {
+  await mocked(undefined, async (calls) => {
+    for (const amountDue of [500, "0", "5e2", "-1"]) {
+      await assert.rejects(classifyFinance(args({ invoiceRequirement: "required", amountDue, currency: "EUR", taxMode: "unknown" }, { apply: true }), io), /amountDue must be a decimal string/);
+    }
+    await assert.rejects(classifyFinance(args({ invoiceRequirement: "required", amountDue: "500", currency: "EUR", taxMode: "added", taxAmount: 95 }, { apply: true }), io), /taxAmount must be a decimal string/);
+    assert.ok(calls.every((call) => call.method === "GET"));
+  });
+});
+
 test("partial classification retains existing optional facts; explicit no-invoice classification discards money fields", async () => {
   await mocked({ version: 8, invoiceRequirement: "required", amountDue: "340", currency: "EUR", taxMode: "added", taxAmount: "40", requestBy: "2026-09-01" }, async () => {
     const preview = await classifyFinance(args({ expectedInvoiceBy: "2026-09-05" }), io);

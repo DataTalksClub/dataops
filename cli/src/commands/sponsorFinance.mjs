@@ -59,6 +59,11 @@ export async function classifyFinance(args, io) {
   if (values.invoiceRequirement === "required") {
     for (const key of ["amountDue", "currency", "taxMode"]) if (values[key] === undefined) throw new UsageError(`${key} is required for invoice classification`);
     dates(values, ["requestBy", "expectedInvoiceBy"]);
+    for (const key of ["amountDue", "taxAmount"]) {
+      if (values[key] !== undefined && (typeof values[key] !== "string" || !(key === "taxAmount" ? /^(0|[1-9][0-9]{0,11})(\.[0-9]{1,4})?$/ : POSITIVE_MONEY).test(values[key]) || (key === "amountDue" && /^0(\.0+)?$/.test(values[key])))) {
+        throw new UsageError(`${key} must be a decimal string such as "500" or "500.00" (not a JSON number)`);
+      }
+    }
   }
   return mutate(args, io, ctx, "put", "", values.invoiceRequirement === "not-required" ? { invoiceRequirement: "not-required" } : values);
 }
