@@ -129,6 +129,7 @@ All endpoints accept and return JSON. All endpoints are auth-gated - unauthentic
 
 - `GET /api/tasks?date=YYYY-MM-DD` - list tasks for a specific date
 - `GET /api/tasks?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD` - list tasks in a date range
+- `GET /api/tasks/ready` - what can be done right now and nothing else: open Tasks that are due (overdue, due today, or a follow-up that has come due), not snoozed or timed for later, with every prerequisite done or skipped. The caller's own first, then teammates'. Two bounded GSI-Status ranges select the candidates; prerequisites are resolved only for the survivors; rows are lean (no history). `downstream` on a row is the exact number of open Tasks on its Card that directly depend on it, left out beyond a fixed read budget. Accepts `owner`, `canDo`, `requires`, `excludeRequires`, `browser`, `limit`, `cursor`.
 - `GET /api/tasks/search?q=text&limit=50` - global-search matches as light rows ({ id, description, status, date, cardId?, assigneeId? }) from a projection cached for 60 seconds
 - `POST /api/tasks` - create a task (body: { description, date, comment?, instructionsUrl?, link?, requiredLinkName?, source?, cardId?, assigneeId?, tags? })
 - `GET /api/tasks/:id` - get a single task

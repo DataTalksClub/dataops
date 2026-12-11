@@ -108,7 +108,7 @@ const SUBJECT_WITH_CARD_ERROR = 'A Task belongs to a Card or has a subject, not 
  */
 export const MAX_TASKS_LIST_BYTES = 4 * 1024 * 1024;
 /** Headroom in the budget for the response envelope: cursor token and owner reference. */
-const RESPONSE_ENVELOPE_RESERVE_BYTES = 16 * 1024;
+export const RESPONSE_ENVELOPE_RESERVE_BYTES = 16 * 1024;
 /**
  * Continuation pages of one listing reuse the matching Tasks its first page
  * read, instead of re-reading the whole source table for every page (the
@@ -123,7 +123,7 @@ const RESPONSE_ENVELOPE_RESERVE_BYTES = 16 * 1024;
 const LIST_SNAPSHOT_TTL_MS = 60_000;
 const LIST_SNAPSHOT_MAX = 8;
 
-interface ListSnapshot {
+export interface ListSnapshot {
   binding: string;
   expiresAt: number;
   tasks: Task[];
@@ -132,7 +132,7 @@ interface ListSnapshot {
 
 const listSnapshots = new Map<string, ListSnapshot>();
 
-function takeListSnapshot(id: string | undefined, binding: string): ListSnapshot | null {
+export function takeListSnapshot(id: string | undefined, binding: string): ListSnapshot | null {
   const now = Date.now();
   for (const [key, snapshot] of listSnapshots) {
     if (snapshot.expiresAt <= now) listSnapshots.delete(key);
@@ -142,7 +142,7 @@ function takeListSnapshot(id: string | undefined, binding: string): ListSnapshot
   return snapshot && snapshot.binding === binding ? snapshot : null;
 }
 
-function storeListSnapshot(snapshot: Omit<ListSnapshot, 'expiresAt'>): string {
+export function storeListSnapshot(snapshot: Omit<ListSnapshot, 'expiresAt'>): string {
   while (listSnapshots.size >= LIST_SNAPSHOT_MAX) {
     listSnapshots.delete(listSnapshots.keys().next().value as string);
   }

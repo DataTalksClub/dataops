@@ -58,6 +58,7 @@ import { handleWorkspaceSettingsRoutes } from './routes/workspaceSettings';
 import { handleMePreferencesRoutes, ME_PREFERENCES_PATH } from './routes/mePreferences';
 import { handleResourceRoutes } from './routes/resources';
 import { handleTaskRoutes } from './routes/tasks';
+import { handleReadyTasksRoute } from './routes/tasksReady';
 import { resolveInteractiveActor } from './identity/actor';
 import { identityProjection } from './identity/projections';
 import { headerValue } from './httpHeaders';
@@ -456,6 +457,10 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     }
 
     // ── Task routes ────────────────────────────────────────────────
+    // `/api/tasks/ready` is a collection of its own, not a Task id.
+    if (method === 'GET' && reqPath === '/api/tasks/ready') {
+      return await handleReadyTasksRoute(event, client);
+    }
     if (reqPath.startsWith('/api/tasks')) {
       const result = await handleTaskRoutes(reqPath, method, event, client);
       if (result) return result;
