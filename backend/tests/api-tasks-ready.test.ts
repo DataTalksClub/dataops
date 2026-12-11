@@ -25,7 +25,9 @@ import {
   handleReadyTasksRoute,
   READY_CANDIDATE_READ_BUDGET,
   READY_DOWNSTREAM_ROW_BUDGET,
+  READY_OWNER_COHORT_SIZE,
   READY_PREREQUISITE_READ_BUDGET,
+  READY_QUERY_BUDGET,
 } from '../src/routes/tasksReady';
 import { dueSegment, isTaskDeferred, taskAttentionDay } from '../src/taskReadiness';
 import { addDays, berlinToday } from '../src/relativeDates';
@@ -569,6 +571,172 @@ describe('API — GET /api/tasks/ready', () => {
     assert.ok(
       collectedIds.indexOf(orinEligible.id) < collectedIds.indexOf(peerEligible.id),
       'Orin-first ordering holds across multi-page budget continuations',
+    );
+  });
+
+  it('preserves Phase-1 owner-discovery cursor progress when distinct open owners exceed READY_CANDIDATE_READ_BUDGET', async () => {
+    const actor = 'many-owners-orin';
+    const totalExtraOwners = READY_CANDIDATE_READ_BUDGET + 36; // 164 > 128 budget
+    const card = await newCard('Many open owners continuation');
+
+    const sharedOpenBlocker = await newTask({
+      id: 'many-owners-open-blocker',
+      description: 'open blocker for due blocked cohort owners',
+      cardId: card.id,
+      date: tomorrow,
+      assigneeId: 'many-owners-peer-000',
+      requires: ['slack'],
+    });
+
+    const callerReady = await newTask({
+      id: 'many-owners-caller-ready',
+      description: 'Orin ready before 164 open owners',
+      date: yesterday,
+      assigneeId: actor,
+      requires: ['slack'],
+    });
+
+    const expectedTeammateIds: string[] = [];
+    // Seed 164 distinct open owner tokens (> READY_CANDIDATE_READ_BUDGET = 128):
+    // - most have future-only open tasks, capability-mismatched due tasks, or due blocked tasks;
+    // - owners at indices 5, 73, 129, and 163 have ready tasks requiring 'slack'.
+    const readyOwnerIndices = new Set([5, 73, READY_CANDIDATE_READ_BUDGET + 1, totalExtraOwners - 1]);
+    for (let i = 0; i < totalExtraOwners; i += 1) {
+      const ownerId = `zz-many-owner-${String(i).padStart(3, '0')}`;
+      if (readyOwnerIndices.has(i)) {
+        const readyTask = await newTask({
+          id: `many-owners-ready-${String(i).padStart(3, '0')}`,
+          description: `ready task for ${ownerId}`,
+          date: i % 2 === 0 ? today : yesterday,
+          assigneeId: ownerId,
+          requires: ['slack'],
+        });
+        expectedTeammateIds.push(readyTask.id);
+      } else if (i % 3 === 0) {
+        // Future-only open task: present in GSI-OpenQueue, provably outside due slices.
+        await newTask({
+          id: `many-owners-future-${String(i).padStart(3, '0')}`,
+          description: `future task for ${ownerId}`,
+          date: addDays(today, 5),
+          assigneeId: ownerId,
+          requires: ['slack'],
+        });
+      } else if (i % 3 === 1) {
+        // Due capability-unavailable task.
+        await newTask({
+          id: `many-owners-unavail-${String(i).padStart(3, '0')}`,
+          description: `unavailable task for ${ownerId}`,
+          date: yesterday,
+          assigneeId: ownerId,
+          requires: ['youtube'],
+        });
+      } else {
+        // Due blocked task.
+        await newTask({
+          id: `many-owners-blocked-${String(i).padStart(3, '0')}`,
+          description: `blocked task for ${ownerId}`,
+          cardId: card.id,
+          date: yesterday,
+          assigneeId: ownerId,
+          requires: ['slack'],
+          dependsOn: [sharedOpenBlocker.id],
+        });
+      }
+    }
+
+    assert.ok(READY_OWNER_COHORT_SIZE < READY_CANDIDATE_READ_BUDGET);
+
+    const seenCursors = new Set<string>();
+    const collected: ReadyRow[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    let prevCohortStart = '';
+    let resumedAfterRootPages = 0;
+
+    do {
+      pages += 1;
+      assert.ok(pages <= 25, `expected bounded continuation without cursor replay, hit ${pages} pages`);
+      const res = await ready(
+        {
+          canDo: 'slack',
+          requires: 'slack',
+          limit: '2',
+          downstream: 'false',
+          ...(cursor ? { cursor } : {}),
+        },
+        actor,
+      );
+
+      const candidateRows = res.reads.openQueue.reduce((sum, q) => sum + q.rows, 0);
+      assert.ok(
+        candidateRows <= READY_CANDIDATE_READ_BUDGET,
+        `page ${pages} scanned ${candidateRows} candidate rows > ${READY_CANDIDATE_READ_BUDGET}`,
+      );
+      assert.ok(
+        res.reads.allPrereqGets.length <= READY_PREREQUISITE_READ_BUDGET,
+        `page ${pages} made ${res.reads.allPrereqGets.length} prereq Gets > ${READY_PREREQUISITE_READ_BUDGET}`,
+      );
+      assert.ok(
+        res.reads.openQueue.length <= READY_QUERY_BUDGET,
+        `page ${pages} issued ${res.reads.openQueue.length} GSI-OpenQueue queries > ${READY_QUERY_BUDGET}`,
+      );
+
+      const firstDiscoveryQuery = res.reads.openQueue.find(
+        (q) => q.input.ProjectionExpression === 'openQueueSK' && q.input.Limit === 1,
+      );
+      if (firstDiscoveryQuery) {
+        const vals = (firstDiscoveryQuery.input.ExpressionAttributeValues || {}) as Record<string, string>;
+        const cohortStart = vals[':after'] || '';
+        assert.ok(
+          cohortStart >= prevCohortStart,
+          `page ${pages} regressed owner discovery from ${JSON.stringify(prevCohortStart)} to ${JSON.stringify(cohortStart)}`,
+        );
+        prevCohortStart = cohortStart;
+        if (cohortStart > '') resumedAfterRootPages += 1;
+      }
+
+      for (const task of res.body.tasks) {
+        assert.strictEqual(collected.some((t) => t.id === task.id), false, `duplicate task ${task.id}`);
+        collected.push(task);
+      }
+
+      if (res.body.nextCursor) {
+        assert.strictEqual(
+          seenCursors.has(res.body.nextCursor),
+          false,
+          `cursor replayed on page ${pages}`,
+        );
+        seenCursors.add(res.body.nextCursor);
+      }
+      cursor = res.body.nextCursor;
+      assert.strictEqual(res.body.hasMore, Boolean(cursor));
+    } while (cursor);
+
+    assert.ok(
+      resumedAfterRootPages >= 3,
+      `expected multiple continuations resuming past root cohort, got ${resumedAfterRootPages}`,
+    );
+    assert.strictEqual(collected[0]?.id, callerReady.id, 'Orin ready task comes first');
+    assert.strictEqual(collected[0]?.mine, true);
+    assert.ok(collected.slice(1).every((t) => !t.mine), 'all subsequent tasks belong to teammates');
+    assert.deepStrictEqual(
+      collected.slice(1).map((t) => t.id).sort(),
+      [...expectedTeammateIds].sort(),
+      'every ready teammate task across >128 distinct open owners is returned without omission',
+    );
+
+    // Also verify when caller has zero open tasks of their own (so page 1 enters
+    // Phase 1 directly at after=''): continuation still progresses cleanly across
+    // all >128 open owners and finds every ready teammate task including callerReady.
+    const emptyCallerRows = await readyAll(
+      { canDo: 'slack', requires: 'slack', downstream: 'false' },
+      'empty-caller-orin',
+    );
+    assert.ok(emptyCallerRows.every((t) => !t.mine));
+    assert.deepStrictEqual(
+      emptyCallerRows.map((t) => t.id).sort(),
+      [callerReady.id, ...expectedTeammateIds].sort(),
+      'empty caller drains Phase 1 across >128 open owners without cursor stall',
     );
   });
 

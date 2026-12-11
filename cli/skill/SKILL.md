@@ -678,16 +678,17 @@ dataops tasks ready --mine --limit 12   # yours only, bounded to 12 ready Tasks
 ```
 
 It leaves out Tasks still waiting on another step, deferred ones and future-dated
-ones, and does not read them either: the portal streams bounded due slices from
-the sparse open-work index (`owner=me` reads only your slices and skips future
-waiting follow-ups) under fixed per-request candidate and prerequisite-read
-budgets, stopping at the page limit (`25` by default). Your own ready Tasks come
-first, your teammates' second. `UNLOCKS +N` is how many open Tasks on the same
-Card directly depend on one, left out when its Card is too large to read cheaply
-(`--no-downstream` skips counting). `--can-do` / `DATAOPS_CAPABILITIES` apply as
-everywhere. `--json` is one compact summary per Task; `tasks show <id>` has the
-whole record. Follow `--cursor` when you need the next page, or pass `--all` for
-a full audit.
+ones: closed Tasks, future to-dos and future waiting follow-ups stay outside the
+due slices of the sparse open-work index (`owner=me` reads only your slices),
+while due candidates (including due blocked rows) are sampled in urgency order
+to check prerequisites within fixed per-request candidate and prerequisite-read
+budgets, stopping at the page limit (`25` by default) instead of materializing
+the blocked backlog. Your own ready Tasks come first, your teammates' second.
+`UNLOCKS +N` is how many open Tasks on the same Card directly depend on one,
+left out when its Card is too large to read cheaply (`--no-downstream` skips
+counting). `--can-do` / `DATAOPS_CAPABILITIES` apply as everywhere. `--json` is
+one compact summary per Task; `tasks show <id>` has the whole record. Follow
+`--cursor` when you need the next page, or pass `--all` for a full audit.
 
 Dates take `+7d`, `tomorrow`, or a weekday (`mon` is the next Monday,
 Europe/Berlin) everywhere: `tasks create --date +3d`, `tasks wait --follow-up fri`.

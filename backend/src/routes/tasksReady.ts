@@ -90,6 +90,21 @@ export const READY_PREREQUISITE_READ_BUDGET = 64;
  */
 export const READY_DOWNSTREAM_ROW_BUDGET = 300;
 
+/**
+ * Maximum non-caller open-work owners merged per Phase-1 cohort. Keeping each
+ * cohort at 16 owners ensures cohort discovery (<= 17 1-row leaps) plus the
+ * first slice refill (<= 16 queries) always fit comfortably inside
+ * `READY_CANDIDATE_READ_BUDGET` (128), even when hundreds of distinct open
+ * owners exist in `GSI-OpenQueue`.
+ */
+export const READY_OWNER_COHORT_SIZE = 16;
+
+/**
+ * Hard per-request cap on `GSI-OpenQueue` `QueryCommand` calls so empty due
+ * slices across future-only owner cohorts stay bounded per request too.
+ */
+export const READY_QUERY_BUDGET = 96;
+
 type SegmentIndex = 0 | 1 | 2 | 3;
 type PhaseIndex = 0 | 1;
 
@@ -98,15 +113,22 @@ interface ReadyItemCoordinates {
   seg: SegmentIndex;
   day: string;
   id: string;
+  ownerAfter?: string;
 }
 
 type ReadyCursorPosition =
-  | { phase: PhaseIndex; seg: SegmentIndex; mode: 'start' }
-  | { phase: PhaseIndex; seg: SegmentIndex; mode: 'after'; day: string; id: string };
+  | { phase: PhaseIndex; seg: SegmentIndex; mode: 'start'; ownerAfter?: string }
+  | { phase: PhaseIndex; seg: SegmentIndex; mode: 'after'; day: string; id: string; ownerAfter?: string };
 
 interface PositionedReadyTask {
   task: ReadyTask;
   pos: ReadyItemCoordinates;
+}
+
+interface DiscoveredOwner {
+  ownerToken: string;
+  /** Minimum `openQueueSK` observed during discovery, when discovered via `GSI-OpenQueue`. */
+  minSortKey?: { kind: 'F' | 'T' | 'U'; day: string };
 }
 
 interface ReadyReadBudgetState {
@@ -116,36 +138,47 @@ interface ReadyReadBudgetState {
   queriesInRequest: number;
   examinedInRequest: number;
   filteredOutInRequest: number;
+  frontierAdvanced: boolean;
   stoppedEarly: boolean;
   frontier: ReadyCursorPosition;
   prereqCache: Map<string, Task | null>;
   dealPaymentCache: Map<string, TaskReference | null>;
 }
 
+function setFrontier(state: ReadyReadBudgetState, next: ReadyCursorPosition): void {
+  state.frontier = next;
+  state.frontierAdvanced = true;
+}
+
 function cursorToExclusiveStartKey(cursor: ReadyCursorPosition): ExclusiveStartKey {
-  if (cursor.mode === 'start') {
-    return { phase: cursor.phase, seg: cursor.seg, mode: 'start' };
+  const key: ExclusiveStartKey = cursor.mode === 'start'
+    ? { phase: cursor.phase, seg: cursor.seg, mode: 'start' }
+    : {
+      phase: cursor.phase,
+      seg: cursor.seg,
+      mode: 'after',
+      day: cursor.day,
+      id: cursor.id,
+    };
+  if (cursor.phase === 1 && cursor.ownerAfter) {
+    key.ownerAfter = cursor.ownerAfter;
   }
-  return {
-    phase: cursor.phase,
-    seg: cursor.seg,
-    mode: 'after',
-    day: cursor.day,
-    id: cursor.id,
-  };
+  return key;
 }
 
 function parseReadyCursor(decoded: Record<string, unknown>): ReadyCursorPosition | null {
-  const { phase, seg, mode, day, id } = decoded;
+  const { phase, seg, mode, day, id, ownerAfter } = decoded;
   if ((phase !== 0 && phase !== 1) || (seg !== 0 && seg !== 1 && seg !== 2 && seg !== 3)) return null;
+  if (ownerAfter !== undefined && (phase !== 1 || typeof ownerAfter !== 'string')) return null;
+  const ownerPart = typeof ownerAfter === 'string' && ownerAfter.length > 0 ? { ownerAfter } : {};
   if (mode === 'start') {
     if (day !== undefined || id !== undefined) return null;
-    return { phase, seg, mode: 'start' };
+    return { phase, seg, mode: 'start', ...ownerPart };
   }
   if (mode === 'after' || mode === undefined) {
     if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
     if (typeof id !== 'string' || id.length === 0) return null;
-    return { phase, seg, mode: 'after', day, id };
+    return { phase, seg, mode: 'after', day, id, ...ownerPart };
   }
   return null;
 }
@@ -288,20 +321,46 @@ function compareDayId(left: { day: string; id: string }, right: { day: string; i
 }
 
 /**
- * Discover distinct open-work owner tokens in `GSI-OpenQueue` in one 1-row
- * B-tree leap per owner (`openQueueSK > '<ownerToken>|~'`, `Limit: 1`), bounded
- * by the request's remaining candidate read budget.
+ * Use an owner's lexicographically smallest `openQueueSK` (`'F' < 'T' < 'U'`)
+ * to prune segments that are provably empty in `GSI-OpenQueue` without issuing
+ * redundant 0-row queries.
  */
-async function discoverOtherOpenOwnerTokens(
+function ownerMayHaveSegment(
+  owner: DiscoveredOwner,
+  seg: SegmentIndex,
+  today: string,
+  yesterday: string,
+): boolean {
+  if (!owner.minSortKey) return true;
+  const { kind, day } = owner.minSortKey;
+  if (kind === 'U') return seg === 3;
+  if (kind === 'T') {
+    if (seg === 0) return day <= yesterday;
+    if (seg === 1) return false;
+    if (seg === 2) return day <= today;
+    return true;
+  }
+  if (seg === 1) return day <= today;
+  return true;
+}
+
+/**
+ * Discover a bounded cohort of up to `maxOwners` distinct open-work owner
+ * tokens strictly after `startAfter` in `GSI-OpenQueue`, in one 1-row B-tree
+ * leap per owner (`openQueueSK > '<ownerToken>|~'`, `Limit: 1`).
+ */
+async function discoverOwnerCohort(
   client: DynamoDBDocumentClient,
   excludeToken: string | null,
+  startAfter: string,
+  maxOwners: number,
   state: ReadyReadBudgetState,
-): Promise<{ owners: string[]; complete: boolean }> {
-  const owners: string[] = [];
-  let after = '';
-  for (;;) {
+): Promise<{ owners: DiscoveredOwner[]; nextOwnerAfter: string | null; complete: boolean }> {
+  const owners: DiscoveredOwner[] = [];
+  let after = startAfter;
+  while (owners.length < maxOwners) {
     if (state.candidatesRemaining <= 0) {
-      return { owners, complete: false };
+      return { owners, nextOwnerAfter: after, complete: false };
     }
     const result: QueryCommandOutput = await client.send(new QueryCommand({
       TableName: TABLE_TASKS,
@@ -318,11 +377,19 @@ async function discoverOtherOpenOwnerTokens(
     }));
     state.queriesInRequest += 1;
     state.candidatesRemaining -= result.ScannedCount ?? (result.Items?.length ?? 0);
-    const token = extractOwnerTokenFromSortKey(result.Items?.[0]?.openQueueSK);
-    if (!token) return { owners, complete: true };
-    if (token !== excludeToken) owners.push(token);
+    const rawSk = result.Items?.[0]?.openQueueSK;
+    const token = extractOwnerTokenFromSortKey(rawSk);
+    if (!token) return { owners, nextOwnerAfter: null, complete: true };
+    const parsed = parseOpenQueueSortKey(rawSk);
+    if (token !== excludeToken) {
+      owners.push({
+        ownerToken: token,
+        ...(parsed ? { minSortKey: { kind: parsed.kind, day: parsed.day } } : {}),
+      });
+    }
     after = `${token}|~`;
   }
+  return { owners, nextOwnerAfter: after, complete: true };
 }
 
 async function resolveDealPaymentPrerequisiteBounded(
@@ -453,28 +520,12 @@ interface OwnerSliceStream {
   done: boolean;
 }
 
-function advanceFrontierToNextSegment(
-  state: ReadyReadBudgetState,
-  phase: PhaseIndex,
-  seg: SegmentIndex,
-  hasPossiblePhase1: boolean,
-): boolean {
-  if (seg < 3) {
-    state.frontier = { phase, seg: (seg + 1) as SegmentIndex, mode: 'start' };
-    return false;
-  }
-  if (phase === 0 && hasPossiblePhase1) {
-    state.frontier = { phase: 1, seg: 0, mode: 'start' };
-    return false;
-  }
-  return true;
-}
-
 async function streamSegment(
   client: DynamoDBDocumentClient,
-  ownerTokens: string[],
+  owners: DiscoveredOwner[],
   phase: PhaseIndex,
   seg: SegmentIndex,
+  cohortOwnerAfter: string | undefined,
   filters: ReadyFilters,
   today: string,
   yesterday: string,
@@ -484,12 +535,14 @@ async function streamSegment(
   outputLimit: number,
   state: ReadyReadBudgetState,
 ): Promise<void> {
+  const ownerCursorPart = phase === 1 && cohortOwnerAfter ? { ownerAfter: cohortOwnerAfter } : {};
   const streams: OwnerSliceStream[] = [];
-  for (const ownerToken of ownerTokens) {
-    const bounds = segmentBounds(ownerToken, seg, today, yesterday, resume);
+  for (const owner of owners) {
+    if (!ownerMayHaveSegment(owner, seg, today, yesterday)) continue;
+    const bounds = segmentBounds(owner.ownerToken, seg, today, yesterday, resume);
     if (bounds) {
       streams.push({
-        ownerToken,
+        ownerToken: owner.ownerToken,
         start: bounds.start,
         end: bounds.end,
         buffer: [],
@@ -542,11 +595,12 @@ async function streamSegment(
     }
 
     if (empty.length > 0) {
-      if (state.candidatesRemaining < empty.length) {
-        if (state.examinedInRequest > 0 || state.queriesInRequest > 0) {
-          state.stoppedEarly = true;
-          return;
-        }
+      if (
+        (state.candidatesRemaining < empty.length || state.queriesInRequest + empty.length > READY_QUERY_BUDGET)
+        && (state.frontierAdvanced || collected.length >= outputLimit)
+      ) {
+        state.stoppedEarly = true;
+        return;
       }
       let perStreamLimit: number;
       if (collected.length >= outputLimit) {
@@ -594,7 +648,7 @@ async function streamSegment(
         chosen.buffer.shift();
         state.examinedInRequest += 1;
         state.filteredOutInRequest += 1;
-        state.frontier = { phase, seg, mode: 'after', day: head.day, id: head.task.id };
+        setFrontier(state, { phase, seg, mode: 'after', day: head.day, id: head.task.id, ...ownerCursorPart });
         if (chosen.buffer.length === 0) {
           if (chosen.done) streams.splice(bestIdx, 1);
           else break;
@@ -605,10 +659,10 @@ async function streamSegment(
       if (!head.task.dependsOn?.length) {
         chosen.buffer.shift();
         state.examinedInRequest += 1;
-        state.frontier = { phase, seg, mode: 'after', day: head.day, id: head.task.id };
+        setFrontier(state, { phase, seg, mode: 'after', day: head.day, id: head.task.id, ...ownerCursorPart });
         collected.push({
           task: head.task as ReadyTask,
-          pos: { phase, seg, day: head.day, id: head.task.id },
+          pos: { phase, seg, day: head.day, id: head.task.id, ...ownerCursorPart },
         });
         if (chosen.buffer.length === 0) {
           if (chosen.done) streams.splice(bestIdx, 1);
@@ -650,7 +704,10 @@ async function streamSegment(
           state,
         );
         const alreadyUsedOrPlanned = state.prereqReadsUsed + plannedExtraReads;
-        if (alreadyUsedOrPlanned > 0 && alreadyUsedOrPlanned + estimate.extraReads > state.prereqBudget) {
+        if (
+          (alreadyUsedOrPlanned > 0 || state.frontierAdvanced)
+          && alreadyUsedOrPlanned + estimate.extraReads > state.prereqBudget
+        ) {
           if (prereqBatch.length === 0) {
             state.stoppedEarly = true;
             return;
@@ -677,11 +734,11 @@ async function streamSegment(
       const resolvedBatch = await attachPrerequisitesBounded(client, prereqBatch, state);
       for (const { resolved, day } of resolvedBatch) {
         state.examinedInRequest += 1;
-        state.frontier = { phase, seg, mode: 'after', day, id: resolved.id };
+        setFrontier(state, { phase, seg, mode: 'after', day, id: resolved.id, ...ownerCursorPart });
         if (!resolved.blocked) {
           collected.push({
             task: resolved,
-            pos: { phase, seg, day, id: resolved.id },
+            pos: { phase, seg, day, id: resolved.id, ...ownerCursorPart },
           });
         } else {
           state.filteredOutInRequest += 1;
@@ -710,40 +767,71 @@ async function streamReadyTasks(
   const yesterday = addDays(today, -1);
   const callerToken = actorId ? encodeOpenQueueOwner(actorId) : null;
 
-  let phase0Owners: string[] = [];
+  let phase0Owners: DiscoveredOwner[] = [];
   let hasPossiblePhase1 = false;
-  let loadPhase1Owners: (state: ReadyReadBudgetState) => Promise<{ owners: string[]; complete: boolean }>;
+  let loadPhase1Cohort: (
+    cohortAfter: string,
+    state: ReadyReadBudgetState,
+  ) => Promise<{ owners: DiscoveredOwner[]; nextOwnerAfter: string | null; complete: boolean }>;
 
   if (filters.owner?.kind === 'me') {
-    phase0Owners = [encodeOpenQueueOwner(filters.owner.userId)];
-    loadPhase1Owners = async () => ({ owners: [], complete: true });
+    phase0Owners = [{ ownerToken: encodeOpenQueueOwner(filters.owner.userId) }];
+    loadPhase1Cohort = async () => ({ owners: [], nextOwnerAfter: null, complete: true });
   } else if (filters.owner?.kind === 'user') {
     const token = encodeOpenQueueOwner(filters.owner.userId);
     if (callerToken && token === callerToken) {
-      phase0Owners = [token];
-      loadPhase1Owners = async () => ({ owners: [], complete: true });
+      phase0Owners = [{ ownerToken: token }];
+      loadPhase1Cohort = async () => ({ owners: [], nextOwnerAfter: null, complete: true });
     } else {
       hasPossiblePhase1 = true;
-      loadPhase1Owners = async () => ({ owners: [token], complete: true });
+      loadPhase1Cohort = async (cohortAfter) => (
+        cohortAfter
+          ? { owners: [], nextOwnerAfter: null, complete: true }
+          : { owners: [{ ownerToken: token }], nextOwnerAfter: null, complete: true }
+      );
     }
   } else if (filters.owner?.kind === 'unassigned') {
     hasPossiblePhase1 = true;
-    loadPhase1Owners = async () => ({ owners: ['_'], complete: true });
+    loadPhase1Cohort = async (cohortAfter) => (
+      cohortAfter
+        ? { owners: [], nextOwnerAfter: null, complete: true }
+        : { owners: [{ ownerToken: '_' }], nextOwnerAfter: null, complete: true }
+    );
   } else if (filters.owner?.kind === 'team') {
     const activeMemberIds = await directory.activeMemberIds();
     if (callerToken && activeMemberIds.has(actorId)) {
-      phase0Owners = [callerToken];
+      phase0Owners = [{ ownerToken: callerToken }];
     }
+    // Sort by `<ownerToken>|` to match exact GSI-OpenQueue B-tree sort-key order.
     const others = [...activeMemberIds]
       .filter((id) => id !== actorId)
       .map((id) => encodeOpenQueueOwner(id))
-      .sort();
+      .sort((left, right) => (`${left}|` < `${right}|` ? -1 : `${left}|` > `${right}|` ? 1 : 0));
     hasPossiblePhase1 = others.length > 0;
-    loadPhase1Owners = async () => ({ owners: others, complete: true });
+    loadPhase1Cohort = async (cohortAfter) => {
+      const remaining = cohortAfter
+        ? others.filter((token) => `${token}|` > cohortAfter)
+        : others;
+      const slice = remaining.slice(0, READY_OWNER_COHORT_SIZE);
+      const nextOwnerAfter = remaining.length > READY_OWNER_COHORT_SIZE
+        ? `${slice[slice.length - 1]}|~`
+        : null;
+      return {
+        owners: slice.map((ownerToken) => ({ ownerToken })),
+        nextOwnerAfter,
+        complete: true,
+      };
+    };
   } else {
-    phase0Owners = callerToken ? [callerToken] : [];
+    phase0Owners = callerToken ? [{ ownerToken: callerToken }] : [];
     hasPossiblePhase1 = true;
-    loadPhase1Owners = (state) => discoverOtherOpenOwnerTokens(client, callerToken, state);
+    loadPhase1Cohort = (cohortAfter, state) => discoverOwnerCohort(
+      client,
+      callerToken,
+      cohortAfter,
+      READY_OWNER_COHORT_SIZE,
+      state,
+    );
   }
 
   const initialCursor: ReadyCursorPosition = cursor
@@ -756,6 +844,7 @@ async function streamReadyTasks(
     queriesInRequest: 0,
     examinedInRequest: 0,
     filteredOutInRequest: 0,
+    frontierAdvanced: false,
     stoppedEarly: false,
     frontier: initialCursor,
     prereqCache: new Map(),
@@ -763,69 +852,136 @@ async function streamReadyTasks(
   };
 
   const collected: PositionedReadyTask[] = [];
-  const startPhase: PhaseIndex = initialCursor.phase;
   let exhausted = false;
 
-  for (const phase of [0, 1] as const) {
-    if (phase < startPhase) continue;
-    if (phase === 1 && !hasPossiblePhase1) {
-      exhausted = true;
-      break;
-    }
-    // Never touch teammate partitions or owner discovery when the caller's own
-    // ready Tasks already filled the requested page.
-    if (phase === 1 && collected.length >= outputLimit && phase0Owners.length > 0) {
-      state.stoppedEarly = true;
-      break;
-    }
-
-    let owners: string[];
-    if (phase === 0) {
-      owners = phase0Owners;
-    } else {
-      const discovery = await loadPhase1Owners(state);
-      if (!discovery.complete) {
-        state.stoppedEarly = true;
-        break;
-      }
-      owners = discovery.owners;
-    }
-
-    if (owners.length === 0) {
-      if (phase === 0 && hasPossiblePhase1) {
-        state.frontier = { phase: 1, seg: 0, mode: 'start' };
-        continue;
-      }
-      exhausted = true;
-      break;
-    }
-
-    const startSeg: SegmentIndex = initialCursor.phase === phase ? initialCursor.seg : 0;
-    for (const seg of [0, 1, 2, 3] as const) {
-      if (seg < startSeg) continue;
-      const resume = initialCursor.phase === phase && initialCursor.seg === seg && initialCursor.mode === 'after'
-        ? { day: initialCursor.day, id: initialCursor.id }
-        : null;
-      await streamSegment(
-        client,
-        owners,
-        phase,
-        seg,
-        filters,
-        today,
-        yesterday,
-        nowMs,
-        resume,
-        collected,
-        outputLimit,
-        state,
-      );
-      if (state.stoppedEarly) break;
-      if (advanceFrontierToNextSegment(state, phase, seg, hasPossiblePhase1)) {
+  if (initialCursor.phase === 0) {
+    if (phase0Owners.length === 0) {
+      if (hasPossiblePhase1) {
+        setFrontier(state, { phase: 1, seg: 0, mode: 'start' });
+      } else {
         exhausted = true;
       }
+    } else {
+      for (const seg of [0, 1, 2, 3] as const) {
+        if (seg < initialCursor.seg) continue;
+        const resume = initialCursor.seg === seg && initialCursor.mode === 'after'
+          ? { day: initialCursor.day, id: initialCursor.id }
+          : null;
+        await streamSegment(
+          client,
+          phase0Owners,
+          0,
+          seg,
+          undefined,
+          filters,
+          today,
+          yesterday,
+          nowMs,
+          resume,
+          collected,
+          outputLimit,
+          state,
+        );
+        if (state.stoppedEarly) break;
+        if (seg < 3) {
+          setFrontier(state, { phase: 0, seg: (seg + 1) as SegmentIndex, mode: 'start' });
+        } else if (hasPossiblePhase1) {
+          setFrontier(state, { phase: 1, seg: 0, mode: 'start' });
+        } else {
+          exhausted = true;
+        }
+      }
     }
-    if (state.stoppedEarly || exhausted) break;
+  }
+
+  if (!state.stoppedEarly && !exhausted) {
+    if (!hasPossiblePhase1) {
+      exhausted = true;
+    } else if (collected.length >= outputLimit && phase0Owners.length > 0 && initialCursor.phase === 0) {
+      // Never touch teammate partitions or owner discovery when the caller's own
+      // ready Tasks already filled the requested page.
+      state.stoppedEarly = true;
+    } else {
+      let cohortAfter = initialCursor.phase === 1 ? (initialCursor.ownerAfter ?? '') : '';
+      let isInitialCohort = initialCursor.phase === 1;
+      const minBudgetForFreshCohort = READY_OWNER_COHORT_SIZE * 2 + 1;
+
+      for (;;) {
+        if (
+          state.frontierAdvanced
+          && (
+            collected.length >= outputLimit
+            || state.candidatesRemaining < minBudgetForFreshCohort
+            || state.prereqReadsUsed >= state.prereqBudget
+            || state.queriesInRequest + minBudgetForFreshCohort > READY_QUERY_BUDGET
+          )
+        ) {
+          state.stoppedEarly = true;
+          break;
+        }
+
+        const cohort = await loadPhase1Cohort(cohortAfter, state);
+        if (!cohort.complete) {
+          state.stoppedEarly = true;
+          break;
+        }
+        if (cohort.owners.length === 0) {
+          if (cohort.nextOwnerAfter !== null) {
+            cohortAfter = cohort.nextOwnerAfter;
+            isInitialCohort = false;
+            setFrontier(state, { phase: 1, seg: 0, mode: 'start', ownerAfter: cohortAfter });
+            continue;
+          }
+          exhausted = true;
+          break;
+        }
+
+        const ownerCursorPart = cohortAfter ? { ownerAfter: cohortAfter } : {};
+        const startSeg: SegmentIndex = isInitialCohort ? initialCursor.seg : 0;
+        for (const seg of [0, 1, 2, 3] as const) {
+          if (seg < startSeg) continue;
+          const resume = isInitialCohort && initialCursor.seg === seg && initialCursor.mode === 'after'
+            ? { day: initialCursor.day, id: initialCursor.id }
+            : null;
+          await streamSegment(
+            client,
+            cohort.owners,
+            1,
+            seg,
+            cohortAfter || undefined,
+            filters,
+            today,
+            yesterday,
+            nowMs,
+            resume,
+            collected,
+            outputLimit,
+            state,
+          );
+          if (state.stoppedEarly) break;
+          if (seg < 3) {
+            setFrontier(state, {
+              phase: 1,
+              seg: (seg + 1) as SegmentIndex,
+              mode: 'start',
+              ...ownerCursorPart,
+            });
+          } else if (cohort.nextOwnerAfter !== null) {
+            cohortAfter = cohort.nextOwnerAfter;
+            isInitialCohort = false;
+            setFrontier(state, {
+              phase: 1,
+              seg: 0,
+              mode: 'start',
+              ownerAfter: cohortAfter,
+            });
+          } else {
+            exhausted = true;
+          }
+        }
+        if (state.stoppedEarly || exhausted) break;
+      }
+    }
   }
 
   return {
@@ -975,13 +1131,17 @@ export async function handleReadyTasksRoute(
     downstream: downstreamResult.status,
   };
   if (hasMore) {
-    const nextPos: ReadyCursorPosition = truncatedByBytes
+    const lastEmittedPos = truncatedByBytes ? pageEntries[take - 1].pos : null;
+    const nextPos: ReadyCursorPosition = lastEmittedPos
       ? {
-        phase: pageEntries[take - 1].pos.phase,
-        seg: pageEntries[take - 1].pos.seg,
+        phase: lastEmittedPos.phase,
+        seg: lastEmittedPos.seg,
         mode: 'after',
-        day: pageEntries[take - 1].pos.day,
-        id: pageEntries[take - 1].pos.id,
+        day: lastEmittedPos.day,
+        id: lastEmittedPos.id,
+        ...(lastEmittedPos.phase === 1 && lastEmittedPos.ownerAfter
+          ? { ownerAfter: lastEmittedPos.ownerAfter }
+          : {}),
       }
       : streamResult.frontier;
     responseBody.nextCursor = await encodeCollectionCursor(

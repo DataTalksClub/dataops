@@ -76,11 +76,12 @@ Ready (the backlog view)
   dataops tasks ready [--mine | --owner M] [--limit N] [--cursor C] [--all] [--no-downstream]
   Only the Tasks someone can do right now: open, due (overdue, due today, or a follow-up that has
   come due), not snoozed or timed for later, and every prerequisite done or skipped. Tasks still
-  waiting on another step, deferred ones and future-dated ones are left out, and so are their
-  reads: the portal streams bounded due slices from the open-work index under fixed per-request
-  candidate and prerequisite budgets and stops at the page limit instead of materializing the
-  backlog. Your own ready Tasks come first, teammates' second. A Task needing a resource you lack
-  is someone else's work: --can-do / DATAOPS_CAPABILITIES apply here too.
+  waiting on another step, deferred ones and future-dated ones are left out: closed and future work
+  stays outside the due open-work slices, while due candidates (including due blocked rows) are
+  sampled to check prerequisites within fixed per-request candidate and prerequisite budgets,
+  stopping at the page limit instead of materializing the backlog. Your own ready Tasks come first,
+  teammates' second. A Task needing a resource you lack is someone else's work: --can-do /
+  DATAOPS_CAPABILITIES apply here too.
   UNLOCKS +N     N open Tasks on the same Card directly depend on this one, so finishing it lets
                  them move. An exact count, left out when its Card is too large to read cheaply;
                  --no-downstream skips counting altogether.
