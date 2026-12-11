@@ -73,7 +73,7 @@ const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const LOG_LIMIT = 2000;
 
 export type MonthAction =
-  | "pair" | "unpair" | "exception" | "clear-exception" | "void-ledger" | "restore-ledger" | "attach-proof" | "attach-document"
+  | "pair" | "unpair" | "exception" | "clear-exception" | "void-ledger" | "restore-ledger" | "correct-eur-components" | "attach-proof" | "attach-document"
   | "invoice-disposition" | "import-statement" | "auto-match" | "create-ledger" | "confirm-exceptions" | "close" | "reopen" | "summary";
 
 export type MonthLogEntry = { at: string; by: string; action: MonthAction; detail: Record<string, unknown> };

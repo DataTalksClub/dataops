@@ -1,3 +1,4 @@
+import { correctLedgerEurComponents } from "../reconcile/eurComponentCorrection";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { LambdaEvent, LambdaResponse } from "../types";
 import { financeActor } from "../sponsorFinance/repository";
@@ -275,6 +276,15 @@ async function handleMonthRoutes(
       await financeActor(client, actor.id, true);
       return json(200, await voidLedgerRow(client, period, actor.id, id("transactionId"), {
         reason: String(body.reason || ""), duplicateOf: id("duplicateOf"), confirm: body.confirm === true,
+      }));
+    }
+    case "correct-eur-components": {
+      await financeActor(client, actor.id, true);
+      const components = body.components && typeof body.components === "object" && !Array.isArray(body.components) ? body.components as Record<string, unknown> : undefined;
+      return json(200, await correctLedgerEurComponents(client, period, actor.id, id("transactionId"), {
+        reason: String(body.reason || ""), proof: String(body.proof || ""), confirm: body.confirm === true,
+        ...(components ? { components } : {}),
+        ...(typeof body.expectedUpdatedAt === "string" ? { expectedUpdatedAt: body.expectedUpdatedAt } : {}),
       }));
     }
     case "restore-ledger": {

@@ -3,6 +3,7 @@ import type { LambdaEvent, LambdaResponse } from '../types';
 import { duplicateInvoiceIds, publicInvoice, validateFields, missingEvidence, type Invoice } from '../invoices/model';
 import { getInvoice, listInvoices, saveInvoice } from '../invoices/store';
 import { confirmInvoice, documentUrl, processInvoiceIntake, publishInvoice, readiness, reextractInvoice, verifyInvoice } from '../invoices/service';
+import { withConsistentEurComponents } from '../invoices/eurComponents';
 import { InvoiceDocumentError, replaceInvoiceDocument } from '../invoices/replaceDocument';
 import { noStoreJson as json } from '../http';
 import { recordRequestError } from '../requestErrorLog';
@@ -37,6 +38,7 @@ export async function handleInvoiceRoutes(path:string,method:string,event:Lambda
       const errors=validateFields(body.fields);if(errors.length)return json(400,{error:'Invalid fields',fields:errors});
       const next=structuredClone(record);next.fields={...next.fields,...body.fields as object};
       for(const key of ['amount','amountEur','quantity'] as const) if(next.fields[key] === null) delete next.fields[key];
+      next.fields=withConsistentEurComponents(next.fields);
       delete next.verification;next.revision+=1;
       if(body.verified===true && missingEvidence(next.fields).length)return json(409,{error:'payment-or-invoice-evidence-required',fields:missingEvidence(next.fields)});
       next.audit.push({action:'corrected',actor,at:new Date().toISOString(),revision:next.revision});

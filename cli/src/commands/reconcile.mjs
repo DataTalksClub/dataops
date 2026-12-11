@@ -83,6 +83,13 @@ Usage
   dataops reconcile restore-ledger <ledger-id> --period YYYY-MM --reason TEXT [--yes]
       Restore a previously voided row after checking its active duplicate twin;
       dry run unless --yes. Requires an admin and is recorded in the audit log.
+  dataops reconcile correct-eur <ledger-id> --period YYYY-MM --reason TEXT --proof TEXT [--gross N] [--net N] [--vat N] [--expected-updated-at ISO] [--apply]
+      Correct the stored gross/net/VAT EUR components of one published,
+      invoice-linked foreign-currency ledger row so they follow its
+      bank-verified EUR amount to the cent. Dry run by default; --apply needs
+      the --expected-updated-at printed by the preview (stale rows and closed
+      months are refused). Amounts, dates, invoice link, tax treatment and
+      payment proofs are unchanged; the change is audited.
   dataops reconcile note <ledger-id> --note TEXT
       Add or replace the note on an existing ledger row.
   dataops reconcile except <row> --kind KIND --period YYYY-MM [--proof TEXT] [--note TEXT]
@@ -559,6 +566,36 @@ export async function voidLedger(args, io) {
   return result;
 }
 
+export async function correctEur(args, io) {
+  const usage = "dataops reconcile correct-eur <ledger-id> --period YYYY-MM --reason TEXT --proof TEXT [--gross N] [--net N] [--vat N] [--expected-updated-at ISO] [--apply]";
+  const transactionId = positional(args, 0, usage).replace(/^ledger:/, "");
+  const period = periodOr(args);
+  const reason = optionalString(args, "reason");
+  const proof = optionalString(args, "proof");
+  if (!reason) throw new UsageError("--reason is required");
+  if (!proof) throw new UsageError("--proof is required: name the bank payment evidence for the verified EUR amount");
+  const components = {};
+  for (const [flag, field] of [["gross", "grossAmountEur"], ["net", "netAmountEur"], ["vat", "vatAmountEur"]]) {
+    const value = optionalString(args, flag);
+    if (value !== undefined) components[field] = value;
+  }
+  const expectedUpdatedAt = optionalString(args, "expectedUpdatedAt");
+  if (args.apply && !expectedUpdatedAt) throw new UsageError("--apply needs --expected-updated-at from the preview output.");
+  const result = await monthPost(args, period, "correct-eur-components", {
+    transactionId, reason, proof, confirm: Boolean(args.apply),
+    ...(Object.keys(components).length ? { components } : {}),
+    ...(expectedUpdatedAt ? { expectedUpdatedAt } : {}),
+  });
+  if (!args.json) {
+    for (const [field, change] of Object.entries(result.changes || {})) io.print(`  ${field}: ${change.from ?? "(none)"} -> ${change.to}`);
+    for (const hold of result.holds || []) io.print(`  hold: ${hold}`);
+    io.print(result.mode === "corrected" ? `Corrected EUR components on ledger row ${transactionId}.`
+      : result.mode === "no-change" ? `Ledger row ${transactionId} already carries the verified EUR components.`
+      : `Dry run for ledger row ${transactionId}; re-run with --apply --expected-updated-at ${result.expectedUpdatedAt} to confirm.`);
+  }
+  return result;
+}
+
 export async function restoreLedger(args, io) {
   const usage = "dataops reconcile restore-ledger <ledger-id> --period YYYY-MM --reason TEXT [--yes]";
   const transactionId = positional(args, 0, usage).replace(/^ledger:/, "");
@@ -811,6 +848,6 @@ export async function alias(args, io) {
 
 export const commands = {
   upload, "upload-statement": upload, "import-document": importDocument, parse, balances, statements, statement, report, confirm, aliases, alias,
-  month, months, matches, "auto-match": autoMatch, match, unmatch, "attach-proof": attachProof, "attach-doc": attachDoc, "void-ledger": voidLedger, "restore-ledger": restoreLedger, "create-ledger": createLedger, note,
+  month, months, matches, "auto-match": autoMatch, match, unmatch, "attach-proof": attachProof, "attach-doc": attachDoc, "void-ledger": voidLedger, "restore-ledger": restoreLedger, "correct-eur": correctEur, "create-ledger": createLedger, note,
   disposition, except, "clear-except": clearExcept, "confirm-exceptions": confirmExceptions, close, reopen, package: packageMonth, config,
 };

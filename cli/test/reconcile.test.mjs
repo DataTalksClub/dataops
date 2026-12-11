@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile, rm, symlink } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yauzl from "yauzl";
-import { upload, confirm, report, alias, aliases, balances, matches, attachDoc, voidLedger, restoreLedger, note, commands } from "../src/commands/reconcile.mjs";
+import { upload, confirm, report, alias, aliases, balances, matches, attachDoc, voidLedger, restoreLedger, correctEur, note, commands } from "../src/commands/reconcile.mjs";
 import { exitCodeFor, EXIT } from "../src/errors.mjs";
 
 const withFakePortal = async (routes, run) => {
@@ -328,6 +328,28 @@ test("void-ledger and restore-ledger require --yes to confirm and preserve expli
   assert.ok(commands["void-ledger"]);
   assert.ok(commands["restore-ledger"]);
   assert.equal(commands["delete-row"], undefined);
+});
+
+test("correct-eur previews by default, applies only with the preview lock, and sends explicit components", async () => {
+  const sent = [];
+  await withFakePortal([
+    ["/reconcile/months/2026-11/correct-eur-components", (request) => {
+      const body = JSON.parse(request.options.body);
+      sent.push(body);
+      return { mode: body.confirm ? "corrected" : "dry-run", expectedUpdatedAt: "2026-11-12T10:00:00.000Z", changes: { grossAmountEur: { from: "480.10", to: "461.86" } }, holds: [] };
+    }],
+  ], async () => {
+    const base = { ...args, _: ["ledger:row-1"], period: "2026-11", reason: "stale components", proof: "synthetic-bank-proof", gross: "461.86" };
+    assert.equal((await correctEur(base, { print() {} })).mode, "dry-run");
+    await assert.rejects(() => correctEur({ ...base, apply: true }, { print() {} }), /expected-updated-at/);
+    assert.equal((await correctEur({ ...base, apply: true, expectedUpdatedAt: "2026-11-12T10:00:00.000Z" }, { print() {} })).mode, "corrected");
+    await assert.rejects(() => correctEur({ ...base, proof: undefined }, { print() {} }), /--proof is required/);
+  });
+  assert.deepEqual(sent, [
+    { transactionId: "row-1", reason: "stale components", proof: "synthetic-bank-proof", confirm: false, components: { grossAmountEur: "461.86" } },
+    { transactionId: "row-1", reason: "stale components", proof: "synthetic-bank-proof", confirm: true, components: { grossAmountEur: "461.86" }, expectedUpdatedAt: "2026-11-12T10:00:00.000Z" },
+  ]);
+  assert.ok(commands["correct-eur"]);
 });
 
 test("reconcile note updates the existing ledger comment", async () => {

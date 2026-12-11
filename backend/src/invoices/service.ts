@@ -8,6 +8,7 @@ import { listTransactions, putBookkeepingItem, updateBookkeepingTransaction } fr
 import { BlankConversionError, pdfText, type InvoiceHints } from './extract';
 import { extractFinancePdf } from './financeExtraction';
 import { isInvoiceIntakeRoute } from './intakeRoute';
+import { withConsistentEurComponents } from './eurComponents';
 import { BLANK_CONVERSION_ISSUE, missingEvidence, type Invoice, type InvoiceFields } from './model';
 import { createInvoice, getInvoice, listInvoices, saveInvoice, claimInvoice, reserveSheetRow, approveInvoice } from './store';
 import { officialProviders, publicationConfig, marker, sheetValues, type Providers } from './providers';
@@ -226,7 +227,7 @@ export async function publishInvoice(client:DynamoDBDocumentClient,record:Invoic
   const creditKey=`credit-note:${record.fields.invoiceNumber}`;
   const booked=record.fields.invoiceNumber?(await listTransactions(client)).find(t=>t.sourceKey===creditKey&&t.id!==record.id):undefined;
   if(booked){const next=structuredClone(record);next.ledgerTransactionId=booked.id;next.audit.push({action:'publication-attempt',actor,at:new Date().toISOString(),revision:record.revision});delete next.leaseOwner;delete next.leaseUntil;delete next.restoredNeedsReconciliation;await checkpoint(next);return record;}
-  const ledger=await putBookkeepingItem(client,'bookkeeping',{...record.fields,id:record.id,entryType:record.extraction.direction==='income'?'income':'expense',sourceType:'invoice',sourceKey,invoiceId:record.id,documentArtifactId:record.source.artifactId,externalReferences:record.destinations},`invoice#${record.id}`);
+  const ledger=await putBookkeepingItem(client,'bookkeeping',{...withConsistentEurComponents(record.fields),id:record.id,entryType:record.extraction.direction==='income'?'income':'expense',sourceType:'invoice',sourceKey,invoiceId:record.id,documentArtifactId:record.source.artifactId,externalReferences:record.destinations},`invoice#${record.id}`);
   if(ledger.duplicate) await updateBookkeepingTransaction(client,record.id,ledger.item.updatedAt,{externalReferences:record.destinations});
   const next=structuredClone(record);next.audit.push({action:'publication-attempt',actor,at:new Date().toISOString(),revision:record.revision});delete next.leaseOwner;delete next.leaseUntil;delete next.restoredNeedsReconciliation;await checkpoint(next);
   return record;

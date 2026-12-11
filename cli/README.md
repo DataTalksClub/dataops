@@ -212,6 +212,27 @@ the retained row and its audit. Restore is refused if its duplicate twin is no
 longer active with matching facts, or if the month is closed; reopen the month
 before making a correction.
 
+### Correct stale EUR components
+
+A published, invoice-linked foreign-currency ledger row keeps its bank-verified
+`amountEur`; the gross, net and VAT EUR components are derived from it with
+exact cent arithmetic (net + VAT always equal the verified amount). If those
+components were left stale by an earlier indicative conversion, preview and fix
+them with the supported action. Preview is the default and prints the
+`--expected-updated-at` lock for the apply.
+
+```bash
+dataops reconcile correct-eur <ledger-id> --period YYYY-MM   --reason "stale indicative components" --proof "<bank evidence reference>"
+dataops reconcile correct-eur <ledger-id> --period YYYY-MM   --reason "stale indicative components" --proof "<bank evidence reference>"   --apply --expected-updated-at <value from the preview>
+```
+
+Optional `--gross`, `--net` and `--vat` supply explicit values; they must equal
+the verified amount (gross), sum to it to the cent, and be within one cent of the
+derivation. The action refuses closed months, voided or non-invoice rows,
+changed rows and rows without payment-date evidence. Original amounts, dates,
+invoice link, tax treatment and payment proofs are never changed; the audit and
+the month log record the change and the apply reads the row back.
+
 ## Template editing
 
 `templates list` and `show` read the effective definition. Git stays the
