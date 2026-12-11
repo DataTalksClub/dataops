@@ -224,10 +224,19 @@ describe('Playwright E2E bootstrap', () => {
     });
     const port = await listen(server);
     try {
+      // Observe a real 503 first so connection setup under parallel suite load
+      // cannot consume the tiny probe budget before the first status is seen.
+      const warmupStatus = await new Promise<number | undefined>((resolve, reject) => {
+        http.get({ host: '127.0.0.1', port, path: '/api/health' }, (response) => {
+          response.resume();
+          response.on('end', () => resolve(response.statusCode));
+        }).on('error', reject);
+      });
+      assert.equal(warmupStatus, 503);
       await assert.rejects(
-        globalSetupModule.waitForServer(port, 30, {
+        globalSetupModule.waitForServer(port, 500, {
           pollIntervalMs: 5,
-          requestTimeoutMs: 10,
+          requestTimeoutMs: 250,
         }),
         (error: Error) => {
           assert.match(error.message, /HTTP 200 from \/api\/health/);
