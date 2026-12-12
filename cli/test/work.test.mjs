@@ -1020,7 +1020,7 @@ describe("newsletter send gates", () => {
     today: "2026-12-14",
     issues: [{
       issueId: "i-9", label: "Weekly #307 (2026-12-14)", publicationDate: "2026-12-14",
-      state: { ready: false, sent: false, missing: ["owner approval", "Relay schedule"] },
+      ready: false, sent: false, missing: ["owner approval", "Relay schedule"],
     }],
     burning: [{
       issueId: "i-9", label: "Weekly #307 (2026-12-14)", publicationDate: "2026-12-14",

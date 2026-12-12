@@ -782,7 +782,7 @@ export async function sendGates(args, io) {
     for (const item of result.burning) io.print(`  ${item.publicationDate} ${item.label}: missing ${item.missing.join(", ")}`);
   }
   for (const item of result.issues) {
-    io.print(`  ${item.publicationDate} ${item.label}: ${item.state.sent ? "sent" : item.state.ready ? "ready (approved, test received, scheduled)" : `missing ${item.state.missing.join(", ")}`}`);
+    io.print(`  ${item.publicationDate} ${item.label}: ${item.sent ? "sent" : item.ready ? "ready (approved, test received, scheduled)" : `missing ${item.missing.join(", ")}`}`);
   }
   return result;
 }
