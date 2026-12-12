@@ -581,7 +581,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     }
     if (owner && actions?.recalculate) {
       const scoring = state?.status === "scoring";
-      const retry = button(scoring ? "Scoring…" : "Recalculate", "dk-button dk-button--secondary dk-button--sm", "recalculate", null, () => actions.recalculate(unit));
+      const retry = button(scoring ? "Scoring…" : "Recalculate", "dk-button dk-button--secondary", "recalculate", null, () => actions.recalculate(unit));
       retry.disabled = scoring;
       retry.title = scoring ? "The scorer is checking the current copy" : "Score the current copy again through the slop scorer";
       head.append(retry);
