@@ -95,7 +95,11 @@ Usage
                                                 deletes the Google event (no guest notification)
   dataops cards sponsor-doc <card-id> [--template T] [--slot primary|secondary] [--sponsor NAME]
                                                 Create a portal sponsor doc and link it on the Card
-  dataops cards park <card-id> | resume <card-id>
+  dataops cards park <card-id> | resume <card-id> | archive <card-id> | unarchive <card-id>
+                                                 Park sets a Card aside with open work remaining (resume returns
+                                                 it); archive pauses it and hides the Card and its open Tasks
+                                                 from default lists and open queues without skipping them;
+                                                 resume also restores a manually archived Card.
   dataops cards delete <card-id> --yes          Delete the Card and all its Tasks (admin)
   dataops cards dedupe-tasks --card ID|--all [--dry-run] [--apply]
                                                 Skip manual duplicates; preview by default
@@ -495,12 +499,15 @@ async function parkResume(args, io, verb) {
   const expectedVersion = integer(args.expectedVersion, "expected-version") ?? card.version;
   const result = await api.post(`/api/cards/${enc(id)}/${verb}`, { expectedVersion });
   if (args.json) return result;
-  io.print(`${verb === "park" ? "Parked" : "Resumed"} ${result.card.id} - ${result.card.title}.`);
+  const label = { park: "Parked", resume: "Resumed", archive: "Archived", unarchive: "Unarchived" }[verb] || verb;
+  io.print(`${label} ${result.card.id} - ${result.card.title}.`);
   return result;
 }
 
 export const park = (args, io) => parkResume(args, io, "park");
 export const resume = (args, io) => parkResume(args, io, "resume");
+export const archive = (args, io) => parkResume(args, io, "archive");
+export const unarchive = (args, io) => parkResume(args, io, "unarchive");
 
 export async function remove(args, io) {
   const id = positional(args, 0, "dataops cards delete <card-id> --yes");
@@ -824,6 +831,8 @@ export const commands = {
   "sponsor-doc": createSponsorDoc,
   park,
   resume,
+  archive,
+  unarchive,
   delete: remove,
   "template-update": templateUpdate,
 };
