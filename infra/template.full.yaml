@@ -1420,6 +1420,9 @@ Resources:
           AUTH_CALLBACK_URL: !Ref AuthCallbackUrl
           AUTH_LOGOUT_URL: !Ref AuthLogoutUrl
           AUTH_SESSION_LIFETIME_SECONDS: !Ref AuthSessionLifetimeSeconds
+          # Long-running slop scorer on Contabo Coolify (phase 2, Hub a33bfa18).
+          # The Bearer token lives in the DataOps secret promotion.slop-scorer-token.
+          SLOP_SCORER_URL: https://slop-scorer.dtcdev.click
           DATAOPS_DOCS_DOMAIN: "1"
           WORK_ENGINE_AUTH_MODE: portal
           WORK_ENGINE_PORTAL_SECRET_NAME: !Sub ${AWS::StackName}.work-engine.portal-secret

@@ -24,6 +24,7 @@
  *   POST   /api/promotion/units/{id}/reopen      owner only {version}: approved/scheduled/rejected/changes-requested back to draft
  *   POST   /api/promotion/units/{id}/sync        {version?, typefully?, status?, externalUrl?}
  *   POST   /api/promotion/units/{id}/slop-score  {version?, score, threshold?, pass?, band?, hardTells?, softTells?, flaggedPhrases?, textHash?}
+ *   POST   /api/promotion/units/{id}/slop-recalculate  {version?} (owner only; scores the current copy through the Contabo scorer)
  *   POST   /api/promotion/units/{id}/media/upload-url {name, contentType, size, kind?: video|poster}: presigned S3 PUT {url, key, headers}
  *   PUT    /api/promotion/units/{id}/media      {key, name, contentType, size?, durationSec?, width?, height?, posterKey?, version?}
  *   GET    /api/promotion/units/{id}/media      signed playback, download and poster URLs
@@ -48,6 +49,13 @@ import { FileStorageError, MEDIA_PLAYBACK_URL_SECONDS, createMediaUpload, headMe
 import { loadPromotionImage, promotionImageInput } from '../promotion/image';
 import { headerValue } from '../httpHeaders';
 import { noStoreJson as json, parseJsonEvent as parseBody } from '../http';
+import {
+  isNonEnglishText,
+  scoreTextForUnit,
+  scoreViaService,
+  slopScorerConfig,
+  SlopScorerError,
+} from '../promotion/slopScorer';
 import { resolveInteractiveActor, type VerifiedActor } from '../identity/actor';
 import { isOwnerEmail, OWNER_IDENTITIES_LABEL } from '../identity/operatingIdentities';
 import type { LambdaEvent, LambdaResponse } from '../types';
@@ -1353,7 +1361,7 @@ async function route(
     }
     return json(405, { error: 'Method not allowed' });
   }
-  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/reopen|\/sync|\/comments|\/slop-score|\/restore|\/attach-occasion|\/typefully\/resolve)?$/.exec(rest);
+  const unitMatch = /^\/units\/([^/]+)(\/approve|\/reject|\/request-changes|\/reopen|\/sync|\/comments|\/slop-score|\/slop-recalculate|\/restore|\/attach-occasion|\/typefully\/resolve)?$/.exec(rest);
   if (unitMatch) {
     const id = decodeURIComponent(unitMatch[1]);
     const action = unitMatch[2];
@@ -1413,6 +1421,61 @@ async function route(
       if (action === '/slop-score') {
         const unit = await requireUnit(client, id, payload.version);
         const next = recordSlopScore(unit, payload, actor, now, await loadProvenanceCatalog(client));
+        await putUnit(client, next);
+        return json(200, { unit: next });
+      }
+      if (action === '/slop-recalculate') {
+        if (!isPromotionOwner(actor, event)) {
+          return json(403, {
+            error: `Only an owner (${OWNER_IDENTITIES_LABEL}, signed in personally) can recalculate a slop score.`,
+            code: 'promotion_owner_required',
+          });
+        }
+        const unit = await requireUnit(client, id, payload.version);
+        const text = scoreTextForUnit(unit);
+        if (!text) throw new PromotionError(400, 'no_copy', 'This unit has no copy to score yet');
+        if (isNonEnglishText(text)) {
+          return json(422, {
+            error: 'This copy is not English, so the English-only slop model cannot score it',
+            code: 'non_english',
+          });
+        }
+        const scorer = slopScorerConfig();
+        if (!scorer) {
+          return json(503, {
+            error: 'Score unavailable: the slop scorer is not configured',
+            code: 'slop_scorer_unavailable',
+          });
+        }
+        let scored;
+        try {
+          scored = await scoreViaService(text, scorer);
+        } catch (error) {
+          if (error instanceof SlopScorerError) {
+            const status = error.code === 'rejected' ? 422 : 503;
+            return json(status, {
+              error: status === 503 ? `Score unavailable: ${error.message}` : error.message,
+              code: status === 503 ? 'slop_scorer_unavailable' : 'slop_scorer_rejected',
+            });
+          }
+          throw error;
+        }
+        const next = recordSlopScore(
+          unit,
+          {
+            score: scored.score,
+            meanScore: scored.meanScore,
+            band: scored.band,
+            threshold: scored.threshold,
+            pass: scored.pass,
+            hardTells: scored.hardTells,
+            softTells: scored.softTells,
+            textHash: copyTextHash(unit),
+          },
+          actor,
+          now,
+          await loadProvenanceCatalog(client),
+        );
         await putUnit(client, next);
         return json(200, { unit: next });
       }
