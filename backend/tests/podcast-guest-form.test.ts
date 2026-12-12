@@ -1,4 +1,4 @@
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert';
 import { isAnonymousSponsorDocAsset } from '../src/routes/sponsorDocs';
 
@@ -161,6 +161,9 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
   });
 
   it('hydrates free Mon/Tue slots as one-label radios with human datetime labels', () => {
+    // Pin today before the fixture dates so the 7-day promo lead floor keeps them.
+    mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-20T08:00:00.000Z') });
+    try {
     const template = getSponsorDocTemplate('podcast');
     const hydrated = hydratePodcastGuestSlotOptions(
       template,
@@ -185,9 +188,14 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
     assert.ok(!labels.some((label) => /2026-11-03 midday/.test(label)), 'no raw date+window labels');
     assert.ok(labels.some((label) => /Tue 3 Nov · 12:30–13:30 Berlin/.test(label)));
     assert.ok(labels.some((label) => /Tue 3 Nov · 17:00–18:00 Berlin/.test(label)));
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it('never hydrates Wed–Fri free slots: Mon/Tue ordinary windows only', () => {
+    mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-20T08:00:00.000Z') });
+    try {
     const template = getSponsorDocTemplate('podcast');
     const hydrated = hydratePodcastGuestSlotOptions(
       template,
@@ -211,9 +219,14 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
       'slot:2026-11-03:evening',
       'none_fit',
     ]);
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it('filters Wed–Fri before the option cap so Mon/Tue are not crowded out', () => {
+    mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-20T08:00:00.000Z') });
+    try {
     const template = getSponsorDocTemplate('podcast');
     const stale = [
       '2026-10-28',
@@ -239,6 +252,9 @@ describe('podcast guest form (radio slot picker + topics; email stays one slot)'
       'slot:2026-11-02:midday',
       'none_fit',
     ]);
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it('formats guest slot labels as weekday date and window', () => {

@@ -1,4 +1,6 @@
 import { isOrdinaryRecordingDay } from '../podcast/recordingSlots';
+import { berlinToday } from '../relativeDates';
+import { autoSlotEarliestDate } from '../podcast/recordingSlots';
 import { PODCAST_DOCS_URL } from '../podcast/firstContact';
 import { GUEST_PHOTO_REQUIREMENT } from '../guestPhoto';
 
@@ -1245,10 +1247,14 @@ export function hydratePodcastGuestSlotOptions(
   // Ordinary free slots are Mon/Tue midday/evening only (shared filter with
   // nextRecordingSlots): never offer Wed–Fri free slots here, even if the
   // caller passes them. Filter before the cap so stale days can't crowd out
-  // real Mon/Tue windows.
+  // real Mon/Tue windows. Promo lead time: alternatives start at least 7
+  // civil days ahead in Europe/Berlin; the confirmed proposed time itself is
+  // explicit and is never filtered.
+  const earliest = autoSlotEarliestDate(berlinToday());
   const ordinary = freeSlots.filter(
     (slot) => (slot.window === 'midday' || slot.window === 'evening')
-      && isOrdinaryRecordingDay(slot.date),
+      && isOrdinaryRecordingDay(slot.date)
+      && slot.date >= earliest,
   );
   const slotOptions = [
     { value: PODCAST_CONFIRM_VALUE, label: confirmLabel },
@@ -1281,8 +1287,12 @@ export function hydrateGuestEventSlotOptions(
   proposed?: { label?: string | null; startIso?: string; endIso?: string },
 ): SponsorDocTemplateDefinition {
   if (!['podcast', 'webinar', 'workshop'].includes(template.key)) return template;
-  const ordinary = template.key === 'podcast' ? freeSlots.filter(slot =>
-    (slot.window === 'midday' || slot.window === 'evening') && isOrdinaryRecordingDay(slot.date)) : freeSlots;
+  // Promo lead time applies to alternatives only: the confirmed proposed time
+  // is an explicit operator slot and is never filtered.
+  const earliest = autoSlotEarliestDate(berlinToday());
+  const leadFiltered = freeSlots.filter(slot => slot.date >= earliest);
+  const ordinary = template.key === 'podcast' ? leadFiltered.filter(slot =>
+    (slot.window === 'midday' || slot.window === 'evening') && isOrdinaryRecordingDay(slot.date)) : leadFiltered;
   const options: SponsorDocFieldOption[] = [
     { value: PODCAST_CONFIRM_VALUE, label: proposed?.label ? `Confirm proposed time: ${proposed.label}` : 'The proposed time works for me',
       ...(proposed?.startIso ? { startIso: proposed.startIso } : {}), ...(proposed?.endIso ? { endIso: proposed.endIso } : {}) },

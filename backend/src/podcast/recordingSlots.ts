@@ -25,6 +25,18 @@ export const RECORDING_TIME_ZONE = 'Europe/Berlin';
 export const RECORDING_MIDDAY_LOCAL = '12:30';
 /** Podcast evening label (~17:00); not workshop preferStart 16:30. */
 export const RECORDING_EVENING_LOCAL = '17:00';
+/**
+ * Promo lead time for auto-selected slots: the earliest automatically offered
+ * recording start is at least 7 civil days ahead in Europe/Berlin, so there
+ * is time to promote the event. An explicit operator-supplied date bypasses
+ * auto-selection and is not subject to this floor.
+ */
+export const AUTO_RECORDING_MIN_LEAD_DAYS = 7;
+
+/** Earliest civil date auto-selection may offer, given Berlin `today`. */
+export function autoSlotEarliestDate(today: string): string {
+  return addDays(today, AUTO_RECORDING_MIN_LEAD_DAYS);
+}
 export const DEFAULT_RECORDING_HORIZON_DAYS = 60;
 export const MAX_NEXT_RECORDING_SLOT_COUNT = 52;
 

@@ -5,10 +5,18 @@ import { cardEventInterval } from '../calendar/cardEventTime';
 import { listCalendarHolds } from '../db/calendarHolds';
 import { listAllCards } from '../db/cards';
 import { listPodcastEpisodes } from '../db/podcastEpisodes';
-import { addDays } from '../podcast/recordingSlots';
+import { addDays, AUTO_RECORDING_MIN_LEAD_DAYS } from '../podcast/recordingSlots';
 import type { GuestIntakeJob } from './guestIntakeStore';
 import type { EventPolicy } from './policy';
 import { formatSlotLabel } from '../podcast/firstContact';
+
+/**
+ * Promo lead time for auto-selected guest event slots: the earliest
+ * automatically offered start is at least 7 civil days ahead in
+ * Europe/Berlin. An explicit operator-supplied requestedDate bypasses this
+ * floor and is checked against availability and event policy only.
+ */
+export const GUEST_AUTO_SLOT_MIN_LEAD_DAYS = AUTO_RECORDING_MIN_LEAD_DAYS;
 
 export function berlinParts(iso: string) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso)).map(p => [p.type, p.value]));
@@ -17,7 +25,7 @@ export function berlinParts(iso: string) {
 export interface GuestEventSlot { date: string; time: string; window: string; startIso: string; endIso: string; label: string }
 export async function guestEventSlots(db: DynamoDBDocumentClient, job: GuestIntakeJob, policy: EventPolicy, count = 8): Promise<GuestEventSlot[]> {
   if (job.policy?.enabled) validateGuestAgreement(job, job.requestedDate);
-  const earliest = addDays(berlinToday(), job.policy?.minimumNoticeDays || 0);
+  const earliest = addDays(berlinToday(), Math.max(job.policy?.minimumNoticeDays || 0, GUEST_AUTO_SLOT_MIN_LEAD_DAYS));
   const from = job.requestedDate || (job.agreedFrom && job.agreedFrom > earliest ? job.agreedFrom : earliest);
   const to = job.requestedDate || job.agreedTo || addDays(from, 59);
   const [overlay, busy, holds, cards, episodes] = await Promise.all([

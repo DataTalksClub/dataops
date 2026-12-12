@@ -12,6 +12,7 @@ import { isEventCardType } from '../calendar/entities';
 import { berlinToday, ownerCalendarOverlay } from '../calendar/ownerCalendarOverlay';
 import {
   addDays,
+  autoSlotEarliestDate,
   DEFAULT_RECORDING_HORIZON_DAYS,
   nextRecordingSlot,
   nextRecordingSlots,
@@ -38,7 +39,10 @@ export async function loadRecordingOccupancy(client: DynamoDBDocumentClient): Pr
   fromDate: string;
   ownerFreeWindows?: string[];
 }> {
-  const fromDate = berlinToday();
+  // Auto-selected recording slots need promo lead time: never offer sooner
+  // than 7 civil days ahead in Europe/Berlin. An explicit recordingDate
+  // supplied by the operator bypasses auto-selection entirely.
+  const fromDate = autoSlotEarliestDate(berlinToday());
   const toDate = addDays(fromDate, DEFAULT_RECORDING_HORIZON_DAYS - 1);
   const [episodes, holds, eventCardDates, ownerProjection] = await Promise.all([
     listPodcastEpisodes(client),
