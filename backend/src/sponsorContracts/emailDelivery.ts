@@ -3,7 +3,7 @@
  * raw RFC 2822 message through the Gmail API. Like the form path, failures
  * degrade to a deferred state with a reason instead of failing the request. */
 import { DAPIER_AGENT, DAPIER_BASE_URL, dapierTokenProblem, readDapierCredential } from '../calendar/dapierBroker';
-import { buildRawMimeEmail, SPONSOR_DOC_EMAIL_FROM } from '../sponsorDocs/emailDelivery';
+import { buildRawMimeEmail, SPONSOR_DOC_EMAIL_FROM, type MimeAttachment } from '../sponsorDocs/emailDelivery';
 
 export interface ContractEmailDelivery {
   state: 'sent' | 'deferred' | 'skipped';
@@ -29,7 +29,7 @@ export function setContractEmailDepsForTests(deps: ContractEmailDeps): void {
   emailDeps = deps;
 }
 
-export async function deliverContractEmail(options: { to?: string | null; subject: string; body: string }): Promise<ContractEmailDelivery> {
+export async function deliverContractEmail(options: { to?: string | null; subject: string; body: string; attachments?: MimeAttachment[] }): Promise<ContractEmailDelivery> {
   const from = SPONSOR_DOC_EMAIL_FROM;
   const to = String(options.to || '').trim().toLowerCase() || undefined;
   if (!to) {
@@ -66,7 +66,7 @@ export async function deliverContractEmail(options: { to?: string | null; subjec
   if (!tokenData.access_token) {
     return { state: 'deferred', from, to, subject: options.subject, reason: 'empty_access_token', message: 'The Dapier connection returned no access token.' };
   }
-  const raw = buildRawMimeEmail({ from, to, subject: options.subject, body: options.body });
+  const raw = buildRawMimeEmail({ from, to, subject: options.subject, body: options.body, ...(options.attachments?.length ? { attachments: options.attachments } : {}) });
   let sendRes: Response;
   try {
     sendRes = await runFetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
@@ -76,7 +76,7 @@ export async function deliverContractEmail(options: { to?: string | null; subjec
       signal: AbortSignal.timeout(15000),
     });
   } catch {
-    return { state: 'deferred', from, to, subject: options.subject, reason: 'gmail_unreachable', message: 'Gmail API could not be reached to send the signing link.' };
+    return { state: 'deferred', from, to, subject: options.subject, reason: 'gmail_unreachable', message: 'Gmail API could not be reached to send the email.' };
   }
   if (!sendRes.ok) {
     const detail = await sendRes.text().catch(() => '');

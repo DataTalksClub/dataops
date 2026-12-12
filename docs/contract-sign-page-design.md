@@ -28,18 +28,21 @@ placeholder text.
    phones) get each page as an image the backend renders from the same PDF
    (`GET .../signing?page=N&token=...`, pdfjs-dist + @napi-rs/canvas, the
    runtime invoice extraction already ships). If no page renders, the two
-   buttons stay the reading path; there is never only a bare link.
+   buttons stay the reading path; there is never only a bare link. Once
+   everyone has signed, the frame shows the signed copy (the upload plus its
+   certificate page), so the heading gives no page count for it.
 6. **Sign** card, the single primary action: full-name input, consent checkbox
    "I have read the agreement and I agree", one full-width large primary
    *Sign agreement* button (disabled until both are given). *Decline* is a small
    text action below it that asks for confirmation inline.
-7. **What happens next**: one line (signed copy on this page; the request can
-   add its own next step, e.g. a payment link).
+7. **What happens next**: one line (the signed copy is emailed to every signer
+   with the PDF attached once everyone has signed, and stays downloadable on
+   this page; the request can add its own next step, e.g. a payment link).
 8. **Questions**: a `mailto:` link.
 9. **Small print**: eIDAS note, document SHA-256 (wraps), link expiry.
 
 States replace block 6: not your turn yet (plain language, no role names),
-signed (success callout with the signed-copy download), declined, invalid or
+signed (success callout: signed copy emailed, plus its download), declined, invalid or
 expired link (one card with the way forward).
 
 ## Tokens and components

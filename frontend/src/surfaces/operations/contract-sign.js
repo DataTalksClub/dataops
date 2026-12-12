@@ -115,12 +115,14 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       + '</section>';
   };
 
-  // Rendered page canvases, kept across re-renders and keyed by PDF URL (the
-  // URL changes from the original to the signed copy once everyone signed).
+  // Rendered page images, kept across re-renders so that confirming or
+  // cancelling Decline does not load them again. They belong to one copy of
+  // the PDF: once everyone signed, the same URL serves the signed copy.
   let inlinePages = null;
 
   const documentCard = () => {
-    const pages = contract.document && contract.document.pages;
+    // The stored count describes the upload; the signed copy adds a page.
+    const pages = contract.signedPdf ? 0 : contract.document && contract.document.pages;
     const embedded = navigatorRef && navigatorRef.pdfViewerEnabled === true;
     const fallback = '<p class="dk-muted">Open the agreement to read it in your phone\x27s PDF viewer'
       + (contract.status === 'signed' || contract.status === 'declined' ? '.' : ', then come back here to sign.') + '</p>';
@@ -139,14 +141,15 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       + '</div></section>';
   };
 
-  /** Fill the in-page viewer (no built-in PDF viewer) once per document:
+  /** Fill the in-page viewer (no built-in PDF viewer) once per shown copy:
    * the backend renders each page as an image; pages load one after another
    * until the first missing page. */
   const mountInlinePages = () => {
     const slot = root.querySelector('#contract-sign-pages');
     if (!slot) return;
     const url = pdfUrl(false);
-    if (inlinePages && inlinePages.url === url) {
+    const copy = contract.signedPdf ? 'signed' : 'original';
+    if (inlinePages && inlinePages.url === url && inlinePages.copy === copy) {
       slot.replaceWith(inlinePages.host);
       return;
     }
@@ -154,7 +157,7 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     const fallbackTemplate = root.querySelector('#contract-sign-pages-fallback');
     const fallbackHtml = fallbackTemplate ? fallbackTemplate.innerHTML : '';
     const label = documentTitle(contract);
-    inlinePages = { url, host };
+    inlinePages = { url, copy, host };
     const addPage = (number) => {
       const image = documentRef.createElement('img');
       image.className = 'contract-sign__pdf-page';
@@ -184,8 +187,8 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     const extra = contract.document && contract.document.keyTerms && contract.document.keyTerms.nextSteps;
     const othersPending = (contract.signers || []).some((item) => !item.signedAt && (!viewer || item.role !== viewer.role));
     const base = othersPending
-      ? 'After everyone has signed, you can download the signed copy from this page.'
-      : 'After you sign, you can download the signed copy from this page.';
+      ? 'After everyone has signed, we email you the signed copy.'
+      : 'After you sign, we email you the signed copy.';
     return '<p class="contract-sign__next"><strong>What happens next:</strong> ' + escapeHtml(base + (extra ? ' ' + extra : '')) + '</p>';
   };
 
@@ -199,8 +202,8 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       const done = contract.status === 'signed';
       return '<div class="dk-callout dk-callout--success" role="status"><div class="dk-callout__body">'
         + '<p class="dk-callout__title">You signed this agreement on ' + escapeHtml(longDate(signer.signedAt)) + '.</p>'
-        + '<p>' + (done ? 'Everyone has signed. Keep a copy for your records.'
-          : 'We are waiting for the other party. Once everyone has signed, the signed copy is available from this link.') + '</p>'
+        + '<p>' + (done ? 'Everyone has signed. We emailed you the signed copy; you can also download it here.'
+          : 'We are waiting for the other party. Once everyone has signed, we email you the signed copy.') + '</p>'
         + (done ? '<p><a class="dk-button dk-button--primary" href="' + escapeHtml(pdfUrl(true)) + '" download>Download the signed copy</a></p>' : '')
         + '</div></div>';
     }
