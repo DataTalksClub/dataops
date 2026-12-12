@@ -162,6 +162,10 @@ export function contentDispositionFor(filename: string): string {
   return `attachment; filename="download"; filename*=UTF-8''${encodeFilename(filename)}`;
 }
 
+export function inlineDispositionFor(filename: string): string {
+  return `inline; filename="download"; filename*=UTF-8''${encodeFilename(filename)}`;
+}
+
 export interface FileDownloadAuthorization {
   /** Absolute https (S3) or API-relative (local-dev) URL for the object. */
   url: string;
@@ -448,6 +452,27 @@ export async function createLibraryDownloadAuthorization(
     throw new FileStorageError('File storage provider is unavailable', 409, 'file_storage_unavailable');
   }
   return { url: localLibraryDownloadUrl(file.id), expiresIn: DOWNLOAD_URL_SECONDS };
+}
+
+/** A short-lived inline (preview) link: S3 presigns with an inline
+ * disposition; local-dev reuses the HMAC content link with `preview=1`, which
+ * the content route serves inline for previewable types. */
+export async function createLibraryPreviewAuthorization(
+  file: FileLocation & { id: string; filename: string; contentType?: string },
+): Promise<FileDownloadAuthorization> {
+  if (file.storageProvider === 's3') {
+    const url = await signDownloadUrl(client(), new GetObjectCommand({
+      Bucket: bucket(),
+      Key: libraryS3Key(file),
+      ResponseContentType: file.contentType || getMimeType(file.filename),
+      ResponseContentDisposition: inlineDispositionFor(file.filename),
+    }), { expiresIn: DOWNLOAD_URL_SECONDS });
+    return { url, expiresIn: DOWNLOAD_URL_SECONDS };
+  }
+  if (file.storageProvider !== 'local-dev' || !isLocalFilesystemStorageAllowed()) {
+    throw new FileStorageError('File storage provider is unavailable', 409, 'file_storage_unavailable');
+  }
+  return { url: `${localLibraryDownloadUrl(file.id)}&preview=1`, expiresIn: DOWNLOAD_URL_SECONDS };
 }
 
 // ── Promotion media (short videos and their poster frames) ─────────────────

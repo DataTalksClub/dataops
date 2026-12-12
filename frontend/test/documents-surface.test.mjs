@@ -2,163 +2,150 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { createDocumentsSurface } from "../src/surfaces/documents.js";
-import { FakeDocument, FakeElement, findAllByClass, findByText, nextTicks } from "./support/fake-dom.mjs";
+import { FakeDocument, FakeElement, findByText, nextTicks } from "./support/fake-dom.mjs";
 
-const LIBRARY_FILES = [
-  { id: "f1", taskId: "library", filename: "charter.pdf", dossier: "Company", docType: "policy", sizeBytes: 1200, createdAt: "2026-11-01T10:00:00.000Z" },
-  { id: "f2", taskId: "library", filename: "q3-report.pdf", dossier: "Finance", docType: "report", sizeBytes: 3400, createdAt: "2026-11-20T10:00:00.000Z" },
-];
+FakeElement.prototype.showModal ??= function showModal() { this.open = true; };
+FakeElement.prototype.close ??= function close() { this.open = false; };
 
-const CONTRACTS = [
-  {
-    id: "c1", status: "sent", updatedAt: "2026-11-21T10:00:00.000Z",
-    document: { title: "Sponsor agreement", filename: "sponsor.pdf" },
-    signers: [{ name: "S", email: "s@example.com", order: 0, signedAt: "2026-11-22T10:00:00.000Z" }],
-  },
-];
-
-function harness({ files = LIBRARY_FILES, contracts = CONTRACTS, fail = null } = {}, params = "", path = "/documents") {
+function harness({ library = { documents: { items: [] } }, contracts = { items: [] }, params = "", path = "/documents" } = {}) {
   const root = new FakeElement("main");
   const documentRef = new FakeDocument(root);
-  const calls = [];
+  const requests = [];
+  const navigations = [];
   let route = { view: "documents", path, params: new URLSearchParams(params) };
   const surface = createDocumentsSurface({
     documentList: root,
     documentRef,
     getActiveWorkspaceRoute: () => route,
-    navigateCanonicalWorkspace: (nextPath, nextParams) => calls.push([nextPath, nextParams]),
+    navigateCanonicalWorkspace: (path, next = {}) => navigations.push([path, next]),
     request: async (url, options = {}) => {
-      const text = String(url);
-      const method = options.method || "GET";
-      if (fail && text.includes(fail)) throw new Error(`${fail} is unavailable`);
-      if (text.includes("/api/files") && text.includes("taskId=library")) return { files: { items: files } };
-      if (text.includes("/api/sponsor-crm/contracts") && text.endsWith("/verify") && method === "POST") {
-        return { intact: true, expected: "abc", actual: "abc" };
-      }
-      if (text.includes("/api/sponsor-crm/contracts/c1/audit")) {
-        return { items: [{ at: "2026-11-21T10:00:00.000Z", action: "sent", actorId: "staff" }] };
-      }
-      if (text.includes("/api/sponsor-crm/contracts") && method === "GET") return { items: contracts };
-      if (text.includes("/api/files/") && text.includes("/download")) return { downloadUrl: "https://example.invalid/dl", expiresIn: 300 };
-      throw new Error(`unexpected request ${method} ${text}`);
+      requests.push([String(url), options]);
+      if (String(url).includes("/api/sponsor-crm/contracts")) return structuredClone(contracts);
+      return structuredClone(library);
     },
     setRouteTitle: () => {},
-    workApiUrl: (apiPath, query = {}) => {
-      const search = new URLSearchParams();
-      for (const [key, value] of Object.entries(query)) {
-        if (value !== "" && value !== undefined) search.set(key, String(value));
-      }
-      return `${apiPath}${search.toString() ? `?${search}` : ""}`;
-    },
+    workApiUrl: (path) => path,
   });
-  return { root, documentRef, surface, calls, setRoute: (nextPath = "/documents", nextParams = "") => { route = { view: "documents", path: nextPath, params: new URLSearchParams(nextParams) }; } };
+  return { root, documentRef, surface, requests, navigations, setRoute: (nextPath = "/documents", nextParams = "") => {
+    route = { view: "documents", path: nextPath, params: new URLSearchParams(nextParams) };
+  } };
 }
 
+const LIBRARY = {
+  documents: {
+    items: [
+      { id: "d1", title: "Tax certificate", filename: "tax.pdf", dossier: "azav", docType: "certificate", sizeBytes: 1234, sha256: "a".repeat(64), createdAt: "2026-11-01T00:00:00.000Z", storagePath: "library/x/tax.pdf" },
+      { id: "d2", title: "Operating policy", filename: "policy.pdf", dossier: "operations", docType: "policy", sizeBytes: 4321, sha256: "b".repeat(64), createdAt: "2026-11-02T00:00:00.000Z", storagePath: "library/x/policy.pdf" },
+    ],
+  },
+};
+
 describe("documents surface", () => {
-  test("library lists uploads grouped by dossier with one primary action", async () => {
-    const { root, surface } = harness();
-    await surface.renderDocumentsSurface();
+  test("library groups records by dossier with two route tabs", async () => {
+    const { root, surface } = harness({ library: LIBRARY });
+    surface.renderDocumentsSurface();
     await nextTicks();
     await nextTicks();
     assert.ok(findByText(root, "Documents", "h1"));
-    assert.ok(findByText(root, "Library", "button"));
-    assert.ok(findByText(root, "Signing", "button"));
-    assert.ok(findByText(root, "Upload", "button"));
-    assert.ok(findByText(root, "Company (1)", "h2"));
-    assert.ok(findByText(root, "Finance (1)", "h2"));
-    assert.ok(findByText(root, "charter.pdf", "td"));
-    assert.ok(findByText(root, "q3-report.pdf", "td"));
+    assert.ok(findByText(root, "Library", "a"));
+    assert.ok(findByText(root, "Signing", "a"));
+    assert.ok(findByText(root, "azav", "h2"));
+    assert.ok(findByText(root, "operations", "h2"));
+    assert.ok(findByText(root, "Tax certificate", "button"));
+    assert.ok(findByText(root, "Operating policy", "button"));
   });
 
-  test("library filters narrow the list and empty results stay honest", async () => {
-    const filtered = harness({}, "q=charter");
-    await filtered.surface.renderDocumentsSurface();
+  test("an empty library stays honest and search navigates canonically", async () => {
+    const { root, surface, navigations } = harness();
+    surface.renderDocumentsSurface();
     await nextTicks();
     await nextTicks();
-    assert.ok(findByText(filtered.root, "charter.pdf", "td"));
-    assert.equal(findByText(filtered.root, "q3-report.pdf", "td"), undefined);
-    assert.ok(findByText(filtered.root, "Company (1)", "h2"));
-
-    const empty = harness({ files: [] });
-    await empty.surface.renderDocumentsSurface();
-    await nextTicks();
-    await nextTicks();
-    assert.ok(findByText(empty.root, "No documents yet"));
-
-    const failing = harness({ fail: "/api/files" });
-    await failing.surface.renderDocumentsSurface();
-    await nextTicks();
-    await nextTicks();
-    assert.ok(findByText(failing.root, "Could not load."));
+    assert.ok(findByText(root, "No important records stored yet"));
+    const form = root.querySelector("form");
+    assert.ok(form);
+    const search = form.querySelector("input");
+    search.value = "azav";
+    await form.dispatch("submit");
+    assert.deepEqual(navigations, [["/documents", { q: "azav", dossier: "", type: "" }]]);
   });
 
-  test("upload opens a dialog with dossier and type fields", async () => {
-    const { root, surface } = harness();
-    await surface.renderDocumentsSurface();
+  test("library detail opens with verify and archive actions", async () => {
+    const { root, documentRef, surface, requests } = harness({ library: LIBRARY });
+    surface.renderDocumentsSurface();
     await nextTicks();
     await nextTicks();
-    const upload = findByText(root, "Upload", "button");
-    assert.ok(upload);
-    await upload.click();
+    const nameButton = findByText(root, "Tax certificate", "button");
+    assert.ok(nameButton);
+    await nameButton.click();
     await nextTicks();
-    const dialog = root.querySelector("dialog");
+    const dialog = documentRef.querySelector("dialog");
     assert.ok(dialog);
-    assert.ok(findByText(dialog, "Upload document", "h2"));
-    const names = dialog.querySelectorAll("input").map((input) => input.name);
-    assert.ok(names.includes("file"));
-    assert.ok(names.includes("dossier"));
-    assert.ok(dialog.querySelector("select"));
+    assert.ok(findByText(dialog, "1.2 KB · sha256 aaaaaaaaaaaa…"));
+    const verifyButton = findByText(dialog, "Verify", "button");
+    assert.ok(verifyButton);
+    await verifyButton.click();
+    await nextTicks();
+    await nextTicks();
+    assert.ok(requests.some(([url, options]) => String(url).endsWith("/d1/verify") && options.method === "POST"));
   });
 
-  test("signing lists contracts with verify, audit, download and save actions", async () => {
-    const { root, surface } = harness({}, "", "/documents/signing");
-    await surface.renderDocumentsSurface();
+  test("a fetch failure offers retry without losing the tabs", async () => {
+    const root = new FakeElement("main");
+    const documentRef = new FakeDocument(root);
+    const route = { view: "documents", path: "/documents", params: new URLSearchParams("") };
+    const surface = createDocumentsSurface({
+      documentList: root,
+      documentRef,
+      getActiveWorkspaceRoute: () => route,
+      navigateCanonicalWorkspace: () => {},
+      request: async () => { throw new Error("Library is down"); },
+      setRouteTitle: () => {},
+      workApiUrl: (path) => path,
+    });
+    surface.renderDocumentsSurface();
     await nextTicks();
     await nextTicks();
-    assert.ok(findByText(root, "New signing request", "button"));
-    assert.ok(findByText(root, "Sponsor agreement", "td"));
-    assert.ok(findByText(root, "sent", "span"));
-    for (const label of ["Verify", "Audit", "Download", "Save to library"]) {
-      assert.ok(findByText(root, label, "button"), label);
-    }
-
-    const verify = findByText(root, "Verify", "button");
-    await verify.click();
-    await nextTicks();
-    await nextTicks();
-    assert.ok(findByText(root, "Verified intact", "button"));
-
-    const audit = findByText(root, "Audit", "button");
-    await audit.click();
-    await nextTicks();
-    await nextTicks();
-    assert.ok(findByText(root, "sent", "li") || root.textContent.includes("sent"));
-
-    const empty = harness({ contracts: [] }, "", "/documents/signing");
-    await empty.surface.renderDocumentsSurface();
-    await nextTicks();
-    await nextTicks();
-    assert.ok(findByText(empty.root, "No signing requests yet"));
-
-    const failing = harness({ fail: "/api/sponsor-crm/contracts" }, "", "/documents/signing");
-    await failing.surface.renderDocumentsSurface();
-    await nextTicks();
-    await nextTicks();
-    assert.ok(findByText(failing.root, "Could not load."));
+    assert.ok(findByText(root, "Library", "a"));
+    assert.ok(findByText(root, "Library is down"));
+    assert.ok(findByText(root, "Retry", "button"));
   });
 
-  test("new signing request opens a dry-run-first dialog", async () => {
-    const { root, surface } = harness({}, "", "/documents/signing");
-    await surface.renderDocumentsSurface();
+  test("signing lists contract status and files signed PDFs without duplication", async () => {
+    const contracts = { items: [{ id: "c1", status: "signed", document: { title: "Honorarvertrag" }, signers: [{ name: "T. Signer", email: "t@example.test", signedAt: "2026-11-03T00:00:00Z" }], signedPdf: { sha256: "c".repeat(64) }, updatedAt: "2026-11-03T00:00:00Z" }] };
+    const { root, surface, requests } = harness({ path: "/documents/signing", contracts });
+    surface.renderDocumentsSurface();
     await nextTicks();
     await nextTicks();
-    const primary = findByText(root, "New signing request", "button");
-    await primary.click();
+    assert.ok(findByText(root, "Honorarvertrag"));
+    assert.ok(findByText(root, "Signed"));
+    const detailsButton = findByText(root, "Details", "button");
+    assert.ok(detailsButton);
+    await detailsButton.click();
     await nextTicks();
-    const dialog = root.querySelector("dialog");
-    assert.ok(dialog);
-    assert.ok(findByText(dialog, "New signing request", "h2"));
-    assert.ok(findByText(dialog, "Check document", "button"));
-    assert.ok(findByText(dialog, "Send signing request", "button"));
+    await nextTicks();
+    const fileButton = findByText(root, "Save to library", "button");
+    assert.ok(fileButton);
+    await fileButton.click();
+    await nextTicks();
+    await nextTicks();
+    const filing = requests.find(([url, options]) => String(url).endsWith("/file-from-contract") && options.method === "POST");
+    assert.ok(filing);
+    assert.deepEqual(JSON.parse(filing[1].body), { contractId: "c1" });
+  });
+
+  test("ignores other workspace views", () => {
+    const root = new FakeElement("main");
+    const documentRef = new FakeDocument(root);
+    const surface = createDocumentsSurface({
+      documentList: root,
+      documentRef,
+      getActiveWorkspaceRoute: () => ({ view: "tasks", params: new URLSearchParams("") }),
+      navigateCanonicalWorkspace: () => { throw new Error("must not navigate"); },
+      request: async () => { throw new Error("must not fetch"); },
+      setRouteTitle: () => {},
+      workApiUrl: (path) => path,
+    });
+    surface.renderDocumentsSurface();
+    assert.equal(root.children.length, 0);
   });
 });

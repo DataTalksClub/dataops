@@ -1,63 +1,137 @@
-/* Documents: the library + signing surface. Dakit owns buttons, tabs, tables,
-   cards, dialogs and empty states; this file only lays out the panes. */
+/* Documents: the operations document library (Library) and the signing
+   desk (Signing). Dakit owns buttons, tabs, tables, cards, dialogs and
+   callouts; this file only lays out the surface and collapses secondary
+   columns on narrow phones. */
 body[data-workspace-view="documents"] .document-list {
   width: 100%;
   max-width: none;
   margin: 0;
 }
 
-.doc-library {
+.documents-surface {
   display: flex;
   flex-direction: column;
-  gap: var(--dk-gap-block);
+  gap: var(--dk-gap-section);
   min-width: 0;
 }
 
-.doc-results {
-  gap: var(--dk-gap-block);
-  min-width: 0;
+.documents-surface .dk-tabs {
+  margin-bottom: var(--dk-space-2);
 }
 
-.doc-group {
-  min-width: 0;
-  overflow-x: auto;
+.documents-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--dk-space-3);
 }
 
-.doc-group table {
-  min-width: 36rem;
-}
-
-.doc-actions {
-  white-space: nowrap;
-}
-
-.doc-actions .dk-button + .dk-button {
-  margin-left: var(--dk-space-1);
-}
-
-.doc-toolbar > .dk-input,
-.doc-toolbar > .dk-select {
-  width: auto;
-  flex: 1 1 10rem;
-  min-width: 0;
-}
-
-.doc-toolbar .doc-search {
-  flex: 2 1 16rem;
-}
-
-.doc-field {
+.documents-field {
   display: grid;
   gap: var(--dk-space-1);
   min-width: 0;
 }
 
-.doc-audit {
-  margin: 0;
-  padding-left: var(--dk-space-4);
-  color: var(--dk-text-muted);
+.documents-toolbar .documents-field {
+  flex: 1 1 160px;
+  max-width: 280px;
 }
 
-.doc-sign-preview {
+.documents-toolbar .documents-field:first-child {
+  flex: 2 1 220px;
+  max-width: 360px;
+}
+
+.documents-group {
+  display: grid;
   gap: var(--dk-space-2);
+}
+
+.documents-group__title {
+  font-size: var(--dk-text-md);
+  font-weight: var(--dk-weight-semibold);
+  text-transform: capitalize;
+  margin: 0;
+}
+
+.documents-surface .dk-table {
+  width: 100%;
+}
+
+.documents-name {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: var(--dk-weight-medium);
+  color: var(--dk-text-link);
+  cursor: pointer;
+  text-align: left;
+}
+
+.documents-inline {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.documents-action {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--dk-text-link);
+  cursor: pointer;
+  text-align: left;
+}
+
+.documents-action:hover {
+  color: var(--dk-text-link-hover);
+  text-decoration: underline;
+}
+
+.documents-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dk-space-2);
+}
+
+.documents-dialog {
+  max-width: min(560px, calc(100vw - 32px));
+}
+
+.documents-mode {
+  margin-bottom: var(--dk-space-1);
+}
+
+.documents-audit {
+  display: grid;
+  gap: var(--dk-space-2);
+}
+
+.documents-audit__list {
+  margin: 0;
+  padding-left: var(--dk-space-4);
+  display: grid;
+  gap: var(--dk-space-1);
+  font-size: var(--dk-text-sm);
+}
+
+.documents-dryrun {
+  display: grid;
+  gap: var(--dk-space-1);
+}
+
+@media (max-width: 480px) {
+  .documents-toolbar .documents-field,
+  .documents-toolbar .documents-field:first-child {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .documents-hide-phone {
+    display: none;
+  }
 }

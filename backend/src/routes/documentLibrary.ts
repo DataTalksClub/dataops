@@ -18,6 +18,7 @@ import { CollectionCursorError, encodeCollectionCursor } from '../db/collectionP
 import {
   MAX_TASK_FILE_BYTES,
   createLibraryDownloadAuthorization,
+  createLibraryPreviewAuthorization,
   readFile,
   readLibraryFile,
   removeLibraryFile,
@@ -26,6 +27,7 @@ import {
   verifyLocalLibraryDownloadLink,
   contentDispositionFor,
   getMimeType,
+  inlineDispositionFor,
   FileStorageError,
 } from '../storage';
 import { parseMultipart } from './files';
@@ -35,6 +37,11 @@ import { recordRequestError } from '../requestErrorLog';
 import type { LambdaEvent, LambdaResponse } from '../types';
 
 const DEFAULT_DOSSIER = 'general';
+
+function isPreviewableType(contentType: string): boolean {
+  const type = contentType.split(';')[0].trim().toLowerCase();
+  return type === 'application/pdf' || type.startsWith('image/') || type.startsWith('text/');
+}
 
 function fail(error: unknown): LambdaResponse {
   if (error instanceof CollectionCursorError) return json(400, { error: 'Invalid pagination input', code: 'invalid_pagination_input' });
@@ -290,11 +297,15 @@ export async function handleDocumentLibraryRoutes(
     if (!filed) return json(404, { error: 'Document not found' });
     try {
       const content = await readLibraryFile(filed as unknown as Parameters<typeof readLibraryFile>[0]);
+      const contentType = String(filed.contentType || getMimeType(String(filed.filename || '')));
+      const preview = params.preview === '1' && isPreviewableType(contentType);
       return {
         statusCode: 200,
         headers: {
-          'Content-Type': String(filed.contentType || getMimeType(String(filed.filename || ''))),
-          'Content-Disposition': contentDispositionFor(String(filed.filename || 'download')),
+          'Content-Type': contentType,
+          'Content-Disposition': preview
+            ? inlineDispositionFor(String(filed.filename || 'download'))
+            : contentDispositionFor(String(filed.filename || 'download')),
           'Cache-Control': 'private, no-store',
           'X-Content-Type-Options': 'nosniff',
         },
@@ -377,6 +388,17 @@ export async function handleDocumentLibraryRoutes(
       try {
         const authorization = await createLibraryDownloadAuthorization(filed as unknown as Parameters<typeof createLibraryDownloadAuthorization>[0]);
         return json(200, { downloadUrl: authorization.url, expiresIn: authorization.expiresIn });
+      } catch (error) { return fail(error); }
+    }
+    if (action === '/preview' && method === 'GET') {
+      const filed = await getLibraryDocument(client, id);
+      if (!filed) return json(404, { error: 'Document not found' });
+      if (!isPreviewableType(String(filed.contentType || getMimeType(String(filed.filename || ''))))) {
+        return json(409, { error: 'This file type has no browser preview; download it instead', code: 'preview_unavailable' });
+      }
+      try {
+        const authorization = await createLibraryPreviewAuthorization(filed as unknown as Parameters<typeof createLibraryPreviewAuthorization>[0]);
+        return json(200, { previewUrl: authorization.url, expiresIn: authorization.expiresIn, contentType: filed.contentType, filename: filed.filename });
       } catch (error) { return fail(error); }
     }
     if (action === '/verify' && (method === 'GET' || method === 'POST')) {

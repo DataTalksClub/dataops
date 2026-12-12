@@ -166,6 +166,9 @@ describe('API - Document library', () => {
     const served = await invoke('GET', download.downloadUrl);
     assert.equal(served.statusCode, 200);
     assert.ok((served as LambdaResponse).isBase64Encoded);
+    const preview = data(await invoke('GET', `/api/document-library/${id}/preview`));
+    assert.ok(preview.previewUrl.includes(`/api/document-library/${id}/content?`));
+    assert.ok(preview.previewUrl.includes('preview=1'));
   });
 
   it('files an existing task attachment without breaking the original', async () => {

@@ -16,6 +16,7 @@
     "company",
     "content-queue",
     "cron",
+    "document-library",
     "documents",
     "email-templates",
     "event-records",

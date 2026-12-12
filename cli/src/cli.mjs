@@ -1,5 +1,6 @@
 import * as cardDocuments from './commands/cardDocuments.mjs';
 import * as documents from './commands/documents.mjs';
+import * as library from './commands/library.mjs';
 import * as tokens from './commands/tokens.mjs';
 import * as email from './commands/email.mjs';
 import * as emailQueue from './commands/email-queue.mjs';
@@ -106,6 +107,7 @@ export const FAMILIES = {
   files: { group: "Work", summary: files.filesSummary, help: files.filesHelp, commands: files.filesCommands },
   artifacts: { group: "Work", summary: files.artifactsSummary, help: files.artifactsHelp, commands: files.artifactsCommands },
   kb: { group: "Knowledge", summary: kb.summary, help: kb.help, commands: kb.commands },
+  library: { group: "Knowledge", summary: library.librarySummary, help: library.libraryHelp, commands: library.libraryCommands },
   campaigns: { group: "Planning", summary: campaigns.summary, help: campaigns.help, commands: campaigns.commands },
   promotion: { group: "Planning", summary: promotion.summary, help: promotion.help, commands: promotion.commands },
   "sales-campaigns": { group: "Planning", summary: salesCampaigns.summary, help: salesCampaigns.help, commands: salesCampaigns.commands },
