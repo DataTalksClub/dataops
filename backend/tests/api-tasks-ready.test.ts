@@ -298,7 +298,16 @@ describe('API — GET /api/tasks/ready', () => {
     assert.ok(boundedPage.body.nextCursor);
     assert.strictEqual(boundedPage.body.downstream, 'skipped');
     assert.strictEqual(boundedPage.reads.cards.length, 0, 'downstream=false skips GSI-Card completely');
-    assert.strictEqual(boundedPage.reads.cardGets.length, 0, 'downstream=false skips Card aggregate Gets');
+    // Hiding archived Cards' Tasks needs one status Get per distinct Card
+    // on the page (here all 12 share myCard); downstream counting stays off.
+    assert.strictEqual(boundedPage.reads.cardGets.length, 1, 'downstream=false allows only archived-status Card Gets');
+    assert.ok(
+      boundedPage.reads.cardGets.every((entry) => {
+        const key = entry.input.Key as { PK?: string } | undefined;
+        return key?.PK === `CARD#${myCard.id}`;
+      }),
+      'archived-status Gets touch only Cards on the emitted page',
+    );
 
     const rowsScanned = boundedPage.reads.openQueue.reduce((sum, q) => sum + q.rows, 0);
     assert.ok(rowsScanned <= 20, `expected bounded scan <= 20 rows for limit=12, got ${rowsScanned}`);

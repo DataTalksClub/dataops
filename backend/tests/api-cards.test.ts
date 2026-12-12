@@ -630,10 +630,21 @@ describe('API — Cards', () => {
     });
   });
 
-  describe('removed manual lifecycle routes', () => {
-    it('does not expose a manual archive route', async () => {
+  describe('manual lifecycle route guards', () => {
+    it('rejects a wrong-method manual archive call with 405', async () => {
       const created = await createCard(client, { ...templateLink(), title: 'Lifecycle', anchorDate: '2026-01-01' });
-      assert.strictEqual((await invoke('PUT', `/api/cards/${created.id}/archive`)).statusCode, 404);
+      assert.strictEqual((await invoke('PUT', `/api/cards/${created.id}/archive`)).statusCode, 405);
+    });
+
+    it('archives and unarchives through POST with an expectedVersion', async () => {
+      const created = await createCard(client, { ...templateLink(), title: 'Pause cycle', anchorDate: '2026-01-01' });
+      const archived = await invoke('POST', `/api/cards/${created.id}/archive`, { expectedVersion: created.version });
+      assert.strictEqual(archived.statusCode, 200, archived.body);
+      const archivedCard = JSON.parse(archived.body).card;
+      assert.strictEqual(archivedCard.status, 'archived');
+      const unarchived = await invoke('POST', `/api/cards/${created.id}/unarchive`, { expectedVersion: archivedCard.version });
+      assert.strictEqual(unarchived.statusCode, 200, unarchived.body);
+      assert.strictEqual(JSON.parse(unarchived.body).card.status, 'active');
     });
 
     it('refuses a Card deletion without expectedVersion and keeps the Card', async () => {
