@@ -198,4 +198,69 @@ describe("CLI crm followups and dnc", () => {
     assert.equal(requestBody.follow_up_at, "2026-11-05");
     assert.equal(requestBody.follow_up_status, "open");
   });
+
+  test("company followup resolves a unique id prefix for set and clear", async () => {
+    const FULL = "4c7ef52c-1acc-45a3-ba0c-1c654da56ea6";
+    const PREFIX = FULL.slice(0, 8);
+    const calls = fakePortal({
+      "GET /api/sponsor-crm/directory/companies": () => ({
+        status: 200,
+        body: { items: [{ id: FULL, displayName: "Acme" }], nextCursor: null },
+      }),
+      [`POST /api/sponsor-crm/organizations/${FULL}/followup`]: ({ body }) => ({
+        status: 200,
+        body: { id: FULL, ...body },
+      }),
+    });
+    const io = captureIo();
+    assert.equal(
+      await run(["crm", "company", "followup", PREFIX, "--on", "2026-11-05", "--status", "open", "--note", "revisit", "--json"], io),
+      0,
+      io.errors.join(" | "),
+    );
+    assert.equal(io.json().id, FULL);
+    assert.equal(io.json().follow_up_at, "2026-11-05");
+    assert.ok(calls.some((c) => c.method === "POST" && c.route === `/api/sponsor-crm/organizations/${FULL}/followup`));
+    assert.ok(!calls.some((c) => c.route === `/api/sponsor-crm/organizations/${PREFIX}/followup`));
+
+    io.out.length = 0;
+    assert.equal(await run(["crm", "company", "followup", PREFIX, "--clear", "--json"], io), 0, io.errors.join(" | "));
+    assert.deepEqual(io.json(), { id: FULL, clear: true });
+  });
+
+  test("person followup resolves a unique id prefix for set and clear", async () => {
+    const FULL = "9d3ab71e-2bde-45a3-ba0c-1c654da56ea6";
+    const PREFIX = FULL.slice(0, 8);
+    const calls = fakePortal({
+      "GET /api/sponsor-crm/directory/people": () => ({
+        status: 200,
+        body: { items: [{ id: FULL, name: "Pat" }], nextCursor: null },
+      }),
+      [`POST /api/sponsor-crm/contacts/${FULL}/followup`]: ({ body }) => ({
+        status: 200,
+        body: { id: FULL, ...body },
+      }),
+    });
+    const io = captureIo();
+    assert.equal(
+      await run(["crm", "person", "followup", PREFIX, "--on", "2026-11-06", "--json"], io),
+      0,
+      io.errors.join(" | "),
+    );
+    assert.equal(io.json().id, FULL);
+    assert.equal(io.json().follow_up_at, "2026-11-06");
+    assert.ok(calls.some((c) => c.method === "POST" && c.route === `/api/sponsor-crm/contacts/${FULL}/followup`));
+
+    io.out.length = 0;
+    assert.equal(await run(["crm", "person", "followup", PREFIX, "--clear", "--json"], io), 0, io.errors.join(" | "));
+    assert.deepEqual(io.json(), { id: FULL, clear: true });
+  });
+
+  test("crm --help documents that followup accepts a unique id prefix", async () => {
+    const io = captureIo();
+    assert.equal(await run(["crm", "--help"], io), 0);
+    const out = io.text();
+    assert.match(out, /dataops crm company followup <id>.*A unique 8\+ character id prefix works/);
+    assert.match(out, /dataops crm person followup <id>.*A unique 8\+ character id prefix works/);
+  });
 });

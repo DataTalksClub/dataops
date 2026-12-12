@@ -58,7 +58,7 @@ Usage
   dataops crm company create [--tags a,b] [--first-contact-at DATE] [--last-contact-at DATE] [--follow-up-at DATE] [--follow-up-status open|done] [--follow-up-note TEXT] --data '{...}'      Through the canonical organization record
   dataops crm company update <id> [--tags a,b] [--first-contact-at DATE] [--last-contact-at DATE] [--follow-up-at DATE] [--follow-up-status open|done] [--follow-up-note TEXT] --data '{...}'  Must include the current version
   dataops crm company dnc <id> [--unset] [--note TEXT]
-  dataops crm company followup <id> --on YYYY-MM-DD|+7d [--status open|done] [--note TEXT] [--clear]
+  dataops crm company followup <id> --on YYYY-MM-DD|+7d [--status open|done] [--note TEXT] [--clear]  A unique 8+ character id prefix works
   dataops crm company archive <id>
   dataops crm company unarchive <id>
   dataops crm company delete <id> [--yes] [--expected-version N]
@@ -68,7 +68,7 @@ Usage
   dataops crm person create [--tags a,b] [--first-contact-at DATE] [--last-contact-at DATE] [--follow-up-at DATE] [--follow-up-status open|done] [--follow-up-note TEXT] --data '{...}'      Through the canonical contact record
   dataops crm person update <id> [--tags a,b] [--first-contact-at DATE] [--last-contact-at DATE] [--follow-up-at DATE] [--follow-up-status open|done] [--follow-up-note TEXT] --data '{...}'  Must include the current version
   dataops crm person dnc <id> [--unset] [--note TEXT]
-  dataops crm person followup <id> --on YYYY-MM-DD|+7d [--status open|done] [--note TEXT] [--clear]
+  dataops crm person followup <id> --on YYYY-MM-DD|+7d [--status open|done] [--note TEXT] [--clear]  A unique 8+ character id prefix works
   dataops crm person archive <id>
   dataops crm person unarchive <id>
   dataops crm person delete <id> [--yes] [--expected-version N]
@@ -761,8 +761,11 @@ export async function followups(args, io) {
 }
 
 async function recordFollowup(args, io, plural) {
-  const id = idOf(args, 0);
   const api = apiFor(args);
+  const raw = idOf(args, 0);
+  const id = plural === "organizations"
+    ? await resolveCompanyId(api, raw)
+    : await resolvePersonId(api, raw);
   if (args.clear) {
     const result = await api.post(`/api/sponsor-crm/${plural}/${enc(id)}/followup`, { clear: true });
     if (args.json) return result;
