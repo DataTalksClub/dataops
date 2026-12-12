@@ -102,6 +102,9 @@ const syntheticQualityDocuments = [
 ];
 
 function baseUrl(server) {
+  if (!server.process) {
+    throw new Error(`Isolated ${server.role} server ${server.userId} is not running; start it with useServers() first.`);
+  }
   return `http://127.0.0.1:${server.port}`;
 }
 
@@ -117,6 +120,14 @@ async function startServer(server) {
 
 async function stopServer(server) {
   await stopIsolatedCapabilityServer(server);
+}
+
+// Each test boots only the isolated servers it talks to. Booting all seven
+// before every test (and every retry) cost ~4s of each 30s budget and seven
+// concurrent tsx/esbuild startups on the shared CI host, which slowed the
+// other shards' page loads past their own budgets.
+async function useServers(...selected) {
+  await Promise.all(selected.map(startServer));
 }
 
 async function portalContext(browser, server, options = {}) {
@@ -283,7 +294,6 @@ test.describe('canonical frontend capability behavior', () => {
     await Promise.all(Object.values(servers).map(stopServer));
     fs.rmSync(TMP_ROOT, { recursive: true, force: true });
     fs.mkdirSync(TMP_ROOT, { recursive: true });
-    await Promise.all(Object.values(servers).map(startServer));
   });
 
   test.afterAll(async () => {
@@ -291,6 +301,7 @@ test.describe('canonical frontend capability behavior', () => {
   });
 
   test('session and Settings enforce real cookie roles, denial, focus, close, and logout', async ({ browser }, testInfo) => {
+    await useServers(servers.session, servers.disabled, servers.expired, servers.operator);
     const { context, page } = await portalPage(browser, servers.session);
     const me = await context.request.get('/api/me');
     expect(me.status()).toBe(200);
@@ -382,6 +393,7 @@ test.describe('canonical frontend capability behavior', () => {
 
   test('the Tasks queue proves loading, empty, ready, and partial failure states', async ({ browser }, testInfo) => {
     test.setTimeout(120_000);
+    await useServers(servers.admin);
     fs.mkdirSync(ISSUE_161_SCREENSHOTS, { recursive: true });
     const context = await portalContext(browser, servers.admin);
     await setFaults(context.request, [
@@ -541,6 +553,7 @@ test.describe('canonical frontend capability behavior', () => {
   });
 
   test('the Tasks queue resolves a New York browser at the Berlin operator-day seam', async ({ browser }) => {
+    await useServers(servers.admin);
     fs.mkdirSync(ISSUE_196_SCREENSHOTS, { recursive: true });
     const context = await portalContext(browser, servers.admin, {
       timezoneId: 'America/New_York',
@@ -625,6 +638,7 @@ test.describe('canonical frontend capability behavior', () => {
 
   test('Bookkeeping completes a real synthetic account, transaction, PDF evidence, link, and report journey', async ({ browser }, testInfo) => {
     test.setTimeout(90_000);
+    await useServers(servers.admin);
     const { context, page } = await portalPage(browser);
     await page.goto('/bookkeeping');
     await expect(page.getByText('No transactions recorded for')).toBeVisible();
@@ -765,6 +779,7 @@ test.describe('canonical frontend capability behavior', () => {
 
   test('Sponsors enforce safe operator projection and admin-only mutation with real records', async ({ browser }, testInfo) => {
     test.setTimeout(90_000);
+    await useServers(servers.admin, servers.operator);
     const admin = await portalContext(browser, servers.admin);
     const operator = await portalContext(browser, servers.operator);
     const page = await admin.newPage();
@@ -875,6 +890,7 @@ test.describe('canonical frontend capability behavior', () => {
 
   test('Newsletter and Calendar persist real synthetic edits, validation, conflicts, overlays, and recovery', async ({ browser }, testInfo) => {
     test.setTimeout(90_000);
+    await useServers(servers.admin);
     const { context, page } = await portalPage(browser);
     await page.goto('/newsletter');
     await expect(page.getByText('No upcoming issues')).toBeVisible();
@@ -989,6 +1005,7 @@ test.describe('canonical frontend capability behavior', () => {
 
   test('Process Docs search and Admin diagnostics use real synthetic local fixtures and fail safely', async ({ browser }, testInfo) => {
     test.setTimeout(120_000);
+    await useServers(servers.emptyDocs, servers.qualityAdmin);
     const empty = await portalContext(browser, servers.emptyDocs, {
       viewport: { width: 1440, height: 900 },
     });
@@ -1352,6 +1369,7 @@ test.describe('canonical frontend capability behavior', () => {
   });
 
   test('Process Docs Recently changed lists edited docs from publication history', async ({ browser }, testInfo) => {
+    await useServers(servers.operator);
     const context = await portalContext(browser, servers.operator);
     const page = await context.newPage();
     const browserErrors = observeBrowserErrors(page);
@@ -1396,6 +1414,8 @@ test.describe('canonical frontend capability behavior', () => {
   });
 
   test('Users derive controls from the server role and deny spoofed or operator mutations', async ({ browser }, testInfo) => {
+    test.setTimeout(60_000);
+    await useServers(servers.admin, servers.operator);
     const admin = await portalContext(browser, servers.admin);
     const operator = await portalContext(browser, servers.operator);
     const adminPage = await admin.newPage();
@@ -1472,6 +1492,7 @@ test.describe('canonical frontend capability behavior', () => {
   });
 
   test('stale and unknown API routes answer JSON 404s, not the HTML shell', async ({ browser }) => {
+    await useServers(servers.admin);
     const { context } = await portalPage(browser, servers.admin);
     for (const endpoint of [
       '/api/artifacts/stale-capability',
@@ -1492,6 +1513,8 @@ test.describe('canonical frontend capability behavior', () => {
   });
 
   test('Git-authored templates stay read-only while recurring retains admin persistence and role denial', async ({ browser }, testInfo) => {
+    test.setTimeout(60_000);
+    await useServers(servers.admin, servers.operator);
     const admin = await portalContext(browser, servers.admin);
     const operator = await portalContext(browser, servers.operator);
     const page = await admin.newPage();
