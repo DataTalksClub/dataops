@@ -67,6 +67,10 @@ Usage
                                   Remove the Card, keep the issue; --dry-run shows what
                                   would move to the issue and what keeps the Card
   dataops newsletter due-cards [--dry-run]     Run the daily Card creation now
+  dataops newsletter send-gates [--today YYYY-MM-DD]
+                                  Friday check, Sunday 18:00 Berlin gate and
+                                  Monday alarm state: approval, test receipt
+                                  and Relay schedule per issue, burning sends first
   dataops newsletter sync-tasks <issue-id>     Re-apply the issue's bookings to its Card's Tasks:
                                   a slot booked for DataTalks.Club (our own course) gets no
                                   invoice or sponsor-email Tasks (open ones are skipped)
@@ -766,6 +770,23 @@ export async function dueCards(args, io) {
   return result;
 }
 
+export async function sendGates(args, io) {
+  const result = await apiFor(args).get("/api/newsletter-issues/send-gates", {
+    query: args.today ? { today: isoDate(args.today, "today") } : {},
+  });
+  if (args.json) return result;
+  io.print(`Send gates for ${result.today}:`);
+  if (!result.burning.length) io.print("Burning: none. No same-day or overdue send is unsecured.");
+  else {
+    io.print("Burning (same-day or overdue sends, before the bulk queue):");
+    for (const item of result.burning) io.print(`  ${item.publicationDate} ${item.label}: missing ${item.missing.join(", ")}`);
+  }
+  for (const item of result.issues) {
+    io.print(`  ${item.publicationDate} ${item.label}: ${item.state.sent ? "sent" : item.state.ready ? "ready (approved, test received, scheduled)" : `missing ${item.state.missing.join(", ")}`}`);
+  }
+  return result;
+}
+
 async function allPages(api, route) {
   const items = [];
   let cursor = "0";
@@ -986,6 +1007,7 @@ export const commands = {
   "create-card": createCard,
   "remove-card": removeCard,
   "due-cards": dueCards,
+  "send-gates": sendGates,
   "sync-tasks": syncTasks,
   sync,
   "dismiss-alert": dismissAlert,

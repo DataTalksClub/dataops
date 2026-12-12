@@ -72,6 +72,52 @@ from Relay, and no block is ever written to Relay.
    waits (`409 schedule_in_progress`). "Cancel schedule" cancels without an
    edit. The next schedule is a new campaign.
 
+### Send gates (Weekly #305)
+
+Weekly #305 (Monday 30 November 2026) never went out: it sat in `review`
+with the owner-only steps undone and nobody escalated until the send day.
+These gates fail loudly instead of silently hanging:
+
+- **Friday check**: the daily run verifies the next Monday issue is
+  scheduled in Relay. If not, an urgent Task (dated Friday, milestone) goes
+  to Orin plus an email to Orin. `GET
+  /api/newsletter-issues/send-gates` / `dataops newsletter send-gates`
+  shows the same state any time.
+- **Sunday 18:00 Europe/Berlin hard gate**: when the Monday issue is not
+  approved, its test not received, or its campaign not scheduled, Alexey
+  gets ONE dedicated email with the status checklist, the subject and
+  preview, the one-click review link
+  (`/newsletter-issues/<id>/preview`, sign in personally) and the exact
+  approve command — not a line in a task list. The tracking Task goes to
+  Orin. A Sunday-evening EventBridge tick fires it (hourly Sunday 15:00–19:00
+  UTC, triggers once at 18:00 Berlin); Friday and Monday ride the daily
+  06:00 UTC run.
+- **Monday morning alarm**: when today's issue is still not scheduled,
+  Alexey gets the alarm email (Cc Orin) plus the tracking Task.
+- **Stale-date lint**: any event, session, deadline or offer dated on or
+  before the send day blocks approval — including the subject and inbox
+  preview (`422 stale_dates`, shown on the review page before approving).
+  Same-day urgency words (`today`, `tonight`, `this evening`) read as the
+  send day. The issue's own identity label (`#307 · March 16, 2027`) is not
+  an event and is exempt. Scheduling re-checks the lint against the current
+  publication date, in case the send day moved earlier after approval.
+- **Burning first**: the daily DataOps task check lists today's burning
+  items first — a same-day send not scheduled, or an overdue unscheduled
+  send — before the bulk queue. Gate Tasks are dated today and carry the
+  `newsletter-send-gate` tag, and the send-gates endpoint returns the
+  `burning` list up front for the check to read.
+- **Relay failures escalate the same day**: a Relay auth/transport failure
+  on test-send or schedule creates an urgent Task for Orin and emails Orin
+  (Cc Alexey) that day — never parked as HOLD.
+- **Only Alexey's personal login queues**: test-send, test receipt and
+  schedule stay owner-only (signed in personally, never a scoped API token:
+  `403 newsletter_owner_required`), and queueing confirms under his
+  personal Relay login, never an API token. DataOps automation never
+  schedules on its own; it only alerts.
+- **Approve link**: the escalation emails link straight to the issue's
+  review page, so approval is one click after sign-in. A bearer magic link
+  was considered and rejected: it would bypass `newsletter_owner_required`.
+
 ### Sponsor content
 
 A sponsor slot with a sponsor document takes its sponsor block from the doc:
@@ -166,10 +212,10 @@ scoped API token; others get `403 newsletter_owner_required`.
 | DELETE | `/draft/blocks/<id>` | | `{deleted, draft}` |
 | GET | `/draft/revisions[?block=<id>]` | | `{revisions}` (block edits, approvals, withdrawals, test sends, test receipts, schedules, cancels) |
 | POST | `/draft/sponsor-sync` | `{slot, dryRun?}` | stage the slot's sponsor doc now (local only) |
-| POST | `/draft/approve` | `{version, payloadHash, note?}` | owner; 409 `draft_changed`, 422 `draft_incomplete` |
-| POST | `/draft/test-send` | `{requestId}` | owner, approval current; sends to both fixed test destinations only (`emails` outside those two addresses: 400 `test_recipient_not_owner`); `{testSend: {requestId, ...}, draft}`; a replayed `requestId` returns the first result |
+| POST | `/draft/approve` | `{version, payloadHash, note?}` | owner; 409 `draft_changed`, 422 `draft_incomplete` (incl. `stale_dates` when content dates on or before the send day) |
+| POST | `/draft/test-send` | `{requestId}` | owner, approval current; sends to both fixed test destinations only (`emails` outside those two addresses: 400 `test_recipient_not_owner`); `{testSend: {requestId, ...}, draft}`; a replayed `requestId` returns the first result; a Relay failure also escalates to Orin (Cc Alexey) the same day |
 | POST | `/draft/test-receipt` | `{version (approval.draftVersion), payloadHash, testRequestId}` | owner; needs a provider-accepted test of that approval to the owner; `{testReceipt, draft}`; 409 `test_send_required`, `draft_changed`, `approval_required` |
-| POST | `/draft/schedule` | `{scheduledAt (ISO with offset, 15 min to 60 days ahead), payloadHash, version, requestId}` | owner, approval and test receipt current (409 `test_receipt_required`); `{delivery, adopted, replayed, draft}` |
+| POST | `/draft/schedule` | `{scheduledAt (ISO with offset, 15 min to 60 days ahead), payloadHash, version, requestId}` | owner, approval and test receipt current (409 `test_receipt_required`), stale-date lint re-checked (422 `stale_dates`); a Relay failure also escalates to Orin (Cc Alexey) the same day; `{delivery, adopted, replayed, draft}` |
 | POST | `/draft/cancel` | `{}` | owner; `{delivery, draft}`; 409 `relay_campaign_missing` when Relay answers 404 (not proof nothing is pending; the delivery is kept) |
 | GET | `/draft/delivery[?refresh=1]` | | stored delivery; `refresh=1` (owner) reads Relay |
 
@@ -186,6 +232,13 @@ delete, subject PUT) of a scheduled draft unschedules it first (step 9).
 
 `POST /api/newsletter-issues/<issue>/images` (multipart) still hosts an image
 publicly for a block's image field.
+
+`GET /api/newsletter-issues/send-gates[?today=YYYY-MM-DD]` (read-only)
+returns every near-term issue's gate state (`approved`, `testReceived`,
+`scheduled`, `sent`, `ready`, `missing`, `stale`) plus the `burning` list —
+same-day or overdue unsecured sends, oldest first — for the daily DataOps
+task check to list first. `dataops newsletter send-gates [--today D]`
+prints the same.
 
 ### Relay transport contract
 

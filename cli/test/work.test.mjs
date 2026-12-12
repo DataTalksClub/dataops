@@ -1015,6 +1015,32 @@ describe("newsletter cards", () => {
   });
 });
 
+describe("newsletter send gates", () => {
+  const gates = {
+    today: "2026-12-14",
+    issues: [{
+      issueId: "i-9", label: "Weekly #307 (2026-12-14)", publicationDate: "2026-12-14",
+      state: { ready: false, sent: false, missing: ["owner approval", "Relay schedule"] },
+    }],
+    burning: [{
+      issueId: "i-9", label: "Weekly #307 (2026-12-14)", publicationDate: "2026-12-14",
+      missing: ["owner approval", "Relay schedule"],
+    }],
+  };
+
+  test("send-gates lists burning sends before the bulk queue", async () => {
+    const calls = fakePortal({ "GET /api/newsletter-issues/send-gates": gates });
+    const io = captureIo();
+    assert.equal(await run(["newsletter", "send-gates"], io), 0);
+    assert.deepEqual(calls.at(-1).query, {});
+    assert.match(io.text(), /Burning \(same-day or overdue sends, before the bulk queue\):/);
+    assert.ok(io.text().indexOf("Burning") < io.text().indexOf("Weekly #307 (2026-12-14): missing"));
+    assert.match(io.text(), /missing owner approval, Relay schedule/);
+    assert.equal(await run(["newsletter", "send-gates", "--today", "2026-12-14"], captureIo()), 0);
+    assert.deepEqual(calls.at(-1).query, { today: "2026-12-14" });
+  });
+});
+
 describe("newsletter metrics and sponsor report", () => {
   const issue = {
     id: "i-297",
