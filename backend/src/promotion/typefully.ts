@@ -1,6 +1,6 @@
 import { civilToUtc } from '../relativeDates';
 import { readRuntimeSecret } from '../secrets/reader';
-import { composeCopy, platformHashes, platformPosts } from './platformCopy';
+import { composeCopy, platformHashes, platformPosts, postLength } from './platformCopy';
 import { PromotionError, type PromoChannel, type PromoTypefully, type PromoUnit } from './model';
 import { THREAD_LIMITS, TYPEFULLY_CHANNELS, TYPEFULLY_PLATFORMS, isTypefullyPlatform, orderPlatforms, type TypefullyPlatform } from './platforms';
 
@@ -16,10 +16,38 @@ export const unitPlatforms = (unit: Pick<PromoUnit, 'platforms'>): TypefullyPlat
 export const postLimits = (channel: PromoChannel): Partial<Record<string, number>> =>
   ({ ...THREAD_LIMITS, ...(TYPEFULLY_CHANNELS[channel]?.postLimits || {}) });
 
-/** What each platform of the unit posts. Throws a 409 for copy that cannot be split safely. */
+/** The DTC X account (set 182343) posts threads of 280-character posts; X rejects anything longer. */
+export const DTC_X_POST_LIMIT = 280;
+
+/**
+ * What each platform of the unit posts. Throws a 409 for copy that cannot be split safely.
+ *
+ * On the DataTalksClub set (182343) every X post must fit 280 characters (links
+ * count 23, the way t.co wraps them). A post that cannot be cut down — a token
+ * with no whitespace longer than the limit — is refused with `x_post_too_long`
+ * and never sent: every outbound path (Approve sync, promotion sync, push)
+ * builds its payload here, so refusing here means no long X post can go out.
+ * The LinkedIn text is never cut. Alexey's set (188312) has no X limit, so
+ * long X posts stay allowed there.
+ */
 export function unitPosts(unit: PromoUnit): Record<string, string[]> {
   if (!unitPlatforms(unit).length) throw new PromotionError(409, 'no_platforms', `Promo unit ${unit.id} has no platforms to post to`);
-  return platformPosts(unit.body || '', unitPlatforms(unit), postLimits(unit.channel));
+  const posts = platformPosts(unit.body || '', unitPlatforms(unit), postLimits(unit.channel));
+  if (typefullySet(unit.channel) === '182343' && posts.x) {
+    const over = posts.x
+      .map((post, index) => ({ index: index + 1, length: postLength(post, 'x') }))
+      .filter((post) => post.length > DTC_X_POST_LIMIT);
+    if (over.length) {
+      const detail = over.map((post) => `post ${post.index} is ${post.length} characters`).join(', ');
+      throw new PromotionError(
+        409,
+        'x_post_too_long',
+        `Promo unit ${unit.id} cannot be split into X posts of ${DTC_X_POST_LIMIT} characters or fewer (${detail}): ` +
+          'shorten the copy or give X its own shorter sections; nothing was sent to Typefully',
+      );
+    }
+  }
+  return posts;
 }
 
 /** Inbound sync can replace the linked ID without granting write access to the replacement. */
@@ -314,7 +342,9 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
    * the platforms an owner took off this post (`removed`). Platforms neither
    * names are left alone: Typefully updates only the platforms a PATCH names.
    * When nothing changed on any platform, omit `platforms` so Typefully does
-   * not reject an empty `platforms: {}` object with HTTP 422.
+   * not reject an empty `platforms: {}` object with HTTP 422. Posts go in
+   * thread order with the lead post first, text only: link previews and
+   * media attach to the first post of the thread.
    */
   function copyPayload(unit: PromoUnit, removed: string[] = [], skip: string[] = []) {
     const posts = Object.fromEntries(Object.entries(unitPosts(unit)).filter(([platform]) => !skip.includes(platform)));

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { composeCopy, parseCopy, platformHashes, platformPosts, threadPosts } from '../src/promotion/platformCopy';
+import { composeCopy, parseCopy, platformHashes, platformPosts, postLength, threadPosts } from '../src/promotion/platformCopy';
 import { PromotionError, type PromoUnit } from '../src/promotion/model';
-import { draftImport, openTypefully, type TypefullyDraftRecord } from '../src/promotion/typefully';
+import { DTC_X_POST_LIMIT, draftImport, openTypefully, unitPosts, type TypefullyDraftRecord } from '../src/promotion/typefully';
 import { mergeDraft } from '../src/promotion/typefullyReconcile';
 import { ALEXEY_SOCIAL_DEFAULT_PLATFORMS } from '../src/promotion/platforms';
 
@@ -223,4 +223,109 @@ test('Cube X-only five-part thread round-trips through composeCopy and platformP
   assert.deepEqual(platformPosts(merge.body!, ['x']), { x: editedParts });
   assert.match(merge.body!, /^X thread 1\n/);
   assert.match(merge.body!, /\n\nX thread 5\n/);
+});
+
+// ── DTC X 280-character threads from real prod bodies (Hub-Task 0ad1d6b7) ──
+// Bodies below are verbatim from prod (`dataops promotion show`, 2026-12-12):
+// unit 0c9e08ab (Post: Podcast Hrishi Olickel, the 1,286-character body that
+// went out as one X post), and the two scheduled MediaGen units 0c7703db and
+// db851321 Mira hand-fixed in Typefully. They pin the splitter, not the copy.
+const HRISHI_BODY = "LinkedIn\nWhen models touch tabular data, a pipeline can fail silently. Hrishi Olickel, co-founder and CEO of Southbridge AI, joins the DataTalks.Club podcast to talk about Building Reliable Data Pipelines with AI Agents.\n\nWe will talk about putting AI agents to work inside messy operational data pipelines, deterministic code guards around model steps, and testing pipelines against checked edge cases.\n\nJoin us live on Monday, 14 December 2026 at 12:30 CET.\n\nBuilding Reliable Data Pipelines with AI Agents\nhttps://luma.com/856s799e\n\nSend your questions for Hrishi in advance: https://qna.dtcdev.click/r/podcast-data-pipelines-ai-agents\n\nX thread 1\nWhen models touch tabular data, a pipeline can fail silently. Hrishi Olickel, co-founder and CEO of Southbridge AI, joins the DataTalks.Club podcast to talk about Building Reliable Data Pipelines with AI Agents.\n\nX thread 2\nThe conversation covers putting AI agents to work inside messy operational data pipelines, deterministic code guards around model steps, and testing pipelines against checked edge cases.\n\nX thread 3\nLive on Monday, 14 December 2026 at 12:30 CET.\nBuilding Reliable Data Pipelines with AI Agents\nhttps://luma.com/856s799e\n\nAsk your questions in advance: https://qna.dtcdev.click/r/podcast-data-pipelines-ai-agents";
+
+const MEDIAGEN_MON_BODY = "Module 2 of Production AI Agents for Generative Media starts today.\n\nThis week we make it intelligent: give an agent GPU models as tools, let it start and stop the GPUs it needs, and add a reviewer that sends a keyframe back for regeneration before any video is made.\n\nHomework 2 is a Media Agent: a 10-second ad plus an execution trace. It is due on Monday, 14 December 2026.\n\nThe materials are public, so you can follow along with your own GPU access:\nhttps://github.com/DataTalksClub/production-ai-agents-for-media-generation";
+
+const MEDIAGEN_NEXT_BODY = "Module 3 of Production AI Agents for Generative Media starts today.\n\nThis week we make it scale: run the same generation for every record over parallel Jobs, survive an interrupted Spot run without paying twice, and stop the run when it breaks a spending or quality limit.\n\nHomework 3 is the Factory Scale Challenge: all 200 records over 10 Jobs in parallel. It is due on Monday, 21 December 2026.\n\nThe materials are public, so you can follow along with your own GPU access:\nhttps://github.com/DataTalksClub/production-ai-agents-for-media-generation";
+
+
+/** A dtc-social unit carrying `body`, the way the Approve sync sends it. */
+function dtcUnit(body: string, channel: PromoUnit['channel'] = 'dtc-social'): PromoUnit {
+  return {
+    id: 'u1', occasionKey: 'standalone:x', channel, platforms: ['linkedin', 'x'], title: 'Talk', body,
+    plannedDate: '2090-01-01', status: 'approved', origin: { type: 'custom' }, versions: [], version: 1,
+    createdAt: '2090-01-01T00:00:00Z', updatedAt: '2090-01-01T00:00:00Z', createdBy: 'a', updatedBy: 'a',
+  };
+}
+
+test('the Hrishi body posts LinkedIn whole and X as a 3-post thread within 280', () => {
+  assert.equal(HRISHI_BODY.length, 1286);
+  const posts = unitPosts(dtcUnit(HRISHI_BODY));
+  assert.equal(posts.linkedin.length, 1, 'LinkedIn is never cut');
+  assert.equal(posts.linkedin[0].length, 629);
+  assert.ok(!/^(LinkedIn|X thread \d)$/m.test(posts.linkedin[0]), 'no heading lines in the copy');
+  assert.deepEqual(posts.x, [
+    'When models touch tabular data, a pipeline can fail silently. Hrishi Olickel, co-founder and CEO of Southbridge AI, joins the DataTalks.Club podcast to talk about Building Reliable Data Pipelines with AI Agents.',
+    'The conversation covers putting AI agents to work inside messy operational data pipelines, deterministic code guards around model steps, and testing pipelines against checked edge cases.',
+    'Live on Monday, 14 December 2026 at 12:30 CET.\nBuilding Reliable Data Pipelines with AI Agents\nhttps://luma.com/856s799e\n\nAsk your questions in advance: https://qna.dtcdev.click/r/podcast-data-pipelines-ai-agents',
+  ]);
+  for (const post of posts.x) {
+    assert.ok(postLength(post, 'x') <= DTC_X_POST_LIMIT, `X post over the limit: ${post.length} chars`);
+    assert.doesNotMatch(post, /^(LinkedIn|X thread \d)$/m);
+  }
+});
+
+test('the MediaGen bodies post LinkedIn whole and X as 2-post threads within 280', () => {
+  for (const [body, first, second] of [
+    [MEDIAGEN_MON_BODY, 'Module 2', 'Homework 2'],
+    [MEDIAGEN_NEXT_BODY, 'Module 3', 'Homework 3'],
+  ] as const) {
+    const posts = unitPosts(dtcUnit(body));
+    assert.deepEqual(posts.linkedin, [body], 'LinkedIn carries the shared text unsplit');
+    assert.equal(posts.x.length, 2);
+    assert.ok(posts.x[0].startsWith(first) && posts.x[0].endsWith('made.') || posts.x[0].endsWith('limit.'), 'first post breaks at a sentence boundary');
+    assert.ok(posts.x[1].startsWith(second), 'second post starts at a paragraph boundary');
+    for (const post of posts.x) assert.ok(postLength(post, 'x') <= DTC_X_POST_LIMIT);
+    assert.equal(posts.x.join(' ').replace(/\s+/g, ' '), body.replace(/\s+/g, ' '), 'the thread says the whole body');
+  }
+  const mon = unitPosts(dtcUnit(MEDIAGEN_MON_BODY));
+  assert.deepEqual(mon.x, [
+    'Module 2 of Production AI Agents for Generative Media starts today.\n\nThis week we make it intelligent: give an agent GPU models as tools, let it start and stop the GPUs it needs, and add a reviewer that sends a keyframe back for regeneration before any video is made.',
+    'Homework 2 is a Media Agent: a 10-second ad plus an execution trace. It is due on Monday, 14 December 2026.\n\nThe materials are public, so you can follow along with your own GPU access:\nhttps://github.com/DataTalksClub/production-ai-agents-for-media-generation',
+  ]);
+});
+
+test('a long URL stays whole in one X post and counts 23 characters', () => {
+  const url = `https://example.com/${'p'.repeat(220)}`;
+  assert.ok(url.length > 200);
+  const body = `Episode twelve is out now. ${'We dig into reliable pipelines with a guest who runs them in production every day. '.repeat(4)}Watch it here: ${url} Send your questions in advance for the live Q&A session afterwards.`;
+  assert.ok(postLength(body, 'x') > 280, 'the body must thread even with the link counting 23');
+  const posts = unitPosts(dtcUnit(body));
+  assert.ok(posts.x.length > 1, 'long shared text still threads');
+  const holders = posts.x.filter((post) => post.includes(url));
+  assert.equal(holders.length, 1, 'the URL is never split across posts');
+  assert.ok(holders[0].includes(`${url}`));
+  assert.ok(!holders[0].includes(`${url.slice(0, 40)} ${url.slice(40)}`), 'no whitespace was cut into the URL');
+  for (const post of posts.x) assert.ok(postLength(post, 'x') <= DTC_X_POST_LIMIT);
+  assert.ok(postLength(url, 'x') === 23, 'a link counts 23 however long it is');
+});
+
+test("Alexey's set keeps long X posts whole and LinkedIn is never cut anywhere", () => {
+  const long = `Shared lead. ${'word '.repeat(120).trim()}`;
+  assert.ok(long.length > 280);
+  const alexey = unitPosts(dtcUnit(long, 'alexey-social'));
+  assert.deepEqual(alexey.x, [long], "Alexey's set 188312 allows long X posts");
+  const big = `${'Sentence one. '.repeat(60)}${'Sentence two. '.repeat(60)}`;
+  const dtc = unitPosts(dtcUnit(big));
+  assert.deepEqual(dtc.linkedin, [big.trim()], 'LinkedIn carries even a very long text unsplit');
+  assert.ok(dtc.x.length > 1 && dtc.x.every((post) => postLength(post, 'x') <= DTC_X_POST_LIMIT));
+});
+
+test('an X body that cannot be split is refused and never sent to Typefully', async (t) => {
+  const token = 'x'.repeat(300);
+  const body = `LinkedIn\nShort shared text.\n\nX\n${token}`;
+  assert.throws(() => unitPosts(dtcUnit(body)), (error: unknown) =>
+    error instanceof PromotionError && error.status === 409 && error.code === 'x_post_too_long' && /nothing was sent/i.test(error.message));
+  assert.throws(() => unitPosts(dtcUnit(token)), (error: unknown) =>
+    error instanceof PromotionError && error.status === 409 && error.code === 'x_post_too_long');
+
+  process.env.TYPEFULLY_API_KEY = 'mock-key';
+  t.after(() => { delete process.env.TYPEFULLY_API_KEY; });
+  const sent: Array<{ method: string; body: unknown }> = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    sent.push({ method: String(init.method), body: init.body ? JSON.parse(String(init.body)) : null });
+    return new Response(JSON.stringify({ id: 77, status: 'draft', scheduled_date: null }), { status: 200 });
+  });
+  const remote = await openTypefully();
+  await assert.rejects(remote.create(dtcUnit(body), '182343'), (error: unknown) =>
+    error instanceof PromotionError && error.code === 'x_post_too_long');
+  assert.equal(sent.length, 0, 'no request is made for copy that cannot be split');
 });

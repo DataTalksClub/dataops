@@ -55,7 +55,12 @@ const refuse = (message: string) => new PromotionError(409, 'ambiguous_platform_
 const chars = (text: string, linkWeight?: number) =>
   Array.from(linkWeight ? text.replace(/https?:\/\/\S+/g, 'x'.repeat(linkWeight)) : text).length;
 /** Platforms that count a link as a fixed number of characters. */
-const LINK_WEIGHTS: Record<string, number> = { x: 23 };
+export const LINK_WEIGHTS: Record<string, number> = { x: 23 };
+
+/** Characters a post counts on `platform` (X counts every link as 23, the way t.co wraps it). */
+export function postLength(text: string, platform?: string): number {
+  return chars(text, platform ? LINK_WEIGHTS[platform] : undefined);
+}
 
 /** The body as shared text plus each platform's own posts. Throws when it cannot be read one way only. */
 export function parseCopy(body: string): {
@@ -95,7 +100,11 @@ export function parseCopy(body: string): {
   return { shared, own, headings };
 }
 
-/** Split text into posts of at most `limit` characters: at paragraphs, then sentences, then words. */
+/** Split text into posts of at most `limit` characters: at paragraphs, then sentences, then words.
+ * Words are atomic: a token with no whitespace (a URL, a hashtag, a long word)
+ * is never split in the middle, so a link always stays whole in one post. A
+ * token longer than the limit therefore still overflows its post; callers
+ * that must never send an over-long post (DTC X) refuse those afterwards. */
 export function threadPosts(text: string, limit: number, linkWeight?: number): string[] {
   const count = (value: string) => chars(value, linkWeight);
   const trimmed = text.trim();
