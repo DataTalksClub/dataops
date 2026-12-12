@@ -129,6 +129,22 @@ describe("finance overview", () => {
     assert.match(markup, /data-fin-estimate>[\s\S]*Planning for 2026 <span class="fin-badge">rough estimate/);
     assert.equal(isFinishedYear(YEAR, TODAY), false);
   });
+
+  test("omits the removed Data gaps block and calculation-method accordion even when the API reports gaps and rules", () => {
+    const withDiagnostics = {
+      ...YEAR,
+      gaps: [{ kind: "pending-invoices", message: "Incoming invoice drafts not yet verified", count: 2, ids: ["p1"] }],
+      rules: ["Confirmed ledger rows count."],
+      duplicates: [{ keptId: "a", droppedId: "b", reason: "sheet row repeats a system row" }],
+      rateErrors: ["ECB lookup failed for USD on 2026-10-23"],
+    };
+    const markup = overviewMarkup(withDiagnostics, e, TODAY);
+    assert.doesNotMatch(markup, /Data gaps/);
+    assert.doesNotMatch(markup, /How these numbers are made/);
+    assert.doesNotMatch(markup, /fin-rules/);
+    assert.doesNotMatch(markup, /Incoming invoice drafts not yet verified/);
+    assert.doesNotMatch(markup, /Confirmed ledger rows count/);
+  });
 });
 
 describe("finished years show actuals only", () => {
