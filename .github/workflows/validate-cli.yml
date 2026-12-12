@@ -60,3 +60,38 @@ jobs:
 
       - name: Run the CLI against a local backend
         run: make test-cli-e2e
+
+  # The promotion detector launch is platform-specific: Node cannot spawn the
+  # extensionless Bash wrapper on Windows, so this runs the real process there.
+  cli-windows:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: CLI promotion score on Windows
+    runs-on: windows-2025
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Check out the shared auth repository
+        uses: actions/checkout@v6
+        with:
+          repository: DataTalksClub/auth
+          path: .shared-auth
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: ".node-version"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install Node workspace dependencies
+        run: npm ci
+
+      - name: Run the promotion CLI tests natively
+        working-directory: cli
+        run: node --test test/promotion.test.mjs
+        env:
+          DTC_AUTH_HOME: ${{ github.workspace }}/.shared-auth

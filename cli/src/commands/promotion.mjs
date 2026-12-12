@@ -1653,15 +1653,30 @@ export function formatFlaggedPhrases(hardTells, softTells) {
   return phrases;
 }
 
-export function resolveSlopDetectBin(explicit) {
-  if (explicit) return explicit;
-  if (process.env.SLOP_DETECT_BIN) return process.env.SLOP_DETECT_BIN;
-  const local = path.join(homedir(), ".local", "bin", "slop-detect");
-  if (existsSync(local)) return local;
-  return "slop-detect";
+/**
+ * How to launch slop-detect: `{ command, args, env }` for spawnSync.
+ * Precedence: --slop-detect, SLOP_DETECT_BIN, then the installed detector.
+ * The installed detector is the venv python plus slop_detect.py on Windows
+ * (the extensionless Bash wrapper in ~/.local/bin cannot be spawned there)
+ * and that wrapper on every other platform.
+ */
+export function resolveSlopDetectLauncher(explicit, { platform = process.platform, home = homedir(), env = process.env, exists = existsSync } = {}) {
+  if (explicit) return { command: explicit, args: [], env: {} };
+  if (env.SLOP_DETECT_BIN) return { command: env.SLOP_DETECT_BIN, args: [], env: {} };
+  if (platform === "win32") {
+    const root = path.win32.join(home, ".local", "share", "slop-detect");
+    const python = path.win32.join(root, "venv", "Scripts", "python.exe");
+    const script = path.win32.join(root, "slop_detect.py");
+    if (exists(python) && exists(script)) {
+      return { command: python, args: [script], env: { SLOP_DETECT_MODEL_DIR: path.win32.join(root, "model") } };
+    }
+  }
+  const local = path.join(home, ".local", "bin", "slop-detect");
+  if (exists(local)) return { command: local, args: [], env: {} };
+  return { command: "slop-detect", args: [], env: {} };
 }
 
-function runSlopDetect(items, { bin, threshold }) {
+function runSlopDetect(items, { launcher, threshold }) {
   const dir = mkdtempSync(path.join(tmpdir(), "dataops-slop-"));
   try {
     const files = items.map((item, index) => {
@@ -1669,13 +1684,17 @@ function runSlopDetect(items, { bin, threshold }) {
       writeFileSync(file, item.text, "utf8");
       return file;
     });
-    const cliArgs = ["--json"];
+    const cliArgs = [...launcher.args, "--json"];
     if (threshold !== undefined) cliArgs.push("--threshold", String(threshold));
     cliArgs.push(...files);
-    const proc = spawnSync(bin, cliArgs, { encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
+    const proc = spawnSync(launcher.command, cliArgs, {
+      encoding: "utf8",
+      maxBuffer: 10 * 1024 * 1024,
+      env: { ...process.env, ...launcher.env },
+    });
     if (proc.error) {
       if (proc.error.code === "ENOENT") {
-        throw new UsageError(`slop-detect binary not found at "${bin}". Install bots-management tools/slop-detect or pass --slop-detect PATH.`);
+        throw new UsageError(`slop-detect binary not found at "${launcher.command}". Install bots-management tools/slop-detect or pass --slop-detect PATH.`);
       }
       throw new UsageError(`Failed to run slop-detect: ${proc.error.message}`);
     }
@@ -1714,7 +1733,7 @@ export async function score(args, io) {
   }
   const dryRun = args.dryRun === true;
   const staleOnly = args.staleOnly === true;
-  const bin = resolveSlopDetectBin(optionalString(args, "slopDetect"));
+  const launcher = resolveSlopDetectLauncher(optionalString(args, "slopDetect"));
   const api = apiFor(args);
 
   let targets;
@@ -1742,7 +1761,7 @@ export async function score(args, io) {
   }
 
   if (toScore.length) {
-    const rawScores = runSlopDetect(toScore, { bin, threshold });
+    const rawScores = runSlopDetect(toScore, { launcher, threshold });
     for (let i = 0; i < toScore.length; i += 1) {
       const { unit } = toScore[i];
       const raw = rawScores[i];

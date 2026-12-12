@@ -305,6 +305,90 @@ test("promotion score runs slop-detect for one unit or --pending and skips non-E
   }
 });
 
+test("slop-detect launcher: explicit and env overrides win, Windows uses the venv python, others the wrapper", () => {
+  const home = "C:\\Users\\Jane Doe";
+  const root = "C:\\Users\\Jane Doe\\.local\\share\\slop-detect";
+  const python = `${root}\\venv\\Scripts\\python.exe`;
+  const script = `${root}\\slop_detect.py`;
+  const installed = (...files) => (file) => files.includes(file);
+
+  const win = promotion.resolveSlopDetectLauncher(undefined, { platform: "win32", home, env: {}, exists: installed(python, script) });
+  assert.deepEqual(win, { command: python, args: [script], env: { SLOP_DETECT_MODEL_DIR: `${root}\\model` } });
+
+  assert.deepEqual(
+    promotion.resolveSlopDetectLauncher("D:\\mine\\sd.exe", { platform: "win32", home, env: { SLOP_DETECT_BIN: "x" }, exists: installed(python, script) }),
+    { command: "D:\\mine\\sd.exe", args: [], env: {} },
+  );
+  assert.deepEqual(
+    promotion.resolveSlopDetectLauncher(undefined, { platform: "win32", home, env: { SLOP_DETECT_BIN: "E:\\env\\sd.exe" }, exists: installed(python, script) }),
+    { command: "E:\\env\\sd.exe", args: [], env: {} },
+  );
+
+  const linuxWrapper = "/home/jane/.local/bin/slop-detect";
+  assert.deepEqual(
+    promotion.resolveSlopDetectLauncher(undefined, { platform: "linux", home: "/home/jane", env: {}, exists: installed(linuxWrapper) }),
+    { command: linuxWrapper, args: [], env: {} },
+  );
+  assert.deepEqual(
+    promotion.resolveSlopDetectLauncher(undefined, { platform: "linux", home: "/home/jane", env: {}, exists: installed() }),
+    { command: "slop-detect", args: [], env: {} },
+  );
+  // A Windows machine without the venv falls through to the wrapper lookup rather than failing.
+  assert.equal(
+    promotion.resolveSlopDetectLauncher(undefined, { platform: "win32", home, env: {}, exists: installed() }).command,
+    "slop-detect",
+  );
+});
+
+test("promotion score --dry-run launches the installed detector in a home with spaces (real process)", async () => {
+  const { copyFileSync, mkdirSync: mk } = await import("node:fs");
+  const base = mkdtempSync(path.join(tmpdir(), "dataops slop home-"));
+  const home = path.join(base, "Jane Doe");
+  const isWin = process.platform === "win32";
+  const root = path.join(home, ".local", "share", "slop-detect");
+  const scriptBody = [
+    "const fs = require('node:fs');",
+    "const files = process.argv.slice(2).filter((a) => a.endsWith('.txt'));",
+    "if (!process.env.SLOP_DETECT_MODEL_DIR || !fs.existsSync(process.env.SLOP_DETECT_MODEL_DIR)) { console.error('model dir missing'); process.exit(2); }",
+    "const out = files.map((f) => ({ name: f, score: 0.08, mean_score: 0.08, chunks: 1, band: 'human', threshold: 0.18, hard_tells: {}, soft_tells: {}, pass: true, reasons: [] }));",
+    "process.stdout.write(JSON.stringify(out.length === 1 ? out[0] : out));",
+  ].join("\n");
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, SLOP_DETECT_BIN: process.env.SLOP_DETECT_BIN };
+  try {
+    mk(path.join(root, "model"), { recursive: true });
+    if (isWin) {
+      // The Windows layout: venv/Scripts/python.exe running slop_detect.py. A node.exe copy stands in for
+      // the interpreter so the test needs no Python, yet the spawn is a real native process launch.
+      mk(path.join(root, "venv", "Scripts"), { recursive: true });
+      copyFileSync(process.execPath, path.join(root, "venv", "Scripts", "python.exe"));
+      writeFileSync(path.join(root, "slop_detect.py"), scriptBody);
+    } else {
+      // Linux keeps the Bash wrapper in ~/.local/bin.
+      mk(path.join(home, ".local", "bin"), { recursive: true });
+      const impl = path.join(root, "slop_detect.js");
+      writeFileSync(impl, scriptBody);
+      const wrapper = path.join(home, ".local", "bin", "slop-detect");
+      writeFileSync(wrapper, `#!/usr/bin/env bash\nexport SLOP_DETECT_MODEL_DIR="${path.join(root, "model")}"\nexec "${process.execPath}" "${impl}" "$@"\n`, { mode: 0o755 });
+    }
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    delete process.env.SLOP_DETECT_BIN;
+
+    const okUnit = unit({ id: "u-ok", title: "Simple post", body: "Join us live on Thursday at 17:00 CET.", version: 1 });
+    const calls = fakePortal({ "GET /api/promotion/units/u-ok": { unit: okUnit } });
+    const result = await promotion.score({ _: ["u-ok"], dryRun: true, json: true }, io);
+    assert.equal(result.slopScore.score, 0.08);
+    assert.equal(result.slopScore.pass, true);
+    assert.equal(calls.length, 1, "dry run only reads; nothing is written");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("promotion update --date/--time, retro-link, and updated help text", async () => {
   assert.doesNotMatch(promotion.help, /DataOps never calls Typefully/);
   assert.match(promotion.help, /retro-link/);
