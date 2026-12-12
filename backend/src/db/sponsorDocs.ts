@@ -16,6 +16,7 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 
 import { TABLE_ARTIFACTS, TABLE_SESSIONS } from './tableNames';
+import { transactWrite } from './transactWrite';
 import {
   defaultContentForTemplate,
   getSponsorDocTemplate,
@@ -84,6 +85,19 @@ export interface SponsorDocRevision {
   after: SponsorDocRevisionSnapshot;
 }
 
+export class SponsorDocVersionConflict extends Error {}
+
+type StoredSponsorDocRevision = Omit<SponsorDocRevision, 'before' | 'after'> & {
+  PK: string;
+  SK: string;
+  before?: SponsorDocRevisionSnapshot;
+  after?: SponsorDocRevisionSnapshot;
+};
+
+// Stay below the 400 KiB item limit, leaving room for DynamoDB's map overhead.
+const MAX_INLINE_REVISION_BYTES = 380 * 1024;
+const REVISION_SNAPSHOT_SIDES = ['before', 'after'] as const;
+
 interface StoredSponsorDoc extends SponsorDoc {
   PK: string;
   SK: string;
@@ -107,6 +121,13 @@ export function sponsorDocRevisionKey(docId: string, revision: number): { PK: st
   return {
     PK: sponsorDocRevisionPk(docId),
     SK: `REV#${String(revision).padStart(8, '0')}`,
+  };
+}
+
+function revisionSnapshotKey(docId: string, revision: number, side: 'before' | 'after') {
+  return {
+    PK: `SPONSOR_DOC_REV_SNAPSHOT#${docId}`,
+    SK: `${sponsorDocRevisionKey(docId, revision).SK}#${side}`,
   };
 }
 
@@ -143,10 +164,24 @@ export function computeSponsorDocChangedFields(
   return changed;
 }
 
-function cleanSponsorDocRevision(item: Record<string, unknown> | undefined): SponsorDocRevision | null {
-  if (!item) return null;
-  const { PK: _pk, SK: _sk, ...rest } = item;
-  return rest as unknown as SponsorDocRevision;
+async function hydrateSponsorDocRevision(
+  client: DynamoDBDocumentClient,
+  item: StoredSponsorDocRevision,
+): Promise<SponsorDocRevision> {
+  const { PK: _pk, SK: _sk, before, after, ...revision } = item;
+  if (before && after) return { ...revision, before, after };
+
+  const snapshots = await Promise.all(REVISION_SNAPSHOT_SIDES.map(async (side) => {
+    const result = await client.send(new GetCommand({
+      TableName: TABLE_ARTIFACTS,
+      Key: revisionSnapshotKey(item.docId, item.revision, side),
+      ConsistentRead: true,
+    }));
+    const snapshot = result.Item?.snapshot as SponsorDocRevisionSnapshot | undefined;
+    if (!snapshot) throw new Error(`Missing ${side} snapshot for sponsor doc revision ${item.revision}`);
+    return snapshot;
+  }));
+  return { ...revision, before: snapshots[0], after: snapshots[1] };
 }
 
 export function normalizeSponsorDocCode(raw: string): string {
@@ -465,9 +500,9 @@ export async function updateSponsorDoc(
     ...stripDerivedDocumentFields(toSummary(updated)),
   };
 
-  const latestRevision = await getLatestSponsorDocRevision(client, id);
+  const latestRevision = await getLatestStoredSponsorDocRevision(client, id);
   const nextRevision = (latestRevision?.revision || 0) + 1;
-  const revisionItem = {
+  const { before, after, ...revisionItem } = {
     ...sponsorDocRevisionKey(id, nextRevision),
     docId: id,
     revision: nextRevision,
@@ -481,15 +516,39 @@ export async function updateSponsorDoc(
     after: snapshotForRevision(updated),
   } satisfies SponsorDocRevision & { PK: string; SK: string };
 
-  await client.send(new PutCommand({ TableName: TABLE_ARTIFACTS, Item: primaryItem }));
-  await client.send(new PutCommand({ TableName: TABLE_ARTIFACTS, Item: indexItem }));
-  await client.send(
-    new PutCommand({
-      TableName: TABLE_ARTIFACTS,
-      Item: revisionItem,
-      ConditionExpression: 'attribute_not_exists(PK)',
-    }),
-  );
+  const snapshots = { before, after };
+  const inlineRevision = Buffer.byteLength(JSON.stringify({ ...revisionItem, ...snapshots })) <= MAX_INLINE_REVISION_BYTES;
+  try {
+    await transactWrite(client, [
+      { Put: {
+        TableName: TABLE_ARTIFACTS,
+        Item: primaryItem,
+        ConditionExpression: 'attribute_exists(PK) AND (#version = :version OR attribute_not_exists(#version))',
+        ExpressionAttributeNames: { '#version': 'version' },
+        ExpressionAttributeValues: { ':version': doc.version || 1 },
+      } },
+      { Put: { TableName: TABLE_ARTIFACTS, Item: indexItem } },
+      { Put: {
+        TableName: TABLE_ARTIFACTS,
+        Item: inlineRevision ? { ...revisionItem, ...snapshots } : revisionItem,
+        ConditionExpression: 'attribute_not_exists(PK)',
+      } },
+      ...(inlineRevision ? [] : REVISION_SNAPSHOT_SIDES).map((side) => ({
+        Put: {
+          TableName: TABLE_ARTIFACTS,
+          Item: { ...revisionSnapshotKey(id, nextRevision, side), snapshot: snapshots[side] },
+          ConditionExpression: 'attribute_not_exists(PK)',
+        },
+      })),
+    ]);
+  } catch (error) {
+    const cancellation = error as { name?: string; CancellationReasons?: Array<{ Code?: string }> };
+    if (cancellation.name === 'TransactionCanceledException'
+      && cancellation.CancellationReasons?.some(({ Code }) => Code === 'ConditionalCheckFailed')) {
+      throw new SponsorDocVersionConflict('The document changed while saving. Reload and retry.');
+    }
+    throw error;
+  }
 
   return updated;
 }
@@ -553,10 +612,10 @@ export async function rotateSponsorDocAccessCode(
   return { doc: updated, accessCode: generated.code };
 }
 
-export async function getLatestSponsorDocRevision(
+async function getLatestStoredSponsorDocRevision(
   client: DynamoDBDocumentClient,
   docId: string,
-): Promise<SponsorDocRevision | null> {
+): Promise<StoredSponsorDocRevision | undefined> {
   const res = await client.send(
     new QueryCommand({
       TableName: TABLE_ARTIFACTS,
@@ -567,7 +626,12 @@ export async function getLatestSponsorDocRevision(
       ConsistentRead: true,
     }),
   );
-  return cleanSponsorDocRevision((res.Items || [])[0] as Record<string, unknown> | undefined);
+  return res.Items?.[0] as StoredSponsorDocRevision | undefined;
+}
+
+export async function getLatestSponsorDocRevision(client: DynamoDBDocumentClient, docId: string): Promise<SponsorDocRevision | null> {
+  const latest = await getLatestStoredSponsorDocRevision(client, docId);
+  return latest ? hydrateSponsorDocRevision(client, latest) : null;
 }
 
 export async function getSponsorDocRevision(
@@ -582,14 +646,14 @@ export async function getSponsorDocRevision(
       ConsistentRead: true,
     }),
   );
-  return cleanSponsorDocRevision(res.Item as Record<string, unknown> | undefined);
+  return res.Item ? hydrateSponsorDocRevision(client, res.Item as StoredSponsorDocRevision) : null;
 }
 
-export async function listSponsorDocRevisions(
+async function listStoredSponsorDocRevisions(
   client: DynamoDBDocumentClient,
   docId: string,
-): Promise<SponsorDocRevision[]> {
-  const revisions: SponsorDocRevision[] = [];
+): Promise<StoredSponsorDocRevision[]> {
+  const revisions: StoredSponsorDocRevision[] = [];
   let exclusiveStartKey: Record<string, unknown> | undefined;
   do {
     const page = await client.send(
@@ -602,13 +666,15 @@ export async function listSponsorDocRevisions(
         ExclusiveStartKey: exclusiveStartKey,
       }),
     );
-    for (const item of page.Items || []) {
-      const cleaned = cleanSponsorDocRevision(item as Record<string, unknown>);
-      if (cleaned) revisions.push(cleaned);
-    }
+    revisions.push(...(page.Items || []) as StoredSponsorDocRevision[]);
     exclusiveStartKey = page.LastEvaluatedKey as Record<string, unknown> | undefined;
   } while (exclusiveStartKey);
   return revisions;
+}
+
+export async function listSponsorDocRevisions(client: DynamoDBDocumentClient, docId: string): Promise<SponsorDocRevision[]> {
+  const rows = await listStoredSponsorDocRevisions(client, docId);
+  return Promise.all(rows.map((row) => hydrateSponsorDocRevision(client, row)));
 }
 
 export async function deleteSponsorDoc(
@@ -622,8 +688,13 @@ export async function deleteSponsorDoc(
   await client.send(
     new DeleteCommand({ TableName: TABLE_ARTIFACTS, Key: cardSponsorDocIndexKey(doc.cardId, id) }),
   );
-  const revisions = await listSponsorDocRevisions(client, id);
+  const revisions = await listStoredSponsorDocRevisions(client, id);
   for (const rev of revisions) {
+    if (!rev.before || !rev.after) {
+      for (const side of REVISION_SNAPSHOT_SIDES) {
+        await client.send(new DeleteCommand({ TableName: TABLE_ARTIFACTS, Key: revisionSnapshotKey(id, rev.revision, side) }));
+      }
+    }
     await client.send(
       new DeleteCommand({ TableName: TABLE_ARTIFACTS, Key: sponsorDocRevisionKey(id, rev.revision) }),
     );

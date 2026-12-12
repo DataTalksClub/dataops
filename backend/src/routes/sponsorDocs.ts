@@ -39,6 +39,7 @@ import {
   recordSponsorDocFailedAttempt,
   rotateSponsorDocAccessCode,
   setSponsorDocEmailDelivery,
+  SponsorDocVersionConflict,
   updateSponsorDoc,
   verifySponsorDocCodeConstantTime,
   type SponsorDoc,
@@ -1638,6 +1639,9 @@ export async function handleSponsorDocRoutes(
     }
     if (err instanceof SponsorDocValidationError) {
       return json(422, { error: err.message, code: 'invalid_content', fields: err.fields });
+    }
+    if (err instanceof SponsorDocVersionConflict) {
+      return json(409, { error: err.message, code: 'sponsor_doc_version_conflict' });
     }
     if (err instanceof SponsorEmailTaskOwnerError) {
       return json(err.statusCode, { error: err.message, code: 'invalid_email_task' });

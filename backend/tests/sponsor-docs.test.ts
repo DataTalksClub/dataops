@@ -1556,4 +1556,56 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
     assert.strictEqual(missingDoc.statusCode, 404);
   });
 
+  it('saves submitted podcast guest details and preserves oversized revision snapshots', async () => {
+    const card = await createCard(client, { ...templateLink(), title: '[Podcast] Synthetic guest' });
+    const created = await staffReq('POST', '/api/sponsor-docs', {
+      cardId: card.id, template: 'podcast', autoSendEmail: false,
+      content: { guestName: 'Jordan Example' },
+    });
+    assert.equal(created.statusCode, 201);
+    const { doc } = JSON.parse(created.body);
+    const key = sponsorDocKey(doc.id);
+    const { Item } = await client.send(new GetCommand({ TableName: TABLE_ARTIFACTS, Key: key }));
+    assert.ok(Item);
+    // Historical records can still hold an inline portrait. One fits in a row while two do not.
+    const photoUrl = `data:image/jpeg;base64,${'ABCD'.repeat(60_000)}`;
+    await client.send(new PutCommand({ TableName: TABLE_ARTIFACTS, Item: {
+      ...Item, status: 'submitted', content: { ...Item.content, photoUrl },
+    } }));
+    const path = `/api/sponsor-docs/${doc.id}`;
+    const body = { content: { guestRole: 'Research engineer', guestCompany: 'Example Lab' } };
+
+    const saved = await staffReq('PUT', path, body);
+    assert.equal(saved.statusCode, 200);
+    assert.equal(JSON.parse(saved.body).doc.content.guestRole, 'Research engineer');
+
+    const history = await staffReq('GET', `${path}/history`);
+    assert.equal(history.statusCode, 200);
+    assert.deepEqual(JSON.parse(history.body).revisions[0].changedFields, ['guestRole', 'guestCompany']);
+    for (const target of ['latest', '1']) {
+      const diff = await staffReq('GET', `${path}/history/${target}`);
+      assert.equal(diff.statusCode, 200);
+      const { revision } = JSON.parse(diff.body);
+      assert.ok(revision.before.content.photoUrl === photoUrl);
+      assert.ok(revision.after.content.photoUrl === photoUrl);
+      assert.equal(revision.after.content.guestCompany, 'Example Lab');
+    }
+
+    process.env.LOCAL_TRANSACTION_TEST_FAIL_AFTER = '3';
+    try {
+      const failed = await staffReq('PUT', path, { content: { guestRole: 'Another role' } });
+      assert.equal(failed.statusCode, 500);
+    } finally {
+      delete process.env.LOCAL_TRANSACTION_TEST_FAIL_AFTER;
+    }
+    const readback = await getSponsorDoc(client, doc.id);
+    assert.equal(readback?.content.guestRole, 'Research engineer');
+    assert.equal(readback?.version, JSON.parse(saved.body).doc.version);
+    const retried = await staffReq('PUT', path, { content: { guestRole: 'Another role' } });
+    assert.equal(retried.statusCode, 200);
+    const afterRetry = await staffReq('GET', `${path}/history`);
+    assert.equal(afterRetry.statusCode, 200);
+    assert.deepEqual(JSON.parse(afterRetry.body).revisions.map((revision: { revision: number }) => revision.revision), [2, 1]);
+  });
+
 });
