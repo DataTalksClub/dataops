@@ -98,7 +98,7 @@ test('podcast list opens an episode in place, deep-links it, and creates its car
   const rows = page.locator('.podcast-list .dk-split__item');
   await expect(rows).toHaveCount(3);
   await expect(rows.first()).toContainText('S25E4');
-  await expect(rows.first()).toContainText('Ada Example — Shipping models on a budget');
+  await expect(rows.first()).toContainText('Ada Example: Shipping models on a budget');
   await expect(rows.nth(1)).toContainText('S25E3');
 
   // The list is the Pipeline lane: published episodes live on the seasons overview.
@@ -333,7 +333,7 @@ test('seasons overview shows each season as status cells and gaps, and Pipeline 
   await cell.hover();
   const peek = page.locator('.podcast-peek-card');
   await expect(peek).toBeVisible();
-  await expect(peek).toContainText('Eve Fixture — From notebook to service');
+  await expect(peek).toContainText('Eve Fixture: From notebook to service');
   await expect(peek.locator('.podcast-peek__link')).toHaveText(['YouTube', 'Spotify', 'Apple Podcasts', 'Website']);
   await shoot(page, 'seasons-hover');
   await page.mouse.move(0, 0);
@@ -355,7 +355,7 @@ test('seasons overview shows each season as status cells and gaps, and Pipeline 
   await s24.locator(`[data-episode-id="${episodes.older.id}"]`).focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  await expect(page.locator('.podcast-peek-card')).toContainText('Fay Dummy — Hiring your first data engineer');
+  await expect(page.locator('.podcast-peek-card')).toContainText('Fay Dummy: Hiring your first data engineer');
 
   // The Pipeline is one URL away and keeps the open episode.
   await page.locator('.podcast-views [data-podcast-view="pipeline"]').click();
