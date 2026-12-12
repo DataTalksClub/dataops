@@ -80,6 +80,10 @@ export function unitStatus(unit) {
   if (bucket === "blocked") label = blockedLabel(unit);
   if (bucket === "mira") label = unit.status === "changes-requested" ? "With Mira" : "No text yet";
   const status = { bucket, label, tone: BUCKET_TONE[bucket], dot: BUCKET_DOT[bucket] };
+  // Approved, but the scheduling queue leaves it out (`queueHold`, set by the plan): say why.
+  if (bucket === "approved" && unit.queueHold) {
+    Object.assign(status, { label: "Unverified approval", tone: "warning", dot: "warning", title: unit.queueHold });
+  }
   // The lifecycle (bucket, stored status) is kept; the badge says how much went out.
   const delivery = platformDelivery(unit);
   if (delivery && (bucket === "published" || bucket === "scheduled" || unit.status === "draft" || unit.status === "approved")) {

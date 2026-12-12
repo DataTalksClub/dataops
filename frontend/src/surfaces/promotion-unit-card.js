@@ -146,6 +146,7 @@ function stateText(unit) {
   if (unit.status === "changes-requested") return ["neutral", "With Mira. She rewrites it on her next run."];
   if (unit.status === "draft" && !hasUnitCopy(unit)) return ["neutral", "Mira hasn't written this yet."];
   if (unit.blockedBy) return ["danger", `Blocked: ${unit.blockedBy}`];
+  if (unit.status === "approved" && unit.queueHold) return ["warning", `Not in the scheduling queue: ${unit.queueHold}.`];
   if (unit.status === "approved") return ["info", "Approved, waiting to be scheduled."];
   if (unit.status === "scheduled") return ["success", "Scheduled. Changing it withdraws the approval."];
   if (unit.status === "published") return ["neutral", "Published."];

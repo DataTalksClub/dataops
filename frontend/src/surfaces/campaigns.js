@@ -87,6 +87,7 @@ export function createCampaignsSurface(context) {
   const badge = (status) => {
     const node = h("span", `dk-badge${status.tone ? ` dk-badge--${status.tone}` : ""}`, status.label);
     if (status.lifecycle) node.title = [`${status.lifecycle} · partly delivered`, status.blocker].filter(Boolean).join(" — ");
+    else if (status.title) node.title = status.title;
     return node;
   };
   const marks = (channel) => {

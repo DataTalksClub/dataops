@@ -73,6 +73,11 @@ test("unit status names what a post waits on", () => {
   assert.equal(unitStatus({ status: "draft", body: "x" }).label, "Needs review");
   assert.equal(unitStatus({ status: "draft", body: "" }).label, "No text yet");
   assert.equal(unitStatus({ status: "changes-requested", body: "x" }).label, "With Mira");
+  assert.equal(unitStatus({ status: "approved", body: "x" }).label, "Approved");
+  assert.deepEqual(
+    unitStatus({ status: "approved", body: "x", queueHold: "Missing approval evidence; require explicit review" }),
+    { bucket: "approved", label: "Unverified approval", tone: "warning", dot: "warning", title: "Missing approval evidence; require explicit review" },
+  );
   assert.equal(unitStatus({ status: "draft", body: "x", changeRequest: { revisedAt: "t" } }).label, "Revised");
   assert.equal(unitStatus({ status: "draft", body: "x", blockedBy: "Orin" }).label, "Waiting on Orin");
   assert.equal(unitStatus({ status: "approved", body: "x", blockedBy: "Orin" }).label, "Approved");

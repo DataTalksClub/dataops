@@ -210,7 +210,11 @@ export function deliveryLine(unit) {
     .join(" · ");
 }
 
-/** The dot and word a row not waiting on Alexey shows: { tone, word, title? }. */
+/**
+ * The dot and word a row not waiting on Alexey shows: { tone, word, title? }.
+ * An approved post the scheduling queue leaves out (`queueHold`, set by the
+ * plan) says so instead of "Approved".
+ */
 export function unitStatus(unit) {
   // Gone out to some platforms and not others: say how many; the lifecycle stays as stored.
   const delivery = platformDelivery(unit);
@@ -227,7 +231,9 @@ export function unitStatus(unit) {
   }
   if (!hasUnitCopy(unit)) return { tone: "neutral", word: "Mira drafting" };
   if (unit.status === "scheduled") return { tone: "success", word: "Scheduled" };
-  if (unit.status === "approved") return { tone: "info", word: "Approved" };
+  if (unit.status === "approved") {
+    return unit.queueHold ? { tone: "warning", word: "Unverified approval", title: unit.queueHold } : { tone: "info", word: "Approved" };
+  }
   return { tone: "neutral", word: unit.status };
 }
 

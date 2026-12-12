@@ -572,6 +572,10 @@ test("Needs you puts today's and late posts first, in the most urgent group", ()
 test("a row not waiting on Alexey says where it stands", () => {
   assert.deepEqual(unitStatus(unit("a", { status: "scheduled" })), { tone: "success", word: "Scheduled" });
   assert.deepEqual(unitStatus(unit("a", { status: "approved" })), { tone: "info", word: "Approved" });
+  assert.deepEqual(
+    unitStatus(unit("a", { status: "approved", queueHold: "No copy to schedule" })),
+    { tone: "warning", word: "Unverified approval", title: "No copy to schedule" },
+  );
   assert.deepEqual(unitStatus(unit("a", { status: "changes-requested" })), { tone: "info", word: "With Mira" });
   assert.equal(unitStatus(unit("a", { blockedBy: "Orin: Luma link" })).word, "Waiting on Orin");
   assert.equal(unitStatus(unit("a", { blockedBy: "no text yet. Orin" })).word, "Waiting on Orin");
