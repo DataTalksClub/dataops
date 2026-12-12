@@ -11,7 +11,10 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /srv
 
 COPY requirements.txt /srv/requirements.txt
-RUN pip install --no-cache-dir -r /srv/requirements.txt
+# curl is the container healthcheck probe (Coolify runs curl against /healthz).
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+  && rm -rf /var/lib/apt/lists/* \
+  && pip install --no-cache-dir -r /srv/requirements.txt
 
 COPY download_model.py /srv/download_model.py
 RUN python /srv/download_model.py /srv/model
