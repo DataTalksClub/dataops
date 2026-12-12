@@ -343,6 +343,14 @@ def test_backend_schedules_are_explicit_identity_stable_resources_with_exact_beh
             "expression": "rate(10 minutes)", "state": "ENABLED", "target_id": f"{name}LambdaTarget",
             "input": '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"' + action + '"}}',
         }
+    schedules["BackendFunctionNewsletterSendGates"] = {
+        "target": "BackendTargetFunctionName",
+        "description": "Fire the newsletter Sunday send gate hourly through the Sunday evening so it triggers once at 18:00 Europe/Berlin; the Friday check and Monday alarm ride the daily cron.",
+        "expression": "cron(0 15-19 ? * SUN *)",
+        "state": "ENABLED",
+        "target_id": "BackendFunctionNewsletterSendGatesLambdaTarget",
+        "input": '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"newsletter-send-gates"}}',
+    }
     schedules["BackendFunctionSitePublishResume"] = {
         "target": "BackendTargetFunctionName",
         "description": "Backstop for the Cards-stream website sync; resumes pending datatalks.club listings first, then the least recently checked.",
