@@ -1090,7 +1090,6 @@ test.describe('canonical frontend capability behavior', () => {
     // Start on Process Docs so navigating there cannot cancel Tasks page resources.
     const context = await portalContext(browser, servers.qualityAdmin);
     const page = await context.newPage();
-    const browserErrors = observeBrowserErrors(page);
     const docs = await context.request.get('/docs');
     expect(docs.status()).toBe(200);
     expect((await json(docs)).documents.some((item) => item.path === 'content/synthetic/capability.md')).toBe(true);
@@ -1103,6 +1102,9 @@ test.describe('canonical frontend capability behavior', () => {
     await page.goto('/processes');
     await expect(page.getByRole('heading', { name: 'Process Docs', exact: true }).first()).toBeVisible();
     await expect(page.locator('.ops-surface-docs')).toBeVisible();
+    // Observe from the settled target route: requests cancelled by the
+    // navigation itself are telemetry, not page failures.
+    const browserErrors = observeBrowserErrors(page);
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(page.locator('.ops-docs-catalog-row').first()).toBeVisible();
