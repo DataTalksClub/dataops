@@ -212,6 +212,11 @@ function validateDeliverable(body: Record<string, unknown>, partial = false, exi
   if (body.publishedAt !== undefined && body.publishedAt !== null && body.publishedAt !== '') {
     if (Number.isNaN(Date.parse(String(body.publishedAt)))) return 'Invalid publishedAt';
   }
+  // When the sponsor performance report was sent (the slot's
+  // send-performance-to-sponsor Task close records this itself).
+  if (body.statsSentAt !== undefined && body.statsSentAt !== null && body.statsSentAt !== '') {
+    if (Number.isNaN(Date.parse(String(body.statsSentAt)))) return 'Invalid statsSentAt';
+  }
   return '';
 }
 

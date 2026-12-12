@@ -61,6 +61,7 @@ import {
   withdrawSlotDeliverables,
   type SponsorChoice,
 } from '../newsletter/slotBooking';
+import { rescheduleStatsTasksAfterPostUrls } from '../newsletter/statsDueDates';
 import {
   completedTasksLeavingCard,
   createIssueCard,
@@ -135,7 +136,7 @@ const CONFIRMATIONS = ['confirmCardDeletion', 'confirmSlotRemoval'];
 // `route` is recorded by the email-sponsor send (../newsletter/sponsorRoute.ts); an issue write keeps it as stored
 // while the slot stays booked for the same sponsor and company, and drops it otherwise.
 const SLOT_FIELDS = new Set(['sponsor', 'organizationId', 'bookedByUserId', 'sheetId', 'documentUrl', 'stats', 'route']);
-const ISSUE_STATS_COUNTS = new Set(['sent', 'opens', 'clicks', 'uniqueClicks']);
+const ISSUE_STATS_COUNTS = new Set(['sent', 'delivered', 'opens', 'clicks', 'uniqueClicks']);
 const ISSUE_STATS_RATES = new Set(['openRate', 'clickRate']);
 const ISSUE_STATS_FIELDS = new Set([...ISSUE_STATS_COUNTS, ...ISSUE_STATS_RATES, 'recordedAt']);
 const SLOT_STATS_COUNTS = new Set([
@@ -767,6 +768,7 @@ async function updateRoute(id: string, body: Body, event: LambdaEvent, client: D
   let cardSync = 'unchanged';
   let metricsTask = 'none';
   let markdownTask = 'none';
+  let statsReschedule: Awaited<ReturnType<typeof rescheduleStatsTasksAfterPostUrls>> = null;
   try {
     const slotTasks = await syncIssueSlotTasks(client, existing, next, actor.id || 'system');
     await pushIssueToCard(client, next);
@@ -776,12 +778,13 @@ async function updateRoute(id: string, body: Body, event: LambdaEvent, client: D
     }
     cardSync = slotTasks === 'synced' ? 'synced' : 'pushed';
     metricsTask = await maybeCloseMetricsTask(client, next, actor.id || 'system');
+    statsReschedule = await rescheduleStatsTasksAfterPostUrls(client, existing, next, actor.id || 'system');
     markdownTask = await syncStandaloneMarkdownTask(client, next, actor.id || 'system');
   } catch (failure) {
     console.error('Newsletter issue card sync failed:', failure);
     cardSync = 'failed';
   }
-  return json(200, await issueView(client, await withDueCard(client, actor, next), { cardSync, metricsTask, markdownTask }));
+  return json(200, await issueView(client, await withDueCard(client, actor, next), { cardSync, metricsTask, markdownTask, statsReschedule }));
 }
 
 async function deleteRoute(id: string, body: Body, event: LambdaEvent, client: DynamoDBDocumentClient) {

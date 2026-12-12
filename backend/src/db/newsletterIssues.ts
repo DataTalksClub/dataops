@@ -23,6 +23,8 @@ export type NewsletterSlotPosition = 'primary' | 'secondary';
 
 export interface NewsletterIssueStats {
   sent?: number;
+  /** Relay delivered count, stored separately from sent. */
+  delivered?: number;
   opens?: number;
   clicks?: number;
   uniqueClicks?: number;

@@ -83,6 +83,7 @@ function formatIssueMailchimpLine(stats, escapeHtml) {
   if (!stats || typeof stats !== "object") return "";
   const parts = [];
   if (stats.sent !== undefined) parts.push(`${escapeHtml(fmtNum(stats.sent))} sent`);
+  if (stats.delivered !== undefined) parts.push(`${escapeHtml(fmtNum(stats.delivered))} delivered`);
   if (stats.opens !== undefined) {
     const rate = stats.openRate !== undefined ? ` (${escapeHtml(String(stats.openRate))}%)` : "";
     parts.push(`${escapeHtml(fmtNum(stats.opens))} opens${rate}`);
@@ -331,6 +332,7 @@ export function issueSlotFieldsetsMarkup() {
                 <fieldset class="planner-field-wide newsletter-slot-fields" data-issue-stats-fields>
                   <legend>Mailchimp issue metrics</legend>
                   <label>Sent <input name="statsSent" type="number" min="0"></label>
+                  <label>Delivered (Relay) <input name="statsDelivered" type="number" min="0"></label>
                   <label>Opens (views) <input name="statsOpens" type="number" min="0"></label>
                   <label>Open rate (%) <input name="statsOpenRate" type="number" min="0" max="100" step="0.01"></label>
                   <label>Clicks <input name="statsClicks" type="number" min="0"></label>
@@ -343,13 +345,13 @@ export const SLOT_FORM_FIELD = new RegExp(
   "^(?:(?:primary|secondary)(?:DocumentUrl|Clicks|UniqueClicks|ClickRate|"
   + "LinkedinImpressions|LinkedinClicks|LinkedinReactions|LinkedinCtr|LinkedinPostUrl|"
   + "XImpressions|XClicks|XReactions|XCtr|XPostUrl)|"
-  + "stats(?:Sent|Opens|OpenRate|Clicks|UniqueClicks|ClickRate))$",
+  + "stats(?:Sent|Delivered|Opens|OpenRate|Clicks|UniqueClicks|ClickRate))$",
 );
 
 const SLOT_INT_FIELDS = ["Clicks", "UniqueClicks", "LinkedinImpressions", "LinkedinClicks", "LinkedinReactions", "XImpressions", "XClicks", "XReactions"];
 const SLOT_RATE_FIELDS = ["ClickRate", "LinkedinCtr", "XCtr"];
 const SLOT_URL_FIELDS = ["LinkedinPostUrl", "XPostUrl"];
-const ISSUE_INT_FIELDS = ["Sent", "Opens", "Clicks", "UniqueClicks"];
+const ISSUE_INT_FIELDS = ["Sent", "Delivered", "Opens", "Clicks", "UniqueClicks"];
 const ISSUE_RATE_FIELDS = ["OpenRate", "ClickRate"];
 
 const lowerFirst = (name) => name[0].toLowerCase() + name.slice(1);

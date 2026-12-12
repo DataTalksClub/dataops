@@ -8,8 +8,10 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import type { NewsletterIssue, NewsletterSlotPosition } from '../db/newsletterIssues';
 import { getTaskConsistent, listTasksByCardConsistent, updateTask } from '../db/tasks';
+import { updateDeliverableAtomic } from '../db/sponsorCrm';
 import { deliverRenderedEmail, SPONSOR_DOC_EMAIL_FROM } from '../sponsorDocs/emailDelivery';
 import { buildSponsorStatsReport } from './statsReport';
+import { issueDeliverables, SLOT_CHANNEL } from './slotBooking';
 import { requireSponsorRoute, ROUTE_SEND_TASK_REFS, SponsorRouteError } from './sponsorRoute';
 
 export class ReportSendError extends Error {
@@ -75,6 +77,23 @@ export async function sendIssueReport(
   } catch (error) {
     console.error(JSON.stringify({ level: 'ERROR', message: 'sponsor report sent but task not closed', taskId: task.id, gmailMessageId: delivery.messageId, reason: (error as Error).message }));
     throw new ReportSendError(500, `The report was sent (Gmail message ${delivery.messageId}) but Task ${task.id} was not closed: ${(error as Error).message}`, 'task_not_closed', { emailDelivery: delivery });
+  }
+  // Record the send on the slot's deal deliverable, so the Sponsors tab shows
+  // when the sponsor got its numbers. A booking by sponsor name alone has no
+  // deliverable; that is fine, but a missing or stale deliverable on a
+  // deal-backed booking is logged loudly instead of failing the sent report.
+  try {
+    const channel = SLOT_CHANNEL[issue.kind]?.[position];
+    const deliverables = channel ? (await issueDeliverables(client, issue.id)).filter((item) => item.channel === channel) : [];
+    for (const deliverable of deliverables) {
+      if (deliverable.statsSentAt) continue;
+      await updateDeliverableAtomic(client, deliverable, { statsSentAt: now }, actorId);
+    }
+    if (channel && !deliverables.length) {
+      console.error(JSON.stringify({ level: 'ERROR', message: 'sponsor report sent but no deliverable to stamp statsSentAt', issueId: issue.id, slot: position, gmailMessageId: delivery.messageId }));
+    }
+  } catch (error) {
+    console.error(JSON.stringify({ level: 'ERROR', message: 'sponsor report sent but statsSentAt not recorded', issueId: issue.id, slot: position, gmailMessageId: delivery.messageId, reason: (error as Error).message }));
   }
   return { emailDelivery: delivery, taskId: task.id, route };
 }

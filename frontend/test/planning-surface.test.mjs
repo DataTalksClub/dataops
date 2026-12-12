@@ -1783,6 +1783,46 @@ describe("Planning surface production behavior", () => {
     assert.equal(savedBody.slots.primary.stats.xCtr, 0.38);
     assert.equal(savedBody.stats.sent, 99714);
   });
+
+  test("renders Relay delivered beside sent and edits it in the dialog", async () => {
+    const dom = createNewsletterDom();
+    let issue = weeklyIssue({
+      id: "issue-delivered",
+      publicationDate: "2026-11-16",
+      issueNumber: 303,
+      label: "Weekly #303",
+      status: "sent",
+      version: 2,
+      stats: { sent: 131002, delivered: 130936, opens: 34886 },
+      slots: { primary: { sponsor: "Astronomer" }, secondary: {} },
+    });
+    let savedBody = null;
+    const harness = createPlanningHarness({
+      newsletter: dom,
+      request: async (_url, options) => {
+        if (options?.method === "PUT") {
+          savedBody = JSON.parse(options.body);
+          issue = { ...issue, ...savedBody };
+          return issue;
+        }
+        return { alerts: [], items: [issue] };
+      },
+    });
+    await harness.surface.renderNewsletterSurface();
+    assert.match(dom.slots.innerHTML, /131,002 sent · 130,936 delivered · 34,886 opens/);
+
+    dom.slots.onclick({
+      target: {
+        closest: (selector) => (selector === "[data-edit]" ? { dataset: { edit: "issue-delivered" } } : null),
+      },
+    });
+    assert.equal(dom.form.elements.statsDelivered.value, 130936);
+
+    dom.form.elements.statsDelivered.value = "130900";
+    await dom.surface.querySelector("[data-save]").onclick({ preventDefault() {} });
+    assert.equal(savedBody.stats.delivered, 130900);
+    assert.equal(savedBody.stats.sent, 131002);
+  });
 });
 
 function expectCalendarRange(request, from, to) {

@@ -109,14 +109,18 @@ Usage
                                   Upload an image (PNG, JPEG, GIF, or WebP) to durable
                                   public hosting for the issue and print its https:// URL
   dataops newsletter metrics <issue-id> [primary|secondary]
-      [--sent N] [--opens N] [--clicks N] [--unique-clicks N]
+      [--sent N] [--delivered N] [--opens N] [--clicks N] [--unique-clicks N]
       [--open-rate PCT] [--click-rate PCT]
       [--linkedin-impressions N] [--linkedin-clicks N] [--linkedin-reactions N] [--linkedin-ctr PCT] [--linkedin-post URL|none]
       [--x-impressions N] [--x-clicks N] [--x-reactions N] [--x-ctr PCT] [--x-post URL|none]
       [--clear]
                                   Show or set the issue metrics and
                                   per-slot (primary / secondary) link + LinkedIn + X metrics.
-                                  With no metric flags it shows the current values.
+                                  --sent is the send count; --delivered is the
+                                  Relay delivered count, stored separately.
+                                  Recording a slot's live post link before its
+                                  impressions pushes that slot's open collect
+                                  and send-performance tasks to post date + 7 days.
   dataops newsletter report <issue-id> [primary|secondary] [--contact NAME] [--send]
   dataops newsletter report --sponsor <name> [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--contact NAME]
                                   Sponsor performance report (template.newsletter.newsletter-performance).
@@ -171,6 +175,7 @@ function formatIssueStatsLine(stats) {
   if (!stats) return "";
   const parts = [];
   if (stats.sent !== undefined) parts.push(`${fmtNum(stats.sent)} sent`);
+  if (stats.delivered !== undefined) parts.push(`${fmtNum(stats.delivered)} delivered`);
   if (stats.opens !== undefined) {
     parts.push(`${fmtNum(stats.opens)} opens${stats.openRate !== undefined ? ` (${stats.openRate}%)` : ""}`);
   }
@@ -443,7 +448,7 @@ export async function metrics(args, io) {
   if (args.pullMailchimp || args.mailchimp || args.fromMailchimp) {
     return pullMailchimp(args, io);
   }
-  const usage = "dataops newsletter metrics <issue-id> [primary|secondary] [--sent N] [--opens N] [--clicks N] ...";
+  const usage = "dataops newsletter metrics <issue-id> [primary|secondary] [--sent N] [--delivered N] [--opens N] [--clicks N] ...";
   const id = positional(args, 0, usage);
   const posArg = args._[1] !== undefined ? String(args._[1]) : optionalString(args, "slot");
   if (posArg !== undefined && !POSITIONS.includes(posArg)) {
@@ -456,6 +461,7 @@ export async function metrics(args, io) {
   }
 
   const sent = nonNegativeIntArg(args, ["sent"], "sent");
+  const delivered = nonNegativeIntArg(args, ["delivered"], "delivered");
   const opens = nonNegativeIntArg(args, ["opens", "views"], "opens");
   const openRate = rateArg(args, ["openRate"], "open-rate");
   const directClicks = nonNegativeIntArg(args, ["clicks"], "clicks");
@@ -528,11 +534,12 @@ export async function metrics(args, io) {
     const issueUniqueClicks = posArg !== "secondary" ? directUniqueClicks : undefined;
     const issueClickRate = posArg !== "secondary" ? directClickRate : undefined;
     if (
-      sent !== undefined || opens !== undefined || openRate !== undefined
+      sent !== undefined || delivered !== undefined || opens !== undefined || openRate !== undefined
       || issueClicks !== undefined || issueUniqueClicks !== undefined || issueClickRate !== undefined
     ) {
       const nextIssueStats = { ...(current.stats || {}) };
       if (sent !== undefined) nextIssueStats.sent = sent;
+      if (delivered !== undefined) nextIssueStats.delivered = delivered;
       if (opens !== undefined) nextIssueStats.opens = opens;
       if (openRate !== undefined) nextIssueStats.openRate = openRate;
       else if (sent !== undefined || opens !== undefined) {
@@ -583,6 +590,9 @@ export async function metrics(args, io) {
   const updated = await api.put(`/api/newsletter-issues/${enc(id)}`, { ...body, version: current.version });
   if (args.json) return updated;
   io.print(`Updated metrics on ${updated.label} (${updated.publicationDate}).`);
+  if (updated.statsReschedule?.moved) {
+    io.print(`Posts live ${updated.statsReschedule.postDate}: moved ${updated.statsReschedule.moved} open stats task(s) to ${updated.statsReschedule.dueDate}.`);
+  }
   if (updated.stats) io.print(`issue metrics: ${formatIssueStatsLine(updated.stats)}`);
   for (const position of POSITIONS) {
     const slot = updated.slots?.[position];

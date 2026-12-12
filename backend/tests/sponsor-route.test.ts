@@ -13,6 +13,7 @@ import { createTables, startLocal, stopLocal } from "../scripts/local-dynamodb";
 import { getClient } from "../src/db/client";
 import { createTemplate } from "../src/db/templates";
 import { getTask, listTasksByCard } from "../src/db/tasks";
+import { createCrmRecord, getCrmRecord } from "../src/db/sponsorCrm";
 import { getNewsletterIssue, updateNewsletterIssue } from "../src/db/newsletterIssues";
 import { recordSponsorRouteAfterSend, SponsorRouteError } from "../src/newsletter/sponsorRoute";
 import { setSponsorDocEmailDepsForTests, type SponsorDocEmailDelivery } from "../src/sponsorDocs/emailDelivery";
@@ -137,5 +138,61 @@ describe("sponsor email route", () => {
     const again = await invoke("POST", `/api/newsletter-issues/${issue.id}/report/send`, { slot: "primary", contactName: "Sam" });
     assert.equal(again.statusCode, 409, again.body);
     assert.equal(sends.length, 1);
+  });
+
+  it("report --send stamps statsSentAt on the slot's deal deliverable", async () => {
+    const org = (await createCrmRecord(client, "organization", { displayName: "Synthetic Stats Org" } as any)).item;
+    const deal = (await createCrmRecord(client, "deal", { organizationId: org.id, status: "agreed", title: "Synthetic package" } as any)).item;
+    const created = await invoke("POST", "/api/newsletter-issues", {
+      kind: "weekly", publicationDate: addDays(5), issueNumber: 910 + Math.floor(Math.random() * 80),
+      slots: { primary: {}, secondary: {} },
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    let issue = data(created);
+    assert.ok(issue.cardId);
+    const booked = await invoke("PUT", `/api/newsletter-issues/${issue.id}/slots/primary`, { version: issue.version, dealId: deal.id });
+    assert.equal(booked.statusCode, 200, booked.body);
+    issue = data(booked);
+    assert.ok(issue.deliverableId);
+    const deliverableId = String(issue.deliverableId);
+    const tasks = await listTasksByCard(client, issue.cardId);
+    const byRef = (ref: string) => tasks.find((task) => task.templateTaskRef === ref)!;
+    const before = (await getCrmRecord(client, "deliverable", deliverableId))!;
+    assert.equal(before.statsSentAt, undefined);
+    assert.equal(before.channel, "main");
+
+    issue = (await getNewsletterIssue(client, issue.id))!;
+    await updateNewsletterIssue(client, issue, {
+      slots: { ...issue.slots, primary: { ...issue.slots.primary, stats: { clicks: 12, recordedAt: new Date().toISOString() } } },
+    });
+    await recordSponsorRouteAfterSend(client, byRef("email-sponsor").id, sent());
+    setSponsorDocEmailDepsForTests({
+      brokerUrl: "https://dapier.example.test",
+      credential: "dp_test",
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+        if (url === "https://dapier.example.test/api/agent/token") return json({ access_token: "ya29.test", provider_account_id: "orin@datatalks.club" });
+        if (url.startsWith("https://gmail.googleapis.com/gmail/v1/users/me/threads/thread-initial")) {
+          return json({ messages: [{ payload: { headers: [{ name: "Subject", value: "Sponsorship document" }, { name: "Message-ID", value: "<first@mail.example>" }] } }, { payload: { headers: [{ name: "Message-ID", value: "<last@mail.example>" }] } }] });
+        }
+        if (url === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") {
+          return json({ id: "msg-stats", threadId: "thread-initial" });
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      }) as typeof fetch,
+    });
+
+    const started = Date.now();
+    const ok = await invoke("POST", `/api/newsletter-issues/${issue.id}/report/send`, { slot: "primary", contactName: "Sam" });
+    assert.equal(ok.statusCode, 200, ok.body);
+    const stamped = (await getCrmRecord(client, "deliverable", deliverableId))!;
+    assert.ok(stamped.statsSentAt, "the send stamps statsSentAt");
+    const stampedAt = Date.parse(String(stamped.statsSentAt));
+    assert.ok(!Number.isNaN(stampedAt) && stampedAt >= started - 1000, `statsSentAt is the send time, got ${stamped.statsSentAt}`);
+    assert.equal(stamped.channel, before.channel);
+    assert.equal(stamped.dealId, before.dealId);
+    assert.equal(stamped.newsletterIssueId, before.newsletterIssueId);
+    assert.equal(stamped.version, before.version + 1);
   });
 });
