@@ -29,6 +29,8 @@ async function samplePdf(): Promise<Buffer> {
 describe('esign request', () => {
   let client: DynamoDBDocumentClient;
   const sentMail: any[] = [];
+  // Gmail sends that fail (HTTP 503) before sends succeed again.
+  let gmailFailures = 0;
   before(async () => {
     const port = await startLocal();
     client = await getClient(port);
@@ -37,9 +39,10 @@ describe('esign request', () => {
     process.env.DAPIER_API_TOKEN = 'test-token';
     setContractEmailDepsForTests({ fetchImpl: (async (url: any, init: any) => {
       if (String(url).includes('/api/agent/token')) return new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 });
+      if (gmailFailures > 0) { gmailFailures -= 1; return new Response('unavailable', { status: 503 }); }
       sentMail.push(JSON.parse(init.body));
       return new Response(JSON.stringify({ id: 'gmail-' + sentMail.length }), { status: 200 });
-    }) as any });
+    }) as any, retryDelaysMs: [0, 0] });
   });
   after(stopLocal);
 
@@ -222,7 +225,7 @@ describe('esign request', () => {
       assert.equal(data(signed).contract.status, 'signed');
       assert.equal(data(signed).contract.signers[0].typedName, 'Test Signer');
       // The signer gets the signed copy by email, with the signed PDF attached.
-      assert.equal(data(signed).signedCopyEmails.external.state, 'sent');
+      assert.equal(data(signed).contract.signers[0].signedCopyEmailState, 'sent');
       const copyMail = Buffer.from(sentMail[sentMail.length - 1].raw, 'base64url').toString('utf8');
       assert.match(copyMail, new RegExp('To: ' + TEST_SIGNER.replace(/\./g, '\\.')));
       assert.match(copyMail, /Subject: DataTalks\.Club - signed copy: /);
@@ -272,5 +275,57 @@ describe('esign request', () => {
     const signedResponse = await invoke('GET', evidence.pdfPath);
     assert.equal(signedResponse.statusCode, 200);
     assert.equal(sha256Hex(Buffer.from(signedResponse.body, 'base64')), evidence.sha256);
+  });
+
+  it('renders every page of a long PDF and retries the signed copy email until it is sent, keeping the outcome on the signer', async () => {
+    const long = await PDFDocument.create();
+    for (let index = 1; index <= 65; index += 1) long.addPage().drawText('Page ' + index);
+    const pdf = Buffer.from(await long.save());
+    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+      filename: 'long-agreement.pdf', pdfBase64: pdf.toString('base64'), title: 'Long Agreement', signer: { email: TEST_SIGNER, name: 'Test Signer' }, send: true,
+    }));
+    const token = new URL(created.link).searchParams.get('token');
+    const base = '/api/sponsor-crm/contracts/' + created.id + '/signing?token=' + token;
+    process.env.SKIP_AUTH = 'false';
+    const realNow = Date.now;
+    try {
+      const last = await invoke('GET', base + '&page=65');
+      assert.equal(last.statusCode, 200, last.body);
+      assert.equal(last.headers['X-Page-Count'], '65');
+      assert.equal((await invoke('GET', base + '&page=66')).statusCode, 404);
+
+      // Gmail is down for every attempt of the completion send.
+      gmailFailures = 3;
+      const mailBefore = sentMail.length;
+      const signed = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token, typedName: 'Test Signer', consent: true });
+      assert.equal(signed.statusCode, 200, signed.body);
+      assert.equal(gmailFailures, 0, 'three attempts');
+      assert.equal(sentMail.length, mailBefore);
+      assert.equal(data(signed).contract.signers[0].signedCopyEmailState, 'not_sent');
+      // The signed copy (upload plus certificate page) renders past the old 60-page limit.
+      const certificate = await invoke('GET', base + '&page=66');
+      assert.equal(certificate.statusCode, 200, certificate.body);
+      assert.equal(certificate.headers['X-Page-Count'], '66');
+
+      // An immediate page view does not resend; one after the wait does.
+      assert.equal(data(await invoke('GET', base)).contract.signers[0].signedCopyEmailState, 'not_sent');
+      assert.equal(sentMail.length, mailBefore);
+      gmailFailures = 1;
+      Date.now = () => realNow() + 6 * 60 * 1000;
+      const view = data(await invoke('GET', base));
+      assert.equal(view.contract.signers[0].signedCopyEmailState, 'sent');
+      assert.equal(sentMail.length, mailBefore + 1);
+      assert.match(Buffer.from(sentMail.at(-1).raw, 'base64url').toString('utf8'), /long-agreement-signed\.pdf/);
+      // Once sent, page views never send it again.
+      data(await invoke('GET', base));
+      assert.equal(sentMail.length, mailBefore + 1);
+    } finally {
+      Date.now = realNow;
+      gmailFailures = 0;
+      process.env.SKIP_AUTH = 'true';
+    }
+    const audit = data(await invoke('GET', '/api/sponsor-crm/contracts/' + created.id + '/audit'));
+    assert.ok(audit.items.some((event: any) => event.action === 'signed_copy_not_sent'));
+    assert.ok(audit.items.some((event: any) => event.action === 'signed_copy_sent'));
   });
 });

@@ -14,10 +14,10 @@ function sentContract() {
   };
 }
 
-function signedContract() {
+function signedContract(signedCopyEmailState = "sent") {
   return {
     ...sentContract(), status: "signed", signedPdf: { sha256: "b".repeat(64) },
-    signers: [{ ...SIGNER, signedAt: "2026-12-12T14:00:00.000Z", typedName: "Test Student" }],
+    signers: [{ ...SIGNER, signedAt: "2026-12-12T14:00:00.000Z", typedName: "Test Student", ...(signedCopyEmailState ? { signedCopyEmailState } : {}) }],
   };
 }
 
@@ -106,6 +106,16 @@ describe("signing page document frame", () => {
     assert.equal(page.slots[0].children[0].alt, "Product Shipping with AI: Student Agreement, page 1");
   });
 
+  test("a long document keeps loading past 60 pages until the first missing page", async () => {
+    const page = harness();
+    await page.start();
+    for (let index = 0; index < 70; index += 1) await page.images()[index].dispatch("load");
+    assert.equal(page.pageRequests().length, 71);
+    assert.equal(page.pageRequests().at(-1), "71");
+    await page.images()[70].dispatch("error");
+    assert.equal(page.slots[0].children.length, 70);
+  });
+
   test("a document that cannot be rendered falls back to the Open and Download buttons", async () => {
     const page = harness();
     await page.start();
@@ -152,5 +162,24 @@ describe("signing page document frame", () => {
     await page.images()[2].dispatch("load");
     await page.images()[3].dispatch("load");
     assert.deepEqual(page.pageRequests(), ["1", "2", "1", "2", "3"]);
+  });
+
+  test("the signed message says the copy was emailed only when the email went out", async () => {
+    const failed = harness({ onSign: () => signedContract("not_sent") });
+    await failed.start();
+    await failed.form.dispatch("submit");
+    await nextTicks();
+    await nextTicks();
+    assert.doesNotMatch(failed.root.innerHTML, /We emailed you/);
+    assert.match(failed.root.innerHTML, /We could not email you the signed copy yet and will try again\. Please download it here; if you need it by email, write to <a href="mailto:alexey@datatalks\.club">/);
+    assert.match(failed.root.innerHTML, /Download the signed copy<\/a>/);
+
+    const unknown = harness({ onSign: () => signedContract(null) });
+    await unknown.start();
+    await unknown.form.dispatch("submit");
+    await nextTicks();
+    await nextTicks();
+    assert.doesNotMatch(unknown.root.innerHTML, /We emailed you/);
+    assert.match(unknown.root.innerHTML, /Everyone has signed\. You can download the signed copy here\./);
   });
 });
