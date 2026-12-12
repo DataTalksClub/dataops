@@ -115,12 +115,14 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       + '</section>';
   };
 
-  // Rendered page canvases, kept across re-renders and keyed by PDF URL (the
-  // URL changes from the original to the signed copy once everyone signed).
+  // Rendered page images, kept across re-renders so that confirming or
+  // cancelling Decline does not load them again. They belong to one copy of
+  // the PDF: once everyone signed, the same URL serves the signed copy.
   let inlinePages = null;
 
   const documentCard = () => {
-    const pages = contract.document && contract.document.pages;
+    // The stored count describes the upload; the signed copy adds a page.
+    const pages = contract.signedPdf ? 0 : contract.document && contract.document.pages;
     const embedded = navigatorRef && navigatorRef.pdfViewerEnabled === true;
     const fallback = '<p class="dk-muted">Open the agreement to read it in your phone\x27s PDF viewer'
       + (contract.status === 'signed' || contract.status === 'declined' ? '.' : ', then come back here to sign.') + '</p>';
@@ -139,14 +141,15 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       + '</div></section>';
   };
 
-  /** Fill the in-page viewer (no built-in PDF viewer) once per document:
+  /** Fill the in-page viewer (no built-in PDF viewer) once per shown copy:
    * the backend renders each page as an image; pages load one after another
    * until the first missing page. */
   const mountInlinePages = () => {
     const slot = root.querySelector('#contract-sign-pages');
     if (!slot) return;
     const url = pdfUrl(false);
-    if (inlinePages && inlinePages.url === url) {
+    const copy = contract.signedPdf ? 'signed' : 'original';
+    if (inlinePages && inlinePages.url === url && inlinePages.copy === copy) {
       slot.replaceWith(inlinePages.host);
       return;
     }
@@ -154,7 +157,7 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     const fallbackTemplate = root.querySelector('#contract-sign-pages-fallback');
     const fallbackHtml = fallbackTemplate ? fallbackTemplate.innerHTML : '';
     const label = documentTitle(contract);
-    inlinePages = { url, host };
+    inlinePages = { url, copy, host };
     const addPage = (number) => {
       const image = documentRef.createElement('img');
       image.className = 'contract-sign__pdf-page';
