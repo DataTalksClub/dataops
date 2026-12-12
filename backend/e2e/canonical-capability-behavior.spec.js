@@ -1087,7 +1087,9 @@ test.describe('canonical frontend capability behavior', () => {
     await clearFaults(empty.request);
     await empty.close();
 
-    const { context, page } = await portalPage(browser, servers.qualityAdmin);
+    // Start on Process Docs so navigating there cannot cancel Tasks page resources.
+    const context = await portalContext(browser, servers.qualityAdmin);
+    const page = await context.newPage();
     const browserErrors = observeBrowserErrors(page);
     const docs = await context.request.get('/docs');
     expect(docs.status()).toBe(200);
