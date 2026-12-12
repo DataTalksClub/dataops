@@ -238,7 +238,8 @@ test("promotion revise refuses a unit that has no open change request", async ()
   }
 });
 
-test("promotion score runs slop-detect for one unit or --pending and skips non-English/empty drafts", async () => {
+// The fake detector is a shebang script, which Windows cannot spawn; the real-process test below covers Windows.
+test("promotion score runs slop-detect for one unit or --pending and skips non-English/empty drafts", { skip: process.platform === "win32" }, async () => {
   const { chmodSync } = await import("node:fs");
   const dir = mkdtempSync(path.join(tmpdir(), "dataops-slop-test-"));
   const fakeBin = path.join(dir, "fake-slop-detect");
@@ -324,7 +325,7 @@ test("slop-detect launcher: explicit and env overrides win, Windows uses the ven
     { command: "E:\\env\\sd.exe", args: [], env: {} },
   );
 
-  const linuxWrapper = "/home/jane/.local/bin/slop-detect";
+  const linuxWrapper = path.join("/home/jane", ".local", "bin", "slop-detect");
   assert.deepEqual(
     promotion.resolveSlopDetectLauncher(undefined, { platform: "linux", home: "/home/jane", env: {}, exists: installed(linuxWrapper) }),
     { command: linuxWrapper, args: [], env: {} },
