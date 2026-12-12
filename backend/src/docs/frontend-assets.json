@@ -68,6 +68,7 @@
     "src/styles/campaigns.css",
     "src/styles/cards.css",
     "src/styles/chrome.css",
+    "src/styles/contract-sign.css",
     "src/styles/documents.css",
     "src/styles/editor.css",
     "src/styles/finance.css",

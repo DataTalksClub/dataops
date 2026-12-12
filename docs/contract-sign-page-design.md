@@ -1,0 +1,53 @@
+# Public signing page (`/contracts/:id`)
+
+The page an external signer opens from the emailed signing link: a sponsor or
+counter-signer for a sponsorship agreement, or the external signer of an esign
+document (a student agreement, an honorarium contract, any PDF). It has no
+portal session; the link token is the credential.
+
+## Layout (mobile-first, one column)
+
+One column, `min(640px, 100%)` wide, 16px side padding on phones. Every block
+below is skipped when its data does not exist for the document; no block shows
+placeholder text.
+
+1. **Bar**: the DataTalks.Club wordmark only. No signer identity in the bar
+   (it overflowed at 390px).
+2. **Heading**: a small kicker naming the document type (Sponsorship
+   agreement, Student agreement, Agreement) and the human title as `h1`. The
+   title comes from the request (`--title`), the tuition agreement title, or a
+   readable form of the file name; never the raw file name.
+3. **Intro**, one paragraph: who asks whom to sign, who already signed, and the
+   sign-by date (the link expiry).
+4. **Key terms** card (`dk-card`, `dk-dl`): option, course dates, condition, a
+   link to the plain-language summary. Sponsorship agreements show sponsor,
+   payer, scope, fee and period instead.
+5. **Document**: the PDF embedded in a scrollable frame when the browser can
+   show PDFs inline, with *Open full screen* and *Download PDF* secondary
+   buttons. Without an inline viewer (most Android browsers) the two buttons
+   are the reading path; there is never only a bare link.
+6. **Sign** card, the single primary action: full-name input, consent checkbox
+   "I have read the agreement and I agree", one full-width large primary
+   *Sign agreement* button (disabled until both are given). *Decline* is a small
+   text action below it that asks for confirmation inline.
+7. **What happens next**: one line (signed copy on this page; the request can
+   add its own next step, e.g. a payment link).
+8. **Questions**: a `mailto:` link.
+9. **Small print**: eIDAS note, document SHA-256 (wraps), link expiry.
+
+States replace block 6: not your turn yet (plain language, no role names),
+signed (success callout with the signed-copy download), declined, invalid or
+expired link (one card with the way forward).
+
+## Tokens and components
+
+dakit only: `dk-auth-page` frame, `dk-card`, `dk-dl`, `dk-input`, `dk-check`,
+`dk-button--primary dk-button--lg`, `dk-button--secondary`, `dk-callout`,
+`dk-muted`, `dk-mono`. Page CSS (`frontend/src/styles/contract-sign.css`) only
+lays these out on the space and type scales; it adds no colours.
+
+## Signer-facing language
+
+No internal words: no status codes (`viewed`, `sent`), no role ids
+(`external`, `counter`), no file names. The signature records the typed full
+name and the consent confirmation on the audit trail.

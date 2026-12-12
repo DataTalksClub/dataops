@@ -1,0 +1,103 @@
+/* Public signing page (/contracts/:id). Mobile-first, one column; layout only,
+   on dakit's space and type scales. See docs/contract-sign-page-design.md. */
+
+.contract-sign-main {
+  width: min(640px, 100%);
+  min-width: 0;
+  margin: 0 auto;
+  padding: var(--dk-space-4) var(--dk-space-4) var(--dk-space-8);
+}
+
+.contract-sign-status { margin: 0 0 var(--dk-space-4); overflow-wrap: anywhere; }
+.contract-sign-status[hidden] { display: none; }
+
+.contract-sign {
+  display: grid;
+  gap: var(--dk-space-5);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.contract-sign > * { min-width: 0; }
+.contract-sign p { margin: 0; }
+
+.contract-sign__head { display: grid; gap: var(--dk-space-2); }
+.contract-sign__kicker {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-semibold);
+}
+.contract-sign__title {
+  margin: 0;
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-xl);
+  font-weight: var(--dk-weight-semibold);
+  line-height: var(--dk-leading-tight);
+}
+.contract-sign__intro {
+  color: var(--dk-text-primary);
+  font-size: var(--dk-text-lg);
+  line-height: var(--dk-leading-normal);
+}
+
+.contract-sign__card { display: grid; gap: var(--dk-space-3); min-width: 0; }
+.contract-sign__card-title {
+  margin: 0;
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-lg);
+  font-weight: var(--dk-weight-semibold);
+}
+.contract-sign__meta { font-size: var(--dk-text-sm); font-weight: var(--dk-weight-regular); }
+
+.contract-sign__terms dd { font-size: var(--dk-text-body); }
+
+.contract-sign__pdf {
+  display: block;
+  width: 100%;
+  height: min(70vh, 720px);
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+  background: var(--dk-bg-muted);
+}
+
+.contract-sign__doc-actions { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); }
+
+.contract-sign__form { display: grid; gap: var(--dk-space-4); }
+.contract-sign__form .dk-input { height: var(--dk-size-control-lg); font-size: var(--dk-text-lg); }
+.contract-sign__consent { justify-content: flex-start; font-size: var(--dk-text-body); }
+.contract-sign__consent input[type="checkbox"] { width: 20px; height: 20px; }
+.contract-sign__primary { width: 100%; min-height: var(--dk-size-touch); font-size: var(--dk-text-lg); }
+
+.contract-sign__decline { text-align: center; }
+.contract-sign__link-button {
+  min-height: var(--dk-size-touch);
+  padding: 0 var(--dk-space-3);
+  border: 0;
+  background: none;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-body);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.contract-sign__link-button:hover { color: var(--dk-text-primary); }
+.contract-sign__link-button:focus-visible { outline: 3px solid var(--dk-focus-ring); outline-offset: 2px; }
+.contract-sign__decline-confirm { display: grid; gap: var(--dk-space-3); }
+
+.contract-sign__next,
+.contract-sign__contact { font-size: var(--dk-text-body); line-height: var(--dk-leading-normal); }
+
+.contract-sign__fineprint {
+  display: grid;
+  gap: var(--dk-space-2);
+  padding-top: var(--dk-space-4);
+  border-top: 1px solid var(--dk-border-default);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  line-height: var(--dk-leading-normal);
+}
+.contract-sign__hash { word-break: break-all; }
+
+@media (max-width: 480px) {
+  .contract-sign__doc-actions > .dk-button { flex: 1 1 0; }
+  .contract-sign__pdf { height: 60vh; }
+}

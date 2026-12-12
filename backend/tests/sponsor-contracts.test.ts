@@ -175,13 +175,13 @@ describe('sponsor contracts', () => {
     const sent = data(await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/send', {}));
     const sponsorToken = new URL(sent.signingUrls.sponsor).searchParams.get('token');
     const counterToken = new URL(sent.signingUrls.counter).searchParams.get('token');
-    const outOfOrder = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: counterToken }, { 'x-forwarded-for': '9.9.9.9', 'user-agent': 'TestUA' });
+    const outOfOrder = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: counterToken, typedName: 'Test Signer', consent: true }, { 'x-forwarded-for': '9.9.9.9', 'user-agent': 'TestUA' });
     assert.equal(outOfOrder.statusCode, 409);
     assert.equal(data(outOfOrder).code, 'signer_out_of_order');
-    const sponsorSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: sponsorToken }, { 'x-forwarded-for': '10.0.0.1', 'user-agent': 'SponsorUA/1.0' });
+    const sponsorSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: sponsorToken, typedName: 'Test Signer', consent: true }, { 'x-forwarded-for': '10.0.0.1', 'user-agent': 'SponsorUA/1.0' });
     assert.equal(sponsorSign.statusCode, 200, sponsorSign.body);
     assert.equal(data(sponsorSign).awaitingRole, 'counter');
-    const counterSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: counterToken }, { 'x-forwarded-for': '10.0.0.2', 'user-agent': 'CounterUA/2.0' });
+    const counterSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: counterToken, typedName: 'Test Signer', consent: true }, { 'x-forwarded-for': '10.0.0.2', 'user-agent': 'CounterUA/2.0' });
     assert.equal(counterSign.statusCode, 200, counterSign.body);
     const contract = data(counterSign).contract;
     assert.equal(contract.status, 'signed');
@@ -246,8 +246,8 @@ describe('sponsor contracts', () => {
     const sent = data(await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/send', {}));
     const sponsorToken = new URL(sent.signingUrls.sponsor).searchParams.get('token');
     const counterToken = new URL(sent.signingUrls.counter).searchParams.get('token');
-    await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: sponsorToken });
-    await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: counterToken });
+    await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: sponsorToken, typedName: 'Test Signer', consent: true });
+    await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: counterToken, typedName: 'Test Signer', consent: true });
     const contract = data(await invoke('GET', '/api/sponsor-crm/contracts/' + created.id));
     const pdfPath = contract.signedPdf.storagePath.replace(/^tasks\x2f/, 'uploads/tasks/');
     const original = readFileSync(pdfPath);
@@ -276,7 +276,7 @@ describe('sponsor contracts', () => {
     const lateFirstSign = await invoke(
       'POST',
       '/api/sponsor-crm/contracts/' + created.id + '/sign?today=' + day(1),
-      { token: sponsorToken },
+      { token: sponsorToken, typedName: 'Test Signer', consent: true },
       { 'x-forwarded-for': '10.0.1.1', 'user-agent': 'LateSponsor/1.0' },
     );
     assert.equal(lateFirstSign.statusCode, 409, lateFirstSign.body);
@@ -291,7 +291,7 @@ describe('sponsor contracts', () => {
     const onTimeSponsorSign = await invoke(
       'POST',
       '/api/sponsor-crm/contracts/' + created.id + '/sign',
-      { token: sponsorToken },
+      { token: sponsorToken, typedName: 'Test Signer', consent: true },
       { 'x-forwarded-for': '10.0.1.2', 'user-agent': 'SponsorOnTime/1.0' },
     );
     assert.equal(onTimeSponsorSign.statusCode, 200, onTimeSponsorSign.body);
@@ -307,7 +307,7 @@ describe('sponsor contracts', () => {
       const lateCounterSign = await invoke(
         'POST',
         '/api/sponsor-crm/contracts/' + created.id + '/sign',
-        { token: counterToken },
+        { token: counterToken, typedName: 'Test Signer', consent: true },
         { 'x-forwarded-for': '10.0.1.3', 'user-agent': 'CounterLate/1.0' },
       );
       assert.equal(lateCounterSign.statusCode, 409, lateCounterSign.body);
@@ -318,7 +318,7 @@ describe('sponsor contracts', () => {
       const backdatedBypass = await invoke(
         'POST',
         '/api/sponsor-crm/contracts/' + created.id + '/sign?today=' + day(0),
-        { token: counterToken },
+        { token: counterToken, typedName: 'Test Signer', consent: true },
         { 'x-forwarded-for': '10.0.1.3', 'user-agent': 'CounterBypass/1.0' },
       );
       assert.equal(backdatedBypass.statusCode, 409, backdatedBypass.body);
@@ -362,7 +362,7 @@ describe('sponsor contracts', () => {
     const counterToken = new URL(sent.signingUrls.counter).searchParams.get('token');
 
     // Out-of-order sponsor sign is refused in counter-first mode.
-    const outOfOrder = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: sponsorToken });
+    const outOfOrder = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: sponsorToken, typedName: 'Test Signer', consent: true });
     assert.equal(outOfOrder.statusCode, 409);
     assert.equal(data(outOfOrder).code, 'signer_out_of_order');
 
@@ -370,7 +370,7 @@ describe('sponsor contracts', () => {
     const counterSign = await invoke(
       'POST',
       '/api/sponsor-crm/contracts/' + created.id + '/sign',
-      { token: counterToken },
+      { token: counterToken, typedName: 'Test Signer', consent: true },
       { 'x-forwarded-for': '10.0.2.1', 'user-agent': 'CounterFirst/1.0' },
     );
     assert.equal(counterSign.statusCode, 200, counterSign.body);
@@ -383,7 +383,7 @@ describe('sponsor contracts', () => {
     const lateSponsorSign = await invoke(
       'POST',
       '/api/sponsor-crm/contracts/' + created.id + '/sign?today=' + day(3),
-      { token: sponsorToken },
+      { token: sponsorToken, typedName: 'Test Signer', consent: true },
       { 'x-forwarded-for': '10.0.2.2', 'user-agent': 'SponsorLate/1.0' },
     );
     assert.equal(lateSponsorSign.statusCode, 409, lateSponsorSign.body);
@@ -411,7 +411,7 @@ describe('sponsor contracts', () => {
     const timelySponsorSign = await invoke(
       'POST',
       '/api/sponsor-crm/contracts/' + created.id + '/sign',
-      { token: sponsorToken },
+      { token: sponsorToken, typedName: 'Test Signer', consent: true },
       { 'x-forwarded-for': '10.0.2.3', 'user-agent': 'SponsorTimely/1.0' },
     );
     assert.equal(timelySponsorSign.statusCode, 200, timelySponsorSign.body);
@@ -465,7 +465,7 @@ describe('sponsor contracts', () => {
     const firstSignBackdatedQuery = await invoke(
       'POST',
       '/api/sponsor-crm/contracts/' + synthetic.id + '/sign?today=' + day(-60),
-      { token: sponsorToken },
+      { token: sponsorToken, typedName: 'Test Signer', consent: true },
       { 'x-forwarded-for': '10.0.3.1', 'user-agent': 'BackdateSponsorQuery/1.0' },
     );
     assert.equal(firstSignBackdatedQuery.statusCode, 409, firstSignBackdatedQuery.body);
@@ -474,7 +474,7 @@ describe('sponsor contracts', () => {
     const firstSignBackdatedBody = await invoke(
       'POST',
       '/api/sponsor-crm/contracts/' + synthetic.id + '/sign',
-      { token: sponsorToken, today: day(-60) },
+      { token: sponsorToken, typedName: 'Test Signer', consent: true, today: day(-60) },
       { 'x-forwarded-for': '10.0.3.2', 'user-agent': 'BackdateSponsorBody/1.0' },
     );
     assert.equal(firstSignBackdatedBody.statusCode, 409, firstSignBackdatedBody.body);
@@ -508,7 +508,7 @@ describe('sponsor contracts', () => {
     const finalSignBackdated = await invoke(
       'POST',
       '/api/sponsor-crm/contracts/' + synthetic.id + '/sign?today=' + day(-60),
-      { token: counterToken, today: day(-60) },
+      { token: counterToken, typedName: 'Test Signer', consent: true, today: day(-60) },
       { 'x-forwarded-for': '10.0.3.3', 'user-agent': 'BackdateCounter/1.0' },
     );
     assert.equal(finalSignBackdated.statusCode, 409, finalSignBackdated.body);
@@ -586,7 +586,7 @@ describe('sponsor contracts', () => {
     const refusedView = await invoke('GET', '/api/sponsor-crm/contracts/' + created.id + '/signing?token=' + unverifiedToken);
     assert.equal(refusedView.statusCode, 403);
     assert.equal(data(refusedView).code, 'invalid_signing_token');
-    const refusedSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: unverifiedToken });
+    const refusedSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: unverifiedToken, typedName: 'Test Signer', consent: true });
     assert.equal(refusedSign.statusCode, 403);
     assert.equal(data(refusedSign).code, 'invalid_signing_token');
   });
@@ -648,7 +648,7 @@ describe('sponsor contracts', () => {
 
     // Mismatched caller-supplied email is rejected even with a valid token.
     const wrongEmailSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', {
-      token: firstCounterToken,
+      token: firstCounterToken, typedName: 'Test Signer', consent: true,
       email: 'impostor@example.test',
     });
     assert.equal(wrongEmailSign.statusCode, 403);
@@ -656,14 +656,14 @@ describe('sponsor contracts', () => {
 
     // Counter signs first.
     const counterSigned = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', {
-      token: firstCounterToken,
+      token: firstCounterToken, typedName: 'Test Signer', consent: true,
       email: 'alexey@datatalks.club',
     });
     assert.equal(counterSigned.statusCode, 200, counterSigned.body);
     assert.equal(data(counterSigned).awaitingRole, 'sponsor');
 
     // Single-use enforcement: counter cannot reuse token to sign or decline again while sponsor is pending.
-    const reuseCounterSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: firstCounterToken });
+    const reuseCounterSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: firstCounterToken, typedName: 'Test Signer', consent: true });
     assert.equal(reuseCounterSign.statusCode, 409);
     assert.equal(data(reuseCounterSign).code, 'signing_token_already_used');
     const reuseCounterDecline = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/decline', { token: firstCounterToken });
@@ -679,9 +679,9 @@ describe('sponsor contracts', () => {
     assert.notEqual(newSponsorToken, firstSponsorToken);
 
     // Old sponsor token is invalidated; new sponsor token completes the contract.
-    const oldTokenAttempt = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: firstSponsorToken });
+    const oldTokenAttempt = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: firstSponsorToken, typedName: 'Test Signer', consent: true });
     assert.equal(oldTokenAttempt.statusCode, 403);
-    const finalSponsorSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: newSponsorToken });
+    const finalSponsorSign = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token: newSponsorToken, typedName: 'Test Signer', consent: true });
     assert.equal(finalSponsorSign.statusCode, 200, finalSponsorSign.body);
     assert.equal(data(finalSponsorSign).contract.status, 'signed');
 
