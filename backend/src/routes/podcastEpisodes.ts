@@ -43,6 +43,7 @@ import {
   validateReleaseAssignment,
 } from "../podcast/releaseAssignment";
 import { syncPublicationAnchor } from "../podcast/publicationAnchor";
+import { redateCardTemplateTasks } from "../cards/redateTemplateTasks";
 import {
   MAX_NEXT_RECORDING_SLOT_COUNT,
 } from "../podcast/recordingSlots";
@@ -325,8 +326,12 @@ const checkEpisodeCardLink = (
   );
 
 /** The episode wins: its recording date and guests are pushed onto the Card. */
-async function pushEpisodeToCard(client: DynamoDBDocumentClient, episode: PodcastEpisode) {
+async function pushEpisodeToCard(
+  client: DynamoDBDocumentClient,
+  episode: PodcastEpisode,
+): Promise<{ status: string; movedTasks: number }> {
   try {
+    const before = episode.cardId ? await getCard(client, episode.cardId) : null;
     await pushFieldsToCard(
       client,
       String(episode.cardId),
@@ -336,10 +341,21 @@ async function pushEpisodeToCard(client: DynamoDBDocumentClient, episode: Podcas
       },
       podcastEpisodeTitleValues(episode),
     );
-    return "synced";
+    // A moved recording date reschedules the Card: shift its dependent Tasks
+    // by the same delta so no per-Task edits are needed. End-anchored
+    // (publication) Tasks stay pinned to the release date.
+    let movedTasks = 0;
+    const after = episode.cardId ? await getCard(client, episode.cardId) : null;
+    if (before?.anchorDate && after?.anchorDate && after.anchorDate !== before.anchorDate) {
+      ({ updatedCount: movedTasks } = await redateCardTemplateTasks(client, after, {
+        previousAnchorDate: before.anchorDate,
+        reason: `Podcast recording moved ${before.anchorDate} -> ${after.anchorDate}`,
+      }));
+    }
+    return { status: "synced", movedTasks };
   } catch (error) {
     console.error("Podcast episode card sync failed:", error);
-    return "failed";
+    return { status: "failed", movedTasks: 0 };
   }
 }
 
@@ -599,7 +615,7 @@ export async function handlePodcastEpisodeRoutes(
     );
     const autoMeta = autoRecordingSlot ? { recordingSlot: autoRecordingSlot, recordingDateAutoSelected: true } : {};
     if (created.cardId)
-      return json(201, { ...(await presented(client, created)), cardSync: await pushEpisodeToCard(client, created), ...autoMeta, ...createOverride });
+      return json(201, { ...(await presented(client, created)), cardSync: (await pushEpisodeToCard(client, created)).status, ...autoMeta, ...createOverride });
     return json(201, { ...(await presented(client, created)), ...autoMeta, ...createOverride });
   }
 
@@ -715,8 +731,15 @@ export async function handlePodcastEpisodeRoutes(
         next.season !== existing.season ||
         next.episode !== existing.episode ||
         JSON.stringify(next.guests.map((guest) => guest.name)) !== JSON.stringify(existing.guests.map((guest) => guest.name)))
-    )
-      return json(200, { ...(await presented(client, next)), cardSync: await pushEpisodeToCard(client, next), ...sync });
+    ) {
+      const push = await pushEpisodeToCard(client, next);
+      return json(200, {
+        ...(await presented(client, next)),
+        cardSync: push.status,
+        ...(push.movedTasks ? { movedTasks: push.movedTasks } : {}),
+        ...sync,
+      });
+    }
     return json(200, { ...(await presented(client, next)), ...sync });
   }
 

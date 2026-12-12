@@ -57,6 +57,7 @@ async function formatEventResponse(
     ...(result.attendeeResponses ? { attendeeResponses: result.attendeeResponses } : {}),
     ...(result.declinedBy ? { declinedBy: result.declinedBy } : {}),
     ...(result.rescheduleTaskId ? { rescheduleTaskId: result.rescheduleTaskId } : {}),
+    ...(typeof result.movedTasks === 'number' ? { movedTasks: result.movedTasks } : {}),
     ...overlapBody,
   };
 }

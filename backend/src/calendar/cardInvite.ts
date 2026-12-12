@@ -791,6 +791,7 @@ export async function adoptEventDate(
   if (card.anchorDate === date) return { card, movedTasks: 0 };
   const updated = await updateCardAdditive(client, card, () => ({ anchorDate: date }));
   const { updatedCount } = await redateCardTemplateTasks(client, { ...updated, anchorDate: date }, {
+    previousAnchorDate: card.anchorDate,
     reason: `Adopted event date ${date}`,
   });
   return { card: (await getCardConsistent(client, updated.id))!, movedTasks: updatedCount };

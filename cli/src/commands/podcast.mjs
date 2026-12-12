@@ -445,6 +445,7 @@ export async function update(args, io) {
   if (episode.releaseOrderOverride) io.print(`Release-order override logged: ${episode.releaseOrderOverride.violations.map((v) => v.message).join(" ")}`);
   io.print(`Updated episode ${episode.id}: ${describe(episode)} [${episode.status}]${episode.cardId ? `, Card ${episode.cardId}` : ""}.`);
   if (episode.cardSync === "failed") io.print("The linked Card did not take the new date or guests; update it with `dataops cards update`.");
+  if (episode.movedTasks) io.print(`${episode.movedTasks} open Task(s) moved with the new recording date.`);
   if (episode.scheduleSync?.notBeforeAt) {
     io.print(`Verify Task ${episode.scheduleSync.taskId} now surfaces at ${episode.scheduleSync.notBeforeAt}.`);
   } else if (episode.scheduleSync && episode.scheduleSync.notBeforeAt === null) {

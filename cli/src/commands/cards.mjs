@@ -386,6 +386,7 @@ async function write(args, io, id, change, verb) {
   const result = await api.put(`/api/cards/${enc(id)}`, { ...body, expectedVersion });
   if (args.json) return result;
   io.print(`${verb} ${result.card.id} - ${result.card.title} [${result.card.stage}].`);
+  if (result.movedTasks) io.print(`${result.movedTasks} open Task(s) moved with the new Card date.`);
   return result;
 }
 

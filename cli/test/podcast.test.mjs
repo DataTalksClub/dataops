@@ -161,6 +161,16 @@ describe("podcast", () => {
     });
   });
 
+  test("update reports Tasks shifted with a new recording date", async () => {
+    fakePortal({
+      "GET /api/podcast-episodes/ep-1": episode({}),
+      "PUT /api/podcast-episodes/ep-1": episode({ version: 5, cardSync: "synced", movedTasks: 2 }),
+    });
+    const io = captureIo();
+    assert.equal(await run(["podcast", "update", "ep-1", "--recording-date", "2026-12-02"], io), 0);
+    assert.match(io.text(), /2 open Task\(s\) moved with the new recording date\./);
+  });
+
   test("assign-release sends the explicit state and keeps the current tuple when finalizing", async () => {
     const calls = fakePortal({
       "GET /api/podcast-episodes/ep-1": episode({

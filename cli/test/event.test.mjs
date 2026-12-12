@@ -221,6 +221,24 @@ describe("Unified Event Lifecycle CLI (AC2)", () => {
     assert.match(ioPoll.text(), /hold_card-1.*-> approved accepted: guest@example\.invalid/);
   });
 
+  test("event reschedule reports dependent Tasks shifted with the new date", async () => {
+    fakePortal({
+      "POST /api/events/card-1/reschedule": () => ({
+        status: 200,
+        body: {
+          ...sampleLifecycleResponse({ status: "proposed", date: "2026-12-02", time: "12:30" }),
+          movedTasks: 3,
+        },
+      }),
+    });
+    const io = captureIo();
+    assert.equal(
+      await run(["event", "reschedule", "card-1", "--date", "2026-12-02", "--window", "midday"], io),
+      0,
+    );
+    assert.match(io.text(), /3 open Task\(s\) moved with the new date\./);
+  });
+
   test("podcast reschedule and calendar move-hold delegate to unified reschedule/move endpoints", async () => {
     const calls = fakePortal({
       "POST /api/events/ep-1/reschedule": ({ body }) => ({

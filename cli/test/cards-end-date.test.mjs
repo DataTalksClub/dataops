@@ -61,6 +61,17 @@ describe("cards end-date commands", () => {
     assert.deepEqual(calls.at(-1).body, { endDate: "2026-10-20", expectedVersion: 5 });
   });
 
+  test("update reports Tasks shifted with a Card date move", async () => {
+    fakePortal({
+      "GET /api/cards/c-1": { card: { id: "c-1", version: 5 } },
+      "PUT /api/cards/c-1": { card: { id: "c-1", version: 6, title: "Cohort", stage: "preparation" }, movedTasks: 3 },
+    });
+    const io = captureIo();
+    assert.equal(await run(["cards", "update", "c-1", "--date", "2026-12-02"], io), 0);
+    assert.match(io.text(), /Updated c-1/);
+    assert.match(io.text(), /3 open Task\(s\) moved with the new Card date\./);
+  });
+
   test("show prints the card end date when present", async () => {
     fakePortal({
       "GET /api/cards/c-1": { card: { id: "c-1", anchorDate: "2026-09-01", endDate: "2026-10-13" } },

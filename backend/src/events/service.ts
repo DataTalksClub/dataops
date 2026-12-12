@@ -113,6 +113,8 @@ export interface EventLifecycleResult {
   attendeeResponses?: Record<string, string>;
   declinedBy?: Array<{ email: string; at: string }>;
   rescheduleTaskId?: string;
+  /** Open Card Tasks shifted with the Card anchor by this transition. */
+  movedTasks?: number;
   /** A planned transition that was not committed: nothing reached the Card, Google Calendar or email. */
   dryRun?: true;
   /** The listing the planned transition leaves beside the invitation. */
@@ -1065,15 +1067,17 @@ async function runTransition(
 
   await commitEventTransition(client, freshCard, current?.version ?? 0, planned, relatedWrites);
 
+  let movedTasks = 0;
   if (planned.date && planned.date !== freshCard.anchorDate) {
-    await redateCardTemplateTasks(
+    ({ updatedCount: movedTasks } = await redateCardTemplateTasks(
       client,
       { ...freshCard, anchorDate: planned.date },
       {
         actorId: actor,
+        previousAnchorDate: freshCard.anchorDate,
         reason: `Event ${transition} set Card anchorDate to ${planned.date}`,
       },
-    );
+    ));
   }
 
   const rescheduleTask = needsRescheduleChecklist
@@ -1095,7 +1099,7 @@ async function runTransition(
   );
   if (transition === 'release' && reconciled.sync.state === 'synced') await releaseEventZoom(client, planned.id, deps).catch(() => undefined);
   const result = await buildResult(client, planned.id, card.id, reconciled.sync, reconciled.emailReceipts);
-  return rescheduleTask ? { ...result, rescheduleTaskId: rescheduleTask.id } : result;
+  return { ...result, movedTasks, ...(rescheduleTask ? { rescheduleTaskId: rescheduleTask.id } : {}) };
 }
 
 async function buildResult(

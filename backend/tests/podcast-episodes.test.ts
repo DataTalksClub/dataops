@@ -9,7 +9,7 @@ import { getClient } from "../src/db/client";
 import { createCard, getCard } from "../src/db/cards";
 import { templateLink } from "./helpers/cardTemplate";
 import { createTemplate, instantiateTemplate } from "../src/db/templates";
-import { listTasksByCard } from "../src/db/tasks";
+import { createTask, getTask, listTasksByCard } from "../src/db/tasks";
 import { TABLE_CARDS, TABLE_PODCAST_EPISODES } from "../src/db/tableNames";
 import { buildHold } from "../src/calendar/holds";
 import { getCalendarHold, listCalendarHolds, putCalendarHold } from "../src/db/calendarHolds";
@@ -230,12 +230,20 @@ describe("podcast episodes", () => {
     assert.deepEqual(byCard.items.map((item: any) => item.id), [a.id]);
     assert.equal(byCard.items[0].card.id, podcastCard.id);
 
+    const handTask = await createTask(client, {
+      description: "Hand-owned release note",
+      date: "2027-06-14",
+      cardId: podcastCard.id,
+    });
     const moved = await invoke("PUT", `/api/podcast-episodes/${a.id}`, {
       version: data(linked).version,
       recordingDate: "2027-06-28",
       guests: [{ name: "Ada Example" }, { name: "Bo Placeholder" }],
     });
     assert.equal(moved.statusCode, 200, moved.body);
+    assert.equal(data(moved).cardSync, "synced");
+    assert.equal(data(moved).movedTasks, 1);
+    assert.equal((await getTask(client, handTask.id))?.date, "2027-06-28");
     card = (await getCard(client, podcastCard.id))!;
     assert.equal(card.anchorDate, "2027-06-28");
     assert.deepEqual(card.people, ["Ada Example", "Bo Placeholder"]);

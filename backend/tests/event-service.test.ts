@@ -633,6 +633,71 @@ describe('Unified Event Lifecycle Service & API (AC3, AC4, AC5, AC7, AC8, AC9)',
     }
   });
 
+  it('rescheduling a Card by N days shifts its open dependent Tasks by the same delta', async () => {
+    sentEmails = [];
+    googleMock = createMockGoogleCalendar();
+    setCalendarHoldGoogleDepsForTests({
+      credential: 'test-machine',
+      connectionId: 'orin-calendar',
+      fetchImpl: googleMock.fetchImpl,
+    });
+    const card = await createCard(client, {
+      ...templateLink({ id: podcastTemplateId, version: 1 } as any),
+      title: 'Synthetic shifting guest',
+      anchorDate: '2026-10-29',
+      people: ['Shift Guest'],
+      guestEmails: ['shift@example.invalid'],
+    });
+    const handTask = await createTask(client, {
+      description: 'Hand-owned prep',
+      date: '2026-10-29',
+      status: 'todo',
+      cardId: card.id,
+    });
+    const doneTask = await createTask(client, {
+      description: 'Already done prep',
+      date: '2026-10-20',
+      status: 'done',
+      cardId: card.id,
+    });
+    const pinnedTask = await createTask(client, {
+      description: 'Publication follow-up',
+      date: '2026-12-10',
+      status: 'todo',
+      cardId: card.id,
+      templateAnchor: 'end',
+      templateOffsetDays: -7,
+    });
+
+    // Propose moves the Card anchor +7d: the open dependent follows with it.
+    const proposeRes = await invoke('POST', `/api/events/${card.id}/propose`, {
+      date: '2026-11-05',
+      window: 'midday',
+    });
+    assert.equal(proposeRes.statusCode, 201, proposeRes.body);
+    assert.equal((await getTask(client, handTask.id))?.date, '2026-11-05');
+    assert.equal((await getTask(client, doneTask.id))?.date, '2026-10-20');
+    assert.equal((await getTask(client, pinnedTask.id))?.date, '2026-12-10');
+
+    const approveRes = await invoke('POST', `/api/events/${card.id}/approve`, {});
+    assert.equal(approveRes.statusCode, 200, approveRes.body);
+
+    // Reschedule +26d moves the Card's open Tasks with it instead of leaving
+    // the old dates behind for manual repair.
+    const reschedRes = await invoke('POST', `/api/events/${card.id}/reschedule`, {
+      date: '2026-12-01',
+      time: '12:30',
+    });
+    assert.equal(reschedRes.statusCode, 200, reschedRes.body);
+    const rescheduled = parse(reschedRes);
+    assert.equal(rescheduled.event.date, '2026-12-01');
+    assert.equal(rescheduled.movedTasks, 1);
+    assert.equal((await getTask(client, handTask.id))?.date, '2026-12-01');
+    assert.equal((await getTask(client, doneTask.id))?.date, '2026-10-20', 'done work keeps its date');
+    assert.equal((await getTask(client, pinnedTask.id))?.date, '2026-12-10', 'end-anchored work stays pinned');
+    assert.equal((await getCardConsistent(client, card.id))?.anchorDate, '2026-12-01');
+  });
+
   it('AC3 + AC7 + AC8: webinar and workshop templates drive per-type behaviour and guest Google Calendar accept auto-approves idempotently (while decline never auto-releases)', async () => {
     sentEmails = [];
     googleMock = createMockGoogleCalendar();

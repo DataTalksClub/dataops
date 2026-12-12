@@ -1019,6 +1019,19 @@ async function handleSingle(
       expectedVersion: body.expectedVersion as number,
       patch: updates,
     });
+    // Rescheduling the Card moves its dependent Tasks with it: an anchor
+    // shift re-dates open Template Tasks to anchorDate + offset and shifts
+    // open hand-owned Tasks by the same delta, so no per-Task edits are
+    // needed. Cards with a live event hold or invitation reject the anchor
+    // write above and move through the Event lifecycle instead.
+    let movedTasks = 0;
+    if (existing.anchorDate && card.anchorDate && card.anchorDate !== existing.anchorDate) {
+      ({ updatedCount: movedTasks } = await redateCardTemplateTasks(client, card, {
+        actorId: actor.id,
+        previousAnchorDate: existing.anchorDate,
+        reason: `Card anchorDate moved ${existing.anchorDate} -> ${card.anchorDate}`,
+      }));
+    }
     // A `sponsor-written` Card tag means the sponsor supplied the text, so a
     // linked stand-alone issue's Markdown step has nothing to do: skip it so
     // it leaves the today/overdue queue. Never fails the Card write.
@@ -1041,6 +1054,7 @@ async function handleSingle(
         ...(updatedQna.qna ? { qna: updatedQna.qna } : {}),
       },
       ...(body.title !== undefined ? { titleQuality: checkTitle(body.title, card.people) } : {}),
+      ...(movedTasks ? { movedTasks } : {}),
     });
   }
 
@@ -1336,7 +1350,7 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
         startIso: interval.startIso, endIso: interval.endIso, excludeHoldId: `hold_${card.id}`, excludeCardId: card.id,
       });
       return json(sync.state === 'synced' ? 200 : 502, {
-        ...(moved || { event: linkedEvent }), sync, movedTasks: 0,
+        ...(moved || { event: linkedEvent }), sync, movedTasks: moved?.movedTasks ?? 0,
         card: await projectCard(new TeamDirectory(client), fresh || moved?.card || card, undefined, await getTemplateIdByType(client)),
         ...(publicEntry ? { publicEntry: publicEntry.sync } : {}),
         ...(sync.state === 'deferred' ? { error: sync.reason } : {}),

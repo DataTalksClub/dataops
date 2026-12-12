@@ -177,6 +177,7 @@ function printLifecycleSummary(io, actionLabel, result) {
     io.print(`Overlap check incomplete: ${result.overlapOwnerUnavailable}; check the personal calendar before confirming.`);
   }
   if (result.rescheduleTaskId) io.print(`Reschedule checklist Task: ${result.rescheduleTaskId}`);
+  if (result.movedTasks) io.print(`${result.movedTasks} open Task(s) moved with the new date.`);
 }
 
 /** A planned transition: what the real run would write and notify, and what it would leave alone. */
