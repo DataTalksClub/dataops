@@ -471,7 +471,7 @@ describe("Work Detail surface boundary", () => {
     assert.ok(findByText(canonicalHarness.taskPanelBody, "History"));
     assert.match(
       canonicalHarness.taskPanelBody.textContent,
-      /Task completed — Published/,
+      /Task completed: Published/,
     );
     assert.match(
       canonicalHarness.taskPanelBody.textContent,
@@ -2729,7 +2729,7 @@ describe("Work Detail surface boundary", () => {
     });
 
     await hydrateTask(harness, task);
-    assert.match(harness.taskPanelBody.textContent, /Required step — Podcast released last week/);
+    assert.match(harness.taskPanelBody.textContent, /Required step: Podcast released last week/);
     assert.doesNotMatch(harness.taskPanelBody.textContent, /Optional step/);
     assert.equal(findByText(harness.taskPanelBody, "Mark done", "button").disabled, false);
   });

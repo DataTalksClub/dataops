@@ -412,7 +412,7 @@ function buildHostQnaSection({ el, actionBtn, doc, qnaState, onLoadQna }) {
       for (const q of questions) {
         const score = q.score > 1 ? ` (+${q.score})` : "";
         const answered = q.status === "answered" ? " ✓ answered" : "";
-        const text = `${q.text || ""} — ${q.authorName || "Anonymous"}${score}${answered}`;
+        const text = `${q.text || ""} (${q.authorName || "Anonymous"})${score}${answered}`;
         list.append(el("li", "", text));
       }
       qnaWrap.append(list);

@@ -744,7 +744,7 @@ export function createTaskPanel(context) {
         ? `${baseLabel}: ${checklistItem.text}`
         : baseLabel;
       const detail =
-        event.note && event.note !== label ? ` — ${event.note}` : "";
+        event.note && event.note !== label ? `: ${event.note}` : "";
       return `[${event.createdAt || task.updatedAt || new Date().toISOString()}] ${label}${detail}`;
     });
     if (historyLines.length) {
@@ -937,10 +937,10 @@ export function createTaskPanel(context) {
   }
 
   function resolveAssigneeLabel(assigneeId) {
-    if (!assigneeId) return "—";
+    if (!assigneeId) return "Unassigned";
     const user = state.workSnapshot.usersById?.get(assigneeId);
     if (user && user.name) return user.name;
-    return "—";
+    return "Unassigned";
   }
 
   function formatHistoryLine(line) {

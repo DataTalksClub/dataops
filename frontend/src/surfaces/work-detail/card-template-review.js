@@ -19,7 +19,7 @@ function templateUpdateSummary(preview) {
 function taskUpdateLabel(change) {
   const label = change.targetLabel || change.currentLabel || change.taskRef;
   if (change.action === "adopt") return `Adopt manual task: ${label} (${change.taskId})`;
-  if (change.action === "conflict") return `Conflict: ${label} — ${change.reason}`;
+  if (change.action === "conflict") return `Conflict: ${label} (${change.reason})`;
   if (change.action === "add") return `Add ${label}`;
   if (change.action === "restore") return `Restore task: ${label}`;
   if (change.action === "skip-removed") return `Skip removed task: ${label}`;

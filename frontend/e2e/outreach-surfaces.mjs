@@ -725,7 +725,7 @@ try {
   await page.evaluate(() => { Object.assign(window.__world.items.find((i) => i.id === "e10"), { revision: "final" }); });
   await page.evaluate(() => window.__mount("email-queue", "/email-queue?item=e10"));
   await page.evaluate(() => window.__settle());
-  assert.equal((await envelopeFacts(page)).Revision, "— Not given by the queue");
+  assert.equal((await envelopeFacts(page)).Revision, "– Not given by the queue");
   assert.equal(await count(page, ".eq-foot .dk-button--primary, .eq-foot .dk-button--danger"), 0);
   assert.deepEqual(await lines(page, ".eq-foot > *"), [
     "The queue did not say which revision this is, so no decision can be made on it yet.", "Reload the queue",

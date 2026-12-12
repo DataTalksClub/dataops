@@ -139,15 +139,15 @@ export function taskOptionality(task) {
       ? task.validation.optionalNote.trim()
       : "";
     const text = statuses.length > 0
-      ? `Optional step — Skip when N/A (${statuses.join("; ")}), or Mark done when filled.`
-      : "Optional step — Skip when N/A, or Mark done when filled.";
+      ? `Optional step: Skip when N/A (${statuses.join("; ")}), or Mark done when filled.`
+      : "Optional step: Skip when N/A, or Mark done when filled.";
     return {
       kind: "optional",
       reason: "",
       statuses,
       text: note ? `${text} ${note}` : text,
       title: statuses.length > 0
-        ? `Optional step — skip when N/A (${statuses.join("; ")}).`
+        ? `Optional step: skip when N/A (${statuses.join("; ")}).`
         : "Optional step.",
     };
   }
@@ -157,7 +157,7 @@ export function taskOptionality(task) {
       kind: "required",
       reason,
       statuses: [],
-      text: `Required step — ${reason}.`,
+      text: `Required step: ${reason}.`,
       title: `Required this week: ${reason}.`,
     };
   }

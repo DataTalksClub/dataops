@@ -49,7 +49,7 @@ describe("podcast model", () => {
     assert.equal(episodeCode({ season: 25, episode: 3 }), "S25E3");
     assert.equal(episodeCode({ season: 25 }), "S25");
     assert.equal(episodeCode({}), "");
-    assert.equal(episodeSummary({ title: "Shipping ML", guests: [{ name: "Ada" }, { name: "Bo" }] }), "Ada, Bo — Shipping ML");
+    assert.equal(episodeSummary({ title: "Shipping ML", guests: [{ name: "Ada" }, { name: "Bo" }] }), "Ada, Bo: Shipping ML");
     assert.equal(episodeSummary({ guests: [] }), "Untitled episode");
     assert.equal(episodeTitle({ guests: [{ name: "Ada" }] }), "Podcast with Ada");
   });
@@ -227,14 +227,14 @@ describe("Podcast surface", () => {
     assert.equal(documentList.querySelector('[data-podcast-view="seasons"]').getAttribute("aria-current"), "page");
   });
 
-  test("rows read code, guest — title, status and date, and open in place", async () => {
+  test("rows read code, guest and title, status and date, and open in place", async () => {
     const { surface, documentList, calls, shown } = harness();
     surface.renderPodcastSurface();
     await nextTicks(4);
     const row = documentList.querySelector('[data-episode-id="booked-soon"]');
     assert.equal(row.href, "/podcast/booked-soon");
     assert.ok(findByText(row, "S25E4", ".podcast-row__code"));
-    assert.ok(findByText(row, "Guest booked-soon — Synthetic booked-soon"));
+    assert.ok(findByText(row, "Guest booked-soon: Synthetic booked-soon"));
     assert.ok(findByText(row, "Booked", ".podcast-status"));
     assert.equal(row.querySelector("[data-assignment]").textContent, "Unassigned");
     assert.ok(findByText(row, "2 Nov 2026"));

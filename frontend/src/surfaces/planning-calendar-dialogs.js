@@ -561,7 +561,7 @@ export function setupCalendarSettingsDialog(options) {
         if (settingsForm.elements.connectionId) {
           const selected = s.connectionId || "";
           if (selected && !res.connections?.some((c) => c.connectionId === selected) && connectionsPicker) {
-            connectionsPicker.innerHTML += `<option value="${escapeHtml(selected)}">${escapeHtml(selected)} (unavailable — check Dapier grant)</option>`;
+            connectionsPicker.innerHTML += `<option value="${escapeHtml(selected)}">${escapeHtml(selected)} (unavailable: check Dapier grant)</option>`;
           }
           settingsForm.elements.connectionId.value = selected;
         }

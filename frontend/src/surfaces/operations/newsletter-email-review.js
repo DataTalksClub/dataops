@@ -221,7 +221,7 @@ export function createNewsletterEmailReview({
     if (lastIsCurrent && receipt.state !== "current") {
       if (last.status === "provider_accepted") {
         box.append(el("p", "", `Test sent ${formatWhen(last.at)}. Did it arrive, and does it look right?`));
-        const confirm = button("I received the test — it looks right", "primary", "test-receipt");
+        const confirm = button("I received the test: it looks right", "primary", "test-receipt");
         confirm.dataset.testReceipt = "";
         confirm.addEventListener("click", () => act(async () => {
           await request(api("/test-receipt"), {

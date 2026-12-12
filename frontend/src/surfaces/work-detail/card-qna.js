@@ -73,7 +73,7 @@ export function renderCardQna({ request, workApiUrl }, card) {
           const item = document.createElement("li");
           const score = question.score > 1 ? ` (+${question.score})` : "";
           const answered = question.status === "answered" ? " ✓ answered" : "";
-          item.textContent = `${question.text} — ${question.authorName || "Anonymous"}${score}${answered}`;
+          item.textContent = `${question.text} by ${question.authorName || "Anonymous"}${score}${answered}`;
           return item;
         }));
         status.hidden = data.questions.length > 0;

@@ -390,7 +390,7 @@ export function createOperationsOverview(context) {
     // Validators speak in field names; operators read sentences.
     const humanized = raw
       .replace(/^doc_type\b/i, "Document type")
-      .replace(/\(got '([^']*)'\)/, "— found '$1'");
+      .replace(/\(got '([^']*)'\)/, ": found '$1'");
     return humanized.charAt(0).toUpperCase() + humanized.slice(1);
   }
 

@@ -8,9 +8,9 @@
 import { browserRequirementParts } from "../../core/task-display.js";
 
 const BROWSER_OPTIONS = [
-  ["unclassified", "Not classified — decide before trusting it headless"],
-  ["headless", "Headless — the whole Task finishes without a browser"],
-  ["required", "Browser required — an interactive browser is needed"],
+  ["unclassified", "Not classified: decide before trusting it headless"],
+  ["headless", "Headless: the whole Task finishes without a browser"],
+  ["required", "Browser required: an interactive browser is needed"],
 ];
 
 export function createTaskBrowser({

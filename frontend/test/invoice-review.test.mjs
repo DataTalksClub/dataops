@@ -65,20 +65,20 @@ test("blank conversions and possible duplicate invoices are flagged in the list 
     extraction: {
       ...draft.extraction,
       blankConversion: true,
-      issues: ["Blank conversion — original needed"],
+      issues: ["Blank conversion: original needed"],
     },
     duplicateInvoiceIds: ["b".repeat(64)],
   };
   const list = invoiceLedgerMarkup([record], escape);
   for (const value of [
-    "Blank conversion — original needed",
+    "Blank conversion: original needed",
     "Possible duplicate · 2 drafts share this vendor and invoice number",
     'role="alert"',
     'role="status"',
   ]) assert.ok(list.includes(value), value);
   const detail = invoiceDetailMarkup(record, escape);
   for (const value of [
-    "Blank conversion — original needed. Request the original PDF",
+    "Blank conversion: original needed. Request the original PDF",
     "Possible duplicate: draft",
     "Both records remain available for review.",
   ]) assert.ok(detail.includes(value), value);

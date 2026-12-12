@@ -1289,8 +1289,8 @@ test("currency display uses separators and two decimals without throwing on unkn
   assert.equal(formatAmount("pending", "EUR"), "pending EUR");
   assert.equal(formatAmount("12.3456", "EURO"), "12.3456 EURO");
   assert.equal(formatAmount(Infinity), "Infinity EUR");
-  assert.equal(formatAmount(null), "—");
-  assert.equal(formatAmount(""), "—");
+  assert.equal(formatAmount(null), "–");
+  assert.equal(formatAmount(""), "–");
 });
 
 test("full ledger export preserves decimal precision and quotes cells", () => {
@@ -3006,7 +3006,7 @@ test("resolved sponsor payment renders the send-with-template thank-you template
   };
   await sponsorFinance.loadFinance({ id: "deal-paid-1", version: 3 });
   assert.match(panel.innerHTML, /data-finance-thank-you="required"/);
-  assert.match(panel.innerHTML, /Send from orin@ — template exists, no Alexey approval/);
+  assert.match(panel.innerHTML, /Send from orin@: template exists, no Alexey approval/);
   assert.match(panel.innerHTML, /Send it directly/);
   assert.match(panel.innerHTML, /no draft step: the template exists, so no Alexey approval is needed/);
   assert.doesNotMatch(panel.innerHTML, /prepare a draft for Alexey/);

@@ -202,7 +202,7 @@ export function directoryUrl(entity, { viewId, filters, sort, limit } = {}) {
 }
 
 function humanTouch(value, humanDate) {
-  if (!value) return "—";
+  if (!value) return "–";
   return humanDate ? humanDate(value) : String(value).slice(0, 10);
 }
 

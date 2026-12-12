@@ -92,7 +92,7 @@ export function episodeTitle(episode) {
 export function episodeSummary(episode) {
   const guests = guestNames(episode);
   const title = String(episode?.title || "").trim();
-  if (guests && title) return `${guests} — ${title}`;
+  if (guests && title) return `${guests}: ${title}`;
   return guests || title || "Untitled episode";
 }
 

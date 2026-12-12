@@ -34,7 +34,7 @@ function renderInviteRow(invite, { busy, onUnlink } = {}) {
     link.href = invite.url;
     link.textContent = "Open in Google";
     link.title = invite.eventId
-      ? `Event ${truncateEventId(invite.eventId)} — ${invite.url}`
+      ? `Event ${truncateEventId(invite.eventId)}: ${invite.url}`
       : invite.url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";

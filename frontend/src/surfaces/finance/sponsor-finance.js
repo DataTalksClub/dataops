@@ -273,7 +273,7 @@ export function createSponsorFinance(context) {
     const thankYou = resolveThankYou(projection);
     const nextDetail = next.detail
       || (thankYou?.status === "required"
-        ? "Payment received — send the thank-you email to the sponsor from orin@ as a reply in the invoice thread (template exists — no Alexey approval)."
+        ? "Payment received: send the thank-you email to the sponsor from orin@ as a reply in the invoice thread (template exists, no Alexey approval)."
         : "");
     const nextStep = html`<div
       class="dk-callout dk-callout--${thankYou?.status === "required" && (projection.followUp?.code || "none") === "none" ? "info" : next.tone} finance-next-step"
@@ -480,8 +480,8 @@ export function createSponsorFinance(context) {
             paymentFollowUpTasks.length
               ? html`<ul class="finance-payment-follow-up-list">${paymentFollowUpTasks.map(paymentFollowUpTaskRow).join("")}</ul>`
               : html`<p class="dk-muted">
-                  No payment follow-up yet. Creating one adds a Task to the regular task pool —
-                  it uses the regular Task lifecycle and proof requirements.
+                  No payment follow-up yet. Creating one adds a Task to the regular task pool.
+                  It uses the regular Task lifecycle and proof requirements.
                   Bank review and specific message approval remain required.
                 </p>`
           }
@@ -519,7 +519,7 @@ export function createSponsorFinance(context) {
       ? html`<div class="finance-thank-you" data-finance-thank-you="${escapeHtml(thankYou.status)}">
           <header class="crm-company-section-header">
             <h4>Thank the sponsor</h4>
-            <span class="dk-muted" data-finance-thank-you-policy="send-with-template">Send from orin@ — template exists, no Alexey approval</span>
+            <span class="dk-muted" data-finance-thank-you-policy="send-with-template">Send from orin@: template exists, no Alexey approval</span>
             ${live && thankYou.status === "required"
               ? html`<button type="button" data-finance-thank-you-record>Record thank-you email</button>`
               : ""}
@@ -536,7 +536,7 @@ export function createSponsorFinance(context) {
                   <code>${escapeHtml(thankYou.templateId)}</code>
                 </a>
                 (SOP Step ${escapeHtml(thankYou.sopStep || 10)}). Keep the thread's CC list.
-                <strong>Send it directly</strong> — no draft step: the template exists, so no Alexey approval is needed.
+                <strong>Send it directly</strong>: no draft step: the template exists, so no Alexey approval is needed.
                 Suggested <code>&lt;WHAT_WAS_PAID&gt;</code>: <strong>${escapeHtml(thankYou.context?.whatWasPaid || "")}</strong>.
               </p>`}
           <div data-finance-thank-you-template>

@@ -205,7 +205,7 @@ export function createInventorySurface(context) {
       const tx = addState.transaction;
       addHint.textContent = "Describe the item this invoice bought. Keep the form open to record another item from the same invoice.";
       addPicker.innerHTML = html`<p class="bk-add-invoice">${escapeHtml(String(tx.paidDate || tx.transactionDate || ""))} ·
-          ${escapeHtml(String(tx.counterparty || ""))} · ${money(tx.amountEur || tx.amount)} —
+          ${escapeHtml(String(tx.counterparty || ""))} · ${money(tx.amountEur || tx.amount)}:
           ${escapeHtml(String(tx.description || "(no description)"))}</p>
         <label>Name
           <input class="dk-input" data-add-field="name" value="${escapeHtml(addState.name || "")}"

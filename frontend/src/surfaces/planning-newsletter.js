@@ -178,7 +178,7 @@ export function createNewsletterPlanner(context) {
     function newsletterAlertMarkup(alert) {
       const issue = (items || []).find((candidate) => candidate.id === alert.issueId);
       const naming = issue
-        ? `${issue.label || "Issue"}${issue.publicationDate ? ` — ${formatDayMonth(issue.publicationDate)}` : ""}`
+        ? `${issue.label || "Issue"}${issue.publicationDate ? ` (${formatDayMonth(issue.publicationDate)})` : ""}`
         : "";
       return `
         <article class="planner-alert is-${escapeHtml(alert.severity || "warning")}">

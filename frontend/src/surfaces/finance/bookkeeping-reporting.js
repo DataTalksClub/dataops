@@ -67,7 +67,7 @@ export function createBookkeepingReports({
     const missingStatements = statementStates.filter((state) => !state.hasStatement);
     const preflightRows = statementStates.map((state) =>
       html`<p class="preflight-row ${state.hasStatement ? "is-ok" : "is-blocked"}">
-        ${state.hasStatement ? "✓" : "✗"} Bank statement —
+        ${state.hasStatement ? "✓" : "✗"} Bank statement:
         ${escapeHtml(state.account.displayName)}
       </p>`,
     );
@@ -80,8 +80,8 @@ export function createBookkeepingReports({
     if (unconverted.length)
       preflightRows.push(
         html`<p class="preflight-row is-blocked">
-          ✗ ${unconverted.length} transaction${unconverted.length === 1 ? "" : "s"} without a EUR value —
-          convert ${unconverted.length === 1 ? "it" : "them"} before preparing the package.
+          ✗ ${unconverted.length} transaction${unconverted.length === 1 ? "" : "s"} without a EUR value.
+          Convert ${unconverted.length === 1 ? "it" : "them"} before preparing the package.
         </p>`,
       );
     const preflightNote = missingStatements.length
@@ -107,7 +107,7 @@ export function createBookkeepingReports({
             id: report.id,
             transactionCount:
               report.reconciliation?.transactionCount ?? monthEntries.length,
-            documentCount: report.reconciliation?.documentCount ?? "—",
+            documentCount: report.reconciliation?.documentCount ?? "–",
           }
         : null,
       e: escapeHtml,

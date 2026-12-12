@@ -187,8 +187,8 @@ export function createPlanningSurface(context) {
                 <strong>Dapier calendar connection</strong>
                 <span class="calendar-settings-hint">
                   Used for overlay free/busy and for calendar propose / podcast invite
-                  Google Proposal writes. Pick a suitable google-calendar connection —
-                  nothing else to wire.
+                  Google Proposal writes. Pick a suitable google-calendar connection.
+                  Nothing else to wire.
                 </span>
                 <select name="connectionId" id="dapier-calendar-connections">
                   <option value="">Choose a Google Calendar connection</option>
@@ -628,7 +628,7 @@ export function createPlanningSurface(context) {
             .map((id) => {
               const item = itemById.get(id);
               if (!item) return "";
-              return `${item.title} — ${formatDayMonth(item.date)}`;
+              return `${item.title} (${formatDayMonth(item.date)})`;
             })
             .filter(Boolean)
             .join(" · ");

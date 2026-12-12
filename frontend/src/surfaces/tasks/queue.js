@@ -339,7 +339,7 @@ export function createTaskQueue(context) {
             emptyMsg.textContent = "Your signed-in identity is not known, so Mine cannot be shown. Choose a person or All.";
           } else if (blockedForScope.length > 0) {
             emptyMsg.textContent =
-              `No actionable tasks ${scope.phrase} right now — ${blockedForScope.length} still wait on other steps (see below).`;
+              `No actionable tasks ${scope.phrase} right now. ${blockedForScope.length} still wait on other steps (see below).`;
           } else {
             emptyMsg.textContent = `No open tasks ${scope.phrase} right now.`;
           }
@@ -740,7 +740,7 @@ export function createTaskQueue(context) {
     }
     const name = resolveAssigneeLabel(task.assigneeId);
     const person = state.workSnapshot.usersById?.get(task.assigneeId);
-    const unresolved = !name || name === "—" || name === String(task.assigneeId);
+    const unresolved = !name || name === "Unassigned" || name === String(task.assigneeId);
     if (!person && unresolved) {
       // Assigned to somebody outside the workspace roster (a stale template
       // ref, never a teammate): a "?" avatar instead of a UUID monogram, so
@@ -779,7 +779,7 @@ export function createTaskQueue(context) {
     }
     if (!due) {
       cell.dataset.due = "none";
-      cell.textContent = "—";
+      cell.textContent = "No date";
       return cell;
     }
     cell.dataset.due = due === today ? "today" : "later";

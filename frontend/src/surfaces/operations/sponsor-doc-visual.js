@@ -148,7 +148,7 @@ export function mountSponsorDocVisualControls({
         visualPreview.hidden = false;
         const placeholder = el("p", "dk-hint sponsor-doc-photo-placeholder", imageOnly
           ? "No image yet. Drag one here or upload it."
-          : "No photo yet — upload a portrait at least 800 × 800 px, or paste a link to one, to see a preview.");
+          : "No photo yet. Upload a portrait at least 800 × 800 px, or paste a link to one, to see a preview.");
         placeholder.dataset.sponsorPhotoPlaceholder = "";
         visualPreview.append(placeholder);
       } else {

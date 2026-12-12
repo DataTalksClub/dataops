@@ -230,7 +230,7 @@ export function renderTaskCompletion(context) {
       if (entry.status === "missing") {
         const missing = document.createElement("span");
         missing.textContent = entry.description;
-        missing.title = "This prerequisite is missing from the card — remove the dependency to unblock";
+        missing.title = "This prerequisite is missing from the card. Remove the dependency to unblock";
         why.append(missing);
       } else {
         const open = document.createElement("button");
@@ -279,7 +279,7 @@ export function appendChecklistOptionality(body, task) {
     note.title = `${optionality.title} Open the task to skip or complete it.`;
   } else {
     note.className = "card-checklist-required";
-    note.textContent = `Required — ${optionality.reason}`;
+    note.textContent = `Required: ${optionality.reason}`;
     note.title = `${optionality.title} Open the task to complete it.`;
   }
   body.append(note);

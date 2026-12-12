@@ -52,13 +52,13 @@ function quietButton(documentRef, text, onClick) {
 
 function formatDate(value) {
   const raw = String(value || "").slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return "—";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return "–";
   return raw;
 }
 
 function formatSize(bytes) {
   const size = Number(bytes);
-  if (!Number.isFinite(size) || size < 0) return "—";
+  if (!Number.isFinite(size) || size < 0) return "–";
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
@@ -291,7 +291,7 @@ export function createDocumentsSurface(context) {
     row.append(
       h(documentRef, "td", "", formatDate(file.createdAt)),
       h(documentRef, "td", "", file.filename || file.id),
-      h(documentRef, "td", "", file.docType || "—"),
+      h(documentRef, "td", "", file.docType || "–"),
       h(documentRef, "td", "", formatSize(file.sizeBytes)),
       h(documentRef, "td", "doc-actions", download, remove),
     );
@@ -412,7 +412,7 @@ export function createDocumentsSurface(context) {
   function signerProgress(contract) {
     const signers = Array.isArray(contract.signers) ? contract.signers : [];
     const done = signers.filter((signer) => signer.signedAt).length;
-    return signers.length === 0 ? "—" : `${done}/${signers.length} signed`;
+    return signers.length === 0 ? "–" : `${done}/${signers.length} signed`;
   }
 
   function contractTitle(contract) {

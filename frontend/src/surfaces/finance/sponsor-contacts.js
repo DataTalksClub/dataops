@@ -219,7 +219,7 @@ export function createSponsorContactEditor({
       picker.after(hint);
       orgNotice = hint;
     }
-    orgNotice.textContent = "Company list unavailable — showing cached and current choices only. Reopen the editor to retry.";
+    orgNotice.textContent = "Company list unavailable. Showing cached and current choices only. Reopen the editor to retry.";
   }
 
   function paintCompanyPicker(picker, presetOrganizationId, { list, limited }) {

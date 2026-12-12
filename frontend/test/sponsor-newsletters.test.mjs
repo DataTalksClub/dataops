@@ -29,7 +29,7 @@ afterEach(() => {
 function newsletterMainTemplateDefinition() {
   return {
     key: "newsletter-main",
-    label: "Sponsored Newsletter — Main Slot",
+    label: "Sponsored Newsletter: Main Slot",
     intro: "Main sponsored block at the top of the weekly newsletter.",
     sections: [
       {
@@ -58,14 +58,14 @@ function newsletterMainTemplateDefinition() {
           { key: "closing", label: "Closing (1 sentence)", type: "textarea", rows: 2 },
           {
             key: "ctaText",
-            label: "CTA Button — Text (2–4 words)",
+            label: "CTA Button: Text (2–4 words)",
             type: "text",
             required: true,
             maxCharsHint: 40,
           },
           {
             key: "ctaUrl",
-            label: "CTA Button — Link (URL with UTM if applicable)",
+            label: "CTA Button: Link (URL with UTM if applicable)",
             type: "text",
             required: true,
             format: "url",

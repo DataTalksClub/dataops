@@ -500,7 +500,7 @@ export function createEmailQueueSurface(context) {
     const dl = h("dl", "dk-dl dk-dl--divided");
     const add = (term, ...value) => dl.append(h("dt", "", term), h("dd", "", ...value));
     const today = queue.pacing.today;
-    add("Revision", h("span", "dk-mono", canDecide(item) ? `r${item.revision}` : "—"),
+    add("Revision", h("span", "dk-mono", canDecide(item) ? `r${item.revision}` : "–"),
       !canDecide(item) ? h("span", "dk-dl__note", "Not given by the queue")
         : item.updatedAt ? h("span", "dk-dl__note", "Changed ", when(item.updatedAt, clockText(item.updatedAt))) : null);
     add("Basis", item.basisLabel, item.template?.sectionHeading
@@ -574,7 +574,7 @@ export function createEmailQueueSurface(context) {
       ["To", item.recipients.map((r) => r.name ? `${r.name} <${r.email}>` : r.email).join(", ") || "No recipients"],
       ["Cc", item.cc.join(", ")], ["Bcc", item.bcc.join(", ")], ["Reply to", item.replyTo],
     ].filter(([, value]) => value);
-    const replica = renderMail(documentRef, null, "", { textNode: frame, envelope: { from: item.from || "—", routes } });
+    const replica = renderMail(documentRef, null, "", { textNode: frame, envelope: { from: item.from || "–", routes } });
     const attachments = (review?.content?.attachments || item.attachments || []).map((a) =>
       typeof a === "string" ? a : a?.name || a?.filename || "").filter(Boolean);
     return h("section", "eq-body", postStage(documentRef, "mail", replica),

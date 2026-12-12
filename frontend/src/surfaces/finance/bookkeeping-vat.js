@@ -34,7 +34,7 @@ function mandatoryAmount(entry) {
   const amount = Number(entry.amount);
   return Number.isFinite(amount)
     ? formatAmount(sign * Math.abs(amount), entry.currency || "EUR")
-    : "—";
+    : "–";
 }
 
 function mandatoryLabel(entry) {

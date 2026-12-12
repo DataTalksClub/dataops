@@ -605,7 +605,7 @@ export function createSponsorDocPage({
           if (sectionDef.title) {
             summary.append(
               el("span", "sponsor-doc-section__title", sectionDef.title),
-              el("span", "sponsor-doc-details__hint", "Optional — tap to expand"),
+              el("span", "sponsor-doc-details__hint", "Optional: tap to expand"),
             );
           }
           sectionWrap.append(summary);
@@ -768,7 +768,7 @@ export function createSponsorDocPage({
           control.id = inputId;
           control.dataset.sponsorField = fieldDef.key;
           const isDataVisual = isVisualField && /^data:image\//i.test(currentVal);
-          const attachedPh = "Uploaded visual attached — or paste an https:// link to replace";
+          const attachedPh = "Uploaded visual attached. Paste an https:// link to replace";
           control.placeholder = isDataVisual ? attachedPh : (fieldDef.placeholder || "");
           control.value = isDataVisual ? "" : currentVal;
           control.disabled = busy;

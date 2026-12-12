@@ -57,7 +57,7 @@ export const THANK_YOU_TEMPLATE_MARKDOWN = [
   "| Placeholder | What to put there | Example |",
   "| :--- | :--- | :--- |",
   "| `<NAME>` | First name of the sponsor contact on the invoice or payment thread | `Alex` |",
-  "| `<WHAT_WAS_PAID>` | What the payment covers — name the invoice number if there is one, otherwise the sponsorship package or service | `invoice 202610/12` |",
+  "| `<WHAT_WAS_PAID>` | What the payment covers: name the invoice number if there is one, otherwise the sponsorship package or service | `invoice 202610/12` |",
   "| `<SENDER_NAME>` | First name of the person preparing the reply | `Operator` |",
 ].join("\n");
 
@@ -110,11 +110,11 @@ export function resolveThankYou(projection) {
     sopStep: THANK_YOU_SOP_STEP,
     summary: status === "recorded"
       ? "Sponsor thank-you email recorded"
-      : "Send thank-you email to sponsor from orin@ (template exists — no Alexey approval)",
+      : "Send thank-you email to sponsor from orin@ (template exists, no Alexey approval)",
     instruction:
       `Send a reply from orin@ directly in the sponsor's existing invoice or payment email thread using ${THANK_YOU_TEMPLATE_ID} `
       + `(SOP ${THANK_YOU_SOP_ID} step ${THANK_YOU_SOP_STEP}). Address the main contact, keep the thread's CC list, `
-      + `and name ${whatWasPaid}. Send it directly — no draft step: the template exists, so no Alexey approval is needed. `
+      + `and name ${whatWasPaid}. Send it directly: no draft step: the template exists, so no Alexey approval is needed. `
       + "Record the sent message reference in Finance evidence and on the owning Task.",
     templateBody: THANK_YOU_TEMPLATE_BODY,
     templateMarkdown: THANK_YOU_TEMPLATE_MARKDOWN,
@@ -126,7 +126,7 @@ export function resolveThankYou(projection) {
       },
       {
         name: "<WHAT_WAS_PAID>",
-        description: "What the payment covers — name the invoice number if there is one, otherwise the sponsorship package or service",
+        description: "What the payment covers: name the invoice number if there is one, otherwise the sponsorship package or service",
         example: "invoice 202610/12",
         suggestedValue: whatWasPaid,
       },

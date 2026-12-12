@@ -286,7 +286,7 @@ export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
           list.className = 'card-qna__questions';
           for (const q of qnaQuestions) {
             const li = document.createElement('li');
-            li.textContent = `${q.text} — ${q.authorName || 'Anonymous'}${q.score > 1 ? ` (+${q.score})` : ''}${q.status === 'answered' ? ' ✓ answered' : ''}`;
+            li.textContent = `${q.text} by ${q.authorName || 'Anonymous'}${q.score > 1 ? ` (+${q.score})` : ''}${q.status === 'answered' ? ' ✓ answered' : ''}`;
             list.append(li);
           }
           previewPanel.append(list);

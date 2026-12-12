@@ -503,7 +503,7 @@ export function createCardSummary(context) {
     detail.activeTaskMutationBusy ||
     detail.activeCardTemplateBusy;
   // Sponsorship is a deal flag on the Card, never a format: toggling it
-  // changes no Template, document or validation — only this badge.
+  // changes no Template, document or validation, only this badge.
   if (!isArchivedWorkCard(card) && typeof updateCardSponsored === "function") {
     const sponsored = card.sponsored === true;
     const toggle = document.createElement("button");

@@ -62,7 +62,7 @@ function invoiceFlags(record, escapeHtml) {
     : [];
   const blank = record.extraction?.blankConversion === true
     ? '<span class="dk-badge dk-badge--warning invoice-review-flag" role="alert">'
-      + 'Blank conversion — original needed</span>'
+      + 'Blank conversion: original needed</span>'
     : "";
   const duplicate = duplicates.length
     ? '<span class="dk-badge dk-badge--warning invoice-review-flag" role="status" '
@@ -84,8 +84,8 @@ function ledgerRow(record, position, escapeHtml) {
 <td class="num">${position}</td>
 <td>${e(shortDate(record.fields?.transactionDate))}</td>
 <td>${e(shortDate(record.fields?.paidDate))}</td>
-<td><strong>${e(record.fields?.counterparty || "—")}</strong>${invoiceFlags(record, escapeHtml)}</td>
-<td class="invoice-what">${e(description || "—")}</td>
+<td><strong>${e(record.fields?.counterparty || "–")}</strong>${invoiceFlags(record, escapeHtml)}</td>
+<td class="invoice-what">${e(description || "–")}</td>
 <td class="num">${e(money.usd)}</td>
 <td class="num">${e(money.eur)}</td>
 <td class="invoice-statement">${e(String(record.fields?.statementRef || "").trim())}</td>
@@ -166,7 +166,7 @@ export function invoiceDetailMarkup(record, escapeHtml) {
     ${record.verification ? `<p>Fields verified by ${e(record.verification.actor)} · Revision ${e(record.verification.revision)} · ${e(record.verification.at)}</p>` : ""}
     <p>Extraction: ${e(record.extraction?.method || "Manual completion required")}${record.extraction?.needsReview ? " · Review required" : ""}</p>
     ${record.extraction?.blankConversion === true
-      ? '<p class="invoice-review-flag" role="alert">Blank conversion — original needed. '
+      ? '<p class="invoice-review-flag" role="alert">Blank conversion: original needed. '
         + 'Request the original PDF before completing this draft.</p>'
       : ""}
     ${record.duplicateInvoiceIds?.length
@@ -297,7 +297,7 @@ export async function mountInvoiceReview(host, context, options = {}) {
     host.querySelector("[data-invoice-readiness]").innerHTML =
       readiness.status === "fulfilled"
         ? `<p>${readiness.value.ready ? "Ready for automatic publication after fields are verified." : "Publication blocked. Resolve the checks below."}</p>
-    <ul>${(readiness.value.checks || []).map((check) => `<li>${e(check.name)}: ${check.ready ? "Ready" : "Needs attention"} — ${e(check.message)}</li>`).join("")}</ul>`
+    <ul>${(readiness.value.checks || []).map((check) => `<li>${e(check.name)}: ${check.ready ? "Ready" : "Needs attention"} (${e(check.message)})</li>`).join("")}</ul>`
         : `Cannot check readiness: ${e(readiness.reason.message)}`;
   }
   async function show(record) {

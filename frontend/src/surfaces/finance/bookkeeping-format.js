@@ -104,7 +104,7 @@ export function latestActivityMonth(entries, fallbackMonth) {
 export function formatAmount(value, currency = "EUR") {
   const raw = value === null || value === undefined ? "" : String(value);
   const code = String(currency || "").trim().toUpperCase();
-  if (!raw.trim()) return "—";
+  if (!raw.trim()) return "–";
   const numeric = typeof value === "number" || typeof value === "string"
     ? Number(value)
     : NaN;

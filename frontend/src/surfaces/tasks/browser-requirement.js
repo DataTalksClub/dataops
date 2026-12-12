@@ -5,7 +5,7 @@ export function createBrowserRequirementSelect(createQuickSelect, value = "uncla
     "Browser need",
     [
       ["unclassified", "Not classified"],
-      ["headless", "Headless — finishes without a browser"],
+      ["headless", "Headless: finishes without a browser"],
       ["required", "Browser required"],
     ],
     value,

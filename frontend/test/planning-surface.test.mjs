@@ -339,7 +339,7 @@ describe("Planning surface production behavior", () => {
     const before = JSON.stringify(source);
     assert.equal(calendarTileLabel(source.title), "Build a Media Agent");
     assert.equal(calendarTileLabel("[Proposed] Finding a Job in Computer Vision · 12:30–13:30"), "Finding a Job in Computer Vision · 12:30-13:30");
-    assert.equal(formatCalendarTimeRanges("16:30–18:00 and 12:30—13:30"), "16:30-18:00 and 12:30-13:30");
+    assert.equal(formatCalendarTimeRanges("16:30–18:00 and 12:30\u201413:30"), "16:30-18:00 and 12:30-13:30");
     assert.equal(JSON.stringify(source), before, "the source title remains unchanged");
     const entries = [
       { id: "card:course", displayDuplicateOf: "card:webinar" },
@@ -424,7 +424,7 @@ describe("Planning surface production behavior", () => {
     selected = "selected-calendar";
     await dom.settingsBtn.onclick();
     assert.equal(dom.settingsForm.elements.connectionId.value, selected);
-    assert.match(picker.innerHTML, /unavailable — check Dapier grant/);
+    assert.match(picker.innerHTML, /unavailable: check Dapier grant/);
   });
 
   test("renders Calendar activities, holiday layers, overlays, and alerts honestly", async () => {
@@ -880,7 +880,7 @@ describe("Planning surface production behavior", () => {
     assert.doesNotMatch(dom.surface.innerHTML, /data-activity-dialog|Add activity|data-day-add-activity/);
     assert.match(dom.grid.innerHTML, /href="\/cards\?cardId=card-1"/);
     assert.match(dom.alerts.innerHTML, /Event falls in the school holidays/);
-    assert.match(dom.alerts.innerHTML, /Community webinar · Ada Example — /);
+    assert.match(dom.alerts.innerHTML, /Community webinar · Ada Example \(/);
 
     await dom.alerts.onclick({ target: { closest: () => ({ dataset: { dismiss: "calendar-alert" } }) } });
     await nextTicks();
@@ -1172,7 +1172,7 @@ describe("Planning surface production behavior", () => {
     assert.deepEqual(harness.routeTitles, ["Newsletter"]);
     assert.equal(dom.status.textContent, "");
     assert.match(dom.alerts.innerHTML, /A slot needs a sponsor soon/);
-    assert.match(dom.alerts.innerHTML, /Weekly #43 — 28 Aug/);
+    assert.match(dom.alerts.innerHTML, /Weekly #43 \(28 Aug\)/);
     const html = dom.slots.innerHTML;
     assert.match(
       html,

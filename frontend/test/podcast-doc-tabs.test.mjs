@@ -24,7 +24,7 @@ afterEach(() => {
 function fullPodcastDefinition() {
   return {
     key: "podcast",
-    label: "Podcast — Materials from the Guest",
+    label: "Podcast: Materials from the Guest",
     intro: "Live conversation with Alexey with no slides.",
     guidelinesUrl: "https://datatalks.club/podcast-guide",
     guidelinesLabel: "How the podcast works",
@@ -150,7 +150,7 @@ function createHarness(options = {}) {
     id: "sdoc-pod-1",
     cardId: "card-pod-1",
     template: "podcast",
-    title: "Podcast — Web Scraping at Scale",
+    title: "Podcast: Web Scraping at Scale",
     sponsorName: "Julien Khaleghy",
     status: "draft",
     viewerRole: "staff",
@@ -560,8 +560,8 @@ test("Host View renders Guest Snapshot, Run Sheet, Topics to Avoid warning, empt
   assert.ok(hWithDoc.calls.some(([u]) => u === "/api/cards/card-pod-host/qna/questions"));
   const qnaItems = hWithDoc.root.querySelectorAll(".podcast-host-qna__list li").map((li) => li.textContent);
   assert.deepEqual(qnaItems, [
-    "How do you handle anti-bot blocks? — Maria (+5)",
-    "Which proxy pool works best? — Anonymous ✓ answered",
+    "How do you handle anti-bot blocks? (Maria) (+5)",
+    "Which proxy pool works best? (Anonymous) ✓ answered",
   ]);
   assert.equal(hWithDoc.root.querySelector('[data-podcast-action="load-qna"]').textContent, "Refresh Q&A");
 
@@ -588,7 +588,7 @@ test("Host View renders Guest Snapshot, Run Sheet, Topics to Avoid warning, empt
   await emptyHostH.controller.start();
   assert.match(emptyHostH.root.textContent, /Audience Q&A \(closed, questions saved\)/);
   assert.doesNotMatch(emptyHostH.root.textContent, /rooms\/closed\/present/);
-  assert.match(emptyHostH.root.textContent, /Saved Q1\? — Alex \(\+2\)/);
+  assert.match(emptyHostH.root.textContent, /Saved Q1\? \(Alex\) \(\+2\)/);
   assert.equal(emptyHostH.root.querySelector('[data-podcast-action="load-qna"]').textContent, "Show saved questions (1)");
   await emptyHostH.root.querySelector('[data-podcast-action="edit-prep"]').click();
   assert.equal(
@@ -799,7 +799,7 @@ test("header separates clean H1, labeled status chips, schedule, and secondary B
       },
       templateDefinition: {
         key: "podcast",
-        label: "Podcast — Materials from the Guest",
+        label: "Podcast: Materials from the Guest",
         sections: [
           {
             id: "who-you-are",
@@ -834,7 +834,7 @@ test("header separates clean H1, labeled status chips, schedule, and secondary B
   // Title and state share one line; type and last-edited join the single meta line.
   assert.ok(h.root.querySelector(".sponsor-doc-title-row .sponsor-doc-status-row"), "status chips sit on the title line");
   const secondary = h.root.querySelector(".sponsor-doc-meta");
-  assert.match(secondary.textContent, /Podcast — Materials from the Guest/);
+  assert.match(secondary.textContent, /Podcast: Materials from the Guest/);
   assert.match(secondary.textContent, /Last edited 25 Nov 2026, 08:52 CET \(Europe\/Berlin\) by staff \(Orin Vale\)/);
 
   // Three identity fields with char-count hints and validation

@@ -108,7 +108,7 @@ test("the account column sits last and links to the uploaded statement", () => {
   assert.match(markup, /<th scope="col" class="bk-col-flag">Invoice<\/th>\s*<th scope="col" class="bk-col-account">Account<\/th>/);
   assert.match(markup, /<button[^>]*class="dk-icon-button dk-icon-button--sm bk-cell-icon bk-account-view"[^>]*data-view-document="doc-1"[\s\S]*?>[\s\S]*?<\/button>/,
     "the linked statement is one compact account icon");
-  assert.match(markup, /title="Revolut Business — open 2026-09 statement"/,
+  assert.match(markup, /title="Revolut Business: open 2026-09 statement"/,
     "the tooltip carries the full account name and statement period");
 });
 
@@ -274,7 +274,7 @@ test("allocated invoices replace the aggregate row while totals and payment dril
     "each invoice row drills through to the one original payment");
   assert.equal((markup.match(/bk-account-view"\s+data-view-document="bank-statement-2026-10"/g) || []).length, 3,
     "each visible invoice row keeps the parent payment's linked statement account action");
-  assert.equal((markup.match(/title="Synthetic Revolut Business EUR — open/g) || []).length, 3,
+  assert.equal((markup.match(/title="Synthetic Revolut Business EUR: open/g) || []).length, 3,
     "the full account name remains in the account icon's tooltip on all expanded invoice rows");
   const header = markup.match(/<thead>([\s\S]*?)<\/thead>/)?.[1] || "";
   assert.ok(header.indexOf("bk-col-account") > header.indexOf("bk-col-flag"), "Account follows Invoice in the header");
@@ -327,7 +327,7 @@ test("allocated invoice Net and VAT use each child's VAT rather than the payment
   assert.deepEqual(cells, [
     { net: "−€100.00", vat: "€23.00" },
     { net: "−€18.00", vat: "€2.00" },
-    { net: "−€3.00", vat: "—" },
+    { net: "−€3.00", vat: "–" },
   ]);
   assert.equal(payment.allocations[0].paidDate, "2026-09-30", "the stored invoice date remains untouched by projection");
   assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€146\.00<\/span>/, "the original payment remains the sole month-total source");
@@ -437,7 +437,7 @@ test("the normal month ledger shows statement debits and credits with missing re
   assert.match(debitMarkup, /Missing receipt or invoice/);
   assert.match(debitMarkup, /bk-col-eur bk-amount--negative">−€72\.50<\/td>/);
   assert.match(debitMarkup, /data-view-bank-statement="source-statement"/);
-  assert.match(debitMarkup, /Finom EUR — open statement/);
+  assert.match(debitMarkup, /Finom EUR: open statement/);
   assert.doesNotMatch(debitMarkup, /data-tx=|data-open-tx=|data-inline-field=|no invoice needed|proof needed/);
   assert.match(markup, /Marketplace payout/);
   assert.match(markup, /title="Original \+\$50\.00"/);
@@ -478,7 +478,7 @@ test("the VAT column shows document VAT, a zero rate, and reverse charge distinc
   });
   assert.match(markup, /€19\.00/);
   assert.match(markup, />€0\.00<\/td>/);
-  assert.match(markup, /title="Reverse charge — VAT is accounted by the recipient"/);
+  assert.match(markup, /title="Reverse charge: VAT is accounted by the recipient"/);
   assert.equal(vatPresentation({ vatAmount: "500.00", vatCurrency: "USD" }), "$500.00");
   assert.equal(vatPresentation({ vatAmount: "110.35", vatCurrency: "USD", vatEur: "98.12", vatRate: "0.19" }), "€98.12", "VAT shows in EUR");
 });
@@ -940,7 +940,7 @@ test("a pending draft without a description says so instead of showing a fallbac
     fields: { transactionDate: "2026-11-22", counterparty: "OpenCode", amount: "10.00", currency: "USD" },
   });
   const markup = ledgerRowMarkup(draft, { vocab: {}, e: escapeHtml });
-  assert.match(markup, /No description yet — add one in review/);
+  assert.match(markup, /No description yet \(add one in review\)/);
   assert.doesNotMatch(markup, /Business expense/);
 
   // A known vendor's canned purpose is not a finding either.
@@ -950,7 +950,7 @@ test("a pending draft without a description says so instead of showing a fallbac
     source: { artifactId: "art-2" },
     fields: { transactionDate: "2026-11-22", counterparty: "OpenAI", amount: "20.00", currency: "USD" },
   });
-  assert.match(ledgerRowMarkup(knownVendor, { vocab: {}, e: escapeHtml }), /No description yet — add one in review/);
+  assert.match(ledgerRowMarkup(knownVendor, { vocab: {}, e: escapeHtml }), /No description yet \(add one in review\)/);
   assert.doesNotMatch(ledgerRowMarkup(knownVendor, { vocab: {}, e: escapeHtml }), /OpenAI services/);
 
   // Verified rows keep the fallback: their description was reviewed.

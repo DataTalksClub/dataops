@@ -29,7 +29,7 @@ test("a Card with a room shows its link and loads questions on one click", async
   assert.ok(section.textContent.includes("Ask questions live: https://qna.dtcdev.click/r/x"));
   await section.querySelector("button").click();
   assert.deepEqual(calls, ["/api/cards/c1/qna/questions"]);
-  assert.ok(section.textContent.includes("Why? — Anonymous (+3)"));
+  assert.ok(section.textContent.includes("Why? by Anonymous (+3)"));
 });
 
 test("a native datatalks.club Q&A room renders the link and announcement without the legacy live-questions button", () => {

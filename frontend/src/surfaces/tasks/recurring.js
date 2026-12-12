@@ -174,7 +174,7 @@ export function createRecurringTasks(context) {
             ? `Next ${config.nextRunLabel}${config.nextRunDate ? ` at ${recurringRunTime(config.nextRunDate)}` : ""}`
             : "",
       ],
-      ["owner", owner && owner !== "—" ? owner : "Unassigned"],
+      ["owner", owner && owner !== "Unassigned" ? owner : "Unassigned"],
     ];
     for (const [icon, value] of facted) {
       if (!value) continue;

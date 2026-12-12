@@ -3119,7 +3119,7 @@ describe("Tasks surface boundary", () => {
     );
     assert.match(
       harness.documentList.textContent,
-      /September: conflict — reload before retrying/,
+      /September: conflict \(reload before retrying\)/,
     );
 
     await findByText(

@@ -134,7 +134,7 @@ export function goalChartMarkup(snapshots, goal) {
     .map((p, i) => {
       const cx = xFor(i);
       const cy = yFor(Number(p.value));
-      const label = `${p.periodEnd}: ${formatNumber(p.value, p.unit || unit)}${p.provisional ? " (provisional)" : ""}${p.note ? ` — ${p.note}` : ""}`;
+      const label = `${p.periodEnd}: ${formatNumber(p.value, p.unit || unit)}${p.provisional ? " (provisional)" : ""}${p.note ? ` (${p.note})` : ""}`;
       const showTick =
         points.length <= 8 || i === 0 || i === points.length - 1 || i % Math.ceil(points.length / 6) === 0;
       const slotW = points.length === 1 ? plotW : plotW / points.length;

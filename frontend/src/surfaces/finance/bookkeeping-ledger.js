@@ -457,7 +457,7 @@ export function readableTransactionDescription(entry) {
   return raw;
 }
 
-const MISSING_DRAFT_DESCRIPTION = "No description yet — add one in review";
+const MISSING_DRAFT_DESCRIPTION = "No description yet (add one in review)";
 
 /**
  * The text a row shows under its counterparty. A pending draft's description is
@@ -571,14 +571,14 @@ export function vatPresentation(entry) {
 
 /** Hover text for the VAT cell: reverse-charge rows explain themselves. */
 export function vatTitle(entry, text) {
-  if (entry?.reverseCharge) return "Reverse charge — VAT is accounted by the recipient";
+  if (entry?.reverseCharge) return "Reverse charge: VAT is accounted by the recipient";
   return text || "";
 }
 
 // The cash date is primary; the source transaction date remains in the record.
 function dateCell(entry, e) {
   const date = cashDate(entry);
-  if (!date) return "—";
+  if (!date) return "–";
   return html`<time datetime="${e(date)}"${entry.useReceivedDate ? ' title="Invoice received date"' : ""}>${e(ledgerDate(date))}</time>`;
 }
 
@@ -586,7 +586,7 @@ function selectMarkup({ id, field, label, value, options, e }) {
   const current = String(value ?? "").trim();
   const list = current && !options.some((o) => o === current) ? [...options, current] : options;
   return html`<select class="bk-inline-select" data-inline-field="${field}" data-id="${e(id)}" aria-label="${e(label)}">
-      <option value=""${current ? "" : " selected"}>—</option>
+      <option value=""${current ? "" : " selected"}>–</option>
       ${list.map((option) => html`<option value="${e(option)}"${option === current ? " selected" : ""}>${e(option)}</option>`).join("")}
     </select>`;
 }
@@ -632,16 +632,16 @@ function invoiceCellMarkup(documents, hasAttachedFlag, e, txId) {
 // icon with the account name in the tooltip when there is only a label, and
 // a dash when there is nothing.
 function accountCellMarkup(account, accountDoc, e, statementId) {
-  const title = accountDoc?.statementPeriod ? `${account} — open ${accountDoc.statementPeriod} statement` : account;
+  const title = accountDoc?.statementPeriod ? `${account}: open ${accountDoc.statementPeriod} statement` : account;
   if (accountDoc?.statementDocumentId)
     return html`<button type="button" class="dk-icon-button dk-icon-button--sm bk-cell-icon bk-account-view" data-view-document="${e(accountDoc.statementDocumentId)}"
         aria-label="${e(title)}" title="${e(title)}">${icon.bank}</button>`;
   if (statementId)
     return html`<button type="button" class="dk-icon-button dk-icon-button--sm bk-cell-icon bk-account-view" data-view-bank-statement="${e(statementId)}"
-        aria-label="${e(account)} — open statement" title="${e(account)} — open statement">${icon.bank}</button>`;
+        aria-label="${e(account)}: open statement" title="${e(account)}: open statement">${icon.bank}</button>`;
   if (account)
     return html`<span class="bk-cell-icon bk-cell-icon--quiet" title="${e(account)}" aria-label="${e(account)}">${icon.bank}</span>`;
-  return html`<span class="bk-cell-icon bk-cell-icon--empty" aria-label="No account" title="No account">—</span>`;
+  return html`<span class="bk-cell-icon bk-cell-icon--empty" aria-label="No account" title="No account">–</span>`;
 }
 
 function sponsorDealLink(entry, counterparty, e) {
@@ -668,7 +668,7 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
   const dealLink = sponsorDealLink(entry, counterparty, e);
   const draftStatus = isDraft
     ? html`<span class="dk-badge bk-draft-status"
-        title="Unverified invoice draft — click to open invoice review">${icon.pending}<span>Pending review</span></span>`
+        title="Unverified invoice draft: click to open invoice review">${icon.pending}<span>Pending review</span></span>`
     : "";
   const whoAnchor = isDraft
     ? html`<a class="bk-who" href="?view=invoices" data-open-invoice-review="${e(entry.invoiceDraftId)}"
@@ -684,10 +684,10 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
       ${isDraft ? `data-pending-invoice="${e(entry.invoiceDraftId)}"` : `data-tx="${e(entry.id)}"`}${!isDraft && entry.id === selectedId ? ' aria-selected="true"' : ""}>
       <td class="bk-col-date">${dateCell(entry, e)}</td>
       <td class="bk-col-who">${whoCell}</td>
-      ${ledgerAmountCellMarkup(entry, net, "No EUR value recorded yet — convert it before the report", e)}
-      <td class="bk-col-vat"${vat ? ` title="${e(vatTitle(isDraft ? entry : financeEntry, vat))}"` : ""}>${e(vat || "—")}</td>
+      ${ledgerAmountCellMarkup(entry, net, "No EUR value recorded yet. Convert it before the report", e)}
+      <td class="bk-col-vat"${vat ? ` title="${e(vatTitle(isDraft ? entry : financeEntry, vat))}"` : ""}>${e(vat || "–")}</td>
       ${CLASSIFICATION_FIELDS.map(({ field, label }) => isDraft
-        ? html`<td class="bk-col-class bk-col-${field}">${e(entry[field] || "—")}</td>`
+        ? html`<td class="bk-col-class bk-col-${field}">${e(entry[field] || "–")}</td>`
         : html`<td class="bk-col-class bk-col-${field}">${selectMarkup({
             id: entry.id, field, label: `${label} for ${entry.counterparty || "transaction"}`,
             value: entry[field], options: vocab[field] || [], e,
@@ -727,7 +727,7 @@ function bankOnlyRowMarkup(entry, e) {
       <td class="bk-col-money bk-col-eur${amountClass(eur ?? statementValue ?? original)}"${moneyTitle ? ` title="${e(moneyTitle)}"` : ""}>${eur === null
         ? html`<span class="bk-unconverted" title="${e(moneyTitle || "No EUR value recorded for this statement row")}">${e(shownAmount || "EUR?")}</span>`
         : e(shownAmount)}</td>
-      <td class="bk-col-vat">—</td>
+      <td class="bk-col-vat">–</td>
       ${CLASSIFICATION_FIELDS.map(({ field }) => html`<td class="bk-col-class bk-col-${field}">${e(entry[field] || "")}</td>`).join("")}
       <td class="bk-col-flag">${entry.missingReceipt
         ? html`<span class="bk-cell-icon bk-cell-icon--missing" title="${MISSING_RECEIPT_LABEL}" aria-label="${MISSING_RECEIPT_LABEL}">${icon.missing}</span>`
@@ -775,7 +775,7 @@ function allocationChildMarkup(entry, allocation, { getAllocationDocument = () =
       <td class="bk-col-date">${dateCell(child, e)}</td>
       <td class="bk-col-who">${dealLink ? html`<div class="bk-who-cell">${paymentLink}${dealLink}</div>` : paymentLink}</td>
       ${ledgerAmountCellMarkup(child, net, "No EUR value recorded for this invoice allocation", e)}
-      <td class="bk-col-vat"${vat ? ` title="${e(vatTitle(child, vat))}"` : ""}>${e(vat || "—")}</td>
+      <td class="bk-col-vat"${vat ? ` title="${e(vatTitle(child, vat))}"` : ""}>${e(vat || "–")}</td>
       ${CLASSIFICATION_FIELDS.map(({ field }) => html`<td class="bk-col-class bk-col-${field}">${e(allocation[field] || "")}</td>`).join("")}
       <td class="bk-col-flag">${pdfAction}</td>
       <td class="bk-col-account">${accountCellMarkup(accountName, statementLink, e)}</td>

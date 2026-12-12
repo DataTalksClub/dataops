@@ -725,7 +725,7 @@ export function createTemplatesSurface(context) {
         const label = card?.title || result.cardId;
         item.className = `is-${result.status}`;
         item.textContent = result.status === "failed"
-          ? `${label}: conflict — reload before retrying`
+          ? `${label}: conflict (reload before retrying)`
           : `${label}: ${result.status}`;
         results.append(item);
       }

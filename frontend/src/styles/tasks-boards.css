@@ -814,7 +814,7 @@ body[data-workspace-view="tasks"] .ops-queue-title-row {
   body[data-workspace-view="tasks"] .ops-queue-owner[data-assignee="none"] {
     font-size: 0;
   }body[data-workspace-view="tasks"] .ops-queue-owner[data-assignee="none"]::after {
-    content: "-";
+    content: "–";
     font-size: var(--dk-text-sm);
   }/* The card line: the card's name (its own tap target, opening the Card)
      and its info button, then the due date at the end of the line. */

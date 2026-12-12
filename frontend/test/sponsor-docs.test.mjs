@@ -41,7 +41,7 @@ function sampleDoc(overrides = {}) {
     },
     templateDefinition: {
       key: "newsletter-main",
-      label: "Sponsored Newsletter — Main Slot",
+      label: "Sponsored Newsletter: Main Slot",
       intro: "Please fill in your main newsletter copy below.",
       guidelinesUrl: "https://drive.google.com/example",
       guidelines: ["Title max 80 characters", "Include UTM tags"],
@@ -314,7 +314,7 @@ test("Card sponsor docs section and linkService render status and last-edited in
     sponsorDocs: [
       {
         id: "doc-pod",
-        title: "Podcast — Materials from the Guest",
+        title: "Podcast: Materials from the Guest",
         template: "podcast",
         status: "draft",
         lastEditedAt: "2026-10-17T20:30:00.000Z",
@@ -351,17 +351,17 @@ test("keeps structured Main Body Opening, Bulleted List, and Closing fields and 
             allowVisualUpload: true,
           },
           { key: "intro", label: "Intro (2 sentences)", type: "textarea", rows: 3 },
-          { key: "earlyCtaText", label: "CTA Button — Early Placement (Text)", type: "text" },
-          { key: "earlyCtaUrl", label: "CTA Button — Early Placement (Link)", type: "text" },
+          { key: "earlyCtaText", label: "CTA Button: Early Placement (Text)", type: "text" },
+          { key: "earlyCtaUrl", label: "CTA Button: Early Placement (Link)", type: "text" },
           {
             key: "mainBodyOpening",
-            label: "Main Body — Opening (1–2 sentences)",
+            label: "Main Body: Opening (1–2 sentences)",
             type: "textarea",
             rows: 3,
           },
           {
             key: "bullets",
-            label: "Main Body — Bulleted List (3–4 bullets)",
+            label: "Main Body: Bulleted List (3–4 bullets)",
             type: "bullets",
             minItems: 3,
             maxItems: 5,
@@ -369,8 +369,8 @@ test("keeps structured Main Body Opening, Bulleted List, and Closing fields and 
             placeholder: "Takeaway or highlight",
           },
           { key: "closing", label: "Closing (1–2 sentences)", type: "textarea", rows: 2 },
-          { key: "closingCtaText", label: "CTA Button — Closing Placement (Text)", type: "text" },
-          { key: "closingCtaUrl", label: "CTA Button — Closing Placement (Link)", type: "text" },
+          { key: "closingCtaText", label: "CTA Button: Closing Placement (Text)", type: "text" },
+          { key: "closingCtaUrl", label: "CTA Button: Closing Placement (Link)", type: "text" },
         ],
       },
     ],
@@ -538,7 +538,7 @@ test("parseSponsorBulletItems and serializeSponsorBulletItems strip bullet prefi
 function podcastTemplateDefinition() {
   return {
     key: "podcast",
-    label: "Podcast — Materials from the Guest",
+    label: "Podcast: Materials from the Guest",
     intro: "Use this form to confirm or change the recording slot.",
     sections: [
       {
@@ -557,12 +557,12 @@ function podcastTemplateDefinition() {
             label: "Recording slot",
             type: "radio",
             placeholder: "Choose one",
-            helpText: "One choice only — each option is a full date and time.",
+            helpText: "One choice only: each option is a full date and time.",
             options: [
-              { value: "confirm_proposed", label: "Yes — Mon 26 Oct · 12:30–13:30 Berlin works for me" },
+              { value: "confirm_proposed", label: "Yes: Mon 26 Oct · 12:30–13:30 Berlin works for me" },
               { value: "slot:2026-10-26:evening", label: "Mon 26 Oct · 17:00–18:00 Berlin" },
               { value: "slot:2026-10-27:midday", label: "Tue 27 Oct · 12:30–13:30 Berlin" },
-              { value: "none_fit", label: "None of these work — just reply to the invite email and we’ll find an alternative" },
+              { value: "none_fit", label: "None of these work. Just reply to the invite email and we’ll find an alternative" },
             ],
           },
         ],
@@ -610,7 +610,7 @@ test("podcast guest form renders radios with human slot labels, ordered sections
     pathname: "/podcast-docs/doc-pod",
     docOverrides: {
       template: "podcast",
-      title: "Podcast — Materials from the Guest",
+      title: "Podcast: Materials from the Guest",
       sponsorName: "Jane Doe",
       templateDefinition: podcastTemplateDefinition(),
       content: { guestName: "Jane Doe" },
@@ -687,7 +687,7 @@ test("podcast guest form renders radios with human slot labels, ordered sections
 test("webinar speaker form preserves its invite path, required labels and speaker wording", async () => {
   const h = harness({
     href: "https://ops.example.test/webinar-docs/doc-abc?code=bcdfghjklmnpqrst",
-    docOverrides: { template: "webinar", title: "Speaker materials", sponsorName: "Test Speaker", markdownExport: "# Speaker materials", templateDefinition: { key: "webinar", label: "Webinar — Speaker Materials", sections: [{ id: "talk", title: "Your talk", fields: [
+    docOverrides: { template: "webinar", title: "Speaker materials", sponsorName: "Test Speaker", markdownExport: "# Speaker materials", templateDefinition: { key: "webinar", label: "Webinar: Speaker Materials", sections: [{ id: "talk", title: "Your talk", fields: [
       { key: "talkTitle", label: "Talk title", type: "text", required: true },
       { key: "bio", label: "Speaker bio", type: "textarea", required: true },
       { key: "outline", label: "Outline (3–4 bullets)", type: "bullets", required: true, minItems: 3, maxItems: 4 },
