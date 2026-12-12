@@ -135,6 +135,7 @@ describe("signing page document frame", () => {
     const page = harness();
     await page.start();
     assert.match(page.root.innerHTML, /Read the agreement <span[^>]*>1 page</);
+    assert.match(page.root.innerHTML, /What happens next:<\/strong> After you sign, we email you the signed copy\./);
     await page.images()[0].dispatch("load");
     await page.images()[1].dispatch("error");
 
@@ -147,6 +148,7 @@ describe("signing page document frame", () => {
     assert.deepEqual(page.slots.at(-1).replacedWith, []);
     // The count describes the upload; the signed copy adds a certificate page.
     assert.match(page.root.innerHTML, /The signed agreement<\/h2>/);
+    assert.match(page.root.innerHTML, /We emailed you the signed copy; you can also download it here\./);
     await page.images()[2].dispatch("load");
     await page.images()[3].dispatch("load");
     assert.deepEqual(page.pageRequests(), ["1", "2", "1", "2", "3"]);

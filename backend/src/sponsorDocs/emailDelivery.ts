@@ -137,6 +137,24 @@ function encodeMimePart(contentType: 'text/plain' | 'text/html', body: string): 
   ].join('\r\n');
 }
 
+export interface MimeAttachment {
+  filename: string;
+  contentType: string;
+  content: Buffer;
+}
+
+function encodeMimeAttachment(file: MimeAttachment): string {
+  const filename = sanitizeHeaderValue(file.filename).replace(/["\\]/g, '_');
+  const encoded = file.content.toString('base64').match(/.{1,76}/g) ?? [];
+  return [
+    `Content-Type: ${sanitizeHeaderValue(file.contentType)}; name="${filename}"`,
+    `Content-Disposition: attachment; filename="${filename}"`,
+    'Content-Transfer-Encoding: base64',
+    '',
+    ...encoded,
+  ].join('\r\n');
+}
+
 export function buildRawMimeEmail(input: {
   from: string;
   to: string;
@@ -153,6 +171,8 @@ export function buildRawMimeEmail(input: {
   inReplyTo?: string;
   /** This message's own RFC 5322 Message-ID, so a later read can tell whether Gmail accepted it. */
   messageId?: string;
+  /** Files attached after the text/html body (multipart/mixed). */
+  attachments?: MimeAttachment[];
 }): string {
   const headers: string[] = [
     `From: Orin <${sanitizeHeaderValue(input.from)}>`,
@@ -184,22 +204,36 @@ export function buildRawMimeEmail(input: {
       : []),
     ...(input.messageId ? [`Message-ID: ${sanitizeHeaderValue(input.messageId)}`] : []),
     'MIME-Version: 1.0',
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
   );
+  const attachments = input.attachments || [];
+  const mixedBoundary = `dataops-mixed-${randomUUID()}`;
+  headers.push(attachments.length
+    ? `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`
+    : `Content-Type: multipart/alternative; boundary="${boundary}"`);
   // Gmail can hard-wrap text/plain during outbound delivery even when it
   // preserves the original body in Sent. Use HTML for paragraph boundaries.
   const paragraphs = input.body.replace(/\r\n?/g, '\n').trim().split(/\n(?:[ \t]*\n)+/)
     .map(paragraph => paragraph.replace(/[ \t]*\n[ \t]*/g, ' '));
-  const message = [
-    ...headers,
-    '',
+  const alternative = [
     `--${boundary}`,
     encodeMimePart('text/plain', input.html === undefined ? paragraphs.join('\r\n\r\n') : input.body),
     `--${boundary}`,
     encodeMimePart('text/html', input.html ?? paragraphs.map(renderEmailParagraph).join('\r\n')),
     `--${boundary}--`,
-    '',
-  ].join('\r\n');
+  ];
+  const message = (attachments.length
+    ? [
+      ...headers,
+      '',
+      `--${mixedBoundary}`,
+      `Content-Type: multipart/alternative; boundary="${boundary}"`,
+      '',
+      ...alternative,
+      ...attachments.flatMap((file) => [`--${mixedBoundary}`, encodeMimeAttachment(file)]),
+      `--${mixedBoundary}--`,
+      '',
+    ]
+    : [...headers, '', ...alternative, '']).join('\r\n');
   return Buffer.from(message, 'utf-8').toString('base64url');
 }
 

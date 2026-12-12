@@ -646,7 +646,67 @@ async function handleSigningRequest(
     { status: 'signed' as ContractStatus, signedAt: now, signers: nextSigners, signedPdf, ...(recordAttachmentId ? { recordAttachmentId } : {}) },
     { actorId: 'signer:' + signer.role, action: 'completed', role: signer.role, detail: 'Final PDF stored (sha256 ' + signedPdf.sha256 + ')', ip, userAgent },
   );
-  return json(200, { contract: publicContract(updated), sha256: signedPdf.sha256 });
+  const signedCopyEmails = await emailSignedCopy(client, contract, nextSigners, Buffer.from(bytes), signedPdf.sha256);
+  return json(200, { contract: publicContract(updated), sha256: signedPdf.sha256, signedCopyEmails });
+}
+
+function signedCopyEmail(contract: Record<string, any>, signer: ContractSigner, sha256: string): { subject: string; body: string } {
+  const title = contract.document ? String(contract.document.title) : 'Sponsorship agreement ' + String(contract.terms?.company || '').trim();
+  const nextSteps = contract.document?.keyTerms?.nextSteps ? String(contract.document.keyTerms.nextSteps).trim() : '';
+  return {
+    subject: 'DataTalks.Club - signed copy: ' + title.trim(),
+    body: [
+      'Hello ' + (signer.name || signer.email) + ',',
+      '',
+      'Everyone has signed "' + title.trim() + '". The signed copy is attached to this email. Please keep it for your records.',
+      ...(nextSteps ? ['', nextSteps] : []),
+      '',
+      'Questions? Reply to this email or write to alexey@datatalks.club.',
+      '',
+      'Signed document SHA-256: ' + sha256,
+    ].join(String.fromCharCode(10)),
+  };
+}
+
+/** Emails the signed PDF to every signer once the document is complete. Best
+ * effort like the record attachment: the signature is already stored, so a
+ * delivery problem is written to the audit trail instead of failing the request. */
+async function emailSignedCopy(
+  client: DynamoDBDocumentClient,
+  contract: Record<string, any>,
+  signers: ContractSigner[],
+  bytes: Buffer,
+  sha256: string,
+): Promise<Record<string, ContractEmailDelivery>> {
+  const base = contract.document ? String(contract.document.filename || 'agreement').replace(/\.pdf$/i, '') : 'sponsorship-agreement-' + contract.id;
+  const filename = base + '-signed.pdf';
+  const deliveries: Record<string, ContractEmailDelivery> = {};
+  const seen = new Set<string>();
+  for (const item of signers) {
+    const to = String(item.emailSentTo || item.email || '').trim().toLowerCase();
+    if (!to || seen.has(to)) continue;
+    seen.add(to);
+    const mail = signedCopyEmail(contract, item, sha256);
+    let delivery: ContractEmailDelivery;
+    try {
+      delivery = await deliverContractEmail({ to, subject: mail.subject, body: mail.body, attachments: [{ filename, contentType: 'application/pdf', content: bytes }] });
+    } catch (error) {
+      delivery = { state: 'deferred', from: CONTRACT_EMAIL_FROM, to, subject: mail.subject, reason: 'send_failed', message: error instanceof Error ? error.message : String(error) };
+    }
+    deliveries[item.role] = delivery;
+    await appendContractAudit(client, String(contract.id), {
+      actorId: 'system:esign',
+      action: delivery.state === 'sent' ? 'signed_copy_sent' : 'signed_copy_not_sent',
+      role: item.role,
+      recipient: to,
+      deliveryState: delivery.state,
+      ...(delivery.messageId ? { messageId: delivery.messageId } : {}),
+      detail: delivery.state === 'sent'
+        ? 'Signed copy emailed to ' + to + (delivery.messageId ? ' (messageId ' + delivery.messageId + ')' : '')
+        : 'Signed copy not emailed to ' + to + ': ' + (delivery.reason || delivery.state) + (delivery.message ? ' - ' + delivery.message : ''),
+    }).catch(() => undefined);
+  }
+  return deliveries;
 }
 
 /** Files the signed PDF on the CRM deal or tuition agreement the esign request

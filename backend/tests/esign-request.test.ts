@@ -125,7 +125,10 @@ describe('esign request', () => {
     const attachments = await listDealAttachments(client, deal.id);
     assert.equal(attachments.length, 1);
     assert.equal(attachments[0].checksum, 'sha256:' + status.signedPdf.sha256);
-    assert.equal(sentMail.length, 1);
+    // The signing link, then the signed copy: both to the external signer only.
+    assert.equal(sentMail.length, 2);
+    for (const mail of sentMail) assert.match(Buffer.from(mail.raw, 'base64url').toString('utf8'), new RegExp('^To: ' + TEST_SIGNER.replace(/\./g, '\\.') + '$', 'm'));
+    assert.ok(audit.items.some((event: any) => event.action === 'signed_copy_sent'), 'signed_copy_sent');
   });
 
   it('accepts a tuition-agreement record in dry-run and attaches the signed PDF + audit trail + SHA-256 to TUITION#<id> evidence on completion', async () => {
@@ -218,6 +221,15 @@ describe('esign request', () => {
       assert.equal(signed.statusCode, 200, signed.body);
       assert.equal(data(signed).contract.status, 'signed');
       assert.equal(data(signed).contract.signers[0].typedName, 'Test Signer');
+      // The signer gets the signed copy by email, with the signed PDF attached.
+      assert.equal(data(signed).signedCopyEmails.external.state, 'sent');
+      const copyMail = Buffer.from(sentMail[sentMail.length - 1].raw, 'base64url').toString('utf8');
+      assert.match(copyMail, new RegExp('To: ' + TEST_SIGNER.replace(/\./g, '\\.')));
+      assert.match(copyMail, /Subject: DataTalks\.Club - signed copy: /);
+      assert.match(copyMail, /Content-Type: multipart\/mixed/);
+      const attached = copyMail.match(/Content-Disposition: attachment; filename="[^"]+-signed\.pdf"\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+\/=\r\n]+?)\r\n--/);
+      assert.ok(attached, 'signed PDF attachment');
+      assert.equal(sha256Hex(Buffer.from(attached![1].replace(/\r\n/g, ''), 'base64')), data(signed).contract.signedPdf.sha256);
       // After completion the same link serves the signed copy.
       const signedCopy = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?pdf=1&token=' + token);
       assert.equal(signedCopy.statusCode, 200);

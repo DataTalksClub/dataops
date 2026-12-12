@@ -187,8 +187,8 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     const extra = contract.document && contract.document.keyTerms && contract.document.keyTerms.nextSteps;
     const othersPending = (contract.signers || []).some((item) => !item.signedAt && (!viewer || item.role !== viewer.role));
     const base = othersPending
-      ? 'After everyone has signed, you can download the signed copy from this page.'
-      : 'After you sign, you can download the signed copy from this page.';
+      ? 'After everyone has signed, we email you the signed copy.'
+      : 'After you sign, we email you the signed copy.';
     return '<p class="contract-sign__next"><strong>What happens next:</strong> ' + escapeHtml(base + (extra ? ' ' + extra : '')) + '</p>';
   };
 
@@ -202,8 +202,8 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       const done = contract.status === 'signed';
       return '<div class="dk-callout dk-callout--success" role="status"><div class="dk-callout__body">'
         + '<p class="dk-callout__title">You signed this agreement on ' + escapeHtml(longDate(signer.signedAt)) + '.</p>'
-        + '<p>' + (done ? 'Everyone has signed. Keep a copy for your records.'
-          : 'We are waiting for the other party. Once everyone has signed, the signed copy is available from this link.') + '</p>'
+        + '<p>' + (done ? 'Everyone has signed. We emailed you the signed copy; you can also download it here.'
+          : 'We are waiting for the other party. Once everyone has signed, we email you the signed copy.') + '</p>'
         + (done ? '<p><a class="dk-button dk-button--primary" href="' + escapeHtml(pdfUrl(true)) + '" download>Download the signed copy</a></p>' : '')
         + '</div></div>';
     }
