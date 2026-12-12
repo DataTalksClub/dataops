@@ -170,7 +170,7 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     let draft = created.body.draft;
     const intro = draft.blocks[0];
     draft = (await req('PUT', `${issue.base}/blocks/${intro.id}`, { version: intro.version, data: { issue_label: intro.data.issue_label, summary: 'This week: **Zoomcamp** news.' } })).body.draft;
-    draft = (await req('POST', `${issue.base}/blocks`, { type: 'events_list', data: { events: 'Mon, Mar 8 · Webinar | Building data products | https://datatalks.club/events/x.html | with Alexey' } })).body.draft;
+    draft = (await req('POST', `${issue.base}/blocks`, { type: 'events_list', data: { events: 'Tue · Webinar | Building data products | https://datatalks.club/events/x.html | with Alexey' } })).body.draft;
     draft = (await req('POST', `${issue.base}/blocks`, { type: 'recording', data: { title: 'Last week: dbt in production', cta_text: 'Watch', cta_url: 'https://www.youtube.com/watch?v=abc' } })).body.draft;
     draft = (await req('PUT', issue.base, { version: draft.version, subject: 'Zoomcamp is back | DataTalks.Club Weekly', previewText: 'Free course, events and recordings' })).body.draft;
     return { issue, draft };
@@ -382,7 +382,7 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
       subjectLine: 'Sponsor feature', previewText: 'Read about the latest launch', title: 'Sponsor feature', graphicsUrl: OWN_PROMO.graphicsUrl,
       intro: 'A new way to manage your data model.',
       earlyCtaText: 'Start building for free', earlyCtaUrl: 'https://example.com/start?utm_content=standalone-early',
-      mainBodyOpening: 'Today Example Sponsor launches Automations.', bullets: '- Draft fixes on a branch\n- Review every change',
+      mainBodyOpening: 'Example Sponsor launches Automations.', bullets: '- Draft fixes on a branch\n- Review every change',
       closing: 'Sign up and connect your warehouse.', closingCtaText: 'Get started', closingCtaUrl: 'https://example.com/start?utm_content=standalone-closing',
     };
     const { doc } = await createSponsorDoc(client, {
@@ -408,7 +408,7 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
       });
     const htmlOrder = positions(render.html, [
       '<h2 class="last-child">Sponsor feature</h2>', `src="${OWN_PROMO.graphicsUrl}"`, '<p class="last-child">A new way to manage your data model.</p>',
-      `href="${content.earlyCtaUrl}" target="_blank" class="mceButtonLink"`, '<p>Today Example Sponsor launches Automations.</p>',
+      `href="${content.earlyCtaUrl}" target="_blank" class="mceButtonLink"`, '<p>Example Sponsor launches Automations.</p>',
       '<li><p>Draft fixes on a branch</p></li>', '<p class="last-child">Sign up and connect your warehouse.</p>',
       `href="${content.closingCtaUrl}" target="_blank" class="mceButtonLink"`,
     ]);

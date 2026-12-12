@@ -18,7 +18,7 @@ import { byPosition } from './blocksLayout';
 import { appendBlockRevisions, putBlockSet, putFrozenPayload, requireBlockSet, type FrozenPayload } from './blocksStore';
 import type { BlockActor } from './blocksEdit';
 import { renderIssueEmail, type RenderedEmail } from './emailRender';
-import { envelopeProblems, sponsorProblems, type IssueSlots } from './draftReadiness';
+import { envelopeProblems, sponsorProblems, staleDateProblems, type IssueSlots } from './draftReadiness';
 import { getNewsletterIssue, type NewsletterIssue } from '../db/newsletterIssues';
 
 export const WEB_VIEW_PATH = '/api/newsletter-view/';
@@ -43,12 +43,15 @@ const FIELD_WORDS: Record<string, string> = { required: 'is required', invalid_u
 /**
  * Everything that keeps the draft from being approved; empty when it is
  * complete. `slots` (the issue's sponsor slots) adds the sponsor-document rules
- * of ./draftReadiness.ts; approval always passes them.
+ * of ./draftReadiness.ts; approval always passes them. `sendDay` (the issue's
+ * publication date) adds the stale-date lint: content dated on or before the
+ * send day blocks approval.
  */
-export function draftProblems(set: IssueBlockSet, slots?: IssueSlots): DraftProblem[] {
+export function draftProblems(set: IssueBlockSet, slots?: IssueSlots, sendDay?: string): DraftProblem[] {
   const problems: DraftProblem[] = [];
   if (!set.subject.trim()) problems.push({ blockId: null, field: 'subject', message: 'The subject is empty.' });
   problems.push(...envelopeProblems(set));
+  if (sendDay) problems.push(...staleDateProblems(set, sendDay));
   const blocks = byPosition(set.blocks);
   if (!blocks.some((block) => block.type !== 'intro')) {
     problems.push({ blockId: null, field: 'blocks', message: 'The draft has no content blocks besides the intro.' });
@@ -83,8 +86,8 @@ export interface DraftRender extends RenderedEmail {
  * visible "Needs content" note before incomplete blocks (and changes the
  * hash); the approved and delivered payload is always the plain render.
  */
-export function renderDraft(set: IssueBlockSet, options: { kind: NewsletterIssue['kind']; editor?: boolean; slots?: IssueSlots }): DraftRender {
-  const problems = draftProblems(set, options.slots);
+export function renderDraft(set: IssueBlockSet, options: { kind: NewsletterIssue['kind']; editor?: boolean; slots?: IssueSlots; sendDay?: string }): DraftRender {
+  const problems = draftProblems(set, options.slots, options.sendDay);
   const unfinished = new Map<string, string[]>();
   if (options.editor) {
     for (const problem of problems) {
@@ -159,7 +162,7 @@ export async function approveDraft(
   }
   const issue = await getNewsletterIssue(client, issueId);
   if (!issue) throw new BlocksError('Newsletter issue not found.', 404, 'issue_not_found');
-  const render = renderDraft(set, { kind: issue.kind, slots: issue.slots });
+  const render = renderDraft(set, { kind: issue.kind, slots: issue.slots, sendDay: issue.publicationDate });
   if (input.expectedVersion !== set.version || input.payloadHash !== render.payloadHash) {
     throw new BlocksError(
       `The draft changed since you reviewed it (now version ${set.version}). Review the current email again, then approve.`,

@@ -44,6 +44,7 @@ import {
 } from './blocksStore';
 import type { BlockActor } from './blocksEdit';
 import { approvalState, LOCKED_DELIVERY, payloadHashOf, renderDraft, testReceiptState } from './draftApproval';
+import { staleDateProblems } from './draftReadiness';
 
 export type RelayTarget = 'production' | 'dev';
 
@@ -565,7 +566,7 @@ async function writeDelivery(client: DynamoDBDocumentClient, set: IssueBlockSet,
  */
 export async function scheduleApproved(
   client: DynamoDBDocumentClient,
-  issue: Pick<NewsletterIssue, 'id' | 'issueNumber' | 'kind'>,
+  issue: Pick<NewsletterIssue, 'id' | 'issueNumber' | 'kind' | 'publicationDate'>,
   input: { scheduledAt: unknown; payloadHash: unknown; expectedVersion: unknown; requestId: unknown },
   actor: BlockActor,
 ): Promise<{ set: IssueBlockSet; delivery: DraftDelivery; adopted: boolean; replayed: boolean }> {
@@ -590,6 +591,17 @@ export async function scheduleApproved(
       'Send a test of the approved email to yourself and confirm you received it before scheduling; the receipt must be for this exact approval.',
       409,
       'test_receipt_required',
+    );
+  }
+  // The send day may have moved earlier since approval; re-run the stale-date
+  // lint against the current publication date before anything reaches Relay.
+  const stale = staleDateProblems(set, issue.publicationDate);
+  if (stale.length) {
+    throw new BlocksError(
+      `The send day is ${issue.publicationDate} but the draft still dates content on or before it: ${stale.map((problem) => problem.message).join(' ')}`,
+      422,
+      'stale_dates',
+      { problems: stale },
     );
   }
   let attempt = currentAttempt(set);

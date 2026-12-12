@@ -18,10 +18,13 @@ import { isOwnOrganization } from '../identity/operatingIdentities';
 import type { IssueBlock, IssueBlockSet } from './blocks';
 import { byPosition, sponsorSlotOf, type SponsorSlotKind } from './blocksLayout';
 import { SUBJECT_SUFFIX } from './sponsorBlocks';
+import { findStaleDates } from './staleDates';
 
 export const SUBJECT_MAX_CHARS = 65;
 export const PREVIEW_MAX_CHARS = 140;
 export const SPONSOR_TITLE_MAX_WORDS = 12;
+/** No approval lists more stale dates than this; the editor fixes them in passes. */
+export const MAX_STALE_DATE_PROBLEMS = 8;
 
 export interface ReadinessProblem {
   blockId: string | null;
@@ -80,6 +83,67 @@ function ownPromoProblems(block: IssueBlock, label: string): ReadinessProblem[] 
   }
   if (data.cta_url && !hasTracking(data.cta_url)) {
     problems.push({ blockId: block.id, field: 'cta_url', message: `${label}: the own promo's button link has no utm_ tracking parameters; add them in its sponsor document.` });
+  }
+  return problems;
+}
+
+/** Text fields a stale date can hide in; URLs carry tracking dates, never event dates. */
+const STALE_DATE_FIELDS = [
+  'kicker',
+  'title',
+  'meta',
+  'body',
+  'early_cta_text',
+  'main_body',
+  'bullets',
+  'closing',
+  'cta_text',
+  'issue_label',
+  'summary',
+  'events',
+  'links',
+  'footer',
+] as const;
+
+const stripHtml = (value: string) => value.replace(/<[^>]*>/g, ' ');
+
+/** An intro issue label that is just the issue's own identity (`#307 · March 16, 2027`, written by createDraft) names the send, not an event: never a stale date. Anything an editor writes there instead is scanned normally. */
+const autoIssueLabel = (text: string): boolean =>
+  /^(#\d+\s*·\s*)?[A-Za-z]+\s+\d{1,2},\s*\d{4}$/.test(text.trim());
+
+/**
+ * Stale-date lint (Weekly #305): any event, session, deadline or offer dated
+ * on or before the send day blocks approval. Scans the subject, the inbox
+ * preview text and every text field of every block; without a send day there
+ * is nothing to compare against, so nothing is reported.
+ */
+export function staleDateProblems(
+  set: Pick<IssueBlockSet, 'subject' | 'previewText' | 'blocks'>,
+  sendDay: string | undefined,
+): ReadinessProblem[] {
+  if (!sendDay) return [];
+  const problems: ReadinessProblem[] = [];
+  const scan = (text: string, blockId: string | null, field: string, label: string) => {
+    for (const hit of findStaleDates(field === 'html' ? stripHtml(text) : text, sendDay)) {
+      problems.push({
+        blockId,
+        field,
+        message: `Stale date for a ${sendDay} send: "${hit.match}" reads as ${hit.date} (${label}). Move it to a later issue or rephrase it.`,
+      });
+      if (problems.length >= MAX_STALE_DATE_PROBLEMS) return;
+    }
+  };
+  scan(set.subject || '', null, 'subject', 'the subject');
+  if (problems.length < MAX_STALE_DATE_PROBLEMS) scan(set.previewText || '', null, 'previewText', 'the inbox preview text');
+  for (const block of byPosition(set.blocks || [])) {
+    if (problems.length >= MAX_STALE_DATE_PROBLEMS) break;
+    for (const field of [...STALE_DATE_FIELDS, 'html'] as const) {
+      const text = block.data?.[field];
+      if (typeof text !== 'string' || !text.trim()) continue;
+      if (field === 'issue_label' && autoIssueLabel(text)) continue;
+      scan(text, block.id, field, `${block.type} block`);
+      if (problems.length >= MAX_STALE_DATE_PROBLEMS) break;
+    }
   }
   return problems;
 }
