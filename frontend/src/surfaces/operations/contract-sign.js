@@ -195,7 +195,10 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
    * that did not happen. */
   const signedCopyLine = (signer) => {
     if (signer.signedCopyEmailState === 'sent') return 'Everyone has signed. We emailed you the signed copy; you can also download it here.';
-    if (signer.signedCopyEmailState === 'not_sent') return 'Everyone has signed. We could not email you the signed copy yet and will try again. Please download it here; if you need it by email, write to ' + mailto + '.';
+    if (signer.signedCopyEmailState === 'not_sent') {
+      return 'Everyone has signed. We could not email you the signed copy yet and will try again.'
+        + ' Please download it here; if you need it by email, write to ' + mailto + '.';
+    }
     return 'Everyone has signed. You can download the signed copy here.';
   };
 
