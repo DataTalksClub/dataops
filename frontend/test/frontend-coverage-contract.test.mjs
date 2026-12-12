@@ -38,7 +38,8 @@ describe("frontend coverage development contract", () => {
     assert.equal(rootPackage.scripts["test:frontend:borders"], "node frontend/src/dakit/check-borders.mjs --ignore frontend/src/visuals frontend");
     assert.equal(rootPackage.scripts["test:frontend:colors"], "node frontend/src/dakit/check-colors.mjs --ignore frontend/src/visuals frontend");
     assert.equal(rootPackage.scripts["test:frontend:scale"], "node frontend/src/dakit/check-scale.mjs --ignore frontend/src/visuals --baseline frontend/scale-baseline.json frontend");
-    assert.match(rootPackage.scripts["test:frontend:coverage"], /^npm run test:frontend:vendor && npm run test:frontend:borders && npm run test:frontend:colors && npm run test:frontend:scale && c8 /);
+    assert.equal(rootPackage.scripts["test:frontend:slop"], "node frontend/src/dakit/check-slop.mjs --ignore frontend/src/visuals frontend");
+    assert.match(rootPackage.scripts["test:frontend:coverage"], /^npm run test:frontend:vendor && npm run test:frontend:borders && npm run test:frontend:colors && npm run test:frontend:scale && npm run test:frontend:slop && c8 /);
     assert.match(makefile, /^test-frontend-coverage:/m);
     assert.match(makefile, /npm run test:frontend:coverage/);
     assert.match(makefile, /^ci:[\s\S]*\$\(MAKE\) test-frontend-coverage/m);

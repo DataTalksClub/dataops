@@ -17,8 +17,8 @@
     "export:data:backend": "npm run export:data --workspace dataops-backend --",
     "seed:backend": "npm run seed:users --workspace dataops-backend && npm run seed --workspace dataops-backend",
     "test:backend:transactions": "bash scripts/test-backend-transactions.sh",
-    "test:frontend:coverage": "npm run test:frontend:vendor && npm run test:frontend:borders && npm run test:frontend:colors && npm run test:frontend:scale && c8 node --test --test-concurrency=4 frontend/test/*.test.mjs",
-    "test:frontend:unit": "npm run test:frontend:vendor && npm run test:frontend:borders && npm run test:frontend:colors && npm run test:frontend:scale && node --test --test-concurrency=4 frontend/test/*.test.mjs",
+    "test:frontend:coverage": "npm run test:frontend:vendor && npm run test:frontend:borders && npm run test:frontend:colors && npm run test:frontend:scale && npm run test:frontend:slop && c8 node --test --test-concurrency=4 frontend/test/*.test.mjs",
+    "test:frontend:unit": "npm run test:frontend:vendor && npm run test:frontend:borders && npm run test:frontend:colors && npm run test:frontend:scale && npm run test:frontend:slop && node --test --test-concurrency=4 frontend/test/*.test.mjs",
     "test:e2e:backend": "npm run test:e2e --workspace dataops-backend",
     "test:backend": "npm test --workspace dataops-backend",
     "typecheck:backend": "npm run typecheck --workspace dataops-backend",
@@ -30,6 +30,7 @@
     "test:frontend:borders": "node frontend/src/dakit/check-borders.mjs --ignore frontend/src/visuals frontend",
     "test:frontend:colors": "node frontend/src/dakit/check-colors.mjs --ignore frontend/src/visuals frontend",
     "test:frontend:scale": "node frontend/src/dakit/check-scale.mjs --ignore frontend/src/visuals --baseline frontend/scale-baseline.json frontend",
+    "test:frontend:slop": "node frontend/src/dakit/check-slop.mjs --ignore frontend/src/visuals frontend",
     "test:frontend:vendor": "node frontend/src/dakit/sync.mjs --check --dest frontend/src/dakit"
   },
   "overrides": {

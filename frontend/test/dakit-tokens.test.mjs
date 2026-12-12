@@ -41,7 +41,7 @@ describe("dakit adoption contract", () => {
     );
   });
 
-  for (const checker of ["check-borders.mjs", "check-colors.mjs", "check-scale.mjs"]) {
+  for (const checker of ["check-borders.mjs", "check-colors.mjs", "check-scale.mjs", "check-slop.mjs"]) {
     test(`the vendored ${checker} is a byte-copy of dakit scripts/${checker}`, (t) => {
       const upstream = path.join(repoRoot, `../dakit/scripts/${checker}`);
       if (!existsSync(upstream)) return t.skip("no ../dakit checkout beside this repo");
@@ -61,8 +61,8 @@ describe("dakit adoption contract", () => {
       ...Object.values(JSON.parse(read("package.json")).scripts),
       ...Object.values(JSON.parse(read("frontend/package.json")).scripts),
     ].join(" && ").split(/\s*&&\s*/);
-    const runs = scripts.filter((command) => /check-(?:borders|colors|scale)\.mjs/.test(command));
-    assert.equal(runs.length, 6, "expected each checker in package.json and frontend/package.json");
+    const runs = scripts.filter((command) => /check-(?:borders|colors|scale|slop)\.mjs/.test(command));
+    assert.equal(runs.length, 8, "expected each checker in package.json and frontend/package.json");
     for (const command of runs) {
       const ignored = [...command.matchAll(/--ignore\s+(\S+)/g)].map((match) => match[1]);
       const expected = command.includes("frontend/src/dakit/") ? "frontend/src/visuals" : "src/visuals";
