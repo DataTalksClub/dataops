@@ -45,7 +45,9 @@ def load_model():
     opts.log_severity_level = 3
     sess = ort.InferenceSession(str(MODEL_DIR / "model_quantized.onnx"), opts, providers=["CPUExecutionProvider"])
     bands = json.loads((MODEL_DIR / "bands.json").read_text())
-    bos = tok.token_to_id("<|endoftext>")
+    bos = tok.token_to_id("<|endoftext|>")
+    if not isinstance(bos, int):
+        raise SystemExit("tokenizer is missing the <|endoftext|> token")
     fence = scoring.FENCE_RE
 
     def score_chunk(chunk):
