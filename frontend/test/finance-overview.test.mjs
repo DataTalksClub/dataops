@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import {
   activateFinanceMonthlyRow, bookkeepingMonthUrl, formatEur, isFinishedYear,
   monthTableMarkup, overviewMarkup, periodControlsMarkup, periodFromParams,
-  shownMonths, statusLine, taxEstimateMarkup, upcomingMarkup,
+  profitChartMarkup, shownMonths, statusLine, taxEstimateMarkup, upcomingMarkup,
 } from "../src/surfaces/finance/overview.js";
 import { escapeHtml as e } from "../src/core/html.js";
 const totals = (fields) => ({
@@ -91,7 +91,8 @@ describe("finance overview", () => {
     assert.match(markup, /Owner pay<\/h2>\s*<p class="fin-tile__value" data-fin-owner-pay>50\.00<\/p>\s*<p class="fin-tile__sub">Actual withdrawals to the owner/);
     assert.match(markup, /Money in <strong>3,000\.00<\/strong>[\s\S]*Money out <strong>1,300\.00<\/strong>[\s\S]*including taxes and owner pay/);
     assert.ok(markup.indexOf("data-fin-profit") < markup.indexOf("<svg"));
-    assert.equal((markup.match(/<svg /g) || []).length, 1);
+    assert.equal((markup.match(/<svg /g) || []).length, 2);
+    assert.match(markup, /Monthly net profit excluding VAT/);
     assert.doesNotMatch(markup, /dataops finance summary|Projected VAT/);
   });
 
@@ -203,6 +204,48 @@ describe("upcoming tax debits section", () => {
     assert.match(markup, /<dd data-fin-due30>500\.00<\/dd>/);
     assert.match(markup, /<details class="fin-details" data-fin-upcoming-schedule>\s*<summary>Schedule: 1 debit<\/summary>/);
     assert.match(markup, /Trade tax/);
+  });
+});
+
+describe("monthly profit chart", () => {
+  test("bars every shown month with gridlines and intermediate EUR labels", () => {
+    const markup = profitChartMarkup(shownMonths(YEAR, TODAY), e);
+    // September lost 100, October made 2200: scale rounds to 2500.
+    assert.equal((markup.match(/<line /g) || []).length, 5);
+    assert.match(markup, /fin-chart__grid fin-chart__base/);
+    assert.match(markup, />2\.5k</);
+    assert.match(markup, />1\.3k</);
+    assert.match(markup, />−1\.3k</);
+    assert.match(markup, />−2\.5k</);
+    assert.equal((markup.match(/fin-chart__profit"/g) || []).length, 1);
+    assert.equal((markup.match(/fin-chart__loss"/g) || []).length, 1);
+    assert.match(markup, /2026-09: profit −100\.00 EUR, excluding VAT/);
+    assert.match(markup, /2026-10: profit \+2,200\.00 EUR, excluding VAT/);
+    assert.match(markup, /aria-label="Monthly net profit excluding VAT/);
+  });
+
+  test("adapts to a losing range with negatives below the baseline", () => {
+    const months = [month("2026-01", { netProfitExVat: -30000 }), month("2026-02", { netProfitExVat: 5000 })];
+    const markup = profitChartMarkup(months, e);
+    assert.match(markup, />50k</);
+    assert.match(markup, />25k</);
+    assert.match(markup, />−25k</);
+    assert.match(markup, />−50k</);
+    assert.equal((markup.match(/fin-chart__profit"/g) || []).length, 1);
+    assert.equal((markup.match(/fin-chart__loss"/g) || []).length, 1);
+  });
+
+  test("keeps one decimal on small intermediate labels and skips empty months", () => {
+    const markup = profitChartMarkup([month("2026-01", { netProfitExVat: 3 }), month("2026-02", { netProfitExVat: -2 })], e);
+    assert.match(markup, />2\.5</);
+    assert.match(markup, />−2\.5</);
+    assert.equal(profitChartMarkup([], e), "");
+  });
+
+  test("the profit bars reuse theme tokens and the calm chart hooks", () => {
+    const css = readFileSync(new URL("../src/styles/finance.css", import.meta.url), "utf8");
+    for (const hook of [".fin-chart__profit", ".fin-chart__loss", ".fin-legend__swatch--profit", ".fin-legend__swatch--loss"])
+      assert.ok(css.includes(hook), hook);
   });
 });
 

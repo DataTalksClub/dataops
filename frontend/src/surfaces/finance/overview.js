@@ -262,6 +262,49 @@ export function cashChartMarkup(months, e) {
 }
 
 /**
+ * Monthly net profit excluding VAT, one bar per month: profit rises above
+ * the baseline, a loss hangs below it. Subtle horizontal gridlines with
+ * intermediate EUR labels follow the actual data range, negatives included,
+ * so a month reads roughly without opening the table. Exact figures stay in
+ * the month table and the hover text.
+ */
+export function profitChartMarkup(months, e) {
+  if (!months.length) return "";
+  const W = 720, H = 260, left = 52, right = 12, top = 16, bottom = 28;
+  const plotW = W - left - right, plotH = H - top - bottom;
+  const values = months.map((m) => Number(m.netProfitExVat) || 0);
+  const bound = niceMax(Math.max(...values.map((v) => Math.abs(v)), 1));
+  const y = (v) => top + ((bound - v) / (2 * bound)) * plotH;
+  const slot = plotW / months.length;
+  const barW = Math.max(6, Math.min(36, slot * 0.55));
+  const base = y(0);
+  const labelOf = (v) => (Math.abs(v) >= 1000 ? compact(v) : String(Math.round(v * 10) / 10));
+  const ticks = [bound, bound / 2, 0, -bound / 2, -bound];
+  const grid = ticks.map((v) => html`<line class="fin-chart__grid${v === 0 ? " fin-chart__base" : ""}" x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/>
+      <text class="fin-chart__tick" x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v < 0 ? "−" : ""}${labelOf(Math.abs(v))}</text>`).join("");
+  const marks = months.map((m, i) => {
+    const value = values[i];
+    const cx = left + slot * i + slot / 2;
+    const x = cx - barW / 2;
+    const label = `${m.month}: profit ${formatEur(value, { sign: true })} EUR, excluding VAT`;
+    const d = value >= 0 ? bar(x, barW, base - 1, y(value)) : bar(x, barW, base + 1, y(value));
+    return html`<g class="fin-chart__month${m.inProgress ? " is-in-progress" : ""}" data-fin-hover="${e(label)}">
+        <rect class="fin-chart__hit" x="${left + slot * i}" y="${top}" width="${slot}" height="${plotH}"><title>${e(label)}</title></rect>
+        ${d ? html`<path class="fin-chart__${value >= 0 ? "profit" : "loss"}" d="${d}"/>` : ""}
+        <text class="fin-chart__tick" x="${cx}" y="${H - 8}" text-anchor="middle">${shortMonth(m.month)}</text>
+      </g>`;
+  }).join("");
+  return html`<figure class="fin-chart">
+      <figcaption class="fin-chart__caption">
+        <span class="fin-legend"><span class="fin-legend__swatch fin-legend__swatch--profit"></span>Profit</span>
+        <span class="fin-legend"><span class="fin-legend__swatch fin-legend__swatch--loss"></span>Loss</span>
+        <span class="fin-muted">EUR, excluding VAT</span>
+      </figcaption>
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly net profit excluding VAT; the table below has the same numbers">${grid}${marks}</svg>
+    </figure>`;
+}
+
+/**
  * One row per month that has happened: money in and out, profit, one combined
  * taxes figure and the owner's withdrawals. The
  * split of taxes by type appears once, under the year total.
@@ -357,6 +400,7 @@ export function overviewMarkup(summary, e, today = "9999-12-31") {
     <section class="fin-block" aria-labelledby="fin-months-heading">
       <h2 id="fin-months-heading" class="fin-block__title">By month</h2>
       ${cashChartMarkup(shownMonths(summary, today), e)}
+      ${profitChartMarkup(shownMonths(summary, today), e)}
       ${monthTableMarkup(summary, e, today)}
     </section>`;
 }
