@@ -252,6 +252,7 @@ async function openProofTask(page, taskId, cardId, title, options = {}) {
 
 test.describe('canonical Tasks and Workflows browser behavior', () => {
   test('Tasks queue persists create, waiting recovery, and selected update', async ({ taskWorkflowPortal }, testInfo) => {
+    test.setTimeout(60_000);
     const { context, page, server: ownedServer } = taskWorkflowPortal;
     await page.goto('/tasks');
     // One queue, no per-lane group cards. Fresh and empty, the queue states

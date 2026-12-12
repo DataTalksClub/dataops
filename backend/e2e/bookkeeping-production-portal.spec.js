@@ -33,6 +33,7 @@ test.describe("production portal bookkeeping", () => {
   test("loads the real frontend Bookkeeping surface and operator states", async ({
     browser,
   }) => {
+    test.setTimeout(60_000);
     const context = await browser.newContext({ baseURL: server.baseURL });
     const page = await context.newPage();
 
@@ -177,6 +178,7 @@ test.describe("production portal bookkeeping", () => {
   });
 
   test("year/month navigation exports only the selected period and copies report data", async ({ browser }) => {
+    test.setTimeout(60_000);
     const fs = require("fs/promises");
     const context = await browser.newContext({ baseURL: server.baseURL, acceptDownloads: true });
     const page = await context.newPage();

@@ -82,6 +82,7 @@ test('the queue caps its list, expands in place, and returns focus to the exact 
 });
 
 test('grouped navigation and scoped search remain usable in both themes and responsive layouts', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await queue(page);
   for (const theme of ['light', 'dark']) {

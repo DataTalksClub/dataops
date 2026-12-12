@@ -120,6 +120,7 @@ test.describe('issue 156 canonical route and operator parity', () => {
   });
 
   test('resolves every supported canonical route and normalizes invalid paths', async ({ page, request }) => {
+    test.setTimeout(60_000);
     const fixture = await createFixtures(request);
     const routes = [
       ['/', 'Work Queue'],

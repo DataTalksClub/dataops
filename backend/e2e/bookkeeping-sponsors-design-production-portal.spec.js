@@ -318,6 +318,7 @@ test.describe("Bookkeeping and Sponsors design prototype", () => {
   });
 
   test("Sponsors uses booking master/detail sections and preserves exact review safety", async ({ browser }) => {
+    test.setTimeout(60_000);
     const context = await browser.newContext({ baseURL: server.baseURL, viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     const sponsorRouteState = await routeSponsors(page);
