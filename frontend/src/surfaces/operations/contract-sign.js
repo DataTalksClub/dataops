@@ -12,6 +12,7 @@ import { escapeHtml } from "../../core/html.js";
 
 const CONTACT_EMAIL = 'alexey@datatalks.club';
 const ELLIPSIS = String.fromCharCode(8230);
+const MAX_INLINE_PAGES = 60;
 
 const longDate = (iso) => {
   const ms = Date.parse(iso || '');
@@ -75,6 +76,7 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
   const token = () => new URLSearchParams(locationRef.search).get('token') || '';
   const apiBase = () => '/api/sponsor-crm/contracts/' + encodeURIComponent(contractId());
   const pdfUrl = (download) => apiBase() + '/signing?pdf=1' + (download ? '&download=1' : '') + '&token=' + encodeURIComponent(token());
+  const pageUrl = (number) => apiBase() + '/signing?page=' + number + '&token=' + encodeURIComponent(token());
 
   const mySigner = () => (viewer ? (contract.signers || []).find((item) => item.role === viewer.role) : null) || null;
 
@@ -113,21 +115,69 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       + '</section>';
   };
 
+  // Rendered page canvases, kept across re-renders and keyed by PDF URL (the
+  // URL changes from the original to the signed copy once everyone signed).
+  let inlinePages = null;
+
   const documentCard = () => {
     const pages = contract.document && contract.document.pages;
     const embedded = navigatorRef && navigatorRef.pdfViewerEnabled === true;
+    const fallback = '<p class="dk-muted">Open the agreement to read it in your phone\x27s PDF viewer'
+      + (contract.status === 'signed' || contract.status === 'declined' ? '.' : ', then come back here to sign.') + '</p>';
     return '<section class="dk-card contract-sign__card" aria-labelledby="contract-sign-doc-title">'
       + '<h2 id="contract-sign-doc-title" class="contract-sign__card-title">' + (contract.status === 'signed' ? 'The signed agreement' : 'Read the agreement')
       + (pages ? ' <span class="dk-muted contract-sign__meta">' + pages + (pages === 1 ? ' page' : ' pages') + '</span>' : '') + '</h2>'
       + (embedded
         ? '<iframe class="contract-sign__pdf" src="' + escapeHtml(pdfUrl(false)) + '" title="' + escapeHtml(documentTitle(contract)) + ' (PDF)"></iframe>'
-        : '<p class="dk-muted">Open the agreement to read it in your phone\x27s PDF viewer'
-          + (contract.status === 'signed' || contract.status === 'declined' ? '.' : ', then come back here to sign.') + '</p>')
+        : '<div id="contract-sign-pages" class="contract-sign__pdf contract-sign__pdf--pages" tabindex="0" role="region" aria-label="' + escapeHtml(documentTitle(contract)) + '">'
+          + '<p class="dk-muted contract-sign__pdf-loading">Loading the agreement' + ELLIPSIS + '</p></div>'
+          + '<template id="contract-sign-pages-fallback">' + fallback + '</template>')
       + '<div class="contract-sign__doc-actions">'
       + '<a id="contract-sign-document" class="dk-button dk-button--secondary" href="' + escapeHtml(pdfUrl(false)) + '" target="_blank" rel="noopener">'
       + (embedded ? 'Open full screen' : 'Open the agreement') + '</a>'
       + '<a class="dk-button dk-button--secondary" href="' + escapeHtml(pdfUrl(true)) + '" download>Download PDF</a>'
       + '</div></section>';
+  };
+
+  /** Fill the in-page viewer (no built-in PDF viewer) once per document:
+   * the backend renders each page as an image; pages load one after another
+   * until the first missing page. */
+  const mountInlinePages = () => {
+    const slot = root.querySelector('#contract-sign-pages');
+    if (!slot) return;
+    const url = pdfUrl(false);
+    if (inlinePages && inlinePages.url === url) {
+      slot.replaceWith(inlinePages.host);
+      return;
+    }
+    const host = slot;
+    const fallbackTemplate = root.querySelector('#contract-sign-pages-fallback');
+    const fallbackHtml = fallbackTemplate ? fallbackTemplate.innerHTML : '';
+    const label = documentTitle(contract);
+    inlinePages = { url, host };
+    const addPage = (number) => {
+      const image = documentRef.createElement('img');
+      image.className = 'contract-sign__pdf-page';
+      image.alt = label + ', page ' + number;
+      image.decoding = 'async';
+      image.addEventListener('load', () => {
+        const loading = host.querySelector('.contract-sign__pdf-loading');
+        if (loading) loading.remove();
+        if (number < MAX_INLINE_PAGES) addPage(number + 1);
+      });
+      image.addEventListener('error', () => {
+        image.remove();
+        if (number > 1) return;
+        // No page images: the Open/Download buttons stay the reading path.
+        host.className = 'contract-sign__pdf-fallback';
+        host.removeAttribute('role');
+        host.removeAttribute('tabindex');
+        host.innerHTML = fallbackHtml;
+      });
+      image.src = pageUrl(number);
+      host.appendChild(image);
+    };
+    addPage(1);
   };
 
   const nextSteps = () => {
@@ -213,6 +263,7 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
   };
 
   const bind = () => {
+    mountInlinePages();
     const formEl = root.querySelector('#contract-sign-form');
     if (formEl) {
       const nameEl = formEl.querySelector('#contract-sign-name');

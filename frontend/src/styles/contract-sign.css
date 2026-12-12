@@ -60,6 +60,26 @@
   background: var(--dk-bg-muted);
 }
 
+/* In-page viewer (server-rendered page images) for browsers without a built-in PDF viewer. */
+.contract-sign__pdf--pages {
+  display: grid;
+  align-content: start;
+  gap: var(--dk-space-3);
+  padding: var(--dk-space-2);
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.contract-sign__pdf--pages:focus-visible { outline: 3px solid var(--dk-focus-ring); outline-offset: 2px; }
+.contract-sign__pdf-page {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--dk-border-default);
+  background: var(--dk-bg-surface);
+}
+.contract-sign__pdf-loading { margin: 0; padding: var(--dk-space-3); }
+
 .contract-sign__doc-actions { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); }
 
 .contract-sign__form { display: grid; gap: var(--dk-space-4); }
