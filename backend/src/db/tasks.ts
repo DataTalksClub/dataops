@@ -660,6 +660,25 @@ async function listTasksByOwner(
 }
 
 /**
+ * Tasks changed strictly after `sinceIso` (an ISO instant), oldest first, for
+ * incremental same-day pickup polling: an hourly check limited to what changed
+ * since the last one. A filtered Scan like the owner list; the caller narrows
+ * by owner, status and due date on the rows.
+ */
+function listTasksUpdatedSince(client: DynamoDBDocumentClient, sinceIso: string): Promise<Task[]> {
+  return readAllTaskPages(client, (exclusiveStartKey) => new ScanCommand({
+    TableName: TABLE_TASKS,
+    FilterExpression: 'begins_with(PK, :prefix) AND updatedAt > :since',
+    ExpressionAttributeValues: { ':prefix': 'TASK#', ':since': sinceIso },
+    ExclusiveStartKey: exclusiveStartKey,
+  })).then((tasks) =>
+    tasks.sort((a, b) =>
+      String(a.updatedAt || '').localeCompare(String(b.updatedAt || '')) || String(a.id).localeCompare(String(b.id)),
+    ),
+  );
+}
+
+/**
  * List tasks by status using GSI-Status.
  */
 function listTasksByStatus(
@@ -717,6 +736,7 @@ export {
   listTasksByCardConsistent,
   listTasksByStatus,
   listTasksByOwner,
+  listTasksUpdatedSince,
   listTaskSearchRows,
   listTaskSearchRowsCached,
   TaskVersionConflictError,

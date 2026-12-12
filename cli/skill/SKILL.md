@@ -763,6 +763,26 @@ up any queue:
    Read each Task's notes log (`tasks show`) for the context so far, and keep
    appending to it as you go.
 
+## Same-day pickup between daily queue checks
+
+A Task created or edited later in the day — due today or earlier — must not
+wait for the next daily queue check:
+
+```bash
+dataops tasks updates --since 2026-12-12T10:00:00Z --owner orin --due-on-or-before 2026-12-12 --json
+```
+
+Tasks changed strictly after the instant, oldest first. Poll hourly with
+`--since` set to the previous poll's `nextSince` (printed on every run, also
+in `--json`); the daily queue check stays the backstop for anything the poll
+misses. The API is `GET /api/tasks/updates?since=<ISO instant>` with optional
+`owner` (me, a member id/email/name, unassigned, team), `status`
+(todo|waiting|done|skipped), `dueOnOrBefore` (YYYY-MM-DD) and `limit`; the
+response carries `tasks` (light rows, oldest first), `checkedAt` and
+`nextSince` for chaining. A Hub schedule running this hourly with Orin's
+owner and today's date is the subscription: it surfaces same-day work within
+the hour, including Tasks assigned to Orin after its last check.
+
 ## The Orin operator account
 
 Agents sign in as Orin (`orin@datatalks.club`), never on someone's personal

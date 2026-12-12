@@ -22,6 +22,7 @@ import {
   listTasksByCardConsistent,
   listTasksByStatus,
   listTasksByOwner,
+  listTasksUpdatedSince,
   listTaskSearchRowsCached,
   TaskVersionConflictError,
 } from '../db/tasks';
@@ -1375,6 +1376,68 @@ export async function handleTaskRoutes(
       .filter((row) => `${row.id} ${row.description} ${row.status}`.toLowerCase().includes(query))
       .sort((left, right) => right.date.localeCompare(left.date) || left.id.localeCompare(right.id));
     return jsonResponse(200, { tasks: matches.slice(0, limit), total: matches.length });
+  }
+
+  // GET /api/tasks/updates?since= — Incremental same-day pickup feed.
+  //
+  // Tasks changed strictly after `since` (an ISO-8601 instant with Z or an
+  // offset), oldest first: the hourly queue check limited to what changed
+  // since the last one, so work created or becoming due later in the day is
+  // picked up the same day instead of waiting for the next daily check. The
+  // once-a-day 18:00 Berlin queue check stays the backstop; this feed is what
+  // an hourly poll calls with since=<last poll's nextSince>. Optional
+  // `owner` (me, a member id/email/name, unassigned, team), `status`
+  // (todo, waiting, done, skipped) and `dueOnOrBefore` (a civil YYYY-MM-DD:
+  // the task's due date) narrow the rows.
+  if (method === 'GET' && reqPath === '/api/tasks/updates') {
+    const feedActor = await resolveInteractiveActor(client, event, 'work-read');
+    if (!feedActor.ok) return feedActor.response;
+    const params = event.queryStringParameters || {};
+    const rawSince = typeof params.since === 'string' ? params.since.trim() : '';
+    if (!rawSince || Number.isNaN(Date.parse(rawSince))) {
+      return jsonResponse(400, { error: 'since must be an ISO-8601 instant (e.g. 2026-12-12T10:00:00Z)' });
+    }
+    const sinceIso = new Date(rawSince).toISOString();
+    if (params.status !== undefined && !isTaskStatus(params.status)) {
+      return jsonResponse(400, { error: INVALID_STATUS_ERROR });
+    }
+    const dueOnOrBefore = params.dueOnOrBefore !== undefined ? String(params.dueOnOrBefore) : undefined;
+    if (dueOnOrBefore !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(dueOnOrBefore)) {
+      return jsonResponse(400, { error: 'dueOnOrBefore must be a date YYYY-MM-DD' });
+    }
+    let limit: number;
+    try {
+      limit = parseCollectionLimit(params.limit);
+    } catch (err) {
+      if (err instanceof CollectionCursorError) {
+        return jsonResponse(400, { error: 'Invalid pagination input', code: 'invalid_pagination_input' });
+      }
+      throw err;
+    }
+    const ownerParse = await resolveOwnerFilter(client, params.owner, feedActor.actor);
+    if (!ownerParse.ok) return jsonResponse(400, { error: ownerParse.error });
+    const ownerFilter = ownerParse.filter;
+    const directory = new TeamDirectory(client);
+    await directory.loadAll();
+    const activeMemberIds = await directory.activeMemberIds();
+
+    const rows = (await listTasksUpdatedSince(client, sinceIso))
+      .filter((task) => !params.status || task.status === params.status)
+      .filter((task) => !dueOnOrBefore || (task.date || '') <= dueOnOrBefore)
+      .filter((task) => !ownerFilter || matchesOwnerFilter(task.assigneeId, ownerFilter, activeMemberIds))
+      .map((task) => taskListRow(task as unknown as Record<string, unknown>));
+    const page = rows.slice(0, limit);
+    const nextSince = page.length ? String((page.at(-1) as { updatedAt?: string }).updatedAt || sinceIso) : sinceIso;
+    const responseBody: Record<string, unknown> = {
+      tasks: page,
+      total: rows.length,
+      ...(rows.length > page.length ? { truncated: true } : {}),
+      checkedAt: new Date().toISOString(),
+      nextSince,
+    };
+    const ownerReference = ownerFilterUserId(ownerFilter);
+    if (ownerReference) responseBody.owner = await directory.project(ownerReference);
+    return jsonResponse(200, responseBody);
   }
 
   // GET /api/tasks/:id — Get a single task

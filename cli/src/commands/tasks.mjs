@@ -14,6 +14,7 @@ export const help = `dataops tasks - Manage work items, including Tasks inside C
 
 Usage
   dataops tasks ready [filters]             Only what can be done right now: yours first, teammates second
+  dataops tasks updates --since ISO [filters]  Tasks changed after an instant: the hourly same-day pickup poll
   dataops tasks list [view] [filters] [--batches]
   dataops tasks batches [view] [filters]
   dataops tasks show <task-id>               A unique 8+ character id prefix works
@@ -100,6 +101,15 @@ Ready (the backlog view)
   --json is one compact summary per Task; \`tasks show <id>\` has the full record.
   Blocked, deferred and future work is still listed by \`tasks list --status\`, \`--date\`, \`--card\`
   and \`--waiting\`.
+
+Same-day pickup (the hourly poll between daily checks)
+  dataops tasks updates --since 2026-12-12T10:00:00Z [--mine | --owner M] [--status todo|waiting|done|skipped] [--due-on-or-before YYYY-MM-DD] [--limit N]
+  Tasks changed strictly after the instant, oldest first. A Task created or
+  edited later in the day — due today or earlier — shows up here within the
+  hour instead of waiting for the next daily queue check. Poll hourly with
+  --since set to the previous poll's nextSince (printed on every run, also in
+  --json); pass --owner orin --due-on-or-before <today> for Orin's same-day
+  triage. The daily queue check stays the backstop for anything this misses.
 
 Dates (Europe/Berlin)
   Every date flag also takes +7d (days ahead), tomorrow, or a weekday name
@@ -759,6 +769,76 @@ async function getTask(api, id) {
   return api.get(`/api/tasks/${enc(id)}`);
 }
 
+/**
+ * The incremental pickup feed: Tasks changed strictly after --since, oldest
+ * first. The hourly same-day pickup poll: call it with the previous poll's
+ * nextSince and everything created or edited since — including Tasks due
+ * today or earlier that a once-a-day check would only see tomorrow — shows
+ * up. The daily queue check stays the backstop; this is the between-checks
+ * net. `tasks show <id>` has the whole record.
+ */
+export async function updates(args, io) {
+  const api = apiFor(args);
+  const since = required(args, "since", "since <ISO instant>");
+  if (Number.isNaN(Date.parse(since))) {
+    throw new UsageError("--since must be an ISO-8601 instant (e.g. 2026-12-12T10:00:00Z).");
+  }
+  const owner = ownerOf(args);
+  let status;
+  if (args.status !== undefined) {
+    status = optionalString(args, "status");
+    if (!["todo", "waiting", "done", "skipped"].includes(status)) {
+      throw new UsageError("--status must be todo, waiting, done or skipped.");
+    }
+  }
+  const dueOnOrBefore = args.dueOnOrBefore !== undefined ? isoDate(args.dueOnOrBefore, "due-on-or-before") : undefined;
+  const limit = args.limit !== undefined ? integer(args.limit, "limit") : undefined;
+  const query = {
+    since,
+    ...(owner ? { owner } : {}),
+    ...(status ? { status } : {}),
+    ...(dueOnOrBefore ? { dueOnOrBefore } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  };
+  const page = await api.get("/api/tasks/updates", { query });
+  const tasks = tasksOf(page);
+  const summaries = tasks.map((task) => ({
+    id: task.id,
+    description: task.description,
+    date: task.date,
+    status: task.status,
+    assigneeId: task.assigneeId,
+    updatedAt: task.updatedAt,
+  }));
+  const result = {
+    view: "updates",
+    since,
+    ...(owner ? { owner } : {}),
+    ...(status ? { status } : {}),
+    ...(dueOnOrBefore ? { dueOnOrBefore } : {}),
+    counts: { returned: tasks.length, total: page?.total ?? tasks.length },
+    ...(page?.truncated ? { truncated: true } : {}),
+    checkedAt: page?.checkedAt,
+    nextSince: page?.nextSince,
+    tasks: summaries,
+  };
+  if (args.json) return result;
+  const chain = `dataops tasks updates --since ${page?.nextSince || since}${owner === "me" ? " --mine" : owner ? ` --owner ${owner}` : ""}`;
+  if (tasks.length === 0) {
+    io.print(`No Tasks changed after ${since}. Next poll: ${chain}`);
+    return result;
+  }
+  io.print(`Tasks changed after ${since}: ${tasks.length}${page?.truncated ? " (truncated, pass --limit or poll again)" : ""}.`);
+  table(io, summaries, [
+    ["ID", (task) => String(task.id).slice(0, 8)],
+    ["STATUS", (task) => task.status],
+    ["DUE", (task) => task.date],
+    ["DESCRIPTION", (task) => task.description],
+  ]);
+  io.print(`Next poll: ${chain}`);
+  return result;
+}
+
 /** One line per prerequisite: its name and current status. */
 function prerequisiteLines(task) {
   const prerequisites = task.prerequisites || [];
@@ -1323,6 +1403,7 @@ export async function remove(args, io) {
 
 export const commands = {
   ready,
+  updates,
   list,
   batches,
   show,
