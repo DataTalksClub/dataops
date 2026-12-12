@@ -48,6 +48,7 @@ import {
 } from '../events/service';
 
 import { json } from '../http';
+import { collectOverlapFlags } from '../calendar/overlapFlags';
 import { realDate } from '../sponsorCrm/model';
 
 export { calendarInviteDeps, setCalendarHoldGoogleDepsForTests };
@@ -115,7 +116,11 @@ async function createRoute(event: LambdaEvent, client: DynamoDBDocumentClient): 
       : { googleEventIds: sync.eventIds, googleSync: { state: 'deferred' as const, reason: sync.reason } }),
   };
   await putCalendarHold(client, stored);
-  return json(201, { hold: stored, titleQuality: checkTitle(stored.topic || stored.title) });
+  const overlaps = await collectOverlapFlags(client, { startIso: stored.startIso, endIso: stored.endIso, excludeHoldId: stored.id });
+  return json(201, {
+    hold: stored, titleQuality: checkTitle(stored.topic || stored.title),
+    overlapFlags: overlaps.flags, ...(overlaps.ownerUnavailable ? { overlapOwnerUnavailable: overlaps.ownerUnavailable } : {}),
+  });
 }
 
 function rangeQuery(event: LambdaEvent): { from?: string; to?: string } | null {
@@ -213,7 +218,13 @@ async function confirmRoute(id: string, event: LambdaEvent, client: DynamoDBDocu
     existing.googleTitle === desiredTitle &&
     !detailsChanged
   ) {
-    return json(200, { hold: existing });
+    const overlaps = await collectOverlapFlags(client, {
+      startIso: existing.startIso, endIso: existing.endIso, excludeHoldId: existing.id, excludeCardId: existing.cardId,
+    });
+    return json(200, {
+      hold: existing, overlapFlags: overlaps.flags,
+      ...(overlaps.ownerUnavailable ? { overlapOwnerUnavailable: overlaps.ownerUnavailable } : {}),
+    });
   }
   let next;
   try {
@@ -222,6 +233,12 @@ async function confirmRoute(id: string, event: LambdaEvent, client: DynamoDBDocu
   } catch (e: any) {
     return json(409, { error: String(e?.message || 'Cannot confirm hold'), code: e?.code || 'hold_state' });
   }
+  const overlaps = await collectOverlapFlags(client, {
+    startIso: next.startIso, endIso: next.endIso, excludeHoldId: next.id, excludeCardId: next.cardId,
+  });
+  const overlapBody = {
+    overlapFlags: overlaps.flags, ...(overlaps.ownerUnavailable ? { overlapOwnerUnavailable: overlaps.ownerUnavailable } : {}),
+  };
   const confirmed = confirmedTitle(existing.title);
   const deps = await calendarInviteDeps({}, client);
   // Propose may have deferred while the broker credential was unavailable,
@@ -239,7 +256,7 @@ async function confirmRoute(id: string, event: LambdaEvent, client: DynamoDBDocu
         ...(podcastTitle ? { title: podcastTitle } : {}),
         documentUrl: next.documentUrl,
       });
-      return json(200, { hold: result.hold });
+      return json(200, { hold: result.hold, ...overlapBody });
     } catch (error) {
       if (error instanceof CardVersionConflictError || error instanceof CardInviteConflictError) {
         return json(409, { error: error.message, code: 'card_invite_conflict' });
@@ -279,7 +296,7 @@ async function confirmRoute(id: string, event: LambdaEvent, client: DynamoDBDocu
       : { googleEventIds: sync.eventIds, googleSync: { state: 'deferred' as const, reason: sync.reason } }),
   };
   await putCalendarHold(client, stored);
-  return json(200, { hold: stored, titleQuality: checkTitle(stored.topic || stored.title) });
+  return json(200, { hold: stored, titleQuality: checkTitle(stored.topic || stored.title), ...overlapBody });
 }
 
 async function releaseRoute(
@@ -344,12 +361,18 @@ async function moveRoute(
           : {}),
         actor: actor(event),
       });
+      const overlaps = await collectOverlapFlags(client, {
+        startIso: result.event.startIso, endIso: result.event.endIso,
+        excludeHoldId: result.event.id, excludeCardId: result.event.cardId,
+      });
       return json(200, {
         titleQuality: checkTitle(result.event.renderValues.topic || result.event.renderValues.title),
         hold: toCalendarHoldView(result),
         event: result.event,
         card: result.card,
         episode: result.episode,
+        overlapFlags: overlaps.flags,
+        ...(overlaps.ownerUnavailable ? { overlapOwnerUnavailable: overlaps.ownerUnavailable } : {}),
       });
     } catch (err) {
       if (err instanceof EventConflictError) return json(409, { error: err.message, code: 'event_conflict' });
@@ -408,7 +431,11 @@ async function moveRoute(
       : { googleEventIds: sync.eventIds, googleSync: { state: 'deferred' as const, reason: sync.reason } }),
   };
   await putCalendarHold(client, stored);
-  return json(200, { hold: stored, titleQuality: checkTitle(stored.topic || stored.title) });
+  const overlaps = await collectOverlapFlags(client, { startIso: stored.startIso, endIso: stored.endIso, excludeHoldId: stored.id, excludeCardId: stored.cardId });
+  return json(200, {
+    hold: stored, titleQuality: checkTitle(stored.topic || stored.title),
+    overlapFlags: overlaps.flags, ...(overlaps.ownerUnavailable ? { overlapOwnerUnavailable: overlaps.ownerUnavailable } : {}),
+  });
 }
 
 async function expireRoute(event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {

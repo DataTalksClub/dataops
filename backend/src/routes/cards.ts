@@ -3,6 +3,7 @@ import { berlinParts } from '../events/guestIntakeSlots';
 import { checkTitle } from '../events/titleQuality';
 import { getSponsorDocWithAuthMaterial, decryptSponsorDocAccessCode } from '../db/sponsorDocs';
 import { GuestInviteValidationError } from '../calendar/guestInvite';
+import { collectOverlapFlags } from '../calendar/overlapFlags';
 import { getEventRecord } from '../events/store';
 import { rescheduleEvent, EventInputError, EventConflictError } from '../events/service';
 import { loadGuestFirstContact } from '../events/guestFirstContact';
@@ -1323,11 +1324,16 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
         : { state: 'deferred', reason: moved.sync.reason || 'The invitation did not sync.', eventIds: moved.sync.eventIds }] : [];
       const sync = mergeHoldGoogleResults(...lifecycleSync, ...(publicEntry ? [publicEntry.sync] : []));
       const fresh = await getCardConsistent(client, card.id);
+      const overlaps = await collectOverlapFlags(client, {
+        startIso: interval.startIso, endIso: interval.endIso, excludeHoldId: `hold_${card.id}`, excludeCardId: card.id,
+      });
       return json(sync.state === 'synced' ? 200 : 502, {
         ...(moved || { event: linkedEvent }), sync, movedTasks: 0,
         card: await projectCard(new TeamDirectory(client), fresh || moved?.card || card, undefined, await getTemplateIdByType(client)),
         ...(publicEntry ? { publicEntry: publicEntry.sync } : {}),
         ...(sync.state === 'deferred' ? { error: sync.reason } : {}),
+        overlapFlags: overlaps.flags,
+        ...(overlaps.ownerUnavailable ? { overlapOwnerUnavailable: overlaps.ownerUnavailable } : {}),
       });
     } catch (error) {
       if (error instanceof EventInputError) return json(422, { error: error.message });
@@ -1366,9 +1372,14 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
     const publicEntry = inviteUnchanged ? await syncCardPublicEntry(client, current, interval, deps, resolved.actor.id) : null;
     if (publicEntry) {
       const projected = await projectCard(new TeamDirectory(client), publicEntry.card, undefined, await getTemplateIdByType(client));
+      const overlaps = await collectOverlapFlags(client, {
+        startIso: interval.startIso, endIso: interval.endIso, excludeCardId: card.id,
+      });
       return json(publicEntry.sync.state === 'synced' ? 200 : 502, {
         sync: publicEntry.sync, publicEntry: publicEntry.sync, card: projected, inviteCheck: verified.check, movedTasks: 0,
         ...(publicEntry.sync.state === 'deferred' ? { error: publicEntry.sync.reason } : {}),
+        overlapFlags: overlaps.flags,
+        ...(overlaps.ownerUnavailable ? { overlapOwnerUnavailable: overlaps.ownerUnavailable } : {}),
       });
     }
     const result = await syncCardInvite(client, verified.card, interval, guests, deps, resolved.actor.id);
@@ -1389,10 +1400,15 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
       ...datedWithoutRawQna,
       ...(datedQna.qna ? { qna: datedQna.qna } : {}),
     };
+    const overlaps = await collectOverlapFlags(client, {
+      startIso: interval.startIso, endIso: interval.endIso, excludeCardId: card.id,
+    });
     return json(result.sync.state === 'synced' ? 200 : 502, {
       ...result, card: projected, inviteCheck: verified.check, movedTasks: dated.movedTasks,
       ...(rescheduleTask ? { rescheduleTaskId: rescheduleTask.id } : {}),
       ...(result.sync.state === 'deferred' ? { error: result.sync.reason } : {}),
+      overlapFlags: overlaps.flags,
+      ...(overlaps.ownerUnavailable ? { overlapOwnerUnavailable: overlaps.ownerUnavailable } : {}),
     });
   } catch (error) {
     if (error instanceof CardVersionConflictError) return json(409, { error: 'Card invitation changed or is syncing; reload and retry' });

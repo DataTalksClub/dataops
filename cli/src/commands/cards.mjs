@@ -684,6 +684,12 @@ export async function time(args, io) {
       const kind = String(invite.calendar).endsWith('@group.calendar.google.com') ? 'public entry' : 'invite';
       io.print(`${kind}: ${invite.eventId} on ${calendarLabel(invite.calendar)}${invite.staleAt ? ' STALE (gone in Google)' : ''} ${invite.url || ''}`);
     }
+    for (const flag of result.overlapFlags || []) {
+      io.print(`Overlap: ${flag.label || flag.kind}`);
+    }
+    if (result.overlapOwnerUnavailable) {
+      io.print(`Overlap check incomplete: ${result.overlapOwnerUnavailable}; check the personal calendar before confirming.`);
+    }
     if (result.taskClosure?.message) io.print(`taskClosure (${result.taskClosure.outcome}): ${result.taskClosure.message}`);
   }
   return result;

@@ -380,6 +380,12 @@ delete invites or events to realign them. A slot that overlaps something on the
 owner calendar is refused (409 `owner_calendar_unavailable_or_conflict`); when
 the time is already agreed and the overlap is acceptable (a soft block), pass
 `--allow-busy-day` explicitly, as on `cards create`. It is never the default.
+Propose and confirm responses (`calendar-holds` propose/confirm/move, `event`
+propose/approve/reschedule, `cards time`) also carry `overlapFlags`: suspicious
+overlaps with the owner calendar (No, Vacation, full-day, conferences,
+flights/travel, untitled, real meetings, weekends) plus other DataOps holds and
+events. DTC buffer blocks are soft and never flagged. When flags are present,
+pick another slot; still check the personal calendar in addition.
 
 Assigning a day is confirm-first: `dataops cards create ... --guest-email E --date D`
 prints what that day holds and refuses until you pass `--confirm-day`; a day with

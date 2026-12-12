@@ -1,4 +1,5 @@
 import { checkTitle } from '../events/titleQuality';
+import { collectOverlapFlags } from '../calendar/overlapFlags';
 import { inspectEventTitle, approveEventTitle, TitleReviewInputError } from '../events/titleReview';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { GuestInviteValidationError } from '../calendar/guestInvite';
@@ -35,6 +36,14 @@ async function formatEventResponse(
   const templateIdByType = await getTemplateIdByType(client);
   const projectedCard = await projectCard(directory, result.card, undefined, templateIdByType);
   if (result.event === null) return { ...result, card: projectedCard };
+  const overlaps = await collectOverlapFlags(client, {
+    startIso: result.event.startIso, endIso: result.event.endIso,
+    excludeHoldId: result.event.id, excludeCardId: result.event.cardId,
+  });
+  const overlapBody = {
+    overlapFlags: overlaps.flags,
+    ...(overlaps.ownerUnavailable ? { overlapOwnerUnavailable: overlaps.ownerUnavailable } : {}),
+  };
   return {
     titleQuality: checkTitle(result.event.renderValues.topic || result.event.renderValues.title),
     event: result.event,
@@ -48,6 +57,7 @@ async function formatEventResponse(
     ...(result.attendeeResponses ? { attendeeResponses: result.attendeeResponses } : {}),
     ...(result.declinedBy ? { declinedBy: result.declinedBy } : {}),
     ...(result.rescheduleTaskId ? { rescheduleTaskId: result.rescheduleTaskId } : {}),
+    ...overlapBody,
   };
 }
 

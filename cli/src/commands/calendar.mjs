@@ -767,6 +767,20 @@ function formatHold(hold) {
 }
 
 /**
+ * Suspicious calendar overlaps flagged on propose/confirm/move. Advisory:
+ * Orin picks another slot when flags are present, and still checks the
+ * personal calendar in addition.
+ */
+function printOverlapFlags(result, io) {
+  for (const flag of result?.overlapFlags || []) {
+    io.print(`Overlap: ${flag.label || flag.kind}`);
+  }
+  if (result?.overlapOwnerUnavailable) {
+    io.print(`Overlap check incomplete: ${result.overlapOwnerUnavailable}; check the personal calendar before confirming.`);
+  }
+}
+
+/**
  * Propose a tentative hold: DataOps + Google "(Proposal)" events.
  */
 export async function propose(args, io) {
@@ -779,6 +793,7 @@ export async function propose(args, io) {
   if (hold.googleSync?.state === "deferred") {
     io.print(`Google sync deferred: ${hold.googleSync.reason || "broker unavailable"}`);
   }
+  printOverlapFlags(result, io);
   return result;
 }
 
@@ -796,6 +811,7 @@ export async function confirmHold(args, io) {
   if (result.hold?.googleSync?.state === "deferred") {
     io.print(`Google sync deferred: ${result.hold.googleSync.reason || "broker unavailable"}`);
   }
+  printOverlapFlags(result, io);
   return result;
 }
 
@@ -829,6 +845,7 @@ export async function moveHold(args, io) {
   if (hold.googleSync?.state === "deferred") {
     io.print(`Google sync deferred: ${hold.googleSync.reason || "broker unavailable"}`);
   }
+  printOverlapFlags(result, io);
   return result;
 }
 

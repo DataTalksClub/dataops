@@ -170,6 +170,12 @@ function printLifecycleSummary(io, actionLabel, result) {
   } else if (result.sync?.reason) {
     io.print(result.sync.reason);
   }
+  for (const flag of result?.overlapFlags || []) {
+    io.print(`Overlap: ${flag.label || flag.kind}`);
+  }
+  if (result?.overlapOwnerUnavailable) {
+    io.print(`Overlap check incomplete: ${result.overlapOwnerUnavailable}; check the personal calendar before confirming.`);
+  }
   if (result.rescheduleTaskId) io.print(`Reschedule checklist Task: ${result.rescheduleTaskId}`);
 }
 
