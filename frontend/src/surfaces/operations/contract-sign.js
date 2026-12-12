@@ -12,7 +12,6 @@ import { escapeHtml } from "../../core/html.js";
 
 const CONTACT_EMAIL = 'alexey@datatalks.club';
 const ELLIPSIS = String.fromCharCode(8230);
-const MAX_INLINE_PAGES = 60;
 
 const longDate = (iso) => {
   const ms = Date.parse(iso || '');
@@ -143,7 +142,7 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
 
   /** Fill the in-page viewer (no built-in PDF viewer) once per shown copy:
    * the backend renders each page as an image; pages load one after another
-   * until the first missing page. */
+   * until the first missing page, however long the document is. */
   const mountInlinePages = () => {
     const slot = root.querySelector('#contract-sign-pages');
     if (!slot) return;
@@ -166,7 +165,7 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       image.addEventListener('load', () => {
         const loading = host.querySelector('.contract-sign__pdf-loading');
         if (loading) loading.remove();
-        if (number < MAX_INLINE_PAGES) addPage(number + 1);
+        addPage(number + 1);
       });
       image.addEventListener('error', () => {
         image.remove();
@@ -192,6 +191,14 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     return '<p class="contract-sign__next"><strong>What happens next:</strong> ' + escapeHtml(base + (extra ? ' ' + extra : '')) + '</p>';
   };
 
+  /** What the page knows about the signed copy email; never claims a send
+   * that did not happen. */
+  const signedCopyLine = (signer) => {
+    if (signer.signedCopyEmailState === 'sent') return 'Everyone has signed. We emailed you the signed copy; you can also download it here.';
+    if (signer.signedCopyEmailState === 'not_sent') return 'Everyone has signed. We could not email you the signed copy yet and will try again. Please download it here; if you need it by email, write to ' + mailto + '.';
+    return 'Everyone has signed. You can download the signed copy here.';
+  };
+
   const signCard = () => {
     const signer = mySigner();
     if (contract.status === 'declined' || (signer && signer.declinedAt)) {
@@ -202,8 +209,7 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       const done = contract.status === 'signed';
       return '<div class="dk-callout dk-callout--success" role="status"><div class="dk-callout__body">'
         + '<p class="dk-callout__title">You signed this agreement on ' + escapeHtml(longDate(signer.signedAt)) + '.</p>'
-        + '<p>' + (done ? 'Everyone has signed. We emailed you the signed copy; you can also download it here.'
-          : 'We are waiting for the other party. Once everyone has signed, we email you the signed copy.') + '</p>'
+        + '<p>' + (done ? signedCopyLine(signer) : 'We are waiting for the other party. Once everyone has signed, we email you the signed copy.') + '</p>'
         + (done ? '<p><a class="dk-button dk-button--primary" href="' + escapeHtml(pdfUrl(true)) + '" download>Download the signed copy</a></p>' : '')
         + '</div></div>';
     }

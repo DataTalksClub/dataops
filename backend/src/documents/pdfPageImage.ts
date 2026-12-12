@@ -2,14 +2,15 @@ import { dirname, join } from 'node:path';
 
 /** Widest rendered page in CSS-pixel terms times a 2x phone density. */
 const TARGET_WIDTH_PX = 1240;
-export const MAX_RENDERED_PAGES = 60;
 
 /**
  * Render one page of a PDF to PNG with the backend's own pdfjs-dist and
  * @napi-rs/canvas (the same runtime invoice extraction uses). The signing page
  * shows these images in its scrollable document frame on browsers without a
  * built-in PDF viewer (most phones), so every signer reads the agreement on
- * the page without a client-side PDF library.
+ * the page without a client-side PDF library. Only the requested page is
+ * rendered, so a long document costs no more per request than a short one;
+ * the size cap and per-page dimension cap bound the work.
  */
 export async function renderPdfPagePng(bytes: Uint8Array, pageNumber: number): Promise<{ png: Buffer; pages: number } | null> {
   if (bytes.length > 25 * 1024 * 1024 || Buffer.from(bytes.subarray(0, 5)).toString() !== '%PDF-') throw new Error('invalid-pdf');
@@ -21,7 +22,6 @@ export async function renderPdfPagePng(bytes: Uint8Array, pageNumber: number): P
     standardFontDataUrl: join(dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts') + '/' });
   try {
     const doc = await task.promise;
-    if (doc.numPages > MAX_RENDERED_PAGES) throw new Error('pdf-page-limit');
     if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > doc.numPages) return null;
     const page = await doc.getPage(pageNumber);
     const base = page.getViewport({ scale: 1 });
