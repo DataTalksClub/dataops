@@ -16,6 +16,12 @@ const LEGACY_SUBSCRIBE_HTML =
 const LEGACY_SUBSCRIBE_TEXT =
   'https://club.us19.list-manage.com/subscribe?u=0d7822ab98152f5afc118c176&id=97178021aa';
 const NEW_SUBSCRIBE_URL = 'https://datatalks.club/newsletter';
+const SLACK_REQUEST_URL = 'https://datatalks.club/slack';
+// Normalize the intentionally updated Slack paragraph back for the Relay golden.
+const SLACK_REQUEST_HTML = /open a request on the <a href="https:\/\/datatalks\.club\/slack"([^>]+)>DataTalks\.Club Slack page<\/a>\./;
+const LEGACY_SLACK_HTML = 'use this <a href="http://join.datatalks.club/"$1>invite link</a>. '
+  + 'If you have problems with the invite link, <a href="https://airtable.com/shrhUBN51Jy10fjJq"$1>fill in this form</a>, '
+  + "and we'll add you to Slack manually.";
 // Intentional footer change: Instagram and TikTok join the social icon row.
 // The golden fixture predates them, so the shell test strips both cells.
 const INSTAGRAM_URL = 'https://www.instagram.com/datatalksclub/';
@@ -60,8 +66,15 @@ describe('newsletter email renderer (DataOps port of Relay layout)', () => {
       assert.ok(email.html.includes(`<a href="${url}" target="_blank" rel="noreferrer">`), `HTML icon row links ${url}`);
       assert.ok(email.text.includes(`\n${url}\n`), `text footer lists ${url}`);
     }
+    assert.match(email.html, SLACK_REQUEST_HTML);
+    assert.ok(email.text.includes(`open a request on the DataTalks.Club Slack page (${SLACK_REQUEST_URL}).`));
+    for (const part of [email.html, email.text]) {
+      assert.strictEqual(part.split(SLACK_REQUEST_URL).length - 1, 1, 'one Slack request link in each footer');
+      assert.doesNotMatch(part, /join\.datatalks\.club|airtable\.com|add you to Slack manually/i);
+    }
     const withoutNewIcons = email.html.replace(SOCIAL_CELL(INSTAGRAM_URL), '').replace(SOCIAL_CELL(TIKTOK_URL), '');
-    const normalized = withoutNewIcons.replaceAll(NEW_SUBSCRIBE_URL, LEGACY_SUBSCRIBE_HTML);
+    const normalized = withoutNewIcons.replaceAll(NEW_SUBSCRIBE_URL, LEGACY_SUBSCRIBE_HTML)
+      .replace(SLACK_REQUEST_HTML, LEGACY_SLACK_HTML);
     const comparable = normalized.replace(/mailto:\?subject=[^"]*/, golden.forwardUrl);
     assert.strictEqual(sha(comparable), golden.htmlSha256);
   });

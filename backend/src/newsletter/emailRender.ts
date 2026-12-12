@@ -427,8 +427,7 @@ export function blockText(type: string, data: BlockData): string {
 
 /** The footer of #302's text part, with the #301 footer links. */
 const FOOTER_TEXT = "DataTalks.Club is a global community of data enthusiasts. If you haven't had a chance to join our Slack yet, "
-  + 'use this invite link (http://join.datatalks.club/) . If you have problems with the invite link, fill in this '
-  + "form (https://airtable.com/shrhUBN51Jy10fjJq) , and we'll add you to Slack manually.\n\n"
+  + 'open a request on the DataTalks.Club Slack page (https://datatalks.club/slack).\n\n'
   + "Do you have any questions? Hit reply, and we'll be glad to answer.\n\nSee you in Slack!\n\n"
   + 'Forward to a friend ({forward_url}) · '
   + 'Subscribe (https://datatalks.club/newsletter) · '
