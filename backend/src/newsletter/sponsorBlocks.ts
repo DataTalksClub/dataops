@@ -35,6 +35,17 @@ import { listNewsletterIssues, type NewsletterIssue } from '../db/newsletterIssu
 import type { SponsorDoc } from '../db/sponsorDocs';
 
 export const SUBJECT_SUFFIX = ' | DataTalks.Club Weekly';
+
+/**
+ * Weekly subjects always end with the suffix, exactly once. A weekly subject
+ * saved or staged without it gets it appended; one that already has it is
+ * left alone (never duplicated). Stand-alone subjects are untouched.
+ */
+export function ensureWeeklySubject(subject: string, kind: NewsletterIssue['kind']): string {
+  const trimmed = subject.trim();
+  if (kind !== 'weekly' || !trimmed) return trimmed;
+  return trimmed.endsWith(SUBJECT_SUFFIX) ? trimmed : `${trimmed}${SUBJECT_SUFFIX}`;
+}
 const BLOCK_TYPE: Record<SponsorSlotKind, string> = { primary: 'sponsor', secondary: 'sponsor_secondary' };
 
 const text = (value: unknown) => String(value ?? '').trim();
@@ -80,7 +91,7 @@ export function sponsorSubject(doc: Pick<SponsorDoc, 'content'>, kind: Newslette
   const content = (doc.content || {}) as Record<string, string>;
   const line = text(content.subjectLine);
   if (!line) return null;
-  return { subject: kind === 'weekly' ? `${line}${SUBJECT_SUFFIX}` : line, previewText: text(content.previewText) };
+  return { subject: kind === 'weekly' ? ensureWeeklySubject(line, kind) : line, previewText: text(content.previewText) };
 }
 
 export const docIdFromUrl = (url: string | undefined): string => {

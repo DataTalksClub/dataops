@@ -32,6 +32,9 @@ from Relay, and no block is ever written to Relay.
    block list (each block opens into its form; arrows reorder) and "Add block"
    with a block-type picker. Incomplete blocks may be saved; bad URLs, unknown
    fields and over-long values are refused. Every change is one revision.
+   Saving a weekly subject that does not end with ` | DataTalks.Club Weekly`
+   appends it automatically, exactly once; a stand-alone subject is kept as
+   written.
 3. **Preview**: the right pane shows the whole email, re-rendered by DataOps
    from the unsaved form state as you type (`POST /draft/preview`, writes
    nothing). "View full email" opens `/newsletter-issues/<id>/preview`: the
@@ -105,6 +108,9 @@ Readiness (`422 draft_incomplete` at approval; draft saves stay possible and
 list the same problems):
 
 - every sponsor block comes from a linked sponsor doc, and a booked slot has one;
+- a weekly subject ends with the ` | DataTalks.Club Weekly` suffix (saving the
+  subject adds it automatically; approve, test-send and schedule refuse a
+  weekly draft without it);
 - the subject is at most 65 characters, not counting the
   ` | DataTalks.Club Weekly` suffix, and the preview text at most 140;
 - a sponsor block's title is at most 12 words;
@@ -156,7 +162,7 @@ scoped API token; others get `403 newsletter_owner_required`.
 | --- | --- | --- | --- |
 | POST | `/draft` | `{}` | 201 `{draft, sponsorStaging}`; 409 `draft_exists` |
 | GET | `/draft` | | `{draft}`; 404 `draft_missing` |
-| PUT | `/draft` | `{version, subject?, previewText?}` | `{changed, draft}`; 409 `draft_version_conflict` |
+| PUT | `/draft` | `{version, subject?, previewText?}` | `{changed, draft}`; a weekly subject saved without the ` | DataTalks.Club Weekly` suffix gets it appended exactly once; 409 `draft_version_conflict` |
 | GET | `/draft/render[?mode=editor]` | | `{render: {subject, previewText, html, text, payloadHash, draftVersion, problems}, approval}` |
 | POST | `/draft/preview` | `{subject?, previewText?, blocks?: [{id, type, data}]}` | `{preview: {subject, previewText, html, text}}`; no write |
 | GET | `/draft/types` | | `{types: [{type, label, addable, fields}]}` (sponsor types: `addable: false`) |
@@ -166,10 +172,10 @@ scoped API token; others get `403 newsletter_owner_required`.
 | DELETE | `/draft/blocks/<id>` | | `{deleted, draft}` |
 | GET | `/draft/revisions[?block=<id>]` | | `{revisions}` (block edits, approvals, withdrawals, test sends, test receipts, schedules, cancels) |
 | POST | `/draft/sponsor-sync` | `{slot, dryRun?}` | stage the slot's sponsor doc now (local only) |
-| POST | `/draft/approve` | `{version, payloadHash, note?}` | owner; 409 `draft_changed`, 422 `draft_incomplete` |
-| POST | `/draft/test-send` | `{requestId}` | owner, approval current; sends to both fixed test destinations only (`emails` outside those two addresses: 400 `test_recipient_not_owner`); `{testSend: {requestId, ...}, draft}`; a replayed `requestId` returns the first result |
-| POST | `/draft/test-receipt` | `{version (approval.draftVersion), payloadHash, testRequestId}` | owner; needs a provider-accepted test of that approval to the owner; `{testReceipt, draft}`; 409 `test_send_required`, `draft_changed`, `approval_required` |
-| POST | `/draft/schedule` | `{scheduledAt (ISO with offset, 15 min to 60 days ahead), payloadHash, version, requestId}` | owner, approval and test receipt current (409 `test_receipt_required`); `{delivery, adopted, replayed, draft}` |
+| POST | `/draft/approve` | `{version, payloadHash, note?}` | owner; 409 `draft_changed`, 422 `draft_incomplete` (a weekly subject without the suffix is refused on the subject field) |
+| POST | `/draft/test-send` | `{requestId}` | owner, approval current; a weekly approved payload without the suffix is refused (422 `subject_suffix_missing`); sends to both fixed test destinations only (`emails` outside those two addresses: 400 `test_recipient_not_owner`); `{testSend: {requestId, ...}, draft}`; a replayed `requestId` returns the first result |
+| POST | `/draft/test-receipt` | `{version (approval.draftVersion), payloadHash, testRequestId}` | owner; needs a provider-accepted test of that approval to the owner; a weekly draft without the suffix is refused (422 `subject_suffix_missing`); `{testReceipt, draft}`; 409 `test_send_required`, `draft_changed`, `approval_required` |
+| POST | `/draft/schedule` | `{scheduledAt (ISO with offset, 15 min to 60 days ahead), payloadHash, version, requestId}` | owner, approval and test receipt current (409 `test_receipt_required`); a weekly approved payload without the suffix is refused (422 `subject_suffix_missing`); `{delivery, adopted, replayed, draft}` |
 | POST | `/draft/cancel` | `{}` | owner; `{delivery, draft}`; 409 `relay_campaign_missing` when Relay answers 404 (not proof nothing is pending; the delivery is kept) |
 | GET | `/draft/delivery[?refresh=1]` | | stored delivery; `refresh=1` (owner) reads Relay |
 

@@ -44,6 +44,7 @@ import {
 } from './blocksStore';
 import type { BlockActor } from './blocksEdit';
 import { approvalState, LOCKED_DELIVERY, payloadHashOf, renderDraft, testReceiptState } from './draftApproval';
+import { SUBJECT_SUFFIX } from './sponsorBlocks';
 
 export type RelayTarget = 'production' | 'dev';
 
@@ -270,6 +271,13 @@ export async function approvedPayload(client: DynamoDBDocumentClient, set: Issue
   if (!payload || payloadHashOf(payload) !== set.approval.payloadHash) {
     throw new BlocksError('The approved payload is missing or does not match its hash; approve the draft again.', 409, 'approval_payload_invalid');
   }
+  if (kind === 'weekly' && !payload.subject.trim().endsWith(SUBJECT_SUFFIX)) {
+    throw new BlocksError(
+      `The weekly subject must end with the "${SUBJECT_SUFFIX.trim()}" suffix; save the subject again to add it automatically, then approve, test and schedule the new version.`,
+      422,
+      'subject_suffix_missing',
+    );
+  }
   return payload;
 }
 
@@ -476,6 +484,13 @@ export async function recordTestReceipt(
     const approval = set.approval;
     if (!approval || approvalState(set, renderDraft(set, { kind: issue.kind })) !== 'current') {
       throw new BlocksError('The draft has no current owner approval; approve the current email and send a test first.', 409, 'approval_required');
+    }
+    if (issue.kind === 'weekly' && !set.subject.trim().endsWith(SUBJECT_SUFFIX)) {
+      throw new BlocksError(
+        `The weekly subject must end with the "${SUBJECT_SUFFIX.trim()}" suffix; save the subject again to add it automatically, then approve, test and schedule the new version.`,
+        422,
+        'subject_suffix_missing',
+      );
     }
     if (input.version !== approval.draftVersion || input.payloadHash !== approval.payloadHash) {
       throw new BlocksError(

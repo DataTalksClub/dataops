@@ -45,10 +45,10 @@ const FIELD_WORDS: Record<string, string> = { required: 'is required', invalid_u
  * complete. `slots` (the issue's sponsor slots) adds the sponsor-document rules
  * of ./draftReadiness.ts; approval always passes them.
  */
-export function draftProblems(set: IssueBlockSet, slots?: IssueSlots): DraftProblem[] {
+export function draftProblems(set: IssueBlockSet, slots?: IssueSlots, kind?: NewsletterIssue['kind']): DraftProblem[] {
   const problems: DraftProblem[] = [];
   if (!set.subject.trim()) problems.push({ blockId: null, field: 'subject', message: 'The subject is empty.' });
-  problems.push(...envelopeProblems(set));
+  problems.push(...envelopeProblems(set, kind));
   const blocks = byPosition(set.blocks);
   if (!blocks.some((block) => block.type !== 'intro')) {
     problems.push({ blockId: null, field: 'blocks', message: 'The draft has no content blocks besides the intro.' });
@@ -84,7 +84,7 @@ export interface DraftRender extends RenderedEmail {
  * hash); the approved and delivered payload is always the plain render.
  */
 export function renderDraft(set: IssueBlockSet, options: { kind: NewsletterIssue['kind']; editor?: boolean; slots?: IssueSlots }): DraftRender {
-  const problems = draftProblems(set, options.slots);
+  const problems = draftProblems(set, options.slots, options.kind);
   const unfinished = new Map<string, string[]>();
   if (options.editor) {
     for (const problem of problems) {
