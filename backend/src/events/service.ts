@@ -35,6 +35,7 @@ import {
   withoutSupersededInvites,
 } from '../calendar/cardInvite';
 import { GuestInviteValidationError, isPodcastTemplateType, type GuestInvite } from '../calendar/guestInvite';
+import { checkHoldSuperseded } from '../calendar/supersededHold';
 import { reportGuestInviteFailure, writeGuestInvite } from '../calendar/guestInviteSync';
 import { isPodcastInviteTitle, podcastInviteTitle } from '../calendar/holds';
 import { resolveHoldGoogleCalendars } from '../calendar/dapierBroker';
@@ -462,6 +463,11 @@ export async function reconcileEventOperation(
   // Reload after claiming lease
   current = (await getEventRecord(client, eventId, operationKey))!;
   const cardSnapshot = await getCardConsistent(client, current.cardId);
+  // A retry replays Google writes: refuse when the Card has moved past this
+  // event, so a superseded slot is never re-sent to the guest.
+  if (op.transition !== 'release' && cardSnapshot?.eventTime?.eventKey && cardSnapshot.eventTime.eventKey !== current.id) {
+    throw new EventConflictError(`Event '${current.id}' is superseded by the Card's own invitation ('${cardSnapshot.eventTime.eventKey}'); retry the current invitation instead.`);
+  }
   if (op.transition !== 'release' && (op.desired.endIso !== current.endIso || cardSnapshot?.eventTime?.startIso !== current.startIso)) throw new EventConflictError('Invitation journal differs from the Card event time; reconcile the moved invitation before retrying. The old slot was not replayed.');
   const targetCalendars = resolveHoldGoogleCalendars(deps.calendarIds);
   const rawPartialIds = logRow.partialGoogleEventIds as Record<string, string> | undefined;
@@ -745,6 +751,15 @@ async function runTransition(
   const actor = input.actor || 'authenticated-operator';
   const now = input.now || new Date().toISOString();
   let { card, episode, event: current, holdId } = await resolveEventTarget(client, targetId);
+  // A hold the Card has moved past must never be re-synced to Google: the
+  // Card's own live invitation already owns the guest thread.
+  if (transition !== 'release' && current) {
+    const verdict = checkHoldSuperseded(
+      { id: current.id, cardId: current.cardId, googleEventIds: current.googleEventIds },
+      card,
+    );
+    if (verdict.superseded) throw new EventConflictError(verdict.reason || `Event '${current.id}' is superseded by the Card's own invitation.`);
+  }
   if (input.expectedEventVersion !== undefined && current?.version !== input.expectedEventVersion) throw new EventConflictError('The proposal changed; reload the guest form before accepting a time');
   const deps = input.deps || (await calendarInviteDeps({}, client));
 
@@ -1475,18 +1490,33 @@ export async function pollEventCalendarAcceptances(
     if (quorumMet) {
       const primaryAttendee = acceptedEmails[0];
       const opKey = `calendar-accept-${record.id}-gen-${record.generation}`;
-      const approved = await approveEvent(client, record.cardId, {
-        operationKey: opKey,
-        actor: `calendar-accept:${primaryAttendee}`,
-        now,
-        deps,
-        approval: {
-          via: 'calendar-accept',
-          attendeeEmail: primaryAttendee,
-          acceptedEmails,
-          generation: record.generation,
-        },
-      });
+      let approved;
+      try {
+        approved = await approveEvent(client, record.cardId, {
+          operationKey: opKey,
+          actor: `calendar-accept:${primaryAttendee}`,
+          now,
+          deps,
+          approval: {
+            via: 'calendar-accept',
+            attendeeEmail: primaryAttendee,
+            acceptedEmails,
+            generation: record.generation,
+          },
+        });
+      } catch (error) {
+        // A superseded proposal (the Card moved to its own invite) must not
+        // be approved from a stale acceptance, and one bad candidate must not
+        // stop the rest of the poll.
+        outcomes.push({
+          holdId: record.id,
+          cardId: record.cardId,
+          status: record.status,
+          action: 'deferred',
+          reason: error instanceof Error ? error.message : 'Calendar acceptance approval failed',
+        });
+        continue;
+      }
       outcomes.push({
         holdId: record.id,
         cardId: record.cardId,

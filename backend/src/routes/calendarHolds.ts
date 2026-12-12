@@ -1,5 +1,6 @@
 import { checkTitle } from '../events/titleQuality';
 import { linkConfirmedHold, HoldLinkError } from '../calendar/linkConfirmedHold';
+import { assertHoldNotSuperseded, findSupersededHolds, SupersededHoldError } from '../calendar/supersededHold';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { LambdaEvent, LambdaResponse } from '../types';
 import {
@@ -34,7 +35,7 @@ import {
   putCalendarHold,
   setCalendarHoldGoogleDepsForTests,
 } from '../db/calendarHolds';
-import { CardVersionConflictError, getCardConsistent } from '../db/cards';
+import { CardVersionConflictError, getCardConsistent, listAllCards } from '../db/cards';
 import { listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
 import { CardInviteConflictError, CardInviteInputError, resolvePodcastCardInviteTitle, syncCardInvite } from '../calendar/cardInvite';
 import { recordAutomationRun } from '../automations/runs';
@@ -151,6 +152,12 @@ async function listRoute(event: LambdaEvent, client: DynamoDBDocumentClient): Pr
 async function confirmRoute(id: string, event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
   const original = await getCalendarHold(client, id);
   if (!original) return json(404, { error: 'Hold not found' });
+  try {
+    await assertHoldNotSuperseded(client, original);
+  } catch (error) {
+    if (error instanceof SupersededHoldError) return json(409, { error: error.message, code: error.code });
+    throw error;
+  }
   let existing = original;
   const body = parse(event);
   if (!body || typeof body !== 'object' || Array.isArray(body)) return json(400, { error: 'Invalid confirmation body' });
@@ -340,6 +347,12 @@ async function moveRoute(
   }
   const existing = await getCalendarHold(client, id);
   if (!existing) return json(404, { error: 'Hold not found' });
+  try {
+    await assertHoldNotSuperseded(client, existing);
+  } catch (error) {
+    if (error instanceof SupersededHoldError) return json(409, { error: (error as Error).message, code: (error as SupersededHoldError).code });
+    throw error;
+  }
 
   // Delegate to unified event lifecycle service if the hold is backed by a Card with an eventPolicy
   if (existing.cardId) {
@@ -546,6 +559,27 @@ async function verifyInviteRoute(id: string, event: LambdaEvent, client: DynamoD
   return json(200, { holdId: hold.id, ok: problems.length === 0, problems, expected, googleWrites: 0, notificationsSent: 0 });
 }
 
+/**
+ * Read-only audit of stale holds: every active hold whose Card already owns a
+ * different live invitation. No Google writes, no notifications; the listed
+ * holds are the ones confirm/move now refuse to re-sync.
+ */
+async function supersededAuditRoute(event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
+  const auth = await resolveInteractiveActor(client, event, 'work-read');
+  if (!auth.ok) return auth.response;
+  const [holds, cards] = await Promise.all([
+    listCalendarHolds(client, { activeOnly: true }),
+    listAllCards(client),
+  ]);
+  const superseded = findSupersededHolds(holds, new Map(cards.map((card) => [card.id, card])));
+  return json(200, {
+    superseded,
+    checkedHolds: holds.length,
+    checkedCards: cards.length,
+    googleWrites: 0,
+  });
+}
+
 export async function handleCalendarHoldRoutes(
   path: string,
   method: string,
@@ -604,6 +638,10 @@ export async function handleCalendarHoldRoutes(
   if (googleEvent) {
     if (method !== 'GET') return json(405, { error: 'Method not allowed' });
     return googleEventRoute(decodeURIComponent(googleEvent[1]), event, client);
+  }
+  if (path === '/api/calendar-holds/superseded') {
+    if (method !== 'GET') return json(405, { error: 'Method not allowed' });
+    return supersededAuditRoute(event, client);
   }
   const detail = path.match(/^\/api\/calendar-holds\/([^/]+)$/);
   if (detail) {
