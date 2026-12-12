@@ -20,8 +20,10 @@ import { setCalendarHoldGoogleDepsForTests } from '../src/db/calendarHolds';
 import { setOwnerCalendarProviderClientsForTests as setOwnerCalendarClients } from '../src/calendar/ownerCalendarOverlay';
 import { saveCalendarOverlaySettings } from '../src/db/calendar';
 import { setSponsorDocEmailDepsForTests } from '../src/sponsorDocs/emailDelivery';
-import { TABLE_USERS, TABLE_ARTIFACTS, TABLE_CARDS } from '../src/db/tableNames';
+import { TABLE_USERS, TABLE_ARTIFACTS, TABLE_CARDS, TABLE_CALENDAR } from '../src/db/tableNames';
 import { policy } from './helpers/eventPolicy';
+import { OWNER_PERSONAL_CALENDAR as OWNER } from '../src/identity/operatingIdentities';
+import { DAPIER_AGENT } from '../src/calendar/dapierBroker';
 import { createMockGoogleCalendar } from './helpers/guest-intake-google';
 import { HOLD_ORGANIZER } from '../src/calendar/holdGoogleSync';
 import { handler } from '../src/handler';
@@ -349,6 +351,46 @@ test('ordinary guest bio saves do not approve staff moves; stale explicit confir
   const stale = await guestPut({ content: { slotChoice: 'confirm_proposed' }, status: 'draft', timeChoiceIntent: { choice: 'confirm_proposed', proposalVersion: original.version, proposalStartIso: original.startIso } });
   assert.equal(stale.statusCode, 422, stale.body);
   assert.equal((await getEventRecord(db, job.holdId!))!.status, 'proposed');
+});
+
+test('a guest confirm blocked by an owner freebusy 403 waits on sync but flags the staff task', async () => {
+  const created = await card('webinar'); await processGuestIntake(db, created.card.guestIntake.jobId);
+  const job = (await getGuestIntakeJob(db, created.card.guestIntake.jobId))!;
+  const original = (await getEventRecord(db, job.holdId!))!;
+  const loaded = (await getSponsorDocWithAuthMaterial(db, job.docId!))!;
+  const code = decryptSponsorDocAccessCode(loaded.doc.id, loaded.accessCodeCiphertext)!;
+  const guestPut = (body: unknown) => handler({ httpMethod: 'PUT', path: `/api/sponsor-docs/${loaded.doc.id}`, headers: { 'x-sponsor-doc-anonymous': 'true' }, queryStringParameters: { code }, body: JSON.stringify(body) });
+  const refusing = (async (input: unknown) => {
+    const url = String(input);
+    if (url.endsWith('/api/agent/token')) return Response.json({ access_token: 'synthetic' });
+    if (url.endsWith('/api/agent/connections')) return Response.json({ connections: [{ connection_id: 'owner', verified_account_id: OWNER, provider: 'google', status: 'connected', agent: DAPIER_AGENT, operations: ['use'], granted_scopes: ['https://www.googleapis.com/auth/calendar'] }] });
+    if (url.endsWith('/freeBusy')) return Response.json({ error: { message: 'Request had insufficient authentication scopes.' } }, { status: 403 });
+    if (url.includes('/users/me/calendarList')) return Response.json({ items: [{ id: OWNER }] });
+    if (url.endsWith('/calendars/primary')) return Response.json({ id: OWNER });
+    return Response.json({ items: [] });
+  }) as typeof fetch;
+  setOwnerCalendarClients({ readSecret: async () => 'synthetic', fetch: refusing });
+  try {
+    const taskBefore = (await getTaskConsistent(db, job.taskId))!;
+    const first = await guestPut({ content: { slotChoice: 'confirm_proposed' }, status: 'draft', timeChoiceIntent: { choice: 'confirm_proposed', proposalVersion: original.version, proposalStartIso: original.startIso } });
+    assert.equal(first.statusCode, 422, first.body);
+    assert.match(first.body, /pending/);
+    const stuck = (await getEventRecord(db, job.holdId!))!;
+    assert.equal(stuck.operations.at(-1)?.state, 'pending', 'the approve commit waits on the owner calendar instead of syncing silently');
+    const flagged = (await getTaskConsistent(db, job.taskId))!;
+    assert.match(flagged.comment || '', /Guest time choice needs attention/, 'staff sees the stuck choice on the task');
+    assert.ok(flagged.version > taskBefore.version, 'the flag is a real task update');
+    const redoc = (await getSponsorDocWithAuthMaterial(db, job.docId!))!;
+    // The failed attempt holds the event-operation lease; simulate its expiry so the retry replays the same 403.
+    const pendingOp = stuck.operations.at(-1)!;
+    await db.send(new UpdateCommand({ TableName: TABLE_CALENDAR, Key: { PK: `CALEVENTLOG#${stuck.id}`, SK: `OP#${pendingOp.key}` }, UpdateExpression: 'REMOVE leaseToken, leaseUntil' }));
+    await assert.rejects(processGuestChoice(db, { PK: `GUESTCHOICE#${job.docId}`, SK: `GUESTCHOICE#${job.docId}`, docId: job.docId, choice: 'confirm_proposed', intent: { choice: 'confirm_proposed', proposalVersion: original.version, proposalStartIso: original.startIso }, version: redoc.doc.version, status: 'pending' }), /HTTP 403/);
+    assert.equal((await getTaskConsistent(db, job.taskId))!.version, flagged.version, 'an identical repeat failure does not append another task update');
+  } finally {
+    // Restore the file's wrapped owner-calendar mock (withOwnerAvailability),
+    // not the bare fetch: later tests rely on its connection discovery.
+    setOwnerCalendarProviderClientsForTests({ readSecret: async () => 'synthetic', fetch: async (url) => new Response(JSON.stringify(String(url).endsWith('/api/agent/token') ? { access_token: 'synthetic' } : { items: ownerEvents }), { status: 200 }) });
+  }
 });
 
 test('a stale scanned guest choice cannot update Calendar after a newer intent or changed selection', async () => {

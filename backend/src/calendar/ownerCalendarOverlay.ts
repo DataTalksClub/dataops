@@ -1,4 +1,4 @@
-import { readOwnerAvailability, isSoftEvent, canListOwnerCalendars, type OwnerCalendarAccess } from './ownerAvailability';
+import { readOwnerAvailability, isSoftEvent, canListOwnerCalendars, canQueryOwnerFreebusy, type OwnerCalendarAccess } from './ownerAvailability';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { CalendarOverlayConnection, CalendarOverlayItem, CalendarOverlayProjection, CalendarOverlayProvider } from './overlays';
 import {
@@ -459,12 +459,21 @@ export function ownerCalendarOverlay(config?: OwnerCalendarConfig): CalendarOver
       let access: OwnerCalendarAccess = {};
       if (!config?.connectionId) {
         const discovery = await fetchDapierConnections(config);
-        // Prefer an owner grant that can enumerate every calendar; otherwise any owner grant reads the primary calendar.
+        // Prefer an owner grant that can enumerate every calendar and query
+        // free/busy; otherwise any freebusy-capable owner grant reads the
+        // primary calendar. A grant without a freebusy scope would only 403
+        // on the freeBusy read, so it is never selected silently.
         const owned = discovery.connections.filter(c => c.accountId?.toLowerCase() === OWNER_PERSONAL_CALENDAR);
-        const owner = owned.find(c => canListOwnerCalendars(c.scopes)) || owned[0];
+        const owner = owned.find(c => canListOwnerCalendars(c.scopes) && canQueryOwnerFreebusy(c.scopes))
+          || owned.find(c => canQueryOwnerFreebusy(c.scopes))
+          || owned.find(c => canListOwnerCalendars(c.scopes))
+          || owned[0];
         connectionId = owner?.connectionId || '';
         if (owner) access = { account: owner.accountId, scopes: owner.scopes };
         if (!connectionId) return blank({ state: 'unavailable', reason: discovery.connectionProblem || 'Alexey’s Google Calendar connection is required to check all his calendars.' });
+        if (owner && !canQueryOwnerFreebusy(owner.scopes)) {
+          return blank({ state: 'unavailable', reason: `The owner calendar connection "${owner.connectionId}" is missing a freebusy scope (has: ${(owner.scopes || []).join(', ') || 'unknown scopes'}). Reconnect it with calendar.freebusy (or calendar.readonly); no time can be booked until then.` });
+        }
       }
       if (!connectionId) return blank({ state: 'not-configured', reason: `No Dapier calendar connection selected. ${CONNECTION_OPERATOR_HINT}` });
       const { credential, problem } = await readDapierCredential(config?.brokerCredential);

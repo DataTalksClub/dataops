@@ -1,7 +1,7 @@
 import { createHoldGoogleEvents, HOLD_ORGANIZER } from '../src/calendar/holdGoogleSync';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readOwnerAvailability, isSoftEvent } from '../src/calendar/ownerAvailability';
+import { readOwnerAvailability, isSoftEvent, canQueryOwnerFreebusy } from '../src/calendar/ownerAvailability';
 import { ownerCalendarOverlay, setOwnerCalendarProviderClientsForTests } from '../src/calendar/ownerCalendarOverlay';
 import { assertOwnerAvailable } from '../src/calendar/assertOwnerAvailable';
 
@@ -121,4 +121,56 @@ test('without a broker-verified account the owner identity is still read from Go
   await readOwnerAvailability(f.run, 'synthetic', '2026-11-26', '2026-11-26');
   assert.ok(f.calls.some(c => c.endsWith('/calendars/primary')));
   await assert.rejects(readOwnerAvailability(f.run, 'synthetic', '2026-11-26', '2026-11-26', { account: 'orin@datatalks.club' }), /requires Alexey/);
+});
+
+test('freebusy capability follows the granted scopes; owned-event alone is not enough', () => {
+  assert.equal(canQueryOwnerFreebusy(undefined), true);
+  assert.equal(canQueryOwnerFreebusy(['https://www.googleapis.com/auth/calendar.freebusy']), true);
+  assert.equal(canQueryOwnerFreebusy(['https://www.googleapis.com/auth/calendar']), true);
+  assert.equal(canQueryOwnerFreebusy(['https://www.googleapis.com/auth/calendar.readonly']), true);
+  assert.equal(canQueryOwnerFreebusy(['https://www.googleapis.com/auth/calendar.events.owned', 'https://www.googleapis.com/auth/calendar.freebusy']), true);
+  assert.equal(canQueryOwnerFreebusy(['https://www.googleapis.com/auth/calendar.events.owned']), false);
+});
+
+test('a freebusy 403 names the missing scope so the grant is reconnected instead of retried', async () => {
+  const run: typeof fetch = async () => Response.json({ error: { message: 'Request had insufficient authentication scopes.' } }, { status: 403 });
+  const scopes = ['https://www.googleapis.com/auth/calendar.events.owned', 'https://www.googleapis.com/auth/calendar.freebusy'];
+  await assert.rejects(readOwnerAvailability(run, 'synthetic', '2026-11-26', '2026-11-26', { account: OWNER, scopes }), /HTTP 403 on the freebusy read.*missing a freebusy scope/);
+});
+
+test('an owner grant without a freebusy scope is reported, never queried into a 403', async () => {
+  const calls: string[] = [];
+  const scopes = ['https://www.googleapis.com/auth/calendar.events.owned'];
+  const run: typeof fetch = async (input, init) => {
+    const url = new URL(String(input)); calls.push(`${init?.method || 'GET'} ${url.pathname}`);
+    if (url.pathname.endsWith('/api/agent/connections')) return Response.json({ connections: [{ connection_id: 'owner', verified_account_id: OWNER, provider: 'google', status: 'connected', agent: DAPIER_AGENT, operations: ['use'], granted_scopes: scopes }] });
+    if (url.pathname.endsWith('/api/agent/token')) return Response.json({ access_token: 'synthetic' });
+    throw new Error(`Unexpected calendar read ${init?.method} ${url.pathname}`);
+  };
+  setOwnerCalendarProviderClientsForTests({ readSecret: async () => 'synthetic', fetch: run });
+  const projection = await ownerCalendarOverlay(clock).project('2026-11-26', '2026-11-26');
+  assert.equal(projection.connection.state, 'unavailable');
+  assert.match(projection.connection.reason || '', /missing a freebusy scope/);
+  assert.ok(!calls.some(c => c.includes('freeBusy')), 'no freeBusy read is attempted without the scope');
+});
+
+test('discovery prefers the freebusy-capable owner grant when several exist', async () => {
+  const eventsOnly = ['https://www.googleapis.com/auth/calendar.events.owned'];
+  const full = ['https://www.googleapis.com/auth/calendar.events.owned', 'https://www.googleapis.com/auth/calendar.freebusy'];
+  const run: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/api/agent/connections')) return Response.json({ connections: [
+      { connection_id: 'narrow', verified_account_id: OWNER, provider: 'google', status: 'connected', agent: DAPIER_AGENT, operations: ['use'], granted_scopes: eventsOnly },
+      { connection_id: 'capable', verified_account_id: OWNER, provider: 'google', status: 'connected', agent: DAPIER_AGENT, operations: ['use'], granted_scopes: full },
+    ] });
+    if (url.pathname.endsWith('/api/agent/token')) return Response.json({ access_token: 'synthetic' });
+    if (url.pathname.endsWith('/freeBusy')) return Response.json({ calendars: { [OWNER]: { busy: [] } } });
+    if (url.pathname.endsWith('/calendars/primary')) return Response.json({ id: OWNER });
+    if (url.pathname.includes('/calendars/') && url.pathname.endsWith('/events')) return Response.json({ items: [] });
+    if (url.pathname.endsWith('/users/me/calendarList')) return Response.json({ items: [{ id: OWNER }] });
+    throw new Error(`Unexpected calendar read ${url.pathname}`);
+  };
+  setOwnerCalendarProviderClientsForTests({ readSecret: async () => 'synthetic', fetch: run });
+  const projection = await ownerCalendarOverlay({ includeAll: true, ...clock }).project('2026-11-26', '2026-11-26');
+  assert.equal(projection.connection.state, 'connected', projection.connection.reason);
 });

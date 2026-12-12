@@ -191,7 +191,17 @@ export async function expireCalendarHolds(
   const now = nowIso || new Date().toISOString();
   const dryRun = options.dryRun === true;
   const holds = await listCalendarHolds(client, { activeOnly: true });
-  const candidates = holds.filter((hold) => isHoldExpired(hold, now));
+  // Unified event-lifecycle rows share the CALHOLD# prefix but their status
+  // vocabulary is proposed/approved/released (never expired) and their Google
+  // sync is reconciled through event operations. The legacy TTL path must not
+  // rewrite them into the legacy expired shape: a 403-stuck proposal would
+  // otherwise expire into an invalid status with its operations desynced and
+  // no lifecycle history entry. Only legacy standalone holds expire here.
+  const legacy = holds.filter((hold) => {
+    const raw = hold as unknown as Record<string, unknown>;
+    return !(Number.isInteger(raw.generation) && typeof raw.policy === 'object' && raw.policy !== null && typeof raw.renderValues === 'object' && raw.renderValues !== null);
+  });
+  const candidates = legacy.filter((hold) => isHoldExpired(hold, now));
 
   if (dryRun) {
     const previews = candidates.map((hold) => releaseHoldRecord(hold, 'expired', now));

@@ -16,6 +16,15 @@ function bounds(event: AvailabilityEvent): [number, number] {
   return [Date.parse(event.start?.dateTime || `${event.start?.date}T00:00:00Z`), Date.parse(event.end?.dateTime || `${event.end?.date}T00:00:00Z`)];
 }
 
+/** Google scopes that allow querying free/busy (owner availability). The narrow
+ * `calendar.events.owned` grant alone does not cover freebusy reads. */
+const FREEBUSY_SCOPES = new Set([
+  'https://www.googleapis.com/auth/calendar',
+  'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/calendar.freebusy',
+  'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/calendar.events.readonly',
+]);
 /** Google scopes that allow enumerating the account's calendar list (including hidden calendars). */
 const CALENDAR_LIST_SCOPES = new Set([
   'https://www.googleapis.com/auth/calendar',
@@ -35,8 +44,13 @@ export function canListOwnerCalendars(scopes?: string[]): boolean {
   return !scopes || scopes.some(scope => CALENDAR_LIST_SCOPES.has(scope));
 }
 
+/** Whether the owner grant can query free/busy. Unknown (absent) scopes are assumed capable. */
+export function canQueryOwnerFreebusy(scopes?: string[]): boolean {
+  return !scopes || scopes.some(scope => FREEBUSY_SCOPES.has(scope));
+}
+
 /** Read the owner's calendars with every page: all calendars (including hidden) when the grant can
- * list them, otherwise the primary calendar, which freebusy and owned-event scopes cover.
+ * list them, otherwise the primary calendar, which freebusy-capable scopes cover.
  * Freebusy closes gaps from private/redacted events; only fully explained busy time can be softened.
  */
 export async function readOwnerAvailability(run: typeof fetch, token: string, from: string, to: string, access: OwnerCalendarAccess = {}): Promise<AvailabilityEvent[]> {
@@ -49,7 +63,10 @@ export async function readOwnerAvailability(run: typeof fetch, token: string, fr
         : path.startsWith('/calendars/primary') ? 'account' : 'calendar events';
       let reason = '';
       try { reason = String((await response.json())?.error?.message || '').replace(/\s+/g, ' ').trim().slice(0, 200); } catch { /* no JSON body */ }
-      throw new Error(`Owner calendar availability returned HTTP ${response.status} on the ${read} read${reason ? ` (${reason})` : ''}; no time can be booked`);
+      const scopeHint = read === 'freebusy' && response.status === 403
+        ? ' The owner calendar grant is missing a freebusy scope; reconnect it with calendar.freebusy (or calendar.readonly).'
+        : '';
+      throw new Error(`Owner calendar availability returned HTTP ${response.status} on the ${read} read${reason ? ` (${reason})` : ''}; no time can be booked.${scopeHint}`);
     }
     return response.json();
   }

@@ -7,7 +7,9 @@ import { createTables, startLocal, stopLocal } from "../scripts/local-dynamodb";
 import { getClient } from "../src/db/client";
 import { setCalendarHoldGoogleDepsForTests } from "../src/routes/calendarHolds";
 import { setDapierBrokerClientsForTests, DEFAULT_HOLD_GOOGLE_CALENDARS, PUBLIC_DTC_EVENTS_CALENDAR, resolveHoldGoogleCalendars } from "../src/calendar/dapierBroker";
-import { getCalendarHold, putCalendarHold } from "../src/db/calendarHolds";
+import { getCalendarHold, putCalendarHold, expireCalendarHolds } from "../src/db/calendarHolds";
+import { PutCommand } from "@aws-sdk/lib-dynamodb";
+import { TABLE_CALENDAR } from "../src/db/tableNames";
 import { getTask } from "../src/db/tasks";
 import { saveCalendarOverlaySettings } from "../src/db/calendar";
 import {
@@ -322,6 +324,25 @@ describe("calendar holds (web parity + tentative proposal + 7d TTL)", () => {
     }
   });
 
+
+  it("legacy TTL expiry never rewrites unified event-lifecycle rows into the expired shape", async () => {
+    const unifiedId = `hold_unified_${Date.now().toString(36)}`;
+    await client.send(new PutCommand({ TableName: TABLE_CALENDAR, Item: {
+      PK: `CALHOLD#${unifiedId}`, SK: `CALHOLD#${unifiedId}`,
+      id: unifiedId, cardId: 'synthetic-card', templateId: 'synthetic-template', templateVersion: 1,
+      version: 1, generation: 1, identityGeneration: 1, status: 'proposed',
+      date: '2026-11-10', time: '12:30', timeZone: 'Europe/Berlin',
+      startIso: '2026-11-10T11:30:00.000Z', endIso: '2026-11-10T12:30:00.000Z', durationMinutes: 60,
+      expiresAt: '2026-10-01T00:00:00.000Z',
+      policy: { timeZone: 'Europe/Berlin', durationMinutes: 60, windows: { midday: '12:30' }, expiresDays: 7 },
+      renderValues: { title: 'Unified proposal', topic: 'Unified topic' },
+      guestEmails: [], googleEventIds: {}, previousGoogleEventIds: [], history: [], operations: [],
+    } }));
+    const dry = await expireCalendarHolds(client, '2026-12-12T00:00:00.000Z', { dryRun: true });
+    assert.ok(!dry.expired.some((h: any) => h.id === unifiedId), 'unified proposed rows are not legacy expiry candidates');
+    const live = await expireCalendarHolds(client, '2026-12-12T00:00:00.000Z', { dryRun: false });
+    assert.ok(!live.expired.some((h: any) => h.id === unifiedId));
+  });
 
   it("confirm persists the fresh deferred reason when Google sync still fails", async () => {
     setCalendarHoldGoogleDepsForTests({});

@@ -125,8 +125,30 @@ export async function processGuestChoice(db: DynamoDBDocumentClient, item: Recor
       const task = card?.guestIntake ? await getTaskConsistent(db, card.guestIntake.taskId) : null;
       if (task) await updateTask(db, task.id, { currentTask: task, expectedVersion: task.version, patch: { comment: `Guest time choice needs attention: ${message}` }, actorId: 'guest-portal', triggerKind: 'guest-time-choice-failed' });
       throw error;
-    } else { await finish('pending', message); throw error; }
+    } else {
+      await finish('pending', message);
+      try { await flagGuestChoiceForStaff(db, item.docId, message); } catch { /* staff flag never blocks the retry */ }
+      throw error;
+    }
   } finally { if (allocator) await releaseAllocator(db, owner, dates); }
+}
+
+/** Staff must see a stuck guest choice: a 403-persisted freebusy failure that
+ * stays pending would otherwise leave the hold proposed until it silently
+ * expires. The owning Task comment is the staff signal; repeats of the same
+ * message do not append again. */
+export async function flagGuestChoiceForStaff(
+  db: DynamoDBDocumentClient,
+  docId: string,
+  message: string,
+): Promise<void> {
+  const loaded = await getSponsorDocWithAuthMaterial(db, docId);
+  const card = loaded ? await getCardConsistent(db, loaded.doc.cardId) : null;
+  const task = card?.guestIntake ? await getTaskConsistent(db, card.guestIntake.taskId) : null;
+  if (!task) return;
+  const short = message.slice(0, 200);
+  if ((task.comment || '').includes(short)) return;
+  await updateTask(db, task.id, { currentTask: task, expectedVersion: task.version, patch: { comment: `Guest time choice needs attention: ${message}` }, actorId: 'guest-portal', triggerKind: 'guest-time-choice-failed' });
 }
 
 /** Persist explicit guest-origin intent before provider calls; ordinary bio saves never enter here. */
