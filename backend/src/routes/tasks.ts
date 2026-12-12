@@ -687,17 +687,39 @@ export async function handleTaskRoutes(
         && matchesBrowserRequirementFilter(task.browserRequirement, browserFilter)
       ));
 
+      // An archived (paused or done) Card hides its open Tasks from queue
+      // views. An explicit --card/--cardIds read still shows them so the
+      // Card's checklist stays inspectable and restorable; closed Tasks are
+      // never hidden so history stays visible.
+      let openVisible = visible;
+      if (!cardId && !cardIdSet) {
+        const openWithCards = visible.filter((task) => task.cardId && (task.status === 'todo' || task.status === 'waiting'));
+        if (openWithCards.length > 0) {
+          const distinct = [...new Set(openWithCards.map((task) => task.cardId as string))];
+          const cards = await Promise.all(distinct.map((id) => getCard(client, id).catch(() => null)));
+          const archived = new Set<string>();
+          cards.forEach((card, index) => {
+            if (card && card.status === 'archived') archived.add(distinct[index]);
+          });
+          if (archived.size > 0) {
+            openVisible = visible.filter((task) => !(
+              task.cardId && archived.has(task.cardId) && (task.status === 'todo' || task.status === 'waiting')
+            ));
+          }
+        }
+      }
+
       let matchingTasks: Task[];
       let prereqsAttached = false;
       let withPrereqs: Awaited<ReturnType<typeof attachPrerequisites<Task>>> = [];
 
       if (blockedFilter !== null) {
-        withPrereqs = (await attachPrerequisites(client, visible))
+        withPrereqs = (await attachPrerequisites(client, openVisible))
           .filter((task) => Boolean(task.blocked) === blockedFilter);
         matchingTasks = withPrereqs;
         prereqsAttached = true;
       } else {
-        matchingTasks = visible;
+        matchingTasks = openVisible;
       }
 
       matchingTasks.sort((left, right) => {
@@ -1424,14 +1446,29 @@ export async function handleTaskRoutes(
     const rows = (await listTasksUpdatedSince(client, sinceIso))
       .filter((task) => !params.status || task.status === params.status)
       .filter((task) => !dueOnOrBefore || (task.date || '') <= dueOnOrBefore)
-      .filter((task) => !ownerFilter || matchesOwnerFilter(task.assigneeId, ownerFilter, activeMemberIds))
-      .map((task) => taskListRow(task as unknown as Record<string, unknown>));
-    const page = rows.slice(0, limit);
+      .filter((task) => !ownerFilter || matchesOwnerFilter(task.assigneeId, ownerFilter, activeMemberIds));
+    // An archived Card hides its open Tasks from the pickup feed too.
+    const openWithCards = rows.filter((task) => task.cardId && (task.status === 'todo' || task.status === 'waiting'));
+    let visibleRows = rows;
+    if (openWithCards.length > 0) {
+      const distinct = [...new Set(openWithCards.map((task) => task.cardId as string))];
+      const cards = await Promise.all(distinct.map((id) => getCard(client, id).catch(() => null)));
+      const archived = new Set<string>();
+      cards.forEach((card, index) => {
+        if (card && card.status === 'archived') archived.add(distinct[index]);
+      });
+      if (archived.size > 0) {
+        visibleRows = rows.filter((task) => !(
+          task.cardId && archived.has(task.cardId) && (task.status === 'todo' || task.status === 'waiting')
+        ));
+      }
+    }
+    const page = visibleRows.map((task) => taskListRow(task as unknown as Record<string, unknown>)).slice(0, limit);
     const nextSince = page.length ? String((page.at(-1) as { updatedAt?: string }).updatedAt || sinceIso) : sinceIso;
     const responseBody: Record<string, unknown> = {
       tasks: page,
-      total: rows.length,
-      ...(rows.length > page.length ? { truncated: true } : {}),
+      total: visibleRows.length,
+      ...(visibleRows.length > page.length ? { truncated: true } : {}),
       checkedAt: new Date().toISOString(),
       nextSince,
     };

@@ -129,6 +129,7 @@ export function mapCard(item: Record<string, unknown>): JsonRecord {
     completed_at: optionalString(item.completedAt),
     completed_by: optionalString(item.completedBy),
     active_stage_before_completion: optionalString(item.activeStageBeforeCompletion),
+    manually_archived: optionalBoolean(item.manuallyArchived),
     references: jsonArray(item.references),
     card_links: jsonArray(item.cardLinks),
     calendar_invites: jsonArray(item.calendarInvites),

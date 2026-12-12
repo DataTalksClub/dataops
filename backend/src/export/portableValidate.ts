@@ -272,7 +272,7 @@ export async function validatePortableExport(exportDir: string): Promise<Validat
     optionalReference(card, 'template_id', templateIds, errors, context);
     const completedBy = optionalStringField(card, 'completed_by', errors, context);
     optionalStringField(card, 'active_stage_before_completion', errors, context);
-    const status = requiredEnum(card, 'status', new Set(['active', 'archived']), errors, context);
+    const status = requiredEnum(card, 'status', new Set(['active', 'parked', 'archived']), errors, context);
     const stage = requiredEnum(
       card,
       'stage',
@@ -280,7 +280,9 @@ export async function validatePortableExport(exportDir: string): Promise<Validat
       errors,
       context,
     );
-    if (status === 'active' && (
+    optionalBooleanField(card, 'manually_archived', errors, context);
+    const manuallyArchived = card.manually_archived === true;
+    if ((status === 'active' || status === 'parked') && (
       !['preparation', 'announced', 'after-event'].includes(stage || '')
       || taskCount === null
       || openTaskCount === null
@@ -288,14 +290,16 @@ export async function validatePortableExport(exportDir: string): Promise<Validat
       || card.completed_at !== undefined
       || card.completed_by !== undefined
       || card.active_stage_before_completion !== undefined
+      || card.manually_archived !== undefined
     )) {
       errors.push(`${context} must use the canonical active Card lifecycle shape`);
     }
     if (status === 'archived' && (
       stage !== 'done'
       || taskCount === null
-      || taskCount < 1
-      || openTaskCount !== 0
+      || openTaskCount === null
+      || openTaskCount > (taskCount ?? 0)
+      || (!manuallyArchived && (taskCount < 1 || openTaskCount !== 0))
       || typeof card.completed_at !== 'string'
       || completedBy === null
       || !['preparation', 'announced', 'after-event'].includes(String(card.active_stage_before_completion || ''))

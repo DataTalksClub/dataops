@@ -26,10 +26,12 @@ import {
   CardNotFoundError,
   CardStatusTransitionError,
   CardVersionConflictError,
+  archiveCard,
   getCard,
   getCardConsistent,
   parkCard,
   resumeCard,
+  unarchiveCard,
   updateCard,
   updateCardAdditive,
   listCardsPage,
@@ -520,10 +522,10 @@ async function handleCardRoutes(
       return await handleCardTasks(method, id, client, event);
     }
 
-    // Route: /api/cards/:id/park and /api/cards/:id/resume
-    const parkMatch = suffix.match(/^\/([^/]+)\/(park|resume)\/?$/);
+    // Route: /api/cards/:id/park, resume, archive and unarchive
+    const parkMatch = suffix.match(/^\/([^/]+)\/(park|resume|archive|unarchive)\/?$/);
     if (parkMatch) {
-      return await handleParkResume(method, parkMatch[1], parkMatch[2] as 'park' | 'resume', rawBody, client, event);
+      return await handleParkResume(method, parkMatch[1], parkMatch[2] as 'park' | 'resume' | 'archive' | 'unarchive', rawBody, client, event);
     }
 
     const timeMatch = suffix.match(/^\/([^/]+)\/time\/?$/);
@@ -713,14 +715,16 @@ async function handleCollection(
 }
 
 /**
- * Handle explicit park/resume transitions between the board and the parked
- * Archive category. Parking keeps the stage and the Task counters; resuming
- * restores the board. Task-count completion still owns the done Archive.
+ * Handle explicit park/resume/archive/unarchive transitions. Parking keeps the
+ * stage and the Task counters; archiving pauses the Card with its open Tasks
+ * restorable (hidden from default lists and open queues); resuming restores
+ * the board from either parked or manually archived. Task-count completion
+ * still owns the done Archive.
  */
 async function handleParkResume(
   method: string,
   id: string,
-  action: 'park' | 'resume',
+  action: 'park' | 'resume' | 'archive' | 'unarchive',
   rawBody: string | null,
   client: DynamoDBDocumentClient,
   event: LambdaEvent,
@@ -747,7 +751,11 @@ async function handleParkResume(
   }
   const card = action === 'park'
     ? await parkCard(client, id, body.expectedVersion as number)
-    : await resumeCard(client, id, body.expectedVersion as number);
+    : action === 'resume'
+      ? await resumeCard(client, id, body.expectedVersion as number)
+      : action === 'archive'
+        ? await archiveCard(client, id, body.expectedVersion as number, actor.id || undefined)
+        : await unarchiveCard(client, id, body.expectedVersion as number);
   const templateIdByType = await getTemplateIdByType(client);
   return json(200, { card: await projectCard(new TeamDirectory(client), card, undefined, templateIdByType) });
 }
@@ -827,7 +835,7 @@ async function handleSingle(
     }
     const systemOwnedFields = [
       'status', 'taskCount', 'openTaskCount', 'completedAt', 'completedBy',
-      'activeStageBeforeCompletion', 'auditEventRefs', 'selectedOptionalGroups',
+      'activeStageBeforeCompletion', 'manuallyArchived', 'auditEventRefs', 'selectedOptionalGroups',
       'counts', 'linkedFrom', 'excludedTemplateTasks', 'publicSite', 'livestream',
     ];
     const suppliedSystemField = systemOwnedFields.find((field) => Object.hasOwn(body, field));

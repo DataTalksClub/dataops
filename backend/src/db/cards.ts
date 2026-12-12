@@ -22,6 +22,7 @@ type CardMutableField = Exclude<
   | 'completedAt'
   | 'completedBy'
   | 'activeStageBeforeCompletion'
+  | 'manuallyArchived'
   | 'createdAt'
   | 'updatedAt'
 >;
@@ -120,8 +121,22 @@ function cleanItem(item: Record<string, unknown> | undefined): Card | null {
     && (taskCount === 0 || openTaskCount > 0);
   const parked = rest.status === 'parked'
     && isActiveCardStage(rest.stage);
+  const manualArchive = rest.status === 'archived'
+    && rest.stage === 'done'
+    && rest.manuallyArchived === true
+    && typeof rest.completedAt === 'string'
+    && rest.completedAt.length > 0
+    && typeof rest.completedBy === 'string'
+    && rest.completedBy.length > 0
+    && isActiveCardStage(rest.activeStageBeforeCompletion)
+    && Number.isInteger(taskCount)
+    && taskCount >= 0
+    && Number.isInteger(openTaskCount)
+    && openTaskCount >= 0
+    && openTaskCount <= taskCount;
   const completed = rest.status === 'archived'
     && rest.stage === 'done'
+    && rest.manuallyArchived !== true
     && taskCount > 0
     && openTaskCount === 0
     && typeof rest.completedAt === 'string'
@@ -137,7 +152,7 @@ function cleanItem(item: Record<string, unknown> | undefined): Card | null {
     || !Number.isInteger(openTaskCount)
     || openTaskCount < 0
     || openTaskCount > taskCount
-    || (!active && !parked && !completed)
+    || (!active && !parked && !completed && !manualArchive)
   ) {
     throw new Error(`Card ${String(rest.id || PK || 'unknown')} is not in the canonical lifecycle shape`);
   }
@@ -147,6 +162,7 @@ function cleanItem(item: Record<string, unknown> | undefined): Card | null {
     rest.completedAt !== undefined
     || rest.completedBy !== undefined
     || rest.activeStageBeforeCompletion !== undefined
+    || rest.manuallyArchived !== undefined
   )) {
     throw new Error(`Card ${String(rest.id || PK || 'unknown')} is not in the canonical lifecycle shape`);
   }
@@ -175,7 +191,7 @@ function buildCard(
     stage: isActiveCardStage(data.stage) ? data.stage : 'preparation',
   };
 
-  for (const field of ['completedAt', 'completedBy', 'activeStageBeforeCompletion']) {
+  for (const field of ['completedAt', 'completedBy', 'activeStageBeforeCompletion', 'manuallyArchived']) {
     delete (item as Record<string, unknown>)[field];
   }
 
@@ -237,7 +253,7 @@ async function updateCard(
   const now = new Date().toISOString();
   const forbiddenFields = [
     'PK', 'SK', 'id', 'version', 'taskCount', 'openTaskCount', 'status',
-    'completedAt', 'completedBy', 'activeStageBeforeCompletion',
+    'completedAt', 'completedBy', 'activeStageBeforeCompletion', 'manuallyArchived',
     'createdAt', 'updatedAt', 'expectedVersion',
   ];
   const suppliedForbiddenField = forbiddenFields.find((field) => Object.hasOwn(mutation.patch, field));
@@ -357,7 +373,130 @@ async function parkCard(client: DynamoDBDocumentClient, id: string, expectedVers
 }
 
 async function resumeCard(client: DynamoDBDocumentClient, id: string, expectedVersion: number): Promise<Card> {
+  const current = await getCardConsistent(client, id);
+  if (!current) throw new CardNotFoundError(id);
+  // Resume also restores a manually archived (paused) Card: same board return.
+  if (current.status === 'archived' && current.manuallyArchived === true) {
+    return unarchiveCard(client, id, expectedVersion);
+  }
   return transitionCardStatus(client, id, expectedVersion, 'parked', 'active');
+}
+
+/**
+ * Manually archive a Card with open work remaining: the Card moves to the
+ * done Archive shape (stage `done`, completion audit) but keeps its open
+ * Tasks restorable. `manuallyArchived` marks the pause so the Task/Card
+ * lifecycle never auto-reactivates it; only an explicit unarchive resumes.
+ */
+async function archiveCard(
+  client: DynamoDBDocumentClient,
+  id: string,
+  expectedVersion: number,
+  actorId?: string,
+): Promise<Card> {
+  if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+    throw new TypeError('expectedVersion must be an integer greater than or equal to 1');
+  }
+  const current = await getCardConsistent(client, id);
+  if (!current) throw new CardNotFoundError(id);
+  if (current.version !== expectedVersion) throw new CardVersionConflictError(id, expectedVersion);
+  if (current.status !== 'active' && current.status !== 'parked') {
+    throw new CardStatusTransitionError(id, current.status);
+  }
+  const now = new Date().toISOString();
+  const previousStage = isActiveCardStage(current.stage) ? current.stage : 'preparation';
+  try {
+    const result = await client.send(new UpdateCommand({
+      TableName: TABLE_CARDS,
+      Key: cardKey(id),
+      UpdateExpression: 'SET #status = :archived, #stage = :done, #completedAt = :now, #completedBy = :by, #prevStage = :prev, #manual = :manual, #version = :nextVersion, #updatedAt = :now',
+      ConditionExpression: 'attribute_exists(PK) AND #version = :expectedVersion AND #status IN (:active, :parked)',
+      ExpressionAttributeNames: {
+        '#status': 'status',
+        '#stage': 'stage',
+        '#completedAt': 'completedAt',
+        '#completedBy': 'completedBy',
+        '#prevStage': 'activeStageBeforeCompletion',
+        '#manual': 'manuallyArchived',
+        '#version': 'version',
+        '#updatedAt': 'updatedAt',
+      },
+      ExpressionAttributeValues: {
+        ':archived': 'archived',
+        ':done': 'done',
+        ':now': now,
+        ':by': actorId || 'system:card-archive',
+        ':prev': previousStage,
+        ':manual': true,
+        ':nextVersion': expectedVersion + 1,
+        ':expectedVersion': expectedVersion,
+        ':active': 'active',
+        ':parked': 'parked',
+      },
+      ReturnValues: 'ALL_NEW',
+    }));
+    return cleanItem(result.Attributes as Record<string, unknown>) as Card;
+  } catch (error) {
+    if ((error as { name?: string })?.name !== 'ConditionalCheckFailedException') throw error;
+    const refreshed = await getCardConsistent(client, id);
+    if (!refreshed) throw new CardNotFoundError(id);
+    if (refreshed.version !== expectedVersion) throw new CardVersionConflictError(id, expectedVersion);
+    throw new CardStatusTransitionError(id, refreshed.status);
+  }
+}
+
+/**
+ * Restore a manually archived Card to the board with its Tasks as they were:
+ * no Task statuses change, so open work returns to the queues unchanged.
+ */
+async function unarchiveCard(client: DynamoDBDocumentClient, id: string, expectedVersion: number): Promise<Card> {
+  if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+    throw new TypeError('expectedVersion must be an integer greater than or equal to 1');
+  }
+  const current = await getCardConsistent(client, id);
+  if (!current) throw new CardNotFoundError(id);
+  if (current.version !== expectedVersion) throw new CardVersionConflictError(id, expectedVersion);
+  if (current.status !== 'archived' || current.manuallyArchived !== true) {
+    throw new CardStatusTransitionError(id, current.status);
+  }
+  const restoredStage = isActiveCardStage(current.activeStageBeforeCompletion)
+    ? current.activeStageBeforeCompletion
+    : 'preparation';
+  const now = new Date().toISOString();
+  try {
+    const result = await client.send(new UpdateCommand({
+      TableName: TABLE_CARDS,
+      Key: cardKey(id),
+      UpdateExpression: 'SET #status = :active, #stage = :stage, #version = :nextVersion, #updatedAt = :now REMOVE #completedAt, #completedBy, #prevStage, #manual',
+      ConditionExpression: 'attribute_exists(PK) AND #version = :expectedVersion AND #status = :archived',
+      ExpressionAttributeNames: {
+        '#status': 'status',
+        '#stage': 'stage',
+        '#version': 'version',
+        '#updatedAt': 'updatedAt',
+        '#completedAt': 'completedAt',
+        '#completedBy': 'completedBy',
+        '#prevStage': 'activeStageBeforeCompletion',
+        '#manual': 'manuallyArchived',
+      },
+      ExpressionAttributeValues: {
+        ':active': 'active',
+        ':stage': restoredStage,
+        ':nextVersion': expectedVersion + 1,
+        ':now': now,
+        ':expectedVersion': expectedVersion,
+        ':archived': 'archived',
+      },
+      ReturnValues: 'ALL_NEW',
+    }));
+    return cleanItem(result.Attributes as Record<string, unknown>) as Card;
+  } catch (error) {
+    if ((error as { name?: string })?.name !== 'ConditionalCheckFailedException') throw error;
+    const refreshed = await getCardConsistent(client, id);
+    if (!refreshed) throw new CardNotFoundError(id);
+    if (refreshed.version !== expectedVersion) throw new CardVersionConflictError(id, expectedVersion);
+    throw new CardStatusTransitionError(id, refreshed.status);
+  }
 }
 
 /**
@@ -505,6 +644,8 @@ export {
   updateCardAdditive,
   parkCard,
   resumeCard,
+  archiveCard,
+  unarchiveCard,
   listCardsPage,
   listAllCards,
   resolveCardIdPrefix,

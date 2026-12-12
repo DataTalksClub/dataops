@@ -254,6 +254,12 @@ function applyCardAggregateDelta(
   }
 
   const actorId = trigger.actorId || 'system:task-lifecycle';
+  // A manually archived (paused) Card stays archived through Task writes:
+  // only an explicit unarchive resumes it, so open work hidden by the pause
+  // never pops back into the queues on its own.
+  if ((card as Card).manuallyArchived === true) {
+    return { card: next, auditEvent: null };
+  }
   const shouldComplete = taskCount > 0 && openTaskCount === 0;
   let action: CardLifecycleAuditEvent['action'] | null = null;
 

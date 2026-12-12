@@ -1125,8 +1125,33 @@ export async function handleReadyTasksRoute(
     limit,
     cursor,
   );
-  const pageEntries = streamResult.collected;
-  const page = pageEntries.map((entry) => entry.task);
+  let visibleEntries = streamResult.collected;
+  {
+    const page = visibleEntries.map((entry) => entry.task);
+    // An archived (paused or done) Card hides its open Tasks from the ready
+    // queue. The index carries no Card status, so filter the collected page
+    // here; the frontier already advanced past skipped rows, keeping paging
+    // correct (a short page keeps hasMore until exhaustion).
+    if (page.some((task) => task.cardId)) {
+      const distinct = [...new Set(page.map((task) => task.cardId).filter((id): id is string => Boolean(id)))];
+      if (distinct.length > 0) {
+        const cards = await Promise.all(distinct.map((id) => client.send(new GetCommand({
+          TableName: TABLE_CARDS,
+          Key: { PK: `CARD#${id}`, SK: `CARD#${id}` },
+          ProjectionExpression: '#id, #status',
+          ExpressionAttributeNames: { '#id': 'id', '#status': 'status' },
+        })).then((result) => result.Item as { status?: unknown } | undefined).catch(() => null)));
+        const archived = new Set<string>();
+        cards.forEach((card, index) => {
+          if (card && card.status === 'archived') archived.add(distinct[index]);
+        });
+        if (archived.size > 0) {
+          visibleEntries = visibleEntries.filter((entry) => !(entry.task.cardId && archived.has(entry.task.cardId)));
+        }
+      }
+    }
+  }
+  const page = visibleEntries.map((entry) => entry.task);
 
   const rows = await projectTasks(
     directory,
@@ -1157,7 +1182,7 @@ export async function handleReadyTasksRoute(
   }
 
   const emitted = listTasks.slice(0, take);
-  const truncatedByBytes = take < pageEntries.length;
+  const truncatedByBytes = take < visibleEntries.length;
   const hasMore = truncatedByBytes || !streamResult.exhausted;
   const mine = emitted.filter((row) => Boolean(row.mine)).length;
   const responseBody: Record<string, unknown> = {
@@ -1167,7 +1192,7 @@ export async function handleReadyTasksRoute(
     downstream: downstreamResult.status,
   };
   if (hasMore) {
-    const lastEmittedPos = truncatedByBytes ? pageEntries[take - 1].pos : null;
+    const lastEmittedPos = truncatedByBytes && take > 0 ? visibleEntries[take - 1].pos : null;
     const nextPos: ReadyCursorPosition = lastEmittedPos
       ? {
         phase: lastEmittedPos.phase,

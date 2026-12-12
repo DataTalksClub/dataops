@@ -600,12 +600,17 @@ export interface Card {
   stage: 'preparation' | 'announced' | 'after-event' | 'done';
   /**
    * `active` Cards sit on the board, `parked` Cards are set aside with open
-   * work remaining (a second Archive category), and `archived` Cards are done.
+   * work remaining (a second Archive category), and `archived` Cards are done
+   * or manually paused. A manually archived Card keeps its open Tasks
+   * restorable: the Tasks stay `todo`/`waiting` but hide from open queues
+   * until unarchive. `manuallyArchived` marks that pause; its absence means
+   * the ordinary done Archive.
    */
   status: 'active' | 'parked' | 'archived';
   completedAt?: string;
   completedBy?: string;
   activeStageBeforeCompletion?: 'preparation' | 'announced' | 'after-event';
+  manuallyArchived?: boolean;
   artifactRefs?: ArtifactRef[];
   intakeRefs?: IntakeRef[];
   auditEventRefs?: AuditEventRef[];
