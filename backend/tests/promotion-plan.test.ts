@@ -70,6 +70,8 @@ describe('Promotion plan', () => {
 
   // Template and copy-bank origins are only approved automatically after a Standing pass
   // (see promotion-auto-approval.test.ts); these fixtures just need an approved unit.
+  // The queue lists an approved unit only with copy and an approval that holds
+  // (see promotion-queue-eligibility.test.ts), so they carry a body and name a reviewer.
   const unit = ({ gated, ...fields }: Record<string, unknown>) => call('POST', '/units', {
     occasionKey: 'card:webinar-ok', channel: 'alexey-x', title: 'Announcement', plannedDate: addDays(today, 20),
     ...(!gated && fields.origin && (fields.origin as { type: string }).type !== 'custom' && fields.approval === undefined
@@ -121,7 +123,7 @@ describe('Promotion plan', () => {
   });
 
   it('queues approved template and copy-bank units; custom units wait for an owner', async () => {
-    const template = await unit({ origin: { type: 'copy-bank', ref: 'bots-management:context/courses/x/copy-bank/social/phrases.md#H1' } });
+    const template = await unit({ body: 'Announcement copy', origin: { type: 'copy-bank', ref: 'bots-management:context/courses/x/copy-bank/social/phrases.md#H1' } });
     assert.equal(template.body.unit.status, 'approved');
     const unscored = await unit({ gated: true, origin: { type: 'copy-bank', ref: 'bots-management:context/courses/x/copy-bank/social/phrases.md#H1' } });
     assert.equal(unscored.body.unit.status, 'draft', 'template/copy-bank origin alone no longer approves');
@@ -174,7 +176,9 @@ describe('Promotion plan', () => {
   });
 
   it('keeps working notes and blockers apart from the approved copy, and lists units by filter', async () => {
-    const created = (await unit({ origin: { type: 'template', ref: 'playbook:x#notes' }, notes: 'Needs the Luma link', blockedBy: 'Orin: Luma link' })).body.unit as PromoUnit;
+    const created = (await unit({
+      body: 'Announcement copy', origin: { type: 'template', ref: 'playbook:x#notes' }, notes: 'Needs the Luma link', blockedBy: 'Orin: Luma link',
+    })).body.unit as PromoUnit;
     assert.equal(created.status, 'approved');
     assert.equal(created.blockedBy, 'Orin: Luma link');
     assert.ok(!(await call('GET', '/queue')).body.units.some((item: PromoUnit) => item.id === created.id));
@@ -208,9 +212,10 @@ describe('Promotion plan', () => {
     assert.ok(!(await queued(blocked.id)));
 
     // Approve straight through a stale blocker: the approval clears it, so
-    // the unit is queued rather than parked approved-but-blocked.
+    // the unit is queued rather than parked approved-but-blocked. The owner is
+    // named: the queue lists a human approval only with a reviewer behind it.
     const stale = (await unit({ channel: 'telegram', title: 'Stale blocker', body: 'Real copy', blockedBy: held })).body.unit as PromoUnit;
-    const approved = (await call('POST', `/units/${stale.id}/approve`, { version: stale.version })).body.unit as PromoUnit;
+    const approved = (await call('POST', `/units/${stale.id}/approve`, { version: stale.version }, undefined, { 'x-user-id': 'alexey' })).body.unit as PromoUnit;
     assert.equal(approved.status, 'approved');
     assert.equal(approved.approval.mode, 'manual');
     assert.equal(approved.blockedBy, undefined);
@@ -253,7 +258,7 @@ describe('Promotion plan', () => {
     const before = (await call('GET', '/plan')).body;
     assert.equal((await unit({ covers: ['card:missing'] })).status, 404);
     const linked = await unit({
-      covers: ['card:webinar-ok', 'card:cohort', 'card:cohort'],
+      body: 'Announcement copy', covers: ['card:webinar-ok', 'card:cohort', 'card:cohort'],
       origin: { type: 'template', ref: 'multi-occasion' },
     });
     assert.equal(linked.status, 201);

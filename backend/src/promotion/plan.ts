@@ -34,10 +34,18 @@ import {
   type PromoUnit,
   type UnitStatus,
 } from './model';
+import { loadProvenanceCatalog, queueHold } from './autoDispatch';
 import { getOccasion, loadPromotion, type PromotionRecords } from './store';
 
 export const DEFAULT_PAST_DAYS = 14;
 export const DEFAULT_FUTURE_DAYS = 90;
+
+/**
+ * A unit as the plan shows it: the stored record and, on an approved unit
+ * the scheduling queue leaves out, `queueHold`, the reason. It is read each
+ * time and never stored, so the plan cannot drift from the queue.
+ */
+export type PlanUnit = PromoUnit & { queueHold?: string };
 
 export interface OccasionView {
   key: string;
@@ -54,7 +62,7 @@ export interface OccasionView {
   promotion: NonNullable<PromoOccasion['promotion']>;
   notNeededReason?: string;
   record: PromoOccasion | null;
-  units: PromoUnit[];
+  units: PlanUnit[];
   counts: Record<UnitStatus, number>;
   gaps: CoverageGap[];
   /** The playbook the occasion follows: explicit, or the default for its kind. */
@@ -168,8 +176,12 @@ export async function buildPlan(
   ]);
   const recordByKey = new Map(records.occasions.map((record) => [record.key, record]));
   const playbookById = new Map(records.playbooks.map((playbook) => [playbook.id, playbook]));
-  const unitsByKey = new Map<string, PromoUnit[]>();
-  for (const unit of records.units) {
+  const catalog = await loadProvenanceCatalog(client, records);
+  const now = new Date().toISOString();
+  const unitsByKey = new Map<string, PlanUnit[]>();
+  for (const stored of records.units) {
+    const hold = stored.status === 'approved' && !stored.blockedBy ? queueHold(stored, now, catalog) : null;
+    const unit: PlanUnit = hold ? { ...stored, queueHold: hold } : stored;
     for (const key of unitOccasions(unit)) {
       const list = unitsByKey.get(key) || [];
       list.push(unit);

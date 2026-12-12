@@ -4,7 +4,7 @@
  *   GET    /api/promotion/plan?from&to           occasions, units, coverage gaps
  *   GET    /api/promotion/campaigns?scope=current|archive&page&pageSize   campaigns, paginated
  *   GET    /api/promotion/campaigns/{key}        one campaign, whatever its date
- *   GET    /api/promotion/queue                  approved units not yet scheduled
+ *   GET    /api/promotion/queue                  approved units whose approval holds, not yet scheduled
  *   GET    /api/promotion/requests               changes-requested units, oldest request first
  *   GET    /api/promotion/channels               channel vocabulary
  *   GET    /api/promotion/feedback?since&until&kind&channel&by&limit&cursor   the feedback log, oldest first
@@ -127,7 +127,7 @@ import {
 import { composeCopy, platformHashes } from '../promotion/platformCopy';
 import { orderPlatforms } from '../promotion/platforms';
 import { runTypefullyReconcile } from '../promotion/typefullySyncJob';
-import { loadProvenanceCatalog, reconcileAutoDispatch } from '../promotion/autoDispatch';
+import { loadProvenanceCatalog, queueHold, reconcileAutoDispatch } from '../promotion/autoDispatch';
 import {
   REVIEW_REASONS,
   linkableUnits,
@@ -965,8 +965,11 @@ async function route(
   }
   if (rest === '/queue' && method === 'GET') {
     const records = await loadPromotion(client);
+    const catalog = await loadProvenanceCatalog(client, records);
     const units = records.units
       .filter((unit) => unit.status === 'approved' && !unit.blockedBy)
+      // The status alone proves nothing: queueHold names what still holds a unit back.
+      .filter((unit) => !queueHold(unit, now, catalog))
       .sort((a, b) => a.plannedDate.localeCompare(b.plannedDate) || a.id.localeCompare(b.id));
     return json(200, { units });
   }

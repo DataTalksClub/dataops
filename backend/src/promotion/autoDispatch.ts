@@ -79,23 +79,28 @@ export interface AutoDispatchEligibility {
   note: string;
 }
 
+/**
+ * Whether the approval on record holds under the current rules. Automatic
+ * dispatch and the scheduling queue read the same verdict: a status of
+ * `approved` on its own proves nothing.
+ */
 export function validateAutoDispatchEligibility(
   unit: PromoUnit,
   now: string,
   catalog?: MaintainedProvenanceCatalog,
 ): AutoDispatchEligibility | { ok: false; reason: string } {
   if (!unit.approval) {
-    return { ok: false, reason: 'Missing approval evidence; cannot auto-dispatch' };
+    return { ok: false, reason: 'Missing approval evidence; require explicit review' };
   }
   if (unit.approval.mode === 'imported') {
-    return { ok: false, reason: 'Imported approval does not authorize automatic dispatch; require explicit review' };
+    return { ok: false, reason: 'Imported approval does not authorize scheduling; require explicit review' };
   }
 
   const mark = approvalMarkOf(unit);
   if (unit.approval.mode === 'manual' && mark === 'human') {
     const reviewer = String(unit.approval.by || '').trim();
     if (!reviewer || NON_HUMAN_APPROVERS.has(reviewer.toLowerCase())) {
-      return { ok: false, reason: 'Manual approval requires an explicit human reviewer before automatic dispatch' };
+      return { ok: false, reason: 'Manual approval requires an explicit human reviewer' };
     }
     return {
       ok: true,
@@ -114,7 +119,7 @@ export function validateAutoDispatchEligibility(
     if (!validOrigin || !provenanceRef || provenanceRef === 'typefully-import' || !hasMaintainedProvenance(unit, catalog)) {
       return {
         ok: false,
-        reason: 'Automatic template dispatch requires provenance matching a maintained eligible template or copy-bank record',
+        reason: 'Automatic approval requires provenance matching a maintained template or copy-bank record',
       };
     }
 
@@ -122,7 +127,7 @@ export function validateAutoDispatchEligibility(
     //    even if the score writer supplied a more permissive threshold.
     const standing = standingBlocker(unit);
     if (standing) {
-      return { ok: false, reason: `${standing}; automatic dispatch withheld` };
+      return { ok: false, reason: standing };
     }
     const currentHash = copyTextHash(unit);
 
@@ -137,7 +142,26 @@ export function validateAutoDispatchEligibility(
     };
   }
 
-  return { ok: false, reason: 'Unrecognized approval state; cannot auto-dispatch' };
+  return { ok: false, reason: 'Unrecognized approval state; require explicit review' };
+}
+
+/** Copy to publish: the text, or the video of a short whose captions are still empty. */
+const hasCopy = (unit: PromoUnit) => Boolean(unit.body?.trim() || unit.media);
+
+/**
+ * Why an approved, unblocked unit is kept out of the scheduling queue, or
+ * null when the queue lists it: it has no copy, or its approval does not hold
+ * under the current rules (see validateAutoDispatchEligibility). An approval
+ * written before these rules existed, such as an imported status, an unmarked
+ * manual approval or an automatic mark with no Standing result for the exact
+ * copy, is not recognized, so the unit waits for a review or a score instead
+ * of being scheduled on inference. An explicit human approval needs no
+ * Standing result. Read only: the unit keeps its status and its approval.
+ */
+export function queueHold(unit: PromoUnit, now: string, catalog?: MaintainedProvenanceCatalog): string | null {
+  if (!hasCopy(unit)) return 'No copy to schedule';
+  const eligibility = validateAutoDispatchEligibility(unit, now, catalog);
+  return eligibility.ok ? null : eligibility.reason;
 }
 
 function parseEmailRecipients(target: string): Array<{ email: string }> {
