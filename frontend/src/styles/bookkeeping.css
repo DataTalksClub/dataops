@@ -386,7 +386,6 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
 .bk-inv-sub { flex: 1 1 0; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--dk-space-2); min-width: 0; overflow: hidden; color: var(--dk-text-muted); font-size: var(--dk-text-body); }
 .bk-inv-sub > * { flex: none; }
 .bk-inv-sub .bk-inv-vendor { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bookkeeping-surface .bk-inv-chip { font-size: var(--dk-text-body); }
 .bk-inv-date { font-variant-numeric: tabular-nums; }
 .bk-inv-state { color: var(--dk-text-muted); }
 .bk-inv-row.is-disposed .bk-who__name { color: var(--dk-text-muted); text-decoration: line-through; }
