@@ -475,6 +475,15 @@ export async function applyCardTemplateUpdate(
   if (plan.preview.state === 'current') {
     return { preview: plan.preview, card, tasks, auditEvent: null, applied: false, idempotent: true };
   }
+  // A parked or archived Card never gains Template Tasks from an update: an
+  // `add` re-materialises missing work as open Tasks (and `restore` reopens
+  // system-skipped ones). Resume or unarchive the Card first. Idempotent
+  // replays and no-op previews above stay allowed.
+  if (card.status === 'parked' || card.status === 'archived') {
+    throw new CardTemplateUpdateConflictError(
+      `Card ${card.id} is ${card.status}; resume or unarchive it before applying a Template update`,
+    );
+  }
 
   const now = new Date().toISOString();
   const id = auditId(card.id, previewToken);

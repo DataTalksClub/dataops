@@ -121,8 +121,39 @@ class CardLifecycleConflictError extends Error {
   }
 }
 
+/**
+ * A parked or archived Card never gains new open Template or guest-intake
+ * Tasks. Every recovery and Template-update path recreates those as a set,
+ * so one unguarded pass re-materialises the whole set (and floods the open
+ * queues) on a Card that was deliberately set aside. Only an explicit resume
+ * or unarchive returns Template work to the Card; manual Tasks stay allowed
+ * so an operator can still annotate a shelved Card.
+ */
+class ShelvedCardTaskError extends Error {
+  readonly cardId: string;
+  readonly status: Card['status'];
+
+  constructor(cardId: string, status: Card['status']) {
+    super(`Card ${cardId} is ${status}; resume or unarchive it before adding Template work`);
+    this.name = 'ShelvedCardTaskError';
+    this.cardId = cardId;
+    this.status = status;
+  }
+}
+
 function isOpenStatus(status: TaskStatus): boolean {
   return status === 'todo' || status === 'waiting';
+}
+
+/**
+ * Sources whose open Tasks are recreated as a set by Template recovery and
+ * update paths. Only these are blocked on shelved Cards; manual and other
+ * flow Tasks stay writable so a parked Card keeps working as a note holder.
+ */
+const SHELVED_ADD_SOURCES: ReadonlySet<string> = new Set(['template', 'guest-event-intake']);
+
+function isShelvedTemplateAddition(task: Task): boolean {
+  return isOpenStatus(task.status) && typeof task.source === 'string' && SHELVED_ADD_SOURCES.has(task.source);
 }
 
 /** Optional Task attributes a `null` patch value removes instead of storing. */
@@ -569,6 +600,17 @@ async function executeTaskCardTransaction(
   for (const [cardId, delta] of deltas) {
     const current = await getCardConsistent(client, cardId);
     if (!current) throw new CardNotFoundError(cardId);
+    // A parked or archived Card never gains new open Template or
+    // guest-intake Tasks: recovery and update paths recreate those as a set,
+    // so creating even one re-materialises the whole set on a shelved Card.
+    if (
+      mutation.kind === 'create'
+      && cardId === taskCardId(mutation.afterTask)
+      && isShelvedTemplateAddition(mutation.afterTask)
+      && (current.status === 'parked' || current.status === 'archived')
+    ) {
+      throw new ShelvedCardTaskError(current.id, current.status);
+    }
     // The dependency checks read the graph at a pinned Card version; a Card
     // that moved on since invalidates everything they concluded.
     const pin = mutation.dependency?.cardPins[cardId];
@@ -662,6 +704,7 @@ async function executeTaskCardTransaction(
 export {
   REMOVABLE_TASK_FIELDS,
   CardLifecycleConflictError,
+  ShelvedCardTaskError,
   TaskCardTransactionConflictError,
   executeTaskCardTransaction,
   isOpenStatus,

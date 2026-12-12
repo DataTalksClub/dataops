@@ -66,7 +66,7 @@ import { getUser, getUsersByNormalizedEmail, normalizeEmail } from './db/users';
 import { userDisplayNames } from './identity/directory';
 import { isMcpAudienceToken, verifySharedIssuerJwt } from './auth/sharedIssuer';
 import { apiTokenActor, recordRequestActor, serviceActor } from './apiRequestTelemetry';
-import { getTaskConsistent, TaskVersionConflictError, CardLifecycleConflictError } from './db/tasks';
+import { getTaskConsistent, TaskVersionConflictError, CardLifecycleConflictError, ShelvedCardTaskError } from './db/tasks';
 import { EventLinkUnsupportedError } from './calendar/eventLinks';
 import { TaskDependencyError } from './db/taskDependencies';
 import { CardNotFoundError, getCardConsistent } from './db/cards';
@@ -664,6 +664,14 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     }
     if (err instanceof EventLinkUnsupportedError) {
       return jsonResponse(err.statusCode, { error: err.message, code: err.code });
+    }
+    if (err instanceof ShelvedCardTaskError) {
+      return jsonResponse(409, {
+        error: err.message,
+        code: 'card_shelved',
+        cardId: err.cardId,
+        cardStatus: err.status,
+      });
     }
     if (err instanceof CardLifecycleConflictError) {
       const [currentTask, ...currentCards] = await Promise.all([

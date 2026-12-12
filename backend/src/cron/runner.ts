@@ -122,6 +122,11 @@ async function ensureAutomaticCard(
   );
 
   if (duplicate) {
+    // A parked or archived duplicate keeps its Tasks as they are: recovery
+    // must never re-materialise the Template set onto a shelved Card.
+    if (duplicate.status === 'parked' || duplicate.status === 'archived') {
+      return { created: null, recovered: 0 };
+    }
     const recoveredTasks = await instantiateTemplate(client, template.id, duplicate.id, anchorDate);
     return { created: null, recovered: recoveredTasks.length };
   }

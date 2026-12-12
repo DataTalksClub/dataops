@@ -15,6 +15,7 @@ import { applyOpenQueueUpdateParts } from './taskOpenQueueIndex';
 import type { Task, TaskHistoryEvent, TaskStatus } from '../types';
 import {
   CardLifecycleConflictError,
+  ShelvedCardTaskError,
   TaskCardTransactionConflictError,
   REMOVABLE_TASK_FIELDS,
   executeTaskCardTransaction,
@@ -741,5 +742,6 @@ export {
   listTaskSearchRowsCached,
   TaskVersionConflictError,
   CardLifecycleConflictError,
+  ShelvedCardTaskError,
 };
 export type { AdditiveTaskPatch, TaskCreationOptions, TaskMutation, TaskPatch, TaskSearchRow };

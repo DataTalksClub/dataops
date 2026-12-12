@@ -271,6 +271,9 @@ export async function syncIssueSlotTasks(
   if (!issue.cardId) return 'unchanged';
   const stored = await getCardConsistent(client, issue.cardId);
   if (!stored?.templateId) throw new Error(`Newsletter issue ${issue.id} Card is missing or has no Template`);
+  // A parked or archived Card keeps its Tasks as they are: slot sync must
+  // never add Template Tasks back onto a shelved Card.
+  if (stored.status === 'parked' || stored.status === 'archived') return 'unchanged';
   const current = [...(stored.selectedOptionalGroups || [])].sort();
   const groups = issue.kind === 'weekly' ? cardGroupsAfterIssueChange(current, previous, issue) : current;
   const exclusion = issueTaskExclusion(issue);

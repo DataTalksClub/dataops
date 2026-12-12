@@ -18,6 +18,7 @@ import { buildCard, cardKey, getCard } from './cards';
 import { usesLocalTransactionEmulation } from './client';
 import { compact, type PlannedWrite } from './plannedWrite';
 import { createTask, listTasksByCard } from './tasks';
+import { ShelvedCardTaskError } from './taskCardLifecycle';
 import type { Card, Template, Task } from '../types';
 import { resolveTemplateConditionalValidation } from '../cards/conditionalRequired';
 import { selectedTaskDefinitions, templateLinkage, templateTaskProjection } from '../templates/cardTemplateProjection';
@@ -1021,6 +1022,11 @@ async function instantiateTemplate(
   const template = await resolveTemplateConditionalValidation(client, stored, anchorDate);
 
   const card = await getCard(client, cardId);
+  // A parked or archived Card never gets Template Tasks (re)created: every
+  // recovery path recreates the whole set, re-materialising shelved work.
+  if (card && (card.status === 'parked' || card.status === 'archived')) {
+    throw new ShelvedCardTaskError(card.id, card.status);
+  }
   const groups = selectedGroups ?? card?.selectedOptionalGroups;
   const resolvedEndDate = endDate ?? card?.endDate;
   const taskDefinitions = selectedTaskDefinitions(
