@@ -143,6 +143,7 @@ export interface PromoTypefully {
    * matches, or that was switched on or off, was changed in Typefully.
    */
   copyHashes?: Record<string, string>;
+  imageMedia?: { id: string; sha256: string };
   remoteUpdatedAt?: string;
   remoteStatus?: 'draft' | 'scheduled' | 'planned' | 'publishing' | 'published' | 'error' | 'missing';
   publishState?: string;
@@ -261,6 +262,16 @@ export interface PromoMedia {
   uploadedBy: string;
 }
 
+/** An existing DataOps-hosted image, pinned to the exact bytes chosen for review. */
+export interface PromoImage {
+  publicImageId: string;
+  contentType: string;
+  size: number;
+  sha256: string;
+  attachedAt: string;
+  attachedBy: string;
+}
+
 export interface PromoUnit {
   id: string;
   occasionKey: string;
@@ -311,6 +322,7 @@ export interface PromoUnit {
   format?: UnitFormat;
   /** The video of an `alexey-shorts` unit. */
   media?: PromoMedia;
+  image?: PromoImage;
   /** Where each platform of an `alexey-shorts` unit was published by hand. */
   publishedUrls?: Partial<Record<ShortPlatform, string>>;
   comments?: PromoComment[];
@@ -927,6 +939,9 @@ export function patchUnit(
       throw bad(`Channel ${next.channel} has no safe DataOps automatic executor; use external or manual`, 'unsupported_auto_channel');
     }
   }
+  if (next.image && (effectiveScheduleMode(next) !== 'typefully' || !TYPEFULLY_CHANNELS[next.channel])) {
+    throw new PromotionError(409, 'promotion_image_channel', 'The attached image belongs to a Typefully promotion unit');
+  }
 
   // Where the post goes is part of what Alexey approves, like its copy.
   const copyChanged = COPY_FIELDS.some((field) => (next[field] || '') !== (unit[field] || '')) || !samePlatforms(unit, next);
@@ -1355,6 +1370,7 @@ export function syncUnit(unit: PromoUnit, body: Dict, actor: Actor, now: string)
     }
     if (merged.draftId !== unit.typefully?.draftId || merged.socialSetId !== unit.typefully?.socialSetId) {
       delete merged.managedDraftId;
+      delete merged.imageMedia;
     }
     next.typefully = strip(merged);
   }
@@ -1446,6 +1462,9 @@ export function linkTypefullyUnit(
   now: string,
   options?: { takeTypefully?: boolean },
 ): PromoUnit {
+  if (unit.image && (unit.typefully?.draftId !== draftId || unit.typefully?.socialSetId !== socialSetId)) {
+    throw new PromotionError(409, 'typefully_image_unlinked', 'Publish the reviewed image from DataOps before linking a Typefully draft');
+  }
   const baseTypefully: PromoTypefully = strip({
     ...(unit.typefully || {}),
     socialSetId,

@@ -61,6 +61,22 @@ test("promotion copy and gaps", async () => {
   assert.equal(result.gaps[0].code, "no-posts");
 });
 
+test("attach-image sends an existing DataOps image ID and shows its provenance", async () => {
+  const publicImageId = "e0519201-49dc-4e8d-a733-c17966122d8e.png";
+  const image = { publicImageId, sha256: "a".repeat(64) };
+  const calls = fakePortal({
+    "PUT /api/promotion/units/u-1/image": { unit: unit({ image }) },
+    "GET /api/promotion/units/u-1": { unit: unit({ image }) },
+  });
+  const attached = await promotion.commands["attach-image"]({ _: ["u-1", publicImageId], version: "3", json: true }, io);
+  assert.deepEqual(calls[0].body, { publicImageId, version: 3 });
+  assert.equal(attached.unit.status, "draft");
+  const display = [];
+  await promotion.show({ _: ["u-1"] }, { print: (line) => display.push(line) });
+  assert.ok(display.some((line) => line.includes(publicImageId)));
+  assert.ok(display.some((line) => line.includes(image.sha256)));
+});
+
 test("promotion import reads Mira's Markdown inventory table", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "dataops-promotion-test-"));
   const file = path.join(dir, "inventory-and-spec.md");

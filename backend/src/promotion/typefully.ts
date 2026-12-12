@@ -1,7 +1,8 @@
 import { civilToUtc } from '../relativeDates';
 import { readRuntimeSecret } from '../secrets/reader';
+import { loadPromotionImage } from './image';
 import { composeCopy, platformHashes, platformPosts, postLength } from './platformCopy';
-import { PromotionError, type PromoChannel, type PromoTypefully, type PromoUnit } from './model';
+import { PromotionError, type PromoChannel, type PromoImage, type PromoTypefully, type PromoUnit } from './model';
 import { THREAD_LIMITS, TYPEFULLY_CHANNELS, TYPEFULLY_PLATFORMS, isTypefullyPlatform, orderPlatforms, type TypefullyPlatform } from './platforms';
 
 export const TYPEFULLY_SOCIAL_SETS = ['188312', '182343'] as const;
@@ -196,24 +197,6 @@ async function apiKey(): Promise<string> {
   throw new PromotionError(503, 'typefully_credentials_missing', 'The Typefully API key is unavailable');
 }
 
-interface DraftResponse {
-  id: number;
-  status: string;
-  publish_state?: string | null;
-  scheduled_date?: string | null;
-  created_at?: string | null;
-  updated_at?: string | null;
-  published_at?: string | null;
-  share_url?: string | null;
-  private_url?: string | null;
-  x_published_url?: string | null;
-  linkedin_published_url?: string | null;
-  threads_published_url?: string | null;
-  substack_published_url?: string | null;
-  bluesky_published_url?: string | null;
-  mastodon_published_url?: string | null;
-}
-
 export interface TypefullyDraftRecord {
   id: number;
   status: string;
@@ -232,7 +215,15 @@ export interface TypefullyDraftRecord {
   substack_published_url?: string | null;
   bluesky_published_url?: string | null;
   mastodon_published_url?: string | null;
-  platforms?: Record<string, { enabled?: boolean; posts?: Array<{ text?: string }> }>;
+  platforms?: Record<string, { enabled?: boolean; posts?: TypefullyPost[]; settings?: Record<string, unknown> }>;
+}
+
+interface TypefullyPost {
+  text?: string;
+  media_ids?: string[];
+  hide_link_preview?: boolean;
+  linkedin_reshare_urn?: string;
+  quote_post_url?: string;
 }
 
 export interface ListDraftsOptions {
@@ -312,7 +303,7 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
     }
   }
 
-  async function draftRequest(method: string, setId: string, id?: string, payload?: object): Promise<DraftResponse | null> {
+  async function draftRequest(method: string, setId: string, id?: string, payload?: object): Promise<TypefullyDraftRecord | null> {
     const url = `https://api.typefully.com/v2/social-sets/${setId}/drafts${id ? `/${encodeURIComponent(id)}` : ''}`;
     try {
       const result = await fetchWithRetry(url, {
@@ -325,7 +316,7 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
         const detail = await typefullyErrorDetail(result);
         throw new PromotionError(502, 'typefully_sync_failed', `Typefully ${method} failed (HTTP ${result.status})${detail ? `: ${detail}` : ''}`);
       }
-      const draft = await result.json() as DraftResponse;
+      const draft = await result.json() as TypefullyDraftRecord;
       if (!Number.isSafeInteger(draft?.id) || draft.id < 1 || (id && String(draft.id) !== id)) {
         throw new Error('Invalid draft ID');
       }
@@ -336,23 +327,82 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
     }
   }
 
+  async function uploadImage(image: PromoImage, setId: string): Promise<NonNullable<PromoTypefully['imageMedia']>> {
+    const source = await loadPromotionImage(image.publicImageId);
+    if (source.sha256 !== image.sha256 || source.data.length !== image.size || source.contentType !== image.contentType) {
+      throw new PromotionError(409, 'promotion_image_changed', 'The stored image differs from the one attached for review');
+    }
+    const mediaPath = `https://api.typefully.com/v2/social-sets/${encodeURIComponent(setId)}/media`;
+    const upload = await requestJson<{ media_id?: string; upload_url?: string }>('POST', `${mediaPath}/upload`, {
+      file_name: image.publicImageId,
+    });
+    const id = upload?.media_id;
+    let url: URL;
+    try { url = new URL(upload?.upload_url || ''); }
+    catch { throw new PromotionError(502, 'typefully_image_upload_failed', 'Typefully did not return a valid image upload URL'); }
+    if (!id || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
+        || url.protocol !== 'https:' || url.username || url.password || url.port
+        || !/(^|\.)s3(?:[.-][a-z0-9.-]+)?\.amazonaws\.com$/.test(url.hostname)) {
+      throw new PromotionError(502, 'typefully_image_upload_failed', 'Typefully did not return valid S3 upload details');
+    }
+    try {
+      // The signed S3 upload accepts raw bytes without Typefully credentials or extra headers.
+      const result = await fetch(url.href, { method: 'PUT', body: new Uint8Array(source.data), redirect: 'error', signal: AbortSignal.timeout(8_000) });
+      if (!result.ok) throw new Error('Image upload was not accepted');
+    } catch {
+      throw new PromotionError(502, 'typefully_image_upload_failed', 'Could not upload the selected image to Typefully');
+    }
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      if (attempt) await sleep(1_000);
+      const media: { media_id?: string; status?: string } = await requestJson('GET', `${mediaPath}/${encodeURIComponent(id)}`);
+      if (media.media_id === id && media.status === 'ready') return { id, sha256: image.sha256 };
+      if (media.status === 'failed') break;
+    }
+    throw new PromotionError(502, 'typefully_image_not_ready', 'Typefully did not finish processing the selected image; retry before scheduling');
+  }
+
+  function hasImage(record: TypefullyDraftRecord, platform: string, imageId: string): boolean {
+    const entry = record.platforms?.[platform];
+    return Boolean(entry?.enabled && entry.posts?.[0]?.media_ids?.includes(imageId));
+  }
+
   /**
    * Every platform of the unit with its own posts (all but `skip`, the ones
    * Typefully already holds with the same words), plus `enabled: false` for
    * the platforms an owner took off this post (`removed`). Platforms neither
    * names are left alone: Typefully updates only the platforms a PATCH names.
    * When nothing changed on any platform, omit `platforms` so Typefully does
-   * not reject an empty `platforms: {}` object with HTTP 422. Posts go in
-   * thread order with the lead post first, text only: link previews and
-   * media attach to the first post of the thread.
+   * not reject an empty `platforms: {}` object with HTTP 422. The selected
+   * image goes on the lead post and other attachments stay on their posts.
    */
-  function copyPayload(unit: PromoUnit, removed: string[] = [], skip: string[] = []) {
+  function copyPayload(unit: PromoUnit, removed: string[] = [], skip: string[] = [], imageId?: string, current?: TypefullyDraftRecord) {
     const posts = Object.fromEntries(Object.entries(unitPosts(unit)).filter(([platform]) => !skip.includes(platform)));
+    for (const [platform, list] of Object.entries(posts)) {
+      if (current?.platforms?.[platform]?.posts?.slice(list.length).some((post) => post.media_ids?.length)) {
+        throw new PromotionError(409, 'typefully_media_conflict', `The edit would remove a post with media on ${platform}; resolve it in Typefully first`);
+      }
+    }
     const platforms = {
       ...Object.fromEntries(removed.map((platform) => [platform, { enabled: false }])),
-      ...Object.fromEntries(Object.entries(posts).map(([platform, list]) => [platform, {
-        enabled: true, posts: list.map((text) => ({ text })),
-      }])),
+      ...Object.fromEntries(Object.entries(posts).map(([platform, list]) => {
+        const previous = current?.platforms?.[platform];
+        return [platform, {
+          enabled: true,
+          ...(previous?.settings ? { settings: previous.settings } : {}),
+          posts: list.map((text, index) => {
+            const post = previous?.posts?.[index];
+            const currentMedia = post?.media_ids || [];
+            const media = imageId && index === 0 ? [...new Set([...currentMedia, imageId])] : currentMedia;
+            return {
+              text,
+              ...(media.length ? { media_ids: media } : {}),
+              ...(post?.hide_link_preview !== undefined ? { hide_link_preview: post.hide_link_preview } : {}),
+              ...(post?.linkedin_reshare_urn ? { linkedin_reshare_urn: post.linkedin_reshare_urn } : {}),
+              ...(post?.quote_post_url ? { quote_post_url: post.quote_post_url } : {}),
+            };
+          }),
+        }];
+      })),
     };
     return {
       payload: {
@@ -361,6 +411,25 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
       },
       copyHashes: platformHashes(posts),
     };
+  }
+
+  async function getDraft(setId: string, id: string): Promise<TypefullyDraftRecord | null> {
+    const url = `https://api.typefully.com/v2/social-sets/${encodeURIComponent(setId)}/drafts/${encodeURIComponent(id)}?exclude_comment_markers=true`;
+    try {
+      const result = await fetchWithRetry(url, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      });
+      if (result.status === 404) return null;
+      if (!result.ok) {
+        const detail = await typefullyErrorDetail(result);
+        throw new PromotionError(502, 'typefully_sync_failed', `Typefully GET failed (HTTP ${result.status})${detail ? `: ${detail}` : ''}`);
+      }
+      return await result.json() as TypefullyDraftRecord;
+    } catch (error) {
+      if (error instanceof PromotionError) throw error;
+      throw new PromotionError(502, 'typefully_sync_failed', 'Typefully GET could not read the draft');
+    }
   }
 
   return {
@@ -395,27 +464,14 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
       }
       return records;
     },
-    async getDraft(setId: string, id: string): Promise<TypefullyDraftRecord | null> {
-      const url = `https://api.typefully.com/v2/social-sets/${encodeURIComponent(setId)}/drafts/${encodeURIComponent(id)}?exclude_comment_markers=true`;
-      try {
-        const result = await fetchWithRetry(url, {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        });
-        if (result.status === 404) return null;
-        if (!result.ok) {
-          const detail = await typefullyErrorDetail(result);
-          throw new PromotionError(502, 'typefully_sync_failed', `Typefully GET failed (HTTP ${result.status})${detail ? `: ${detail}` : ''}`);
-        }
-        return await result.json() as TypefullyDraftRecord;
-      } catch (error) {
-        if (error instanceof PromotionError) throw error;
-        throw new PromotionError(502, 'typefully_sync_failed', 'Typefully GET could not read the draft');
-      }
-    },
+    getDraft,
     async create(unit: PromoUnit, setId: string): Promise<PromoTypefully> {
       // Create inert, then persist its ID before making a scheduling request.
-      const { payload, copyHashes } = copyPayload(unit);
+      if (unit.image && !unit.approval) throw new PromotionError(409, 'not_approved', 'The post and its image must be approved before Typefully delivery');
+      // Check the channel's text rules before any separate media upload.
+      if (unit.image) unitPosts(unit);
+      const imageMedia = unit.image ? await uploadImage(unit.image, setId) : undefined;
+      const { payload, copyHashes } = copyPayload(unit, [], [], imageMedia?.id);
       const draft = await draftRequest('POST', setId, undefined, payload);
       if (draft?.status !== 'draft' || draft.scheduled_date) {
         throw new PromotionError(502, 'typefully_sync_failed', 'Typefully did not confirm an unscheduled draft');
@@ -432,15 +488,48 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
         syncState: 'in_sync',
         syncedAt: new Date().toISOString(),
         copyHashes,
+        ...(imageMedia ? { imageMedia } : {}),
       };
     },
     /** Reschedule, and with `unit` send its copy too (`removed`: platforms to switch off; `skip`: platforms left as they are). */
     async update(link: PromoTypefully, at: string | null, unit?: PromoUnit, removed: string[] = [], skip: string[] = []): Promise<PromoTypefully> {
-      const copy = unit ? copyPayload(unit, removed, skip) : null;
-      const draft = await draftRequest('PATCH', link.socialSetId!, link.draftId!, { ...(copy?.payload || {}), publish_at: at });
+      const setId = link.socialSetId!;
+      const id = link.draftId!;
+      const image = link.imageMedia;
+      if (unit?.image && (!image || image.sha256 !== unit.image.sha256)) {
+        throw new PromotionError(409, 'typefully_image_unlinked', 'The Typefully draft does not match the reviewed DataOps image');
+      }
+      const current = image && (unit || at) ? await getDraft(setId, id) : undefined;
+      if (current === null) throw new PromotionError(409, 'typefully_draft_missing', 'The Typefully draft carrying the image no longer exists');
+      const expected = unit ? unitPlatforms(unit) : Object.entries(current?.platforms || {}).filter(([, entry]) => entry.enabled).map(([platform]) => platform);
+      const copy = unit ? copyPayload(unit, removed, image && current ? skip.filter((platform) => hasImage(current, platform, image.id)) : skip, image?.id, current) : null;
+      let verifiedDraft: TypefullyDraftRecord | null | undefined = current;
+      if (image && copy && (copy.payload.platforms || current?.draft_title !== unit?.title)) {
+        // Verify the exact media in an inert draft before any publish time is sent.
+        const saved = await draftRequest('PATCH', setId, id, { ...copy.payload, publish_at: null });
+        if (saved?.status !== 'draft' || saved.scheduled_date) {
+          throw new PromotionError(502, 'typefully_sync_failed', 'Typefully did not confirm an unscheduled draft');
+        }
+        verifiedDraft = await getDraft(setId, id);
+      }
+      if (image && (at || unit) && (!verifiedDraft || !expected.length || expected.some((platform) => !hasImage(verifiedDraft, platform, image.id)))) {
+        throw new PromotionError(502, 'typefully_image_unconfirmed', 'Typefully did not confirm the selected image on every platform; the post was not scheduled');
+      }
+      const draft = image && copy && !at && verifiedDraft?.status === 'draft' ? verifiedDraft
+        : await draftRequest('PATCH', setId, id, { ...(image ? {} : copy?.payload || {}), publish_at: at });
       if (!draft || (at ? draft.status !== 'scheduled' || Date.parse(draft.scheduled_date || '') !== Date.parse(at)
         : draft.status !== 'draft' || draft.scheduled_date)) {
         throw new PromotionError(502, 'typefully_sync_failed', 'Typefully did not confirm the requested draft schedule');
+      }
+      if (image && at) {
+        const scheduled = draft.platforms ? draft : await getDraft(setId, id).catch(() => null);
+        if (!scheduled || expected.some((platform) => !hasImage(scheduled, platform, image.id))) {
+          const reverted = await draftRequest('PATCH', setId, id, { publish_at: null }).catch(() => null);
+          if (reverted?.status !== 'draft' || reverted.scheduled_date) {
+            throw new PromotionError(502, 'typefully_image_rollback_unconfirmed', `Could not verify the image or unschedule Typefully draft ${id}; check the draft immediately`);
+          }
+          throw new PromotionError(502, 'typefully_image_unconfirmed', 'Could not verify the selected image after scheduling, so the draft was unscheduled');
+        }
       }
       const { scheduledAt: _previous, conflictDetail: _cd, conflictPlatforms: _cp, conflictSchedule: _cs, ...rest } = link;
       // The baseline covers every platform: the ones sent, and the skipped ones as the caller merged them.

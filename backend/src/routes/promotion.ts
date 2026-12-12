@@ -45,6 +45,7 @@ import { randomUUID } from 'node:crypto';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getTask } from '../db/tasks';
 import { FileStorageError, MEDIA_PLAYBACK_URL_SECONDS, createMediaUpload, headMedia, mediaUrl } from '../storage';
+import { loadPromotionImage, promotionImageInput } from '../promotion/image';
 import { headerValue } from '../httpHeaders';
 import { noStoreJson as json, parseJsonEvent as parseBody } from '../http';
 import { resolveInteractiveActor, type VerifiedActor } from '../identity/actor';
@@ -518,6 +519,9 @@ async function saveOutbound(
 ): Promise<PromoUnit> {
   const setId = typefullySet(next.channel);
   const managed = managedTypefully(current);
+  if (next.image && hasExternalDraft(current)) {
+    throw new PromotionError(409, 'typefully_image_unlinked', 'The reviewed image requires a DataOps-managed Typefully draft');
+  }
   if (!setId || hasExternalDraft(current) || (!managed && (!next.body || next.blockedBy))) {
     await putUnit(client, next, undefined, log?.(next));
     return next;
@@ -563,8 +567,9 @@ async function saveOutbound(
     } else {
       link = await remote.create(next, setId);
       await saveLink(link);
+      if (next.image) skip = unitPlatforms(next);
     }
-    if (at || managed) link = await remote.update(link, at, sendCopy && outgoing.body ? outgoing : undefined, removed, skip);
+    if (at || managed || next.image) link = await remote.update(link, at, sendCopy && outgoing.body ? outgoing : undefined, removed, skip);
     const saved: PromoUnit = { ...outgoing, typefully: link, status: at ? 'scheduled' : 'approved' };
     await putUnit(client, saved, lease, log?.(saved));
     return saved;
@@ -1279,6 +1284,29 @@ async function route(
       }
     }
     return json(results.every((result) => result.ok) ? 200 : 207, { results });
+  }
+  const imageMatch = /^\/units\/([^/]+)\/image$/.exec(rest);
+  if (imageMatch && method === 'PUT') {
+    const payload = body();
+    const unit = await requireUnit(client, decodeURIComponent(imageMatch[1]), payload.version);
+    const imageId = promotionImageInput(payload.publicImageId);
+    if (unit.image?.publicImageId === imageId) return json(200, { unit });
+    if (effectiveScheduleMode(unit) !== 'typefully' || !typefullySet(unit.channel)) {
+      throw new PromotionError(409, 'not_typefully_channel', 'This unit does not post through Typefully');
+    }
+    if (unit.approval || !['draft', 'changes-requested'].includes(unit.status) || unit.typefully?.draftId) {
+      throw new PromotionError(409, 'image_review_required', 'Attach the image to a DataOps review draft before approval and Typefully linking');
+    }
+    const { contentType, data, sha256 } = await loadPromotionImage(imageId);
+    const next: PromoUnit = {
+      ...unit,
+      image: { publicImageId: imageId, contentType, size: data.length, sha256, attachedAt: now, attachedBy: actor.id },
+      version: unit.version + 1,
+      updatedAt: now,
+      updatedBy: actor.id,
+    };
+    await putUnit(client, next);
+    return json(200, { unit: next });
   }
   const mediaMatch = /^\/units\/([^/]+)\/(media|media\/upload-url|published)$/.exec(rest);
   if (mediaMatch) return mediaRoute(decodeURIComponent(mediaMatch[1]), mediaMatch[2], method, client, actor, now, body);
