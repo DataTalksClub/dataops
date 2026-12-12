@@ -16,6 +16,8 @@ import { getCalendarHold, listCalendarHolds, putCalendarHold } from "../src/db/c
 import { handlePodcastEpisodeRoutes } from "../src/routes/podcastEpisodes";
 import { executeEpisodeDeletion } from '../src/podcast/episodeDeletion';
 import { getPodcastEpisode } from '../src/db/podcastEpisodes';
+import { createPerson } from '../src/db/people';
+import { setPublicGuestProfileFetchForTests } from '../src/podcast/guestSlugs';
 import { EPISODE_STAGES, statusFromCard } from "../src/podcast/cardStatus";
 import { addDays, isoWeekday, takenRecordingDates } from "../src/podcast/recordingSlots";
 import { berlinToday, setOwnerCalendarProviderClientsForTests as setOwnerCalendarClients } from "../src/calendar/ownerCalendarOverlay";
@@ -586,6 +588,74 @@ describe("podcast episodes", () => {
         setOwnerCalendarProviderClientsForTests({ readSecret: async () => "", fetch: globalThis.fetch });
       }
     }
+  });
+
+  it("uses registered and public profile IDs, then generates missing guest IDs", async () => {
+    await createPerson(client, { name: "Synthetic Registered", slug: "registeredidentity" });
+    setPublicGuestProfileFetchForTests(async (url) => {
+      if (String(url) === "https://datatalks.club/sitemaps/people.xml") {
+        return new Response("<urlset><url><loc>https://datatalks.club/people/synthetic-newguest.html</loc></url></urlset>");
+      }
+      assert.equal(String(url), "https://datatalks.club/wiki/graph/graph.json");
+      return Response.json({ nodes: [
+        { type: "person", title: "Synthetic Registered", url: "/people/syntheticregistered.html" },
+        { type: "person", title: "Synthetic Double-Barrel", url: "/people/syntheticdouble-barrel.html" },
+      ] });
+    });
+    try {
+      const created = await invoke("POST", "/api/podcast-episodes", {
+        ...booked,
+        guests: [
+          { name: "  synthetic   REGISTERED ", slug: "synthetic-registered", email: "guest@example.test" },
+          { name: "Synthetic Double-Barrel", slug: "synthetic-double-barrel" },
+          { name: "Jäne St. Doe" },
+          { name: "Synthetic Newguest" },
+        ],
+      });
+      assert.equal(created.statusCode, 201, created.body);
+      const episode = data(created);
+      assert.deepEqual(episode.guests, [
+        { name: "  synthetic   REGISTERED ", slug: "registeredidentity", email: "guest@example.test" },
+        { name: "Synthetic Double-Barrel", slug: "syntheticdouble-barrel" },
+        { name: "Jäne St. Doe", slug: "janestdoe" },
+        { name: "Synthetic Newguest", slug: "synthetic-newguest" },
+      ]);
+
+      const path = `/api/podcast-episodes/${episode.id}`;
+      const change = { version: episode.version, guests: [
+        { name: "Synthetic Double-Barrel" },
+        { name: "Jane Doe", slug: "jane-doe" },
+      ] };
+      const expected = [
+        { name: "Synthetic Double-Barrel", slug: "syntheticdouble-barrel" },
+        { name: "Jane Doe", slug: "janedoe" },
+      ];
+      const preview = await invoke("PUT", path, { ...change, dryRun: true });
+      assert.equal(preview.statusCode, 200, preview.body);
+      assert.deepEqual(data(preview).guests, expected);
+      assert.deepEqual((await getPodcastEpisode(client, episode.id))?.guests, episode.guests);
+      const updated = await invoke("PUT", path, change);
+      assert.equal(updated.statusCode, 200, updated.body);
+      assert.deepEqual((await getPodcastEpisode(client, episode.id))?.guests, expected);
+    } finally {
+      setPublicGuestProfileFetchForTests();
+    }
+  });
+
+  it("can edit a cancelled episode after its episode number is reused", async () => {
+    const slot = {
+      ...booked, season: 98, episode: 1, releaseDate: "2028-01-07", releaseAssignmentStatus: "provisional",
+    };
+    const cancelled = await invoke("POST", "/api/podcast-episodes", { ...slot, status: "cancelled" });
+    assert.equal(cancelled.statusCode, 201, cancelled.body);
+    const active = await invoke("POST", "/api/podcast-episodes", slot);
+    assert.equal(active.statusCode, 201, active.body);
+
+    const { id, version } = data(cancelled);
+    const updated = await invoke("PUT", `/api/podcast-episodes/${id}`, { version, guests: [{ name: "Cancelled Guest" }] });
+    assert.equal(updated.statusCode, 200, updated.body);
+    assert.equal(data(updated).status, "cancelled");
+    assert.deepEqual(data(updated).guests, [{ name: "Cancelled Guest", slug: "cancelledguest" }]);
   });
 
 });

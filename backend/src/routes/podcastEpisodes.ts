@@ -25,6 +25,7 @@ import { listCalendarHolds } from "../db/calendarHolds";
 import { getEventRecord } from "../events/store";
 import { listTasksByCard } from "../db/tasks";
 import { cardCanAdvance, statusFromCard } from "../podcast/cardStatus";
+import { resolveGuestSlugs } from "../podcast/guestSlugs";
 import {
   derivePublicationReadiness,
   normalizePublication,
@@ -302,6 +303,7 @@ function duplicateOf(
       return `scheduleSourceKey already used by episode ${other.id}`;
     if (
       other.status !== "cancelled" &&
+      candidate.status !== "cancelled" &&
       candidate.season != null &&
       candidate.episode != null &&
       other.season === candidate.season &&
@@ -589,6 +591,7 @@ export async function handlePodcastEpisodeRoutes(
       const link = await checkEpisodeCardLink(client, candidate.cardId, null, episodes);
       if (!link.ok) return json(link.statusCode, { error: link.error });
     }
+    candidate.guests = await resolveGuestSlugs(client, candidate.guests);
     const createOverride = createGate.override ? { releaseOrderOverride: createGate.override } : {};
     const created = await createPodcastEpisode(
       client,
@@ -667,8 +670,15 @@ export async function handlePodcastEpisodeRoutes(
       ? releaseOrderGate(merged, episodes, id, releaseOrderOverride, resolved.actor.id ?? "unknown")
       : { ok: true as const, violations: [] as any[] };
     if (!updateGate.ok) return updateGate.response;
+    if (Object.hasOwn(changes, "guests")) changes.guests = await resolveGuestSlugs(client, merged.guests);
     if (dryRun)
-      return json(200, { dryRun: true, valid: true, violations: updateGate.violations, ...(("override" in updateGate && updateGate.override) ? { releaseOrderOverride: updateGate.override } : {}) });
+      return json(200, {
+        dryRun: true,
+        valid: true,
+        violations: updateGate.violations,
+        ...(Object.hasOwn(changes, "guests") ? { guests: changes.guests } : {}),
+        ...(("override" in updateGate && updateGate.override) ? { releaseOrderOverride: updateGate.override } : {}),
+      });
     const linking = changes.cardId != null && changes.cardId !== existing.cardId;
     if (linking) {
       const link = await checkEpisodeCardLink(client, changes.cardId, id, episodes);
@@ -704,7 +714,7 @@ export async function handlePodcastEpisodeRoutes(
         next.title !== existing.title ||
         next.season !== existing.season ||
         next.episode !== existing.episode ||
-        JSON.stringify(next.guests) !== JSON.stringify(existing.guests))
+        JSON.stringify(next.guests.map((guest) => guest.name)) !== JSON.stringify(existing.guests.map((guest) => guest.name)))
     )
       return json(200, { ...(await presented(client, next)), cardSync: await pushEpisodeToCard(client, next), ...sync });
     return json(200, { ...(await presented(client, next)), ...sync });

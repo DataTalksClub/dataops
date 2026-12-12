@@ -17,7 +17,7 @@ const episode = (fields) => ({
   season: 25,
   episode: 3,
   title: "Synthetic episode",
-  guests: [{ name: "Test Guest", slug: "test-guest" }],
+  guests: [{ name: "Test Guest", slug: "testguest" }],
   status: "booked",
   releaseAssignmentStatus: "unassigned",
   recordingDate: "2026-11-04",
@@ -28,7 +28,7 @@ const episode = (fields) => ({
 
 describe("podcast", () => {
   test("parses guests with optional slugs and codes episodes", () => {
-    assert.deepEqual(parseGuests("Jane Doe:jane-doe, Bob"), [{ name: "Jane Doe", slug: "jane-doe" }, { name: "Bob" }]);
+    assert.deepEqual(parseGuests("Jane Doe:janedoe, Bob"), [{ name: "Jane Doe", slug: "janedoe" }, { name: "Bob" }]);
     assert.equal(episodeCode({ season: 25, episode: 3 }), "S25E3");
     assert.equal(episodeCode({ season: 25 }), "S25");
     assert.equal(episodeCode({}), "");
@@ -123,7 +123,7 @@ describe("podcast", () => {
     });
     const io = captureIo();
     assert.equal(
-      await run(["podcast", "create", "--guests", "Jane Doe:jane-doe", "--season", "26", "--episode", "1", "--release-date", "2026-11-20", "--release-assignment", "provisional", "--recording-date", "2026-12-01", "--spotify", "https://spotify.example/e", "--json"], io),
+      await run(["podcast", "create", "--guests", "Jane Doe:janedoe", "--season", "26", "--episode", "1", "--release-date", "2026-11-20", "--release-assignment", "provisional", "--recording-date", "2026-12-01", "--spotify", "https://spotify.example/e", "--json"], io),
       0,
     );
     assert.deepEqual(calls[0].body, {
@@ -133,7 +133,7 @@ describe("podcast", () => {
       releaseAssignmentStatus: "provisional",
       recordingDate: "2026-12-01",
       status: "booked",
-      guests: [{ name: "Jane Doe", slug: "jane-doe" }],
+      guests: [{ name: "Jane Doe", slug: "janedoe" }],
       links: { spotify: "https://spotify.example/e" },
     });
     assert.equal(await run(["podcast", "create", "--season", "26"], captureIo()), 2);
@@ -146,7 +146,7 @@ describe("podcast", () => {
       "PUT /api/podcast-episodes/ep-1": ({ body }) => episode({ ...body, version: 5 }),
     });
     assert.equal(
-      await run(["podcast", "update", "ep-1", "--status", "recorded", "--season", "none", "--episode", "none", "--release-date", "none", "--release-assignment", "unassigned", "--apple", "https://apple.example/e", "--youtube", "none"], captureIo()),
+      await run(["podcast", "update", "ep-1", "--guests", "Jane Doe:janedoe", "--status", "recorded", "--season", "none", "--episode", "none", "--release-date", "none", "--release-assignment", "unassigned", "--apple", "https://apple.example/e", "--youtube", "none"], captureIo()),
       0,
     );
     assert.deepEqual(calls.at(-1).body, {
@@ -155,6 +155,7 @@ describe("podcast", () => {
       releaseDate: null,
       releaseAssignmentStatus: "unassigned",
       status: "recorded",
+      guests: [{ name: "Jane Doe", slug: "janedoe" }],
       links: { apple: "https://apple.example/e" },
       version: 4,
     });

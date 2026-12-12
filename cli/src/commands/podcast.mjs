@@ -51,6 +51,8 @@ Usage
       [--short T] [--description T] [--intro T] [--topics "a,b"] [--duration PT..]
       [--image-url URL] [--transcript-file F] [--clips-file F] [--resources-file F]
                                   --status defaults to booked; a title or a guest is required
+                                   --guests uses website people IDs (Jane Doe:janedoe).
+                                   Omit the ID to resolve a profile or derive it from the name.
                                    --title is the intended episode topic: set it at invite time
                                    omit --recording-date to auto-pick the next free recording
                                    slot (ordinary free: Mon/Tue only; prefer midday ~12:30
@@ -131,7 +133,8 @@ edited, scheduled and published. --status corrects or cancels an episode.
 Examples
   dataops podcast list --status booked
   dataops podcast invite --guest "Sofiia" --email sofiia@example.com --date 2026-11-04 --topic "LLM evals in production" --form-url "https://ops.example.test/podcast-docs/DOC?code=CODE"
-  dataops podcast create --guests "Jane Doe:jane-doe" --title "Shipping ML" --recording-date 2026-11-04
+  dataops podcast create --guests "Jane Doe:janedoe" --title "Shipping ML" --recording-date 2026-11-04
+  dataops podcast update 6f1c... --guests "Jane Doe:janedoe"
   dataops podcast update 6f1c... --status cancelled
   dataops podcast create-card 6f1c...
   dataops podcast doc create <card-id> --sponsor "Acme AI" --email
@@ -139,7 +142,7 @@ Examples
 
 const NULLABLE = new Set(["season", "episode", "recordingDate", "releaseDate", "websiteSlug", "cardId", "notes", "title", "short", "description", "intro", "topics", "duration", "imageUrl", "transcript", "clips", "resources"]);
 
-/** "Jane Doe:jane-doe, Bob" -> [{ name: "Jane Doe", slug: "jane-doe" }, { name: "Bob" }] */
+/** "Jane Doe:janedoe, Bob" -> [{ name: "Jane Doe", slug: "janedoe" }, { name: "Bob" }] */
 export function parseGuests(value) {
   return String(value)
     .split(",")
