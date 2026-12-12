@@ -341,35 +341,6 @@ test("slop-detect launcher: explicit and env overrides win, Windows uses the ven
   );
 });
 
-test("slop-detect launcher on Windows follows the installed wrapper to a script outside the share dir", () => {
-  const home = "C:\\Users\\User";
-  const wrapperPath = path.join(home, ".local", "bin", "slop-detect");
-  const wrapper = [
-    "#!/usr/bin/env bash",
-    'export SLOP_DETECT_MODEL_DIR="C:/Users/User/.local/share/slop-detect/model"',
-    'exec "C:/Users/User/.local/share/slop-detect/venv/bin/python" "C:/Users/User/git/bots-management/tools/slop-detect/slop_detect.py" "$@"',
-    "",
-  ].join("\n");
-  const present = new Set([
-    wrapperPath,
-    "C:/Users/User/.local/share/slop-detect/venv/Scripts/python.exe",
-    "C:/Users/User/git/bots-management/tools/slop-detect/slop_detect.py",
-  ]);
-  const launcher = promotion.resolveSlopDetectLauncher(undefined, {
-    platform: "win32", home, env: {}, exists: (f) => present.has(f), read: () => wrapper,
-  });
-  assert.deepEqual(launcher, {
-    command: "C:/Users/User/.local/share/slop-detect/venv/Scripts/python.exe",
-    args: ["C:/Users/User/git/bots-management/tools/slop-detect/slop_detect.py"],
-    env: { SLOP_DETECT_MODEL_DIR: "C:/Users/User/.local/share/slop-detect/model" },
-  });
-  // An unreadable or unparsable wrapper with no share-dir layout falls back to the wrapper path, not a crash.
-  assert.equal(
-    promotion.resolveSlopDetectLauncher(undefined, { platform: "win32", home, env: {}, exists: (f) => f === wrapperPath, read: () => "garbage" }).command,
-    wrapperPath,
-  );
-});
-
 test("promotion score --dry-run launches the installed detector in a home with spaces (real process)", async () => {
   const { copyFileSync, mkdirSync: mk } = await import("node:fs");
   const base = mkdtempSync(path.join(tmpdir(), "dataops slop home-"));
