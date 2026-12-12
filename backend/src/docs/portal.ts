@@ -13,7 +13,7 @@
 
 import { Buffer } from 'node:buffer';
 import { lstatSync, readFileSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
@@ -32,6 +32,7 @@ import { isAnonymousSponsorContractAsset, isAnonymousSponsorContractRequest } fr
 import { isAnonymousNewsletterViewRequest } from '../newsletter/webView';
 import { handleDocsRoutes, isDocsRoute } from './contentApi';
 import { DEPLOYED_FRONTEND_FILES } from './frontendAssets';
+import { PDF_VIEWER_ASSETS, isPdfViewerAsset } from './pdfViewerAssets';
 import {
   ContentRootUnavailableError,
   contentRootUnavailableMessage,
@@ -120,6 +121,22 @@ function fileResponse(bytes: Buffer, contentType: string): LambdaResponse {
   };
 }
 
+function servePdfViewerAsset(path: string): LambdaResponse | null {
+  const filename = PDF_VIEWER_ASSETS[path];
+  if (!filename) return null;
+  try {
+    const root = dirname(require.resolve('pdfjs-dist/package.json'));
+    const bytes = readFileSync(resolve(root, 'legacy', 'build', filename));
+    return {
+      statusCode: 200,
+      headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' },
+      body: bytes.toString('utf-8'),
+    };
+  } catch {
+    return null;
+  }
+}
+
 const FORBIDDEN_BROWSER_NAMESPACES = new Set(['assets', 'frontend', 'pages', 'public', 'static', 'ui']);
 
 function resolveFrontendFile(root: string, rel: string): string | null {
@@ -186,6 +203,7 @@ function serveFrontend(event: LambdaEvent, method: string, path: string): Lambda
   if (/^\/(sponsor-docs|podcast-docs|guest-docs|webinar-docs|workshop-docs)\/[^/]+\/?$/.test(path)) return serveIndex('src/sponsor-doc.html');
   if (/^\/newsletter-issues\/[^/]+\/preview\/?$/.test(path)) return serveIndex('src/newsletter-preview.html');
   if (path === '/' || path === '/index.html') return serveIndex();
+  if (isPdfViewerAsset(path)) return servePdfViewerAsset(path);
 
   const firstSegment = path.replace(/^\/+/, '').split('/')[0].toLowerCase();
   if (FORBIDDEN_BROWSER_NAMESPACES.has(firstSegment)) return null;

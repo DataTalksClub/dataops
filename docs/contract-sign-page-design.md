@@ -22,10 +22,13 @@ placeholder text.
 4. **Key terms** card (`dk-card`, `dk-dl`): option, course dates, condition, a
    link to the plain-language summary. Sponsorship agreements show sponsor,
    payer, scope, fee and period instead.
-5. **Document**: the PDF embedded in a scrollable frame when the browser can
-   show PDFs inline, with *Open full screen* and *Download PDF* secondary
-   buttons. Without an inline viewer (most Android browsers) the two buttons
-   are the reading path; there is never only a bare link.
+5. **Document**: the PDF embedded in a scrollable frame, with *Open full
+   screen* / *Open the agreement* and *Download PDF* secondary buttons.
+   Browsers with a built-in PDF viewer get an `iframe`; the others (most
+   phones) get every page rendered in the page with PDF.js, loaded only then
+   from `/esign-viewer/` (the backend's own pdfjs-dist build). If PDF.js
+   cannot load, the two buttons stay the reading path; there is never only a
+   bare link.
 6. **Sign** card, the single primary action: full-name input, consent checkbox
    "I have read the agreement and I agree", one full-width large primary
    *Sign agreement* button (disabled until both are given). *Decline* is a small

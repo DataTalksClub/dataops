@@ -1,5 +1,6 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { LambdaEvent, LambdaResponse } from '../types';
+import { isPdfViewerAsset } from '../docs/pdfViewerAssets';
 import { berlinDate } from '../sponsorFinance/core';
 import { realDate } from '../sponsorCrm/model';
 import { getCrmRecord } from '../db/sponsorCrm';
@@ -722,5 +723,6 @@ export function isAnonymousSponsorContractAsset(method: string, path: string): b
   if (method.toUpperCase() !== 'GET') return false;
   if (/^\x2Fcontracts\x2F[^\x2F]+\x2F?$/.test(path)) return true;
   return path === '/src/contract-sign-page.js' || path === '/src/core/guarded-fetch.js' || path === '/src/core/html.js' || path === '/src/surfaces/operations/contract-sign.js'
-    || path === '/src/styles/contract-sign.css' || path === '/src/dakit/dakit.css' || path.startsWith('/src/dakit/fonts/');
+    || path === '/src/styles/contract-sign.css' || path === '/src/dakit/dakit.css' || path.startsWith('/src/dakit/fonts/')
+    || isPdfViewerAsset(path);
 }

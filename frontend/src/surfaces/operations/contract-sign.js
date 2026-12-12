@@ -27,6 +27,37 @@ const dateTime = (iso) => {
 const listNames = (names) => names.length <= 1 ? (names[0] || '') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
 const mailto = '<a href="mailto:' + CONTACT_EMAIL + '">' + CONTACT_EMAIL + '</a>';
 
+/** pdf.js (Apache-2.0; the backend's pdfjs-dist build, served at /esign-viewer/) renders the agreement
+ * in the page on browsers without a built-in PDF viewer (most phones). It is
+ * loaded only on those browsers, the first time the document block shows. */
+const PDFJS_BASE = '/esign-viewer/';
+function defaultLoadPdfJs() {
+  return import(PDFJS_BASE + 'pdf.mjs').then((pdfjs) => {
+    pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_BASE + 'pdf.worker.mjs';
+    return pdfjs;
+  });
+}
+
+/** Render every page of the PDF at `url` as a canvas into `host`. */
+async function renderPdfPages(pdfjs, url, host, documentRef) {
+  const pdf = await pdfjs.getDocument({ url, isEvalSupported: false }).promise;
+  const ratio = (documentRef.defaultView && documentRef.defaultView.devicePixelRatio) || 1;
+  const width = Math.max(host.clientWidth || 0, 280);
+  for (let number = 1; number <= pdf.numPages; number += 1) {
+    const page = await pdf.getPage(number);
+    const base = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: (width / base.width) * ratio });
+    const canvas = documentRef.createElement('canvas');
+    canvas.className = 'contract-sign__pdf-page';
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Page ' + number + ' of ' + pdf.numPages);
+    host.appendChild(canvas);
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+  }
+}
+
 /** Document type label shown above the title. */
 function documentKind(contract) {
   if (!contract.document) return 'Sponsorship agreement';
@@ -55,7 +86,7 @@ function keyTermRows(contract) {
   ].filter((row) => row[1]);
 }
 
-export function createContractSignPage({ documentRef, request, locationRef, navigatorRef = globalThis.navigator }) {
+export function createContractSignPage({ documentRef, request, locationRef, navigatorRef = globalThis.navigator, loadPdfJs = defaultLoadPdfJs }) {
   const status = documentRef.getElementById('contract-sign-identity');
   const root = documentRef.getElementById('contract-sign-root');
   const live = documentRef.getElementById('dk-live');
@@ -113,21 +144,57 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       + '</section>';
   };
 
+  // Rendered page canvases, kept across re-renders and keyed by PDF URL (the
+  // URL changes from the original to the signed copy once everyone signed).
+  let inlinePages = null;
+
   const documentCard = () => {
     const pages = contract.document && contract.document.pages;
     const embedded = navigatorRef && navigatorRef.pdfViewerEnabled === true;
+    const fallback = '<p class="dk-muted">Open the agreement to read it in your phone\x27s PDF viewer'
+      + (contract.status === 'signed' || contract.status === 'declined' ? '.' : ', then come back here to sign.') + '</p>';
     return '<section class="dk-card contract-sign__card" aria-labelledby="contract-sign-doc-title">'
       + '<h2 id="contract-sign-doc-title" class="contract-sign__card-title">' + (contract.status === 'signed' ? 'The signed agreement' : 'Read the agreement')
       + (pages ? ' <span class="dk-muted contract-sign__meta">' + pages + (pages === 1 ? ' page' : ' pages') + '</span>' : '') + '</h2>'
       + (embedded
         ? '<iframe class="contract-sign__pdf" src="' + escapeHtml(pdfUrl(false)) + '" title="' + escapeHtml(documentTitle(contract)) + ' (PDF)"></iframe>'
-        : '<p class="dk-muted">Open the agreement to read it in your phone\x27s PDF viewer'
-          + (contract.status === 'signed' || contract.status === 'declined' ? '.' : ', then come back here to sign.') + '</p>')
+        : '<div id="contract-sign-pages" class="contract-sign__pdf contract-sign__pdf--pages" tabindex="0" role="region" aria-label="' + escapeHtml(documentTitle(contract)) + '">'
+          + '<p class="dk-muted contract-sign__pdf-loading">Loading the agreement' + ELLIPSIS + '</p></div>'
+          + '<template id="contract-sign-pages-fallback">' + fallback + '</template>')
       + '<div class="contract-sign__doc-actions">'
       + '<a id="contract-sign-document" class="dk-button dk-button--secondary" href="' + escapeHtml(pdfUrl(false)) + '" target="_blank" rel="noopener">'
       + (embedded ? 'Open full screen' : 'Open the agreement') + '</a>'
       + '<a class="dk-button dk-button--secondary" href="' + escapeHtml(pdfUrl(true)) + '" download>Download PDF</a>'
       + '</div></section>';
+  };
+
+  /** Fill the in-page viewer (no built-in PDF viewer) once per PDF URL. */
+  const mountInlinePages = () => {
+    const slot = root.querySelector('#contract-sign-pages');
+    if (!slot) return;
+    const url = pdfUrl(false);
+    if (inlinePages && inlinePages.url === url) {
+      slot.replaceWith(inlinePages.host);
+      return;
+    }
+    const host = slot;
+    const fallbackTemplate = root.querySelector('#contract-sign-pages-fallback');
+    const fallbackHtml = fallbackTemplate ? fallbackTemplate.innerHTML : '';
+    inlinePages = { url, host };
+    Promise.resolve()
+      .then(() => loadPdfJs())
+      .then((pdfjs) => {
+        const loading = host.querySelector('.contract-sign__pdf-loading');
+        if (loading) loading.remove();
+        return renderPdfPages(pdfjs, url, host, documentRef);
+      })
+      .catch(() => {
+        // No in-page rendering: the Open/Download buttons stay the reading path.
+        host.className = 'contract-sign__pdf-fallback';
+        host.removeAttribute('role');
+        host.removeAttribute('tabindex');
+        host.innerHTML = fallbackHtml;
+      });
   };
 
   const nextSteps = () => {
@@ -213,6 +280,7 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
   };
 
   const bind = () => {
+    mountInlinePages();
     const formEl = root.querySelector('#contract-sign-form');
     if (formEl) {
       const nameEl = formEl.querySelector('#contract-sign-name');
