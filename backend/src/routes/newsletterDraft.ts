@@ -75,6 +75,7 @@ import {
   TEST_RECIPIENTS,
   testSendApproved,
 } from '../newsletter/relayTransport';
+import { escalateRelayFailure } from '../newsletter/sendGateAlerts';
 import { recordSponsorProofRecipient } from '../newsletter/sponsorProof';
 import { listSponsorTests, sendSponsorTest, sponsorTestTarget } from '../newsletter/sponsorTest';
 import { mergeEventsBlock, checkEventsBlock, eventsCheckMessage, eventsWindow, loadNewsletterEvents, type EventsCheck } from '../newsletter/eventsList';
@@ -375,25 +376,37 @@ export async function handleNewsletterDraftRoutes(
         return json(200, { issueId: issue.id, draft: view(result.set), payloadHash: result.payload.payloadHash });
       }
       if (rest === '/test-send') {
-        const result = await testSendApproved(client, issue, { emails: body.emails, requestId: body.requestId }, actor);
-        return json(result.status === 'provider_accepted' || result.replayed ? 200 : 502, {
-          issueId: issue.id,
-          testSend: result,
-          draft: view(await requireBlockSet(client, issue.id)),
-        });
+        try {
+          const result = await testSendApproved(client, issue, { emails: body.emails, requestId: body.requestId }, actor);
+          return json(result.status === 'provider_accepted' || result.replayed ? 200 : 502, {
+            issueId: issue.id,
+            testSend: result,
+            draft: view(await requireBlockSet(client, issue.id)),
+          });
+        } catch (error) {
+          // A Relay auth/transport failure is escalated the same day (urgent
+          // Task for Orin, email to Orin Cc Alexey), never parked as HOLD.
+          if (error instanceof RelayError) await escalateRelayFailure(client, { issue, operation: 'test-send', error });
+          throw error;
+        }
       }
       if (rest === '/test-receipt') {
         const result = await recordTestReceipt(client, issue, { version: body.version, payloadHash: body.payloadHash, testRequestId: body.testRequestId }, actor);
         return json(200, { issueId: issue.id, testReceipt: result.receipt, draft: view(result.set) });
       }
       if (rest === '/schedule') {
-        const result = await scheduleApproved(
-          client,
-          issue,
-          { scheduledAt: body.scheduledAt, payloadHash: body.payloadHash, expectedVersion: body.version, requestId: body.requestId },
-          actor,
-        );
-        return json(200, { issueId: issue.id, delivery: result.delivery, adopted: result.adopted, replayed: result.replayed, draft: view(result.set) });
+        try {
+          const result = await scheduleApproved(
+            client,
+            issue,
+            { scheduledAt: body.scheduledAt, payloadHash: body.payloadHash, expectedVersion: body.version, requestId: body.requestId },
+            actor,
+          );
+          return json(200, { issueId: issue.id, delivery: result.delivery, adopted: result.adopted, replayed: result.replayed, draft: view(result.set) });
+        } catch (error) {
+          if (error instanceof RelayError) await escalateRelayFailure(client, { issue, operation: 'schedule', error });
+          throw error;
+        }
       }
       const result = await cancelScheduled(client, issue, actor);
       return json(200, { issueId: issue.id, delivery: result.delivery, draft: view(result.set) });

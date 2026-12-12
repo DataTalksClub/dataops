@@ -14,6 +14,7 @@ import { reconcileAbandonedSponsorPayloads } from '../sponsorCommunications/repo
 import { templateCardProjection } from '../templates/cardTemplateProjection';
 import { recordAutomationRun } from '../automations/runs';
 import { createDueIssueCards, type DueCardRun } from '../newsletter/cardSchedule';
+import { runNewsletterSendGates } from '../newsletter/sendGateAlerts';
 import { expireCalendarHolds, type ExpireCalendarHoldFollowUp } from '../db/calendarHolds';
 import { refreshOutboxBacklogTask } from '../emailQueue/drain';
 
@@ -253,6 +254,22 @@ async function runCron(
       ...(newsletterCards.failures.length ? [plural(newsletterCards.failures.length, 'failure')] : []),
     ].join(', '),
   }, today);
+
+  // Friday check and Monday alarm ride this daily pass (the Sunday 18:00
+  // Berlin gate has its own evening tick); off days record a quiet pass.
+  const sendGateError = await runStep(async () => {
+    const run = await runNewsletterSendGates(client, today);
+    failures += run.failures.length;
+    for (const failure of run.failures) logFailure(`Newsletter send gate: ${failure}`);
+    await recordAutomationRun(client, 'newsletter-send-gates', {
+      ok: run.failures.length === 0,
+      summary: run.summary,
+    }, today);
+  }, (message) => `Newsletter send gates failed for ${todayDate}: ${message}`);
+  if (sendGateError !== null) {
+    failures++;
+    await recordAutomationRun(client, 'newsletter-send-gates', { ok: false, summary: `Failed: ${sendGateError}` }, today);
+  }
 
   for (const template of autoTemplates) {
     const templateError = await runStep(async () => {

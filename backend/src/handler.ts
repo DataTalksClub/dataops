@@ -13,6 +13,7 @@ import { openTypefully } from './promotion/typefully';
 import { runTypefullyReconcile } from './promotion/typefullySyncJob';
 import { reconcileAutoDispatch } from './promotion/autoDispatch';
 import { GUEST_REMINDER_AUTOMATION_ID, guestReminderSummary, runGuestReminders } from './guestReminders/run';
+import { runNewsletterSendGates } from './newsletter/sendGateAlerts';
 import { recordAutomationRun } from './automations/runs';
 import { expireCalendarHolds } from './db/calendarHolds';
 import { writePortableExportArchive } from './export/archive';
@@ -461,6 +462,18 @@ async function handleInvocation(
         statusCode: 200,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dryRun, at: result.at, counts: result.counts }),
+      };
+    }
+    if (detail?.dataopsAction === 'newsletter-send-gates') {
+      const result = await runNewsletterSendGates(client!, new Date());
+      await recordAutomationRun(client!, 'newsletter-send-gates', {
+        ok: result.failures.length === 0,
+        summary: result.summary,
+      });
+      return {
+        statusCode: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dryRun: false, at: new Date().toISOString(), gates: result.gates, summary: result.summary }),
       };
     }
     if (detail?.dataopsAction === 'guest-event-intake-resume') {

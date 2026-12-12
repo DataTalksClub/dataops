@@ -88,6 +88,7 @@ import { json, parseJsonObjectEvent } from '../http';
 import { handleNewsletterDraftRoutes, handleNewsletterImageUpload, isNewsletterOwner } from './newsletterDraft';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
 import { deleteBlockSet, getBlockSet } from '../newsletter/blocksStore';
+import { sendGatesView } from '../newsletter/sendGates';
 import { LOCKED_DELIVERY } from '../newsletter/draftApproval';
 import { TEST_RECIPIENTS } from '../newsletter/relayTransport';
 import { releaseRemovedSponsorBlocks } from '../newsletter/sponsorBlocks';
@@ -1173,12 +1174,38 @@ async function mailchimpMetricsRoute(id: string, body: Body, event: LambdaEvent,
   );
 }
 
+async function sendGatesRoute(event: LambdaEvent, client: DynamoDBDocumentClient) {
+  const query = event.queryStringParameters || {};
+  const day = typeof query.today === 'string' && query.today ? query.today : today();
+  if (!realDate(day)) return json(400, { error: 'Invalid today' });
+  const issues = await listNewsletterIssues(client, addDaysForGates(day, -30), addDaysForGates(day, 14));
+  const sets = new Map();
+  for (const item of issues) {
+    try {
+      sets.set(item.id, await getBlockSet(client, item.id));
+    } catch {
+      sets.set(item.id, null);
+    }
+  }
+  const view = sendGatesView(issues, sets, day);
+  return json(200, view);
+}
+
+const addDaysForGates = (day: string, days: number): string =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
 export async function handleNewsletterIssueRoutes(
   path: string,
   method: string,
   event: LambdaEvent,
   client: DynamoDBDocumentClient,
 ) {
+  // The send-gate status the daily DataOps task check reads: every near-term
+  // issue plus the burning list (same-day or overdue sends) first.
+  if (path === '/api/newsletter-issues/send-gates') {
+    if (method !== 'GET') return json(405, { error: 'Method not allowed' });
+    return sendGatesRoute(event, client);
+  }
   // Read-only authorization preflight: no issue lookup, writes or Relay calls.
   if (path === '/api/newsletter-issues/permissions') {
     if (method !== 'GET') return json(405, { error: 'Method not allowed' });

@@ -308,6 +308,10 @@ export interface Task {
   sponsorRoute?: import('./db/newsletterIssues').SponsorEmailRoute;
   /** The email outbox backlog state this Task was last derived from; see emailQueue/backlogTask.ts. */
   outboxBacklogState?: string;
+  /** Newsletter send-gate derivation marker (`<gate>:<issueId>:<sendDay>`); see newsletter/sendGateAlerts.ts. */
+  newsletterSendGateKey?: string;
+  /** When this Task's gate email went out; a gate emails once per issue and send day. */
+  newsletterSendGateEmailedAt?: string;
   waitingFor?: string;
   followUpAt?: string;
   followUpChannel?: string;
