@@ -30,12 +30,30 @@ function money(value: number, currency: string): string {
 }
 
 function wrap(draw: (row: string) => void, value: string, face: any, size: number, maxWidth: number): void {
+  if (!value) { draw(''); return; }
   let row = '';
-  for (const char of value) {
-    if (face.widthOfTextAtSize(row + char, size) > maxWidth) { draw(row); row = ''; }
-    row += char;
+  for (const token of value.split(/(\s+)/)) {
+    if (!token) continue;
+    if (!row && /^\s+$/.test(token)) continue;
+    if (face.widthOfTextAtSize(row + token, size) <= maxWidth) {
+      row += token;
+      continue;
+    }
+    if (row.trim()) {
+      draw(row.trimEnd());
+      row = '';
+      if (/^\s+$/.test(token)) continue;
+    }
+    if (face.widthOfTextAtSize(token, size) <= maxWidth) {
+      row = token;
+      continue;
+    }
+    for (const char of token) {
+      if (face.widthOfTextAtSize(row + char, size) > maxWidth) { draw(row); row = ''; }
+      row += char;
+    }
   }
-  draw(row);
+  if (row) draw(row.trimEnd());
 }
 
 /** Renders the sponsor contract. Without signedAt dates the signature blocks

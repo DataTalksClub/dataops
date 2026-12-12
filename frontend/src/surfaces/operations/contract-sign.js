@@ -16,15 +16,33 @@ const ELLIPSIS = String.fromCharCode(8230);
 const longDate = (iso) => {
   const ms = Date.parse(iso || '');
   if (Number.isNaN(ms)) return '';
-  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Berlin' }).format(new Date(ms));
+  return new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Europe/Berlin',
+  }).format(new Date(ms));
 };
+
 const dateTime = (iso) => {
   const ms = Date.parse(iso || '');
   if (Number.isNaN(ms)) return '';
-  const options = { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin', timeZoneName: 'short' };
+  const options = {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Europe/Berlin',
+    timeZoneName: 'short',
+  };
   return new Intl.DateTimeFormat('en-GB', options).format(new Date(ms));
 };
-const listNames = (names) => names.length <= 1 ? (names[0] || '') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+
+const listNames = (names) => (names.length <= 1
+  ? (names[0] || '')
+  : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]);
+
 const mailto = '<a href="mailto:' + CONTACT_EMAIL + '">' + CONTACT_EMAIL + '</a>';
 
 /** Document type label shown above the title. */
@@ -35,31 +53,89 @@ function documentKind(contract) {
 
 function documentTitle(contract) {
   if (contract.document) return contract.document.title;
-  return contract.terms && contract.terms.company ? 'Sponsorship agreement with ' + contract.terms.company : 'Sponsorship agreement';
+  return contract.terms && contract.terms.company
+    ? 'Sponsorship agreement with ' + contract.terms.company
+    : 'Sponsorship agreement';
 }
 
 /** Key terms as [label, value] rows; empty when the document carries none. */
 function keyTermRows(contract) {
   if (contract.document) {
     const terms = contract.document.keyTerms || {};
-    return [['Option', terms.option], ['Course dates', terms.courseDates], ['Condition', terms.condition]].filter((row) => row[1]);
+    return [
+      ['Option', terms.option],
+      ['Course dates', terms.courseDates],
+      ['Condition', terms.condition],
+    ].filter((row) => row[1]);
   }
   const terms = contract.terms;
   if (!terms) return [];
+  const payerSuffix = terms.payerCountry ? ' (' + terms.payerCountry + ')' : '';
+  const fee = Number.isFinite(Number(terms.priceEur))
+    ? Number(terms.priceEur).toFixed(2) + ' ' + (terms.currency || 'EUR')
+    : '';
+  const period = terms.startDate && terms.endDate
+    ? longDate(terms.startDate) + ' to ' + longDate(terms.endDate)
+    : '';
   return [
     ['Sponsor', terms.company],
-    ['Legal payer', terms.legalPayer ? terms.legalPayer + (terms.payerCountry ? ' (' + terms.payerCountry + ')' : '') : ''],
+    ['Legal payer', terms.legalPayer ? terms.legalPayer + payerSuffix : ''],
     ['Scope', terms.scope],
-    ['Fee', Number.isFinite(Number(terms.priceEur)) ? Number(terms.priceEur).toFixed(2) + ' ' + (terms.currency || 'EUR') : ''],
-    ['Contract period', terms.startDate && terms.endDate ? longDate(terms.startDate) + ' to ' + longDate(terms.endDate) : ''],
+    ['Fee', fee],
+    ['Contract period', period],
   ].filter((row) => row[1]);
 }
 
-export function createContractSignPage({ documentRef, request, locationRef, navigatorRef = globalThis.navigator }) {
+/** Render server-extracted agreement blocks as semantic HTML. */
+function renderAgreementBlock(block) {
+  if (!block || typeof block !== 'object') return '';
+  if (block.type === 'h3') {
+    return '<h3 class="contract-sign__prose-h3">' + escapeHtml(block.text || '') + '</h3>';
+  }
+  if (block.type === 'h4') {
+    return '<h4 class="contract-sign__prose-h4">' + escapeHtml(block.text || '') + '</h4>';
+  }
+  if (block.type === 'blockquote') {
+    return '<blockquote class="contract-sign__prose-note"><p>' + escapeHtml(block.text || '') + '</p></blockquote>';
+  }
+  if (block.type === 'ul' && Array.isArray(block.items)) {
+    return '<ul class="contract-sign__prose-list">'
+      + block.items.map((item) => '<li>' + escapeHtml(item) + '</li>').join('')
+      + '</ul>';
+  }
+  if (block.type === 'ol' && Array.isArray(block.items)) {
+    return '<ol class="contract-sign__prose-list">'
+      + block.items.map((item) => '<li>' + escapeHtml(item) + '</li>').join('')
+      + '</ol>';
+  }
+  if (block.type === 'dl' && Array.isArray(block.rows)) {
+    return '<dl class="dk-dl contract-sign__prose-dl">'
+      + block.rows.map((row) => '<dt>' + escapeHtml(row[0] || '') + '</dt><dd>' + escapeHtml(row[1] || '') + '</dd>').join('')
+      + '</dl>';
+  }
+  if (block.type === 'table' && Array.isArray(block.headers) && Array.isArray(block.rows)) {
+    const headers = block.headers;
+    return '<div class="contract-sign__table-wrap"><table class="contract-sign__prose-table"><thead><tr>'
+      + headers.map((header) => '<th scope="col">' + escapeHtml(header) + '</th>').join('')
+      + '</tr></thead><tbody>'
+      + block.rows.map((row) => '<tr>' + (Array.isArray(row) ? row : []).map((cell, index) => {
+        const label = headers[index] ? ' data-label="' + escapeHtml(headers[index]) + '"' : '';
+        return '<td' + label + '>' + escapeHtml(cell || '') + '</td>';
+      }).join('') + '</tr>').join('')
+      + '</tbody></table></div>';
+  }
+  if (block.type === 'p' && block.text) {
+    return '<p>' + escapeHtml(block.text) + '</p>';
+  }
+  return '';
+}
+
+export function createContractSignPage({ documentRef, request, locationRef }) {
   const status = documentRef.getElementById('contract-sign-identity');
   const root = documentRef.getElementById('contract-sign-root');
   const live = documentRef.getElementById('dk-live');
   let contract = null;
+  let agreementBlocks = [];
   let viewer = null;
   let pendingRole = null;
   let declining = false;
@@ -75,7 +151,6 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
   const token = () => new URLSearchParams(locationRef.search).get('token') || '';
   const apiBase = () => '/api/sponsor-crm/contracts/' + encodeURIComponent(contractId());
   const pdfUrl = (download) => apiBase() + '/signing?pdf=1' + (download ? '&download=1' : '') + '&token=' + encodeURIComponent(token());
-  const pageUrl = (number) => apiBase() + '/signing?page=' + number + '&token=' + encodeURIComponent(token());
 
   const mySigner = () => (viewer ? (contract.signers || []).find((item) => item.role === viewer.role) : null) || null;
 
@@ -93,11 +168,13 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       if (already.length) parts.push('It is already signed by ' + listNames(already) + '.');
     } else {
       const company = contract.terms && contract.terms.company;
-      parts.push((name ? 'Hi ' + name + ', please' : 'Please') + ' read and sign the sponsorship agreement' + (company ? ' between ' + company + ' and DataTalks.Club' : '') + '.');
+      const between = company ? ' between ' + company + ' and DataTalks.Club' : '';
+      parts.push((name ? 'Hi ' + name + ', please' : 'Please') + ' read and sign the sponsorship agreement' + between + '.');
       const signedNames = (contract.signers || []).filter((item) => item.signedAt && item !== signer).map((item) => item.name);
       if (signedNames.length) parts.push('It is already signed by ' + listNames(signedNames) + '.');
     }
-    const signBy = signer && !signer.signedAt && contract.status !== 'signed' && contract.status !== 'declined' ? longDate(signer.tokenExpiresAt) : '';
+    const openForMe = signer && !signer.signedAt && contract.status !== 'signed' && contract.status !== 'declined';
+    const signBy = openForMe ? longDate(signer.tokenExpiresAt) : '';
     if (signBy) parts.push('Please sign by ' + signBy + '.');
     return '<p class="contract-sign__intro">' + escapeHtml(parts.join(' ')) + '</p>';
   };
@@ -108,78 +185,34 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     if (!rows.length && !summaryUrl) return '';
     return '<section class="dk-card contract-sign__card" aria-labelledby="contract-sign-terms-title">'
       + '<h2 id="contract-sign-terms-title" class="contract-sign__card-title">Key terms</h2>'
-      + (rows.length ? '<dl class="dk-dl contract-sign__terms">'
-        + rows.map((row) => '<dt>' + escapeHtml(row[0]) + '</dt><dd>' + escapeHtml(row[1]) + '</dd>').join('') + '</dl>' : '')
-      + (summaryUrl ? '<p><a href="' + escapeHtml(summaryUrl) + '" target="_blank" rel="noopener noreferrer">Read the plain-language summary</a></p>' : '')
+      + (rows.length
+        ? '<dl class="dk-dl contract-sign__terms">'
+          + rows.map((row) => '<dt>' + escapeHtml(row[0]) + '</dt><dd>' + escapeHtml(row[1]) + '</dd>').join('')
+          + '</dl>'
+        : '')
+      + (summaryUrl
+        ? '<p><a href="' + escapeHtml(summaryUrl) + '" target="_blank" rel="noopener noreferrer">Read the plain-language summary</a></p>'
+        : '')
       + '</section>';
   };
 
-  // Rendered page images, kept across re-renders so that confirming or
-  // cancelling Decline does not load them again. They belong to one copy of
-  // the PDF: once everyone signed, the same URL serves the signed copy.
-  let inlinePages = null;
-
   const documentCard = () => {
-    // The stored count describes the upload; the signed copy adds a page.
-    const pages = contract.signedPdf ? 0 : contract.document && contract.document.pages;
-    const embedded = navigatorRef && navigatorRef.pdfViewerEnabled === true;
-    const fallback = '<p class="dk-muted">Open the agreement to read it in your phone\x27s PDF viewer'
-      + (contract.status === 'signed' || contract.status === 'declined' ? '.' : ', then come back here to sign.') + '</p>';
-    return '<section class="dk-card contract-sign__card" aria-labelledby="contract-sign-doc-title">'
-      + '<h2 id="contract-sign-doc-title" class="contract-sign__card-title">' + (contract.status === 'signed' ? 'The signed agreement' : 'Read the agreement')
-      + (pages ? ' <span class="dk-muted contract-sign__meta">' + pages + (pages === 1 ? ' page' : ' pages') + '</span>' : '') + '</h2>'
-      + (embedded
-        ? '<iframe class="contract-sign__pdf" src="' + escapeHtml(pdfUrl(false)) + '" title="' + escapeHtml(documentTitle(contract)) + ' (PDF)"></iframe>'
-        : '<div id="contract-sign-pages" class="contract-sign__pdf contract-sign__pdf--pages" tabindex="0" role="region" aria-label="' + escapeHtml(documentTitle(contract)) + '">'
-          + '<p class="dk-muted contract-sign__pdf-loading">Loading the agreement' + ELLIPSIS + '</p></div>'
-          + '<template id="contract-sign-pages-fallback">' + fallback + '</template>')
-      + '<div class="contract-sign__doc-actions">'
-      + '<a id="contract-sign-document" class="dk-button dk-button--secondary" href="' + escapeHtml(pdfUrl(false)) + '" target="_blank" rel="noopener">'
-      + (embedded ? 'Open full screen' : 'Open the agreement') + '</a>'
-      + '<a class="dk-button dk-button--secondary" href="' + escapeHtml(pdfUrl(true)) + '" download>Download PDF</a>'
-      + '</div></section>';
-  };
-
-  /** Fill the in-page viewer (no built-in PDF viewer) once per shown copy:
-   * the backend renders each page as an image; pages load one after another
-   * until the first missing page, however long the document is. */
-  const mountInlinePages = () => {
-    const slot = root.querySelector('#contract-sign-pages');
-    if (!slot) return;
-    const url = pdfUrl(false);
-    const copy = contract.signedPdf ? 'signed' : 'original';
-    if (inlinePages && inlinePages.url === url && inlinePages.copy === copy) {
-      slot.replaceWith(inlinePages.host);
-      return;
-    }
-    const host = slot;
-    const fallbackTemplate = root.querySelector('#contract-sign-pages-fallback');
-    const fallbackHtml = fallbackTemplate ? fallbackTemplate.innerHTML : '';
-    const label = documentTitle(contract);
-    inlinePages = { url, copy, host };
-    const addPage = (number) => {
-      const image = documentRef.createElement('img');
-      image.className = 'contract-sign__pdf-page';
-      image.alt = label + ', page ' + number;
-      image.decoding = 'async';
-      image.addEventListener('load', () => {
-        const loading = host.querySelector('.contract-sign__pdf-loading');
-        if (loading) loading.remove();
-        addPage(number + 1);
-      });
-      image.addEventListener('error', () => {
-        image.remove();
-        if (number > 1) return;
-        // No page images: the Open/Download buttons stay the reading path.
-        host.className = 'contract-sign__pdf-fallback';
-        host.removeAttribute('role');
-        host.removeAttribute('tabindex');
-        host.innerHTML = fallbackHtml;
-      });
-      image.src = pageUrl(number);
-      host.appendChild(image);
-    };
-    addPage(1);
+    const rendered = agreementBlocks.map(renderAgreementBlock).filter(Boolean).join('');
+    const done = contract.status === 'signed' || contract.status === 'declined';
+    const body = rendered
+      ? '<div id="contract-sign-text" class="contract-sign__prose">' + rendered + '</div>'
+      : '<p class="dk-muted">This PDF has no selectable text to display inline. Download the PDF to read the full agreement'
+        + (done ? '.' : ' before signing.') + '</p>';
+    const heading = contract.status === 'signed' ? 'The signed agreement' : 'Read the agreement';
+    const downloadLabel = contract.status === 'signed' ? 'Download signed PDF' : 'Download PDF';
+    return '<section class="dk-card contract-sign__card contract-sign__document" aria-labelledby="contract-sign-doc-title">'
+      + '<div class="contract-sign__doc-head">'
+      + '<h2 id="contract-sign-doc-title" class="contract-sign__card-title">' + heading + '</h2>'
+      + '<a id="contract-sign-download" class="dk-button dk-button--secondary dk-button--sm" href="' + escapeHtml(pdfUrl(true)) + '" download>'
+      + downloadLabel + '</a>'
+      + '</div>'
+      + body
+      + '</section>';
   };
 
   const nextSteps = () => {
@@ -191,10 +224,11 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     return '<p class="contract-sign__next"><strong>What happens next:</strong> ' + escapeHtml(base + (extra ? ' ' + extra : '')) + '</p>';
   };
 
-  /** What the page knows about the signed copy email; never claims a send
-   * that did not happen. */
+  /** What the page knows about the signed copy email; never claims a send that did not happen. */
   const signedCopyLine = (signer) => {
-    if (signer.signedCopyEmailState === 'sent') return 'Everyone has signed. We emailed you the signed copy; you can also download it here.';
+    if (signer.signedCopyEmailState === 'sent') {
+      return 'Everyone has signed. We emailed you the signed copy; you can also download it here.';
+    }
     if (signer.signedCopyEmailState === 'not_sent') {
       return 'Everyone has signed. We could not email you the signed copy yet and will try again.'
         + ' Please download it here; if you need it by email, write to ' + mailto + '.';
@@ -213,11 +247,15 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       return '<div class="dk-callout dk-callout--success" role="status"><div class="dk-callout__body">'
         + '<p class="dk-callout__title">You signed this agreement on ' + escapeHtml(longDate(signer.signedAt)) + '.</p>'
         + '<p>' + (done ? signedCopyLine(signer) : 'We are waiting for the other party. Once everyone has signed, we email you the signed copy.') + '</p>'
-        + (done ? '<p><a class="dk-button dk-button--primary" href="' + escapeHtml(pdfUrl(true)) + '" download>Download the signed copy</a></p>' : '')
+        + (done
+          ? '<p class="contract-sign__callout-action"><a class="dk-button dk-button--primary" href="'
+            + escapeHtml(pdfUrl(true)) + '" download>Download the signed copy</a></p>'
+          : '')
         + '</div></div>';
     }
     if (contract.status === 'signed') {
-      return '<div class="dk-callout dk-callout--success" role="status"><div class="dk-callout__body"><p class="dk-callout__title">This agreement is fully signed.</p></div></div>';
+      return '<div class="dk-callout dk-callout--success" role="status"><div class="dk-callout__body">'
+        + '<p class="dk-callout__title">This agreement is fully signed.</p></div></div>';
     }
     if (!viewer || pendingRole !== viewer.role) {
       const first = pendingRole === 'counter' ? 'DataTalks.Club signs' : pendingRole === 'sponsor' ? 'The sponsor signs' : 'The other party signs';
@@ -229,30 +267,41 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       + '<h2 id="contract-sign-sign-title" class="contract-sign__card-title">Sign</h2>'
       + '<form id="contract-sign-form" class="contract-sign__form" novalidate>'
       + '<div><label class="dk-label" for="contract-sign-name">Your full name</label>'
-      + '<input id="contract-sign-name" class="dk-input" name="typedName" autocomplete="name" required maxlength="200" value="' + escapeHtml(form.typedName) + '"></div>'
-      + '<label class="dk-check contract-sign__consent"><input id="contract-sign-consent" type="checkbox" name="consent"' + (form.consent ? ' checked' : '') + '>'
-      + ' <span>I have read the agreement and I agree</span></label>'
+      + '<input id="contract-sign-name" class="dk-input" name="typedName" autocomplete="name" required maxlength="200" value="'
+      + escapeHtml(form.typedName) + '"></div>'
+      + '<label class="dk-check contract-sign__consent"><input id="contract-sign-consent" type="checkbox" name="consent"'
+      + (form.consent ? ' checked' : '') + '> <span>I have read the agreement and I agree</span></label>'
       + (actionError ? '<p class="dk-field-error" role="alert">' + escapeHtml(actionError) + '</p>' : '')
       + '<button type="submit" id="contract-sign-accept" class="dk-button dk-button--primary dk-button--lg contract-sign__primary"'
       + (ready ? '' : ' disabled') + '>Sign agreement</button>'
       + '</form>'
       + (declining
-        ? '<div class="contract-sign__decline-confirm" role="group" aria-label="Confirm decline"><p>Decline this agreement? DataTalks.Club will see that you declined.</p>'
-          + '<div class="contract-sign__doc-actions"><button type="button" id="contract-sign-decline-confirm" class="dk-button dk-button--danger">Yes, decline</button>'
-          + '<button type="button" id="contract-sign-decline-cancel" class="dk-button dk-button--secondary">Keep the agreement</button></div></div>'
+        ? '<div class="contract-sign__decline-confirm" role="group" aria-label="Confirm decline">'
+          + '<p>Decline this agreement? DataTalks.Club will see that you declined.</p>'
+          + '<div class="contract-sign__doc-actions">'
+          + '<button type="button" id="contract-sign-decline-confirm" class="dk-button dk-button--danger">Yes, decline</button>'
+          + '<button type="button" id="contract-sign-decline-cancel" class="dk-button dk-button--secondary">Keep the agreement</button>'
+          + '</div></div>'
         : '<p class="contract-sign__decline"><button type="button" id="contract-sign-decline" class="contract-sign__link-button">Decline</button></p>')
       + '</section>';
   };
 
   const smallPrint = () => {
     const signer = mySigner();
-    const sha = contract.status === 'signed' && contract.signedPdf ? contract.signedPdf.sha256 : contract.document && contract.document.sha256;
-    const expires = signer && signer.tokenExpiresAt && !signer.signedAt && contract.status !== 'signed' && contract.status !== 'declined' ? dateTime(signer.tokenExpiresAt) : '';
+    const sha = contract.status === 'signed' && contract.signedPdf
+      ? contract.signedPdf.sha256
+      : contract.document && contract.document.sha256;
+    const activeLink = signer && signer.tokenExpiresAt && !signer.signedAt
+      && contract.status !== 'signed' && contract.status !== 'declined';
+    const expires = activeLink ? dateTime(signer.tokenExpiresAt) : '';
     return '<footer class="contract-sign__fineprint">'
       + '<p>Signing happens electronically under EU regulation 910/2014 (eIDAS) as a Simple Electronic Signature.'
-      + ' Your signature is recorded with your typed name, a timestamp, IP address and browser, and listed on the audit page of the signed document.</p>'
-      + (sha ? '<p>' + (contract.status === 'signed' ? 'Signed document' : 'Document') + ' SHA-256: <span class="dk-mono contract-sign__hash">'
-        + escapeHtml(sha) + '</span></p>' : '')
+      + ' Your signature is recorded with your typed name, a timestamp, IP address and browser,'
+      + ' and listed on the audit page of the signed document.</p>'
+      + (sha
+        ? '<p>' + (contract.status === 'signed' ? 'Signed document' : 'Document')
+          + ' SHA-256: <span class="dk-mono contract-sign__hash">' + escapeHtml(sha) + '</span></p>'
+        : '')
       + (expires ? '<p>This link is personal and valid until ' + escapeHtml(expires) + '.</p>' : '')
       + '</footer>';
   };
@@ -262,20 +311,23 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     const title = documentTitle(contract);
     documentRef.title = title + ' · DataTalks.Club';
     const signer = mySigner();
-    const open = !(signer && (signer.signedAt || signer.declinedAt)) && contract.status !== 'signed' && contract.status !== 'declined' && viewer && pendingRole === viewer.role;
+    const open = !(signer && (signer.signedAt || signer.declinedAt))
+      && contract.status !== 'signed'
+      && contract.status !== 'declined'
+      && Boolean(viewer && pendingRole === viewer.role);
+    const signSection = signCard();
     root.innerHTML = '<header class="contract-sign__head"><p class="contract-sign__kicker">' + escapeHtml(documentKind(contract)) + '</p>'
       + '<h1 class="contract-sign__title">' + escapeHtml(title) + '</h1>' + intro() + '</header>'
+      + (open ? '' : signSection)
       + termsCard()
       + documentCard()
-      + signCard()
-      + (open ? nextSteps() : '')
+      + (open ? signSection + nextSteps() : '')
       + '<p class="contract-sign__contact">Questions? Email ' + mailto + '.</p>'
       + smallPrint();
     bind();
   };
 
   const bind = () => {
-    mountInlinePages();
     const formEl = root.querySelector('#contract-sign-form');
     if (formEl) {
       const nameEl = formEl.querySelector('#contract-sign-name');
@@ -294,9 +346,21 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       });
     }
     const decline = root.querySelector('#contract-sign-decline');
-    if (decline) decline.addEventListener('click', () => { declining = true; render(); root.querySelector('#contract-sign-decline-confirm').focus(); });
+    if (decline) {
+      decline.addEventListener('click', () => {
+        declining = true;
+        render();
+        root.querySelector('#contract-sign-decline-confirm').focus();
+      });
+    }
     const cancel = root.querySelector('#contract-sign-decline-cancel');
-    if (cancel) cancel.addEventListener('click', () => { declining = false; render(); root.querySelector('#contract-sign-decline').focus(); });
+    if (cancel) {
+      cancel.addEventListener('click', () => {
+        declining = false;
+        render();
+        root.querySelector('#contract-sign-decline').focus();
+      });
+    }
     const confirm = root.querySelector('#contract-sign-decline-confirm');
     if (confirm) confirm.addEventListener('click', () => { act('decline', confirm); });
   };
@@ -307,11 +371,16 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     button.setAttribute('aria-busy', 'true');
     announce(action === 'sign' ? 'Signing' + ELLIPSIS : 'Declining' + ELLIPSIS);
     try {
-      const payload = action === 'sign' ? { token: token(), typedName: form.typedName.trim(), consent: true } : { token: token() };
+      const payload = action === 'sign'
+        ? { token: token(), typedName: form.typedName.trim(), consent: true }
+        : { token: token() };
       await request(apiBase() + '/' + action, { method: 'POST', body: JSON.stringify(payload) });
       declining = false;
       announce(action === 'sign' ? 'Signed. Thank you.' : 'You declined this agreement.');
       await load();
+      if (typeof globalThis.scrollTo === 'function') {
+        try { globalThis.scrollTo({ top: 0, behavior: 'instant' }); } catch {}
+      }
     } catch (error) {
       actionError = error.message || 'Something went wrong. Try again.';
       announce(actionError);
@@ -323,6 +392,7 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     try {
       const result = await request(apiBase() + '/signing?token=' + encodeURIComponent(token()));
       contract = result.contract;
+      agreementBlocks = Array.isArray(result.agreementBlocks) ? result.agreementBlocks : [];
       viewer = result.viewer || null;
       pendingRole = result.pendingRole || null;
       setStatus('');

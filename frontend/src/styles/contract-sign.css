@@ -20,6 +20,8 @@
 
 .contract-sign > * { min-width: 0; }
 .contract-sign p { margin: 0; }
+.contract-sign .dk-callout__body { gap: var(--dk-space-2); }
+.contract-sign__callout-action { padding-top: var(--dk-space-1); }
 
 .contract-sign__head { display: grid; gap: var(--dk-space-2); }
 .contract-sign__kicker {
@@ -47,38 +49,87 @@
   font-size: var(--dk-text-lg);
   font-weight: var(--dk-weight-bold);
 }
-.contract-sign__meta { font-size: var(--dk-text-sm); font-weight: var(--dk-weight-regular); }
 
 .contract-sign__terms dd { font-size: var(--dk-text-body); }
 
-.contract-sign__pdf {
-  display: block;
-  width: 100%;
-  height: min(70vh, 720px);
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted);
+.contract-sign__doc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dk-space-2);
+  padding-bottom: var(--dk-space-3);
+  border-bottom: 1px solid var(--dk-border-default);
 }
 
-/* In-page viewer (server-rendered page images) for browsers without a built-in PDF viewer. */
-.contract-sign__pdf--pages {
+.contract-sign__prose {
   display: grid;
-  align-content: start;
   gap: var(--dk-space-3);
-  padding: var(--dk-space-2);
-  overflow-x: hidden;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+  min-width: 0;
+  color: var(--dk-text-primary);
+  font-size: var(--dk-text-body);
+  line-height: 1.6;
 }
-.contract-sign__pdf--pages:focus-visible { outline: 3px solid var(--dk-focus-ring); outline-offset: 2px; }
-.contract-sign__pdf-page {
-  display: block;
-  width: 100%;
-  height: auto;
+
+.contract-sign__prose-h3 {
+  margin: 0;
+  padding-top: var(--dk-space-2);
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-lg);
+  font-weight: var(--dk-weight-bold);
+  line-height: var(--dk-leading-tight);
+}
+
+.contract-sign__prose-h4 {
+  margin: 0;
+  padding-top: var(--dk-space-1);
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-bold);
+  line-height: var(--dk-leading-tight);
+}
+
+.contract-sign__prose-h3:first-child,
+.contract-sign__prose-h4:first-child {
+  padding-top: 0;
+}
+
+.contract-sign__prose-list {
+  display: grid;
+  gap: var(--dk-space-2);
+  margin: 0;
+  padding-left: var(--dk-space-5);
+}
+
+.contract-sign__prose-note {
+  margin: 0;
+  padding: var(--dk-space-3);
   border: 1px solid var(--dk-border-default);
-  background: var(--dk-bg-surface);
+  border-radius: var(--dk-radius-md);
+  background-color: var(--dk-bg-muted);
+  color: var(--dk-text-muted);
 }
-.contract-sign__pdf-loading { margin: 0; padding: var(--dk-space-3); }
+
+.contract-sign__prose-dl dd { font-size: var(--dk-text-body); }
+
+.contract-sign__table-wrap { min-width: 0; }
+.contract-sign__prose-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--dk-text-body);
+}
+.contract-sign__prose-table th,
+.contract-sign__prose-table td {
+  padding: var(--dk-space-2) var(--dk-space-3);
+  border: 1px solid var(--dk-border-default);
+  text-align: left;
+  vertical-align: top;
+}
+.contract-sign__prose-table th {
+  background-color: var(--dk-bg-muted);
+  color: var(--dk-text-heading);
+  font-weight: var(--dk-weight-bold);
+}
 
 .contract-sign__doc-actions { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); }
 
@@ -117,7 +168,32 @@
 }
 .contract-sign__hash { word-break: break-all; }
 
-@media (max-width: 480px) {
-  .contract-sign__doc-actions > .dk-button { flex: 1 1 0; }
-  .contract-sign__pdf { height: 60vh; }
+@media (max-width: 520px) {
+  .contract-sign__prose-table,
+  .contract-sign__prose-table tbody,
+  .contract-sign__prose-table tr,
+  .contract-sign__prose-table td {
+    display: block;
+    width: 100%;
+  }
+  .contract-sign__prose-table thead { display: none; }
+  .contract-sign__prose-table tbody {
+    display: grid;
+    gap: var(--dk-space-3);
+  }
+  .contract-sign__prose-table tr {
+    border: 1px solid var(--dk-border-default);
+    border-radius: var(--dk-radius-md);
+    overflow: hidden;
+  }
+  .contract-sign__prose-table td {
+    border: 0;
+    border-top: 1px solid var(--dk-border-default);
+  }
+  .contract-sign__prose-table td:first-child { border-top: 0; }
+  .contract-sign__prose-table td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: var(--dk-text-heading);
+    font-weight: var(--dk-weight-bold);
+  }
 }

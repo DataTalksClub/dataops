@@ -1,6 +1,6 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { LambdaEvent, LambdaResponse } from '../types';
-import { renderPdfPagePng } from '../documents/pdfPageImage';
+import { extractPdfAgreementBlocks, type AgreementBlock } from '../documents/pdfAgreementBlocks';
 import { berlinDate } from '../sponsorFinance/core';
 import { realDate } from '../sponsorCrm/model';
 import { getCrmRecord } from '../db/sponsorCrm';
@@ -97,12 +97,14 @@ async function respondPdf(client: DynamoDBDocumentClient, contract: Record<strin
   return { statusCode: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': disposition + '; filename="contract-' + contract.id + '-' + which + '.pdf"', 'Cache-Control': 'no-store' }, body: Buffer.from(bytes).toString('base64'), isBase64Encoded: true };
 }
 
-async function respondPdfPage(contract: Record<string, any>, which: 'signed' | 'draft', pageNumber: number): Promise<LambdaResponse> {
-  const target = which === 'signed' ? contract.signedPdf : (contract.document?.source || contract.draftPdf);
-  if (!target) return json(404, { error: 'No ' + which + ' PDF for this contract', code: 'contract_pdf_missing' });
-  const rendered = await renderPdfPagePng(await readFile(target), pageNumber);
-  if (!rendered) return json(404, { error: 'No such page', code: 'contract_page_missing' });
-  return { statusCode: 200, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store', 'X-Page-Count': String(rendered.pages) }, body: rendered.png.toString('base64'), isBase64Encoded: true };
+async function readAgreementBlocks(contract: Record<string, any>): Promise<AgreementBlock[]> {
+  const target = contract.document?.source || contract.signedPdf || contract.draftPdf;
+  if (!target) return [];
+  try {
+    return await extractPdfAgreementBlocks(await readFile(target));
+  } catch {
+    return [];
+  }
 }
 
 const KEY_TERM_FIELDS = ['option', 'courseDates', 'condition', 'nextSteps'] as const;
@@ -543,17 +545,9 @@ async function handleSigningRequest(
         { actorId: 'signer:' + signer.role, action: 'viewed', role: signer.role, recipient: signer.emailSentTo || signer.email, ip, userAgent },
       );
     }
-    const pageParam = event.queryStringParameters?.page;
-    if (pageParam !== undefined) {
-      // One page as an image for browsers without a built-in PDF viewer.
-      const pageNumber = /^[1-9][0-9]{0,3}$/.test(String(pageParam)) ? Number(pageParam) : 0;
-      if (!pageNumber) return json(400, { error: 'page must be a page number', code: 'contract_page_invalid' });
-      try { return await respondPdfPage(current, current.signedPdf ? 'signed' : 'draft', pageNumber); }
-      catch { return json(503, { error: 'The document is unavailable', code: 'contract_pdf_unavailable' }); }
-    }
     if (query_pdf(event)) {
-      // Inline so the page can embed it; download=1 saves it. Once complete the
-      // signer gets the signed copy with its certificate page.
+      // Secondary PDF action: download=1 saves it; without download=1 serves inline.
+      // Once complete the signer gets the signed copy with its certificate page.
       const disposition = event.queryStringParameters?.download === '1' ? 'attachment' : 'inline';
       try { return await respondPdf(client, current, current.signedPdf ? 'signed' : 'draft', disposition); }
       catch { return json(503, { error: 'The document is unavailable', code: 'contract_pdf_unavailable' }); }
@@ -566,8 +560,14 @@ async function handleSigningRequest(
         current = await emailSignedCopy(client, current, Buffer.from(await readFile(current.signedPdf)), current.signedPdf.sha256, now, signer.role);
       } catch { /* the page still offers the download */ }
     }
+    const agreementBlocks = await readAgreementBlocks(current);
     const pending = pendingSigner(current);
-    return json(200, { contract: publicContract(current), viewer: { role: signer.role, name: signer.name, email: signer.email }, pendingRole: pending ? pending.role : null });
+    return json(200, {
+      contract: publicContract(current),
+      agreementBlocks,
+      viewer: { role: signer.role, name: signer.name, email: signer.email },
+      pendingRole: pending ? pending.role : null,
+    });
   }
   if (m !== 'POST') return json(405, { error: 'Method not allowed' });
   if (contract.status === 'signed') return json(409, { error: 'Contract is already signed', code: 'contract_already_signed' });

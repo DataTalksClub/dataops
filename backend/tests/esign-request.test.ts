@@ -1,6 +1,6 @@
 import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { handler } from '../src/handler';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
@@ -22,7 +22,14 @@ const data = (response: any) => JSON.parse(response.body);
 
 async function samplePdf(): Promise<Buffer> {
   const pdf = await PDFDocument.create();
-  pdf.addPage().drawText('Honorarvertrag - signed by Alexey');
+  const regular = pdf.embedStandardFont(StandardFonts.Helvetica);
+  const bold = pdf.embedStandardFont(StandardFonts.HelveticaBold);
+  const page = pdf.addPage([595.28, 841.89]);
+  page.drawText('Test Honorarvertrag', { x: 50, y: 780, font: bold, size: 14 });
+  page.drawText('1. Scope of Services', { x: 50, y: 750, font: bold, size: 11.5 });
+  page.drawText('Honorarvertrag - pre-signed on behalf of DataTalks.Club.', { x: 50, y: 728, font: regular, size: 10 });
+  page.drawText('- Prepare and deliver two workshop sessions;', { x: 50, y: 708, font: regular, size: 10 });
+  page.drawText('- Provide written exercise solutions for participants.', { x: 50, y: 692, font: regular, size: 10 });
   return Buffer.from(await pdf.save());
 }
 
@@ -91,23 +98,23 @@ describe('esign request', () => {
     try {
       const view = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?token=' + token);
       assert.equal(view.statusCode, 200, view.body);
-      assert.equal(data(view).contract.status, 'viewed');
-      assert.equal(data(view).contract.document.title, 'Test Honorarvertrag');
+      const viewed = data(view);
+      assert.equal(viewed.contract.status, 'viewed');
+      assert.equal(viewed.contract.document.title, 'Test Honorarvertrag');
+      assert.ok(Array.isArray(viewed.agreementBlocks) && viewed.agreementBlocks.length >= 4, 'extracts semantic HTML blocks from the PDF');
+      assert.deepEqual(viewed.agreementBlocks[0], { type: 'h3', text: 'Test Honorarvertrag' });
+      assert.deepEqual(viewed.agreementBlocks[1], { type: 'h4', text: '1. Scope of Services' });
+      assert.ok(viewed.agreementBlocks.some((block: any) => block.type === 'p' && block.text.includes('Honorarvertrag - pre-signed')));
+      assert.ok(viewed.agreementBlocks.some((block: any) => block.type === 'ul' && block.items.length === 2));
       const original = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?pdf=1&token=' + token);
       assert.equal(original.statusCode, 200);
       assert.equal(sha256Hex(Buffer.from(original.body, 'base64')), sha256Hex(pdf));
-      // Phones without a PDF viewer read the agreement as server-rendered page images.
-      const page = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?page=1&token=' + token);
-      assert.equal(page.statusCode, 200, page.body);
-      assert.equal(page.headers['Content-Type'], 'image/png');
-      assert.equal(page.headers['X-Page-Count'], '1');
-      assert.equal(Buffer.from(page.body, 'base64').subarray(1, 4).toString(), 'PNG');
-      assert.equal((await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?page=2&token=' + token)).statusCode, 404);
-      assert.equal((await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?page=0&token=' + token)).statusCode, 400);
-      assert.equal((await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?page=1&token=wrong')).statusCode, 403);
       const signed = await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/sign', { token, typedName: 'Test Signer', consent: true });
       assert.equal(signed.statusCode, 200, signed.body);
       assert.equal(data(signed).contract.status, 'signed');
+      // After signing, the page still renders the agreement text cleanly without leaking raw audit-page IP/User-Agent lines.
+      const afterSignView = data(await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?token=' + token));
+      assert.deepEqual(afterSignView.agreementBlocks, viewed.agreementBlocks);
     } finally {
       process.env.SKIP_AUTH = 'true';
     }
@@ -277,9 +284,9 @@ describe('esign request', () => {
     assert.equal(sha256Hex(Buffer.from(signedResponse.body, 'base64')), evidence.sha256);
   });
 
-  it('renders every page of a long PDF and retries the signed copy email until it is sent, keeping the outcome on the signer', async () => {
+  it('extracts text across every page of a long PDF and retries the signed copy email until it is sent, keeping the outcome on the signer', async () => {
     const long = await PDFDocument.create();
-    for (let index = 1; index <= 65; index += 1) long.addPage().drawText('Page ' + index);
+    for (let index = 1; index <= 65; index += 1) long.addPage().drawText('Clause ' + index + ' of the long agreement.');
     const pdf = Buffer.from(await long.save());
     const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
       filename: 'long-agreement.pdf', pdfBase64: pdf.toString('base64'), title: 'Long Agreement', signer: { email: TEST_SIGNER, name: 'Test Signer' }, send: true,
@@ -289,10 +296,10 @@ describe('esign request', () => {
     process.env.SKIP_AUTH = 'false';
     const realNow = Date.now;
     try {
-      const last = await invoke('GET', base + '&page=65');
-      assert.equal(last.statusCode, 200, last.body);
-      assert.equal(last.headers['X-Page-Count'], '65');
-      assert.equal((await invoke('GET', base + '&page=66')).statusCode, 404);
+      const initialView = data(await invoke('GET', base));
+      const fullText = (initialView.agreementBlocks || []).map((block: any) => block.text || '').join(' ');
+      assert.match(fullText, /Clause 1 of the long agreement\./);
+      assert.match(fullText, /Clause 65 of the long agreement\./);
 
       // Gmail is down for every attempt of the completion send.
       gmailFailures = 3;
@@ -302,10 +309,10 @@ describe('esign request', () => {
       assert.equal(gmailFailures, 0, 'three attempts');
       assert.equal(sentMail.length, mailBefore);
       assert.equal(data(signed).contract.signers[0].signedCopyEmailState, 'not_sent');
-      // The signed copy (upload plus certificate page) renders past the old 60-page limit.
-      const certificate = await invoke('GET', base + '&page=66');
-      assert.equal(certificate.statusCode, 200, certificate.body);
-      assert.equal(certificate.headers['X-Page-Count'], '66');
+      // The signed PDF download includes all 65 pages plus the certificate page.
+      const signedDownload = await invoke('GET', base + '&pdf=1&download=1');
+      assert.equal(signedDownload.statusCode, 200);
+      assert.equal((await PDFDocument.load(Buffer.from(signedDownload.body, 'base64'))).getPageCount(), 66);
 
       // An immediate page view does not resend; one after the wait does.
       assert.equal(data(await invoke('GET', base)).contract.signers[0].signedCopyEmailState, 'not_sent');
