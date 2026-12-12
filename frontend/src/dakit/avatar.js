@@ -1,4 +1,4 @@
-/* dakit 0.2.0 0e283cd */
+/* dakit 0.2.0 f9efd32 */
 // Dakit avatar: a person's initials, with their photo on top when there is one.
 //
 // ES module, no globals:

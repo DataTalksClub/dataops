@@ -79,6 +79,7 @@ function sync({ dest, files, fontsDir }) {
   output.set('check-borders.mjs', readFileSync(join(source, 'scripts/check-borders.mjs')));
   output.set('check-colors.mjs', readFileSync(join(source, 'scripts/check-colors.mjs')));
   output.set('check-scale.mjs', readFileSync(join(source, 'scripts/check-scale.mjs')));
+  output.set('check-slop.mjs', readFileSync(join(source, 'scripts/check-slop.mjs')));
   output.set('sync.mjs', readFileSync(script));
   if (dest === source || dest === dist || relative(source, dest).startsWith(`fonts${sep}`) || dest === join(source, 'fonts')) throw new Error('Destination must not overwrite dakit sources or dist');
   mkdirSync(dest, { recursive: true });
