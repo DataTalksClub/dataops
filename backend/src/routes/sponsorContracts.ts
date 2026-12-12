@@ -89,11 +89,42 @@ async function renderAndStoreDraft(client: DynamoDBDocumentClient, contract: Rec
   return { storageProvider: stored.storageProvider, storagePath: stored.storagePath, storageUri: stored.storageUri };
 }
 
-async function respondPdf(client: DynamoDBDocumentClient, contract: Record<string, any>, which: 'signed' | 'draft'): Promise<LambdaResponse> {
+async function respondPdf(client: DynamoDBDocumentClient, contract: Record<string, any>, which: 'signed' | 'draft', disposition: 'attachment' | 'inline' = 'attachment'): Promise<LambdaResponse> {
   const target = which === 'signed' ? contract.signedPdf : (contract.document?.source || contract.draftPdf);
   if (!target) return json(404, { error: 'No ' + which + ' PDF for this contract', code: 'contract_pdf_missing' });
   const bytes = await readFile(target);
-  return { statusCode: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="contract-' + contract.id + '-' + which + '.pdf"', 'Cache-Control': 'no-store' }, body: Buffer.from(bytes).toString('base64'), isBase64Encoded: true };
+  return { statusCode: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': disposition + '; filename="contract-' + contract.id + '-' + which + '.pdf"', 'Cache-Control': 'no-store' }, body: Buffer.from(bytes).toString('base64'), isBase64Encoded: true };
+}
+
+const KEY_TERM_FIELDS = ['option', 'courseDates', 'condition', 'nextSteps'] as const;
+
+/** Optional plain-language terms shown on the signing page. Each is one line;
+ * a field that does not apply to the document is simply left out. */
+function parseKeyTerms(raw: unknown): Record<string, string> | string {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== 'object' || Array.isArray(raw)) return 'keyTerms must be an object';
+  const input = raw as Record<string, unknown>;
+  const terms: Record<string, string> = {};
+  for (const field of KEY_TERM_FIELDS) {
+    const value = input[field];
+    if (value === undefined || value === null || value === '') continue;
+    if (typeof value !== 'string' || /[\x00-\x1f]/.test(value) || value.trim().length > 300) return 'keyTerms.' + field + ' must be one line of at most 300 characters';
+    if (value.trim()) terms[field] = value.trim();
+  }
+  const url = input.summaryUrl;
+  if (url !== undefined && url !== null && url !== '') {
+    let parsed: URL | null = null;
+    try { parsed = new URL(String(url)); } catch { parsed = null; }
+    if (!parsed || parsed.protocol !== 'https:' || String(url).length > 500) return 'keyTerms.summaryUrl must be an https URL';
+    terms.summaryUrl = parsed.toString();
+  }
+  return terms;
+}
+
+/** A readable title from a file name: "student-contract_v2.pdf" -> "Student contract v2". */
+function titleFromFilename(filename: string): string {
+  const words = filename.replace(/\.pdf$/i, '').replace(/[-_.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Agreement';
 }
 
 const SPONSOR_EMAIL_SUBJECT = 'DataTalks.Club sponsorship agreement - signature requested';
@@ -378,12 +409,14 @@ async function handleEsignRequest(body: Record<string, unknown>, event: LambdaEv
   if (pdfBytes.subarray(0, 5).toString('latin1') !== '%PDF-') return json(400, { error: 'The file is not a PDF', code: 'not_a_pdf' });
   let pageCount = 0;
   try { pageCount = (await PDFDocument.load(pdfBytes, { updateMetadata: false })).getPageCount(); } catch { return json(400, { error: 'The PDF cannot be read (damaged or encrypted)', code: 'unreadable_pdf' }); }
-  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 200) : filename.replace(/\.pdf$/i, '');
+  const keyTerms = parseKeyTerms(body.keyTerms);
+  if (typeof keyTerms === 'string') return json(400, { error: keyTerms });
   const alreadySignedBy = Array.isArray(body.alreadySignedBy) && body.alreadySignedBy.length
     ? body.alreadySignedBy.filter((name) => typeof name === 'string' && name.trim()).map((name) => String(name).trim().slice(0, 200)).slice(0, 5)
     : [DEFAULT_PRESIGNER];
   let recordId = '';
   let recordKind = '';
+  let tuitionTitle = '';
   if (body.recordId !== undefined && body.recordId !== null && body.recordId !== '') {
     recordId = String(body.recordId);
     if (!ID.test(recordId)) return json(400, { error: 'Invalid recordId' });
@@ -393,21 +426,24 @@ async function handleEsignRequest(body: Record<string, unknown>, event: LambdaEv
     }
     if (!recordKind) {
       const agreement = await getTuitionAgreement(client, recordId);
-      if (agreement) recordKind = 'tuition-agreement';
+      if (agreement) { recordKind = 'tuition-agreement'; tuitionTitle = String(agreement.title || '').trim(); }
     }
     if (!recordKind) return json(422, { error: 'recordId is not a CRM deal, organization, contact or tuition agreement', code: 'record_not_found' });
   }
+  // The signer sees this title as the page heading: never the raw file name.
+  const title = (typeof body.title === 'string' && body.title.trim() ? body.title.trim()
+    : tuitionTitle ? tuitionTitle + ': Student Agreement' : titleFromFilename(filename)).slice(0, 200);
   const expiresDays = Number(body.expiresDays || DEFAULT_TOKEN_TTL_DAYS);
   if (!Number.isInteger(expiresDays) || expiresDays < 1 || expiresDays > 60) return json(400, { error: 'expiresDays must be a whole number from 1 to 60' });
   const sha256 = sha256Hex(pdfBytes);
-  const preview = { title, filename, sha256, sizeBytes: pdfBytes.length, pages: pageCount, alreadySignedBy, signer: { name: signerName, email: signerEmail }, ...(recordId ? { recordId, recordKind } : {}) };
+  const preview = { title, filename, sha256, sizeBytes: pdfBytes.length, pages: pageCount, alreadySignedBy, ...(Object.keys(keyTerms).length ? { keyTerms } : {}), signer: { name: signerName, email: signerEmail }, ...(recordId ? { recordId, recordKind } : {}) };
   if (body.send !== true) {
     return json(200, { dryRun: true, status: 'not-created', document: preview, message: 'Dry run: nothing was created and no email was sent. Send the request with send=true to email ' + signerEmail + ' the signing link.' });
   }
   const staffActor = actor(event) || 'test-staff';
   const created = await createContract(client, {
     kind: 'document', status: 'draft', ...(recordId ? { recordId, recordKind } : {}),
-    document: { title, filename, sha256, sizeBytes: pdfBytes.length, alreadySignedBy },
+    document: { title, filename, sha256, sizeBytes: pdfBytes.length, pages: pageCount, alreadySignedBy, ...(Object.keys(keyTerms).length ? { keyTerms } : {}) },
     signers: [{ role: 'external', name: signerName, email: signerEmail, order: 0 }],
   }, staffActor);
   const stored = await saveFile(created.id, 'document-source.pdf', pdfBytes, 'application/pdf');
@@ -498,8 +534,11 @@ async function handleSigningRequest(
         { actorId: 'signer:' + signer.role, action: 'viewed', role: signer.role, recipient: signer.emailSentTo || signer.email, ip, userAgent },
       );
     }
-    if (query_pdf(event) && current.document) {
-      try { return await respondPdf(client, current, 'draft'); }
+    if (query_pdf(event)) {
+      // Inline so the page can embed it; download=1 saves it. Once complete the
+      // signer gets the signed copy with its certificate page.
+      const disposition = event.queryStringParameters?.download === '1' ? 'attachment' : 'inline';
+      try { return await respondPdf(client, current, current.signedPdf ? 'signed' : 'draft', disposition); }
       catch { return json(503, { error: 'The document is unavailable', code: 'contract_pdf_unavailable' }); }
     }
     const pending = pendingSigner(current);
@@ -511,6 +550,11 @@ async function handleSigningRequest(
   if (signer.signedAt || signer.declinedAt || signer.tokenUsedAt) {
     return json(409, { error: 'This signing link has already been used', code: 'signing_token_already_used' });
   }
+  const isDecline = reqPath.endsWith('/decline');
+  const typedName = typeof body?.typedName === 'string' ? body.typedName.trim().slice(0, 200) : '';
+  if (!isDecline && (!typedName || body?.consent !== true)) {
+    return json(400, { error: 'Type your full name and confirm you have read and agree to the agreement', code: 'signature_consent_required' });
+  }
   const pending = pendingSigner(contract);
   if (!pending || pending.role !== signer.role) {
     return json(409, { error: 'Signing order: it is not this signer\x27s turn (next: ' + (pending ? pending.role : 'none') + ')', code: 'signer_out_of_order' });
@@ -518,7 +562,7 @@ async function handleSigningRequest(
   const withStamp = (item: ContractSigner) => item.role === signer.role
     ? Object.assign({}, item, reqPath.endsWith('/decline')
       ? { declinedAt: now, tokenUsedAt: now, ip, userAgent }
-      : { signedAt: now, tokenUsedAt: now, ip, userAgent })
+      : { signedAt: now, tokenUsedAt: now, typedName, ip, userAgent })
     : item;
   const nextSigners = (contract.signers || []).map(withStamp);
   if (reqPath.endsWith('/decline')) {
@@ -543,7 +587,7 @@ async function handleSigningRequest(
     return json(409, { error: leadTimeError, code: 'contract_lead_time_expired' });
   }
   const allSigned = nextSigners.every((item: any) => item.signedAt);
-  const signDetail = 'Signed by ' + signer.name + ' (' + (signer.emailSentTo || signer.email) + ')';
+  const signDetail = 'Signed by ' + signer.name + ' (' + (signer.emailSentTo || signer.email) + '), typed name "' + typedName + '", confirmed having read and agreed to the document';
   if (!allSigned) {
     const nextStatus = contract.status === 'sent' ? 'viewed' : contract.status;
     const updated = await updateContract(

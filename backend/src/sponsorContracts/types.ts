@@ -38,6 +38,8 @@ export interface ContractSigner {
   signedAt?: string;
   declinedAt?: string;
   tokenUsedAt?: string;
+  /** Full name the signer typed on the signing page when signing. */
+  typedName?: string;
   ip?: string;
   userAgent?: string;
 }
@@ -164,7 +166,7 @@ export function publicContract(contract: Record<string, any>) {
   const { signers, document, ...rest } = contract;
   return {
     ...rest,
-    ...(document ? { document: { title: document.title, filename: document.filename, sha256: document.sha256, sizeBytes: document.sizeBytes, alreadySignedBy: document.alreadySignedBy } } : {}),
+    ...(document ? { document: { title: document.title, filename: document.filename, sha256: document.sha256, sizeBytes: document.sizeBytes, pages: document.pages, alreadySignedBy: document.alreadySignedBy, ...(document.keyTerms ? { keyTerms: document.keyTerms } : {}) } } : {}),
     signers: (signers || []).map((signer: any) => ({
       role: signer.role, name: signer.name, email: signer.email, order: signer.order,
       ...(signer.tokenExpiresAt ? { tokenExpiresAt: signer.tokenExpiresAt } : {}),
@@ -177,6 +179,7 @@ export function publicContract(contract: Record<string, any>) {
       ...(signer.signedAt ? { signedAt: signer.signedAt } : {}),
       ...(signer.declinedAt ? { declinedAt: signer.declinedAt } : {}),
       ...(signer.tokenUsedAt ? { tokenUsedAt: signer.tokenUsedAt } : {}),
+      ...(signer.typedName ? { typedName: signer.typedName } : {}),
     })),
   };
 }

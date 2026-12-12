@@ -10,7 +10,9 @@ export const help = `dataops esign - electronic signature for one PDF and one ex
 
 Usage
   dataops esign request <pdf> --signer EMAIL [--name NAME] [--title TEXT] [--record RECORD-ID]
-                              [--signed-by "Alexey Grigorev (DataTalks.Club)"] [--expires-days N] [--send]
+                              [--signed-by "Alexey Grigorev (DataTalks.Club)"] [--expires-days N]
+                              [--option TEXT] [--course-dates TEXT] [--condition TEXT]
+                              [--summary-url URL] [--next-steps TEXT] [--send]
       The PDF is expected to be signed by DataTalks.Club already (inside the PDF);
       the external signer adds a Simple Electronic Signature (eIDAS) on a
       tokenized web page. DRY RUN by default: validates the PDF and signer and
@@ -21,6 +23,13 @@ Usage
       (deal id: attached to the deal; tuition agreement id: attached as signed
       PDF evidence on the tuition record; organization or contact id: linked
       on the signing request).
+      --title is the heading the signer sees (default: the tuition agreement
+      title + ": Student Agreement", else a readable form of the file name).
+      Key terms shown to the signer in plain language, one line each; leave
+      out what does not apply: --option (the chosen option), --course-dates,
+      --condition (e.g. the equity or payment condition), --summary-url (https
+      link to a plain-language summary) and --next-steps (what happens after
+      signing, e.g. "We email you the payment link within a day.").
   dataops esign status <id>
       Status, signer progress, signed PDF hash, attachment and audit trail.
   dataops esign resend <id> --send [--expires-days N]
@@ -87,6 +96,11 @@ export async function request(args, io) {
   if (optionalString(args, "title")) body.title = optionalString(args, "title");
   if (optionalString(args, "record")) body.recordId = optionalString(args, "record");
   if (optionalString(args, "signedBy")) body.alreadySignedBy = [optionalString(args, "signedBy")];
+  const keyTerms = {};
+  for (const field of ["option", "courseDates", "condition", "summaryUrl", "nextSteps"]) {
+    if (optionalString(args, field)) keyTerms[field] = optionalString(args, field);
+  }
+  if (Object.keys(keyTerms).length) body.keyTerms = keyTerms;
   if (days !== undefined) {
     body.expiresDays = Number(days);
     if (!Number.isInteger(body.expiresDays) || body.expiresDays < 1 || body.expiresDays > 60) throw new UsageError("--expires-days must be a whole number from 1 to 60.");
@@ -102,6 +116,7 @@ export async function request(args, io) {
         ["already signed by", doc.alreadySignedBy.join(", ")],
         ["signer", doc.signer.name + " <" + doc.signer.email + ">"],
         ["record", doc.recordId ? doc.recordKind + " " + doc.recordId : undefined],
+        ...Object.entries(doc.keyTerms || {}).map(([field, value]) => [field, value]),
       ]);
       io.print("Add --send to create the request and email " + doc.signer.email + " the signing link.");
     } else {

@@ -28,8 +28,9 @@ test("esign request is a dry run unless --send is given", async () => {
 test("esign request --send posts send=true with the record and prints link and status", async () => {
   lines.length = 0;
   const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": { status: 201, body: { id: "e1", status: "sent", link: "https://portal.test/contracts/e1?token=t", emailDelivery: { state: "sent", to: "dev@example.test" } } } });
-  const result = await esign.request({ _: [pdfPath], signer: "dev@example.test", record: "deal-1", send: true }, io);
+  const result = await esign.request({ _: [pdfPath], signer: "dev@example.test", record: "deal-1", option: "Option B", summaryUrl: "https://example.test/s", send: true }, io);
   assert.equal(calls[0].body.send, true);
+  assert.deepEqual(calls[0].body.keyTerms, { option: "Option B", summaryUrl: "https://example.test/s" });
   assert.equal(calls[0].body.recordId, "deal-1");
   assert.equal(result.id, "e1");
   assert.ok(lines.some((line) => line.includes("Signing link: https://portal.test/contracts/e1?token=t")));
