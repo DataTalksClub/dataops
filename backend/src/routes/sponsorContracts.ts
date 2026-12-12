@@ -23,7 +23,7 @@ import {
 import { PDFDocument } from 'pdf-lib';
 import { renderContractPdf, renderSignedDocumentPdf, sha256Hex, type AuditEvent } from '../sponsorContracts/pdf';
 import { CONTRACT_EMAIL_FROM, DEFAULT_TOKEN_TTL_DAYS, publicContract, validateContractSigningLeadTime, validateContractTerms, type ContractRecord, type ContractSigner, type ContractStatus } from '../sponsorContracts/types';
-import { deliverContractEmail, type ContractEmailDelivery } from '../sponsorContracts/emailDelivery';
+import { deliverContractEmail, deliverContractEmailWithRetry, type ContractEmailDelivery } from '../sponsorContracts/emailDelivery';
 import { readFile, saveDealAttachment, saveFile } from '../storage';
 import { createDealAttachment } from '../db/dealAttachments';
 import { parseJsonObjectEvent as parse } from '../http';
@@ -546,7 +546,7 @@ async function handleSigningRequest(
     const pageParam = event.queryStringParameters?.page;
     if (pageParam !== undefined) {
       // One page as an image for browsers without a built-in PDF viewer.
-      const pageNumber = /^[1-9][0-9]{0,2}$/.test(String(pageParam)) ? Number(pageParam) : 0;
+      const pageNumber = /^[1-9][0-9]{0,3}$/.test(String(pageParam)) ? Number(pageParam) : 0;
       if (!pageNumber) return json(400, { error: 'page must be a page number', code: 'contract_page_invalid' });
       try { return await respondPdfPage(current, current.signedPdf ? 'signed' : 'draft', pageNumber); }
       catch { return json(503, { error: 'The document is unavailable', code: 'contract_pdf_unavailable' }); }
@@ -557,6 +557,14 @@ async function handleSigningRequest(
       const disposition = event.queryStringParameters?.download === '1' ? 'attachment' : 'inline';
       try { return await respondPdf(client, current, current.signedPdf ? 'signed' : 'draft', disposition); }
       catch { return json(503, { error: 'The document is unavailable', code: 'contract_pdf_unavailable' }); }
+    }
+    if (current.status === 'signed' && current.signedPdf && signer.signedCopyEmailState === 'not_sent'
+      && !(signer.signedCopyAttemptAt && nowDate.getTime() - Date.parse(signer.signedCopyAttemptAt) < SIGNED_COPY_RETRY_AFTER_MS)) {
+      // The signed copy did not reach this signer when the document completed:
+      // opening the page tries again (at most every few minutes).
+      try {
+        current = await emailSignedCopy(client, current, Buffer.from(await readFile(current.signedPdf)), current.signedPdf.sha256, now, signer.role);
+      } catch { /* the page still offers the download */ }
     }
     const pending = pendingSigner(current);
     return json(200, { contract: publicContract(current), viewer: { role: signer.role, name: signer.name, email: signer.email }, pendingRole: pending ? pending.role : null });
@@ -646,8 +654,10 @@ async function handleSigningRequest(
     { status: 'signed' as ContractStatus, signedAt: now, signers: nextSigners, signedPdf, ...(recordAttachmentId ? { recordAttachmentId } : {}) },
     { actorId: 'signer:' + signer.role, action: 'completed', role: signer.role, detail: 'Final PDF stored (sha256 ' + signedPdf.sha256 + ')', ip, userAgent },
   );
-  const signedCopyEmails = await emailSignedCopy(client, contract, nextSigners, Buffer.from(bytes), signedPdf.sha256);
-  return json(200, { contract: publicContract(updated), sha256: signedPdf.sha256, signedCopyEmails });
+  let final: Record<string, any> = updated;
+  try { final = await emailSignedCopy(client, updated, Buffer.from(bytes), signedPdf.sha256, now); }
+  catch { /* signature stored; the signer's next page view retries the email */ }
+  return json(200, { contract: publicContract(final), sha256: signedPdf.sha256 });
 }
 
 function signedCopyEmail(contract: Record<string, any>, signer: ContractSigner, sha256: string): { subject: string; body: string } {
@@ -668,32 +678,35 @@ function signedCopyEmail(contract: Record<string, any>, signer: ContractSigner, 
   };
 }
 
-/** Emails the signed PDF to every signer once the document is complete. Best
- * effort like the record attachment: the signature is already stored, so a
- * delivery problem is written to the audit trail instead of failing the request. */
+/** Wait before a page view retries a signed copy email that failed. */
+const SIGNED_COPY_RETRY_AFTER_MS = 5 * 60 * 1000;
+
+/** Emails the signed PDF to every signer once the document is complete (or,
+ * with onlyRole, to one signer whose earlier email failed). Each send retries
+ * transient failures; the outcome is kept on the signer (signedCopyEmailState)
+ * so the signing page tells the truth about it, and written to the audit
+ * trail. Best effort: the signature is already stored, so a delivery problem
+ * never fails the request. Returns the updated contract. */
 async function emailSignedCopy(
   client: DynamoDBDocumentClient,
   contract: Record<string, any>,
-  signers: ContractSigner[],
   bytes: Buffer,
   sha256: string,
-): Promise<Record<string, ContractEmailDelivery>> {
+  now: string,
+  onlyRole?: string,
+): Promise<Record<string, any>> {
+  const signers: ContractSigner[] = contract.signers || [];
   const base = contract.document ? String(contract.document.filename || 'agreement').replace(/\.pdf$/i, '') : 'sponsorship-agreement-' + contract.id;
   const filename = base + '-signed.pdf';
-  const deliveries: Record<string, ContractEmailDelivery> = {};
-  const seen = new Set<string>();
+  const results = new Map<string, ContractEmailDelivery>();
   for (const item of signers) {
+    if (onlyRole && item.role !== onlyRole) continue;
+    if (!onlyRole && item.signedCopyEmailState === 'sent') continue;
     const to = String(item.emailSentTo || item.email || '').trim().toLowerCase();
-    if (!to || seen.has(to)) continue;
-    seen.add(to);
+    if (!to || results.has(to)) continue;
     const mail = signedCopyEmail(contract, item, sha256);
-    let delivery: ContractEmailDelivery;
-    try {
-      delivery = await deliverContractEmail({ to, subject: mail.subject, body: mail.body, attachments: [{ filename, contentType: 'application/pdf', content: bytes }] });
-    } catch (error) {
-      delivery = { state: 'deferred', from: CONTRACT_EMAIL_FROM, to, subject: mail.subject, reason: 'send_failed', message: error instanceof Error ? error.message : String(error) };
-    }
-    deliveries[item.role] = delivery;
+    const delivery = await deliverContractEmailWithRetry({ to, subject: mail.subject, body: mail.body, attachments: [{ filename, contentType: 'application/pdf', content: bytes }] });
+    results.set(to, delivery);
     await appendContractAudit(client, String(contract.id), {
       actorId: 'system:esign',
       action: delivery.state === 'sent' ? 'signed_copy_sent' : 'signed_copy_not_sent',
@@ -706,7 +719,15 @@ async function emailSignedCopy(
         : 'Signed copy not emailed to ' + to + ': ' + (delivery.reason || delivery.state) + (delivery.message ? ' - ' + delivery.message : ''),
     }).catch(() => undefined);
   }
-  return deliveries;
+  if (!results.size) return contract;
+  const nextSigners = signers.map((item) => {
+    const delivery = results.get(String(item.emailSentTo || item.email || '').trim().toLowerCase());
+    if (!delivery) return item;
+    return Object.assign({}, item, delivery.state === 'sent'
+      ? { signedCopyEmailState: 'sent', signedCopyEmailedAt: delivery.sentAt || now, signedCopyAttemptAt: now }
+      : { signedCopyEmailState: 'not_sent', signedCopyAttemptAt: now });
+  });
+  return await updateContract(client, contract, { signers: nextSigners });
 }
 
 /** Files the signed PDF on the CRM deal or tuition agreement the esign request

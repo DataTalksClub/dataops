@@ -6,6 +6,8 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { buildNewsletterIssue, createNewsletterIssue, updateNewsletterIssue, getNewsletterIssue } from '../src/db/newsletterIssues';
+import { getBlockSet, putBlockSet, putFrozenPayload } from '../src/newsletter/blocksStore';
+import { renderDraft } from '../src/newsletter/draftApproval';
 import { createSponsorDoc, getSponsorDoc } from '../src/db/sponsorDocs';
 import { TABLE_ARTIFACTS } from '../src/db/tableNames';
 import { createUser } from '../src/db/users';
@@ -473,6 +475,7 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     let draft = (await req('POST', booked.base)).body.draft;
     draft = (await req('POST', `${booked.base}/blocks`, { type: 'recording', data: { title: 'Last week', cta_text: 'Watch', cta_url: 'https://www.youtube.com/watch?v=abc' } })).body.draft;
     draft = (await req('PUT', booked.base, { version: draft.version, subject: 'Short subject', previewText: 'Short preview' })).body.draft;
+    assert.strictEqual(draft.subject, 'Short subject | DataTalks.Club Weekly', 'a weekly save without the suffix appends it');
     const intro = draft.blocks[0];
     draft = (await req('PUT', `${booked.base}/blocks/${intro.id}`, { version: intro.version, data: { summary: 'Hello' } })).body.draft;
     assert.ok(draft.problems.some((p: any) => p.field === 'sponsor_primary' && /no sponsor document/.test(p.message)), JSON.stringify(draft.problems));
@@ -499,6 +502,74 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     const sponsorBlock = current.blocks.find((b: any) => b.type === 'sponsor');
     assert.deepStrictEqual(current.problems.filter((p: any) => p.blockId === sponsorBlock.id).map((p: any) => p.field).sort(), ['bullets', 'closing', 'cta_url', 'title']);
     assert.strictEqual((await req('POST', `${issue.base}/approve`, { version: current.version, payloadHash: current.payloadHash })).status, 422);
+    assert.deepStrictEqual(relay.calls, []);
+  });
+
+  it('appends the weekly suffix on save and refuses approve, test-send and schedule without it', async () => {
+    // AC1: a weekly subject saved without the suffix gets it appended exactly once.
+    const issue = await newIssue();
+    let draft = (await req('POST', issue.base)).body.draft;
+    draft = (await req('PUT', issue.base, { version: draft.version, subject: 'Product Shipping with AI', previewText: 'From idea to real users' })).body.draft;
+    assert.strictEqual(draft.subject, 'Product Shipping with AI | DataTalks.Club Weekly');
+    // Saving it again with the suffix neither duplicates it nor counts as a change.
+    const again = (await req('PUT', issue.base, { version: draft.version, subject: 'Product Shipping with AI | DataTalks.Club Weekly', previewText: 'From idea to real users' })).body;
+    assert.strictEqual(again.draft.subject, 'Product Shipping with AI | DataTalks.Club Weekly');
+    assert.strictEqual(again.changed, false);
+    // AC3: the draft render shows the suffix after a save without it.
+    assert.strictEqual((await req('GET', `${issue.base}/render`)).body.render.subject, 'Product Shipping with AI | DataTalks.Club Weekly');
+
+    // AC1: a stand-alone subject is kept exactly as written.
+    const standalone = await newIssue({}, 'standalone');
+    const started = (await req('POST', standalone.base)).body.draft;
+    const kept = (await req('PUT', standalone.base, { version: started.version, subject: 'Sponsor feature', previewText: 'Read it' })).body.draft;
+    assert.strictEqual(kept.subject, 'Sponsor feature');
+
+    // AC2: approve is refused when the weekly subject lost its suffix (a draft from before the suffix rule).
+    const { issue: legacy } = await completeDraft();
+    const stored = await getBlockSet(client, legacy.id);
+    assert.ok(stored);
+    await putBlockSet(client, { ...stored, subject: 'Zoomcamp is back', version: stored.version + 1 }, stored.version);
+    const current = (await req('GET', legacy.base)).body.draft;
+    assert.ok(current.problems.some((p: any) => p.field === 'subject' && /must end with/.test(p.message)), JSON.stringify(current.problems));
+    const refused = await req('POST', `${legacy.base}/approve`, { version: current.version, payloadHash: current.payloadHash });
+    assert.strictEqual(refused.status, 422);
+    assert.strictEqual(refused.body.code, 'draft_incomplete');
+    assert.ok(refused.body.problems.some((p: any) => p.field === 'subject'), JSON.stringify(refused.body));
+
+    // AC2: test-send, test-receipt and schedule are refused for a current approval whose subject has no suffix.
+    const { issue: approvedIssue } = await completeDraft();
+    const approved = await approve(approvedIssue);
+    const live = (await getNewsletterIssue(client, approvedIssue.id))!;
+    const approvedSet = (await getBlockSet(client, approvedIssue.id))!;
+    const tampered = { ...approvedSet, subject: 'Zoomcamp is back' };
+    const tamperedRender = renderDraft(tampered, { kind: 'weekly', slots: live.slots });
+    assert.ok(tamperedRender.problems.some((p: any) => p.field === 'subject'));
+    await putFrozenPayload(client, {
+      issueId: approvedIssue.id,
+      payloadHash: tamperedRender.payloadHash,
+      draftVersion: tampered.version + 1,
+      subject: tamperedRender.subject,
+      previewText: tamperedRender.previewText,
+      html: tamperedRender.html,
+      text: tamperedRender.text,
+      webViewToken: tampered.webViewToken,
+      createdAt: new Date().toISOString(),
+      createdBy: 'test',
+    });
+    await putBlockSet(
+      client,
+      { ...tampered, approval: { ...approvedSet.approval!, payloadHash: tamperedRender.payloadHash }, version: tampered.version + 1 },
+      tampered.version,
+    );
+    for (const [path, body] of [
+      [`${approvedIssue.base}/test-send`, { requestId: 'suffix-test-0001' }],
+      [`${approvedIssue.base}/test-receipt`, { version: approved.approval.draftVersion, payloadHash: tamperedRender.payloadHash, testRequestId: 'suffix-test-0001' }],
+      [`${approvedIssue.base}/schedule`, { version: tampered.version + 1, payloadHash: tamperedRender.payloadHash, requestId: 'suffix-sched-0001', scheduledAt: new Date(NOW + 3 * 86_400_000).toISOString() }],
+    ] as const) {
+      const blocked = await req('POST', path, body);
+      assert.strictEqual(blocked.status, 422, `${path}: ${JSON.stringify(blocked.body)}`);
+      assert.strictEqual(blocked.body.code, 'subject_suffix_missing', `${path}: ${JSON.stringify(blocked.body)}`);
+    }
     assert.deepStrictEqual(relay.calls, []);
   });
 

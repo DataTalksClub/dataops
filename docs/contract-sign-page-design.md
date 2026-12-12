@@ -27,7 +27,8 @@ placeholder text.
    Browsers with a built-in PDF viewer get an `iframe`; the others (most
    phones) get each page as an image the backend renders from the same PDF
    (`GET .../signing?page=N&token=...`, pdfjs-dist + @napi-rs/canvas, the
-   runtime invoice extraction already ships). If no page renders, the two
+   runtime invoice extraction already ships). Pages load one after another
+   with no page limit; each request renders only its page. If no page renders, the two
    buttons stay the reading path; there is never only a bare link. Once
    everyone has signed, the frame shows the signed copy (the upload plus its
    certificate page), so the heading gives no page count for it.
@@ -42,7 +43,10 @@ placeholder text.
 9. **Small print**: eIDAS note, document SHA-256 (wraps), link expiry.
 
 States replace block 6: not your turn yet (plain language, no role names),
-signed (success callout: signed copy emailed, plus its download), declined, invalid or
+signed (success callout plus the signed copy download; it says the copy was
+emailed only when the signer's `signedCopyEmailState` is `sent`. A failed send
+is retried up to three times at completion, then again when the signer opens
+the page, at most every five minutes, and the callout says so), declined, invalid or
 expired link (one card with the way forward).
 
 ## Tokens and components

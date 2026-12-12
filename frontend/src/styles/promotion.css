@@ -611,6 +611,41 @@ body[data-workspace-view="promotion"] .document-list {
   font-size: var(--dk-text-sm);
 }
 
+/* Stored slop score and the Recalculate button under the post card. */
+.promo-desk__slop {
+  margin-top: var(--dk-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--dk-space-1);
+}
+
+.promo-desk__slop-head {
+  gap: var(--dk-space-2);
+  align-items: center;
+}
+
+.promo-desk__slop-meta,
+.promo-desk__slop-empty {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-xs);
+  line-height: var(--dk-leading-normal);
+}
+
+.promo-desk__slop-flagged {
+  margin: 0;
+  color: var(--dk-text-primary);
+  font-size: var(--dk-text-xs);
+  line-height: var(--dk-leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.promo-desk__slop-unavailable {
+  margin: 0;
+  color: var(--dk-danger-text);
+  font-size: var(--dk-text-xs);
+  line-height: var(--dk-leading-normal);
+}
+
 /* Request changes: a composer that takes over the bottom bar. */
 .promo-desk__bar.promo-desk__bar--request {
   display: grid;

@@ -286,7 +286,7 @@ export async function handleNewsletterDraftRoutes(
         return json(201, { issueId: issue.id, draft: view(set), sponsorStaging: staged });
       }
       if (method === 'PUT') {
-        const result = await updateDetails(client, issue.id, { subject: body.subject, previewText: body.previewText, expectedVersion: body.version }, actor);
+        const result = await updateDetails(client, issue.id, { subject: body.subject, previewText: body.previewText, expectedVersion: body.version }, actor, issue.kind);
         return json(200, { issueId: issue.id, changed: result.changed, draft: view(result.set) });
       }
       return json(405, { error: 'Method not allowed' });

@@ -21,11 +21,11 @@ const unit = (extra = {}) => ({
 
 const ui = () => ({ platform: {}, version: {}, diff: {}, collapsed: true, editing: null, draft: null, requesting: null, requestText: "" });
 
-function detail(u, { owner = true, campaignOptions = [] } = {}) {
+function detail(u, { owner = true, campaignOptions = [], slop } = {}) {
   const calls = [];
   const actions = new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) });
   const doc = new FakeDocument();
-  const out = createUnitDetail(doc, { unit: u, viewer: { owner }, ui: ui(), actions, campaignOptions });
+  const out = createUnitDetail(doc, { unit: u, viewer: { owner }, ui: { ...ui(), ...(slop ? { slop } : {}) }, actions, campaignOptions });
   return { ...out, calls };
 }
 
@@ -298,4 +298,50 @@ test("detail pane renders schedule authority evidence, attach-to-occasion, and c
     "https://x.com/alexey/status/11978069",
     "https://substack.com/note/11978069",
   ]);
+});
+
+test("the slop section shows the stored score, stale state and a Recalculate button", async () => {
+  const scored = unit({
+    slopScore: {
+      score: 0.2456, band: "ai-edited", threshold: 0.18, pass: false,
+      flaggedPhrases: ["em-dash ×2", "vocab ×1"],
+      scoredAt: "2026-12-02T21:00:00Z", textHash: "abc", stale: false,
+    },
+  });
+  const { body, calls } = detail(scored);
+  const section = body.querySelector("[data-slop-section]");
+  assert.ok(section);
+  assert.match(section.textContent, /Slop 0\.25/);
+  assert.match(section.textContent, /ai-edited/);
+  assert.match(section.textContent, /Flagged: em-dash ×2, vocab ×1/);
+  assert.equal(section.querySelector(".dk-badge--danger")?.textContent, "Slop 0.25");
+  const retry = section.querySelector('[data-act="recalculate"]');
+  assert.equal(retry.textContent, "Recalculate");
+  await retry.click();
+  assert.deepEqual(calls.filter((call) => call[0] === "recalculate").map((call) => call[1].id), ["u-1"]);
+
+  const stale = detail(unit({ slopScore: { score: 0.06, pass: true, stale: true, scoredAt: "2026-12-02T21:00:00Z" } }));
+  assert.match(stale.body.querySelector("[data-slop-section]").textContent, /Stale, edited since scoring/);
+
+  const fresh = detail(unit());
+  assert.match(fresh.body.querySelector("[data-slop-section]").textContent, /not scored yet/);
+  assert.ok(fresh.body.querySelector('[data-act="recalculate"]'), "owner gets Recalculate");
+  assert.equal(detail(unit(), { owner: false }).body.querySelector('[data-act="recalculate"]'), null, "no button for non-owners");
+});
+
+test("the slop section reports scoring and unavailable states without crashing", () => {
+  const scoring = detail(unit(), { slop: { "u-1": { status: "scoring" } } });
+  const scoringBtn = scoring.body.querySelector('[data-act="recalculate"]');
+  assert.equal(scoringBtn.disabled, true);
+  assert.equal(scoringBtn.textContent, "Scoring…");
+
+  const down = detail(unit({
+    slopScore: { score: 0.1, pass: true, stale: false, scoredAt: "2026-12-02T21:00:00Z" },
+  }), { slop: { "u-1": { status: "unavailable" } } });
+  const note = down.body.querySelector("[data-slop-section]");
+  assert.match(note.textContent, /Score unavailable/);
+  assert.match(note.textContent, /Slop 0\.10/, "the stored score stays visible");
+
+  const nonEnglish = detail(unit(), { slop: { "u-1": { status: "non-english" } } });
+  assert.match(nonEnglish.body.querySelector("[data-slop-section]").textContent, /not English/);
 });

@@ -47,10 +47,10 @@ const FIELD_WORDS: Record<string, string> = { required: 'is required', invalid_u
  * publication date) adds the stale-date lint: content dated on or before the
  * send day blocks approval.
  */
-export function draftProblems(set: IssueBlockSet, slots?: IssueSlots, sendDay?: string): DraftProblem[] {
+export function draftProblems(set: IssueBlockSet, slots?: IssueSlots, kind?: NewsletterIssue['kind'], sendDay?: string): DraftProblem[] {
   const problems: DraftProblem[] = [];
   if (!set.subject.trim()) problems.push({ blockId: null, field: 'subject', message: 'The subject is empty.' });
-  problems.push(...envelopeProblems(set));
+  problems.push(...envelopeProblems(set, kind));
   if (sendDay) problems.push(...staleDateProblems(set, sendDay));
   const blocks = byPosition(set.blocks);
   if (!blocks.some((block) => block.type !== 'intro')) {
@@ -87,7 +87,7 @@ export interface DraftRender extends RenderedEmail {
  * hash); the approved and delivered payload is always the plain render.
  */
 export function renderDraft(set: IssueBlockSet, options: { kind: NewsletterIssue['kind']; editor?: boolean; slots?: IssueSlots; sendDay?: string }): DraftRender {
-  const problems = draftProblems(set, options.slots, options.sendDay);
+  const problems = draftProblems(set, options.slots, options.kind, options.sendDay);
   const unfinished = new Map<string, string[]>();
   if (options.editor) {
     for (const problem of problems) {

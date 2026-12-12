@@ -40,6 +40,10 @@ export interface ContractSigner {
   tokenUsedAt?: string;
   /** Full name the signer typed on the signing page when signing. */
   typedName?: string;
+  /** Whether the signed copy reached this signer by email once the document was complete. */
+  signedCopyEmailState?: 'sent' | 'not_sent';
+  signedCopyEmailedAt?: string;
+  signedCopyAttemptAt?: string;
   ip?: string;
   userAgent?: string;
 }
@@ -180,6 +184,8 @@ export function publicContract(contract: Record<string, any>) {
       ...(signer.declinedAt ? { declinedAt: signer.declinedAt } : {}),
       ...(signer.tokenUsedAt ? { tokenUsedAt: signer.tokenUsedAt } : {}),
       ...(signer.typedName ? { typedName: signer.typedName } : {}),
+      ...(signer.signedCopyEmailState ? { signedCopyEmailState: signer.signedCopyEmailState } : {}),
+      ...(signer.signedCopyEmailedAt ? { signedCopyEmailedAt: signer.signedCopyEmailedAt } : {}),
     })),
   };
 }

@@ -15,6 +15,7 @@
  * cancel cannot be confirmed, the edit fails and nothing changes.
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import type { NewsletterIssueKind } from '../db/newsletterIssues';
 import {
   BLOCK_TYPES,
   blockHash,
@@ -45,6 +46,7 @@ import {
 } from './blocksStore';
 import { LOCKED_DELIVERY } from './draftApproval';
 import { recordUnscheduled, unscheduleForEdit } from './relayTransport';
+import { ensureWeeklySubject, SUBJECT_SUFFIX } from './sponsorBlocks';
 
 export { BlocksError } from './blocksErrors';
 
@@ -181,6 +183,7 @@ export async function updateDetails(
   issueId: string,
   input: { subject?: unknown; previewText?: unknown; expectedVersion: unknown },
   actor: BlockActor,
+  kind?: NewsletterIssueKind,
 ): Promise<{ set: IssueBlockSet; changed: boolean }> {
   const set = await requireBlockSet(client, issueId);
   if (input.expectedVersion !== set.version) {
@@ -191,7 +194,17 @@ export async function updateDetails(
       { currentVersion: set.version },
     );
   }
-  const subject = input.subject === undefined ? set.subject : cleanLine(input.subject, 'Subject', MAX_SUBJECT_LENGTH);
+  let subject = input.subject === undefined ? set.subject : cleanLine(input.subject, 'Subject', MAX_SUBJECT_LENGTH);
+  // A weekly subject always ends with the suffix, exactly once: a save without
+  // it appends it, so a later draft edit can never drop it again.
+  if (kind === 'weekly' && input.subject !== undefined) subject = ensureWeeklySubject(subject, kind);
+  if (subject.length > MAX_SUBJECT_LENGTH) {
+    throw new BlocksError(
+      `Subject is ${subject.length} characters with the required "${SUBJECT_SUFFIX.trim()}" ending; the limit is ${MAX_SUBJECT_LENGTH}. Shorten it.`,
+      400,
+      'details_invalid',
+    );
+  }
   const previewText = input.previewText === undefined ? set.previewText : cleanLine(input.previewText, 'Preview text', MAX_PREVIEW_TEXT_LENGTH);
   if (subject === set.subject && previewText === set.previewText) return { set, changed: false };
   const now = new Date().toISOString();

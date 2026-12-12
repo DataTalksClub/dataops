@@ -40,6 +40,7 @@ import { createTypefullySync } from "./promotion-typefully-sync.js";
 import { createQuoteButton } from "./promotion-comments.js";
 import { siblingLogo } from "./promotion-siblings.js";
 import { applyEdit } from "./promotion-propagate.js";
+import { createSlopRecalculate } from "./promotion-slop.js";
 import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
 import { createVideoDetail, isShortVideo } from "./promotion-video.js";
 import { attachSwipe, isPhone, trackKeyboard } from "./promotion-mobile.js";
@@ -89,8 +90,7 @@ export function createPromotionSurface(context) {
   const pinned = new Map();
   const ui = {
     platform: {}, version: {}, diff: {}, sibling: {}, collapsed: true, editing: null, draft: null,
-    requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false, more: false,
-    correctionForm: null,
+    requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false, more: false, correctionForm: null, slop: {},
   };
   const windowRef = documentRef.defaultView || globalThis;
 
@@ -340,6 +340,7 @@ export function createPromotionSurface(context) {
       verb: "resolve Typefully sync for",
       run: () => post(unitPath(unit, "/typefully/resolve"), { resolution, version: unit.version }),
     }),
+    recalculate: createSlopRecalculate({ ui, post, unitPath, load, paint, toast }),
     saveCorrection: (unit, { correctionId, rejectedCopy, comment, approvedCopy }) => now(unit, {
       verb: correctionId ? "update correction on" : "add correction to",
       run: () => {

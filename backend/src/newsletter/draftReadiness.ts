@@ -5,7 +5,9 @@
  *
  *  - The envelope fits the inbox: the subject (without the
  *    " | DataTalks.Club Weekly" suffix) is at most 65 characters and the inbox
- *    preview text at most 140.
+ *    preview text at most 140. A weekly subject must also end with that
+ *    suffix (saving the subject adds it automatically); stand-alone subjects
+ *    carry no suffix.
  *  - Every sponsor block comes from its slot's linked sponsor document, and a
  *    booked slot has one, an own DataTalks.Club promo included. An archived
  *    hand-made sponsor block is readable but never ready.
@@ -15,6 +17,7 @@
  *    carries `utm_` tracking parameters.
  */
 import { isOwnOrganization } from '../identity/operatingIdentities';
+import type { NewsletterIssueKind } from '../db/newsletterIssues';
 import type { IssueBlock, IssueBlockSet } from './blocks';
 import { byPosition, sponsorSlotOf, type SponsorSlotKind } from './blocksLayout';
 import { SUBJECT_SUFFIX } from './sponsorBlocks';
@@ -59,8 +62,12 @@ export function hasTracking(url: string): boolean {
   }
 }
 
-export function envelopeProblems(set: Pick<IssueBlockSet, 'subject' | 'previewText'>): ReadinessProblem[] {
+export function envelopeProblems(set: Pick<IssueBlockSet, 'subject' | 'previewText'>, kind?: NewsletterIssueKind): ReadinessProblem[] {
   const problems: ReadinessProblem[] = [];
+  const trimmedSubject = (set.subject || '').trim();
+  if (kind === 'weekly' && trimmedSubject && !trimmedSubject.endsWith(SUBJECT_SUFFIX)) {
+    problems.push({ blockId: null, field: 'subject', message: `The weekly subject must end with the "${SUBJECT_SUFFIX.trim()}" suffix; save the subject again to add it automatically.` });
+  }
   const core = subjectCore(set.subject || '');
   if (core.length > SUBJECT_MAX_CHARS) {
     problems.push({ blockId: null, field: 'subject', message: `The subject is ${core.length} characters; keep it to ${SUBJECT_MAX_CHARS} (the "${SUBJECT_SUFFIX.trim()}" suffix is not counted).` });

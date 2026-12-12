@@ -246,6 +246,7 @@
     "src/surfaces/promotion-queue.js",
     "src/surfaces/promotion-replicas.js",
     "src/surfaces/promotion-siblings.js",
+    "src/surfaces/promotion-slop.js",
     "src/surfaces/promotion-typefully-sync.js",
     "src/surfaces/promotion-unit-card.js",
     "src/surfaces/promotion-video-card.js",

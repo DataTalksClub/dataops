@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { SponsorDocValidationError, validateSubmittedContent } from '../src/sponsorDocs/templates';
 import { envelopeProblems, sponsorProblems, subjectCore } from '../src/newsletter/draftReadiness';
+import { ensureWeeklySubject } from '../src/newsletter/sponsorBlocks';
 import type { IssueBlock } from '../src/newsletter/blocks';
 
 const READY_MAIN = {
@@ -44,6 +45,35 @@ describe('Newsletter readiness: hard limits at Ready/approval, drafts stay savea
     assert.strictEqual(subjectCore('Hello | DataTalks.Club Weekly'), 'Hello');
     assert.deepStrictEqual(envelopeProblems({ subject: `${'x'.repeat(65)} | DataTalks.Club Weekly`, previewText: 'y'.repeat(140) }), []);
     assert.deepStrictEqual(envelopeProblems({ subject: 'x'.repeat(66), previewText: 'y'.repeat(141) }).map((p) => p.field), ['subject', 'previewText']);
+  });
+
+  it('requires the weekly suffix on weekly subjects only, and never duplicates it', () => {
+    // A weekly draft without the suffix is a readiness problem on the subject field.
+    assert.deepStrictEqual(
+      envelopeProblems({ subject: 'Product Shipping with AI', previewText: '' }, 'weekly').map((p) => p.field),
+      ['subject'],
+    );
+    assert.match(
+      envelopeProblems({ subject: 'Product Shipping with AI', previewText: '' }, 'weekly')[0].message,
+      /must end with.*DataTalks\.Club Weekly/,
+    );
+    // With the suffix there is no problem, and an empty subject reports only emptiness downstream.
+    assert.deepStrictEqual(envelopeProblems({ subject: 'Product Shipping with AI | DataTalks.Club Weekly', previewText: '' }, 'weekly'), []);
+    assert.deepStrictEqual(envelopeProblems({ subject: '', previewText: '' }, 'weekly'), []);
+    // Stand-alone subjects carry no suffix and are never asked for one.
+    assert.deepStrictEqual(envelopeProblems({ subject: 'Sponsor feature', previewText: '' }, 'standalone'), []);
+    assert.deepStrictEqual(envelopeProblems({ subject: 'Sponsor feature', previewText: '' }), []);
+  });
+
+  it('appends the weekly suffix exactly once and leaves stand-alone subjects alone', () => {
+    assert.strictEqual(ensureWeeklySubject('Product Shipping with AI', 'weekly'), 'Product Shipping with AI | DataTalks.Club Weekly');
+    assert.strictEqual(
+      ensureWeeklySubject('Product Shipping with AI | DataTalks.Club Weekly', 'weekly'),
+      'Product Shipping with AI | DataTalks.Club Weekly',
+    );
+    assert.strictEqual(ensureWeeklySubject('  Product Shipping with AI  ', 'weekly'), 'Product Shipping with AI | DataTalks.Club Weekly');
+    assert.strictEqual(ensureWeeklySubject('', 'weekly'), '');
+    assert.strictEqual(ensureWeeklySubject('Sponsor feature', 'standalone'), 'Sponsor feature');
   });
 
   it('never accepts a hand-made sponsor block, and checks an own promo\'s bullets, closing and tracking', () => {

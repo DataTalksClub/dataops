@@ -132,7 +132,7 @@ test("lead text names the distance to the event", () => {
   assert.equal(leadText({ plannedDate: "2026-12-12" }, { kind: "other", date: "2026-12-09" }), "");
 });
 
-function mount({ plan = makePlan(), params = {}, owner = true, preferences = undefined, failPosts = false } = {}) {
+function mount({ plan = makePlan(), params = {}, owner = true, preferences = undefined, failPosts = false, slopError = null } = {}) {
   plan.viewer = { owner };
   const root = new FakeElement("div");
   const doc = new FakeDocument(root);
@@ -149,6 +149,12 @@ function mount({ plan = makePlan(), params = {}, owner = true, preferences = und
       requests.push({ url, method: options.method || "GET", body: options.body ? JSON.parse(options.body) : undefined });
       if (url === "/api/promotion/plan") return plan;
       if (url === "/api/me/preferences" && !options.method) return { preferences };
+      if (slopError && url.endsWith("/slop-recalculate")) {
+        const error = new Error(slopError.message);
+        error.status = slopError.status;
+        error.code = slopError.code;
+        throw error;
+      }
       if (failPosts && options.method === "POST") throw new Error("version_conflict");
       return { unit: {} };
     },
@@ -732,4 +738,28 @@ test("page load reads plan.typefullySync without auto-POSTing, rows show schedul
     requests.find((r) => r.url.includes("/attach-occasion")),
     { url: "/api/promotion/units/tf-import/attach-occasion", method: "POST", body: { occasionKey: "card:ws", version: 1 } },
   );
+});
+
+test("Recalculate posts /slop-recalculate with the version and keeps the post in focus", async () => {
+  const { root, surface, requests } = mount({ params: { post: "soon" } });
+  await surface.renderPromotionSurface();
+  await root.querySelector('[data-act="recalculate"]').click();
+  await nextTicks(6);
+  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/soon/slop-recalculate", method: "POST", body: { version: 1 } }]);
+  assert.equal(root.querySelector(".promo-desk").dataset.unitId, "soon");
+  assert.equal(root.querySelector("[data-promo-toast]").hidden, true, "no toast on success");
+});
+
+test("a down scorer shows Score unavailable inline and keeps the post, no crash", async () => {
+  const { root, surface, requests } = mount({
+    params: { post: "soon" },
+    slopError: { message: "Score unavailable: the slop scorer is down", status: 503, code: "slop_scorer_unavailable" },
+  });
+  await surface.renderPromotionSurface();
+  await root.querySelector('[data-act="recalculate"]').click();
+  await nextTicks(6);
+  assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/soon/slop-recalculate", method: "POST", body: { version: 1 } }]);
+  assert.equal(root.querySelector(".promo-desk").dataset.unitId, "soon");
+  assert.match(root.querySelector("[data-slop-section]").textContent, /Score unavailable/);
+  assert.equal(root.querySelector("[data-promo-toast]").hidden, true, "no crash toast for a down scorer");
 });
