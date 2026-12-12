@@ -1092,6 +1092,56 @@ async function route(
     }
     return json(201, { created });
   }
+  if (rest === '/typefully/push' && method === 'POST') {
+    // Operator path: an approved Typefully-channel unit whose approval holds but that never got a
+    // managed draft (auto-approved on creation, or a date edited after approval) gets one now.
+    // It only does what approval already authorises, so it is not owner-gated.
+    const payload = (parseBody(event) || {}) as Dict;
+    const dryRun = payload.dryRun === true;
+    const wanted = Array.isArray(payload.unitIds) ? payload.unitIds.map(String) : null;
+    const records = await loadPromotion(client);
+    const catalog = await loadProvenanceCatalog(client, records);
+    const candidates = wanted
+      ? await Promise.all(wanted.map((id) => requireUnit(client, id)))
+      : records.units.filter((u) => u.status === 'approved');
+    const pushed: Dict[] = [];
+    const stuck: Dict[] = [];
+    const skipped: Dict[] = [];
+    for (const unit of candidates) {
+      const row = { unitId: unit.id, channel: unit.channel, plannedDate: unit.plannedDate, plannedTime: unit.plannedTime, title: unit.title };
+      if (!typefullySet(unit.channel) || effectiveScheduleMode(unit) !== 'typefully') continue;
+      if (unit.status !== 'approved' || unit.blockedBy || hasExternalDraft(unit) || managedTypefully(unit)) {
+        if (wanted) skipped.push({ ...row, reason: unit.blockedBy ? 'blocked' : managedTypefully(unit) ? 'already has a managed draft' : `status ${unit.status}` });
+        continue;
+      }
+      const hold = queueHold(unit, now, catalog);
+      if (hold) { stuck.push({ ...row, reason: hold }); continue; }
+      let at: string | null = null;
+      try {
+        at = typefullySchedule(unit, now);
+      } catch (error) {
+        if (!(error instanceof PromotionError)) throw error;
+        stuck.push({ ...row, reason: error.code === 'typefully_time_passed' ? 'planned time is in the past: move it with promotion update --date/--time' : error.message });
+        continue;
+      }
+      if (!unit.plannedTime && unit.plannedDate < now.slice(0, 10)) {
+        stuck.push({ ...row, reason: 'planned date is in the past: move it with promotion update --date/--time' });
+        continue;
+      }
+      if (dryRun) { pushed.push({ ...row, scheduledAt: at, dryRun: true }); continue; }
+      if (!typefully) throw new PromotionError(503, 'typefully_credentials_missing', 'Typefully integration is unavailable');
+      try {
+        const log = await feedbackLog(client, unit, { kind: 'edit', actor, owner: isPromotionOwner(actor, event), now });
+        const bumped: PromoUnit = { ...unit, version: unit.version + 1, updatedAt: now, updatedBy: actor.id || 'system' };
+        const saved = await saveOutbound(client, unit, bumped, now, typefully, true, log);
+        pushed.push({ ...row, status: saved.status, draftId: saved.typefully?.draftId, scheduledAt: saved.typefully?.scheduledAt ?? null });
+      } catch (error) {
+        if (!(error instanceof PromotionError)) throw error;
+        stuck.push({ ...row, reason: `${error.code}: ${error.message}` });
+      }
+    }
+    return json(200, { dryRun, pushed, stuck, skipped });
+  }
   if (rest === '/typefully/retro-link' && method === 'POST') {
     if (!isPromotionOwner(actor, event)) {
       return json(403, {

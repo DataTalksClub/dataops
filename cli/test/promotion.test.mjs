@@ -893,3 +893,20 @@ test("promotion show, units, queue, and plan display scheduleMode and provider e
   assert.match(planOut.join("\n"), /typefully:1,external:1/);
   assert.match(planOut.join("\n"), /Unassigned Typefully units: 1/);
 });
+
+test("promotion typefully-push posts unit ids and dry-run, and lists stuck units", async () => {
+  assert.match(promotion.help, /typefully-push/);
+  const calls = fakePortal({
+    "POST /api/promotion/typefully/push": ({ body }) => ({
+      dryRun: body.dryRun === true,
+      pushed: [{ unitId: "u-1", channel: "alexey-social", plannedDate: "2026-12-17", draftId: "900" }],
+      stuck: [{ unitId: "u-2", channel: "alexey-social", plannedDate: "2026-12-04", reason: "planned time is in the past" }],
+      skipped: [],
+    }),
+  });
+  const result = await promotion.typefullyPush({ _: ["u-1", "u-2"], dryRun: true, json: true }, io);
+  assert.deepEqual(calls[0].body, { dryRun: true, unitIds: ["u-1", "u-2"] });
+  assert.equal(result.stuck.length, 1);
+  await promotion.typefullyPush({ _: [] }, io);
+  assert.deepEqual(calls[1].body, { dryRun: false });
+});

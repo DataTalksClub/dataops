@@ -112,6 +112,10 @@ Usage
       Match existing Typefully drafts (default sets 188312,182343) to DataOps units. Dry-run by default; pass --apply to set management fields only.
   dataops promotion typefully-status [--json]
       Show per-set Typefully sync freshness, conflicted units, and unassigned imported Typefully units.
+  dataops promotion typefully-push [UNIT-ID ...] [--dry-run] [--json]
+      Create/schedule the managed Typefully draft for approved Typefully-channel units that have none (for example
+      auto-approved template units). Without ids it covers every such approved unit. Units it cannot push (past-dated,
+      approval not holding, Typefully error) are listed as stuck with the reason; fix the date with promotion update.
   dataops promotion typefully-sync [--dry-run] [--set ID,ID] [--pick] [--json]
   dataops promotion typefully-sync --link DRAFT:UNIT[,DRAFT:UNIT] [--json]
   dataops promotion typefully-sync --ignore SET:DRAFT[,SET:DRAFT] | --unignore SET:DRAFT [--json]
@@ -1152,6 +1156,26 @@ export async function typefullyStatus(args, io) {
   return result;
 }
 
+export async function typefullyPush(args, io) {
+  const unitIds = (args._ || []).map(String);
+  const result = await apiFor(args).post("/api/promotion/typefully/push", {
+    dryRun: args.dryRun === true,
+    ...(unitIds.length ? { unitIds } : {}),
+  });
+  if (args.json) return result;
+  const cols = [
+    ["UNIT", (u) => String(u.unitId || "").slice(0, 8)],
+    ["CHANNEL", (u) => u.channel || ""],
+    ["DATE", (u) => `${u.plannedDate || ""} ${u.plannedTime || ""}`.trim()],
+    ["TITLE", (u) => u.title || ""],
+  ];
+  io.print(`${result.dryRun ? "Dry-run: would push" : "Pushed"} ${result.pushed.length}, stuck ${result.stuck.length}, skipped ${result.skipped.length}`);
+  if (result.pushed.length) table(io, result.pushed, [...cols, ["DRAFT", (u) => u.draftId || ""], ["SCHEDULED AT", (u) => u.scheduledAt || ""]]);
+  if (result.stuck.length) { io.print("\nStuck:"); table(io, result.stuck, [...cols, ["REASON", (u) => u.reason || ""]]); }
+  if (result.skipped.length) { io.print("\nSkipped:"); table(io, result.skipped, [...cols, ["REASON", (u) => u.reason || ""]]); }
+  return result;
+}
+
 export async function retroLink(args, io) {
   const apply = args.apply === true;
   const setsRaw = optionalString(args, "set");
@@ -1797,6 +1821,7 @@ export const commands = {
   sync,
   "retro-link": retroLink,
   "typefully-status": typefullyStatus,
+  "typefully-push": typefullyPush,
   "typefully-sync": typefullySync,
   copy,
   occasion,

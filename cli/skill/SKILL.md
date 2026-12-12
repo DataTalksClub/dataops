@@ -617,6 +617,8 @@ conflicts as appropriate:
 ```bash
 dataops promotion typefully-status              # per-set freshness, conflicts, unassigned imported units
 dataops promotion typefully-sync --dry-run      # preview links, imports, publications, conflicts
+dataops promotion typefully-push --dry-run      # approved Typefully units with no managed draft; stuck (past-dated) ones are listed
+dataops promotion typefully-push                # create/schedule those managed drafts
 dataops promotion attach <unit-id> --occasion card:<id>
 dataops promotion resolve <unit-id> --resolution keep-dataops|take-typefully|unlink
 ```
