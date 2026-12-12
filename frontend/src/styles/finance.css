@@ -1507,6 +1507,33 @@ The summary is a tab and carries the active page's name. */
   font-weight: 600;
   box-shadow: 0 0 0 1px var(--dk-border-default);
 }
+/* VAT year dropdown: a native select, so keyboard navigation stays native
+   and no custom dropdown is needed. The opened popup is browser chrome:
+   color-scheme flips it with the theme and token option colors keep the
+   text readable with distinct selected, hover, focus and disabled states
+   in both themes. */
+.bookkeeping-surface [data-vat-year] { color-scheme: light; }
+:root[data-theme="dark"] .bookkeeping-surface [data-vat-year] { color-scheme: dark; }
+.bookkeeping-surface [data-vat-year] option {
+  background-color: var(--dk-bg-surface);
+  color: var(--dk-text-primary);
+}
+.bookkeeping-surface [data-vat-year] option:checked {
+  background-color: var(--dk-accent-deep);
+  color: var(--dk-text-on-deep);
+}
+.bookkeeping-surface [data-vat-year] option:hover:not(:disabled) {
+  background-color: var(--dk-bg-hover);
+  color: var(--dk-text-primary);
+}
+.bookkeeping-surface [data-vat-year] option:focus-visible {
+  outline: 2px solid var(--dk-focus-ring);
+  outline-offset: -2px;
+}
+.bookkeeping-surface [data-vat-year] option:disabled {
+  background-color: var(--dk-bg-muted);
+  color: var(--dk-text-muted);
+}
 .fin-period-label,
 .fin-muted {
   margin: 0;

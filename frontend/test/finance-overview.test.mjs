@@ -66,6 +66,16 @@ describe("finance overview", () => {
     assert.doesNotMatch(markup, /<select|Year to date|type="month"/);
   });
 
+  test("styles the Finance VAT year popup with theme tokens and distinct native states", () => {
+    const css = readFileSync(new URL("../src/styles/finance.css", import.meta.url), "utf8");
+    assert.match(css, /\.bookkeeping-surface \[data-vat-year\] \{ color-scheme: light; \}/);
+    assert.match(css, /:root\[data-theme="dark"\] \.bookkeeping-surface \[data-vat-year\] \{ color-scheme: dark; \}/);
+    for (const state of [":checked", ":hover", ":focus-visible", ":disabled"])
+      assert.match(css, new RegExp(`\\[data-vat-year\\] option${state}`));
+    assert.match(css, /var\(--dk-bg-surface\)/);
+    assert.match(css, /var\(--dk-text-primary\)/);
+  });
+
   test("formats EUR with a true minus sign and no negative zero", () => {
     assert.equal(formatEur(-300), "−300.00");
     assert.equal(formatEur(-0.001), "0.00");
