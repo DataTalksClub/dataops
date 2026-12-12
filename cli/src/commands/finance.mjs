@@ -12,9 +12,9 @@ Usage
   dataops finance summary --year 2026 [--json]
   dataops finance summary --ytd [--json]
       Money in, money out and net in EUR, net profit excluding VAT, the projected
-      VAT position, and taxes and TK on their own lines. Non-EUR currency rows
-      show each original amount and its EUR value inline, plus the rate, date and
-      source when available (booked by the bank or the ECB reference rate).
+      VAT position, and taxes and TK on their own lines. Every figure is in EUR;
+      original currency, FX rate and EUR equivalent stay on the individual
+      bookkeeping transaction row/detail only.
       Owner pay (salary, draw, reimbursement) has its own line below net profit.
       Data gaps are listed under the table.
 
@@ -69,19 +69,6 @@ function periodArgs(args) {
 }
 
 const vatWord = (value) => (value > 0 ? "owed to the Finanzamt" : value < 0 ? "refund from the Finanzamt" : "nothing owed");
-const rateSource = (source) => ({ booked: "booked by bank", ecb: "ECB reference" })[source] || "";
-
-function currencyRowLabel(currency, entries) {
-  const details = entries
-    .filter((entry) => entry.currency === currency && entry.currency !== "EUR")
-    .map((entry) => {
-      const eur = entry.eur === null ? "not converted" : `${money(entry.eur)} EUR`;
-      const rate = entry.rate ? ` @ ${entry.rate} per EUR` : "";
-      const sourceDate = [rateSource(entry.rateSource), entry.rateDate].filter(Boolean).join(" ");
-      return `${entry.date}: ${entry.counterparty ? `${entry.counterparty}: ` : ""}${money(entry.amount)} ${entry.currency} → ${eur}${rate}${sourceDate ? ` (${sourceDate})` : ""}`;
-    });
-  return details.length ? `${currency} — ${details.join("; ")}` : currency;
-}
 
 export function printSummary(io, s) {
   const t = s.totals;
@@ -129,16 +116,6 @@ export function printSummary(io, s) {
     io.print("");
     io.print("Tax refunds (money in; not revenue, not a negative tax)");
     for (const r of s.taxRefunds) io.print(`  ${r.date}  ${money(r.eur)}  ${r.id}  ${r.counterparty}`);
-  }
-  if (s.byCurrency.length) {
-    io.print("");
-    grid(io, s.byCurrency, [
-      ["Currency", (r) => currencyRowLabel(r.currency, s.entries)],
-      ["In (original)", (r) => money(r.moneyIn), "right"],
-      ["In (EUR)", (r) => money(r.moneyInEur), "right"],
-      ["Out (original)", (r) => money(r.moneyOut), "right"],
-      ["Out (EUR)", (r) => money(r.moneyOutEur), "right"],
-    ]);
   }
   const notes = [
     ...s.gaps.map((g) => `${g.month ? `${g.month}: ` : ""}${g.message} (${g.count})`),

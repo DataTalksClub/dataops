@@ -145,6 +145,12 @@ describe("finance overview", () => {
     assert.doesNotMatch(markup, /fin-rules/);
     assert.doesNotMatch(markup, /Incoming invoice drafts not yet verified/);
     assert.doesNotMatch(markup, /Confirmed ledger rows count/);
+    // No yearly Currencies conversion dump: EUR totals only. Per-row original
+    // currency, FX and EUR equivalent live on the bookkeeping row/detail only.
+    assert.doesNotMatch(markup, /Currenc/);
+    assert.doesNotMatch(markup, /byCurrency|by-currency/);
+    assert.doesNotMatch(markup, /USD.*EUR|GBP.*EUR/);
+    assert.doesNotMatch(markup, /per EUR|ECB reference/);
   });
 });
 

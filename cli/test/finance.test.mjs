@@ -36,7 +36,7 @@ const OCTOBER = {
 };
 
 describe("dataops finance summary", () => {
-  test("--month prints the headline numbers, inline row conversions and gaps", async () => {
+  test("--month prints the headline numbers in EUR with no yearly Currencies dump", async () => {
     const calls = fakePortal({ "GET /api/finance/summary": OCTOBER });
     const io = captureIo();
     assert.equal(await run(["finance", "summary", "--month", "2026-10"], io), 0);
@@ -47,10 +47,14 @@ describe("dataops finance summary", () => {
     assert.match(text, /Projected VAT position:\s+0\.00 \(nothing owed\)/);
     assert.doesNotMatch(text, /no VAT amount|vat-unknown/i);
     assert.match(text, /2026-10\s+26,460\.49\s+1,000\.00\s+25,460\.49/);
-    assert.match(text, /USD — .*6,000\.00\s+5,360\.49/);
-    assert.match(text, /USD — 2026-10-23: Payer & Co: 6,000\.00 USD → 5,360\.49 EUR @ 1\.1193 per EUR \(ECB reference 2026-10-23\)/);
-    assert.match(text, /GBP — 2026-10-24: No-rate Ltd: 25\.00 GBP → 33\.10 EUR/);
-    assert.doesNotMatch(text.match(/GBP —[^\n]*/)?.[0] || "", /@/);
+    // Yearly Currencies conversion dump is gone: totals stay EUR-only. The API
+    // payload (--json) still carries byCurrency/entries; per-row original
+    // currency, FX and EUR equivalent live on the bookkeeping row/detail only.
+    assert.doesNotMatch(text, /Currency/);
+    assert.doesNotMatch(text, /In \(original\)|In \(EUR\)|Out \(original\)/);
+    assert.doesNotMatch(text, /USD —/);
+    assert.doesNotMatch(text, /GBP —/);
+    assert.doesNotMatch(text, /per EUR/);
     assert.doesNotMatch(text, /(?:^|\n)Conversions(?: to EUR)?(?:\n|$)/);
   });
 
