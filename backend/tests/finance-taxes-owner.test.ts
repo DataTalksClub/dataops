@@ -92,10 +92,10 @@ describe('tax types and the tax report', () => {
     assert.deepEqual(r.totals.taxes, { 'income-tax': 1000, 'trade-tax': 3296, 'health-insurance': 1179.36, other: 0 });
     assert.equal(r.totals.taxesTotal, 3296 + 1000 + 1179.36);
   });
-  it('marks the current period open and sums year months', () => {
-    const r = taxesReport(run(books, { ytd: true }, '2026-10-31'), '2026-10-31');
+  it('marks the current year open and sums its twelve months', () => {
+    const r = taxesReport(run(books, { year: '2026' }, '2026-10-31'), '2026-10-31');
     assert.equal(r.open, true);
-    assert.equal(r.months.length, 10);
+    assert.equal(r.months.length, 12);
     assert.equal(r.totals.taxes['trade-tax'], 3296);
   });
 });

@@ -4,9 +4,8 @@ import { isOwnerPayRow, ownerPayTypeOf, type OwnerPayType } from './ownerPay';
 import type { BusinessAccountStatementRequirement } from './businessAccounts';
 
 /**
- * Finance summary: money in, money out and net per month, year and
- * year-to-date, in EUR. Pure: callers load the rows and supply exchange rates,
- * so the portal, the CLI and the tests all run the same arithmetic. The rules
+ * Finance summary: money in, money out and net per month and year, in EUR.
+ * Pure: callers load the rows and supply exchange rates, so the portal, the
  * are written out in SOURCE_RULES and in docs/finance-summary.md; change both
  * together.
  */
@@ -16,8 +15,8 @@ export type StatementLine = { id?: string; bankKey?: string; accountId: string; 
 export type PendingInvoice = { id: string; date: string; amount?: string; currency?: string; counterparty?: string };
 export type StatementCoverage = { accountId: string; month: string };
 
-export type PeriodQuery = { month: string } | { year: string } | { ytd: true };
-export type Period = { kind: 'month' | 'year' | 'ytd'; label: string; from: string; to: string; months: string[] };
+export type PeriodQuery = { month: string } | { year: string };
+export type Period = { kind: 'month' | 'year'; label: string; from: string; to: string; months: string[] };
 
 /** Units of `currency` per 1 EUR on `date` (the ECB convention). */
 export type Rate = { currency: string; rate: number; date: string; source: 'ecb' };
@@ -145,20 +144,14 @@ export const SOURCE_RULES = [
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const YEAR = /^\d{4}$/;
 
-export function resolvePeriod(query: PeriodQuery, today: string): Period {
-  const currentMonth = today.slice(0, 7);
+export function resolvePeriod(query: PeriodQuery): Period {
   if ('month' in query) {
     if (!MONTH.test(query.month)) throw new RangeError('month must be YYYY-MM');
     return { kind: 'month', label: query.month, from: `${query.month}-01`, to: monthEnd(query.month), months: [query.month] };
   }
-  if ('year' in query) {
-    if (!YEAR.test(query.year)) throw new RangeError('year must be YYYY');
-    const months = Array.from({ length: 12 }, (_, i) => `${query.year}-${String(i + 1).padStart(2, '0')}`);
-    return { kind: 'year', label: query.year, from: `${query.year}-01-01`, to: `${query.year}-12-31`, months };
-  }
-  const year = today.slice(0, 4);
-  const months = Array.from({ length: Number(currentMonth.slice(5)) }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
-  return { kind: 'ytd', label: `${year} YTD (to ${today})`, from: `${year}-01-01`, to: today, months };
+  if (!YEAR.test(query.year)) throw new RangeError('year must be YYYY');
+  const months = Array.from({ length: 12 }, (_, i) => `${query.year}-${String(i + 1).padStart(2, '0')}`);
+  return { kind: 'year', label: query.year, from: `${query.year}-01-01`, to: `${query.year}-12-31`, months };
 }
 
 function monthEnd(month: string) {
@@ -500,7 +493,7 @@ export type SummaryInput = {
 );
 
 export function summarize(input: SummaryInput): FinanceSummary {
-  const period = resolvePeriod(input.query, input.today);
+  const period = resolvePeriod(input.query);
   const inPeriod = (date: string) => date >= period.from && date <= period.to;
   const { kept, duplicates } = dedupe(input.rows);
   if (input.statementLines && !input.statementPairs)
@@ -511,7 +504,6 @@ export function summarize(input: SummaryInput): FinanceSummary {
   const periodYear = period.from.slice(0, 4);
   const attributedInPeriod = (taxYear: string, date: string) => {
     if (period.kind === 'year') return taxYear === period.label;
-    if (period.kind === 'ytd') return taxYear === periodYear && date <= period.to;
     return taxYear === periodYear && inPeriod(date);
   };
   const periodRows = kept

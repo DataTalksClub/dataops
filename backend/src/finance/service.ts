@@ -5,7 +5,7 @@ import { latestBalances, listStatements, rowKeys, type StatementRecord } from '.
 import { bankKeyFor, ownerWithdrawalBankKeys, pairAll } from '../reconcile/month';
 import { mergedDecisions, snapshot, type Snapshot } from '../reconcile/monthService';
 import { loadEcbRates } from './rates';
-import { bookingDate, dedupe, enrichLedgerFromStatement, isRefundRow, matchFinanceStatements, summarize, type FinanceSummary, type LedgerRow, type PeriodQuery, type StatementLine } from './summary';
+import { bookingDate, dedupe, enrichLedgerFromStatement, isRefundRow, matchFinanceStatements, summarize, type FinanceSummary, type LedgerRow, type StatementLine } from './summary';
 import { classifyMandatoryPayment, taxTypeOf } from './mandatoryPayments';
 import { taxesReport } from './taxes';
 import { estimateTaxes } from './taxEstimate';
@@ -83,7 +83,7 @@ export function financePairings(data: Snapshot): Map<string, string> {
   return new Map([...pairing.pairs].map(([key, pair]) => [key, pair.ledger.id]));
 }
 
-export async function financeSummary(client: DynamoDBDocumentClient, query: PeriodQuery, today = berlinToday()): Promise<FinanceSummary & { rateErrors: string[]; taxReturn: TaxReturnRecord | null }> {
+export async function financeSummary(client: DynamoDBDocumentClient, query: { year: string }, today = berlinToday()): Promise<FinanceSummary & { rateErrors: string[]; taxReturn: TaxReturnRecord | null }> {
   const [rows, invoices, statements, accounts, documents, links] = await Promise.all([
     listTransactions(client),
     listInvoices(client),
@@ -139,11 +139,11 @@ export async function financeSummary(client: DynamoDBDocumentClient, query: Peri
   });
   // A stored Bescheid record closes the year: the summary carries the official
   // figures next to the ledger-based payment buckets.
-  const taxReturn = 'year' in query ? await getTaxReturn(client, Number(query.year)) : null;
+  const taxReturn = await getTaxReturn(client, Number(query.year));
   return { ...summary, rateErrors: errors, taxReturn };
 }
 
-export async function financeTaxes(client: DynamoDBDocumentClient, query: PeriodQuery, today = berlinToday()) {
+export async function financeTaxes(client: DynamoDBDocumentClient, query: { year: string }, today = berlinToday()) {
   return taxesReport(await financeSummary(client, query, today), today);
 }
 
@@ -217,15 +217,12 @@ export async function financeTaxEstimate(client: DynamoDBDocumentClient, year: n
   };
 }
 
-export function parsePeriodQuery(params: Record<string, string | undefined> | null | undefined): PeriodQuery | string {
-  const month = params?.month;
+export function parsePeriodQuery(params: Record<string, string | undefined> | null | undefined): { year: string } | string {
   const year = params?.year;
-  const ytd = params?.ytd;
-  const given = [month, year, ytd].filter((value) => value !== undefined && value !== '').length;
-  if (given !== 1) return 'Give exactly one of month=YYYY-MM, year=YYYY or ytd=1';
-  if (month) return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? { month } : 'month must be YYYY-MM';
-  if (year) return /^\d{4}$/.test(year) ? { year } : 'year must be YYYY';
-  return { ytd: true };
+  if (params?.month !== undefined && params.month !== '') return 'Finance reports are annual: give year=YYYY';
+  if (params?.ytd !== undefined && params.ytd !== '') return 'Finance reports are annual: give year=YYYY';
+  if (year === undefined || year === '') return 'Give year=YYYY';
+  return /^\d{4}$/.test(year) ? { year } : 'year must be YYYY';
 }
 
 /**

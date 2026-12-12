@@ -110,11 +110,12 @@ describe('shared-issuer service credentials on the configured portal', () => {
     assert.equal((await request('GET', `/api/bookkeeping/invoices/${'b'.repeat(64)}`, invoiceReader())).statusCode, 404);
     assert.equal((await request('GET', `/api/bookkeeping/invoices/${'b'.repeat(64)}/document`, invoiceReader())).statusCode, 404);
 
-    // Finance aggregates ride the same invoice scope; the month is validated.
-    const finance = await request('GET', '/api/finance/summary?month=2026-10', invoiceReader());
+    // Finance aggregates ride the same invoice scope; the year is validated.
+    const finance = await request('GET', '/api/finance/summary?year=2026', invoiceReader());
     assert.equal(finance.statusCode, 200);
     assert.equal(JSON.parse(finance.body).totals.net, 0);
-    assert.equal((await request('GET', '/api/finance/summary?month=2026-13', invoiceReader())).statusCode, 400);
+    assert.equal((await request('GET', '/api/finance/summary?year=26', invoiceReader())).statusCode, 400);
+    assert.equal((await request('GET', '/api/finance/summary?month=2026-10', invoiceReader())).statusCode, 400);
     for (const method of ['POST', 'PUT', 'DELETE']) {
       assert.equal((await request(method, '/api/finance/summary', invoiceReader())).statusCode, 403);
     }

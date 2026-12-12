@@ -8,9 +8,10 @@ import { validateScheduleEntry, type ScheduleEntry } from '../finance/upcoming';
 import { json, parse } from './bookkeepingShared';
 
 /**
- * Finance views:
- *   GET /api/finance/summary?month=|year=|ytd=1
- *   GET /api/finance/taxes?month=|year=|ytd=1   VAT expected vs paid, other taxes by type, TK
+ * Finance views (annual reports only; the current calendar year is shown as
+ * the same annual report, populated with the months that have happened):
+ *   GET /api/finance/summary?year=YYYY
+ *   GET /api/finance/taxes?year=YYYY   VAT expected vs paid, other taxes by type, TK
  *   GET /api/finance/tax-estimate?year=YYYY     rough ESt/Soli/GewSt estimate for the profit earned so far,
  *                                               with the stored Bescheid figures and the after-tax planning numbers
  *   GET /api/finance/upcoming?days=60          scheduled tax/TK debits + balance check

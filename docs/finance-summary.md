@@ -9,18 +9,19 @@ the response as `rules`. Change the code and this page together.
 ## Commands
 
 ```
-dataops finance summary --month 2026-10
 dataops finance summary --year 2026
-dataops finance summary --ytd
+dataops finance summary --current-year
 ```
 
 ```
-dataops finance taxes --month 2026-10      # tax ledger: VAT, other taxes by type, TK
-dataops finance taxes --year 2026 --json
+dataops finance taxes --year 2026 --json      # tax ledger: VAT, other taxes by type, TK
 ```
 
-Exactly one period flag. The default output is a table; `--json` prints the API
-payload unchanged. YTD runs from 1 January to today (Europe/Berlin).
+Exactly one period flag: `--year YYYY` or `--current-year`, which selects the
+actual current calendar year (Europe/Berlin) at runtime. The default output is
+a table; `--json` prints the API payload unchanged. The current calendar year
+shows the same annual report as any other year, populated with the months that
+have happened so far; future months stay empty and no values are projected.
 
 ## What counts
 
@@ -181,7 +182,7 @@ Money paid to the owner personally is a ledger row with category `Owner pay`
 and `ownerPayType` of `salary` (Geschäftsführergehalt), `draw` (Privatentnahme),
 `reimbursement` or `unknown`. It is money out, but not an operating expense; it
 has its own line (`totals.ownerPay`) below net profit and
-`netAfterOwnerPay = netAfterTaxes - ownerPay`. Shown per month, year and YTD in
+`netAfterOwnerPay = netAfterTaxes - ownerPay`. Shown per month and year in
 the portal and in `dataops finance summary` (table and `--json`).
 
 Classifying existing rows: `backend/scripts/finance-owner-pay-dryrun.ts` scans a

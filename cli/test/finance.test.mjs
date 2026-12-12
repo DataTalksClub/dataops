@@ -15,10 +15,13 @@ const totals = (fields) => ({
   incomeTax: 0, tradeTax: 0, otherTaxes: 0, healthInsurance: 0, taxesTotal: 0, taxRefunds: 0, netAfterTaxes: 0, entryCount: 0, unconvertedCount: 0, ...fields,
 });
 const OCTOBER = {
-  period: { kind: "month", label: "2026-10", from: "2026-10-01", to: "2026-10-31", months: ["2026-10"] },
+  period: { kind: "year", label: "2026", from: "2026-01-01", to: "2026-12-31", months: ["2026-10", "2026-11"] },
   baseCurrency: "EUR",
   totals: totals({ moneyIn: 26460.49, moneyOut: 1000, net: 25460.49, netProfitExVat: 25460.49, incomeNetOfVat: 26460.49, expensesNetOfVat: 1000, netAfterTaxes: 25460.49, entryCount: 7 }),
-  months: [{ month: "2026-10", future: false, ...totals({ moneyIn: 26460.49, moneyOut: 1000, net: 25460.49, netProfitExVat: 25460.49 }) }],
+  months: [
+    { month: "2026-10", future: false, ...totals({ moneyIn: 26460.49, moneyOut: 1000, net: 25460.49, netProfitExVat: 25460.49 }) },
+    { month: "2026-11", future: true, ...totals({}) },
+  ],
   byCurrency: [
     { currency: "EUR", moneyIn: "21100.00", moneyOut: "1000.00", moneyInEur: 21100, moneyOutEur: 1000 },
     { currency: "USD", moneyIn: "6000.00", moneyOut: "0.00", moneyInEur: 5360.49, moneyOutEur: 0 },
@@ -36,17 +39,20 @@ const OCTOBER = {
 };
 
 describe("dataops finance summary", () => {
-  test("--month prints the headline numbers in EUR with no yearly Currencies dump", async () => {
+  test("--year prints the headline numbers in EUR with no yearly Currencies dump", async () => {
     const calls = fakePortal({ "GET /api/finance/summary": OCTOBER });
     const io = captureIo();
-    assert.equal(await run(["finance", "summary", "--month", "2026-10"], io), 0);
-    assert.deepEqual(calls[0].query, { month: "2026-10" });
+    assert.equal(await run(["finance", "summary", "--year", "2026"], io), 0);
+    assert.deepEqual(calls[0].query, { year: "2026" });
     const text = io.text();
-    assert.match(text, /Finance summary 2026-10 \(EUR\)/);
+    assert.match(text, /Finance summary 2026 \(EUR\)/);
     assert.match(text, /Net profit excluding VAT:\s+25,460\.49/);
     assert.match(text, /Projected VAT position:\s+0\.00 \(nothing owed\)/);
     assert.doesNotMatch(text, /no VAT amount|vat-unknown/i);
     assert.match(text, /2026-10\s+26,460\.49\s+1,000\.00\s+25,460\.49/);
+    assert.match(text, /2026-11 \*/);
+    assert.match(text, /Total\s+26,460\.49/);
+    assert.match(text, /\* not over yet/);
     // Yearly Currencies conversion dump is gone: totals stay EUR-only. The API
     // payload (--json) still carries byCurrency/entries; per-row original
     // currency, FX and EUR equivalent live on the bookkeeping row/detail only.
@@ -61,25 +67,21 @@ describe("dataops finance summary", () => {
   test("--json returns the portal's payload unchanged", async () => {
     fakePortal({ "GET /api/finance/summary": OCTOBER });
     const io = captureIo();
-    assert.equal(await run(["finance", "summary", "--month", "2026-10", "--json"], io), 0);
+    assert.equal(await run(["finance", "summary", "--year", "2026", "--json"], io), 0);
     assert.deepEqual(io.json(), OCTOBER);
   });
 
-  test("--year and --ytd query the matching period; a year gets a total row", async () => {
-    const year = { ...OCTOBER, period: { ...OCTOBER.period, kind: "year", label: "2026" }, months: [{ ...OCTOBER.months[0], month: "2026-11", future: true }, OCTOBER.months[0]] };
-    const calls = fakePortal({ "GET /api/finance/summary": year });
-    const io = captureIo();
-    await run(["finance", "summary", "--year", "2026"], io);
-    await run(["finance", "summary", "--ytd"], captureIo());
-    assert.deepEqual(calls.map((c) => c.query), [{ year: "2026" }, { ytd: "1" }]);
-    assert.match(io.text(), /2026-11 \*/);
-    assert.match(io.text(), /Total\s+26,460\.49/);
-    assert.match(io.text(), /\* not over yet/);
+  test("--year and --current-year query the matching year; the current year resolves dynamically", async () => {
+    const calls = fakePortal({ "GET /api/finance/summary": OCTOBER });
+    await run(["finance", "summary", "--year", "2026"], captureIo());
+    await run(["finance", "summary", "--current-year"], captureIo());
+    const berlinYear = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric" }).format(new Date());
+    assert.deepEqual(calls.map((c) => c.query), [{ year: "2026" }, { year: berlinYear }]);
   });
 
   test("needs exactly one valid period", async () => {
     fakePortal({});
-    for (const argv of [[], ["--month", "2026-10", "--ytd"], ["--month", "10/2026"], ["--year", "26"]]) {
+    for (const argv of [[], ["--year", "2026", "--current-year"], ["--year", "26"], ["--month", "2026-10"], ["--ytd"]]) {
       const io = captureIo();
       assert.equal(await run(["finance", "summary", ...argv], io), 2, argv.join(" "));
     }
@@ -147,10 +149,10 @@ describe("dataops finance taxes", () => {
   test("prints VAT projected next to paid, other taxes by type and TK", async () => {
     const calls = fakePortal({ "GET /api/finance/taxes": TAXES });
     const io = captureIo();
-    assert.equal(await run(["finance", "taxes", "--month", "2026-10"], io), 0);
-    assert.deepEqual(calls[0].query, { month: "2026-10" });
+    assert.equal(await run(["finance", "taxes", "--year", "2026"], io), 0);
+    assert.deepEqual(calls[0].query, { year: "2026" });
     const text = io.text();
-    assert.match(text, /Tax ledger 2026-10 \(EUR\)/);
+    assert.match(text, /Tax ledger 2026 \(EUR\)/);
     assert.match(text, /Projected VAT position:\s+171\.00 \(owed to the Finanzamt\)/);
     assert.match(text, /VAT actually paid:\s+100\.00\s+outstanding: 71\.00/);
     assert.match(text, /3,296\.00/);
@@ -160,7 +162,7 @@ describe("dataops finance taxes", () => {
   test("--json returns the portal payload and a period is required", async () => {
     fakePortal({ "GET /api/finance/taxes": TAXES });
     const io = captureIo();
-    assert.equal(await run(["finance", "taxes", "--ytd", "--json"], io), 0);
+    assert.equal(await run(["finance", "taxes", "--current-year", "--json"], io), 0);
     assert.deepEqual(io.json(), TAXES);
     assert.notEqual(await run(["finance", "taxes"], captureIo()), 0);
   });
@@ -169,7 +171,7 @@ describe("dataops finance taxes", () => {
     const totalsWithTaxes = { ...OCTOBER.totals, incomeTax: 1000, tradeTax: 3296, healthInsurance: 1179.36, taxesTotal: 5475.36, taxRefunds: 1234.56 };
     fakePortal({ "GET /api/finance/summary": { ...OCTOBER, totals: totalsWithTaxes, taxRefunds: [{ id: "ledger-refund", date: "2026-10-15", month: "2026-10", eur: 1234.56, taxType: "other", counterparty: "Finanzamt Example", description: "Synthetic refund" }] } });
     const io = captureIo();
-    assert.equal(await run(["finance", "summary", "--month", "2026-10"], io), 0);
+    assert.equal(await run(["finance", "summary", "--year", "2026"], io), 0);
     const text = io.text();
     assert.match(text, /Einkommensteuer \+ Soli\s+-1,000\.00/);
     assert.match(text, /Gewerbesteuer\s+-3,296\.00/);
@@ -182,7 +184,7 @@ describe("dataops finance taxes", () => {
   test("summary shows owner pay on its own line", async () => {
     fakePortal({ "GET /api/finance/summary": { ...OCTOBER, totals: { ...OCTOBER.totals, ownerPay: 4500, netAfterOwnerPay: 20960.49 } } });
     const io = captureIo();
-    assert.equal(await run(["finance", "summary", "--month", "2026-10"], io), 0);
+    assert.equal(await run(["finance", "summary", "--year", "2026"], io), 0);
     assert.match(io.text(), /Owner pay \(below net profit\)\s+-4,500\.00/);
     assert.match(io.text(), /Net after owner pay\s+20,960\.49/);
   });

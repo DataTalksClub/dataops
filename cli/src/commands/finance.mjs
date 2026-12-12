@@ -3,26 +3,28 @@ import { readFileSync } from "node:fs";
 import { UsageError } from "../errors.mjs";
 import { apiFor } from "../session.mjs";
 
-export const summary = "Money in, money out, net profit and VAT position per month, year or YTD";
+export const summary = "Money in, money out, net profit and VAT position for a year";
 
 export const help = `dataops finance - the books at a glance (the web Finance > Overview view)
 
 Usage
-  dataops finance summary --month 2026-10 [--json]
   dataops finance summary --year 2026 [--json]
-  dataops finance summary --ytd [--json]
+  dataops finance summary --current-year [--json]
       Money in, money out and net in EUR, net profit excluding VAT, the projected
       VAT position, and taxes and TK on their own lines. Every figure is in EUR;
       original currency, FX rate and EUR equivalent stay on the individual
       bookkeeping transaction row/detail only.
       Owner pay (salary, draw, reimbursement) has its own line below net profit.
       Data gaps are listed under the table.
+      --current-year selects the actual current calendar year (Europe/Berlin);
+      the current year shows the same annual report, populated with the months
+      that have happened so far.
 
-  dataops finance taxes --month 2026-10 | --year 2026 | --ytd [--json]
+  dataops finance taxes --year 2026 | --current-year [--json]
       The tax ledger: VAT (projected output minus input VAT next to what was
       actually paid to or refunded by the Finanzamt, and what is outstanding),
       other taxes by type (income tax + Soli, trade tax, other) and TK health
-      insurance, per month and for the period. Table by default.
+      insurance, per month and for the year. Table by default.
 
   dataops finance upcoming [--days 60] [--json]
       Tax and TK auto-debits due in the next N days (default 60): date (moved past
@@ -34,7 +36,7 @@ Usage
       The schedule the debits come from. Replace an entry when a new Bescheid or
       USt-VA arrives; --expected-version is the version you read (omit to create).
 
-For summary: exactly one of --month, --year or --ytd. --json prints the same numbers the
+For summary: exactly one of --year or --current-year. --json prints the same numbers the
 portal shows, as returned by GET /api/finance/summary. How rows are chosen,
 deduplicated and converted: docs/finance-summary.md.
 `;
@@ -54,18 +56,21 @@ function grid(io, rows, columns) {
   for (const line of cells) io.print(render(line));
 }
 
+/** The actual current calendar year in Europe/Berlin, resolved at runtime. */
+export function currentYear() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin", year: "numeric" }).format(new Date());
+}
+
 function periodArgs(args) {
-  const given = ["month", "year", "ytd"].filter((name) => args[name] !== undefined && args[name] !== false);
-  if (given.length !== 1) throw new UsageError("Give exactly one of --month YYYY-MM, --year YYYY or --ytd.");
-  if (args.month !== undefined) {
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(args.month))) throw new UsageError("--month takes YYYY-MM, e.g. --month 2026-10.");
-    return { month: String(args.month) };
+  const current = args.currentYear !== undefined && args.currentYear !== false;
+  const given = ["year"].filter((name) => args[name] !== undefined && args[name] !== false);
+  if (current) {
+    if (given.length) throw new UsageError("Give exactly one of --year YYYY or --current-year.");
+    return { year: currentYear() };
   }
-  if (args.year !== undefined) {
-    if (!/^\d{4}$/.test(String(args.year))) throw new UsageError("--year takes YYYY, e.g. --year 2026.");
-    return { year: String(args.year) };
-  }
-  return { ytd: "1" };
+  if (given.length !== 1) throw new UsageError("Give exactly one of --year YYYY or --current-year.");
+  if (!/^\d{4}$/.test(String(args.year))) throw new UsageError("--year takes YYYY, e.g. --year 2026.");
+  return { year: String(args.year) };
 }
 
 const vatWord = (value) => (value > 0 ? "owed to the Finanzamt" : value < 0 ? "refund from the Finanzamt" : "nothing owed");

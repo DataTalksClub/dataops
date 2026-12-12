@@ -373,16 +373,14 @@ describe('finance summary', () => {
     assert.equal(legacy.netProfitExVat, 1587.85);
   });
 
-  it('splits a year into twelve months, marks future ones, and ytd stops at the current month', () => {
+  it('splits a year into twelve months and marks the future ones', () => {
     const rows = [row('a', { entryType: 'income', amount: '1', paidDate: '2026-01-15' }), row('b', { entryType: 'income', amount: '2', paidDate: '2026-11-01' })];
     const year = summarize({ today: '2026-10-31', query: { year: '2026' }, rates: noRates, rows });
     assert.equal(year.months.length, 12);
     assert.equal(year.months.filter((m) => m.future).map((m) => m.month).join(), '2026-11,2026-12');
     assert.equal(year.totals.moneyIn, 3);
-    const ytd = summarize({ today: '2026-10-31', query: { ytd: true }, rates: noRates, rows });
-    assert.equal(ytd.months.length, 10);
-    assert.equal(ytd.totals.moneyIn, 1);
-    assert.deepEqual(resolvePeriod({ month: '2026-02' }, '2026-10-31'), { kind: 'month', label: '2026-02', from: '2026-02-01', to: '2026-02-28', months: ['2026-02'] });
+    assert.deepEqual(resolvePeriod({ month: '2026-02' }), { kind: 'month', label: '2026-02', from: '2026-02-01', to: '2026-02-28', months: ['2026-02'] });
+    assert.deepEqual(resolvePeriod({ year: '2026' }), { kind: 'year', label: '2026', from: '2026-01-01', to: '2026-12-31', months: year.months.map((m) => m.month) });
   });
 
   it('lists pending drafts and months without bank statements as gaps without counting them', () => {
@@ -416,11 +414,12 @@ describe('finance summary', () => {
   });
 
   it('validates the period query', () => {
-    assert.deepEqual(parsePeriodQuery({ month: '2026-10' }), { month: '2026-10' });
-    assert.deepEqual(parsePeriodQuery({ ytd: '1' }), { ytd: true });
-    assert.equal(typeof parsePeriodQuery({ month: '2026-13' }), 'string');
-    assert.equal(typeof parsePeriodQuery({ month: '2026-10', year: '2026' }), 'string');
+    assert.deepEqual(parsePeriodQuery({ year: '2026' }), { year: '2026' });
+    assert.equal(typeof parsePeriodQuery({ year: '26' }), 'string');
     assert.equal(typeof parsePeriodQuery({}), 'string');
+    assert.equal(typeof parsePeriodQuery({ month: '2026-10' }), 'string');
+    assert.equal(typeof parsePeriodQuery({ ytd: '1' }), 'string');
+    assert.equal(typeof parsePeriodQuery({ year: '2026', month: '2026-10' }), 'string');
   });
 });
 

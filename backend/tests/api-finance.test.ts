@@ -85,11 +85,11 @@ describe('finance tax schedule and upcoming debits API', () => {
     })).statusCode, 200);
     const upcoming = () => financeUpcoming(client, 14, '2024-02-16', async () => null);
     assert.equal((await upcoming()).debits.find((item) => item.scheduleId === 'synthetic-tk')?.matched?.kind, 'statement');
-    const initial = await financeSummary(client, { month: '2024-02' }, '2024-03-01');
+    const initial = await financeSummary(client, { year: '2024' }, '2024-03-01');
     assert.ok(initial.entries.some((entry) => entry.bankKey === bank.key),
       'an ambiguous bank payment remains visible');
     await pairRows(client, '2024-02', 'synthetic-operator', bank.key, 'synthetic-candidate-one');
-    const paired = await financeSummary(client, { month: '2024-02' }, '2024-03-01');
+    const paired = await financeSummary(client, { year: '2024' }, '2024-03-01');
     assert.ok(!paired.entries.some((entry) => entry.bankKey === bank.key),
       'a manual reconciliation pair explains the bank payment');
     assert.equal(paired.entries.find((entry) => entry.id === 'synthetic-candidate-one')?.line, 'health-insurance',
@@ -97,7 +97,7 @@ describe('finance tax schedule and upcoming debits API', () => {
     assert.equal((await upcoming()).debits.find((item) => item.scheduleId === 'synthetic-tk')?.matched?.kind, 'ledger');
     await unpairRows(client, '2024-02', 'synthetic-operator', bank.key, 'synthetic-candidate-one');
     await unpairRows(client, '2024-02', 'synthetic-operator', bank.key, 'synthetic-candidate-two');
-    const rejected = await financeSummary(client, { month: '2024-02' }, '2024-03-01');
+    const rejected = await financeSummary(client, { year: '2024' }, '2024-03-01');
     assert.ok(rejected.entries.some((entry) => entry.bankKey === bank.key),
       'manual rejections keep the bank payment visible');
     assert.equal((await upcoming()).debits.find((item) => item.scheduleId === 'synthetic-tk')?.matched?.kind, 'statement');
@@ -230,7 +230,7 @@ describe('finance tax schedule and upcoming debits API', () => {
     })).item;
     await createDocumentLink(client, { documentId: document.id, transactionId: transaction.id, coverageType: 'evidence' });
 
-    const response = await invoke('GET', '/api/finance/summary', undefined, { month: '2026-09' });
+    const response = await invoke('GET', '/api/finance/summary', undefined, { year: '2026' });
     assert.equal(response.statusCode, 200);
     const body = JSON.parse(response.body);
     const row = body.entries.find((entry: { id: string }) => entry.id === transaction.id);

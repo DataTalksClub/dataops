@@ -59,6 +59,13 @@ describe("finance overview", () => {
     assert.deepEqual(periodFromParams(new URLSearchParams("year=bad&month=2026-10"), "2026-10-31"), { year: "2026" });
   });
 
+  test("selects the actual current calendar year dynamically", () => {
+    assert.deepEqual(periodFromParams(new URLSearchParams(""), "2027-05-01"), { year: "2027" });
+    const markup = periodControlsMarkup({ year: "2027" }, "2027-05-01", e);
+    assert.deepEqual([...markup.matchAll(/data-fin-year="(\d{4})" aria-pressed="(true|false)"/g)].map((m) => `${m[1]}:${m[2]}`),
+      ["2027:true", "2026:false", "2025:false", "2024:false"]);
+  });
+
   test("offers one button per year back to 2024, newest first, with the chosen year pressed", () => {
     const markup = periodControlsMarkup({ year: "2025" }, "2026-11-12", e);
     assert.deepEqual([...markup.matchAll(/data-fin-year="(\d{4})" aria-pressed="(true|false)"/g)].map((m) => `${m[1]}:${m[2]}`),
