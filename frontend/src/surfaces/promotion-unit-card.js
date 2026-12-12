@@ -596,7 +596,9 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     if (state?.status === "scoring") {
       section.append(el(documentRef, "p", "promo-desk__slop-meta", "Scoring the current copy…"));
     } else if (state?.status === "unavailable") {
-      const note = el(documentRef, "p", "promo-desk__slop-unavailable", "Score unavailable — the scorer is down. The stored score is unchanged; try again later.");
+      const note = el(documentRef, "p", "promo-desk__slop-unavailable", slop
+        ? "Score unavailable: the scorer is down. The stored score is unchanged; try again later."
+        : "Score unavailable: the scorer is down. Nothing was saved; try again later.");
       note.setAttribute("role", "status");
       section.append(note);
     } else if (state?.status === "non-english") {
