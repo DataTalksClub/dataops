@@ -559,6 +559,52 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     body.append(caption);
   }
 
+  // Stored slop-detect score plus the Recalculate button (phase 2): the score
+  // describes the current copy, so older versions and the editor show none.
+  // When the scorer is down the section says "Score unavailable" and keeps
+  // the last stored score; the card never crashes on a failed rescore.
+  function slopSection() {
+    if (editing || showDiff || viewed !== latest || !copy) return null;
+    const slop = unit.slopScore;
+    const state = ui.slop?.[unit.id];
+    const section = el(documentRef, "div", "promo-desk__slop");
+    section.dataset.slopSection = "";
+    const head = el(documentRef, "div", "dk-cluster promo-desk__slop-head");
+    if (slop) {
+      const value = Number(slop.score);
+      const scoreText = Number.isFinite(value) ? `Slop ${value.toFixed(2)}` : "Slop score";
+      const tone = slop.stale ? "" : slop.pass ? "success" : "danger";
+      head.append(el(documentRef, "span", `dk-badge${tone ? ` dk-badge--${tone}` : ""} dk-mono`, scoreText));
+      if (slop.stale) head.append(el(documentRef, "span", "dk-badge dk-badge--warning", "Stale, edited since scoring"));
+    } else {
+      head.append(el(documentRef, "span", "promo-desk__slop-empty", "Slop score: not scored yet"));
+    }
+    if (owner && actions?.recalculate) {
+      const scoring = state?.status === "scoring";
+      const retry = button(scoring ? "Scoring…" : "Recalculate", "dk-button dk-button--secondary dk-button--sm", "recalculate", null, () => actions.recalculate(unit));
+      retry.disabled = scoring;
+      retry.title = scoring ? "The scorer is checking the current copy" : "Score the current copy again through the slop scorer";
+      head.append(retry);
+    }
+    section.append(head);
+    const metaParts = [];
+    if (slop?.scoredAt) metaParts.push(`Scored ${stamp(slop.scoredAt)}`);
+    if (slop?.band) metaParts.push(slop.band);
+    if (metaParts.length) section.append(el(documentRef, "div", "promo-desk__slop-meta", metaParts.join(" · ")));
+    const flagged = Array.isArray(slop?.flaggedPhrases) ? slop.flaggedPhrases.filter(Boolean) : [];
+    if (flagged.length) section.append(el(documentRef, "p", "promo-desk__slop-flagged", `Flagged: ${flagged.join(", ")}`));
+    if (state?.status === "scoring") {
+      section.append(el(documentRef, "p", "promo-desk__slop-meta", "Scoring the current copy…"));
+    } else if (state?.status === "unavailable") {
+      const note = el(documentRef, "p", "promo-desk__slop-unavailable", "Score unavailable — the scorer is down. The stored score is unchanged; try again later.");
+      note.setAttribute("role", "status");
+      section.append(note);
+    } else if (state?.status === "non-english") {
+      section.append(el(documentRef, "p", "promo-desk__slop-meta", "Not scored: this copy is not English, and the slop model only reads English."));
+    }
+    return section;
+  }
+
   if (!editing && !showDiff) {
     const note = countIssues(documentRef, unit, platform, asVersion);
     if (note) {
@@ -566,6 +612,8 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       notes.append(note);
       body.append(notes);
     }
+    const slop = slopSection();
+    if (slop) body.append(slop);
     if (actions?.saveCorrection && actions?.deleteCorrection) {
       const prevVersion = versions.length >= 2 ? versions[versions.length - 2] : null;
       body.append(createCorrectionsSection(documentRef, {

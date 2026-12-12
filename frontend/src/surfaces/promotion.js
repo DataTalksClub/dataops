@@ -90,7 +90,7 @@ export function createPromotionSurface(context) {
   const ui = {
     platform: {}, version: {}, diff: {}, sibling: {}, collapsed: true, editing: null, draft: null,
     requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false, more: false,
-    correctionForm: null,
+    correctionForm: null, slop: {},
   };
   const windowRef = documentRef.defaultView || globalThis;
 
@@ -340,6 +340,28 @@ export function createPromotionSurface(context) {
       verb: "resolve Typefully sync for",
       run: () => post(unitPath(unit, "/typefully/resolve"), { resolution, version: unit.version }),
     }),
+    // Recalculate the slop score through the Contabo scorer. The post stays in
+    // focus; a down scorer shows "Score unavailable" inline and keeps the
+    // stored score, never a crash toast.
+    async recalculate(unit) {
+      ui.slop ||= {};
+      ui.slop[unit.id] = { status: "scoring" };
+      paint();
+      try {
+        await post(unitPath(unit, "/slop-recalculate"), { version: unit.version });
+        delete ui.slop[unit.id];
+        await load();
+        paint();
+      } catch (caught) {
+        if (caught?.code === "slop_scorer_unavailable") ui.slop[unit.id] = { status: "unavailable" };
+        else if (caught?.code === "non_english") ui.slop[unit.id] = { status: "non-english" };
+        else {
+          delete ui.slop[unit.id];
+          toast(`Could not recalculate the slop score for “${unit.title}”: ${caught?.message || "request failed"}`);
+        }
+        paint();
+      }
+    },
     saveCorrection: (unit, { correctionId, rejectedCopy, comment, approvedCopy }) => now(unit, {
       verb: correctionId ? "update correction on" : "add correction to",
       run: () => {
