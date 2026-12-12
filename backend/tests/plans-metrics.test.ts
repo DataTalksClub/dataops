@@ -363,6 +363,65 @@ describe("plans and metrics contract", () => {
     );
     assert.equal((await tasks("GET", "/api/tasks", undefined, { subjectType: "plan" })).status, 400);
   });
+
+  it("accepts weekly Academy linking domains and Moz Domain Authority goals", async () => {
+    const made = await request("POST", "/plans", {
+      id: "authority-test-plan",
+      title: "Synthetic authority plan",
+    });
+    assert.equal(made.status, 201, JSON.stringify(made));
+
+    const vocabulary = await metricsRequest("GET", "/vocabulary");
+    assert.equal(vocabulary.status, 200);
+    const cases = [
+      {
+        metricKey: "linking_domains_academy",
+        source: "treg-seranking",
+        scope: "prefix:/academy/",
+        unit: "count",
+        baseline: 0,
+        target: 30,
+      },
+      {
+        metricKey: "moz_da",
+        source: "treg-moz",
+        scope: "domain:datatalks.club",
+        unit: "DA score",
+        baseline: 34,
+        target: 36,
+      },
+    ];
+    let version = made.body.version;
+    for (const [index, { metricKey, scope, source, unit, baseline, target }] of cases.entries()) {
+      const definition = vocabulary.body.metrics.find((m: { key: string }) => m.key === metricKey);
+      assert.equal(definition?.unit, unit);
+      assert.equal(definition?.period, "week");
+
+      const body = {
+        ref: `authority-${index + 1}`,
+        title: definition.label,
+        metricKey,
+        scope,
+        source,
+        baseline: { value: baseline, date: "2026-11-25", note: "Synthetic baseline" },
+        target: { value: target, date: "2027-03-31" },
+        window: "week",
+        version,
+      };
+      const path = "/plans/authority-test-plan/goals";
+      const wrongSource = await request("POST", path, { ...body, source: "gsc" });
+      assert.equal(wrongSource.status, 400, JSON.stringify(wrongSource));
+      const wrongScope = await request("POST", path, { ...body, scope: "site" });
+      assert.equal(wrongScope.status, 400, JSON.stringify(wrongScope));
+
+      const added = await request("POST", path, body);
+      assert.equal(added.status, 201, JSON.stringify(added));
+      const saved = added.body.goals.find((g: Goal) => g.ref === body.ref);
+      assert.deepEqual(saved.baseline, body.baseline);
+      assert.deepEqual(saved.target, body.target);
+      version = added.body.version;
+    }
+  });
 });
 
 it("defers unmeasured goals without inventing a baseline, target or progress", () => {

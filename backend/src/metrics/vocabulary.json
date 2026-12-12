@@ -66,6 +66,34 @@
       "brandFilter": false
     },
     {
+      "key": "linking_domains_academy",
+      "unit": "count",
+      "sources": [
+        "treg-seranking"
+      ],
+      "scopes": [
+        "prefix:"
+      ],
+      "period": "week",
+      "direction": "up",
+      "label": "Academy linking domains",
+      "brandFilter": false
+    },
+    {
+      "key": "moz_da",
+      "unit": "DA score",
+      "sources": [
+        "treg-moz"
+      ],
+      "scopes": [
+        "domain:"
+      ],
+      "period": "week",
+      "direction": "up",
+      "label": "Moz Domain Authority",
+      "brandFilter": false
+    },
+    {
       "key": "aeo_named",
       "unit": "share",
       "sources": [
