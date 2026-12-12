@@ -1664,8 +1664,20 @@ export async function handleTaskRoutes(
       if (
         !isNonEmptyString(effectiveWaitingFor)
         || !isNonEmptyString(effectiveFollowUpAt)
-        || !isNonEmptyString(effectiveComment)
       ) {
+        return jsonResponse(400, { error: WAITING_FIELDS_ERROR });
+      }
+      // Entering waiting, or editing the waiting context itself, needs the
+      // full triple (who, when, why). Re-dating or otherwise editing a Task
+      // that already waits leaves that context intact instead of demanding it
+      // again: the wait reason lives in history, not necessarily in comment.
+      const editsWaitingContext = existing.status !== 'waiting'
+        || updates.status !== undefined
+        || updates.waitingFor !== undefined
+        || updates.followUpAt !== undefined
+        || updates.followUpChannel !== undefined
+        || updates.comment !== undefined;
+      if (editsWaitingContext && !isNonEmptyString(effectiveComment)) {
         return jsonResponse(400, { error: WAITING_FIELDS_ERROR });
       }
     }

@@ -92,8 +92,7 @@ describe("cards redate-tasks and update error exit codes", () => {
     });
   });
 
-  test("cards link --remove drops a named link from cardLinks", async () => {
-    const calls = fakePortal({
+  test("cards link --remove drops a named link from cardLinks", async () => {    const calls = fakePortal({
       "GET /api/cards/card-1": {
         card: {
           id: "card-1",
@@ -114,5 +113,140 @@ describe("cards redate-tasks and update error exit codes", () => {
       expectedVersion: 7,
       cardLinks: [{ name: "Event page", url: "https://aishippinglabs.com/events/69" }],
     });
+  });
+
+  test("anchor shift recovery: redate preview, apply, exact task redates, and readback", async () => {
+    const openId = "11111111-1111-4111-8111-111111111111";
+    const waitingId = "22222222-2222-4222-8222-222222222222";
+    const doneId = "33333333-3333-4333-8333-333333333333";
+    const previewBody = {
+      cardId: "card-1",
+      anchorDate: "2026-12-11",
+      dryRun: true,
+      changes: [
+        {
+          taskId: openId,
+          description: "Open the homework",
+          status: "todo",
+          templateTaskRef: "open-homework",
+          templateOffsetDays: 0,
+          from: "2026-12-07",
+          to: "2026-12-11",
+        },
+        {
+          taskId: waitingId,
+          description: "Support the module",
+          status: "waiting",
+          templateTaskRef: "support-module",
+          templateOffsetDays: 2,
+          from: "2026-12-09",
+          to: "2026-12-13",
+        },
+      ],
+      updatedCount: 0,
+    };
+    const openTask = {
+      id: openId,
+      version: 2,
+      status: "todo",
+      date: "2026-12-11",
+      description: "Open the homework",
+      templateTaskRef: "open-homework",
+      templateOffsetDays: 0,
+    };
+    const waitingTask = {
+      id: waitingId,
+      version: 3,
+      status: "waiting",
+      date: "2026-12-13",
+      description: "Support the module",
+      templateTaskRef: "support-module",
+      templateOffsetDays: 2,
+      waitingFor: "Student questions",
+      followUpAt: "2026-12-10",
+      followUpChannel: "slack",
+    };
+    const doneTask = {
+      id: doneId,
+      version: 2,
+      status: "done",
+      date: "2026-12-07",
+      description: "Announce the module",
+      templateTaskRef: "announce-module",
+      templateOffsetDays: 0,
+      completedAt: "2026-12-07T17:09:24.479Z",
+      completedBy: "user-1",
+    };
+    const calls = fakePortal({
+      "GET /api/cards/card-1/redate-tasks": previewBody,
+      "POST /api/cards/card-1/redate-tasks": { ...previewBody, dryRun: false, updatedCount: 2 },
+      [`GET /api/tasks/${openId}`]: openTask,
+      [`PUT /api/tasks/${openId}`]: ({ body }) => ({
+        ...openTask,
+        version: openTask.version + 1,
+        date: body.date,
+      }),
+      [`GET /api/tasks/${waitingId}`]: waitingTask,
+      [`PUT /api/tasks/${waitingId}`]: ({ body }) => ({
+        ...waitingTask,
+        version: waitingTask.version + 1,
+        date: body.date,
+      }),
+      "GET /api/cards/card-1": {
+        card: { id: "card-1", version: 13, title: "Course module 2", anchorDate: "2026-12-11", templateId: "template-1" },
+      },
+      "GET /api/tasks": {
+        tasks: [
+          { ...openTask, version: 3, date: "2026-12-12" },
+          { ...waitingTask, version: 4, date: "2026-12-14" },
+          doneTask,
+        ],
+      },
+    });
+
+    const previewIo = captureIo();
+    assert.equal(await run(["cards", "redate-tasks", "card-1"], previewIo), 0);
+    assert.match(previewIo.text(), /Preview: 2 open Template Task\(s\) on card-1 \(anchorDate 2026-12-11\)/);
+    assert.match(previewIo.text(), /2026-12-07 -> 2026-12-11/);
+    assert.match(previewIo.text(), /2026-12-09 -> 2026-12-13/);
+
+    const applyIo = captureIo();
+    const applied = await run(["cards", "redate-tasks", "card-1", "--apply", "--json"], applyIo);
+    assert.equal(applied, 0);
+    assert.deepEqual(applyIo.json(), { ...previewBody, dryRun: false, updatedCount: 2 });
+    const applyPost = calls.find((call) => call.method === "POST" && call.route === "/api/cards/card-1/redate-tasks");
+    assert.deepEqual(applyPost.body, { dryRun: false });
+
+    const openIo = captureIo();
+    assert.equal(
+      await run(["tasks", "update", openId, "--date", "2026-12-12", "--expected-version", "2", "--json"], openIo),
+      0,
+    );
+    assert.equal(openIo.json().date, "2026-12-12");
+    const openPut = calls.find((call) => call.method === "PUT" && call.route === `/api/tasks/${openId}`);
+    assert.deepEqual(openPut.body, { date: "2026-12-12", expectedVersion: 2 });
+
+    const waitingIo = captureIo();
+    assert.equal(
+      await run(["tasks", "update", waitingId, "--date", "2026-12-14", "--expected-version", "3", "--json"], waitingIo),
+      0,
+    );
+    const waitingPut = calls.find((call) => call.method === "PUT" && call.route === `/api/tasks/${waitingId}`);
+    assert.deepEqual(waitingPut.body, { date: "2026-12-14", expectedVersion: 3 });
+    assert.equal(waitingIo.json().status, "waiting");
+    assert.equal(waitingIo.json().waitingFor, "Student questions");
+    assert.equal(waitingIo.json().followUpAt, "2026-12-10");
+    assert.equal(waitingIo.json().followUpChannel, "slack");
+
+    const showIo = captureIo();
+    assert.equal(await run(["cards", "show", "card-1", "--json"], showIo), 0);
+    const readBack = new Map(showIo.json().tasks.map((task) => [task.id, task]));
+    assert.equal(readBack.get(openId).date, "2026-12-12");
+    assert.equal(readBack.get(waitingId).date, "2026-12-14");
+    assert.equal(readBack.get(waitingId).status, "waiting");
+    assert.equal(readBack.get(waitingId).waitingFor, "Student questions");
+    assert.equal(readBack.get(doneId).status, "done");
+    assert.equal(readBack.get(doneId).date, "2026-12-07");
+    assert.equal(readBack.get(doneId).completedAt, "2026-12-07T17:09:24.479Z");
   });
 });

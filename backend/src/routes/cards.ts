@@ -1441,6 +1441,9 @@ async function handleCardRedateTasks(
   const card = await getCardConsistent(client, id);
   if (!card) return json(404, { error: 'Card not found', code: 'card_not_found' });
   if (!card.anchorDate) return json(400, { error: 'Card has no anchorDate to re-date Tasks from.' });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(card.anchorDate) || Number.isNaN(Date.parse(`${card.anchorDate}T00:00:00Z`))) {
+    return json(400, { error: 'Card anchorDate is not a calendar date; fix it before re-dating Tasks.' });
+  }
 
   let dryRun = method === 'GET';
   if (method === 'POST' && rawBody?.trim()) {
