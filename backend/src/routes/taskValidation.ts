@@ -417,6 +417,11 @@ export function skipClosureSuppresses(taskData: Record<string, unknown>, gate: '
   return false;
 }
 
+/** True when the Task carries an allowed skip-closure note (e.g. "not sponsored this week"). */
+export function taskHasAllowedSkipClosure(taskData: Record<string, unknown>): boolean {
+  return allowedSkipClosureStatus(taskData) !== null;
+}
+
 function requiredCardLinkNames(validation: unknown): string[] {
   if (!validation || typeof validation !== 'object' || Array.isArray(validation)) return [];
   const requiredCardLinks = (validation as Record<string, unknown>).requiredCardLinks;

@@ -15,6 +15,7 @@ import { templateCardProjection } from '../templates/cardTemplateProjection';
 import { recordAutomationRun } from '../automations/runs';
 import { createDueIssueCards, type DueCardRun } from '../newsletter/cardSchedule';
 import { runNewsletterSendGates } from '../newsletter/sendGateAlerts';
+import { runNewsletterSponsorPostCheck } from '../newsletter/sponsorPostCheck';
 import { expireCalendarHolds, type ExpireCalendarHoldFollowUp } from '../db/calendarHolds';
 import { refreshOutboxBacklogTask } from '../emailQueue/drain';
 
@@ -33,6 +34,11 @@ export interface CronRunnerResult {
   };
   /** Newsletter issue Cards that came due today. */
   newsletterCards: Pick<DueCardRun, 'created' | 'failures'>;
+  /** Newsletter sponsor posts flagged as approved-but-unscheduled today. */
+  sponsorPosts: {
+    checked: number;
+    flagged: number;
+  };
   /** Tentative calendar holds whose TTL passed and were auto-released. */
   calendarHolds: {
     expired: string[];
@@ -276,6 +282,25 @@ async function runCron(
     await recordAutomationRun(client, 'newsletter-send-gates', { ok: false, summary: `Failed: ${sendGateError}` }, today);
   }
 
+  // Sponsor materials approved but posts not scheduled: alert Orin every day
+  // until the Typefully drafts are scheduled, before the send and after it.
+  const sponsorPosts = { checked: 0, flagged: 0 };
+  const sponsorPostError = await runStep(async () => {
+    const run = await runNewsletterSponsorPostCheck(client, today);
+    failures += run.failures.length;
+    for (const failure of run.failures) logFailure(`Newsletter sponsor posts: ${failure}`);
+    sponsorPosts.checked = run.issues.length;
+    sponsorPosts.flagged = run.issues.filter((issue) => issue.slots.length > 0).length;
+    await recordAutomationRun(client, 'newsletter-sponsor-posts', {
+      ok: run.failures.length === 0,
+      summary: run.summary,
+    }, today);
+  }, (message) => `Newsletter sponsor posts check failed for ${todayDate}: ${message}`);
+  if (sponsorPostError !== null) {
+    failures++;
+    await recordAutomationRun(client, 'newsletter-sponsor-posts', { ok: false, summary: `Failed: ${sponsorPostError}` }, today);
+  }
+
   for (const template of autoTemplates) {
     const templateError = await runStep(async () => {
       // 3. The anchors whose Cards come due today. A schedule date on a
@@ -365,6 +390,7 @@ async function runCron(
     templates: { created, skipped, recovered },
     recurring: { generated: recurringGenerated, skipped: recurringSkipped, failures: recurringFailures },
     newsletterCards,
+    sponsorPosts,
     calendarHolds,
     failures,
   };

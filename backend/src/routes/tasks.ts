@@ -47,6 +47,11 @@ import type { BrowserRequirementFilter } from '../browserRequirement';
 import type { LambdaEvent, LambdaResponse, Task, TaskHistoryEvent } from '../types';
 import { mergeMaterials } from '../taskMaterials';
 import {
+  confirmRefForSlot,
+  scheduleTaskSlot,
+  SPONSOR_TYPEFULLY_SET,
+} from '../newsletter/sponsorSocialSchedule';
+import {
   loadTaskChecklistDefinition,
   makeInlineChecklistItems,
   taskChecklistItems,
@@ -72,6 +77,7 @@ import {
   makeTaskHistoryEvent,
   resolveCardLinkForTask,
   skipClosureSuppresses,
+  taskHasAllowedSkipClosure,
   trimmedString,
   validateActionChannel,
   validateActionNote,
@@ -312,6 +318,29 @@ function checklistCompletionError(
 
 function checklistOverrideNote(openCount: number, reason?: string): string | undefined {
   return openCount > 0 && reason ? `Forced completion with ${openCount} checklist items open: ${reason}` : undefined;
+}
+
+/**
+ * The materials-approval Task that blocks closing a sponsored-post schedule
+ * (t3009u, t3011u): when a slot's `confirm-sponsor-copy-ready` is done, its
+ * schedule-sponsorship Tasks stay open until a Typefully draft on set 182343
+ * is scheduled. Returns the confirm ref, or null when closing is allowed.
+ */
+async function approvedSponsorMaterialsRef(
+  client: DynamoDBDocumentClient,
+  task: Pick<Task, 'cardId' | 'templateTaskRef'>,
+): Promise<string | null> {
+  const slot = scheduleTaskSlot(task.templateTaskRef);
+  if (!slot || !task.cardId) return null;
+  const confirmRef = confirmRefForSlot(slot);
+  const siblings = await listTasksByCardConsistent(client, task.cardId);
+  const confirm = siblings.find((sibling) => sibling.templateTaskRef === confirmRef);
+  return confirm?.status === 'done' ? confirmRef : null;
+}
+
+function sponsorPostCloseRefusal(refId: string | undefined, confirmRef: string): string {
+  return `Cannot close ${refId || 'this task'}: sponsor materials are approved (${confirmRef} is done). `
+    + `Schedule the sponsored posts in Typefully (set ${SPONSOR_TYPEFULLY_SET}) and complete this task with the post links instead.`;
 }
 
 export async function handleTaskRoutes(
@@ -952,6 +981,14 @@ export async function handleTaskRoutes(
       const reason = trimmedString(body.reason);
       const reasonError = validateSkipReason(reason);
       if (reasonError) return jsonResponse(400, { error: reasonError });
+
+      // A sponsored-post schedule stays open once the sponsor materials are
+      // approved: skipping it because the newsletter already went out is what
+      // stranded the Astronomer #303 posts (t3009u).
+      const approvedRef = await approvedSponsorMaterialsRef(client, existing);
+      if (approvedRef) {
+        return jsonResponse(400, { error: sponsorPostCloseRefusal(existing.templateTaskRef, approvedRef) });
+      }
 
       const historyEvent = makeTaskHistoryEvent('skipped', existing, {
         actorId,
@@ -1686,6 +1723,15 @@ export async function handleTaskRoutes(
     if (updates.status === 'done') {
       const completedAt = new Date().toISOString();
       const taskData = { ...existing, ...updates };
+      // A sponsored-post schedule closed with a skip-closure note ("not
+      // sponsored this week") while the materials are approved is the same
+      // repeat of the Astronomer #303 miss as skipping it (t3009u).
+      if (scheduleTaskSlot(existing.templateTaskRef) && taskHasAllowedSkipClosure(taskData)) {
+        const approvedRef = await approvedSponsorMaterialsRef(client, existing);
+        if (approvedRef) {
+          return jsonResponse(400, { error: sponsorPostCloseRefusal(existing.templateTaskRef, approvedRef) });
+        }
+      }
       const effectiveRequiredLinkName = (updates.requiredLinkName !== undefined ? updates.requiredLinkName : existing.requiredLinkName) as string | undefined;
       const effectiveLink = (updates.link !== undefined ? updates.link : existing.link) as string | undefined;
       if (

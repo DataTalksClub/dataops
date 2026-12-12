@@ -24,6 +24,11 @@ import { browserRequirementError } from '../browserRequirement';
 import { isTemplateIcon, TEMPLATE_ICONS } from './templateIcons';
 import { templateDependencyIssues } from './taskDependencyGraph';
 import { MAX_COUNT } from './repeatedTasks';
+import {
+  confirmRefForSlot,
+  liveEmailRefForSlot,
+  scheduleTaskSlot,
+} from '../newsletter/sponsorSocialSchedule';
 
 const TEMPLATE_FIELDS = [
   ['authoredId', 'id'],
@@ -207,6 +212,39 @@ export function templateFromYaml(doc: Dict): Dict {
   });
 
   return template;
+}
+
+const NEWSLETTER_SPONSOR_POST_TYPES = new Set(['newsletter', 'newsletter-standalone']);
+
+/**
+ * Sponsored posts are scheduled as soon as the sponsor materials are approved
+ * (t3009u, t3011u «как материалы согласовали»): every schedule-sponsorship
+ * Task must wait on its slot's confirm-sponsor-copy-ready (materials
+ * approved), never on the publication-live email, and must be due on or
+ * before the send day rather than days after it.
+ */
+function newsletterSponsorPostIssues(doc: Dict, tasks: Dict[], fail: (message: string) => void): void {
+  if (!NEWSLETTER_SPONSOR_POST_TYPES.has(String(doc.type))) return;
+  for (const task of tasks) {
+    const id = String(task.id || '');
+    const slot = scheduleTaskSlot(id);
+    if (!slot) continue;
+    const confirmRef = confirmRefForSlot(slot);
+    const liveRef = liveEmailRefForSlot(slot);
+    const dependsOn = Array.isArray(task.depends_on)
+      ? (task.depends_on as unknown[]).filter((ref): ref is string => typeof ref === 'string')
+      : [];
+    if (!dependsOn.includes(confirmRef)) {
+      fail(`task '${id}' must depend on '${confirmRef}' (sponsor materials approved), not on the send`);
+    }
+    if (dependsOn.includes(liveRef)) {
+      fail(`task '${id}' must not depend on '${liveRef}': schedule sponsored posts as soon as the materials are approved`);
+    }
+    const offset = (task.schedule as Dict | undefined)?.offset_days;
+    if (typeof offset === 'number' && offset > 0) {
+      fail(`task '${id}' must be due on or before the send (schedule.offset_days <= 0), not at +${offset} after it`);
+    }
+  }
 }
 
 export interface TemplateValidationIssue {
@@ -426,6 +464,7 @@ export function validateAuthoredTemplate(
     task && typeof task === 'object' && (task.depends_on === undefined
     || (Array.isArray(task.depends_on) && task.depends_on.every((ref) => typeof ref === 'string')))
   ));
+  newsletterSponsorPostIssues(doc, tasks, fail);
   if (dependencyShapeValid) {
     const tasksById = new Map(tasks.map((task) => [String(task.id || ''), task]));
     for (const message of templateDependencyIssues(tasks.map((task) => ({
