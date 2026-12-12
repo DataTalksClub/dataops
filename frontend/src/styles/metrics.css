@@ -21,7 +21,7 @@
 .mtr-tile__value {
   color: var(--dk-text-heading);
   font-size: var(--dk-text-xl);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: var(--dk-leading-tight);
 }
 
@@ -34,7 +34,7 @@
 .mtr-tile__none {
   color: var(--dk-text-faint);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
   line-height: var(--dk-leading-tight);
 }
 
@@ -44,7 +44,7 @@
   align-items: center;
   gap: var(--dk-space-1) var(--dk-space-2);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .mtr-tile__spark .mkt-sparkline {
@@ -54,7 +54,7 @@
 }
 
 .mtr-tile__target {
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .mtr-tile__engines {
@@ -75,7 +75,7 @@
 
 .mtr-tile__engine-value {
   color: var(--dk-text-heading);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .mtr-tile__waiting {
@@ -91,7 +91,7 @@
 
 .mtr-delta {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .mtr-delta--good,
@@ -110,7 +110,7 @@
 
 .mtr-trend {
   margin-left: var(--dk-space-1);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .mtr-trend--flat {
@@ -119,7 +119,7 @@
 
 .mtr-stale-mark {
   color: var(--dk-warning-text);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 /* Target line label: links to the plan goal that set it */
@@ -165,8 +165,8 @@
 .mtr-card__title {
   margin: 0;
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-md);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-bold);
 }
 
 .mtr-card__sub,
@@ -189,7 +189,7 @@
 
 .mtr-waiting__lead {
   color: var(--dk-text-body);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 
 .mtr-notice {
@@ -210,7 +210,7 @@
   display: block;
   margin-top: var(--dk-space-1);
   font-family: var(--dk-font-mono);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -242,8 +242,8 @@
 
 .mtr-chart__value {
   fill: var(--dk-text-primary);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
 }
 
 .mtr-legend__line {
@@ -310,7 +310,7 @@
 
 .mtr-funnel__value {
   color: var(--dk-text-heading);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   font-variant-numeric: tabular-nums;
 }
 
@@ -327,14 +327,14 @@
 .mtr-queries tbody th {
   color: var(--dk-text-primary);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
   letter-spacing: normal;
   text-transform: none;
 }
 
 .mtr-feeds__metric {
   color: var(--dk-text-primary);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 
 .mtr-feeds td {
@@ -355,7 +355,7 @@
 .mtr-feeds__fix summary {
   width: max-content;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   cursor: pointer;
 }
 

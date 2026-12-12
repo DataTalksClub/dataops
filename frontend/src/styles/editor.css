@@ -24,7 +24,7 @@
   color: var(--dk-text-heading);
   padding: 0;
   resize: none;
-  font-size: var(--dk-text-page);
+  font-size: var(--dk-text-xl);
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.2;
@@ -949,7 +949,7 @@ blockquote p,
 .block-title {
   margin: 0;
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-page);
+  font-size: var(--dk-text-xl);
   font-weight: var(--dk-weight-bold);
   letter-spacing: -0.02em;
   line-height: var(--dk-leading-tight);
@@ -963,7 +963,7 @@ blockquote p,
   margin: 0 0 var(--dk-space-6);
   border-bottom: 1px solid var(--dk-border-default);
   padding-bottom: var(--dk-space-3);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   line-height: var(--dk-leading-normal);
 }
 
@@ -1092,7 +1092,7 @@ blockquote p,
 .rendered-view .md h3 {
   margin: var(--dk-space-5) 0 var(--dk-space-1);
   color: var(--dk-text-heading);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: 1.3;
 }
 
@@ -1179,7 +1179,7 @@ blockquote p,
   margin: 0 0 var(--dk-space-1);
   color: var(--dk-text-heading);
   font-size: var(--dk-text-xl);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: 1.3;
   cursor: text;
 }
@@ -1196,7 +1196,7 @@ blockquote p,
   margin: 0 0 var(--dk-space-1);
   color: var(--dk-text-heading);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: 1.4;
   cursor: text;
 }
@@ -1243,7 +1243,7 @@ blockquote p,
   border-radius: var(--dk-radius-md);
   background: var(--dk-bg-surface);
   padding: var(--dk-space-3);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 
 .block-step-attr-row {
@@ -1254,7 +1254,7 @@ blockquote p,
 .block-step-attr-label {
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .block-step-attr-systems {
@@ -1313,8 +1313,8 @@ blockquote p,
 
 .block-todo-label {
   flex: 0 0 auto;
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
   letter-spacing: 0.04em;
 }
 
@@ -1397,7 +1397,7 @@ blockquote p,
 .block-screenshot-caption {
   margin: 0;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   line-height: var(--dk-leading-normal);
   overflow-wrap: anywhere;
   cursor: text;
@@ -1483,7 +1483,7 @@ blockquote p,
   margin: 0;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: var(--dk-leading-normal);
 }
 
@@ -1538,12 +1538,12 @@ blockquote p,
   background: var(--dk-warning-bg);
   color: var(--dk-warning-text);
   padding: var(--dk-space-2) var(--dk-space-3);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 
 .block-warnings h3:not([class*="dk-"]) {
   margin: 0 0 var(--dk-space-1);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 
 .block-warnings ul {
@@ -1802,7 +1802,7 @@ blockquote p,
 .rendered-view .notion-text-content.h2,
 .rendered-view .notion-text-content.h3 {
   color: var(--dk-text-heading);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: 1.3;
 }
 
@@ -1848,7 +1848,7 @@ blockquote p,
 .slash-menu-empty {
   color: var(--dk-text-muted);
   padding: var(--dk-space-2);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 
 .inline-prompt {
@@ -1876,7 +1876,7 @@ blockquote p,
   background: var(--dk-bg-muted);
   color: var(--dk-text-primary);
   padding: 0 var(--dk-space-3);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 
 /* Block gutter: a "+" and a drag handle beside each block, outside the
@@ -2015,7 +2015,7 @@ blockquote p,
   background: transparent;
   color: var(--dk-text-primary);
   padding: 0 var(--dk-space-2);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   text-align: left;
   cursor: pointer;
 }
@@ -2033,7 +2033,7 @@ blockquote p,
 .block-menu-hint {
   color: var(--dk-text-faint);
   font-family: var(--dk-font-mono);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .block-menu-separator {
@@ -2088,7 +2088,7 @@ blockquote p,
   background: transparent;
   color: var(--dk-text-primary);
   padding: 0 var(--dk-space-2);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   cursor: pointer;
 }
 

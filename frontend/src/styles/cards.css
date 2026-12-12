@@ -3,7 +3,7 @@
   margin: 0;
 }.workflow-board-header h1:not([class*="dk-"]) {
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-page);
+  font-size: var(--dk-text-xl);
   font-weight: 650;
   letter-spacing: -0.025em;
   line-height: 1.15;
@@ -315,7 +315,7 @@
   color: var(--dk-text-primary);
   padding: 3px 12px;
   font-size: 12px;
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
   line-height: 1.4;
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
@@ -743,8 +743,8 @@
   border-radius: var(--dk-radius-sm);
   background: var(--dk-bg-surface);
   color: var(--dk-text-primary);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-medium);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-regular);
   white-space: nowrap;
   cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
@@ -861,7 +861,7 @@
   gap: var(--dk-space-2);
   min-width: 0;
   max-width: 100%;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 .link-row__link {
   color: var(--dk-text-link);
@@ -1074,8 +1074,8 @@
   color: var(--dk-text-primary);
   padding: 0;
   text-align: left;
-  font-size: var(--dk-text-md);
-  font-weight: var(--dk-weight-medium);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-regular);
   line-height: 20px;
   cursor: pointer;
 }
@@ -1101,7 +1101,7 @@
   white-space: nowrap;
 }
 .card-checklist-note-kind {
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 .card-checklist-link-trigger {
   justify-self: start;
@@ -1110,8 +1110,8 @@
   background: transparent;
   color: var(--dk-text-link);
   padding: 0;
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-medium);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-regular);
   line-height: 16px;
   cursor: pointer;
 }
@@ -1155,7 +1155,7 @@
 }
 .card-checklist-day.is-overdue {
   color: var(--dk-danger-text);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 .card-checklist-owner {
   display: flex;
@@ -1169,7 +1169,7 @@
 .card-task-owner-avatar {
   width: 20px;
   height: 20px;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 /* Phones keep the same columns (the date is short). The title button already

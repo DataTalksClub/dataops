@@ -75,7 +75,7 @@ body[data-workspace-view="promotion"] .document-list {
   border-bottom: 1px solid var(--dk-border-default);
   color: var(--dk-text-heading);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 /* One list: "Needs you" alone, or under "All" followed by "Coming up" by day
@@ -95,8 +95,8 @@ body[data-workspace-view="promotion"] .document-list {
   background: var(--dk-bg-muted);
   color: var(--dk-text-heading);
   font: inherit;
-  font-size: var(--dk-text-md);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-bold);
   text-align: left;
 }
 
@@ -150,7 +150,7 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-queue__due {
   margin-left: auto;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 /* Within a day of "Coming up": a campaign's run of posts under a tiny label. */
@@ -158,7 +158,7 @@ body[data-workspace-view="promotion"] .document-list {
   padding: var(--dk-space-2) var(--dk-space-4) 0;
   overflow: hidden;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -363,7 +363,7 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-queue__mailkind {
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 
 .promo-desk__missing {
@@ -416,7 +416,7 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-desk__approvalmeta {
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   color: var(--dk-text-muted);
 }
 
@@ -547,7 +547,7 @@ body[data-workspace-view="promotion"] .document-list {
   border-color: transparent;
   background: var(--dk-accent-soft);
   color: var(--dk-accent-default);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 /* A version made from your change-request note: a tiny dot, the note is in the tooltip. */
@@ -627,14 +627,14 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-desk__slop-meta,
 .promo-desk__slop-empty {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   line-height: var(--dk-leading-normal);
 }
 
 .promo-desk__slop-flagged {
   margin: 0;
   color: var(--dk-text-primary);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   line-height: var(--dk-leading-normal);
   overflow-wrap: anywhere;
 }
@@ -642,7 +642,7 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-desk__slop-unavailable {
   margin: 0;
   color: var(--dk-danger-text);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   line-height: var(--dk-leading-normal);
 }
 
@@ -1292,7 +1292,7 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-tfs-summary {
   margin: 0;
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 
 .promo-tfs-nav {
@@ -1345,8 +1345,8 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-tfs-side__label {
   flex: none;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -1361,7 +1361,7 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-tfs-side__title {
   margin: 0;
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   overflow-wrap: anywhere;
 }
 
@@ -1439,8 +1439,8 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-tfs-group__title {
   margin: 0;
-  font-size: var(--dk-text-md);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-tfs-group__desc {
@@ -1479,7 +1479,7 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-tfs-group__meta {
   flex: none;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .promo-tfs-picker .dk-input {
@@ -1561,8 +1561,8 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-tfs-links__title {
   margin: 0;
-  font-size: var(--dk-text-md);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-tfs-links__list {
@@ -1599,7 +1599,7 @@ body[data-workspace-view="promotion"] .document-list {
   display: flex;
   gap: var(--dk-space-2);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   white-space: nowrap;
 }
 
@@ -1729,7 +1729,7 @@ body[data-workspace-view="promotion"] .document-list {
   margin: 0;
   color: var(--dk-text-heading);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-corrections__empty {
@@ -1763,7 +1763,7 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-corrections__stamp {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .promo-corrections__itemactions {
@@ -1780,8 +1780,8 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-corrections__label {
   margin: 0;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-corrections__hint {
@@ -1834,8 +1834,8 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-corrections__fieldlabel {
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-corrections__textarea.dk-textarea {
@@ -1851,7 +1851,7 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-corrections__error {
   margin: 0;
   color: var(--dk-danger-text);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .promo-corrections__formactions {

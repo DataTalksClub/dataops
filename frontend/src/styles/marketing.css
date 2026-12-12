@@ -96,7 +96,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--dk-space-1);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .mkt-sparkline-cell {
@@ -205,7 +205,7 @@
 
 .mkt-chart__tick {
   fill: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -245,7 +245,7 @@
   background: var(--dk-bg-raised);
   box-shadow: var(--dk-shadow-overlay);
   color: var(--dk-text-primary);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   pointer-events: none;
 }
 
@@ -335,7 +335,7 @@
 }
 
 .mkt-plan-row__title {
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   overflow-wrap: anywhere;
 }
 

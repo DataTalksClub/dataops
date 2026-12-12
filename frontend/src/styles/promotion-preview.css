@@ -66,7 +66,7 @@
   margin: 0 0 var(--dk-space-4);
   color: var(--dk-text-heading);
   font-size: var(--dk-text-xl);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: 1.3;
 }
 
@@ -86,7 +86,7 @@
   margin: var(--dk-space-5) 0 var(--dk-space-2);
   color: var(--dk-text-heading);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-doc__body ul,
@@ -104,7 +104,7 @@
   border-radius: var(--dk-radius-sm);
   background: var(--dk-bg-muted);
   font-family: var(--dk-font-mono);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 
 .promo-doc__body pre {
@@ -205,7 +205,7 @@ svg.promo-plogo--sm {
 }
 
 .promo-li__name b {
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-li__degree,
@@ -242,7 +242,7 @@ svg.promo-li__globe {
 
 .promo-li .promo-post__link,
 .promo-li .promo-post__mention {
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-li .promo-post__more:hover {
@@ -309,7 +309,7 @@ svg.promo-li__globe {
   gap: var(--dk-space-1);
   padding: var(--dk-space-3) var(--dk-space-2);
   color: var(--dk-text-muted);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-li__action .promo-icf {
@@ -405,7 +405,7 @@ svg.promo-x__check {
   justify-content: space-between;
   margin: var(--dk-space-3) 0;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   line-height: 16px;
 }
 
@@ -436,7 +436,7 @@ svg.promo-x__check {
 .promo-chat__room {
   padding-bottom: var(--dk-space-2);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: var(--dk-weight-bold);
 }
 
@@ -527,7 +527,7 @@ svg.promo-ics {
 }
 
 .promo-threads__head b {
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-threads__time,
@@ -540,7 +540,7 @@ svg.promo-ics {
   gap: var(--dk-space-4);
   margin: var(--dk-space-2) 0 var(--dk-space-3);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 
 .promo-substack {
@@ -570,7 +570,7 @@ svg.promo-ics {
 }
 
 .promo-substack__who b {
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .promo-substack__foot {
@@ -578,7 +578,7 @@ svg.promo-ics {
   gap: var(--dk-space-5);
   margin-top: var(--dk-space-3);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 
 /* Gmail reading view */
@@ -695,7 +695,7 @@ svg.promo-ics {
   padding: 0 var(--dk-space-5) 0 var(--dk-space-3);
   border: 1px solid var(--dk-border-default);
   border-radius: 18px;
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 
 .promo-mail__button .promo-mail__icon {
@@ -760,7 +760,7 @@ svg.promo-ics {
   align-items: center;
   gap: var(--dk-space-2);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 
 .promo-x__ring svg {

@@ -127,7 +127,7 @@
 }.automation-description {
   margin: 0;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }.automation-item.is-failed .recurring-status svg {
   stroke: var(--dk-danger-text);
 }.automation-item.is-idle .recurring-status svg {
@@ -143,7 +143,7 @@
   background: transparent;
   padding: 0 var(--dk-space-1);
   color: var(--dk-text-link);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: 600;
   cursor: pointer;
 }.automation-setting-edit:hover {
@@ -161,7 +161,7 @@
   padding: var(--dk-space-3) var(--dk-space-4) var(--dk-space-1);
 }.automation-group-header strong {
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }.automation-group-parts .automation-item {
   padding-left: var(--dk-space-7);
 }.automation-setting,
@@ -170,7 +170,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--dk-space-1) var(--dk-space-2);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }.automation-setting-label {
   color: var(--dk-text-muted);
 }.automation-setting-value {
@@ -241,7 +241,7 @@
   gap: var(--dk-space-2);
   align-items: center;
 }.recurring-form-doc-open {
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   white-space: nowrap;
 }.recurring-form-doc-hint {
   margin: 0;

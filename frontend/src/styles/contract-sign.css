@@ -25,13 +25,13 @@
 .contract-sign__kicker {
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 .contract-sign__title {
   margin: 0;
   color: var(--dk-text-heading);
   font-size: var(--dk-text-xl);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: var(--dk-leading-tight);
 }
 .contract-sign__intro {
@@ -45,7 +45,7 @@
   margin: 0;
   color: var(--dk-text-heading);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 .contract-sign__meta { font-size: var(--dk-text-sm); font-weight: var(--dk-weight-regular); }
 

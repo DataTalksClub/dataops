@@ -95,7 +95,7 @@ body[data-workspace-view="sponsors"] .document-list {
 .crm-header h2:not([class*="dk-"]) {
   margin-bottom: 4px;
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-page);
+  font-size: var(--dk-text-xl);
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -129,7 +129,7 @@ body[data-workspace-view="sponsors"] .document-list {
   background: var(--dk-accent-soft);
   color: var(--dk-text-primary);
   padding: var(--dk-space-3) var(--dk-space-4);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 .bookkeeping-surface .surface-status {
   margin: 0;
@@ -138,7 +138,7 @@ body[data-workspace-view="sponsors"] .document-list {
   background: var(--dk-accent-soft);
   color: var(--dk-text-primary);
   padding: var(--dk-space-3) var(--dk-space-4);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: 500;
   line-height: 1.4;
 }
@@ -211,7 +211,7 @@ body[data-workspace-view="sponsors"] .document-list {
   background: var(--dk-bg-surface);
 }.bookkeeping-upload-panel > summary {
   padding: var(--dk-space-4) var(--dk-space-5);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: 600;
   color: var(--dk-text-heading);
   cursor: pointer;
@@ -225,7 +225,7 @@ body[data-workspace-view="sponsors"] .document-list {
   background: var(--dk-bg-muted);
   color: var(--dk-text-heading);
   padding: var(--dk-space-3) var(--dk-space-5);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -244,7 +244,7 @@ body[data-workspace-view="sponsors"] .document-list {
   gap: var(--dk-space-2);
 }.preflight-row {
   margin: 0;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: 500;
   display: flex;
   align-items: center;
@@ -261,7 +261,7 @@ body[data-workspace-view="sponsors"] .document-list {
 }.bookkeeping-package-preview {
   margin: 0;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }.bookkeeping-package-ready {
   display: flex;
   flex-wrap: wrap;
@@ -276,11 +276,11 @@ body[data-workspace-view="sponsors"] .document-list {
   margin: 0;
   color: var(--dk-success-text);
   font-weight: 500;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }.bookkeeping-package-ready button {
   min-height: 34px;
   padding: 0 16px;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: 600;
   border-radius: var(--dk-radius-md);
 }.bookkeeping-package-ready small {
@@ -324,7 +324,7 @@ body[data-workspace-view="sponsors"] .document-list {
   background-color: var(--dk-bg-surface);
   color: var(--dk-text-primary);
   font-weight: 400;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   padding: 0 var(--dk-space-3);
   box-sizing: border-box;
 }.bookkeeping-upload input:focus-visible,
@@ -369,7 +369,7 @@ body[data-workspace-view="sponsors"] .document-list {
 }.bookkeeping-table-wrap table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }.bookkeeping-table-wrap th,
 .bookkeeping-table-wrap td {
   border-bottom: 1px solid var(--dk-border-default);
@@ -379,7 +379,7 @@ body[data-workspace-view="sponsors"] .document-list {
 }.bookkeeping-table-wrap th {
   background: var(--dk-bg-muted);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -392,7 +392,7 @@ body[data-workspace-view="sponsors"] .document-list {
   border-bottom: 0;
 }.bookkeeping-table-wrap td strong {
   display: block;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: 600;
   color: var(--dk-text-heading);
 }.bookkeeping-table-wrap td small {
@@ -403,7 +403,7 @@ body[data-workspace-view="sponsors"] .document-list {
 }.ledger-amount {
   color: var(--dk-text-heading);
   font-weight: 600;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }.ledger-amount.income {
@@ -449,7 +449,7 @@ body[data-workspace-view="sponsors"] .document-list {
 .crm-directory-row:last-child {
   border-bottom: 0;
 }.bookkeeping-document-row strong {
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   color: var(--dk-text-heading);
 }.bookkeeping-document-row p,
 .crm-directory-row p {
@@ -513,7 +513,7 @@ body[data-workspace-view="sponsors"] .document-list {
   color: var(--dk-text-muted);
   padding: 0 var(--dk-space-2);
   font-family: var(--dk-font-sans);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -607,7 +607,7 @@ body[data-workspace-view="sponsors"] .document-list {
   text-decoration: underline;
 }.crm-lead-blurb {
   margin: 4px 0 0;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   color: var(--dk-text-primary);
   line-height: 1.4;
 }.crm-lead-context {
@@ -801,7 +801,7 @@ body[data-workspace-view="sponsors"] .document-list {
   background: transparent !important;
   color: var(--dk-text-muted) !important;
   padding: var(--dk-space-2) var(--dk-space-3);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: 500;
   cursor: pointer;
   transition: all 120ms ease;
@@ -1285,7 +1285,7 @@ body[data-workspace-view="sponsors"] .document-list {
   gap: var(--dk-space-2);
   margin: 0 0 var(--dk-space-2);
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 .money-list {
   display: grid;
@@ -1347,7 +1347,7 @@ body[data-workspace-view="sponsors"] .document-list {
 }
 
 .crm-filter-disclosure > summary { padding: var(--dk-space-1) var(--dk-space-4) var(--dk-space-2); cursor: pointer; color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
-.crm-filter-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; margin-left: var(--dk-space-1); padding: 0 var(--dk-space-1); border-radius: var(--dk-radius-full); background: var(--dk-accent-default); color: var(--dk-text-on-accent); font-size: var(--dk-text-xs); font-weight: 700; line-height: 1; }
+.crm-filter-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; margin-left: var(--dk-space-1); padding: 0 var(--dk-space-1); border-radius: var(--dk-radius-full); background: var(--dk-accent-default); color: var(--dk-text-on-accent); font-size: var(--dk-text-sm); font-weight: 700; line-height: 1; }
 .crm-filter-disclosure .crm-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--dk-space-2) var(--dk-space-3); padding: var(--dk-space-2) var(--dk-space-4) var(--dk-space-3); border-bottom: 0; border-top: 1px solid var(--dk-border-default); background: var(--dk-bg-surface); }
 .crm-filter-disclosure .crm-filters label { display: grid; gap: var(--dk-space-1); font-size: var(--dk-text-sm); color: var(--dk-text-muted); }
 .crm-phone-stage { display: none !important; }
@@ -1554,7 +1554,7 @@ The summary is a tab and carries the active page's name. */
 }
 .fin-tile__sub {
   margin: 0;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   color: var(--dk-text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1574,7 +1574,7 @@ The summary is a tab and carries the active page's name. */
 }
 .fin-cashline .fin-muted {
   margin-left: auto;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 .fin-badge {
   display: inline-block;
@@ -1583,7 +1583,7 @@ The summary is a tab and carries the active page's name. */
   border-radius: var(--dk-radius-full);
   background: var(--dk-bg-muted);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: 500;
   vertical-align: middle;
   white-space: nowrap;
@@ -1595,12 +1595,12 @@ The summary is a tab and carries the active page's name. */
   margin: 0;
 }
 .fin-stats dt {
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   color: var(--dk-text-muted);
 }
 .fin-stats dd {
   margin: 0;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--dk-text-primary);
@@ -1658,7 +1658,7 @@ The summary is a tab and carries the active page's name. */
 .fin-chart__base { stroke: var(--dk-border-strong); }
 .fin-chart__tick {
   fill: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-variant-numeric: tabular-nums;
 }
 .fin-chart__in { fill: var(--dk-accent-default); }
@@ -1681,7 +1681,7 @@ The summary is a tab and carries the active page's name. */
   background: var(--dk-bg-raised);
   box-shadow: var(--dk-shadow-overlay);
   color: var(--dk-text-primary);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   pointer-events: none;
 }
 .fin-block {
@@ -1691,7 +1691,7 @@ The summary is a tab and carries the active page's name. */
 }
 .fin-block__title {
   margin: 0;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   color: var(--dk-text-heading);
 }
 .fin-table-wrap {
@@ -1712,7 +1712,7 @@ The summary is a tab and carries the active page's name. */
 .fin-table .fin-table__split td {
   border-bottom: 0;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   white-space: normal;
 }
 .fin-table .fin-table__split th { white-space: nowrap; }
@@ -1727,7 +1727,7 @@ The summary is a tab and carries the active page's name. */
 }
 .fin-table thead th {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: 500;
 }
 .fin-table .fin-num {

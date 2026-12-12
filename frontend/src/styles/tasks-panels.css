@@ -304,8 +304,8 @@ body[data-workspace-view="tasks"] .task-quality-notice {
 }
 .artifact-group-label {
   color: var(--dk-text-faint);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -357,7 +357,7 @@ body[data-workspace-view="tasks"] .task-quality-notice {
   padding: 0;
   font: inherit;
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
   text-align: left;
   text-decoration: none;
   text-overflow: ellipsis;
@@ -388,7 +388,7 @@ body[data-workspace-view="tasks"] .task-quality-notice {
 }
 .artifact-row-detail {
   color: var(--dk-text-faint);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 .artifact-row > .task-status-badge,
 .artifact-row > button {
@@ -1175,19 +1175,19 @@ body[data-workspace-view="tasks"] .work-dialog-lead {
   overflow: hidden;
   color: var(--dk-text-heading);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .task-context-card-text span {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 .task-context-card-open {
   flex: none;
   color: var(--dk-text-link);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 .task-context-chips {
   display: flex;
@@ -1202,8 +1202,8 @@ body[data-workspace-view="tasks"] .work-dialog-lead {
   background: var(--dk-bg-muted);
   color: var(--dk-text-muted);
   padding: 0 var(--dk-space-2);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-medium);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-regular);
   line-height: 22px;
 }
 .task-context-chip.is-overdue {
@@ -1234,7 +1234,7 @@ body[data-workspace-view="tasks"] .work-dialog-lead {
   min-height: var(--dk-size-control-md);
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   cursor: pointer;
 }
 .task-panel-more > summary:hover {
@@ -1435,7 +1435,7 @@ body[data-workspace-view="tasks"] .task-dependency-row {
   align-items: center;
   gap: var(--dk-space-2);
   padding-block: var(--dk-space-1);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 body[data-workspace-view="tasks"] .task-dependency-name {
   min-width: 0;
@@ -1478,7 +1478,7 @@ body[data-workspace-view="tasks"] .task-prerequisite-editor.is-inline > summary 
   list-style: none;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
   cursor: pointer;
 }
 body[data-workspace-view="tasks"] .task-prerequisite-editor.is-inline > summary::-webkit-details-marker {
@@ -1529,7 +1529,7 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
 }
 #task-panel .task-panel-header strong {
   font-size: var(--dk-text-xl);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: 1.2;
 }
 #task-panel .task-panel-body {
@@ -1558,7 +1558,7 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
   border: 0;
   border-radius: 0;
   background: transparent;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: var(--dk-weight-regular);
   line-height: 1.5;
 }
@@ -1572,7 +1572,7 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
   border-radius: 0;
   background: transparent;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 #task-panel .task-delegation-notice strong { font-weight: var(--dk-weight-regular); }
 #task-panel .task-state-section {
@@ -1651,7 +1651,7 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
 }
 #task-panel .task-proof-hint {
   margin: var(--dk-space-1) 0 0;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   color: var(--dk-text-muted);
 }
 #task-panel .task-optional-note {
@@ -1675,7 +1675,7 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
 }
 #task-panel .task-file-drop-hint {
   margin: 0;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 #task-panel .task-file-drop-zone input { min-width: 0; max-width: 100%; }
 #task-panel .task-panel-more > summary { display: list-item; }
@@ -1691,7 +1691,7 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
   #task-panel .task-panel-body { padding: var(--dk-space-4); }
   #task-panel .task-waiting-summary { grid-template-columns: 1fr; }
   #task-panel .task-context-card { gap: var(--dk-space-2); }
-  #task-panel .task-context-card-open { font-size: var(--dk-text-xs); }
+  #task-panel .task-context-card-open { font-size: var(--dk-text-sm); }
   #task-panel .task-follow-up-disclosure > summary { min-height: var(--dk-size-touch); }
 }
 

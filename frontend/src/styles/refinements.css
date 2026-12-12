@@ -152,7 +152,7 @@ body[data-workspace-view="sponsors"] .document-list {
 }/* Sponsor CRM: pipeline first, then a booking queue beside one record. */.sponsor-crm-surface .crm-header h1:not([class*="dk-"]) {
   margin: 0;
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-page);
+  font-size: var(--dk-text-xl);
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.2;

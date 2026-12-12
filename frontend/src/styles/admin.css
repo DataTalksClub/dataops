@@ -649,7 +649,7 @@ body[data-workspace-view="calendar"] .document-list {
   max-width: 18rem;
 }.ops-default-assignee-value {
   color: var(--dk-text-primary);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }.ops-default-assignee .dk-hint {
   flex-basis: 100%;
   margin: 0;

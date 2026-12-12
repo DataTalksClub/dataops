@@ -50,7 +50,7 @@ body[data-workspace-view="tasks"] .operations-home .ops-empty {
   border-radius: 0;
   background: transparent;
   padding: var(--dk-space-5) var(--dk-space-4);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }body[data-workspace-view="tasks"] .operations-home .ops-empty[data-state="unavailable"] {
   background: var(--dk-danger-bg);
   color: var(--dk-danger-text);
@@ -77,7 +77,7 @@ body[data-workspace-view="tasks"] .operations-home .ops-empty {
   border: 1px solid var(--dk-border-strong);
   background: var(--dk-bg-surface);
   color: var(--dk-text-default);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: 500;
   cursor: pointer;
 }body[data-workspace-view="tasks"] .home-quick-action:hover {
@@ -173,12 +173,12 @@ body[data-workspace-view="tasks"] .task-route-context p {
   margin: 0;
 }body[data-workspace-view="tasks"] .task-route-context h3:not([class*="dk-"]) {
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }body[data-workspace-view="tasks"] .task-route-context p {
   grid-column: 1 / -1;
   overflow-wrap: anywhere;
   color: var(--dk-info-text);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }body[data-workspace-view="tasks"] .task-route-context button,
 body[data-workspace-view="tasks"] .task-context-state button {
   min-height: 36px;
@@ -209,7 +209,7 @@ body[data-workspace-view="tasks"] .task-context-state p {
   overflow-wrap: anywhere;
 }body[data-workspace-view="tasks"] .task-context-state strong {
   color: var(--dk-danger-text);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }body[data-workspace-view="tasks"] .task-context-state p {
   color: var(--dk-text-primary);
   font-size: var(--dk-text-sm);
@@ -243,7 +243,7 @@ body[data-workspace-view="tasks"] .ops-queue-row {
   background: var(--dk-bg-muted);
   color: var(--dk-text-muted);
   padding: var(--dk-space-2) var(--dk-space-4);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -314,7 +314,7 @@ body[data-workspace-view="tasks"] .ops-queue-check {
   display: grid;
   place-items: center;
   height: 100%;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: 700;
   line-height: 1;
 }body[data-workspace-view="tasks"] .ops-queue-check-input:disabled + .ops-queue-box {
@@ -363,7 +363,7 @@ body[data-workspace-view="tasks"] .ops-queue-main:focus-visible strong {
   min-width: 0;
   flex: 1 1 auto;
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-weight: 500;
   line-height: var(--ops-queue-line);
   text-overflow: ellipsis;
@@ -400,7 +400,7 @@ body[data-workspace-view="tasks"] .ops-queue-note {
   display: block;
   overflow: hidden;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   line-height: var(--ops-queue-subline);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -437,8 +437,8 @@ body[data-workspace-view="tasks"] .ops-queue-material-count {
   border-radius: var(--dk-radius-full);
   background: var(--dk-bg-hover);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
   line-height: 14px;
   text-align: center;
 }
@@ -454,7 +454,7 @@ body[data-workspace-view="tasks"] .ops-queue-material-count {
   background: var(--dk-bg-surface);
   box-shadow: var(--dk-shadow-overlay);
   color: var(--dk-text-primary);
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
   font-style: normal;
   line-height: 1.4;
   text-align: left;
@@ -521,7 +521,7 @@ body[data-workspace-view="tasks"] .ops-queue-material-count {
   margin-left: auto;
   padding-left: var(--dk-space-3);
   color: var(--dk-text-faint);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: var(--dk-weight-regular);
 }
 /* Where the task came from. A card shows its template's icon, its title
@@ -569,7 +569,7 @@ body[data-workspace-view="tasks"] .ops-queue-origin-label {
 body[data-workspace-view="tasks"] .ops-queue-origin-type {
   overflow: hidden;
   color: var(--dk-text-faint);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   line-height: var(--ops-queue-subline);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -628,13 +628,13 @@ body[data-workspace-view="tasks"] .ops-queue-owner {
   height: var(--ops-queue-line);
 }body[data-workspace-view="tasks"] .ops-queue-owner[data-assignee="none"] {
   color: var(--dk-text-faint);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   white-space: nowrap;
 }body[data-workspace-view="tasks"] .ops-queue-avatar {
   flex: 0 0 22px;
   width: 22px;
   height: 22px;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }/* Show-all expander: one quiet control under the capped list. */body[data-workspace-view="tasks"] .ops-queue-more-wrap {
   border-top: 1px solid var(--dk-border-default);
 }body[data-workspace-view="tasks"] .ops-queue-more {
@@ -713,7 +713,7 @@ body[data-workspace-view="tasks"] .ops-queue-owner {
 }body[data-workspace-view="tasks"] .ops-queue-history-row span {
   flex: none;
   color: var(--dk-text-faint);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }/* Touch: the tick's label owns a 44px column and is the whole hit area. The
@@ -814,7 +814,7 @@ body[data-workspace-view="tasks"] .ops-queue-title-row {
   body[data-workspace-view="tasks"] .ops-queue-owner[data-assignee="none"] {
     font-size: 0;
   }body[data-workspace-view="tasks"] .ops-queue-owner[data-assignee="none"]::after {
-    content: "—";
+    content: "-";
     font-size: var(--dk-text-sm);
   }/* The card line: the card's name (its own tap target, opening the Card)
      and its info button, then the due date at the end of the line. */
@@ -965,7 +965,7 @@ body[data-workspace-view="tasks"] .runtime-template-row-open {
   display: none;
   color: var(--dk-text-link);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
   white-space: nowrap;
 }
 body[data-workspace-view="tasks"] .runtime-template-chip + .runtime-template-chip::before {
@@ -975,7 +975,7 @@ body[data-workspace-view="tasks"] .runtime-template-chip + .runtime-template-chi
 }
 body[data-workspace-view="tasks"] .runtime-template-chip.is-attention {
   color: var(--attention-due);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 body[data-workspace-view="tasks"] .runtime-template-row small {
   grid-area: summary;
@@ -994,7 +994,7 @@ body[data-workspace-view="tasks"] .runtime-template-row-open {
   display: none;
   color: var(--dk-text-link);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
   white-space: nowrap;
 }
 body[data-workspace-view="tasks"] .runtime-template-row:hover .runtime-template-row-open,
@@ -1033,15 +1033,15 @@ body[data-workspace-view="tasks"] .runtime-template-block > h5:not([class*="dk-"
   color: var(--dk-text-heading);
   padding: var(--dk-space-2) var(--dk-space-3);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
 /* A fact with nothing to report must not wear the weight of a real number. */
 body[data-workspace-view="tasks"] .runtime-template-facts dd.is-quiet {
   color: var(--dk-text-faint);
-  font-size: var(--dk-text-md);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-bold);
 }
 body[data-workspace-view="tasks"] .runtime-template-block > p {
   color: var(--dk-text-muted);
@@ -1080,15 +1080,15 @@ body[data-workspace-view="tasks"] .runtime-template-readonly-tasks li::before {
   color: var(--dk-text-faint);
   font-family: var(--dk-font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-medium);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-regular);
 }
 body[data-workspace-view="tasks"] .runtime-template-readonly-tasks li strong {
   min-width: 0;
   flex: 1 1 auto;
   color: var(--dk-text-primary);
-  font-size: var(--dk-text-md);
-  font-weight: var(--dk-weight-medium);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-regular);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -1097,7 +1097,7 @@ body[data-workspace-view="tasks"] .runtime-template-readonly-tasks li span {
   color: var(--dk-text-muted);
   font-family: var(--dk-font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   white-space: nowrap;
 }
 
@@ -1172,25 +1172,25 @@ body[data-workspace-view="tasks"] .runtime-template-live-cards strong {
   overflow: hidden;
   color: var(--dk-text-primary);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 body[data-workspace-view="tasks"] .runtime-template-live-cards span {
   flex: 0 0 auto;
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   white-space: nowrap;
 }
 body[data-workspace-view="tasks"] .runtime-template-live-cards span.is-attention {
   color: var(--attention-due);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 body[data-workspace-view="tasks"] .runtime-template-live-cards-more {
   padding: var(--dk-space-2) var(--dk-space-3);
   background: var(--dk-bg-muted);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 /* Provenance is maintainer detail: last, quietest, and monospaced where it is
@@ -1202,7 +1202,7 @@ body[data-workspace-view="tasks"] .runtime-template-provenance {
 }
 body[data-workspace-view="tasks"] .runtime-template-provenance > p {
   color: var(--dk-text-faint);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 body[data-workspace-view="tasks"] .runtime-template-definition {
   display: grid;
@@ -1220,12 +1220,12 @@ body[data-workspace-view="tasks"] .runtime-template-definition dd {
   border-bottom: 1px solid var(--dk-border-default);
   padding: var(--dk-space-2) var(--dk-space-3);
   overflow-wrap: anywhere;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 body[data-workspace-view="tasks"] .runtime-template-definition dt {
   background: var(--dk-bg-muted);
   color: var(--dk-text-faint);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 body[data-workspace-view="tasks"] .runtime-template-definition dd {
   color: var(--dk-text-muted);
@@ -1247,8 +1247,8 @@ body[data-workspace-view="tasks"] .ops-card-chips small {
   background: var(--dk-bg-surface);
   color: var(--dk-text-muted);
   padding: var(--dk-space-1) var(--dk-space-2);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
 }
 
 /* Required resources: what a task needs outside DataOps, as muted glyphs
@@ -1373,8 +1373,8 @@ body[data-workspace-view="tasks"] .ops-queue-blocked {
 body[data-workspace-view="tasks"] .ops-queue-blocked-title {
   margin: 0;
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-md);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-bold);
 }
 body[data-workspace-view="tasks"] .ops-queue-blocked-list {
   display: grid;
@@ -1394,7 +1394,7 @@ body[data-workspace-view="tasks"] .ops-queue-blocked-open {
   background: transparent;
   color: var(--dk-text-link, var(--dk-text-heading));
   font: inherit;
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   cursor: pointer;
   text-align: left;
 }
@@ -1472,7 +1472,7 @@ body[data-workspace-view="tasks"] .ops-queue-blocked-open:focus-visible {
 body[data-workspace-view="tasks"] .ops-queue-blocked-reason {
   display: block;
   overflow: hidden;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1516,8 +1516,8 @@ body[data-workspace-view="tasks"] .runtime-template-group-header {
   background: var(--dk-bg-muted);
   color: var(--dk-text-muted);
   cursor: pointer;
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-medium);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-regular);
   letter-spacing: 0.04em;
   text-align: left;
   text-transform: uppercase;
@@ -1536,7 +1536,7 @@ body[data-workspace-view="tasks"] .runtime-template-group-name {
 }
 body[data-workspace-view="tasks"] .runtime-template-group-count {
   flex: none;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 body[data-workspace-view="tasks"] .runtime-template-group-rows {
   display: block;
@@ -1548,7 +1548,7 @@ body[data-workspace-view="tasks"] .runtime-template-tag {
   border: 1px solid var(--dk-border-default);
   border-radius: var(--dk-radius-full);
   color: var(--dk-text-faint);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   line-height: 1.6;
   white-space: nowrap;
 }

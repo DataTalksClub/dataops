@@ -47,7 +47,7 @@
 }.planner-heading h1:not([class*="dk-"]) {
   margin-top: 2px;
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-page);
+  font-size: var(--dk-text-xl);
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -477,7 +477,7 @@
   color: var(--dk-text-muted);
   padding: 0 var(--dk-space-2);
   font: inherit;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   line-height: 20px;
   cursor: pointer;
 }
@@ -656,7 +656,7 @@
 }
 .calendar-day-dialog-head p {
   margin: var(--dk-space-1) 0 0;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   color: var(--dk-text-muted);
 }
 .calendar-day-close-btn {
@@ -704,7 +704,7 @@
   padding: var(--dk-space-2) 0;
 }
 .calendar-day-timeline-time {
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--dk-text-muted);
@@ -738,7 +738,7 @@ a.calendar-day-timeline-title:hover {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--dk-space-1);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   color: var(--dk-text-muted);
   line-height: 1.35;
 }
@@ -760,7 +760,7 @@ a.calendar-day-timeline-title:hover {
   background: var(--dk-bg-surface);
   color: var(--dk-text-primary);
   font: inherit;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -782,7 +782,7 @@ a.calendar-day-timeline-title:hover {
   justify-content: center;
   min-height: 28px;
   padding: 0 var(--dk-space-3);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   white-space: nowrap;
 }
 .calendar-day-sync-error {
@@ -803,7 +803,7 @@ a.calendar-day-timeline-title:hover {
   grid-template-columns: 64px minmax(0, 1fr);
   align-items: center;
   column-gap: var(--dk-space-2);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   color: var(--dk-text-muted);
 }
 .calendar-day-propose-field > span {
@@ -841,7 +841,7 @@ a.calendar-day-timeline-title:hover {
 }
 .calendar-day-other-events > summary {
   cursor: pointer;
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-weight: 500;
   color: var(--dk-text-muted);
   padding: var(--dk-space-1) 0;
@@ -1177,7 +1177,7 @@ a.calendar-day-timeline-title:hover {
   gap: var(--dk-space-1);
   margin-top: var(--dk-space-1);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   line-height: 1.4;
 }
 .newsletter-stats-line strong {
@@ -1329,7 +1329,7 @@ a.calendar-day-timeline-title:hover {
 }
 .newsletter-editor__pane-title {
   margin: 0;
-  font-size: var(--dk-text-md);
+  font-size: var(--dk-text-body);
 }
 .newsletter-editor__envelope-preview,
 .newsletter-editor__facts {

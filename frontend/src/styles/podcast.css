@@ -83,8 +83,8 @@ body[data-workspace-view="podcast"] .dk-main.page-shell:has(.podcast-surface) { 
   border-bottom: 1px solid var(--dk-border-default);
   background: var(--dk-bg-muted);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -114,7 +114,7 @@ body[data-workspace-view="podcast"] .dk-main.page-shell:has(.podcast-surface) { 
   margin: 0;
   color: var(--dk-text-heading);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 .podcast-status-controls { margin-left: auto; }
 .podcast-status-select { width: auto; }
@@ -144,7 +144,7 @@ body[data-workspace-view="podcast"] .dk-main.page-shell:has(.podcast-surface) { 
 .podcast-link:focus-visible { outline: 3px solid var(--dk-focus-ring); outline-offset: 2px; }
 .podcast-card-chip > svg,
 .podcast-link > svg { flex: none; color: var(--dk-text-muted); }
-.podcast-card-chip__title { min-width: 0; font-weight: var(--dk-weight-medium); overflow-wrap: anywhere; }
+.podcast-card-chip__title { min-width: 0; font-weight: var(--dk-weight-regular); overflow-wrap: anywhere; }
 .podcast-card-chip__meta { display: inline-flex; gap: var(--dk-space-1); color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 .podcast-links { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); margin: 0; padding: 0; list-style: none; }
 .podcast-links-missing,
@@ -181,7 +181,7 @@ body[data-workspace-view="podcast"] .dk-main.page-shell:has(.podcast-surface) { 
 .podcast-schedule { min-width: 56rem; }
 .podcast-schedule__name { min-width: 15rem; }
 .podcast-schedule__name .podcast-status { margin-top: var(--dk-space-1); }
-.podcast-schedule__episode { display: flex; gap: var(--dk-space-2); color: var(--dk-text-primary); font-weight: var(--dk-weight-medium); text-decoration: none; }
+.podcast-schedule__episode { display: flex; gap: var(--dk-space-2); color: var(--dk-text-primary); font-weight: var(--dk-weight-regular); text-decoration: none; }
 .podcast-schedule__episode:hover { text-decoration: underline; }
 .podcast-schedule__when { white-space: nowrap; }
 .podcast-schedule__spotify { min-width: 12rem; }
@@ -203,7 +203,7 @@ body[data-workspace-view="podcast"] .dk-main.page-shell:has(.podcast-surface) { 
   padding: var(--dk-space-2) var(--dk-space-4);
   border-bottom: 1px solid var(--dk-border-default);
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   list-style: none;
 }
 .podcast-legend li { display: inline-flex; align-items: center; gap: var(--dk-space-1); }
@@ -215,8 +215,8 @@ body[data-workspace-view="podcast"] .dk-main.page-shell:has(.podcast-surface) { 
   border-bottom: 1px solid var(--dk-border-default);
 }
 .podcast-season__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--dk-space-1) var(--dk-space-2); }
-.podcast-season__title { margin: 0; color: var(--dk-text-heading); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-semibold); }
-.podcast-season__counts { color: var(--dk-text-muted); font-size: var(--dk-text-xs); }
+.podcast-season__title { margin: 0; color: var(--dk-text-heading); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-bold); }
+.podcast-season__counts { color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 .podcast-cells { display: flex; flex-wrap: wrap; gap: var(--dk-space-1); margin: 0; padding: 0; list-style: none; }
 .podcast-cells > li { display: flex; }
 
@@ -233,7 +233,7 @@ body[data-workspace-view="podcast"] .dk-main.page-shell:has(.podcast-surface) { 
   background: var(--dk-bg-muted);
   color: var(--dk-text-primary);
   font-family: var(--dk-font-mono);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   font-variant-numeric: tabular-nums;
   text-decoration: none;
 }
@@ -246,7 +246,7 @@ body[data-workspace-view="podcast"] .dk-main.page-shell:has(.podcast-surface) { 
 .podcast-cell[data-status="cancelled"] { color: var(--dk-text-faint); text-decoration: line-through; }
 .podcast-cell--gap { border: 1px dashed var(--dk-border-strong); background: transparent; color: var(--dk-text-faint); }
 .podcast-cell--duplicate,
-.podcast-cell--duplicate[data-status] { background: var(--dk-danger-bg); color: var(--dk-danger-text); font-weight: var(--dk-weight-semibold); }
+.podcast-cell--duplicate[data-status] { background: var(--dk-danger-bg); color: var(--dk-danger-text); font-weight: var(--dk-weight-bold); }
 .podcast-cell[data-flag]::after {
   content: "";
   position: absolute;
@@ -260,7 +260,7 @@ body[data-workspace-view="podcast"] .dk-main.page-shell:has(.podcast-surface) { 
 }
 .podcast-cell--swatch[data-flag]::after { top: 0; right: 0; left: 0; bottom: 0; width: auto; height: auto; }
 a.podcast-cell:hover { border-color: var(--dk-border-strong); }
-a.podcast-cell[aria-current="true"] { outline: 2px solid var(--dk-border-strong); outline-offset: 1px; font-weight: var(--dk-weight-semibold); }
+a.podcast-cell[aria-current="true"] { outline: 2px solid var(--dk-border-strong); outline-offset: 1px; font-weight: var(--dk-weight-bold); }
 a.podcast-cell:focus-visible { outline: 3px solid var(--dk-focus-ring); outline-offset: 1px; }
 .podcast-cell.is-dimmed { opacity: 0.3; }
 .podcast-row__flag { white-space: nowrap; }
@@ -269,7 +269,7 @@ a.podcast-cell:focus-visible { outline: 3px solid var(--dk-focus-ring); outline-
 .podcast-peek { display: grid; gap: var(--dk-space-2); }
 .podcast-peek p { margin: 0; }
 .podcast-peek__head { display: flex; align-items: center; gap: var(--dk-space-2); }
-.podcast-peek__title { font-weight: var(--dk-weight-medium); overflow-wrap: anywhere; }
+.podcast-peek__title { font-weight: var(--dk-weight-regular); overflow-wrap: anywhere; }
 .podcast-peek__facts { display: grid; grid-template-columns: auto 1fr; gap: var(--dk-space-1) var(--dk-space-3); margin: 0; font-size: var(--dk-text-sm); }
 .podcast-peek__facts dt { color: var(--dk-text-muted); }
 .podcast-peek__facts dd { margin: 0; }

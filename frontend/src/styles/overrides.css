@@ -151,7 +151,7 @@ body[data-workspace-view="tasks"] .card-mutation-feedback-controls button {
 }.ops-surface .ops-surface-header h1:not([class*="dk-"]) {
   margin: 0;
   color: var(--dk-text-heading);
-  font-size: var(--dk-text-page);
+  font-size: var(--dk-text-xl);
   font-weight: 650;
   letter-spacing: -0.025em;
   line-height: 1.15;
@@ -494,7 +494,7 @@ body[data-workspace-view] .task-modal-panel button,
    record stay; the queue heading, readiness and list belong to the menu route. */
 .invoice-review-section [data-invoice-focus] > :not([data-invoice-status]):not([data-invoice-detail]) { display: none; }
 .invoice-review-section [data-invoice-focus] [data-invoice-status]:empty { display: none; }
-.invoice-review-what { margin: var(--dk-space-1) 0 0; color: var(--dk-text-secondary); font-size: var(--dk-text-md); }
+.invoice-review-what { margin: var(--dk-space-1) 0 0; color: var(--dk-text-secondary); font-size: var(--dk-text-body); }
 .invoice-review-section [data-invoice-list] { margin-block-end: var(--dk-space-4); }
 .invoice-review-section [data-invoice-list] small { display: block; }
 .invoice-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--dk-space-4); }
@@ -510,15 +510,15 @@ body[data-workspace-view] .task-modal-panel button,
 [data-invoice-detail] small { display: block; }
 .invoice-ledger-summary { margin: 0 0 var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 .invoice-ledger-wrap { width: 100%; min-width: 0; overflow-x: auto; border: 1px solid var(--dk-border-default); border-radius: var(--dk-radius-md); }
-.invoice-ledger { width: 100%; border-collapse: collapse; font-size: var(--dk-text-md); }
+.invoice-ledger { width: 100%; border-collapse: collapse; font-size: var(--dk-text-body); }
 .invoice-ledger th,
 .invoice-ledger td { border-bottom: 1px solid var(--dk-border-default); padding: var(--dk-space-2); text-align: left; vertical-align: top; white-space: nowrap; }
-.invoice-ledger th { background: var(--dk-bg-muted); color: var(--dk-text-muted); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-semibold); }
+.invoice-ledger th { background: var(--dk-bg-muted); color: var(--dk-text-muted); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-bold); }
 .invoice-ledger tbody tr:last-child td { border-bottom: 0; }
 .invoice-ledger th.num,
 .invoice-ledger td.num { text-align: right; font-family: var(--dk-font-mono); font-variant-numeric: tabular-nums; }
 .invoice-ledger td:first-child { color: var(--dk-text-muted); }
-.invoice-ledger td strong { font-weight: var(--dk-weight-semibold); }
+.invoice-ledger td strong { font-weight: var(--dk-weight-bold); }
 .invoice-ledger .invoice-what { max-width: 210px; overflow: hidden; text-overflow: ellipsis; }
 .invoice-ledger .invoice-statement { max-width: 100px; overflow: hidden; text-overflow: ellipsis; color: var(--dk-text-muted); }
 .invoice-ledger tbody tr { cursor: pointer; }

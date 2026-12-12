@@ -37,7 +37,7 @@
   margin: 0;
   color: var(--dk-text-heading);
   font-size: var(--dk-text-xl);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: var(--dk-leading-tight);
   flex: 1 1 18rem;
   min-width: 0;
@@ -58,8 +58,8 @@
 
 .sponsor-doc-status-chip__label {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-medium);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-regular);
 }
 
 .sponsor-doc-meta {
@@ -80,19 +80,19 @@
 .sponsor-doc-meta--secondary {
   padding-top: var(--dk-space-2);
   border-top: 1px solid var(--dk-border-default);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   gap: var(--dk-space-1) var(--dk-space-2);
 }
 
 .sponsor-doc-type {
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 
 .podcast-host-snapshot__role {
   margin: 0;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 
 .sponsor-doc-guidelines {
@@ -123,7 +123,7 @@
   margin: 0;
   color: var(--dk-text-heading);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .sponsor-doc-field {
@@ -141,25 +141,25 @@
 .sponsor-doc-field__label {
   color: var(--dk-text-heading);
   font-size: var(--dk-text-body);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .sponsor-doc-field__count {
   color: var(--dk-text-muted);
   font-family: var(--dk-font-mono);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .sponsor-doc-field__count.is-over {
   color: var(--dk-danger-text);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .sponsor-doc-field__error {
   margin: 0;
   color: var(--dk-danger-text);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
 }
 
 .sponsor-email-piece-envelope {
@@ -192,14 +192,14 @@
 
 .sponsor-email-piece-card__kicker {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
   text-transform: uppercase;
 }
 
 .sponsor-email-piece-card__flow-label {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .sponsor-email-piece-card__flow {
@@ -236,7 +236,7 @@
 
 .sponsor-doc-utm-suggestion__text {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   flex: 1;
   min-width: 12rem;
   overflow-wrap: anywhere;
@@ -290,7 +290,7 @@
   margin: 0;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .sponsor-doc-radio {
@@ -406,8 +406,8 @@
 
 .sponsor-x-thread__label {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
 }
 
 .sponsor-x-thread__controls {
@@ -528,7 +528,7 @@
 .sponsor-doc-bullets__marker {
   color: var(--dk-text-heading);
   font-size: var(--dk-text-base);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   padding: 0 var(--dk-space-1);
   user-select: none;
 }
@@ -570,7 +570,7 @@
 
 .sponsor-doc-visual-upload__status {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
   flex: 1;
   min-width: 12rem;
 }
@@ -671,8 +671,8 @@
 
 .sponsor-preview-envelope__label {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
   text-transform: uppercase;
   min-width: 4.5rem;
 }
@@ -691,8 +691,8 @@
 
 .sponsor-preview-canvas__kicker {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-bold);
   text-transform: uppercase;
 }
 
@@ -700,7 +700,7 @@
   margin: 0;
   color: var(--dk-text-heading);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: var(--dk-leading-tight);
   overflow-wrap: anywhere;
 }
@@ -738,7 +738,7 @@
 
 .sponsor-preview-figure__caption {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-xs);
+  font-size: var(--dk-text-sm);
 }
 
 .sponsor-preview-canvas__cta {
@@ -757,7 +757,7 @@
   background-color: var(--dk-bg-muted);
   color: var(--dk-text-heading);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   text-decoration: none;
 }
 
@@ -878,7 +878,7 @@
   margin: 0;
   color: var(--dk-text-heading);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: var(--dk-leading-tight);
   overflow-wrap: anywhere;
 }
@@ -941,7 +941,7 @@
   margin: 0;
   color: var(--dk-text-heading);
   font-size: var(--dk-text-body);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: var(--dk-leading-tight);
 }
 
@@ -998,7 +998,7 @@
   margin: 0 0 var(--dk-space-1);
   color: var(--dk-text-muted);
   font-size: var(--dk-text-body);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .podcast-interview__edit > textarea,
@@ -1109,7 +1109,7 @@
 .podcast-recording-bar__time {
   color: var(--dk-text-heading);
   font-size: var(--dk-text-body);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 
 .podcast-recording-bar__local {

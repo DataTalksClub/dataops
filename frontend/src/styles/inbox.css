@@ -41,7 +41,7 @@ body[data-workspace-view="inbox"] .document-list {
   border: none;
   padding: 0;
   font: inherit;
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   color: var(--dk-text-link);
   cursor: pointer;
   text-align: left;

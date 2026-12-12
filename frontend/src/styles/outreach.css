@@ -36,7 +36,7 @@ body[data-workspace-view="email-queue"] .document-list {
   background: var(--dk-bg-surface);
   color: var(--dk-text-heading);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
 }
 
 .eq-day__slots {
@@ -338,7 +338,7 @@ body[data-workspace-view="sales-campaigns"] .document-list {
 .sc-row__title {
   overflow-wrap: anywhere;
   color: var(--dk-text-heading);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
 }
 
 .sc-row__meta {

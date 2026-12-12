@@ -28,8 +28,8 @@
   border-radius: var(--dk-radius-full);
   background: var(--dk-bg-surface);
   color: var(--dk-text-primary);
-  font-size: var(--dk-text-md);
-  font-weight: var(--dk-weight-semibold);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-bold);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
@@ -127,7 +127,7 @@
   padding: var(--dk-space-1) var(--dk-space-2);
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-medium);
+  font-weight: var(--dk-weight-regular);
   white-space: nowrap;
   user-select: none;
 }
@@ -173,7 +173,7 @@
   background: var(--dk-bg-muted);
   color: var(--dk-text-primary);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   line-height: 1;
   cursor: pointer;
 }
@@ -197,7 +197,7 @@
   padding: var(--dk-space-2) var(--dk-space-1);
   color: var(--dk-text-primary);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   cursor: pointer;
 }
 .period-nav__month:hover {
@@ -231,7 +231,7 @@
   padding: var(--dk-space-2) var(--dk-space-1);
   color: var(--dk-text-primary);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-semibold);
+  font-weight: var(--dk-weight-bold);
   white-space: nowrap;
   cursor: pointer;
 }
