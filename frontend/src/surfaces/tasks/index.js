@@ -153,7 +153,36 @@ export function createTasksSurface(context) {
     else if (activeSection === "recurring")
       wrap.append(recurringSurface);
 
+    const focused = focusedListElement();
     documentList.replaceChildren(wrap);
+    refocusRedrawn(focused, wrap);
+  }
+
+  // Every refresh redraws the whole list, and a refresh can land just after
+  // focus moved into it (a Card dialog closing onto the board heading while
+  // the next page of Cards arrives). The old element leaves the document and
+  // focus falls to <body>, so the same element in the new tree takes it back.
+  function focusedListElement() {
+    const active = document.activeElement;
+    if (!active || active === document.body || !documentList.contains(active)) return null;
+    return active;
+  }
+
+  function refocusRedrawn(previous, redrawn) {
+    if (!previous || redrawn.contains(previous)) return;
+    const { cardId, taskId } = previous.dataset || {};
+    const same = [...redrawn.querySelectorAll(previous.tagName.toLowerCase())].find((element) => {
+      if (previous.id) return element.id === previous.id;
+      if (!cardId && !taskId) return false;
+      return element.className === previous.className
+        && (element.dataset?.cardId || "") === (cardId || "")
+        && (element.dataset?.taskId || "") === (taskId || "");
+    });
+    if (!same) return;
+    // A heading made focusable for the move keeps that in its redrawn copy.
+    const tabindex = previous.getAttribute("tabindex");
+    if (tabindex !== null && same.getAttribute("tabindex") === null) same.setAttribute("tabindex", tabindex);
+    same.focus({ preventScroll: true });
   }
 
   // A retry is itself an async action. The route token proves that the operator

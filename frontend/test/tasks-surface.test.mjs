@@ -1671,6 +1671,48 @@ describe("Tasks surface boundary", () => {
     assert.equal(state.workSnapshot.activeCards.length, 3);
   });
 
+  test("a refresh redraws the Cards board without dropping focus to the page body", () => {
+    const active = [{
+      id: "prep",
+      version: 1,
+      title: "Prepare",
+      stage: "preparation",
+      status: "active",
+      taskCount: 0,
+      openTaskCount: 0,
+    }];
+    const { api, documentList, shellBody } = createHarness({
+      route: { path: "/cards", params: new URLSearchParams() },
+      workSnapshot: { activeCards: active, cards: active, cardTasks: { prep: [] } },
+    });
+    api.renderTasksSurface([], "workflows");
+
+    // A Card dialog closing onto the board focuses its heading; the next page
+    // of Cards then redraws the board.
+    const heading = documentList.querySelector("#workflow-board-title");
+    heading.setAttribute("tabindex", "-1");
+    heading.focus();
+    api.renderTasksSurface([], "workflows");
+    const redrawnHeading = documentList.querySelector("#workflow-board-title");
+    assert.equal(redrawnHeading === heading, false);
+    assert.equal(globalThis.document.activeElement === redrawnHeading, true);
+    assert.equal(redrawnHeading.getAttribute("tabindex"), "-1");
+
+    const card = documentList.querySelector('.ops-workflow-card[data-card-id="prep"]');
+    card.focus();
+    api.renderTasksSurface([], "workflows");
+    const redrawnCard = documentList.querySelector('.ops-workflow-card[data-card-id="prep"]');
+    assert.equal(redrawnCard === card, false);
+    assert.equal(globalThis.document.activeElement === redrawnCard, true);
+
+    // Focus outside the list stays where the operator put it.
+    const outside = new FakeElement("button");
+    shellBody.append(outside);
+    outside.focus();
+    api.renderTasksSurface([], "workflows");
+    assert.equal(globalThis.document.activeElement === outside, true);
+  });
+
   test("groups the archive into newest-first months", () => {
     const archived = [
       {
