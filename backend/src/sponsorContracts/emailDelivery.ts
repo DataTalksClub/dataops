@@ -96,10 +96,15 @@ export async function deliverContractEmail(options: { to?: string | null; subjec
 /** Reasons a later attempt cannot fix in the same request. */
 const PERMANENT_REASONS = new Set(['missing_recipient_email', 'missing_dapier_credential']);
 
+/** Start no new attempt after this long, so the signer's request stays well
+ * inside the API Gateway timeout; the page view retry picks up the rest. */
+const RETRY_BUDGET_MS = 8000;
+
 /** deliverContractEmail with retries for transient failures (broker or Gmail
  * unreachable, 5xx, rate limits, a thrown error): up to three attempts. */
 export async function deliverContractEmailWithRetry(options: Parameters<typeof deliverContractEmail>[0]): Promise<ContractEmailDelivery> {
   const delays = emailDeps.retryDelaysMs || [1000, 3000];
+  const started = Date.now();
   let delivery: ContractEmailDelivery = { state: 'deferred', from: SPONSOR_DOC_EMAIL_FROM, subject: options.subject, reason: 'not_attempted' };
   for (let attempt = 0; attempt <= delays.length; attempt += 1) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, delays[attempt - 1]));
@@ -109,6 +114,7 @@ export async function deliverContractEmailWithRetry(options: Parameters<typeof d
       delivery = { state: 'deferred', from: SPONSOR_DOC_EMAIL_FROM, to: String(options.to || '').trim().toLowerCase() || undefined, subject: options.subject, reason: 'send_failed', message: error instanceof Error ? error.message : String(error) };
     }
     if (delivery.state === 'sent' || PERMANENT_REASONS.has(String(delivery.reason))) break;
+    if (attempt < delays.length && Date.now() - started + delays[attempt] > RETRY_BUDGET_MS) break;
   }
   return delivery;
 }
