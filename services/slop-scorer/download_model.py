@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 REPO_ID = "VoightKampffLabs/voi-slop-detect-380M"
-PINNED_REVISION = os.environ.get("SLOP_DETECT_REVISION", "a109d591b8b62541f362d873765900380b2d0ea")
+PINNED_REVISION = os.environ.get("SLOP_DETECT_REVISION", "a109d591b8b62541f362d873765900380b2bd0ea")
 FILES = [
     "onnx/model_quantized.onnx",
     "onnx/model_quantized.onnx_data",

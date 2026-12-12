@@ -15,7 +15,7 @@ is down the Review UI shows "score unavailable" instead of crashing.
 
 - Weights: 433 MB ONNX q8 (`model_quantized.onnx` + `_data`), same pin as
   `tools/slop-detect/install.sh`: `VoightKampffLabs/voi-slop-detect-380M`
-  @ `a109d591b8b62541f362d873765900380b2d0ea`.
+  @ `a109d591b8b62541f362d873765900380b2bd0ea`.
 - Runtime: ~2 GB RSS (380M params, onnxruntime CPU arena + tokenizer).
   contabo-a has 16 vCPU / 64 GB RAM with ~52 GB free — the model fits easily.
   Container memory limit is 4 GB to protect the shared box.
