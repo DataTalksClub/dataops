@@ -344,4 +344,7 @@ test("the slop section reports scoring and unavailable states without crashing",
 
   const nonEnglish = detail(unit(), { slop: { "u-1": { status: "non-english" } } });
   assert.match(nonEnglish.body.querySelector("[data-slop-section]").textContent, /not English/);
+
+  const downFresh = detail(unit(), { slop: { "u-1": { status: "unavailable" } } });
+  assert.match(downFresh.body.querySelector("[data-slop-section]").textContent, /Score unavailable: the scorer is down\. Nothing was saved/);
 });
