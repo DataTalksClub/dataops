@@ -223,10 +223,11 @@ export function createBookkeepingFinance({ loadYear, getLens, getEntries, getTod
   function markup(escapeHtml) {
     const totals = selectedTotals();
     const lens = getLens();
-    const periodLabel = /^\d{4}-\d{2}$/.test(lens) ? monthLabel(lens) : lens === "all" ? "All records" : lens;
+    const isSingleMonth = /^\d{4}-\d{2}$/.test(lens);
+    const periodLabel = isSingleMonth ? monthLabel(lens) : lens === "all" ? "All records" : lens;
     const vatMarkup = totals
       ? html`<section class="bk-period-vat" aria-labelledby="bk-period-vat-heading">
-          <h2 id="bk-period-vat-heading">VAT totals · ${escapeHtml(periodLabel)}</h2>
+          <h2 id="bk-period-vat-heading">VAT totals${isSingleMonth ? "" : ` · ${escapeHtml(periodLabel)}`}</h2>
           <dl><div><dt>Output VAT</dt><dd>${escapeHtml(formatAmount(totals.outputVat, "EUR"))}</dd></div>
             <div><dt>Input VAT</dt><dd>${escapeHtml(formatAmount(totals.inputVat, "EUR"))}</dd></div>
             <div><dt>VAT paid</dt><dd>${escapeHtml(formatAmount(totals.vatPaid, "EUR"))}</dd></div>

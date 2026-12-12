@@ -1175,3 +1175,34 @@ test("posted refunds stay out of money in/out totals, even when the refund excee
   assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€50\.00<\/span>/);
   assert.doesNotMatch(markup, /€100\.00<\/span>.*Money|Money.*€100\.00.*refund/i);
 });
+
+test("single-month view names the month once: VAT/tax/owner headings carry no month", async () => {
+  const summary = {
+    entries: [],
+    months: [{ month: "2026-10", outputVat: 1, inputVat: 2, vatPaid: 3, vatRefunded: 4, projectedVat: -1 }],
+    totals: { outputVat: 1, inputVat: 2, vatPaid: 3, vatRefunded: 4, projectedVat: -1 },
+  };
+  const financeFor = (lens) => createBookkeepingFinance({
+    loadYear: async () => summary,
+    getLens: () => lens,
+    getEntries: () => [],
+    getTodayIsoDate: () => "2026-10-15",
+    refresh: () => {},
+  });
+  const single = financeFor("2026-10");
+  await single.ensure();
+  const singleMarkup = single.markup(escapeHtml);
+  assert.match(singleMarkup, /<h2 id="bk-period-vat-heading">VAT totals<\/h2>/,
+    "single-month VAT heading carries no month; the period navigator names it once");
+  assert.doesNotMatch(singleMarkup, /VAT totals ·/, "no month suffix repeats in single-month view");
+  assert.match(singleMarkup, /<h2 id="bk-mandatory-payments-heading">Taxes &amp; health insurance<\/h2>/);
+
+  const year = financeFor("2026");
+  await year.ensure();
+  assert.match(year.markup(escapeHtml), /<h2 id="bk-period-vat-heading">VAT totals · 2026<\/h2>/,
+    "year view keeps its boundary in the VAT heading");
+  const all = financeFor("all");
+  await all.ensure();
+  assert.match(all.markup(escapeHtml), /<h2 id="bk-period-vat-heading">VAT totals · All records<\/h2>/,
+    "all-records view keeps its boundary in the VAT heading");
+});
