@@ -60,7 +60,7 @@
   background: var(--dk-bg-muted);
 }
 
-/* In-page viewer (pdf.js) for browsers without a built-in PDF viewer. */
+/* In-page viewer (server-rendered page images) for browsers without a built-in PDF viewer. */
 .contract-sign__pdf--pages {
   display: grid;
   align-content: start;

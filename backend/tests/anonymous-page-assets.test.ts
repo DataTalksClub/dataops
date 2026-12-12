@@ -66,24 +66,3 @@ describe('anonymous page scripts', () => {
     }
   });
 });
-
-describe('in-page PDF viewer for the signing page', () => {
-  // Phones without a built-in PDF viewer render the agreement with PDF.js,
-  // served from the pdfjs-dist build the backend already ships.
-  const { serveCanonicalFrontend } = require('../src/docs/portal');
-  for (const path of ['/esign-viewer/pdf.mjs', '/esign-viewer/pdf.worker.mjs']) {
-    it(`serves ${path} to an anonymous signer as a JavaScript module`, () => {
-      assert.strictEqual(isAnonymousSponsorContractAsset('GET', path), true);
-      const response = serveCanonicalFrontend({ httpMethod: 'GET', path });
-      assert.strictEqual(response?.statusCode, 200);
-      assert.match(String(response?.headers?.['Content-Type']), /application\/javascript/);
-      assert.ok(String(response?.body).length > 100_000);
-    });
-  }
-  it('serves nothing else from the viewer namespace', () => {
-    for (const path of ['/esign-viewer/package.json', '/esign-viewer/../package.json', '/esign-viewer/pdf.sandbox.mjs']) {
-      assert.strictEqual(isAnonymousSponsorContractAsset('GET', path), false, path);
-      assert.strictEqual(serveCanonicalFrontend({ httpMethod: 'GET', path }), null, path);
-    }
-  });
-});

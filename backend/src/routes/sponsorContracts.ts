@@ -1,6 +1,6 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { LambdaEvent, LambdaResponse } from '../types';
-import { isPdfViewerAsset } from '../docs/pdfViewerAssets';
+import { renderPdfPagePng } from '../documents/pdfPageImage';
 import { berlinDate } from '../sponsorFinance/core';
 import { realDate } from '../sponsorCrm/model';
 import { getCrmRecord } from '../db/sponsorCrm';
@@ -95,6 +95,14 @@ async function respondPdf(client: DynamoDBDocumentClient, contract: Record<strin
   if (!target) return json(404, { error: 'No ' + which + ' PDF for this contract', code: 'contract_pdf_missing' });
   const bytes = await readFile(target);
   return { statusCode: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': disposition + '; filename="contract-' + contract.id + '-' + which + '.pdf"', 'Cache-Control': 'no-store' }, body: Buffer.from(bytes).toString('base64'), isBase64Encoded: true };
+}
+
+async function respondPdfPage(contract: Record<string, any>, which: 'signed' | 'draft', pageNumber: number): Promise<LambdaResponse> {
+  const target = which === 'signed' ? contract.signedPdf : (contract.document?.source || contract.draftPdf);
+  if (!target) return json(404, { error: 'No ' + which + ' PDF for this contract', code: 'contract_pdf_missing' });
+  const rendered = await renderPdfPagePng(await readFile(target), pageNumber);
+  if (!rendered) return json(404, { error: 'No such page', code: 'contract_page_missing' });
+  return { statusCode: 200, headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store', 'X-Page-Count': String(rendered.pages) }, body: rendered.png.toString('base64'), isBase64Encoded: true };
 }
 
 const KEY_TERM_FIELDS = ['option', 'courseDates', 'condition', 'nextSteps'] as const;
@@ -535,6 +543,14 @@ async function handleSigningRequest(
         { actorId: 'signer:' + signer.role, action: 'viewed', role: signer.role, recipient: signer.emailSentTo || signer.email, ip, userAgent },
       );
     }
+    const pageParam = event.queryStringParameters?.page;
+    if (pageParam !== undefined) {
+      // One page as an image for browsers without a built-in PDF viewer.
+      const pageNumber = /^[1-9][0-9]{0,2}$/.test(String(pageParam)) ? Number(pageParam) : 0;
+      if (!pageNumber) return json(400, { error: 'page must be a page number', code: 'contract_page_invalid' });
+      try { return await respondPdfPage(current, current.signedPdf ? 'signed' : 'draft', pageNumber); }
+      catch { return json(503, { error: 'The document is unavailable', code: 'contract_pdf_unavailable' }); }
+    }
     if (query_pdf(event)) {
       // Inline so the page can embed it; download=1 saves it. Once complete the
       // signer gets the signed copy with its certificate page.
@@ -723,6 +739,5 @@ export function isAnonymousSponsorContractAsset(method: string, path: string): b
   if (method.toUpperCase() !== 'GET') return false;
   if (/^\x2Fcontracts\x2F[^\x2F]+\x2F?$/.test(path)) return true;
   return path === '/src/contract-sign-page.js' || path === '/src/core/guarded-fetch.js' || path === '/src/core/html.js' || path === '/src/surfaces/operations/contract-sign.js'
-    || path === '/src/styles/contract-sign.css' || path === '/src/dakit/dakit.css' || path.startsWith('/src/dakit/fonts/')
-    || isPdfViewerAsset(path);
+    || path === '/src/styles/contract-sign.css' || path === '/src/dakit/dakit.css' || path.startsWith('/src/dakit/fonts/');
 }

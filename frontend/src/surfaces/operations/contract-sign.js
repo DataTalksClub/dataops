@@ -12,6 +12,7 @@ import { escapeHtml } from "../../core/html.js";
 
 const CONTACT_EMAIL = 'alexey@datatalks.club';
 const ELLIPSIS = String.fromCharCode(8230);
+const MAX_INLINE_PAGES = 60;
 
 const longDate = (iso) => {
   const ms = Date.parse(iso || '');
@@ -26,37 +27,6 @@ const dateTime = (iso) => {
 };
 const listNames = (names) => names.length <= 1 ? (names[0] || '') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
 const mailto = '<a href="mailto:' + CONTACT_EMAIL + '">' + CONTACT_EMAIL + '</a>';
-
-/** pdf.js (Apache-2.0; the backend's pdfjs-dist build, served at /esign-viewer/) renders the agreement
- * in the page on browsers without a built-in PDF viewer (most phones). It is
- * loaded only on those browsers, the first time the document block shows. */
-const PDFJS_BASE = '/esign-viewer/';
-function defaultLoadPdfJs() {
-  return import(PDFJS_BASE + 'pdf.mjs').then((pdfjs) => {
-    pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_BASE + 'pdf.worker.mjs';
-    return pdfjs;
-  });
-}
-
-/** Render every page of the PDF at `url` as a canvas into `host`. */
-async function renderPdfPages(pdfjs, url, host, documentRef) {
-  const pdf = await pdfjs.getDocument({ url, isEvalSupported: false }).promise;
-  const ratio = (documentRef.defaultView && documentRef.defaultView.devicePixelRatio) || 1;
-  const width = Math.max(host.clientWidth || 0, 280);
-  for (let number = 1; number <= pdf.numPages; number += 1) {
-    const page = await pdf.getPage(number);
-    const base = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({ scale: (width / base.width) * ratio });
-    const canvas = documentRef.createElement('canvas');
-    canvas.className = 'contract-sign__pdf-page';
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
-    canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', 'Page ' + number + ' of ' + pdf.numPages);
-    host.appendChild(canvas);
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-  }
-}
 
 /** Document type label shown above the title. */
 function documentKind(contract) {
@@ -86,7 +56,7 @@ function keyTermRows(contract) {
   ].filter((row) => row[1]);
 }
 
-export function createContractSignPage({ documentRef, request, locationRef, navigatorRef = globalThis.navigator, loadPdfJs = defaultLoadPdfJs }) {
+export function createContractSignPage({ documentRef, request, locationRef, navigatorRef = globalThis.navigator }) {
   const status = documentRef.getElementById('contract-sign-identity');
   const root = documentRef.getElementById('contract-sign-root');
   const live = documentRef.getElementById('dk-live');
@@ -106,6 +76,7 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
   const token = () => new URLSearchParams(locationRef.search).get('token') || '';
   const apiBase = () => '/api/sponsor-crm/contracts/' + encodeURIComponent(contractId());
   const pdfUrl = (download) => apiBase() + '/signing?pdf=1' + (download ? '&download=1' : '') + '&token=' + encodeURIComponent(token());
+  const pageUrl = (number) => apiBase() + '/signing?page=' + number + '&token=' + encodeURIComponent(token());
 
   const mySigner = () => (viewer ? (contract.signers || []).find((item) => item.role === viewer.role) : null) || null;
 
@@ -168,7 +139,9 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
       + '</div></section>';
   };
 
-  /** Fill the in-page viewer (no built-in PDF viewer) once per PDF URL. */
+  /** Fill the in-page viewer (no built-in PDF viewer) once per document:
+   * the backend renders each page as an image; pages load one after another
+   * until the first missing page. */
   const mountInlinePages = () => {
     const slot = root.querySelector('#contract-sign-pages');
     if (!slot) return;
@@ -180,21 +153,31 @@ export function createContractSignPage({ documentRef, request, locationRef, navi
     const host = slot;
     const fallbackTemplate = root.querySelector('#contract-sign-pages-fallback');
     const fallbackHtml = fallbackTemplate ? fallbackTemplate.innerHTML : '';
+    const label = documentTitle(contract);
     inlinePages = { url, host };
-    Promise.resolve()
-      .then(() => loadPdfJs())
-      .then((pdfjs) => {
+    const addPage = (number) => {
+      const image = documentRef.createElement('img');
+      image.className = 'contract-sign__pdf-page';
+      image.alt = label + ', page ' + number;
+      image.decoding = 'async';
+      image.addEventListener('load', () => {
         const loading = host.querySelector('.contract-sign__pdf-loading');
         if (loading) loading.remove();
-        return renderPdfPages(pdfjs, url, host, documentRef);
-      })
-      .catch(() => {
-        // No in-page rendering: the Open/Download buttons stay the reading path.
+        if (number < MAX_INLINE_PAGES) addPage(number + 1);
+      });
+      image.addEventListener('error', () => {
+        image.remove();
+        if (number > 1) return;
+        // No page images: the Open/Download buttons stay the reading path.
         host.className = 'contract-sign__pdf-fallback';
         host.removeAttribute('role');
         host.removeAttribute('tabindex');
         host.innerHTML = fallbackHtml;
       });
+      image.src = pageUrl(number);
+      host.appendChild(image);
+    };
+    addPage(1);
   };
 
   const nextSteps = () => {

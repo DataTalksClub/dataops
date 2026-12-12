@@ -93,6 +93,15 @@ describe('esign request', () => {
       const original = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?pdf=1&token=' + token);
       assert.equal(original.statusCode, 200);
       assert.equal(sha256Hex(Buffer.from(original.body, 'base64')), sha256Hex(pdf));
+      // Phones without a PDF viewer read the agreement as server-rendered page images.
+      const page = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?page=1&token=' + token);
+      assert.equal(page.statusCode, 200, page.body);
+      assert.equal(page.headers['Content-Type'], 'image/png');
+      assert.equal(page.headers['X-Page-Count'], '1');
+      assert.equal(Buffer.from(page.body, 'base64').subarray(1, 4).toString(), 'PNG');
+      assert.equal((await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?page=2&token=' + token)).statusCode, 404);
+      assert.equal((await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?page=0&token=' + token)).statusCode, 400);
+      assert.equal((await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?page=1&token=wrong')).statusCode, 403);
       const signed = await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/sign', { token, typedName: 'Test Signer', consent: true });
       assert.equal(signed.statusCode, 200, signed.body);
       assert.equal(data(signed).contract.status, 'signed');

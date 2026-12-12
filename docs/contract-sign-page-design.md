@@ -25,10 +25,10 @@ placeholder text.
 5. **Document**: the PDF embedded in a scrollable frame, with *Open full
    screen* / *Open the agreement* and *Download PDF* secondary buttons.
    Browsers with a built-in PDF viewer get an `iframe`; the others (most
-   phones) get every page rendered in the page with PDF.js, loaded only then
-   from `/esign-viewer/` (the backend's own pdfjs-dist build). If PDF.js
-   cannot load, the two buttons stay the reading path; there is never only a
-   bare link.
+   phones) get each page as an image the backend renders from the same PDF
+   (`GET .../signing?page=N&token=...`, pdfjs-dist + @napi-rs/canvas, the
+   runtime invoice extraction already ships). If no page renders, the two
+   buttons stay the reading path; there is never only a bare link.
 6. **Sign** card, the single primary action: full-name input, consent checkbox
    "I have read the agreement and I agree", one full-width large primary
    *Sign agreement* button (disabled until both are given). *Decline* is a small
