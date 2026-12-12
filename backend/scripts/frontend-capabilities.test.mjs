@@ -337,7 +337,7 @@ test("local CI and the deployment workflow gate the exact SAM frontend artifact 
   assert.ok(deployAt > isolationAt, "deploy job must finish every artifact gate before sam deploy");
 });
 
-test("runtime completeness stays in the one independent Playwright run", () => {
+test("runtime completeness is proven over the complete suite of one independent Playwright run", () => {
   const e2eWorkflow = yaml.load(readFileSync(resolve(repoRoot, ".github", "workflows", "validate-backend-e2e.yml"), "utf8"));
   const deployWorkflow = yaml.load(readFileSync(resolve(repoRoot, ".github", "workflows", "deploy-dataops-v1.yml"), "utf8"));
   const backendPackage = JSON.parse(readFileSync(resolve(repoRoot, "backend", "package.json"), "utf8"));
@@ -345,11 +345,41 @@ test("runtime completeness stays in the one independent Playwright run", () => {
     .flatMap((job) => job.steps || [])
     .flatMap((step) => typeof step.run === "string" ? [step.run.trim()] : []);
 
-  const e2eCommands = commands(e2eWorkflow);
-  assert.equal(e2eCommands.filter((command) => command === "npm --prefix backend run test:e2e").length, 1, "independent E2E must invoke the full backend browser command once");
-  assert.equal(e2eCommands.filter((command) => /playwright\s+test/.test(command)).length, 0, "workflow must not add a second direct Playwright invocation");
+  // The full local run proves coverage in-process.
   assert.equal(backendPackage.scripts["test:e2e"], "DATAOPS_CAPABILITY_COVERAGE=1 npx playwright test");
   assert.doesNotMatch(backendPackage.scripts["test:e2e"], /--list|\.spec\.|&&\s*(?:npx|npm).*playwright/);
+
+  // CI shards partition the whole suite: every shard of 1..N runs the
+  // unfiltered command, so together they run every test exactly once.
+  assert.equal(backendPackage.scripts["test:e2e:shard"], "DATAOPS_E2E_BLOB_REPORT=1 npx playwright test");
+  assert.equal(backendPackage.scripts["test:e2e:merge"], "node e2e/merge-shard-reports.js");
+  const shardJob = e2eWorkflow.jobs["browser-e2e"];
+  const shards = shardJob.strategy.matrix.shard;
+  assert.ok(shards.length >= 1);
+  assert.deepEqual(shards, Array.from({ length: shards.length }, (_, index) => index + 1), "shard matrix must be exactly 1..N");
+  assert.equal(shardJob.strategy["fail-fast"], false, "one failing shard must not cancel the others' evidence");
+  assert.equal(Object.keys(shardJob.strategy.matrix).length, 1, "shards must not multiply into extra matrix dimensions");
+
+  const e2eCommands = commands(e2eWorkflow);
+  assert.equal(e2eCommands.filter((command) => command === "npm --prefix backend run test:e2e:shard -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}").length, 1, "each shard must run its slice of the full suite once");
+  assert.equal(e2eCommands.filter((command) => /playwright\s+test/.test(command)).length, 0, "workflow must not add a second direct Playwright invocation");
+  assert.equal(e2eCommands.filter((command) => /run test:e2e(?:\s|$)/.test(command)).length, 0, "CI must prove coverage once, over the merged shards");
+
+  // The merge job proves coverage from every shard blob of this same run.
+  const reportJob = e2eWorkflow.jobs["browser-e2e-report"];
+  assert.equal(reportJob.needs, "browser-e2e");
+  const mergeCommand = (reportJob.steps || []).map((step) => step.run?.trim()).filter(Boolean)
+    .filter((command) => command.startsWith("npm --prefix backend run test:e2e:merge"));
+  assert.deepEqual(mergeCommand, [`npm --prefix backend run test:e2e:merge -- all-blob-reports ${shards.length}`], "merge must require exactly the matrix's shard count");
+  const download = reportJob.steps.find((step) => step.uses === "actions/download-artifact@v4");
+  assert.equal(download.with.pattern, "blob-report-*");
+  assert.equal(download.with.path, "backend/all-blob-reports");
+  assert.equal(download.with["merge-multiple"], true);
+  assert.equal(download.with["run-id"], undefined, "evidence must come from this run's shards only");
+  const blobUpload = shardJob.steps.find((step) => step.uses === "actions/upload-artifact@v4" && step.with?.path === "backend/blob-report/");
+  assert.equal(blobUpload.with.name, "blob-report-${{ matrix.shard }}");
+  assert.equal(blobUpload.if, "${{ !cancelled() }}", "a failing shard must still contribute its results");
+  assert.ok(reportJob.steps.some((step) => /needs\.browser-e2e\.result/.test(step.env?.SHARDS_RESULT || "") && /!= "success"/.test(step.run || "")), "the reported check must fail when any shard fails");
 
   const deployCommands = commands(deployWorkflow).join("\n");
   assert.doesNotMatch(deployCommands, /playwright|test:e2e|DATAOPS_CAPABILITY_COVERAGE/i, "deploy must stay independent of browser coverage");

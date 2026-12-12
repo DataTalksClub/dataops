@@ -119,3 +119,37 @@ test('malformed annotations fail without being interpreted as coverage', () => {
   assert.match(summary.errors.join('\n'), /malformed/);
   assert.equal(summary.uncovered[0].stateId, 'home.ready');
 });
+
+test('a shard alone never claims complete capability evidence', () => {
+  const CapabilityEvidenceReporter = require('../e2e/capability-evidence-reporter');
+  const reporter = new CapabilityEvidenceReporter();
+  reporter.onConfigure({ shard: { current: 2, total: 3 } });
+  assert.match(reporter.shardError, /complete suite.*shard 2\/3/);
+  const unsharded = new CapabilityEvidenceReporter();
+  unsharded.onConfigure({ shard: null });
+  assert.equal(unsharded.shardError, null);
+});
+
+test('merging requires exactly one blob per shard of the run', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { checkShardBlobs, expectedBlobNames } = require('../e2e/merge-shard-reports');
+  assert.deepEqual(expectedBlobNames(3), ['report-1.zip', 'report-2.zip', 'report-3.zip']);
+  assert.deepEqual(expectedBlobNames(10).slice(0, 2), ['report-01.zip', 'report-02.zip']);
+
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-blobs-'));
+  try {
+    assert.throws(() => checkShardBlobs(join(dir, 'absent'), 3), /does not exist/);
+    writeFileSync(join(dir, 'report-1.zip'), '');
+    writeFileSync(join(dir, 'report-3.zip'), '');
+    assert.throws(() => checkShardBlobs(dir, 3), /missing report-2\.zip/);
+    writeFileSync(join(dir, 'report-2.zip'), '');
+    assert.deepEqual(checkShardBlobs(dir, 3), ['report-1.zip', 'report-2.zip', 'report-3.zip']);
+    writeFileSync(join(dir, 'report-4.zip'), '');
+    assert.throws(() => checkShardBlobs(dir, 3), /unexpected report-4\.zip/);
+    assert.throws(() => checkShardBlobs(dir, 0), /positive integer/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

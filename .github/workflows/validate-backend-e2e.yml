@@ -33,11 +33,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The suite runs serially (one worker, one shared test server), and on one
+  # job it outgrew the 45-minute deadline. Each shard runs a disjoint slice of
+  # the full suite against its own test server and records a blob report.
+  # browser-e2e-report merges every shard blob of this run and proves
+  # frontend capability coverage over the complete merged suite.
   browser-e2e:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    name: Validate backend browser flows
+    name: Validate backend browser flows (shard ${{ matrix.shard }})
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'contabo' && '["self-hosted","contabo"]' || '["ubuntu-24.04"]') }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       DTC_AUTH_HOME: ${{ github.workspace }}/.tmp/shared-auth
 
@@ -91,28 +100,96 @@ jobs:
           echo "DATAOPS_E2E_SERVER_PORT=${port}" >> "$GITHUB_ENV"
           echo "Test server port: ${port}"
 
-      - name: Run backend Playwright E2E
-        run: npm --prefix backend run test:e2e
+      - name: Run backend Playwright E2E shard
+        run: npm --prefix backend run test:e2e:shard -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+      # Upload the blob even when tests fail, so the merged report shows every
+      # result. A shard cancelled at its deadline writes no blob, and the
+      # merge job then fails on the missing shard.
+      - name: Upload shard blob report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: blob-report-${{ matrix.shard }}
+          path: backend/blob-report/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload backend Playwright artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-playwright-artifacts-${{ matrix.shard }}
+          path: |
+            backend/playwright-report/
+            backend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  browser-e2e-report:
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    name: Validate backend browser flows
+    needs: browser-e2e
+    runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'contabo' && '["self-hosted","contabo"]' || '["ubuntu-24.04"]') }}
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: ".node-version"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install Node workspace dependencies
+        run: npm ci
+
+      - name: Download shard blob reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: blob-report-*
+          path: backend/all-blob-reports
+          merge-multiple: true
+
+      # The shard count here must match the browser-e2e matrix: the merge
+      # refuses a run that is missing any shard's blob.
+      - name: Merge shards and prove capability coverage
+        run: npm --prefix backend run test:e2e:merge -- all-blob-reports 3
+
+      - name: Require every shard to pass
+        if: ${{ !cancelled() }}
+        env:
+          SHARDS_RESULT: ${{ needs.browser-e2e.result }}
+        run: |
+          if [[ "${SHARDS_RESULT}" != "success" ]]; then
+            echo "::error::Browser E2E shards finished with result ${SHARDS_RESULT}"
+            exit 1
+          fi
 
       - name: Record tested commit
         if: always()
         env:
           TESTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           JOB_STATUS: ${{ job.status }}
+          SHARDS_RESULT: ${{ needs.browser-e2e.result }}
         run: |
           {
             echo "### Browser E2E: ${JOB_STATUS}"
             echo
             echo "Tested commit: \`${TESTED_SHA}\` (${GITHUB_REF_NAME}, ${GITHUB_EVENT_NAME})"
+            echo "Shards: ${SHARDS_RESULT}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload backend Playwright artifacts
-        if: failure()
+      - name: Upload merged Playwright report
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: backend-playwright-artifacts
+          name: backend-playwright-report
           path: |
             backend/playwright-report/
-            backend/test-results/
+            backend/test-results/frontend-capability-evidence.json
           if-no-files-found: ignore
           retention-days: 7

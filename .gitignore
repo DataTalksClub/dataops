@@ -20,6 +20,8 @@ infra/.aws-sam/
 # Playwright test artifacts
 backend/test-results/
 backend/playwright-report/
+backend/blob-report/
+backend/all-blob-reports/
 backend/e2e/.auth-state.json
 .knowledge/
 /DONE-*.md

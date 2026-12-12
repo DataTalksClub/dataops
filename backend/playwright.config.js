@@ -37,6 +37,12 @@ if (!fs.existsSync(AUTH_STATE_PATH)) {
 const reporters = process.env.CI
   ? [['line'], ['html', { outputFolder: 'playwright-report', open: 'never' }]]
   : [['list']];
+// A CI shard records its results as a blob. The merge job replays every
+// shard's blob through the capability evidence reporter
+// (e2e/merge-shard-reports.js), because one shard alone cannot prove coverage.
+if (process.env.DATAOPS_E2E_BLOB_REPORT === '1') {
+  reporters.push(['blob', { outputDir: path.join(__dirname, 'blob-report') }]);
+}
 if (process.env.DATAOPS_CAPABILITY_COVERAGE === '1') {
   reporters.push(['./e2e/capability-evidence-reporter.js']);
 }
