@@ -1653,17 +1653,53 @@ export function formatFlaggedPhrases(hardTells, softTells) {
   return phrases;
 }
 
+/** A Windows path as written in the Bash wrapper: MSYS "/c/Users/x" becomes "C:/Users/x". */
+function nativeWindowsPath(value) {
+  const msys = /^\/([a-zA-Z])\/(.*)$/.exec(value);
+  return msys ? `${msys[1].toUpperCase()}:/${msys[2]}` : value;
+}
+
+/**
+ * Read the installed Bash wrapper (install.sh writes it, hand installs may point at a
+ * different slop_detect.py) and return its python, script and model dir, or undefined.
+ */
+function parseSlopDetectWrapper(text, exists) {
+  const model = /^\s*export\s+SLOP_DETECT_MODEL_DIR="([^"]+)"/m.exec(text);
+  const exec = /^\s*exec\s+"([^"]+)"\s+"([^"]+)"/m.exec(text);
+  if (!model || !exec) return undefined;
+  const modelDir = nativeWindowsPath(model[1]);
+  const script = nativeWindowsPath(exec[2]);
+  let python = nativeWindowsPath(exec[1]);
+  if (!exists(python)) {
+    // The wrapper names the POSIX venv layout; Windows venvs use Scripts/python.exe.
+    python = python.replace(/[\\/]bin[\\/]python3?(\.exe)?$/, "/Scripts/python.exe");
+  }
+  return exists(python) && exists(script) ? { python, script, modelDir } : undefined;
+}
+
 /**
  * How to launch slop-detect: `{ command, args, env }` for spawnSync.
  * Precedence: --slop-detect, SLOP_DETECT_BIN, then the installed detector.
- * The installed detector is the venv python plus slop_detect.py on Windows
- * (the extensionless Bash wrapper in ~/.local/bin cannot be spawned there)
- * and that wrapper on every other platform.
+ * Node cannot spawn the extensionless Bash wrapper on Windows, so there the
+ * wrapper is read for the venv python, script and model dir it points at (with
+ * ~/.local/share/slop-detect as the fallback layout). Other platforms run the wrapper.
  */
-export function resolveSlopDetectLauncher(explicit, { platform = process.platform, home = homedir(), env = process.env, exists = existsSync } = {}) {
+export function resolveSlopDetectLauncher(explicit, { platform = process.platform, home = homedir(), env = process.env, exists = existsSync, read = (file) => readFileSync(file, "utf8") } = {}) {
   if (explicit) return { command: explicit, args: [], env: {} };
   if (env.SLOP_DETECT_BIN) return { command: env.SLOP_DETECT_BIN, args: [], env: {} };
+  const local = path.join(home, ".local", "bin", "slop-detect");
   if (platform === "win32") {
+    if (exists(local)) {
+      let wrapper;
+      try {
+        wrapper = parseSlopDetectWrapper(read(local), exists);
+      } catch {
+        wrapper = undefined;
+      }
+      if (wrapper) {
+        return { command: wrapper.python, args: [wrapper.script], env: { SLOP_DETECT_MODEL_DIR: wrapper.modelDir } };
+      }
+    }
     const root = path.win32.join(home, ".local", "share", "slop-detect");
     const python = path.win32.join(root, "venv", "Scripts", "python.exe");
     const script = path.win32.join(root, "slop_detect.py");
@@ -1671,7 +1707,6 @@ export function resolveSlopDetectLauncher(explicit, { platform = process.platfor
       return { command: python, args: [script], env: { SLOP_DETECT_MODEL_DIR: path.win32.join(root, "model") } };
     }
   }
-  const local = path.join(home, ".local", "bin", "slop-detect");
   if (exists(local)) return { command: local, args: [], env: {} };
   return { command: "slop-detect", args: [], env: {} };
 }
