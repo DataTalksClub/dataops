@@ -135,6 +135,7 @@ export const FAMILIES = {
       "release-hold": calendar.releaseHold,
       "expire-holds": calendar.expireHolds,
       holds: calendar.holds,
+      "audit-holds": calendar.auditHolds,
       "google-event": calendar.googleEvent,
       settings: calendar.settings,
       "dismiss-alert": calendar.dismissAlert,

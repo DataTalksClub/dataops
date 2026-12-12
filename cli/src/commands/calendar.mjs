@@ -26,6 +26,7 @@ Usage
   dataops calendar release-hold <id> [--reason manual]
   dataops calendar expire-holds [--dry-run] [--now ISO]
   dataops calendar holds [--status tentative|confirmed|released|expired] [--from YYYY-MM-DD] [--to YYYY-MM-DD]
+  dataops calendar audit-holds (read-only: stale holds superseded by the Card invite)
   dataops calendar google-event <eventId> [--calendar ADDRESS]
   dataops calendar settings [--connection ID] [--filter-busy true|false] ...
   dataops calendar dismiss-alert <fingerprint>
@@ -977,6 +978,27 @@ export async function linkHold(args, io) {
   if (args.apply && (payload.expectedCardVersion === undefined || payload.expectedHoldVersion === undefined)) throw new UsageError("Preview first, then apply with --expected-card-version and --expected-hold-version (and --expected-episode-version when present)");
   const result = await client(args).post(`/api/calendar-holds/${encodeURIComponent(id)}/link-card`, { ...payload, apply: Boolean(args.apply) });
   if (!args.json) io.print(JSON.stringify(result, null, 2));
+  return result;
+}
+
+/**
+ * Read-only audit of stale holds: active holds whose Card already owns a
+ * different live invitation (the pattern that re-synced a duplicate guest
+ * invite). No Google writes, no notifications.
+ */
+export async function auditHolds(args, io) {
+  const result = await client(args).get("/api/calendar-holds/superseded");
+  if (args.json) return result;
+  const list = result.superseded || [];
+  if (list.length === 0) {
+    io.print(`No superseded holds (checked ${result.checkedHolds ?? 0} active holds across ${result.checkedCards ?? 0} cards).`);
+  } else {
+    io.print(`Superseded holds (${list.length} of ${result.checkedHolds ?? "?"} active holds):`);
+    for (const entry of list) {
+      io.print(`  ${entry.holdId} [${entry.status}] card ${entry.cardId}${entry.holdDate ? ` hold ${entry.holdDate}` : ""}${entry.cardEventKey ? ` card invite ${entry.cardEventKey}` : ""}`);
+      io.print(`    ${entry.reason}`);
+    }
+  }
   return result;
 }
 
