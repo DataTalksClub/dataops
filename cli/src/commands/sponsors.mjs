@@ -4,7 +4,7 @@ import { UsageError } from "../errors.mjs";
 import { ApiError } from "../api.mjs";
 import { berlinToday, enc, fields, integer, isoDate, jsonData, optionalString, positional, required, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
-import { classifyFinance, recordInvoice, correctInvoice, addEvidence, setWaiting, uploadInvoiceDocument } from "./sponsorFinance.mjs";
+import { classifyFinance, recordInvoice, correctInvoice, addEvidence, setWaiting, uploadInvoiceDocument, resolveSponsorDealId } from "./sponsorFinance.mjs";
 import {
   THANK_YOU_EVIDENCE_LABEL,
   attachThankYouResult,
@@ -64,14 +64,14 @@ Usage
   dataops sponsors classify-finance <deal-id> --data @classification.json [--apply]
       invoiceRequirement required|not-required; when required: amountDue, currency, taxMode.
       Optional taxAmount, requestBy, expectedInvoiceBy. Omitted existing fields are preserved.
-  dataops sponsors record-invoice <deal-id> --data @invoice.json [--apply]
-      Record an already issued invoice: invoiceNumber, issuedOn, dueOn, sentOn.
-      Issue/due dates required on first recording. Omitted metadata stays unchanged;
-      null clears optional invoiceNumber/sentOn. Does not generate a PDF or send email.
+  dataops sponsors record-invoice <deal-id> [--number N --issued YYYY-MM-DD --due YYYY-MM-DD [--sent YYYY-MM-DD] [--amount N] [--pdf original.pdf]] [--data @invoice.json] [--apply]
+      Record an already issued invoice (and optionally upload/attach its original PDF in one
+      idempotent call). Issue/due dates required on first recording. Omitted metadata stays
+      unchanged; null in JSON clears optional invoiceNumber/sentOn. Does not generate a PDF or send email.
   dataops sponsors add-evidence <deal-id> --data @evidence.json [--apply]
       Add/update one {kind,ref,label?,on?}, preserving all unrelated evidence.
-  dataops sponsors set-waiting <deal-id> --data @waiting.json [--apply]
-      {party: us|sponsor, reason, since, note?}; --clear instead of --data clears it.
+  dataops sponsors set-waiting <deal-id> [--note TEXT] [--party us|sponsor --reason R --since YYYY-MM-DD] [--data @waiting.json] [--clear] [--apply]
+      Edit waiting state or just --note (preserving existing party/reason/since); --clear clears it.
       These finance writes preview by default and send Idempotency-Key on --apply.
       --expected-version N and --deal-version N pin reviewed versions (0 allowed for new finance).
       For an exact retry use the same --idempotency-key, pinned versions and input.
@@ -327,9 +327,11 @@ export async function history(args, io) {
 }
 
 export async function finance(args, io) {
-  const id = positional(args, 0, "dataops sponsors finance <deal-id> [view]");
+  const rawId = positional(args, 0, "dataops sponsors finance <deal-id> [view]");
   const view = optionalString({ view: args._[1] }, "view");
-  const result = await apiFor(args).get(`/api/sponsor-crm/deals/${enc(id)}/finance${view ? `/${view}` : ""}`);
+  const api = apiFor(args);
+  const id = await resolveSponsorDealId(api, rawId);
+  const result = await api.get(`/api/sponsor-crm/deals/${enc(id)}/finance${view ? `/${view}` : ""}`);
   if (!args.json) io.print(JSON.stringify(result, null, 2));
   return result;
 }
@@ -503,12 +505,13 @@ export async function followUp(args, io) {
 }
 
 export async function attachInvoice(args, io) {
-  const id = positional(args, 0, "dataops sponsors attach-invoice <deal-id> --file invoice.pdf [--apply]");
+  const rawId = positional(args, 0, "dataops sponsors attach-invoice <deal-id> --file invoice.pdf [--apply]");
   if (!args.file) throw new UsageError("--file must name the original invoice PDF");
   const bytes = await readFile(String(args.file));
   if (!bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))) throw new UsageError("The invoice must be a PDF");
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const api = apiFor(args);
+  const id = await resolveSponsorDealId(api, rawId);
   const [deal, projection] = await Promise.all([
     api.get(`/api/sponsor-crm/deals/${enc(id)}`), api.get(`/api/sponsor-crm/deals/${enc(id)}/finance`),
   ]);

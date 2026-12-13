@@ -3,11 +3,42 @@ import { readFile } from "node:fs/promises";
 import { UsageError } from "../errors.mjs";
 import { enc, isoDate, jsonData, positional } from "../format.mjs";
 import { apiFor } from "../session.mjs";
+import { resolveDealId } from "../shortIds.mjs";
 
 const CLASSIFICATION = ["invoiceRequirement", "amountDue", "currency", "taxMode", "taxAmount", "requestBy", "expectedInvoiceBy"];
 const INVOICE = ["invoiceNumber", "issuedOn", "dueOn", "sentOn"];
 const POSITIVE_MONEY = /^(0|[1-9][0-9]{0,11})(\.[0-9]{1,4})?$/;
+const SHORT_HEX_PREFIX = /^[0-9a-f-]{8,31}$/i;
 const pick = (value, keys) => Object.fromEntries(keys.filter((key) => value?.[key] !== undefined).map((key) => [key, value[key]]));
+
+export async function resolveSponsorDealId(api, id) {
+  if (!SHORT_HEX_PREFIX.test(id)) return id;
+  return resolveDealId(api, id);
+}
+
+function deriveIdempotencyKey(baseKey, suffix) {
+  const combined = `${baseKey}-${suffix}`;
+  if (/^[A-Za-z0-9_-]{16,128}$/.test(combined)) return combined;
+  return createHash("sha256").update(`${baseKey}:${suffix}`).digest("hex");
+}
+
+function sameMoney(left, right) {
+  if (left === undefined || right === undefined) return false;
+  const scale = (raw) => {
+    const [whole, frac = ""] = String(raw).split(".");
+    return BigInt(whole) * 10000n + BigInt(frac.padEnd(4, "0").slice(0, 4));
+  };
+  return scale(left) === scale(right);
+}
+
+function singleFlag(primary, alias, primaryName, aliasName) {
+  if (primary === true) throw new UsageError(`--${primaryName} requires a value`);
+  if (alias === true) throw new UsageError(`--${aliasName} requires a value`);
+  if (primary !== undefined && alias !== undefined && String(primary) !== String(alias)) {
+    throw new UsageError(`Use either --${primaryName} or --${aliasName}, not conflicting values`);
+  }
+  return primary !== undefined ? String(primary) : alias !== undefined ? String(alias) : undefined;
+}
 
 function dataFields(data, allowed) {
   const unknown = Object.keys(data).filter((key) => !allowed.includes(key));
@@ -23,8 +54,9 @@ function version(value, fallback, flag) {
 }
 
 async function context(args, command) {
-  const id = positional(args, 0, `dataops sponsors ${command} <deal-id> --data @record.json [--apply]`);
+  const rawId = positional(args, 0, `dataops sponsors ${command} <deal-id> [--data @record.json] [--apply]`);
   const api = apiFor(args);
+  const id = await resolveSponsorDealId(api, rawId);
   const [deal, projection] = await Promise.all([
     api.get(`/api/sponsor-crm/deals/${enc(id)}`),
     api.get(`/api/sponsor-crm/deals/${enc(id)}/finance`),
@@ -68,18 +100,119 @@ export async function classifyFinance(args, io) {
   return mutate(args, io, ctx, "put", "", values.invoiceRequirement === "not-required" ? { invoiceRequirement: "not-required" } : values);
 }
 
-/** Record an already issued invoice; omitted metadata remains unchanged. No PDF is generated or email sent. */
+/** Record an already issued invoice and optionally attach its original PDF in one idempotent flow. No PDF is generated or email sent. */
 export async function recordInvoice(args, io) {
-  const data = dataFields(jsonData(args), INVOICE);
+  const data = args.data !== undefined ? dataFields(jsonData(args), [...INVOICE, "amountDue"]) : {};
+  const flagInvoice = {};
+  if (args.number !== undefined) {
+    if (args.number === true) throw new UsageError("--number requires a value");
+    flagInvoice.invoiceNumber = String(args.number);
+  }
+  const issuedFlag = singleFlag(args.issued, args.issuedOn, "issued", "issued-on");
+  if (issuedFlag !== undefined) flagInvoice.issuedOn = issuedFlag;
+  const dueFlag = singleFlag(args.due, args.dueOn, "due", "due-on");
+  if (dueFlag !== undefined) flagInvoice.dueOn = dueFlag;
+  const sentFlag = singleFlag(args.sent, args.sentOn, "sent", "sent-on");
+  if (sentFlag !== undefined) flagInvoice.sentOn = sentFlag;
+  const pdfPath = singleFlag(args.pdf, args.file, "pdf", "file");
+  let amountDue = args.amount !== undefined ? (args.amount === true ? null : String(args.amount)) : data.amountDue;
+  if (amountDue === null) throw new UsageError("--amount requires a value");
+  if (amountDue !== undefined && (typeof amountDue !== "string" || !POSITIVE_MONEY.test(amountDue) || /^0(\.0+)?$/.test(amountDue))) {
+    throw new UsageError("amount must be a positive decimal string such as \"500\" or \"500.00\"");
+  }
+  if (args.data === undefined && !Object.keys(flagInvoice).length && amountDue === undefined && pdfPath === undefined) {
+    throw new UsageError("Provide --data @invoice.json or invoice flags (--number, --issued, --due, --amount, --pdf)");
+  }
+  let bytes, sha256;
+  if (pdfPath !== undefined) {
+    if (!pdfPath) throw new UsageError("--pdf must name the original invoice PDF");
+    bytes = await readFile(pdfPath);
+    if (!bytes.subarray(0, 5).equals(Buffer.from("%PDF-"))) throw new UsageError("The invoice must be a PDF");
+    sha256 = createHash("sha256").update(bytes).digest("hex");
+  }
   const ctx = await context(args, "record-invoice");
-  if (!ctx.projection.finance) throw new UsageError("Classify finance first with sponsors classify-finance");
-  const values = { ...pick(ctx.projection.finance, INVOICE), ...data };
+  let classificationValues;
+  if (!ctx.projection.finance) {
+    if (amountDue === undefined) throw new UsageError("Classify finance first with sponsors classify-finance (or pass --amount)");
+    classificationValues = {
+      invoiceRequirement: "required",
+      amountDue,
+      currency: args.currency && args.currency !== true ? String(args.currency) : "EUR",
+      taxMode: args.taxMode && args.taxMode !== true ? String(args.taxMode) : "unknown",
+    };
+  } else if (amountDue !== undefined && !sameMoney(amountDue, ctx.projection.finance.amountDue)) {
+    if (ctx.projection.finance.issuedOn || ctx.projection.invoice) {
+      throw new UsageError("Invoice is already issued; change amountDue with sponsors correct-invoice.");
+    }
+    classificationValues = { ...pick(ctx.projection.finance, CLASSIFICATION), invoiceRequirement: "required", amountDue };
+  }
+  const { amountDue: _ignoredAmount, ...invoiceData } = data;
+  const values = { ...pick(ctx.projection.finance, INVOICE), ...invoiceData, ...flagInvoice };
   for (const key of ["issuedOn", "dueOn"]) if (!values[key]) throw new UsageError(`${key} is required to record an invoice`);
   dates(values, ["issuedOn", "dueOn", "sentOn"]);
   if (values.dueOn < values.issuedOn || (values.sentOn && values.sentOn < values.issuedOn)) throw new UsageError("Invoice due/sent dates must not precede its issue date");
   // Empty strings explicitly clear optional metadata; omission preserves it.
   for (const key of ["invoiceNumber", "sentOn"]) if (values[key] === null) values[key] = "";
-  return mutate(args, io, ctx, "post", "/issue", values);
+  const idempotencyKey = args.idempotencyKey || randomUUID();
+  if (typeof idempotencyKey !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey)) {
+    throw new UsageError("--idempotency-key must contain 16-128 letters, digits, underscores or hyphens");
+  }
+  const result = {
+    mode: args.apply ? "apply" : "dry-run",
+    dealId: ctx.id,
+    idempotencyKey,
+    request: { ...values, ...ctx.versions },
+    ...(classificationValues ? { classificationRequest: { ...classificationValues, ...ctx.versions } } : {}),
+    ...(sha256 ? { document: { sha256, byteSize: bytes.length } } : {}),
+  };
+  if (args.apply) {
+    let currentExpectedVersion = ctx.versions.expectedVersion;
+    if (classificationValues) {
+      const classified = await ctx.api.put(`/api/sponsor-crm/deals/${enc(ctx.id)}/finance`, {
+        ...classificationValues,
+        dealVersion: ctx.versions.dealVersion,
+        expectedVersion: currentExpectedVersion,
+      }, {
+        headers: { "Idempotency-Key": deriveIdempotencyKey(idempotencyKey, "classify") },
+      });
+      currentExpectedVersion = classified.result?.financeVersion ?? classified.projection?.finance?.version ?? (currentExpectedVersion + 1);
+    }
+    const issueBody = { ...values, dealVersion: ctx.versions.dealVersion, expectedVersion: currentExpectedVersion };
+    const issued = await ctx.api.post(`/api/sponsor-crm/deals/${enc(ctx.id)}/finance/issue`, issueBody, {
+      headers: { "Idempotency-Key": idempotencyKey },
+    });
+    result.request = issueBody;
+    Object.assign(result, issued);
+    if (bytes) {
+      const nextVersion = issued.result?.financeVersion ?? issued.projection?.finance?.version ?? (currentExpectedVersion + 1);
+      if (issued.projection?.invoice) {
+        const prepared = await ctx.api.post("/api/bookkeeping/documents/prepare", {
+          sha256, byteSize: bytes.length, documentType: "invoice", idempotencyKey: `sponsor-invoice-${sha256}`, sourceRef: `sponsor-deal:${ctx.id}`,
+        });
+        if (prepared.document?.id === issued.projection.invoice.id) {
+          result.documentId = prepared.document.id;
+          result.invoiceState = issued.projection.invoiceState;
+        } else {
+          throw new UsageError("An invoice original is already attached; replace it with sponsors correct-invoice.");
+        }
+      } else {
+        const { candidate } = await uploadInvoiceDocument(ctx.api, ctx.id, bytes, sha256);
+        const linked = await ctx.api.post(`/api/sponsor-crm/deals/${enc(ctx.id)}/finance/invoice`, {
+          dealVersion: ctx.versions.dealVersion,
+          expectedVersion: nextVersion,
+          sourceId: candidate.id,
+          identityToken: candidate.identityToken,
+        }, {
+          headers: { "Idempotency-Key": deriveIdempotencyKey(idempotencyKey, "pdf") },
+        });
+        Object.assign(result, linked);
+        result.documentId = candidate.id;
+        result.invoiceState = linked.projection?.invoiceState;
+      }
+    }
+  }
+  if (!args.json) io.print(JSON.stringify(result, null, 2));
+  return result;
 }
 
 /**
@@ -193,13 +326,32 @@ export async function addEvidence(args, io) {
 }
 
 export async function setWaiting(args, io) {
-  if (args.clear && args.data !== undefined) throw new UsageError("Use either --data or --clear, not both");
-  const waitingOn = args.clear ? null : dataFields(jsonData(args), ["party", "reason", "since", "note"]);
-  if (waitingOn) {
-    if (!["us", "sponsor"].includes(waitingOn.party) || !waitingOn.reason || !waitingOn.since) throw new UsageError("Waiting state requires party (us|sponsor), reason and since");
-    dates(waitingOn, ["since"]);
+  const hasFlags = args.note !== undefined || args.party !== undefined || args.reason !== undefined || args.since !== undefined;
+  if (args.clear && (args.data !== undefined || hasFlags)) throw new UsageError("Use --clear by itself, not with --data or waiting flags");
+  if (!args.clear && args.data === undefined && !hasFlags) throw new UsageError("Provide --note, --data @waiting.json, or --clear");
+  for (const flag of ["party", "reason", "since", "note"]) {
+    if (args[flag] === true) throw new UsageError(`--${flag} requires a value`);
   }
   const ctx = await context(args, "set-waiting");
   if (!ctx.projection.finance) throw new UsageError("Classify finance first with sponsors classify-finance");
+  let waitingOn = null;
+  if (!args.clear) {
+    const base = args.data !== undefined
+      ? dataFields(jsonData(args), ["party", "reason", "since", "note"])
+      : { ...(ctx.projection.finance.waitingOn || {}) };
+    if (args.party !== undefined) base.party = String(args.party);
+    if (args.reason !== undefined) base.reason = String(args.reason);
+    if (args.since !== undefined) base.since = String(args.since);
+    if (args.note !== undefined) {
+      const text = String(args.note).trim();
+      if (text) base.note = text;
+      else delete base.note;
+    }
+    if (!["us", "sponsor"].includes(base.party) || !base.reason || !base.since) {
+      throw new UsageError("Waiting state requires party (us|sponsor), reason and since");
+    }
+    dates(base, ["since"]);
+    waitingOn = base;
+  }
   return mutate(args, io, ctx, "put", "/follow-through", { waitingOn });
 }

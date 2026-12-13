@@ -111,11 +111,11 @@ add `--apply` only after reviewing its source-backed values:
 ```bash
 dataops sponsors finance <deal-id> --json
 dataops sponsors classify-finance <deal-id> --data @classification.json
-dataops sponsors record-invoice <deal-id> --data @invoice.json
+dataops sponsors record-invoice <deal-id> --number 202612/64 --issued 2026-12-13 --due 2027-01-12 [--amount 500] [--pdf original.pdf]
 dataops sponsors attach-invoice <deal-id> --file original.pdf
 dataops sponsors correct-invoice <deal-id> --data @correction.json [--file corrected.pdf]
 dataops sponsors add-evidence <deal-id> --data @evidence.json
-dataops sponsors set-waiting <deal-id> --data @waiting.json
+dataops sponsors set-waiting <deal-id> --note "Updated waiting note"
 ```
 
 Classification needs `invoiceRequirement` (`required` or `not-required`). A required
@@ -123,12 +123,13 @@ invoice also needs `amountDue` (decimal string), `currency` and `taxMode` (`unkn
 `included`, `added`, `not-applicable`). Optional `taxAmount`, `requestBy` and
 `expectedInvoiceBy` stay unchanged when omitted from an existing classification.
 
-`record-invoice` records an already issued invoice; it does not generate a PDF,
-send email or record cash. First supply verified `issuedOn` and `dueOn`, with
-optional `invoiceNumber` and `sentOn`. Omitted fields stay unchanged; explicit
-`null` clears optional number/sent date. Never record `sentOn` before
-actual sending evidence. Attach the original PDF after recording its dates, or
-pass verified `--issued-on YYYY-MM-DD --due-on YYYY-MM-DD` to `attach-invoice`.
+`record-invoice` records an already issued invoice and can attach its original PDF in one
+idempotent call (`--number`, `--issued`, `--due`, optional `--sent`, `--amount`, `--pdf`,
+or `--data @invoice.json`); it does not generate a PDF, send email or record cash.
+First supply verified `issuedOn` and `dueOn`, with optional `invoiceNumber` and `sentOn`.
+Omitted fields stay unchanged; explicit `null` in JSON clears optional number/sent date.
+Never record `sentOn` before actual sending evidence. You can also attach the original PDF
+separately with `attach-invoice` (supplying `--issued-on` and `--due-on` if not yet recorded).
 Missing dates fail before upload. A retry reuses checksum-addressed storage.
 
 `correct-invoice` is the path for fixing an issued sponsor invoice. The

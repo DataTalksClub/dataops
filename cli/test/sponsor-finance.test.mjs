@@ -281,3 +281,177 @@ test("all lifecycle commands are dispatched by the public CLI, with no browser f
     assert.equal(JSON.parse(output.join("\n")).request.invoiceRequirement, "not-required");
   });
 });
+
+test("record-invoice flags record metadata, amount, and attach PDF in one idempotent call, with safe retry and 409 surfacing", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "dataops-record-invoice-")), pdf = join(directory, "invoice.pdf");
+  await writeFile(pdf, "%PDF-1.7\nFinom invoice 202612/64\n%%EOF");
+  try {
+    await mocked({ version: 3, invoiceRequirement: "required", amountDue: "500", currency: "EUR", taxMode: "unknown" }, async (calls) => {
+      // Dry-run validates PDF and prints preview without any write or upload.
+      const previewOut = [];
+      assert.equal(await run([
+        "sponsors", "record-invoice", "synthetic-deal",
+        "--url", "https://portal.example.test",
+        "--number", "202612/64", "--issued", "2026-12-13", "--due", "2027-01-12", "--amount", "500", "--pdf", pdf,
+        "--json",
+      ], { log: (line) => previewOut.push(line), error: assert.fail }), 0);
+      const preview = JSON.parse(previewOut.join("\n"));
+      assert.equal(preview.mode, "dry-run");
+      assert.equal(preview.request.invoiceNumber, "202612/64");
+      assert.equal(preview.request.issuedOn, "2026-12-13");
+      assert.equal(preview.request.dueOn, "2027-01-12");
+      assert.ok(preview.idempotencyKey);
+      assert.ok(preview.document.sha256);
+      assert.ok(calls.every((call) => call.method === "GET"), "dry-run must not write or upload");
+
+      // Apply issues invoice and attaches PDF in one call with generated Idempotency-Key.
+      const originalMock = globalThis.fetch;
+      const posted = [];
+      let linked = false;
+      globalThis.fetch = async (url, options = {}) => {
+        if (options.method === "POST") posted.push({ url, headers: options.headers, body: JSON.parse(options.body) });
+        if (url.endsWith("/finance/issue")) {
+          return new Response(JSON.stringify({
+            result: { financeVersion: 4 },
+            projection: {
+              finance: { version: 4, invoiceNumber: "202612/64", issuedOn: "2026-12-13", dueOn: "2027-01-12" },
+              invoiceState: "issued",
+              ...(linked ? { invoice: { id: "doc-64", identityToken: "tok-64" } } : {}),
+            },
+          }));
+        }
+        if (url.endsWith("/documents/prepare")) {
+          return new Response(JSON.stringify({ outcome: "existing", document: { id: "doc-64" } }));
+        }
+        if (url.includes("/candidates/invoices")) {
+          return new Response(JSON.stringify({ items: [{ id: "doc-64", identityToken: "tok-64" }] }));
+        }
+        if (url.endsWith("/finance/invoice")) {
+          linked = true;
+          return new Response(JSON.stringify({
+            result: { financeVersion: 5 },
+            projection: {
+              finance: { version: 5, invoiceNumber: "202612/64", issuedOn: "2026-12-13", dueOn: "2027-01-12" },
+              invoice: { id: "doc-64", identityToken: "tok-64" },
+              invoiceState: "issued",
+            },
+          }));
+        }
+        return originalMock(url, options);
+      };
+
+      const applyOut = [];
+      assert.equal(await run([
+        "sponsors", "record-invoice", "synthetic-deal",
+        "--url", "https://portal.example.test",
+        "--number", "202612/64", "--issued", "2026-12-13", "--due", "2027-01-12", "--amount", "500", "--pdf", pdf,
+        "--idempotency-key", "synthetic-record-64-key",
+        "--apply", "--json",
+      ], { log: (line) => applyOut.push(line), error: assert.fail }), 0);
+      const applied = JSON.parse(applyOut.join("\n"));
+      assert.equal(applied.mode, "apply");
+      assert.equal(applied.documentId, "doc-64");
+      assert.equal(applied.invoiceState, "issued");
+      const issuePost = posted.find((entry) => entry.url.endsWith("/finance/issue"));
+      const linkPost = posted.find((entry) => entry.url.endsWith("/finance/invoice"));
+      assert.equal(issuePost.headers["Idempotency-Key"], "synthetic-record-64-key");
+      assert.equal(issuePost.body.expectedVersion, 3);
+      assert.equal(linkPost.headers["Idempotency-Key"], "synthetic-record-64-key-pdf");
+      assert.equal(linkPost.body.expectedVersion, 4);
+
+      // Idempotent retry after both steps succeeded recognizes the already-attached PDF without failing.
+      const retryOut = [];
+      assert.equal(await run([
+        "sponsors", "record-invoice", "synthetic-deal",
+        "--url", "https://portal.example.test",
+        "--number", "202612/64", "--issued", "2026-12-13", "--due", "2027-01-12", "--amount", "500", "--pdf", pdf,
+        "--idempotency-key", "synthetic-record-64-key", "--expected-version", "3", "--deal-version", "3",
+        "--apply", "--json",
+      ], { log: (line) => retryOut.push(line), error: assert.fail }), 0);
+      assert.equal(JSON.parse(retryOut.join("\n")).documentId, "doc-64");
+
+      // 409 from /finance/issue surfaces cleanly and does not upload the PDF.
+      const beforePrepareCount = posted.filter((entry) => entry.url.endsWith("/documents/prepare")).length;
+      globalThis.fetch = async (url, options = {}) => {
+        if (options.method === "POST" && url.endsWith("/finance/issue")) {
+          return new Response(JSON.stringify({ error: "Finance state changed; reload and retry" }), { status: 409 });
+        }
+        return originalMock(url, options);
+      };
+      const errors = [];
+      const conflictCode = await run([
+        "sponsors", "record-invoice", "synthetic-deal",
+        "--url", "https://portal.example.test",
+        "--number", "202612/64", "--issued", "2026-12-13", "--due", "2027-01-12", "--pdf", pdf,
+        "--apply", "--json",
+      ], { log: () => {}, error: (line) => errors.push(line) });
+      assert.equal(conflictCode, 5);
+      assert.match(errors.join("\n"), /Finance state changed/);
+      assert.equal(posted.filter((entry) => entry.url.endsWith("/documents/prepare")).length, beforePrepareCount);
+    });
+  } finally { await rm(directory, { recursive: true }); }
+});
+
+test("set-waiting --note updates the waiting note while preserving party, reason, and since", async () => {
+  const finance = {
+    version: 3,
+    waitingOn: { party: "sponsor", reason: "invoice", since: "2026-12-11", note: "Old note" },
+  };
+  await mocked(finance, async (calls) => {
+    const out = [];
+    assert.equal(await run([
+      "sponsors", "set-waiting", "synthetic-deal",
+      "--url", "https://portal.example.test",
+      "--note", "Internal Finom invoice 202612/64 created; awaiting YoCreate payout.",
+      "--apply", "--json",
+    ], { log: (line) => out.push(line), error: assert.fail }), 0);
+    const parsed = JSON.parse(out.join("\n"));
+    assert.deepEqual(parsed.request.waitingOn, {
+      party: "sponsor",
+      reason: "invoice",
+      since: "2026-12-11",
+      note: "Internal Finom invoice 202612/64 created; awaiting YoCreate payout.",
+    });
+    const write = calls.find((call) => call.method === "PUT");
+    assert.ok(write.url.endsWith("/finance/follow-through"));
+    assert.ok(write.headers["Idempotency-Key"]);
+
+    // Rejects combining --clear with --note.
+    await assert.rejects(
+      setWaiting(args(undefined, { data: undefined, clear: true, note: "conflict" }), io),
+      /Use --clear by itself/,
+    );
+  });
+});
+
+test("dataops api supports repeatable --header flags including Idempotency-Key", async () => {
+  await mocked({ version: 3 }, async () => {
+    const seen = [];
+    globalThis.fetch = async (url, options = {}) => {
+      seen.push({ url, method: options.method, headers: options.headers, body: options.body && JSON.parse(options.body) });
+      return new Response(JSON.stringify({ ok: true }));
+    };
+    const out = [];
+    const code = await run([
+      "api", "POST", "/api/sponsor-crm/deals/deal-1/finance/issue",
+      "--url", "https://portal.example.test",
+      "--header", "Idempotency-Key: custom-api-idem-key-1234",
+      "--header", "X-Custom: hello:world",
+      "--data", '{"issuedOn":"2026-12-13","dueOn":"2027-01-12"}',
+      "--json",
+    ], { log: (line) => out.push(line), error: assert.fail });
+    assert.equal(code, 0);
+    assert.equal(seen[0].headers["Idempotency-Key"], "custom-api-idem-key-1234");
+    assert.equal(seen[0].headers["X-Custom"], "hello:world");
+
+    const errors = [];
+    const badCode = await run([
+      "api", "GET", "/api/tasks",
+      "--url", "https://portal.example.test",
+      "--header", "MissingColon",
+      "--json",
+    ], { log: () => {}, error: (line) => errors.push(line) });
+    assert.equal(badCode, 2);
+    assert.match(errors.join("\n"), /--header takes/);
+  });
+});
