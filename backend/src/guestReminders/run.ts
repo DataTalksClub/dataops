@@ -13,8 +13,9 @@
  * It fails closed. When any fact is missing (no guest email, no DTC event, no
  * Zoom link on the guest's private invite, an unapproved template...) nothing
  * is sent: the Task stays open with a BLOCKED note naming what to fill, it
- * surfaces in the owner's queue, and an event less than two days away also
- * emails Orin and Alexey. The next run sends once the field is filled.
+ * surfaces in the owner's queue, and the dev alert channel is paged when the
+ * event is close or a template blocker is detected during preflight. The next
+ * run sends when due once the blocker is fixed.
  *
  * The speaker's Zoom link is private. It is read from the guest's own calendar
  * invite (and the Card's `eventTime.zoomUrl`, where the invite flow records
@@ -40,8 +41,9 @@ import {
   updateTask,
 } from '../db/tasks';
 import { getTemplate } from '../db/templates';
-import { renderKnowledgeTemplateSection, sendKnowledgeTemplateEmail } from '../emailTemplates/sendTemplate';
+import { deliverKnowledgeTemplateEmail, renderKnowledgeTemplateSection } from '../emailTemplates/sendTemplate';
 import { getGuestIntakeJob, type GuestIntakeJob } from '../events/guestIntakeStore';
+import { publishOperatorAlarm } from '../export/dynamoPitrCheck';
 import { getPerson } from '../db/people';
 import { listCrmRecords } from '../db/sponsorCrm';
 import { OPERATIONS_SENDER, OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
@@ -49,7 +51,7 @@ import { resolveNativeEventQna } from '../qna/service';
 import { makeTaskHistoryEvent } from '../routes/taskValidation';
 import { getEventByPublicId, publicIdFromEventUrl, type SiteEvent } from '../sitePublish/siteClient';
 import { berlinDate } from '../sponsorFinance/core';
-import { deliverRenderedEmail, lookupGmailMessageById } from '../sponsorDocs/emailDelivery';
+import { lookupGmailMessageById } from '../sponsorDocs/emailDelivery';
 import { loadKnowledgeEmailTemplate, type KnowledgeEmailTemplate } from '../sponsorDocs/knowledgeEmailTemplate';
 import type { Card, GuestReminderState, Task, Template } from '../types';
 import {
@@ -98,6 +100,8 @@ export interface GuestReminderDeps {
   siteEvent?: (publicId: number) => Promise<SiteEvent | null>;
   /** Google Calendar access for reading the guest's private invite. */
   calendar?: HoldGoogleDeps;
+  /** Shared dev alert channel. */
+  pageOperator?: typeof publishOperatorAlarm;
 }
 
 export interface GuestReminderRunOptions {
@@ -525,24 +529,29 @@ async function keepScheduled(client: DynamoDBDocumentClient, task: Task, window:
   }
 }
 
-async function alertBlocked(client: DynamoDBDocumentClient, task: Task, context: CardContext, section: GuestReminderSection, blockers: string[]): Promise<boolean> {
-  const body = [
-    `The ${section.label.toLowerCase()} for "${context.card.title}" was not sent, because DataOps is missing what it needs:`,
-    '',
-    ...blockers.map((blocker) => `- ${blocker}`),
-    '',
-    `Fill these on the Card and the next run (every 15 minutes) sends it. Card: https://ops.dtcdev.click/cards?cardId=${context.card.id}`,
-    `Task: ${task.id}`,
-  ].join('\n');
-  const delivery = await deliverRenderedEmail(client, {
-    draft: { subject: `Guest reminder blocked: ${context.card.title}`, body },
-    recipientEmail: OPERATIONS_SENDER,
-    cc: [OWNER_WORK_EMAIL],
-    exactCc: true,
-    taskId: task.id,
-  });
-  if (delivery.state !== 'sent') console.error(`Guest reminder alert for Task ${task.id} was not sent: ${delivery.reason || delivery.state}`);
-  return delivery.state === 'sent';
+async function alertBlocked(
+  task: Task,
+  context: CardContext,
+  section: GuestReminderSection,
+  blockers: string[],
+  pageOperator: typeof publishOperatorAlarm,
+  eventStart?: string | null,
+): Promise<boolean> {
+  const cardUrl = `https://ops.dtcdev.click/cards?cardId=${context.card.id}`;
+  const reminder = `${section.label} for "${context.card.title}".`;
+  try {
+    const alert = await pageOperator({
+      alarmName: 'dataops-v1-guest-reminder-blocked',
+      description: reminder,
+      reason: [reminder, `Card: ${cardUrl}`, `Task: ${task.id}`, ...(eventStart ? [`Event start: ${eventStart}`] : []), ...blockers].join('\n'),
+      subject: '[DataOps] Guest reminder blocked',
+    });
+    if (alert.published) return true;
+    console.error(`Guest reminder alert for Task ${task.id} could not be published: no operator topic configured`);
+  } catch (error) {
+    console.error(`Guest reminder alert for Task ${task.id} could not be published: ${(error as Error).message}`);
+  }
+  return false;
 }
 
 async function block(
@@ -552,15 +561,16 @@ async function block(
   section: GuestReminderSection,
   blockers: string[],
   now: Date,
-  occurrenceOverride?: string | null,
+  options: { pageOperator: typeof publishOperatorAlarm; occurrenceStart?: string | null; alertEarly?: boolean },
 ): Promise<void> {
   const print = fingerprint(blockers);
   const prior = task.guestReminder;
-  const eventStart = occurrenceOverride ?? context.card.eventTime?.startIso;
+  const eventStart = options.occurrenceStart ?? context.card.eventTime?.startIso;
   const occurrenceStart = normalizeIso(eventStart) || taskRecordedOccurrenceStart(task);
   const soon = eventStart ? Date.parse(eventStart) - now.getTime() <= GUEST_REMINDER_ALERT_MINUTES * 60_000 : true;
-  const alert = soon && prior?.alertedFingerprint !== print;
-  const alerted = alert ? await alertBlocked(client, task, context, section, blockers) : false;
+  const alertFingerprint = `dev-alert\n${occurrenceStart || ''}\n${print}`;
+  const alert = (soon || options.alertEarly) && prior?.alertedFingerprint !== alertFingerprint;
+  const alerted = alert ? await alertBlocked(task, context, section, blockers, options.pageOperator, eventStart) : false;
   const changed = prior?.state !== 'blocked' || prior.notedFingerprint !== print;
   if (!changed && !alerted && !task.notBeforeAt) return;
   const comment = `BLOCKED, not sent: ${blockers.join(' | ')}`;
@@ -572,7 +582,7 @@ async function block(
     blockers,
     blockedAt: changed ? now.toISOString() : prior?.blockedAt || now.toISOString(),
     notedFingerprint: print,
-    ...(alerted ? { alertedFingerprint: print } : prior?.alertedFingerprint ? { alertedFingerprint: prior.alertedFingerprint } : {}),
+    ...(alerted ? { alertedFingerprint: alertFingerprint } : prior?.alertedFingerprint ? { alertedFingerprint: prior.alertedFingerprint } : {}),
   };
   await patchTask(client, task, {
     guestReminder: state,
@@ -858,13 +868,13 @@ function replaceTaskInList(tasks: Task[], updated: Task): void {
 async function prepareCardReminderTasks(
   client: DynamoDBDocumentClient,
   context: CardContext,
-  options: { now: Date; dryRun: boolean; explicitCard: boolean },
+  options: { now: Date; dryRun: boolean; explicitCard: boolean; pageOperator: typeof publishOperatorAlarm },
 ): Promise<{
   entries: Array<{ section: GuestReminderSection; task: Task }>;
   outcomes: GuestReminderOutcome[];
   tasks: Task[];
 }> {
-  const { now, dryRun, explicitCard } = options;
+  const { now, dryRun, explicitCard, pageOperator } = options;
   const { card } = context;
   const workingTasks = [...context.tasks];
   const entries: Array<{ section: GuestReminderSection; task: Task }> = [];
@@ -926,7 +936,7 @@ async function prepareCardReminderTasks(
         }
         if (lookup.state === 'unknown') {
           const blockers = [`an earlier send's outcome for ${boundStart} is unknown (${lookup.reason}); check Orin's Gmail Sent for the reminder before anything is resent`];
-          await block(client, openTask, { ...context, tasks: workingTasks }, section, blockers, now, boundStart);
+          await block(client, openTask, { ...context, tasks: workingTasks }, section, blockers, now, { pageOperator, occurrenceStart: boundStart });
           outcomes.push({
             taskId: openTask.id,
             cardId: card.id,
@@ -1060,9 +1070,9 @@ async function processReminder(
   context: CardContext,
   template: KnowledgeEmailTemplate | null,
   templateProblem: string | null,
-  options: { now: Date; dryRun: boolean },
+  options: { now: Date; dryRun: boolean; pageOperator: typeof publishOperatorAlarm },
 ): Promise<GuestReminderOutcome> {
-  const { now, dryRun } = options;
+  const { now, dryRun, pageOperator } = options;
   const { card } = context;
   const base: GuestReminderOutcome = {
     taskId: task.id, cardId: card.id, cardTitle: card.title || '', section: section.key, state: 'scheduled',
@@ -1085,7 +1095,7 @@ async function processReminder(
   }
   if (!startIso || !normalizedStartIso) {
     const blockers = ['the Card has no event time; set it with `dataops cards time`'];
-    if (!dryRun) await block(client, task, context, section, blockers, now);
+    if (!dryRun) await block(client, task, context, section, blockers, now, { pageOperator });
     return { ...base, state: 'blocked', blockers };
   }
   const window = reminderWindow(section, startIso);
@@ -1105,7 +1115,7 @@ async function processReminder(
     }
     if (lookup.state === 'unknown') {
       const blockers = [`an earlier send's outcome is unknown (${lookup.reason}); check Orin's Gmail Sent for the reminder before anything is resent`];
-      await block(client, task, context, section, blockers, now, normalizedStartIso);
+      await block(client, task, context, section, blockers, now, { pageOperator, occurrenceStart: normalizedStartIso });
       return { ...timed, state: 'blocked', blockers };
     }
   }
@@ -1116,8 +1126,8 @@ async function processReminder(
       ? `Superseded: the week-before reminder was not sent before ${window.closesAt}; the day-of reminder carries the same facts.`
       : `Missed: the event started before the day-of reminder could go out${prior?.blockers?.length ? ` (blocked: ${prior.blockers.join(' | ')})` : ''}.`;
     if (!dryRun) {
-      if (section.key === 'day-of') {
-        await alertBlocked(client, task, context, section, [reason]);
+      if (section.key === 'day-of' && !await alertBlocked(task, context, section, [reason], pageOperator, normalizedStartIso)) {
+        return { ...timed, state: 'error', message: 'The day-of reminder was missed and its dev alert could not be published; the next run retries the alert.' };
       }
       await skip(client, task, reason, now, skipState());
     }
@@ -1151,13 +1161,19 @@ async function processReminder(
 
   const preflight = phase === 'not-yet' && now.getTime() >= Date.parse(window.opensAt) - PREFLIGHT_MINUTES * 60_000;
   if (blockers.length && (phase === 'open' || preflight || dryRun)) {
-    if (!dryRun && (phase === 'open' || preflight)) await block(client, task, context, section, blockers, now, normalizedStartIso);
+    if (!dryRun) {
+      await block(client, task, context, section, blockers, now, {
+        pageOperator,
+        occurrenceStart: normalizedStartIso,
+        alertEarly: Boolean(templateProblem || (template && heading && !found)),
+      });
+    }
     // A dry run blocked only on the template's approval still shows the exact email, for review.
     const onlyApproval = dryRun && found && blockers.length === 1 && blockers[0] === templateProblem && template;
     if (onlyApproval) {
       const preview = await renderKnowledgeTemplateSection({
         templateId: GUEST_REMINDER_TEMPLATE_ID, sectionHeading: found.heading, subjectVariant: section.subjectVariant, values: resolution.values, recipientName,
-      });
+      }, template);
       if (preview.ok) {
         const threadId = replyThread(section, context.tasks, card, normalizedStartIso);
         return { ...timed, state: 'blocked', blockers, email: {
@@ -1171,9 +1187,9 @@ async function processReminder(
 
   const threadId = replyThread(section, context.tasks, card, normalizedStartIso);
   const cc = [OWNER_WORK_EMAIL];
-  if (phase === 'not-yet') {
-    if (!dryRun) await keepScheduled(client, task, window);
-    if (!dryRun || blockers.length) return { ...timed, state: 'scheduled' };
+  if (phase === 'not-yet' && !preflight && !dryRun) {
+    await keepScheduled(client, task, window);
+    return { ...timed, state: 'scheduled' };
   }
 
   // Render exactly what goes out.
@@ -1183,10 +1199,14 @@ async function processReminder(
     subjectVariant: section.subjectVariant,
     values: resolution.values,
     recipientName,
-  });
+  }, template!);
   if (!rendered.ok) {
     const renderBlockers = [`the template section did not render: ${rendered.message}`];
-    if (!dryRun) await block(client, task, context, section, renderBlockers, now, normalizedStartIso);
+    if (!dryRun) {
+      await block(client, task, context, section, renderBlockers, now, {
+        pageOperator, occurrenceStart: normalizedStartIso, alertEarly: true,
+      });
+    }
     return { ...timed, state: 'blocked', blockers: renderBlockers };
   }
   const email: GuestReminderEmailPreview = {
@@ -1198,6 +1218,10 @@ async function processReminder(
     templateRevision: rendered.template.revision,
   };
   if (dryRun) return { ...timed, state: phase === 'open' ? 'would-send' : 'scheduled', email };
+  if (phase === 'not-yet') {
+    await keepScheduled(client, task, window);
+    return { ...timed, state: 'scheduled' };
+  }
 
   // Claim, then send: a concurrent run loses the version race and sends nothing.
   let claimed: Task;
@@ -1238,11 +1262,7 @@ async function processReminder(
       : {})).catch((error) => console.error(`Could not record the Zoom link on Card ${card.id}: ${(error as Error).message}`));
   }
 
-  const send = (thread?: string) => sendKnowledgeTemplateEmail(client, {
-    templateId: GUEST_REMINDER_TEMPLATE_ID,
-    sectionHeading: found!.heading,
-    subjectVariant: section.subjectVariant,
-    values: resolution.values,
+  const send = (thread?: string) => deliverKnowledgeTemplateEmail(client, {
     recipientEmail: recipients[0],
     recipientName,
     recipients,
@@ -1251,15 +1271,10 @@ async function processReminder(
     exactCc: true,
     ...(thread ? { threadId: thread } : {}),
     messageId: messageIdHeader,
-  });
+  }, rendered);
   let result = await send(threadId);
   // The earlier thread could not be read (a manual link, say): nothing was sent, so start the thread instead.
-  if (result.ok && threadId && result.delivery.state !== 'sent' && result.delivery.reason === 'thread_not_found') result = await send();
-  if (!result.ok) {
-    const failed = [`the template did not render: ${result.message}`];
-    await block(client, claimed, context, section, failed, now, normalizedStartIso);
-    return { ...timed, state: 'blocked', blockers: failed };
-  }
+  if (threadId && result.delivery.state !== 'sent' && result.delivery.reason === 'thread_not_found') result = await send();
   const delivery = result.delivery;
   if (delivery.state === 'sent' && delivery.messageId) {
     await complete(client, claimed, section, { gmailMessageId: delivery.messageId, threadId: delivery.threadId, sentAt: delivery.sentAt || now.toISOString(), to: recipients.join(', ') }, normalizedStartIso);
@@ -1270,7 +1285,7 @@ async function processReminder(
   const current = (await getTaskConsistent(client, task.id)) || claimed;
   const definitelyNotSent = !['gmail_unreachable', 'gmail_message_id_missing'].includes(String(delivery.reason)) && !/^gmail_http_5/.test(String(delivery.reason));
   if (definitelyNotSent) {
-    await block(client, current, context, section, [`email delivery failed (${reason})`], now, normalizedStartIso);
+    await block(client, current, context, section, [`email delivery failed (${reason})`], now, { pageOperator, occurrenceStart: normalizedStartIso });
   }
   return { ...timed, state: 'error', message: `Delivery not confirmed (${reason})` };
 }
@@ -1305,15 +1320,16 @@ export async function runGuestReminders(client: DynamoDBDocumentClient, options:
   const now = options.now || new Date();
   const dryRun = options.dryRun === true;
   const deps = options.deps || {};
+  const pageOperator = deps.pageOperator || publishOperatorAlarm;
   const explicitCard = Boolean(options.cardId);
   const outcomes: GuestReminderOutcome[] = [];
 
   let template: KnowledgeEmailTemplate | null = null;
   let templateProblem: string | null = null;
   try {
-    template = await loadKnowledgeEmailTemplate(GUEST_REMINDER_TEMPLATE_ID);
+    template = await loadKnowledgeEmailTemplate(GUEST_REMINDER_TEMPLATE_ID, { refresh: true });
     if (template.status !== 'active') {
-      templateProblem = `the reminder template ${GUEST_REMINDER_TEMPLATE_ID} is "${template.status}", not "active": Alexey approves its wording by setting it active`;
+      templateProblem = `the reminder template ${GUEST_REMINDER_TEMPLATE_ID} is "${template.status}", not "active". Review its wording and publish an active version before the reminder window closes.`;
     }
   } catch (error) {
     templateProblem = `the reminder template ${GUEST_REMINDER_TEMPLATE_ID} could not be loaded (${(error as Error).message})`;
@@ -1347,7 +1363,7 @@ export async function runGuestReminders(client: DynamoDBDocumentClient, options:
 
     let prepared: Awaited<ReturnType<typeof prepareCardReminderTasks>>;
     try {
-      prepared = await prepareCardReminderTasks(client, context, { now, dryRun, explicitCard });
+      prepared = await prepareCardReminderTasks(client, context, { now, dryRun, explicitCard, pageOperator });
     } catch (error) {
       console.error(`Guest reminder occurrence preparation for Card ${cardId} failed: ${(error as Error).message}`);
       for (const task of openReminders) {
@@ -1365,7 +1381,7 @@ export async function runGuestReminders(client: DynamoDBDocumentClient, options:
         const contextNow = dryRun
           ? { ...context, tasks: prepared.tasks }
           : { ...context, tasks: await listTasksByCardConsistent(client, card.id) };
-        outcomes.push(await processReminder(client, fresh, section, contextNow, template, templateProblem, { now, dryRun }));
+        outcomes.push(await processReminder(client, fresh, section, contextNow, template, templateProblem, { now, dryRun, pageOperator }));
       } catch (error) {
         if (error instanceof TaskVersionConflictError || error instanceof CardLifecycleConflictError) {
           outcomes.push({ taskId: task.id, cardId, cardTitle: card.title || '', section: section.key, state: 'busy', message: 'Another run is handling this Task.' });

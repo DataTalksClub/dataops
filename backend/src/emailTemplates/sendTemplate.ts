@@ -54,14 +54,19 @@ export function templateValuesWithNames(values: Record<string, string>, recipien
   return { ...values, SENDER_NAME: 'Orin', ...(recipientName ? { RECIPIENT_NAME: recipientName } : {}) };
 }
 
-/** Load and render one section; template problems come back as codes, never thrown. */
-export async function renderKnowledgeTemplateSection(input: Pick<KnowledgeTemplateSendInput, 'templateId' | 'sectionHeading' | 'subjectVariant' | 'values' | 'recipientName'>): Promise<
-  | { ok: true; template: KnowledgeEmailTemplate; draft: RenderedKnowledgeEmail }
+type RenderedTemplateSection = { template: KnowledgeEmailTemplate; draft: RenderedKnowledgeEmail };
+
+/** Render from the caller's checked template, or load it when none is supplied. */
+export async function renderKnowledgeTemplateSection(
+  input: Pick<KnowledgeTemplateSendInput, 'templateId' | 'sectionHeading' | 'subjectVariant' | 'values' | 'recipientName'>,
+  loadedTemplate?: KnowledgeEmailTemplate,
+): Promise<
+  | ({ ok: true } & RenderedTemplateSection)
   | { ok: false; code: 'email_template_not_found' | 'email_template_unavailable' | 'email_template_render_failed'; message: string }
 > {
   let template: KnowledgeEmailTemplate;
   try {
-    template = await loadKnowledgeEmailTemplate(input.templateId);
+    template = loadedTemplate ?? await loadKnowledgeEmailTemplate(input.templateId);
   } catch (error) {
     if (error instanceof KnowledgeEmailTemplateError) return { ok: false, code: 'email_template_not_found', message: error.message };
     return { ok: false, code: 'email_template_unavailable', message: 'The private knowledge template is unavailable' };
@@ -134,6 +139,15 @@ export async function sendKnowledgeTemplateEmail(
 ): Promise<KnowledgeTemplateSendResult> {
   const rendered = await renderKnowledgeTemplateSection(input);
   if (!rendered.ok) return rendered;
+  return deliverKnowledgeTemplateEmail(client, input, rendered);
+}
+
+/** Deliver the exact draft the caller already checked and record it on the Task. */
+export async function deliverKnowledgeTemplateEmail(
+  client: DynamoDBDocumentClient,
+  input: Omit<KnowledgeTemplateSendInput, 'templateId' | 'sectionHeading' | 'subjectVariant' | 'values'>,
+  rendered: RenderedTemplateSection,
+): Promise<Extract<KnowledgeTemplateSendResult, { ok: true }>> {
   const { template, draft } = rendered;
   const emailDelivery = await deliverRenderedEmail(client, {
     draft,

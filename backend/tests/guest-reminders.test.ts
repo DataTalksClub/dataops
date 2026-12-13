@@ -120,6 +120,8 @@ describe('guest reminder automation', () => {
   let client: DynamoDBDocumentClient;
   let templateStatus = 'active';
   let sent: Sent[] = [];
+  let devAlerts: Parameters<NonNullable<GuestReminderDeps['pageOperator']>>[0][] = [];
+  let alertAvailable = true;
   let lookups: string[] = [];
   let gmailLookupAnswer: 'found' | 'not_found' = 'not_found';
   let invite: Record<string, unknown> | null = null;
@@ -167,6 +169,10 @@ describe('guest reminder automation', () => {
     });
     deps = {
       siteEvent: async () => siteEvent,
+      pageOperator: async (alert) => {
+        devAlerts.push(alert);
+        return { published: alertAvailable };
+      },
       calendar: {
         connectionId: 'google-calendar-orin',
         credential: 'dp_test',
@@ -192,6 +198,8 @@ describe('guest reminder automation', () => {
   beforeEach(() => {
     templateStatus = 'active';
     sent = [];
+    devAlerts = [];
+    alertAvailable = true;
     lookups = [];
     gmailLookupAnswer = 'not_found';
     invite = {
@@ -300,23 +308,57 @@ describe('guest reminder automation', () => {
     assert.match(blocked.outcomes[0].blockers!.join('\n'), /<SPEAKER_ZOOM_URL>: the guest calendar invite has no Zoom link/);
     assert.match(blocked.outcomes[0].fields!['speaker Zoom link'], /^missing: the guest calendar invite has no Zoom link/);
     assert.equal(blocked.outcomes[0].fields!['guest name'], 'ok');
-    assert.equal(sent.length, 1, 'only the internal alert goes out');
-    assert.match(decoded(0), /^To: orin@datatalks\.club\r$/m);
-    assert.match(decoded(0), /^Subject: Guest reminder blocked: Live Q&A with Jane\r$/m);
+    assert.equal(sent.length, 0, 'no email is sent from Orin’s mailbox');
+    assert.equal(devAlerts.length, 1);
+    assert.equal(devAlerts[0].alarmName, 'dataops-v1-guest-reminder-blocked');
+    assert.match(devAlerts[0].reason, /Day-of guest reminder for "Live Q&A with Jane"/);
+    assert.match(devAlerts[0].reason, /guest calendar invite has no Zoom link/);
     const open = (await getTaskConsistent(client, day.id))!;
     assert.equal(open.status, 'todo');
     assert.match(open.comment || '', /^BLOCKED, not sent: /);
     assert.equal(open.notBeforeAt, undefined, 'a blocked reminder surfaces in the queue');
 
     await run('2026-12-16T13:20:00Z', { cardId: card.id });
-    assert.equal(sent.length, 1, 'the same blocker is not alerted twice');
+    assert.equal(devAlerts.length, 1, 'the same blocker is not alerted twice');
     assert.equal((await getTaskConsistent(client, day.id))!.notesLog?.filter((n) => /^BLOCKED/.test(n.text)).length, 1);
 
     invite = { ...invite!, location: ZOOM };
     const fixed = await run('2026-12-16T13:35:00Z', { cardId: card.id });
     assert.equal(fixed.outcomes[0].state, 'sent');
-    assert.equal(sent[1].body.threadId, '1a23590739b17b83', 'a manual week-before send still gives the thread');
+    assert.equal(sent[0].body.threadId, '1a23590739b17b83', 'a manual week-before send still gives the thread');
     assert.equal((await getTaskConsistent(client, day.id))?.status, 'done');
+  });
+
+  it('pages dev before the send window when the template becomes proposed, then sends when it is active again', async () => {
+    const { card, week, day } = await eventCard();
+    await updateTask(client, week.id, { expectedVersion: week.version, patch: { status: 'done' } });
+    const scheduled = await run('2026-12-13T12:00:00Z', { cardId: card.id });
+    assert.equal(scheduled.outcomes[0].state, 'scheduled');
+    assert.ok((await getTaskConsistent(client, day.id))?.notBeforeAt);
+
+    templateStatus = 'proposed';
+    const preview = await run('2026-12-14T13:05:00Z', { cardId: card.id, dryRun: true });
+    assert.equal(preview.outcomes[0].state, 'blocked');
+    assert.equal(devAlerts.length, 0, 'dry runs do not page');
+
+    const preflight = await run('2026-12-14T13:05:00Z', { cardId: card.id });
+    assert.equal(preflight.outcomes[0].state, 'blocked');
+    assert.equal(preflight.outcomes[0].opensAt, '2026-12-16T13:00:00.000Z');
+    assert.equal(devAlerts.length, 1, 'page almost two days ahead of send time');
+    assert.match(devAlerts[0].reason, /is "proposed", not "active"/);
+    assert.ok(devAlerts[0].reason.includes(card.id));
+    assert.ok(devAlerts[0].reason.includes(day.id));
+    assert.equal((await getTaskConsistent(client, day.id))?.status, 'todo');
+    assert.equal(sent.length, 0);
+
+    await run('2026-12-14T13:20:00Z', { cardId: card.id });
+    assert.equal(devAlerts.length, 1);
+    templateStatus = 'active';
+    const recovered = await run('2026-12-16T13:05:00Z', { cardId: card.id });
+    assert.equal(recovered.outcomes[0].state, 'sent');
+    assert.equal((await getTaskConsistent(client, day.id))?.status, 'done');
+    assert.equal(sent.length, 1);
+    assert.match(decoded(0), /^To: guest@example\.test\r$/m);
   });
 
   it('refuses to send while the speaker room is the public DTC join URL', async () => {
@@ -357,8 +399,16 @@ describe('guest reminder automation', () => {
     assert.equal(sent.length, 0, 'found in Gmail, so not resent');
     assert.match(lookups[0], /rfc822msgid:<guest-reminder\.week-before\./);
 
-    const missed = await run('2026-12-16T16:30:00Z', { cardId: card.id });
+    alertAvailable = false;
+    const failedAlert = await run('2026-12-16T16:30:00Z', { cardId: card.id });
+    assert.equal(failedAlert.outcomes[0].state, 'error');
+    assert.equal((await getTaskConsistent(client, day.id))?.status, 'todo');
+    alertAvailable = true;
+    const missed = await run('2026-12-16T16:45:00Z', { cardId: card.id });
     assert.equal(missed.outcomes[0].state, 'missed');
+    assert.equal(devAlerts.length, 2, 'the missed reminder alert is retried');
+    assert.match(devAlerts[1].reason, /Missed:/);
+    assert.equal(sent.length, 0);
     assert.equal((await getTaskConsistent(client, day.id))?.status, 'skipped');
   });
 
@@ -731,7 +781,7 @@ describe('guest reminder automation', () => {
     assert.equal(sent.length, 0);
   });
 
-  const PROPOSED_BLOCKER = /^the reminder template .* is "proposed", not "active": Alexey approves its wording by setting it active$/;
+  const PROPOSED_BLOCKER = /^the reminder template .* is "proposed", not "active"/;
   const contact = (name: string, ...emails: string[]) => createCrmRecord(client, 'contact', { name, emails, active: true });
   const withInvitees = (...emails: string[]) => {
     invite = { ...invite!, attendees: [...emails.map((email) => ({ email, responseStatus: 'accepted' })), { email: 'alexey@datatalks.club' }] };

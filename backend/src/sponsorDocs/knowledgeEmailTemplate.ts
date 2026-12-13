@@ -49,12 +49,11 @@ export function setKnowledgeEmailTemplateLoaderForTests(loader: TemplateLoader |
   cachedRegistry = null;
 }
 
-async function defaultTemplateLoader(templateId: string): Promise<KnowledgeEmailTemplate> {
-  knowledgeStore ||= createKnowledgeStore(knowledgeStoreConfigFromEnv());
-  await knowledgeStore.sync();
-  const revision = knowledgeStore.revision;
+async function defaultTemplateLoader(templateId: string, store: KnowledgeStore): Promise<KnowledgeEmailTemplate> {
+  await store.sync();
+  const revision = store.revision;
   if (!cachedRegistry || cachedRegistry.revision !== revision) {
-    const registry = buildRegistry(knowledgeStore.contentRoot);
+    const registry = buildRegistry(store.contentRoot);
     cachedRegistry = {
       revision,
       byId: new Map(registry.documents.map((document) => [document.id, {
@@ -68,7 +67,7 @@ async function defaultTemplateLoader(templateId: string): Promise<KnowledgeEmail
   if (!document || document.doc_type !== 'template') {
     throw new KnowledgeEmailTemplateError(`Knowledge template not found: ${templateId}`);
   }
-  const markdown = await knowledgeStore.readFile(document.path);
+  const markdown = await store.readFile(document.path);
   const [rawFrontmatter] = splitFrontmatter(markdown);
   const metadata = rawFrontmatter ? parseFrontmatter(rawFrontmatter) : {};
   if (metadata.id !== templateId || metadata.doc_type !== 'template') {
@@ -77,8 +76,12 @@ async function defaultTemplateLoader(templateId: string): Promise<KnowledgeEmail
   return { id: templateId, revision, markdown, status: String(metadata.status || 'proposed') };
 }
 
-export async function loadKnowledgeEmailTemplate(templateId: string): Promise<KnowledgeEmailTemplate> {
-  return (testLoader || defaultTemplateLoader)(templateId);
+export async function loadKnowledgeEmailTemplate(templateId: string, options: { refresh?: boolean } = {}): Promise<KnowledgeEmailTemplate> {
+  if (testLoader) return testLoader(templateId);
+  const store = options.refresh
+    ? createKnowledgeStore(knowledgeStoreConfigFromEnv())
+    : (knowledgeStore ||= createKnowledgeStore(knowledgeStoreConfigFromEnv()));
+  return defaultTemplateLoader(templateId, store);
 }
 
 function normalizeHeading(value: string): string {

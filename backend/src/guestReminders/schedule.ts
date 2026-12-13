@@ -62,7 +62,7 @@ export const GUEST_REMINDER_SECTIONS: readonly GuestReminderSection[] = Object.f
 
 export const GUEST_REMINDER_TASK_REFS: ReadonlySet<string> = new Set(GUEST_REMINDER_SECTIONS.map((section) => section.taskRef));
 
-/** Blockers on an event closer than this also email Orin and Alexey, not only the Task queue. */
+/** Non-template blockers on an event closer than this also page the dev alert channel. */
 export const GUEST_REMINDER_ALERT_MINUTES = 2 * DAY;
 
 /** A reminder Task stays out of the queue until this long after it was due, so nobody sends it by hand first. */
