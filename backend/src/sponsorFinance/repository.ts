@@ -570,46 +570,101 @@ function validateIssue(input: { invoiceNumber?: unknown; issuedOn: unknown; dueO
 
 /**
  * Record that an invoice exists: its number (when known; sponsor AP portals
- * sometimes assign none we see) and issue, sent and due dates.
- * Re-issuing (a corrected invoice) replaces the details. The PDF is linked
- * separately once it reaches bookkeeping.
+ * sometimes assign none we see), issue, sent and due dates, and optionally link
+ * its verified original PDF in the same transaction.
+ * Re-issuing (a corrected invoice) replaces the details.
  */
 export async function issueInvoice(
   client: DynamoDBDocumentClient,
   input: {
     actorId: string; dealId: string; dealVersion: number; expectedVersion: number; idempotencyKey: string;
     invoiceNumber?: string; issuedOn: string; dueOn: string; sentOn?: string;
+    sourceId?: string; identityToken?: string;
   },
 ) {
   validateIssue(input);
+  const hasDoc = input.sourceId !== undefined || input.identityToken !== undefined;
+  if (hasDoc && (!OPAQUE.test(String(input.sourceId)) || typeof input.identityToken !== 'string' || !input.identityToken)) {
+    throw Object.assign(new Error('Invalid invoice document'), { statusCode: 400 });
+  }
   const request = {
     dealVersion: input.dealVersion, expectedVersion: input.expectedVersion,
     invoiceNumber: input.invoiceNumber, issuedOn: input.issuedOn, dueOn: input.dueOn, sentOn: input.sentOn,
+    ...(hasDoc ? { sourceId: input.sourceId, identityToken: input.identityToken } : {}),
   };
   const replay = await replayMutation(client, {
     actorId: input.actorId, operation: 'issue-invoice', dealId: input.dealId, idempotencyKey: input.idempotencyKey, request,
   });
   if (replay) return replay;
-  const state = await getFinanceState(client, input.dealId);
-  if (!state || state.version !== input.expectedVersion || state.invoiceRequirement !== 'required' || state.voidedAt) throw safeConflict();
+  const [state, source] = await Promise.all([
+    getFinanceState(client, input.dealId),
+    hasDoc ? sourceItem(client, 'document', input.sourceId!) : Promise.resolve(undefined),
+  ]);
+  if (
+    !state || state.version !== input.expectedVersion || state.invoiceRequirement !== 'required' || state.voidedAt
+    || (hasDoc && (state.invoiceLinkId || !source || invoiceIdentity(source) !== input.identityToken))
+  ) throw safeConflict();
   await blockOnCustomerVat(client, input.dealId);
   const now = nowIso();
+  const nextVersion = state.version + 1;
+  const link: FinanceLink | undefined = hasDoc
+    ? {
+      id: linkKey(input.dealId, 'document', input.sourceId!),
+      recordType: 'sponsor-finance-link',
+      dealId: input.dealId,
+      kind: 'document',
+      sourceId: input.sourceId!,
+      identityToken: input.identityToken!,
+      actorId: input.actorId,
+      financeVersion: nextVersion,
+      createdAt: now,
+    }
+    : undefined;
   return executeMutation(client, {
     actorId: input.actorId, operation: 'issue-invoice', dealId: input.dealId, idempotencyKey: input.idempotencyKey, request,
-    financeVersion: state.version + 1, recordId: state.id, eventCode: state.issuedOn ? 'invoice-reissued' : 'invoice-issued',
+    financeVersion: nextVersion, recordId: state.id,
+    ...(link ? { linkId: link.id, sourceId: link.sourceId } : {}),
+    eventCode: state.issuedOn ? 'invoice-reissued' : 'invoice-issued',
     transactItems: [
       adminCheck(input.actorId), dealCheck(input.dealId, input.dealVersion),
+      ...(source && link ? [
+        {
+          ConditionCheck: {
+            TableName: TABLE_BOOKKEEPING, Key: singleton(sourceKey('document', input.sourceId!)),
+            ...identityCondition('document', source),
+          },
+        },
+        {
+          Put: {
+            TableName: TABLE_BOOKKEEPING,
+            Item: {
+              ...singleton(claimKey('document', input.sourceId!)), recordType: 'sponsor-finance-claim',
+              kind: 'document', sourceId: input.sourceId!, dealId: input.dealId, linkId: link.id,
+              identityToken: input.identityToken!, actorId: input.actorId, createdAt: now,
+            },
+            ConditionExpression: 'attribute_not_exists(PK)',
+          },
+        },
+        {
+          Put: {
+            TableName: TABLE_SPONSOR_CRM,
+            Item: { ...singleton(link.id), ...link },
+            ConditionExpression: 'attribute_not_exists(PK)',
+          },
+        },
+      ] : []),
       {
         Update: {
           TableName: TABLE_SPONSOR_CRM, Key: singleton(financeKey(input.dealId)),
-          UpdateExpression: `SET ${input.invoiceNumber ? 'invoiceNumber = :number, ' : ''}issuedOn = :issued, dueOn = :due, ${input.sentOn ? 'sentOn = :sent, ' : ''}updatedAt = :now, actorId = :actor, #version = #version + :one${[
+          UpdateExpression: `SET ${input.invoiceNumber ? 'invoiceNumber = :number, ' : ''}issuedOn = :issued, dueOn = :due, ${input.sentOn ? 'sentOn = :sent, ' : ''}${link ? 'invoiceLinkId = :link, ' : ''}updatedAt = :now, actorId = :actor, #version = #version + :one${[
             ...(input.invoiceNumber ? [] : ['invoiceNumber']), ...(input.sentOn ? [] : ['sentOn']),
           ].map((name, index) => `${index ? ',' : ' REMOVE'} ${name}`).join('')}`,
-          ConditionExpression: '#version = :version AND invoiceRequirement = :required AND attribute_not_exists(voidedAt)',
+          ConditionExpression: `#version = :version AND invoiceRequirement = :required AND attribute_not_exists(voidedAt)${link ? ' AND attribute_not_exists(invoiceLinkId)' : ''}`,
           ExpressionAttributeNames: { '#version': 'version' },
           ExpressionAttributeValues: {
             ...(input.invoiceNumber ? { ':number': input.invoiceNumber } : {}), ':issued': input.issuedOn, ':due': input.dueOn,
             ...(input.sentOn ? { ':sent': input.sentOn } : {}),
+            ...(link ? { ':link': link.id } : {}),
             ':now': now, ':actor': input.actorId, ':one': 1, ':version': state.version, ':required': 'required',
           },
         },

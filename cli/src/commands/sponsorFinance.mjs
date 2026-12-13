@@ -22,6 +22,32 @@ function deriveIdempotencyKey(baseKey, suffix) {
   return createHash("sha256").update(`${baseKey}:${suffix}`).digest("hex");
 }
 
+function deterministicRecordInvoiceKey({ dealId, values, amountDue, sha256 }) {
+  const payload = JSON.stringify({
+    op: "record-invoice",
+    dealId,
+    invoiceNumber: values.invoiceNumber ?? "",
+    issuedOn: values.issuedOn ?? "",
+    dueOn: values.dueOn ?? "",
+    sentOn: values.sentOn ?? "",
+    amountDue: amountDue ?? "",
+    sha256: sha256 ?? "",
+  });
+  return `rec-inv-${createHash("sha256").update(payload).digest("hex").slice(0, 48)}`;
+}
+
+function sameOptional(left, right) {
+  return (left || "") === (right || "");
+}
+
+function invoiceMetadataMatches(finance, values) {
+  if (!finance) return false;
+  return sameOptional(finance.invoiceNumber, values.invoiceNumber)
+    && sameOptional(finance.issuedOn, values.issuedOn)
+    && sameOptional(finance.dueOn, values.dueOn)
+    && sameOptional(finance.sentOn, values.sentOn);
+}
+
 function sameMoney(left, right) {
   if (left === undefined || right === undefined) return false;
   const scale = (raw) => {
@@ -153,7 +179,7 @@ export async function recordInvoice(args, io) {
   if (values.dueOn < values.issuedOn || (values.sentOn && values.sentOn < values.issuedOn)) throw new UsageError("Invoice due/sent dates must not precede its issue date");
   // Empty strings explicitly clear optional metadata; omission preserves it.
   for (const key of ["invoiceNumber", "sentOn"]) if (values[key] === null) values[key] = "";
-  const idempotencyKey = args.idempotencyKey || randomUUID();
+  const idempotencyKey = args.idempotencyKey || deterministicRecordInvoiceKey({ dealId: ctx.id, values, amountDue, sha256 });
   if (typeof idempotencyKey !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKey)) {
     throw new UsageError("--idempotency-key must contain 16-128 letters, digits, underscores or hyphens");
   }
@@ -166,61 +192,70 @@ export async function recordInvoice(args, io) {
     ...(sha256 ? { document: { sha256, byteSize: bytes.length } } : {}),
   };
   if (args.apply) {
-    let currentExpectedVersion = ctx.versions.expectedVersion;
-    if (classificationValues) {
-      const classified = await ctx.api.put(`/api/sponsor-crm/deals/${enc(ctx.id)}/finance`, {
-        ...classificationValues,
-        dealVersion: ctx.versions.dealVersion,
-        expectedVersion: currentExpectedVersion,
-      }, {
-        headers: { "Idempotency-Key": deriveIdempotencyKey(idempotencyKey, "classify") },
-      });
-      currentExpectedVersion = classified.result?.financeVersion ?? classified.projection?.finance?.version ?? (currentExpectedVersion + 1);
-    }
-    const issueBody = { ...values, dealVersion: ctx.versions.dealVersion, expectedVersion: currentExpectedVersion };
-    const issued = await ctx.api.post(`/api/sponsor-crm/deals/${enc(ctx.id)}/finance/issue`, issueBody, {
-      headers: { "Idempotency-Key": idempotencyKey },
-    });
-    result.request = issueBody;
-    Object.assign(result, issued);
+    const pinnedVersions = args.expectedVersion !== undefined || args.dealVersion !== undefined;
+    let existingDocId;
+    let uploadedDocId;
+    let candidate;
     if (bytes) {
-      const nextVersion = issued.result?.financeVersion ?? issued.projection?.finance?.version ?? (currentExpectedVersion + 1);
-      if (issued.projection?.invoice) {
+      if (ctx.projection.invoice) {
         const prepared = await ctx.api.post("/api/bookkeeping/documents/prepare", {
           sha256, byteSize: bytes.length, documentType: "invoice", idempotencyKey: `sponsor-invoice-${sha256}`, sourceRef: `sponsor-deal:${ctx.id}`,
         });
-        if (prepared.document?.id === issued.projection.invoice.id) {
-          result.documentId = prepared.document.id;
-          result.invoiceState = issued.projection.invoiceState;
-        } else {
+        if (prepared.document?.id !== ctx.projection.invoice.id) {
           throw new UsageError("An invoice original is already attached; replace it with sponsors correct-invoice.");
         }
+        existingDocId = prepared.document.id;
+      } else if (ctx.projection.finance) {
+        ({ candidate } = await uploadInvoiceDocument(ctx.api, ctx.id, bytes, sha256));
       } else {
-        const { candidate } = await uploadInvoiceDocument(ctx.api, ctx.id, bytes, sha256);
-        const linked = await ctx.api.post(`/api/sponsor-crm/deals/${enc(ctx.id)}/finance/invoice`, {
-          dealVersion: ctx.versions.dealVersion,
-          expectedVersion: nextVersion,
-          sourceId: candidate.id,
-          identityToken: candidate.identityToken,
-        }, {
-          headers: { "Idempotency-Key": deriveIdempotencyKey(idempotencyKey, "pdf") },
-        });
-        Object.assign(result, linked);
-        result.documentId = candidate.id;
-        result.invoiceState = linked.projection?.invoiceState;
+        uploadedDocId = await prepareAndUploadInvoicePdf(ctx.api, ctx.id, bytes, sha256);
       }
+    }
+    const alreadyRecorded = !pinnedVersions
+      && !classificationValues
+      && invoiceMetadataMatches(ctx.projection.finance, values)
+      && (!bytes || existingDocId !== undefined);
+    if (alreadyRecorded) {
+      result.replayed = true;
+      result.projection = ctx.projection;
+      if (existingDocId || ctx.projection.invoice?.id) result.documentId = existingDocId || ctx.projection.invoice.id;
+      if (ctx.projection.invoiceState !== undefined) result.invoiceState = ctx.projection.invoiceState;
+    } else {
+      let currentExpectedVersion = ctx.versions.expectedVersion;
+      if (classificationValues) {
+        const classified = await ctx.api.put(`/api/sponsor-crm/deals/${enc(ctx.id)}/finance`, {
+          ...classificationValues,
+          dealVersion: ctx.versions.dealVersion,
+          expectedVersion: currentExpectedVersion,
+        }, {
+          headers: { "Idempotency-Key": deriveIdempotencyKey(idempotencyKey, "classify") },
+        });
+        currentExpectedVersion = classified.result?.financeVersion ?? classified.projection?.finance?.version ?? (currentExpectedVersion + 1);
+      }
+      if (uploadedDocId) {
+        ({ candidate } = await resolveInvoiceCandidate(ctx.api, ctx.id, uploadedDocId, sha256));
+      }
+      const issueBody = {
+        ...values,
+        ...(candidate ? { sourceId: candidate.id, identityToken: candidate.identityToken } : {}),
+        dealVersion: ctx.versions.dealVersion,
+        expectedVersion: currentExpectedVersion,
+      };
+      const issued = await ctx.api.post(`/api/sponsor-crm/deals/${enc(ctx.id)}/finance/issue`, issueBody, {
+        headers: { "Idempotency-Key": idempotencyKey },
+      });
+      result.request = issueBody;
+      Object.assign(result, issued);
+      if (candidate) result.documentId = candidate.id;
+      else if (existingDocId) result.documentId = existingDocId;
+      if (issued.projection?.invoiceState !== undefined) result.invoiceState = issued.projection.invoiceState;
     }
   }
   if (!args.json) io.print(JSON.stringify(result, null, 2));
   return result;
 }
 
-/**
- * Upload an invoice PDF through verified private storage and resolve it as the
- * deal's finance invoice candidate. Shared by attach-invoice (the original)
- * and correct-invoice (the corrected document that supersedes it).
- */
-export async function uploadInvoiceDocument(api, dealId, bytes, sha256) {
+async function prepareAndUploadInvoicePdf(api, dealId, bytes, sha256) {
   let prepared = await api.post("/api/bookkeeping/documents/prepare", {
     sha256, byteSize: bytes.length, documentType: "invoice", idempotencyKey: `sponsor-invoice-${sha256}`, sourceRef: `sponsor-deal:${dealId}`,
   });
@@ -233,14 +268,28 @@ export async function uploadInvoiceDocument(api, dealId, bytes, sha256) {
     }
     prepared = await api.post(`/api/bookkeeping/documents/${enc(prepared.document.id)}/complete`, { idempotencyKey: `sponsor-invoice-${sha256}` });
   }
+  return prepared.document.id;
+}
+
+async function resolveInvoiceCandidate(api, dealId, documentId, sha256) {
   let cursor, candidate;
   do {
     const page = await api.get(`/api/sponsor-crm/deals/${enc(dealId)}/finance/candidates/invoices`, { query: { limit: 50, cursor } });
-    candidate = (page.items || []).find((item) => item.id === prepared.document.id);
+    candidate = (page.items || []).find((item) => item.id === documentId);
     cursor = page.nextCursor;
   } while (!candidate && cursor);
   if (!candidate) throw new UsageError("Uploaded invoice is not an available candidate; check whether another deal already claims it.");
   return { candidate, sha256 };
+}
+
+/**
+ * Upload an invoice PDF through verified private storage and resolve it as the
+ * deal's finance invoice candidate. Shared by record-invoice, attach-invoice
+ * (the original), and correct-invoice (the corrected document that supersedes it).
+ */
+export async function uploadInvoiceDocument(api, dealId, bytes, sha256) {
+  const documentId = await prepareAndUploadInvoicePdf(api, dealId, bytes, sha256);
+  return resolveInvoiceCandidate(api, dealId, documentId, sha256);
 }
 
 /**

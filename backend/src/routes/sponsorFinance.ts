@@ -255,6 +255,8 @@ export async function handleSponsorFinanceRoutes(
         issuedOn: String(body.issuedOn || ''),
         dueOn: String(body.dueOn || ''),
         ...(body.sentOn !== undefined ? { sentOn: String(body.sentOn) } : {}),
+        ...(body.sourceId !== undefined && body.sourceId !== '' ? { sourceId: String(body.sourceId) } : {}),
+        ...(body.identityToken !== undefined && body.identityToken !== '' ? { identityToken: String(body.identityToken) } : {}),
       });
       return json(200, { result, projection: await project() });
     }

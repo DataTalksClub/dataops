@@ -2029,4 +2029,59 @@ describe('sponsor finance production DynamoDB transactions', () => {
     assert.equal((await getFinanceState(client, dealId))!.amountDue, '425');
   });
 
+  it('issues invoice metadata and links the verified PDF atomically in one idempotent transaction', async () => {
+    const dealId = 'booking-atomic-issue-pdf';
+    await put(client, TABLE_SPONSOR_CRM, {
+      ...key('DEAL', dealId), id: dealId, version: 1, status: 'agreed', active: true,
+      organizationId: 'organization-atomic-issue-pdf',
+    });
+    const classified = await classifyFinance(client, {
+      actorId: adminId, dealId, dealVersion: 1,
+      idempotencyKey: idem('atomic-issue-classify'),
+      body: { invoiceRequirement: 'required', amountDue: '500', currency: 'EUR', taxMode: 'included' },
+    });
+    const doc = {
+      ...key('DOCUMENT', 'invoice-atomic-issue'), id: 'invoice-atomic-issue',
+      documentType: 'invoice', status: 'active', sha256: 'c'.repeat(64),
+      objectVersionId: 'version-atomic-issue', verifiedByteSize: 900, byteSize: 900, s3Key: 'documents/invoice-atomic-issue',
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    await put(client, TABLE_BOOKKEEPING, doc);
+
+    // Bad identity token fails with 409 and leaves invoice unissued (no partial write).
+    await assert.rejects(() => issueInvoice(client, {
+      actorId: adminId, dealId, dealVersion: 1, expectedVersion: classified.financeVersion,
+      idempotencyKey: idem('atomic-issue-bad-tok'),
+      invoiceNumber: '202612/99', issuedOn: '2026-12-13', dueOn: '2027-01-12',
+      sourceId: doc.id, identityToken: 'wrong-token',
+    }), (error: Error & { statusCode?: number }) => error.statusCode === 409);
+    const afterReject = await getFinanceState(client, dealId);
+    assert.equal(afterReject!.issuedOn, undefined);
+    assert.equal(afterReject!.invoiceLinkId, undefined);
+
+    // Valid sourceId + identityToken commits metadata and PDF link together in one version bump.
+    const issueInput = {
+      actorId: adminId, dealId, dealVersion: 1, expectedVersion: classified.financeVersion,
+      idempotencyKey: idem('atomic-issue-ok'),
+      invoiceNumber: '202612/99', issuedOn: '2026-12-13', dueOn: '2027-01-12',
+      sourceId: doc.id, identityToken: invoiceIdentity(doc),
+    };
+    const issued = await issueInvoice(client, issueInput);
+    assert.equal(issued.outcome, 'applied');
+    assert.equal(issued.financeVersion, classified.financeVersion + 1);
+    assert.equal(issued.sourceId, doc.id);
+
+    const projected = await projectFinance(client, dealId, 'admin');
+    assert.equal(projected.finance!.invoiceNumber, '202612/99');
+    assert.equal(projected.finance!.issuedOn, '2026-12-13');
+    assert.equal(projected.finance!.dueOn, '2027-01-12');
+    assert.equal(projected.invoice!.id, doc.id);
+    assert.equal(projected.invoiceState, 'issued');
+
+    // Exact idempotent replay returns the original receipt without bumping version.
+    const replayed = await issueInvoice(client, issueInput);
+    assert.equal(replayed.outcome, 'replayed');
+    assert.equal(replayed.financeVersion, issued.financeVersion);
+  });
+
 });
