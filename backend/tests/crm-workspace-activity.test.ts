@@ -409,7 +409,8 @@ describe('crm workspace activity', () => {
 
     const dealBody = data(await invoke('GET', `/api/sponsor-crm/activity/deal/${deal.id}`));
     assert.ok(dealBody.sources.history >= 2, 'deal create + status change history');
-    assert.ok(dealBody.relatedWork.length === 0);
+    assert.equal(dealBody.relatedWork.length, 5);
+    assert.ok(dealBody.relatedWork.every((task: any) => task.scope === 'direct'));
 
     await invoke('DELETE', `/api/sponsor-crm/organizations/${org.id}`);
     const archived = await invoke('GET', `/api/sponsor-crm/activity/organization/${org.id}`);
