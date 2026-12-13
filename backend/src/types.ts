@@ -254,9 +254,11 @@ export interface TaskSubject {
   id: string;
 }
 
+export type GuestReminderSectionKey = 'week-before' | 'day-before' | 'day-of';
+
 /** Claim, delivery and blocker record of one automated guest reminder. */
 export interface GuestReminderState {
-  section: 'week-before' | 'day-of';
+  section: GuestReminderSectionKey;
   /** Confirmed event start ISO instant this reminder state belongs to. */
   occurrenceStart?: string;
   /**

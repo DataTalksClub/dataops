@@ -105,7 +105,7 @@ const MARKDOWN = [
   `${fence}text`,
   'Hi <RECIPIENT_NAME>,',
   '',
-  'See you on <EVENT_DATE> at <EVENT_TIME_BERLIN>. Your Zoom link: <SPEAKER_ZOOM_URL>',
+  'See you <TIMING>, on <EVENT_DATE> at <EVENT_TIME_BERLIN>. Your Zoom link: <SPEAKER_ZOOM_URL>',
   '',
   'Please join at <JOIN_TIME_BERLIN>. Questions: <QNA_URL>',
   '',
@@ -123,7 +123,7 @@ describe('guest reminder automation', () => {
   let devAlerts: Parameters<NonNullable<GuestReminderDeps['pageOperator']>>[0][] = [];
   let alertAvailable = true;
   let lookups: string[] = [];
-  let gmailLookupAnswer: 'found' | 'not_found' = 'not_found';
+  let gmailLookupAnswer: 'found' | 'not_found' | 'unknown' = 'not_found';
   let invite: Record<string, unknown> | null = null;
   let siteEvent: SiteEvent | null = null;
   let deps: GuestReminderDeps;
@@ -162,6 +162,7 @@ describe('guest reminder automation', () => {
         }
         if (url.includes('/messages?q=')) {
           lookups.push(decodeURIComponent(url));
+          if (gmailLookupAnswer === 'unknown') return new Response('{}', { status: 503 });
           return new Response(JSON.stringify({ messages: gmailLookupAnswer === 'found' ? [{ id: 'gmail-earlier', threadId: 'thread-earlier' }] : [] }), { status: 200 });
         }
         throw new Error(`Unexpected email fetch ${url}`);
@@ -251,7 +252,7 @@ describe('guest reminder automation', () => {
   it('does nothing before the window, keeps the Task out of the queue, and a dry run shows the exact email', async () => {
     const { card, week } = await eventCard();
     const early = await run('2026-12-01T09:00:00Z', { cardId: card.id });
-    assert.deepEqual(early.outcomes.map((o) => o.state), ['scheduled', 'scheduled']);
+    assert.deepEqual(early.outcomes.map((o) => o.state), ['scheduled', 'scheduled', 'scheduled']);
     assert.equal((await getTaskConsistent(client, week.id))?.notBeforeAt, '2026-12-09T17:00:00.000Z');
 
     const preview = await run('2026-12-09T16:30:00Z', { cardId: card.id, dryRun: true });
@@ -268,10 +269,10 @@ describe('guest reminder automation', () => {
     assert.equal((await getTaskConsistent(client, week.id))?.status, 'todo');
   });
 
-  it('sends each section once in its window, completes the Task with the Gmail ID and replies in the same thread', async () => {
+  it('sends the week reminder and both Zoom reminders once, recording separate Gmail IDs in the same thread', async () => {
     const { card, week, day } = await eventCard();
     const first = await run('2026-12-09T16:05:00Z', { cardId: card.id });
-    assert.deepEqual(first.outcomes.map((o) => [o.section, o.state]), [['week-before', 'sent'], ['day-of', 'scheduled']]);
+    assert.deepEqual(first.outcomes.map((o) => [o.section, o.state]), [['week-before', 'sent'], ['day-before', 'scheduled'], ['day-of', 'scheduled']]);
     assert.equal(sent.length, 1);
     assert.match(decoded(0), /^To: guest@example\.test\r$/m);
     assert.match(decoded(0), /^Cc: alexey@datatalks\.club\r$/m);
@@ -287,16 +288,39 @@ describe('guest reminder automation', () => {
     await run('2026-12-09T16:20:00Z', { cardId: card.id });
     assert.equal(sent.length, 1, 'never twice');
 
-    const dayRun = await run('2026-12-16T13:05:00Z', { cardId: card.id });
-    assert.deepEqual(dayRun.outcomes.map((o) => [o.section, o.state]), [['day-of', 'sent']]);
+    const earlyZoom = await run('2026-12-15T15:59:59Z', { cardId: card.id, dryRun: true });
+    const [dayBeforePreview, dayOfPreview] = earlyZoom.outcomes;
+    assert.equal(dayBeforePreview.state, 'scheduled');
+    assert.equal(dayBeforePreview.opensAt, '2026-12-15T16:00:00.000Z');
+    assert.equal(dayBeforePreview.closesAt, '2026-12-16T13:00:00.000Z');
+    assert.equal(dayBeforePreview.email?.subject, dayOfPreview.email?.subject);
+    assert.match(dayBeforePreview.email!.body, /See you tomorrow/);
+    assert.match(dayOfPreview.email!.body, /See you today/);
+
+    const atDayBefore = '2026-12-15T16:00:00Z';
+    const overlapping = await Promise.all([run(atDayBefore, { cardId: card.id }), run(atDayBefore, { cardId: card.id })]);
+    assert.equal(overlapping.flatMap((result) => result.outcomes).filter((o) => o.state === 'sent').length, 1);
+    await run('2026-12-15T16:15:00Z', { cardId: card.id });
     assert.equal(sent.length, 2);
-    assert.equal(sent[1].body.threadId, 'thread-1', 'the day-of reminder replies in the event thread');
-    assert.match(decoded(1), /^Cc: alexey@datatalks\.club\r$/m, 'the thread Cc is not inherited');
-    assert.match(decoded(1), /^In-Reply-To: <first@mail\.gmail\.com>\r$/m);
-    const html = Buffer.from(bodyOf(decoded(1).split('text/html')[1] || ''), 'base64').toString('utf8');
-    assert.match(html, /81234567890/, 'the private Zoom link goes to the guest');
-    assert.match(html, /16:55 CET/);
-    assert.equal((await getTaskConsistent(client, day.id))?.status, 'done');
+    const dayBeforeId = occurrenceReminderTaskId(card.id, 'day-before', START);
+    assert.equal(dayBeforePreview.taskId, dayBeforeId);
+    assert.equal((await getTaskConsistent(client, dayBeforeId))?.guestReminder?.gmailMessageId, 'gmail-2');
+    assert.equal((await getTaskConsistent(client, day.id))?.status, 'todo');
+
+    const dayRun = await run('2026-12-16T13:00:00Z', { cardId: card.id });
+    assert.deepEqual(dayRun.outcomes.map((o) => [o.section, o.state]), [['day-of', 'sent']]);
+    await run('2026-12-16T13:15:00Z', { cardId: card.id });
+    assert.equal(sent.length, 3);
+    for (const [index, id, key] of [[1, dayBeforeId, 'day-before'], [2, day.id, 'day-of']] as const) {
+      assert.equal(sent[index].body.threadId, 'thread-1');
+      assert.ok(decoded(index).includes(`Message-ID: ${reminderMessageIdHeader(id, key)}\r\n`));
+      assert.match(decoded(index), /^Cc: alexey@datatalks\.club\r$/m, 'the thread Cc is not inherited');
+      assert.match(decoded(index), /^In-Reply-To: <first@mail\.gmail\.com>\r$/m);
+      const html = Buffer.from(bodyOf(decoded(index).split('text/html')[1] || ''), 'base64').toString('utf8');
+      assert.match(html, /81234567890/, 'the private Zoom link goes to the guest');
+      assert.match(html, /16:55 CET/);
+    }
+    assert.equal((await getTaskConsistent(client, day.id))?.guestReminder?.gmailMessageId, 'gmail-3');
   });
 
   it('fails closed without the Zoom link: no send, a BLOCKED note, one alert, then sends once the invite is fixed', async () => {
@@ -329,6 +353,43 @@ describe('guest reminder automation', () => {
     assert.equal((await getTaskConsistent(client, day.id))?.status, 'done');
   });
 
+  it('keeps the day-before claim through failed Gmail lookups and threads the day-of email after recovery', async () => {
+    const { card, week } = await eventCard();
+    await updateTask(client, week.id, { expectedVersion: week.version, patch: { status: 'skipped' } });
+    const dayBeforeId = occurrenceReminderTaskId(card.id, 'day-before', START);
+    const scheduled = await run('2026-12-15T15:59:00Z', { cardId: card.id, dryRun: true });
+    assert.equal(scheduled.outcomes.find((o) => o.section === 'day-before')?.taskId, dayBeforeId);
+    assert.equal(await getTaskConsistent(client, dayBeforeId), null, 'preview does not create the Task');
+    await run('2026-12-15T15:59:00Z', { cardId: card.id });
+    const reminder = (await getTaskConsistent(client, dayBeforeId))!;
+    const messageIdHeader = reminderMessageIdHeader(dayBeforeId, 'day-before');
+    await updateTask(client, dayBeforeId, {
+      expectedVersion: reminder.version,
+      patch: { guestReminder: { section: 'day-before', state: 'sending', messageIdHeader, claimedAt: '2026-12-15T16:00:00Z' } },
+    });
+
+    const inFlight = await run('2026-12-15T16:01:00Z', { cardId: card.id });
+    assert.equal(inFlight.outcomes.find((o) => o.section === 'day-before')?.state, 'busy');
+    assert.equal(lookups.length, 0);
+    gmailLookupAnswer = 'unknown';
+    for (const instant of ['2026-12-15T16:15:00Z', '2026-12-15T16:30:00Z']) {
+      const blocked = await run(instant, { cardId: card.id });
+      assert.equal(blocked.outcomes.find((o) => o.section === 'day-before')?.state, 'blocked');
+      assert.equal((await getTaskConsistent(client, dayBeforeId))?.guestReminder?.state, 'sending');
+    }
+    assert.equal(sent.length, 0);
+    assert.equal(lookups.length, 2);
+    assert.ok(lookups.every((lookup) => lookup.includes(messageIdHeader)));
+
+    gmailLookupAnswer = 'found';
+    await run('2026-12-15T16:45:00Z', { cardId: card.id });
+    assert.equal((await getTaskConsistent(client, dayBeforeId))?.guestReminder?.gmailMessageId, 'gmail-earlier');
+    assert.equal(sent.length, 0, 'Gmail already accepted the day-before message');
+    await run('2026-12-16T13:00:00Z', { cardId: card.id });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].body.threadId, 'thread-earlier');
+  });
+
   it('pages dev before the send window when the template becomes proposed, then sends when it is active again', async () => {
     const { card, week, day } = await eventCard();
     await updateTask(client, week.id, { expectedVersion: week.version, patch: { status: 'done' } });
@@ -343,30 +404,34 @@ describe('guest reminder automation', () => {
 
     alertAvailable = false;
     const failedPreflight = await run('2026-12-14T13:05:00Z', { cardId: card.id });
-    assert.equal(failedPreflight.counts.error, 1, 'a paging failure makes the automation run fail');
+    assert.equal(failedPreflight.counts.error, 2, 'paging failures make the automation run fail');
     const blockedTask = await getTaskConsistent(client, day.id);
     assert.equal(blockedTask?.guestReminder?.state, 'blocked');
     assert.equal(blockedTask?.guestReminder?.alertedFingerprint, undefined);
-    assert.equal(devAlerts.length, 1);
+    assert.equal(devAlerts.length, 2);
 
     alertAvailable = true;
     const preflight = await run('2026-12-14T13:20:00Z', { cardId: card.id });
-    assert.equal(preflight.outcomes[0].state, 'blocked');
-    assert.equal(preflight.outcomes[0].opensAt, '2026-12-16T13:00:00.000Z');
-    assert.equal(devAlerts.length, 2, 'retry the dev page almost two days ahead of send time');
-    assert.match(devAlerts[1].reason, /is "proposed", not "active"/);
-    assert.ok(devAlerts[1].reason.includes(card.id));
-    assert.ok(devAlerts[1].reason.includes(day.id));
+    assert.deepEqual(preflight.outcomes.map((o) => [o.section, o.state, o.opensAt]), [
+      ['day-before', 'blocked', '2026-12-15T16:00:00.000Z'],
+      ['day-of', 'blocked', '2026-12-16T13:00:00.000Z'],
+    ]);
+    assert.equal(devAlerts.length, 4, 'retry the dev pages in preflight');
+    assert.match(devAlerts[3].reason, /is "proposed", not "active"/);
+    assert.ok(devAlerts[3].reason.includes(card.id));
+    assert.ok(devAlerts[3].reason.includes(day.id));
     assert.equal((await getTaskConsistent(client, day.id))?.status, 'todo');
     assert.equal(sent.length, 0);
 
     await run('2026-12-14T13:35:00Z', { cardId: card.id });
-    assert.equal(devAlerts.length, 2);
+    assert.equal(devAlerts.length, 4);
     templateStatus = 'active';
+    const recoveredDayBefore = await run('2026-12-15T16:00:00Z', { cardId: card.id });
+    assert.equal(recoveredDayBefore.outcomes[0].state, 'sent');
     const recovered = await run('2026-12-16T13:05:00Z', { cardId: card.id });
     assert.equal(recovered.outcomes[0].state, 'sent');
     assert.equal((await getTaskConsistent(client, day.id))?.status, 'done');
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, 2);
     assert.match(decoded(0), /^To: guest@example\.test\r$/m);
   });
 
@@ -415,8 +480,8 @@ describe('guest reminder automation', () => {
     alertAvailable = true;
     const missed = await run('2026-12-16T16:45:00Z', { cardId: card.id });
     assert.equal(missed.outcomes[0].state, 'missed');
-    assert.equal(devAlerts.length, 2, 'the missed reminder alert is retried');
-    assert.match(devAlerts[1].reason, /Missed:/);
+    assert.equal(devAlerts.length, 4, 'both missed reminder alerts are retried');
+    assert.match(devAlerts[3].reason, /Missed:/);
     assert.equal(sent.length, 0);
     assert.equal((await getTaskConsistent(client, day.id))?.status, 'skipped');
   });
@@ -580,17 +645,19 @@ describe('guest reminder automation', () => {
     );
     assert.equal(await getTaskConsistent(client, expectedDayTaskId), null, 'global dry run must not persist a Task');
 
-    // Concurrent scheduled background runs >2 days ahead (with expired week-before lead time) create only the day-of Task quietly, with no send and no alert.
+    // Both Zoom Tasks are scheduled once, even though the week-before lead time has elapsed.
     const [scheduledA, scheduledB] = await Promise.all([
       run('2026-12-11T00:15:00Z', { cardId: card.id }),
       run('2026-12-11T00:15:00Z', { cardId: card.id }),
     ]);
-    assert.deepEqual(scheduledA.outcomes.map((o) => [o.section, o.state, o.taskId]), [['day-of', 'scheduled', expectedDayTaskId]]);
-    assert.deepEqual(scheduledB.outcomes.map((o) => [o.section, o.state, o.taskId]), [['day-of', 'scheduled', expectedDayTaskId]]);
+    const expectedDayBeforeId = occurrenceReminderTaskId(card.id, 'day-before', '2026-12-15T14:00:00.000Z');
+    const expectedSchedule = [['day-before', 'scheduled', expectedDayBeforeId], ['day-of', 'scheduled', expectedDayTaskId]];
+    assert.deepEqual(scheduledA.outcomes.map((o) => [o.section, o.state, o.taskId]), expectedSchedule);
+    assert.deepEqual(scheduledB.outcomes.map((o) => [o.section, o.state, o.taskId]), expectedSchedule);
     assert.equal(sent.length, 0, 'no email or alert sent during scheduled pre-window run');
 
     const cardTasksAfterSchedule = await listTasksByCardConsistent(client, card.id);
-    assert.equal(cardTasksAfterSchedule.length, 4, 'only one deterministic occurrence Task added alongside the 3 existing Tasks');
+    assert.equal(cardTasksAfterSchedule.length, 5, 'two deterministic occurrence Tasks alongside the 3 existing Tasks');
 
     // Template update planning stays clean because occurrence-scoped Tasks do not collide with Template taskRefs.
     const freshCard = (await getCardConsistent(client, card.id))!;
@@ -598,18 +665,18 @@ describe('guest reminder automation', () => {
     assert.equal(plan.taskUpdates.some((u) => u.action === 'conflict'), false);
     assert.equal(plan.taskUpdates.some((u) => u.before?.id === expectedDayTaskId), false);
 
-    // Dry-run after background creation still returns the exact single Dec 15 day-of outcome.
+    // The dry run reports the expired day-before window alongside the current day-of outcome.
     const dryAfterSchedule = await run('2026-12-15T11:00:00Z', { cardId: card.id, dryRun: true });
-    assert.equal(dryAfterSchedule.outcomes.length, 1);
-    assert.equal(dryAfterSchedule.outcomes[0].taskId, expectedDayTaskId);
-    assert.equal(dryAfterSchedule.outcomes[0].state, 'blocked');
+    assert.deepEqual(dryAfterSchedule.outcomes.map((o) => [o.taskId, o.state]), [
+      [expectedDayBeforeId, 'missed'],
+      [expectedDayTaskId, 'blocked'],
+    ]);
 
     // Once the template becomes active, dry-run reports would-send without delivering anything.
     templateStatus = 'active';
     const dryActive = await run('2026-12-15T11:00:00Z', { cardId: card.id, dryRun: true });
-    assert.equal(dryActive.outcomes.length, 1);
-    assert.equal(dryActive.outcomes[0].state, 'would-send');
-    assert.equal(dryActive.outcomes[0].email?.threadId, undefined);
+    assert.deepEqual(dryActive.outcomes.map((o) => o.state), ['missed', 'would-send']);
+    assert.equal(dryActive.outcomes[1].email?.threadId, undefined);
     assert.equal(sent.length, 0);
 
     // Historical November Tasks remain completely untouched across every run.
@@ -663,13 +730,15 @@ describe('guest reminder automation', () => {
       },
     });
 
-    // Reschedule B (>7d away at 2026-12-12): both week-before and day-of are scheduled for Dec 22.
+    // Reschedule B (>7d away at 2026-12-12): all three reminders are scheduled for Dec 22.
     const firstMove = await run('2026-12-12T10:00:00Z', { cardId: card.id });
-    assert.deepEqual(firstMove.outcomes.map((o) => [o.section, o.state]), [['week-before', 'scheduled'], ['day-of', 'scheduled']]);
+    assert.deepEqual(firstMove.outcomes.map((o) => [o.section, o.state]), [['week-before', 'scheduled'], ['day-before', 'scheduled'], ['day-of', 'scheduled']]);
     const dec22Week0 = occurrenceReminderTaskId(card.id, 'week-before', '2026-12-22T14:00:00.000Z', 0);
     const dec22Day0 = occurrenceReminderTaskId(card.id, 'day-of', '2026-12-22T14:00:00.000Z', 0);
     assert.equal(firstMove.outcomes[0].taskId, dec22Week0);
-    assert.equal(firstMove.outcomes[1].taskId, dec22Day0);
+    const dec22DayBefore0 = occurrenceReminderTaskId(card.id, 'day-before', '2026-12-22T14:00:00.000Z', 0);
+    assert.equal(firstMove.outcomes[1].taskId, dec22DayBefore0);
+    assert.equal(firstMove.outcomes[2].taskId, dec22Day0);
 
     // Reschedule C (<7d away: moved to 2026-12-15 at 15:00 CET while evaluated on 2026-12-12).
     const cardB = (await getCardConsistent(client, card.id))!;
@@ -687,12 +756,13 @@ describe('guest reminder automation', () => {
     const drySecondMove = await run('2026-12-15T11:00:00Z', { cardId: card.id, dryRun: true });
     assert.deepEqual(drySecondMove.outcomes.map((o) => [o.section, o.state, o.eventStart]), [['day-of', 'blocked', '2026-12-15T14:00:00.000Z']]);
 
-    // Live run supersedes B's unsent Tasks without reopening anything, and schedules only C's day-of Task.
+    // The live run supersedes B's unsent Tasks and schedules C's two Zoom reminders.
     const liveSecondMove = await run('2026-12-12T12:00:00Z', { cardId: card.id });
-    assert.deepEqual(liveSecondMove.outcomes.map((o) => [o.section, o.state]), [['day-of', 'scheduled']]);
+    assert.deepEqual(liveSecondMove.outcomes.map((o) => [o.section, o.state]), [['day-before', 'scheduled'], ['day-of', 'scheduled']]);
     assert.equal((await getTaskConsistent(client, dec22Week0))?.status, 'skipped');
     assert.equal((await getTaskConsistent(client, dec22Day0))?.status, 'skipped');
     assert.equal((await getTaskConsistent(client, dec22Day0))?.guestReminder?.state, 'superseded-occurrence');
+    assert.equal((await getTaskConsistent(client, dec22DayBefore0))?.guestReminder?.state, 'superseded-occurrence');
 
     // Reschedule back to B (2026-12-22): creates attempt-1 Tasks without reopening skipped attempt-0 Tasks.
     const cardC = (await getCardConsistent(client, card.id))!;
@@ -707,7 +777,9 @@ describe('guest reminder automation', () => {
     });
     const moveBack = await run('2026-12-12T14:00:00Z', { cardId: card.id });
     const dec22Day1 = occurrenceReminderTaskId(card.id, 'day-of', '2026-12-22T14:00:00.000Z', 1);
+    const dec22DayBefore1 = occurrenceReminderTaskId(card.id, 'day-before', '2026-12-22T14:00:00.000Z', 1);
     assert.equal(moveBack.outcomes.find((o) => o.section === 'day-of')?.taskId, dec22Day1);
+    assert.equal(moveBack.outcomes.find((o) => o.section === 'day-before')?.taskId, dec22DayBefore1);
     assert.equal((await getTaskConsistent(client, dec22Day0))?.status, 'skipped', 'attempt-0 Task stays skipped, never reopened');
     assert.deepEqual(await getTaskConsistent(client, novWeek.id), novWeek);
     assert.deepEqual(await getTaskConsistent(client, novDay.id), novDay);

@@ -149,7 +149,7 @@ export const AUTOMATIONS: readonly AutomationDefinition[] = Object.freeze([
   {
     id: 'guest-reminders',
     name: 'Guest reminders',
-    description: 'Sends each confirmed podcast, webinar and workshop guest the week-before reminder (7 days before the start) and the day-of reminder with their private Zoom link (3 hours before, in the same thread), from the active knowledge template. The Task closes with the Gmail message ID. A blocked Task surfaces in the queue. Template blockers page the dev alert channel starting two days before the send window opens. Other blockers page it when the event is within two days.',
+    description: 'Reminds each confirmed podcast, webinar and workshop guest 7 days before the event, then sends their private Zoom link 24 hours and 3 hours before the start using the same Day before section of the active knowledge template. Each send closes its own Task with the Gmail message ID. A blocked Task surfaces in the queue. Template blockers page the dev alert channel starting two days before the send window opens. Other blockers page it when the event is within two days.',
     runsIn: 'Backend Lambda',
     infraSchedule: 'BackendFunctionGuestReminders',
     schedule: { kind: 'interval', minutes: 15 },

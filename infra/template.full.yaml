@@ -1596,7 +1596,7 @@ Resources:
   BackendFunctionGuestReminders:
     Type: AWS::Events::Rule
     Properties:
-      Description: Send the automated week-before and day-of guest reminders that are due, or raise what blocks them.
+      Description: Send the automated week-before, day-before and day-of guest reminders that are due, or raise what blocks them.
       ScheduleExpression: rate(15 minutes)
       State: ENABLED
       Targets:

@@ -2,22 +2,23 @@
  * When each guest reminder goes out, measured from the event start.
  *
  * The reminder Tasks of an event Card (`remind-guest-7d`, `remind-guest-1d`)
- * are automation-owned: the guest reminder job sends each one once, inside its
- * window, from the knowledge template section of the same name. The Task date
+ * are automation-owned. The job adds an occurrence-scoped Task for the
+ * day-before Zoom email and sends each reminder once in its window. The Task date
  * is only where the Task sits in a person's queue; the send time comes from the
  * Card's event start, so a moved event moves its reminders with it.
  */
 import { createHash } from 'node:crypto';
+import type { GuestReminderSectionKey } from '../types';
 
 export const GUEST_REMINDER_TEMPLATE_ID = 'template.programs.shared-event-operations.remind-guest-about-event';
 export const GUEST_REMINDER_ACTOR = 'system:guest-reminders';
 
-export type GuestReminderSectionKey = 'week-before' | 'day-of';
-
 export interface GuestReminderSection {
   key: GuestReminderSectionKey;
-  /** The Template Task this section completes. */
+  /** The Template Task that enables this reminder. */
   taskRef: string;
+  /** This reminder has its own occurrence Task, derived from this other reminder. */
+  sourceSection?: GuestReminderSectionKey;
   /** The section heading in the knowledge template for an event of this type (podcast, webinar, workshop). */
   heading: (programType: string) => string;
   /** The template's subject variant for this section. */
@@ -27,8 +28,7 @@ export interface GuestReminderSection {
   opensMinutesBefore: number;
   /**
    * Minutes before the event start after which the reminder is no longer
-   * sent: the week-before reminder is superseded by the day-of one, the
-   * day-of one is missed.
+   * sent. The two Zoom reminder windows never overlap.
    */
   closesMinutesBefore: number;
   /** The section replies in the event thread the earlier reminder started, when there is one. */
@@ -37,6 +37,11 @@ export interface GuestReminderSection {
 
 const HOUR = 60;
 const DAY = 24 * HOUR;
+const DAY_OF_LEAD_MINUTES = 3 * HOUR;
+const zoomTemplate = {
+  heading: (programType: string) => `Day before: ${programType}`,
+  subjectVariant: 'Day before',
+};
 
 export const GUEST_REMINDER_SECTIONS: readonly GuestReminderSection[] = Object.freeze([
   {
@@ -49,14 +54,23 @@ export const GUEST_REMINDER_SECTIONS: readonly GuestReminderSection[] = Object.f
     closesMinutesBefore: DAY,
   },
   {
+    ...zoomTemplate,
+    key: 'day-before',
+    taskRef: 'remind-guest-1d',
+    sourceSection: 'day-of',
+    label: 'Day-before guest reminder',
+    opensMinutesBefore: DAY,
+    closesMinutesBefore: DAY_OF_LEAD_MINUTES,
+    replyInThreadOf: 'week-before',
+  },
+  {
+    ...zoomTemplate,
     key: 'day-of',
     taskRef: 'remind-guest-1d',
-    heading: (programType) => `Day before: ${programType}`,
-    subjectVariant: 'Day before',
     label: 'Day-of guest reminder',
-    opensMinutesBefore: 3 * HOUR,
+    opensMinutesBefore: DAY_OF_LEAD_MINUTES,
     closesMinutesBefore: 10,
-    replyInThreadOf: 'week-before',
+    replyInThreadOf: 'day-before',
   },
 ]);
 
@@ -69,7 +83,7 @@ export const GUEST_REMINDER_ALERT_MINUTES = 2 * DAY;
 export const GUEST_REMINDER_QUEUE_GRACE_MINUTES = 60;
 
 export function sectionForTaskRef(taskRef: string | undefined): GuestReminderSection | null {
-  return GUEST_REMINDER_SECTIONS.find((section) => section.taskRef === taskRef) || null;
+  return GUEST_REMINDER_SECTIONS.find((section) => !section.sourceSection && section.taskRef === taskRef) || null;
 }
 
 export function sectionByKey(key: GuestReminderSectionKey): GuestReminderSection {
@@ -107,7 +121,7 @@ export function reminderMessageIdHeader(taskId: string, section: GuestReminderSe
   return `<guest-reminder.${section}.${taskId}@ops.datatalks.club>`;
 }
 
-const OCCURRENCE_REMINDER_SOURCE = /^guest-reminder:(week-before|day-of):(\S+)$/;
+const OCCURRENCE_REMINDER_SOURCE = /^guest-reminder:([^:]+):(\S+)$/;
 
 function canonicalOccurrenceIso(occurrenceStartIso: string): string {
   const ms = Date.parse(occurrenceStartIso);
@@ -125,10 +139,12 @@ export function parseOccurrenceReminderSource(
 ): { section: GuestReminderSectionKey; occurrenceStart: string } | null {
   const match = OCCURRENCE_REMINDER_SOURCE.exec(String(source || '').trim());
   if (!match) return null;
+  const section = GUEST_REMINDER_SECTIONS.find((candidate) => candidate.key === match[1]);
+  if (!section) return null;
   const ms = Date.parse(match[2]);
   if (!Number.isFinite(ms)) return null;
   return {
-    section: match[1] as GuestReminderSectionKey,
+    section: section.key,
     occurrenceStart: new Date(ms).toISOString(),
   };
 }
@@ -160,8 +176,6 @@ export function sectionForTask(task: {
 }): GuestReminderSection | null {
   const parsed = parseOccurrenceReminderSource(task.source);
   if (parsed) return sectionByKey(parsed.section);
-  if (task.guestReminder?.section === 'week-before' || task.guestReminder?.section === 'day-of') {
-    return sectionByKey(task.guestReminder.section);
-  }
-  return sectionForTaskRef(task.templateTaskRef);
+  return GUEST_REMINDER_SECTIONS.find((section) => section.key === task.guestReminder?.section)
+    || sectionForTaskRef(task.templateTaskRef);
 }
