@@ -179,7 +179,7 @@ test.describe('reviewed Card Template updates', () => {
     await inspector.getByRole('button', { name: 'Apply 2 selected cards' }).click();
     await expect(inspector).toContainText('1 card applied · 1 conflict needs a fresh preview');
     await expect(inspector).toContainText('Synthetic batch Card A: applied');
-    await expect(inspector).toContainText('Synthetic batch Card B: conflict — reload before retrying');
+    await expect(inspector).toContainText('Synthetic batch Card B: conflict (reload before retrying)');
     await expect(inspector.getByRole('button', { name: 'Reload batch previews' })).toBeVisible();
 
     const firstPreview = await json(await request.get(`/api/cards/${first.card.id}/template-update`));
