@@ -17,7 +17,7 @@ import type { FinanceProjection, FinanceState } from './types';
 const ACTOR = 'system:sponsor-deal-follow-ups';
 const STEPS = ['issue-invoice', 'send-invoice', 'check-payment', 'confirm-receipt', 'book-fees'] as const;
 type Step = typeof STEPS[number];
-type Workflow = { taskId: string; followUpTaskIds?: Record<Step, string>; dealId: string };
+type Workflow = { taskId: string; followUpTaskIds?: Record<Step, string>; dealId: string; preservedTaskIds?: string[] };
 type Schedule = { date: string; description: string; status: Task['status']; waitingFor?: string; evidence?: string };
 
 const sameKey = (key: string) => ({ PK: key, SK: key });
@@ -83,7 +83,7 @@ function lifecycle(next: Schedule, before: Task | null, now: string): Record<str
 export async function planDealFinanceFollowUps(
   client: DynamoDBDocumentClient,
   deal: CrmRecord,
-  options: { actorId?: string; fresh?: boolean; today?: string; managedOnly?: boolean; workflow?: Workflow } = {},
+  options: { actorId?: string; fresh?: boolean; today?: string; managedOnly?: boolean; preserveExisting?: boolean; workflow?: Workflow } = {},
 ): Promise<{ items: TransactionItem[]; state: FinanceState | null }> {
   const items: TransactionItem[] = [];
   const { id } = deal;
@@ -101,6 +101,7 @@ export async function planDealFinanceFollowUps(
   const schedule = financeFollowUpSchedule(deal, String(organization?.displayName || deal.title || 'Sponsor'),
     options.today || berlinDate(), state, projection);
   let ids = workflow?.followUpTaskIds;
+  let preservedTaskIds = workflow?.preservedTaskIds || [];
   if (!ids) {
     // When enrolling an existing deal, reuse the canonical invoice claim and any active payment check.
     const existing = options.fresh ? [] : await relatedDealTasks(client, id);
@@ -115,15 +116,18 @@ export async function planDealFinanceFollowUps(
       'confirm-receipt': fallbackId(id, 'confirm-receipt'),
       'book-fees': fallbackId(id, 'book-fees'),
     };
+    if (options.preserveExisting) {
+      preservedTaskIds = [workflow?.taskId || invoice?.id, payment?.id].filter((taskId): taskId is string => Boolean(taskId));
+    }
     const claim = {
       recordType: 'sponsor-invoice-task-claim', dealId: id, taskId: ids['issue-invoice'],
-      followUpTaskIds: ids, createdAt: deal.createdAt,
+      followUpTaskIds: ids, preservedTaskIds, createdAt: deal.createdAt,
     };
     items.push(workflow ? { Update: {
       TableName: TABLE_SPONSOR_CRM, Key: claimKey(id),
-      UpdateExpression: 'SET followUpTaskIds = :ids',
+      UpdateExpression: 'SET followUpTaskIds = :ids, preservedTaskIds = :preserved',
       ConditionExpression: 'taskId = :task AND attribute_not_exists(followUpTaskIds)',
-      ExpressionAttributeValues: { ':ids': ids, ':task': workflow.taskId },
+      ExpressionAttributeValues: { ':ids': ids, ':task': workflow.taskId, ':preserved': preservedTaskIds },
     } } : putNew(TABLE_SPONSOR_CRM, claimKey(id), claim).item);
   }
   const actorId = options.actorId || ACTOR;
@@ -134,6 +138,7 @@ export async function planDealFinanceFollowUps(
   const now = new Date().toISOString();
   for (const [index, step] of STEPS.entries()) {
     const task = tasks[index];
+    if (task && preservedTaskIds.includes(task.id)) continue;
     const next = schedule[step];
     // A user-resolved Task stays resolved. Only automatic skips reactivate.
     if (task && !open(task) && !(task.status === 'skipped' && task.skippedBy === ACTOR && next.status !== 'skipped')) continue;

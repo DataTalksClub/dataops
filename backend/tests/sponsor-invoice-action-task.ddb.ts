@@ -210,7 +210,7 @@ describe('sponsor deal invoice action Task', () => {
     assert.equal((await dealTasks(id, 'todo')).length, 0);
   });
 
-  it('adopts a pre-existing invoice Task at enrollment and retains its owner and history', async () => {
+  it('links legacy invoice work at stage change without rewriting it', async () => {
     const organizationId = await organization();
     const { item: { id: dealId } } = await createCrmRecord(client, 'deal', {
       organizationId, status: 'open', active: true, amountEur: 5000,
@@ -225,15 +225,11 @@ describe('sponsor deal invoice action Task', () => {
       subject: { type: 'sponsor-deal', id: dealId },
     });
     assert.strictEqual(unrelated.status, 201, JSON.stringify(unrelated.body));
+    const original = await task(manual.body.id);
     await agree(dealId);
-    const [action, ...extra] = await invoiceActions(dealId);
-    assert.deepStrictEqual(extra, []);
-    assert.strictEqual(action.id, manual.body.id, 'the hand-made Task became the canonical action');
-    assert.strictEqual(action.date, today, 'it moved from the future into Active');
-    assert.strictEqual(action.assigneeId, ADMIN, 'its owner is kept');
-    assert.ok(action.tags?.includes(INVOICE_TASK_TAG));
-    const history = (await task(action.id)).taskHistory || [];
-    assert.ok(history.some((event) => event.note?.includes('Previous description: Issue and send the €5,000 synthetic newsletter package invoice')));
+    const workflow = (await readDealFinanceWorkflow(client, dealId))!;
+    assert.strictEqual(workflow.followUpTaskIds?.['issue-invoice'], original.id);
+    assert.deepStrictEqual(await task(original.id), original);
     const vendor = await task(unrelated.body.id);
     assert.ok(!vendor.tags?.includes(INVOICE_TASK_TAG), 'a prerequisite Task about invoicing is not taken over');
     assert.strictEqual(vendor.description, 'Vendor setup: await marketing operations confirmation and invoice instructions');
@@ -241,6 +237,7 @@ describe('sponsor deal invoice action Task', () => {
 
     // The classified deal already has a send-invoice step that Finance can surface.
     await classify(dealId);
+    assert.deepStrictEqual(await task(original.id), original);
     const current = await deal(dealId);
     const projection = await finance(dealId);
     const followUp = await invoke('POST', `/api/sponsor-crm/deals/${dealId}/finance/follow-up`, {

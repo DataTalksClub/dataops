@@ -423,7 +423,10 @@ export async function updateDealAtomic(client: DynamoDBDocumentClient, existing:
     items.push(historyPut(existing.id, { actorId, entityKind: 'deal', entityId: existing.id, action: next.archivedAt ? 'archived' : 'unarchived' }));
   }
   if (['status', 'agreementDate', 'title', 'amountEur', 'organizationId', 'archivedAt', 'active'].some((field) => next[field] !== existing[field])) {
-    const followUps = await planDealFinanceFollowUps(client, next, { actorId });
+    const enteredAgreement = next.status === 'agreed' && canonicalDealStatus(existing.status) !== 'agreed';
+    const followUps = await planDealFinanceFollowUps(client, next, {
+      actorId, managedOnly: !enteredAgreement, preserveExisting: true,
+    });
     items.push(...followUps.items);
   }
   await transactCrmDependencies(client, items, addedDependencies('deal', existing, next));
