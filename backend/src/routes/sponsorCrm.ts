@@ -675,22 +675,22 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     };
 
     if (!isDraft) {
-      const stamp = direction === 'outbound' ? { lastOutboundAt: sentAt } : { lastInboundAt: sentAt };
+      const stampField = direction === 'outbound' ? 'lastOutboundAt' : 'lastInboundAt';
+      const stamp = { [stampField]: sentAt, last_contact_at: sentAt };
+      const alreadyStamped = (record: CrmRecord) =>
+        record[stampField] === sentAt && record.last_contact_at === sentAt && Boolean(record.first_contact_at);
       if (contact && !contact.archivedAt) {
         await retryStampUpdate(async () => {
           const fresh = await getCrmRecord(client, 'contact', contact.id);
-          if (!fresh || fresh.archivedAt) return;
-          const contactUpdates: Record<string, unknown> = { ...stamp, last_contact_at: sentAt };
-          if (!fresh.first_contact_at) contactUpdates.first_contact_at = sentAt;
-          await updateContactAtomic(client, fresh, contactUpdates, user);
+          if (!fresh || fresh.archivedAt || alreadyStamped(fresh)) return;
+          await updateContactAtomic(client, fresh, { ...stamp, first_contact_at: fresh.first_contact_at || sentAt }, user);
         });
       }
       await retryStampUpdate(async () => {
         const freshOrg = await getCrmRecord(client, 'organization', organization.id);
         const orgTarget = freshOrg || organization;
-        const orgUpdates: Record<string, unknown> = { ...stamp, last_contact_at: sentAt };
-        if (!orgTarget.first_contact_at) orgUpdates.first_contact_at = sentAt;
-        await updateOrganizationAtomic(client, orgTarget, orgUpdates, user, 'mail');
+        if (alreadyStamped(orgTarget)) return;
+        await updateOrganizationAtomic(client, orgTarget, { ...stamp, first_contact_at: orgTarget.first_contact_at || sentAt }, user, 'mail');
       });
     }
 
