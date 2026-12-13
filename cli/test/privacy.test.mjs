@@ -46,6 +46,7 @@ test("exports verified subject fields before mutation, picks up a lost acknowled
   const result = workflow.run("preview");
   assert.equal(result.coverageStatus, "partial");
   assert.equal(result.coverage.legacyCmp.status, "unverified");
+  assert.equal(result.coverage.slackModerationArchive.status, "unverified");
   assert.equal(result.coverage.externalSlack.status, "external");
   assert.equal(result.coverage.mailchimp.status, "excluded");
   assert.deepEqual(store.read("operator", "preview.json").verifiedIdentity, subject);

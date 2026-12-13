@@ -6,7 +6,8 @@ export const sources = Object.freeze(["website", "relay"]);
 export const otherCoverage = Object.freeze({
   dataops: { status: "unverified", detail: "No authoritative DataOps subject adapter is connected." },
   legacyCmp: { status: "unverified", detail: "Archived CMP requires archive and backup evidence from its custodian." },
-  externalSlack: { status: "external", detail: "Workspace membership data and external Slack requests require verified workspace or provider handling." },
+  slackModerationArchive: { status: "unverified", detail: "DTC's archive of moderated public Slack messages and attachments requires verification by its custodian." },
+  externalSlack: { status: "external", detail: "Slack workspace or provider requests require separate verified handling." },
   mailchimp: { status: "excluded", detail: "Mailchimp is excluded from this workflow." },
 });
 
