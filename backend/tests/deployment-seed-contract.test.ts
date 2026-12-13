@@ -48,7 +48,7 @@ test('deploy seed step configures bounded standard throttling retries while fail
   assert.match(seedStep, /AWS_RETRY_MODE:\s*standard/);
   assert.match(seedStep, /AWS_MAX_ATTEMPTS:\s*'20'/);
   assert.match(seedStep, /set -euo pipefail/);
-  assert.match(seedStep, /if \[ "\$seed_error" != "None" \]; then\s+echo "Runtime seed failed inside the deployed Lambda" >&2\s+exit 1\s+fi/);
+  assert.match(seedStep, /if \[ "\$seed_error" != "None" \]; then[\s\S]*?printf 'Runtime seed failed inside the deployed Lambda \(%s\)\\n' "\$summary" >&2\s+exit 1\s+fi/);
 });
 
 test('deploy seed step logs only template created, deleted, total, unchanged, and updated counts after validation', () => {

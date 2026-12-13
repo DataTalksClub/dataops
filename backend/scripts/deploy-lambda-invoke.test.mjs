@@ -71,7 +71,11 @@ printf '\\t%s\\t%s\\n' "$function_name" "$response_file" >> "$MOCK_INVOKE_LOG"
 function_error="None"
 if [ "$MOCK_FUNCTION_ERROR" = "$kind" ]; then function_error="Unhandled"; fi
 if [ "$function_error" = "Unhandled" ]; then
-  jq -cn '{errorMessage: "mock function error", errorType: "Error", requestId: "mock-request", stackTrace: []}' > "$response_file"
+  if [ -n "$MOCK_ERROR_RESPONSE" ]; then
+    printf '%s' "$MOCK_ERROR_RESPONSE" > "$response_file"
+  else
+    jq -cn '{errorMessage: "mock function error", errorType: "Error", requestId: "mock-request", stackTrace: []}' > "$response_file"
+  fi
   echo "$function_error"
   exit 0
 fi
@@ -123,6 +127,7 @@ function harness(t) {
           RUNNER_TEMP: runnerTemp,
           MOCK_INVOKE_LOG: invokeLog,
           MOCK_FUNCTION_ERROR: '',
+          MOCK_ERROR_RESPONSE: '',
           MOCK_CONTRACT_VIOLATION: '',
           ...step.env,
           ...mockEnv,
@@ -195,6 +200,48 @@ test('FunctionError stops each invoke before the step can report success', (t) =
     assert.ok(!result.stdout.includes(success), `${kind}: must not report success`);
     assert.equal(result.invocations.length, invokeCount, `${kind}: a failed invoke must stop before the next one`);
   }
+});
+
+test('template seed failure logs only a fixed diagnosis', (t) => {
+  const cases = [
+    [
+      { errorType: 'Error', errorMessage: 'private-path: authored workflow template validation failed (5 issues)', stackTrace: ['private-stack'] },
+      'Error: Authored workflow template validation failed (5 issues)',
+    ],
+    [
+      { errorType: 'Error', errorMessage: 'private-path: invalid authored workflow template YAML', stackTrace: ['private-stack'] },
+      'Error: Invalid authored workflow template structure or YAML',
+    ],
+    [
+      { errorType: 'AccessDeniedException', errorMessage: 'private-arn-detail' },
+      'AccessDeniedException: Lambda was denied access to a runtime seed dependency',
+    ],
+    [
+      { errorType: 'ResourceNotFoundException', errorMessage: 'private-table-detail' },
+      'ResourceNotFoundException: See BackendFunction CloudWatch logs for details',
+    ],
+    [
+      { errorType: 'private-class', errorMessage: 'private-message' },
+      'LambdaFunctionError: See BackendFunction CloudWatch logs for details',
+    ],
+  ];
+  for (const [response, summary] of cases) {
+    const result = harness(t).run(stepNamed(SEED_STEP), {
+      MOCK_FUNCTION_ERROR: SEED,
+      MOCK_ERROR_RESPONSE: JSON.stringify(response),
+    });
+    assert.equal(result.code, 1);
+    assert.ok(result.stderr.includes(summary), result.stderr);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-/);
+  }
+
+  const unreadable = harness(t).run(stepNamed(SEED_STEP), {
+    MOCK_FUNCTION_ERROR: SEED,
+    MOCK_ERROR_RESPONSE: 'private-invalid-json',
+  });
+  assert.equal(unreadable.code, 1);
+  assert.match(unreadable.stderr, /Lambda returned an unreadable error response/);
+  assert.doesNotMatch(unreadable.stdout + unreadable.stderr, /private-/);
 });
 
 test('a response outside the reconciliation contract fails the step', (t) => {

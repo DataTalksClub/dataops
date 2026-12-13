@@ -346,7 +346,43 @@ jobs:
             --output text \
             "$seed_response")"
           if [ "$seed_error" != "None" ]; then
-            echo "Runtime seed failed inside the deployed Lambda" >&2
+            # Lambda messages may include private paths or upstream response data.
+            # Only print fixed summaries for recognized failures and known error classes.
+            summary="$(jq -er -s '
+              def known_class:
+                IN(
+                  "Error",
+                  "TypeError",
+                  "RangeError",
+                  "SyntaxError",
+                  "KnowledgeError",
+                  "ResourceNotFoundException",
+                  "ProvisionedThroughputExceededException",
+                  "ThrottlingException",
+                  "ValidationException",
+                  "ServiceUnavailable",
+                  "InternalServerError"
+                );
+              if length == 1 and (.[0] | type) == "object" then .[0] else {} end
+              | ((.errorMessage | strings) // "") as $msg
+              | if .errorType == "Error"
+                  and ($msg | test(": authored workflow template validation failed \\(([0-9]+) issues\\)$"))
+                then "Error: Authored workflow template validation failed (" + ($msg | capture(": authored workflow template validation failed \\((?<n>[0-9]+) issues\\)$").n) + " issues)"
+                elif .errorType == "Error"
+                  and ($msg | test(": invalid authored workflow template (YAML|structure)$|: authored workflow template (must be an object|mapping is not lossless)$|: filename must match the authored template type$|: duplicate authored workflow template type$"))
+                then "Error: Invalid authored workflow template structure or YAML"
+                elif .errorType == "Error" and $msg == "No authored workflow template files found"
+                then "Error: No authored workflow template files found"
+                elif .errorType == "AccessDenied" or .errorType == "AccessDeniedException"
+                then (.errorType + ": Lambda was denied access to a runtime seed dependency")
+                elif .errorType == "Sandbox.Timedout" or .errorType == "TimeoutError"
+                then "TimeoutError: Lambda timed out during runtime seeding"
+                elif ((.errorType | strings) // "" | known_class)
+                then (.errorType + ": See BackendFunction CloudWatch logs for details")
+                else "LambdaFunctionError: See BackendFunction CloudWatch logs for details"
+                end
+            ' "$seed_response" 2>/dev/null)" || summary="LambdaFunctionError: Lambda returned an unreadable error response"
+            printf 'Runtime seed failed inside the deployed Lambda (%s)\n' "$summary" >&2
             exit 1
           fi
           if ! jq -e '
