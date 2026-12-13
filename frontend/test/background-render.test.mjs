@@ -212,10 +212,12 @@ describe("background render gate", () => {
   test("focus on a non-editing element moves to its replacement", () => {
     const harness = createHarness();
     const oldHeading = harness.controls().heading;
+    oldHeading.setAttribute("tabindex", "-1");
     oldHeading.focus();
     assert.equal(harness.scheduler.request(), "rendered");
     const newHeading = harness.controls().heading;
     assert.notEqual(newHeading, oldHeading);
+    assert.equal(newHeading.getAttribute("tabindex"), "-1");
     assert.equal(harness.documentRef.activeElement, newHeading);
   });
 

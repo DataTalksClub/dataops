@@ -68,7 +68,8 @@ async function expectNoSeriousA11y(page, selector) {
 }
 
 async function expectStableRouteFocus(page) {
-  const focus = await page.evaluate(() => {
+  // Route hydration restores focus in an animation frame after the heading renders.
+  await expect.poll(() => page.evaluate(() => {
     const active = document.activeElement;
     const isRouteFallback = active?.matches?.(
       '#document-list h1, #document-list h2, #document-list h3, .workflow-board-card, .workspace-nav-button.is-active, .ops-subnav-tab.is-active',
@@ -80,9 +81,7 @@ async function expectStableRouteFocus(page) {
       isRouteFallback,
       visible: Boolean(active && active.offsetParent !== null),
     };
-  });
-  const activeHtml = await page.evaluate(() => document.activeElement?.outerHTML);
-  expect(focus, activeHtml).toEqual({
+  })).toEqual({
     connected: true,
     hiddenDialog: false,
     isBody: false,

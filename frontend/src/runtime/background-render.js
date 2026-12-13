@@ -114,7 +114,12 @@ export function captureFocus(root, documentRef) {
     if (!parent) return null;
     path.unshift(Array.prototype.indexOf.call(parent.children, current));
   }
-  return { id: active.id || "", path, signature: focusSignature(active) };
+  return {
+    id: active.id || "",
+    path,
+    signature: focusSignature(active),
+    programmaticFocus: active.getAttribute?.("tabindex") === "-1",
+  };
 }
 
 export function restoreFocus(root, documentRef, captured) {
@@ -145,6 +150,11 @@ export function restoreFocus(root, documentRef, captured) {
     if (matches.length === 1) target = matches[0];
   }
   if (!target || typeof target.focus !== "function") return false;
+  // Route headings only become focusable when a dialog returns focus to them.
+  // Preserve that tabindex when the background render replaces the heading.
+  if (captured.programmaticFocus && target.getAttribute("tabindex") === null) {
+    target.setAttribute("tabindex", "-1");
+  }
   target.focus({ preventScroll: true });
   return true;
 }
