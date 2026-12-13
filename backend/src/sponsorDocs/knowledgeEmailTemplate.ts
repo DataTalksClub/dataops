@@ -23,6 +23,8 @@ export interface RenderKnowledgeEmailOptions {
   sectionHeading: string;
   subjectVariant?: string;
   values: Record<string, string>;
+  /** Optional text section inserted after the opening paragraph, which follows any greeting. */
+  afterOpeningParagraphSection?: string;
 }
 
 export interface RenderedKnowledgeEmail {
@@ -153,7 +155,14 @@ export function renderKnowledgeEmailTemplate(
   const sectionBody = extractSection(template.markdown, sectionHeading);
   const subject = interpolate(subjectForVariant(template.markdown, sectionBody, options.subjectVariant), options.values);
   // A section that states its subject as a `Subject:` line keeps it out of the body.
-  const body = interpolate(sectionBody.replace(/^\s*Subject:.*(?:\r?\n)+/i, ''), options.values)
+  let body = sectionBody.replace(/^\s*Subject:.*(?:\r?\n)+/i, '');
+  if (options.afterOpeningParagraphSection) {
+    const paragraphs = body.split(/\r?\n[ \t]*\r?\n/);
+    const hasGreeting = /^(?:hi|hello|dear|hey)\b[^\n]*[!,]$/i.test(paragraphs[0]);
+    paragraphs.splice(hasGreeting ? 2 : 1, 0, extractSection(template.markdown, options.afterOpeningParagraphSection));
+    body = paragraphs.join('\n\n');
+  }
+  body = interpolate(body, options.values)
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '$2')
     .replace(/\r\n?/g, '\n');
   return { subject, body };

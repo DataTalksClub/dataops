@@ -272,6 +272,8 @@ export interface GuestReminderState {
   messageIdHeader: string;
   claimedAt?: string;
   gmailMessageId?: string;
+  /** An RSVP notice was attempted, with its Gmail receipt once confirmed. */
+  rsvpNotice?: { gmailMessageId?: string };
   threadId?: string;
   sentAt?: string;
   blockers?: string[];

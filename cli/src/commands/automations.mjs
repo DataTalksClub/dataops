@@ -131,6 +131,8 @@ export async function guestReminders(args, io) {
     const missing = Object.entries(outcome.fields || {}).filter(([, status]) => status !== "ok");
     for (const [field, status] of missing) io.print(`  FIELD ${field}: ${status}`);
     for (const speaker of outcome.recipients?.speakers || []) io.print(`  SPEAKER ${speaker.name || speaker.short} <${speaker.email}> (${speaker.source})`);
+    for (const rsvp of outcome.guestRsvps || []) io.print(`  RSVP ${rsvp.email}: ${rsvp.status}`);
+    if (outcome.notifyOrin) io.print("  RSVP notice: Orin");
     if (outcome.recipients?.otherAttendees?.length) io.print(`  Also on the invite, not reminded: ${outcome.recipients.otherAttendees.join(", ")}`);
     for (const blocker of outcome.blockers || []) io.print(`  BLOCKER: ${blocker}`);
     if (outcome.message) io.print(`  ${outcome.message}`);

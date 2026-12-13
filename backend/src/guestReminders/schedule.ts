@@ -3,7 +3,7 @@
  *
  * The reminder Tasks of an event Card (`remind-guest-7d`, `remind-guest-1d`)
  * are automation-owned. The job adds an occurrence-scoped Task for the
- * day-before Zoom email and sends each reminder once in its window. The Task date
+ * day-before heads-up and sends each reminder once in its window. The Task date
  * is only where the Task sits in a person's queue; the send time comes from the
  * Card's event start, so a moved event moves its reminders with it.
  */
@@ -28,7 +28,7 @@ export interface GuestReminderSection {
   opensMinutesBefore: number;
   /**
    * Minutes before the event start after which the reminder is no longer
-   * sent. The two Zoom reminder windows never overlap.
+   * sent. The heads-up and the day-of reminder windows never overlap.
    */
   closesMinutesBefore: number;
   /** The section replies in the event thread the earlier reminder started, when there is one. */
@@ -38,10 +38,6 @@ export interface GuestReminderSection {
 const HOUR = 60;
 const DAY = 24 * HOUR;
 const DAY_OF_LEAD_MINUTES = 3 * HOUR;
-const zoomTemplate = {
-  heading: (programType: string) => `Day before: ${programType}`,
-  subjectVariant: 'Day before',
-};
 
 export const GUEST_REMINDER_SECTIONS: readonly GuestReminderSection[] = Object.freeze([
   {
@@ -54,23 +50,24 @@ export const GUEST_REMINDER_SECTIONS: readonly GuestReminderSection[] = Object.f
     closesMinutesBefore: DAY,
   },
   {
-    ...zoomTemplate,
     key: 'day-before',
     taskRef: 'remind-guest-1d',
     sourceSection: 'day-of',
-    label: 'Day-before guest reminder',
+    heading: () => 'Day before heads-up',
+    subjectVariant: 'Day before heads-up',
+    label: 'Day-before guest heads-up',
     opensMinutesBefore: DAY,
     closesMinutesBefore: DAY_OF_LEAD_MINUTES,
-    replyInThreadOf: 'week-before',
   },
   {
-    ...zoomTemplate,
     key: 'day-of',
     taskRef: 'remind-guest-1d',
+    heading: (programType) => `Day before: ${programType}`,
+    subjectVariant: 'Day before',
     label: 'Day-of guest reminder',
     opensMinutesBefore: DAY_OF_LEAD_MINUTES,
     closesMinutesBefore: 10,
-    replyInThreadOf: 'day-before',
+    replyInThreadOf: 'week-before',
   },
 ]);
 

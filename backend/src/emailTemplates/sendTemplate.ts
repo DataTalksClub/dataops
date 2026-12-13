@@ -28,6 +28,7 @@ export interface KnowledgeTemplateSendInput {
   templateId: string;
   sectionHeading: string;
   subjectVariant?: string;
+  afterOpeningParagraphSection?: string;
   /** Uppercase placeholder values; SENDER_NAME and RECIPIENT_NAME are server-owned. */
   values: Record<string, string>;
   recipientEmail: string;
@@ -58,7 +59,7 @@ type RenderedTemplateSection = { template: KnowledgeEmailTemplate; draft: Render
 
 /** Render from the caller's checked template, or load it when none is supplied. */
 export async function renderKnowledgeTemplateSection(
-  input: Pick<KnowledgeTemplateSendInput, 'templateId' | 'sectionHeading' | 'subjectVariant' | 'values' | 'recipientName'>,
+  input: Pick<KnowledgeTemplateSendInput, 'templateId' | 'sectionHeading' | 'subjectVariant' | 'afterOpeningParagraphSection' | 'values' | 'recipientName'>,
   loadedTemplate?: KnowledgeEmailTemplate,
 ): Promise<
   | ({ ok: true } & RenderedTemplateSection)
@@ -75,6 +76,7 @@ export async function renderKnowledgeTemplateSection(
     const draft = renderKnowledgeEmailTemplate(template, {
       sectionHeading: input.sectionHeading,
       subjectVariant: input.subjectVariant,
+      afterOpeningParagraphSection: input.afterOpeningParagraphSection,
       values: templateValuesWithNames(input.values, input.recipientName),
     });
     return { ok: true, template, draft };
@@ -145,7 +147,7 @@ export async function sendKnowledgeTemplateEmail(
 /** Deliver the exact draft the caller already checked and record it on the Task. */
 export async function deliverKnowledgeTemplateEmail(
   client: DynamoDBDocumentClient,
-  input: Omit<KnowledgeTemplateSendInput, 'templateId' | 'sectionHeading' | 'subjectVariant' | 'values'>,
+  input: Omit<KnowledgeTemplateSendInput, 'templateId' | 'sectionHeading' | 'subjectVariant' | 'afterOpeningParagraphSection' | 'values'>,
   rendered: RenderedTemplateSection,
 ): Promise<Extract<KnowledgeTemplateSendResult, { ok: true }>> {
   const { template, draft } = rendered;

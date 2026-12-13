@@ -27,7 +27,7 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { dtcEventPageUrlsForEventCard } from '../calendar/eventLinks';
 import { inviteStartIso } from '../calendar/holds';
-import { fetchGoogleEvent, HOLD_ORGANIZER, type HoldGoogleDeps } from '../calendar/holdGoogleSync';
+import { fetchGoogleEvent, HOLD_ORGANIZER, type HoldGoogleDeps, type LiveGoogleEvent } from '../calendar/holdGoogleSync';
 import { EVENT_CARD_FORMATS, type EventCardFormat } from '../cards/eventFormats';
 import { calendarInviteDeps } from '../db/calendarHolds';
 import { getCardConsistent, listAllCards, updateCardAdditive } from '../db/cards';
@@ -51,7 +51,7 @@ import { resolveNativeEventQna } from '../qna/service';
 import { makeTaskHistoryEvent } from '../routes/taskValidation';
 import { getEventByPublicId, publicIdFromEventUrl, type SiteEvent } from '../sitePublish/siteClient';
 import { berlinDate } from '../sponsorFinance/core';
-import { lookupGmailMessageById } from '../sponsorDocs/emailDelivery';
+import { deliverRenderedEmail, lookupGmailMessageById } from '../sponsorDocs/emailDelivery';
 import { loadKnowledgeEmailTemplate, type KnowledgeEmailTemplate } from '../sponsorDocs/knowledgeEmailTemplate';
 import type { Card, GuestReminderState, Task, Template } from '../types';
 import {
@@ -93,6 +93,7 @@ const TASK_DATE_LOOKBACK_DAYS = 30;
 const TASK_DATE_LOOKAHEAD_DAYS = 10;
 /** Before its window opens, a reminder is checked this early so a missing field is raised while there is time to fill it. */
 const PREFLIGHT_MINUTES = 2 * 24 * 60;
+const RSVP_LINE = 'Invite not accepted line';
 
 /** Addresses that are never the guest: DataTalks.Club's own mailboxes. */
 const HOUSE_ADDRESSES = new Set([OWNER_WORK_EMAIL, OPERATIONS_SENDER].map((address) => address.toLowerCase()));
@@ -157,6 +158,8 @@ export interface GuestReminderOutcome {
    * but are not reminder recipients.
    */
   recipients?: { speakers: Array<{ short: string; name: string; email: string; source: string }>; otherAttendees: string[] };
+  guestRsvps?: GuestRsvp[];
+  notifyOrin?: boolean;
   email?: GuestReminderEmailPreview;
   gmailMessageId?: string;
   message?: string;
@@ -178,6 +181,8 @@ interface CardContext {
   guests: string[];
   /** Who the reminder goes to: one verified email per DTC speaker, a subset of `guests`. */
   speakers: SpeakerResolution;
+  guestRsvps: GuestRsvp[];
+  inviteProblem?: string;
   siteEvent: SiteEvent | null;
   facts: Omit<ReminderFacts, 'timing'>;
   /** Problems that block every reminder of this Card, beyond the placeholders. */
@@ -187,6 +192,9 @@ interface CardContext {
   /** The Zoom link read from the live invite when the Card does not record it yet. */
   zoomBackfill?: string;
 }
+
+type RsvpStatus = 'accepted' | 'needsAction' | 'tentative' | 'declined' | 'unknown';
+interface GuestRsvp { email: string; status: RsvpStatus }
 
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const known = (value: string): Fact => ({ ok: true, value });
@@ -308,39 +316,51 @@ async function guestSpeakers(client: DynamoDBDocumentClient, card: Card, guests:
   };
 }
 
-/**
- * The speaker's private Zoom link: the location of the guest's calendar
- * invite on Orin's calendar, checked against the Card's recorded link, the
- * guests on the invite and its time. The DTC event's public join link is
- * never a source.
- */
-async function speakerZoomFact(card: Card, guests: string[], calendar: HoldGoogleDeps): Promise<{ fact: Fact; backfill?: string }> {
-  const fix = 'send or repair the guest calendar invite with `dataops cards time` / `dataops cards invite guests` (sop.events.calendar.create-a-calender-invite-for-the-guests-speaker-for-an-event); never put it on the DTC event join URL';
-  const stored = card.eventTime?.zoomUrl;
+const FIX_GUEST_INVITE = 'send or repair the guest calendar invite with `dataops cards time` / `dataops cards invite guests` (sop.events.calendar.create-a-calender-invite-for-the-guests-speaker-for-an-event)';
+
+type GuestInvite = { ok: true; event: LiveGoogleEvent; rsvps: GuestRsvp[] } | { ok: false; problem: string };
+
+function rsvpStatus(status: string | undefined): RsvpStatus {
+  switch (status?.toLowerCase()) {
+    case 'accepted': return 'accepted';
+    case 'needsaction': return 'needsAction';
+    case 'tentative': return 'tentative';
+    case 'declined': return 'declined';
+    default: return 'unknown';
+  }
+}
+
+async function readGuestInvite(card: Card, guests: string[], calendar: HoldGoogleDeps): Promise<GuestInvite> {
+  if (!guests.length) return { ok: false, problem: 'the Card has no guest, so no guest calendar invite' };
   const organizerEventId = card.eventTime?.googleEventIds?.[HOLD_ORGANIZER];
   if (!organizerEventId) {
-    return { fact: unknown(`the Card has no private guest calendar invite on ${HOLD_ORGANIZER}; ${fix}`) };
+    return { ok: false, problem: `the Card has no private guest calendar invite on ${HOLD_ORGANIZER}; ${FIX_GUEST_INVITE}` };
   }
   const fetched = await fetchGoogleEvent(organizerEventId, HOLD_ORGANIZER, calendar);
-  if (fetched.state === 'gone') return { fact: unknown(`the guest calendar invite ${organizerEventId} is cancelled or gone; ${fix}`) };
-  // Unreadable is not verified: the next run tries again.
-  if (fetched.state === 'deferred') return { fact: unknown(`the guest calendar invite could not be read (${fetched.reason})`) };
+  if (fetched.state === 'gone') return { ok: false, problem: `the guest calendar invite ${organizerEventId} is cancelled or gone; ${FIX_GUEST_INVITE}` };
+  if (fetched.state === 'deferred') return { ok: false, problem: `the guest calendar invite could not be read (${fetched.reason})` };
   const live = fetched.event;
-  const location = String(live.location || '').trim();
-  if (!isZoomUrl(location)) return { fact: unknown(`the guest calendar invite has no Zoom link as its location; ${fix}`) };
   const attendees = new Map(
     (live.attendees || []).map((attendee) => [
-      String(attendee.email || '').toLowerCase(),
-      attendee as { email?: string; responseStatus?: string },
+      String(attendee.email || '').trim().toLowerCase(),
+      rsvpStatus(attendee.responseStatus),
     ]),
   );
   const absent = guests.filter((guest) => !attendees.has(guest));
-  if (absent.length) return { fact: unknown(`${absent.join(', ')} ${absent.length === 1 ? 'is' : 'are'} not on the guest calendar invite; add with \`dataops cards invite guests\``) };
-  const declined = guests.filter((guest) => String(attendees.get(guest)?.responseStatus || '').toLowerCase() === 'declined');
-  if (declined.length) return { fact: unknown(`${declined.join(', ')} declined the guest calendar invite; confirm a new time before sending a reminder`) };
+  if (absent.length) return { ok: false, problem: `${absent.join(', ')} ${absent.length === 1 ? 'is' : 'are'} not on the guest calendar invite; add with \`dataops cards invite guests\`` };
   if (!card.eventTime?.startIso || !sameInstant(live.start?.dateTime, inviteStartIso(card.eventTime.startIso))) {
-    return { fact: unknown(`the guest calendar invite starts at ${live.start?.dateTime || 'an unknown time'}, not five minutes before the event start; ${fix}`) };
+    return { ok: false, problem: `the guest calendar invite starts at ${live.start?.dateTime || 'an unknown time'}, not five minutes before the event start; ${FIX_GUEST_INVITE}` };
   }
+  return { ok: true, event: live, rsvps: guests.map((email) => ({ email, status: attendees.get(email) ?? 'unknown' })) };
+}
+
+function speakerZoomFact(card: Card, invite: GuestInvite): { fact: Fact; backfill?: string } {
+  if (!invite.ok) return { fact: unknown(invite.problem) };
+  const location = String(invite.event.location || '').trim();
+  if (!isZoomUrl(location)) return { fact: unknown(`the guest calendar invite has no Zoom link as its location; ${FIX_GUEST_INVITE}; never put it on the DTC event join URL`) };
+  const declined = invite.rsvps.filter(({ status }) => status === 'declined').map(({ email }) => email);
+  if (declined.length) return { fact: unknown(`${declined.join(', ')} declined the guest calendar invite; confirm a new time before sending a reminder`) };
+  const stored = card.eventTime?.zoomUrl;
   if (stored && zoomMeetingNumber(stored) !== zoomMeetingNumber(location)) {
     return { fact: unknown('the Zoom link on the guest calendar invite differs from the one the Card records; repair the invite through DataOps') };
   }
@@ -401,10 +421,14 @@ async function loadCardContext(
 
   const names = await guestSpeakers(client, card, guests, siteEvent);
   const calendar = deps.calendar || await calendarInviteDeps({}, client);
-  // The speakers must be on the invite and not have declined it; other guests are theirs to keep.
+  // Only verified speakers' responses drive reminders. Coordinators keep their invitations.
   const invitees = names.resolution.ok ? names.resolution.speakers.map((speaker) => speaker.email) : guests;
-  const zoom = guests.length ? await speakerZoomFact(card, invitees, calendar) : { fact: unknown('the Card has no guest, so no guest calendar invite') };
-  if (zoom.fact.ok && siteEvent && zoomMeetingNumber(String(siteEvent.zoom_join_url || '')) === zoomMeetingNumber(zoom.fact.value)) {
+  const invite = await readGuestInvite(card, invitees, calendar);
+  const zoom = speakerZoomFact(card, invite);
+  const privateUrl = invite.ok ? invite.event.location?.trim() : undefined;
+  const publicUrl = String(siteEvent?.zoom_join_url || '').trim();
+  const privateMeeting = zoomMeetingNumber(privateUrl);
+  if (siteEvent && privateUrl && (privateUrl === publicUrl || (privateMeeting && zoomMeetingNumber(publicUrl) === privateMeeting))) {
     blockers.push(`PRIVACY: the speaker's private Zoom room is set as the public join URL of DTC event ${siteEvent.public_id}, which the site emails to every registrant; clear it with \`dtc events update ${siteEvent.public_id} --join-url ""\` and keep the speaker room only on the guest invite`);
   }
 
@@ -414,6 +438,8 @@ async function loadCardContext(
     tasks,
     guests,
     speakers: names.resolution,
+    guestRsvps: invite.ok ? invite.rsvps : invitees.map((email) => ({ email, status: 'unknown' })),
+    ...(!invite.ok ? { inviteProblem: invite.problem } : {}),
     siteEvent,
     noGuest: names.noGuest,
     blockers,
@@ -584,6 +610,7 @@ async function block(
       state: stateKind,
       messageIdHeader: claim?.messageIdHeader || reminderMessageIdHeader(task.id, section.key),
       ...(claim?.claimedAt ? { claimedAt: claim.claimedAt } : {}),
+      ...(prior?.rsvpNotice ? { rsvpNotice: prior.rsvpNotice } : {}),
       blockers,
       blockedAt: changed ? now.toISOString() : prior?.blockedAt || now.toISOString(),
       notedFingerprint: print,
@@ -615,7 +642,12 @@ async function skip(
     skippedBy: GUEST_REMINDER_ACTOR,
     notBeforeAt: null,
     comment: reason,
-    ...(guestReminder ? { guestReminder } : {}),
+    ...(guestReminder ? {
+      guestReminder: {
+        ...guestReminder,
+        ...(task.guestReminder?.rsvpNotice ? { rsvpNotice: task.guestReminder.rsvpNotice } : {}),
+      },
+    } : {}),
   }, { history: [makeTaskHistoryEvent('skipped', task, { actorId: GUEST_REMINDER_ACTOR, note: reason })], triggerKind: 'guest-reminder-skipped' });
 }
 
@@ -643,6 +675,7 @@ async function complete(
       state: 'sent',
       messageIdHeader: reminderMessageIdHeader(task.id, section.key),
       gmailMessageId: sent.gmailMessageId,
+      ...(fresh.guestReminder?.rsvpNotice ? { rsvpNotice: fresh.guestReminder.rsvpNotice } : {}),
       ...(sent.threadId ? { threadId: sent.threadId } : {}),
       sentAt: sent.sentAt,
     },
@@ -788,7 +821,7 @@ function buildOccurrenceReminderTaskData(
   const id = occurrenceReminderTaskId(card.id, section.key, occurrenceStartIso, attempt);
   const window = reminderWindow(section, occurrenceStartIso);
   const date = occurrenceTaskDate(section, occurrenceStartIso);
-  const description = `Automatic: ${section.label.toLowerCase()}${section.key === 'week-before' ? '' : ' with Zoom'} (${date})`;
+  const description = `Automatic: ${section.label.toLowerCase()}${section.key === 'day-of' ? ' with Zoom' : ''} (${date})`;
   const assigneeId = seedTask?.assigneeId || card.ownerId;
   const dependsOn = section.sourceSection ? seedTask?.dependsOn : (dependsOnTaskId ? [dependsOnTaskId] : undefined);
   return {
@@ -1054,6 +1087,10 @@ function emptyCounts(): Record<GuestReminderOutcomeState, number> {
   return { scheduled: 0, 'would-send': 0, sent: 0, blocked: 0, superseded: 0, missed: 0, 'not-applicable': 0, busy: 0, error: 0 };
 }
 
+function hasZoomLink(draft: { subject: string; body: string }): boolean {
+  return /(?:^|[^\w-])zoom\.us\b/i.test(`${draft.subject}\n${draft.body}`);
+}
+
 /** The Gmail thread a section replies in: the earlier reminder's for the same occurrence, from its recorded send or its saved Gmail link. */
 function replyThread(section: GuestReminderSection, tasks: Task[], card: Card, occurrenceStartIso?: string | null): string | undefined {
   if (!section.replyInThreadOf) return undefined;
@@ -1063,10 +1100,10 @@ function replyThread(section: GuestReminderSection, tasks: Task[], card: Card, o
     && (!occurrenceStartIso || isClosedTaskCoveringOccurrence(task, earlierSection, card, occurrenceStartIso)));
   const earlier = matching.at(-1);
   const threadId = earlier && (earlier.guestReminder?.threadId || gmailThreadIdFromLink(earlier.link));
-  return threadId || replyThread(earlierSection, tasks, card, occurrenceStartIso);
+  return threadId || undefined;
 }
 
-/** Keep non-reminder prerequisites and retire an unsent week-before reminder when the Zoom email is due. */
+/** Keep non-reminder prerequisites and retire an unsent week-before reminder when a later one is due. */
 function openPrerequisites(task: Task, section: GuestReminderSection, tasks: Task[], currentStartIso: string | null): { siblings: Task[]; others: Task[] } {
   const byId = new Map(tasks.map((candidate) => [candidate.id, candidate]));
   const open = (task.dependsOn || []).map((id) => byId.get(id)).filter((candidate): candidate is Task => Boolean(candidate) && !['done', 'skipped'].includes(candidate!.status));
@@ -1082,6 +1119,55 @@ function openPrerequisites(task: Task, section: GuestReminderSection, tasks: Tas
   };
 }
 
+/** Deliver the internal RSVP notice under the heads-up Task's send claim. */
+async function notifyOrinAboutRsvp(
+  client: DynamoDBDocumentClient,
+  claimed: Task,
+  context: CardContext,
+  unaccepted: GuestRsvp[],
+): Promise<Task> {
+  const state = claimed.guestReminder!;
+  if (state.rsvpNotice?.gmailMessageId || unaccepted.length === 0) return claimed;
+  const messageId = reminderMessageIdHeader(claimed.id, state.section).replace('@', '.rsvp@');
+  let gmailMessageId: string | undefined;
+  if (state.rsvpNotice) {
+    const lookup = await lookupGmailMessageById({ messageId });
+    if (lookup.state === 'unknown') throw new Error(`The RSVP notice is unconfirmed (${lookup.reason}); the next run checks Gmail again.`);
+    if (lookup.state === 'found') gmailMessageId = lookup.messageId;
+  } else {
+    claimed = await patchTask(client, claimed, {
+      guestReminder: { ...state, rsvpNotice: {} },
+    }, { triggerKind: 'guest-reminder-rsvp-claim' });
+  }
+  if (!gmailMessageId) {
+    const { card } = context;
+    const result = await deliverRenderedEmail(client, {
+      draft: {
+        subject: `[DataOps] Guest RSVP outstanding for ${card.title}`,
+        body: [
+          `The guest RSVP is outstanding for ${card.title}.`,
+          ...unaccepted.map(({ email, status }) => `${email}: ${status}`),
+          `Event start: ${card.eventTime?.startIso}`,
+          `https://ops.dtcdev.click/cards?cardId=${card.id}`,
+        ].join('\n'),
+      },
+      recipientEmail: OPERATIONS_SENDER,
+      recipients: [OPERATIONS_SENDER],
+      taskId: claimed.id,
+      cc: [],
+      exactCc: true,
+      messageId,
+    });
+    if (result.state !== 'sent' || !result.messageId) {
+      throw new Error(`The RSVP notice for Orin is unconfirmed (${result.reason || result.state}); the next run checks Gmail again.`);
+    }
+    gmailMessageId = result.messageId;
+  }
+  return patchTask(client, claimed, {
+    guestReminder: { ...state, rsvpNotice: { gmailMessageId } },
+  }, { triggerKind: 'guest-reminder-rsvp-sent' });
+}
+
 async function processReminder(
   client: DynamoDBDocumentClient,
   task: Task,
@@ -1093,10 +1179,17 @@ async function processReminder(
 ): Promise<GuestReminderOutcome> {
   const { now, dryRun, pageOperator } = options;
   const { card } = context;
+  const headsUp = section.key === 'day-before';
+  const checksRsvp = section.key !== 'day-of';
+  const unaccepted = context.guestRsvps.filter(({ status }) => status !== 'accepted' && status !== 'unknown');
+  const notifyOrin = headsUp && unaccepted.length > 0;
+  const cc = headsUp ? [] : [OWNER_WORK_EMAIL];
   const base: GuestReminderOutcome = {
     taskId: task.id, cardId: card.id, cardTitle: card.title || '', section: section.key, state: 'scheduled',
     ...(context.noGuest ? {} : { fields: fieldReport(context) }),
     ...(context.speakers.ok ? { recipients: { speakers: context.speakers.speakers, otherAttendees: context.speakers.otherAttendees } } : {}),
+    ...(context.guestRsvps.length ? { guestRsvps: context.guestRsvps } : {}),
+    ...(notifyOrin ? { notifyOrin: true } : {}),
   };
   const recipients = context.speakers.ok ? context.speakers.speakers.map((speaker) => speaker.email) : [];
   const startIso = card.eventTime?.startIso;
@@ -1143,7 +1236,7 @@ async function processReminder(
   const phase = windowPhase(window, now);
   if (phase === 'closed') {
     const reason = section.key === 'week-before'
-      ? `Superseded: the week-before reminder was not sent before ${window.closesAt}; the Zoom reminders carry the same facts.`
+      ? `Superseded: the week-before reminder was not sent before ${window.closesAt}; later reminders carry the event details.`
       : `Missed: the ${section.label.toLowerCase()} window closed at ${window.closesAt}${prior?.blockers?.length ? ` (blocked: ${prior.blockers.join(' | ')})` : ''}.`;
     if (!dryRun) {
       if (section.key !== 'week-before' && !await alertBlocked(task, context, section, [reason], pageOperator, normalizedStartIso)) {
@@ -1158,9 +1251,13 @@ async function processReminder(
   const blockers = [...context.blockers];
   if (templateProblem) blockers.push(templateProblem);
   const programType = context.facts.programType.ok ? context.facts.programType.value : null;
-  const heading = programType ? section.heading(programType) : null;
+  const heading = programType || headsUp ? section.heading(programType || '') : null;
   const found = template && heading ? findTemplateSection(template.markdown, heading) : null;
-  if (template && heading && !found) blockers.push(`the template ${GUEST_REMINDER_TEMPLATE_ID} has no "${heading}" section with a text block`);
+  const rsvpLine = checksRsvp && unaccepted.length && template ? findTemplateSection(template.markdown, RSVP_LINE) : null;
+  const missingSection = template && ((heading && !found) ? heading : (checksRsvp && unaccepted.length && !rsvpLine ? RSVP_LINE : null));
+  if (missingSection) blockers.push(`the template ${GUEST_REMINDER_TEMPLATE_ID} has no "${missingSection}" section with a text block`);
+  if (checksRsvp && context.inviteProblem) blockers.push(`guest RSVP: ${context.inviteProblem}`);
+  else if (checksRsvp && context.guestRsvps.some(({ status }) => status === 'unknown')) blockers.push('guest RSVP: the private calendar invite has no recognized response for a guest');
   if (!programType) {
     // Without the event type there is no section to read; name every missing field instead.
     for (const [field, status] of Object.entries(fieldReport(context))) {
@@ -1171,7 +1268,8 @@ async function processReminder(
   const subjectText = template ? (subjectLine(template.markdown, section.subjectVariant) || '') : '';
   const sendDate = berlinDate(phase === 'not-yet' ? new Date(window.opensAt) : now);
   const timing = sendDate === berlinDate(new Date(startIso)) ? 'today' : 'tomorrow';
-  const resolution = found ? resolvePlaceholders([...new Set([...placeholdersIn(subjectText), ...placeholdersIn(found.text)])], { ...context.facts, timing }) : { values: {}, missing: [] };
+  const sectionText = [subjectText, found?.text, rsvpLine?.text].filter(Boolean).join('\n');
+  const resolution = found ? resolvePlaceholders(placeholdersIn(sectionText), { ...context.facts, timing }) : { values: {}, missing: [] };
   blockers.push(...resolution.missing);
   // RECIPIENT_NAME is server-owned: it is the guest first name(s), passed as the recipient name.
   // The recipients are the verified DTC speakers; without them nothing goes out.
@@ -1187,19 +1285,27 @@ async function processReminder(
       await block(client, task, context, section, blockers, now, {
         pageOperator,
         occurrenceStart: normalizedStartIso,
-        alertEarly: Boolean(templateProblem || (template && heading && !found)),
+        alertEarly: Boolean(templateProblem || missingSection),
       });
+      if (headsUp && phase === 'open' && template && !found) {
+        const fresh = await getTaskConsistent(client, task.id);
+        if (fresh?.guestReminder?.state === 'blocked' && (fresh.status === 'todo' || fresh.status === 'waiting')) {
+          await skip(client, fresh, `Missed: ${blockers.join(' | ')}`, now, skipState());
+          return { ...timed, state: 'missed', blockers };
+        }
+      }
     }
     // A dry run blocked only on the template's approval still shows the exact email, for review.
     const onlyApproval = dryRun && found && blockers.length === 1 && blockers[0] === templateProblem && template;
     if (onlyApproval) {
       const preview = await renderKnowledgeTemplateSection({
         templateId: GUEST_REMINDER_TEMPLATE_ID, sectionHeading: found.heading, subjectVariant: section.subjectVariant, values: resolution.values, recipientName,
+        ...(rsvpLine ? { afterOpeningParagraphSection: rsvpLine.heading } : {}),
       }, template);
-      if (preview.ok) {
+      if (preview.ok && (!headsUp || !hasZoomLink(preview.draft))) {
         const threadId = replyThread(section, context.tasks, card, normalizedStartIso);
         return { ...timed, state: 'blocked', blockers, email: {
-          to: recipients, cc: [OWNER_WORK_EMAIL], subject: preview.draft.subject, body: preview.draft.body,
+          to: recipients, cc, subject: preview.draft.subject, body: preview.draft.body,
           ...(threadId ? { threadId } : {}), templateRevision: preview.template.revision,
         } };
       }
@@ -1208,7 +1314,6 @@ async function processReminder(
   }
 
   const threadId = replyThread(section, context.tasks, card, normalizedStartIso);
-  const cc = [OWNER_WORK_EMAIL];
   if (phase === 'not-yet' && !preflight && !dryRun) {
     await keepScheduled(client, task, window);
     return { ...timed, state: 'scheduled' };
@@ -1221,6 +1326,7 @@ async function processReminder(
     subjectVariant: section.subjectVariant,
     values: resolution.values,
     recipientName,
+    ...(rsvpLine ? { afterOpeningParagraphSection: rsvpLine.heading } : {}),
   }, template!);
   if (!rendered.ok) {
     const renderBlockers = [`the template section did not render: ${rendered.message}`];
@@ -1229,6 +1335,11 @@ async function processReminder(
         pageOperator, occurrenceStart: normalizedStartIso, alertEarly: true,
       });
     }
+    return { ...timed, state: 'blocked', blockers: renderBlockers };
+  }
+  if (headsUp && hasZoomLink(rendered.draft)) {
+    const renderBlockers = ['the Day before heads-up section contains a Zoom link; remove the link from that section'];
+    if (!dryRun) await block(client, task, context, section, renderBlockers, now, { pageOperator, occurrenceStart: normalizedStartIso, alertEarly: true });
     return { ...timed, state: 'blocked', blockers: renderBlockers };
   }
   const email: GuestReminderEmailPreview = {
@@ -1270,6 +1381,7 @@ async function processReminder(
         state: 'sending',
         messageIdHeader,
         claimedAt: now.toISOString(),
+        ...(prior?.rsvpNotice ? { rsvpNotice: prior.rsvpNotice } : {}),
       },
     }, { triggerKind: 'guest-reminder-claim' });
   } catch (error) {
@@ -1283,6 +1395,8 @@ async function processReminder(
       ? { eventTime: { ...current.eventTime, zoomUrl: context.zoomBackfill } }
       : {})).catch((error) => console.error(`Could not record the Zoom link on Card ${card.id}: ${(error as Error).message}`));
   }
+
+  if (notifyOrin) claimed = await notifyOrinAboutRsvp(client, claimed, context, unaccepted);
 
   const send = (thread?: string) => deliverKnowledgeTemplateEmail(client, {
     recipientEmail: recipients[0],

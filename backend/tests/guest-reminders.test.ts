@@ -72,6 +72,9 @@ const MARKDOWN = [
   '2. Day before',
   'Subject: Zoom link for your DataTalks.Club <PROGRAM_TYPE> on <EVENT_DATE>',
   '',
+  '3. Day before heads-up',
+  'Subject: Your DataTalks.Club <PROGRAM_TYPE> tomorrow',
+  '',
   '## Template',
   '',
   '### Week before',
@@ -112,6 +115,21 @@ const MARKDOWN = [
   'Thanks,',
   '<SENDER_NAME>',
   fence,
+  '',
+  '### Day before heads-up',
+  `${fence}text`,
+  'Hi <RECIPIENT_NAME>,',
+  '',
+  'Our <PROGRAM_TYPE> starts tomorrow at <EVENT_TIME_BERLIN>.',
+  '',
+  'Thanks,',
+  '<SENDER_NAME>',
+  fence,
+  '',
+  '### Invite not accepted line',
+  `${fence}text`,
+  'Could you confirm the event on <EVENT_DATE> at <EVENT_TIME_BERLIN>?',
+  fence,
 ].join('\n');
 
 interface Sent { raw: string; body: Record<string, unknown> }
@@ -119,6 +137,7 @@ interface Sent { raw: string; body: Record<string, unknown> }
 describe('guest reminder automation', () => {
   let client: DynamoDBDocumentClient;
   let templateStatus = 'active';
+  let templateMarkdown = MARKDOWN;
   let sent: Sent[] = [];
   let devAlerts: Parameters<NonNullable<GuestReminderDeps['pageOperator']>>[0][] = [];
   let alertAvailable = true;
@@ -139,7 +158,7 @@ describe('guest reminder automation', () => {
     await createUserWithId(client, ORIN, { name: 'Orin Test', email: 'orin@datatalks.club', role: 'admin' });
     await client.send(new PutCommand({ TableName: TABLE_TEMPLATES, Item: { PK: `TEMPLATE#${WEBINAR.id}`, SK: `TEMPLATE#${WEBINAR.id}`, ...WEBINAR } }));
     await client.send(new PutCommand({ TableName: TABLE_TEMPLATES, Item: { PK: `TEMPLATE#${PODCAST.id}`, SK: `TEMPLATE#${PODCAST.id}`, ...PODCAST } }));
-    setKnowledgeEmailTemplateLoaderForTests(async (id) => ({ id, revision: 'kb-rev-1', markdown: MARKDOWN, status: templateStatus }));
+    setKnowledgeEmailTemplateLoaderForTests(async (id) => ({ id, revision: 'kb-rev-1', markdown: templateMarkdown, status: templateStatus }));
     setSponsorDocEmailDepsForTests({
       brokerUrl: 'https://dapier.example.test',
       credential: 'dp_test',
@@ -198,6 +217,7 @@ describe('guest reminder automation', () => {
 
   beforeEach(() => {
     templateStatus = 'active';
+    templateMarkdown = MARKDOWN;
     sent = [];
     devAlerts = [];
     alertAvailable = true;
@@ -205,7 +225,7 @@ describe('guest reminder automation', () => {
     gmailLookupAnswer = 'not_found';
     invite = {
       id: 'invite-1', status: 'confirmed', location: ZOOM, organizer: { email: 'orin@datatalks.club' },
-      start: { dateTime: '2026-12-16T15:55:00Z' }, attendees: [{ email: GUEST }, { email: 'alexey@datatalks.club' }],
+      start: { dateTime: '2026-12-16T15:55:00Z' }, attendees: [{ email: GUEST, responseStatus: 'accepted' }, { email: 'alexey@datatalks.club' }],
     };
     siteEvent = {
       id: '11111111-2222-3333-4444-555555555555', public_id: 475, slug: 'live-qa', status: 'upcoming', type: 'webinar',
@@ -269,7 +289,7 @@ describe('guest reminder automation', () => {
     assert.equal((await getTaskConsistent(client, week.id))?.status, 'todo');
   });
 
-  it('sends the week reminder and both Zoom reminders once, recording separate Gmail IDs in the same thread', async () => {
+  it('sends the week reminder, heads-up and Zoom email once, recording separate Gmail IDs', async () => {
     const { card, week, day } = await eventCard();
     const first = await run('2026-12-09T16:05:00Z', { cardId: card.id });
     assert.deepEqual(first.outcomes.map((o) => [o.section, o.state]), [['week-before', 'sent'], ['day-before', 'scheduled'], ['day-of', 'scheduled']]);
@@ -288,13 +308,15 @@ describe('guest reminder automation', () => {
     await run('2026-12-09T16:20:00Z', { cardId: card.id });
     assert.equal(sent.length, 1, 'never twice');
 
-    const earlyZoom = await run('2026-12-15T15:59:59Z', { cardId: card.id, dryRun: true });
-    const [dayBeforePreview, dayOfPreview] = earlyZoom.outcomes;
+    const early = await run('2026-12-15T15:59:59Z', { cardId: card.id, dryRun: true });
+    const [dayBeforePreview, dayOfPreview] = early.outcomes;
     assert.equal(dayBeforePreview.state, 'scheduled');
     assert.equal(dayBeforePreview.opensAt, '2026-12-15T16:00:00.000Z');
     assert.equal(dayBeforePreview.closesAt, '2026-12-16T13:00:00.000Z');
-    assert.equal(dayBeforePreview.email?.subject, dayOfPreview.email?.subject);
-    assert.match(dayBeforePreview.email!.body, /See you tomorrow/);
+    assert.equal(dayBeforePreview.email?.subject, 'Your DataTalks.Club webinar tomorrow');
+    assert.match(dayBeforePreview.email!.body, /starts tomorrow/);
+    assert.doesNotMatch(dayBeforePreview.email!.body, /Zoom|Could you confirm/);
+    assert.deepEqual(dayBeforePreview.guestRsvps, [{ email: GUEST, status: 'accepted' }]);
     assert.match(dayOfPreview.email!.body, /See you today/);
 
     const atDayBefore = '2026-12-15T16:00:00Z';
@@ -311,15 +333,15 @@ describe('guest reminder automation', () => {
     assert.deepEqual(dayRun.outcomes.map((o) => [o.section, o.state]), [['day-of', 'sent']]);
     await run('2026-12-16T13:15:00Z', { cardId: card.id });
     assert.equal(sent.length, 3);
-    for (const [index, id, key] of [[1, dayBeforeId, 'day-before'], [2, day.id, 'day-of']] as const) {
-      assert.equal(sent[index].body.threadId, 'thread-1');
-      assert.ok(decoded(index).includes(`Message-ID: ${reminderMessageIdHeader(id, key)}\r\n`));
-      assert.match(decoded(index), /^Cc: alexey@datatalks\.club\r$/m, 'the thread Cc is not inherited');
-      assert.match(decoded(index), /^In-Reply-To: <first@mail\.gmail\.com>\r$/m);
-      const html = Buffer.from(bodyOf(decoded(index).split('text/html')[1] || ''), 'base64').toString('utf8');
-      assert.match(html, /81234567890/, 'the private Zoom link goes to the guest');
-      assert.match(html, /16:55 CET/);
-    }
+    assert.equal(sent[1].body.threadId, undefined, 'the heads-up uses its approved subject in its own thread');
+    assert.ok(decoded(1).includes(`Message-ID: ${reminderMessageIdHeader(dayBeforeId, 'day-before')}\r\n`));
+    assert.equal(sent[2].body.threadId, 'thread-1');
+    assert.ok(decoded(2).includes(`Message-ID: ${reminderMessageIdHeader(day.id, 'day-of')}\r\n`));
+    assert.match(decoded(2), /^Cc: alexey@datatalks\.club\r$/m, 'the thread Cc is not inherited');
+    assert.match(decoded(2), /^In-Reply-To: <first@mail\.gmail\.com>\r$/m);
+    const html = Buffer.from(bodyOf(decoded(2).split('text/html')[1] || ''), 'base64').toString('utf8');
+    assert.match(html, /81234567890/, 'the private Zoom link goes to the guest');
+    assert.match(html, /16:55 CET/);
     assert.equal((await getTaskConsistent(client, day.id))?.guestReminder?.gmailMessageId, 'gmail-3');
   });
 
@@ -353,7 +375,54 @@ describe('guest reminder automation', () => {
     assert.equal((await getTaskConsistent(client, day.id))?.status, 'done');
   });
 
-  it('keeps the day-before claim through failed Gmail lookups and threads the day-of email after recovery', async () => {
+  it('inserts the RSVP paragraph in the week reminder and heads-up and notifies only Orin once at the heads-up', async () => {
+    const { card } = await eventCard();
+    const instant = '2026-12-15T16:00:00Z';
+    const headsUpId = occurrenceReminderTaskId(card.id, 'day-before', START);
+    for (const status of ['needsAction', 'tentative', 'declined']) {
+      invite = { ...invite!, location: '', attendees: [{ email: GUEST, responseStatus: status }] };
+      const week = await run('2026-12-09T16:00:00Z', { cardId: card.id, dryRun: true });
+      assert.match(week.outcomes[0].email!.body, /takes about 60 minutes\.\n\nCould you confirm .*\?\n\nEvent page:/);
+      assert.equal(week.outcomes[0].notifyOrin, undefined);
+      const headsUp = await run(instant, { cardId: card.id, dryRun: true });
+      const outcome = headsUp.outcomes.find((result) => result.section === 'day-before')!;
+      assert.equal(outcome.state, 'would-send');
+      assert.deepEqual(outcome.guestRsvps, [{ email: GUEST, status }]);
+      assert.equal(outcome.notifyOrin, true);
+      assert.match(outcome.email!.body, /starts tomorrow at 17:00 CET\.\n\nCould you confirm .*\?\n\nThanks,/);
+    }
+    assert.equal(sent.length, 0, 'preview does not email the guests or Orin');
+    const overlap = await Promise.all([run(instant, { cardId: card.id }), run(instant, { cardId: card.id })]);
+    assert.equal(overlap.flatMap(({ outcomes }) => outcomes).filter((o) => o.state === 'sent').length, 1);
+    await run('2026-12-15T16:15:00Z', { cardId: card.id });
+    assert.equal(sent.length, 2, 'one heads-up and one separate internal notice');
+    assert.match(decoded(0), /^To: orin@datatalks\.club\r$/m);
+    assert.doesNotMatch(decoded(0), /^Cc:|^To:.*(?:guest@example\.test|alexey@datatalks\.club)/m);
+    assert.match(decoded(1), /^To: guest@example\.test\r$/m);
+    assert.doesNotMatch(decoded(1), /^Cc:/m);
+    const receipt = (await getTaskConsistent(client, headsUpId))!.guestReminder;
+    assert.equal(receipt?.rsvpNotice?.gmailMessageId, 'gmail-1');
+    assert.equal(receipt?.gmailMessageId, 'gmail-2');
+  });
+
+  it('alerts dev when the heads-up section is missing and leaves the Zoom email for its own window', async () => {
+    const { card } = await eventCard();
+    templateMarkdown = MARKDOWN.replace('### Day before heads-up', '### Unpublished heads-up');
+    const missing = await run('2026-12-15T16:00:00Z', { cardId: card.id });
+    const headsUp = missing.outcomes.find((o) => o.section === 'day-before')!;
+    assert.equal(headsUp.state, 'missed');
+    assert.match(headsUp.blockers!.join('\n'), /no "Day before heads-up" section/);
+    assert.equal(headsUp.email, undefined);
+    assert.equal(sent.length, 0);
+    assert.equal(devAlerts.length, 1);
+    assert.match(devAlerts[0].reason, /no "Day before heads-up" section/);
+    assert.equal((await getTaskConsistent(client, headsUp.taskId))?.status, 'skipped');
+    const dayOf = await run('2026-12-16T13:00:00Z', { cardId: card.id });
+    assert.equal(dayOf.outcomes.find((o) => o.section === 'day-of')?.state, 'sent');
+    assert.equal(sent.length, 1, 'only the 3-hour email contains the Zoom link');
+  });
+
+  it('keeps the day-before claim through failed Gmail lookups and never resends a recovered heads-up', async () => {
     const { card, week } = await eventCard();
     await updateTask(client, week.id, { expectedVersion: week.version, patch: { status: 'skipped' } });
     const dayBeforeId = occurrenceReminderTaskId(card.id, 'day-before', START);
@@ -387,7 +456,7 @@ describe('guest reminder automation', () => {
     assert.equal(sent.length, 0, 'Gmail already accepted the day-before message');
     await run('2026-12-16T13:00:00Z', { cardId: card.id });
     assert.equal(sent.length, 1);
-    assert.equal(sent[0].body.threadId, 'thread-earlier');
+    assert.equal(sent[0].body.threadId, undefined, 'without a week-before thread, keep the Zoom subject in a new thread');
   });
 
   it('pages dev before the send window when the template becomes proposed, then sends when it is active again', async () => {
