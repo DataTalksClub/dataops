@@ -460,3 +460,20 @@ reviewed change to `backend/src/podcast/episodeDeletion.ts` after the exact UUID
 are confirmed on the private intake; record the observed version and evidence
 reference, without copying private operational details into this repository.
 Names and CLI flags cannot grant authorization.
+
+## Privacy workflow
+
+`dataops privacy --help` shows the synthetic operator workflow. For an isolated
+round trip with an erase retry, restricted replay, snapshot expiration, and a
+restore drill, run:
+
+```bash
+dataops privacy synthetic-check --synthetic --retention-seconds 60 --json
+```
+
+The duration in this command applies to its disposable fixture. Use
+`--url https://ops.dtcdev.click` to check the deployed portal's health in the
+same run. The workflow executes against built-in local fixtures. The health
+request has no credentials, subject data, or request body.
+
+See [Privacy CLI coverage and artifacts](../docs/privacy-cli.md).

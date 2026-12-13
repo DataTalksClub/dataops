@@ -396,7 +396,11 @@ def test_backend_schedules_are_explicit_identity_stable_resources_with_exact_beh
 def test_deploy_workflow_pins_toolchain_and_resolves_only_existing_schedule_targets():
     workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
     assert (REPO_ROOT / ".node-version").read_text(encoding="utf-8") == "20.20.2\n"
-    assert workflow.count('node-version-file: ".node-version"') == 2
+    for job, end in (("checks", "privacy-smoke"), ("privacy-smoke", "deploy"), ("deploy", None)):
+        section = workflow.split(f"  {job}:\n", 1)[1]
+        if end:
+            section = section.split(f"  {end}:\n", 1)[0]
+        assert section.count('node-version-file: ".node-version"') == 1
     assert 'node-version: "20"' not in workflow
     assert workflow.count("version: 1.175.0\n") == 2
     deploy_config = tomllib.loads((REPO_ROOT / "samconfig.toml").read_text(encoding="utf-8"))

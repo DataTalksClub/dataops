@@ -107,6 +107,30 @@ jobs:
 
 
 
+  privacy-smoke:
+    name: Verify the synthetic privacy CLI after deployment
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: ".node-version"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install CLI dependencies
+        run: npm ci --workspace dataops-cli
+
+      - name: Check the deployed portal and run the synthetic workflow
+        run: |
+          node cli/bin/dataops.mjs privacy synthetic-check --synthetic --retention-seconds 60 \
+            --url https://ops.dtcdev.click --json
+
   deploy:
     name: Deploy DataOps v1 app
     if: github.event_name != 'pull_request'
