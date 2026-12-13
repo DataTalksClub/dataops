@@ -20,6 +20,7 @@ import { isOwnOrganization } from '../identity/operatingIdentities';
 import type { NewsletterIssueKind } from '../db/newsletterIssues';
 import type { IssueBlock, IssueBlockSet } from './blocks';
 import { byPosition, sponsorSlotOf, type SponsorSlotKind } from './blocksLayout';
+import { dayLabel } from './eventsList';
 import { SUBJECT_SUFFIX } from './sponsorBlocks';
 import { findStaleDates } from './staleDates';
 
@@ -118,15 +119,31 @@ const stripHtml = (value: string) => value.replace(/<[^>]*>/g, ' ');
 const autoIssueLabel = (text: string): boolean =>
   /^(#\d+\s*·\s*)?[A-Za-z]+\s+\d{1,2},\s*\d{4}$/.test(text.trim());
 
-/**
- * Stale-date lint (Weekly #305): any event, session, deadline or offer dated
- * on or before the send day blocks approval. Scans the subject, the inbox
- * preview text and every text field of every block; without a send day there
- * is nothing to compare against, so nothing is reported.
- */
+/** The generated Upcoming Events format gives a Berlin date and clock before the title. */
+function eventTextForLint(line: string, sendDay: string, sendTime: string): string {
+  const [day, clock] = line.split('·', 2);
+  if (!clock || day.trim() !== dayLabel(sendDay)) return line;
+  const start = /^\s*(0?[1-9]|1[0-2]):([0-5]\d) (AM|PM) CES?T\s*$/.exec(clock);
+  if (!start) return line;
+  const hour = Number(start[1]) % 12 + (start[3] === 'PM' ? 12 : 0);
+  const time = `${String(hour).padStart(2, '0')}:${start[2]}`;
+  return time > sendTime ? line.slice(day.length) : line;
+}
+
+/** Strip a leading recording recap date while keeping the rest of the line in scope. */
+function recordingTextForLint(line: string, sendDay: string): string {
+  const prefix = /^\s*(?:Released|Recorded)(?:\s+on)?\s+/i.exec(line);
+  if (!prefix) return line;
+  const rest = line.slice(prefix[0].length);
+  const hit = findStaleDates(rest, sendDay).find(({ match }) => /\d/.test(match) && rest.startsWith(match));
+  return hit ? rest.slice(hit.match.length) : line;
+}
+
+/** Scan the envelope and block text for stale dates before approval or scheduling. */
 export function staleDateProblems(
   set: Pick<IssueBlockSet, 'subject' | 'previewText' | 'blocks'>,
   sendDay: string | undefined,
+  sendTime = '10:00',
 ): ReadinessProblem[] {
   if (!sendDay) return [];
   const problems: ReadinessProblem[] = [];
@@ -148,7 +165,14 @@ export function staleDateProblems(
       const text = block.data?.[field];
       if (typeof text !== 'string' || !text.trim()) continue;
       if (field === 'issue_label' && autoIssueLabel(text)) continue;
-      scan(text, block.id, field, `${block.type} block`);
+      let copy = text;
+      if (block.type === 'events_list' && field === 'events') {
+        copy = text.split(/\r?\n/).map((line) => eventTextForLint(line, sendDay, sendTime)).join('\n');
+      }
+      if (block.type === 'recording' && (field === 'meta' || field === 'body')) {
+        copy = text.split(/\r?\n/).map((line) => recordingTextForLint(line, sendDay)).join('\n');
+      }
+      scan(copy, block.id, field, `${block.type} block`);
       if (problems.length >= MAX_STALE_DATE_PROBLEMS) break;
     }
   }

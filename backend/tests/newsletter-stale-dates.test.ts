@@ -6,6 +6,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { findStaleDates } from '../src/newsletter/staleDates';
 import { staleDateProblems } from '../src/newsletter/draftReadiness';
+import { draftSendTime } from '../src/newsletter/draftApproval';
+import { checkEventsBlock, eventLine, eventsWindow, type NewsletterEvent } from '../src/newsletter/eventsList';
 import type { IssueBlock, IssueBlockSet } from '../src/newsletter/blocks';
 
 const SEND = '2026-11-30'; // Monday, like Weekly #305.
@@ -77,6 +79,60 @@ describe('staleDateProblems', () => {
     assert.strictEqual(problems.length, 1);
     assert.strictEqual(problems[0].blockId, 'nb-1');
     assert.strictEqual(problems[0].field, 'title');
+  });
+
+  it('accepts both send-day events required by the calendar check when they follow the send', () => {
+    const sendDay = '2026-12-14';
+    const events: NewsletterEvent[] = ['11:00', '12:30'].map((time, index) => ({
+      key: `card:${index}`, kind: 'webinar', typeLabel: 'Webinar', title: `Event ${index}`,
+      guests: [], date: sendDay, time, startIso: null, link: `https://example.com/${index}`,
+      linkSource: 'event-page', registrationMissing: false, href: '',
+    }));
+    const rows = events.map(eventLine).join('\n');
+    const draft = set('', '', [block('events', 'events_list', { events: rows })]);
+    assert.ok(checkEventsBlock(rows, events, eventsWindow(sendDay)).ok);
+    assert.deepStrictEqual(staleDateProblems(draft, sendDay), []);
+    assert.equal(staleDateProblems(draft, sendDay, '11:00').length, 1);
+    assert.equal(staleDateProblems(draft, sendDay, '11:30').length, 1);
+    assert.equal(staleDateProblems(draft, sendDay, '12:30').length, 1);
+  });
+
+  it('still flags dates on past or untimed event rows and stale text alongside a later event', () => {
+    const draft = set('', '', [block('events', 'events_list', { events: [
+      'Sun, December 13 · 11:00 AM CET · Webinar | Past event',
+      'Mon, December 14 · Webinar | No confirmed time',
+      'Mon, December 14 · 11:00 AM CET · Webinar | Sign up by December 12',
+    ].join('\n') })]);
+    const problems = staleDateProblems(draft, '2026-12-14');
+    assert.deepStrictEqual(problems.map(({ message }) => /"([^"]+)"/.exec(message)?.[1]), [
+      'December 13', 'December 14', 'December 12',
+    ]);
+  });
+
+  it('allows dated recording recaps while still scanning the surrounding copy and other blocks', () => {
+    const draft = set('', '', [
+      block('recording', 'recording', {
+        meta: 'Recorded December 9 | Live Q&A',
+        body: 'Released on 2026-12-12.\nRegister by December 13.',
+      }),
+      block('promo', 'event_spotlight', { meta: 'Released December 9' }, 1),
+    ]);
+    assert.deepStrictEqual(staleDateProblems(draft, '2026-12-14').map(({ blockId, field }) => [blockId, field]), [
+      ['recording', 'body'], ['promo', 'meta'],
+    ]);
+  });
+
+  it('uses the Berlin time of a scheduled delivery and the plan after cancellation', () => {
+    const issue = { publicationDate: '2026-07-06', publicationTime: '10:00' };
+    const delivery: NonNullable<IssueBlockSet['delivery']> = {
+      state: 'scheduled', scheduledAt: '2026-07-06T22:30:00Z', draftVersion: 1,
+      payloadHash: '', campaignKey: '', audience: '', requestedAt: '',
+      requestedBy: '', requestId: '', updatedAt: '', attempt: 1,
+    };
+    const draft = { ...set('', ''), delivery };
+    assert.deepStrictEqual(draftSendTime(draft, issue), { sendDay: '2026-07-07', sendTime: '00:30' });
+    assert.deepStrictEqual(draftSendTime({ ...draft, delivery: { ...delivery, state: 'cancelled' } }, issue),
+      { sendDay: issue.publicationDate, sendTime: issue.publicationTime });
   });
 
   it('reports nothing without a send day and caps the list', () => {

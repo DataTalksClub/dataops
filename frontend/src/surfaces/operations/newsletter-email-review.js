@@ -62,11 +62,11 @@ export function berlinLabel(iso) {
 }
 
 /**
- * The default send time: 10:00 Berlin on the issue's publication date when
+ * The issue's planned Berlin send time (default 10:00) when
  * that is still at least a minute ahead, otherwise on the next Monday that is.
  */
-export function defaultSendTime(nowMs, publicationDate = "") {
-  const fromIssue = publicationDate ? berlinToIso(publicationDate, "10:00") : "";
+export function defaultSendTime(nowMs, publicationDate = "", publicationTime = "10:00") {
+  const fromIssue = publicationDate ? berlinToIso(publicationDate, publicationTime) : "";
   if (fromIssue && Date.parse(fromIssue) - nowMs >= MIN_LEAD_MS) return fromIssue;
   for (let days = 0; days < 15; days += 1) {
     const parts = berlinParts(nowMs + days * 86_400_000);
@@ -242,7 +242,7 @@ export function createNewsletterEmailReview({
   function scheduleStep() {
     const box = el("div", "newsletter-review__step newsletter-review__schedule");
     box.dataset.scheduleStep = "";
-    const fallback = defaultSendTime(nowFn(), issue?.publicationDate || "");
+    const fallback = defaultSendTime(nowFn(), issue?.publicationDate || "", issue?.publicationTime || "10:00");
     const at = chosenAt || fallback;
     const ready = draft.testReceipt?.state === "current";
     const go = button(at ? `Schedule for ${berlinLabel(at)}` : "Schedule", "primary", "schedule");

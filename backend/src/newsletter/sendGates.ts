@@ -16,11 +16,10 @@
  *
  * Approval, test receipt and schedule state are read from the draft the same
  * way the API guards them (./draftApproval.ts, ./relayTransport.ts); the
- * stale-date lint (./draftReadiness.ts) runs against the issue's publication
- * date, so the gates see what approval would refuse.
+ * stale-date lint uses the scheduled time or the issue's publication plan.
  */
 import type { NewsletterIssue } from '../db/newsletterIssues';
-import { approvalState, renderDraft, testReceiptState } from './draftApproval';
+import { approvalState, draftSendTime, renderDraft, testReceiptState } from './draftApproval';
 import { staleDateProblems } from './draftReadiness';
 import type { IssueBlockSet } from './blocks';
 
@@ -102,7 +101,8 @@ export function evaluateIssueGate(issue: NewsletterIssue, set: IssueBlockSet | n
   const approved = Boolean(set && render && approvalState(set, render) === 'current');
   const testReceived = Boolean(set && render && testReceiptState(set, render) === 'current');
   const scheduled = deliverySecured(set?.delivery);
-  const stale = set ? staleDateProblems(set, issue.publicationDate) : [];
+  const { sendDay, sendTime } = set ? draftSendTime(set, issue) : {};
+  const stale = set ? staleDateProblems(set, sendDay, sendTime) : [];
   const missing: string[] = [];
   if (!set) missing.push('no draft');
   else {

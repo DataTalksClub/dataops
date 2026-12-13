@@ -109,7 +109,7 @@ export const AUTOMATIONS: readonly AutomationDefinition[] = Object.freeze([
   {
     id: 'newsletter-send-gates',
     name: 'Newsletter send gates',
-    description: 'Friday check (next Monday issue scheduled in Relay, or an urgent Task to Orin), Sunday 18:00 Berlin hard gate (one dedicated approval message to Alexey when approval, test receipt or schedule is missing), Monday morning alarm, and the stale-date lint that blocks approval of content dated on or before the send day. Friday and Monday ride the daily job; Sunday evenings have their own hourly tick.',
+    description: 'Friday check (next Monday issue scheduled in Relay, or an urgent Task to Orin), Sunday 18:00 Berlin hard gate (one dedicated approval message to Alexey when approval, test receipt or schedule is missing), Monday morning alarm, and the stale-date lint that checks draft content against the send date and time. Friday and Monday ride the daily job; Sunday evenings have their own hourly tick.',
     runsIn: 'Backend Lambda',
     infraSchedule: 'BackendFunctionNewsletterSendGates',
     schedule: { kind: 'cron', expression: 'cron(0 15-19 ? * SUN *)' },

@@ -1,21 +1,10 @@
 /**
  * Stale-date detection for newsletter drafts (Weekly #305 lesson).
  *
- * Issue #305 went out with an ad for a session dated the send day and a
- * subject reading "Free session today". Any event, session, deadline or
- * offer dated on or before the send day must block approval, so the check
- * scans the subject, the inbox preview text and every text field of every
- * block for:
- *
- *   - explicit calendar dates (ISO, `30 November [2026]`, `November 30`,
- *     `30 Nov`, European numeric `30.11[.2026]`) that resolve on or before
- *     the send day;
- *   - same-day urgency words (`today`, `tonight`, `this morning/afternoon/
- *     evening`), which read as the send day itself.
- *
- * Deliberately not flagged: past-tense recap phrasing (`yesterday`,
- * `last week`) and version-like numbers. A recap that names an explicit
- * past date is still flagged: rephrase it relatively instead of dating it.
+ * Scans text for explicit calendar dates on or before the send day and
+ * for same-day urgency words (today, tonight, this morning/afternoon/evening).
+ * Relative past-tense phrasing and version numbers are ignored. The draft
+ * lint in draftReadiness.ts handles timed events and recording recap context.
  */
 
 const ISO_DATE = /\b(20\d{2})-(\d{2})-(\d{2})\b/g;

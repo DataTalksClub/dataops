@@ -45,6 +45,7 @@ import {
 import type { BlockActor } from './blocksEdit';
 import { approvalState, LOCKED_DELIVERY, payloadHashOf, renderDraft, testReceiptState } from './draftApproval';
 import { staleDateProblems } from './draftReadiness';
+import { berlinDateOf, berlinTimeOf } from './eventsList';
 import { SUBJECT_SUFFIX } from './sponsorBlocks';
 
 export type RelayTarget = 'production' | 'dev';
@@ -608,12 +609,11 @@ export async function scheduleApproved(
       'test_receipt_required',
     );
   }
-  // The send day may have moved earlier since approval; re-run the stale-date
-  // lint against the current publication date before anything reaches Relay.
-  const stale = staleDateProblems(set, issue.publicationDate);
+  // The owner can choose a different time after approval. Check it before writing to Relay.
+  const stale = staleDateProblems(set, berlinDateOf(scheduledAt), berlinTimeOf(scheduledAt));
   if (stale.length) {
     throw new BlocksError(
-      `The send day is ${issue.publicationDate} but the draft still dates content on or before it: ${stale.map((problem) => problem.message).join(' ')}`,
+      `The draft contains stale dates for the requested send time: ${stale.map((problem) => problem.message).join(' ')}`,
       422,
       'stale_dates',
       { problems: stale },

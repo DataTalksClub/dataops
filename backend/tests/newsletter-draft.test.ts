@@ -8,6 +8,7 @@ import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { buildNewsletterIssue, createNewsletterIssue, updateNewsletterIssue, getNewsletterIssue } from '../src/db/newsletterIssues';
 import { getBlockSet, putBlockSet, putFrozenPayload } from '../src/newsletter/blocksStore';
 import { renderDraft } from '../src/newsletter/draftApproval';
+import { dayLabel } from '../src/newsletter/eventsList';
 import { createSponsorDoc, getSponsorDoc } from '../src/db/sponsorDocs';
 import { TABLE_ARTIFACTS } from '../src/db/tableNames';
 import { createUser } from '../src/db/users';
@@ -819,6 +820,30 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
       assert.strictEqual(later.status, 200, JSON.stringify(later.body));
       assert.strictEqual(relay.campaigns.get(key)!.scheduled_at, at);
     }
+  });
+
+  it('approves a later send-day event and rechecks it against the requested Relay time', async () => {
+    const { issue, draft } = await completeDraft();
+    const sendDay = '2027-03-15';
+    await updateNewsletterIssue(client, (await getNewsletterIssue(client, issue.id))!, { publicationDate: sendDay });
+    const list = draft.blocks.find((block: { type: string }) => block.type === 'events_list');
+    const updated = await req('PUT', `${issue.base}/blocks/${list.id}`, {
+      version: list.version,
+      data: { events: `${dayLabel(sendDay)} · 11:00 AM CET · Webinar | Same-day webinar | https://example.com/webinar` },
+    });
+    assert.strictEqual(updated.status, 200);
+    const ready = await approveAndConfirm(issue, 'same-day');
+    const scheduleAt = (time: string, requestId: string) => req('POST', `${issue.base}/schedule`, {
+      scheduledAt: `${sendDay}T${time}:00+01:00`,
+      payloadHash: ready.approval.payloadHash, version: ready.version, requestId,
+    });
+    const initialCalls = relay.calls.length;
+    const late = await scheduleAt('11:15', 'same-day-late-01');
+    assert.strictEqual(late.status, 422, JSON.stringify(late.body));
+    assert.strictEqual(late.body.code, 'stale_dates');
+    assert.strictEqual(relay.calls.length, initialCalls);
+    const onTime = await scheduleAt('10:00', 'same-day-early-01');
+    assert.strictEqual(onTime.status, 200, JSON.stringify(onTime.body));
   });
 
   it('queues only after the owner confirmed receiving the test of the exact approved revision', async () => {

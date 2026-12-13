@@ -97,13 +97,17 @@ These gates fail loudly instead of silently hanging:
   06:00 UTC run.
 - **Monday morning alarm**: when today's issue is still not scheduled,
   Alexey gets the alarm email (Cc Orin) plus the tracking Task.
-- **Stale-date lint**: any event, session, deadline or offer dated on or
-  before the send day blocks approval — including the subject and inbox
-  preview (`422 stale_dates`, shown on the review page before approving).
-  Same-day urgency words (`today`, `tonight`, `this evening`) read as the
-  send day. The issue's own identity label (`#307 · March 16, 2027`) is not
-  an event and is exempt. Scheduling re-checks the lint against the current
-  publication date, in case the send day moved earlier after approval.
+- **Stale-date lint**: dates on or before the send day and urgency words
+  such as `today`, `tonight` and `this evening` are flagged in draft copy,
+  including the subject and inbox preview. An Upcoming Events row in the
+  generated format can list an event on send day if its Berlin start time is
+  strictly after the send. Approval uses the issue's planned Berlin time
+  (10:00 when unset), the preview and send gates use Relay's time for an
+  existing schedule, and scheduling checks the date and time requested.
+  The issue's identity label and explicit dates introducing a `Released` or
+  `Recorded` recap in a recording block's metadata or body are exempt. A recap
+  date tells readers when the recording was made or published. The lint still
+  checks the surrounding copy for stale deadlines and event dates.
 - **Burning first**: the daily DataOps task check lists today's burning
   items first — a same-day send not scheduled, or an overdue unscheduled
   send — before the bulk queue. Gate Tasks are dated today and carry the
@@ -218,7 +222,7 @@ scoped API token; others get `403 newsletter_owner_required`.
 | DELETE | `/draft/blocks/<id>` | | `{deleted, draft}` |
 | GET | `/draft/revisions[?block=<id>]` | | `{revisions}` (block edits, approvals, withdrawals, test sends, test receipts, schedules, cancels) |
 | POST | `/draft/sponsor-sync` | `{slot, dryRun?}` | stage the slot's sponsor doc now (local only) |
-| POST | `/draft/approve` | `{version, payloadHash, note?}` | owner; 409 `draft_changed`, 422 `draft_incomplete` (a weekly subject without the suffix is refused on the subject field; incl. `stale_dates` when content dates on or before the send day) |
+| POST | `/draft/approve` | `{version, payloadHash, note?}` | owner; 409 `draft_changed`, 422 `draft_incomplete` (includes a missing weekly subject suffix or stale dates) |
 | POST | `/draft/test-send` | `{requestId}` | owner, approval current; a weekly approved payload without the suffix is refused (422 `subject_suffix_missing`); sends to both fixed test destinations only (`emails` outside those two addresses: 400 `test_recipient_not_owner`); `{testSend: {requestId, ...}, draft}`; a replayed `requestId` returns the first result; a Relay failure also escalates to Orin (Cc Alexey) the same day |
 | POST | `/draft/test-receipt` | `{version (approval.draftVersion), payloadHash, testRequestId}` | owner; needs a provider-accepted test of that approval to the owner; a weekly draft without the suffix is refused (422 `subject_suffix_missing`); `{testReceipt, draft}`; 409 `test_send_required`, `draft_changed`, `approval_required` |
 | POST | `/draft/schedule` | `{scheduledAt (ISO with offset, 15 min to 60 days ahead), payloadHash, version, requestId}` | owner, approval and test receipt current (409 `test_receipt_required`), stale-date lint re-checked (422 `stale_dates`); a weekly approved payload without the suffix is refused (422 `subject_suffix_missing`); a Relay failure also escalates to Orin (Cc Alexey) the same day; `{delivery, adopted, replayed, draft}` |

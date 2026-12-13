@@ -103,6 +103,7 @@ test("the default send time is the next Monday 10:00 Berlin, at least a minute a
   assert.equal(berlinToIso("2027-03-28", "02:30"), "");
   // The issue's own publication date wins while it is still ahead.
   assert.equal(defaultSendTime(NOW, "2026-12-01"), "2026-12-01T09:00:00.000Z");
+  assert.equal(defaultSendTime(NOW, "2026-12-01", "09:30"), "2026-12-01T08:30:00.000Z");
   assert.equal(defaultSendTime(NOW, "2026-11-20"), "2026-11-30T09:00:00.000Z");
 });
 
