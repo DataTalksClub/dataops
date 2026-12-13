@@ -67,6 +67,7 @@ import {
   completeEventOperation,
   getEventHistory,
   getEventRecord,
+  hasCardOwnedGuestInvite,
   listingBesideEvent,
   type EventListing,
 } from './store';
@@ -121,7 +122,7 @@ export interface EventLifecycleResult {
   listing?: EventListing | null;
 }
 
-/** A Card that resolves but holds no invitation (yet). */
+/** A Card that resolves without a lifecycle event. */
 export interface EventWithoutInvitation {
   event: null;
   hold: null;
@@ -1133,7 +1134,8 @@ async function buildResult(
 }
 
 async function explicitManualTransition(client: DynamoDBDocumentClient, transition: 'propose' | 'reschedule', targetId: string, input: EventTransitionInput) {
-  const { card, event: current } = await resolveEventTarget(client, targetId);
+  const { card, event: current, holdId } = await resolveEventTarget(client, targetId);
+  listingBesideEvent(card, holdId);
   try { await resolveCardEventPolicy(client, card); return runTransition(client, transition, targetId, input); }
   catch (error) {
     if (!(error instanceof EventInputError && error.message.includes('does not declare an eventPolicy'))) throw error;
@@ -1254,14 +1256,17 @@ export async function getEventDetail(
   const { card, event } = await resolveEventTarget(client, targetId);
   if (!event) {
     const time = card.eventTime;
-    const listing = time && time.eventKey === `card:${card.id}` && Object.keys(time.googleEventIds || {}).length
+    const hasInvite = hasCardOwnedGuestInvite(card);
+    const listing = time?.listing ?? (!hasInvite && time && time.eventKey === `card:${card.id}` && Object.keys(time.googleEventIds).length
       ? { eventKey: time.eventKey, googleEventIds: time.googleEventIds }
-      : null;
+      : null);
     return {
       event: null, hold: null, history: [], card,
       episode: await findEpisodeForCard(client, card.id),
       listing,
-      nextStep: `No private invitation exists for Card '${card.id}'${listing ? `; its ${Object.keys(listing.googleEventIds).length} attendee-free public event entries stay untouched` : ''}. `
+      nextStep: hasInvite
+        ? `Card '${card.id}' has a private guest invitation. Check its link to the lifecycle with: dataops event reconcile-card ${card.id} --dry-run.`
+        : `No private invitation exists for Card '${card.id}'${listing ? `; its ${Object.keys(listing.googleEventIds).length} attendee-free public event entries stay untouched` : ''}. `
         + `Create one with: dataops event propose ${card.id} --date YYYY-MM-DD --time HH:MM --guest-emails "a@b.c" (add --dry-run to check without writing).`,
     };
   }

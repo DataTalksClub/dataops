@@ -5,6 +5,7 @@ import { transactWrite } from '../db/transactWrite';
 import { TABLE_CALENDAR, TABLE_CARDS } from '../db/tableNames';
 import type { Card } from '../types';
 import { EventConflictError, type EventRecord, type EventOperation, type EventHistoryEntry } from './lifecycle';
+import { PUBLIC_DTC_EVENTS_CALENDAR } from '../calendar/dapierBroker';
 
 const eventKey = (id: string) => ({ PK: `CALHOLD#${id}`, SK: `CALHOLD#${id}` });
 const logKey = (id: string, key: string) => ({ PK: `CALEVENTLOG#${id}`, SK: `OP#${key}` });
@@ -37,6 +38,13 @@ export interface EventListing {
   googleEventIds: Record<string, string>;
 }
 
+export function hasCardOwnedGuestInvite(card: Card): boolean {
+  const time = card.eventTime;
+  return Boolean(time && time.eventKey === `card:${card.id}`
+    && (time.zoomUrl || card.guestEmails?.length)
+    && Object.keys(time.googleEventIds).some(calendar => calendar !== PUBLIC_DTC_EVENTS_CALENDAR));
+}
+
 /**
  * The listing an event leaves beside its invitation when it takes the Card's
  * `eventTime`. A Card that only holds its own `card:<cardId>` entries — a
@@ -54,6 +62,9 @@ export function listingBesideEvent(card: Card, eventId: string): EventListing | 
   }
   if (time.sync === 'syncing' && Date.now() - Date.parse(time.syncStartedAt) < 180000) {
     throw new EventConflictError(`The calendar entries of Card '${card.id}' are syncing; retry shortly.`);
+  }
+  if (hasCardOwnedGuestInvite(card)) {
+    throw new EventConflictError(`Card '${card.id}' already has a private guest invitation. Run dataops event reconcile-card ${card.id} --dry-run to link the existing invitation.`);
   }
   const listing = time.listing || { eventKey: time.eventKey, googleEventIds: time.googleEventIds };
   return Object.keys(listing.googleEventIds).length ? listing : undefined;

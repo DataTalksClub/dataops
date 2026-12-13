@@ -15,6 +15,7 @@ import { HOLD_ATTENDEE_DENY_LIST, HOLD_INVITE_LEAD_MINUTES, HOLD_ZOOM_LOCATION }
 import { PUBLIC_DTC_EVENTS_CALENDAR } from '../calendar/dapierBroker';
 import { fetchGoogleEvent, HOLD_ORGANIZER, type HoldGoogleDeps, type LiveGoogleEvent } from '../calendar/holdGoogleSync';
 import { calendarInviteDeps } from '../db/calendarHolds';
+import { isZoomUrl } from '../guestReminders/values';
 import type { Card } from '../types';
 import {
   EventConflictError,
@@ -461,7 +462,7 @@ export async function reconcileCardInvitation(
   const leadMinutes = policy.guests.leadMinutes ?? HOLD_INVITE_LEAD_MINUTES;
   const expectedGoogleStartMs = hasValidTimes ? Date.parse(time!.startIso) - leadMinutes * 60_000 : NaN;
   const expectedGoogleEndMs = hasValidTimes ? Date.parse(time!.endIso) : NaN;
-  const expectedZoomUrl = policy.zoom.enabled ? policy.zoom.url || HOLD_ZOOM_LOCATION : '';
+  const expectedZoomUrl = isZoomUrl(time?.zoomUrl) ? time.zoomUrl : policy.zoom.enabled ? policy.zoom.url || HOLD_ZOOM_LOCATION : '';
   const requiredMembers = sortedEmails(policy.guests.requiredEmails || []);
   const allowedAttendees = new Set([...guests, ...requiredMembers, HOLD_ORGANIZER.toLowerCase()]);
 
@@ -669,6 +670,7 @@ export async function reconcileCardInvitation(
     sync: 'synced' as const,
     syncStartedAt: now,
     ...(expectedZoomUrl ? { zoomUrl: expectedZoomUrl } : {}),
+    ...(time!.listing ? { listing: time!.listing } : {}),
   };
 
   const writes: Parameters<typeof transactWrite>[1] = [

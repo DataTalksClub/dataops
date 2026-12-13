@@ -19,6 +19,7 @@ import {
   EventConflictError,
   EventInputError,
   getEventDetail,
+  proposeEvent,
   retryEventOperation,
   setEventEmailSenderForTests,
   updateEvent,
@@ -109,6 +110,7 @@ async function seedCardWithDataOpsInvitation(opts: {
   iCalUID?: string;
   copyICalUID?: string;
   location?: string;
+  storedZoomUrl?: string;
   startIso?: string;
   attendees?: Array<{ email: string; responseStatus: string; organizer?: boolean; self?: boolean; displayName?: string }>;
   copyAttendees?: Array<{ email: string; responseStatus: string; organizer?: boolean; self?: boolean; displayName?: string }>;
@@ -161,6 +163,7 @@ async function seedCardWithDataOpsInvitation(opts: {
           googleEventIds,
           sync: 'synced',
           syncStartedAt: '2026-11-24T07:43:26.913Z',
+          ...(opts.storedZoomUrl ? { zoomUrl: opts.storedZoomUrl } : {}),
         },
         ':invites': calendarInvites,
         ':status': opts.archived ? 'archived' : 'active',
@@ -287,14 +290,25 @@ describe('reconcileCardInvitation (card:<id> recovery)', () => {
   });
 
   it('previews and reconciles a no-owning-hold DataOps-origin invitation idempotently without writing Google or email', async () => {
+    const zoomUrl = 'https://us06web.zoom.us/j/12345678901?pwd=synthetic';
     const { card, eventId } = await seedCardWithDataOpsInvitation({
       includeFailedIntake: true,
+      location: zoomUrl,
+      storedZoomUrl: zoomUrl,
     });
 
-    // Before recovery: event show misclassifies card:<id> as listing.
     const beforeShow = await getEventDetail(client, card.id);
-    assert.equal(beforeShow.event, null);
-    assert.ok((beforeShow as any).listing);
+    if (beforeShow.event !== null) assert.fail('Card unexpectedly has a lifecycle event');
+    assert.equal(beforeShow.listing, null);
+    assert.match(beforeShow.nextStep, /event reconcile-card/);
+
+    for (const dryRun of [true, false]) {
+      await assert.rejects(proposeEvent(client, card.id, {
+        date: '2027-02-15', time: '12:30', dryRun, deps: deps(),
+      }), /already has a private guest invitation/);
+    }
+    assert.deepEqual((await getCardConsistent(client, card.id))!.eventTime, card.eventTime);
+    assert.equal(google.calls.length, 0);
 
     // 1. Preview-first dry run.
     const preview = await reconcileCardInvitation(client, card.id, {
