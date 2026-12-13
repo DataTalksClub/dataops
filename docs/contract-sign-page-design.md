@@ -1,67 +1,71 @@
 # Public signing page (`/contracts/:id`)
 
-The page an external signer opens from the emailed signing link: a sponsor or
-counter-signer for a sponsorship agreement, or the external signer of an esign
-document (a student agreement, an honorarium contract, any PDF). It has no
-portal session; the link token is the credential.
+The standalone document signing page an external signer opens from an emailed
+link: a student signing a course agreement, a speaker signing an honorarium
+contract, a sponsor or counter-signer signing a sponsorship agreement, or any
+PDF sent with `dataops esign request`. It has no portal session; the link token
+is the credential.
 
-## Layout (mobile-first, one column)
+## Design principles
 
-One column, `min(640px, 100%)` wide, 16px side padding on phones (verified at
-390px and 360px with zero horizontal overflow or clipped edges). Every block
-below is skipped when its data does not exist for the document; no block shows
-placeholder text.
+- **Light, calm, document-like**: always rendered in light mode
+  (`data-theme="light"` on `<html>`, white `--dk-bg-page` canvas, dark text,
+  one blue accent `--dk-accent-default`). Never switches to a dark app theme,
+  even on phones with `prefers-color-scheme: dark`.
+- **Mobile-first single column**: centered container up to `720px` content
+  width on desktop (`min(768px, 100%)` with `24px` side padding), `24px` side
+  padding at `390px` and `20px` side padding at `360px`. Nothing touches screen
+  edges.
+- **One primary action, minimal clutter**: every block whose data does not
+  exist for the document is omitted, never filled with placeholder text.
 
-1. **Bar**: the DataTalks.Club wordmark only. No signer identity in the bar.
-2. **Heading**: a small kicker naming the document type (Sponsorship
-   agreement, Student agreement, Agreement) and the human title as `h1`. The
-   title comes from the request (`--title`), the tuition agreement title, or a
-   readable form of the file name; never the raw file name.
-3. **Intro**, one paragraph: who asks whom to sign, who already signed, and the
-   sign-by date (the link expiry).
-4. **Key terms** card (`dk-card`, `dk-dl`): option, course dates, condition, a
-   link to the plain-language summary. Sponsorship agreements show sponsor,
-   payer, scope, fee and period instead.
-5. **Agreement text** card (`dk-card`): the full agreement text rendered as
-   semantic HTML (`h3`/`h4` headings, `p` paragraphs, `ul`/`ol` lists,
-   `blockquote` notes, `dk-dl` pairs and mobile-stacked tables) directly in the
-   page flow, extracted server-side from the exact PDF bytes that get signed
-   (`GET .../signing?token=...` returns `agreementBlocks`). No embedded PDF
-   `iframe` and no server-rendered PDF page images: the signer reads readable
-   web typography at native mobile text size and downloads the unsigned PDF via
-   a secondary *Download PDF* button in the card header. If a scanned PDF has
-   no selectable text, the card states so honestly and points to *Download PDF*.
-6. **Sign** card, the single primary action: full-name input, consent checkbox
-   "I have read the agreement and I agree", one full-width large primary
-   *Sign agreement* button (disabled until both are given). *Decline* is a small
-   text action below it that asks for confirmation inline.
-7. **What happens next**: one line (the signed copy is emailed to every signer
-   with the PDF attached once everyone has signed, and stays downloadable on
-   this page; the request can add its own next step, e.g. a payment link).
-8. **Questions**: a `mailto:` link.
-9. **Small print**: eIDAS note, document SHA-256 (wraps), link expiry.
+## Layout hierarchy (top to bottom)
 
-When the agreement is no longer waiting for this signer's signature (already
-signed, declined, or waiting for an earlier party), the status callout appears
-above the key terms and agreement text so the confirmation and *Download the
-signed copy* primary button are immediately visible above the fold on a phone,
-while the full agreement text remains readable right below. The signed callout
-says the copy was emailed only when the signer's `signedCopyEmailState` is
-`sent`; failed sends retry up to three times at completion and again when the
-signer opens the page (at most every five minutes). Invalid or expired links
-render one clear error message with the contact email.
+1. **Brand line**: small `DataTalks.Club` wordmark aligned to the top of the
+   document column.
+2. **Document title (`h1`)**: large human-readable title (`24px` mobile to
+   `32px` desktop), never a raw file name.
+3. **Plain intro**: one concise paragraph stating who sent the agreement
+   (`DataTalks.Club` and any party who already signed), what signing means, and
+   the sign-by date when open.
+4. **Key terms card** (`dk-card dk-card--muted`, `dk-dl`), rendered only when
+   key terms or a plain-language summary URL exist. Stacks cleanly on phone
+   widths so values never squeeze.
+5. **Agreement body**: separated by a clean top divider with a quiet `Agreement`
+   label and compact secondary *Download PDF* button, followed directly by the
+   extracted semantic HTML text (`16px` mobile / `17px` desktop, `1.65`
+   line-height, generous `16px` paragraph spacing, `22px` `h3` and `19px` `h4`
+   headings with clear top spacing, bold clause numbers `1.1.`, indented
+   `ul`/`ol` lists, `blockquote` notes, `dl` definition blocks, horizontally
+   scrollable desktop tables that stack into labelled cards on phones, and
+   `overflow-wrap: break-word` for long URLs).
+6. **Signing block** (`dk-card dk-card--muted`), visually separated at the end:
+   - *Your full name* input (`48px` height, `16px` font so mobile browsers do
+     not auto-zoom).
+   - Consent checkbox (*I have read the agreement and I agree to its terms*,
+     `44px+` tap target).
+   - One large full-width primary *Sign agreement* button (disabled until both
+     fields are completed).
+   - Quiet *Decline this agreement* text link below, with inline confirmation.
+   - *What happens next* in one line plus the `mailto:alexey@datatalks.club`
+     contact link.
+7. **Legal small print**: muted footer at the very bottom with the eIDAS Simple
+   Electronic Signature disclosure, wrapping SHA-256 checksum, and personal
+   link validity timestamp.
+
+## Non-open states (already signed, declined, waiting, expired)
+
+When the agreement is already signed, declined, or waiting on another party, a
+calm status banner renders right below the intro so confirmation and the
+prominent *Download signed PDF* primary button are immediately visible above
+the fold on a phone while the full agreement text stays readable below. The
+signed banner states that the signed copy was emailed only when
+`signedCopyEmailState === 'sent'`. Expired or invalid links render the same
+clean light document layout with plain wording and the contact email.
 
 ## Tokens and components
 
-dakit only: `dk-auth-page` frame, `dk-card`, `dk-dl`, `dk-input`, `dk-check`,
-`dk-button--primary dk-button--lg`, `dk-button--secondary`, `dk-callout`,
-`dk-muted`, `dk-mono`. Page CSS (`frontend/src/styles/contract-sign.css`) only
-lays these out on the space and type scales; it adds no colours.
-
-## Signer-facing language
-
-No internal words: no status codes (`viewed`, `sent`), no role ids
-(`external`, `counter`), no file names. Appended certificate/audit pages on
-signed PDFs stay in the downloadable signed PDF rather than dumping raw IP and
-User-Agent log lines into the reading prose. The signature records the typed
-full name and the consent confirmation on the audit trail.
+Strictly dakit semantic tokens and components (`dk-card`, `dk-card--muted`,
+`dk-dl`, `dk-label`, `dk-input`, `dk-check`, `dk-button--primary dk-button--lg`,
+`dk-button--secondary`, `dk-callout`, `dk-muted`, `dk-mono`). Verified by
+`check-borders`, `check-colors`, `check-scale`, and `check-slop`.

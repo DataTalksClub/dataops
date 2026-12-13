@@ -1,26 +1,24 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <meta name="referrer" content="no-referrer">
   <title>Sign your agreement · DataTalks.Club</title>
-  <script>
-    (() => { let theme; try { theme = localStorage.getItem('dakit-theme'); } catch {}
-      document.documentElement.dataset.theme = theme === 'dark' || theme === 'light' ? theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; })();
-  </script>
   <link rel="stylesheet" href="/src/dakit/dakit.css">
   <link rel="stylesheet" href="/src/styles/contract-sign.css">
 </head>
-<body class="dk-auth-page contract-sign-page">
-  <header class="dk-auth-page__bar">
-    <span class="dk-brand"><span class="dk-brand__name">DataTalks.Club</span></span>
-  </header>
-  <main class="contract-sign-main">
-    <p id="contract-sign-identity" class="contract-sign-status dk-muted" role="status">Checking your signing link…</p>
-    <article id="contract-sign-root" class="contract-sign" aria-label="Agreement to sign"></article>
-  </main>
+<body class="contract-sign-page">
+  <div class="contract-sign-shell">
+    <header class="contract-sign-brand">
+      <span class="contract-sign-brand__name">DataTalks.Club</span>
+    </header>
+    <main class="contract-sign-main">
+      <p id="contract-sign-identity" class="contract-sign-status dk-muted" role="status">Loading your agreement…</p>
+      <article id="contract-sign-root" class="contract-sign" aria-label="Agreement to sign"></article>
+    </main>
+  </div>
   <div id="dk-live" class="dk-visually-hidden" aria-live="polite"></div>
   <script type="module" src="/src/contract-sign-page.js"></script>
   <script>
@@ -28,13 +26,20 @@
     setTimeout(() => {
       if (document.documentElement.dataset.pageReady) return;
       const identity = document.getElementById('contract-sign-identity');
-      if (identity) identity.textContent = 'Could not load this page. Reload to try again. The DataTalks.Club team has been notified.';
+      if (identity) {
+        identity.textContent = 'Could not load this page. Reload to try again. The DataTalks.Club team has been notified.';
+      }
       try {
         fetch('/api/client-errors', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           keepalive: true,
-          body: JSON.stringify({ surface: 'contract-sign', check: 'page-script-load', message: 'page script did not start within 10s', page: location.pathname }),
+          body: JSON.stringify({
+            surface: 'contract-sign',
+            check: 'page-script-load',
+            message: 'page script did not start within 10s',
+            page: location.pathname,
+          }),
         }).catch(() => {});
       } catch {}
     }, 10000);

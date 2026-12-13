@@ -19,6 +19,12 @@ interface TextRun {
   font: string;
 }
 
+interface LineSegment {
+  x: number;
+  endX: number;
+  text: string;
+}
+
 interface VisualLine {
   page: number;
   y: number;
@@ -28,6 +34,7 @@ interface VisualLine {
   font: string;
   distinctFont: boolean;
   cells: string[];
+  segments: LineSegment[];
   text: string;
 }
 
@@ -99,7 +106,10 @@ function buildVisualLines(runs: TextRun[], page: number): VisualLine[] {
   for (const group of groups) {
     group.sort((a, b) => a.x - b.x);
     const cells: string[] = [];
+    const segments: LineSegment[] = [];
     let current = '';
+    let segText = '';
+    let segStart = group[0].x;
     let prevEnd = group[0].x;
     let prevSize = group[0].size;
     const sizeWeights = new Map<number, number>();
@@ -115,12 +125,24 @@ function buildVisualLines(runs: TextRun[], page: number): VisualLine[] {
       }
       if (index === 0) {
         current = run.str;
+        segText = run.str;
+        segStart = run.x;
         prevEnd = run.x + run.width;
         prevSize = run.size;
         continue;
       }
       const gap = run.x - prevEnd;
       const refSize = Math.max(prevSize, run.size, 8);
+      if (gap > refSize * 0.68) {
+        const segTrimmed = segText.replace(/\s+/g, ' ').trim();
+        if (segTrimmed) segments.push({ x: segStart, endX: prevEnd, text: segTrimmed });
+        segText = run.str;
+        segStart = run.x;
+      } else if (gap > refSize * 0.12 && !segText.endsWith(' ') && !run.str.startsWith(' ')) {
+        segText += ' ' + run.str;
+      } else {
+        segText += run.str;
+      }
       if (gap > refSize * 2.4) {
         const trimmed = current.replace(/\s+/g, ' ').trim();
         if (trimmed) cells.push(trimmed);
@@ -133,6 +155,8 @@ function buildVisualLines(runs: TextRun[], page: number): VisualLine[] {
       prevEnd = Math.max(prevEnd, run.x + run.width);
       prevSize = run.size;
     }
+    const lastSeg = segText.replace(/\s+/g, ' ').trim();
+    if (lastSeg) segments.push({ x: segStart, endX: prevEnd, text: lastSeg });
     const lastCell = current.replace(/\s+/g, ' ').trim();
     if (lastCell) cells.push(lastCell);
     if (!cells.length) continue;
@@ -169,6 +193,7 @@ function buildVisualLines(runs: TextRun[], page: number): VisualLine[] {
       font: lineFont,
       distinctFont: hasMultipleFonts && lineFont !== pageBodyFont,
       cells: cells.length === 2 && cells[0].endsWith(':') ? [text] : cells,
+      segments,
       text,
     });
   }
@@ -180,6 +205,16 @@ const ORDERED_RE = /^(\d{1,2})[.)]\s+(.+)$/;
 const SUBCLAUSE_RE = /^\d+\.\d+(?:\.\d+)*\.?\s+/;
 const BLOCKQUOTE_RE = /^>\s*(.+)$/;
 const LABEL_START_RE = /^[A-Z][A-Za-z0-9 /()-]{1,28}:\s+\S/;
+const WRAPPED_URL_END_RE = /https?:\/\/\S*[/_=&?-]$/i;
+
+function joinWrappedText(acc: string, nextLine: string): string {
+  const trimmed = nextLine.trim();
+  if (!trimmed) return acc;
+  if (WRAPPED_URL_END_RE.test(acc) && /^[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+/.test(trimmed)) {
+    return acc + trimmed;
+  }
+  return acc + ' ' + trimmed;
+}
 
 /**
  * Extract semantic reading blocks (headings, paragraphs, lists, definition
@@ -314,26 +349,103 @@ export async function extractPdfAgreementBlocks(bytes: Uint8Array): Promise<Agre
       const prev = index > 0 ? allLines[index - 1] : null;
       const next = index + 1 < allLines.length ? allLines[index + 1] : null;
 
-      // 1. Multi-column table or definition rows (2+ consecutive multi-cell lines).
-      if (line.cells.length >= 2 && next && next.cells.length >= 2 && next.page === line.page) {
-        const tableLines: VisualLine[] = [line];
-        index += 1;
-        while (index < allLines.length && allLines[index].cells.length >= 2 && allLines[index].page === line.page) {
-          tableLines.push(allLines[index]);
+      // 1. Multi-column table or definition rows (aligned column X anchors or wide multi-cell rows).
+      if (line.segments.length >= 2 && !(line.segments.length === 2 && line.segments[0].text.endsWith(':'))) {
+        const colXs = line.segments.map((seg) => seg.x);
+        const tol = Math.max(8, bodySize * 1.1);
+        const matchColumns = (cand: VisualLine): string[] | null => {
+          if (!cand.segments.length) return null;
+          if (cand.segments.length === 1 && cand.segments[0].x <= colXs[0] + tol && cand.segments[0].endX > colXs[1] + tol) {
+            return null;
+          }
+          const row = Array.from({ length: colXs.length }, () => '');
+          for (const seg of cand.segments) {
+            let bestCol = -1;
+            let bestDist = Infinity;
+            for (let col = 0; col < colXs.length; col += 1) {
+              const dist = Math.abs(seg.x - colXs[col]);
+              if (dist <= tol && dist < bestDist) {
+                bestDist = dist;
+                bestCol = col;
+              }
+            }
+            if (bestCol < 0) return null;
+            if (bestCol + 1 < colXs.length && seg.endX > colXs[bestCol + 1] + tol * 0.6) return null;
+            row[bestCol] = row[bestCol] ? row[bestCol] + ' ' + seg.text : seg.text;
+          }
+          return row;
+        };
+
+        const parsedRows: string[][] = [line.segments.map((seg) => seg.text)];
+        let multiColRowCount = 1;
+        let scan = index + 1;
+        let prevTableLine = line;
+        while (scan < allLines.length) {
+          const cand = allLines[scan];
+          const samePage = cand.page === prevTableLine.page;
+          const nextPage = cand.page === prevTableLine.page + 1;
+          if (!samePage && !nextPage) break;
+          if (samePage && prevTableLine.y - cand.y > bodySize * 2.6) break;
+          const mapped = matchColumns(cand);
+          if (!mapped) break;
+          const populated = mapped.filter(Boolean).length;
+          if (nextPage && populated < 2 && !mapped[0]) break;
+          if (populated >= 2) multiColRowCount += 1;
+          const isContinuation = samePage
+            && prevTableLine.y - cand.y <= bodySize * 1.85
+            && (!mapped[0] || /^[a-z(]/.test(mapped[0]));
+          if (isContinuation) {
+            const target = parsedRows[parsedRows.length - 1];
+            for (let col = 0; col < colXs.length; col += 1) {
+              if (mapped[col]) target[col] = target[col] ? target[col] + ' ' + mapped[col] : mapped[col];
+            }
+          } else {
+            // Skip repeated table header at the top of the next page.
+            const isRepeatedHeader = nextPage
+              && parsedRows.length >= 2
+              && mapped.every((cell, col) => cell.toLowerCase() === parsedRows[0][col].toLowerCase());
+            if (!isRepeatedHeader) parsedRows.push(mapped);
+          }
+          prevTableLine = cand;
+          scan += 1;
+        }
+
+        if (parsedRows.length >= 2 && multiColRowCount >= 2) {
+          index = scan;
+          if (colXs.length === 2) {
+            const firstKey = (parsedRows[0][0] + '|' + parsedRows[0][1]).toLowerCase();
+            const start = GENERIC_PAIR_HEADERS.has(firstKey) ? 1 : 0;
+            const rows: [string, string][] = parsedRows.slice(start)
+              .filter((row) => row[0] || row[1])
+              .map((row) => [row[0] || '', row[1] || '']);
+            if (rows.length) blocks.push({ type: 'dl', rows });
+          } else {
+            blocks.push({ type: 'table', headers: parsedRows[0], rows: parsedRows.slice(1) });
+          }
+          continue;
+        }
+
+        // Fallback: wide-gap multi-cell rows whose X positions vary across rows.
+        if (line.cells.length >= 2 && next && next.cells.length >= 2 && next.page === line.page) {
+          const tableLines: VisualLine[] = [line];
           index += 1;
+          while (index < allLines.length && allLines[index].cells.length >= 2 && allLines[index].page === line.page) {
+            tableLines.push(allLines[index]);
+            index += 1;
+          }
+          const maxCols = Math.max(...tableLines.map((row) => row.cells.length));
+          if (maxCols === 2) {
+            const firstKey = (tableLines[0].cells[0] + '|' + tableLines[0].cells[1]).toLowerCase();
+            const start = GENERIC_PAIR_HEADERS.has(firstKey) ? 1 : 0;
+            const rows: [string, string][] = tableLines.slice(start).map((row) => [row.cells[0] || '', row.cells[1] || '']);
+            if (rows.length) blocks.push({ type: 'dl', rows });
+          } else {
+            const headers = Array.from({ length: maxCols }, (_, col) => tableLines[0].cells[col] || '');
+            const rows = tableLines.slice(1).map((row) => Array.from({ length: maxCols }, (_, col) => row.cells[col] || ''));
+            blocks.push({ type: 'table', headers, rows });
+          }
+          continue;
         }
-        const maxCols = Math.max(...tableLines.map((row) => row.cells.length));
-        if (maxCols === 2) {
-          const firstKey = (tableLines[0].cells[0] + '|' + tableLines[0].cells[1]).toLowerCase();
-          const start = GENERIC_PAIR_HEADERS.has(firstKey) ? 1 : 0;
-          const rows: [string, string][] = tableLines.slice(start).map((row) => [row.cells[0] || '', row.cells[1] || '']);
-          if (rows.length) blocks.push({ type: 'dl', rows });
-        } else {
-          const headers = Array.from({ length: maxCols }, (_, col) => tableLines[0].cells[col] || '');
-          const rows = tableLines.slice(1).map((row) => Array.from({ length: maxCols }, (_, col) => row.cells[col] || ''));
-          blocks.push({ type: 'table', headers, rows });
-        }
-        continue;
       }
 
       // 2. Headings (keeping h3 before h4 so heading hierarchy never skips a level).
@@ -380,7 +492,7 @@ export async function extractPdfAgreementBlocks(bytes: Uint8Array): Promise<Agre
             && !SUBCLAUSE_RE.test(candidate.text)
             && isWrappedContinuation(lastLine, candidate)
           ) {
-            quoteText += ' ' + candidate.text.trim();
+            quoteText = joinWrappedText(quoteText, candidate.text);
             lastLine = candidate;
             index += 1;
             continue;
@@ -410,7 +522,7 @@ export async function extractPdfAgreementBlocks(bytes: Uint8Array): Promise<Agre
           ) {
             break;
           }
-          itemText += ' ' + candidate.text.trim();
+          itemText = joinWrappedText(itemText, candidate.text);
           lastLine = candidate;
           index += 1;
         }
@@ -445,7 +557,7 @@ export async function extractPdfAgreementBlocks(bytes: Uint8Array): Promise<Agre
           ) {
             break;
           }
-          itemText += ' ' + candidate.text.trim();
+          itemText = joinWrappedText(itemText, candidate.text);
           lastLine = candidate;
           index += 1;
         }
@@ -475,7 +587,7 @@ export async function extractPdfAgreementBlocks(bytes: Uint8Array): Promise<Agre
         ) {
           break;
         }
-        paragraphText += ' ' + candidate.text.trim();
+        paragraphText = joinWrappedText(paragraphText, candidate.text);
         lastLine = candidate;
         index += 1;
       }

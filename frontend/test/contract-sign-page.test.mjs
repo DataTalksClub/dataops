@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 
 import { createContractSignPage } from "../src/surfaces/operations/contract-sign.js";
@@ -17,6 +20,10 @@ const SAMPLE_BLOCKS = [
   { type: "blockquote", text: "Synthetic test copy for layout verification." },
   { type: "h4", text: "1. Parties and Scope" },
   { type: "p", text: "1.1. Instructor: Alexey Grigorev, sole proprietor under German law." },
+  {
+    type: "p",
+    text: "1.2. Course reference URL: https://datatalks.club/courses/product-shipping-with-ai/cohort-1/student-agreement-terms-and-faq",
+  },
   { type: "ul", items: ["Kickoff session on Monday, 11 January 2027;", "Nine weekly sessions on Tuesdays."] },
   { type: "ol", items: ["Timing: between 11 January 2027 and 21 March 2028.", "Connection: connected to the Course project."] },
   { type: "dl", rows: [["Student name", "Test Student"], ["Selected option", "Option 2"]] },
@@ -67,6 +74,7 @@ function harness({
   initialContract = sentContract(),
   blocks = SAMPLE_BLOCKS,
   onSign = signedContract,
+  initialError = null,
 } = {}) {
   const state = { contract: initialContract, blocks };
   const root = new FakeElement("article");
@@ -103,12 +111,17 @@ function harness({
   const request = async (url, options = {}) => {
     const method = options.method || "GET";
     calls.push(`${method} ${url}`);
+    if (initialError && method === "GET") throw initialError;
     if (method === "POST" && url.endsWith("/sign")) {
       state.contract = onSign();
       return { contract: state.contract };
     }
     if (method === "POST" && url.endsWith("/decline")) {
-      state.contract = { ...state.contract, status: "declined", signers: [{ ...SIGNER, declinedAt: "2026-12-12T14:05:00.000Z" }] };
+      state.contract = {
+        ...state.contract,
+        status: "declined",
+        signers: [{ ...SIGNER, declinedAt: "2026-12-12T14:05:00.000Z" }],
+      };
       return { contract: state.contract };
     }
     if (url.includes("/signing?token=")) {
@@ -137,42 +150,60 @@ function harness({
   };
 }
 
-describe("signing page agreement text rendering", () => {
-  test("renders the full agreement as semantic HTML text with no embedded PDF iframe or page images", async () => {
+describe("signing page light document design & agreement rendering", () => {
+  test("contract-sign.html enforces light document theme with no dark-mode switcher", () => {
+    const htmlPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../src/contract-sign.html",
+    );
+    const html = readFileSync(htmlPath, "utf8");
+    assert.match(html, /<html lang="en" data-theme="light">/);
+    assert.doesNotMatch(html, /prefers-color-scheme:\s*dark/);
+    assert.doesNotMatch(html, /dakit-theme/);
+    assert.match(html, /DataTalks\.Club/);
+  });
+
+  test("renders clear document hierarchy, numbered clauses, key terms and separated signing block", async () => {
     const page = harness();
     await page.start();
 
     const html = page.root.innerHTML;
     assert.doesNotMatch(html, /<iframe/i);
     assert.doesNotMatch(html, /contract-sign__pdf-page/);
+    assert.doesNotMatch(html, /student-agreement-test\.pdf/);
     assert.equal(page.documentRef.created.filter((el) => el.tagName === "IMG").length, 0);
 
-    // Human title, intro, key terms
-    assert.match(html, /Student agreement<\/p>/);
+    // Large document title, plain intro (who sent it, what signing means, deadline), key terms
     assert.match(html, /<h1 class="contract-sign__title">Product Shipping with AI: Student Agreement<\/h1>/);
-    assert.match(html, /Hi Test Student, please read and sign this agreement with DataTalks\.Club\./);
+    assert.match(html, /Hi Test Student, DataTalks\.Club sent you this agreement to review and sign\./);
     assert.match(html, /It is already signed by Alexey Grigorev \(DataTalks\.Club\)\./);
+    assert.match(html, /Signing at the end confirms you agree to these terms\./);
+    assert.match(html, /Please sign by 26 December 2026\./);
     assert.match(html, /<dt>Option<\/dt><dd>Option 2: reduced upfront \+ conditional equity<\/dd>/);
     assert.match(html, /Read the plain-language summary<\/a>/);
 
-    // Full HTML agreement prose: headings, paragraphs, lists, note, dl, responsive table
-    assert.match(html, /<h2 id="contract-sign-doc-title" class="contract-sign__card-title">Read the agreement<\/h2>/);
+    // Full HTML agreement prose: headings, visible clause numbers, lists, note, dl, responsive table
+    assert.match(html, /<h2 id="contract-sign-doc-title" class="contract-sign__doc-title">Agreement<\/h2>/);
     assert.match(html, /id="contract-sign-download"[^>]*download>Download PDF<\/a>/);
     assert.match(html, /<h3 class="contract-sign__prose-h3">Student Enrollment, Equity and Advisory Agreement<\/h3>/);
     assert.match(html, /<blockquote class="contract-sign__prose-note"><p>Synthetic test copy for layout verification\.<\/p><\/blockquote>/);
     assert.match(html, /<h4 class="contract-sign__prose-h4">1\. Parties and Scope<\/h4>/);
-    assert.match(html, /<p>1\.1\. Instructor: Alexey Grigorev, sole proprietor under German law\.<\/p>/);
+    assert.match(
+      html,
+      /<p><strong class="contract-sign__clause-num">1\.1\.<\/strong> Instructor: Alexey Grigorev, sole proprietor under German law\.<\/p>/,
+    );
     assert.match(html, /<ul class="contract-sign__prose-list"><li>Kickoff session on Monday, 11 January 2027;<\/li><li>Nine weekly sessions on Tuesdays\.<\/li><\/ul>/);
     assert.match(html, /<ol class="contract-sign__prose-list"><li>Timing: between 11 January 2027 and 21 March 2028\.<\/li>/);
     assert.match(html, /<dl class="dk-dl contract-sign__prose-dl"><dt>Student name<\/dt><dd>Test Student<\/dd>/);
     assert.match(html, /<td data-label="Upfront tuition">1,000 USD<\/td>/);
 
-    // Sign form, Decline link, next steps, mailto, legal small print
+    // Visually separated signing block at the end: full name, consent, primary button, quiet Decline, next steps, mailto, small print
+    assert.match(html, /Sign this agreement<\/h2>/);
     assert.match(html, /id="contract-sign-name"/);
-    assert.match(html, /I have read the agreement and I agree/);
+    assert.match(html, /I have read the agreement and I agree to its terms/);
     assert.match(html, /id="contract-sign-accept"[^>]*>Sign agreement<\/button>/);
-    assert.match(html, /id="contract-sign-decline"[^>]*>Decline<\/button>/);
-    assert.match(html, /What happens next:<\/strong> After you sign, we email you the signed copy\./);
+    assert.match(html, /id="contract-sign-decline"[^>]*>Decline this agreement<\/button>/);
+    assert.match(html, /What happens next:<\/strong> After you sign, we email you the signed PDF copy\./);
     assert.match(html, /mailto:alexey@datatalks\.club/);
     assert.match(html, /Document SHA-256: <span class="dk-mono contract-sign__hash">a{64}<\/span>/);
   });
@@ -187,11 +218,14 @@ describe("signing page agreement text rendering", () => {
 
     const empty = harness({ blocks: [] });
     await empty.start();
-    assert.match(empty.root.innerHTML, /This PDF has no selectable text to display inline\. Download the PDF to read the full agreement before signing\./);
+    assert.match(
+      empty.root.innerHTML,
+      /This PDF has no selectable text to display inline\. Download the PDF to read the full agreement before signing\./,
+    );
     assert.match(empty.root.innerHTML, /Download PDF<\/a>/);
   });
 
-  test("confirming or cancelling Decline keeps the agreement text and never reloads", async () => {
+  test("confirming or cancelling Decline keeps the agreement text and renders clean declined state", async () => {
     const page = harness();
     await page.start();
     assert.equal(page.calls.length, 1);
@@ -202,9 +236,26 @@ describe("signing page agreement text rendering", () => {
     assert.doesNotMatch(page.root.innerHTML, /Decline this agreement\?/);
     assert.equal(page.calls.length, 1);
     assert.match(page.root.innerHTML, /1\. Parties and Scope/);
+
+    await page.root.querySelector("#contract-sign-decline").click();
+    await page.root.querySelector("#contract-sign-decline-confirm").click();
+    await nextTicks();
+    await nextTicks();
+    assert.match(page.root.innerHTML, /This agreement was declined<\/h2>/);
+    assert.match(page.root.innerHTML, /mailto:alexey@datatalks\.club/);
   });
 
-  test("signing shows the signed confirmation and signed PDF download above the agreement text", async () => {
+  test("expired or invalid link renders plain human copy with no internal error codes", async () => {
+    const err = new Error("invalid_signing_token");
+    err.status = 403;
+    const page = harness({ initialError: err });
+    await page.start();
+    assert.doesNotMatch(page.root.innerHTML, /invalid_signing_token/);
+    assert.match(page.root.innerHTML, /This signing link is no longer active<\/h1>/);
+    assert.match(page.root.innerHTML, /Need a fresh signing link\? Email <a href="mailto:alexey@datatalks\.club">/);
+  });
+
+  test("signing shows prominent signed PDF download and confirmation above the agreement text", async () => {
     const page = harness();
     await page.start();
 
@@ -217,12 +268,12 @@ describe("signing page agreement text rendering", () => {
       ["POST /api/sponsor-crm/contracts/c1/sign"],
     );
     const html = page.root.innerHTML;
-    const calloutIndex = html.indexOf("You signed this agreement on");
-    const agreementIndex = html.indexOf("The signed agreement</h2>");
-    assert.ok(calloutIndex > 0 && agreementIndex > calloutIndex, "signed confirmation appears above the agreement text");
-    assert.match(html, /We emailed you the signed copy; you can also download it here\./);
-    assert.match(html, /Download the signed copy<\/a>/);
-    assert.match(html, /Download signed PDF<\/a>/);
+    const bannerIndex = html.indexOf("Signed on ");
+    const agreementIndex = html.indexOf("Signed agreement</h2>");
+    assert.ok(bannerIndex > 0 && agreementIndex > bannerIndex, "signed confirmation appears above the agreement text");
+    assert.match(html, /We emailed you the signed PDF copy, and you can download it below\./);
+    assert.match(html, /id="contract-sign-download-top"[^>]*download>Download signed PDF<\/a>/);
+    assert.match(html, /id="contract-sign-download"[^>]*download>Download signed PDF<\/a>/);
     assert.match(html, /Signed document SHA-256: <span class="dk-mono contract-sign__hash">b{64}<\/span>/);
   });
 
@@ -235,9 +286,9 @@ describe("signing page agreement text rendering", () => {
     assert.doesNotMatch(failed.root.innerHTML, /We emailed you/);
     assert.match(
       failed.root.innerHTML,
-      /We could not email you the signed copy yet and will try again\. Please download it here; if you need it by email, write to <a href="mailto:alexey@datatalks\.club">/,
+      /We could not email you the signed copy yet and will try again\./,
     );
-    assert.match(failed.root.innerHTML, /Download the signed copy<\/a>/);
+    assert.match(failed.root.innerHTML, /Download signed PDF<\/a>/);
 
     const unknown = harness({ onSign: () => signedContract(null) });
     await unknown.start();
@@ -245,6 +296,6 @@ describe("signing page agreement text rendering", () => {
     await nextTicks();
     await nextTicks();
     assert.doesNotMatch(unknown.root.innerHTML, /We emailed you/);
-    assert.match(unknown.root.innerHTML, /Everyone has signed\. You can download the signed copy here\./);
+    assert.match(unknown.root.innerHTML, /Everyone has signed\. You can download your signed PDF copy below\./);
   });
 });

@@ -335,4 +335,67 @@ describe('esign request', () => {
     assert.ok(audit.items.some((event: any) => event.action === 'signed_copy_not_sent'));
     assert.ok(audit.items.some((event: any) => event.action === 'signed_copy_sent'));
   });
+
+  it('extracts compact-gap tables with wrapped multi-line cells and Field/Value pairs cleanly', async () => {
+    const doc = await PDFDocument.create();
+    const regular = doc.embedStandardFont(StandardFonts.Helvetica);
+    const bold = doc.embedStandardFont(StandardFonts.HelveticaBold);
+    const page = doc.addPage([595.28, 841.89]);
+    page.drawText('Student Enrollment Agreement', { x: 40, y: 790, font: bold, size: 14 });
+    page.drawText('Student Details', { x: 40, y: 760, font: bold, size: 11.5 });
+    // Compact ~10pt gap between column 1 ("Student" ends ~74.5) and column 2 (starts at 84), below old 24pt threshold.
+    page.drawText('Field', { x: 40, y: 738, font: bold, size: 10 });
+    page.drawText('Value', { x: 84, y: 738, font: bold, size: 10 });
+    page.drawText('Student', { x: 40, y: 722, font: regular, size: 10 });
+    page.drawText('Jordan Example', { x: 84, y: 722, font: regular, size: 10 });
+    page.drawText('Option', { x: 40, y: 706, font: regular, size: 10 });
+    page.drawText('Option 2: reduced upfront', { x: 84, y: 706, font: regular, size: 10 });
+
+    page.drawText('3. Tuition and Options', { x: 40, y: 670, font: bold, size: 11.5 });
+    // 4-column compact table (~12-14pt cell gaps) where columns 3 and 4 wrap onto a continuation line.
+    page.drawText('Option', { x: 40, y: 648, font: bold, size: 10 });
+    page.drawText('Upfront', { x: 92, y: 648, font: bold, size: 10 });
+    page.drawText('Conditional equity', { x: 154, y: 648, font: bold, size: 10 });
+    page.drawText('Advisory sessions', { x: 310, y: 648, font: bold, size: 10 });
+
+    page.drawText('Option 1', { x: 40, y: 630, font: regular, size: 10 });
+    page.drawText('2,000 USD', { x: 92, y: 630, font: regular, size: 10 });
+    page.drawText('None', { x: 154, y: 630, font: regular, size: 10 });
+    page.drawText('None', { x: 310, y: 630, font: regular, size: 10 });
+
+    page.drawText('Option 2', { x: 40, y: 612, font: regular, size: 10 });
+    page.drawText('1,000 USD', { x: 92, y: 612, font: regular, size: 10 });
+    page.drawText('2% equity only if a', { x: 154, y: 612, font: regular, size: 10 });
+    page.drawText('Four 60-minute sessions', { x: 310, y: 612, font: regular, size: 10 });
+    page.drawText('Qualifying Company forms', { x: 154, y: 598, font: regular, size: 10 });
+    page.drawText('over twelve months', { x: 310, y: 598, font: regular, size: 10 });
+
+    const pdf = Buffer.from(await doc.save());
+    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+      filename: 'compact-table.pdf',
+      pdfBase64: pdf.toString('base64'),
+      title: 'Student Enrollment Agreement',
+      signer: { email: TEST_SIGNER, name: 'Jordan Example' },
+      send: true,
+    }));
+    const token = new URL(created.link).searchParams.get('token');
+    const viewed = data(await invoke('GET', '/api/sponsor-crm/contracts/' + created.id + '/signing?token=' + token));
+    const dlBlock = viewed.agreementBlocks.find((b: any) => b.type === 'dl');
+    assert.deepEqual(dlBlock, {
+      type: 'dl',
+      rows: [
+        ['Student', 'Jordan Example'],
+        ['Option', 'Option 2: reduced upfront'],
+      ],
+    });
+    const tableBlock = viewed.agreementBlocks.find((b: any) => b.type === 'table');
+    assert.deepEqual(tableBlock, {
+      type: 'table',
+      headers: ['Option', 'Upfront', 'Conditional equity', 'Advisory sessions'],
+      rows: [
+        ['Option 1', '2,000 USD', 'None', 'None'],
+        ['Option 2', '1,000 USD', '2% equity only if a Qualifying Company forms', 'Four 60-minute sessions over twelve months'],
+      ],
+    });
+  });
 });
