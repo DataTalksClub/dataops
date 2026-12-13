@@ -12,7 +12,7 @@ const CHANNELS = ["main", "secondary", "standalone", "social", "workshop", "cour
 const LOST_REASONS = ["no_budget", "no_reply", "wrong_fit", "timing", "other"];
 /** Airtable Content "Source" / "Content Type" / Relevancy — mirrors backend PROMOTION_SOURCES. */
 const PROMOTION_SOURCES = ["Influencer Marketing", "Paid Marketing", "Newsletter", "LinkedIn", "Organic", "Conference", "Other"];
-const CONTENT_TYPES = ["X post", "LinkedIn post", "Newsletter", "Event", "Ebook", "Webinar", "Workshop", "Podcast", "Article", "Other"];
+const CONTENT_TYPES = ["X post", "LinkedIn post", "Quote-post", "Video", "Newsletter", "Event", "Ebook", "Webinar", "Workshop", "Podcast", "Article", "Other"];
 const RELEVANCY = ["high", "medium", "low"];
 
 

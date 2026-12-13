@@ -16,6 +16,7 @@ import {
   type DynamoDBDocumentClient,
 } from '@aws-sdk/lib-dynamodb';
 
+import { readDealFinanceWorkflow } from './dealFollowUps';
 import { dealProjectionContext } from './context';
 import { getCrmRecord } from '../db/sponsorCrm';
 import { validateTaskTags } from '../routes/taskValidation';
@@ -183,7 +184,9 @@ export async function withPaymentFollowUpTasks(
   projection: FinanceProjection,
   state: FinanceState | null,
 ): Promise<FinanceProjection> {
-  const related = await relatedDealTasks(client, projection.dealId);
+  const workflow = await readDealFinanceWorkflow(client, projection.dealId);
+  const automatic = new Set(Object.values(workflow?.followUpTaskIds || {}));
+  const related = (await relatedDealTasks(client, projection.dealId)).filter((task) => !automatic.has(task.id));
   const open = state ? await openPaymentFollowUpTasks(client, state, related) : related.filter(isFinanceTask);
   const openIds = new Set(open.map((task) => task.id));
   const existing = related.filter((task) => !openIds.has(task.id));
@@ -252,7 +255,15 @@ export async function createPaymentFollowUpTask(
     : { invoiceState: projection!.invoiceState, paymentState: projection!.paymentState, timingState: projection!.timingState, followUp: projection!.followUp, coherent: true };
   const blocker = paymentFollowUpBlocker(decision);
   if (blocker) throw Object.assign(new Error(blocker), { statusCode: 422 });
-  const related = await relatedDealTasks(client, input.dealId);
+  const workflow = await readDealFinanceWorkflow(client, input.dealId);
+  const automatic = new Set(Object.values(workflow?.followUpTaskIds || {}));
+  const allRelated = await relatedDealTasks(client, input.dealId);
+  const existingActionId = decision.followUp.code === 'send-invoice' ? workflow?.followUpTaskIds?.['send-invoice']
+    : ['classify', 'unblock'].includes(decision.followUp.code) ? workflow?.followUpTaskIds?.['issue-invoice'] : undefined;
+  if (existingActionId && allRelated.some((task) => task.id === existingActionId)) {
+    throw Object.assign(new Error('An open invoice Task already exists for this deal'), { statusCode: 409, taskId: existingActionId });
+  }
+  const related = allRelated.filter((task) => !automatic.has(task.id));
   const open = state ? await openPaymentFollowUpTasks(client, state, related) : related.filter(isFinanceTask);
   if (open.length > 0) {
     throw Object.assign(

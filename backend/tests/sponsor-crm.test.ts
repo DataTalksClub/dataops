@@ -12,7 +12,12 @@ import { createTables } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
 import { startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { humanBearer } from './helpers/human-bearer';
-import { createOrganizationAtomic, deterministicCrmId, listBookingHistory } from '../src/db/sponsorCrm';
+import { createOrganizationAtomic, deterministicCrmId, getCrmRecord, listBookingHistory } from '../src/db/sponsorCrm';
+import { getTaskConsistent } from '../src/db/tasks';
+import { getCardConsistent } from '../src/db/cards';
+import { getCardDocument, updateCardDocument } from '../src/db/cardDocuments';
+import { readDealFinanceWorkflow, reconcileDealFinanceFollowUps } from '../src/sponsorFinance/dealFollowUps';
+import { deliverableTaskId, draftDocumentId } from '../src/sponsorCrm/dealFollowUps';
 const GRACE_USER_ID = '00000000-0000-0000-0000-000000000001';
 
 const IMPORT_FIXTURE = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/sponsor-crm-import.json'), 'utf8'));
@@ -112,7 +117,7 @@ describe('sponsor CRM', () => {
     assert.equal(fetched.money, 'none');
   });
 
-  it('needs no next action on a live deal and lists its open Tasks earliest first', async () => {
+  it('lists manual and scheduled open Tasks earliest first', async () => {
     const organization = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Task Sponsor', sourceKey: 'task-org' }));
     const created = await invoke('POST', '/api/sponsor-crm/deals', { organizationId: organization.id, status: 'open', sourceKey: 'task-deal' });
     assert.equal(created.statusCode, 201, created.body);
@@ -126,12 +131,121 @@ describe('sponsor CRM', () => {
     await task('Confirm the date', '2026-08-01');
     await task('Already done', '2026-07-01', 'done');
     const fetched = data(await invoke('GET', `/api/sponsor-crm/deals/${deal.id}`));
-    assert.deepEqual(fetched.openTasks.map((item: any) => [item.description, item.date]), [
+    assert.equal(fetched.openTasks.length, 7);
+    assert.deepEqual(fetched.openTasks.map((item: any) => item.date), fetched.openTasks.map((item: any) => item.date).sort());
+    assert.deepEqual(fetched.openTasks.filter((item: any) => ['Confirm the date', 'Send the invoice'].includes(item.description))
+      .map((item: any) => [item.description, item.date]), [
       ['Confirm the date', '2026-08-01'],
       ['Send the invoice', '2026-08-10'],
     ]);
     const listed = data(await invoke('GET', '/api/sponsor-crm/deals?limit=100')).items.find((item: any) => item.id === deal.id);
-    assert.equal(listed.openTasks.length, 2);
+    assert.equal(listed.openTasks.length, 7);
+  });
+
+  it('creates five stable finance tasks on deal creation and schedules them on agreement', async () => {
+    const org = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Follow-up fixture' }));
+    const input = { organizationId: org.id, status: 'open', sourceKey: 'finance-follow-up-test', amountEur: 1200 };
+    const created = await invoke('POST', '/api/sponsor-crm/deals', input);
+    assert.equal(created.statusCode, 201, created.body);
+    const deal = data(created);
+    const workflow = (await readDealFinanceWorkflow(client, deal.id))!;
+    const ids = workflow.followUpTaskIds!;
+    assert.equal(new Set(Object.values(ids)).size, 5);
+    assert.equal((await getTaskConsistent(client, ids['issue-invoice']))?.status, 'waiting');
+    const replay = await invoke('POST', '/api/sponsor-crm/deals', input);
+    assert.equal(replay.statusCode, 200, replay.body);
+    assert.equal(data(replay).id, deal.id);
+    const move = (version: number, status: string) => invoke('PUT', `/api/sponsor-crm/deals/${deal.id}`, {
+      version, status, agreementDate: '2026-11-30',
+    });
+    let updated = await move(deal.version, 'won');
+    assert.equal(updated.statusCode, 200, updated.body);
+    assert.equal(data(updated).status, 'agreed');
+    assert.equal((await getTaskConsistent(client, ids['issue-invoice']))?.status, 'todo');
+    assert.equal((await getTaskConsistent(client, ids['check-payment']))?.date, '2026-12-30');
+    for (const step of ['send-invoice', 'confirm-receipt', 'book-fees'] as const) {
+      assert.equal((await getTaskConsistent(client, ids[step]))?.status, 'waiting');
+    }
+    updated = await move(data(updated).version, 'lost');
+    assert.equal(updated.statusCode, 200, updated.body);
+    assert.equal((await getTaskConsistent(client, ids['issue-invoice']))?.status, 'skipped');
+    updated = await move(data(updated).version, 'agreed/won');
+    assert.equal(updated.statusCode, 200, updated.body);
+    assert.equal((await getTaskConsistent(client, ids['issue-invoice']))?.status, 'todo');
+    const stored = (await getCrmRecord(client, 'deal', deal.id))!;
+    assert.equal(await reconcileDealFinanceFollowUps(client, stored), 0);
+    assert.deepEqual((await readDealFinanceWorkflow(client, deal.id))?.followUpTaskIds, ids);
+    assert.equal(data(await invoke('GET', `/api/sponsor-crm/deals/${deal.id}`)).openTasks.length, 5);
+  });
+
+  it('reschedules one publication task per deliverable and preserves each social draft across retries and edits', async () => {
+    const org = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Post fixture' }));
+    const dealResponse = await invoke('POST', '/api/sponsor-crm/deals', { organizationId: org.id, status: 'won' });
+    assert.equal(dealResponse.statusCode, 201, dealResponse.body);
+    const deal = data(dealResponse);
+    assert.equal(Object.keys((await readDealFinanceWorkflow(client, deal.id))!.followUpTaskIds!).length, 5);
+    const date = '2027-01-15';
+    for (const [channel, contentType] of [['social', 'X post'], ['other', 'LinkedIn post'], ['social', 'Quote-post'], ['other', 'Video'], ['main', 'Newsletter']]) {
+      const input = { dealId: deal.id, channel, contentType, plannedPublicationDate: date, sourceKey: `test-${contentType}` };
+      const created = await invoke('POST', '/api/sponsor-crm/deliverables', input);
+      assert.equal(created.statusCode, 201, created.body);
+      const item = data(created);
+      const taskId = deliverableTaskId(item.id);
+      assert.equal((await getTaskConsistent(client, taskId))?.date, date);
+      const replay = await invoke('POST', '/api/sponsor-crm/deliverables', input);
+      assert.equal(replay.statusCode, 200, replay.body);
+      assert.equal(data(replay).cardId, item.cardId);
+
+      if (channel === 'main') {
+        assert.equal(item.cardId, undefined);
+        continue;
+      }
+      const cardId = item.cardId;
+      assert.equal((await getCardConsistent(client, cardId))?.anchorDate, date);
+      const draftId = draftDocumentId(item.id, cardId);
+      const draft = await getCardDocument(client, draftId);
+      assert.equal(draft?.title, 'Post draft');
+      await updateCardDocument(client, draftId, { title: 'Post draft', content: 'Editor wrote this copy.' }, draft!.version);
+      const edit = await invoke('PUT', `/api/sponsor-crm/deliverables/${item.id}`, {
+        version: item.version, plannedPublicationDate: '2027-01-19',
+      });
+      assert.equal(edit.statusCode, 200, edit.body);
+      assert.equal(data(edit).cardId, cardId);
+      assert.equal((await getTaskConsistent(client, taskId))?.date, '2027-01-19');
+      assert.equal((await getCardConsistent(client, cardId))?.anchorDate, '2027-01-19');
+      assert.equal((await getCardDocument(client, draftId))?.content, 'Editor wrote this copy.');
+      const published = await invoke('PUT', `/api/sponsor-crm/deliverables/${item.id}`, {
+        version: data(edit).version, publishedAt: '2027-01-19T13:00:00Z',
+      });
+      assert.equal(published.statusCode, 200, published.body);
+      assert.equal((await getTaskConsistent(client, taskId))?.status, 'done');
+    }
+  });
+
+  it('rolls back an inline deliverable and its work with the deal on a failed write', async () => {
+    const org = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Atomic deal fixture' }));
+    const input = {
+      organizationId: org.id, status: 'agreed', sourceKey: 'inline-social-rollback',
+      deliverable: { channel: 'social', contentType: 'X post', plannedPublicationDate: '2027-01-15' },
+    };
+    const id = deterministicCrmId('deal', input.sourceKey);
+    const deliverableId = deterministicCrmId('deliverable', `deal-inline:${id}`);
+    process.env.SPONSOR_CRM_TEST_FAIL_AFTER = '12';
+    try {
+      const failed = await invoke('POST', '/api/sponsor-crm/deals', input);
+      assert.equal(failed.statusCode, 500, failed.body);
+      assert.equal(await getCrmRecord(client, 'deal', id), null);
+      assert.equal(await readDealFinanceWorkflow(client, id), undefined);
+      assert.equal(await getCrmRecord(client, 'deliverable', deliverableId), null);
+      assert.equal(await getTaskConsistent(client, deliverableTaskId(deliverableId)), null);
+    } finally { delete process.env.SPONSOR_CRM_TEST_FAIL_AFTER; }
+    const created = await invoke('POST', '/api/sponsor-crm/deals', input);
+    assert.equal(created.statusCode, 201, created.body);
+    const first = (await getCrmRecord(client, 'deliverable', deliverableId))!;
+    const replay = await invoke('POST', '/api/sponsor-crm/deals', input);
+    assert.equal(replay.statusCode, 200, replay.body);
+    assert.equal((await getCrmRecord(client, 'deliverable', deliverableId))?.cardId, first.cardId);
+    assert.equal((await getTaskConsistent(client, deliverableTaskId(deliverableId)))?.date, '2027-01-15');
   });
 
   it('derives money and finance chores from the sponsor finance state', async () => {

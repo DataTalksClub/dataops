@@ -4,6 +4,7 @@ import { collectBoundedPages } from './boundedPagination';
 import { getCardConsistent } from './cards';
 import { cleanRequiredItem } from './cleanItem';
 import { TABLE_ARTIFACTS } from './tableNames';
+import { putNew } from './plannedWrite';
 
 export const CARD_DOCUMENT_KINDS = ['transcript', 'timecodes', 'summary', 'note'] as const;
 export interface CardDocumentRecord {
@@ -26,10 +27,17 @@ export async function getCardDocument(client: DynamoDBDocumentClient, id: string
   const document = clean(result.Item);
   return await getCardConsistent(client, document.cardId) ? document : null;
 }
-export async function createCardDocument(client: DynamoDBDocumentClient, data: Pick<CardDocumentRecord, 'cardId' | 'kind' | 'title' | 'content'>): Promise<CardDocumentRecord> {
+type NewCardDocument = Pick<CardDocumentRecord, 'cardId' | 'kind' | 'title' | 'content'>;
+
+export function planCardDocument(data: NewCardDocument, id: string = randomUUID()) {
   const now = new Date().toISOString();
-  const doc: CardDocumentRecord = { ...data, id: randomUUID(), version: 1, createdAt: now, updatedAt: now };
-  await client.send(new PutCommand({ TableName: TABLE_ARTIFACTS, Item: { ...key(doc.id), ...doc }, ConditionExpression: 'attribute_not_exists(PK)' }));
+  const doc: CardDocumentRecord = { ...data, id, version: 1, createdAt: now, updatedAt: now };
+  return { doc, write: putNew(TABLE_ARTIFACTS, key(doc.id), { ...doc }) };
+}
+
+export async function createCardDocument(client: DynamoDBDocumentClient, data: NewCardDocument): Promise<CardDocumentRecord> {
+  const { doc, write } = planCardDocument(data);
+  await client.send(new PutCommand(write.item.Put!));
   return doc;
 }
 export async function listCardDocuments(client: DynamoDBDocumentClient, cardId: string): Promise<CardDocumentSummary[]> {

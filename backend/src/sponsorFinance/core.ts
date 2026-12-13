@@ -9,6 +9,7 @@ export const PAYMENT_LINK_LIMIT = 20;
 /** The deal's invoice action Task (see invoiceTask.ts); here so payment follow-ups can recognise it without an import cycle. */
 export const INVOICE_TASK_SOURCE = 'sponsor-invoice';
 export const INVOICE_TASK_TAG = 'invoice-action';
+export const PAYMENT_CHECK_TAG = 'sponsor-payment-check';
 /** The maximal payment-link transaction: 2 condition checks per existing ledger payment, plus the base 12 and the Finom follow-through Task action. */
 export const MAX_PAYMENT_LINK_TRANSACTION_ACTIONS = 2 * (PAYMENT_LINK_LIMIT - 1) + 13;
 

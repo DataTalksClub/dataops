@@ -10,7 +10,7 @@ import { ScanCommand, type DynamoDBDocumentClient, type ScanCommandOutput } from
 import { TABLE_TASKS } from '../db/tableNames';
 import { createTask, updateTask } from '../db/tasks';
 import { makeTaskHistoryEvent } from '../routes/taskValidation';
-import { digest } from './core';
+import { digest, PAYMENT_CHECK_TAG } from './core';
 import { PAYMENT_FOLLOW_UP_SOURCE, PAYMENT_FOLLOW_UP_TAG, paymentFollowUpTaskDescription } from './paymentFollowUp';
 import type { Task } from '../types';
 
@@ -24,9 +24,9 @@ export async function paymentTasksByDeal(client: DynamoDBDocumentClient): Promis
   do {
     const page: ScanCommandOutput = await client.send(new ScanCommand({
       TableName: TABLE_TASKS,
-      FilterExpression: 'subject.#type = :deal AND (#source = :source OR contains(tags, :tag))',
+      FilterExpression: 'subject.#type = :deal AND (#source = :source OR contains(tags, :tag) OR contains(tags, :check))',
       ExpressionAttributeNames: { '#type': 'type', '#source': 'source' },
-      ExpressionAttributeValues: { ':deal': 'sponsor-deal', ':source': PAYMENT_FOLLOW_UP_SOURCE, ':tag': PAYMENT_FOLLOW_UP_TAG },
+      ExpressionAttributeValues: { ':deal': 'sponsor-deal', ':source': PAYMENT_FOLLOW_UP_SOURCE, ':tag': PAYMENT_FOLLOW_UP_TAG, ':check': PAYMENT_CHECK_TAG },
       ...(cursor ? { ExclusiveStartKey: cursor } : {}),
     }));
     for (const item of page.Items || []) {

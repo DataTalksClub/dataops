@@ -299,6 +299,9 @@ describe('sponsor Finom invoice-paid tasks', () => {
     assert.strictEqual(tasks.length, 1);
     assert.notStrictEqual(tasks[0].id, unrelated.id);
     const dealView = await invoke('GET', `/api/sponsor-crm/deals/${dealId}`);
-    assert.deepStrictEqual(dealView.body.openTasks.length, 2);
+    const open = dealView.body.openTasks as { id: string; description: string }[];
+    assert.ok(open.some((item) => item.description.includes('Confirm receipt of payment')));
+    assert.ok(open.some((item) => item.description.includes('Book payment fees in Finom')));
+    assert.equal(open.length, 4);
   });
 });

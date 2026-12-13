@@ -43,6 +43,7 @@ import {
   CONTENT_TYPES,
   RELEVANCY,
   DEAL_STATUSES,
+  canonicalDealStatus,
   LOST_REASONS,
   PRODUCT_KINDS,
   type DealMoneyFacts,
@@ -55,6 +56,7 @@ import {
 import { splitVatId } from '../vies/format';
 import { lastViesCheck } from '../vies/service';
 import { json, parseJsonObjectEvent as parse } from '../http';
+import { deliverableCardId } from '../sponsorCrm/dealFollowUps';
 import { syncDealInvoiceTaskAfterWrite } from '../sponsorFinance/invoiceTask';
 import { recordRequestError } from '../requestErrorLog';
 import { resolveInteractiveActor } from '../identity/actor';
@@ -187,7 +189,10 @@ function validateDeliverable(body: Record<string, unknown>, partial = false, exi
   for (const name of ['primaryContactId', 'scheduleEntryId', 'cardId', 'newsletterIssueId']) if (body[name] != null && !ID.test(String(body[name]))) return `Invalid ${name}`;
   const channel = String(body.channel ?? existing?.channel ?? '');
   const next = (name: string) => (Object.hasOwn(body, name) ? body[name] : existing?.[name]);
-  if (NEWSLETTER_CHANNELS.has(channel) && next('cardId') != null) return 'A newsletter deliverable links its issue (newsletterIssueId), not a Card';
+  if (NEWSLETTER_CHANNELS.has(channel) && next('cardId') != null
+      && !(existing && !Object.hasOwn(body, 'cardId') && existing.cardId === deliverableCardId(existing.id))) {
+    return 'A newsletter deliverable links its issue (newsletterIssueId), not a Card';
+  }
   if (!NEWSLETTER_CHANNELS.has(channel) && next('newsletterIssueId') != null) return 'Only a newsletter deliverable links a newsletter issue';
   if (body.artifactUrls !== undefined && (!Array.isArray(body.artifactUrls) || body.artifactUrls.length > 20 || body.artifactUrls.some((url) => { try { const parsed = new URL(String(url)); return parsed.protocol !== 'https:'; } catch { return true; } }))) return 'Invalid artifactUrls';
   if (body.title !== undefined && body.title !== '' && !text(body.title, 300)) return 'Invalid title';
@@ -987,6 +992,7 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
 
   if (method === 'POST' && !id) {
     if (!body) return json(400, { error: 'Invalid JSON' });
+    if (kind === 'deal') body.status = canonicalDealStatus(body.status);
     const error = kind === 'organization' ? validateOrganization(body)
       : kind === 'contact' ? validateContact(body)
       : kind === 'deal' ? validateDeal(body)
@@ -1008,6 +1014,16 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
       const contact = await getCrmRecord(client, 'contact', String(body.primaryContactId));
       if (!contact || contact.organizationId !== body.organizationId) return json(422, { error: 'Invalid primary contact reference' });
     }
+    const inline = kind === 'deal' && body.deliverable && typeof body.deliverable === 'object'
+      ? body.deliverable as Record<string, unknown> : null;
+    if (inline) {
+      // The generated deal id is supplied when the inline deliverable is saved.
+      const inlineError = validateDeliverable(inline, true);
+      if (inlineError || !CHANNELS.has(String(inline.channel))) return json(400, { error: inlineError || 'Invalid channel' });
+      if (inline.newsletterIssueId != null && !(await getNewsletterIssue(client, String(inline.newsletterIssueId)))) {
+        return json(422, { error: 'Invalid newsletter issue reference' });
+      }
+    }
     if (kind === 'deal') body.productKind = body.productKind || 'one-off';
     if (kind === 'deal' && body.status === 'agreed' && body.contractRequired) {
       return json(422, { error: 'A signed contract is required before this deal can be marked agreed', code: 'signed_contract_required' });
@@ -1016,16 +1032,10 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     if (Array.isArray(body.tags)) body.tags = body.tags.map((t) => String(t).trim());
     try {
       const values = { ...body, active: body.active !== false, sourceType: body.sourceType || 'portal' };
-      const created = kind === 'deal' ? await createDealAtomic(client, values, user)
+      const created = kind === 'deal' ? await createDealAtomic(client, values, user, inline || undefined)
         : kind === 'deliverable' ? await createDeliverableAtomic(client, values, user)
         : kind === 'contact' ? await createContactAtomic(client, values, user)
         : await createOrganizationAtomic(client, values, user);
-      if (kind === 'deal' && body.deliverable && typeof body.deliverable === 'object') {
-        const deliverableBody = body.deliverable as Record<string, unknown>;
-        const deliverableError = validateDeliverable({ ...deliverableBody, dealId: created.item.id });
-        if (deliverableError) return json(400, { error: deliverableError });
-        await createDeliverableAtomic(client, { ...deliverableBody, dealId: created.item.id, organizationId: created.item.organizationId, sourceType: 'portal' }, user);
-      }
       if (kind === 'deal') await syncDealInvoiceTaskAfterWrite(client, String(created.item.id), user);
       return json(created.duplicate ? 200 : 201, kind === 'deal' ? publicDeal(created.item) : created.item);
     } catch (error) {
@@ -1048,6 +1058,7 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     const existing = await getCrmRecord(client, kind, id);
     if (!existing) return json(404, { error: 'Not found' });
     if (body.version !== existing.version) return json(409, { error: 'Record was changed; reload and retry' });
+    if (kind === 'deal' && body.status !== undefined) body.status = canonicalDealStatus(body.status);
     const error = kind === 'organization' ? validateOrganization(body, true)
       : kind === 'contact' ? validateContact(body, true)
       : kind === 'deal' ? validateDeal(body, true, existing)

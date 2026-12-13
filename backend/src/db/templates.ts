@@ -396,8 +396,9 @@ async function rawTemplate(client: DynamoDBDocumentClient, id: string): Promise<
  * them exactly as on seeded rows: `origin` defaults from Git provenance,
  * `pinned` defaults to false, and Git rows carry `base`/`baseSourceRevision`/`baseSourceBlobSha`.
  */
-async function createTemplate(client: DynamoDBDocumentClient, data: Record<string, unknown>): Promise<Template> {
-  const id = crypto.randomUUID();
+async function createTemplate(
+  client: DynamoDBDocumentClient, data: Record<string, unknown>, id: string = crypto.randomUUID(),
+): Promise<Template> {
   const now = new Date().toISOString();
   const origin = typeof data.origin === 'string'
     ? data.origin
@@ -429,6 +430,7 @@ async function createTemplate(client: DynamoDBDocumentClient, data: Record<strin
     new PutCommand({
       TableName: TABLE_TEMPLATES,
       Item: item,
+      ConditionExpression: 'attribute_not_exists(PK)',
     })
   );
 
@@ -1068,22 +1070,16 @@ async function instantiateTemplate(
   return createdTasks;
 }
 
-/**
- * Create a Template-backed Card and projected Tasks as one aggregate.
- * `companions` are writes of the record that owns the Card (a newsletter
- * issue), committed in the same transaction so neither exists without the
- * other.
- */
-async function createCardFromTemplate(
+/** The Card, its Tasks and the Template version fence for an owning transaction. */
+async function planTemplateCardCreation(
   client: DynamoDBDocumentClient,
   cardData: Record<string, unknown>,
   template: Template,
   anchorDate: string,
   selectedGroups?: string[],
-  companions: (card: Card) => PlannedWrite[] = () => [],
   counts?: Record<string, number>,
   extraTasks?: (card: Card) => Task[],
-): Promise<{ card: Card; tasks: Task[] }> {
+) {
   const resolved = await resolveTemplateConditionalValidation(client, template, anchorDate);
   const cardCounts = cardCountValues(resolved, counts);
   const exclusion = cardData.excludedTemplateTasks as Card['excludedTemplateTasks'] | undefined;
@@ -1114,6 +1110,54 @@ async function createCardFromTemplate(
     card.openTaskCount += additional.filter(t => t.status === 'todo' || t.status === 'waiting').length;
   }
 
+  const items = [
+    {
+      Put: {
+        TableName: TABLE_CARDS,
+        Item: compact({ ...cardKey(card.id), ...card }) as Record<string, unknown>,
+        ConditionExpression: 'attribute_not_exists(PK)',
+      },
+    },
+    {
+      Update: {
+        TableName: TABLE_TEMPLATES,
+        Key: templateKey(template.id),
+        UpdateExpression: 'ADD #cardCreateSeq :one',
+        ConditionExpression: 'attribute_exists(PK) AND #version = :expectedVersion',
+        ExpressionAttributeNames: { '#version': 'version', '#cardCreateSeq': 'cardCreateSeq' },
+        ExpressionAttributeValues: { ':expectedVersion': template.version, ':one': 1 },
+      },
+    },
+    ...tasks.map((task) => ({
+      Put: {
+        TableName: TABLE_TASKS,
+        Item: compact({ ...taskKey(task.id), ...task }) as Record<string, unknown>,
+        ConditionExpression: 'attribute_not_exists(PK)',
+      },
+    })),
+  ];
+  return { card, tasks, resolved, items };
+}
+
+/**
+ * Create a Template-backed Card and projected Tasks as one aggregate.
+ * `companions` are writes of the record that owns the Card (a newsletter
+ * issue), committed in the same transaction so neither exists without the
+ * other.
+ */
+async function createCardFromTemplate(
+  client: DynamoDBDocumentClient,
+  cardData: Record<string, unknown>,
+  template: Template,
+  anchorDate: string,
+  selectedGroups?: string[],
+  companions: (card: Card) => PlannedWrite[] = () => [],
+  counts?: Record<string, number>,
+  extraTasks?: (card: Card) => Task[],
+): Promise<{ card: Card; tasks: Task[] }> {
+  const { card, tasks, resolved, items } = await planTemplateCardCreation(
+    client, cardData, template, anchorDate, selectedGroups, counts, extraTasks,
+  );
   const companionWrites = companions(card);
   // Card Put + Template fenced Update + one Put per Task + the owner's writes.
   // The Update both verifies the Template version and bumps its
@@ -1133,30 +1177,7 @@ async function createCardFromTemplate(
   try {
     await client.send(new TransactWriteCommand({
       TransactItems: [
-        {
-          Put: {
-            TableName: TABLE_CARDS,
-            Item: compact({ ...cardKey(card.id), ...card }) as Record<string, unknown>,
-            ConditionExpression: 'attribute_not_exists(PK)',
-          },
-        },
-        {
-          Update: {
-            TableName: TABLE_TEMPLATES,
-            Key: templateKey(template.id),
-            UpdateExpression: 'ADD #cardCreateSeq :one',
-            ConditionExpression: 'attribute_exists(PK) AND #version = :expectedVersion',
-            ExpressionAttributeNames: { '#version': 'version', '#cardCreateSeq': 'cardCreateSeq' },
-            ExpressionAttributeValues: { ':expectedVersion': template.version, ':one': 1 },
-          },
-        },
-        ...tasks.map((task) => ({
-          Put: {
-            TableName: TABLE_TASKS,
-            Item: compact({ ...taskKey(task.id), ...task }) as Record<string, unknown>,
-            ConditionExpression: 'attribute_not_exists(PK)',
-          },
-        })),
+        ...items,
         ...companionWrites.map((write) => write.item),
       ],
     }));
@@ -1222,4 +1243,5 @@ export {
   listTemplates,
   instantiateTemplate,
   createCardFromTemplate,
+  planTemplateCardCreation,
 };

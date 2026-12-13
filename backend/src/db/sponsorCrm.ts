@@ -1,3 +1,10 @@
+import { deliverableCardId, planDeliverableFollowUp } from '../sponsorCrm/dealFollowUps';
+import { canonicalDealStatus, NEWSLETTER_CHANNELS } from '../sponsorCrm/model';
+import { berlinToday } from '../relativeDates';
+import { planDealFinanceFollowUps } from '../sponsorFinance/dealFollowUps';
+import type { TransactionItem } from './plannedWrite';
+import { transactWrite } from './transactWrite';
+
 import { advanceForMaterialChange } from '../sponsorCrm/readiness';
 import { createHash, randomUUID } from 'crypto';
 import { DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
@@ -26,14 +33,15 @@ export const deterministicCrmId = (kind: string, sourceKey: string) => createHas
 const stored = (kind: string, record: Record<string, unknown>) => ({ PK: key(kind, String(record.id)), SK: key(kind, String(record.id)), ...compact(record) });
 const historyPut = (bookingId: string, event: Record<string, unknown>) => { const createdAt=new Date().toISOString(),id=`${createdAt}#${randomUUID()}`;return { Put:{TableName:TABLE_SPONSOR_CRM,Item:compact({PK:key('history',bookingId),SK:id,...event,id,bookingId,createdAt}),ConditionExpression:'attribute_not_exists(PK) AND attribute_not_exists(SK)'} }; };
 export async function transact(client:DynamoDBDocumentClient,items:any[]){
-  if(process.env.NODE_ENV!=='test'||!usesLocalTransactionEmulation()) return client.send(new TransactWriteCommand({TransactItems:items,ClientRequestToken:randomUUID()}));
+  if (process.env.NODE_ENV !== 'test' || !usesLocalTransactionEmulation()) return client.send(new TransactWriteCommand({ TransactItems: items, ClientRequestToken: randomUUID() }));
+  if (!process.env.SPONSOR_CRM_TEST_FAIL_AFTER) return transactWrite(client, items, randomUUID());
   // Dynalite used by this repository lacks TransactWriteItems. Production always
   // uses the command above; tests preserve conditional-write semantics locally.
-  const before=[] as Array<{key:any;item?:Record<string,unknown>}>;
-  for(const operation of items){const input=operation.Put||operation.Delete||operation.Update,keyValue=input.Key||{PK:input.Item.PK,SK:input.Item.SK};before.push({key:keyValue,item:(await client.send(new GetCommand({TableName:TABLE_SPONSOR_CRM,Key:keyValue}))).Item as Record<string,unknown>|undefined});}
+  const before=[] as Array<{table: string; key:any;item?:Record<string,unknown>}>;
+  for(const operation of items){const input=operation.Put||operation.Delete||operation.Update,keyValue=input.Key||{PK:input.Item.PK,SK:input.Item.SK};before.push({table:input.TableName,key:keyValue,item:(await client.send(new GetCommand({TableName:input.TableName,Key:keyValue}))).Item as Record<string,unknown>|undefined});}
   let applied=0;
   try{for(const item of items){if(item.Put)await client.send(new PutCommand(item.Put));else if(item.Delete)await client.send(new DeleteCommand(item.Delete));else if(item.Update)await client.send(new UpdateCommand(item.Update));applied++;if(Number(process.env.SPONSOR_CRM_TEST_FAIL_AFTER||0)===applied)throw new Error('Injected sponsor CRM transaction failure');}}
-  catch(error){for(const snapshot of before.slice(0,applied).reverse()){if(snapshot.item)await client.send(new PutCommand({TableName:TABLE_SPONSOR_CRM,Item:snapshot.item}));else await client.send(new DeleteCommand({TableName:TABLE_SPONSOR_CRM,Key:snapshot.key}));}throw error;}
+  catch(error){for(const snapshot of before.slice(0,applied).reverse()){if(snapshot.item)await client.send(new PutCommand({TableName:snapshot.table,Item:snapshot.item}));else await client.send(new DeleteCommand({TableName:snapshot.table,Key:snapshot.key}));}throw error;}
 }
 
 type CrmDependency = { kind: string; id: string };
@@ -42,6 +50,7 @@ function dependencies(kind: string, value: Record<string, unknown>): CrmDependen
   if (['contact', 'deal', 'deliverable', 'message'].includes(kind) && value.organizationId) {
     refs.push({ kind: 'organization', id: String(value.organizationId) });
   }
+  if (kind === 'deliverable' && value.dealId) refs.push({ kind: 'deal', id: String(value.dealId) });
   if (['deal', 'deliverable', 'message'].includes(kind)) {
     for (const id of [value.primaryContactId, value.contactId, ...(Array.isArray(value.contactIds) ? value.contactIds : [])]) {
       if (id) refs.push({ kind: 'contact', id: String(id) });
@@ -362,41 +371,131 @@ export async function updateOrganizationAtomic(client:DynamoDBDocumentClient,exi
   await transact(client,items);return next;
 }
 
-export async function createDealAtomic(client:DynamoDBDocumentClient,value:Record<string,unknown>,actorId:string){
-  const {historyNote,...recordValue}=value,sourceKey=typeof recordValue.sourceKey==='string'?recordValue.sourceKey:'',id=sourceKey?deterministicCrmId('deal',sourceKey):randomUUID(),now=new Date().toISOString();
-  const item={...recordValue,id,version:1,createdAt:now,updatedAt:now,active:recordValue.active!==false} as CrmRecord;
-  try{await transactCrmDependencies(client,[{Put:{TableName:TABLE_SPONSOR_CRM,Item:stored('deal',item),ConditionExpression:'attribute_not_exists(PK)'}},historyPut(id,{actorId,oldStatus:null,newStatus:item.status,note:typeof historyNote==='string'?historyNote.slice(0,500):'Deal created'})], dependencies('deal', item));return{item,duplicate:false};}
-  catch(error){if(sourceKey){const existing=await getCrmRecord(client,'deal',id);if(existing){if(sameStored(existing,recordValue))return{item:existing,duplicate:true};throw replayConflict();}}throw error;}
+export async function createDealAtomic(
+  client: DynamoDBDocumentClient, value: Record<string, unknown>, actorId: string, inlineDeliverable?: Record<string, unknown>,
+) {
+  const { historyNote, ...recordValue } = value;
+  recordValue.status = canonicalDealStatus(recordValue.status);
+  const sourceKey = typeof recordValue.sourceKey === 'string' ? recordValue.sourceKey : '';
+  const id = sourceKey ? deterministicCrmId('deal', sourceKey) : randomUUID();
+  const now = new Date().toISOString();
+  const item: CrmRecord = { ...recordValue, id, version: 1, createdAt: now, updatedAt: now, active: recordValue.active !== false };
+  try {
+    const followUps = await planDealFinanceFollowUps(client, item, { actorId, fresh: true });
+    const inline = inlineDeliverable ? await planNewDeliverable(client, {
+      ...inlineDeliverable, sourceKey: inlineDeliverable.sourceKey || `deal-inline:${id}`, dealId: id,
+      organizationId: item.organizationId, sourceType: 'portal',
+    }, actorId, item) : null;
+    const refs = inline ? [...dependencies('deal', item), ...dependencies('deliverable', inline.item).filter((ref) => ref.kind !== 'deal')]
+      : dependencies('deal', item);
+    await transactCrmDependencies(client, [
+      { Put: { TableName: TABLE_SPONSOR_CRM, Item: stored('deal', item), ConditionExpression: 'attribute_not_exists(PK)' } },
+      historyPut(id, { actorId, oldStatus: null, newStatus: item.status, note: typeof historyNote === 'string' ? historyNote.slice(0, 500) : 'Deal created' }),
+      ...followUps.items,
+      ...(inline?.items || []),
+    ], refs);
+    return { item, duplicate: false };
+  } catch (error) {
+    if (sourceKey) {
+      const existing = await getCrmRecord(client, 'deal', id);
+      if (existing) {
+        if (sameStored(existing, recordValue)) return { item: existing, duplicate: true };
+        throw replayConflict();
+      }
+    }
+    throw error;
+  }
 }
 
-export async function updateDealAtomic(client:DynamoDBDocumentClient,existing:CrmRecord,value:Record<string,unknown>,actorId:string){
-  const {historyNote,...changes}=value,now=new Date().toISOString(),next={...existing,...changes,id:existing.id,createdAt:existing.createdAt,updatedAt:now,version:existing.version+1} as CrmRecord;
-  if(changes.archivedAt === null || (changes.archivedAt === undefined && 'archivedAt' in changes)) delete next.archivedAt;
-  const items:any[]=[{Put:{TableName:TABLE_SPONSOR_CRM,Item:stored('deal',next),ConditionExpression:'#version = :version',ExpressionAttributeNames:{'#version':'version'},ExpressionAttributeValues:{':version':existing.version}}}];
-  if(next.status!==existing.status)items.push(historyPut(existing.id,{actorId,oldStatus:existing.status,newStatus:next.status,note:typeof historyNote==='string'?String(historyNote).slice(0,500):undefined}));
-  else if(next.archivedAt&&!existing.archivedAt)items.push(historyPut(existing.id,{actorId,entityKind:'deal',entityId:existing.id,action:'archived'}));
-  else if(!next.archivedAt&&existing.archivedAt)items.push(historyPut(existing.id,{actorId,entityKind:'deal',entityId:existing.id,action:'unarchived'}));
-  await transactCrmDependencies(client,items,addedDependencies('deal', existing, next));return next;
+export async function updateDealAtomic(client: DynamoDBDocumentClient, existing: CrmRecord, value: Record<string, unknown>, actorId: string) {
+  const { historyNote, ...changes } = value;
+  if (changes.status !== undefined) changes.status = canonicalDealStatus(changes.status);
+  const next = { ...existing, ...changes, id: existing.id, createdAt: existing.createdAt, updatedAt: new Date().toISOString(), version: existing.version + 1 } as CrmRecord;
+  if (changes.archivedAt === null || (changes.archivedAt === undefined && 'archivedAt' in changes)) delete next.archivedAt;
+  if (next.status === 'agreed' && existing.status !== 'agreed' && !next.agreementDate) next.agreementDate = berlinToday(new Date(next.updatedAt));
+  const items: TransactionItem[] = [{ Put: {
+    TableName: TABLE_SPONSOR_CRM, Item: stored('deal', next), ConditionExpression: '#version = :version',
+    ExpressionAttributeNames: { '#version': 'version' }, ExpressionAttributeValues: { ':version': existing.version },
+  } }];
+  if (next.status !== existing.status) {
+    items.push(historyPut(existing.id, { actorId, oldStatus: existing.status, newStatus: next.status, note: typeof historyNote === 'string' ? historyNote.slice(0, 500) : undefined }));
+  } else if (Boolean(next.archivedAt) !== Boolean(existing.archivedAt)) {
+    items.push(historyPut(existing.id, { actorId, entityKind: 'deal', entityId: existing.id, action: next.archivedAt ? 'archived' : 'unarchived' }));
+  }
+  if (['status', 'agreementDate', 'title', 'amountEur', 'organizationId', 'archivedAt', 'active'].some((field) => next[field] !== existing[field])) {
+    const followUps = await planDealFinanceFollowUps(client, next, { actorId });
+    items.push(...followUps.items);
+  }
+  await transactCrmDependencies(client, items, addedDependencies('deal', existing, next));
+  return next;
 }
 
-export async function createDeliverableAtomic(client:DynamoDBDocumentClient,value:Record<string,unknown>,actorId:string){
-  const sourceKey=typeof value.sourceKey==='string'?value.sourceKey:'',id=sourceKey?deterministicCrmId('deliverable',sourceKey):randomUUID(),now=new Date().toISOString();
-  const item={...value,id,version:1,createdAt:now,updatedAt:now,active:value.active!==false} as CrmRecord;
-  const items:any[]=[{Put:{TableName:TABLE_SPONSOR_CRM,Item:stored('deliverable',item),ConditionExpression:'attribute_not_exists(PK)'}},historyPut(`deliverable:${id}`,{actorId,entityKind:'deliverable',entityId:id,action:'created'})];
-  if(item.scheduleEntryId)items.push({Put:{TableName:TABLE_SPONSOR_CRM,Item:{PK:key('schedule',String(item.scheduleEntryId)),SK:key('schedule',String(item.scheduleEntryId)),deliverableId:id},ConditionExpression:'attribute_not_exists(PK)'}});
-  try{await transactCrmDependencies(client,items,dependencies('deliverable', item));return{item,duplicate:false};}catch(error){if(sourceKey){const existing=await getCrmRecord(client,'deliverable',id);if(existing){if(sameStored(existing,value))return{item:existing,duplicate:true};throw replayConflict();}}throw error;}
+async function planNewDeliverable(
+  client: DynamoDBDocumentClient, value: Record<string, unknown>, actorId: string, deal?: CrmRecord,
+) {
+  const sourceKey = typeof value.sourceKey === 'string' ? value.sourceKey : '';
+  const id = sourceKey ? deterministicCrmId('deliverable', sourceKey) : randomUUID();
+  const now = new Date().toISOString();
+  const item: CrmRecord = { ...value, id, version: 1, createdAt: now, updatedAt: now, active: value.active !== false };
+  const followUp = await planDeliverableFollowUp(client, item, { actorId, fresh: true, deal });
+  if (followUp.cardId) item.cardId = followUp.cardId;
+  const items: TransactionItem[] = [
+    { Put: { TableName: TABLE_SPONSOR_CRM, Item: stored('deliverable', item), ConditionExpression: 'attribute_not_exists(PK)' } },
+    historyPut(`deliverable:${id}`, { actorId, entityKind: 'deliverable', entityId: id, action: 'created' }),
+    ...followUp.items,
+  ];
+  if (item.scheduleEntryId) {
+    const scheduleKey = key('schedule', String(item.scheduleEntryId));
+    items.push({ Put: { TableName: TABLE_SPONSOR_CRM, Item: { PK: scheduleKey, SK: scheduleKey, deliverableId: id }, ConditionExpression: 'attribute_not_exists(PK)' } });
+  }
+  return { item, items };
 }
 
-export async function updateDeliverableAtomic(client:DynamoDBDocumentClient,existing:CrmRecord,value:Record<string,unknown>,actorId:string){
-  const now=new Date().toISOString(),next={...existing,...value,id:existing.id,createdAt:existing.createdAt,updatedAt:now,version:existing.version+1} as CrmRecord,previous=String(existing.scheduleEntryId||''),target=String(next.scheduleEntryId||'');
+export async function createDeliverableAtomic(client: DynamoDBDocumentClient, value: Record<string, unknown>, actorId: string) {
+  const sourceKey = typeof value.sourceKey === 'string' ? value.sourceKey : '';
+  try {
+    const { item, items } = await planNewDeliverable(client, value, actorId);
+    await transactCrmDependencies(client, items, dependencies('deliverable', item));
+    return { item, duplicate: false };
+  } catch (error) {
+    if (sourceKey) {
+      const existing = await getCrmRecord(client, 'deliverable', deterministicCrmId('deliverable', sourceKey));
+      if (existing) {
+        if (sameStored(existing, value)) return { item: existing, duplicate: true };
+        throw replayConflict();
+      }
+    }
+    throw error;
+  }
+}
+
+export async function updateDeliverableAtomic(client: DynamoDBDocumentClient, existing: CrmRecord, value: Record<string, unknown>, actorId: string) {
+  const next: CrmRecord = { ...existing, ...value, id: existing.id, createdAt: existing.createdAt, updatedAt: new Date().toISOString(), version: existing.version + 1 };
   const advanced = advanceForMaterialChange(existing, value);
   if (advanced) next.readiness = advanced;
-  // A null link clears it.
-  for(const name of ['cardId','newsletterIssueId'])if(next[name]===null)delete next[name];
-  const items:any[]=[{Put:{TableName:TABLE_SPONSOR_CRM,Item:stored('deliverable',next),ConditionExpression:'#version = :version',ExpressionAttributeNames:{'#version':'version'},ExpressionAttributeValues:{':version':existing.version}}},historyPut(`deliverable:${existing.id}`,{actorId,entityKind:'deliverable',entityId:existing.id,action:'updated'})];
-  if(target&&target!==previous)items.push({Put:{TableName:TABLE_SPONSOR_CRM,Item:{PK:key('schedule',target),SK:key('schedule',target),deliverableId:existing.id},ConditionExpression:'attribute_not_exists(PK)'}});
-  if(previous&&previous!==target)items.push({Delete:{TableName:TABLE_SPONSOR_CRM,Key:{PK:key('schedule',previous),SK:key('schedule',previous)},ConditionExpression:'deliverableId = :deliverableId',ExpressionAttributeValues:{':deliverableId':existing.id}}});
-  await transactCrmDependencies(client,items,addedDependencies('deliverable', existing, next));return next;
+  for (const name of ['cardId', 'newsletterIssueId']) if (next[name] === null) delete next[name];
+  if (NEWSLETTER_CHANNELS.has(String(next.channel)) && next.cardId === deliverableCardId(existing.id)) delete next.cardId;
+  const followUp = await planDeliverableFollowUp(client, next, { actorId });
+  if (followUp.cardId) next.cardId = followUp.cardId;
+  const items: TransactionItem[] = [
+    { Put: { TableName: TABLE_SPONSOR_CRM, Item: stored('deliverable', next), ConditionExpression: '#version = :version',
+      ExpressionAttributeNames: { '#version': 'version' }, ExpressionAttributeValues: { ':version': existing.version } } },
+    historyPut(`deliverable:${existing.id}`, { actorId, entityKind: 'deliverable', entityId: existing.id, action: 'updated' }),
+    ...followUp.items,
+  ];
+  const previous = String(existing.scheduleEntryId || '');
+  const target = String(next.scheduleEntryId || '');
+  if (target && target !== previous) {
+    const scheduleKey = key('schedule', target);
+    items.push({ Put: { TableName: TABLE_SPONSOR_CRM, Item: { PK: scheduleKey, SK: scheduleKey, deliverableId: existing.id }, ConditionExpression: 'attribute_not_exists(PK)' } });
+  }
+  if (previous && previous !== target) {
+    const scheduleKey = key('schedule', previous);
+    items.push({ Delete: { TableName: TABLE_SPONSOR_CRM, Key: { PK: scheduleKey, SK: scheduleKey },
+      ConditionExpression: 'deliverableId = :deliverableId', ExpressionAttributeValues: { ':deliverableId': existing.id } } });
+  }
+  await transactCrmDependencies(client, items, addedDependencies('deliverable', existing, next));
+  return next;
 }
 
 export async function createContactAtomic(client:DynamoDBDocumentClient,value:Record<string,unknown>,actorId:string){

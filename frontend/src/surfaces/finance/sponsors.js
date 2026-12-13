@@ -775,9 +775,11 @@ export function createSponsorCrmSurface(context) {
         if (raw.lostReason) payload.lostReason = raw.lostReason;
         const hasPromo = raw.title || raw.requiredLinkUrl || raw.contentType || raw.promotionSource
           || raw.relevancy || raw.influencerHandle || raw.publishedAt;
+        const hasDeliverable = raw.channel || raw.plannedPublicationDate || raw.materialDeadline || hasPromo;
         const deliverableFields = () => {
+          const social = ["X post", "LinkedIn post", "Quote-post", "Video"].includes(raw.contentType);
           const body = {
-            channel: raw.channel || "main",
+            channel: raw.channel || (social ? "social" : "main"),
             plannedPublicationDate: raw.plannedPublicationDate || undefined,
             materialDeadline: raw.materialDeadline || undefined,
           };
@@ -793,15 +795,19 @@ export function createSponsorCrmSurface(context) {
           }
           return body;
         };
-        if (!id && (raw.channel || raw.plannedPublicationDate || raw.materialDeadline || hasPromo)) {
+        if (!id && hasDeliverable) {
           payload.deliverable = deliverableFields();
         }
         let saved;
         try {
           saved = await api(`/deals${id ? `/${id}` : ""}`, { method: id ? "PUT" : "POST", body: JSON.stringify(payload) });
-          if (id && raw.deliverableId && (raw.channel || raw.plannedPublicationDate || raw.materialDeadline || hasPromo)) {
-            const delivBody = { ...deliverableFields(), version: Number(raw.deliverableVersion || 1) };
-            await api(`/deliverables/${raw.deliverableId}`, { method: "PUT", body: JSON.stringify(delivBody) });
+          if (id && hasDeliverable) {
+            if (raw.deliverableId) {
+              const delivBody = { ...deliverableFields(), version: Number(raw.deliverableVersion || 1) };
+              await api(`/deliverables/${raw.deliverableId}`, { method: "PUT", body: JSON.stringify(delivBody) });
+            } else {
+              await api("/deliverables", { method: "POST", body: JSON.stringify({ ...deliverableFields(), dealId: id }) });
+            }
           }
           if (raw.taskDescription) {
             await request(workApiUrl("/api/tasks"), {

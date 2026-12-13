@@ -310,6 +310,16 @@ export function dealOverviewMarkup(
         ${facts.map(([term, value]) => html`<div><dt>${escape(term)}</dt><dd>${escape(value)}</dd></div>`).join("")}
       </dl>
     </section>
+    ${deal?.deliverables?.length ? html`<section aria-label="Deliverables">
+      <h3>Deliverables</h3>
+      <ul>${deal.deliverables.map((item) => {
+        const name = item.title || item.contentType || humanize(item.channel, context);
+        const date = item.plannedPublicationDate || item.publishedAt;
+        return html`<li>${escape(name)}${date ? html` · ${escape(formatBerlinDate(date))}` : ""}${
+          item.cardId ? html` · <a href="/cards?cardId=${encodeURIComponent(item.cardId)}">Open Card</a>` : ""
+        }</li>`;
+      }).join("")}</ul>
+    </section>` : ""}
     <section aria-label="Primary contact">
       <h3>Primary contact</h3>
       ${person

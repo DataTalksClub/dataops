@@ -15,7 +15,7 @@
  * creates the Task, or that adopts the deal's existing open invoice Task, and
  * the write is conditional on the claim not existing yet.
  */
-import { GetCommand, ScanCommand, TransactWriteCommand, type DynamoDBDocumentClient, type ScanCommandOutput } from '@aws-sdk/lib-dynamodb';
+import { ScanCommand, TransactWriteCommand, type DynamoDBDocumentClient, type ScanCommandOutput } from '@aws-sdk/lib-dynamodb';
 
 import { getCrmRecord, listCrmItems } from '../db/sponsorCrm';
 import { getTaskConsistent, updateTask } from '../db/tasks';
@@ -25,6 +25,7 @@ import { makeTaskHistoryEvent } from '../routes/taskValidation';
 import { berlinDate, digest, INVOICE_TASK_SOURCE, INVOICE_TASK_TAG } from './core';
 import { dealProjectionContext, deliveredOn } from './context';
 import { resolveDealOwnerId } from './finomPaidTask';
+import { readDealFinanceWorkflow, reconcileDealFinanceFollowUps } from './dealFollowUps';
 import { PAYMENT_FOLLOW_UP_TAG } from './paymentFollowUp';
 import { financeEnabled, getFinanceState, projectFinance, type ProjectionContext } from './repository';
 import type { FinanceProjection, FinanceState } from './types';
@@ -153,12 +154,6 @@ export function decideInvoiceTask(input: {
 
 export type InvoiceTaskOutcome = 'created' | 'adopted' | 'updated' | 'unchanged' | 'resolved' | 'skipped' | 'none';
 
-async function readClaim(client: DynamoDBDocumentClient, dealId: string): Promise<string | undefined> {
-  const key = invoiceTaskClaimKey(dealId);
-  const item = (await client.send(new GetCommand({ TableName: TABLE_SPONSOR_CRM, Key: { PK: key, SK: key }, ConsistentRead: true }))).Item;
-  return typeof item?.taskId === 'string' ? item.taskId : undefined;
-}
-
 const conditionFailed = (error: unknown) => {
   const name = (error as Error)?.name || '';
   return name === 'ConditionalCheckFailedException' || name === 'TransactionCanceledException';
@@ -177,6 +172,13 @@ export async function syncDealInvoiceTask(
   if (!financeEnabled()) return { outcome: 'none' };
   const today = options.today || berlinDate();
   const deal = await getCrmRecord(client, 'deal', dealId);
+  const workflow = await readDealFinanceWorkflow(client, dealId);
+  if (deal && workflow?.followUpTaskIds) {
+    const changed = await reconcileDealFinanceFollowUps(client, deal, {
+      actorId: options.actorId, today, workflow, managedOnly: true,
+    });
+    return { outcome: changed ? 'updated' : 'unchanged', taskId: workflow.taskId };
+  }
   const state = await getFinanceState(client, dealId);
   const context = options.context || await dealProjectionContext(client, dealId);
   const live = Boolean(deal && !deal.archivedAt && deal.active !== false);
@@ -187,7 +189,7 @@ export async function syncDealInvoiceTask(
     organizationName: String(organization?.displayName || organization?.name || 'Sponsor'),
     ...(context.chasedOn ? { chasedOn: context.chasedOn } : {}),
   });
-  const claimed = await readClaim(client, dealId);
+  const claimed = workflow?.taskId;
   if (claimed) return reconcileClaimedTask(client, claimed, decision);
   if (decision.kind !== 'owed') return { outcome: 'none' };
 
@@ -254,8 +256,9 @@ export async function syncDealInvoiceTask(
   } catch (error) {
     if (!conditionFailed(error)) throw error;
     // A concurrent run claimed the deal (or the adopted Task moved): reconcile with what won.
-    const winner = await readClaim(client, dealId);
-    if (winner) return reconcileClaimedTask(client, winner, decision);
+    const winner = await readDealFinanceWorkflow(client, dealId);
+    if (winner?.followUpTaskIds) return { outcome: 'unchanged', taskId: winner.taskId };
+    if (winner) return reconcileClaimedTask(client, winner.taskId, decision);
     throw error;
   }
 }

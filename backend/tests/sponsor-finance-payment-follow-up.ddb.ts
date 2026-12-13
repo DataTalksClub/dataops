@@ -7,7 +7,7 @@ import { createTables, TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM, TABLE_USERS } from 
 import { invoiceIdentity } from '../src/sponsorFinance/core';
 import { getFinanceState, receivePayment } from '../src/sponsorFinance/repository';
 import { withPaymentFollowUpTasks } from '../src/sponsorFinance/paymentFollowUp';
-import { createDealAtomic, createOrganizationAtomic } from '../src/db/sponsorCrm';
+import { createCrmRecord, createOrganizationAtomic } from '../src/db/sponsorCrm';
 import type { FinanceProjection, LambdaEvent, LambdaResponse } from '../src/types';
 
 // Run only through the real DynamoDB Local transaction gate. Production uses
@@ -68,9 +68,9 @@ describe('sponsor payment follow-ups', () => {
     sequence += 1;
     const amountDue = options.amountDue || '1000';
     const organization = await createOrganizationAtomic(client, { displayName: `Synthetic Follow-up Sponsor ${sequence}` }, 'test');
-    const deal = await createDealAtomic(
-      client, { organizationId: organization.item.id, status: 'agreed', productKind: 'one-off', title: `Fall bundle ${sequence}` }, 'test',
-    );
+    const deal = await createCrmRecord(client, 'deal', {
+      organizationId: organization.item.id, status: 'agreed', active: true, productKind: 'one-off', title: `Fall bundle ${sequence}`,
+    });
     const dealId = deal.item.id;
     const issuedOn = day(-30);
     const dueOn = day(options.dueIn ?? -7);
@@ -219,7 +219,7 @@ describe('sponsor payment follow-ups', () => {
 
   it('queues unclassified agreed deals and does not let a completed Task hide the missing invoice', async () => {
     const organization = await createOrganizationAtomic(client, { displayName: 'Synthetic Unclassified Sponsor' }, ADMIN);
-    const deal = await createDealAtomic(client, { organizationId: organization.item.id, status: 'agreed' }, ADMIN);
+    const deal = await createCrmRecord(client, 'deal', { organizationId: organization.item.id, status: 'agreed', active: true });
     const first = await requestFollowUp(deal.item.id, { dealVersion: 1, expectedVersion: 0 }, 'unclassified-first');
     assert.equal(first.status, 201, JSON.stringify(first.body));
     assert.match(first.body.task.description, /Record invoice amount/);
@@ -235,7 +235,7 @@ describe('sponsor payment follow-ups', () => {
 
   it('reviews or adopts unrelated work before queueing unclassified finance without inventing an amount', async () => {
     const organization = await createOrganizationAtomic(client, { displayName: 'Synthetic Unclassified Review' }, ADMIN);
-    const make = () => createDealAtomic(client, { organizationId: organization.item.id, status: 'agreed' }, ADMIN);
+    const make = () => createCrmRecord(client, 'deal', { organizationId: organization.item.id, status: 'agreed', active: true });
     const first = await make();
     const created = await invoke('POST', '/api/tasks', { description: 'Confirm billing details', date: day(2),
       subject: { type: 'sponsor-deal', id: first.item.id } }, { 'x-user-id': ADMIN });

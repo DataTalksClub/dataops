@@ -10,7 +10,7 @@ import {
   getCrmRecord,
   listCrmRecords,
 } from '../db/sponsorCrm';
-import { CHANNELS, DEAL_STATUSES, PRODUCT_KINDS, realDate, registrableDomain } from './model';
+import { canonicalDealStatus, CHANNELS, CONTENT_TYPES, DEAL_STATUSES, PRODUCT_KINDS, realDate, registrableDomain } from './model';
 import { newsletterRecord, validateNewsletter } from './newsletters';
 
 export type SnapshotCompany = {
@@ -30,6 +30,8 @@ export type SnapshotPerson = {
 };
 export type SnapshotDeliverable = {
   channel: string;
+  title?: string;
+  contentType?: string;
   plannedPublicationDate?: string;
   materialDeadline?: string;
   publishedAt?: string;
@@ -175,7 +177,7 @@ export async function importCrmSnapshot(client: DynamoDBDocumentClient, snapshot
   const dealIdBySource = new Map<string, string>();
   for (const deal of deals) {
     const organizationId = resolveOrg(deal.organizationDomain);
-    if (!organizationId || !DEAL_STATUSES.has(deal.status)) {
+    if (!organizationId || !DEAL_STATUSES.has(String(canonicalDealStatus(deal.status)))) {
       throw Object.assign(new Error('Invalid deal'), { statusCode: 400 });
     }
     if (deal.productKind && !PRODUCT_KINDS.has(deal.productKind)) {
@@ -204,6 +206,7 @@ export async function importCrmSnapshot(client: DynamoDBDocumentClient, snapshot
     for (const deliverable of deal.deliverables || []) {
       if (
         !CHANNELS.has(deliverable.channel)
+        || (deliverable.contentType !== undefined && !CONTENT_TYPES.has(deliverable.contentType))
         || (deliverable.cardId !== undefined && !OPAQUE_ID.test(deliverable.cardId))
         || (deliverable.scheduleEntryId !== undefined && !OPAQUE_ID.test(deliverable.scheduleEntryId))
         || (deliverable.plannedPublicationDate !== undefined && !realDate(deliverable.plannedPublicationDate))
@@ -212,6 +215,8 @@ export async function importCrmSnapshot(client: DynamoDBDocumentClient, snapshot
         dealId: result.item.id,
         organizationId,
         channel: deliverable.channel,
+        title: deliverable.title,
+        contentType: deliverable.contentType,
         plannedPublicationDate: deliverable.plannedPublicationDate,
         materialDeadline: deliverable.materialDeadline,
         publishedAt: deliverable.publishedAt,

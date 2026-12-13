@@ -3,17 +3,17 @@ import assert from 'node:assert';
 import { GetCommand, PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { getClient } from '../src/db/client';
-import { createDealAtomic } from '../src/db/sponsorCrm';
+import { createCrmRecord, createDealAtomic, getCrmRecord } from '../src/db/sponsorCrm';
 import { createTables, TABLE_SPONSOR_CRM, TABLE_TASKS, TABLE_USERS } from '../scripts/local-dynamodb';
 import { evaluateSponsorFinanceAlerts } from '../src/sponsorFinance/alerts';
 import {
   INVOICE_TASK_INSTRUCTION_DOC_ID,
   INVOICE_TASK_SOURCE,
   INVOICE_TASK_TAG,
-  invoiceTaskClaimKey,
   isInvoiceTask,
   syncDealInvoiceTask,
 } from '../src/sponsorFinance/invoiceTask';
+import { readDealFinanceWorkflow, reconcileDealFinanceFollowUps } from '../src/sponsorFinance/dealFollowUps';
 import { relatedDealTasks } from '../src/sponsorFinance/paymentFollowUp';
 import type { LambdaEvent, LambdaResponse, Task } from '../src/types';
 
@@ -136,9 +136,8 @@ describe('sponsor deal invoice action Task', () => {
     assert.deepStrictEqual(action.tags, [INVOICE_TASK_TAG]);
     assert.strictEqual(action.assigneeId, OWNER, 'the deal owner owns the invoice action');
     assert.strictEqual(action.instructionDocId, INVOICE_TASK_INSTRUCTION_DOC_ID);
-    assert.match(action.description, /^Issue and send the invoice for Synthetic Invoice Sponsor \d+ — Newsletter package \d+\./);
-    assert.match(action.description, /invoice terms not recorded .*deal value 5000 EUR/);
-    assert.match(action.description, /Payment is tracked separately once the invoice is sent\.$/);
+    assert.match(action.description, /^Request billing details and issue the invoice for Synthetic Invoice Sponsor \d+ — Newsletter package \d+\./);
+    assert.match(action.description, /Record invoice terms for 5000 EUR in Finance/);
 
     // Three booked deliverables, further deal edits, a duplicate route retry and racing syncs: still one.
     for (const position of ['primary', 'secondary', 'main']) {
@@ -149,7 +148,8 @@ describe('sponsor deal invoice action Task', () => {
     assert.strictEqual((await invoke('PUT', `/api/sponsor-crm/deals/${dealId}`, { version: current.version, title: `Newsletter package ${sequence}` })).status, 200);
     await Promise.all([1, 2, 3, 4].map(() => syncDealInvoiceTask(client, dealId)));
     const after = await dealTasks(dealId);
-    assert.deepStrictEqual(after.map((item) => item.id), [action.id], 'one Task on the deal, no matter how many writes or deliverables');
+    assert.equal(after.length, 8, 'five finance Tasks and three publication Tasks');
+    assert.deepStrictEqual(after.filter(isInvoiceTask).map((item) => item.id), [action.id]);
   });
 
   it('shows billing prerequisites apart from payment and refreshes them when billing details arrive', async () => {
@@ -170,62 +170,51 @@ describe('sponsor deal invoice action Task', () => {
     assert.doesNotMatch(action.description, /waiting on sponsor/);
   });
 
-  it('closes the action once the invoice is actually sent, not when it is only issued, and never reopens it', async () => {
+  it('separates issuing, sending, payment checking and the work after payment', async () => {
     const { id: dealId } = await openDeal();
     await agree(dealId);
     await classify(dealId);
-    const [action] = await invoiceActions(dealId);
+    const ids = (await readDealFinanceWorkflow(client, dealId))!.followUpTaskIds!;
     await financeWrite(dealId, 'POST', 'issue', { invoiceNumber: 'SYN-INV-1', issuedOn: today, dueOn: day(30) }, 'issue');
-    let [stillOpen] = await invoiceActions(dealId);
-    assert.strictEqual(stillOpen?.id, action.id, 'an issued but unsent invoice keeps the action open');
-    assert.match(stillOpen.description, /^Send the issued invoice SYN-INV-1 for/);
+    assert.equal((await task(ids['issue-invoice'])).status, 'done');
+    assert.equal((await task(ids['send-invoice'])).status, 'todo');
+    assert.equal((await task(ids['check-payment'])).date, day(30));
+    assert.equal((await task(ids['confirm-receipt'])).status, 'waiting');
 
     await financeWrite(dealId, 'POST', 'issue', { invoiceNumber: 'SYN-INV-1', issuedOn: today, dueOn: day(30), sentOn: today }, 'sent');
-    assert.deepStrictEqual(await invoiceActions(dealId), []);
-    const closed = await task(action.id);
-    assert.strictEqual(closed.status, 'done');
-    assert.strictEqual(closed.completedBy, 'system:sponsor-invoice');
-    assert.match(String(closed.comment), /Invoice SYN-INV-1 sent/);
-
+    assert.equal((await task(ids['send-invoice'])).status, 'done');
+    await financeWrite(dealId, 'POST', 'recorded-payments', {
+      receivedOn: today, amount: '5000', currency: 'EUR', method: 'bank-report',
+    }, 'reported-payment');
+    assert.equal((await task(ids['check-payment'])).status, 'todo');
+    assert.equal((await task(ids['confirm-receipt'])).status, 'waiting');
+    const reports = (await invoke('GET', `/api/sponsor-crm/deals/${dealId}/finance`)).body.payments;
+    await financeWrite(dealId, 'POST', 'receipts', {
+      receivedOn: today, amount: '5000', currency: 'EUR', reference: 'synthetic-bank-statement',
+      counterparty: 'Synthetic Sponsor', replacesPaymentId: reports[0].id,
+    }, 'verified-payment');
+    assert.equal((await task(ids['check-payment'])).status, 'done');
+    for (const step of ['confirm-receipt', 'book-fees'] as const) {
+      assert.equal((await task(ids[step])).status, 'todo');
+      assert.equal((await task(ids[step])).date, today);
+    }
     await syncDealInvoiceTask(client, dealId);
-    assert.strictEqual((await task(action.id)).status, 'done', 'a sent invoice never brings the action back');
-    assert.deepStrictEqual((await dealTasks(dealId, 'todo')).filter(isInvoiceTask), []);
+    assert.equal((await dealTasks(dealId)).filter((item) => Object.values(ids).includes(item.id)).length, 5);
   });
 
-  it('opens nothing for non-invoice deals or deals whose invoice was already issued and sent', async () => {
-    const notRequired = await openDeal();
-    await classify(notRequired.id, { invoiceRequirement: 'not-required' });
-    await agree(notRequired.id);
-    assert.deepStrictEqual(await dealTasks(notRequired.id), []);
-
-    const noValue = await openDeal({ amountEur: 0 });
-    await agree(noValue.id);
-    assert.deepStrictEqual(await dealTasks(noValue.id), [], 'an unclassified deal with no value is not known to need an invoice');
-
-    const alreadySent = await openDeal();
-    await classify(alreadySent.id);
-    await financeWrite(alreadySent.id, 'POST', 'issue', { invoiceNumber: 'SYN-INV-2', issuedOn: day(-3), dueOn: day(27), sentOn: day(-3) }, 'sent-before');
-    await agree(alreadySent.id);
-    assert.deepStrictEqual(await dealTasks(alreadySent.id), []);
-
-    const issuedOnly = await openDeal();
-    await classify(issuedOnly.id);
-    await financeWrite(issuedOnly.id, 'POST', 'issue', { invoiceNumber: 'SYN-INV-3', issuedOn: day(-3), dueOn: day(27) }, 'issued-before');
-    await agree(issuedOnly.id);
-    assert.deepStrictEqual(await dealTasks(issuedOnly.id), [], 'an issued invoice is not reopened as new work');
-
-    // A deal reclassified as not needing an invoice retires its open action.
-    const reclassified = await openDeal();
-    await agree(reclassified.id);
-    const [action] = await invoiceActions(reclassified.id);
-    await classify(reclassified.id, { invoiceRequirement: 'not-required' });
-    const retired = await task(action.id);
-    assert.strictEqual(retired.status, 'skipped');
-    assert.strictEqual(retired.skipReason, 'The deal does not need an invoice');
+  it('skips the scheduled tasks when classified as not requiring an invoice', async () => {
+    const { id } = await openDeal();
+    await classify(id, { invoiceRequirement: 'not-required' });
+    await agree(id);
+    assert.equal((await dealTasks(id, 'skipped')).length, 5);
+    assert.equal((await dealTasks(id, 'todo')).length, 0);
   });
 
-  it('adopts the deal\'s hand-made invoice Task instead of adding a second one, pulling it into Active', async () => {
-    const { id: dealId } = await openDeal();
+  it('adopts a pre-existing invoice Task at enrollment and retains its owner and history', async () => {
+    const organizationId = await organization();
+    const { item: { id: dealId } } = await createCrmRecord(client, 'deal', {
+      organizationId, status: 'open', active: true, amountEur: 5000,
+    });
     const manual = await invoke('POST', '/api/tasks', {
       description: 'Issue and send the €5,000 synthetic newsletter package invoice', date: day(2),
       subject: { type: 'sponsor-deal', id: dealId }, assigneeId: ADMIN,
@@ -248,9 +237,9 @@ describe('sponsor deal invoice action Task', () => {
     const vendor = await task(unrelated.body.id);
     assert.ok(!vendor.tags?.includes(INVOICE_TASK_TAG), 'a prerequisite Task about invoicing is not taken over');
     assert.strictEqual(vendor.description, 'Vendor setup: await marketing operations confirmation and invoice instructions');
-    assert.strictEqual((await dealTasks(dealId)).length, 2);
+    assert.strictEqual((await dealTasks(dealId)).length, 6);
 
-    // A payment follow-up for the invoice step is the same work: refused, pointing at the action.
+    // The classified deal already has a send-invoice step that Finance can surface.
     await classify(dealId);
     const current = await deal(dealId);
     const projection = await finance(dealId);
@@ -258,32 +247,38 @@ describe('sponsor deal invoice action Task', () => {
       dealVersion: current.version, expectedVersion: projection.finance!.version,
     }, { 'idempotency-key': key('follow-up') });
     assert.strictEqual(followUp.status, 409, JSON.stringify(followUp.body));
-    assert.strictEqual(followUp.body.taskId, action.id);
+    assert.strictEqual(followUp.body.taskId, (await readDealFinanceWorkflow(client, dealId))!.followUpTaskIds!['send-invoice']);
   });
 
-  it('racing first syncs on an unclaimed agreed deal create one action', async () => {
+  it('creates a single set in concurrent idempotent deal creates', async () => {
     const organizationId = await organization();
-    const raced = await createDealAtomic(client, { organizationId, status: 'agreed', productKind: 'one-off', title: 'Synthetic race', amountEur: 900, agreementDate: today }, ADMIN);
-    const outcomes = await Promise.all([1, 2, 3, 4, 5].map(() => syncDealInvoiceTask(client, String(raced.item.id))));
-    assert.strictEqual(outcomes.filter((item) => item.outcome === 'created').length, 1, JSON.stringify(outcomes));
-    assert.strictEqual(new Set(outcomes.map((item) => item.taskId)).size, 1);
-    assert.strictEqual((await dealTasks(String(raced.item.id))).length, 1);
+    const input = {
+      organizationId, status: 'agreed', productKind: 'one-off', title: 'Synthetic race',
+      amountEur: 900, agreementDate: today, sourceKey: 'sponsor-invoice-action-test-race',
+    };
+    const raced = await Promise.all([1, 2, 3].map(() => createDealAtomic(client, input, ADMIN)));
+    assert.equal(raced.filter(({ duplicate }) => !duplicate).length, 1);
+    const id = raced[0].item.id;
+    assert.equal(new Set(raced.map(({ item }) => item.id)).size, 1);
+    assert.equal((await dealTasks(id)).length, 5);
   });
 
-  it('the daily finance sweep retries a recent confirmation that never synced and leaves old deals alone', async () => {
+  it('enrolls a historical agreed deal once and leaves its existing invoice claim intact', async () => {
     const organizationId = await organization();
-    const recent = await createDealAtomic(client, { organizationId, status: 'agreed', productKind: 'one-off', title: 'Synthetic missed sync', amountEur: 1200, agreementDate: today }, ADMIN);
-    const old = await createDealAtomic(client, { organizationId, status: 'agreed', productKind: 'one-off', title: 'Synthetic old backlog', amountEur: 1200, agreementDate: '2026-01-10' }, ADMIN);
-    await put(TABLE_SPONSOR_CRM, { ...old.item, PK: `DEAL#${old.item.id}`, SK: `DEAL#${old.item.id}`, updatedAt: '2026-01-10T09:00:00.000Z' });
-    const first = await evaluateSponsorFinanceAlerts(client, today);
-    assert.ok(first.invoiceTasksCreated >= 1);
-    assert.strictEqual((await invoiceActions(String(recent.item.id))).length, 1);
-    assert.deepStrictEqual(await dealTasks(String(old.item.id)), []);
-    const claim = (await client.send(new GetCommand({ TableName: TABLE_SPONSOR_CRM, Key: { PK: invoiceTaskClaimKey(String(recent.item.id)), SK: invoiceTaskClaimKey(String(recent.item.id)) } }))).Item;
-    assert.strictEqual(claim?.dealId, recent.item.id);
-    const second = await evaluateSponsorFinanceAlerts(client, today);
-    assert.strictEqual(second.invoiceTaskFailures, 0);
-    assert.strictEqual((await dealTasks(String(recent.item.id))).length, 1, 'a second sweep run does not duplicate');
+    const { item: legacy } = await createCrmRecord(client, 'deal', {
+      organizationId, status: 'agreed', active: true, title: 'Synthetic backlog', amountEur: 1200, agreementDate: '2026-01-10',
+    });
+    const action = await syncDealInvoiceTask(client, legacy.id, { today, actorId: ADMIN });
+    assert.equal(action.outcome, 'created');
+    const stored = (await getCrmRecord(client, 'deal', legacy.id))!;
+    assert.ok(await reconcileDealFinanceFollowUps(client, stored, { actorId: ADMIN }) > 0);
+    assert.equal(await reconcileDealFinanceFollowUps(client, stored, { actorId: ADMIN }), 0);
+    const claim = await readDealFinanceWorkflow(client, legacy.id);
+    assert.equal(claim?.taskId, action.taskId);
+    assert.equal((await dealTasks(legacy.id)).length, 5);
+    const sweep = await evaluateSponsorFinanceAlerts(client, today);
+    assert.equal(sweep.invoiceTaskFailures, 0);
+    assert.equal((await dealTasks(legacy.id)).length, 5);
   });
 
   it('classifies the first finance state of a fresh sourceKey deal agreed on creation, leaving unknown tax unknown', async () => {
@@ -317,6 +312,6 @@ describe('sponsor deal invoice action Task', () => {
     assert.strictEqual(first.body.projection.finance.taxMode, 'unknown');
     const replay = await invoke('PUT', `/api/sponsor-crm/deals/${dealId}/finance`, request, headers);
     assert.strictEqual(replay.status, 200, JSON.stringify(replay.body));
-    assert.deepStrictEqual((await dealTasks(dealId)).map((item) => item.id), [action.id]);
+    assert.deepStrictEqual((await dealTasks(dealId)).filter(isInvoiceTask).map((item) => item.id), [action.id]);
   });
 });

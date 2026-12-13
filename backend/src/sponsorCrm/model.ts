@@ -1,4 +1,8 @@
 export const DEAL_STATUSES = new Set(['open', 'agreed', 'lost']);
+export function canonicalDealStatus(status: unknown) {
+  return status === 'won' || status === 'agreed/won' ? 'agreed' : status;
+}
+
 export const PRODUCT_KINDS = new Set(['one-off', 'package', 'course']);
 export const CHANNELS = new Set(['main', 'secondary', 'standalone', 'social', 'podcast', 'webinar', 'workshop', 'course', 'other']);
 /** Airtable Content "Source" values ported for promoted / influencer / paid posts. */
@@ -15,6 +19,8 @@ export const PROMOTION_SOURCES = new Set([
 export const CONTENT_TYPES = new Set([
   'X post',
   'LinkedIn post',
+  'Quote-post',
+  'Video',
   'Newsletter',
   'Event',
   'Ebook',
