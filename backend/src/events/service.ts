@@ -763,6 +763,7 @@ async function runTransition(
     );
     if (verdict.superseded) throw new EventConflictError(verdict.reason || `Event '${current.id}' is superseded by the Card's own invitation.`);
   }
+  if (transition === 'propose' && hasCardOwnedGuestInvite(card)) listingBesideEvent(card, holdId);
   if (input.expectedEventVersion !== undefined && current?.version !== input.expectedEventVersion) throw new EventConflictError('The proposal changed; reload the guest form before accepting a time');
   const deps = input.deps || (await calendarInviteDeps({}, client));
 
@@ -1134,8 +1135,7 @@ async function buildResult(
 }
 
 async function explicitManualTransition(client: DynamoDBDocumentClient, transition: 'propose' | 'reschedule', targetId: string, input: EventTransitionInput) {
-  const { card, event: current, holdId } = await resolveEventTarget(client, targetId);
-  listingBesideEvent(card, holdId);
+  const { card, event: current } = await resolveEventTarget(client, targetId);
   try { await resolveCardEventPolicy(client, card); return runTransition(client, transition, targetId, input); }
   catch (error) {
     if (!(error instanceof EventInputError && error.message.includes('does not declare an eventPolicy'))) throw error;
