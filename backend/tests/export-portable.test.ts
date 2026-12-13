@@ -200,6 +200,7 @@ describe('portable execution data export', () => {
       description: 'Weekly community backup',
       date: '2026-06-23',
       assigneeId: user.id,
+      createdBy: 'system:newsletter-send-gates',
       source: 'recurring',
       recurringConfigId: recurringConfig.id,
       status: 'todo',
@@ -348,7 +349,8 @@ describe('portable execution data export', () => {
     assert.ok(taskRecords.every((record) => Array.isArray(record.task_history)));
     assert.match(tasksJsonl, /"task_id"/);
     assert.match(tasksJsonl, /"assignee_id"/);
-    assert.match(tasksJsonl, /"created_by"/);
+    assert.strictEqual(taskRecords.find((record) => record.task_id === task.id).created_by, user.id);
+    assert.strictEqual(taskRecords.find((record) => record.task_id === recurringTask.id).created_by, 'system:newsletter-send-gates');
     assert.match(tasksJsonl, /"source":"recurring"/);
     assert.match(tasksJsonl, /"recurring_config_id"/);
     assert.match(tasksJsonl, /"instruction_doc_id":"sop.workflow.collect-inputs"/);
@@ -538,6 +540,7 @@ describe('portable execution data export', () => {
           date: '2026-06-28',
           status: 'todo',
           source: 'recurring',
+          created_by: 'missing-task-creator',
           recurring_config_id: 'missing-recurring-config',
         }) + '\n',
         'utf8'
@@ -580,6 +583,7 @@ describe('portable execution data export', () => {
       assert.ok(validation.errors.some((error) => error.includes('checksum mismatch')));
       assert.ok(validation.errors.some((error) => error.includes('missing task_id: missing-task')));
       assert.ok(validation.errors.some((error) => error.includes('missing recurring_config_id: missing-recurring-config')));
+      assert.ok(validation.errors.some((error) => error.includes('missing created_by: missing-task-creator')));
       assert.ok(validation.errors.some((error) => error.includes('cards[0] missing required string field status')));
       assert.ok(validation.errors.some((error) => error.includes('cards[1] missing required string field stage')));
       assert.ok(validation.errors.some((error) => error.includes('cards[2] must use the canonical active Card lifecycle shape')));

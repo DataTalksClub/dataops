@@ -241,7 +241,10 @@ export async function validatePortableExport(exportDir: string): Promise<Validat
     optionalRefArrayField(task, 'audit_event_refs', 'auditEventId', errors, context);
     requiredTaskHistoryField(task, errors, context);
     optionalReference(task, 'assignee_id', userIds, errors, context);
-    optionalReference(task, 'created_by', userIds, errors, context);
+    // Automation authors use system:<name> and have no corresponding user row.
+    if (typeof task.created_by !== 'string' || !/^system:[a-z0-9]+(?:-[a-z0-9]+)*$/.test(task.created_by)) {
+      optionalReference(task, 'created_by', userIds, errors, context);
+    }
     optionalStringField(task, 'completed_by', errors, context);
     optionalReference(task, 'card_id', cardIds, errors, context);
     optionalReference(task, 'template_id', templateIds, errors, context);
