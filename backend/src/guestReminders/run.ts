@@ -572,25 +572,28 @@ async function block(
   const alert = (soon || options.alertEarly) && prior?.alertedFingerprint !== alertFingerprint;
   const alerted = alert ? await alertBlocked(task, context, section, blockers, options.pageOperator, eventStart) : false;
   const changed = prior?.state !== 'blocked' || prior.notedFingerprint !== print;
-  if (!changed && !alerted && !task.notBeforeAt) return;
-  const comment = `BLOCKED, not sent: ${blockers.join(' | ')}`;
-  const state: GuestReminderState = {
-    section: section.key,
-    ...(occurrenceStart ? { occurrenceStart } : {}),
-    state: 'blocked',
-    messageIdHeader: reminderMessageIdHeader(task.id, section.key),
-    blockers,
-    blockedAt: changed ? now.toISOString() : prior?.blockedAt || now.toISOString(),
-    notedFingerprint: print,
-    ...(alerted ? { alertedFingerprint: alertFingerprint } : prior?.alertedFingerprint ? { alertedFingerprint: prior.alertedFingerprint } : {}),
-  };
-  await patchTask(client, task, {
-    guestReminder: state,
-    // Surface it now: a person or Orin fills the field, the next run sends.
-    notBeforeAt: null,
-    ...(changed ? { comment, notesLog: [...(task.notesLog || []), note(comment)] } : {}),
-    ...(!task.assigneeId && context.card.ownerId ? { assigneeId: context.card.ownerId } : {}),
-  }, { triggerKind: 'guest-reminder-blocked' });
+  if (changed || alerted || task.notBeforeAt) {
+    const comment = `BLOCKED, not sent: ${blockers.join(' | ')}`;
+    const state: GuestReminderState = {
+      section: section.key,
+      ...(occurrenceStart ? { occurrenceStart } : {}),
+      state: 'blocked',
+      messageIdHeader: reminderMessageIdHeader(task.id, section.key),
+      blockers,
+      blockedAt: changed ? now.toISOString() : prior?.blockedAt || now.toISOString(),
+      notedFingerprint: print,
+      ...(alerted ? { alertedFingerprint: alertFingerprint } : prior?.alertedFingerprint ? { alertedFingerprint: prior.alertedFingerprint } : {}),
+    };
+    await patchTask(client, task, {
+      guestReminder: state,
+      notBeforeAt: null,
+      ...(changed ? { comment, notesLog: [...(task.notesLog || []), note(comment)] } : {}),
+      ...(!task.assigneeId && context.card.ownerId ? { assigneeId: context.card.ownerId } : {}),
+    }, { triggerKind: 'guest-reminder-blocked' });
+  }
+  if (alert && !alerted) {
+    throw new Error('The guest reminder remains blocked and its dev alert could not be published; the next run retries the alert.');
+  }
 }
 
 async function skip(

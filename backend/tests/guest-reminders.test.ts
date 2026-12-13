@@ -341,18 +341,27 @@ describe('guest reminder automation', () => {
     assert.equal(preview.outcomes[0].state, 'blocked');
     assert.equal(devAlerts.length, 0, 'dry runs do not page');
 
-    const preflight = await run('2026-12-14T13:05:00Z', { cardId: card.id });
+    alertAvailable = false;
+    const failedPreflight = await run('2026-12-14T13:05:00Z', { cardId: card.id });
+    assert.equal(failedPreflight.counts.error, 1, 'a paging failure makes the automation run fail');
+    const blockedTask = await getTaskConsistent(client, day.id);
+    assert.equal(blockedTask?.guestReminder?.state, 'blocked');
+    assert.equal(blockedTask?.guestReminder?.alertedFingerprint, undefined);
+    assert.equal(devAlerts.length, 1);
+
+    alertAvailable = true;
+    const preflight = await run('2026-12-14T13:20:00Z', { cardId: card.id });
     assert.equal(preflight.outcomes[0].state, 'blocked');
     assert.equal(preflight.outcomes[0].opensAt, '2026-12-16T13:00:00.000Z');
-    assert.equal(devAlerts.length, 1, 'page almost two days ahead of send time');
-    assert.match(devAlerts[0].reason, /is "proposed", not "active"/);
-    assert.ok(devAlerts[0].reason.includes(card.id));
-    assert.ok(devAlerts[0].reason.includes(day.id));
+    assert.equal(devAlerts.length, 2, 'retry the dev page almost two days ahead of send time');
+    assert.match(devAlerts[1].reason, /is "proposed", not "active"/);
+    assert.ok(devAlerts[1].reason.includes(card.id));
+    assert.ok(devAlerts[1].reason.includes(day.id));
     assert.equal((await getTaskConsistent(client, day.id))?.status, 'todo');
     assert.equal(sent.length, 0);
 
-    await run('2026-12-14T13:20:00Z', { cardId: card.id });
-    assert.equal(devAlerts.length, 1);
+    await run('2026-12-14T13:35:00Z', { cardId: card.id });
+    assert.equal(devAlerts.length, 2);
     templateStatus = 'active';
     const recovered = await run('2026-12-16T13:05:00Z', { cardId: card.id });
     assert.equal(recovered.outcomes[0].state, 'sent');
