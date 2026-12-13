@@ -67,6 +67,21 @@ outside the case and all repository, Hub and logging surfaces. The drill uses
 local file permissions and a fixture audit. After a hard stop, confirm the prior
 CLI process has exited before removing an abandoned `operator/lock` directory.
 
+## Check the Relay adapter
+
+Use `dataops privacy synthetic-check --synthetic --retention-seconds 60
+--relay-adapter /absolute/path/to/launcher --json` to exercise Relay itself
+alongside the original fixture. Point the launcher at Relay's
+`manage.py privacy_adapter` command and pass its arguments and stdin through.
+The launcher must share the private temporary case directory with the CLI.
+See the [Relay adapter protocol](https://github.com/DataTalksClub/relay/blob/main/docs/privacy-adapter.md).
+
+DataOps stores the recipient projection before requesting erasure, retries
+it, asks Relay for a fresh absence check and requests separate restore
+authorization. The output contains aggregate counts and verification flags.
+The temporary synthetic case is removed when the command exits. Relay reports
+partial coverage and refuses real data.
+
 ## Authoritative source coverage
 
 | Source | Repository evidence | Coverage gate |

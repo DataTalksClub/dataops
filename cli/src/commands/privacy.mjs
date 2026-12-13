@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AuthError, UsageError } from "../errors.mjs";
 import { openStore } from "../privacy/case-store.mjs";
+import { relayAdapterCheck } from "../privacy/relay.mjs";
 import { initialize, openWorkflow, syntheticApproval } from "../privacy/workflow.mjs";
 import { sources, subject } from "../privacy/synthetic.mjs";
 
@@ -17,11 +18,13 @@ export const help = `dataops privacy <command> --synthetic [--json]
   replay --case-dir DIR --approval DIGEST --key-file FILE
   expire --case-dir DIR
   restore-drill --case-dir DIR
-  synthetic-check --retention-seconds SECONDS [--url HTTPS_PORTAL]
+  synthetic-check --retention-seconds SECONDS [--url HTTPS_PORTAL] [--relay-adapter EXECUTABLE]
 
 Use a new private case directory outside your checkout and a separately stored
 32-byte raw encryption key. Read the operator preview and replay approval locally.
-Only the built-in synthetic fixture is enabled. No data are sent to any recipient.
+Only synthetic data are enabled. Pass an absolute path to the Relay
+operator adapter launcher to also verify Relay's isolated database workflow.
+No data are sent to any recipient.
 `;
 
 function synthetic(args, flags) {
@@ -141,7 +144,7 @@ async function liveHealth(rawUrl) {
 }
 
 async function syntheticCheck(args, io) {
-  synthetic(args, ["retentionSeconds", "url"]);
+  synthetic(args, ["retentionSeconds", "url", "relayAdapter"]);
   const seconds = retention(args);
   const live = args.url === undefined ? null : await liveHealth(required(args, "url", "Pass a DataOps HTTPS portal URL."));
   const parent = mkdtempSync(join(tmpdir(), "dataops-privacy-"));
@@ -174,6 +177,10 @@ async function syntheticCheck(args, io) {
       const contact = db.relay.contacts.find(({ id }) => id === subject.id);
       time += seconds * 1000;
       const expired = workflow.run("expire");
+      const relayAdapter = args.relayAdapter === undefined ? undefined : relayAdapterCheck(
+        required(args, "relayAdapter", "Pass the Relay adapter launcher path."),
+        join(parent, "relay"), seconds, randomBytes(32), openStore(root),
+      );
       const passed = preview.status === "ok" && firstErase.status === "partial" &&
         retry.status === "ok" && retry.verifiedSources.length === sources.length &&
         restored.verifiedSources.length === sources.length && replayed.replayed && replayRetry.replayed &&
@@ -184,9 +191,13 @@ async function syntheticCheck(args, io) {
         coverageStatus: "partial", fixtureRoundTrip: passed ? "passed" : "failed",
         deployedPortalHealth: live === null ? "unchecked" : live ? "passed" : "failed",
         externalDispatches: 0,
+        ...(relayAdapter ? { relayAdapter } : {}),
       };
     });
-    if (!args.json) io.print(`Synthetic round trip ${result.fixtureRoundTrip}. Deployed portal health ${result.deployedPortalHealth}.`);
+    if (!args.json) {
+      io.print(`Synthetic round trip ${result.fixtureRoundTrip}. Deployed portal health ${result.deployedPortalHealth}.`);
+      if (result.relayAdapter) io.print(`Relay adapter round trip ${result.relayAdapter.status}.`);
+    }
     return result;
   } finally {
     rmSync(parent, { recursive: true, force: true });
