@@ -169,7 +169,7 @@ export function staleDateProblems(
       if (block.type === 'events_list' && field === 'events') {
         copy = text.split(/\r?\n/).map((line) => eventTextForLint(line, sendDay, sendTime)).join('\n');
       }
-      if (block.type === 'recording' && (field === 'meta' || field === 'body')) {
+      if ((block.type === 'recording' || block.type === 'podcast_episode') && (field === 'meta' || field === 'body')) {
         copy = text.split(/\r?\n/).map((line) => recordingTextForLint(line, sendDay)).join('\n');
       }
       scan(copy, block.id, field, `${block.type} block`);

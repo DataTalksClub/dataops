@@ -105,9 +105,10 @@ These gates fail loudly instead of silently hanging:
   (10:00 when unset), the preview and send gates use Relay's time for an
   existing schedule, and scheduling checks the date and time requested.
   The issue's identity label and explicit dates introducing a `Released` or
-  `Recorded` recap in a recording block's metadata or body are exempt. A recap
-  date tells readers when the recording was made or published. The lint still
-  checks the surrounding copy for stale deadlines and event dates.
+  `Recorded` recap line in a recording or podcast block's metadata or body
+  are exempt. These labels tell readers when the recording was made or
+  published. The lint still checks the surrounding prose, including standalone
+  dates such as `On December 1, …`.
 - **Burning first**: the daily DataOps task check lists today's burning
   items first — a same-day send not scheduled, or an overdue unscheduled
   send — before the bulk queue. Gate Tasks are dated today and carry the

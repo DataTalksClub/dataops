@@ -115,10 +115,14 @@ describe('staleDateProblems', () => {
         meta: 'Recorded December 9 | Live Q&A',
         body: 'Released on 2026-12-12.\nRegister by December 13.',
       }),
-      block('promo', 'event_spotlight', { meta: 'Released December 9' }, 1),
+      block('podcast', 'podcast_episode', {
+        meta: 'Released December 4 | Podcast',
+        body: 'On December 1, we talked about data engineering.',
+      }, 1),
+      block('promo', 'event_spotlight', { meta: 'Released December 9' }, 2),
     ]);
     assert.deepStrictEqual(staleDateProblems(draft, '2026-12-14').map(({ blockId, field }) => [blockId, field]), [
-      ['recording', 'body'], ['promo', 'meta'],
+      ['recording', 'body'], ['podcast', 'body'], ['promo', 'meta'],
     ]);
   });
 
