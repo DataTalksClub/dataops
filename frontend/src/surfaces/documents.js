@@ -231,7 +231,7 @@ export function createDocumentsSurface(context) {
   }
 
   function formatDate(value) {
-    return String(value || "").slice(0, 10) || "—";
+    return String(value || "").slice(0, 10) || "n/a";
   }
 
   function formatBytes(value) {
@@ -372,7 +372,7 @@ export function createDocumentsSurface(context) {
     ];
     if (item.sourceTaskId) rows.push(["Filed from", `task file ${item.sourceFileId} on task ${item.sourceTaskId}`]);
     if (item.sourceContractId) rows.push(["Signed as", `contract ${item.sourceContractId}`]);
-    if (item.archivedAt) rows.push(["Archived", `${formatDate(item.archivedAt)}${item.archivedReason ? ` — ${item.archivedReason}` : ""}`]);
+    if (item.archivedAt) rows.push(["Archived", `${formatDate(item.archivedAt)}${item.archivedReason ? ` (${item.archivedReason})` : ""}`]);
     return rows;
   }
 
@@ -603,13 +603,16 @@ export function createDocumentsSurface(context) {
   }
 
   function contractStatusBadge(status) {
-    return el(documentRef, "span", `dk-badge ${STATUS_BADGE[status] || ""}`, STATUS_LABEL[status] || status || "—");
+    return el(documentRef, "span", `dk-badge ${STATUS_BADGE[status] || ""}`, STATUS_LABEL[status] || status || "n/a");
   }
 
   function signerSummary(contract) {
     const signers = Array.isArray(contract.signers) ? contract.signers : [];
-    if (signers.length === 0) return "—";
-    return signers.map((signer) => `${signer.name || signer.email}${signer.signedAt ? " · signed" : signer.emailDeliveryState ? ` · ${signer.emailDeliveryState}` : ""}`).join("; ");
+    if (signers.length === 0) return "n/a";
+    return signers.map((signer) => {
+      const state = signer.signedAt ? " · signed" : signer.emailDeliveryState ? ` · ${signer.emailDeliveryState}` : "";
+      return `${signer.name || signer.email}${state}`;
+    }).join("; ");
   }
 
   function renderSigning(root) {
@@ -700,7 +703,7 @@ export function createDocumentsSurface(context) {
         const list = el(documentRef, "dl", "dk-dl dk-dl--divided");
         const rows = [
           ["Document", String(contract.document?.title || contract.terms?.company || contract.id)],
-          ["Status", STATUS_LABEL[contract.status] || contract.status || "—"],
+          ["Status", STATUS_LABEL[contract.status] || contract.status || "n/a"],
           ["Signer", signerSummary(contract)],
           ["Signed PDF", contract.signedPdf ? `sha256 ${String(contract.signedPdf.sha256 || "").slice(0, 12)}…` : "Not signed yet"],
         ];
@@ -718,7 +721,7 @@ export function createDocumentsSurface(context) {
             const payload = await contractsApi(`/${encodeURIComponent(id)}/audit`);
             auditList.replaceChildren();
             for (const event of payload?.items || []) {
-              auditList.append(el(documentRef, "li", "", `${String(event.createdAt || "").slice(0, 16)} · ${event.action || ""}${event.detail ? ` — ${event.detail}` : ""}`));
+              auditList.append(el(documentRef, "li", "", `${String(event.createdAt || "").slice(0, 16)} · ${event.action || ""}${event.detail ? `: ${event.detail}` : ""}`));
             }
             if (auditList.children.length === 0) auditList.append(el(documentRef, "li", "", "No audit events yet."));
           } catch (caught) { auditList.append(el(documentRef, "li", "", caught?.message || "Audit is unavailable")); }

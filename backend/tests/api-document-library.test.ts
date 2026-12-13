@@ -211,7 +211,7 @@ describe('API - Document library', () => {
     const token = new URL(created.link).searchParams.get('token');
     process.env.SKIP_AUTH = 'false';
     try {
-      const signed = await invoke('POST', `/api/sponsor-crm/contracts/${created.id}/sign`, { token });
+      const signed = await invoke('POST', `/api/sponsor-crm/contracts/${created.id}/sign`, { token, typedName: 'Test Signer', consent: true });
       assert.equal(signed.statusCode, 200, signed.body);
     } finally {
       process.env.SKIP_AUTH = 'true';
