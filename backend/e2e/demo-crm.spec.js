@@ -110,12 +110,9 @@ for (const [width, height] of [[1440, 900], [1280, 800], [375, 667], [390, 844]]
     await page.screenshot({ path: path.join(screenshots, `leads-${width}x${height}.png`) });
     await page.locator('[data-crm-nav-tab="pipeline"]').click();
     await expect(page.locator('[data-crm-bookings]')).toBeVisible();
-    // The funnel is a bounded table: company/contact, stage, next action.
-    // Seeded deals carry no tasks, so the default actionable view is honestly
-    // empty; All deals shows the seeded funnel.
-    await expect(page.locator('[data-crm-bookings]')).toContainText('No matching deals');
-    await page.locator('[data-views-bar="pipeline"] [data-views-select]').selectOption('builtin:pipeline:all');
     const funnelRows = page.locator('[data-crm-bookings] tbody tr');
+    await expect(funnelRows.filter({ hasText: 'Acme Cloud' })).toContainText('Request billing details and issue the invoice');
+    await page.locator('[data-views-bar="pipeline"] [data-views-select]').selectOption('builtin:pipeline:all');
     await expect(funnelRows.first()).toBeVisible();
     // Stage totals filter the same bounded rows.
     await page.locator('[data-pipeline-status="invoiced"]').click();
