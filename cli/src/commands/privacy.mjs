@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { AuthError, UsageError } from "../errors.mjs";
 import { openStore } from "../privacy/case-store.mjs";
 import { relayAdapterCheck } from "../privacy/relay.mjs";
+import { slackModeration } from "../privacy/slack-moderation.mjs";
 import { initialize, openWorkflow, syntheticApproval } from "../privacy/workflow.mjs";
 import { sources, subject } from "../privacy/synthetic.mjs";
 
@@ -18,12 +19,19 @@ export const help = `dataops privacy <command> --synthetic [--json]
   replay --case-dir DIR --approval DIGEST --key-file FILE
   expire --case-dir DIR
   restore-drill --case-dir DIR
-  synthetic-check --retention-seconds SECONDS [--url HTTPS_PORTAL] [--relay-adapter EXECUTABLE]
+  synthetic-check --retention-seconds SECONDS [--url HTTPS_PORTAL] [--relay-adapter EXECUTABLE] [--slack-moderation]
+  slack-moderation --operation synthetic-check --retention-seconds SECONDS
+  slack-moderation --operation init --case-dir DIR --retention-seconds SECONDS
+  slack-moderation --operation preview|verify|expire --case-dir DIR
+  slack-moderation --operation export --case-dir DIR --approval DIGEST
+  slack-moderation --operation erase|restore --case-dir DIR --approval DIGEST --key-file FILE
+  slack-moderation --operation authorize-restore --case-dir DIR --confirm
 
 Use a new private case directory outside your checkout and a separately stored
 32-byte raw encryption key. Read the operator preview and replay approval locally.
 Only synthetic data are enabled. Pass an absolute path to the Relay
 operator adapter launcher to also verify Relay's isolated database workflow.
+The Slack moderation commands use the installed slack-moderation executable.
 No data are sent to any recipient.
 `;
 
@@ -144,7 +152,10 @@ async function liveHealth(rawUrl) {
 }
 
 async function syntheticCheck(args, io) {
-  synthetic(args, ["retentionSeconds", "url", "relayAdapter"]);
+  synthetic(args, ["retentionSeconds", "url", "relayAdapter", "slackModeration"]);
+  if (args.slackModeration !== undefined && args.slackModeration !== true) {
+    throw new UsageError("Pass --slack-moderation as a flag.");
+  }
   const seconds = retention(args);
   const live = args.url === undefined ? null : await liveHealth(required(args, "url", "Pass a DataOps HTTPS portal URL."));
   const parent = mkdtempSync(join(tmpdir(), "dataops-privacy-"));
@@ -181,22 +192,27 @@ async function syntheticCheck(args, io) {
         required(args, "relayAdapter", "Pass the Relay adapter launcher path."),
         join(parent, "relay"), seconds, randomBytes(32), openStore(root),
       );
+      const slackAdapter = args.slackModeration ? slackModeration({
+        _: [], json: true, synthetic: true, operation: "synthetic-check", retentionSeconds: String(seconds),
+      }, io) : undefined;
       const passed = preview.status === "ok" && firstErase.status === "partial" &&
         retry.status === "ok" && retry.verifiedSources.length === sources.length &&
         restored.verifiedSources.length === sources.length && replayed.replayed && replayRetry.replayed &&
         contact?.deliveryDisabled === true && db.relay.subscriptionHistory.length === 0 &&
         expired.restrictedCopy === false;
       return {
-        mode: "synthetic", status: passed && live !== false ? "ok" : "partial",
+        mode: "synthetic", status: passed && live !== false && slackAdapter?.status !== "partial" ? "ok" : "partial",
         coverageStatus: "partial", fixtureRoundTrip: passed ? "passed" : "failed",
         deployedPortalHealth: live === null ? "unchecked" : live ? "passed" : "failed",
         externalDispatches: 0,
         ...(relayAdapter ? { relayAdapter } : {}),
+        ...(slackAdapter ? { slackModerationAdapter: slackAdapter } : {}),
       };
     });
     if (!args.json) {
       io.print(`Synthetic round trip ${result.fixtureRoundTrip}. Deployed portal health ${result.deployedPortalHealth}.`);
       if (result.relayAdapter) io.print(`Relay adapter round trip ${result.relayAdapter.status}.`);
+      if (result.slackModerationAdapter) io.print(`Slack moderation adapter round trip ${result.slackModerationAdapter.status}.`);
     }
     return result;
   } finally {
@@ -213,4 +229,5 @@ export const commands = {
   expire: action("expire"),
   "restore-drill": action("restore-drill"),
   "synthetic-check": syntheticCheck,
+  "slack-moderation": slackModeration,
 };

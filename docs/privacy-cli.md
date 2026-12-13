@@ -104,3 +104,26 @@ from outside the restored snapshot and reconcile affected queues before opening
 access or enabling dispatch. A retained or unresolved copy must appear in the
 receipt with its disposition. A broad recovery export or general-purpose
 contact export does not supply these guarantees.
+
+## Slack moderation poller adapter
+
+On the operator machine with the Slack moderation CLI installed, run
+`dataops privacy synthetic-check --synthetic --retention-seconds 60 --slack-moderation --json`
+to include a round trip through the adapter. The subprocess reports collection
+counts and verifies recipient export, erasure, an idempotent retry, separately
+authorized AES-256-GCM restore and expiration. No data are dispatched.
+
+Run individual phases with
+`dataops privacy slack-moderation --synthetic --operation OPERATION`.
+Use a fresh private case directory and pass `--case-dir` to each case operation.
+`init` needs explicit `--retention-seconds`. `preview` writes the approval
+digest to `operator/preview.json`. `export` writes `recipient/data.json` with
+that digest. `erase` requires the same approval and a separate private
+`--key-file` with 32 bytes. `verify` rechecks erasure. `authorize-restore`
+requires `--confirm` and writes `operator/restore-approval.json`. Supply that
+approval and the key to `restore`. Run `expire` to remove expired ciphertext.
+See the [Slack moderation adapter documentation](https://github.com/DataTalksClub/slack-moderation#dataops-privacy-adapter).
+
+This covers a synthetic case in the poller's local SQLite schema. The central
+moderation archive and attachments in `slack-mod-app`, historical reports,
+backups and the external Slack provider remain outside the verified coverage.
