@@ -21,7 +21,7 @@ import { resolveEventZoom, ZoomMeetingError } from '../zoom/meetings';
 import { confirmedTitle, HOLD_ZOOM_LOCATION, inviteStartIso, isPodcastInviteTitle, parseHoldDocumentUrl, podcastInviteTitle, HOLD_ATTENDEE_DENY_LIST, type CalendarHold } from './holds';
 import { listPodcastEpisodes, type PodcastEpisode } from '../db/podcastEpisodes';
 import { recordTemplateTypes } from '../cards/cardTitlePattern';
-import { deleteHoldGoogleEvents, fetchGoogleEvent, findGoneGoogleEvents, mergeHoldGoogleResults, syncPublicCalendarEntry, syncSilentGoogleCopies, type HoldGoogleDeps, type HoldGoogleResult } from './holdGoogleSync';
+import { deleteHoldGoogleEvents, fetchGoogleEvent, findGoneGoogleEvents, HOLD_ORGANIZER, mergeHoldGoogleResults, syncPublicCalendarEntry, syncSilentGoogleCopies, type HoldGoogleDeps, type HoldGoogleResult } from './holdGoogleSync';
 import { eventLinkForEventCard, type CardEventLink } from './eventLinks';
 import { lumaEventSubtitle } from './lumaEvents';
 import { PUBLIC_DTC_EVENTS_CALENDAR, resolveHoldGoogleCalendars } from './dapierBroker';
@@ -293,7 +293,30 @@ export async function resolvePodcastCardInviteTitle(
 }
 
 /** Both Card time and confirm-hold use this path. Reserve the Card before
- * Google writes; stable eventKey recovers partial writes without duplicates. */
+ * Google writes; stable eventKey recovers partial writes without duplicates.
+ *
+ * The verified canonical private Zoom location when the Card value is absent.
+ * Real legacy Cards (Louis, Julien, Harish) can lack `eventTime.zoomUrl`
+ * while their managed private organizer Calendar entry still carries the old
+ * shared room. The organizer location is the exact invite identity already
+ * read through the existing Calendar path; a missing or unreadable entry
+ * returns undefined so the caller keeps the safe default (no migration).
+ */
+export async function effectiveInviteZoomUrl(
+  card: Pick<Card, 'eventTime'>,
+  eventIds: Record<string, string>,
+  deps: HoldGoogleDeps,
+  fallbackUrl?: string,
+): Promise<string | undefined> {
+  const stored = card.eventTime?.zoomUrl || fallbackUrl;
+  if (stored) return stored;
+  const organizerId = eventIds[HOLD_ORGANIZER] || card.eventTime?.googleEventIds?.[HOLD_ORGANIZER];
+  if (!organizerId) return undefined;
+  const read = await fetchGoogleEvent(organizerId, HOLD_ORGANIZER, deps);
+  if (read.state !== 'ok') return undefined;
+  const location = (read.event as { location?: string }).location;
+  return location || undefined;
+}
 export async function syncCardInvite(
   client: DynamoDBDocumentClient, card: Card,
   interval: { startIso: string; endIso: string; timeZone: string; durationMinutes: number },
@@ -378,9 +401,17 @@ export async function syncCardInvite(
     const recordedUrl = card.eventTime?.zoomUrl && !(silentPublicEvent && card.eventTime.zoomUrl === HOLD_ZOOM_LOCATION) ? card.eventTime.zoomUrl : undefined;
     // An explicit migration never keeps the shared room: a shared recorded link is not a meeting to keep,
     // and an invited legacy room is replaced by the event's own meeting (reused on rerun via the recorded meeting).
+    // When the Card value is absent, the verified canonical private organizer location decides:
+    // a dedicated organizer link is kept (no new meeting), a shared one migrates, an unreadable one keeps the safe default.
     const forceDedicated = deps.dedicatedZoom === true;
-    const cleanRecorded = forceDedicated && recordedUrl === HOLD_ZOOM_LOCATION ? undefined : recordedUrl;
-    const existingUrl = cleanRecorded || (invitedBefore && !silentPublicEvent && !forceDedicated && Object.keys(eventIds).length ? HOLD_ZOOM_LOCATION : undefined);
+    let canonicalUrl: string | undefined;
+    if (!recordedUrl && !silentPublicEvent && Object.keys(eventIds).length) {
+      canonicalUrl = await effectiveInviteZoomUrl(card, eventIds, deps);
+    }
+    const effectiveRecorded = recordedUrl || canonicalUrl;
+    const cleanRecorded = forceDedicated && effectiveRecorded === HOLD_ZOOM_LOCATION ? undefined : effectiveRecorded;
+    const legacyFallback = canonicalUrl || HOLD_ZOOM_LOCATION;
+    const existingUrl = cleanRecorded || (invitedBefore && !silentPublicEvent && !forceDedicated && Object.keys(eventIds).length ? legacyFallback : undefined);
     try {
       zoom = await resolveEventZoom(client, { eventKey, topic: inviteTitle, startIso: interval.startIso, durationMinutes: interval.durationMinutes, existingUrl }, deps);
       invite = buildGuestInvite({

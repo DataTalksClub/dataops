@@ -1018,7 +1018,13 @@ async function runTransition(
   } else if (command.proposal?.policy.zoom.enabled && (!current || planned.version !== current.version)) {
     try {
       const forceDedicated = deps.dedicatedZoom === true;
-      const currentUrl = current && current.status !== 'released' ? current.renderValues.zoomUrl : undefined;
+      let currentUrl = current && current.status !== 'released' ? current.renderValues.zoomUrl : undefined;
+      // When the stored Event value is absent, the verified canonical private organizer location decides,
+      // so a missing field never hides a legacy room and never alters a dedicated one.
+      if (forceDedicated && !currentUrl && current?.googleEventIds?.[HOLD_ORGANIZER]) {
+        const read = await fetchGoogleEvent(current.googleEventIds[HOLD_ORGANIZER], HOLD_ORGANIZER, deps);
+        if (read.state === 'ok') currentUrl = (read.event as { location?: string }).location || undefined;
+      }
       // An explicit migration never keeps the shared room; a rerun reuses the recorded dedicated meeting.
       const existingUrl = forceDedicated && currentUrl === HOLD_ZOOM_LOCATION ? undefined : currentUrl
         ? currentUrl

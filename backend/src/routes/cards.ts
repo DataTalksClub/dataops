@@ -14,7 +14,7 @@ import { TABLE_ARTIFACTS } from '../db/tableNames';
 import { getGuestIntakeJob, guestIntakeItem } from '../events/guestIntakeStore';
 import { settleSentGuestIntake } from '../events/guestIntakeWorker';
 import { cardEventInterval } from '../calendar/cardEventTime';
-import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, isSilentPublicEvent, parseCardGuests, syncCardInvite, syncCardPublicEntry, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
+import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, effectiveInviteZoomUrl, isSilentPublicEvent, parseCardGuests, syncCardInvite, syncCardPublicEntry, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
 import { cardEventLinksError, eventLinkForEventCard } from '../calendar/eventLinks';
 import { addPrivateInviteGuests, HOLD_ORGANIZER, mergeHoldGoogleResults, type HoldGoogleResult } from '../calendar/holdGoogleSync';
 import { HOLD_ZOOM_LOCATION } from '../calendar/holds';
@@ -1345,7 +1345,15 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
       // reset the guests' responses and re-send the invitation. Only the public entry is synced.
       // An explicit --dedicated-zoom migration at the same slot still reschedules in place to replace
       // the legacy shared room with the event's own meeting (same invite identity, same attendees).
-      const sharedZoom = (linkedEvent.renderValues?.zoomUrl || card.eventTime?.zoomUrl) === HOLD_ZOOM_LOCATION;
+      // When the stored Card value is absent, the verified canonical private organizer location decides,
+      // so real missing-field Cards are not ignored and dedicated/nonlegacy invites are never altered.
+      const storedZoom = linkedEvent.renderValues?.zoomUrl || card.eventTime?.zoomUrl;
+      let effectiveZoom = storedZoom;
+      if (dedicatedZoom && !effectiveZoom) {
+        const readDeps = await calendarInviteDeps({}, client);
+        effectiveZoom = await effectiveInviteZoomUrl(card, linkedEvent.googleEventIds || {}, readDeps, linkedEvent.renderValues?.zoomUrl);
+      }
+      const sharedZoom = effectiveZoom === HOLD_ZOOM_LOCATION;
       const needsDedicatedMigration = dedicatedZoom && sharedZoom;
       const unchanged = linkedEvent.startIso === interval.startIso && linkedEvent.endIso === interval.endIso
         && linkedEvent.timeZone === interval.timeZone && sameGuests && !needsDedicatedMigration;
@@ -1413,7 +1421,13 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
     const current = verified.card;
     const sameGuests = guests.length > 0 && [...guests].sort().join(',') === [...(current.guestEmails || [])].sort().join(',');
     const liveInvite = Object.entries(current.eventTime?.googleEventIds || {}).filter(([calendar]) => calendar !== PUBLIC_DTC_EVENTS_CALENDAR);
-    const needsDedicatedMigration = dedicatedZoom && current.eventTime?.zoomUrl === HOLD_ZOOM_LOCATION;
+    // When the stored Card value is absent, the verified canonical private organizer location decides,
+    // so real missing-field Cards migrate once while dedicated/nonlegacy invites are never altered.
+    let effectiveZoom = current.eventTime?.zoomUrl;
+    if (dedicatedZoom && !effectiveZoom) {
+      effectiveZoom = await effectiveInviteZoomUrl(current, current.eventTime?.googleEventIds || {}, deps);
+    }
+    const needsDedicatedMigration = dedicatedZoom && effectiveZoom === HOLD_ZOOM_LOCATION;
     const inviteUnchanged = verified.check.state === 'verified' && !rescheduling && sameGuests && !silentListingCopies
       && current.eventTime?.sync === 'synced' && current.eventTime.eventKey === `card:${card.id}` && current.eventTime.timeZone === interval.timeZone
       && !needsDedicatedMigration
