@@ -1,5 +1,6 @@
 import { processSitePublish, resumeSitePublish } from './sitePublish/worker';
 import { siteDispatchCardId } from './sitePublish/trigger';
+import { runEventPreflight } from './livestream/preflight';
 import { livestreamDispatchCardId, resumeLivestreamSync, syncCardLivestream } from './livestream/sync';
 import { processGuestIntake, resumeGuestIntakes, pollGuestIntakeAcceptances } from './events/guestIntakeWorker';
 import { renderBannerJob } from './banners/service';
@@ -485,7 +486,10 @@ async function handleInvocation(
       // The livestream opt-in rides the same backstop; its failure never affects the listing sync above.
       const livestream = await resumeLivestreamSync(client!, { deadline: invocationDeadline(context) })
         .catch((error) => { console.error('livestream backstop failed', { error: (error as Error)?.name }); return null; });
-      return { statusCode: 200, headers: {}, body: JSON.stringify({ ...result, livestream }) };
+      // Zoom, host invite and stream thumbnail checks at T-24h and T-1h; a failure pages dev@dtcdev.click.
+      const preflight = await runEventPreflight(client!)
+        .catch((error) => { console.error('event preflight failed', { error: (error as Error)?.name }); return null; });
+      return { statusCode: 200, headers: {}, body: JSON.stringify({ ...result, livestream, preflight }) };
     }
     if (detail?.dataopsAction === 'guest-event-acceptance-poll') {
       const result = await pollGuestIntakeAcceptances(client!);

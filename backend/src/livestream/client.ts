@@ -28,6 +28,8 @@ export interface WebsiteLivestream {
   sentAt: string | null;
   lastError: { code: string; message: string; at: string | null } | null;
   attempts: number;
+  /** Whether the event's own poster is the broadcast thumbnail, and the website's last upload problem. */
+  thumbnail: { set: boolean; error: string | null };
   updatedAt: string | null;
 }
 
@@ -50,6 +52,11 @@ const instant = (value: unknown) => typeof value === 'string' && value.length <=
 /** A short, single-line message: the website's safe error text, never a provider body. */
 const safeMessage = (value: unknown) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 300) : '';
 
+function thumbnailOf(value: unknown): WebsiteLivestream['thumbnail'] {
+  const data = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return { set: data.set === true, error: safeMessage(data.error).slice(0, 300) || null };
+}
+
 export function sanitizeWebsiteLivestream(value: unknown): WebsiteLivestream {
   const data = (value && typeof value === 'object' ? ((value as Record<string, unknown>).livestream ?? value) : {}) as Record<string, unknown>;
   const state = (WEBSITE_STATES as readonly string[]).includes(String(data.state)) ? data.state as WebsiteState : 'unknown';
@@ -71,6 +78,7 @@ export function sanitizeWebsiteLivestream(value: unknown): WebsiteLivestream {
     sentAt: instant(data.sent_at),
     lastError: error ? { code: text(error.code, /^[A-Za-z0-9_.-]{1,64}$/) || 'error', message: safeMessage(error.message), at: instant(error.at) } : null,
     attempts: Number.isInteger(data.attempts) && Number(data.attempts) >= 0 ? Number(data.attempts) : 0,
+    thumbnail: thumbnailOf(data.thumbnail),
     updatedAt: instant(data.updated_at),
   };
 }
