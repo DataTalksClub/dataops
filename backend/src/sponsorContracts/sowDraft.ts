@@ -102,7 +102,7 @@ export function fillSowTemplate(templateBody: string, input: SowInputs): Omit<So
     lines.push(line);
   }
   const missing = new Set<string>();
-  const text = lines.join('\n').replace(PLACEHOLDER, (match, name: string) => {
+  const text = lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(PLACEHOLDER, (match, name: string) => {
     if (fields[name]) return fields[name];
     missing.add(name);
     return match;

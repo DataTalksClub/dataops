@@ -81,6 +81,7 @@ describe('short-lead SoW from the knowledge template', () => {
     assert.match(dry.text, /The fee is 900\.00 EUR, billed on invoice INV-2027-001, issued 2027-01-02, due 2027-01-16 \(net 14\)\./);
     assert.match(dry.text, new RegExp(`- LinkedIn post - planned ${planned}\\n- X post - planned ${planned}\\n`));
     assert.doesNotMatch(dry.text, /\[[A-Z_0-9]+\]|Add or remove|DELIVERABLE_3/);
+    assert.doesNotMatch(dry.text, /\n\n\n/);
     assert.doesNotMatch(dry.text, /one month after signing|50 percent|at least 30 days/i);
     assert.equal(sentMail.length, 0, 'a dry run emails nobody');
   });
