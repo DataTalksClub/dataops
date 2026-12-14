@@ -72,7 +72,8 @@ export function buildGuestInvite(input: GuestInviteInput, calendarIds?: string[]
     location: input.zoomUrl,
     attendees: input.withGuests === false
       ? []
-      : [...new Set(input.guests.flatMap(guest => holdGuestAttendees(guest)))],
+      // A public event has no outside guests: Alexey's two addresses are still the invitees.
+      : [...new Set([...input.guests.flatMap(guest => holdGuestAttendees(guest)), ...holdGuestAttendees()])],
     calendars: resolveHoldGoogleCalendars(calendarIds),
     startIso: new Date(Date.parse(input.startIso) - lead * 60000).toISOString(),
     endIso: input.endIso,

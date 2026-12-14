@@ -1,7 +1,7 @@
 import { installOwnerAvailabilityFixture } from './helpers/owner-availability';
 import { after, before, afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_CARDS, TABLE_TEMPLATES } from '../src/db/tableNames';
 import { invokeHistoricalHoldFixture as handler } from './helpers/historical-card-hold';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
@@ -10,7 +10,7 @@ import { getCardConsistent } from '../src/db/cards';
 import { getCalendarHold, putCalendarHold } from '../src/db/calendarHolds';
 import { saveCalendarOverlaySettings } from '../src/db/calendar';
 import { setCalendarHoldGoogleDepsForTests } from '../src/routes/calendarHolds';
-import { setDapierBrokerClientsForTests, DEFAULT_HOLD_GOOGLE_CALENDARS } from '../src/calendar/dapierBroker';
+import { setDapierBrokerClientsForTests, DEFAULT_HOLD_GOOGLE_CALENDARS, PUBLIC_DTC_EVENTS_CALENDAR } from '../src/calendar/dapierBroker';
 import { HOLD_ORGANIZER } from '../src/calendar/holdGoogleSync';
 import { HOLD_REQUIRED_ATTENDEES, HOLD_ZOOM_LOCATION, confirmedTitle, holdDocumentLabel } from '../src/calendar/holds';
 import type { Template } from '../src/types';
@@ -315,6 +315,24 @@ describe('calendar invite SOP contract', () => {
     const refused = await invoke('POST', '/api/cards/luma-silent/time', { at: '2026-11-09 14:30', guestEmails: ['guest@example.test'] });
     assert.equal(refused.status, 400, JSON.stringify(refused));
     assert.match(refused.error, /silent calendar entries/);
+
+    // ...but it is not Zoom-free for Alexey: the host invite owns a Zoom meeting and carries its link (Hub intake 343ae9e9).
+    const timed = await invoke('POST', '/api/cards/luma-silent/time', { at: '2026-11-09 14:30' });
+    assert.equal(timed.status, 200, JSON.stringify(timed));
+    const silentCard = (await client.send(new GetCommand({ TableName: TABLE_CARDS, Key: { PK: 'CARD#luma-silent', SK: 'CARD#luma-silent' } }))).Item!;
+    const joinUrl = silentCard.eventTime.zoomUrl as string;
+    assert.match(joinUrl, /^https:\/\/zoom\.us\/j\/\d+$/);
+    const live = [...google.events.entries()].flatMap(([calendar, store]) => [...store.values()].map((event) => ({ calendar, event })))
+      .filter(({ event }) => event.summary === 'Pure Luma event');
+    const hostInvite = live.filter(({ event }) => event.location === joinUrl);
+    assert.ok(hostInvite.length >= 1, 'a host invite carries the Zoom link as its location');
+    for (const { event } of hostInvite) assert.ok(String(event.description).includes(`Zoom link: ${joinUrl}`));
+    const organizerInvite = hostInvite.find(({ calendar }) => calendar === HOLD_ORGANIZER)!.event;
+    assert.deepEqual(organizerInvite.attendees.map((a: any) => a.email).sort(), [...HOLD_REQUIRED_ATTENDEES].sort());
+    for (const { calendar, event } of live.filter(({ calendar }) => calendar === PUBLIC_DTC_EVENTS_CALENDAR)) {
+      assert.ok(!/zoom\.us/.test(`${event.location}${event.description}`), `${calendar} stays Zoom-free`);
+      assert.ok(!event.attendees?.length, `${calendar} stays attendee-free`);
+    }
   });
 
   it('normalizes both SOP proposal spellings and validates document links', async () => {
