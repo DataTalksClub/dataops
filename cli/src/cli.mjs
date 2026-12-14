@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import * as auth from "./commands/auth.mjs";
+import * as livestreamRehearsals from "./commands/livestreamRehearsals.mjs";
 import * as automations from "./commands/automations.mjs";
 import * as bookkeeping from "./commands/bookkeeping.mjs";
 import * as inventory from "./commands/inventory.mjs";
@@ -113,6 +114,7 @@ export const FAMILIES = {
   promotion: { group: "Planning", summary: promotion.summary, help: promotion.help, commands: promotion.commands },
   "sales-campaigns": { group: "Planning", summary: salesCampaigns.summary, help: salesCampaigns.help, commands: salesCampaigns.commands },
   event: { group: "Planning", summary: event.summary, help: event.help, commands: event.commands },
+  "livestream-rehearsals": { group: "Planning", summary: livestreamRehearsals.summary, help: livestreamRehearsals.help, commands: livestreamRehearsals.commands },
   events: { group: "Planning", summary: events.summary, help: events.help, commands: events.commands },
   newsletter: { group: "Planning", summary: newsletter.summary, help: newsletter.help, commands: newsletter.commands },
   podcast: { group: "Planning", summary: podcast.summary, help: podcast.help, commands: podcast.commands },
