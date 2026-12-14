@@ -66,9 +66,13 @@ def run(tmp_path: Path):
         (bin_dir / name).chmod(0o755)
     apt_etc = tmp_path / "apt"
     (apt_etc / "sources.list.d").mkdir(parents=True)
+    # As on GitHub's ubuntu-24.04 image: archive.ubuntu.com over https as well,
+    # which must not push the independent mirrors past the last attempt.
     (apt_etc / "sources.list.d" / "ubuntu.sources").write_text(
         "Types: deb\nURIs: http://azure.archive.ubuntu.com/ubuntu/\n"
-        "Suites: noble noble-updates\nComponents: main universe\n"
+        "Suites: noble noble-updates\nComponents: main universe\n\n"
+        "Types: deb\nURIs: https://archive.ubuntu.com/ubuntu/\n"
+        "Suites: noble-backports\nComponents: main universe\n"
     )
     # The third-party source that answered 403 in website run 49197893148.
     (apt_etc / "sources.list.d" / "microsoft-prod.list").write_text(
@@ -126,7 +130,7 @@ def test_a_failed_update_moves_to_the_next_mirror_and_never_reaches_install(run)
     assert done.result.returncode == 0, done.result.stdout + done.result.stderr
     assert done.mirrors_tried() == [
         "http://azure.archive.ubuntu.com/ubuntu",
-        "http://archive.ubuntu.com/ubuntu",
+        "https://archive.ubuntu.com/ubuntu",
         "http://security.ubuntu.com/ubuntu",
     ]
     apt_calls = [call.rsplit(" ", 1)[-1] for call in done.calls if call.startswith("apt-get")]
@@ -142,7 +146,7 @@ def test_gives_up_loudly_after_every_attempt(run) -> None:
     assert done.result.returncode == 1
     assert done.mirrors_tried() == [
         "http://azure.archive.ubuntu.com/ubuntu",
-        "http://archive.ubuntu.com/ubuntu",
+        "https://archive.ubuntu.com/ubuntu",
         "http://security.ubuntu.com/ubuntu",
         "http://mirrors.edge.kernel.org/ubuntu",
         "http://azure.archive.ubuntu.com/ubuntu",
