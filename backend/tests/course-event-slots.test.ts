@@ -11,6 +11,7 @@ import { listTasksByCard } from '../src/db/tasks';
 import { createTemplate } from '../src/db/templates';
 import { invalidateTemplateTypeMap } from '../src/cards/createCard';
 import { DEFAULT_HOLD_GOOGLE_CALENDARS, PUBLIC_DTC_EVENTS_CALENDAR } from '../src/calendar/dapierBroker';
+import { HOLD_REQUIRED_ATTENDEES } from '../src/calendar/holds';
 import { HOLD_ORGANIZER } from '../src/calendar/holdGoogleSync';
 import { setCalendarHoldGoogleDepsForTests } from '../src/routes/calendarHolds';
 import { templateFromYaml, templateToYaml, validateAuthoredTemplate } from '../src/templates/yamlTemplates';
@@ -285,7 +286,7 @@ describe('course event slots: event Cards instead of text', () => {
 
       const first = await invoke('POST', `/api/cards/${qaCardId}/time`, { at: '2026-11-10 17:00' });
       assert.equal(first.statusCode, 200, first.body);
-      assert.equal(parsed(first).invite.outcome, 'synced');
+      assert.equal(parsed(first).invite.outcome, 'sent');
       // The cohort event lands on the DTC events calendar, Orin and Alexey personal.
       assert.deepEqual(parsed(first).card.calendarInvites.map((invite: any) => invite.calendar),
         [PUBLIC_DTC_EVENTS_CALENDAR, HOLD_ORGANIZER, ...DEFAULT_HOLD_GOOGLE_CALENDARS]);
@@ -295,23 +296,23 @@ describe('course event slots: event Cards instead of text', () => {
         const event = [...google.events.get(calendar)!.values()].find((item) => item.summary === 'Gen Media 2026: Pre-Course Live Q&A');
         assert.ok(event, `Q&A event exists on ${calendar}`);
         assert.equal(event.summary, 'Gen Media 2026: Pre-Course Live Q&A');
-        assert.match(event.description, /Luma: https:\/\/lu\.ma\/production-ai-agents-qa/);
-        assert.match(event.description, /Stream: https:\/\/www\.youtube\.com\/datatalksclub/);
-        assert.equal(event.location, 'https://www.youtube.com/datatalksclub');
-        // Public entry and organizer copy stay attendee-free; each personal
-        // copy lists only its own calendar (the Google import constraint).
-        if (DEFAULT_HOLD_GOOGLE_CALENDARS.includes(calendar as never)) {
-          assert.deepEqual(event.attendees, [{ email: calendar }]);
+        if (calendar === PUBLIC_DTC_EVENTS_CALENDAR) {
+          // The public entry stays attendee-free and Zoom-free.
+          assert.match(event.description, /Luma: https:\/\/lu\.ma\/production-ai-agents-qa/);
+          assert.match(event.description, /Stream: https:\/\/www\.youtube\.com\/datatalksclub/);
+          assert.equal(event.location, 'https://www.youtube.com/datatalksclub');
+          assert.deepEqual(event.attendees || [], [], 'the public entry never contains guests');
+          assert.ok(!/zoom/i.test(JSON.stringify(event)), 'the public entry carries no Zoom details');
         } else {
-          assert.deepEqual(event.attendees || [], [], 'public and organizer entries never contain guests');
+          // Alexey's host invite owns the event's Zoom meeting: link in location and description, both Alexey addresses invited.
+          assert.match(event.location, /^https:\/\/zoom\.us\/j\/\d+$/);
+          assert.equal(event.description, `Zoom link: ${event.location}`);
+          assert.ok(!event.attendees?.some((attendee: any) => !HOLD_REQUIRED_ATTENDEES.includes(attendee.email)), 'only Alexey is invited');
         }
-        assert.ok(!/zoom/i.test(JSON.stringify(event)), 'cohort event entries carry no Zoom details');
       }
-      assert.ok(!google.calls.some((call) => call.method === 'PATCH' && call.url.searchParams.get('sendUpdates') === 'all'),
-        'silent cohort copies never send updates');
-      const imports = google.calls.filter((call) => call.method === 'POST' && call.url.pathname.endsWith('/events/import'));
-      assert.equal(imports.length, 2, 'personal copies use the silent import path');
-      assert.ok(imports.every((call) => !call.url.searchParams.has('sendUpdates')), 'Google import never sends invitations');
+      const organizerCopy = [...google.events.get(HOLD_ORGANIZER)!.values()].find((item) => item.summary === 'Gen Media 2026: Pre-Course Live Q&A')!;
+      assert.deepEqual(organizerCopy.attendees.map((attendee: any) => attendee.email).sort(), [...HOLD_REQUIRED_ATTENDEES].sort());
+      assert.equal(parsed(first).card.eventTime.zoomUrl, organizerCopy.location, 'the Card records the same Zoom link');
 
       const retry = await invoke('POST', `/api/cards/${qaCardId}/time`, { at: '2026-11-10 17:00' });
       assert.equal(retry.statusCode, 200, retry.body);
@@ -372,7 +373,9 @@ describe('course event slots: event Cards instead of text', () => {
       assert.equal(google.events.get(PUBLIC_DTC_EVENTS_CALENDAR)!.size, 4);
       assert.equal(google.events.get(HOLD_ORGANIZER)!.size, 3, 'moving updates the organizer copy in place instead of duplicating');
       assert.equal(google.events.get(DEFAULT_HOLD_GOOGLE_CALENDARS[0])!.size, 3, 'moving updates the personal copy in place instead of duplicating');
-      assert.ok(google.calls.filter((call) => call.method === 'PATCH').every((call) => call.url.searchParams.get('sendUpdates') === 'none'));
+      // The public entry is never notified; Alexey's host invite is updated like any invite.
+      assert.ok(google.calls.filter((call) => call.method === 'PATCH' && decodeURIComponent(call.url.pathname).includes(PUBLIC_DTC_EVENTS_CALENDAR))
+        .every((call) => call.url.searchParams.get('sendUpdates') === 'none'));
 
       // A live public entry moves with its Card: the same entry, none left behind at the old time.
       const liveDtcEventId = parsed(moved).card.eventTime.googleEventIds[PUBLIC_DTC_EVENTS_CALENDAR];

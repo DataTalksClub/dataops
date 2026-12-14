@@ -340,6 +340,9 @@ export async function syncCardInvite(
   const inviteTitle = podcastTitle || linkedHold?.title || card.title || 'DataTalks.Club event';
   const eventLink = await eventLinkForEventCard(client, card);
   const silentPublicEvent = isSilentPublicEvent(eventLink, Boolean(linkedHold), template?.type);
+  // A public event Card still sends no guest invitations, but Alexey's host invite carries its own Zoom link
+  // (Hub intake 343ae9e9). Only an explicit listing-only write keeps the old Zoom-free silent copies.
+  const silentListing = silentPublicEvent && deps.listingOnly === true;
   if (silentPublicEvent && guests.length > 0) {
     throw new CardInviteInputError('Public event Cards create silent calendar entries and do not send guest invitations.');
   }
@@ -353,8 +356,6 @@ export async function syncCardInvite(
   };
   let documentUrl: string | undefined;
   let invite: GuestInvite | undefined;
-  // Every live event, public or not, owns a Zoom meeting and a host invite to Alexey that carries its link (Hub intake 343ae9e9).
-  // A "silent" public event only means it sends no guest invitations; the DTC events entry stays Zoom-free.
   if (!silentPublicEvent) {
     try {
       const cardDocument = cardGuestDocument(card);
@@ -369,7 +370,7 @@ export async function syncCardInvite(
   let zoom: { url: string; meetingId?: string } | undefined;
   // Without a meeting there is no invite to write: that leg defers like any Google outage and a rerun retries it.
   let zoomProblem: string | undefined;
-  {
+  if (!silentListing) {
     // A synced or confirmed invite from before per-meeting Zoom has no meeting of its own; a Proposal block has no invite yet.
     const invitedBefore = card.eventTime?.sync === 'synced' || linkedHold?.status === 'confirmed';
     const existingUrl = card.eventTime?.zoomUrl || (invitedBefore && Object.keys(eventIds).length ? HOLD_ZOOM_LOCATION : undefined);
@@ -435,8 +436,10 @@ export async function syncCardInvite(
       legs.push(copies);
       listingLegs.push(copies);
     }
-    legs.push(await (zoomProblem ? Promise.resolve<HoldGoogleResult>({ state: 'deferred', reason: zoomProblem, eventIds: { ...eventIds } })
-      : writeGuestInvite(invite!, eventIds, deps)));
+    const personalCopyIds = Object.fromEntries(Object.entries(eventIds).filter(([calendar]) => calendar !== PUBLIC_DTC_EVENTS_CALENDAR));
+    legs.push(await (silentListing ? syncSilentGoogleCopies(publicEvent, deps, personalCopyIds)
+      : zoomProblem ? Promise.resolve<HoldGoogleResult>({ state: 'deferred', reason: zoomProblem, eventIds: { ...eventIds } })
+        : writeGuestInvite(invite!, eventIds, deps)));
   } catch (error) {
     if (error instanceof GuestInviteValidationError) await reportGuestInviteFailure(client, error, { cardId: card.id, actorId });
     throw error;
@@ -508,7 +511,7 @@ export async function syncCardInvite(
       };
   const finalCard = (await getCardConsistent(client, updated.id))!;
   const inviteResult: CardInviteSyncResult = {
-    outcome: sync.state === 'deferred' ? 'deferred' : 'sent',
+    outcome: sync.state === 'deferred' ? 'deferred' : silentListing ? 'synced' : 'sent',
     state: sync.state,
     eventKey,
     googleEventIds: sync.eventIds,

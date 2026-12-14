@@ -67,6 +67,8 @@ export interface HoldGoogleDeps {
   clock?: OwnerAvailabilityClock;
   /** Explicit cards time --allow-busy-day: book over owner calendar conflicts for this one write. */
   allowBusyDay?: boolean;
+  /** `cards time --listing-only`: a public event Card writes only its attendee-free, Zoom-free listing entries (no host invite, no Zoom meeting). */
+  listingOnly?: boolean;
 }
 
 export type HoldGoogleResult =

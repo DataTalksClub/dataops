@@ -84,9 +84,9 @@ describe('private invitation beside a silent Luma listing', () => {
       cardLinks: [{ name: 'Luma', url: LUMA }],
     }))!;
   }
-  /** `cards time` without guests: the Card's own public entry and silent personal copies. */
+  /** `cards time --listing-only`: the Card's own public entry and silent personal copies, no host invite. */
   const silentTime = async (cardId: string, at: string) => {
-    const res = await invoke('POST', `/api/cards/${cardId}/time`, { at, duration: 60, tz: 'Europe/Berlin' });
+    const res = await invoke('POST', `/api/cards/${cardId}/time`, { at, duration: 60, tz: 'Europe/Berlin', listingOnly: true });
     assert.equal(res.code, 200, res.raw);
     assert.equal(res.data.sync.state, 'synced', JSON.stringify(res.data.sync));
     return res.data;

@@ -1299,10 +1299,13 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
   let interval;
   let guests: string[];
   let allowBusyDay = false;
+  let listingOnly = false;
   try {
     const body = JSON.parse(rawBody || '{}');
     if (body.allowBusyDay !== undefined && typeof body.allowBusyDay !== 'boolean') throw new Error('allowBusyDay must be boolean');
     allowBusyDay = body.allowBusyDay === true;
+    if (body.listingOnly !== undefined && typeof body.listingOnly !== 'boolean') throw new Error('listingOnly must be boolean');
+    listingOnly = body.listingOnly === true;
     interval = cardEventInterval(body.at, body.duration ?? card.eventTime?.durationMinutes ?? 60, body.tz ?? card.eventTime?.timeZone ?? 'Europe/Berlin');
     const eventLink = await eventLinkForEventCard(client, card);
     const holdLinked = eventLink ? await cardHasHoldInvite(client, card) : false;
@@ -1391,7 +1394,7 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
     }
   }
   try {
-    const deps = { ...(await calendarInviteDeps({}, client)), ...(allowBusyDay ? { allowBusyDay } : {}) };
+    const deps = { ...(await calendarInviteDeps({}, client)), ...(allowBusyDay ? { allowBusyDay } : {}), ...(listingOnly ? { listingOnly } : {}) };
     const verified = await verifyCardInvites(client, card, deps);
     // A live Card-owned guest invitation at the same slot and guests is not rewritten: that would
     // re-notify its guests and re-check an owner calendar for a slot it already holds. Only its

@@ -139,8 +139,10 @@ describe('site-only webinar and legacy Luma Cards through the product entry poin
     assert.ok(!entry.attendees?.length);
     for (const calendar of [HOLD_ORGANIZER, ...DEFAULT_HOLD_GOOGLE_CALENDARS]) {
       const [copy] = [...(provider.events.get(calendar)?.values() || [])];
-      assert.ok(copy, `silent copy on ${calendar}`);
-      assert.match(copy.description, new RegExp(`Register: ${EVENT_PAGE.replace(/[.]/g, '\\.')}`));
+      assert.ok(copy, `host invite on ${calendar}`);
+      // The host invite carries the event's own Zoom link in location and description.
+      assert.match(copy.location, /^https:\/\/zoom\.us\/j\/\d+$/);
+      assert.equal(copy.description, `Zoom link: ${copy.location}`);
     }
     assert.ok(!provider.calls.some((call) => /luma/i.test(call.url.hostname) || /luma/i.test(JSON.stringify(call.body || {}))), 'nothing touches Luma');
 
