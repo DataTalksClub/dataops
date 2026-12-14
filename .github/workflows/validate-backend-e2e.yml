@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - ".github/workflows/validate-backend-e2e.yml"
+      - ".github/scripts/install_playwright_chromium.sh"
       - "backend/**"
       - "frontend/**"
       - "package.json"
@@ -14,6 +15,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/validate-backend-e2e.yml"
+      - ".github/scripts/install_playwright_chromium.sh"
       - "backend/**"
       - "frontend/**"
       - "package.json"
@@ -73,24 +75,17 @@ jobs:
 
       # The self-hosted runner has no sudo; Chromium's OS dependencies are
       # installed on the runner host once (playwright install-deps chromium).
-      # The browser download is retried with backoff because network fetches
-      # fail transiently. Only this setup step is retried; the E2E step below
-      # runs once.
+      # A GitHub-hosted runner installs them here. The shared installer (the
+      # same file as DataTalksClub/website ci/) reads only Ubuntu mirrors, one
+      # whole mirror per attempt with failover to the next, so a dead mirror,
+      # a DNS failure or a broken third-party apt source cannot fail the job.
+      # It retries the OS packages and the browser download with backoff.
+      # Only this setup step is retried; the E2E step below runs once.
       - name: Install backend Playwright Chromium
         timeout-minutes: 20
-        run: |
-          delays=(0 15 30 60 120)
-          for attempt in "${!delays[@]}"; do
-            if (( attempt > 0 )); then
-              echo "::warning::Playwright install attempt ${attempt} failed; retrying in ${delays[$attempt]}s"
-              sleep "${delays[$attempt]}"
-            fi
-            if npm exec --workspace dataops-backend -- playwright install chromium; then
-              exit 0
-            fi
-          done
-          echo "::error::Playwright install failed after ${#delays[@]} attempts"
-          exit 1
+        env:
+          PW_DEPS: ${{ runner.environment == 'github-hosted' && 'required' || 'skip' }}
+        run: .github/scripts/install_playwright_chromium.sh --deps "$PW_DEPS" -- npm exec --workspace dataops-backend -- playwright
 
       # Self-hosted runners share one host, so a fixed port 3001 collides with
       # a concurrent job (EADDRINUSE). Ask the OS for a free port per job.

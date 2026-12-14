@@ -809,15 +809,24 @@ def test_browser_e2e_is_visible_but_cannot_block_or_queue_deployment():
     assert "cancel-in-progress: true" not in e2e_workflow
     assert "Tested commit:" in e2e_workflow
     assert "timeout-minutes: 45" in e2e_workflow
-    # Self-hosted Contabo runner: no sudo, so `--with-deps` (apt) cannot run. The OS
-    # libraries are installed on the host once; the job only downloads Chromium.
+    # Self-hosted Contabo runner: no sudo, so apt cannot run. The OS libraries are
+    # installed on the host once; a GitHub-hosted runner installs them in the job.
     assert """runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'contabo' && '["self-hosted","contabo"]' || '["ubuntu-24.04"]') }}""" in e2e_workflow
-    assert "playwright install chromium" in e2e_workflow
-    assert "--with-deps" not in e2e_workflow
     assert "playwright install-deps chromium" in e2e_workflow  # documented host prerequisite
-    # A transient network failure must not fail the job: the whole Playwright
-    # browser download is retried with backoff.
-    assert "delays=(0 15 30 60 120)" in e2e_workflow
+    # `--with-deps` runs a bare apt-get update over every runner source, so one
+    # dead mirror or broken third-party source failed every retry (website run
+    # 49197893148; DataOps runs 43058240932, 43057968425). The shared installer
+    # reads only Ubuntu mirrors with failover and retries with backoff.
+    assert "--with-deps" not in e2e_workflow
+    assert (
+        "PW_DEPS: ${{ runner.environment == 'github-hosted' && 'required' || 'skip' }}"
+        in e2e_workflow
+    )
+    assert (
+        '.github/scripts/install_playwright_chromium.sh --deps "$PW_DEPS" -- '
+        "npm exec --workspace dataops-backend -- playwright"
+    ) in e2e_workflow
+    assert '- ".github/scripts/install_playwright_chromium.sh"' in e2e_workflow
     assert "npm --prefix backend run test:e2e" in e2e_workflow
     assert "if: failure()" in e2e_workflow
     assert "backend/playwright-report/" in e2e_workflow
