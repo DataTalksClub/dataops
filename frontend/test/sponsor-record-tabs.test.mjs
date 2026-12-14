@@ -10,6 +10,8 @@ import {
   dealsListMarkup,
   dealHeaderMarkup,
   dealNextAction,
+  dealOverviewMarkup,
+  signedSowLabel,
   dealTitle,
   emptyMarkup,
   errorMarkup,
@@ -1406,4 +1408,15 @@ test("Mark Do-Not-Contact persists and repaints the reopened company header", as
   }
   assert.equal(record.getCompany().doNotContact, true, "the reopened record shows the stored flag");
   assert.match(host.innerHTML, /Remove DNC/, "the header follows the stored state");
+});
+
+test("the deal overview shows the signed SoW and payment timing recorded on the deal", () => {
+  const link = { kind: "link", url: "https://example.test/signed-sow.pdf" };
+  assert.equal(signedSowLabel(link), "https://example.test/signed-sow.pdf");
+  assert.equal(signedSowLabel({ kind: "file", filename: "sow.pdf" }), "sow.pdf (file)");
+  assert.equal(signedSowLabel(undefined), "");
+  const markup = dealOverviewMarkup({ deal: { status: "agreed", paymentTiming: "pay-after-publish", sowDocument: link }, company: null, recent: [] }, context);
+  assert.match(markup, /Signed SoW/);
+  assert.match(markup, /https:\/\/example\.test\/signed-sow\.pdf/);
+  assert.doesNotMatch(dealOverviewMarkup({ deal: { status: "open" }, company: null, recent: [] }, context), /Signed SoW/);
 });

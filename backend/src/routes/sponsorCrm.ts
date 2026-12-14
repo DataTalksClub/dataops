@@ -178,6 +178,7 @@ function validateDeal(body: Record<string, unknown>, partial = false, existing?:
   if (body.lostReason !== undefined && !LOST_REASONS.has(String(body.lostReason))) return 'Invalid lostReason';
   if (body.amountEur !== undefined && (typeof body.amountEur !== 'number' || !Number.isFinite(body.amountEur))) return 'Invalid amountEur';
   if (body.contractRequired !== undefined && typeof body.contractRequired !== 'boolean') return 'Invalid contractRequired';
+  if (body.sowDocument !== undefined) return 'sowDocument is recorded by closing the SoW signed Task with the signed document attached';
   if (body.paymentTiming !== undefined && !isPaymentTiming(body.paymentTiming)) return `Invalid paymentTiming: ${PAYMENT_TIMINGS.join(' or ')}`;
   if (body.agreementDate != null && !realDate(body.agreementDate)) return 'Invalid agreementDate';
   if (body.primaryContactId != null && !ID.test(String(body.primaryContactId))) return 'Invalid primaryContactId';

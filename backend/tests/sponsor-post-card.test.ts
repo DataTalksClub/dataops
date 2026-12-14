@@ -6,6 +6,7 @@ import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
 import { createTemplate } from '../src/db/templates';
 import { createUserWithId } from '../src/db/users';
+import { createFile } from '../src/db/files';
 import { socialPostExclusion } from '../src/sponsorCrm/socialPostCard';
 
 const OWNER = '00000000-0000-0000-0000-0000000000a1';
@@ -160,6 +161,70 @@ describe('sponsored social post Card', () => {
     const { organization } = await deal('prepaid', false);
     const response = await invoke('POST', '/api/sponsor-crm/deals', { organizationId: organization.id, status: 'open', paymentTiming: 'later' }, as(OWNER));
     assert.equal(response.statusCode, 400);
+  });
+
+  describe('signed SoW as proof', () => {
+    async function sowCard() {
+      const { deal: untrusted } = await deal('pay-after-publish', false);
+      const created = data(await invoke('POST', '/api/cards', {
+        templateId, dealId: untrusted.id, anchorDate: '2027-01-20', counts: { posts: 1 },
+      }, as(OWNER)));
+      const sow = created.tasks.find((item: any) => item.templateTaskRef === 'sow-signed');
+      return { dealId: untrusted.id as string, sow };
+    }
+    const close = (task: any, body: Record<string, unknown> = {}) => invoke('PUT', `/api/tasks/${task.id}`, {
+      status: 'done', expectedVersion: task.version, ...body,
+    }, as(OWNER));
+
+    it('refuses to close the SoW Task without a file or link', async () => {
+      const { sow } = await sowCard();
+      const refused = await close(sow);
+      assert.equal(refused.statusCode, 400, refused.body);
+      assert.match(data(refused).error, /signed Statement of Work/);
+      const insecure = await close(sow, { link: 'http://example.test/sow.pdf' });
+      assert.equal(insecure.statusCode, 400, insecure.body);
+    });
+
+    it('closes with an https link and shows it on the deal', async () => {
+      const { sow, dealId } = await sowCard();
+      const done = await close(sow, { link: 'https://example.test/signed-sow.pdf' });
+      assert.equal(done.statusCode, 200, done.body);
+      const shown = data(await invoke('GET', `/api/sponsor-crm/deals/${dealId}`, undefined, as(OWNER)));
+      assert.equal(shown.sowDocument.kind, 'link');
+      assert.equal(shown.sowDocument.url, 'https://example.test/signed-sow.pdf');
+      assert.equal(shown.sowDocument.taskId, sow.id);
+    });
+
+    it('closes with an uploaded file and shows it on the deal', async () => {
+      const { sow, dealId } = await sowCard();
+      const file = await createFile(client, {
+        taskId: sow.id, filename: 'signed-sow.pdf', category: 'document', storagePath: 'synthetic/signed-sow.pdf',
+      });
+      const done = await close(sow);
+      assert.equal(done.statusCode, 200, done.body);
+      const shown = data(await invoke('GET', `/api/sponsor-crm/deals/${dealId}`, undefined, as(OWNER)));
+      assert.equal(shown.sowDocument.kind, 'file');
+      assert.equal(shown.sowDocument.fileId, file.id);
+      assert.equal(shown.sowDocument.filename, 'signed-sow.pdf');
+    });
+
+    it('does not let a deal edit set the SoW document directly', async () => {
+      const { dealId } = await sowCard();
+      const current = data(await invoke('GET', `/api/sponsor-crm/deals/${dealId}`, undefined, as(OWNER)));
+      const response = await invoke('PUT', `/api/sponsor-crm/deals/${dealId}`, {
+        version: current.version, sowDocument: { kind: 'link', url: 'https://example.test/x' },
+      }, as(OWNER));
+      assert.equal(response.statusCode, 400, response.body);
+    });
+
+    it('does not gate other Tasks', async () => {
+      const { deal: untrusted } = await deal('pay-after-publish', false);
+      const created = data(await invoke('POST', '/api/cards', {
+        templateId, dealId: untrusted.id, anchorDate: '2027-01-20',
+      }, as(OWNER)));
+      const billing = created.tasks.find((item: any) => item.templateTaskRef === 'billing-vat-check');
+      assert.equal((await close(billing)).statusCode, 200);
+    });
   });
 
   describe('trusted flag permission', () => {

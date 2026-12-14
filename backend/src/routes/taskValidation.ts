@@ -10,6 +10,7 @@ import { PUBLIC_DTC_EVENTS_CALENDAR, resolveHoldGoogleCalendars } from '../calen
 import { eventLinkForCard, isEventRegistrationLink } from '../calendar/eventLinks';
 import { slotName, taskLinkCardDefinition } from '../cards/taskLinkCard';
 import { listFilesByTask } from '../db/files';
+import { sowDoneError } from '../sponsorCrm/sowDocument';
 import { requiresError } from '../resources/vocabulary';
 import { browserRequirementError } from '../browserRequirement';
 import { extractTitleLinks, mergeMaterials, normalizeTaskMaterials } from '../taskMaterials';
@@ -661,6 +662,8 @@ export async function validateDoneProof(
   const taskData = { ...existing, ...updates };
   const titleError = await validateTaskTitleQuality(client, taskData);
   if (titleError) return titleError;
+  const sowError = await sowDoneError(client, existing, updates);
+  if (sowError) return sowError;
   if (skipClosureSuppresses(taskData, 'proof')) {
     return null;
   }

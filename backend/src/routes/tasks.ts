@@ -95,6 +95,7 @@ import {
   validateTaskTags,
 } from './taskValidation';
 import { jsonResponse, JSON_HEADERS, parseJsonEvent as parseBody } from '../http';
+import { recordSowOnDeal } from '../sponsorCrm/sowDocument';
 
 /**
  * Task routes: create, list, read, update, delete, and the atomic follow-up
@@ -1387,6 +1388,7 @@ export async function handleTaskRoutes(
 
       const proofError = await validateDoneProof(client, existing.id, existing, updates);
       if (proofError) return jsonResponse(400, { error: proofError });
+      await recordSowOnDeal(client, existing, updates, actorId || '');
 
       const qnaError = await closeQnaOnDone(client, taskData);
       if (qnaError) return jsonResponse(qnaError.statusCode, { error: qnaError.error });
@@ -1786,6 +1788,7 @@ export async function handleTaskRoutes(
       if (proofError) {
         return jsonResponse(400, { error: proofError });
       }
+      if (existing.status !== 'done') await recordSowOnDeal(client, existing, updates, actor.id);
 
       if (existing.status !== 'done') {
         const qnaError = await closeQnaOnDone(client, taskData);

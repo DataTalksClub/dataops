@@ -34,6 +34,12 @@ export function stageLabel(stage, context = {}) {
   return SPONSOR_PIPELINE_STAGES.find(({ id }) => id === stage)?.label || humanize(stage, context);
 }
 
+/** The signed Statement of Work recorded on a deal: its link or file name. */
+export function signedSowLabel(document) {
+  if (!document) return "";
+  return document.kind === "link" ? document.url : `${document.filename || "File"} (file)`;
+}
+
 export function formatDealAmount(amountEur) {
   return new Intl.NumberFormat("en-GB", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(amountEur);
 }
@@ -292,6 +298,8 @@ export function dealOverviewMarkup(
     ["Product", PRODUCT_LABELS[deal?.productKind] || humanize(deal?.productKind, context)],
     ["Invoice", invoiceSummary(deal?.finance, context)],
     ["Contract", deal?.contract ? humanize(deal.contract.status, context) : ""],
+    ["Payment timing", deal?.paymentTiming ? humanize(deal.paymentTiming, context) : ""],
+    ["Signed SoW", signedSowLabel(deal?.sowDocument)],
     ["Last touch", row ? (row.lastContacted ? formatBerlinDate(row.lastContacted) : "Never") : ""],
   ].filter(([, value]) => value);
   const primary = company?.primaryPerson;
