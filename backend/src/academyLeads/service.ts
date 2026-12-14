@@ -1,3 +1,4 @@
+import { websiteItems } from './websiteReport';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { AssumeRoleCommand, STSClient } from '@aws-sdk/client-sts';
 import { DynamoDBDocumentClient, ScanCommand } from '@aws-sdk/lib-dynamodb';
@@ -303,6 +304,8 @@ export async function scanAcademySignups(options?: {
     if (page.Items) items.push(...(page.Items as RawItem[]));
     exclusiveStartKey = page.LastEvaluatedKey as Record<string, unknown> | undefined;
   } while (exclusiveStartKey);
+  // Rows the website holds since the Django cutover (not in DynamoDB); injected clients are tests.
+  if (!options?.client) items.push(...(await websiteItems(options?.prefix || 'SIGNUP#')));
   return items;
 }
 

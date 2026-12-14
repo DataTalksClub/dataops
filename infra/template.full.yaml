@@ -172,6 +172,13 @@ Parameters:
     Type: String
     Default: arn:aws:iam::387546586013:role/academy-signups-dataops-reader
     AllowedPattern: "^$|^arn:[a-z0-9-]+:iam::[0-9]{12}:role/.+$"
+  # Read-only `academy.report` credential for the website's admin API: since the
+  # 6 Dec 2026 Django cutover Academy page views and signups live there, not in
+  # DynamoDB.  Empty = DynamoDB rows only.
+  AcademyWebsiteReportToken:
+    Type: String
+    Default: ""
+    NoEcho: true
 Rules:
   SponsorSendRequiresPrivateConfiguration:
     Assertions:
@@ -1388,6 +1395,7 @@ Resources:
           ACADEMY_SIGNUPS_TABLE: !Ref AcademySignupsTableName
           ACADEMY_SIGNUPS_REGION: !Ref AcademySignupsRegion
           ACADEMY_SIGNUPS_READER_ROLE_ARN: !Ref AcademySignupsReaderRoleArn
+          ACADEMY_WEBSITE_REPORT_TOKEN: !Ref AcademyWebsiteReportToken
           DATAOPS_ENV: !Ref DataOpsEnvironment
           DATAOPS_TABLE_PREFIX: !Ref AWS::StackName
           DATAOPS_PODCAST_EPISODES_TABLE: !Ref DataOpsPodcastEpisodesTable
