@@ -686,8 +686,20 @@ async function handleCollection(
     } catch {
       return json(400, { error: 'Invalid JSON' });
     }
-    const created = await createCardFromInput(client, createActor.actor, body);
+    const { dryRun, ...cardBody } = body;
+    if (dryRun !== undefined && typeof dryRun !== 'boolean') return json(400, { error: 'dryRun must be boolean' });
+    const created = await createCardFromInput(client, createActor.actor, cardBody, { dryRun: dryRun === true });
     if (!created.ok) return created.response;
+    if (created.dryRun) {
+      return json(200, {
+        dryRun: true,
+        card: created.card,
+        tasks: created.tasks.map((task) => ({
+          id: task.id, ref: task.templateTaskRef, description: task.description, date: task.date, status: task.status,
+          ...(task.dependsOn?.length ? { dependsOn: task.dependsOn } : {}),
+        })),
+      });
+    }
     const slots = await eventSlotsAfterWrite(client, createActor.actor, created.card);
     const templateIdByType = await getTemplateIdByType(client);
     const tasks = slots.eventSlots.length ? await listTasksByCardConsistent(client, created.card.id) : created.tasks;
@@ -836,7 +848,7 @@ async function handleSingle(
     const systemOwnedFields = [
       'status', 'taskCount', 'openTaskCount', 'completedAt', 'completedBy',
       'activeStageBeforeCompletion', 'manuallyArchived', 'auditEventRefs', 'selectedOptionalGroups',
-      'counts', 'linkedFrom', 'excludedTemplateTasks', 'publicSite', 'livestream',
+      'counts', 'linkedFrom', 'excludedTemplateTasks', 'publicSite', 'livestream', 'dealId',
     ];
     const suppliedSystemField = systemOwnedFields.find((field) => Object.hasOwn(body, field));
     if (suppliedSystemField) {

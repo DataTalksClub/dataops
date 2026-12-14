@@ -60,6 +60,8 @@ import { deliverableCardId } from '../sponsorCrm/dealFollowUps';
 import { syncDealInvoiceTaskAfterWrite } from '../sponsorFinance/invoiceTask';
 import { recordRequestError } from '../requestErrorLog';
 import { resolveInteractiveActor } from '../identity/actor';
+import { isPaymentTiming, PAYMENT_TIMINGS } from '../sponsorCrm/socialPostCard';
+import { canSetCompanyTrust } from '../sponsorCrm/trusted';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -128,6 +130,7 @@ function validateOrganization(body: Record<string, unknown>, partial = false) {
   if (!validStamp(body.last_contact_at)) return 'Invalid last_contact_at';
   if (body.doNotContact !== undefined && typeof body.doNotContact !== 'boolean') return 'Invalid doNotContact flag';
   if (body.dnc !== undefined && typeof body.dnc !== 'boolean') return 'Invalid dnc flag';
+  if (body.trusted !== undefined && typeof body.trusted !== 'boolean') return 'Invalid trusted flag';
   if (body.owner !== undefined && body.owner !== null && body.owner !== '' && !ID.test(String(body.owner))) return 'Invalid owner';
   if (body.tags !== undefined) {
     const error = validateTags(body.tags);
@@ -175,6 +178,7 @@ function validateDeal(body: Record<string, unknown>, partial = false, existing?:
   if (body.lostReason !== undefined && !LOST_REASONS.has(String(body.lostReason))) return 'Invalid lostReason';
   if (body.amountEur !== undefined && (typeof body.amountEur !== 'number' || !Number.isFinite(body.amountEur))) return 'Invalid amountEur';
   if (body.contractRequired !== undefined && typeof body.contractRequired !== 'boolean') return 'Invalid contractRequired';
+  if (body.paymentTiming !== undefined && !isPaymentTiming(body.paymentTiming)) return `Invalid paymentTiming: ${PAYMENT_TIMINGS.join(' or ')}`;
   if (body.agreementDate != null && !realDate(body.agreementDate)) return 'Invalid agreementDate';
   if (body.primaryContactId != null && !ID.test(String(body.primaryContactId))) return 'Invalid primaryContactId';
   if (body.owner !== undefined && body.owner !== null && body.owner !== '' && !ID.test(String(body.owner))) return 'Invalid owner';
@@ -1024,6 +1028,11 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
         return json(422, { error: 'Invalid newsletter issue reference' });
       }
     }
+    if (kind === 'organization' && body.trusted !== undefined) {
+      const trustActor = await resolveInteractiveActor(client, event, 'work-write');
+      if (!trustActor.ok) return trustActor.response;
+      if (body.trusted === true && !canSetCompanyTrust(trustActor.actor, event)) return json(403, { error: 'Only Alexey can mark a company trusted', code: 'trusted_owner_only' });
+    }
     if (kind === 'deal') body.productKind = body.productKind || 'one-off';
     if (kind === 'deal' && body.status === 'agreed' && body.contractRequired) {
       return json(422, { error: 'A signed contract is required before this deal can be marked agreed', code: 'signed_contract_required' });
@@ -1078,6 +1087,11 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     }
     if (kind === 'deliverable' && body.newsletterIssueId != null && !(await getNewsletterIssue(client, String(body.newsletterIssueId)))) {
       return json(422, { error: 'Invalid newsletter issue reference' });
+    }
+    if (kind === 'organization' && body.trusted !== undefined && body.trusted !== (existing.trusted === true)) {
+      const trustActor = await resolveInteractiveActor(client, event, 'work-write');
+      if (!trustActor.ok) return trustActor.response;
+      if (!canSetCompanyTrust(trustActor.actor, event)) return json(403, { error: 'Only Alexey can change whether a company is trusted', code: 'trusted_owner_only' });
     }
     if (kind === 'organization' && body.domain) body.domain = registrableDomain(String(body.domain));
     if (kind === 'deal' && body.status === 'agreed' && (body.contractRequired !== undefined ? body.contractRequired : existing.contractRequired) && !(await dealHasSignedContract(client, existing.id))) {

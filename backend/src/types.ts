@@ -531,6 +531,8 @@ export interface Card {
   linkedFrom?: TaskCardBackReference[];
   /** People named by the Card: speakers and guests on event Cards. */
   people?: string[];
+  /** CRM sponsor deal a sponsored-post Card is billed and delivered for; set at creation only. */
+  dealId?: string;
   /** Main sponsor of a newsletter Card. */
   sponsor?: string;
   /** Additional sponsors beyond the main one. */

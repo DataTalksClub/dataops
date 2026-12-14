@@ -16,6 +16,7 @@ import { cardEventLinksError } from '../calendar/eventLinks';
 import {
   createCardFromTemplate,
   getTemplate,
+  planTemplateCardCreation,
   listTemplates,
   TemplateVersionConflictError,
 } from '../db/templates';
@@ -28,10 +29,12 @@ import { json } from '../http';
 import { workAdminForbidden, type VerifiedActor } from '../identity/actor';
 import { TeamDirectory } from '../identity/directory';
 import type { PlannedWrite } from '../db/plannedWrite';
+import { getCrmRecord } from '../db/sponsorCrm';
+import { isPaymentTiming, SOCIAL_POST_TEMPLATE_TYPE, socialPostExclusion } from '../sponsorCrm/socialPostCard';
 import type { Card, LambdaResponse, Task, Template } from '../types';
 
 export type CardCreation =
-  | { ok: true; card: Card; tasks: Task[]; template: Template }
+  | { ok: true; card: Card; tasks: Task[]; template: Template; dryRun?: true }
   | { ok: false; response: LambdaResponse };
 
 function isRecordArrayWithStringId(value: unknown, idField: string): boolean {
@@ -171,6 +174,8 @@ export async function createCardFromInput(
     provisionalAnchorDate?: string;
     /** Template Tasks the owning record leaves out of this Card (`Card.excludedTemplateTasks`). */
     excludedTemplateTasks?: Card['excludedTemplateTasks'];
+    /** Build the Card and its Tasks and return them without writing anything. */
+    dryRun?: boolean;
   } = {},
 ): Promise<CardCreation> {
   const fail = (statusCode: number, payload: unknown): CardCreation => ({ ok: false, response: json(statusCode, payload) });
@@ -194,6 +199,31 @@ export async function createCardFromInput(
   }
   const template = await getTemplate(client, body.templateId);
   if (!template) return fail(404, { error: 'Template not found' });
+
+  // A sponsored social post Card belongs to one CRM deal; the deal and its
+  // company decide which Statement of Work Tasks the Card gets.
+  let socialPost: { dealId: string; sponsor: string; exclusion: NonNullable<Card['excludedTemplateTasks']> } | undefined;
+  if (template.type === SOCIAL_POST_TEMPLATE_TYPE) {
+    if (typeof body.dealId !== 'string' || body.dealId.trim() === '') {
+      return fail(400, { error: 'dealId is required for a sponsored post Card', code: 'deal-required' });
+    }
+    const deal = await getCrmRecord(client, 'deal', body.dealId.trim());
+    if (!deal || deal.archivedAt) return fail(422, { error: 'Invalid deal reference', code: 'invalid-deal' });
+    if (!isPaymentTiming(deal.paymentTiming)) {
+      return fail(422, {
+        error: 'Set the deal paymentTiming (prepaid or pay-after-publish) before creating its post Card',
+        code: 'payment-timing-required',
+      });
+    }
+    const organization = deal.organizationId ? await getCrmRecord(client, 'organization', String(deal.organizationId)) : null;
+    socialPost = {
+      dealId: deal.id,
+      sponsor: String(organization?.displayName || deal.title || 'Sponsor'),
+      exclusion: socialPostExclusion(deal, organization),
+    };
+  } else if (body.dealId !== undefined) {
+    return fail(400, { error: 'dealId applies only to sponsored post Cards', code: 'deal-unsupported' });
+  }
 
   const courseSession = body.courseSession;
   if (courseSession !== undefined && (
@@ -234,6 +264,7 @@ export async function createCardFromInput(
     title = renderCardTitle(template.cardTitle, cardFieldTitleValues(template.type || '', body)) || template.name;
   }
   if (!title && intake) title = intake.title;
+  if (!title && socialPost) title = `${socialPost.sponsor} — sponsored post`;
   if (!title) return fail(400, { error: 'Missing required field: title' });
 
   // Event formats are served only by their canonical Git-authored Templates.
@@ -378,8 +409,16 @@ export async function createCardFromInput(
         refs: ['create-events-meetup', 'create-events-meetup-global', 'check-meetup-location'],
         reason: 'Course Q&A and office hours register on the DTC site and do not use Meetup.',
       }
-    : options.excludedTemplateTasks;
+    : socialPost?.exclusion || options.excludedTemplateTasks;
   if (exclusion?.refs.length) cardData.excludedTemplateTasks = structuredClone(exclusion);
+  if (socialPost) cardData.dealId = socialPost.dealId;
+  if (options.dryRun) {
+    if (intake) return fail(400, { error: 'dryRun is not supported for guest intake Cards' });
+    const planned = await planTemplateCardCreation(
+      client, cardData, template, anchorDate as string, selectedGroups, body.counts as Record<string, number> | undefined,
+    );
+    return { ok: true, card: planned.card, tasks: planned.tasks, template, dryRun: true };
+  }
   try {
     const { card, tasks } = await createCardFromTemplate(
       client,

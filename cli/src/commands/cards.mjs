@@ -38,7 +38,7 @@ Usage
   dataops cards show <card-id>                  The Card, its links, and its Tasks
   dataops cards create --template ID|TYPE|NAME [--date YYYY-MM-DD] [--title T]
       [--end-date YYYY-MM-DD] [--optional-groups a,b] [--count FIELD=N,...] [--stage S] [--description D] [--owner ID] [--tags a,b] [--sponsored true|false]
-      [--course-session course-qa|office-hours]
+      [--course-session course-qa|office-hours] [--deal CRM-DEAL-ID] [--dry-run]
       [--guest-email EMAIL] [--guest-person ID | --guest-contact ID] [--guest-name NAME] [--topic TOPIC] [--time HH:MM] [--time-zone IANA_ZONE]
       [--guest-time-zone IANA_ZONE] [--window WINDOW] [--agreed-from DATE --agreed-to DATE] [--skip-email] [--key KEY]
                                                 Podcast, webinar and workshop guest Cards send email
@@ -47,6 +47,9 @@ Usage
                                                 bound it. No booking is made without a proposed date or an agreement range.
                                                 --skip-email prepares its event and form without
                                                 contacting the guest. Reuse --key for a safe retry.
+                                                --deal links a sponsored post Card (template sponsor-post) to its CRM deal;
+                                                the deal's paymentTiming and company trust decide the SoW Task.
+                                                --dry-run builds the Card and prints its Tasks without writing.
                                                 --sponsored marks the event as sponsored (a deal flag; the
                                                 format and its documents stay unchanged).
   dataops cards invitation <card-id> [--preview | --send | --send-calendar [--guests EMAIL,EMAIL] [--dry-run] | --retry-pre-send [--date D [--time HH:MM]]] [--json]
@@ -327,6 +330,9 @@ export async function create(args, io) {
   body.templateId = (await findTemplate(api, required(args, "template", "template"))).id;
   if (args.optionalGroups !== undefined) body.optionalGroups = csv(args.optionalGroups);
   if (args.count !== undefined) body.counts = parseCounts(args.count);
+  const deal = optionalString(args, "deal");
+  if (deal !== undefined) body.dealId = deal;
+  if (args.dryRun) body.dryRun = true;
   const stage = optionalString(args, "stage");
   if (stage !== undefined) body.stage = stage;
   const description = optionalString(args, "description");
@@ -343,6 +349,16 @@ export async function create(args, io) {
   if (hasGuest && body.anchorDate && !body.time) await confirmGuestDay(args, io, body);
   const result = await api.post("/api/cards", body);
   if (args.json) return result;
+  if (result.dryRun) {
+    io.print(`Dry run: would create Card "${result.card.title}" with ${result.tasks.length} Tasks${result.card.dealId ? ` for deal ${result.card.dealId}` : ""}; nothing was written.`);
+    const excluded = result.card.excludedTemplateTasks;
+    if (excluded?.refs?.length) io.print(`Left out: ${excluded.refs.join(", ")} (${excluded.reason})`);
+    const refOf = new Map(result.tasks.map((task) => [task.id, task.ref]));
+    for (const task of result.tasks) {
+      io.print(`  ${task.date}  ${task.ref}  ${task.description}${task.dependsOn?.length ? `  [after: ${task.dependsOn.map((id) => refOf.get(id) || id).join(", ")}]` : ""}`);
+    }
+    return result;
+  }
   io.print(`Created Card ${result.card.id} - ${result.card.title} (${result.tasks?.length ?? 0} Tasks).`);
   const intake = result.card.guestIntake;
   if (intake) io.print(`Invitation: ${intake.status === "sent" && !intake.messageId ? "preparing" : intake.status}${intake.recipient ? ` to ${intake.recipient}` : ""}${intake.taskId ? ` (Task ${intake.taskId})` : ""}.`);
