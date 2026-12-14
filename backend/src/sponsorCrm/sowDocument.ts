@@ -20,7 +20,10 @@ export interface SowDocument {
   /** Uploaded file proof: the Task file id and its name. */
   fileId?: string;
   filename?: string;
-  taskId: string;
+  /** Signed through DataOps esign: the deal attachment holding the signed PDF and the signing request. */
+  attachmentId?: string;
+  contractId?: string;
+  taskId?: string;
   recordedBy: string;
   recordedAt: string;
 }
@@ -44,7 +47,7 @@ async function sowDealId(client: DynamoDBDocumentClient, task: Partial<Task>): P
 }
 
 async function sowProof(client: DynamoDBDocumentClient, task: Partial<Task>, updates: Record<string, unknown>):
-  Promise<Pick<SowDocument, 'kind' | 'url' | 'fileId' | 'filename'> | string> {
+  Promise<Pick<SowDocument, 'kind' | 'url' | 'fileId' | 'filename'> | 'on-deal' | string> {
   const link = updates.link !== undefined ? updates.link : task.link;
   if (typeof link === 'string' && link.trim()) {
     const url = httpsUrl(link);
@@ -53,6 +56,10 @@ async function sowProof(client: DynamoDBDocumentClient, task: Partial<Task>, upd
   const files = await listFilesByTask(client, String(task.id));
   const latest = [...files].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
   if (latest) return { kind: 'file', fileId: latest.id, filename: latest.filename };
+  // A SoW signed through DataOps esign is already stored on the deal.
+  const dealId = await sowDealId(client, task);
+  const deal = dealId ? await getCrmRecord(client, 'deal', dealId) : null;
+  if ((deal?.sowDocument as SowDocument | undefined)?.attachmentId) return 'on-deal';
   return MISSING;
 }
 
@@ -66,7 +73,7 @@ export async function sowDoneCheck(
 ): Promise<{ applies: boolean; error: string | null }> {
   if (!(await sowDealId(client, task))) return { applies: false, error: null };
   const proof = await sowProof(client, task, updates);
-  return { applies: true, error: typeof proof === 'string' ? proof : null };
+  return { applies: true, error: typeof proof === 'string' && proof !== 'on-deal' ? proof : null };
 }
 
 /** Record the closing proof on the deal. Call after `sowDoneError` passed and before the Task is written. */
@@ -76,6 +83,7 @@ export async function recordSowOnDeal(
   const dealId = await sowDealId(client, task);
   if (!dealId) return;
   const proof = await sowProof(client, task, updates);
+  if (proof === 'on-deal') return;
   if (typeof proof === 'string') throw Object.assign(new Error(proof), { statusCode: 400 });
   const deal = await getCrmRecord(client, 'deal', dealId);
   if (!deal) return;

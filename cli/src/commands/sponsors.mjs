@@ -4,6 +4,7 @@ import { UsageError } from "../errors.mjs";
 import { ApiError } from "../api.mjs";
 import { berlinToday, enc, fields, integer, isoDate, jsonData, optionalString, positional, required, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
+import { printCreated, signersFrom } from "./esign.mjs";
 import { classifyFinance, recordInvoice, correctInvoice, addEvidence, setWaiting, uploadInvoiceDocument, resolveSponsorDealId } from "./sponsorFinance.mjs";
 import {
   THANK_YOU_EVIDENCE_LABEL,
@@ -117,6 +118,20 @@ Usage
       recorded before the row existed (same amount, within 14 days) is replaced by
       the link. Prints what it would do unless --apply is given.
   dataops sponsors record-thank-you <deal-id> --ref THREAD_REF [--label TEXT] [--date YYYY-MM-DD] [--apply]
+  dataops sponsors sow <deal-id> [--signer EMAIL[,EMAIL...] [--name NAME[,NAME...]]] [--set FIELD=VALUE ...]
+      [--link | --send] [--owner-approved] [--expires-days N]
+      Short-lead Statement of Work signed through DataOps esign. The text is the knowledge
+      template template.sales.sponsorship.lightweight-binding-sponsorship-sow with its fields filled
+      from the deal: sponsor, deliverables with their planned dates, fee, existing invoice. No 30-day
+      minimum and no fixed cancellation wording, so a post due in a day or a week can be signed now.
+      DRY RUN by default: prints the exact text, the signers and any field still missing; creates
+      nothing and contacts nobody. Fill a missing field with --set (repeatable), e.g.
+      --set INVOICE_NUMBER=INV-1 --set INVOICE_ISSUE_DATE=2027-01-02 --set "DELIVERABLES=X post - 2027-01-20; LinkedIn post - 2027-01-21".
+      --link creates the signing request and prints each signer's link WITHOUT any email;
+      --send makes DataOps email each signer their link. Both need --owner-approved: the owner
+      approved the exact text. Signers sign in the order listed; the Provider side is pre-signed.
+      When everyone has signed, the signed PDF is stored on the deal automatically and shown as its
+      signed SoW (dataops sponsors show deals <id>), which lets the "SoW signed" Task close.
   dataops sponsors contract create --deal-id ID --data @terms.json
       Required terms fields: company, legalPayer, payerCountry (ISO two-letter), scope, priceEur,
       startDate, endDate. Optional: currency (EUR default), signingOrder (sponsor-first default or
@@ -742,6 +757,62 @@ export async function recordThankYou(args, io) {
   return result;
 }
 
+/** `--set A=1 --set B=2` (repeatable) as an overrides object. */
+function overridesFrom(args) {
+  const raw = args.set === undefined ? [] : Array.isArray(args.set) ? args.set : [args.set];
+  const overrides = {};
+  for (const item of raw) {
+    const match = /^([A-Z][A-Z0-9_]*)=(.+)$/s.exec(String(item));
+    if (!match) throw new UsageError("--set takes FIELD=VALUE with an upper-case field name, e.g. --set INVOICE_NUMBER=INV-1.");
+    overrides[match[1]] = match[2];
+  }
+  return overrides;
+}
+
+export async function sow(args, io) {
+  // --link/--send/--owner-approved are boolean flags; a word they swallowed is the deal id.
+  for (const flag of ["link", "send", "ownerApproved"]) {
+    if (typeof args[flag] === "string" && args[flag] !== "true") { args._ = [args[flag], ...args._]; args[flag] = true; }
+  }
+  const dealId = positional(args, 0, "dataops sponsors sow <deal-id> [--signer EMAIL[,EMAIL...]] [--set FIELD=VALUE] [--link | --send] [--owner-approved]");
+  const link = args.link === true || args.link === "true";
+  const send = args.send === true || args.send === "true";
+  if (link && send) throw new UsageError("Choose --link or --send, not both.");
+  const overrides = overridesFrom(args);
+  const days = optionalString(args, "expiresDays");
+  const body = {
+    dealId,
+    ...(Object.keys(overrides).length ? { overrides } : {}),
+    ...(args.signer !== undefined ? { signers: signersFrom(args) } : {}),
+    ...(link ? { linkOnly: true } : {}),
+    ...(send ? { send: true } : {}),
+    ...(args.ownerApproved ? { ownerApproved: true } : {}),
+    ...(days !== undefined ? { expiresDays: Number(days) } : {}),
+  };
+  if (days !== undefined && (!Number.isInteger(body.expiresDays) || body.expiresDays < 1 || body.expiresDays > 60)) throw new UsageError("--expires-days must be a whole number from 1 to 60.");
+  const result = await apiFor(args).post("/api/sponsor-crm/contracts/sow", body);
+  if (args.json) return result;
+  if (result.dryRun) {
+    io.print("DRY RUN - nothing created, nobody contacted.");
+    fields(io, [
+      ["deal", result.dealId],
+      ["template revision", result.templateRevision],
+      ["signers", result.signers.map((item) => item.name + " <" + item.email + ">").join(" -> ")],
+      ["deliverables", result.deliverables.join("; ")],
+      ["missing fields", result.missing.length ? result.missing.join(", ") : "none"],
+    ]);
+    io.print("");
+    io.print(result.text);
+    io.print("");
+    io.print(result.missing.length
+      ? "Fill the missing fields with --set FIELD=VALUE, then run this again."
+      : "Once the owner approved this exact text: add --link (signing links, no email) or --send (DataOps emails the signers), plus --owner-approved.");
+  } else {
+    printCreated(io, result, "Statement of Work signing request");
+  }
+  return result;
+}
+
 export async function contract(args, io) {
   const action = positional(args, 0, "dataops sponsors contract <create|send|resend|status|audit|verify> [contract-id]");
   const api = apiFor(args);
@@ -915,4 +986,4 @@ export async function readiness(args, io) {
   return result;
 }
 
-export const commands = { readiness, "classify-finance": classifyFinance, "record-invoice": recordInvoice, "correct-invoice": correctInvoice, "add-evidence": addEvidence, "set-waiting": setWaiting, "payment-mail": paymentMail, pipeline, "link-leads": linkLeads, signals, contact, list, show, create, update, delete: remove, messages, history, finance, cold, touch, "follow-up": followUp, "link-payment": linkPayment, "attach-invoice": attachInvoice, "receive-payment": receivePayment, "correct-payment": correctPayment, "attach-payment-evidence": attachPaymentEvidence, "approve-settlement": approveSettlement, "reverse-settlement": reverseSettlement, "clear-proposal-classification": clearProposalClassification, "record-thank-you": recordThankYou, contract };
+export const commands = { readiness, "classify-finance": classifyFinance, "record-invoice": recordInvoice, "correct-invoice": correctInvoice, "add-evidence": addEvidence, "set-waiting": setWaiting, "payment-mail": paymentMail, pipeline, "link-leads": linkLeads, signals, contact, list, show, create, update, delete: remove, messages, history, finance, cold, touch, "follow-up": followUp, "link-payment": linkPayment, "attach-invoice": attachInvoice, "receive-payment": receivePayment, "correct-payment": correctPayment, "attach-payment-evidence": attachPaymentEvidence, "approve-settlement": approveSettlement, "reverse-settlement": reverseSettlement, "clear-proposal-classification": clearProposalClassification, "record-thank-you": recordThankYou, sow, contract };

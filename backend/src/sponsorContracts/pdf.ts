@@ -189,3 +189,39 @@ export async function renderSignedDocumentPdf(source: Uint8Array, context: Signe
   line('The SHA-256 of this complete file is stored with the signing request; a mismatch means the file was altered after signing.');
   return await pdf.save();
 }
+
+/** Standard PDF fonts only draw WinAnsi text: map typographic characters and drop the rest. */
+function winAnsi(value: string): string {
+  return value
+    .replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-')
+    .replace(/…/g, '...').replace(/ /g, ' ').replace(/•/g, '-')
+    .replace(/[^\x09\x0a\x20-\x7e\xa1-\xff]/g, '?');
+}
+
+/** Renders plain agreement text (headings are lines that start a numbered section) as a flat A4 PDF. */
+export async function renderTextPdf(title: string, body: string): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  const font = pdf.embedStandardFont(StandardFonts.Helvetica);
+  const bold = pdf.embedStandardFont(StandardFonts.HelveticaBold);
+  let page = pdf.addPage([595.28, 841.89]);
+  let y = 790;
+  pdf.setTitle(winAnsi(title));
+  pdf.setSubject('DataTalks.Club statement of work (electronic signature)');
+  const ensureSpace = (height: number) => {
+    if (y - height < 60) { page = pdf.addPage([595.28, 841.89]); y = 790; }
+  };
+  const write = (value: string, face: typeof font, size: number, indent = 0) => {
+    wrap((row) => { ensureSpace(size + 5); page.drawText(row, { x: 50 + indent, y, font: face, size }); y -= size + 4; }, value, face, size, 495 - indent);
+  };
+  write(winAnsi(title), bold, 14);
+  y -= 6;
+  for (const raw of winAnsi(body).split('\n')) {
+    const lineText = raw.trimEnd();
+    if (!lineText.trim()) { y -= 6; continue; }
+    const heading = /^\d+\.\s+\S/.test(lineText) && lineText.length < 70;
+    if (heading) ensureSpace(40);
+    const bullet = /^\s*-\s+/.test(lineText);
+    write(lineText.trim(), heading ? bold : font, heading ? 11.5 : 10.5, bullet ? 12 : 0);
+  }
+  return pdf.save();
+}

@@ -7,6 +7,7 @@ import { getClient } from '../src/db/client';
 import { createTemplate } from '../src/db/templates';
 import { createUserWithId } from '../src/db/users';
 import { createFile } from '../src/db/files';
+import { getCrmRecord, updateDealAtomic } from '../src/db/sponsorCrm';
 import { socialPostExclusion } from '../src/sponsorCrm/socialPostCard';
 
 const OWNER = '00000000-0000-0000-0000-0000000000a1';
@@ -206,6 +207,18 @@ describe('sponsored social post Card', () => {
       assert.equal(shown.sowDocument.kind, 'file');
       assert.equal(shown.sowDocument.fileId, file.id);
       assert.equal(shown.sowDocument.filename, 'signed-sow.pdf');
+    });
+
+    it('closes without a Task proof when the SoW was signed through DataOps esign and is already on the deal', async () => {
+      const { sow, dealId } = await sowCard();
+      const stored = (await getCrmRecord(client, 'deal', dealId))!;
+      await updateDealAtomic(client, stored, {
+        sowDocument: { kind: 'file', attachmentId: 'attachment-1', contractId: 'contract-1', filename: 'sow-signed.pdf', recordedBy: 'esign', recordedAt: new Date().toISOString() },
+      }, 'system:esign');
+      const done = await close(sow);
+      assert.equal(done.statusCode, 200, done.body);
+      const shown = data(await invoke('GET', `/api/sponsor-crm/deals/${dealId}`, undefined, as(OWNER)));
+      assert.equal(shown.sowDocument.contractId, 'contract-1');
     });
 
     it('does not let a deal edit set the SoW document directly', async () => {

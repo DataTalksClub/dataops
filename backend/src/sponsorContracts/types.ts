@@ -23,7 +23,8 @@ export interface ContractTerms {
 }
 
 export interface ContractSigner {
-  role: 'sponsor' | 'counter' | 'external';
+  /** `external` is the first signer of an esign document; further signers are `external-2`, `external-3`, ... */
+  role: 'sponsor' | 'counter' | 'external' | `external-${number}`;
   name: string;
   email: string;
   order: number;
@@ -65,6 +66,8 @@ export interface EsignDocument {
   sizeBytes: number;
   alreadySignedBy: string[];
   source: StoredPdf;
+  /** Generated from the lightweight SoW template: its signed copy becomes the deal's SoW document. */
+  sow?: boolean;
 }
 
 export interface ContractRecord {
@@ -81,6 +84,8 @@ export interface ContractRecord {
   recordId?: string;
   recordKind?: string;
   recordAttachmentId?: string;
+  /** Signing links were minted without any DataOps email (the link is passed on another way). */
+  linkOnly?: boolean;
   status: ContractStatus;
   terms?: ContractTerms;
   signers: ContractSigner[];

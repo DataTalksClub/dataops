@@ -4,21 +4,25 @@ import { UsageError } from "../errors.mjs";
 import { enc, fields, optionalString, positional, required, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
 
-export const summary = "E-sign a PDF: send an already-signed PDF to one external signer and keep the signed copy";
+export const summary = "E-sign a PDF: send an already-signed PDF to external signers and keep the signed copy";
 
 export const help = `dataops esign - electronic signature for one PDF and one external signer
 
 Usage
-  dataops esign request <pdf> --signer EMAIL [--name NAME] [--title TEXT] [--record RECORD-ID]
+  dataops esign request <pdf> --signer EMAIL[,EMAIL...] [--name NAME[,NAME...]] [--title TEXT] [--record RECORD-ID]
                               [--signed-by "Alexey Grigorev (DataTalks.Club)"] [--expires-days N]
                               [--option TEXT] [--course-dates TEXT] [--condition TEXT]
-                              [--summary-url URL] [--next-steps TEXT] [--send]
+                              [--summary-url URL] [--next-steps TEXT] [--send | --link]
       The PDF is expected to be signed by DataTalks.Club already (inside the PDF);
-      the external signer adds a Simple Electronic Signature (eIDAS) on a
-      tokenized web page. DRY RUN by default: validates the PDF and signer and
-      shows what would happen; nothing is created and no email goes out.
-      --send creates the signing request, emails the signer their unique link
-      from orin@datatalks.club and prints the link and status.
+      each external signer adds a Simple Electronic Signature (eIDAS) on a
+      tokenized web page. Up to five signers sign one after another in the order
+      listed, each with their own link. DRY RUN by default: validates the PDF and
+      signers and shows what would happen; nothing is created and no email goes out.
+      --send creates the signing request, emails every signer their unique link
+      from orin@datatalks.club and prints the links and status.
+      --link creates the request and prints the signing links WITHOUT sending any
+      email (neither the links nor the signed copies): you pass the links on
+      yourself, e.g. in a reply to the sponsor's thread.
       --record files the signed PDF on that CRM record or tuition agreement
       (deal id: attached to the deal; tuition agreement id: attached as signed
       PDF evidence on the tuition record; organization or contact id: linked
@@ -54,6 +58,23 @@ function takeSend(args) {
   return true;
 }
 
+/** --link is a boolean flag; when it swallows the next word (a positional), put that back. */
+function takeLink(args) {
+  if (args.link === undefined) return false;
+  if (typeof args.link === "string" && args.link !== "true") { args._ = [args.link, ...args._]; }
+  args.link = true;
+  return true;
+}
+
+/** `--signer a@x,b@y --name "A,B"` as the API's ordered signer list. */
+export function signersFrom(args) {
+  const emails = String(required(args, "signer", "signer")).split(",").map((item) => item.trim()).filter(Boolean);
+  if (emails.length < 1 || emails.length > 5) throw new UsageError("--signer takes one to five email addresses, comma separated.");
+  const names = optionalString(args, "name") ? optionalString(args, "name").split(",").map((item) => item.trim()) : [];
+  if (names.length > emails.length) throw new UsageError("--name lists more names than --signer lists addresses.");
+  return emails.map((email, index) => ({ email, ...(names[index] ? { name: names[index] } : {}) }));
+}
+
 function printStatus(io, result, audit) {
   const signer = (result.signers || [])[0] || {};
   fields(io, [
@@ -61,8 +82,8 @@ function printStatus(io, result, audit) {
     ["status", result.status],
     ["document", result.document?.title],
     ["record", result.recordId ? (result.recordKind ? result.recordKind + " " + result.recordId : result.recordId) : undefined],
-    ["signer", signer.email ? signer.name + " <" + signer.email + ">" : undefined],
-    ["email", signer.emailDeliveryState ? signer.emailDeliveryState + (signer.emailSentAt ? " " + signer.emailSentAt : "") + (signer.emailReason ? " (" + signer.emailReason + ")" : "") : undefined],
+    ["signers", (result.signers || []).map((item) => item.name + " <" + item.email + ">" + (item.signedAt ? " signed " + item.signedAt : "")).join(", ") || undefined],
+    ["email", signer.emailDeliveryState ? (result.linkOnly ? "none (link only)" : signer.emailDeliveryState + (signer.emailSentAt ? " " + signer.emailSentAt : "") + (signer.emailReason ? " (" + signer.emailReason + ")" : "")) : undefined],
     ["viewed", signer.viewedAt],
     ["signed", signer.signedAt],
     ["link expires", signer.tokenExpiresAt],
@@ -81,17 +102,35 @@ function printStatus(io, result, audit) {
   }
 }
 
+/** What a created request tells the operator: id, mail outcome and every signer's link. */
+export function printCreated(io, result, label = "signing request") {
+  if (result.linkOnly) io.print("Created " + label + " " + result.id + ": status " + result.status + ". No email was sent (link only).");
+  else {
+    const delivery = result.emailDelivery || {};
+    io.print("Created " + label + " " + result.id + ": status " + result.status + ". Email " + (delivery.state || "unknown") + (delivery.to ? " to " + delivery.to : "") + (delivery.reason ? " (" + delivery.reason + ")" : "") + ".");
+  }
+  const links = result.links || [];
+  for (const [index, item] of links.entries()) {
+    if (item.link) io.print("Signing link " + (index + 1) + " (" + item.email + "): " + item.link);
+    else io.print("No link for " + item.email + ". Retry with: dataops esign resend " + result.id + " --send");
+  }
+  io.print("Signers sign in the order listed. Check progress: dataops esign status " + result.id);
+}
+
 export async function request(args, io) {
   const send = takeSend(args);
-  const file = positional(args, 0, "dataops esign request <pdf> --signer EMAIL [--record RECORD-ID] [--send]");
-  const signer = required(args, "signer", "signer");
+  const link = takeLink(args);
+  if (send && link) throw new UsageError("Choose --send or --link, not both.");
+  const file = positional(args, 0, "dataops esign request <pdf> --signer EMAIL[,EMAIL...] [--record RECORD-ID] [--send | --link]");
+  const signers = signersFrom(args);
   const bytes = await readFile(file).catch((error) => { throw new UsageError("Cannot read " + file + ": " + error.message); });
   const days = optionalString(args, "expiresDays");
   const body = {
     filename: basename(file),
     pdfBase64: bytes.toString("base64"),
-    signer: { email: signer, ...(optionalString(args, "name") ? { name: optionalString(args, "name") } : {}) },
+    signers,
     send,
+    ...(link ? { linkOnly: true } : {}),
   };
   if (optionalString(args, "title")) body.title = optionalString(args, "title");
   if (optionalString(args, "record")) body.recordId = optionalString(args, "record");
@@ -114,17 +153,13 @@ export async function request(args, io) {
         ["document", doc.title + " (" + doc.pages + " pages, " + doc.sizeBytes + " bytes)"],
         ["sha256", doc.sha256],
         ["already signed by", doc.alreadySignedBy.join(", ")],
-        ["signer", doc.signer.name + " <" + doc.signer.email + ">"],
+        ["signers", doc.signers.map((item) => item.name + " <" + item.email + ">").join(" -> ")],
         ["record", doc.recordId ? doc.recordKind + " " + doc.recordId : undefined],
         ...Object.entries(doc.keyTerms || {}).map(([field, value]) => [field, value]),
       ]);
-      io.print("Add --send to create the request and email " + doc.signer.email + " the signing link.");
+      io.print("Add --send to create the request and email " + doc.signers.map((item) => item.email).join(", ") + " their signing links, or --link to get the links without any email.");
     } else {
-      const delivery = result.emailDelivery || {};
-      io.print("Created signing request " + result.id + ": status " + result.status + ". Email " + (delivery.state || "unknown") + (delivery.to ? " to " + delivery.to : "") + (delivery.reason ? " (" + delivery.reason + ")" : "") + ".");
-      if (result.link) io.print("Signing link: " + result.link);
-      else if (delivery.message) io.print(delivery.message + " Retry with: dataops esign resend " + result.id + " --send");
-      io.print("Check progress: dataops esign status " + result.id);
+      printCreated(io, result);
     }
   }
   return result;
@@ -153,7 +188,7 @@ export async function resend(args, io) {
   if (!args.json) {
     const delivery = result.emailDelivery || {};
     io.print("Signing request " + id + ": " + (result.contract?.status || "sent") + ". Email " + (delivery.state || "unknown") + (delivery.to ? " to " + delivery.to : "") + (delivery.reason ? " (" + delivery.reason + ")" : "") + ".");
-    if (result.signingUrls?.external) io.print("Signing link: " + result.signingUrls.external);
+    for (const [role, url] of Object.entries(result.signingUrls || {})) io.print("Signing link (" + role + "): " + url);
   }
   return result;
 }

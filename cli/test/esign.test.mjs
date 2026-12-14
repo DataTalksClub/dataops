@@ -15,11 +15,11 @@ const io = { print: (line) => lines.push(String(line)) };
 
 test("esign request is a dry run unless --send is given", async () => {
   lines.length = 0;
-  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": ({ body }) => ({ dryRun: true, status: "not-created", document: { title: "contract", pages: 1, sizeBytes: 13, sha256: "ab", alreadySignedBy: ["Alexey"], signer: body.signer } }) });
+  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": ({ body }) => ({ dryRun: true, status: "not-created", document: { title: "contract", pages: 1, sizeBytes: 13, sha256: "ab", alreadySignedBy: ["Alexey"], signers: body.signers.map((item) => ({ name: item.email, ...item })) } }) });
   const result = await esign.request({ _: [pdfPath], signer: "dev@example.test" }, io);
   assert.equal(result.dryRun, true);
   assert.equal(calls[0].body.send, false);
-  assert.equal(calls[0].body.signer.email, "dev@example.test");
+  assert.deepEqual(calls[0].body.signers, [{ email: "dev@example.test" }]);
   assert.equal(calls[0].body.filename, "contract.pdf");
   assert.equal(Buffer.from(calls[0].body.pdfBase64, "base64").toString(), "%PDF-1.4 test");
   assert.ok(lines.some((line) => line.includes("DRY RUN")));
@@ -27,13 +27,13 @@ test("esign request is a dry run unless --send is given", async () => {
 
 test("esign request --send posts send=true with the record and prints link and status", async () => {
   lines.length = 0;
-  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": { status: 201, body: { id: "e1", status: "sent", link: "https://portal.test/contracts/e1?token=t", emailDelivery: { state: "sent", to: "dev@example.test" } } } });
+  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": { status: 201, body: { id: "e1", status: "sent", link: "https://portal.test/contracts/e1?token=t", links: [{ email: "dev@example.test", link: "https://portal.test/contracts/e1?token=t" }], emailDelivery: { state: "sent", to: "dev@example.test" } } } });
   const result = await esign.request({ _: [pdfPath], signer: "dev@example.test", record: "deal-1", option: "Option B", summaryUrl: "https://example.test/s", send: true }, io);
   assert.equal(calls[0].body.send, true);
   assert.deepEqual(calls[0].body.keyTerms, { option: "Option B", summaryUrl: "https://example.test/s" });
   assert.equal(calls[0].body.recordId, "deal-1");
   assert.equal(result.id, "e1");
-  assert.ok(lines.some((line) => line.includes("Signing link: https://portal.test/contracts/e1?token=t")));
+  assert.ok(lines.some((line) => line.includes("Signing link 1 (dev@example.test): https://portal.test/contracts/e1?token=t")));
   assert.ok(lines.some((line) => line.includes("status sent")));
 });
 
@@ -67,7 +67,7 @@ test("esign request dry-run and status display tuition-agreement record kind and
         sizeBytes: 13,
         sha256: "deadbeef",
         alreadySignedBy: ["Alexey Grigorev (DataTalks.Club)"],
-        signer: body.signer,
+        signers: body.signers,
         recordId: body.recordId,
         recordKind: "tuition-agreement",
       },
@@ -98,4 +98,18 @@ test("esign request dry-run and status display tuition-agreement record kind and
   assert.equal(status.recordAttachmentId, "esign-e2");
   assert.ok(lines.some((line) => line.includes("tuition-agreement tuition-1")));
   assert.ok(lines.some((line) => line.includes("esign-e2")));
+});
+
+test("esign request takes several signers and --link asks for links without any email", async () => {
+  lines.length = 0;
+  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": { status: 201, body: { id: "e3", status: "sent", linkOnly: true, links: [
+    { email: "a@example.test", link: "https://portal.test/contracts/e3?token=a" }, { email: "b@example.test", link: "https://portal.test/contracts/e3?token=b" }] } } });
+  await esign.request({ _: [pdfPath], signer: "a@example.test, b@example.test", name: "Ann,Bo", link: true }, io);
+  assert.deepEqual(calls[0].body.signers, [{ email: "a@example.test", name: "Ann" }, { email: "b@example.test", name: "Bo" }]);
+  assert.equal(calls[0].body.linkOnly, true);
+  assert.equal(calls[0].body.send, false);
+  assert.ok(lines.some((line) => line.includes("No email was sent (link only)")));
+  assert.ok(lines.some((line) => line.includes("Signing link 2 (b@example.test): https://portal.test/contracts/e3?token=b")));
+  await assert.rejects(() => esign.request({ _: [pdfPath], signer: "a@example.test", link: true, send: true }, io), /not both/);
+  await assert.rejects(() => esign.request({ _: [pdfPath], signer: "1@x.test,2@x.test,3@x.test,4@x.test,5@x.test,6@x.test" }, io), /one to five/);
 });

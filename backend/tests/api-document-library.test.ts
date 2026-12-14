@@ -206,7 +206,7 @@ describe('API - Document library', () => {
     const pdf = await samplePdf('Honorarvertrag - signed by Alexey');
     const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
       filename: 'honorarvertrag.pdf', pdfBase64: pdf.toString('base64'),
-      title: 'Test Honorarvertrag', signer: { email: TEST_SIGNER, name: 'Test Signer' }, send: true,
+      title: 'Test Honorarvertrag', signers: [{ email: TEST_SIGNER, name: 'Test Signer' }], send: true,
     }));
     const token = new URL(created.link).searchParams.get('token');
     process.env.SKIP_AUTH = 'false';
@@ -246,7 +246,7 @@ describe('API - Document library', () => {
     assert.equal(missing.statusCode, 404);
     const unsigned = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
       filename: 'unsigned.pdf', pdfBase64: (await samplePdf('unsigned')).toString('base64'),
-      signer: { email: TEST_SIGNER }, send: true,
+      signers: [{ email: TEST_SIGNER }], send: true,
     }));
     const premature = await invoke('POST', '/api/document-library/file-from-contract', { contractId: unsigned.id });
     assert.equal(premature.statusCode, 409);

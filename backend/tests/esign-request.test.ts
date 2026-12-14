@@ -55,7 +55,7 @@ describe('esign request', () => {
 
   it('is a dry run unless send is true: nothing stored, nothing emailed', async () => {
     const pdf = await samplePdf();
-    const response = await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), signer: { email: TEST_SIGNER } });
+    const response = await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }] });
     assert.equal(response.statusCode, 200, response.body);
     const body = data(response);
     assert.equal(body.dryRun, true);
@@ -68,9 +68,9 @@ describe('esign request', () => {
 
   it('rejects non-PDFs, bad signers and unknown records', async () => {
     const pdf = (await samplePdf()).toString('base64');
-    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signer: { email: 'nope' } })).statusCode, 400);
-    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: Buffer.from('hello').toString('base64'), signer: { email: TEST_SIGNER } })).statusCode, 400);
-    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signer: { email: TEST_SIGNER }, recordId: 'missing-record' })).statusCode, 422);
+    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signers: [{ email: 'nope' }] })).statusCode, 400);
+    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: Buffer.from('hello').toString('base64'), signers: [{ email: TEST_SIGNER }] })).statusCode, 400);
+    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signers: [{ email: TEST_SIGNER }], recordId: 'missing-record' })).statusCode, 422);
     assert.equal(sentMail.length, 0);
   });
 
@@ -79,7 +79,7 @@ describe('esign request', () => {
     const deal = data(await invoke('POST', '/api/sponsor-crm/deals', { organizationId: organization.id, status: 'open' }));
     const pdf = await samplePdf();
     const created = await invoke('POST', '/api/sponsor-crm/contracts/esign', {
-      filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), title: 'Test Honorarvertrag', signer: { email: TEST_SIGNER, name: 'Test Signer' }, recordId: deal.id, send: true,
+      filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), title: 'Test Honorarvertrag', signers: [{ email: TEST_SIGNER, name: 'Test Signer' }], recordId: deal.id, send: true,
     });
     assert.equal(created.statusCode, 201, created.body);
     const request = data(created);
@@ -157,22 +157,22 @@ describe('esign request', () => {
 
     // Without --title the signer sees the agreement's human title, never the file name.
     const untitled = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
-      filename: 'student-contract-test.pdf', pdfBase64: pdf.toString('base64'), signer: { email: TEST_SIGNER }, recordId: agreement.id,
+      filename: 'student-contract-test.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }], recordId: agreement.id,
     }));
     assert.equal(untitled.document.title, 'Product Shipping with AI Cohort 1: Student Agreement');
     const unlinked = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
-      filename: 'student-contract_test.pdf', pdfBase64: pdf.toString('base64'), signer: { email: TEST_SIGNER },
+      filename: 'student-contract_test.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }],
     }));
     assert.equal(unlinked.document.title, 'Student contract test');
     assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', {
-      filename: 'a.pdf', pdfBase64: pdf.toString('base64'), signer: { email: TEST_SIGNER }, keyTerms: { summaryUrl: 'http://example.test/summary' },
+      filename: 'a.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }], keyTerms: { summaryUrl: 'http://example.test/summary' },
     })).statusCode, 400);
 
     const dryRun = await invoke('POST', '/api/sponsor-crm/contracts/esign', {
       filename: 'tuition-agreement.pdf',
       pdfBase64: pdf.toString('base64'),
       title: 'Student Tuition Agreement',
-      signer: { email: TEST_SIGNER, name: 'Synthetic Tuition Student' },
+      signers: [{ email: TEST_SIGNER, name: 'Synthetic Tuition Student' }],
       recordId: agreement.id,
     });
     assert.equal(dryRun.statusCode, 200, dryRun.body);
@@ -186,7 +186,7 @@ describe('esign request', () => {
       filename: 'tuition-agreement.pdf',
       pdfBase64: pdf.toString('base64'),
       title: 'Student Tuition Agreement',
-      signer: { email: TEST_SIGNER, name: 'Synthetic Tuition Student' },
+      signers: [{ email: TEST_SIGNER, name: 'Synthetic Tuition Student' }],
       recordId: agreement.id,
       keyTerms: { option: 'Option B: pay after you get a job', courseDates: '12 January to 6 April 2027', condition: 'Pay 10% of the first year salary increase', summaryUrl: 'https://example.test/summary', nextSteps: '' },
       send: true,
@@ -289,7 +289,7 @@ describe('esign request', () => {
     for (let index = 1; index <= 65; index += 1) long.addPage().drawText('Clause ' + index + ' of the long agreement.');
     const pdf = Buffer.from(await long.save());
     const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
-      filename: 'long-agreement.pdf', pdfBase64: pdf.toString('base64'), title: 'Long Agreement', signer: { email: TEST_SIGNER, name: 'Test Signer' }, send: true,
+      filename: 'long-agreement.pdf', pdfBase64: pdf.toString('base64'), title: 'Long Agreement', signers: [{ email: TEST_SIGNER, name: 'Test Signer' }], send: true,
     }));
     const token = new URL(created.link).searchParams.get('token');
     const base = '/api/sponsor-crm/contracts/' + created.id + '/signing?token=' + token;
@@ -375,7 +375,7 @@ describe('esign request', () => {
       filename: 'compact-table.pdf',
       pdfBase64: pdf.toString('base64'),
       title: 'Student Enrollment Agreement',
-      signer: { email: TEST_SIGNER, name: 'Jordan Example' },
+      signers: [{ email: TEST_SIGNER, name: 'Jordan Example' }],
       send: true,
     }));
     const token = new URL(created.link).searchParams.get('token');
