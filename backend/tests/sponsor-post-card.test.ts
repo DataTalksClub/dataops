@@ -30,7 +30,7 @@ const task = (refId: string, offsetDays: number, extra: Record<string, unknown> 
   refId, description: `Synthetic ${refId} {n}`, offsetDays, ...extra,
 });
 const TASKS = [
-  task('sow-signed', -14),
+  task('sow-signed', -14, { proofRequirement: { type: 'url', label: 'Signed SoW', required: true } }),
   task('billing-vat-check', -14),
   task('finom-invoice', -12, { dependsOn: ['billing-vat-check'] }),
   task('send-invoice', -12, { dependsOn: ['finom-invoice'] }),

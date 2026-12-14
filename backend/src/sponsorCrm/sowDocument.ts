@@ -56,13 +56,17 @@ async function sowProof(client: DynamoDBDocumentClient, task: Partial<Task>, upd
   return MISSING;
 }
 
-/** Why the SoW Task cannot be closed yet, or null (also null for every other Task). */
-export async function sowDoneError(
+/**
+ * The SoW Task's own proof check. `applies` is false for every other Task.
+ * For the SoW Task this check replaces the Template's generic proof
+ * requirement, which could only ask for a link or a file, not either.
+ */
+export async function sowDoneCheck(
   client: DynamoDBDocumentClient, task: Partial<Task>, updates: Record<string, unknown>,
-): Promise<string | null> {
-  if (!(await sowDealId(client, task))) return null;
+): Promise<{ applies: boolean; error: string | null }> {
+  if (!(await sowDealId(client, task))) return { applies: false, error: null };
   const proof = await sowProof(client, task, updates);
-  return typeof proof === 'string' ? proof : null;
+  return { applies: true, error: typeof proof === 'string' ? proof : null };
 }
 
 /** Record the closing proof on the deal. Call after `sowDoneError` passed and before the Task is written. */
