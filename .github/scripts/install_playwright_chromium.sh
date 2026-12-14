@@ -135,10 +135,13 @@ install_os_packages() {
     suffix=ubuntu-ports
     fallbacks=(http://ports.ubuntu.com/ubuntu-ports)
   fi
+  # One entry per host and path: GitHub images list archive.ubuntu.com over
+  # both http and https, which would push the independent mirrors past the
+  # last attempt.
   mapfile -t mirrors < <({
     runner_mirrors "$suffix"
     printf '%s\n' "${fallbacks[@]}"
-  } | awk '!seen[$0]++')
+  } | awk '{ key = $0; sub(/^https?:\/\//, "", key) } !seen[key]++')
   echo "Ubuntu mirrors, one per attempt in this order:"
   printf '  %s\n' "${mirrors[@]}"
 
