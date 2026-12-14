@@ -37,7 +37,7 @@ import {
 import { GuestInviteValidationError, isPodcastTemplateType, type GuestInvite } from '../calendar/guestInvite';
 import { checkHoldSuperseded } from '../calendar/supersededHold';
 import { reportGuestInviteFailure, writeGuestInvite } from '../calendar/guestInviteSync';
-import { isPodcastInviteTitle, podcastInviteTitle } from '../calendar/holds';
+import { isPodcastInviteTitle, podcastInviteTitle, HOLD_ZOOM_LOCATION } from '../calendar/holds';
 import { resolveHoldGoogleCalendars } from '../calendar/dapierBroker';
 import {
   createHoldGoogleEvents,
@@ -1010,15 +1010,22 @@ async function runTransition(
   let planned = plan(command);
   // Propose/reschedule on a Zoom-enabled event: the planned slot gets its own Zoom meeting
   // (a moved slot gets a new one, so the link changes) and the plan is redone with its link.
-  // Later transitions keep the recorded link; an event still on the old shared room keeps it.
+  // Later transitions keep the recorded link; an event still on the old shared room keeps it
+  // unless the explicit --dedicated-zoom migration replaces it at the same slot.
   if (input.dryRun && command.proposal?.policy.zoom.enabled) {
     // A dry run makes no meeting; the plan says so where the link will go.
     planned = plan({ ...command, zoomUrl: '(a new Zoom meeting is created for this event when applied)' });
   } else if (command.proposal?.policy.zoom.enabled && (!current || planned.version !== current.version)) {
     try {
+      const forceDedicated = deps.dedicatedZoom === true;
+      const currentUrl = current && current.status !== 'released' ? current.renderValues.zoomUrl : undefined;
+      // An explicit migration never keeps the shared room; a rerun reuses the recorded dedicated meeting.
+      const existingUrl = forceDedicated && currentUrl === HOLD_ZOOM_LOCATION ? undefined : currentUrl
+        ? currentUrl
+        : undefined;
       const zoom = await resolveEventZoom(client, {
         eventKey: holdId, topic: planned.renderValues.title, startIso: planned.startIso, durationMinutes: planned.durationMinutes,
-        ...(current && current.status !== 'released' && current.renderValues.zoomUrl ? { existingUrl: current.renderValues.zoomUrl } : {}),
+        ...(existingUrl ? { existingUrl } : {}),
       }, deps);
       planned = plan({ ...command, zoomUrl: zoom.url });
     } catch (err) {

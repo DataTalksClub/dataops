@@ -381,7 +381,10 @@ delete invites or events to realign them. A slot that overlaps something on the
 owner calendar is refused (409 `owner_calendar_unavailable_or_conflict`); when
 the time is already agreed and the overlap is acceptable (a soft block), pass
 `--allow-busy-day` explicitly, as on `cards create`. It is never the default.
-Propose and confirm responses (`calendar-holds` propose/confirm/move, `event`
+A synced legacy invite on the shared Zoom room keeps it; to replace it in place
+with the event's own meeting at the same agreed time (same invite ids,
+attendees and slot; reruns reuse the meeting), pass `--dedicated-zoom`
+explicitly. It is never the default. Propose and confirm responses (`calendar-holds` propose/confirm/move, `event`
 propose/approve/reschedule, `cards time`) also carry `overlapFlags`: suspicious
 overlaps with the owner calendar (No, Vacation, full-day, conferences,
 flights/travel, untitled, real meetings, weekends) plus other DataOps holds and

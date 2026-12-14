@@ -17,6 +17,7 @@ import { cardEventInterval } from '../calendar/cardEventTime';
 import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, isSilentPublicEvent, parseCardGuests, syncCardInvite, syncCardPublicEntry, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
 import { cardEventLinksError, eventLinkForEventCard } from '../calendar/eventLinks';
 import { addPrivateInviteGuests, HOLD_ORGANIZER, mergeHoldGoogleResults, type HoldGoogleResult } from '../calendar/holdGoogleSync';
+import { HOLD_ZOOM_LOCATION } from '../calendar/holds';
 import { PUBLIC_DTC_EVENTS_CALENDAR } from '../calendar/dapierBroker';
 import { OwnerAvailabilityError } from '../calendar/assertOwnerAvailable';
 import { sendCalendarOnlyInvitation, CalendarOnlyInviteError } from '../events/guestIntakeCalendarOnly';
@@ -1300,12 +1301,16 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
   let guests: string[];
   let allowBusyDay = false;
   let listingOnly = false;
+  let dedicatedZoom = false;
   try {
     const body = JSON.parse(rawBody || '{}');
     if (body.allowBusyDay !== undefined && typeof body.allowBusyDay !== 'boolean') throw new Error('allowBusyDay must be boolean');
     allowBusyDay = body.allowBusyDay === true;
     if (body.listingOnly !== undefined && typeof body.listingOnly !== 'boolean') throw new Error('listingOnly must be boolean');
     listingOnly = body.listingOnly === true;
+    if (body.dedicatedZoom !== undefined && typeof body.dedicatedZoom !== 'boolean') throw new Error('dedicatedZoom must be boolean');
+    dedicatedZoom = body.dedicatedZoom === true;
+    if (dedicatedZoom && listingOnly) throw new Error('dedicatedZoom replaces the guest invite Zoom room and cannot be combined with listingOnly');
     interval = cardEventInterval(body.at, body.duration ?? card.eventTime?.durationMinutes ?? 60, body.tz ?? card.eventTime?.timeZone ?? 'Europe/Berlin');
     const eventLink = await eventLinkForEventCard(client, card);
     const holdLinked = eventLink ? await cardHasHoldInvite(client, card) : false;
@@ -1338,15 +1343,20 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
       const sameGuests = !guests.length || [...guests].sort().join(',') === [...linkedEvent.guestEmails].sort().join(',');
       // The same slot and guests is not a reschedule: that would return an approved event to proposed,
       // reset the guests' responses and re-send the invitation. Only the public entry is synced.
+      // An explicit --dedicated-zoom migration at the same slot still reschedules in place to replace
+      // the legacy shared room with the event's own meeting (same invite identity, same attendees).
+      const sharedZoom = (linkedEvent.renderValues?.zoomUrl || card.eventTime?.zoomUrl) === HOLD_ZOOM_LOCATION;
+      const needsDedicatedMigration = dedicatedZoom && sharedZoom;
       const unchanged = linkedEvent.startIso === interval.startIso && linkedEvent.endIso === interval.endIso
-        && linkedEvent.timeZone === interval.timeZone && sameGuests;
+        && linkedEvent.timeZone === interval.timeZone && sameGuests && !needsDedicatedMigration;
       let moved: Awaited<ReturnType<typeof rescheduleEvent>> | undefined;
       if (!unchanged) {
         const local = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: interval.timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
           .formatToParts(new Date(interval.startIso)).map(p => [p.type, p.value]));
+        const baseDeps = await calendarInviteDeps({}, client);
         moved = await rescheduleEvent(client, card.id, { date: `${local.year}-${local.month}-${local.day}`, time: `${local.hour}:${local.minute}`, timeZone: interval.timeZone,
           durationMinutes: interval.durationMinutes, ...(guests.length ? { guestEmails: guests } : {}), actor: resolved.actor.id,
-          ...(allowBusyDay ? { deps: { ...(await calendarInviteDeps({}, client)), allowBusyDay } } : {}) });
+          ...((allowBusyDay || dedicatedZoom) ? { deps: { ...baseDeps, ...(allowBusyDay ? { allowBusyDay } : {}), ...(dedicatedZoom ? { dedicatedZoom } : {}) } } : {}) });
         const job = card.guestIntake ? await getGuestIntakeJob(client, card.guestIntake.jobId) : null;
         // Keep the intake job on the same slot so retry never replays the superseded date.
         if (job && job.status !== 'sent') {
@@ -1394,16 +1404,19 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
     }
   }
   try {
-    const deps = { ...(await calendarInviteDeps({}, client)), ...(allowBusyDay ? { allowBusyDay } : {}), ...(listingOnly ? { listingOnly } : {}) };
+    const deps = { ...(await calendarInviteDeps({}, client)), ...(allowBusyDay ? { allowBusyDay } : {}), ...(listingOnly ? { listingOnly } : {}), ...(dedicatedZoom ? { dedicatedZoom } : {}) };
     const verified = await verifyCardInvites(client, card, deps);
     // A live Card-owned guest invitation at the same slot and guests is not rewritten: that would
     // re-notify its guests and re-check an owner calendar for a slot it already holds. Only its
-    // public entry is synced.
+    // public entry is synced. An explicit --dedicated-zoom migration still rewrites the same slot
+    // in place when the live invite still points at the legacy shared room.
     const current = verified.card;
     const sameGuests = guests.length > 0 && [...guests].sort().join(',') === [...(current.guestEmails || [])].sort().join(',');
     const liveInvite = Object.entries(current.eventTime?.googleEventIds || {}).filter(([calendar]) => calendar !== PUBLIC_DTC_EVENTS_CALENDAR);
+    const needsDedicatedMigration = dedicatedZoom && current.eventTime?.zoomUrl === HOLD_ZOOM_LOCATION;
     const inviteUnchanged = verified.check.state === 'verified' && !rescheduling && sameGuests && !silentListingCopies
       && current.eventTime?.sync === 'synced' && current.eventTime.eventKey === `card:${card.id}` && current.eventTime.timeZone === interval.timeZone
+      && !needsDedicatedMigration
       && liveInvite.length > 0 && liveInvite.every(([calendar, eventId]) => (current.calendarInvites || []).some(invite =>
         invite.calendar === calendar && invite.eventId === eventId && !invite.staleAt));
     const publicEntry = inviteUnchanged ? await syncCardPublicEntry(client, current, interval, deps, resolved.actor.id) : null;

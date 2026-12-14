@@ -69,6 +69,8 @@ export interface HoldGoogleDeps {
   allowBusyDay?: boolean;
   /** `cards time --listing-only`: a public event Card writes only its attendee-free, Zoom-free listing entries (no host invite, no Zoom meeting). */
   listingOnly?: boolean;
+  /** Explicit cards time --dedicated-zoom: replace a legacy shared Zoom room with the event's own meeting at the same slot. */
+  dedicatedZoom?: boolean;
 }
 
 export type HoldGoogleResult =

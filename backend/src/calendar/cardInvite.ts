@@ -366,7 +366,8 @@ export async function syncCardInvite(
   }
   await assertOwnerAvailable(client, inviteStartIso(interval.startIso), interval.endIso, { ...eventIds, ...listingCopyIds, ...publicCopyIds }, {}, deps.allowBusyDay === true);
   // Every guest invite owns its own Zoom meeting; a time change makes a new one (new link).
-  // An event already invited on the old shared room keeps it until it is migrated on purpose.
+  // An event already invited on the old shared room keeps it until it is migrated on purpose
+  // with the explicit --dedicated-zoom operator option (same slot, same invite identity).
   let zoom: { url: string; meetingId?: string } | undefined;
   // Without a meeting there is no invite to write: that leg defers like any Google outage and a rerun retries it.
   let zoomProblem: string | undefined;
@@ -375,7 +376,11 @@ export async function syncCardInvite(
     const invitedBefore = card.eventTime?.sync === 'synced' || linkedHold?.status === 'confirmed';
     // A silent public event's earlier copies were never an invite, so the shared room is not "its" link: it gets its own meeting.
     const recordedUrl = card.eventTime?.zoomUrl && !(silentPublicEvent && card.eventTime.zoomUrl === HOLD_ZOOM_LOCATION) ? card.eventTime.zoomUrl : undefined;
-    const existingUrl = recordedUrl || (invitedBefore && !silentPublicEvent && Object.keys(eventIds).length ? HOLD_ZOOM_LOCATION : undefined);
+    // An explicit migration never keeps the shared room: a shared recorded link is not a meeting to keep,
+    // and an invited legacy room is replaced by the event's own meeting (reused on rerun via the recorded meeting).
+    const forceDedicated = deps.dedicatedZoom === true;
+    const cleanRecorded = forceDedicated && recordedUrl === HOLD_ZOOM_LOCATION ? undefined : recordedUrl;
+    const existingUrl = cleanRecorded || (invitedBefore && !silentPublicEvent && !forceDedicated && Object.keys(eventIds).length ? HOLD_ZOOM_LOCATION : undefined);
     try {
       zoom = await resolveEventZoom(client, { eventKey, topic: inviteTitle, startIso: interval.startIso, durationMinutes: interval.durationMinutes, existingUrl }, deps);
       invite = buildGuestInvite({

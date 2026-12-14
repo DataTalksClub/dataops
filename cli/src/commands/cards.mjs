@@ -69,13 +69,17 @@ Usage
   dataops cards update <card-id> --count FIELD=N[,FIELD=N] [--apply]
                                                 Change a count (e.g. workshops=3); preview by default
   dataops cards time <card-id> --at "YYYY-MM-DD HH:MM" [--duration 60] [--tz Europe/Berlin]
-      [--guests EMAIL,EMAIL] [--allow-busy-day] [--json]
+      [--guests EMAIL,EMAIL] [--allow-busy-day] [--dedicated-zoom] [--json]
                                                 Set the event time. An Event page link adds the public
                                                 entry on DTC events (no guests, no Zoom); such a Card
                                                 without a hold gets silent copies, other Cards invite
                                                 guests. See "Event pages" below.
                                                 An owner calendar conflict refuses the slot unless
                                                 --allow-busy-day (explicit override, as on cards create)
+                                                A synced legacy invite on the shared Zoom room keeps it
+                                                unless --dedicated-zoom replaces it in place with the
+                                                event's own meeting at the same time (same invite ids,
+                                                attendees and slot; reruns reuse the meeting).
   dataops cards event-slots <card-id> [--apply] [--json]
                                                 A course's event Cards (Q&A, launch, workshops);
                                                 --apply creates and links the missing ones, undated
@@ -698,6 +702,8 @@ export async function time(args, io) {
   if (args.guests !== undefined) body.guestEmails = csv(args.guests);
   // Same explicit override as cards create: only the flag books over owner calendar conflicts.
   if (flag(args, 'allowBusyDay')) body.allowBusyDay = true;
+  // Scoped legacy migration: only the flag replaces the shared Zoom room in place at the same time.
+  if (flag(args, 'dedicatedZoom')) body.dedicatedZoom = true;
   const result = await apiFor(args).post(`/api/cards/${enc(id)}/time`, body);
   if (!args.json) {
     const when = result.card.eventTime || result.event;

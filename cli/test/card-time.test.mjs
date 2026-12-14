@@ -83,8 +83,21 @@ test('cards time --allow-busy-day sends the explicit override; without it the bo
   assert.equal(await run(['cards', 'time', 'test', '--at', '2026-12-16 17:00', '--json'], captureIo()), 0);
   assert.deepEqual(calls[1].body, { at: '2026-12-16 17:00' });
 });
+test('cards time --dedicated-zoom sends the explicit migration override; without it the body has no override', async () => {
+  const calls = fakePortal({ 'POST /api/cards/test/time': { card: { id: 'test', calendarInvites: [] } } });
+  const io = captureIo();
+  assert.equal(await run(['cards', 'time', 'test', '--at', '2026-12-16 17:00', '--dedicated-zoom', '--json'], io), 0);
+  assert.deepEqual(calls[0].body, { at: '2026-12-16 17:00', dedicatedZoom: true });
+  assert.equal(await run(['cards', 'time', 'test', '--at', '2026-12-16 17:00', '--json'], captureIo()), 0);
+  assert.deepEqual(calls[1].body, { at: '2026-12-16 17:00' });
+});
 test('cards help lists --allow-busy-day on cards time', async () => {
   const io = captureIo();
   await run(['cards', '--help'], io);
   assert.match(io.text() + io.errors.join('\n'), /cards time <card-id>[^\n]*\n[^\n]*--allow-busy-day/);
+});
+test('cards help lists --dedicated-zoom on cards time', async () => {
+  const io = captureIo();
+  await run(['cards', '--help'], io);
+  assert.match(io.text() + io.errors.join('\n'), /cards time <card-id>[^\n]*\n[^\n]*--dedicated-zoom/);
 });
