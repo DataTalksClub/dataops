@@ -329,6 +329,23 @@ describe('calendar invite SOP contract', () => {
     for (const { event } of hostInvite) assert.ok(String(event.description).includes(`Zoom link: ${joinUrl}`));
     const organizerInvite = hostInvite.find(({ calendar }) => calendar === HOLD_ORGANIZER)!.event;
     assert.deepEqual(organizerInvite.attendees.map((a: any) => a.email).sort(), [...HOLD_REQUIRED_ATTENDEES].sort());
+    // A Card whose earlier silent copies exist (or that kept the shared room) is upgraded in place to its own meeting.
+    await client.send(new PutCommand({ TableName: TABLE_CARDS, Item: {
+      PK: 'CARD#luma-legacy', SK: 'CARD#luma-legacy', id: 'luma-legacy', title: 'Legacy silent event',
+      ...templateLink(workshop), version: 1, status: 'active', stage: 'preparation', taskCount: 0, openTaskCount: 0,
+      cardLinks: [{ name: 'Luma', url: 'https://luma.com/synthetic-legacy' }],
+    } }));
+    const legacy = await invoke('POST', '/api/cards/luma-legacy/time', { at: '2026-11-10 14:30', listingOnly: true });
+    assert.equal(legacy.status, 200, JSON.stringify(legacy));
+    const legacyBefore = (await client.send(new GetCommand({ TableName: TABLE_CARDS, Key: { PK: 'CARD#luma-legacy', SK: 'CARD#luma-legacy' } }))).Item!;
+    assert.equal(legacyBefore.eventTime.zoomUrl, undefined, 'the listing-only write made no meeting');
+    await client.send(new PutCommand({ TableName: TABLE_CARDS, Item: { ...legacyBefore, eventTime: { ...legacyBefore.eventTime, zoomUrl: HOLD_ZOOM_LOCATION } } }));
+    const upgraded = await invoke('POST', '/api/cards/luma-legacy/time', { at: '2026-11-10 14:30' });
+    assert.equal(upgraded.status, 200, JSON.stringify(upgraded));
+    const legacyAfter = (await client.send(new GetCommand({ TableName: TABLE_CARDS, Key: { PK: 'CARD#luma-legacy', SK: 'CARD#luma-legacy' } }))).Item!;
+    assert.match(legacyAfter.eventTime.zoomUrl, /^https:\/\/zoom\.us\/j\/\d+$/);
+    assert.notEqual(legacyAfter.eventTime.zoomUrl, HOLD_ZOOM_LOCATION, 'the shared room is replaced by the event\'s own meeting');
+    assert.deepEqual(legacyAfter.eventTime.googleEventIds[HOLD_ORGANIZER], legacyBefore.eventTime.googleEventIds[HOLD_ORGANIZER], 'the existing organizer event is updated in place');
     for (const { calendar, event } of live.filter(({ calendar }) => calendar === PUBLIC_DTC_EVENTS_CALENDAR)) {
       assert.ok(!/zoom\.us/.test(`${event.location}${event.description}`), `${calendar} stays Zoom-free`);
       assert.ok(!event.attendees?.length, `${calendar} stays attendee-free`);

@@ -373,7 +373,9 @@ export async function syncCardInvite(
   if (!silentListing) {
     // A synced or confirmed invite from before per-meeting Zoom has no meeting of its own; a Proposal block has no invite yet.
     const invitedBefore = card.eventTime?.sync === 'synced' || linkedHold?.status === 'confirmed';
-    const existingUrl = card.eventTime?.zoomUrl || (invitedBefore && Object.keys(eventIds).length ? HOLD_ZOOM_LOCATION : undefined);
+    // A silent public event's earlier copies were never an invite, so the shared room is not "its" link: it gets its own meeting.
+    const recordedUrl = card.eventTime?.zoomUrl && !(silentPublicEvent && card.eventTime.zoomUrl === HOLD_ZOOM_LOCATION) ? card.eventTime.zoomUrl : undefined;
+    const existingUrl = recordedUrl || (invitedBefore && !silentPublicEvent && Object.keys(eventIds).length ? HOLD_ZOOM_LOCATION : undefined);
     try {
       zoom = await resolveEventZoom(client, { eventKey, topic: inviteTitle, startIso: interval.startIso, durationMinutes: interval.durationMinutes, existingUrl }, deps);
       invite = buildGuestInvite({
