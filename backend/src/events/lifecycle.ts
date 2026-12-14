@@ -103,7 +103,12 @@ export interface EventCommand {
    * builder instead of the Template's free-text policy.
    */
   guestInvite?: { eventType: string; guestTitle?: string };
-  /** This event's own Zoom meeting link, resolved by the service on propose/reschedule; later transitions keep the recorded one. */
+  /**
+   * This event's own Zoom meeting link. The service resolves it on
+   * propose/reschedule; later transitions keep the recorded one, except an
+   * explicit approved same-slot --dedicated-zoom migration, which carries the
+   * replacement link on an update so nothing else about the hold changes.
+   */
   zoomUrl?: string;
   approval?: { via: 'calendar-accept'; attendeeEmail: string; acceptedEmails: string[]; generation: number };
 }
@@ -242,7 +247,9 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
       topic: command.metadata.topic,
       guestNames: command.metadata.guestNames,
       documentUrl: command.metadata.documentUrl,
-      zoomUrl: next.policy.zoom.enabled ? next.renderValues.zoomUrl : '',
+      // A dedicated-Zoom migration carries its replacement link here; every
+      // other update keeps the recorded link untouched.
+      zoomUrl: next.policy.zoom.enabled ? command.zoomUrl || next.renderValues.zoomUrl : '',
     };
   } else {
     next.version++;

@@ -53,6 +53,7 @@ import type { Card } from '../types';
 import { parseEventPolicy, type EventPolicy } from './policy';
 import {
   EventConflictError,
+  isSameApprovedSlot,
   operationRequiresRescheduleChecklist,
   planEventTransition,
   type EventCommand,
@@ -1037,6 +1038,59 @@ async function runTransition(
     } catch (err) {
       if (err instanceof ZoomMeetingError) throw new EventInputError(err.message);
       throw err;
+    }
+  }
+
+  // An approved hold that still points at the legacy shared room migrates in
+  // place on an explicit --dedicated-zoom same-slot request. The approved
+  // same-slot return in planEventTransition never reaches Zoom resolution, so
+  // the migration runs here as a private metadata-only update: same slot,
+  // same Google event identity, same generation and status, no proposal email.
+  // Anything else (moved slot, already dedicated room, dry run) keeps the
+  // behavior above unchanged.
+  if (!input.dryRun && transition === 'reschedule' && command.proposal?.policy.zoom.enabled
+    && deps.dedicatedZoom === true && current?.status === 'approved'
+    && planned.version === current.version) {
+    const policy = command.proposal.policy;
+    const time = command.time ?? (command.window === undefined ? undefined : policy.windows[command.window]);
+    if (time !== undefined && command.date !== undefined) {
+      const interval = cardEventInterval(`${command.date} ${time}`, policy.durationMinutes, policy.timeZone);
+      if (isSameApprovedSlot(current, interval, policy, command.proposal.guestEmails)) {
+        let currentUrl: string | undefined = current.renderValues.zoomUrl;
+        if (!currentUrl && current.googleEventIds?.[HOLD_ORGANIZER]) {
+          const read = await fetchGoogleEvent(current.googleEventIds[HOLD_ORGANIZER], HOLD_ORGANIZER, deps);
+          if (read.state === 'ok') currentUrl = (read.event as { location?: string }).location || undefined;
+        }
+        if (currentUrl === HOLD_ZOOM_LOCATION) {
+          try {
+            const zoom = await resolveEventZoom(client, {
+              eventKey: holdId, topic: command.proposal.title, startIso: current.startIso,
+              durationMinutes: current.durationMinutes,
+            }, deps);
+            if (zoom.url !== HOLD_ZOOM_LOCATION) {
+              command = {
+                transition: 'update',
+                operationKey: `update-${holdId}-v${current.version}-${randomUUID().slice(0, 8)}`,
+                expectedVersion: current.version,
+                actor,
+                now,
+                ...(guestInvite ? { guestInvite } : {}),
+                metadata: {
+                  title: command.proposal.title,
+                  topic: command.proposal.topic,
+                  guestNames: command.proposal.guestNames,
+                  documentUrl: command.proposal.documentUrl,
+                },
+                zoomUrl: zoom.url,
+              };
+              planned = plan(command);
+            }
+          } catch (err) {
+            if (err instanceof ZoomMeetingError) throw new EventInputError(err.message);
+            throw err;
+          }
+        }
+      }
     }
   }
 
