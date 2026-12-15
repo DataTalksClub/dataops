@@ -18,6 +18,7 @@ import { getCardConsistent } from '../src/db/cards';
 import { getCardDocument, updateCardDocument } from '../src/db/cardDocuments';
 import { readDealFinanceWorkflow, reconcileDealFinanceFollowUps } from '../src/sponsorFinance/dealFollowUps';
 import { deliverableTaskId, draftDocumentId } from '../src/sponsorCrm/dealFollowUps';
+import { sowTaskId } from '../src/sponsorCrm/dealSowGate';
 const GRACE_USER_ID = '00000000-0000-0000-0000-000000000001';
 
 const IMPORT_FIXTURE = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/sponsor-crm-import.json'), 'utf8'));
@@ -175,7 +176,9 @@ describe('sponsor CRM', () => {
     const stored = (await getCrmRecord(client, 'deal', deal.id))!;
     assert.equal(await reconcileDealFinanceFollowUps(client, stored), 0);
     assert.deepEqual((await readDealFinanceWorkflow(client, deal.id))?.followUpTaskIds, ids);
-    assert.equal(data(await invoke('GET', `/api/sponsor-crm/deals/${deal.id}`)).openTasks.length, 5);
+    // The five finance Tasks and the deal's one signed-SoW Task (the company is untrusted and unpaid).
+    assert.equal(data(await invoke('GET', `/api/sponsor-crm/deals/${deal.id}`)).openTasks.length, 6);
+    assert.equal(await getTaskConsistent(client, sowTaskId(deal.id)).then((task) => task?.status), 'todo');
   });
 
   it('reschedules one publication task per deliverable and preserves each social draft across retries and edits', async () => {

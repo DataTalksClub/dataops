@@ -17,15 +17,19 @@ import type { FinanceProjection, FinanceState } from './types';
 const ACTOR = 'system:sponsor-deal-follow-ups';
 const STEPS = ['issue-invoice', 'send-invoice', 'check-payment', 'confirm-receipt', 'book-fees'] as const;
 type Step = typeof STEPS[number];
-type Workflow = { taskId: string; followUpTaskIds?: Record<Step, string>; dealId: string; preservedTaskIds?: string[] };
-type Schedule = { date: string; description: string; status: Task['status']; waitingFor?: string; evidence?: string };
+/** The deal's follow-up workflow record: the Task ids the deal's finance Tasks keep. */
+export type DealFinanceWorkflow = { taskId: string; followUpTaskIds?: Record<Step, string>; dealId: string; preservedTaskIds?: string[] };
+export type DealFinanceSchedule = Record<Step, { date: string; description: string; status: Task['status']; waitingFor?: string; evidence?: string }>;
+type Workflow = DealFinanceWorkflow;
+type Schedule = DealFinanceSchedule[Step];
 
 const sameKey = (key: string) => ({ PK: key, SK: key });
 const taskKey = (id: string) => sameKey(`TASK#${id}`);
 const claimKey = (dealId: string) => sameKey(invoiceTaskClaimKey(dealId));
 const day = (value: unknown) => realDate(value) ? value : undefined;
 const open = (task: Task) => task.status === 'todo' || task.status === 'waiting';
-const fallbackId = (dealId: string, step: Step) => step === 'issue-invoice'
+/** The id a deal's `step` Task is created under, in the deal follow-up identity scheme. */
+export const financeFollowUpTaskId = (dealId: string, step: string) => step === 'issue-invoice'
   ? invoiceTaskId(dealId) : `sponsor-deal-${digest({ dealId, step }).slice(0, 32)}`;
 
 export async function readDealFinanceWorkflow(client: DynamoDBDocumentClient, dealId: string): Promise<Workflow | undefined> {
@@ -84,12 +88,12 @@ export async function planDealFinanceFollowUps(
   client: DynamoDBDocumentClient,
   deal: CrmRecord,
   options: { actorId?: string; fresh?: boolean; today?: string; managedOnly?: boolean; preserveExisting?: boolean; workflow?: Workflow } = {},
-): Promise<{ items: TransactionItem[]; state: FinanceState | null }> {
+): Promise<{ items: TransactionItem[]; state: FinanceState | null; schedule?: DealFinanceSchedule }> {
   const items: TransactionItem[] = [];
   const { id } = deal;
   const workflow = options.fresh ? undefined : (options.workflow || await readDealFinanceWorkflow(client, id));
-  if (options.managedOnly && !workflow?.followUpTaskIds) return { items, state: null };
-  if (!workflow && (deal.archivedAt || deal.active === false || deal.status === 'lost')) return { items, state: null };
+  if (options.managedOnly && !workflow?.followUpTaskIds) return { items, state: null, schedule: undefined };
+  if (!workflow && (deal.archivedAt || deal.active === false || deal.status === 'lost')) return { items, state: null, schedule: undefined };
   const [state, organization] = await Promise.all([
     options.fresh ? null : getFinanceState(client, id),
     deal.organizationId ? getCrmRecord(client, 'organization', String(deal.organizationId)) : null,
@@ -110,11 +114,11 @@ export async function planDealFinanceFollowUps(
       && (task.source === PAYMENT_FOLLOW_UP_SOURCE || task.tags?.includes(PAYMENT_FOLLOW_UP_TAG) || task.tags?.includes(PAYMENT_CHECK_TAG))
       && /^(Follow up on the payment|Check Revolut)/i.test(task.description));
     ids = {
-      'issue-invoice': workflow?.taskId || invoice?.id || fallbackId(id, 'issue-invoice'),
-      'send-invoice': fallbackId(id, 'send-invoice'),
-      'check-payment': payment?.id || fallbackId(id, 'check-payment'),
-      'confirm-receipt': fallbackId(id, 'confirm-receipt'),
-      'book-fees': fallbackId(id, 'book-fees'),
+      'issue-invoice': workflow?.taskId || invoice?.id || financeFollowUpTaskId(id, 'issue-invoice'),
+      'send-invoice': financeFollowUpTaskId(id, 'send-invoice'),
+      'check-payment': payment?.id || financeFollowUpTaskId(id, 'check-payment'),
+      'confirm-receipt': financeFollowUpTaskId(id, 'confirm-receipt'),
+      'book-fees': financeFollowUpTaskId(id, 'book-fees'),
     };
     if (options.preserveExisting) {
       preservedTaskIds = [workflow?.taskId || invoice?.id, payment?.id].filter((taskId): taskId is string => Boolean(taskId));
@@ -167,7 +171,7 @@ export async function planDealFinanceFollowUps(
     items.push((task ? putAtVersion(TABLE_TASKS, taskKey(task.id), row, task.version)
       : putNew(TABLE_TASKS, taskKey(ids[step]), row)).item);
   }
-  return { items, state };
+  return { items, state, schedule };
 }
 
 /** Reconcile a committed Finance change or enroll a historical deal. */

@@ -9,6 +9,7 @@ import { getTaskConsistent } from '../db/tasks';
 import { berlinToday, todayIn } from '../relativeDates';
 import { digest } from '../sponsorFinance/core';
 import { resolveDealOwnerId } from '../sponsorFinance/finomPaidTask';
+import { gatedDependsOn, planPublicationGate, type PublicationGate } from './dealSowGate';
 import { NEWSLETTER_CHANNELS, realDate } from './model';
 
 const ACTOR = 'system:sponsor-deliverable';
@@ -38,11 +39,23 @@ async function postTemplate(client: DynamoDBDocumentClient) {
   }
 }
 
-/** Plan the one publication Task and its optional draft Card with the deliverable write. */
+const sameIds = (left: string[] | undefined, right: string[] | undefined) => {
+  const a = left || [], b = right || [];
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+};
+
+/**
+ * Plan the one publication Task and its optional draft Card with the
+ * deliverable write. An open Task waits for the deal's gate: the signed-SoW
+ * Task, or on a prepaid deal the payment confirmation. A publication recorded
+ * in CRM is a fact, so a Task closing on it keeps the prerequisites it had.
+ * `gate` is the gate already decided with the deal write that creates the
+ * deliverable.
+ */
 export async function planDeliverableFollowUp(
   client: DynamoDBDocumentClient,
   deliverable: CrmRecord,
-  options: { actorId: string; deal?: CrmRecord; fresh?: boolean; apply?: boolean },
+  options: { actorId: string; deal?: CrmRecord; fresh?: boolean; apply?: boolean; gate?: PublicationGate },
 ): Promise<{ items: TransactionItem[]; cardId?: string; taskId: string }> {
   const id = deliverableTaskId(deliverable.id);
   const items: TransactionItem[] = [];
@@ -70,7 +83,17 @@ export async function planDeliverableFollowUp(
   const assigneeId = existing?.assigneeId || owner || undefined;
   const canUpdate = !existing || ['todo', 'waiting'].includes(existing.status)
     || (existing.skippedBy === ACTOR && !inactive);
-  if (canUpdate && (!existing || existing.date !== taskDate || existing.description !== description || existing.status !== status)) {
+  let dependsOn = existing?.dependsOn;
+  if (canUpdate && status !== 'done') {
+    // The Task routes refuse to close a Task behind an open prerequisite: the dependency is what
+    // makes the gate hard.
+    const gate = options.gate ? { gate: options.gate, items: [] as TransactionItem[] }
+      : await planPublicationGate(client, deal, deliverable, { actorId: options.actorId, organization });
+    items.push(...gate.items);
+    dependsOn = gatedDependsOn(existing?.dependsOn, deal.id, gate.gate);
+  }
+  if (canUpdate && (!existing || existing.date !== taskDate || existing.description !== description || existing.status !== status
+      || !sameIds(existing.dependsOn, dependsOn))) {
     const task = {
       ...(existing || { id, source: ACTOR, createdAt: now, createdBy: options.actorId, taskHistory: [],
         ...(assigneeId && !assigneeId.startsWith('system:') ? { assigneeId } : {}),
@@ -80,6 +103,7 @@ export async function planDeliverableFollowUp(
       status, updatedAt: now,
     };
     for (const field of ['waitingFor', 'followUpAt', 'skippedAt', 'skippedBy', 'skipReason']) delete (task as Record<string, unknown>)[field];
+    if (dependsOn?.length) (task as Record<string, unknown>).dependsOn = dependsOn; else delete (task as Record<string, unknown>).dependsOn;
     if (status === 'waiting') Object.assign(task, { waitingFor });
     if (status === 'done') Object.assign(task, { completedAt: published.toISOString(), completedBy: ACTOR, comment: 'Publication recorded in CRM' });
     if (status === 'skipped') Object.assign(task, { skippedAt: now, skippedBy: ACTOR, skipReason: 'Sponsor deliverable withdrawn' });

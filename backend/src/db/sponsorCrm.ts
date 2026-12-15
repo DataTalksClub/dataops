@@ -1,4 +1,5 @@
 import { deliverableCardId, planDeliverableFollowUp } from '../sponsorCrm/dealFollowUps';
+import { planDealSowGate, type PublicationGate } from '../sponsorCrm/dealSowGate';
 import { canonicalDealStatus, NEWSLETTER_CHANNELS } from '../sponsorCrm/model';
 import { berlinToday } from '../relativeDates';
 import { planDealFinanceFollowUps } from '../sponsorFinance/dealFollowUps';
@@ -382,16 +383,20 @@ export async function createDealAtomic(
   const item: CrmRecord = { ...recordValue, id, version: 1, createdAt: now, updatedAt: now, active: recordValue.active !== false };
   try {
     const followUps = await planDealFinanceFollowUps(client, item, { actorId, fresh: true });
+    const sow = await planDealSowGate(client, item, {
+      actorId, enroll: item.status === 'agreed' && item.active !== false, fresh: true, deliverable: inlineDeliverable, financeSchedule: followUps.schedule,
+    });
     const inline = inlineDeliverable ? await planNewDeliverable(client, {
       ...inlineDeliverable, sourceKey: inlineDeliverable.sourceKey || `deal-inline:${id}`, dealId: id,
       organizationId: item.organizationId, sourceType: 'portal',
-    }, actorId, item) : null;
+    }, actorId, item, sow.gate) : null;
     const refs = inline ? [...dependencies('deal', item), ...dependencies('deliverable', inline.item).filter((ref) => ref.kind !== 'deal')]
       : dependencies('deal', item);
     await transactCrmDependencies(client, [
       { Put: { TableName: TABLE_SPONSOR_CRM, Item: stored('deal', item), ConditionExpression: 'attribute_not_exists(PK)' } },
       historyPut(id, { actorId, oldStatus: null, newStatus: item.status, note: typeof historyNote === 'string' ? historyNote.slice(0, 500) : 'Deal created' }),
       ...followUps.items,
+      ...sow.items,
       ...(inline?.items || []),
     ], refs);
     return { item, duplicate: false };
@@ -422,25 +427,28 @@ export async function updateDealAtomic(client: DynamoDBDocumentClient, existing:
   } else if (Boolean(next.archivedAt) !== Boolean(existing.archivedAt)) {
     items.push(historyPut(existing.id, { actorId, entityKind: 'deal', entityId: existing.id, action: next.archivedAt ? 'archived' : 'unarchived' }));
   }
+  const enteredAgreement = next.status === 'agreed' && canonicalDealStatus(existing.status) !== 'agreed';
+  let financeSchedule;
   if (['status', 'agreementDate', 'title', 'amountEur', 'organizationId', 'archivedAt', 'active'].some((field) => next[field] !== existing[field])) {
-    const enteredAgreement = next.status === 'agreed' && canonicalDealStatus(existing.status) !== 'agreed';
     const followUps = await planDealFinanceFollowUps(client, next, {
       actorId, managedOnly: !enteredAgreement, preserveExisting: true,
     });
+    financeSchedule = followUps.schedule;
     items.push(...followUps.items);
   }
+  items.push(...(await planDealSowGate(client, next, { actorId, enroll: enteredAgreement, financeSchedule })).items);
   await transactCrmDependencies(client, items, addedDependencies('deal', existing, next));
   return next;
 }
 
 async function planNewDeliverable(
-  client: DynamoDBDocumentClient, value: Record<string, unknown>, actorId: string, deal?: CrmRecord,
+  client: DynamoDBDocumentClient, value: Record<string, unknown>, actorId: string, deal?: CrmRecord, gate?: PublicationGate,
 ) {
   const sourceKey = typeof value.sourceKey === 'string' ? value.sourceKey : '';
   const id = sourceKey ? deterministicCrmId('deliverable', sourceKey) : randomUUID();
   const now = new Date().toISOString();
   const item: CrmRecord = { ...value, id, version: 1, createdAt: now, updatedAt: now, active: value.active !== false };
-  const followUp = await planDeliverableFollowUp(client, item, { actorId, fresh: true, deal });
+  const followUp = await planDeliverableFollowUp(client, item, { actorId, fresh: true, deal, gate });
   if (followUp.cardId) item.cardId = followUp.cardId;
   const items: TransactionItem[] = [
     { Put: { TableName: TABLE_SPONSOR_CRM, Item: stored('deliverable', item), ConditionExpression: 'attribute_not_exists(PK)' } },

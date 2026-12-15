@@ -1,9 +1,10 @@
 /**
  * The signed Statement of Work as proof.
  *
- * The "SoW signed" Task of a sponsored post Card closes only with the signed
- * document attached: an uploaded file or an https link. Closing records that
- * document on the Card's deal (`deal.sowDocument`), so the deal page and
+ * The "SoW signed" Task of a sponsored post Card, and the deal-bound SoW Task
+ * the CRM creates when a deal is agreed, close only with the signed document
+ * attached: an uploaded file or an https link. Closing records that document
+ * on the deal (`deal.sowDocument`), so the deal page and
  * `dataops sponsors show deals <id>` show it without opening the Card.
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
@@ -40,9 +41,10 @@ function httpsUrl(value: unknown): string | null {
   }
 }
 
-/** The Card's deal id when this Task is the SoW Task of a sponsored post Card. */
+/** The deal a SoW Task is about: the Card's deal, or the deal a deal-bound SoW Task has as its subject. */
 async function sowDealId(client: DynamoDBDocumentClient, task: Partial<Task>): Promise<string | null> {
-  if (task.templateTaskRef !== SOW_REF || !task.cardId) return null;
+  if (task.templateTaskRef !== SOW_REF) return null;
+  if (!task.cardId) return task.subject?.type === 'sponsor-deal' ? task.subject.id : null;
   return (await getCard(client, task.cardId))?.dealId || null;
 }
 
@@ -56,10 +58,12 @@ async function sowProof(client: DynamoDBDocumentClient, task: Partial<Task>, upd
   const files = await listFilesByTask(client, String(task.id));
   const latest = [...files].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))[0];
   if (latest) return { kind: 'file', fileId: latest.id, filename: latest.filename };
-  // A SoW signed through DataOps esign is already stored on the deal.
+  // A SoW signed through DataOps esign is already stored on the deal. The deal's own SoW Task is
+  // satisfied by any signed SoW recorded on the deal, whichever Task recorded it.
   const dealId = await sowDealId(client, task);
   const deal = dealId ? await getCrmRecord(client, 'deal', dealId) : null;
-  if ((deal?.sowDocument as SowDocument | undefined)?.attachmentId) return 'on-deal';
+  const recorded = deal?.sowDocument as SowDocument | undefined;
+  if (recorded?.attachmentId || (recorded && !task.cardId)) return 'on-deal';
   return MISSING;
 }
 
