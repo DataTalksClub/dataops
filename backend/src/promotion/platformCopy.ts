@@ -14,6 +14,7 @@
  * platform may receive another platform's section or a heading line.
  */
 import { createHash } from 'node:crypto';
+import { formatDtcMention } from './brandMention';
 import { PromotionError } from './model';
 import { THREAD_LIMITS, THREAD_PLATFORMS, orderPlatforms, type TypefullyPlatform } from './platforms';
 
@@ -155,7 +156,7 @@ export function platformPosts(
     const limit = limits[platform];
     // A post over the platform's limit is cut into a thread, own text included.
     const fit = (list: string[]) => (limit ? list.flatMap((post) => threadPosts(post, limit, LINK_WEIGHTS[platform])) : list);
-    const posts = own[platform as TypefullyPlatform];
+    const posts = own[platform as TypefullyPlatform]?.map((post) => formatDtcMention(post, platform));
     if (posts) {
       if (platforms.length === 1 && THREAD_PLATFORMS.has(platform as TypefullyPlatform) && shared) {
         out[platform] = fit([adaptShared(shared, platform), ...posts]);
@@ -180,7 +181,7 @@ const LINKEDIN_MENTION = /@\[([^\]\n]+)\]\(urn:li:[^)\s]+\)/g;
  * elsewhere, the way the posts in Typefully write them.
  */
 export function adaptShared(text: string, platform: string): string {
-  const tagged = text.replace(UTM_SOURCE, (_, prefix: string) => `${prefix}${platform}`);
+  const tagged = formatDtcMention(text, platform).replace(UTM_SOURCE, (_, prefix: string) => `${prefix}${platform}`);
   if (platform === 'linkedin') return tagged;
   return tagged.replace(LINKEDIN_MENTION, (_, name: string) => (platform === 'x' && !/\s/.test(name.trim()) ? `@${name.trim()}` : name.trim()));
 }

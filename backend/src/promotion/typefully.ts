@@ -2,7 +2,7 @@ import { civilToUtc } from '../relativeDates';
 import { readRuntimeSecret } from '../secrets/reader';
 import { loadPromotionImage } from './image';
 import { composeCopy, platformHashes, platformPosts, postLength } from './platformCopy';
-import { PromotionError, type PromoChannel, type PromoImage, type PromoTypefully, type PromoUnit } from './model';
+import { PromotionError, validateSocialBody, type PromoChannel, type PromoImage, type PromoTypefully, type PromoUnit } from './model';
 import { THREAD_LIMITS, TYPEFULLY_CHANNELS, TYPEFULLY_PLATFORMS, isTypefullyPlatform, orderPlatforms, type TypefullyPlatform } from './platforms';
 
 export const TYPEFULLY_SOCIAL_SETS = ['188312', '182343'] as const;
@@ -376,6 +376,7 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
    * image goes on the lead post and other attachments stay on their posts.
    */
   function copyPayload(unit: PromoUnit, removed: string[] = [], skip: string[] = [], imageId?: string, current?: TypefullyDraftRecord) {
+    validateSocialBody(unit);
     const posts = Object.fromEntries(Object.entries(unitPosts(unit)).filter(([platform]) => !skip.includes(platform)));
     for (const [platform, list] of Object.entries(posts)) {
       if (current?.platforms?.[platform]?.posts?.slice(list.length).some((post) => post.media_ids?.length)) {
@@ -469,7 +470,10 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
       // Create inert, then persist its ID before making a scheduling request.
       if (unit.image && !unit.approval) throw new PromotionError(409, 'not_approved', 'The post and its image must be approved before Typefully delivery');
       // Check the channel's text rules before any separate media upload.
-      if (unit.image) unitPosts(unit);
+      if (unit.image) {
+        validateSocialBody(unit);
+        unitPosts(unit);
+      }
       const imageMedia = unit.image ? await uploadImage(unit.image, setId) : undefined;
       const { payload, copyHashes } = copyPayload(unit, [], [], imageMedia?.id);
       const draft = await draftRequest('POST', setId, undefined, payload);

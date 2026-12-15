@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { composeCopy, parseCopy, platformHashes, platformPosts, postLength, threadPosts } from '../src/promotion/platformCopy';
-import { PromotionError, type PromoUnit } from '../src/promotion/model';
+import { newUnit, patchUnit, PromotionError, unitInput, type PromoUnit } from '../src/promotion/model';
 import { DTC_X_POST_LIMIT, draftImport, openTypefully, unitPosts, type TypefullyDraftRecord } from '../src/promotion/typefully';
 import { mergeDraft } from '../src/promotion/typefullyReconcile';
 import { ALEXEY_SOCIAL_DEFAULT_PLATFORMS } from '../src/promotion/platforms';
@@ -116,6 +116,65 @@ function record(platforms: Record<string, string[] | false>): TypefullyDraftReco
 
 const linked = (fields: Partial<PromoUnit>, base: Record<string, string[]>) =>
   unit({ ...fields, typefully: { socialSetId: '188312', draftId: '5', managedDraftId: '5', syncedAt: 'then', copyHashes: platformHashes(base) } });
+
+test('social drafts require a DTC mention in every section and allow HTTPS links', () => {
+  const draft = unit({ channel: 'dtc-social', status: 'draft' });
+  const actor = { id: 'editor' };
+  const now = '2090-01-01T00:00:00Z';
+  const invalid = (error: unknown) =>
+    error instanceof PromotionError && error.status === 400 && error.code === 'invalid_social_mention';
+  for (const body of [
+    'Follow DataTalksClub.',
+    'Follow DataTalks.Club.',
+    'Visit datatalks.club/events.',
+    'Visit http://datatalks.club/events.',
+    'LinkedIn\nFollow @DataTalksClub.\n\nX\nFollow DataTalksClub.',
+    'Follow @[DataTalksClub](urn:li:organization:999).',
+  ]) {
+    assert.throws(() => newUnit('id', unitInput({ ...draft, body }), actor, now), invalid);
+    assert.throws(() => patchUnit(draft, { body }, actor, now), invalid);
+  }
+  const body = 'Follow @DataTalksClub or @[DataTalksClub](urn:li:organization:71802369). '
+    + 'Visit [events](https://datatalks.club/events) or https://example.com/wiki/(DataTalksClub).';
+  assert.equal(newUnit('id', unitInput({ ...draft, body }), actor, now).body, body);
+  assert.equal(patchUnit(unit({ channel: 'email' }), { body: 'From DataTalks.Club.' }, actor, now).body, 'From DataTalks.Club.');
+});
+
+test('Typefully sends native DTC mentions on shared and platform-specific copy', async (t) => {
+  const mention = '@[DataTalksClub](urn:li:organization:71802369)';
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    requests.push(JSON.parse(String(init.body)));
+    return new Response(JSON.stringify({ id: 77, status: 'draft' }), { status: 200 });
+  });
+  const oldKey = process.env.TYPEFULLY_API_KEY;
+  process.env.TYPEFULLY_API_KEY = 'mock-key';
+  t.after(() => {
+    if (oldKey === undefined) delete process.env.TYPEFULLY_API_KEY;
+    else process.env.TYPEFULLY_API_KEY = oldKey;
+  });
+  const requests: Array<{ platforms: Record<string, { posts: Array<{ text: string }> }> }> = [];
+  const remote = await openTypefully();
+  await remote.create(dtcUnit('Join @DataTalksClub.'), '182343');
+  await remote.create(dtcUnit(`LinkedIn\nJoin @${mention}.\n\nX\nFollow ${mention}.`), '182343');
+  assert.equal(requests[0].platforms.linkedin.posts[0].text, `Join ${mention}.`);
+  assert.equal(requests[0].platforms.x.posts[0].text, 'Join @DataTalksClub.');
+  assert.equal(requests[1].platforms.linkedin.posts[0].text, `Join ${mention}.`);
+  assert.equal(requests[1].platforms.x.posts[0].text, 'Follow @DataTalksClub.');
+  await assert.rejects(remote.create(dtcUnit('Follow DataTalksClub.'), '182343'), /Use @DataTalksClub/);
+  assert.equal(requests.length, 2);
+});
+
+test('correcting plain DTC text sends the mention even when the words did not change', () => {
+  const base = { linkedin: ['Follow DataTalksClub.'], x: ['Follow DataTalksClub.'] };
+  const current = linked({ body: 'Follow DataTalksClub.' }, base);
+  const merge = mergeDraft(current, { ...current, body: 'Follow @DataTalksClub.' }, record(base));
+  assert.deepEqual(merge.conflicts, []);
+  assert.deepEqual(merge.unchanged, []);
+  assert.deepEqual(merge.posts, {
+    linkedin: ['Follow @[DataTalksClub](urn:li:organization:71802369).'],
+    x: ['Follow @DataTalksClub.'],
+  });
+});
 
 test('a LinkedIn edit propagates; platforms switched on and texts written in Typefully survive', () => {
   // DataOps last wrote LinkedIn + X with the shared text; since then Threads was switched on in Typefully

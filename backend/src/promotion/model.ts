@@ -8,6 +8,7 @@
  * them, or by `standalone:<uuid>` for launches without a Card.
  */
 
+import { hasUnlinkedDtcBrand } from './brandMention';
 import { templateTypeFamily } from '../templates/typeFamily';
 import { createHash } from 'node:crypto';
 import { TYPEFULLY_CHANNELS, isTypefullyPlatform, orderPlatforms, type TypefullyPlatform } from './platforms';
@@ -847,8 +848,20 @@ export interface Actor {
   id: string;
 }
 
+export function validateSocialBody(unit: { channel: PromoChannel; body?: string }): void {
+  const social = TYPEFULLY_CHANNELS[unit.channel] || isShortsChannel(unit.channel)
+    || unit.channel === 'alexey-substack' || unit.channel === 'youtube-community';
+  if (social && unit.body && hasUnlinkedDtcBrand(unit.body)) {
+    throw bad(
+      'Use @DataTalksClub or @[DataTalksClub](urn:li:organization:71802369) in social copy. Use an https:// URL when linking to datatalks.club.',
+      'invalid_social_mention',
+    );
+  }
+}
+
 /** A new unit is a draft; template and copy-bank units are approved automatically only once an exact-copy Standing pass is recorded. */
 export function newUnit(id: string, input: UnitDraftInput, actor: Actor, now: string, copiedFrom?: string): PromoUnit {
+  validateSocialBody(input);
   const { approval: explicitMark, approvalRef, approvedBy, ...fields } = input;
   // A new unit has no Standing score yet, so it can never be approved
   // automatically at creation; it stays a draft until an exact-copy pass is recorded.
@@ -904,6 +917,7 @@ export function patchUnit(
     next.title = title;
   }
   if (body.body !== undefined) next.body = text(body.body, 'body');
+  if (body.body !== undefined || next.channel !== unit.channel) validateSocialBody(next);
   if (body.plannedDate !== undefined) next.plannedDate = requireDate(body.plannedDate, 'plannedDate');
   if (body.plannedTime !== undefined) {
     const time = text(body.plannedTime, 'plannedTime', 5);
@@ -1159,6 +1173,7 @@ export function approveUnit(
   if (unit.channel === SHORTS_CHANNEL && !unit.media) {
     throw new PromotionError(409, 'video_missing', 'Attach the video before approving a short');
   }
+  validateSocialBody(unit);
   const mark = options?.mark ?? 'human';
   if (mark === 'none') throw bad('approval must be human or automatic when approving', 'invalid_approval');
   if (mark === 'automatic') {

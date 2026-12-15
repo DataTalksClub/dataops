@@ -15,6 +15,7 @@
  * a per-platform text written in Typefully is never overwritten by the
  * shared text.
  */
+import { dtcMentionCount } from './brandMention';
 import { PromotionError, type PromoUnit } from './model';
 import { PLATFORM_LABELS, adaptShared, composeCopy, parseCopy, platformHashes, platformPosts, postsHash, samePosts } from './platformCopy';
 import { orderPlatforms, type TypefullyPlatform } from './platforms';
@@ -83,7 +84,9 @@ export function mergeDraft(current: PromoUnit, next: PromoUnit, record: Typefull
     posts[platform] = following ? shared(platform) : theirs[platform];
   }
   const platforms = orderPlatforms(Object.keys(posts));
-  const unchanged = platforms.filter((platform) => theirs[platform] && samePosts(theirs[platform], posts[platform]));
+  const unchanged = platforms.filter((platform) => theirs[platform]
+    && samePosts(theirs[platform], posts[platform])
+    && dtcMentionCount(theirs[platform], platform) === dtcMentionCount(posts[platform], platform));
   const held = Object.fromEntries(platforms.map((platform) => [platform, unchanged.includes(platform) ? theirs[platform] : posts[platform]]));
   return {
     platforms,
