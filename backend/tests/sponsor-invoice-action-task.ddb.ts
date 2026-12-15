@@ -15,6 +15,7 @@ import {
 } from '../src/sponsorFinance/invoiceTask';
 import { readDealFinanceWorkflow, reconcileDealFinanceFollowUps } from '../src/sponsorFinance/dealFollowUps';
 import { relatedDealTasks } from '../src/sponsorFinance/paymentFollowUp';
+import { sowTaskId } from '../src/sponsorCrm/dealSowGate';
 import type { LambdaEvent, LambdaResponse, Task } from '../src/types';
 
 // Synthetic sponsors only, through the real deal and finance HTTP routes and the
@@ -148,7 +149,8 @@ describe('sponsor deal invoice action Task', () => {
     assert.strictEqual((await invoke('PUT', `/api/sponsor-crm/deals/${dealId}`, { version: current.version, title: `Newsletter package ${sequence}` })).status, 200);
     await Promise.all([1, 2, 3, 4].map(() => syncDealInvoiceTask(client, dealId)));
     const after = await dealTasks(dealId);
-    assert.equal(after.length, 8, 'five finance Tasks and three publication Tasks');
+    assert.equal(after.length, 9, 'five finance Tasks, three publication Tasks and one SoW prerequisite');
+    assert.equal(after.filter((item) => item.id === sowTaskId(dealId)).length, 1);
     assert.deepStrictEqual(after.filter(isInvoiceTask).map((item) => item.id), [action.id]);
   });
 
@@ -207,7 +209,7 @@ describe('sponsor deal invoice action Task', () => {
     await classify(id, { invoiceRequirement: 'not-required' });
     await agree(id);
     assert.equal((await dealTasks(id, 'skipped')).length, 5);
-    assert.equal((await dealTasks(id, 'todo')).length, 0);
+    assert.deepEqual((await dealTasks(id, 'todo')).map(({ id: taskId }) => taskId), [sowTaskId(id)]);
   });
 
   it('links legacy invoice work at stage change without rewriting it', async () => {
@@ -233,7 +235,7 @@ describe('sponsor deal invoice action Task', () => {
     const vendor = await task(unrelated.body.id);
     assert.ok(!vendor.tags?.includes(INVOICE_TASK_TAG), 'a prerequisite Task about invoicing is not taken over');
     assert.strictEqual(vendor.description, 'Vendor setup: await marketing operations confirmation and invoice instructions');
-    assert.strictEqual((await dealTasks(dealId)).length, 6);
+    assert.strictEqual((await dealTasks(dealId)).filter(({ id }) => id !== sowTaskId(dealId)).length, 6);
 
     // The classified deal already has a send-invoice step that Finance can surface.
     await classify(dealId);
@@ -257,7 +259,9 @@ describe('sponsor deal invoice action Task', () => {
     assert.equal(raced.filter(({ duplicate }) => !duplicate).length, 1);
     const id = raced[0].item.id;
     assert.equal(new Set(raced.map(({ item }) => item.id)).size, 1);
-    assert.equal((await dealTasks(id)).length, 5);
+    const tasks = await dealTasks(id);
+    assert.equal(tasks.length, 6);
+    assert.equal(tasks.filter(({ id: taskId }) => taskId === sowTaskId(id)).length, 1);
   });
 
   it('enrolls a historical agreed deal once and leaves its existing invoice claim intact', async () => {

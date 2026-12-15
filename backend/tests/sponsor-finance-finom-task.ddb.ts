@@ -8,6 +8,7 @@ import { createTables, TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM, TABLE_USERS } from 
 import { invoiceIdentity, paymentIdentity } from '../src/sponsorFinance/core';
 import { getFinanceState, listFinanceHistory } from '../src/sponsorFinance/repository';
 import { FINOM_PAID_INSTRUCTION_DOC_ID, FINOM_PAID_TASK_SOURCE, FINOM_PAID_TASK_TAG } from '../src/sponsorFinance/finomPaidTask';
+import { sowTaskId } from '../src/sponsorCrm/dealSowGate';
 import type { LambdaEvent, LambdaResponse, Task } from '../src/types';
 
 // Run only through the real DynamoDB Local transaction gate: the Finom Task is
@@ -302,6 +303,7 @@ describe('sponsor Finom invoice-paid tasks', () => {
     const open = dealView.body.openTasks as { id: string; description: string }[];
     assert.ok(open.some((item) => item.description.includes('Confirm receipt of payment')));
     assert.ok(open.some((item) => item.description.includes('Book payment fees in Finom')));
-    assert.equal(open.length, 4);
+    assert.ok(open.some(({ id }) => id === unrelated.id));
+    assert.equal(open.filter(({ id }) => id !== sowTaskId(dealId)).length, 4);
   });
 });
