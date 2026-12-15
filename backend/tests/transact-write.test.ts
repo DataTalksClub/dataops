@@ -79,14 +79,29 @@ describe('transactWrite local emulation', () => {
     assert.equal(await read('c-second'), undefined);
   });
 
-  it('refuses item kinds it cannot emulate before writing anything', async () => {
+  it('checks a read-only prerequisite before writing any rows', async () => {
+    const guard = { ...key('d-guard'), version: 2, state: 'reviewed' };
+    await client.send(new PutCommand({ TableName: TABLE_SESSIONS, Item: guard }));
+    const items = (version: number): Parameters<typeof transactWrite>[1] => [
+      { Put: { TableName: TABLE_SESSIONS, Item: { ...key('d-put'), version: 1 } } },
+      { ConditionCheck: {
+        TableName: TABLE_SESSIONS, Key: key('d-guard'),
+        ConditionExpression: '#version = :expected AND attribute_exists(PK)',
+        ExpressionAttributeNames: { '#version': 'version' },
+        ExpressionAttributeValues: { ':expected': version },
+      } },
+    ];
     await assert.rejects(
-      transactWrite(client, [
-        { Put: { TableName: TABLE_SESSIONS, Item: { ...key('d-put'), version: 1 } } },
-        { ConditionCheck: { TableName: TABLE_SESSIONS, Key: key('d-put'), ConditionExpression: 'attribute_exists(PK)' } },
-      ]),
-      /supports only Put, Update and Delete/,
+      transactWrite(client, items(1)),
+      (error: Error & { CancellationReasons?: Array<{ Code: string }> }) => {
+        assert.equal(error.name, 'TransactionCanceledException');
+        assert.deepEqual(error.CancellationReasons?.map(({ Code }) => Code), ['None', 'ConditionalCheckFailed']);
+        return true;
+      },
     );
     assert.equal(await read('d-put'), undefined);
+    await transactWrite(client, items(2));
+    assert.equal((await read('d-put'))?.version, 1);
+    assert.deepEqual(await read('d-guard'), guard);
   });
 });
