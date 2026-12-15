@@ -74,7 +74,21 @@ export type EmailBasis = 'governed' | 'custom';
 export type EmailKind = 'outreach' | 'transactional';
 
 export interface EmailRecipient { email: string; name?: string }
-export interface EmailAttachmentRevision { name: string; revision: string }
+/**
+ * One private stored file (a Task file or a library document) sent as an
+ * attachment. The bytes never enter the item: the approval binds this
+ * reference, and the send reads the file and checks it against `sha256`.
+ */
+export interface EmailAttachment {
+  fileId: string;
+  /** The attachment filename the recipient sees. */
+  name: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+}
+/** What a request names: the stored file, and optionally the name it is sent under. */
+export interface EmailAttachmentRequest { fileId: string; name?: string }
 
 /** Everything an approval binds. Changing any field is a new revision. */
 export interface EmailContent {
@@ -87,7 +101,7 @@ export interface EmailContent {
   text: string;
   html: string;
   threadId?: string;
-  attachments: EmailAttachmentRevision[];
+  attachments: EmailAttachment[];
 }
 
 /** The governed template an item was server-rendered from, at one exact version. */
@@ -244,6 +258,11 @@ export const EMAIL_CONTENT_LIMITS = {
   links: 20,
   attachments: 10,
 } as const;
+/** All attachments of one email together. Each is at most the 4 MiB upload limit; Gmail takes a 25 MB message. */
+export const MAX_ATTACHMENTS_BYTES = 20 * 1024 * 1024;
+const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+/** A filename that is sent as is: no path, no control characters. */
+const ATTACHMENT_NAME_PATTERN = /^[^\x00-\x1f\x7f/\\]+$/;
 
 /** A normal form address, or null when it is not one. */
 export function normalizeAddress(value: unknown): string | null {
@@ -374,7 +393,7 @@ export interface ValidatedEnvelope {
   bcc: string[];
   replyTo?: string;
   threadId?: string;
-  attachments: EmailAttachmentRevision[];
+  attachments: EmailAttachment[];
   subject: string;
   text: string;
   /** The exact HTML, or null to derive it from the text. */
@@ -452,16 +471,22 @@ export function validateEmailContent(input: EmailContentInput, options: { sender
     if (typeof input.threadId !== 'string' || !OPAQUE_ID_PATTERN.test(input.threadId)) return 'threadId must be an opaque id';
     threadId = input.threadId;
   }
-  let attachments: EmailAttachmentRevision[] = [];
+  let attachments: EmailAttachment[] = [];
   if (input.attachments !== undefined && input.attachments !== null) {
-    if (!Array.isArray(input.attachments) || input.attachments.length > EMAIL_CONTENT_LIMITS.attachments) return 'attachments must be a short list of {name, revision}';
+    if (!Array.isArray(input.attachments) || input.attachments.length > EMAIL_CONTENT_LIMITS.attachments) {
+      return `attachments must list ${EMAIL_CONTENT_LIMITS.attachments} or fewer files`;
+    }
     attachments = [];
-    for (const entry of input.attachments as { name?: unknown; revision?: unknown }[]) {
-      if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 200
-        || typeof entry.revision !== 'string' || !OPAQUE_ID_PATTERN.test(entry.revision)) {
-        return 'every attachment needs a name and an opaque revision';
-      }
-      attachments.push({ name: entry.name.trim(), revision: entry.revision });
+    let totalBytes = 0;
+    for (const entry of input.attachments as Record<string, unknown>[]) {
+      const problem = attachmentProblem(entry);
+      if (problem) return problem;
+      totalBytes += entry.sizeBytes as number;
+      if (totalBytes > MAX_ATTACHMENTS_BYTES) return `attachments carry at most ${MAX_ATTACHMENTS_BYTES} bytes together`;
+      attachments.push({
+        fileId: entry.fileId as string, name: entry.name as string, contentType: entry.contentType as string,
+        sizeBytes: entry.sizeBytes as number, sha256: entry.sha256 as string,
+      });
     }
   }
   const replyTo = input.replyTo ? normalizeAddress(input.replyTo) : null;
@@ -477,6 +502,22 @@ export function validateEmailContent(input: EmailContentInput, options: { sender
     text,
     html,
   };
+}
+
+/** Why `entry` is not a resolved attachment reference; null when it is one. */
+export function attachmentProblem(entry: unknown): string | null {
+  if (!entry || typeof entry !== 'object') return 'every attachment needs a stored file';
+  const { fileId, name, contentType, sizeBytes, sha256 } = entry as Record<string, unknown>;
+  if (typeof fileId !== 'string' || !OPAQUE_ID_PATTERN.test(fileId)) return 'every attachment needs the id of a stored file';
+  if (typeof name !== 'string' || !name.trim() || name.length > 200 || !ATTACHMENT_NAME_PATTERN.test(name)) {
+    return 'every attachment needs a filename without path separators';
+  }
+  if (typeof contentType !== 'string' || !/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i.test(contentType)) {
+    return `attachment "${name}" needs a content type`;
+  }
+  if (!Number.isSafeInteger(sizeBytes) || (sizeBytes as number) < 0) return `attachment "${name}" needs its byte count`;
+  if (typeof sha256 !== 'string' || !SHA256_PATTERN.test(sha256)) return `attachment "${name}" needs the SHA-256 of its content`;
+  return null;
 }
 
 export function validateTags(value: unknown): string[] | string {

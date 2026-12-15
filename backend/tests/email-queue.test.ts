@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
 import { getClient } from '../src/db/client';
+import { getFile } from '../src/db/files';
 import { listTasksByStatus } from '../src/db/tasks';
 import { createUserWithId } from '../src/db/users';
 import { setDefaultAssignee } from '../src/db/workspaceSettings';
 import { handler } from '../src/handler';
 import { drainEmailQueue } from '../src/emailQueue/drain';
 import { OUTBOX_BACKLOG_TASK_ID } from '../src/emailQueue/backlogTask';
+import { emailQueueItemId } from '../src/emailQueue/repository';
 import { addDays } from '../src/relativeDates';
 import {
   berlinDay,
@@ -68,6 +72,12 @@ function gmailStub() {
       if (state.mode === 'drop-accepted') throw new Error('socket hang up');
       if (state.mode === 'no-id') return new Response('{}', { status: 200 });
       return new Response(JSON.stringify({ id: `gmail-${state.sent.length}`, threadId: `thread-${state.sent.length}` }), { status: 200 });
+    }
+    // The thread a reply continues: one inbound message, as Gmail's metadata format shows it.
+    if (target.includes('/threads/')) {
+      return new Response(JSON.stringify({ id: '18c0attachment0001', messages: [{ id: 'inbound-1', payload: { headers: [
+        { name: 'Message-ID', value: '<inbound-1@example.invalid>' }, { name: 'Subject', value: 'Invoice and W-8BEN' },
+      ] } }] }), { status: 200 });
     }
     if (target.includes('/messages?')) {
       if (state.lookup === 'unknown') return new Response('{}', { status: 500 });
@@ -666,6 +676,201 @@ describe('email outbox', () => {
     assert.equal(dry.dryRun, true);
     assert.equal(dry.claimed, 0);
     assert.equal(gmail.sends, sends);
+  });
+
+  describe('private attachments', () => {
+    const uploadDir = path.join(__dirname, '..', `test-uploads-email-queue-${process.pid}`);
+    before(() => { process.env.UPLOAD_DIR = uploadDir; });
+    after(() => {
+      fs.rmSync(uploadDir, { recursive: true, force: true });
+      delete process.env.UPLOAD_DIR;
+    });
+
+    /** A dummy file, stored privately as a Task file or as a library document. Never a real document. */
+    async function dummyDocument(filename: string, label: string, area: 'task' | 'library') {
+      const content = Buffer.from(`%PDF-1.4\n% outbox attachment fixture: ${label}\n%%EOF\n`);
+      const owner = area === 'library' ? 'library' : (await call('POST', '/api/tasks', { description: `Attachment fixture ${label}`, date: berlinDay() })).id;
+      const boundary = `----OutboxAttachment${randomUUID()}`;
+      const body = [
+        `--${boundary}`, 'Content-Disposition: form-data; name="taskId"', '', String(owner),
+        `--${boundary}`, `Content-Disposition: form-data; name="file"; filename="${filename}"`, 'Content-Type: application/pdf', '',
+        content.toString('binary'), `--${boundary}--`, '',
+      ].join('\r\n');
+      const response = await handler({
+        httpMethod: 'POST', path: '/api/files', queryStringParameters: {},
+        headers: { 'x-user-id': ORIN, 'content-type': `multipart/form-data; boundary=${boundary}` }, body, isBase64Encoded: false,
+      } as unknown as Parameters<typeof handler>[0], {});
+      assert.equal(response.statusCode, 201, response.body);
+      const { file } = JSON.parse(response.body) as { file: { id: string } };
+      return { fileId: file.id, content, sha256: createHash('sha256').update(content).digest('hex') };
+    }
+
+    /** A reply with both body formats on a Gmail thread: the shape of "answer Sumalatha with the invoice and the form". */
+    const replyBody = (key: string, attachments: unknown[]) => ({
+      idempotencyKey: key, kind: 'transactional', basis: 'custom',
+      content: {
+        recipients: [{ email: 'outbox-attachment@example.invalid', name: 'Lee Lead' }],
+        subject: 'Re: Invoice and W-8BEN',
+        text: 'Hello Lee,\n\nThe invoice and the signed form are attached.\nPayment is due in 30 days.\n\nBest',
+        html: '<p>Hello Lee,</p><p>The invoice and the signed form are attached.<br>Payment is due in 30 days.</p><p>Best</p>',
+        threadId: '18c0attachment0001',
+        attachments,
+      },
+    });
+    const reference = (dummy: { fileId: string; content: Buffer; sha256: string }, name = '') => ({
+      fileId: dummy.fileId, name: name || undefined, contentType: 'application/pdf', sizeBytes: dummy.content.length, sha256: dummy.sha256,
+    });
+
+    it('prepares a pending-approval reply with two private attachment references and sends nothing', async () => {
+      const invoice = await dummyDocument('INVOICE-DUMMY.pdf', 'invoice', 'library');
+      const form = await dummyDocument('W-8BEN-DUMMY.pdf', 'w-8ben', 'task');
+      const request = replyBody('attach-1', [{ fileId: invoice.fileId }, { fileId: form.fileId, name: 'W-8BEN-SIGNED-DUMMY.pdf' }]);
+      const expected = [reference(invoice, 'INVOICE-DUMMY.pdf'), reference(form, 'W-8BEN-SIGNED-DUMMY.pdf')];
+
+      const created = await call('POST', '/api/email-queue/items', request);
+      assert.equal(created.status, 201, JSON.stringify(created));
+      const item = created.item;
+      assert.equal(item.status, 'pending-approval');
+      assert.equal(item.approval, null);
+      assert.equal(item.basis, 'custom');
+      assert.deepEqual(item.attachments, expected, 'the item holds the resolved references: name, type, size and the hash the send checks');
+      assert.equal(item.text, request.content.text);
+      assert.equal(item.html, request.content.html);
+      assert.equal(item.threadId, '18c0attachment0001');
+
+      // Readback: the item, the queue and the owner's review show the same two files, and nothing has left.
+      const shown = await call('GET', `/api/email-queue/items/${item.id}`);
+      assert.deepEqual(shown.item.attachments, expected);
+      assert.equal(shown.item.receipt, null);
+      assert.equal(shown.item.attempts, 0);
+      assert.equal(shown.item.history.length, 1);
+      const review = await call('GET', `/api/email-queue/items/${item.id}/review`, {}, ALEXEY);
+      assert.equal(review.status, 200, JSON.stringify(review));
+      assert.deepEqual(review.content.attachments, expected);
+      assert.equal(review.content.threadId, '18c0attachment0001');
+      assert.equal(review.content.html, request.content.html);
+      const listed = await call('GET', '/api/email-queue?status=review&q=outbox-attachment');
+      assert.deepEqual(listed.items.map((entry: any) => entry.attachments), [expected]);
+
+      const sends = gmail.sends;
+      const run = await drainEmailQueue(client, { now: dueNow() });
+      assert.equal(run.sent, 0, JSON.stringify(run));
+      assert.equal(run.claimed, 0);
+      assert.deepEqual(run.wouldSend, []);
+      assert.equal(gmail.sends, sends, 'nothing was handed to Gmail');
+      assert.equal((await call('GET', `/api/email-queue/items/${item.id}`)).item.status, 'pending-approval');
+      assert.equal((await call('GET', `/api/email-queue/items/${item.id}/receipt`)).status, 404, 'no receipt: nothing was sent');
+
+      // The same request again is the same item; the same key with other attachments is a conflict.
+      const again = await call('POST', '/api/email-queue/items', request);
+      assert.equal(again.duplicate, true);
+      assert.deepEqual(again.item.attachments, expected);
+      const other = await call('POST', '/api/email-queue/items', replyBody('attach-1', [{ fileId: invoice.fileId }]));
+      assert.equal(other.status, 409);
+      assert.equal(other.error.code, 'duplicate_idempotency_key');
+    });
+
+    it('lets only the owner release it, and the sender then carries exactly the reviewed files', async () => {
+      const invoice = await dummyDocument('INVOICE-DUMMY-2.pdf', 'invoice 2', 'library');
+      const form = await dummyDocument('W-8BEN-DUMMY-2.pdf', 'w-8ben 2', 'task');
+      const created = await call('POST', '/api/email-queue/items', replyBody('attach-send', [{ fileId: invoice.fileId }, { fileId: form.fileId }]));
+      const id = created.item.id;
+      assert.equal(created.item.status, 'pending-approval');
+
+      // The approval rules of every custom email, unchanged by the attachments.
+      assert.equal((await call('POST', `/api/email-queue/items/${id}/approve`, { revision: 1, reviewToken: 'none' }, ALEXEY)).error.code, 'review_required');
+      for (const actorId of [ORIN, OTHER_ADMIN]) {
+        const review = await call('GET', `/api/email-queue/items/${id}/review`, {}, actorId);
+        const refused = await call('POST', `/api/email-queue/items/${id}/approve`, { revision: 1, reviewToken: review.reviewToken }, actorId);
+        assert.equal(refused.status, 403, JSON.stringify(refused));
+        assert.equal(refused.error.code, 'approver_forbidden');
+      }
+      assert.equal((await approveAsAlexey(id, 1)).item.status, 'scheduled');
+
+      // Through the stubbed broker, thread and Gmail API above: nothing leaves the process.
+      const acceptedBefore = gmail.sent.length;
+      const run = await drainEmailQueue(client, { now: dueNow() });
+      assert.equal(run.sent, 1, JSON.stringify(run));
+      const mime = gmail.sent[gmail.sent.length - 1];
+      assert.match(mime, /^Content-Type: multipart\/mixed; boundary="dataops-mixed-/m);
+      assert.match(mime, /^In-Reply-To: <inbound-1@example\.invalid>\r$/m, 'it answers the message the thread ended with');
+      assert.match(mime, /^References: <inbound-1@example\.invalid>\r$/m);
+      assert.match(mime, /^Subject: Re: Invoice and W-8BEN\r$/m);
+      assert.match(mime, /text\/plain; charset="UTF-8"[\s\S]*text\/html; charset="UTF-8"/, 'both body formats are in the message');
+      for (const [name, dummy] of [['INVOICE-DUMMY-2.pdf', invoice], ['W-8BEN-DUMMY-2.pdf', form]] as const) {
+        assert.match(mime, new RegExp(`^Content-Disposition: attachment; filename="${name.replaceAll('.', '\\.')}"\r$`, 'm'));
+        assert.ok(mime.includes(dummy.content.toString('base64')), `${name} rides along exactly as reviewed`);
+      }
+      const receipt = await call('GET', `/api/email-queue/items/${id}/receipt`);
+      assert.equal(receipt.receipt.provider, 'gmail');
+      assert.equal(receipt.receipt.threadId, `thread-${acceptedBefore + 1}`, 'the stub names each accepted message by its number');
+      const stored = await call('GET', `/api/email-queue/items/${id}`);
+      assert.deepEqual(stored.item.attachments, created.item.attachments, 'the sent item keeps the references it was approved with');
+    });
+
+    it('does not let a template approve attachments: a governed email that carries them waits for the owner', async () => {
+      const invoice = await dummyDocument('INVOICE-DUMMY-3.pdf', 'invoice 3', 'library');
+      const created = await call('POST', '/api/email-queue/items', governedBody('governed-attach', {
+        content: { recipients: [{ email: 'governed-attach@example.invalid', name: 'Sam Sponsor' }], attachments: [{ fileId: invoice.fileId }] },
+      }));
+      assert.equal(created.status, 201, JSON.stringify(created));
+      assert.equal(created.item.basis, 'governed');
+      assert.equal(created.item.template.id, TEMPLATE_ID);
+      assert.equal(created.item.status, 'pending-approval');
+      assert.equal(created.item.approval, null);
+      assert.deepEqual(created.item.attachments, [reference(invoice, 'INVOICE-DUMMY-3.pdf')]);
+    });
+
+    it('refuses an attachment that is not a stored file, and one that changed after the review', async () => {
+      const unknown = await call('POST', '/api/email-queue/items', replyBody('attach-missing', [{ fileId: randomUUID() }]));
+      assert.equal(unknown.status, 422, JSON.stringify(unknown));
+      assert.equal(unknown.error.code, 'attachment_not_found');
+      assert.equal((await call('GET', `/api/email-queue/items/${emailQueueItemId('attach-missing')}`)).status, 404, 'nothing was stored for the refused request');
+
+      // The reviewed bytes must still be there when the email leaves: a changed file blocks the send.
+      const invoice = await dummyDocument('INVOICE-DUMMY-4.pdf', 'invoice 4', 'task');
+      const created = await call('POST', '/api/email-queue/items', replyBody('attach-changed', [{ fileId: invoice.fileId }]));
+      assert.equal((await approveAsAlexey(created.item.id, 1)).item.status, 'scheduled');
+      const record = await getFile(client, invoice.fileId);
+      fs.writeFileSync(path.join(uploadDir, record!.storagePath), 'replaced after the review');
+      const sends = gmail.sends;
+      const run = await drainEmailQueue(client, { now: dueNow() });
+      assert.equal(run.sent, 0, JSON.stringify(run));
+      assert.equal(run.blocked, 1);
+      assert.equal(gmail.sends, sends);
+      const blocked = await call('GET', `/api/email-queue/items/${created.item.id}`);
+      assert.equal(blocked.item.status, 'blocked');
+      assert.equal(blocked.item.failure.reason, 'attachment_changed');
+      assert.equal(blocked.item.receipt, null);
+    });
+
+    it('resolves attachments on edit and on import, each time for a new review', async () => {
+      const invoice = await dummyDocument('INVOICE-DUMMY-5.pdf', 'invoice 5', 'library');
+      const form = await dummyDocument('W-8BEN-DUMMY-5.pdf', 'w-8ben 5', 'library');
+      const created = await call('POST', '/api/email-queue/items', customBody('attach-edit'));
+      const id = created.item.id;
+      const edited = await call('PUT', `/api/email-queue/items/${id}`, { revision: 1, patch: { attachments: [{ fileId: invoice.fileId }, { fileId: form.fileId }] } });
+      assert.equal(edited.status, 200, JSON.stringify(edited));
+      assert.equal(edited.item.revision, 2);
+      assert.equal(edited.item.status, 'pending-approval');
+      assert.deepEqual(edited.item.attachments, [reference(invoice, 'INVOICE-DUMMY-5.pdf'), reference(form, 'W-8BEN-DUMMY-5.pdf')]);
+      const review = await call('GET', `/api/email-queue/items/${id}/review`, {}, ALEXEY);
+      assert.deepEqual(review.content.attachments, edited.item.attachments);
+      const missing = await call('PUT', `/api/email-queue/items/${id}`, { revision: 2, patch: { attachments: [{ fileId: randomUUID() }] } });
+      assert.equal(missing.status, 422);
+      assert.equal(missing.error.code, 'attachment_not_found');
+      const cleared = await call('PUT', `/api/email-queue/items/${id}`, { revision: 2, patch: { attachments: null } });
+      assert.equal(cleared.status, 200, JSON.stringify(cleared.error));
+      assert.deepEqual(cleared.item.attachments, []);
+
+      const imported = await call('POST', '/api/email-queue/import', { drafts: [{
+        idempotencyKey: 'import-attach', subject: 'Invoice', text: 'Attached', recipients: [{ email: 'outbox-attachment@example.invalid' }],
+        attachments: [{ fileId: invoice.fileId, name: 'INVOICE.pdf' }],
+      }] });
+      assert.equal(imported.status, 201, JSON.stringify(imported));
+      assert.equal(imported.items[0].status, 'pending-approval');
+      assert.deepEqual(imported.items[0].attachments.map((entry: any) => [entry.name, entry.fileId]), [['INVOICE.pdf', invoice.fileId]]);
+    });
   });
 });
 

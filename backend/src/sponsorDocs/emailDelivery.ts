@@ -405,6 +405,8 @@ export async function deliverRenderedEmail(
     messageId?: string;
     /** The exact To list, validated here and never resolved through the CRM. */
     recipients?: string[];
+    /** Files attached after the body (multipart/mixed). */
+    attachments?: MimeAttachment[];
   },
 ): Promise<SponsorDocEmailDelivery> {
   const resolvedRecipient = await resolveSponsorDocRecipient(client, {
@@ -738,6 +740,7 @@ export async function deliverRenderedEmail(
       bcc,
       ...(options.messageId ? { messageId: options.messageId } : {}),
       inReplyTo,
+      ...(options.attachments?.length ? { attachments: options.attachments } : {}),
     });
 
     let sendRes: Response;

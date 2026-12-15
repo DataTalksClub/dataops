@@ -14,6 +14,7 @@ import { queryTargetMessages } from '../crmWorkspace/reads';
 import { getTaskConsistent } from '../db/tasks';
 import { resolveInteractiveActor, type VerifiedActor } from '../identity/actor';
 import { isBlockedRecipient, OPERATIONS_SENDER, OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
+import { resolveAttachments } from '../emailQueue/attachments';
 import { OUTBOX_BACKLOG_TASK_ID, syncOutboxBacklogTask } from '../emailQueue/backlogTask';
 import { drainEmailQueue, outboxPlan, preSendProblem } from '../emailQueue/drain';
 import {
@@ -83,6 +84,15 @@ const governedFailure = (error: GovernedTemplateError): LambdaResponse => {
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const validateAgainstSender = (input: Record<string, unknown>): ValidatedEnvelope | string =>
   validateEmailContent(input, { senderIdentity: OUTBOX_SENDER_IDENTITY, blocked: isBlockedRecipient });
+/** A request's content with its attachments resolved to the stored files they name, or the refusal. */
+async function contentWithAttachments(
+  client: DynamoDBDocumentClient,
+  input: Record<string, unknown>,
+): Promise<{ ok: true; input: Record<string, unknown> } | { ok: false; response: LambdaResponse }> {
+  const attachments = await resolveAttachments(client, input.attachments);
+  if (!attachments.ok) return { ok: false, response: fail(422, attachments.code, attachments.message) };
+  return { ok: true, input: { ...input, attachments: attachments.value } };
+}
 
 async function actorFor(client: DynamoDBDocumentClient, event: LambdaEvent, purpose: 'work-read' | 'work-write') {
   const resolved = await resolveInteractiveActor(client, event, purpose);
@@ -282,7 +292,9 @@ function newItem(args: {
   common: CommonFields; createdBy: string; now: Date;
 }): EmailQueueItem {
   const nowIso = args.now.toISOString();
-  const approved = args.basis === 'governed' && args.governed;
+  // Only an active governed template with nothing but its own copy approves itself: attachments are never the template's, so an
+  // email that carries them waits for the owner like any custom email.
+  const approved = args.basis === 'governed' && args.governed && args.content.attachments.length === 0;
   const approval: EmailQueueItem['approval'] = approved
     ? { basis: 'governed', reviewedBy: GOVERNED_APPROVER, reviewedAt: nowIso, revision: 1 }
     : undefined;
@@ -352,11 +364,14 @@ async function createItem(client: DynamoDBDocumentClient, body: Record<string, u
   if (typeof common === 'string') return fail(400, 'invalid_request', common);
   const id = emailQueueItemId(common.idempotencyKey);
   const basis: EmailBasis = body.basis === 'governed' && source !== 'import' ? 'governed' : 'custom';
-  const input = contentInput(body);
+  const resolved = await contentWithAttachments(client, contentInput(body));
+  if (!resolved.ok) return resolved.response;
   // Governed copy comes from the template; the envelope alone is validated here.
-  const envelope = basis === 'governed' ? validateAgainstSender({ ...input, subject: 'governed', text: 'governed', html: undefined }) : validateAgainstSender(input);
+  const input = resolved.input;
+  const envelope = basis === 'governed'
+    ? validateAgainstSender({ ...input, subject: 'governed', text: 'governed', html: undefined })
+    : validateAgainstSender(input);
   if (typeof envelope === 'string') return fail(400, 'invalid_request', envelope);
-  if (envelope.attachments.length > 0) return fail(422, 'attachments_unsupported', 'The sender cannot carry attachments; remove them before queueing');
 
   let content: EmailContent;
   let template: EmailTemplateBinding | undefined;
@@ -368,7 +383,8 @@ async function createItem(client: DynamoDBDocumentClient, body: Record<string, u
     }
     const rendered = await renderGoverned(body.template, envelope);
     if ('statusCode' in rendered) return rendered;
-    ({ content, template, active: governed } = rendered);
+    ({ content, template } = rendered);
+    governed = rendered.active && envelope.attachments.length === 0;
   } else {
     if (typeof input.subject !== 'string' || !input.subject.trim() || typeof input.text !== 'string' || !input.text.trim()) {
       return fail(400, 'invalid_request', 'subject and text are required for a custom email');
@@ -580,13 +596,18 @@ async function editItem(client: DynamoDBDocumentClient, actor: VerifiedActor, it
   // A patch replaces whole fields; `null` clears an optional one.
   const current: Record<string, unknown> = { ...item.content };
   for (const key of touched) {
-    if (patch[key] === null && !['replyTo', 'threadId', 'html'].includes(key)) return fail(400, 'invalid_request', `${key} cannot be cleared`);
+    if (patch[key] === null && !['replyTo', 'threadId', 'html', 'attachments'].includes(key)) return fail(400, 'invalid_request', `${key} cannot be cleared`);
     if (patch[key] === null) delete current[key];
     else current[key] = patch[key];
   }
+  // Attachments in a patch name stored files; the ones kept from the current revision are already resolved.
+  if (patch.attachments !== undefined && patch.attachments !== null) {
+    const attachments = await resolveAttachments(client, patch.attachments);
+    if (!attachments.ok) return fail(422, attachments.code, attachments.message);
+    current.attachments = attachments.value;
+  }
   const checked = validateAgainstSender(current);
   if (typeof checked === 'string') return fail(400, 'invalid_request', checked);
-  if (checked.attachments.length > 0) return fail(422, 'attachments_unsupported', 'The sender cannot carry attachments; remove them before queueing');
   // Edited copy is no longer the template's exact rendering, so a person approves it;
   // the template binding stays, so the item can still be re-rendered from it.
   return newRevision(client, actor, item, {
@@ -614,13 +635,15 @@ async function rerenderItem(client: DynamoDBDocumentClient, actor: VerifiedActor
     ...(body.values !== undefined ? { values: body.values } : {}),
   }, envelope);
   if ('statusCode' in rendered) return rendered;
+  const governed = rendered.active && envelope.attachments.length === 0;
   return newRevision(client, actor, item, {
     content: rendered.content,
     basis: 'governed',
     template: rendered.template,
-    governed: rendered.active,
-    action: rendered.active ? 'rerendered' : 'rerendered-needs-review',
-    note: `template ${rendered.template.id} at ${rendered.template.revision}${rendered.active ? '' : ' is not active'}`,
+    governed,
+    action: governed ? 'rerendered' : 'rerendered-needs-review',
+    note: `template ${rendered.template.id} at ${rendered.template.revision}`
+      + (!rendered.active ? ' is not active' : envelope.attachments.length ? ' with attachments, which the owner reviews' : ''),
   });
 }
 
@@ -722,10 +745,11 @@ export async function handleEmailQueueRoutes(
       if (!isRecord(draft)) return fail(400, 'invalid_request', 'every draft must be an object');
       const common = commonFields(draft, 'import');
       if (typeof common === 'string') return fail(400, 'invalid_request', common);
-      const input = contentInput(draft);
+      const resolved = await contentWithAttachments(client, contentInput(draft));
+      if (!resolved.ok) return resolved.response;
+      const input = resolved.input;
       const envelope = validateAgainstSender(input);
       if (typeof envelope === 'string') return fail(400, 'invalid_request', envelope);
-      if (envelope.attachments.length > 0) return fail(422, 'attachments_unsupported', 'The sender cannot carry attachments; remove them before queueing');
       if (typeof input.subject !== 'string' || !input.subject.trim() || typeof input.text !== 'string' || !input.text.trim()) {
         return fail(400, 'invalid_request', 'every draft needs a subject and text');
       }

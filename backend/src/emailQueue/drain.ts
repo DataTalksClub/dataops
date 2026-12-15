@@ -32,6 +32,7 @@ import {
   UNKNOWN_GMAIL_RESULT_REASONS,
 } from '../sponsorDocs/emailDelivery';
 import type { LambdaEvent } from '../types';
+import { loadAttachments, missingAttachment } from './attachments';
 import { syncOutboxBacklogTask } from './backlogTask';
 import {
   ATTENTION_STATUSES,
@@ -98,9 +99,8 @@ function isDoNotContact(record: Record<string, unknown> | null | undefined): boo
  */
 export async function preSendProblem(client: DynamoDBDocumentClient, item: EmailQueueItem): Promise<SendProblem | null> {
   const { content } = item;
-  if (content.attachments.length > 0) {
-    return { code: 'attachments_unsupported', message: 'The sender cannot carry attachments; no email was sent.' };
-  }
+  const missing = await missingAttachment(client, item);
+  if (missing) return missing;
   if (content.from !== SPONSOR_DOC_EMAIL_FROM) {
     return { code: 'unsupported_sender_identity', message: `Email can only be sent from ${SPONSOR_DOC_EMAIL_FROM}; no email was sent.` };
   }
@@ -326,6 +326,16 @@ async function sendOne(
 ): Promise<void> {
   const { content } = item;
   const messageId = item.attempt!.messageId;
+  // The attachments are read and checked against the approved references before Gmail is asked for anything.
+  const attachments = await loadAttachments(client, item);
+  if (!attachments.ok) {
+    counts.blocked += 1;
+    await mark(client, item, 'sending', {
+      status: 'blocked',
+      failure: { at: now.toISOString(), reason: attachments.code, message: attachments.message, fatal: true },
+    }, 'blocked', attachments.message, 'system:email-outbox');
+    return;
+  }
   const delivery = await deliverRenderedEmail(client, {
     draft: { subject: content.subject, body: content.text, html: content.html },
     recipients: content.recipients.map((recipient) => recipient.email),
@@ -337,6 +347,7 @@ async function sendOne(
     exactSubject: true,
     exactCc: true,
     ...(content.replyTo ? { replyTo: content.replyTo } : {}),
+    ...(attachments.value.length ? { attachments: attachments.value } : {}),
     messageId,
     connectionId: DEFAULT_ORIN_GMAIL_CONNECTION_ID,
   });

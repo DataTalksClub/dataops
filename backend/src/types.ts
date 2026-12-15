@@ -404,9 +404,10 @@ export interface FileRecord {
   filename: string;
   category: 'image' | 'invoice' | 'document';
   tags?: string[];
-  /** Document library only: dossier (folder) and document type labels. */
+  /** Document library only: dossier (folder) and document type labels, and the bare SHA-256 of the bytes. */
   dossier?: string;
   docType?: string;
+  sha256?: string;
   storagePath: string;
   storageProvider?: 'local-dev' | 's3' | 'dropbox' | 'google-drive' | 'external-url' | 'unknown';
   storageUri?: string;
