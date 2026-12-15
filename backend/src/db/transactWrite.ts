@@ -6,6 +6,7 @@ import {
   UpdateCommand,
   type DynamoDBDocumentClient,
 } from '@aws-sdk/lib-dynamodb';
+import { isDeepStrictEqual } from 'node:util';
 
 import { usesLocalTransactionEmulation } from './client';
 import type { TransactionItem } from './plannedWrite';
@@ -59,7 +60,8 @@ function itemTarget(item: TransactionItem): { tableName: string; key: Dict } {
   }
   if (item.Update) return { tableName: item.Update.TableName!, key: item.Update.Key as Dict };
   if (item.Delete) return { tableName: item.Delete.TableName!, key: item.Delete.Key as Dict };
-  throw new Error('Local transaction emulation supports only Put, Update and Delete items');
+  if (item.ConditionCheck) return { tableName: item.ConditionCheck.TableName!, key: item.ConditionCheck.Key as Dict };
+  throw new Error('Local transaction emulation received an invalid item');
 }
 
 function cancellation(failedIndex: number, count: number): Error {
@@ -82,23 +84,43 @@ async function emulate(client: DynamoDBDocumentClient, items: TransactionItem[])
     snapshots.push({ tableName, key, before: current.Item as Dict | undefined });
   }
 
+  for (const [index, item] of items.entries()) {
+    const check = item.ConditionCheck;
+    if (!check) continue;
+    const current = snapshots[index].before;
+    const name = (token: string) => check.ExpressionAttributeNames?.[token] || token;
+    const holds = check.ConditionExpression!.split(/\s+AND\s+/).every((clause) => {
+      const existence = clause.match(/^attribute_(exists|not_exists)\(([#\w]+)\)$/);
+      if (existence) return (current?.[name(existence[2])] !== undefined) === (existence[1] === 'exists');
+      const comparison = clause.match(/^([#\w]+)\s*=\s*(:\w+)$/);
+      if (comparison) return current !== undefined && isDeepStrictEqual(
+        current[name(comparison[1])], check.ExpressionAttributeValues?.[comparison[2]],
+      );
+      throw new Error(`Unsupported local transaction ConditionCheck: ${clause}`);
+    });
+    if (!holds) throw cancellation(index, items.length);
+  }
+
   // Test-only fault injection: fail after this many items have been applied.
   const failAfter = Number(process.env.LOCAL_TRANSACTION_TEST_FAIL_AFTER || 0);
-  let applied = 0;
+  const applied: typeof snapshots = [];
+  let index = 0;
   try {
-    for (const item of items) {
+    for (const [position, item] of items.entries()) {
+      index = position;
+      if (item.ConditionCheck) continue;
       if (item.Put) await client.send(new PutCommand(item.Put));
       else if (item.Update) await client.send(new UpdateCommand(item.Update));
       else await client.send(new DeleteCommand(item.Delete!));
-      applied += 1;
-      if (failAfter === applied) throw new Error('Injected local transaction failure');
+      applied.push(snapshots[position]);
+      if (failAfter === applied.length) throw new Error('Injected local transaction failure');
     }
   } catch (error) {
-    for (const { tableName, key, before } of snapshots.slice(0, applied).reverse()) {
+    for (const { tableName, key, before } of applied.reverse()) {
       if (before) await client.send(new PutCommand({ TableName: tableName, Item: before }));
       else await client.send(new DeleteCommand({ TableName: tableName, Key: key }));
     }
-    if ((error as Error).name === 'ConditionalCheckFailedException') throw cancellation(applied, items.length);
+    if ((error as Error).name === 'ConditionalCheckFailedException') throw cancellation(index, items.length);
     throw error;
   }
 }

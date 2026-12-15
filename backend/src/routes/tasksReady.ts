@@ -1,3 +1,4 @@
+import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
 import { GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient, QueryCommandOutput } from '@aws-sdk/lib-dynamodb';
 
@@ -456,7 +457,7 @@ function worstCasePrereqReadsForCandidate(
   const taskIds: string[] = [];
   const dealKeys: string[] = [];
   let extraReads = 0;
-  const isDeal = task.subject?.type === 'sponsor-deal' ? task.subject.id : null;
+  const isDeal = sponsorDealOf(task);
   for (const id of new Set(task.dependsOn || [])) {
     if (!state.prereqCache.has(id) && !plannedTaskIds.has(id)) {
       taskIds.push(id);
@@ -493,12 +494,13 @@ async function attachPrerequisitesBounded(
 
   const wantedDealPayments: Array<{ key: string; dealId: string; sourceId: string }> = [];
   for (const { task } of batch) {
-    if (task.subject?.type !== 'sponsor-deal' || !task.dependsOn?.length) continue;
+    const dealId = sponsorDealOf(task);
+    if (!dealId || !task.dependsOn?.length) continue;
     for (const id of task.dependsOn) {
       if (state.prereqCache.get(id)) continue;
-      const key = `${task.subject.id}#${id}`;
+      const key = `${dealId}#${id}`;
       if (!state.dealPaymentCache.has(key) && !wantedDealPayments.some((entry) => entry.key === key)) {
-        wantedDealPayments.push({ key, dealId: task.subject.id, sourceId: id });
+        wantedDealPayments.push({ key, dealId, sourceId: id });
       }
     }
   }
@@ -513,7 +515,7 @@ async function attachPrerequisitesBounded(
 
   return batch.map(({ task, day }) => {
     if (!task.dependsOn?.length) return { resolved: task as ReadyTask, day };
-    const dealId = task.subject?.type === 'sponsor-deal' ? task.subject.id : null;
+    const dealId = sponsorDealOf(task);
     const prerequisites = task.dependsOn.map((id): TaskReference => {
       const found = state.prereqCache.get(id);
       if (found) return { id: found.id, description: found.description, status: found.status };
@@ -529,7 +531,8 @@ async function attachPrerequisitesBounded(
         ...task,
         prerequisites,
         blocked: (task.status === 'todo' || task.status === 'waiting')
-          && prerequisites.some((entry) => !isResolvedStatus(entry.status)),
+          && prerequisites.some((entry) => entry.id === task.adoptedPublicationGateTaskId
+            ? entry.status !== 'done' : !isResolvedStatus(entry.status)),
       },
     };
   });

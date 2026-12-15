@@ -5,6 +5,7 @@ import { getPlan } from '../plans/store';
 import { getTuitionAgreement } from './tuition';
 import { getCrmRecord } from './sponsorCrm';
 import { listTasksByStatus } from './tasks';
+import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
 
 /**
  * A Task's subject: the sponsor relationship, tuition agreement or plan, for
@@ -103,10 +104,11 @@ export async function listOpenDealTasks(client: DynamoDBDocumentClient): Promise
   ];
   const byDeal = new Map<string, Task[]>();
   for (const task of open) {
-    if (task.subject?.type !== 'sponsor-deal') continue;
-    const list = byDeal.get(task.subject.id) || [];
+    const dealId = sponsorDealOf(task);
+    if (!dealId) continue;
+    const list = byDeal.get(dealId) || [];
     list.push(task);
-    byDeal.set(task.subject.id, list);
+    byDeal.set(dealId, list);
   }
   for (const list of byDeal.values()) list.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.id.localeCompare(b.id));
   return byDeal;

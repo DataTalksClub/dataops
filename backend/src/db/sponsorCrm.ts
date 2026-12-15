@@ -5,6 +5,7 @@ import { berlinToday } from '../relativeDates';
 import { planDealFinanceFollowUps } from '../sponsorFinance/dealFollowUps';
 import type { TransactionItem } from './plannedWrite';
 import { transactWrite } from './transactWrite';
+import { planAdoptedTaskWrites } from '../sponsorCrm/adoptedTaskWrites';
 
 import { advanceForMaterialChange } from '../sponsorCrm/readiness';
 import { createHash, randomUUID } from 'crypto';
@@ -33,9 +34,12 @@ const replayConflict = () => Object.assign(new Error('Idempotency key already us
 export const deterministicCrmId = (kind: string, sourceKey: string) => createHash('sha256').update(`${kind}:${sourceKey}`).digest('hex');
 const stored = (kind: string, record: Record<string, unknown>) => ({ PK: key(kind, String(record.id)), SK: key(kind, String(record.id)), ...compact(record) });
 const historyPut = (bookingId: string, event: Record<string, unknown>) => { const createdAt=new Date().toISOString(),id=`${createdAt}#${randomUUID()}`;return { Put:{TableName:TABLE_SPONSOR_CRM,Item:compact({PK:key('history',bookingId),SK:id,...event,id,bookingId,createdAt}),ConditionExpression:'attribute_not_exists(PK) AND attribute_not_exists(SK)'} }; };
-export async function transact(client:DynamoDBDocumentClient,items:any[]){
+export async function transact(client:DynamoDBDocumentClient, requested: any[]) {
+  const items: any[] = await planAdoptedTaskWrites(client, requested);
   if (process.env.NODE_ENV !== 'test' || !usesLocalTransactionEmulation()) return client.send(new TransactWriteCommand({ TransactItems: items, ClientRequestToken: randomUUID() }));
-  if (!process.env.SPONSOR_CRM_TEST_FAIL_AFTER) return transactWrite(client, items, randomUUID());
+  if (!process.env.SPONSOR_CRM_TEST_FAIL_AFTER || items.some((item) => item.ConditionCheck)) {
+    return transactWrite(client, items, randomUUID());
+  }
   // Dynalite used by this repository lacks TransactWriteItems. Production always
   // uses the command above; tests preserve conditional-write semantics locally.
   const before=[] as Array<{table: string; key:any;item?:Record<string,unknown>}>;

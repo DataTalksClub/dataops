@@ -286,6 +286,10 @@ export interface GuestReminderState {
 }
 
 export interface Task {
+  /** CRM provenance of a historical Task moved to a sponsored-post Card. */
+  adoptedSponsorDealId?: string;
+  /** Hard prerequisite retained by the historical adoption of a publication Task. */
+  adoptedPublicationGateTaskId?: string;
   id: string;
   /** Monotonic optimistic-concurrency token. */
   version: number;
@@ -477,6 +481,8 @@ export interface CardLivestream {
 }
 
 export interface Card {
+  /** Receipt of the historical workflow adoption, with the original CRM delivery identities. */
+  sponsorPostAdoption?: { reviewToken: string; deliverableIds: string[]; gateTaskId?: string };
   /** Livestream opt-in; see CardLivestream. */
   livestream?: CardLivestream;
   titleReview?: import('./events/titleQuality').TitleReview;

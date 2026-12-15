@@ -65,6 +65,10 @@ export async function planDeliverableFollowUp(
   if (inactive && !existing) return result;
   const deal = options.deal || await getCrmRecord(client, 'deal', String(deliverable.dealId));
   if (!deal) throw Object.assign(new Error('Invalid deal reference'), { statusCode: 422 });
+  const adopted = existing?.adoptedSponsorDealId;
+  if (adopted && adopted !== deal.id) {
+    throw Object.assign(new Error('An adopted delivery must stay with its original deal'), { statusCode: 409 });
+  }
   const organization = deal.organizationId ? await getCrmRecord(client, 'organization', String(deal.organizationId)) : null;
   const label = String(deliverable.title || deliverable.contentType || deliverable.channel || 'sponsor deliverable');
   const sponsor = String(organization?.displayName || deal.title || 'Sponsor');
@@ -84,7 +88,7 @@ export async function planDeliverableFollowUp(
   const canUpdate = !existing || ['todo', 'waiting'].includes(existing.status)
     || (existing.skippedBy === ACTOR && !inactive);
   let dependsOn = existing?.dependsOn;
-  if (canUpdate && status !== 'done') {
+  if (canUpdate && status !== 'done' && !adopted) {
     // The Task routes refuse to close a Task behind an open prerequisite: the dependency is what
     // makes the gate hard.
     const gate = options.gate ? { gate: options.gate, items: [] as TransactionItem[] }
@@ -99,7 +103,7 @@ export async function planDeliverableFollowUp(
         ...(assigneeId && !assigneeId.startsWith('system:') ? { assigneeId } : {}),
       }),
       version: (existing?.version || 0) + 1,
-      description, date: taskDate, subject: { type: 'sponsor-deal', id: deal.id },
+      description, date: taskDate, ...(adopted ? {} : { subject: { type: 'sponsor-deal', id: deal.id } }),
       status, updatedAt: now,
     };
     for (const field of ['waitingFor', 'followUpAt', 'skippedAt', 'skippedBy', 'skipReason']) delete (task as Record<string, unknown>)[field];

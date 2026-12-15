@@ -199,14 +199,14 @@ export async function relatedDealTasks(client: DynamoDBDocumentClient, dealId: s
     TableName: TABLE_TASKS,
     ConsistentRead: true,
     ExclusiveStartKey: key,
-    FilterExpression: 'subject.#type = :dealType AND subject.id = :dealId'
+    FilterExpression: '((subject.#type = :dealType AND subject.id = :dealId) OR adoptedSponsorDealId = :dealId)'
       + (openOnly ? ' AND (#status = :todo OR #status = :waiting)' : ''),
     ExpressionAttributeValues: {
       ':dealType': 'sponsor-deal',
       ':dealId': dealId,
       ...(openOnly ? { ':todo': 'todo', ':waiting': 'waiting' } : {}),
     },
-    ProjectionExpression: 'id, #version, description, #date, #status, subject, assigneeId, followUpAt, #source, tags, dependsOn, instructionDocId',
+    ProjectionExpression: 'id, #version, description, #date, #status, subject, cardId, adoptedSponsorDealId, assigneeId, followUpAt, #source, tags, dependsOn, instructionDocId',
     ExpressionAttributeNames: { '#type': 'type', '#version': 'version', '#date': 'date', '#status': 'status', '#source': 'source' },
   }));
   return (items as unknown as Task[]).sort((a, b) => a.id.localeCompare(b.id));

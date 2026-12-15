@@ -75,6 +75,7 @@ export async function redateCardTemplateTasks(
   let updatedCount = 0;
 
   for (const task of tasks) {
+    if (task.adoptedSponsorDealId) continue;
     if (!OPEN_STATUSES.has(task.status)) continue;
     if (isEndAnchored(task)) continue;
     let to: string;

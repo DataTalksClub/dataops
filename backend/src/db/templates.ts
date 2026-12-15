@@ -364,6 +364,7 @@ async function emulateTemplateCardCreation(
         }
       }
       for (const [index, write] of companions.entries()) {
+        if (write.item.ConditionCheck) continue;
         const next = write.after(companionRows[index] || {});
         if (next) await client.send(new PutCommand({ TableName: write.tableName, Item: next }));
         else await client.send(new DeleteCommand({ TableName: write.tableName, Key: write.key }));

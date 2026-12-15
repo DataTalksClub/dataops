@@ -278,6 +278,9 @@ export function buildCardTemplateUpdatePlan(
   requestedGroups?: unknown,
   requestedCounts?: unknown,
 ): CardTemplateUpdatePlan {
+  if (card.sponsorPostAdoption) {
+    throw new CardTemplateUpdateInvalidStateError('This Card uses its adopted CRM Tasks and cannot regenerate Tasks from the Template');
+  }
   if (!card.templateId || card.templateId !== template.id) {
     throw new CardTemplateUpdateInvalidStateError('Card does not use this Template');
   }

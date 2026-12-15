@@ -1,18 +1,23 @@
 import { GetCommand, ScanCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { getCardConsistent } from '../db/cards';
+import { buildCard, cardKey, getCardConsistent } from '../db/cards';
+import { putAtVersion, putNew, type TransactionItem } from '../db/plannedWrite';
 import { readAllPages } from '../db/readAllPages';
 import { getCrmRecord, type CrmRecord } from '../db/sponsorCrm';
-import { TABLE_BOOKKEEPING, TABLE_CARDS, TABLE_SPONSOR_CRM, TABLE_TASKS } from '../db/tableNames';
+import { TABLE_AUDIT_EVENTS, TABLE_BOOKKEEPING, TABLE_CARDS, TABLE_SPONSOR_CRM, TABLE_TASKS, TABLE_TEMPLATES } from '../db/tableNames';
+import { applyCardAggregateDelta } from '../db/taskCardLifecycle';
+import { withTaskOpenQueueKeys } from '../db/taskOpenQueueIndex';
 import { batchGetTasksConsistent } from '../db/tasks';
 import { getTemplate, listTemplates } from '../db/templates';
+import { transactWrite } from '../db/transactWrite';
 import { todayIn } from '../relativeDates';
-import { digest } from '../sponsorFinance/core';
+import { digest, financeKey } from '../sponsorFinance/core';
 import { readDealFinanceWorkflow } from '../sponsorFinance/dealFollowUps';
-import { invoiceTaskId } from '../sponsorFinance/invoiceTask';
+import { invoiceTaskId, invoiceTaskClaimKey } from '../sponsorFinance/invoiceTask';
 import { getFinanceState } from '../sponsorFinance/repository';
-import { selectedTaskDefinitions } from '../templates/cardTemplateProjection';
+import { selectedTaskDefinitions, templateCardProjection, templateLinkage } from '../templates/cardTemplateProjection';
 import { countValuesError } from '../templates/repeatedTasks';
-import type { Task } from '../types';
+import type { Card, Task } from '../types';
+import { sponsorPostAdoptionCardId } from './adoptedDealTasks';
 import { deliverableTaskId, isSocialDeliverable } from './dealFollowUps';
 import { SOW_SOP_ID } from './dealSowGate';
 import { realDate } from './model';
@@ -29,6 +34,13 @@ const completeDate = (delivery: CrmRecord): string | undefined => {
 };
 const active = (record: CrmRecord) => record.active !== false && !record.archivedAt && !record.withdrawnAt;
 const fail = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
+
+function versionCheck(table: string, key: ReturnType<typeof rowKey>, version?: number): TransactionItem {
+  return { ConditionCheck: version === undefined
+    ? { TableName: table, Key: key, ConditionExpression: 'attribute_not_exists(PK)' }
+    : { TableName: table, Key: key, ConditionExpression: '#version = :version',
+      ExpressionAttributeNames: { '#version': 'version' }, ExpressionAttributeValues: { ':version': version } } };
+}
 
 async function dealDeliveries(client: DynamoDBDocumentClient, dealId: string) {
   const rows = await readAllPages(client, (ExclusiveStartKey) => new ScanCommand({
@@ -75,15 +87,39 @@ function graphCycle(tasks: Task[]): boolean {
   return tasks.some(({ id }) => visit(id));
 }
 
-export async function previewSponsorPostAdoption(client: DynamoDBDocumentClient, dealId: string) {
-  const cardId = `sponsor-post-adoption-${digest(dealId).slice(0, 32)}`;
-  if (await getCardConsistent(client, cardId)) throw fail(409, 'The adoption Card identity is occupied');
+function financeClaimCheck(dealId: string, workflow: Awaited<ReturnType<typeof readDealFinanceWorkflow>>): TransactionItem {
+  const key = rowKey(invoiceTaskClaimKey(dealId));
+  if (!workflow) return versionCheck(TABLE_SPONSOR_CRM, key);
+  return { ConditionCheck: {
+    TableName: TABLE_SPONSOR_CRM, Key: key,
+    ConditionExpression: 'taskId = :task AND '
+      + (workflow.followUpTaskIds ? 'followUpTaskIds = :steps' : 'attribute_not_exists(followUpTaskIds)'),
+    ExpressionAttributeValues: { ':task': workflow.taskId, ...(workflow.followUpTaskIds ? { ':steps': workflow.followUpTaskIds } : {}) },
+  } };
+}
+
+function adoptionReplay(card: Card, dealId: string, reviewToken?: string) {
+  if (!card.sponsorPostAdoption || card.dealId !== dealId) throw fail(409, 'The adoption Card identity is occupied');
+  if (reviewToken && reviewToken !== card.sponsorPostAdoption.reviewToken) throw fail(409, 'The deal was adopted from a different preview');
+  return { outcome: 'already-adopted', dealId, cardId: card.id, deliverableIds: card.sponsorPostAdoption.deliverableIds };
+}
+
+export async function adoptSponsorPost(
+  client: DynamoDBDocumentClient, dealId: string, actorId: string, reviewToken?: string,
+) {
+  const cardId = sponsorPostAdoptionCardId(dealId);
+  const existing = await getCardConsistent(client, cardId);
+  if (existing) return adoptionReplay(existing, dealId, reviewToken);
+
   const deal = await getCrmRecord(client, 'deal', dealId);
   if (!deal) throw fail(404, 'Deal not found');
   if (!active(deal) || deal.status !== 'agreed') throw fail(422, 'Only active agreed sponsor deals can be adopted');
   const templateSummary = (await listTemplates(client)).find((candidate) => candidate.type === SOCIAL_POST_TEMPLATE_TYPE);
   const template = templateSummary && await getTemplate(client, templateSummary.id);
   if (!template || template.type !== SOCIAL_POST_TEMPLATE_TYPE) throw fail(422, 'The sponsor-post Template is unavailable');
+  // Standard Card creation increments this counter, so a Card created
+  // concurrently after the deal's Card scan invalidates adoption.
+  const { cardCreateSeq } = template as typeof template & { cardCreateSeq?: number };
   const [organization, finance, workflow, deliveries, originalTasks, otherCards] = await Promise.all([
     deal.organizationId ? getCrmRecord(client, 'organization', String(deal.organizationId)) : null,
     getFinanceState(client, dealId),
@@ -92,8 +128,12 @@ export async function previewSponsorPostAdoption(client: DynamoDBDocumentClient,
     subjectTasks(client, dealId),
     otherSponsorPostCards(client, dealId, template.id),
   ]);
-  if (otherCards.length) throw fail(409, 'A sponsor-post Card is already linked to this deal');
-  if (!originalTasks.length) throw fail(422, 'The deal has no existing Tasks to adopt');
+  if (otherCards.length || !originalTasks.length || originalTasks.some((task) => task.cardId)) {
+    const winner = await getCardConsistent(client, cardId);
+    if (winner) return adoptionReplay(winner, dealId, reviewToken);
+    if (otherCards.length) throw fail(409, 'A sponsor-post Card is already linked to this deal');
+    if (!originalTasks.length) throw fail(422, 'The deal has no existing Tasks to adopt');
+  }
   if (!organization || !active(organization)) throw fail(422, 'The deal needs an active company');
   const liveDeliveries = deliveries.filter(active);
   if (!liveDeliveries.length || liveDeliveries.some((delivery) => !isSocialDeliverable(delivery))) {
@@ -197,7 +237,7 @@ export async function previewSponsorPostAdoption(client: DynamoDBDocumentClient,
     };
   });
   const externalIds = [...new Set(moved.flatMap(({ dependsOn }) => dependsOn || []).filter((id) => !byId.has(id)))].sort();
-  let confirmedReceipts = 0;
+  const receiptChecks: TransactionItem[] = [];
   await Promise.all(externalIds.map(async (id) => {
     const linkKey = rowKey(`SPONSOR_FINANCE_LINK#${dealId}#transaction#${id}`);
     const receiptKey = rowKey(`BOOKKEEPING#${id}`);
@@ -210,10 +250,13 @@ export async function previewSponsorPostAdoption(client: DynamoDBDocumentClient,
       blockers.push(`Prerequisite ${id} is outside this deal's Tasks and confirmed receipts`);
       return;
     }
-    confirmedReceipts += 1;
+    receiptChecks.push(versionCheck(TABLE_TASKS, rowKey(`TASK#${id}`)));
+    for (const [table, key] of [[TABLE_SPONSOR_CRM, linkKey], [TABLE_BOOKKEEPING, receiptKey]] as const) {
+      receiptChecks.push({ ConditionCheck: { TableName: table, Key: key, ConditionExpression: 'attribute_exists(PK)' } });
+    }
   }));
   if (graphCycle(moved)) blockers.push('The planned Task prerequisites contain a cycle');
-  if (6 + deliveries.length + confirmedReceipts * 3 + moved.length + Number(!moved.some(open)) > 100) {
+  if (6 + deliveries.length + receiptChecks.length + moved.length + Number(!moved.some(open)) > 100) {
     blockers.push('The workflow exceeds the atomic adoption limit');
   }
   const baseRef = (ref: string) => ref.split('#')[0];
@@ -223,7 +266,7 @@ export async function previewSponsorPostAdoption(client: DynamoDBDocumentClient,
     reason: 'Historical workflow: use the existing Tasks and CRM delivery records.',
   };
   const preview = {
-    outcome: 'preview', applyAvailable: false, dealId, cardId, dealVersion: deal.version, companyVersion: organization.version,
+    outcome: 'preview', dealId, cardId, dealVersion: deal.version, companyVersion: organization.version,
     template: { id: template.id, version: template.version, type: template.type },
     anchorDate: anchorDate || null, paymentTiming: timing, gate, gateTaskId: gateTask?.id || null,
     signedProofRecorded: Boolean(deal.sowDocument),
@@ -238,5 +281,62 @@ export async function previewSponsorPostAdoption(client: DynamoDBDocumentClient,
     excludedTemplateRefs: exclusion.refs, createdTaskCount: 0,
     blockers: blockers.sort(),
   };
-  return preview;
+  const token = digest({ preview, workflow, deliveries: deliveries.map(({ id, version }) => ({ id, version })) });
+  if (!reviewToken) return { ...preview, reviewToken: blockers.length ? null : token };
+  if (blockers.length || !anchorDate || reviewToken !== token) throw fail(409, 'The reviewed preview is stale or blocked. Run a fresh preview.');
+
+  const now = new Date().toISOString();
+  const openCount = moved.filter(open).length;
+  const activeCard = buildCard({
+    ...templateCardProjection(template), ...templateLinkage(template, [], counts, [...refs.values()]),
+    id: cardId, dealId, title: `${organization.displayName || deal.title || 'Sponsor'} — sponsored post`.slice(0, 200),
+    ...(actorId ? { ownerId: actorId } : {}),
+    anchorDate, stage: unpublished.length ? 'preparation' : 'after-event',
+    excludedTemplateTasks: exclusion,
+    cardLinks: [{ name: 'CRM deal and deliveries', url: `/sponsors/deals/${dealId}` }],
+    sponsorPostAdoption: { reviewToken, deliverableIds: liveDeliveries.map(({ id }) => id),
+      ...(gateTask && unpublished.length ? { gateTaskId: gateTask.id } : {}) },
+  }, { taskCount: moved.length, openTaskCount: openCount || 1 });
+  const { card, auditEvent } = openCount ? { card: activeCard, auditEvent: null }
+    : applyCardAggregateDelta(activeCard, { taskCount: 0, openTaskCount: -1 }, {
+      triggerTaskId: moved[0].id, triggerKind: 'sponsor-post-adopted', actorId,
+    }, now);
+  const items: TransactionItem[] = [
+    putNew(TABLE_CARDS, cardKey(cardId), card as unknown as Record<string, unknown>).item,
+    ...(auditEvent ? [putNew(TABLE_AUDIT_EVENTS, rowKey(`AUDIT_EVENT#${auditEvent.id}`),
+      auditEvent as unknown as Record<string, unknown>).item] : []),
+    { Update: {
+      TableName: TABLE_TEMPLATES, Key: rowKey(`TEMPLATE#${template.id}`),
+      UpdateExpression: 'ADD cardCreateSeq :one',
+      ConditionExpression: '#version = :version AND '
+        + (cardCreateSeq === undefined ? 'attribute_not_exists(cardCreateSeq)' : 'cardCreateSeq = :seq'),
+      ExpressionAttributeNames: { '#version': 'version' },
+      ExpressionAttributeValues: { ':one': 1, ':version': template.version,
+        ...(cardCreateSeq === undefined ? {} : { ':seq': cardCreateSeq }) },
+    } },
+    versionCheck(TABLE_SPONSOR_CRM, rowKey(`DEAL#${dealId}`), deal.version),
+    versionCheck(TABLE_SPONSOR_CRM, rowKey(`ORGANIZATION#${organization.id}`), organization.version),
+    versionCheck(TABLE_SPONSOR_CRM, rowKey(financeKey(dealId)), finance?.version),
+    financeClaimCheck(dealId, workflow),
+    ...deliveries.map(({ id, version }) => versionCheck(TABLE_SPONSOR_CRM, rowKey(`DELIVERABLE#${id}`), version)),
+    ...receiptChecks,
+    ...moved.map((task) => putAtVersion(TABLE_TASKS, rowKey(`TASK#${task.id}`),
+      withTaskOpenQueueKeys({ ...task, updatedAt: now, version: task.version + 1 }), task.version).item),
+  ];
+  if (items.length > 100) throw fail(409, 'The workflow exceeds the atomic adoption limit');
+  try {
+    await transactWrite(client, items);
+  } catch (error) {
+    if (['ConditionalCheckFailedException', 'TransactionCanceledException'].includes((error as Error).name)) {
+      const winner = await getCardConsistent(client, cardId);
+      if (winner) return adoptionReplay(winner, dealId, reviewToken);
+      throw fail(409, 'A reviewed record changed during adoption. Run a fresh preview.');
+    }
+    throw error;
+  }
+  return {
+    ...preview, outcome: 'adopted', reviewToken,
+    cardVersion: card.version,
+    tasks: preview.tasks.map((task) => ({ ...task, reviewedVersion: task.version, version: task.version + 1 })),
+  };
 }

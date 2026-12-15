@@ -5,6 +5,7 @@ import type { Task, TaskStatus } from '../types';
 import { getCardConsistent } from './cards';
 import { TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM } from './tableNames';
 import { getTaskConsistent, listTasksByCardConsistent } from './tasks';
+import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
 
 /**
  * Task dependencies: `Task.dependsOn` lists prerequisite Task ids on the same
@@ -213,6 +214,12 @@ async function planTaskDependencyChecks(
   const priorCardId = cardIdOf(before);
   const dealSubjectId = !cardId && after?.subject?.type === 'sponsor-deal' ? after.subject.id : null;
 
+  if (before?.adoptedSponsorDealId && (movingCard || deleting)) {
+    throw new TaskDependencyError('dependencies-locked', 'An adopted Task must stay on its sponsor-post Card', 409);
+  }
+  if (edgesChanged && before?.adoptedPublicationGateTaskId && !dependsOn.includes(before.adoptedPublicationGateTaskId)) {
+    throw new TaskDependencyError('dependencies-locked', 'The adopted publication prerequisite must stay in place', 409);
+  }
   if (after && dependsOn.length > 0) {
     if (!cardId && !dealSubjectId) {
       throw new TaskDependencyError(
@@ -254,7 +261,12 @@ async function planTaskDependencyChecks(
   const seed = new Map<string, Task | null>();
   if (after && cardId && dependsOn.length > 0 && (edgesChanged || enteringDone)) {
     const direct = await Promise.all(dependsOn.map((id) => getTaskConsistent(client, id)));
-    const missing = dependsOn.filter((_, index) => direct[index] === null);
+    const receipts = await Promise.all(dependsOn.map((id, index) => (
+      !direct[index] && after.adoptedSponsorDealId
+        ? resolveDealPaymentStepPrerequisite(client, after.adoptedSponsorDealId, id)
+        : null
+    )));
+    const missing = dependsOn.filter((_, index) => direct[index] === null && !receipts[index]);
     const present = direct.filter((task): task is Task => task !== null);
     dependsOn.forEach((id, index) => seed.set(id, direct[index]));
 
@@ -278,7 +290,7 @@ async function planTaskDependencyChecks(
       // A cycle exists exactly when the Task is reachable from its own
       // prerequisites. Every Task read is version-guarded, so a concurrent
       // edge edit anywhere in the closure cancels this write.
-      const walk = await walkPrerequisites(client, dependsOn, after.id, seed);
+      const walk = await walkPrerequisites(client, present.map(({ id }) => id), after.id, seed);
       if (walk.reachesTarget) {
         throw new TaskDependencyError(
           'cyclic-dependency',
@@ -298,7 +310,8 @@ async function planTaskDependencyChecks(
       // removed.
       const unmet = [
         ...missing.map((id): TaskReference => ({ id, description: id, status: 'missing' })),
-        ...present.filter((task) => !isResolvedStatus(task.status)).map(reference),
+        ...present.filter((task) => task.id === after.adoptedPublicationGateTaskId
+          ? task.status !== 'done' : !isResolvedStatus(task.status)).map(reference),
       ];
       if (unmet.length > 0) {
         throw new TaskDependencyError(
@@ -308,7 +321,10 @@ async function planTaskDependencyChecks(
           unmet,
         );
       }
-      for (const id of dependsOn) guards.push({ taskId: id, resolved: true });
+      for (const task of present) guards.push({
+        taskId: task.id, resolved: true,
+        ...(task.id === after.adoptedPublicationGateTaskId ? { version: task.version } : {}),
+      });
     }
   }
 
@@ -451,13 +467,14 @@ async function attachPrerequisites<T extends Task>(
   const dealPaymentRefs = new Map<string, TaskReference | null>();
   const wantedDealPayments: Array<{ key: string; dealId: string; sourceId: string }> = [];
   for (const task of tasks) {
-    if (task.subject?.type !== 'sponsor-deal' || !task.dependsOn?.length) continue;
+    const dealId = sponsorDealOf(task);
+    if (!dealId || !task.dependsOn?.length) continue;
     for (const id of task.dependsOn) {
       if (known.get(id)) continue;
-      const key = `${task.subject.id}#${id}`;
+      const key = `${dealId}#${id}`;
       if (!dealPaymentRefs.has(key)) {
         dealPaymentRefs.set(key, null);
-        wantedDealPayments.push({ key, dealId: task.subject.id, sourceId: id });
+        wantedDealPayments.push({ key, dealId, sourceId: id });
       }
     }
   }
@@ -472,7 +489,7 @@ async function attachPrerequisites<T extends Task>(
 
   return tasks.map((task) => {
     if (!task.dependsOn?.length) return task;
-    const dealId = task.subject?.type === 'sponsor-deal' ? task.subject.id : null;
+    const dealId = sponsorDealOf(task);
     const prerequisites = task.dependsOn.map((id): TaskReference => {
       const found = known.get(id);
       if (found) return reference(found);
@@ -486,7 +503,8 @@ async function attachPrerequisites<T extends Task>(
       ...task,
       prerequisites,
       blocked: (task.status === 'todo' || task.status === 'waiting')
-        && prerequisites.some((entry) => !isResolvedStatus(entry.status)),
+        && prerequisites.some((entry) => entry.id === task.adoptedPublicationGateTaskId
+          ? entry.status !== 'done' : !isResolvedStatus(entry.status)),
     };
   });
 }

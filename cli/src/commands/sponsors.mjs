@@ -34,8 +34,9 @@ Usage
   dataops sponsors list <kind> [--limit N] [--source TEXT] [--content-type TEXT] [--channel TEXT] [--deal-id ID]
                                                       kind: ${KINDS.join(", ")}; deliverables filter by Airtable Content source
   dataops sponsors show <kind> <id>
-  dataops sponsors adopt-post <full-deal-id>
+  dataops sponsors adopt-post <full-deal-id> [--apply --review-token HEX]
       Preview one historical sponsored-post workflow and its existing Tasks, evidence and gates.
+      An admin can apply the exact preview with its review token. Repeating that apply is a no-op.
   dataops sponsors create <kind> --data '{...}'        Fields as the web form sends them
   dataops sponsors create leads --data '{"source":"newsletter","url":"https://…","summary":"…","observedAt":"ISO"}'
       Record one outbound lead sighting. source: newsletter|social|influencer|paid;
@@ -286,9 +287,13 @@ export async function show(args, io) {
 }
 
 export async function adoptPost(args, io) {
-  const id = positional(args, 0, "dataops sponsors adopt-post <full-deal-id>");
-  if (args.apply !== undefined || args.reviewToken !== undefined) throw new UsageError("This command previews adoption.");
-  const result = await apiFor(args).post(`/api/sponsor-crm/deals/${enc(id)}/adopt-sponsor-post`, {});
+  const id = positional(args, 0, "dataops sponsors adopt-post <full-deal-id> [--apply --review-token HEX]");
+  const token = optionalString(args, "reviewToken");
+  if (args.apply === true ? !/^[a-f0-9]{64}$/.test(token || "") : token !== undefined) {
+    throw new UsageError("Use --apply together with the review token from the preview.");
+  }
+  const result = await apiFor(args).post(`/api/sponsor-crm/deals/${enc(id)}/adopt-sponsor-post`,
+    args.apply === true ? { reviewToken: token } : {});
   if (!args.json) io.print(JSON.stringify(result, null, 2));
   return result;
 }

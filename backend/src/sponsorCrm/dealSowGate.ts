@@ -23,6 +23,8 @@
  * enrolling those deals is the one-off backfill, not this hook.
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { getCardConsistent } from '../db/cards';
+import { sponsorPostAdoptionCardId } from './adoptedDealTasks';
 import { getCrmRecord, listCrmRecords, type CrmRecord } from '../db/sponsorCrm';
 import { putAtVersion, putNew, type TransactionItem } from '../db/plannedWrite';
 import { TABLE_TASKS } from '../db/tableNames';
@@ -161,6 +163,12 @@ export async function planDealSowGate(
   options: SowOptions & { enroll?: boolean; fresh?: boolean; deliverable?: Record<string, unknown>; financeSchedule?: DealFinanceSchedule },
 ): Promise<GatePlan> {
   const existing = await getTaskConsistent(client, sowTaskId(deal.id));
+  // Historical adoption pins the reviewed publication graph to its existing Tasks.
+  if (existing?.adoptedSponsorDealId) return none();
+  if (options.enroll && !options.fresh) {
+    const adopted = await getCardConsistent(client, sponsorPostAdoptionCardId(deal.id));
+    if (adopted?.sponsorPostAdoption) return none();
+  }
   if (!existing && !options.enroll) return none();
   const [organization, workflow, payment] = await Promise.all([
     deal.organizationId ? getCrmRecord(client, 'organization', String(deal.organizationId)) : null,

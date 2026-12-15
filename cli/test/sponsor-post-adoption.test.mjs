@@ -8,11 +8,13 @@ const deal = "fixture-deal";
 const route = `POST /api/sponsor-crm/deals/${deal}/adopt-sponsor-post`;
 const token = "b".repeat(64);
 
-test("sponsor-post adoption sends a read-only preview request", async () => {
-  const calls = fakePortal({ [route]: { outcome: "preview", applyAvailable: false } });
+test("sponsor-post adoption previews by default and sends only the reviewed token on apply", async () => {
+  const calls = fakePortal({ [route]: { outcome: "preview", reviewToken: token } });
   assert.equal(await run(["sponsors", "adopt-post", deal, "--json"], captureIo()), 0);
   assert.deepEqual(calls.at(-1).body, {});
   assert.equal(await run(["sponsors", "adopt-post", deal, "--apply", "--json"], captureIo()), 2);
   assert.equal(await run(["sponsors", "adopt-post", deal, "--review-token", token, "--json"], captureIo()), 2);
   assert.equal(calls.length, 1);
+  assert.equal(await run(["sponsors", "adopt-post", deal, "--apply", "--review-token", token, "--json"], captureIo()), 0);
+  assert.deepEqual(calls.at(-1).body, { reviewToken: token });
 });

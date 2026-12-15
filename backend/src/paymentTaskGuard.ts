@@ -14,15 +14,16 @@
  */
 import type { Task } from './types';
 import { addDays } from './relativeDates';
+import { sponsorDealOf } from './sponsorCrm/adoptedDealTasks';
 
 export const PAYMENT_FOLLOW_UP_DEFAULT_DAYS = 7;
 
 const PAYMENT_WORDS = /\b(payment|invoice|invoices|billing|overdue payment)\b/i;
 
 /** Finance-created follow-ups, plus sponsor-deal Tasks whose own text is about payment or billing. */
-export function isPaymentFollowUpTask(task: Pick<Task, 'source' | 'tags' | 'subject' | 'description'>): boolean {
+export function isPaymentFollowUpTask(task: Pick<Task, 'source' | 'tags' | 'subject' | 'description' | 'cardId' | 'adoptedSponsorDealId'>): boolean {
   if (task.source === 'sponsor-finance' || task.tags?.includes('payment-follow-up')) return true;
-  return task.subject?.type === 'sponsor-deal' && PAYMENT_WORDS.test(String(task.description || ''));
+  return Boolean(sponsorDealOf(task)) && PAYMENT_WORDS.test(String(task.description || ''));
 }
 
 export function defaultPaymentNextFollowUp(today: string): string {

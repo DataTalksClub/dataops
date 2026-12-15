@@ -62,7 +62,9 @@ import { recordRequestError } from '../requestErrorLog';
 import { resolveInteractiveActor } from '../identity/actor';
 import { isPaymentTiming, PAYMENT_TIMINGS } from '../sponsorCrm/socialPostCard';
 import { canSetCompanyTrust } from '../sponsorCrm/trusted';
-import { previewSponsorPostAdoption } from '../sponsorCrm/sponsorPostAdoption';
+import { adoptSponsorPost } from '../sponsorCrm/sponsorPostAdoption';
+import { crmTaskSubject, sponsorDealOf, sponsorPostAdoptionCardId } from '../sponsorCrm/adoptedDealTasks';
+import { getCard } from '../db/cards';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -255,6 +257,7 @@ const publicDealTask = (task: Task) => ({
   description: task.description,
   date: task.date,
   status: task.status,
+  ...(task.cardId ? { cardId: task.cardId } : {}),
   ...(task.assigneeId ? { assigneeId: task.assigneeId } : {}),
   ...(task.instructionDocId ? { instructionDocId: task.instructionDocId } : {}),
   ...(task.dependsOn?.length ? { dependsOn: task.dependsOn } : {}),
@@ -319,9 +322,12 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     const auth = await resolveInteractiveActor(client, event, 'work-write');
     if (!auth.ok) return auth.response;
     if (!auth.actor.isAdmin) return json(403, { error: 'Sponsor-post adoption requires an active admin' });
-    if (!body || Object.keys(body).length) return json(400, { error: 'Use an empty body to preview adoption' });
+    if (!body || Object.keys(body).some((key) => key !== 'reviewToken')
+        || (body.reviewToken !== undefined && (typeof body.reviewToken !== 'string' || !/^[a-f0-9]{64}$/.test(body.reviewToken)))) {
+      return json(400, { error: 'Use an empty body to preview or pass the exact reviewToken to apply' });
+    }
     try {
-      return json(200, await previewSponsorPostAdoption(client, adoption[1]));
+      return json(200, await adoptSponsorPost(client, adoption[1], auth.actor.id, body.reviewToken as string | undefined));
     } catch (error) {
       const status = (error as { statusCode?: number }).statusCode;
       if (!status) throw error;
@@ -430,7 +436,7 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     ];
     const sponsorTasks = openTasks.filter(
       (t) =>
-        t.subject?.type === 'sponsor-deal' ||
+        sponsorDealOf(t) ||
         t.subject?.type === 'sponsor-company' ||
         t.subject?.type === 'sponsor-person',
     );
@@ -479,8 +485,7 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     }> = [];
 
     for (const task of matchingTasks) {
-      const subjectType = task.subject!.type;
-      const subjectId = task.subject!.id;
+      const { type: subjectType, id: subjectId } = crmTaskSubject(task)!;
       let subjectName = subjectId;
       let orgId: string | undefined;
       let orgName: string | undefined;
@@ -967,7 +972,13 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
   if (method === 'GET' && id) {
     const record = await getCrmRecord(client, kind, id);
     if (!record) return json(404, { error: 'Not found' });
-    if (kind === 'deal') return json(200, (await decorateDeals(client, [record], today))[0]);
+    if (kind === 'deal') {
+      const [[view], card] = await Promise.all([
+        decorateDeals(client, [record], today),
+        getCard(client, sponsorPostAdoptionCardId(record.id)),
+      ]);
+      return json(200, { ...view, ...(card?.sponsorPostAdoption && card.dealId === record.id ? { sponsorPostCardId: card.id } : {}) });
+    }
     if (kind === 'organization') {
       const moneyDeals = (await organizationMoney(client, today)).filter((item) => item.organizationId === record.id);
       const viesCheck = await lastViesCheck(client, record);
@@ -1127,6 +1138,7 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
       if (kind === 'contact') return json(200, await updateContactAtomic(client, existing, body, user));
       return json(200, await updateOrganizationAtomic(client, existing, body, user));
     } catch (error) {
+      if ((error as { statusCode?: number }).statusCode === 409) return json(409, { error: (error as Error).message });
       recordRequestError(error);
       return json((error as Error).name.includes('Transaction') || (error as Error).name.includes('Conditional') ? 409 : 500, { error: 'Conflicting update; reload and retry' });
     }

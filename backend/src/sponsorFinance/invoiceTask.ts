@@ -19,6 +19,7 @@ import { ScanCommand, TransactWriteCommand, type DynamoDBDocumentClient, type Sc
 
 import { getCrmRecord, listCrmItems } from '../db/sponsorCrm';
 import { getTaskConsistent, updateTask } from '../db/tasks';
+import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
 import { TABLE_SPONSOR_CRM, TABLE_TASKS } from '../db/tableNames';
 import { deriveTaskOpenQueueKeys } from '../db/taskOpenQueueIndex';
 import { makeTaskHistoryEvent } from '../routes/taskValidation';
@@ -194,7 +195,7 @@ export async function syncDealInvoiceTask(
   if (decision.kind !== 'owed') return { outcome: 'none' };
 
   const open = (options.tasks || (await openDealTasks(client, dealId)).get(dealId) || [])
-    .filter((task) => task.subject?.type === 'sponsor-deal' && task.subject.id === dealId && OPEN.has(String(task.status)));
+    .filter((task) => sponsorDealOf(task) === dealId && OPEN.has(String(task.status)));
   const adopt = open.find(isInvoiceTask)
     || open.filter(isManualInvoiceTask).sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.id.localeCompare(b.id))[0];
   const now = new Date().toISOString();
@@ -381,15 +382,17 @@ async function openDealTasks(client: DynamoDBDocumentClient, dealId?: string): P
   do {
     const page: ScanCommandOutput = await client.send(new ScanCommand({
       TableName: TABLE_TASKS, ConsistentRead: true,
-      FilterExpression: `subject.#type = :deal AND (#status = :todo OR #status = :waiting)${dealId ? ' AND subject.#id = :id' : ''}`,
+      FilterExpression: dealId
+        ? '((subject.#type = :deal AND subject.#id = :id) OR adoptedSponsorDealId = :id) AND (#status = :todo OR #status = :waiting)'
+        : '(subject.#type = :deal OR attribute_exists(adoptedSponsorDealId)) AND (#status = :todo OR #status = :waiting)',
       ExpressionAttributeNames: { '#type': 'type', '#status': 'status', ...(dealId ? { '#id': 'id' } : {}) },
       ExpressionAttributeValues: { ':deal': 'sponsor-deal', ':todo': 'todo', ':waiting': 'waiting', ...(dealId ? { ':id': dealId } : {}) },
       ...(cursor ? { ExclusiveStartKey: cursor } : {}),
     }));
     for (const item of page.Items || []) {
       const task = item as unknown as Task;
-      const dealId = String(task.subject?.id || '');
-      byDeal.set(dealId, [...(byDeal.get(dealId) || []), task]);
+      const ownerDealId = sponsorDealOf(task);
+      if (ownerDealId) byDeal.set(ownerDealId, [...(byDeal.get(ownerDealId) || []), task]);
     }
     cursor = page.LastEvaluatedKey;
   } while (cursor);

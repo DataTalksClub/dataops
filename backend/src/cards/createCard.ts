@@ -31,6 +31,9 @@ import { TeamDirectory } from '../identity/directory';
 import type { PlannedWrite } from '../db/plannedWrite';
 import { getCrmRecord } from '../db/sponsorCrm';
 import { isPaymentTiming, SOCIAL_POST_TEMPLATE_TYPE, socialPostExclusion } from '../sponsorCrm/socialPostCard';
+import { sponsorPostAdoptionCardId } from '../sponsorCrm/adoptedDealTasks';
+import { cardKey, getCardConsistent } from '../db/cards';
+import { TABLE_CARDS } from '../db/tableNames';
 import type { Card, LambdaResponse, Task, Template } from '../types';
 
 export type CardCreation =
@@ -187,6 +190,7 @@ export async function createCardFromInput(
     'version', 'expectedVersion', 'status', 'taskCount', 'openTaskCount',
     'completedAt', 'completedBy', 'activeStageBeforeCompletion', 'manuallyArchived', 'auditEventRefs', 'selectedOptionalGroups',
     'linkedFrom', 'guestIntake', 'excludedTemplateTasks', 'publicSite',
+    'sponsorPostAdoption',
   ];
   const suppliedSystemField = systemOwnedFields.find((field) => Object.hasOwn(body, field));
   if (suppliedSystemField) {
@@ -252,6 +256,25 @@ export async function createCardFromInput(
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(anchorDate as string)) {
     return fail(400, { error: 'Invalid anchorDate format, expected YYYY-MM-DD' });
+  }
+  let adoptionFence: PlannedWrite | undefined;
+  if (socialPost) {
+    const adoptionId = sponsorPostAdoptionCardId(socialPost.dealId);
+    const adopted = await getCardConsistent(client, adoptionId);
+    if (adopted?.anchorDate === anchorDate) {
+      return fail(409, { error: 'This deal and date already have an adopted sponsor-post Card', cardId: adoptionId });
+    }
+    const key = cardKey(adoptionId);
+    adoptionFence = {
+      tableName: TABLE_CARDS, key,
+      item: { ConditionCheck: {
+        TableName: TABLE_CARDS, Key: key,
+        ConditionExpression: 'attribute_not_exists(PK) OR anchorDate <> :date',
+        ExpressionAttributeValues: { ':date': anchorDate },
+      } },
+      holds: (current) => !current || current.anchorDate !== anchorDate,
+      after: () => null,
+    };
   }
   if (body.endDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(body.endDate as string)) {
     return fail(400, { error: 'Invalid endDate format, expected YYYY-MM-DD' });
@@ -426,12 +449,19 @@ export async function createCardFromInput(
       template,
       anchorDate as string,
       selectedGroups,
-      (card) => [...(options.companions?.(card) || []), ...(intake?.companions(card) || [])],
+      (card) => [...(options.companions?.(card) || []), ...(intake?.companions(card) || []),
+        ...(adoptionFence ? [adoptionFence] : [])],
       body.counts as Record<string, number> | undefined,
       intake?.tasks,
     );
     return { ok: true, card, tasks, template };
   } catch (error) {
+    if (socialPost && (error as Error).name === 'TransactionCanceledException') {
+      const adopted = await getCardConsistent(client, sponsorPostAdoptionCardId(socialPost.dealId));
+      if (adopted?.anchorDate === anchorDate) {
+        return fail(409, { error: 'This deal and date already have an adopted sponsor-post Card', cardId: adopted.id });
+      }
+    }
     if (intake) {
       try {
         const existing = await intake.replay();

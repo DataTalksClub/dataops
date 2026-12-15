@@ -34,7 +34,7 @@ import {
   parseCollectionLimit,
   type CursorBinding,
 } from '../db/collectionPagination';
-import { getCard } from '../db/cards';
+import { getCard, getCardConsistent } from '../db/cards';
 import { listFilesByTask } from '../db/files';
 import { getTemplate } from '../db/templates';
 import { liveBackReferences, setTaskLinkedCard, TaskCardLinkConflictError } from '../db/taskCardLinks';
@@ -97,6 +97,7 @@ import {
 } from './taskValidation';
 import { jsonResponse, JSON_HEADERS, parseJsonEvent as parseBody } from '../http';
 import { recordSowOnDeal } from '../sponsorCrm/sowDocument';
+import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
 
 /**
  * Task routes: create, list, read, update, delete, and the atomic follow-up
@@ -716,7 +717,9 @@ export async function handleTaskRoutes(
     async function matchingListTasks(tasks: Task[]): Promise<{ tasks: Task[]; prereqsAttached: boolean }> {
       const cardIdSet = cardIds ? new Set(cardIds) : null;
       const visible = tasks.filter((task) => (
-        (!subjectFilter || (task.subject?.type === subjectFilter.type && task.subject?.id === subjectFilter.id))
+        (!subjectFilter || (subjectFilter.type === 'sponsor-deal'
+          ? sponsorDealOf(task) === subjectFilter.id
+          : task.subject?.type === subjectFilter.type && task.subject?.id === subjectFilter.id))
         && (!date || task.date === date)
         && (!startDate || task.date >= startDate)
         && (!endDate || task.date <= endDate)
@@ -733,7 +736,7 @@ export async function handleTaskRoutes(
       // Card's checklist stays inspectable and restorable; closed Tasks are
       // never hidden so history stays visible.
       let openVisible = visible;
-      if (!cardId && !cardIdSet) {
+      if (!cardId && !cardIdSet && !subjectFilter) {
         const openWithCards = visible.filter((task) => task.cardId && (task.status === 'todo' || task.status === 'waiting'));
         if (openWithCards.length > 0) {
           const distinct = [...new Set(openWithCards.map((task) => task.cardId as string))];
@@ -989,6 +992,10 @@ export async function handleTaskRoutes(
       }
       if (existing.status === 'done') {
         return jsonResponse(400, { error: 'Completed tasks must be reopened before skipping' });
+      }
+      if (existing.adoptedSponsorDealId && existing.cardId
+          && (await getCardConsistent(client, existing.cardId))?.sponsorPostAdoption?.gateTaskId === existing.id) {
+        return jsonResponse(409, { error: 'Complete this publication prerequisite with real proof' });
       }
       const reason = trimmedString(body.reason);
       const reasonError = validateSkipReason(reason);
@@ -1644,6 +1651,10 @@ export async function handleTaskRoutes(
     }
     // A skipped Task is edited like a done one (title, assignee, date, ...);
     // only its lifecycle waits for the unskip action.
+    if (existing.adoptedSponsorDealId && (updates.proofRequirement !== undefined
+        || (updates.templateId !== undefined && updates.templateId !== existing.templateId))) {
+      return jsonResponse(409, { error: 'Adopted Tasks retain their reviewed Template role and proof requirement' });
+    }
     const nextCard = updates.cardId !== undefined ? updates.cardId : existing.cardId;
     const nextSubject = updates.subject !== undefined ? updates.subject : existing.subject;
     if (nextCard && nextSubject) return jsonResponse(400, { error: SUBJECT_WITH_CARD_ERROR });
