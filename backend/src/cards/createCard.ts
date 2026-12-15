@@ -190,7 +190,7 @@ export async function createCardFromInput(
     'version', 'expectedVersion', 'status', 'taskCount', 'openTaskCount',
     'completedAt', 'completedBy', 'activeStageBeforeCompletion', 'manuallyArchived', 'auditEventRefs', 'selectedOptionalGroups',
     'linkedFrom', 'guestIntake', 'excludedTemplateTasks', 'publicSite',
-    'sponsorPostAdoption',
+    'sponsorPostAdoption', 'livestream',
   ];
   const suppliedSystemField = systemOwnedFields.find((field) => Object.hasOwn(body, field));
   if (suppliedSystemField) {

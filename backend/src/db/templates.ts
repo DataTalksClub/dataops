@@ -26,6 +26,7 @@ import { cardCountValues } from '../templates/repeatedTasks';
 import { prerequisitesFirst, templateDependencyIssues } from '../templates/taskDependencyGraph';
 import { DEFINITION_FIELDS, TemplateDefinitionInvalidError, validateEffectiveDefinition } from '../templates/templateEdits';
 import { eventFormatTemplateClaimError, claimsEventCardFormat } from '../cards/eventFormats';
+import { defaultLivestream } from '../livestream/model';
 import { isDict } from '../records';
 import { loadAssignmentPolicy } from './workspaceSettings';
 
@@ -1093,6 +1094,10 @@ async function planTemplateCardCreation(
     taskCount: definitions.length,
     openTaskCount: definitions.length,
   });
+  // A new broadcast Card starts with its livestream on. Every Card is created through here,
+  // so the default never depends on which route or job asked for the Card.
+  const livestream = defaultLivestream(resolved, card, new Date(card.createdAt));
+  if (livestream) card.livestream = livestream;
   const now = card.createdAt;
   const assignment = await loadAssignmentPolicy(client, definitions.map(({ assigneeId }) => assigneeId));
   const idsByRef = taskIdsByRef(definitions, () => crypto.randomUUID());

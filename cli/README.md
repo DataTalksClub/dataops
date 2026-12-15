@@ -149,6 +149,10 @@ dataops cards livestream CARD_ID --zoom-meeting event     # use the event's Zoom
 dataops cards livestream CARD_ID --retry                  # after the website reports a failure
 ```
 
+A new webinar, workshop or podcast Card starts with the livestream on
+(Automatic); `--mode off` turns it off. `--privacy` or `--zoom-meeting`
+alone keeps the Card's mode and never turns it off.
+
 Use the native HTTPS event URL returned by the site,
 `https://datatalks.club/events/<public_id>/<slug>`. Links saved on the
 pre-cutover `prod.datatalks.club` host still work and are read as their

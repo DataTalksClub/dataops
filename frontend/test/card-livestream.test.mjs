@@ -147,3 +147,24 @@ test("the Task view reads the same state back without any controls", async () =>
   assert.ok(section.textContent.includes("Live, email sent"));
   assert.equal(section.querySelector("a").href, WATCH);
 });
+
+test("a new Card opens on Automatic with nothing to save; choosing Off is the opt-out, sent as Off alone", async () => {
+  const waiting = { status: "waiting-listing", message: "Sent once the Card has its datatalks.club event." };
+  const on = view({ config: { ...view().config, mode: "auto" }, listing: false, sync: waiting });
+  const off = view({ cardVersion: 5, config: { ...view().config, mode: "off" }, listing: false, sync: waiting });
+  const { section, calls, reloads } = await mount(on, async () => ({ livestream: off }));
+  const { mode, privacy, save } = controls(section);
+  assert.equal(mode.value, "auto");
+  assert.equal(privacy.parentElement.hidden, false);
+  assert.equal(save.hidden, true, "the default is already stored: there is nothing to do unless the stream is not wanted");
+  assert.equal(section.querySelector(".card-event-lifecycle-status").textContent, "Waiting for the listing");
+  mode.value = "off";
+  await mode.dispatch("change");
+  assert.equal(save.hidden, false);
+  assert.equal(privacy.parentElement.hidden, true, "Off has nothing else to choose");
+  await section.dispatch("submit");
+  const post = calls.find((call) => call.method === "POST");
+  assert.deepEqual(post.body, { action: "set", expectedVersion: 4, mode: "off" });
+  assert.equal(reloads(), 1);
+  assert.equal(section.querySelector(".card-event-lifecycle-status").hidden, true, "Off is said once, by the select");
+});

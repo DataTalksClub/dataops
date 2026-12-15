@@ -17,7 +17,7 @@ import { listPendingArtifacts, type PendingKind } from '../events/guestIntakeSto
 import { SiteError } from '../sitePublish/siteClient';
 import { getWebsiteLivestream, putWebsiteLivestream } from './client';
 import { recordLivestreamEvidence } from './evidence';
-import { desiredKey, desiredLivestream } from './model';
+import { desiredKey, desiredLivestream, livestreamClosed } from './model';
 
 export const LIVESTREAM_PENDING: PendingKind = 'livestream-sync';
 
@@ -94,8 +94,12 @@ export async function syncCardLivestream(db: DynamoDBDocumentClient, cardId: str
     const desired = desiredLivestream(card);
     if (!desired) {
       if (!card.livestream) return row ? row.status : 'absent';
-      const waiting = card.livestream.mode !== 'off';
-      await saveLivestreamRow(db, cardId, { status: 'waiting-listing', message: 'Sent once the Card has its datatalks.club event.' }, waiting, ['code', 'retryable', 'failedKey']);
+      // A closed Card has no listing left to wait for; it re-enters the index when it is reopened.
+      const waiting = card.livestream.mode !== 'off' && !livestreamClosed(card);
+      await saveLivestreamRow(db, cardId, {
+        status: 'waiting-listing',
+        message: waiting ? 'Sent once the Card has its datatalks.club event.' : 'This Card is closed and has no datatalks.club event; nothing is sent.',
+      }, waiting, ['code', 'retryable', 'failedKey']);
       return 'waiting-listing';
     }
     if (!desired.ok) {

@@ -470,7 +470,10 @@ export interface CardTemplateTaskExclusion {
 /**
  * The Card's livestream opt-in, the business input DataOps sends to the
  * website. The website owns the livestream state machine and schedule;
- * DataOps only stores what the operator chose and reads the state back.
+ * DataOps only stores what was chosen and reads the state back.
+ *
+ * A new Card whose Template runs its events on Zoom starts with `auto`
+ * (`defaultLivestream`); any other Card has none until an operator sets it.
  */
 export interface CardLivestream {
   mode: 'off' | 'auto' | 'manual';

@@ -90,7 +90,9 @@ export async function handleCardLivestreamRoutes(event: LambdaEvent, db: DynamoD
   if (card.version !== body.expectedVersion) return json(409, { error: 'The Card changed; reload it and try again.', code: 'version_conflict' });
 
   const current = card.livestream;
-  const mode = (body.mode ?? current?.mode ?? 'off') as CardLivestream['mode'];
+  // A Card without a stored opt-in (made before the default, or not a broadcast) takes its mode only from an explicit choice: Off is never written by omission.
+  if (body.mode === undefined && !current) return json(400, { error: 'This Card has no livestream setting yet; choose a mode.', code: 'mode-required' });
+  const mode = (body.mode ?? current!.mode) as CardLivestream['mode'];
   if (mode !== 'off' && livestreamClosed(card)) return json(409, { error: 'This Card is closed or its event was released; it cannot stream.', code: 'card-closed' });
   const eventId = eventZoomMeetingId(card);
   const override = zoomInput === undefined ? current?.zoomMeetingId : zoomInput || undefined;

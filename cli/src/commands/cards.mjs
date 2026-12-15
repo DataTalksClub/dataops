@@ -34,7 +34,9 @@ Usage
   dataops cards livestream <card-id> [--mode off|auto|manual] [--privacy public|unlisted]
       [--zoom-meeting ID|event] [--retry]
                                                 Livestream opt-in sent to datatalks.club, which runs the stream;
-                                                no flag shows the website's state; --retry after a failure
+                                                a new webinar, workshop or podcast Card starts on auto, --mode off
+                                                turns it off; no flag shows the website's state; --retry after a
+                                                failure
   dataops cards show <card-id>                  The Card, its links, and its Tasks
   dataops cards create --template ID|TYPE|NAME [--date YYYY-MM-DD] [--title T]
       [--end-date YYYY-MM-DD] [--optional-groups a,b] [--count FIELD=N,...] [--stage S] [--description D] [--owner ID] [--tags a,b] [--sponsored true|false]
