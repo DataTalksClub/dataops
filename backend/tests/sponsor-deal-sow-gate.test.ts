@@ -305,6 +305,33 @@ describe('signed SoW gate on CRM deal agreement', () => {
     assert.equal((await sowTasksOf(marked.id)).length, 1);
   });
 
+  it("an operator's own SoW Task on the deal is the gate: no second SoW Task is created", async () => {
+    const { deal: created, org } = await deal({ status: 'agreed', paymentTiming: 'pay-after-publish', trusted: true });
+    const filed = await invoke('POST', '/api/tasks', {
+      description: 'Statement of Work via DataOps (X + LinkedIn + quote-post)', date: DATE, subject: { type: 'sponsor-deal', id: created.id },
+    }, as(USER));
+    assert.equal(filed.statusCode, 201, filed.body);
+    const manual = data(filed);
+    const untrusted = await invoke('PUT', `/api/sponsor-crm/organizations/${org.id}`, {
+      version: (await getCrmRecord(client, 'organization', org.id))!.version, trusted: false,
+    }, as(OWNER));
+    assert.equal(untrusted.statusCode, 200, untrusted.body);
+    const post = await deliverable(created.id);
+    assert.equal(await sow(created.id), null);
+    assert.deepEqual((await publication(post))!.dependsOn, [manual.id]);
+    const edited = await invoke('PUT', `/api/sponsor-crm/deliverables/${post.id}`, { version: post.version, plannedPublicationDate: '2027-02-11' }, as(USER));
+    assert.equal(edited.statusCode, 200, edited.body);
+    assert.deepEqual((await publication(post))!.dependsOn, [manual.id]);
+    assert.equal(await sow(created.id), null);
+
+    // A resolved operator Task means the SoW was dealt with: nothing is gated or created.
+    const resolved = await resolveDone(manual.id);
+    assert.equal(resolved.statusCode, 200, resolved.body);
+    const later = await deliverable(created.id, { contentType: 'LinkedIn post' });
+    assert.equal((await publication(later))!.dependsOn, undefined);
+    assert.equal(await sow(created.id), null);
+  });
+
   it('a publication recorded in CRM closes its Task as a fact and never plans a SoW Task', async () => {
     const { deal: created } = await deal({ status: 'agreed', paymentTiming: 'pay-after-publish' });
     const before = (await sow(created.id))!;

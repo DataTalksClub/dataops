@@ -18,9 +18,11 @@
  *
  * The SoW Task id is derived from the deal id, so a deal has one at most.
  * Lifecycle updates and deliverable edits replan that same row, which keeps
- * Task and Card ids stable and never adds a second Task or Card. A deal agreed
- * before the follow-ups existed has no workflow record and is left alone:
- * enrolling those deals is the one-off backfill, not this hook.
+ * Task and Card ids stable and never adds a second Task or Card. A deal that
+ * already has an operator's own SoW Task keeps it: that Task is the gate while
+ * it is open, and no other is created. A deal agreed before the follow-ups
+ * existed has no workflow record and is left alone: enrolling those deals is
+ * the one-off backfill, not this hook.
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getCrmRecord, listCrmRecords, type CrmRecord } from '../db/sponsorCrm';
@@ -32,6 +34,7 @@ import {
   financeFollowUpTaskId, readDealFinanceWorkflow, type DealFinanceSchedule, type DealFinanceWorkflow,
 } from '../sponsorFinance/dealFollowUps';
 import { resolveDealOwnerId } from '../sponsorFinance/finomPaidTask';
+import { relatedDealTasks } from '../sponsorFinance/paymentFollowUp';
 import type { Task } from '../types';
 import { deliverableTaskId, isSocialDeliverable } from './dealFollowUps';
 import { realDate } from './model';
@@ -41,6 +44,8 @@ const ACTOR = 'system:sponsor-deal-follow-ups';
 export const SOW_SOP_ID = 'sop.partnerships.sponsorship.require-signed-sow-before-unpaid-sponsored-delivery';
 export const SOW_TASK_DESCRIPTION = 'Statement of Work signed via DataOps';
 const SOW_PROOF_LABEL = 'Signed SoW https link or uploaded file (DataOps accepts either)';
+/** An operator's own SoW Task for a deal, as its description names it. */
+const OPERATOR_SOW_TASK = /statement of work|\bsow\b/i;
 
 /** The one Task every publication Task of the deal waits for. */
 export type PublicationGate = { kind: 'sow' | 'payment'; taskId: string } | { kind: 'none' };
@@ -89,8 +94,22 @@ async function dealDeliverables(client: DynamoDBDocumentClient, dealId: string) 
 export function gatedDependsOn(current: string[] | undefined, dealId: string, gate: PublicationGate): string[] | undefined {
   const gateIds = [sowTaskId(dealId), financeFollowUpTaskId(dealId, 'confirm-receipt')];
   const next = (current || []).filter((id) => !gateIds.includes(id));
-  if (gate.kind !== 'none') next.push(gate.taskId);
+  if (gate.kind !== 'none' && !next.includes(gate.taskId)) next.push(gate.taskId);
   return next.length ? next : undefined;
+}
+
+/**
+ * The deal's SoW gate with its Task: the deal's own SoW Task, created when it
+ * has none, or the operator's SoW Task the deal already has. A resolved
+ * operator Task means the SoW was dealt with: nothing is gated or created.
+ */
+async function sowGate(client: DynamoDBDocumentClient, deal: CrmRecord, own: Task | null, organization: CrmRecord | null, options: SowOptions) {
+  const plan = (gate: PublicationGate, items: TransactionItem[] = []) => ({ gate, items });
+  if (own) return plan({ kind: 'sow', taskId: own.id }, await sowTaskItems(client, deal, own, organization, { status: 'open' }, options));
+  const adopted = (await relatedDealTasks(client, deal.id, false))
+    .find((task) => task.id !== sowTaskId(deal.id) && OPERATOR_SOW_TASK.test(String(task.description)));
+  if (adopted) return plan(isOpen(adopted) ? { kind: 'sow', taskId: adopted.id } : { kind: 'none' });
+  return plan({ kind: 'sow', taskId: sowTaskId(deal.id) }, await sowTaskItems(client, deal, null, organization, { status: 'open' }, options));
 }
 
 type SowTarget = { status: 'open' } | { status: 'skipped'; reason: string };
@@ -148,8 +167,8 @@ async function gatePlannedPublications(client: DynamoDBDocumentClient, deal: Crm
 /**
  * Plan the deal's SoW Task with a deal write. A deal being created as agreed,
  * or entering agreement now (`enroll`), gets its SoW Task and the gate on the
- * publication Tasks it already has (`deliverable` is the one created with a
- * new deal); any later write reconciles the Task it
+ * publication Tasks it already has; the deliverable created with a new deal
+ * is given as `deliverable`. Any later write reconciles the Task the deal
  * has: skipped while the deal is lost, archived or inactive, or once payment,
  * prepayment or trust makes the SoW unnecessary. A signature recorded on the
  * deal leaves an open Task alone: closing that Task records the signature
@@ -187,15 +206,10 @@ export async function planDealSowGate(
   }
   // The deliverables of a deal created in this write are not listed yet: the one created with it is given.
   const deliverables = options.fresh ? [] : await dealDeliverables(client, deal.id);
-  const gate = decideGate(deal, { ...facts,
+  const decided = decideGate(deal, { ...facts,
     social: Boolean(options.deliverable && isSocialDeliverable(options.deliverable as CrmRecord)) || deliverables.some(isSocialDeliverable) });
-  return {
-    items: [
-      ...(gate.kind === 'sow' ? await sowTaskItems(client, deal, existing, organization, { status: 'open' }, options) : []),
-      ...await gatePlannedPublications(client, deal, deliverables, gate),
-    ],
-    gate,
-  };
+  const { gate, items } = decided.kind === 'sow' ? await sowGate(client, deal, existing, organization, options) : { gate: decided, items: [] };
+  return { items: [...items, ...await gatePlannedPublications(client, deal, deliverables, gate)], gate };
 }
 
 /**
@@ -224,5 +238,5 @@ export async function planPublicationGate(
       && (isSocialDeliverable(deliverable) || (await dealDeliverables(client, deal.id)).some(isSocialDeliverable))) {
     gate = decideGate(deal, { ...facts, social: true });
   }
-  return { gate, items: gate.kind === 'sow' ? await sowTaskItems(client, deal, sowTask, organization, { status: 'open' }, options) : [] };
+  return gate.kind === 'sow' ? sowGate(client, deal, sowTask, organization, options) : { gate, items: [] };
 }
