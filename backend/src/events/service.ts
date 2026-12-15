@@ -1036,6 +1036,7 @@ async function runTransition(
         : undefined;
       const zoom = await resolveEventZoom(client, {
         eventKey: holdId, topic: planned.renderValues.title, startIso: planned.startIso, durationMinutes: planned.durationMinutes,
+        eventType: template?.type,
         ...(existingUrl ? { existingUrl } : {}),
       }, deps);
       planned = plan({ ...command, zoomUrl: zoom.url });
@@ -1069,7 +1070,7 @@ async function runTransition(
           try {
             const zoom = await resolveEventZoom(client, {
               eventKey: holdId, topic: command.proposal.title, startIso: current.startIso,
-              durationMinutes: current.durationMinutes,
+              durationMinutes: current.durationMinutes, eventType: template?.type,
             }, deps);
             if (zoom.url !== HOLD_ZOOM_LOCATION) {
               command = {

@@ -80,6 +80,7 @@ describe('calendar invite SOP contract', () => {
     assert.equal(confirmed.hold.title, input.title);
     assert.equal(confirmed.hold.googleTitle, input.title);
     assert.equal(confirmed.hold.googleSync.state, 'synced');
+    assert.equal(google.zoomCalls.find(call => call.method === 'POST')?.body.settings.auto_recording, 'cloud');
     const invites = google.calls.filter((c) => c.method === 'PATCH' && c.url.searchParams.get('sendUpdates') === 'all');
     assert.equal(invites.length, 1);
     assert.ok(decodeURIComponent(invites[0].url.pathname).includes(HOLD_ORGANIZER));
@@ -259,6 +260,7 @@ describe('calendar invite SOP contract', () => {
     setCalendarHoldGoogleDepsForTests({ credential: 'test-machine', fetchImpl: google.fetchImpl });
     const result = await invoke('POST', `/api/calendar-holds/${hold.id}/confirm`);
     assert.equal(result.status, 200, JSON.stringify(result));
+    assert.equal(google.zoomCalls.find(call => call.method === 'POST')?.body.settings.auto_recording, 'cloud');
     for (const store of google.events.values()) for (const event of store.values()) {
       assert.match(event.description, /^Zoom link: https:\/\/zoom\.us\/j\/\d+\n\nWorkshop document: /);
       assert.ok(event.description.endsWith(`Workshop document: ${dataopsDoc}`));

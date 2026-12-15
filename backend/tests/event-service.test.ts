@@ -736,6 +736,8 @@ describe('Unified Event Lifecycle Service & API (AC3, AC4, AC5, AC7, AC8, AC9)',
     assert.equal(prop.event.status, 'proposed');
     assert.equal(prop.event.time, '17:00');
     assert.equal(prop.event.durationMinutes, 60);
+    const zoomMeeting = [...googleMock.zoomMeetings.values()].find(meeting => meeting.join_url === prop.event.renderValues.zoomUrl);
+    assert.equal(zoomMeeting?.settings.auto_recording, 'cloud');
     const orgId = prop.event.googleEventIds[HOLD_ORGANIZER];
     assert.equal(
       googleMock.getOrganizerEvent(orgId).summary,

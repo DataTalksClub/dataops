@@ -81,6 +81,7 @@ describe('Card-owned invitation lifecycle', () => {
     assert.equal((await invoke('PUT', `/api/tasks/${task.id}`, { expectedVersion: task.version, status: 'done' })).code, 400);
     const first = await invoke('POST', `/api/cards/${c.id}/time`, { at: '2026-11-09 14:30', guestEmails: ['guest@example.test'] });
     assert.equal(first.code, 200, first.raw);
+    assert.equal(provider.zoomCalls.find(call => call.method === 'POST')?.body.settings.auto_recording, 'cloud');
     const id = first.data.card.eventTime.googleEventIds[HOLD_ORGANIZER];
     const event = provider.events.get(HOLD_ORGANIZER)!.get(id);
     assert.equal(event.start.dateTime, '2026-11-09T13:25:00.000Z');
@@ -102,6 +103,18 @@ describe('Card-owned invitation lifecycle', () => {
     const patches = provider.calls.filter(call => call.method === 'PATCH' && call.url.pathname.includes(encodeURIComponent(HOLD_ORGANIZER)));
     assert.ok(patches.length >= 2);
     assert.ok(patches.every(call => call.url.searchParams.get('sendUpdates') === 'all'));
+  });
+
+  test('a Zoom invite outside the three event formats leaves the recording setting unspecified', async () => {
+    const provider = google();
+    const c = await card('office-hours');
+    const result = await invoke('POST', `/api/cards/${c.id}/time`, {
+      at: '2026-11-09 14:30', guestEmails: ['guest@example.test'],
+    });
+    assert.equal(result.code, 200, result.raw);
+    const created = provider.zoomCalls.find(call => call.method === 'POST');
+    assert.ok(created);
+    assert.equal(Object.hasOwn(created.body.settings, 'auto_recording'), false);
   });
   test('podcast confirm-hold uses same stored event for later Card time changes', async () => {
     const provider = google();

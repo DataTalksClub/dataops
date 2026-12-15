@@ -414,7 +414,10 @@ export async function syncCardInvite(
     const legacyFallback = canonicalUrl || HOLD_ZOOM_LOCATION;
     const existingUrl = cleanRecorded || (invitedBefore && !silentPublicEvent && !forceDedicated && Object.keys(eventIds).length ? legacyFallback : undefined);
     try {
-      zoom = await resolveEventZoom(client, { eventKey, topic: inviteTitle, startIso: interval.startIso, durationMinutes: interval.durationMinutes, existingUrl }, deps);
+      zoom = await resolveEventZoom(client, {
+        eventKey, topic: inviteTitle, startIso: interval.startIso, durationMinutes: interval.durationMinutes,
+        eventType: template?.type, existingUrl,
+      }, deps);
       invite = buildGuestInvite({
         eventKey, eventType: template?.type, title: inviteTitle, guestTitle: podcastTitle, documentUrl, guests, zoomUrl: zoom.url,
         hostStreamControlUrl: hostStreamControlUrl(card, zoom.url),

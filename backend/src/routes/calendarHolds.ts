@@ -281,6 +281,8 @@ async function confirmRoute(id: string, event: LambdaEvent, client: DynamoDBDocu
     // Own Zoom meeting per hold; a hold already invited on the old shared room keeps it.
     const zoomUrl = (await resolveEventZoom(client, {
       eventKey: next.id, topic: confirmed, startIso: next.startIso, durationMinutes: next.durationMinutes,
+      // Standalone holds have no Template. Their documented title ends in the event format.
+      eventType: /\bat DataTalks\.Club (Podcast|Webinar|Workshop)$/i.exec(confirmed)?.[1],
       ...(existing.status === 'confirmed' && Object.keys(inviteEventIds).length ? { existingUrl: HOLD_ZOOM_LOCATION } : {}),
     }, deps)).url;
     const invite = buildGuestInvite({

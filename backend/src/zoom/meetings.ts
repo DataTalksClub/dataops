@@ -3,6 +3,8 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_CALENDAR } from '../db/tableNames';
 import { getDapierAccessToken } from '../calendar/dapierBroker';
 import { currentCalendarFetch } from '../calendar/holdGoogleSync';
+import { isPodcastTemplateType } from '../calendar/guestInvite';
+import { eventFormatOfType } from '../cards/eventFormats';
 
 /**
  * One Zoom meeting per DataOps calendar event (Hub intake 7c2bebd5).
@@ -38,6 +40,7 @@ export interface ZoomMeetingInput {
   topic: string;
   startIso: string;
   durationMinutes: number;
+  eventType?: string;
   /** An event that already has a live invite without its own meeting keeps that link; no new meeting is made. */
   existingUrl?: string;
 }
@@ -69,12 +72,17 @@ async function zoomRequest(deps: ZoomDeps, method: string, path: string, body?: 
 }
 
 export async function createZoomMeeting(
-  input: Pick<ZoomMeetingInput, 'topic' | 'startIso' | 'durationMinutes'>, deps: ZoomDeps = {},
+  input: Pick<ZoomMeetingInput, 'topic' | 'startIso' | 'durationMinutes' | 'eventType'>, deps: ZoomDeps = {},
 ): Promise<{ meetingId: string; joinUrl: string }> {
+  const recordToCloud = eventFormatOfType(input.eventType) !== null || isPodcastTemplateType(input.eventType);
   const created = await zoomRequest(deps, 'POST', '/users/me/meetings', {
     topic: input.topic.slice(0, 200), type: 2,
     start_time: new Date(input.startIso).toISOString().replace(/\.\d{3}Z$/, 'Z'), timezone: 'UTC', duration: input.durationMinutes,
-    settings: { join_before_host: true, waiting_room: false },
+    settings: {
+      join_before_host: true,
+      waiting_room: false,
+      ...(recordToCloud ? { auto_recording: 'cloud' } : {}),
+    },
   });
   const joinUrl = String(created.join_url || '');
   if (!created.id || !/^https:\/\/([a-z0-9-]+\.)?zoom\.us\//.test(joinUrl)) throw new ZoomMeetingError('The Zoom API returned no meeting link.');
