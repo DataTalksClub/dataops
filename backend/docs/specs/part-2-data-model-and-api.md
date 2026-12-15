@@ -135,6 +135,7 @@ All endpoints accept and return JSON. All endpoints are auth-gated - unauthentic
 - `GET /api/tasks/:id` - get a single task
 - `PUT /api/tasks/:id` - update a task (body: subset of { description, date, status, comment, instructionsUrl, link, assigneeId, tags })
 - `DELETE /api/tasks/:id` - archive a task (soft delete)
+- `date: null` on create or update leaves a standalone plan Task undated (`subject.type` `plan`, no `cardId`); any other Task gets a 400. `date` is an index key, so the Task then carries the literal `undated`: no date range contains it and it is never due or overdue, which keeps it listed on its plan and in status listings but out of every queue until `PUT { date }` schedules it.
 
 ### Cards API
 

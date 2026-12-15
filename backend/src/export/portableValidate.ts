@@ -49,6 +49,8 @@ import {
 import type { ExportEntityName, Manifest } from './portable';
 import type { JsonRecord } from './portableMappers';
 import { bookkeepingAuditSnapshotErrors } from './bookkeepingAuditConsistency';
+import { UNDATED_TASK_DATE, undatedTaskRefusal } from '../taskDates';
+import type { Task } from '../types';
 
 /**
  * Portable export validation and dry-run import: checksum/count verification
@@ -198,7 +200,16 @@ export async function validatePortableExport(exportDir: string): Promise<Validat
     const context = `tasks[${index}]`;
     requiredIntegerField(task, 'version', errors, context, 1);
     requireString(task, 'description', errors, context);
-    validateDateField(task, 'date', errors, context, true);
+    if (task.date === UNDATED_TASK_DATE) {
+      // The one Task whose date is no civil day: a plan's undated step.
+      const refusal = undatedTaskRefusal({
+        cardId: task.card_id as string | undefined,
+        subject: task.subject as unknown as Task['subject'] | undefined,
+      });
+      if (refusal) errors.push(`${context} field date "${UNDATED_TASK_DATE}": ${refusal}`);
+    } else {
+      validateDateField(task, 'date', errors, context, true);
+    }
     const status = requiredEnum(task, 'status', VALID_TASK_STATUSES, errors, context);
     if (status === 'waiting') {
       requireString(task, 'waiting_for', errors, context);

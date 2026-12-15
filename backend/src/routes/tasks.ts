@@ -44,7 +44,7 @@ import { matchesRequiresFilter, parseResourceList } from '../resources/vocabular
 import type { RequiresFilter } from '../resources/vocabulary';
 import { matchesBrowserRequirementFilter, parseBrowserRequirementFilter } from '../browserRequirement';
 import type { BrowserRequirementFilter } from '../browserRequirement';
-import type { LambdaEvent, LambdaResponse, Task, TaskHistoryEvent } from '../types';
+import type { LambdaEvent, LambdaResponse, Task, TaskHistoryEvent, TaskSubject } from '../types';
 import { mergeMaterials } from '../taskMaterials';
 import {
   confirmRefForSlot,
@@ -58,6 +58,7 @@ import {
   TaskChecklistSourceError,
 } from '../taskChecklist';
 import { resolveTaskDate, resolveTaskDateTime, addDays, isValidTimezone, berlinToday } from '../relativeDates';
+import { UNDATED_TASK_DATE, undatedTaskRefusal } from '../taskDates';
 import { defaultPaymentNextFollowUp, isPaymentFollowUpTask, noteWithEvidence, paymentDeferral, paymentEvidence } from '../paymentTaskGuard';
 import {
   ALLOWED_UPDATE_FIELDS,
@@ -362,7 +363,9 @@ export async function handleTaskRoutes(
     if (!body.description) {
       return jsonResponse(400, { error: 'Missing required field: description' });
     }
-    if (!body.date) {
+    // `date: null` asks for an undated planned step; anything else but a date
+    // is still missing.
+    if (!body.date && body.date !== null) {
       return jsonResponse(400, { error: 'Missing required field: date' });
     }
 
@@ -382,7 +385,7 @@ export async function handleTaskRoutes(
       throw error;
     }
     if (body.description) taskData.description = body.description;
-    if (body.date) {
+    if (body.date !== null) {
       const resolved = resolveDateInput(body.date, 'date');
       if ('error' in resolved) return jsonResponse(400, { error: resolved.error });
       taskData.date = resolved.date;
@@ -483,6 +486,14 @@ export async function handleTaskRoutes(
       const parsed = await parseTaskSubject(client, taskData.subject);
       if ('error' in parsed) return jsonResponse(parsed.statusCode, { error: parsed.error });
       taskData.subject = parsed.subject;
+    }
+    if (body.date === null) {
+      const refusal = undatedTaskRefusal({
+        cardId: isNonEmptyString(taskData.cardId) ? taskData.cardId : undefined,
+        subject: taskData.subject as TaskSubject | undefined,
+      });
+      if (refusal) return jsonResponse(400, { error: refusal });
+      taskData.date = UNDATED_TASK_DATE;
     }
     const createTitleLinks = applyTitleLinksToTaskData(taskData);
     if ('error' in createTitleLinks) {
@@ -1636,6 +1647,18 @@ export async function handleTaskRoutes(
     const nextCard = updates.cardId !== undefined ? updates.cardId : existing.cardId;
     const nextSubject = updates.subject !== undefined ? updates.subject : existing.subject;
     if (nextCard && nextSubject) return jsonResponse(400, { error: SUBJECT_WITH_CARD_ERROR });
+    // `date: null` clears the date of a plan Task. An undated Task stays on
+    // its plan until it is scheduled, whichever field the patch touches.
+    const staysUndated = updates.date === null
+      || (updates.date === undefined && existing.date === UNDATED_TASK_DATE);
+    if (staysUndated) {
+      const refusal = undatedTaskRefusal(
+        { cardId: nextCard, subject: nextSubject },
+        existing.date === UNDATED_TASK_DATE,
+      );
+      if (refusal) return jsonResponse(400, { error: refusal });
+      if (updates.date === null) updates.date = UNDATED_TASK_DATE;
+    }
     if (existing.status === 'skipped' && SKIPPED_TASK_LOCKED_FIELDS.some((field) => updates[field] !== undefined)) {
       return jsonResponse(400, { error: SKIPPED_TASK_LIFECYCLE_ERROR });
     }

@@ -290,6 +290,7 @@ export interface Task {
   /** Monotonic optimistic-concurrency token. */
   version: number;
   description: string;
+  /** Civil `YYYY-MM-DD` day, or `UNDATED_TASK_DATE` for a plan Task nobody has scheduled yet. */
   date: string;
   status: TaskStatus;
   source?: string;
