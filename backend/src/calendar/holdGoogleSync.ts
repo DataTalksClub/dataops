@@ -1,3 +1,4 @@
+import { HOST_STREAM_CONTROL_PATH, privateHostDescription } from './hostStreamControl';
 import { assertOwnerAvailable, OwnerAvailabilityError, type OwnerAvailabilityClock } from './assertOwnerAvailable';
 /**
  * Google mirroring for calendar holds, per SOP
@@ -39,6 +40,7 @@ export interface HoldGoogleEvent {
   endIso: string;
   timeZone: string;
   description: string;
+  hostStreamControlUrl?: string;
   /** Zoom meeting room (confirmed invites). Never Google Meet. */
   location?: string;
   /** Emails invited when the hold confirms; proposals stay attendee-free. */
@@ -413,7 +415,14 @@ async function syncEvents(
         Date.parse(liveCurrent.end?.dateTime || '') === Date.parse(event.endIso) &&
         (!liveCurrent.start?.timeZone || liveCurrent.start.timeZone === event.timeZone) &&
         (!liveCurrent.end?.timeZone || liveCurrent.end.timeZone === event.timeZone);
-      let patchBody: Record<string, unknown> = isOrganizer ? { ...body } : { ...copyBody };
+      const patchBody: Record<string, unknown> = isOrganizer ? { ...body } : { ...copyBody };
+      if (!isOrganizer) {
+        const description = privateHostDescription(event.description, event.hostStreamControlUrl, calendar, liveCurrent.attendees || []);
+        if (description) {
+          patchBody.description = description;
+          patchBody.visibility = 'private';
+        }
+      }
       if (isOrganizer && organizerAttendeesUnchanged) {
         delete patchBody.attendees;
       }
@@ -460,7 +469,9 @@ export interface PublicCalendarEvent {
 }
 
 const YOUTUBE_STREAM_URL = 'https://www.youtube.com/datatalksclub';
-const PRIVATE_DETAIL_PATTERN = /zoom\.us|ops\.dtcdev\.click|conferenceData|passcode/i;
+const PRIVATE_DETAIL_PATTERN = new RegExp(
+  `zoom\\.us|ops\\.dtcdev\\.click|conferenceData|passcode|${HOST_STREAM_CONTROL_PATH.source}`, 'i',
+);
 
 /** The registration link, re-checked at the Google boundary before it is sent. */
 function eventRegistrationUrl(link: CardEventLink): string | null {
@@ -663,6 +674,7 @@ export interface LiveGoogleEvent {
   iCalUID?: string;
   summary?: string;
   description?: string;
+  visibility?: string;
   location?: string;
   organizer?: { email?: string };
   start?: { dateTime?: string; timeZone?: string };

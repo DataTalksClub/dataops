@@ -54,12 +54,13 @@ function liveInvite(eventIds: Record<string, string>) {
   };
 }
 
-async function podcastCard(title = 'Podcast conversation with Julien Khaleghy') {
+async function podcastCard(title = 'Podcast conversation with Julien Khaleghy', withLivestream = false) {
   n++;
   return createCard(client, {
     ...templateLink({ id: templateId, version: 1 } as any),
     title, anchorDate: `2026-12-${String(10 + n).padStart(2, '0')}`, people: [GUEST_NAME], guestEmails: [GUEST],
     cardLinks: [{ name: 'Podcast document', url: DOC }],
+    ...(withLivestream ? { livestream: { mode: 'auto', privacy: 'unlisted', updatedBy: 'test-operator', updatedAt: '2026-01-01T00:00:00Z' } } : {}),
   });
 }
 
@@ -216,7 +217,7 @@ describe('shared podcast guest-invite builder (Hub intake 0d56721e)', () => {
   it('verify-invite is a read-only dry-run read-back of a confirmed hold', async () => {
     google = holdGoogleProvider();
     setCalendarHoldGoogleDepsForTests({ ...deps() });
-    const card = await podcastCard();
+    const card = await podcastCard(undefined, true);
     const sync = await syncCardInvite(client, card, {
       startIso: '2026-12-15T17:00:00.000Z', endIso: '2026-12-15T18:00:00.000Z', timeZone: 'Europe/Berlin', durationMinutes: 60,
     }, [GUEST], deps(), 'test-operator');
@@ -228,6 +229,16 @@ describe('shared podcast guest-invite builder (Hub intake 0d56721e)', () => {
     const writesBefore = google.calls.filter(c => c.method !== 'GET' && c.url.pathname.includes('/events')).length;
     const ok = JSON.parse((await verify()).body);
     assert.equal(ok.ok, true, JSON.stringify(ok.problems));
+    const control = `https://datatalks.club/host/streams/${card.id}/`;
+    const hostEventId = sync.sync.eventIds[PERSONAL];
+    assert.ok(google.events.get(PERSONAL)!.get(hostEventId)!.description.includes(control));
+    assert.ok(!JSON.stringify(ok).includes(control));
+    const readback = await handler({
+      httpMethod: 'GET', path: `/api/calendar-holds/google-events/${hostEventId}`, body: null,
+      headers: { 'x-user-id': 'test-operator' }, queryStringParameters: { calendar: PERSONAL },
+    });
+    assert.equal(JSON.parse(readback.body).events[0].state, 'ok');
+    assert.ok(!readback.body.includes(control));
     google.events.get(HOLD_ORGANIZER)!.get(sync.sync.eventIds[HOLD_ORGANIZER])!.summary = 'Podcast conversation with Julien Khaleghy';
     const bad = JSON.parse((await verify()).body);
     assert.equal(bad.ok, false);

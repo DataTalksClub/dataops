@@ -20,10 +20,12 @@ import {
   deleteHoldGoogleEvents,
   fetchGoogleEvent,
   HOLD_ORGANIZER,
+  type LiveGoogleEvent,
   updateHoldGoogleEvents,
 } from '../calendar/holdGoogleSync';
 import { getZoomMeeting, resolveEventZoom, ZoomMeetingError } from '../zoom/meetings';
 import { buildGuestInvite, GuestInviteValidationError, validateGuestInviteReadback } from '../calendar/guestInvite';
+import { HOST_STREAM_CONTROL_PATH, hostStreamControlUrl } from '../calendar/hostStreamControl';
 import { reportGuestInviteFailure, writeGuestInvite } from '../calendar/guestInviteSync';
 import { PUBLIC_DTC_EVENTS_CALENDAR, resolveHoldGoogleCalendars } from '../calendar/dapierBroker';
 import { resolveInteractiveActor } from '../identity/actor';
@@ -472,12 +474,13 @@ async function expireRoute(event: LambdaEvent, client: DynamoDBDocumentClient): 
 }
 
 /** Guest-safe view of a live Google event; internal extendedProperties never leave the backend. */
-function googleEventView(event: any) {
+function googleEventView(event: LiveGoogleEvent) {
   return {
     id: event.id,
     status: event.status,
     summary: event.summary,
-    description: event.description,
+    description: event.description?.split('\n')
+      .filter(line => !HOST_STREAM_CONTROL_PATH.test(line)).join('\n').trimEnd(),
     location: event.location,
     start: event.start,
     end: event.end,
@@ -492,7 +495,9 @@ function publicCalendarWarnings(event: any): string[] {
   const details = `${event.description || ''}\n${event.location || ''}`;
   const warnings = [];
   if (/zoom\.us|zoom\.com/i.test(details)) warnings.push('public_calendar_contains_zoom_link');
-  if (/ops\.dtcdev\.click/i.test(details)) warnings.push('public_calendar_contains_internal_link');
+  if (/ops\.dtcdev\.click/i.test(details) || HOST_STREAM_CONTROL_PATH.test(details)) {
+    warnings.push('public_calendar_contains_internal_link');
+  }
   if ((event.attendees || []).length) warnings.push('public_calendar_contains_attendees');
   return warnings;
 }
@@ -550,12 +555,14 @@ async function verifyInviteRoute(id: string, event: LambdaEvent, client: DynamoD
     throw error;
   });
   const guests = record?.guestEmails?.length ? record.guestEmails : hold.guestRef ? [hold.guestRef] : [];
+  const zoomUrl = (await getZoomMeeting(client, hold.id))?.joinUrl || card?.eventTime?.zoomUrl || HOLD_ZOOM_LOCATION;
   const expected = buildGuestInvite({
     eventKey: hold.id, title: hold.title, guestTitle, documentUrl: hold.documentUrl, guests,
-    startIso: hold.startIso, endIso: hold.endIso,
-    zoomUrl: (await getZoomMeeting(client, hold.id))?.joinUrl || card?.eventTime?.zoomUrl || HOLD_ZOOM_LOCATION,
+    startIso: hold.startIso, endIso: hold.endIso, zoomUrl,
   }, deps.calendarIds);
-  const problems = await validateGuestInviteReadback(expected, hold.googleEventIds || {}, deps);
+  const problems = await validateGuestInviteReadback({
+    ...expected, hostStreamControlUrl: hostStreamControlUrl(card, zoomUrl),
+  }, hold.googleEventIds || {}, deps);
   return json(200, { holdId: hold.id, ok: problems.length === 0, problems, expected, googleWrites: 0, notificationsSent: 0 });
 }
 
