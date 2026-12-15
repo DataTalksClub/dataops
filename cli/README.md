@@ -74,6 +74,7 @@ subcommands, flags, and examples.
 | `books` | Book of the Week entries: `list`, `show`, `create`, `update` |
 | `events` | past events archive (Luma descriptions, speakers, recordings): `list` (`--course`, `--date`), `show`, `create`, `update`, `delete`, `import` |
 | `event` | unified Card event lifecycle: `propose`, `approve`, `reschedule`, `update` (silent in-place metadata/Zoom reconciliation with `sendUpdates=none`), `release`, `show`, `retry`, `poll`, `withdraw-reschedule` (audited, DynamoDB-only return of a same-slot reschedule to its approval), `reconcile-card` (preview-first, DynamoDB-only recovery of a DataOps-origin `card:<id>` invitation) |
+| `livestream-rehearsals` | isolated Unlisted livestream rehearsals (`create`, `show`, `finish`) |
 | `calendar` | read-only events (Cards, podcast episodes, newsletter issues) and open slots |
 | `promotion` | Promotion plan: `plan`, `gaps`, `queue`, `channels`, `show`, `create`, `update`, `delete`, `attach-image` (existing DataOps public image), `approve`/`reject` (owner), `sync` (Typefully ids and status, or `--file`), `copy`, `occasion`, `apply-playbook`, `playbooks`, `playbook`, `import` (`--dry-run`) |
 | `plans` | why and by when: `list`, `show`, `create`, `update`, `note`, `goals add` / `show` / `update` / `remove`. A plan's work is ordinary Tasks: `tasks create --subject-type plan --subject-id <plan>`, `tasks list --subject-type plan --subject-id <plan>` |
@@ -180,6 +181,65 @@ refusal is a `409 event_conflict` (exit code 5) whose message names the cause,
 such as an active event on the Card. Re-timing the Card afterwards with
 `cards time` moves the invitation and the public event entries together; `event release`
 cancels the invitation only.
+
+## Preview a livestream rehearsal's launch email
+
+The website's public event scheduler starts checking for a ready stream link
+10 minutes before the scheduled start. It queues `event-launch` once the
+link is ready for that start. An isolated rehearsal has no audience.
+Use Relay to preview the published template with the verified rehearsal URL.
+
+Set `rehearsal_id` to the rehearsal UUID and `template_version` to the
+published `event-launch` version used by the website. With a Relay operator
+profile, set `relay_template` to
+`/api/admin/clients/<website-client-id>/transactional/templates/event-launch`.
+If you're using a website Relay client profile, use
+`/api/transactional/templates/event-launch` instead. Check the published
+version with `relay api GET "${relay_template}/versions"`.
+
+```bash
+set -o pipefail
+rehearsal_launch_payload() {
+  dataops livestream-rehearsals show "$rehearsal_id" --json |
+    jq -e --arg id "$rehearsal_id" --argjson version "$template_version" '
+      .rehearsal |
+      select(($version | type == "number" and . > 0 and floor == .) and
+        .id == $id and .state == "prepared" and .ready == true and
+        .providerPrivacy == "unlisted" and .thumbnailSet == true and
+        (.watchReady | type == "string" and test("^https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}$"))) |
+      {template_version: $version, context: {
+        event_title: .title, stream_url: .watchReady,
+        event_url: "https://datatalks.club/", qna_url: "https://datatalks.club/",
+        user_name: "Internal rehearsal", site_name: "DataTalks.Club"
+      }}'
+}
+
+payload=$(rehearsal_launch_payload) &&
+  printf '%s\n' "$payload" | relay api POST "${relay_template}/preview" --data-file -
+```
+
+The command stops before preview if the rehearsal lacks a verified link.
+Check that `published` is true and `missing_context` is empty. Verify that
+the HTML and plain text both contain the exact `stream_url`. Use the site
+root for `event_url` and `qna_url` because the rehearsal has neither page.
+
+After checking the preview, set `internal_recipient` to an approved internal
+mailbox on Relay's `TRANSACTIONAL_TEST_SEND_ALLOWLIST`.
+Relay rejects the request when the allowlist is empty or the address is absent.
+
+```bash
+fresh_payload=$(rehearsal_launch_payload) &&
+  [ "$fresh_payload" = "$payload" ] &&
+  send_payload=$(jq -e --arg email "$internal_recipient" '
+    select($email != "") | . + {email: $email}' <<< "$fresh_payload") &&
+  printf '%s\n' "$send_payload" | relay api POST "${relay_template}/test-send" --data-file -
+```
+
+Relay queues this test immediately. Check its message ID with
+`relay status <message-id>` using the website Relay client profile. Record
+the inbox receipt time and the watch URL separately from the expected notice
+time (10 minutes before the scheduled start). Each test-send request can queue
+a new message.
 
 ## Reconcile duplicate ledger rows
 
