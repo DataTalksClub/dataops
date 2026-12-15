@@ -1,7 +1,8 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
+import { TABLE_ARTIFACTS } from '../src/db/tableNames';
 import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
 import { handleLivestreamRehearsalRoutes } from '../src/routes/livestreamRehearsals';
 import { sanitizeRehearsal } from '../src/livestream/rehearsals';
@@ -11,6 +12,7 @@ const TOKEN = 'synthetic-rehearsal-token-must-not-leak';
 const REHEARSAL_ID = '11111111-1111-4111-8111-111111111111';
 const FUTURE = new Date(Date.now() + 3 * 3600_1000).toISOString();
 const WATCH = 'https://www.youtube.com/watch?v=abcDEF12345';
+const FINISHED_AT = '2026-01-02T03:04:05.000Z';
 
 let db: DynamoDBDocumentClient;
 const site = {
@@ -40,8 +42,9 @@ const fakeFetch: typeof fetch = async (input, init) => {
   if (url.pathname === `/api/v1/admin/livestream-rehearsals/${REHEARSAL_ID}` && (init?.method || 'GET') === 'GET') {
     return reply(200, { rehearsal });
   }
-  if (url.pathname === `/api/v1/admin/livestream-rehearsals/${REHEARSAL_ID}/finish`) {
-    return reply(200, { rehearsal: { ...rehearsal, state: 'finished', finished_at: new Date().toISOString(), watch_url: WATCH } });
+  if (url.pathname === `/api/v1/admin/livestream-rehearsals/${REHEARSAL_ID}/finish` && init?.method === 'POST') {
+    site.rehearsal = { ...rehearsal, state: 'finished', finished_at: FINISHED_AT };
+    return reply(200, { rehearsal: site.rehearsal });
   }
   return reply(404, { error: { code: 'not_found' } });
 };
@@ -119,13 +122,74 @@ test('show by stable key is a read-only GET and gates the watch link on ready', 
   assert.equal(JSON.parse(pending.body!).rehearsal.watchReady, null, 'an unverified watch URL is never shown as ready');
 });
 
-test('finish preserves the original Unlisted replay and never deletes', async () => {
-  await call('/api/livestream-rehearsals', 'POST', { idempotency_key: 'rehearsal.test.finish', scheduled_start: FUTURE, title: 'DataOps rehearsal test finish' });
+test('finish by key or UUID preserves the same stored Unlisted replay', async () => {
+  const key = 'rehearsal.test:finish_1';
+  const path = '/api/livestream-rehearsals';
+  const sitePath = `/api/v1/admin/livestream-rehearsals/${REHEARSAL_ID}`;
+  site.rehearsal = { idempotency_key: key, watch_url: WATCH };
+  const created = await call(path, 'POST', { idempotency_key: key, scheduled_start: FUTURE, title: 'DataOps rehearsal test finish' });
+  assert.equal(created.statusCode, 200, created.body);
   site.requests = [];
-  const finished = await call(`/api/livestream-rehearsals/${REHEARSAL_ID}/finish`, 'POST');
+  const finished = await call(`${path}/${encodeURIComponent(key)}/finish`, 'POST');
   assert.equal(finished.statusCode, 200, finished.body);
   const body = JSON.parse(finished.body!);
+  assert.equal(body.rehearsal.id, REHEARSAL_ID);
   assert.equal(body.rehearsal.state, 'finished');
-  assert.equal(body.rehearsal.watchUrl, WATCH, 'the replay reference keeps the original watch URL');
-  assert.ok(site.requests.every((request) => request.method !== 'DELETE'), 'no delete for the provider video');
+  assert.equal(body.rehearsal.watchUrl, WATCH);
+  assert.equal(body.stored.rehearsalId, REHEARSAL_ID);
+  assert.equal(body.stored.idempotencyKey, key);
+  assert.equal(body.stored.finishedAt, FINISHED_AT);
+  assert.equal(body.stored.watchUrl, WATCH);
+
+  const readStored = () => db.send(new GetCommand({
+    TableName: TABLE_ARTIFACTS,
+    Key: { PK: `REHEARSAL#${key}`, SK: `REHEARSAL#${key}` },
+    ConsistentRead: true,
+  }));
+  const beforeRetry = (await readStored()).Item;
+  for (const ref of [REHEARSAL_ID, key]) {
+    const retry = await call(`${path}/${ref}/finish`, 'POST');
+    assert.equal(retry.statusCode, 200, retry.body);
+    assert.deepEqual(JSON.parse(retry.body!), body);
+  }
+  assert.deepEqual((await readStored()).Item, beforeRetry);
+  assert.deepEqual(site.requests.map(({ method, path }) => [method, path]), [
+    ['GET', sitePath],
+    ['POST', `${sitePath}/finish`],
+    ['GET', sitePath],
+    ['GET', sitePath],
+  ]);
+});
+
+test('finish on an already completed website row leaves a stale local record untouched', async () => {
+  const key = 'rehearsal.test.stale';
+  const path = '/api/livestream-rehearsals';
+  const created = await call(path, 'POST', { idempotency_key: key, scheduled_start: FUTURE });
+  assert.equal(created.statusCode, 200, created.body);
+  site.rehearsal = { idempotency_key: key, state: 'finished', finished_at: FINISHED_AT, watch_url: WATCH };
+  site.requests = [];
+  const result = await call(`${path}/${key}/finish`, 'POST');
+  assert.equal(result.statusCode, 200, result.body);
+  assert.equal(JSON.parse(result.body!).rehearsal.finishedAt, FINISHED_AT);
+  assert.equal(JSON.parse(result.body!).stored.finishedAt, null);
+  assert.deepEqual(site.requests.map(({ method }) => method), ['GET']);
+  const { Item } = await db.send(new GetCommand({
+    TableName: TABLE_ARTIFACTS,
+    Key: { PK: `REHEARSAL#${key}`, SK: `REHEARSAL#${key}` },
+    ConsistentRead: true,
+  }));
+  assert.equal(Item?.state, 'waiting');
+});
+
+test('unknown references return the same not-found response without reaching the website', async () => {
+  for (const ref of ['unknown:test.key', '22222222-2222-4222-8222-222222222222']) {
+    const path = `/api/livestream-rehearsals/${encodeURIComponent(ref)}`;
+    const shown = await call(path, 'GET');
+    const finished = await call(`${path}/finish`, 'POST');
+    assert.equal(shown.statusCode, 404);
+    assert.equal(finished.statusCode, 404);
+    assert.deepEqual(JSON.parse(finished.body!), { error: 'Unknown rehearsal.', code: 'not_found' });
+    assert.equal(finished.body, shown.body);
+  }
+  assert.deepEqual(site.requests, []);
 });

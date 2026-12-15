@@ -1,8 +1,8 @@
 /**
  * Isolated livestream rehearsal routes (no Card, no Event, no audience):
  *   POST /api/livestream-rehearsals        create-or-reuse by idempotency key
- *   GET  /api/livestream-rehearsals/:id    read-only status (never a provider write)
- *   POST /api/livestream-rehearsals/:id/finish   normal end, Unlisted replay preserved
+ *   GET  /api/livestream-rehearsals/:ref         status by id or key
+ *   POST /api/livestream-rehearsals/:ref/finish  normal end, Unlisted replay preserved
  *
  * There is no delete: finishing (or expiry) keeps the original Unlisted
  * YouTube video and watch URL, and DataOps keeps the replay reference.
@@ -46,9 +46,12 @@ async function loadByKey(db: DynamoDBDocumentClient, key: string): Promise<Rehea
   return (result.Item ?? null) as RehearsalRecord | null;
 }
 
-async function loadById(db: DynamoDBDocumentClient, id: string): Promise<RehearsalRecord | null> {
-  const result = await db.send(new GetCommand({ TableName: TABLE_ARTIFACTS, Key: keyById(id), ConsistentRead: true }));
-  return (result.Item ?? null) as RehearsalRecord | null;
+async function resolveRehearsal(db: DynamoDBDocumentClient, ref: string): Promise<RehearsalRecord | null> {
+  if (UUID.test(ref)) {
+    const { Item: link } = await db.send(new GetCommand({ TableName: TABLE_ARTIFACTS, Key: keyById(ref.toLowerCase()), ConsistentRead: true }));
+    if (link?.idempotencyKey) return loadByKey(db, link.idempotencyKey);
+  }
+  return loadByKey(db, ref);
 }
 
 async function storeRecord(db: DynamoDBDocumentClient, view: RehearsalView, input: { idempotencyKey: string; title: string; zoomMeetingId: string | null }): Promise<RehearsalRecord> {
@@ -72,15 +75,14 @@ async function storeRecord(db: DynamoDBDocumentClient, view: RehearsalView, inpu
   return record;
 }
 
-async function touchRecord(db: DynamoDBDocumentClient, view: RehearsalView): Promise<void> {
-  const link = await loadById(db, view.id);
-  const key = link?.idempotencyKey;
-  const params = { TableName: TABLE_ARTIFACTS, Key: key ? keyByKey(key) : keyById(view.id) };
+async function touchRecord(db: DynamoDBDocumentClient, stored: RehearsalRecord, view: RehearsalView): Promise<void> {
   await db.send(new UpdateCommand({
-    ...params,
+    TableName: TABLE_ARTIFACTS,
+    Key: keyByKey(stored.idempotencyKey),
+    ConditionExpression: 'rehearsalId = :id AND #state <> :terminal',
     UpdateExpression: 'SET #state = :state, #ready = :ready, #watch = :watch, #finished = :finished, updatedAt = :at',
     ExpressionAttributeNames: { '#state': 'state', '#ready': 'ready', '#watch': 'watchUrl', '#finished': 'finishedAt' },
-    ExpressionAttributeValues: { ':state': view.state, ':ready': view.ready, ':watch': view.watchUrl, ':finished': view.finishedAt, ':at': new Date().toISOString() },
+    ExpressionAttributeValues: { ':id': view.id, ':terminal': 'finished', ':state': view.state, ':ready': view.ready, ':watch': view.watchUrl, ':finished': view.finishedAt, ':at': new Date().toISOString() },
   })).catch(() => undefined);
 }
 
@@ -143,10 +145,9 @@ function cleanTitle(raw: unknown): string | null {
 
 export async function handleLivestreamRehearsalRoutes(event: LambdaEvent, db: DynamoDBDocumentClient): Promise<LambdaResponse | null> {
   const path = event.path || '';
-  const finishMatch = /^\/api\/livestream-rehearsals\/([A-Za-z0-9-]+)\/finish\/?$/.exec(path);
-  const itemMatch = /^\/api\/livestream-rehearsals\/([A-Za-z0-9:._-]+)\/?$/.exec(path);
+  const itemMatch = /^\/api\/livestream-rehearsals\/([^/]+)(\/finish)?\/?$/.exec(path);
   const collection = /^\/api\/livestream-rehearsals\/?$/.test(path);
-  if (!collection && !itemMatch && !finishMatch) return null;
+  if (!collection && !itemMatch) return null;
   const method = event.httpMethod || 'GET';
   if (!['GET', 'POST'].includes(method)) return json(405, { error: 'Method not allowed' });
   const resolved = await resolveInteractiveActor(db, event, method === 'GET' ? 'work-read' : 'work-write');
@@ -174,48 +175,36 @@ export async function handleLivestreamRehearsalRoutes(event: LambdaEvent, db: Dy
     } catch (error) { return siteFailure(error); }
   }
 
-  if (collection) return json(405, { error: 'Method not allowed' });
-
-  const rawRef = decodeURIComponent((finishMatch?.[1] ?? itemMatch?.[1] ?? '').trim());
-  if (!rawRef) return json(400, { error: 'Unknown rehearsal.' });
-
-  if (finishMatch && method === 'POST') {
-    if (!UUID.test(rawRef)) return json(400, { error: 'Unknown rehearsal.' });
-    try {
-      const rehearsal = await finishWebsiteRehearsal(rawRef);
-      // Finish preserves the original Unlisted watch URL: the stored replay
-      // reference keeps pointing at the same broadcast.
-      await touchRecord(db, rehearsal);
-      const link = await loadById(db, rehearsal.id);
-      const stored = link?.idempotencyKey ? await loadByKey(db, link.idempotencyKey) : await loadById(db, rehearsal.id);
-      return json(200, viewPayload(rehearsal, (stored ?? null) as RehearsalRecord | null));
-    } catch (error) { return siteFailure(error); }
+  const finishing = Boolean(itemMatch?.[2]);
+  if (!itemMatch || method !== (finishing ? 'POST' : 'GET')) {
+    return json(405, { error: 'Method not allowed' });
   }
 
-  if (itemMatch && method === 'GET') {
-    // Read-only polling: resolve a stable key locally, then GET the provider.
-    let id = rawRef;
-    let stored: RehearsalRecord | null = null;
-    if (!UUID.test(rawRef)) {
-      if (!REHEARSAL_KEY_PATTERN.test(rawRef)) return json(400, { error: 'Unknown rehearsal.' });
-      stored = await loadByKey(db, rawRef);
-      if (!stored) return json(404, { error: 'Unknown rehearsal.', code: 'not_found' });
-      id = stored.rehearsalId;
-    } else {
-      const link = await loadById(db, rawRef);
-      stored = link?.idempotencyKey ? await loadByKey(db, link.idempotencyKey) : null;
-    }
-    try {
-      const rehearsal = await getWebsiteRehearsal(id);
-      await touchRecord(db, rehearsal);
+  let ref: string;
+  try { ref = decodeURIComponent(itemMatch[1]); }
+  catch { return invalid('Invalid rehearsal reference.'); }
+  if (!REHEARSAL_KEY_PATTERN.test(ref)) return invalid('Invalid rehearsal reference.');
+
+  try {
+    const stored = await resolveRehearsal(db, ref);
+    if (!stored) return json(404, { error: 'Unknown rehearsal.', code: 'not_found' });
+    const rehearsal = await getWebsiteRehearsal(stored.rehearsalId);
+    // The website owns the current state. A completed rehearsal can be returned
+    // directly, even when the local cache predates its finish.
+    if (rehearsal.state === 'finished') {
       return json(200, viewPayload(rehearsal, stored));
-    } catch (error) {
-      if (error instanceof SiteError && (error.status === 404 || error.code === 'site-not-found')) {
-        return json(404, { error: 'Unknown rehearsal.', code: 'not_found' });
-      }
-      return siteFailure(error);
     }
+    if (finishing) {
+      const finished = await finishWebsiteRehearsal(stored.rehearsalId);
+      await touchRecord(db, stored, finished);
+      return json(200, viewPayload(finished, await loadByKey(db, stored.idempotencyKey)));
+    }
+    await touchRecord(db, stored, rehearsal);
+    return json(200, viewPayload(rehearsal, stored));
+  } catch (error) {
+    if (error instanceof SiteError && (error.status === 404 || error.code === 'site-not-found')) {
+      return json(404, { error: 'Unknown rehearsal.', code: 'not_found' });
+    }
+    return siteFailure(error);
   }
-
-  return json(405, { error: 'Method not allowed' });
 }
