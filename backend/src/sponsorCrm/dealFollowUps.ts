@@ -17,7 +17,8 @@ const TEMPLATE_ID = 'sponsor-post-draft';
 const POST_TYPES = /^(x post|linkedin post|(?:x |linkedin )?quote[ -]post|(?:x |linkedin )?video)$/i;
 const taskKey = (id: string) => ({ PK: `TASK#${id}`, SK: `TASK#${id}` });
 
-export const deliverableTaskId = (id: string) => `sponsor-deliverable-${digest(id).slice(0, 32)}`;
+export const DELIVERABLE_TASK_PREFIX = 'sponsor-deliverable-';
+export const deliverableTaskId = (id: string) => `${DELIVERABLE_TASK_PREFIX}${digest(id).slice(0, 32)}`;
 export const deliverableCardId = (id: string) => `sponsor-post-${digest(id).slice(0, 32)}`;
 export const draftDocumentId = (deliverableId: string, cardId: string) => `post-draft-${digest({ deliverableId, cardId }).slice(0, 32)}`;
 

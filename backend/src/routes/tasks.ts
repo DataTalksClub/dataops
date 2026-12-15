@@ -98,6 +98,7 @@ import {
 import { jsonResponse, JSON_HEADERS, parseJsonEvent as parseBody } from '../http';
 import { recordSowOnDeal } from '../sponsorCrm/sowDocument';
 import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
+import { sowTaskId } from '../sponsorCrm/dealSowGate';
 
 /**
  * Task routes: create, list, read, update, delete, and the atomic follow-up
@@ -992,6 +993,9 @@ export async function handleTaskRoutes(
       }
       if (existing.status === 'done') {
         return jsonResponse(400, { error: 'Completed tasks must be reopened before skipping' });
+      }
+      if (existing.subject?.type === 'sponsor-deal' && existing.id === sowTaskId(existing.subject.id)) {
+        return jsonResponse(409, { error: 'Complete this publication prerequisite with signed Statement of Work proof. A change to the deal terms can release the gate.' });
       }
       if (existing.adoptedSponsorDealId && existing.cardId
           && (await getCardConsistent(client, existing.cardId))?.sponsorPostAdoption?.gateTaskId === existing.id) {

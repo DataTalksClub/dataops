@@ -8,7 +8,7 @@ import { createUserWithId } from '../src/db/users';
 import { createCrmRecord, deterministicCrmId, getCrmRecord } from '../src/db/sponsorCrm';
 import { getCardConsistent } from '../src/db/cards';
 import { getTaskConsistent } from '../src/db/tasks';
-import { TABLE_SPONSOR_CRM, TABLE_TASKS } from '../src/db/tableNames';
+import { TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM, TABLE_TASKS } from '../src/db/tableNames';
 import { berlinToday } from '../src/relativeDates';
 import { financeFollowUpTaskId, readDealFinanceWorkflow } from '../src/sponsorFinance/dealFollowUps';
 import { deliverableCardId, deliverableTaskId } from '../src/sponsorCrm/dealFollowUps';
@@ -157,6 +157,11 @@ describe('signed SoW gate on CRM deal agreement', () => {
     const noProof = await resolveDone(task.id);
     assert.equal(noProof.statusCode, 400, noProof.body);
     assert.match(data(noProof).error, /attach the signed Statement of Work/);
+    const skipped = await invoke('POST', `/api/tasks/${task.id}/actions/skip`, {
+      expectedVersion: task.version, reason: 'Synthetic attempt to skip signing',
+    }, as(USER));
+    assert.equal(skipped.statusCode, 409, skipped.body);
+    assert.equal((await sow(created.id))!.status, 'todo');
     assert.equal((await getCrmRecord(client, 'deal', created.id))!.sowDocument, undefined);
 
     const signed = await resolveDone(task.id, { link: 'https://sign.example.invalid/sow-signed.pdf' });
@@ -177,9 +182,13 @@ describe('signed SoW gate on CRM deal agreement', () => {
   it('a trusted company skips the SoW and its publication Tasks are not gated', async () => {
     const { deal: created } = await deal({ status: 'agreed', paymentTiming: 'pay-after-publish', trusted: true });
     const post = await deliverable(created.id);
+    const later = await deliverable(created.id);
     assert.equal(await sow(created.id), null);
     assert.equal((await publication(post))!.dependsOn, undefined);
     assert.equal((await resolveDone((await publication(post))!.id)).statusCode, 200);
+    await updateDeal(created, { paymentTiming: 'prepaid' });
+    assert.equal(await sow(created.id), null);
+    assert.deepEqual((await publication(later))!.dependsOn, [financeFollowUpTaskId(created.id, 'confirm-receipt')]);
   });
 
   it('a prepaid deal has no SoW Task and publishing waits for the payment confirmation', async () => {
@@ -257,6 +266,11 @@ describe('signed SoW gate on CRM deal agreement', () => {
     const prepaid = await updateDeal(created, { paymentTiming: 'prepaid' });
     assert.equal((await sow(prepaid.id))!.status, 'skipped');
     assert.equal((await sow(prepaid.id))!.skipReason, 'Deal is prepaid: publishing waits for the payment confirmation');
+    const confirmation = financeFollowUpTaskId(prepaid.id, 'confirm-receipt');
+    assert.deepEqual((await publication(post))!.dependsOn, [confirmation]);
+    const refused = await resolveDone((await publication(post))!.id);
+    assert.equal(refused.statusCode, 409, refused.body);
+    assert.match(data(refused).error, /Confirm receipt of payment/);
     const edited = await invoke('PUT', `/api/sponsor-crm/deliverables/${post.id}`, { version: post.version, title: 'Launch post' }, as(USER));
     assert.equal(edited.statusCode, 200, edited.body);
     assert.deepEqual((await publication(post))!.dependsOn, [financeFollowUpTaskId(prepaid.id, 'confirm-receipt')]);
@@ -267,19 +281,49 @@ describe('signed SoW gate on CRM deal agreement', () => {
     assert.equal((await sow(trusted.id))!.id, task.id);
     // Already skipped by the system, the Task stays skipped under either cause.
     assert.equal((await sow(trusted.id))!.status, 'skipped');
+    assert.equal((await publication(post))!.dependsOn, undefined);
     const later = await deliverable(trusted.id);
     assert.equal((await publication(later))!.dependsOn, undefined);
     assert.equal((await sowTasksOf(trusted.id)).length, 0);
   });
 
-  it('a deal without a recorded payment timing is gated where the SOP triggers: a social post deal or a first-time sponsor', async () => {
-    // A repeat sponsor on another deal type keeps its process until the deal is marked pay-after-publish.
+  it('keeps new publication Tasks behind payment when creation races a change to prepaid terms', async () => {
+    const { deal: created } = await deal({ status: 'agreed', paymentTiming: 'pay-after-publish' });
+    const input = {
+      dealId: created.id, channel: 'other', contentType: 'Other', plannedPublicationDate: DATE,
+    };
+    const createPost = () => invoke('POST', '/api/sponsor-crm/deliverables', input, as(USER));
+    const [postResponse, dealResponse] = await Promise.all([
+      createPost(),
+      invoke('PUT', `/api/sponsor-crm/deals/${created.id}`, { version: created.version, paymentTiming: 'prepaid' }, as(USER)),
+    ]);
+    assert.ok([200, 409].includes(dealResponse.statusCode), dealResponse.body);
+    assert.ok([201, 409].includes(postResponse.statusCode), postResponse.body);
+    if (dealResponse.statusCode === 409) await updateDeal(created, { paymentTiming: 'prepaid' });
+    const retried = postResponse.statusCode === 409 ? await createPost() : postResponse;
+    assert.equal(retried.statusCode, 201, retried.body);
+    assert.deepEqual((await publication(data(retried)))!.dependsOn, [financeFollowUpTaskId(created.id, 'confirm-receipt')]);
+    assert.equal((await sow(created.id))!.status, 'skipped');
+  });
+
+  it('gates unpaid social and first-time deals, preserving the process for other repeat deals', async () => {
     const org = data(await organization());
+    const paid = await createCrmRecord(client, 'deal', { organizationId: org.id, status: 'agreed' });
+    const paidId = paid.item.id;
+    const paymentId = `sow-test-payment-${paidId}`;
+    const financeKey = `SPONSOR_FINANCE#${paidId}`;
     await client.send(new PutCommand({ TableName: TABLE_SPONSOR_CRM, Item: {
-      PK: `ORGANIZATION#${org.id}`, SK: `ORGANIZATION#${org.id}`,
-      ...await getCrmRecord(client, 'organization', org.id), relationship: 'customer',
+      PK: financeKey, SK: financeKey, id: paidId, recordType: 'sponsor-finance', dealId: paidId,
+      version: 1, invoiceRequirement: 'required', issuedOn: '2026-10-01', amountDue: '100.00', currency: 'EUR',
+      paymentLinkIds: [`SPONSOR_FINANCE_LINK#${paidId}#transaction#${paymentId}`], recordedPaymentIds: [],
     } }));
-    const repeat = data(await invoke('POST', '/api/sponsor-crm/deals', { organizationId: org.id, status: 'agreed' }, as(USER)));
+    await client.send(new PutCommand({ TableName: TABLE_BOOKKEEPING, Item: {
+      PK: `BOOKKEEPING#${paymentId}`, SK: `BOOKKEEPING#${paymentId}`, id: paymentId,
+      amount: '100.00', currency: 'EUR', paidDate: '2026-10-10',
+    } }));
+    const repeat = data(await invoke('POST', '/api/sponsor-crm/deals', {
+      organizationId: org.id, status: 'agreed', paymentTiming: 'pay-after-publish',
+    }, as(USER)));
     assert.equal(repeat.status, 'agreed');
     assert.equal(await sow(repeat.id), null);
     const newsletter = await deliverable(repeat.id, { channel: 'main', contentType: 'Newsletter' });
@@ -288,6 +332,7 @@ describe('signed SoW gate on CRM deal agreement', () => {
     const post = await deliverable(repeat.id);
     assert.equal((await sow(repeat.id))!.status, 'todo');
     assert.deepEqual((await publication(post))!.dependsOn, [sowTaskId(repeat.id)]);
+    assert.deepEqual((await publication(newsletter))!.dependsOn, [sowTaskId(repeat.id)]);
     // One social deliverable makes it a social deal: the newsletter slot is gated too.
     const slot = await deliverable(repeat.id, { channel: 'main', contentType: 'Newsletter' });
     assert.deepEqual((await publication(slot))!.dependsOn, [sowTaskId(repeat.id)]);
@@ -298,11 +343,7 @@ describe('signed SoW gate on CRM deal agreement', () => {
     assert.equal((await sow(first.id))!.status, 'todo');
     assert.deepEqual((await publication(firstSlot))!.dependsOn, [sowTaskId(first.id)]);
 
-    // A repeat sponsor's deal is gated on any deliverable once it is marked pay-after-publish.
-    const marked = await updateDeal(repeat, { paymentTiming: 'pay-after-publish' });
-    const later = await deliverable(marked.id, { channel: 'standalone', contentType: 'Newsletter' });
-    assert.deepEqual((await publication(later))!.dependsOn, [sowTaskId(marked.id)]);
-    assert.equal((await sowTasksOf(marked.id)).length, 1);
+    assert.equal((await sowTasksOf(repeat.id)).length, 1);
   });
 
   it('a publication recorded in CRM closes its Task as a fact and never plans a SoW Task', async () => {

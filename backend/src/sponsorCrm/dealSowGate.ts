@@ -9,12 +9,8 @@
  *   the payment confirmation Task;
  * - trusted company: no SoW, publishing is not gated;
  * - a signed SoW already recorded on the deal: not gated;
- * - a pay-after-publish deal of any other company: one deal-bound "SoW signed"
- *   Task, and every publication Task depends on it;
- * - a deal with no recorded payment timing, unpaid, of a company that is not
- *   yet a customer: the same SoW gate, but only where the SOP's trigger names
- *   it, a social post deal or a first-time sponsor. Repeat sponsors on other
- *   deal types keep their process until the deal is marked pay-after-publish.
+ * - an unpaid social post deal or an unpaid first-time sponsor: one
+ *   deal-bound "SoW signed" Task, and every publication Task depends on it.
  *
  * The SoW Task id is derived from the deal id, so a deal has one at most.
  * Lifecycle updates and deliverable edits replan that same row, which keeps
@@ -25,17 +21,19 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getCardConsistent } from '../db/cards';
 import { sponsorPostAdoptionCardId } from './adoptedDealTasks';
-import { getCrmRecord, listCrmRecords, type CrmRecord } from '../db/sponsorCrm';
+import { getCrmRecord, listCrmRecords, listOrganizationDeals, type CrmRecord } from '../db/sponsorCrm';
 import { putAtVersion, putNew, type TransactionItem } from '../db/plannedWrite';
 import { TABLE_TASKS } from '../db/tableNames';
 import { getTaskConsistent } from '../db/tasks';
 import { berlinToday } from '../relativeDates';
 import {
-  financeFollowUpTaskId, readDealFinanceWorkflow, type DealFinanceSchedule, type DealFinanceWorkflow,
+  financeFollowUpTaskId, readDealFinanceWorkflow, type DealFinanceSchedule,
 } from '../sponsorFinance/dealFollowUps';
 import { resolveDealOwnerId } from '../sponsorFinance/finomPaidTask';
+import { financeLedger } from '../sponsorFinance/ledger';
+import { relatedDealTasks } from '../sponsorFinance/paymentFollowUp';
 import type { Task } from '../types';
-import { deliverableTaskId, isSocialDeliverable } from './dealFollowUps';
+import { DELIVERABLE_TASK_PREFIX, deliverableTaskId, isSocialDeliverable } from './dealFollowUps';
 import { realDate } from './model';
 import { SOW_REF } from './socialPostCard';
 
@@ -58,20 +56,24 @@ const sameIds = (left: string[] | undefined, right: string[] | undefined) => {
 const isAgreed = (deal: CrmRecord) => deal.status === 'agreed' && !deal.archivedAt && deal.active !== false;
 const isOpen = (task: Task | null): task is Task => task?.status === 'todo' || task?.status === 'waiting';
 const none = (): GatePlan => ({ items: [], gate: { kind: 'none' } });
-/** The CRM's customer relationships: a company with a paid deal behind it. */
-const CUSTOMER = new Set(['customer', 'dormant']);
+type GateFacts = { organization: CrmRecord | null; paymentConfirmed: boolean; social: boolean; signingOpen: boolean };
 
-type GateFacts = { organization: CrmRecord | null; enrolled: boolean; paymentConfirmed: boolean; social: boolean };
+/** Determine repeat sponsorship from the finance data behind the CRM customer view. */
+async function hasPaidBefore(client: DynamoDBDocumentClient, deal: CrmRecord, organization: CrmRecord | null) {
+  if (!organization) return false;
+  const deals = (await listOrganizationDeals(client, organization.id)).filter((other) => other.id !== deal.id);
+  if (!deals.length) return false;
+  const ledger = await financeLedger(client, berlinToday(), { organizations: [organization], deals, deliverables: [] });
+  return ledger.rows.some((row) => row.paymentState === 'paid');
+}
 
-/** The deal's gate by the SoW SOP rule table. */
-function decideGate(deal: CrmRecord, facts: GateFacts): PublicationGate {
-  if (!isAgreed(deal) || !facts.enrolled) return { kind: 'none' };
+/** Apply the signed SoW SOP to unpaid delivery and preserve the payment gate for prepaid deals. */
+async function decideGate(client: DynamoDBDocumentClient, deal: CrmRecord, facts: GateFacts): Promise<PublicationGate> {
   if (deal.paymentTiming === 'prepaid' || facts.paymentConfirmed) {
     return { kind: 'payment', taskId: financeFollowUpTaskId(deal.id, 'confirm-receipt') };
   }
   if (facts.organization?.trusted === true || deal.sowDocument) return { kind: 'none' };
-  const repeatSponsor = CUSTOMER.has(String(facts.organization?.relationship));
-  if (deal.paymentTiming !== 'pay-after-publish' && !facts.social && repeatSponsor) return { kind: 'none' };
+  if (!facts.signingOpen && !facts.social && await hasPaidBefore(client, deal, facts.organization)) return { kind: 'none' };
   return { kind: 'sow', taskId: sowTaskId(deal.id) };
 }
 
@@ -132,14 +134,17 @@ async function sowTaskItems(
   return [putNew(TABLE_TASKS, taskKey(id), row).item];
 }
 
-/** Add `gate` to each publication Task of `deliverables` that is still open. */
-async function gatePlannedPublications(client: DynamoDBDocumentClient, deal: CrmRecord, deliverables: CrmRecord[], gate: PublicationGate): Promise<TransactionItem[]> {
-  if (gate.kind === 'none') return [];
-  const tasks = await Promise.all(deliverables.map((item) => getTaskConsistent(client, deliverableTaskId(item.id))));
+/** Rewrite open publication Tasks, including new rows the CRM type index has yet to project. */
+async function gatePlannedPublications(client: DynamoDBDocumentClient, dealId: string, gate: PublicationGate, excludedTaskId?: string): Promise<TransactionItem[]> {
+  const changes = (await relatedDealTasks(client, dealId))
+    .filter((task) => task.id.startsWith(DELIVERABLE_TASK_PREFIX) && task.id !== excludedTaskId && !task.adoptedSponsorDealId
+      && !sameIds(task.dependsOn, gatedDependsOn(task.dependsOn, dealId, gate)));
+  const tasks = await Promise.all(changes.map((task) => getTaskConsistent(client, task.id)));
   const now = new Date().toISOString();
   return tasks.flatMap((task) => {
-    if (!isOpen(task)) return [];
-    const dependsOn = gatedDependsOn(task.dependsOn, deal.id, gate);
+    if (!isOpen(task) || task.adoptedSponsorDealId) return [];
+    if (task.subject?.type !== 'sponsor-deal' || task.subject.id !== dealId) return [];
+    const dependsOn = gatedDependsOn(task.dependsOn, dealId, gate);
     if (sameIds(task.dependsOn, dependsOn)) return [];
     const row: Record<string, unknown> = { ...task, version: task.version + 1, updatedAt: now };
     if (dependsOn) row.dependsOn = dependsOn; else delete row.dependsOn;
@@ -160,47 +165,45 @@ async function gatePlannedPublications(client: DynamoDBDocumentClient, deal: Crm
 export async function planDealSowGate(
   client: DynamoDBDocumentClient,
   deal: CrmRecord,
-  options: SowOptions & { enroll?: boolean; fresh?: boolean; deliverable?: Record<string, unknown>; financeSchedule?: DealFinanceSchedule },
+  options: SowOptions & { enroll?: boolean; termsChanged?: boolean; fresh?: boolean; deliverable?: Record<string, unknown>; financeSchedule?: DealFinanceSchedule },
 ): Promise<GatePlan> {
   const existing = await getTaskConsistent(client, sowTaskId(deal.id));
-  // Historical adoption pins the reviewed publication graph to its existing Tasks.
   if (existing?.adoptedSponsorDealId) return none();
-  if (options.enroll && !options.fresh) {
+  if (!existing && !options.enroll && !options.termsChanged) return none();
+  // Historical adoption pins the reviewed publication graph to its existing Tasks.
+  if (!existing && !options.fresh) {
     const adopted = await getCardConsistent(client, sponsorPostAdoptionCardId(deal.id));
     if (adopted?.sponsorPostAdoption) return none();
   }
-  if (!existing && !options.enroll) return none();
+  if (!isAgreed(deal)) {
+    return { items: await sowTaskItems(client, deal, existing, null,
+      { status: 'skipped', reason: 'Sponsor follow-up no longer applies' }, options), gate: { kind: 'none' } };
+  }
   const [organization, workflow, payment] = await Promise.all([
     deal.organizationId ? getCrmRecord(client, 'organization', String(deal.organizationId)) : null,
     readDealFinanceWorkflow(client, deal.id),
     options.financeSchedule ? Promise.resolve(null) : getTaskConsistent(client, financeFollowUpTaskId(deal.id, 'check-payment')),
   ]);
   // A workflow created in this write is not readable yet; enrolling means the deal has one after it.
-  const facts: Omit<GateFacts, 'social'> = { organization, enrolled: Boolean(options.enroll) || Boolean(workflow?.followUpTaskIds),
+  if (!options.enroll && !workflow?.followUpTaskIds) return none();
+  const facts: Omit<GateFacts, 'social'> = { organization, signingOpen: isOpen(existing),
     paymentConfirmed: options.financeSchedule
       ? options.financeSchedule['check-payment'].status === 'done' : payment?.status === 'done' };
-  if (!options.enroll) {
-    const gate = decideGate(deal, { ...facts, social: false });
-    if (!isAgreed(deal)) {
-      return { items: await sowTaskItems(client, deal, existing, organization,
-        { status: 'skipped', reason: 'Sponsor follow-up no longer applies' }, options), gate };
-    }
-    if (gate.kind === 'sow') {
-      return { items: await sowTaskItems(client, deal, existing, organization, { status: 'open' }, options), gate };
-    }
-    const reason = deal.paymentTiming === 'prepaid' ? 'Deal is prepaid: publishing waits for the payment confirmation'
-      : facts.paymentConfirmed ? 'Payment is confirmed: no Statement of Work is required'
-      : facts.organization?.trusted === true ? 'Trusted company: the Statement of Work is skipped' : null;
-    return { items: reason === null ? [] : await sowTaskItems(client, deal, existing, organization, { status: 'skipped', reason }, options), gate };
-  }
   // The deliverables of a deal created in this write are not listed yet: the one created with it is given.
   const deliverables = options.fresh ? [] : await dealDeliverables(client, deal.id);
-  const gate = decideGate(deal, { ...facts,
+  const gate = await decideGate(client, deal, { ...facts,
     social: Boolean(options.deliverable && isSocialDeliverable(options.deliverable as CrmRecord)) || deliverables.some(isSocialDeliverable) });
+  const reason = deal.paymentTiming === 'prepaid' ? 'Deal is prepaid: publishing waits for the payment confirmation'
+    : facts.paymentConfirmed ? 'Payment is confirmed: no Statement of Work is required'
+    : organization?.trusted === true ? 'Trusted company: the Statement of Work is skipped' : null;
+  const target: SowTarget | null = gate.kind === 'sow' ? { status: 'open' }
+    : reason ? { status: 'skipped', reason } : null;
+  const sowItems = target ? await sowTaskItems(client, deal, existing, organization, target, options) : [];
+  const shouldRewrite = !options.fresh && (options.enroll || options.termsChanged || sowItems.length);
   return {
     items: [
-      ...(gate.kind === 'sow' ? await sowTaskItems(client, deal, existing, organization, { status: 'open' }, options) : []),
-      ...await gatePlannedPublications(client, deal, deliverables, gate),
+      ...sowItems,
+      ...(shouldRewrite ? await gatePlannedPublications(client, deal.id, gate) : []),
     ],
     gate,
   };
@@ -225,12 +228,16 @@ export async function planPublicationGate(
     getTaskConsistent(client, financeFollowUpTaskId(deal.id, 'check-payment')),
     getTaskConsistent(client, sowTaskId(deal.id)),
   ]);
-  const facts: GateFacts = { organization, enrolled: Boolean(workflow?.followUpTaskIds), paymentConfirmed: payment?.status === 'done', social: false };
-  let gate = decideGate(deal, facts);
-  // The SOP's trigger for a deal without a recorded payment timing: a social post deal, or a first-time sponsor.
-  if (gate.kind === 'none' && CUSTOMER.has(String(organization?.relationship)) && deal.paymentTiming !== 'pay-after-publish'
-      && (isSocialDeliverable(deliverable) || (await dealDeliverables(client, deal.id)).some(isSocialDeliverable))) {
-    gate = decideGate(deal, { ...facts, social: true });
+  if (!workflow?.followUpTaskIds) return none();
+  const siblings = (await dealDeliverables(client, deal.id)).filter((item) => item.id !== deliverable.id);
+  const gate = await decideGate(client, deal, { organization, paymentConfirmed: payment?.status === 'done', signingOpen: isOpen(sowTask),
+    social: isSocialDeliverable(deliverable) || siblings.some(isSocialDeliverable) });
+  if (gate.kind !== 'sow') return { gate, items: [] };
+  const items = await sowTaskItems(client, deal, sowTask, organization, { status: 'open' }, options);
+  if (!sowTask) {
+    // The first social deliverable can make the whole deal eligible after agreement.
+    // The caller plans the current Task, so only update its siblings here.
+    items.push(...await gatePlannedPublications(client, deal.id, gate, deliverableTaskId(deliverable.id)));
   }
-  return { gate, items: gate.kind === 'sow' ? await sowTaskItems(client, deal, sowTask, organization, { status: 'open' }, options) : [] };
+  return { gate, items };
 }

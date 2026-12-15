@@ -49,7 +49,7 @@ export async function transact(client:DynamoDBDocumentClient, requested: any[]) 
   catch(error){for(const snapshot of before.slice(0,applied).reverse()){if(snapshot.item)await client.send(new PutCommand({TableName:snapshot.table,Item:snapshot.item}));else await client.send(new DeleteCommand({TableName:snapshot.table,Key:snapshot.key}));}throw error;}
 }
 
-type CrmDependency = { kind: string; id: string };
+type CrmDependency = { kind: string; id: string; expectedVersion?: number };
 function dependencies(kind: string, value: Record<string, unknown>): CrmDependency[] {
   const refs: CrmDependency[] = [];
   if (['contact', 'deal', 'deliverable', 'message'].includes(kind) && value.organizationId) {
@@ -73,10 +73,12 @@ function addedDependencies(kind: string, before: Record<string, unknown>, after:
  * and invalidates deletion, or deletion wins and this existence check fails. */
 export async function transactCrmDependencies(client: DynamoDBDocumentClient, items: any[], refs: CrmDependency[]) {
   const unique = new Map(refs.map(ref => [key(ref.kind, ref.id), ref]));
-  const bumps = [...unique.keys()].map(pk => ({ Update: {
+  const bumps = [...unique].map(([pk, { expectedVersion }]) => ({ Update: {
     TableName: TABLE_SPONSOR_CRM, Key: { PK: pk, SK: pk },
-    UpdateExpression: 'ADD #version :one', ConditionExpression: 'attribute_exists(PK)',
-    ExpressionAttributeNames: { '#version': 'version' }, ExpressionAttributeValues: { ':one': 1 },
+    UpdateExpression: 'ADD #version :one',
+    ConditionExpression: expectedVersion === undefined ? 'attribute_exists(PK)' : '#version = :expected',
+    ExpressionAttributeNames: { '#version': 'version' },
+    ExpressionAttributeValues: { ':one': 1, ...(expectedVersion === undefined ? {} : { ':expected': expectedVersion }) },
   } }));
   if (items.length + bumps.length > 100) throw Object.assign(new Error('Too many CRM dependencies for one transaction'), { statusCode: 409 });
   try {
@@ -440,7 +442,8 @@ export async function updateDealAtomic(client: DynamoDBDocumentClient, existing:
     financeSchedule = followUps.schedule;
     items.push(...followUps.items);
   }
-  items.push(...(await planDealSowGate(client, next, { actorId, enroll: enteredAgreement, financeSchedule })).items);
+  const termsChanged = next.paymentTiming !== existing.paymentTiming || next.organizationId !== existing.organizationId;
+  items.push(...(await planDealSowGate(client, next, { actorId, enroll: enteredAgreement, termsChanged, financeSchedule })).items);
   await transactCrmDependencies(client, items, addedDependencies('deal', existing, next));
   return next;
 }
@@ -469,8 +472,12 @@ async function planNewDeliverable(
 export async function createDeliverableAtomic(client: DynamoDBDocumentClient, value: Record<string, unknown>, actorId: string) {
   const sourceKey = typeof value.sourceKey === 'string' ? value.sourceKey : '';
   try {
-    const { item, items } = await planNewDeliverable(client, value, actorId);
-    await transactCrmDependencies(client, items, dependencies('deliverable', item));
+    const deal = await getCrmRecord(client, 'deal', String(value.dealId));
+    if (!deal) throw Object.assign(new Error('Invalid deal reference'), { statusCode: 422 });
+    const { item, items } = await planNewDeliverable(client, value, actorId, deal);
+    // The publication plan used this version of the deal's terms.
+    await transactCrmDependencies(client, items, [...dependencies('deliverable', item),
+      { kind: 'deal', id: deal.id, expectedVersion: deal.version }]);
     return { item, duplicate: false };
   } catch (error) {
     if (sourceKey) {
@@ -490,7 +497,9 @@ export async function updateDeliverableAtomic(client: DynamoDBDocumentClient, ex
   if (advanced) next.readiness = advanced;
   for (const name of ['cardId', 'newsletterIssueId']) if (next[name] === null) delete next[name];
   if (NEWSLETTER_CHANNELS.has(String(next.channel)) && next.cardId === deliverableCardId(existing.id)) delete next.cardId;
-  const followUp = await planDeliverableFollowUp(client, next, { actorId });
+  const deal = await getCrmRecord(client, 'deal', String(next.dealId));
+  if (!deal) throw Object.assign(new Error('Invalid deal reference'), { statusCode: 422 });
+  const followUp = await planDeliverableFollowUp(client, next, { actorId, deal });
   if (followUp.cardId) next.cardId = followUp.cardId;
   const items: TransactionItem[] = [
     { Put: { TableName: TABLE_SPONSOR_CRM, Item: stored('deliverable', next), ConditionExpression: '#version = :version',
@@ -509,7 +518,8 @@ export async function updateDeliverableAtomic(client: DynamoDBDocumentClient, ex
     items.push({ Delete: { TableName: TABLE_SPONSOR_CRM, Key: { PK: scheduleKey, SK: scheduleKey },
       ConditionExpression: 'deliverableId = :deliverableId', ExpressionAttributeValues: { ':deliverableId': existing.id } } });
   }
-  await transactCrmDependencies(client, items, addedDependencies('deliverable', existing, next));
+  await transactCrmDependencies(client, items, [...addedDependencies('deliverable', existing, next),
+    { kind: 'deal', id: deal.id, expectedVersion: deal.version }]);
   return next;
 }
 
