@@ -18,10 +18,16 @@ export function hostStreamControlUrl(
 
 /** Only an independent personal copy, with no outside attendee, can carry a host action. */
 export function privateHostDescription(
-  description: string, url: string | undefined, calendar: string, attendees: Array<{email?: string}>,
+  description: string, zoomUrl: string | undefined, url: string | undefined, calendar: string,
+  attendees: Array<{email?: string}>,
 ): string | undefined {
-  if (!url || calendar.toLowerCase() !== DEFAULT_HOLD_GOOGLE_CALENDARS[0]) return undefined;
+  if (!url || !zoomUrl || calendar.toLowerCase() !== DEFAULT_HOLD_GOOGLE_CALENDARS[0]) return undefined;
   const recipients = attendees.map(attendee => attendee.email?.toLowerCase());
   if (recipients.length !== 1 || recipients[0] !== calendar.toLowerCase()) return undefined;
-  return [description, `End Stream: ${url}`].filter(Boolean).join('\n\n');
+  const finish = `End Stream: ${url}`;
+  const lines = description.split('\n');
+  const zoomLine = lines.findIndex(line => line.includes(zoomUrl));
+  if (zoomLine === -1) return [description, `Zoom link: ${zoomUrl}`, finish].filter(Boolean).join('\n\n');
+  lines.splice(zoomLine + 1, 0, '', finish);
+  return lines.join('\n');
 }

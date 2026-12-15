@@ -13,6 +13,7 @@ const card = { id: '00000000-1111-2222-3333-444444444444', status: 'active' as c
     mode: 'auto' as const, privacy: 'unlisted' as const, updatedAt: '2026-01-01T00:00:00Z', updatedBy: 'fixture',
   } };
 const zoomUrl = 'https://zoom.us/j/12345678901';
+const documentUrl = 'https://dataops.example/podcast-docs/fixture';
 const hostCalendar = DEFAULT_HOLD_GOOGLE_CALENDARS[0];
 const otherCalendar = 'producer@example.test';
 const guest = 'guest@example.test';
@@ -26,7 +27,7 @@ test('existing private host copy alone exposes End Stream and can be retried wit
   const provider = holdGoogleProvider();
   const deps = { calendarIds: [hostCalendar, otherCalendar], credential: 'fixture-token',
     connectionId: 'fixture-calendar', brokerUrl: 'https://dapier.example.test', fetchImpl: provider.fetchImpl };
-  const existing = buildGuestInvite({ eventKey: `card:${card.id}`, title, zoomUrl, guests: [guest], ...slot }, deps.calendarIds);
+  const existing = buildGuestInvite({ eventKey: `card:${card.id}`, title, zoomUrl, documentUrl, guests: [guest], ...slot }, deps.calendarIds);
   const added = await writeGuestInvite(existing, {}, deps);
   assert.equal(added.state, 'synced');
   const publicCopy = await syncPublicCalendarEntry({
@@ -36,7 +37,7 @@ test('existing private host copy alone exposes End Stream and can be retried wit
   assert.equal(publicCopy.state, 'synced');
   const originalCount = provider.calls.length;
 
-  const invite = buildGuestInvite({ eventKey: existing.eventKey, title, zoomUrl, guests: [guest],
+  const invite = buildGuestInvite({ eventKey: existing.eventKey, title, zoomUrl, documentUrl, guests: [guest],
     hostStreamControlUrl: control, ...slot }, deps.calendarIds);
   const first = await writeGuestInvite(invite, added.eventIds, deps);
   const retry = await writeGuestInvite(invite, first.eventIds, deps);
@@ -49,6 +50,10 @@ test('existing private host copy alone exposes End Stream and can be retried wit
     assert.equal(providerEvents.size, 1);
     if (calendar === hostCalendar) {
       assert.equal(event.description.split(control).length, 2);
+      assert.deepEqual(event.description.split('\n\n').slice(0, 2), [
+        `Zoom link: ${zoomUrl}`, `End Stream: ${control}`,
+      ]);
+      assert.ok(event.description.includes(documentUrl));
       assert.equal(event.location, zoomUrl);
       assert.equal(event.visibility, 'private');
       assert.deepEqual(event.attendees, [{ email: hostCalendar }]);

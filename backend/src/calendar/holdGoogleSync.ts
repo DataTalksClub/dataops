@@ -417,7 +417,7 @@ async function syncEvents(
         (!liveCurrent.end?.timeZone || liveCurrent.end.timeZone === event.timeZone);
       const patchBody: Record<string, unknown> = isOrganizer ? { ...body } : { ...copyBody };
       if (!isOrganizer) {
-        const description = privateHostDescription(event.description, event.hostStreamControlUrl, calendar, liveCurrent.attendees || []);
+        const description = privateHostDescription(event.description, event.location, event.hostStreamControlUrl, calendar, liveCurrent.attendees || []);
         if (description) {
           patchBody.description = description;
           patchBody.visibility = 'private';

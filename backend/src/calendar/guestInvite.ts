@@ -93,7 +93,7 @@ export function diffLiveInvite(expected: GuestInvite, live: LiveGoogleEvent, whe
   const problems: string[] = [];
   if (norm(live.summary) !== norm(expected.summary)) problems.push(`${where}: title is "${live.summary || ''}", expected "${expected.summary}"`);
   const privateDescription = !checkGuests
-    ? privateHostDescription(expected.description, expected.hostStreamControlUrl, where, live.attendees || [])
+    ? privateHostDescription(expected.description, expected.location, expected.hostStreamControlUrl, where, live.attendees || [])
     : undefined;
   if (privateDescription && live.visibility !== 'private') problems.push(`${where}: host controls must stay private`);
   if (norm(live.description) !== norm(privateDescription ?? expected.description)) problems.push(`${where}: description differs from the template (expected the Zoom link description)`);
