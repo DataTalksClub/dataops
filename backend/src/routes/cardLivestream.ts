@@ -16,6 +16,7 @@ import { json, parseJsonObjectBody } from '../http';
 import { resolveInteractiveActor, workAdminForbidden } from '../identity/actor';
 import { getWebsiteLivestream, retryWebsiteLivestream, type WebsiteLivestream } from '../livestream/client';
 import { recordLivestreamEvidence, recordLivestreamRetry } from '../livestream/evidence';
+import { planLinkedEvent, readLinkedEvent, usesLinkedEvent } from '../livestream/linkedEvent';
 import { eventZoomMeetingId, LIVESTREAM_MODES, LIVESTREAM_PRIVACY, livestreamClosed, livestreamZoom, ZOOM_MEETING_ID } from '../livestream/model';
 import { getLivestreamRow, LIVESTREAM_PENDING, livestreamKey, syncCardLivestream } from '../livestream/sync';
 import { SiteError } from '../sitePublish/siteClient';
@@ -24,8 +25,34 @@ import { mayAdministerCard } from './cards';
 
 type Website = ({ available: true } & WebsiteLivestream) | { available: false; code: string; message: string };
 
-async function readWebsite(db: DynamoDBDocumentClient, card: Card, read: (id: string) => Promise<WebsiteLivestream>): Promise<Website | null> {
-  const siteEventId = card.publicSite?.siteEventId;
+/** How a sponsored Card reaches its website event: through the Event page linked on the Card, verified on every read. */
+type LinkView =
+  | { state: 'verified'; eventPageUrl: string; publicId: number }
+  | { state: 'blocked'; code: string; message: string }
+  | { state: 'waiting'; message: string };
+
+/**
+ * The website event the Card's opt-in goes to: its bound listing, else for a
+ * sponsored Card the event behind its linked Event page, once verified to be
+ * the Card's own. Only GET reaches the website.
+ */
+async function streamTarget(db: DynamoDBDocumentClient, card: Card): Promise<{ siteEventId: string | null; link: LinkView | null }> {
+  if (!usesLinkedEvent(card)) return { siteEventId: card.publicSite?.siteEventId ?? null, link: null };
+  try {
+    const plan = await planLinkedEvent(db, card);
+    if (plan.kind === 'waiting') return { siteEventId: null, link: { state: 'waiting', message: plan.message } };
+    if (plan.kind === 'refused') return { siteEventId: null, link: { state: 'blocked', code: plan.code, message: plan.message } };
+    const link = await readLinkedEvent(plan, card);
+    return link.ok
+      ? { siteEventId: link.siteEventId, link: { state: 'verified', eventPageUrl: link.eventPageUrl, publicId: link.publicId } }
+      : { siteEventId: null, link: { state: 'blocked', code: link.code, message: link.message } };
+  } catch (error) {
+    if (error instanceof SiteError) return { siteEventId: null, link: { state: 'blocked', code: error.code, message: error.message } };
+    throw error;
+  }
+}
+
+async function readWebsite(db: DynamoDBDocumentClient, card: Card, read: (id: string) => Promise<WebsiteLivestream>, siteEventId: string | null): Promise<Website | null> {
   if (!siteEventId) return null;
   try {
     const view = await read(siteEventId);
@@ -38,7 +65,8 @@ async function readWebsite(db: DynamoDBDocumentClient, card: Card, read: (id: st
   }
 }
 
-export async function livestreamView(db: DynamoDBDocumentClient, card: Card, website: Website | null) {
+/** The opt-in, the send status and the website's state; `link` tells a sponsored Card how it reaches its event and, if it cannot, why. */
+export async function livestreamView(db: DynamoDBDocumentClient, card: Card, website: Website | null, link: LinkView | null = null) {
   const zoom = livestreamZoom(card);
   const row = await getLivestreamRow(db, card.id);
   return {
@@ -51,9 +79,11 @@ export async function livestreamView(db: DynamoDBDocumentClient, card: Card, web
       eventZoomMeetingId: zoom.eventId,
     },
     listing: Boolean(card.publicSite?.siteEventId),
+    ...(link ? { link } : {}),
     closed: livestreamClosed(card),
     sync: row ? { status: row.status, code: row.code ?? null, message: row.message ?? null, lastSyncedAt: row.lastSyncedAt ?? null } : null,
-    website,
+    // A linked event that cannot be used says so where the website's state would be.
+    website: website ?? (link?.state === 'blocked' ? { available: false, code: link.code, message: link.message } : null),
   };
 }
 
@@ -66,20 +96,29 @@ export async function handleCardLivestreamRoutes(event: LambdaEvent, db: DynamoD
   if (!resolved.ok) return resolved.response;
   const card = await getCardConsistent(db, match[1]);
   if (!card) return json(404, { error: 'Card not found' });
-  if (method === 'GET') return json(200, { livestream: await livestreamView(db, card, await readWebsite(db, card, getWebsiteLivestream)) });
+  if (method === 'GET') {
+    const target = await streamTarget(db, card);
+    return json(200, { livestream: await livestreamView(db, card, await readWebsite(db, card, getWebsiteLivestream, target.siteEventId), target.link) });
+  }
 
   if (!mayAdministerCard(resolved.actor, card)) return workAdminForbidden('Changing the livestream requires the Card owner or an admin');
   const body = parseJsonObjectBody(event.body);
   if (!body) return json(400, { error: 'Invalid JSON' });
 
   if (body.action === 'retry') {
-    if (!card.publicSite?.siteEventId) return json(409, { error: 'This Card has no datatalks.club event yet.', code: 'no-listing' });
+    const target = await streamTarget(db, card);
+    if (!target.siteEventId) {
+      const link = target.link;
+      if (link?.state === 'blocked') return json(409, { error: link.message, code: link.code });
+      if (link?.state === 'waiting') return json(409, { error: link.message, code: 'no-listing' });
+      return json(409, { error: 'This Card has no datatalks.club event yet.', code: 'no-listing' });
+    }
     // A refused send goes again first, so the website retries with the current settings.
     await syncCardLivestream(db, card.id, { force: true });
-    const website = await readWebsite(db, card, retryWebsiteLivestream);
+    const website = await readWebsite(db, card, retryWebsiteLivestream, target.siteEventId);
     await recordLivestreamRetry(db, card, resolved.actor.id || 'operator', website?.available ? website : null)
       .catch((error) => console.error('livestream retry evidence failed', { cardId: card.id, error: (error as Error)?.name }));
-    return json(202, { livestream: await livestreamView(db, (await getCardConsistent(db, card.id)) ?? card, website) });
+    return json(202, { livestream: await livestreamView(db, (await getCardConsistent(db, card.id)) ?? card, website, target.link) });
   }
   if (body.action !== 'set') return json(400, { error: 'action must be set or retry' });
   if (!Number.isInteger(body.expectedVersion) || Number(body.expectedVersion) < 1) return json(400, { error: 'expectedVersion must be an integer greater than or equal to 1' });
@@ -104,6 +143,7 @@ export async function handleCardLivestreamRoutes(event: LambdaEvent, db: DynamoD
     updatedBy: resolved.actor.id || 'system',
     updatedAt: new Date().toISOString(),
   };
+  const target = await streamTarget(db, card);
   try {
     // The opt-in and its reconciliation row commit together; the Cards stream then sends it to the website.
     await transactWrite(db, [
@@ -118,7 +158,7 @@ export async function handleCardLivestreamRoutes(event: LambdaEvent, db: DynamoD
         TableName: TABLE_ARTIFACTS, Key: livestreamKey(card.id),
         UpdateExpression: 'SET cardId = :id, #s = :pending, updatedAt = :at, pendingKind = :kind REMOVE failedKey',
         ExpressionAttributeNames: { '#s': 'status' },
-        ExpressionAttributeValues: { ':id': card.id, ':pending': card.publicSite?.siteEventId ? 'pending' : 'waiting-listing', ':at': next.updatedAt, ':kind': LIVESTREAM_PENDING },
+        ExpressionAttributeValues: { ':id': card.id, ':pending': target.siteEventId ? 'pending' : 'waiting-listing', ':at': next.updatedAt, ':kind': LIVESTREAM_PENDING },
       } },
     ]);
   } catch (error) {
@@ -129,5 +169,5 @@ export async function handleCardLivestreamRoutes(event: LambdaEvent, db: DynamoD
     throw error;
   }
   const saved = (await getCardConsistent(db, card.id))!;
-  return json(200, { livestream: await livestreamView(db, saved, await readWebsite(db, saved, getWebsiteLivestream)) });
+  return json(200, { livestream: await livestreamView(db, saved, await readWebsite(db, saved, getWebsiteLivestream, target.siteEventId), target.link) });
 }

@@ -83,12 +83,12 @@ export type DesiredLivestream =
 /**
  * What the website should hold for this Card, or null when there is nothing
  * to send: no opt-in was ever stored, or the Card has no website event yet.
- * A closed Card or released event sends mode off; the website event itself
- * is never cancelled from here.
+ * The event is the Card's bound listing, or the one behind a sponsored Card's
+ * verified Event page (`linkedEvent`). A closed Card or released event sends
+ * mode off; the website event itself is never cancelled from here.
  */
-export function desiredLivestream(card: Card): DesiredLivestream | null {
+export function desiredLivestream(card: Card, siteEventId: string | null | undefined = card.publicSite?.siteEventId): DesiredLivestream | null {
   const config = card.livestream;
-  const siteEventId = card.publicSite?.siteEventId;
   if (!config || !siteEventId) return null;
   const zoom = livestreamZoom(card);
   const mode = livestreamClosed(card) ? 'off' : config.mode;

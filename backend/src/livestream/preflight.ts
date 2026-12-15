@@ -29,6 +29,7 @@ import { publishOperatorAlarm } from '../export/dynamoPitrCheck';
 import { SiteError } from '../sitePublish/siteClient';
 import type { Card } from '../types';
 import { getWebsiteLivestream, retryWebsiteLivestream, type WebsiteLivestream } from './client';
+import { linkedSiteEventId, usesLinkedEvent } from './linkedEvent';
 
 export const PREFLIGHT_STAGES = [
   { name: '24h', leadMinutes: 24 * 60 },
@@ -137,19 +138,23 @@ async function checkCard(client: DynamoDBDocumentClient, card: Card, stage: Pref
       problems = [...problems, `repair failed: ${(error as Error)?.message || 'unknown error'}`.slice(0, 300)];
     }
   }
-  if (stage === '1h' && card.livestream && card.livestream.mode === 'auto' && card.publicSite?.siteEventId) {
+  if (stage === '1h' && card.livestream && card.livestream.mode === 'auto') {
     const website = deps.website ?? { get: getWebsiteLivestream, retry: retryWebsiteLivestream };
     try {
-      let view = await website.get(card.publicSite.siteEventId);
-      let issue = thumbnailProblem(view, minutes);
-      if (issue && issue !== 'pending' && view.state !== 'waiting') {
-        // Ask the website to render and upload the poster again on its next tick, then look again.
-        view = await website.retry(card.publicSite.siteEventId).catch(() => view);
-        issue = thumbnailProblem(view, minutes);
-        if (issue) issue = `${issue} (a re-upload was requested)`;
+      // A sponsored Card reaches its event through its verified linked Event page instead of a bound listing.
+      const siteEventId = card.publicSite?.siteEventId ?? (usesLinkedEvent(card) ? await linkedSiteEventId(client, card) : null);
+      if (siteEventId) {
+        let view = await website.get(siteEventId);
+        let issue = thumbnailProblem(view, minutes);
+        if (issue && issue !== 'pending' && view.state !== 'waiting') {
+          // Ask the website to render and upload the poster again on its next tick, then look again.
+          view = await website.retry(siteEventId).catch(() => view);
+          issue = thumbnailProblem(view, minutes);
+          if (issue) issue = `${issue} (a re-upload was requested)`;
+        }
+        if (issue === 'pending') { if (!problems.length) return 'pending'; }
+        else if (issue) problems = [...problems, issue];
       }
-      if (issue === 'pending') { if (!problems.length) return 'pending'; }
-      else if (issue) problems = [...problems, issue];
     } catch (error) {
       if (!(error instanceof SiteError && error.code === 'site-not-ready')) problems = [...problems, `the website livestream could not be read (${(error as Error)?.name || 'error'})`];
     }

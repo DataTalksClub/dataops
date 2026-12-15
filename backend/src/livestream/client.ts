@@ -17,6 +17,8 @@ export interface WebsiteLivestream {
   stateLabel: string | null;
   privacy: string | null;
   zoomMeetingId: string | null;
+  /** Who set the livestream: `dataops:card:<id>` for a Card, the website's own default, or nobody (null). */
+  sourceRef: string | null;
   providerReady: boolean | null;
   watchUrl: string | null;
   studioUrl: string | null;
@@ -67,6 +69,7 @@ export function sanitizeWebsiteLivestream(value: unknown): WebsiteLivestream {
     stateLabel: safeMessage(data.state_label).slice(0, 60) || null,
     privacy: text(data.privacy, /^(public|unlisted)$/),
     zoomMeetingId: text(data.zoom_meeting_id, /^\d{9,12}$/),
+    sourceRef: text(data.source_ref, /^[a-z0-9:._-]{1,120}$/),
     providerReady: typeof data.provider_ready === 'boolean' ? data.provider_ready : null,
     watchUrl: link(data.watch_url, WATCH_HOSTS),
     studioUrl: link(data.studio_url, STUDIO_HOSTS),
