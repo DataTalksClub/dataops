@@ -687,13 +687,13 @@ describe('email outbox', () => {
     });
 
     /** A dummy file, stored privately as a Task file or as a library document. Never a real document. */
-    async function dummyDocument(filename: string, label: string, area: 'task' | 'library') {
+    async function dummyDocument(filename: string, label: string, area: 'task' | 'library', storedType = 'application/pdf') {
       const content = Buffer.from(`%PDF-1.4\n% outbox attachment fixture: ${label}\n%%EOF\n`);
       const owner = area === 'library' ? 'library' : (await call('POST', '/api/tasks', { description: `Attachment fixture ${label}`, date: berlinDay() })).id;
       const boundary = `----OutboxAttachment${randomUUID()}`;
       const body = [
         `--${boundary}`, 'Content-Disposition: form-data; name="taskId"', '', String(owner),
-        `--${boundary}`, `Content-Disposition: form-data; name="file"; filename="${filename}"`, 'Content-Type: application/pdf', '',
+        `--${boundary}`, `Content-Disposition: form-data; name="file"; filename="${filename}"`, `Content-Type: ${storedType}`, '',
         content.toString('binary'), `--${boundary}--`, '',
       ].join('\r\n');
       const response = await handler({
@@ -819,6 +819,13 @@ describe('email outbox', () => {
       assert.equal(created.item.status, 'pending-approval');
       assert.equal(created.item.approval, null);
       assert.deepEqual(created.item.attachments, [reference(invoice, 'INVOICE-DUMMY-3.pdf')]);
+    });
+
+    it('sends a CLI-uploaded PDF as a PDF: storage kept only the generic type, the filename says which it is', async () => {
+      const invoice = await dummyDocument('INVOICE-DUMMY-6.pdf', 'invoice 6', 'library', 'application/octet-stream');
+      const created = await call('POST', '/api/email-queue/items', replyBody('attach-type', [{ fileId: invoice.fileId }]));
+      assert.equal(created.status, 201, JSON.stringify(created));
+      assert.equal(created.item.attachments[0].contentType, 'application/pdf');
     });
 
     it('refuses an attachment that is not a stored file, and one that changed after the review', async () => {

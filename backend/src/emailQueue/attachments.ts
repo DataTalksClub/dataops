@@ -28,6 +28,12 @@ function contentSha256(record: FileRecord): string | null {
   return /^[a-f0-9]{64}$/.test(stated) ? stated : null;
 }
 
+/** The type an attachment is sent as: the stored one, or the one its filename says when storage kept only the generic type (CLI uploads do). */
+function attachmentContentType(record: FileRecord): string {
+  const stored = String(record.contentType || '');
+  return stored && stored !== 'application/octet-stream' ? stored : getMimeType(String(record.filename || ''));
+}
+
 /** The bytes of one stored file, through the reader its storage area allows. */
 export function readAttachmentBytes(record: FileRecord): Promise<Buffer> {
   if (record.storagePath?.startsWith('library/')) return readLibraryFile(record);
@@ -57,7 +63,7 @@ export async function resolveAttachments(
     const attachment = {
       fileId,
       name: typeof name === 'string' && name.trim() ? name.trim() : String(record.filename || ''),
-      contentType: String(record.contentType || getMimeType(String(record.filename || ''))),
+      contentType: attachmentContentType(record),
       sizeBytes: record.sizeBytes ?? -1,
       sha256: sha256 ?? '',
     };
