@@ -1,3 +1,4 @@
+import { privateHostDescription } from './hostStreamControl';
 import { OPERATIONS_SENDER } from '../identity/operatingIdentities';
 import { recordTemplateTypes } from '../cards/cardTitlePattern';
 import { resolveHoldGoogleCalendars } from './dapierBroker';
@@ -31,6 +32,7 @@ export interface GuestInviteInput {
   /** This event's own Zoom meeting link. */
   zoomUrl: string;
   documentUrl?: string;
+  hostStreamControlUrl?: string;
   /** Guest email addresses. The required Alexey addresses are always added. */
   guests: string[];
   /** Slot start/end (the invite window start is derived from it). */
@@ -49,6 +51,7 @@ export interface GuestInvite {
   eventKey: string;
   summary: string;
   description: string;
+  hostStreamControlUrl?: string;
   location: string;
   attendees: string[];
   /** Personal calendars that must hold a copy of the invite. */
@@ -70,6 +73,7 @@ export function buildGuestInvite(input: GuestInviteInput, calendarIds?: string[]
     summary: input.proposed ? `${HOLD_PROPOSAL_PREFIX}${title}` : title,
     description: confirmedHoldDescription(input.zoomUrl, input.documentUrl, title, input.eventType),
     location: input.zoomUrl,
+    ...(input.hostStreamControlUrl ? { hostStreamControlUrl: input.hostStreamControlUrl } : {}),
     attendees: input.withGuests === false
       ? []
       // A public event has no outside guests: Alexey's two addresses are still the invitees.
@@ -88,7 +92,11 @@ const emailSet = (emails: string[]) => [...new Set(emails.map(email => email.tri
 export function diffLiveInvite(expected: GuestInvite, live: LiveGoogleEvent, where: string, checkGuests: boolean): string[] {
   const problems: string[] = [];
   if (norm(live.summary) !== norm(expected.summary)) problems.push(`${where}: title is "${live.summary || ''}", expected "${expected.summary}"`);
-  if (norm(live.description) !== norm(expected.description)) problems.push(`${where}: description differs from the template (expected the Zoom link description)`);
+  const privateDescription = !checkGuests
+    ? privateHostDescription(expected.description, expected.hostStreamControlUrl, where, live.attendees || [])
+    : undefined;
+  if (privateDescription && live.visibility !== 'private') problems.push(`${where}: host controls must stay private`);
+  if (norm(live.description) !== norm(privateDescription ?? expected.description)) problems.push(`${where}: description differs from the template (expected the Zoom link description)`);
   if (norm(live.location) !== norm(expected.location)) problems.push(`${where}: location is "${live.location || ''}", expected "${expected.location}"`);
   if (Date.parse(live.start?.dateTime || '') !== Date.parse(expected.startIso)) problems.push(`${where}: start is ${live.start?.dateTime || 'missing'}, expected ${expected.startIso}`);
   if (Date.parse(live.end?.dateTime || '') !== Date.parse(expected.endIso)) problems.push(`${where}: end is ${live.end?.dateTime || 'missing'}, expected ${expected.endIso}`);
