@@ -655,12 +655,20 @@ dataops plans goals add <plan> --version N --ref REF --title T --metric KEY --sc
   --baseline deferred --target deferred          # calibrate later with goals update
 dataops tasks create --description "Refresh the free courses page" \
   --subject-type plan --subject-id <plan> --comment "Brief, done criteria, keyword, target URL"
+dataops tasks create --description "Draft the January webinar brief" \
+  --subject-type plan --subject-id <plan> --date none  # planned, not scheduled yet
 dataops tasks list --subject-type plan --subject-id <plan>
 dataops metrics overview --weeks 26               # the Metrics page: latest, change, target, feed status
 dataops metrics keys                              # the metric vocabulary
 dataops metrics push --file snapshots.json        # {"snapshots": [...]}, 1 to 40, atomic
 dataops metrics list --metric gsc_nonbrand_clicks --from 2026-11-01
 ```
+
+A plan step created with `--date none` is undated: it stays listed on its plan
+and in `--status` listings, but enters no queue (not the default list, `--today`,
+`--overdue` or `tasks ready`) until `dataops tasks update <task-id> --date D`
+schedules it. `--date none` on update clears the date again. Only a standalone
+plan Task can be undated; `tasks create` without `--date` still means today.
 
 A target is set on a plan goal, not on the metric: the overview shows the
 target of the active plan goal on the same series (one active goal per series).

@@ -304,6 +304,47 @@ describe("dataops CLI against a local backend", () => {
     assert.equal(shown.json.comment, "Preserve E2E comment");
   });
 
+  test("a plan step can be left undated until it is scheduled", () => {
+    const planId = "synthetic-undated-plan";
+    const plan = cli("plans", "create", "--id", planId, "--title", "Synthetic plan", "--owner", cli("whoami", "--json").json.user.id, "--json");
+    assert.equal(plan.code, 0, plan.stderr);
+
+    const step = (description, ...args) => cli("tasks", "create", "--description", description, ...args, "--json");
+    const created = step("Synthetic unscheduled step", "--subject-type", "plan", "--subject-id", planId, "--date", "none");
+    assert.equal(created.code, 0, created.stderr);
+    assert.equal(created.json.date, "undated");
+    const taskId = created.json.id;
+
+    const onPlan = cli("tasks", "list", "--subject-type", "plan", "--subject-id", planId, "--json");
+    assert.deepEqual(onPlan.json.tasks.map((task) => task.id), [taskId]);
+    const work = cli("api", "GET", `/api/plans/${planId}/work`, "--json");
+    assert.deepEqual(work.json.tasks.map((task) => [task.id, task.date]), [[taskId, "undated"]]);
+
+    const has = (result) => result.json.tasks.some((task) => task.id === taskId);
+    const today = onPlan.json.today;
+    assert.ok(!has(cli("tasks", "list", "--mine", "--queue", "--json")));
+    assert.ok(!has(cli("tasks", "list", "--overdue", "--json")));
+    assert.ok(!has(cli("tasks", "ready", "--all", "--json")));
+
+    // Scheduling the step puts it in today's queue; clearing the date takes it back out.
+    const scheduled = cli("tasks", "update", taskId, "--date", today, "--json");
+    assert.equal(scheduled.code, 0, scheduled.stderr);
+    assert.equal(scheduled.json.date, today);
+    assert.ok(has(cli("tasks", "list", "--mine", "--queue", "--json")));
+    assert.ok(has(cli("tasks", "ready", "--all", "--json")));
+    const cleared = cli("tasks", "update", taskId, "--date", "none", "--json");
+    assert.equal(cleared.code, 0, cleared.stderr);
+    assert.equal(cleared.json.date, "undated");
+    assert.ok(!has(cli("tasks", "list", "--mine", "--queue", "--json")));
+    assert.ok(!has(cli("tasks", "ready", "--all", "--json")));
+
+    // Every other Task keeps its date: the default is still today, and the API refuses the rest.
+    assert.equal(step("Synthetic dated step").json.date, today);
+    const refused = step("Synthetic bare step", "--date", "none");
+    assert.equal(refused.code, 6);
+    assert.match(JSON.parse(refused.stderr).error.message, /Only a Task about a plan can be undated/);
+  });
+
   test("unknown records and bad input use their exit codes", () => {
     assert.equal(cli("tasks", "show", "00000000-0000-0000-0000-00000000dead").code, 4);
     assert.equal(cli("cards", "stage", cardId, "nowhere").code, 2);

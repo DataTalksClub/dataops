@@ -18,12 +18,12 @@ Usage
   dataops tasks list [view] [filters] [--batches]
   dataops tasks batches [view] [filters]
   dataops tasks show <task-id>               A unique 8+ character id prefix works
-  dataops tasks create --description D [--date YYYY-MM-DD] [--card ID] [--assignee ID|me]
+  dataops tasks create --description D [--date YYYY-MM-DD|none] [--card ID] [--assignee ID|me]
       [--subject-type sponsor-deal|sponsor-company|sponsor-person|tuition-agreement|plan --subject-id ID]
       [--comment C] [--link URL] [--tags a,b] [--required-link-name NAME] [--instruction-doc DOC-ID]
       [--checklist KB-CHECKLIST-ID] [--item "text"]... [--requires youtube,luma] [--browser required|headless] [--depends-on ID,ID]
       [--proof-requirement url|file|artifact|comment|external-status [--proof-label L] [--proof-optional]]
-  dataops tasks update <task-id> [--description D] [--date D] [--comment C] [--link URL]
+  dataops tasks update <task-id> [--description D] [--date D|none] [--comment C] [--link URL]
       [--subject-type sponsor-deal|sponsor-company|sponsor-person|tuition-agreement|plan --subject-id ID | --clear-subject]
       [--at "2026-10-23 19:00" --tz Europe/Berlin | --at +7d | --at none]
       [--external-status S] [--tags a,b] [--card ID|none] [--instruction-doc DOC-ID]
@@ -120,6 +120,15 @@ Timed tasks
   --at "2026-10-23 19:00" --tz Europe/Berlin (the default tz), --at +7d, or an
   ISO instant sets the moment a Task may surface; until then it stays out of
   the queue, then it is due like any other Task. --at none clears it.
+
+Undated plan steps
+  --date none leaves a Task about a plan without a date: planned, not scheduled. It shows
+  on its plan (tasks list --subject-type plan --subject-id <plan>) and in --status listings,
+  but in no queue: not in the default list, --today, --overdue or tasks ready. Schedule it
+  with tasks update <task-id> --date D, which puts it in the queue for that day; --date none
+  on the same command clears the date again. Only a standalone plan Task (--subject-type plan,
+  no --card) can be undated. Every other Task needs its date, and tasks create without
+  --date still means today.
 
 Dependencies
   --depends-on ID,ID       Prerequisite Tasks on the same Card; the Task cannot be completed
@@ -966,8 +975,12 @@ function writableFields(args) {
   }
   const description = optionalString(args, "description");
   if (description !== undefined) body.description = description;
-  const date = isoDate(args.date, "date");
-  if (date) body.date = date;
+  // `--date none` leaves a plan Task undated; the API refuses it for any other Task.
+  if (String(args.date ?? "").trim() === "none") body.date = null;
+  else {
+    const date = isoDate(args.date, "date");
+    if (date) body.date = date;
+  }
   if (args.at !== undefined || args.tz !== undefined) {
     const at = optionalString(args, "at");
     if (at === undefined) throw new UsageError("--tz needs --at: the moment is set with --at.");
@@ -1014,11 +1027,18 @@ function writableFields(args) {
   return body;
 }
 
+/** The `date` of a planned step nobody has scheduled yet (backend/src/taskDates.ts). */
+const UNDATED = "undated";
+
+function dueLabel(task) {
+  return task.date === UNDATED ? "undated" : `due ${task.date}`;
+}
+
 export async function create(args, io) {
   const api = apiFor(args);
   const body = writableFields(args);
   body.description = required(args, "description", "description");
-  body.date = body.date || today();
+  if (body.date === undefined) body.date = today();
   const checklistDocId = optionalString(args, "checklist");
   if (checklistDocId !== undefined) body.checklistDocId = checklistDocId;
   const inlineChecklistItems = repeatedText(args, "item");
@@ -1028,7 +1048,10 @@ export async function create(args, io) {
   if (args.assignee !== undefined) body.assigneeId = await resolveAssignee(api, String(args.assignee));
   const task = await api.post("/api/tasks", body);
   if (args.json) return task;
-  io.print(`Created Task ${task.id} - ${task.description} (due ${task.date}).`);
+  io.print(`Created Task ${task.id} - ${task.description} (${dueLabel(task)}).`);
+  if (task.date === UNDATED) {
+    io.print(`It stays on its plan and out of every queue until you schedule it: dataops tasks update ${task.id} --date D.`);
+  }
   if (task.checklistItems?.length) io.print(`Checklist: ${checklistProgress(task)} complete.`);
   return task;
 }

@@ -19,8 +19,10 @@ export const help = `dataops plans - why and by when: plans, goals and notes
   goals remove <plan> <ref> --version N
 
 A plan owns no work list. Its work is ordinary Tasks whose subject is the plan:
-  dataops tasks create --description TEXT --subject-type plan --subject-id <plan>
-  dataops api GET "/api/tasks?subjectType=plan&subjectId=<plan>"
+  dataops tasks create --description TEXT --subject-type plan --subject-id <plan>              due today
+  dataops tasks create --description TEXT --subject-type plan --subject-id <plan> --date none  planned, not scheduled yet
+  dataops tasks list --subject-type plan --subject-id <plan>
+  dataops tasks update <task-id> --date D|none      schedule a plan step, or take its date away
 Metric keys and snapshots: dataops metrics. All commands accept --json.
 `;
 const root = "/api/plans";
