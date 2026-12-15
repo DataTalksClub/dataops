@@ -1,4 +1,3 @@
-import { hostStreamControlUrl } from './hostStreamControl';
 import { assertOwnerAvailable } from './assertOwnerAvailable';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Card, CardCalendarInvite, TaskStatus } from '../types';
@@ -417,7 +416,6 @@ export async function syncCardInvite(
       zoom = await resolveEventZoom(client, { eventKey, topic: inviteTitle, startIso: interval.startIso, durationMinutes: interval.durationMinutes, existingUrl }, deps);
       invite = buildGuestInvite({
         eventKey, eventType: template?.type, title: inviteTitle, guestTitle: podcastTitle, documentUrl, guests, zoomUrl: zoom.url,
-        hostStreamControlUrl: hostStreamControlUrl(card, zoom.url),
         startIso: interval.startIso, endIso: interval.endIso, timeZone: interval.timeZone,
       }, deps.calendarIds);
     } catch (error) {

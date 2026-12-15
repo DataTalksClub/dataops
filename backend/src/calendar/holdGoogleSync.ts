@@ -1,4 +1,3 @@
-import { privateHostDescription } from './hostStreamControl';
 import { assertOwnerAvailable, OwnerAvailabilityError, type OwnerAvailabilityClock } from './assertOwnerAvailable';
 /**
  * Google mirroring for calendar holds, per SOP
@@ -40,7 +39,6 @@ export interface HoldGoogleEvent {
   endIso: string;
   timeZone: string;
   description: string;
-  hostStreamControlUrl?: string;
   /** Zoom meeting room (confirmed invites). Never Google Meet. */
   location?: string;
   /** Emails invited when the hold confirms; proposals stay attendee-free. */
@@ -415,14 +413,7 @@ async function syncEvents(
         Date.parse(liveCurrent.end?.dateTime || '') === Date.parse(event.endIso) &&
         (!liveCurrent.start?.timeZone || liveCurrent.start.timeZone === event.timeZone) &&
         (!liveCurrent.end?.timeZone || liveCurrent.end.timeZone === event.timeZone);
-      const patchBody: Record<string, unknown> = isOrganizer ? { ...body } : { ...copyBody };
-      if (!isOrganizer) {
-        const description = privateHostDescription(event.description, event.hostStreamControlUrl, calendar, liveCurrent.attendees || []);
-        if (description) {
-          patchBody.description = description;
-          patchBody.visibility = 'private';
-        }
-      }
+      let patchBody: Record<string, unknown> = isOrganizer ? { ...body } : { ...copyBody };
       if (isOrganizer && organizerAttendeesUnchanged) {
         delete patchBody.attendees;
       }
@@ -672,7 +663,6 @@ export interface LiveGoogleEvent {
   iCalUID?: string;
   summary?: string;
   description?: string;
-  visibility?: string;
   location?: string;
   organizer?: { email?: string };
   start?: { dateTime?: string; timeZone?: string };

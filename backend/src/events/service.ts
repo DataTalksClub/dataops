@@ -1,4 +1,3 @@
-import { hostStreamControlUrl } from '../calendar/hostStreamControl';
 import { cardEventInterval } from '../calendar/cardEventTime';
 import { manualCalendarPolicy } from './manualCalendarPolicy';
 import { claimGuestSlotAllocator, releaseAllocator, allocationDates } from './guestIntakeAllocator';
@@ -495,9 +494,6 @@ export async function reconcileEventOperation(
     const invite: GuestInvite = {
       eventKey: identity.googleEventKey, summary: op.desired.summary, description: op.desired.description,
       location: op.desired.location, attendees: op.desired.attendees,
-      hostStreamControlUrl: current.status === 'approved'
-        ? hostStreamControlUrl(cardSnapshot, op.desired.location)
-        : undefined,
       calendars: targetCalendars,
       startIso: op.desired.startIso, endIso: op.desired.endIso, timeZone: op.desired.timeZone,
     };
