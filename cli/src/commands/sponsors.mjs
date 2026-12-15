@@ -34,6 +34,8 @@ Usage
   dataops sponsors list <kind> [--limit N] [--source TEXT] [--content-type TEXT] [--channel TEXT] [--deal-id ID]
                                                       kind: ${KINDS.join(", ")}; deliverables filter by Airtable Content source
   dataops sponsors show <kind> <id>
+  dataops sponsors adopt-post <full-deal-id>
+      Preview one historical sponsored-post workflow and its existing Tasks, evidence and gates.
   dataops sponsors create <kind> --data '{...}'        Fields as the web form sends them
   dataops sponsors create leads --data '{"source":"newsletter","url":"https://…","summary":"…","observedAt":"ISO"}'
       Record one outbound lead sighting. source: newsletter|social|influencer|paid;
@@ -279,6 +281,14 @@ export async function show(args, io) {
   const kind = kindOf(args);
   const id = positional(args, 1, "dataops sponsors show <kind> <id>");
   const result = await apiFor(args).get(`/api/sponsor-crm/${kind}/${enc(id)}`);
+  if (!args.json) io.print(JSON.stringify(result, null, 2));
+  return result;
+}
+
+export async function adoptPost(args, io) {
+  const id = positional(args, 0, "dataops sponsors adopt-post <full-deal-id>");
+  if (args.apply !== undefined || args.reviewToken !== undefined) throw new UsageError("This command previews adoption.");
+  const result = await apiFor(args).post(`/api/sponsor-crm/deals/${enc(id)}/adopt-sponsor-post`, {});
   if (!args.json) io.print(JSON.stringify(result, null, 2));
   return result;
 }
@@ -986,4 +996,4 @@ export async function readiness(args, io) {
   return result;
 }
 
-export const commands = { readiness, "classify-finance": classifyFinance, "record-invoice": recordInvoice, "correct-invoice": correctInvoice, "add-evidence": addEvidence, "set-waiting": setWaiting, "payment-mail": paymentMail, pipeline, "link-leads": linkLeads, signals, contact, list, show, create, update, delete: remove, messages, history, finance, cold, touch, "follow-up": followUp, "link-payment": linkPayment, "attach-invoice": attachInvoice, "receive-payment": receivePayment, "correct-payment": correctPayment, "attach-payment-evidence": attachPaymentEvidence, "approve-settlement": approveSettlement, "reverse-settlement": reverseSettlement, "clear-proposal-classification": clearProposalClassification, "record-thank-you": recordThankYou, sow, contract };
+export const commands = { "adopt-post": adoptPost, readiness, "classify-finance": classifyFinance, "record-invoice": recordInvoice, "correct-invoice": correctInvoice, "add-evidence": addEvidence, "set-waiting": setWaiting, "payment-mail": paymentMail, pipeline, "link-leads": linkLeads, signals, contact, list, show, create, update, delete: remove, messages, history, finance, cold, touch, "follow-up": followUp, "link-payment": linkPayment, "attach-invoice": attachInvoice, "receive-payment": receivePayment, "correct-payment": correctPayment, "attach-payment-evidence": attachPaymentEvidence, "approve-settlement": approveSettlement, "reverse-settlement": reverseSettlement, "clear-proposal-classification": clearProposalClassification, "record-thank-you": recordThankYou, sow, contract };

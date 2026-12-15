@@ -62,6 +62,7 @@ import { recordRequestError } from '../requestErrorLog';
 import { resolveInteractiveActor } from '../identity/actor';
 import { isPaymentTiming, PAYMENT_TIMINGS } from '../sponsorCrm/socialPostCard';
 import { canSetCompanyTrust } from '../sponsorCrm/trusted';
+import { previewSponsorPostAdoption } from '../sponsorCrm/sponsorPostAdoption';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -310,6 +311,23 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
   const defaultAssigneeId = await resolveDefaultAssigneeId(client);
   const body = parse(event), user = actor(event) || defaultAssigneeId || '', today = todayOf(event);
   if (body && 'rehomedTo' in body) return json(400, { error: 'Archival provenance is read-only' });
+
+  const adoption = path.match(/^\/api\/sponsor-crm\/deals\/([^/]+)\/adopt-sponsor-post$/);
+  if (adoption) {
+    if (method !== 'POST') return json(405, { error: 'Method not allowed' });
+    if (!ID.test(adoption[1])) return json(400, { error: 'Invalid deal ID' });
+    const auth = await resolveInteractiveActor(client, event, 'work-write');
+    if (!auth.ok) return auth.response;
+    if (!auth.actor.isAdmin) return json(403, { error: 'Sponsor-post adoption requires an active admin' });
+    if (!body || Object.keys(body).length) return json(400, { error: 'Use an empty body to preview adoption' });
+    try {
+      return json(200, await previewSponsorPostAdoption(client, adoption[1]));
+    } catch (error) {
+      const status = (error as { statusCode?: number }).statusCode;
+      if (!status) throw error;
+      return json(status, { error: (error as Error).message });
+    }
+  }
 
   const readinessMatch = path.match(/^\/api\/sponsor-crm\/deliverables\/([^/]+)\/readiness$/);
   if (readinessMatch) {

@@ -728,6 +728,7 @@ export {
   createTask,
   getTask,
   getTaskConsistent,
+  batchGetTasksConsistent,
   updateTask,
   updateTaskAdditive,
   deleteTask,
