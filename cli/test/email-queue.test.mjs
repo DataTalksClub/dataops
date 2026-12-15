@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isolateConfig, fakePortal } from "./helpers.mjs";
+import { parseArgs } from "../src/cli.mjs";
 
 isolateConfig();
 const outbox = await import("../src/commands/email-queue.mjs");
@@ -148,6 +149,47 @@ test("email-queue batch, import, drain and settings send the documented bodies",
   assert.equal((await outbox.commands.forecast({ _: [], json: true }, io)).firstSendDate, "2026-12-05");
   assert.deepEqual((await outbox.commands["backlog-task"]({ _: [], json: true }, io)).backlogTask, null);
   assert.equal((await outbox.commands.receipt({ _: [ID], json: true }, io)).receipt.messageId, "m1");
+});
+
+test("email-queue create and edit name attachments by stored file, and review lists them for the owner", async () => {
+  const calls = fakePortal({
+    "POST /api/email-queue/items": ({ body }) => ({ item: item({ status: "pending-approval", attachments: body.content.attachments }), created: true }),
+    [route("GET")]: { item: item({ attachments: [{ fileId: "f-1", name: "INVOICE-42.pdf" }, { fileId: "f-2", name: "W-8BEN.pdf" }] }), revisions: [] },
+    [route("PUT")]: ({ body }) => ({ item: item({ revision: 3, attachments: body.patch.attachments || [] }) }),
+    [route("GET", "review")]: {
+      id: ID, revision: 2, contentHash: "h", reviewToken: "tok-2",
+      content: {
+        from: "orin@datatalks.club", to: [{ email: "sam@example.com" }], subject: "Hello", text: "Body", threadId: "18c0t1",
+        attachments: [
+          { fileId: "f-1", name: "INVOICE-42.pdf", contentType: "application/pdf", sizeBytes: 1234, sha256: "c".repeat(64) },
+          { fileId: "f-2", name: "W-8BEN.pdf", contentType: "application/pdf", sizeBytes: 5678, sha256: "d".repeat(64) },
+        ],
+      },
+    },
+  });
+  // Through the real parser: --attach repeats, and takes an optional =NAME.
+  const args = parseArgs(["--key", "invoice-42", "--kind", "transactional", "--to", "Sam <sam@example.com>", "--subject", "Re: Invoice", "--text", "Hi", "--html", "<p>Hi</p>", "--thread", "18c0t1", "--attach", "7f3c-file", "--attach=9a1d-file=W-8BEN.pdf", "--json"]);
+  const created = await outbox.create(args, io);
+  assert.equal(created.item.status, "pending-approval");
+  assert.deepEqual(calls[0].body.content, {
+    recipients: [{ name: "Sam", email: "sam@example.com" }], subject: "Re: Invoice", text: "Hi", html: "<p>Hi</p>", threadId: "18c0t1",
+    attachments: [{ fileId: "7f3c-file" }, { fileId: "9a1d-file", name: "W-8BEN.pdf" }],
+  });
+  const lines = [];
+  await outbox.review({ _: [ID] }, { print: (line) => lines.push(line) });
+  assert.match(lines.join("\n"), /Attachments:\n  - INVOICE-42\.pdf \(application\/pdf, 1234 bytes, sha256 cccccccccccc\)\n  - W-8BEN\.pdf \(application\/pdf, 5678 bytes, sha256 dddddddddddd\)/);
+  const shown = [];
+  await outbox.show({ _: [ID] }, { print: (line) => shown.push(line) });
+  assert.ok(shown.includes("attachments: INVOICE-42.pdf, W-8BEN.pdf"), shown.join("\n"));
+
+  await outbox.edit({ _: [ID], revision: "2", attach: ["f-9"], json: true }, io);
+  assert.deepEqual(calls[3].body, { revision: 2, patch: { attachments: [{ fileId: "f-9" }] } });
+  await outbox.edit({ _: [ID], revision: "2", detach: true, json: true }, io);
+  assert.deepEqual(calls[4].body, { revision: 2, patch: { attachments: null } });
+  await assert.rejects(() => outbox.edit({ _: [ID], revision: "2", attach: ["f-9"], detach: true, json: true }, io), /not both/);
+  await assert.rejects(() => outbox.create({ _: [], key: "x", to: "a@b.co", subject: "Hi", text: "t", attach: ["f-9="], json: true }, io), /needs the name/);
+  await assert.rejects(() => outbox.create({ _: [], key: "x", to: "a@b.co", subject: "Hi", text: "t", attach: ["../etc/passwd"], json: true }, io), /stored file id/);
+  await assert.rejects(() => outbox.create({ _: [], key: "x", to: "a@b.co", subject: "Hi", text: "t", attach: true, json: true }, io), /stored file id/);
 });
 
 test("email-queue show reads the item with its revisions", async () => {

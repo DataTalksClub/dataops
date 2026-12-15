@@ -9,11 +9,17 @@ export const summary = "Email queue: the outbox where outgoing mail is reviewed,
 export const help = `dataops email-queue - the email outbox
 
 Every outgoing email is an outbox item bound to one immutable content revision:
-recipients, cc, bcc, the sender identity, subject, text, html and thread.
-An email rendered from an active governed template approves itself; anything
-else waits until its exact revision is reviewed and approved by the owner
+recipients, cc, bcc, the sender identity, subject, text, html, thread and the
+attachments. An email rendered from an active governed template approves itself;
+anything else waits until its exact revision is reviewed and approved by the owner
 account. An edit starts a new revision and the approval starts over. Importing
 existing drafts always needs a review.
+
+Attachments are references, never uploaded bytes: --attach names a stored private
+file (a Task file or a library document) by id, or as ID=NAME to send it under
+another filename. The item records the name, type, size and SHA-256 of each one,
+the owner reviews exactly those, and the send reads the files and refuses any
+that no longer match. An email with attachments always waits for the owner.
 
 Nothing is sent by hand. The scheduled drain sends approved mail once it is
 due, within one global cap of outreach emails per Berlin calendar day, and
@@ -33,14 +39,16 @@ Usage
   dataops email-queue create --key KEY --to ADDR[,ADDR...] [--kind outreach|transactional]
       [--cc ADDR,...] [--bcc ADDR,...] [--reply-to ADDR] [--thread ID] [--tags T1,T2]
       [--campaign ID] [--organization ID] [--contact ID] [--deal ID] [--task ID]
-      [--send-after ISO] [--classification NAME]
+      [--send-after ISO] [--classification NAME] [--attach FILE-ID[=NAME] ...]
       custom: --subject S --text T [--text-file PATH] [--html H | --html-file PATH]
       governed: --template ID --section HEADING [--subject-variant V] [--values JSON|@file]
       --key names the email: repeating it returns the same item.
+      --thread is the Gmail thread the email replies in: the id of the message being answered.
   dataops email-queue edit <id> [--revision N] [--subject S] [--text T | --text-file PATH]
       [--html H | --html-file PATH] [--to ADDR,...] [--cc ..] [--bcc ..] [--reply-to ADDR]
-      [--thread ID] [--tags T1,T2]
+      [--thread ID] [--tags T1,T2] [--attach FILE-ID[=NAME] ... | --detach]
       A content edit starts a new revision that must be approved again.
+      --attach replaces every attachment; --detach removes them all.
   dataops email-queue import --drafts JSON|@file [--json]
       {"drafts":[{"idempotencyKey","kind?","content":{"recipients","subject","text","html?"}}]}
   dataops email-queue approve <id> --token TOKEN [--revision N] [--json]
@@ -72,6 +80,7 @@ Examples
   dataops email-queue create --key sponsor-ping-1 --to "Sam <sam@example.com>" --subject "Hello" --text "A one-off note." --campaign c-1
   dataops email-queue create --key governed-1 --template sponsor-followup --section "Template 1: Introduction" --values '{"COURSE":"DE Zoomcamp 2027"}' --to sam@example.com
   dataops email-queue drain --dry-run --json
+  dataops email-queue create --key invoice-42 --kind transactional --thread 18c1a2b3c4d5e6f7 --to "Sam <sam@example.com>" --subject "Re: Invoice" --text-file reply.txt --html-file reply.html --attach 7f3c0d12-file-id=INVOICE-42.pdf --attach 9a1de5b6-file-id=W-8BEN.pdf
 `;
 
 const ROOT = "/api/email-queue";
@@ -96,6 +105,32 @@ function parseAddresses(value, flag) {
   if (rest) throw new UsageError(`--${flag} has text that is not an address: "${rest.slice(0, 60)}".`);
   if (!out.length) throw new UsageError(`--${flag} needs at least one email address.`);
   return out;
+}
+
+/** `--attach FILE-ID[=NAME]`, repeated: the stored private files sent as attachments, each under its stored name unless renamed. */
+function attachmentsFlag(args, flag) {
+  const raw = args[flag];
+  if (raw === undefined) return undefined;
+  const out = [];
+  for (const entry of Array.isArray(raw) ? raw : [raw]) {
+    const text = entry === true ? "" : String(entry);
+    const separator = text.indexOf("=");
+    const fileId = (separator < 0 ? text : text.slice(0, separator)).trim();
+    const name = separator < 0 ? undefined : text.slice(separator + 1).trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(fileId)) {
+      throw new UsageError(`--${flag} takes a stored file id, as FILE-ID or FILE-ID=NAME, got "${text.slice(0, 60)}".`);
+    }
+    if (name !== undefined && !name) throw new UsageError(`--${flag} ${fileId}= needs the name after the "=".`);
+    out.push({ fileId, ...(name ? { name } : {}) });
+  }
+  return out;
+}
+
+/** One attachment reference as a reviewer checks it: name, type, size and the hash the send verifies. */
+function attachmentText(attachment) {
+  if (typeof attachment !== "object" || !attachment) return String(attachment);
+  const name = attachment.name || attachment.filename || attachment.fileId;
+  return `${name} (${attachment.contentType || "?"}, ${attachment.sizeBytes ?? "?"} bytes, sha256 ${String(attachment.sha256 || "").slice(0, 12)})`;
 }
 
 function splitList(value) {
@@ -194,6 +229,7 @@ function showFields(io, item) {
     ["reply-to", item.replyTo],
     ["thread", item.threadId],
     ["subject", item.subject],
+    ["attachments", (item.attachments || []).map((a) => (typeof a === "string" ? a : a?.name))],
     ["tags", item.tags],
     ["campaign", item.campaignId],
     ["organization", item.organizationId],
@@ -255,6 +291,7 @@ export async function review(args, io) {
   const result = await apiFor(args).get(`${itemUrl(id)}/review`);
   if (!args.json) {
     const c = result.content || {};
+    const attachments = c.attachments || [];
     io.print(`Revision ${result.revision} of ${id}, exactly as it will be sent:`);
     fields(io, [
       ["from", c.from],
@@ -264,8 +301,11 @@ export async function review(args, io) {
       ["reply-to", c.replyTo],
       ["thread", c.threadId],
       ["subject", c.subject],
-      ["attachments", (c.attachments || []).length],
     ]);
+    if (attachments.length) {
+      io.print("Attachments:");
+      for (const attachment of attachments) io.print(`  - ${attachmentText(attachment)}`);
+    }
     io.print("");
     io.print("--- text ---");
     io.print(String(c.text || ""));
@@ -289,6 +329,8 @@ export async function create(args, io) {
   const content = {};
   envelope(content, args, { withRecipients: true });
   if (content.recipients === undefined) throw new UsageError("--to is required: one or more email addresses.");
+  const attachments = attachmentsFlag(args, "attach");
+  if (attachments !== undefined) content.attachments = attachments;
   if (governed) {
     if (args.subject !== undefined || args.text !== undefined || args.textFile !== undefined || args.html !== undefined || args.htmlFile !== undefined) {
       throw new UsageError("A governed email is written by its template; drop --subject, --text and --html.");
@@ -337,6 +379,10 @@ export async function edit(args, io) {
   if (html !== undefined) patch.html = html;
   const tags = splitList(args.tags);
   if (tags !== undefined) patch.tags = tags;
+  const attachments = attachmentsFlag(args, "attach");
+  if (attachments !== undefined && args.detach === true) throw new UsageError("Give --attach or --detach, not both.");
+  if (attachments !== undefined) patch.attachments = attachments;
+  else if (args.detach === true) patch.attachments = null;
   if (!Object.keys(patch).length) throw new UsageError("Nothing to edit.");
   const result = await api.put(itemUrl(id), { revision: await currentRevision(api, id, args), patch });
   if (!args.json) {
