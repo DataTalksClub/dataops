@@ -32,7 +32,8 @@ export function createApiClient({
 
   // Identical GETs fired by parallel snapshot jobs share one flight: the
   // request fires once and every caller awaits the same promise. Mutations
-  // and blob downloads never coalesce.
+  // and blob downloads never coalesce. Caller-owned signals also keep their
+  // own flight so canceling a search cannot cancel its replacement.
   const inflightGets = new Map();
 
   // One failing page load fires many failing requests. Report each distinct
@@ -49,7 +50,7 @@ export function createApiClient({
   async function request(url, options = {}) {
     const method = String(options.method || "GET").toUpperCase();
     const coalesceKey =
-      method === "GET" && options.responseType !== "blob"
+      method === "GET" && options.responseType !== "blob" && !options.signal
         ? `GET ${String(url)}`
         : null;
     if (coalesceKey && inflightGets.has(coalesceKey)) {

@@ -58,6 +58,31 @@ describe("createApiClient request coalescing", () => {
     assert.equal(calls.length, 4);
   });
 
+  test("a replacement search does not share the canceled request for the same URL", async () => {
+    const original = new AbortController();
+    const replacement = new AbortController();
+    const url = new URL("https://ops.example.invalid/api/tasks/search?q=workshop");
+    const client = createApiClient({
+      apiBase: url.origin,
+      storage: { getItem: () => null },
+      fetchImpl: (_url, { signal }) => {
+        if (signal === original.signal) {
+          return new Promise((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          });
+        }
+        return Promise.resolve(jsonResponse({ tasks: [{ description: "Confirm the workshop schedule" }] }));
+      },
+    });
+
+    const rejected = assert.rejects(client.request(url, { signal: original.signal }), { name: "AbortError" });
+    original.abort();
+    const loaded = client.request(url, { signal: replacement.signal });
+
+    const [, fresh] = await Promise.all([rejected, loaded]);
+    assert.deepEqual(fresh.tasks, [{ description: "Confirm the workshop schedule" }]);
+  });
+
   test("fetches again after the shared flight settles", async () => {
     const { calls, client, release } = createHarness();
     const first = client.request(new URL("https://ops.example.invalid/api/users"));
