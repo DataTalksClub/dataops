@@ -113,7 +113,9 @@ export async function previewSponsorPostAdoption(client: DynamoDBDocumentClient,
 
   const unpublished = liveDeliveries.filter((delivery) => !completeDate(delivery));
   const timing = isPaymentTiming(deal.paymentTiming) ? deal.paymentTiming : null;
-  const sowCandidates = originalTasks.filter((task) => task.templateTaskRef === SOW_REF || task.instructionDocId === SOW_SOP_ID);
+  const deliveryTaskIds = new Set(deliveries.map(({ id }) => deliverableTaskId(id)));
+  const sowCandidates = originalTasks.filter((task) => !deliveryTaskIds.has(task.id)
+    && (task.templateTaskRef === SOW_REF || task.instructionDocId === SOW_SOP_ID));
   const sow = sowCandidates.length === 1 ? sowCandidates[0] : undefined;
   if (sowCandidates.length > 1) blockers.push('More than one existing SoW Task needs review');
   const ids = workflow?.followUpTaskIds;

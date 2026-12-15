@@ -68,7 +68,7 @@ describe('historical sponsor-post adoption', () => {
     const invoice = await createTask(client, { id: invoiceTaskId(deal.id), description: 'Original invoice work', status: 'done',
       date: DATE, subject, link: 'https://example.test/original', comment: 'Original invoice proof' });
     const publish = await createTask(client, { id: deliverableTaskId(delivery.id), description: 'Publish on X', status: 'todo',
-      date: DATE, subject, dependsOn: [sow.id] });
+      date: DATE, subject, dependsOn: [sow.id], instructionDocId: SOW_SOP_ID });
     const financeKeyValue = financeKey(deal.id);
     const financeRow = { PK: financeKeyValue, SK: financeKeyValue, id: financeKeyValue, dealId: deal.id,
       version: 3, recordType: 'sponsor-finance', invoiceLinkId: 'original-invoice-link',
