@@ -60,19 +60,23 @@ export const LIVESTREAM_DEFAULT_ACTOR = 'template-default';
  * A Template that runs its events on Zoom is a broadcast: datatalks.club
  * prepares the stream an hour before and goes live when the host starts Zoom,
  * unless an operator turns it off. Everything else starts without an opt-in: a
- * Card with no Zoom event (a newsletter, a course, office hours), an event
- * that does not use Zoom, or a sponsored event, whose listing is published
- * with its sponsor and not from the Card.
+ * Card with no Zoom event (a newsletter, a course, office hours) or an event
+ * that does not use Zoom.
  *
- * It is written once, at creation, as an ordinary stored opt-in. An explicit
- * Off replaces it, and it is never applied to a Card that already exists.
+ * A sponsored event is a broadcast like any other and starts the same way.
+ * Its listing is published with its sponsor and not from the Card, so its
+ * opt-in reaches the website through the Event page linked on the Card, once
+ * that event is verified (`linkedEvent`).
+ *
+ * The default is written once, at creation, as an ordinary stored opt-in. An
+ * explicit Off replaces it, and it is never applied to a Card that already
+ * exists.
  */
 export function defaultLivestream(
   template: Pick<Card['templateDefinitionSnapshot'], 'eventPolicy'>,
-  card: Pick<Card, 'sponsored'>,
   now = new Date(),
 ): CardLivestream | undefined {
-  if (!template.eventPolicy?.zoom.enabled || card.sponsored) return undefined;
+  if (!template.eventPolicy?.zoom.enabled) return undefined;
   return { mode: 'auto', privacy: 'public', updatedBy: LIVESTREAM_DEFAULT_ACTOR, updatedAt: now.toISOString() };
 }
 

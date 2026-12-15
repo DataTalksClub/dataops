@@ -1096,7 +1096,7 @@ async function planTemplateCardCreation(
   });
   // A new broadcast Card starts with its livestream on. Every Card is created through here,
   // so the default never depends on which route or job asked for the Card.
-  const livestream = defaultLivestream(resolved, card, new Date(card.createdAt));
+  const livestream = defaultLivestream(resolved, new Date(card.createdAt));
   if (livestream) card.livestream = livestream;
   const now = card.createdAt;
   const assignment = await loadAssignmentPolicy(client, definitions.map(({ assigneeId }) => assigneeId));

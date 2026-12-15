@@ -151,7 +151,10 @@ dataops cards livestream CARD_ID --retry                  # after the website re
 
 A new webinar, workshop or podcast Card starts with the livestream on
 (Automatic); `--mode off` turns it off. `--privacy` or `--zoom-meeting`
-alone keeps the Card's mode and never turns it off.
+alone keeps the Card's mode and never turns it off. A sponsored event's
+listing is not published from the Card: link its existing Event page
+(`dataops cards link CARD_ID "Event page" URL`) and, once it is verified to
+be the Card's event, the opt-in is sent there and nothing else is.
 
 Use the native HTTPS event URL returned by the site,
 `https://datatalks.club/events/<public_id>/<slug>`. Links saved on the

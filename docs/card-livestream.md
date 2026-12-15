@@ -26,10 +26,53 @@ backstop. Nothing applies the default to a Card again.
 
 Cards that are not DataTalks.Club broadcasts start without an opt-in and are
 never sent: a Template without a Zoom event (a newsletter, a course, office
-hours), an event that does not use Zoom, or a sponsored event, whose listing
-is published with its sponsor and not from the Card. A Card made before the
-default is not changed: it has no opt-in, reads Off and is sent nothing until
-an operator chooses a mode.
+hours) or an event that does not use Zoom. A Card made before the default is
+not changed: it has no opt-in, reads Off and is sent nothing until an
+operator chooses a mode.
+
+A sponsored event is a broadcast too and starts the same way; its opt-in
+takes the path below, because its listing is not published from the Card.
+
+## Sponsored events
+
+A sponsored event's listing is published with its sponsor on the website,
+never from the Card: DataOps neither creates, updates nor adopts it. The
+Card starts on Automatic like any other, and its opt-in goes to the website
+event behind the Event page linked on the Card
+(`backend/src/livestream/linkedEvent.ts`):
+
+```bash
+dataops cards link CARD_ID "Event page" https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web
+```
+
+(`--add` on a Card whose Template has no Event page slot.) Until the page is
+linked the opt-in only waits (`waiting-listing`). Before anything is sent the
+website event is read, and it must be the Card's own event; anything else is
+`blocked` with the reason, and nothing is written:
+
+- the Card links exactly one datatalks.club Event page: a Luma-only Card is
+  not a DTC event (`non-dtc-event-page`), two pages cannot be told apart
+  (`ambiguous-event-page`);
+- the Card has a confirmed time on its own dedicated Zoom meeting
+  (`event-time`, `zoom-not-dedicated`); a Zoom override is refused
+  (`zoom-override`), a sponsored stream runs the event's own meeting;
+- the website knows the event (`event-missing`) and it is the same event by
+  the listing adoption's equality check: upcoming, the linked page itself,
+  the same title, format and times, and a Zoom link it carries is the Card's
+  meeting (`identity-mismatch` names the fields that differ);
+- the event's livestream is not another Card's (`stream-owned-elsewhere`); it
+  is never overwritten, not even with Off.
+
+Only the livestream opt-in is ever written to that event. The Card keeps no
+`publicSite` and no site-publish row, and the listing's description and
+speakers stay the sponsor's. `GET` reports the link as `verified`, `blocked`
+or `waiting` (`livestream.link`). A refusal that needed the website is not
+asked again until the Card's event changes or Retry is pressed.
+
+The default itself is never applied to a Card that already exists. A
+sponsored Card made before it has no opt-in, so nothing is resolved or sent;
+when an operator chooses a mode on it, that choice takes the same verified
+path.
 
 ## What the Card holds
 
@@ -61,7 +104,8 @@ using the dedicated team-store secret
 The send is level-triggered and idempotent (`backend/src/livestream/sync.ts`):
 
 - the Cards stream dispatches a sync when the opt-in, the Zoom link, the
-  event release, the Card status/stage or its website event changes;
+  event release, the Card status/stage or its website event changes; for a
+  sponsored Card also when its Event page link, title or time changes;
 - the `site-publish-resume` backstop revisits every `LIVESTREAM#<cardId>` row
   in the sparse pending index and reads the website state back;
 - a closed Card (done, archived) or a released event sends `mode: off`; a
@@ -91,5 +135,6 @@ The Task panel shows the same read-only state.
 dataops cards livestream CARD_ID [--mode off|auto|manual] [--privacy public|unlisted] [--zoom-meeting ID|event] [--retry]
 ```
 
-A new webinar, workshop or podcast Card is on Automatic; `--mode off` is the
-opt-out.
+A new webinar, workshop or podcast Card is on Automatic, a sponsored one
+too; `--mode off` is the opt-out. A sponsored Card streams through the Event
+page linked on the Card (see Sponsored events).

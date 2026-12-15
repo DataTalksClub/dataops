@@ -129,6 +129,7 @@ test("before the website answers, the send status is named honestly", () => {
   assert.equal(livestreamStatus(view({ config: on, sync: { status: "not-ready" } })).text, "Website not ready");
   assert.equal(livestreamStatus(view({ config: on, sync: { status: "waiting-listing" }, listing: false })).text, "Waiting for the listing");
   assert.equal(livestreamMessage(view({ config: on, listing: false })), "Sent once the Card is published to datatalks.club.");
+  assert.equal(livestreamMessage(view({ config: on, listing: false, link: { state: "verified" } })), "Sent through the Event page linked on the Card.");
   assert.equal(livestreamStatus(view({ config: on, website: { available: false, code: "site-not-ready" }, sync: { status: "failed" } })).text, "Not sent");
 });
 

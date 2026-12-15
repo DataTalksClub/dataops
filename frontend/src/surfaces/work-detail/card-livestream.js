@@ -102,7 +102,8 @@ export function livestreamMessage(view) {
   if ((view?.config?.mode || "off") === "off" || livestreamProblem(view)) return "";
   const status = view?.sync?.status;
   if (status && status !== "synced" && status !== "pending" && view.sync.message) return view.sync.message;
-  if (!view?.listing) return "Sent once the Card is published to datatalks.club.";
+  // A sponsored Card is never published from the Card: its opt-in goes through the Event page linked on it.
+  if (!view?.listing) return view?.link ? "Sent through the Event page linked on the Card." : "Sent once the Card is published to datatalks.club.";
   return "";
 }
 

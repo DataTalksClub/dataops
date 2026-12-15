@@ -363,7 +363,6 @@ test('a Card that is not a DataTalks.Club broadcast starts without an opt-in and
   assert.equal('livestream' in templateCardProjection(WEBINAR), false, 'the Template projection alone never carries it; only creation writes the default');
   assert.equal(defaultLivestream(IN_PERSON_WORKSHOP, {}), undefined);
   assert.equal(defaultLivestream(OFFICE_HOURS, {}), undefined);
-  assert.equal(defaultLivestream(WEBINAR, { sponsored: true }), undefined);
   for (const entry of [IN_PERSON_WORKSHOP, OFFICE_HOURS]) {
     const card = await newCard({ templateId: entry.id, title: `Not a broadcast: ${entry.type}`, anchorDate: '2030-06-01' });
     assert.equal(card.livestream, undefined, entry.type);
@@ -375,11 +374,13 @@ test('a Card that is not a DataTalks.Club broadcast starts without an opt-in and
     assert.equal(livestreamDispatchCardId(record('MODIFY', card, current)), null, entry.type);
     assert.equal(await syncCardLivestream(db, card.id), 'absent', entry.type);
   }
-  // Sponsored: the listing is published with the sponsor, not from the Card.
+  // A sponsored event is a broadcast too. Its listing is published with its sponsor, not from the Card,
+  // so its opt-in waits for the Event page linked on the Card (card-livestream-linked-event.test.ts).
   const sponsored = await newCard({ templateId: WEBINAR.id, title: 'Sponsored webinar', anchorDate: '2030-06-01', sponsored: true });
-  assert.equal(sponsored.livestream, undefined);
-  assert.equal((await parsed(await livestreamCall(sponsored.id, 'GET'))).livestream.config.mode, 'off');
-  assert.equal(site.requests.length, 0);
+  assert.deepEqual([sponsored.livestream?.mode, sponsored.livestream?.updatedBy], ['auto', LIVESTREAM_DEFAULT_ACTOR]);
+  const view = (await parsed(await livestreamCall(sponsored.id, 'GET'))).livestream;
+  assert.deepEqual([view.config.mode, view.link.state, view.listing], ['auto', 'waiting', false]);
+  assert.equal(site.requests.length, 0, 'nothing is asked or sent before the Event page is linked');
 });
 
 test('every supported creation path gives the same default; a client cannot supply or skip it', async () => {

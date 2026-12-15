@@ -12,19 +12,23 @@ import { marshall } from '@aws-sdk/util-dynamodb';
 import { getClient } from '../src/db/client';
 import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
 import { createCard, getCardConsistent, updateCard } from '../src/db/cards';
+import { createCardFromTemplate } from '../src/db/templates';
 import { TABLE_ARTIFACTS, TABLE_CARDS, TABLE_TEMPLATES } from '../src/db/tableNames';
 import { templateLink } from './helpers/cardTemplate';
 import { handleCardLivestreamRoutes } from '../src/routes/cardLivestream';
 import { evaluatePublicCard } from '../src/sitePublish/projection';
 import { getSiteJob } from '../src/sitePublish/store';
 import { setSiteTransportForTests, SITE_CREDENTIAL_SECRET, SITE_LIVESTREAM_CREDENTIAL_SECRET } from '../src/sitePublish/siteClient';
+import { LIVESTREAM_DEFAULT_ACTOR } from '../src/livestream/model';
 import { getLivestreamRow, livestreamDispatchCardId, resumeLivestreamSync, syncCardLivestream } from '../src/livestream/sync';
 import { linkedEventPage, planLinkedEvent, usesLinkedEvent, verifyLinkedEvent } from '../src/livestream/linkedEvent';
+import { templateCardProjection } from '../src/templates/cardTemplateProjection';
+import { policy } from './helpers/eventPolicy';
 import { sanitizeWebsiteLivestream } from '../src/livestream/client';
 import { runEventPreflight } from '../src/livestream/preflight';
 import type { Card, Template } from '../src/types';
 
-const PODCAST = { id: 'synthetic-linked-podcast', name: 'podcast', type: 'podcast', version: 1, taskDefinitions: [], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' } as Template;
+const PODCAST = { id: 'synthetic-linked-podcast', name: 'podcast', type: 'podcast', origin: 'git', version: 1, taskDefinitions: [], eventPolicy: { ...policy('podcast'), zoom: { enabled: true, url: 'https://zoom.us/j/11122233344?pwd=x' } }, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' } as Template;
 const SPONSOR_POST = { ...PODCAST, id: 'synthetic-linked-post', name: 'Sponsored social post', type: 'sponsor-post' } as Template;
 const LIVESTREAM_TOKEN = 'synthetic-livestream-token-must-not-leak';
 const EVENT = '00000000-0000-4000-8000-000000000469';
@@ -93,6 +97,8 @@ async function set(card: Card, body: Record<string, unknown>) {
   return call(current, 'POST', { action: 'set', expectedVersion: current.version, ...body });
 }
 const of = (method: string) => site.requests.filter((request) => request.method === method);
+/** What the Cards stream delivers for a Card write. */
+const record = (oldImage: unknown, newImage: unknown) => ({ eventName: oldImage ? 'MODIFY' : 'INSERT', dynamodb: { OldImage: oldImage ? marshall(oldImage as object, { removeUndefinedValues: true }) : undefined, NewImage: marshall(newImage as object, { removeUndefinedValues: true }) } }) as any;
 const listingWrites = () => site.requests.filter((request) => request.method === 'PATCH' || request.method === 'DELETE'
   || (request.method === 'POST' && !request.path.endsWith('/livestream/retry')) || (request.method === 'PUT' && !request.path.endsWith('/livestream')));
 
@@ -314,7 +320,6 @@ test('a Card made before the default is not changed: without an opt-in nothing i
 test('linking the Event page, or changing what is checked against it, dispatches a sync; unrelated edits do not', async () => {
   const card = await newCard({ cardLinks: [] });
   const before = (await getCardConsistent(db, card.id))!;
-  const record = (oldImage: unknown, newImage: unknown) => ({ eventName: 'MODIFY', dynamodb: { OldImage: marshall(oldImage as object, { removeUndefinedValues: true }), NewImage: marshall(newImage as object, { removeUndefinedValues: true }) } }) as any;
   const linked = { ...before, cardLinks: [{ name: 'Event page', url: PAGE }] };
   assert.equal(livestreamDispatchCardId(record(before, linked)), card.id, 'the link that names the event');
   assert.equal(livestreamDispatchCardId(record(linked, { ...linked, description: 'internal edit' })), null);
@@ -324,6 +329,25 @@ test('linking the Event page, or changing what is checked against it, dispatches
   const ordinary = { ...linked, sponsored: false, publicSite: { requestedBy: 'u', requestedAt: '2026-01-01T00:00:00.000Z', mode: 'adopt', siteEventId: EVENT } };
   assert.equal(livestreamDispatchCardId(record(ordinary, { ...ordinary, title: 'Renamed' })), null);
   assert.equal(livestreamDispatchCardId(record(ordinary, { ...ordinary, cardLinks: [] })), null);
+});
+
+test('a new sponsored Card starts on the automatic default and streams once its Event page is linked', async () => {
+  const { card } = await createCardFromTemplate(db, { ...templateCardProjection(PODCAST), title: TITLE, anchorDate: '2030-06-01', templateId: PODCAST.id, stage: 'preparation', status: 'active', sponsored: true }, PODCAST, '2030-06-01');
+  assert.deepEqual([card.livestream?.mode, card.livestream?.updatedBy], ['auto', LIVESTREAM_DEFAULT_ACTOR], 'the same default as any other Zoom-event Card');
+  assert.equal(livestreamDispatchCardId(record(null, card)), card.id, 'creation reaches the sync through the Cards stream');
+  assert.equal(await syncCardLivestream(db, card.id), 'waiting-listing');
+  assert.equal(site.requests.length, 0, 'with no Event page linked nothing is asked or sent');
+  // The operator confirms the time on a dedicated Zoom meeting and links the event's existing Event page.
+  let current = (await getCardConsistent(db, card.id))!;
+  await updateCard(db, card.id, { expectedVersion: current.version, patch: { eventTime: time() } });
+  current = (await getCardConsistent(db, card.id))!;
+  await updateCard(db, card.id, { expectedVersion: current.version, patch: { cardLinks: [{ name: 'Event page', url: PAGE }] } });
+  const after = (await getCardConsistent(db, card.id))!;
+  assert.equal(livestreamDispatchCardId(record(current, after)), card.id, 'the link reaches the sync through the Cards stream');
+  assert.equal(await syncCardLivestream(db, card.id), 'synced');
+  assert.deepEqual(of('PUT').at(-1)!.body, { mode: 'auto', zoom_meeting_id: MEETING, source_ref: `dataops:card:${card.id}`, privacy: 'public' });
+  assert.deepEqual(listingWrites(), [], 'the sponsor listing is not touched');
+  assert.equal((await getCardConsistent(db, card.id))!.publicSite, undefined, 'and never adopted');
 });
 
 test('the T-1h preflight checks the stream through the verified linked event', async () => {
