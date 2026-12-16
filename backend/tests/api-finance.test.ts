@@ -50,6 +50,10 @@ describe('finance tax schedule and upcoming debits API', () => {
     const today = berlinToday();
     const client = await getClient();
     assert.equal((await invoke('PUT', '/api/finance/tax-schedule/vat-once', { label: 'VAT one-off', taxType: 'vat', amount: '777.77', currency: 'EUR', rule: { kind: 'once', date: today }, source: 'USt-VA' })).statusCode, 200);
+    // The monthly entry follows weekends and the length of the month, so it can sit just past 30 days;
+    // a one-off due in three days keeps the 30-day total above 1,200 on any day.
+    const soon = new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10);
+    assert.equal((await invoke('PUT', '/api/finance/tax-schedule/soon', { label: 'Due soon', taxType: 'vat', amount: '1200.00', currency: 'EUR', rule: { kind: 'once', date: soon }, source: 'USt-VA' })).statusCode, 200);
     await saveStatement(client, {
       accountId: 'finom', period: today.slice(0, 7), filename: 'synthetic-finom.csv',
       rows: [{ date: today, amount: '-777.77', currency: 'EUR', counterparty: 'Finanzamt', reference: 'Umsatzsteuer' }],
