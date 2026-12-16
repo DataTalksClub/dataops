@@ -297,7 +297,8 @@ describe("signing page light document design & agreement rendering", () => {
     assert.ok(bannerIndex > 0 && agreementIndex > bannerIndex, "signed confirmation appears above the agreement text");
     assert.match(html, /We emailed you the signed PDF copy, and you can download it below\./);
     assert.match(html, /id="contract-sign-download-top"[^>]*download>Download signed PDF<\/a>/);
-    assert.match(html, /id="contract-sign-download"[^>]*download>Download signed PDF<\/a>/);
+    assert.equal(html.match(/<a [^>]* download>/g)?.length, 1);
+    assert.doesNotMatch(html, /id="contract-sign-download"/);
     assert.match(html, /Signed document SHA-256: <span class="dk-mono contract-sign__hash">b{64}<\/span>/);
   });
 
@@ -312,7 +313,7 @@ describe("signing page light document design & agreement rendering", () => {
       failed.root.innerHTML,
       /We could not email you the signed copy yet and will try again\./,
     );
-    assert.match(failed.root.innerHTML, /Download signed PDF<\/a>/);
+    assert.equal(failed.root.innerHTML.match(/Download signed PDF<\/a>/g)?.length, 1);
 
     const unknown = harness({ onSign: () => signedContract(null) });
     await unknown.start();
@@ -361,4 +362,14 @@ test("student form precedes QR and signing controls", async () => {
   await ready.start();
   assert.match(ready.root.innerHTML, /Open filled PDF/);
   assert.match(ready.root.innerHTML, /Show QR code/);
+});
+
+
+test("reopening a signed agreement keeps one download, even without signer metadata", async () => {
+  for (const signers of [signedContract().signers, []]) {
+    const page = harness({initialContract: {...signedContract(), signers}});
+    await page.start();
+    assert.equal(page.root.innerHTML.match(/<a [^>]* download>/g)?.length, 1);
+    assert.match(page.root.innerHTML, /id="contract-sign-download-top"[^>]*download>Download signed PDF/);
+  }
 });

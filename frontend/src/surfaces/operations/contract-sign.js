@@ -424,12 +424,12 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       : '<p class="dk-muted">This PDF has no selectable text to display inline.'
         + ' Download the PDF to read the full agreement' + (done ? '.' : ' before signing.') + '</p>';
     const heading = contract.status === 'signed' ? 'Signed agreement' : 'Agreement';
-    const downloadLabel = contract.status === 'signed' ? 'Download signed PDF' : 'Download PDF';
     return '<section class="contract-sign__document" aria-labelledby="contract-sign-doc-title">'
       + '<div class="contract-sign__doc-head">'
       + '<h2 id="contract-sign-doc-title" class="contract-sign__doc-title">' + heading + '</h2>'
-      + '<a id="contract-sign-download" class="dk-button dk-button--secondary dk-button--sm" href="'
-      + escapeHtml(pdfUrl(true)) + '" download>' + downloadLabel + '</a>'
+      + (contract.status === 'signed' ? ''
+        : '<a id="contract-sign-download" class="dk-button dk-button--secondary dk-button--sm" href="'
+          + escapeHtml(pdfUrl(true)) + '" download>Download PDF</a>')
       + '</div>'
       + body
       + '</section>';
