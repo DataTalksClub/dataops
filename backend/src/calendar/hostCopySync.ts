@@ -46,7 +46,8 @@ export function hostCopyPlan(
   live: LiveGoogleEvent,
   qna: HostQnaLinks | undefined = cardHostQnaLinks(card),
 ): { description: string; changed: boolean; links?: HostQnaLinks } | { skip: string } {
-  const keys = [card.eventTime?.eventKey, card.eventTime?.listing?.eventKey].filter(Boolean) as string[];
+  // An event the Event lifecycle owns keeps the Google identity of its Card.
+  const keys = [card.eventTime?.eventKey, card.eventTime?.listing?.eventKey, `card:${card.id}`].filter(Boolean) as string[];
   if (!live.iCalUID || !keys.some(key => holdEventUid(key) === live.iCalUID)) {
     return { skip: 'not a copy DataOps wrote for this Card' };
   }

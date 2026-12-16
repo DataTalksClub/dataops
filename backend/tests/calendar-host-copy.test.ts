@@ -86,6 +86,15 @@ describe('Q&A links of a Card for the host calendar copy', () => {
     })), { url: 'https://qna.dtcdev.click/r/podcast-fixture-d548d36a', presentUrl: legacyPresent });
   });
 
+  it('a native Card ignores the retired room it still carries', () => {
+    const stale = eventCard([
+      { name: 'Event page', url: eventPage },
+      { name: 'Q&A', url: 'https://qna.dtcdev.click/r/podcast-fixture' }, { name: 'Q&A host view', url: 'https://qna.dtcdev.click/admin/rooms/01FIXTUREROOM0000000000000/present' },
+    ], { qna: { roomId: '01FIXTUREROOM0000000000000', slug: 's', url: 'https://qna.dtcdev.click/r/podcast-fixture', presentUrl: 'https://qna.dtcdev.click/admin/rooms/01FIXTUREROOM0000000000000/present', createdAt: '2026-01-01T00:00:00.000Z' } });
+    assert.equal(cardHostQnaLinks(stale), undefined);
+    assert.deepEqual(cardHostQnaLinks({ ...stale, cardLinks: [{ name: 'Q&A', url: room }] }), { url: room, presentUrl: present });
+  });
+
   it('only a clean HTTPS link goes on a calendar line, and a host view is trusted only on datatalks.club', () => {
     assert.equal(cardHostQnaLinks(eventCard([{ name: 'Q&A', url: '' }])), undefined);
     assert.equal(cardHostQnaLinks(eventCard([{ name: 'Q&A', url: 'javascript:alert(1)' }])), undefined);
@@ -147,6 +156,12 @@ describe('the host copy description', () => {
     assert.deepEqual(hostCopyPlan(card, liveCopy(guestDescription, { attendees: [{ email: HOST }, { email: 'guest@example.test' }] })),
       { skip: 'the copy is not independent of its guests' });
     assert.deepEqual(hostCopyPlan(eventCard([]), liveCopy(guestDescription)), { skip: 'the Card carries no host links' });
+  });
+
+  it("an event the Event lifecycle owns is known by its Card's Google identity too", () => {
+    const card = eventCard([{ name: 'Q&A', url: room }], { eventTime: { ...eventCard([]).eventTime!, eventKey: 'hold_00000000-1111-2222-3333-444444444444' } });
+    const plan = hostCopyPlan(card, liveCopy('Zoom link: x', { iCalUID: holdEventUid(eventKey) }));
+    assert.equal('skip' in plan ? plan.skip : '', '');
   });
 
   it('a proposed event takes the Q&A links but not End Stream, which waits for approval', () => {

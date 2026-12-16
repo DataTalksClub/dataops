@@ -28,9 +28,9 @@ function cleanHttpsUrl(raw: unknown): string | undefined {
   return /^https:\/\//i.test(url) && !/\s/.test(url) ? url : undefined;
 }
 
-/** The website's own host view, or the present room of a retired qna.dtcdev.click room. */
-function isHostViewUrl(url: string): boolean {
-  return url.startsWith('https://datatalks.club/') || isLegacyExternalPresentUrl(url);
+/** The website's own host view, or the present room of a retired qna.dtcdev.click room on a Card that is not native. */
+function isHostViewUrl(url: string, native: boolean): boolean {
+  return url.startsWith('https://datatalks.club/') || (!native && isLegacyExternalPresentUrl(url));
 }
 
 /**
@@ -48,18 +48,22 @@ export function cardHostQnaLinks(card: QnaCard): HostQnaLinks | undefined {
     .map(link => cleanHttpsUrl(link.url))
     .filter((url): url is string => Boolean(url));
 
-  const savedRoom = card.qna && isLegacyExternalQnaUrl(card.qna.url) ? card.qna : undefined;
-  const url = named(AUDIENCE_QNA_SLOT_NAME).find(candidate => parseNativeQnaUrl(candidate) || isLegacyExternalQnaUrl(candidate))
+  // A Card with a datatalks.club Event page or Q&A link is native: the retired
+  // qna.dtcdev.click room it may still carry is stale there.
+  const native = Boolean(eventPageOf(card))
+    || [...(card.cardLinks || []), ...(card.references || [])].some(link => String(link.url || '').trim().startsWith('https://datatalks.club/'));
+  const savedRoom = !native && card.qna && isLegacyExternalQnaUrl(card.qna.url) ? card.qna : undefined;
+  const url = named(AUDIENCE_QNA_SLOT_NAME).find(candidate => parseNativeQnaUrl(candidate) || (!native && isLegacyExternalQnaUrl(candidate)))
     ?? cleanHttpsUrl(savedRoom?.url);
   if (!url) return undefined;
 
-  const hostViews = named(HOST_VIEW_SLOT_NAME).filter(isHostViewUrl);
+  const hostViews = named(HOST_VIEW_SLOT_NAME).filter(candidate => isHostViewUrl(candidate, native));
   const eventPage = eventPageOf(card);
   const presentUrl = parseNativeQnaUrl(url)?.kind === 'event'
     ? `${withoutTrailingSlash(url)}/present/`
     : eventPage
       ? `${eventPage}/qna/present/`
-      : hostViews.find(isLegacyExternalPresentUrl) ?? cleanHttpsUrl(savedRoom?.presentUrl);
+      : hostViews.find(candidate => isLegacyExternalPresentUrl(candidate)) ?? cleanHttpsUrl(savedRoom?.presentUrl);
   const hostViewUrl = hostViews[0] && hostViews[0] !== presentUrl ? hostViews[0] : undefined;
   return { url, ...(hostViewUrl ? { hostViewUrl } : {}), ...(presentUrl ? { presentUrl } : {}) };
 }
