@@ -34,6 +34,14 @@ const [ALEXEY_PERSONAL] = DEFAULT_HOLD_GOOGLE_CALENDARS;
 const GUEST = 'guest@example.invalid';
 const SECOND_GUEST = 'second-guest@example.invalid';
 const ZOOM = 'https://zoom.us/j/975318642';
+/**
+ * The fixture day and its neighbours, kept ahead of today: the owner calendar
+ * guard reads today and later only, so a fixed date would let a past booking
+ * through without the conflict or the refusal these scenarios expect.
+ */
+const baseDay = new Date();
+baseDay.setUTCDate(baseDay.getUTCDate() + 10);
+const DAY = (offset = 0) => { const date = new Date(baseDay); date.setUTCDate(date.getUTCDate() + offset); return date.toISOString().slice(0, 10); };
 
 const POLICY: EventPolicy = {
   timeZone: 'Europe/Berlin', durationMinutes: 60, windows: { evening: '17:00' }, expiresDays: 7,
@@ -79,7 +87,7 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
   async function podcastCard(label: string, eventPolicy?: EventPolicy) {
     const template = await createTemplate(db, { name: label, type: 'podcast', ...(eventPolicy ? { eventPolicy } : {}), taskDefinitions: [] });
     return (await createCard(db, {
-      ...templateLink(template as any), title: label, anchorDate: '2026-12-15', people: ['Guest Name'],
+      ...templateLink(template as any), title: label, anchorDate: DAY(-1), people: ['Guest Name'],
       guestEmails: [GUEST], cardLinks: [{ name: 'Luma', url: LUMA }],
     }))!;
   }
@@ -107,16 +115,16 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
     const provider = google();
     const card = await podcastCard('No hold');
 
-    const first = await time(card.id, '2026-12-16 12:30', { guestEmails: [GUEST] });
+    const first = await time(card.id, `${DAY(0)} 12:30`, { guestEmails: [GUEST] });
     assert.equal(first.code, 200, first.raw);
     assert.equal(first.data.invite.outcome, 'sent');
     const organizerId = first.data.card.eventTime.googleEventIds[HOLD_ORGANIZER];
     assert.ok(attendees(provider.events.get(HOLD_ORGANIZER)!.get(organizerId)).includes(GUEST));
     assert.equal(publicEvents(provider).length, 1);
-    assertSopEntry(publicEvents(provider)[0], 'No hold', '2026-12-16T11:30:00.000Z', '2026-12-16T12:30:00.000Z');
+    assertSopEntry(publicEvents(provider)[0], 'No hold', `${DAY(0)}T11:30:00.000Z`, `${DAY(0)}T12:30:00.000Z`);
 
     // Without --guests the rerun keeps the invitation's guest; it never writes the invitation empty.
-    const rerun = await time(card.id, '2026-12-16 12:30');
+    const rerun = await time(card.id, `${DAY(0)} 12:30`);
     assert.equal(rerun.code, 200, rerun.raw);
     assert.deepEqual(rerun.data.card.guestEmails, [GUEST]);
     assert.equal(rerun.data.card.eventTime.googleEventIds[HOLD_ORGANIZER], organizerId);
@@ -125,7 +133,7 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
     assert.equal(publicRows(rerun.data.card).length, 1);
     assert.equal(publicRows(rerun.data.card)[0].eventId, publicEvents(provider)[0].id);
 
-    const again = await time(card.id, '2026-12-16 12:30', { guestEmails: [GUEST] });
+    const again = await time(card.id, `${DAY(0)} 12:30`, { guestEmails: [GUEST] });
     assert.equal(again.code, 200, again.raw);
     assert.equal(publicEvents(provider).length, 1);
     assert.equal(guestNotifications(provider), 1, 'only the first run invited the guest');
@@ -135,7 +143,7 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
     const provider = google();
     const card = await podcastCard('Event owned', POLICY);
     const proposed = await invoke('POST', `/api/events/${card.id}/propose`, {
-      date: '2026-12-15', time: '18:00', timeZone: 'Europe/Berlin', guestEmails: [SECOND_GUEST, GUEST], title: 'Event owned', documentUrl: LUMA,
+      date: DAY(-1), time: '18:00', timeZone: 'Europe/Berlin', guestEmails: [SECOND_GUEST, GUEST], title: 'Event owned', documentUrl: LUMA,
     });
     assert.equal(proposed.code, 201, proposed.raw);
     const approved = await invoke('POST', `/api/events/${card.id}/approve`, {});
@@ -147,7 +155,7 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
     const notificationsBefore = guestNotifications(provider);
 
     for (const body of [{ guestEmails: [GUEST, SECOND_GUEST] }, {}]) {
-      const timed = await time(card.id, '2026-12-15 18:00', body);
+      const timed = await time(card.id, `${DAY(-1)} 18:00`, body);
       assert.equal(timed.code, 200, timed.raw);
       const after = (await getEventRecord(db, holdId))!;
       assert.equal(after.status, 'approved', 'not returned to proposed');
@@ -155,7 +163,7 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
       assert.deepEqual(provider.events.get(HOLD_ORGANIZER)!.get(inviteIds[HOLD_ORGANIZER]), organizerBefore, 'the invitation and its guests are untouched');
       assert.equal(guestNotifications(provider), notificationsBefore, 'nobody was re-invited');
       assert.equal(publicEvents(provider).length, 1, 'exactly one public entry');
-      assertSopEntry(publicEvents(provider)[0], 'Event owned', '2026-12-15T17:00:00.000Z', '2026-12-15T18:00:00.000Z');
+      assertSopEntry(publicEvents(provider)[0], 'Event owned', `${DAY(-1)}T17:00:00.000Z`, `${DAY(-1)}T18:00:00.000Z`);
       const stored = (await getCardConsistent(db, card.id))!;
       assert.equal(stored.eventTime!.eventKey, holdId);
       assert.deepEqual(stored.eventTime!.googleEventIds, inviteIds, 'eventTime keeps the invitation only');
@@ -169,12 +177,12 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
 
     // A real move reschedules the invitation and moves the same public entry in place.
     const publicId = publicEvents(provider)[0].id;
-    const moved = await time(card.id, '2026-12-16 17:00');
+    const moved = await time(card.id, `${DAY(0)} 17:00`);
     assert.equal(moved.code, 200, moved.raw);
     assert.equal((await getEventRecord(db, holdId))!.status, 'proposed', 'a move is a reschedule');
     assert.equal(publicEvents(provider).length, 1);
     assert.equal(publicEvents(provider)[0].id, publicId);
-    assertSopEntry(publicEvents(provider)[0], 'Event owned', '2026-12-16T16:00:00.000Z', '2026-12-16T17:00:00.000Z');
+    assertSopEntry(publicEvents(provider)[0], 'Event owned', `${DAY(0)}T16:00:00.000Z`, `${DAY(0)}T17:00:00.000Z`);
     const movedAttendees = attendees(provider.events.get(HOLD_ORGANIZER)!.get(inviteIds[HOLD_ORGANIZER]));
     assert.ok([GUEST, SECOND_GUEST].every((email) => movedAttendees.includes(email)), 'the move keeps every guest');
     assert.equal(publicRows((await getCardConsistent(db, card.id))!).length, 1);
@@ -193,7 +201,7 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
   it('a live Card-owned invitation at the same slot is not rewritten: the public entry syncs without an owner calendar read', async () => {
     const provider = google();
     const card = await podcastCard('Owner unread');
-    const first = await time(card.id, '2026-12-16 12:30', { guestEmails: [GUEST] });
+    const first = await time(card.id, `${DAY(0)} 12:30`, { guestEmails: [GUEST] });
     assert.equal(first.code, 200, first.raw);
     const organizerId = first.data.card.eventTime.googleEventIds[HOLD_ORGANIZER];
     const organizerBefore = structuredClone(provider.events.get(HOLD_ORGANIZER)!.get(organizerId));
@@ -201,18 +209,18 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
     refuseOwnerCalendar();
     try {
       for (const body of [{ guestEmails: [GUEST] }, {}]) {
-        const rerun = await time(card.id, '2026-12-16 12:30', body);
+        const rerun = await time(card.id, `${DAY(0)} 12:30`, body);
         assert.equal(rerun.code, 200, rerun.raw);
         assert.deepEqual(provider.events.get(HOLD_ORGANIZER)!.get(organizerId), organizerBefore, 'the invitation and its guests are untouched');
         assert.equal(guestNotifications(provider), notificationsBefore, 'nobody was re-invited');
         assert.equal(publicEvents(provider).length, 1, 'exactly one public entry');
-        assertSopEntry(publicEvents(provider)[0], 'Owner unread', '2026-12-16T11:30:00.000Z', '2026-12-16T12:30:00.000Z');
+        assertSopEntry(publicEvents(provider)[0], 'Owner unread', `${DAY(0)}T11:30:00.000Z`, `${DAY(0)}T12:30:00.000Z`);
         assert.equal(publicRows(rerun.data.card).length, 1);
         assert.equal(rerun.data.card.eventTime.googleEventIds[HOLD_ORGANIZER], organizerId);
         assert.deepEqual(rerun.data.card.guestEmails, [GUEST]);
       }
       // A move still books through the owner calendar guard.
-      const moved = await time(card.id, '2026-12-17 12:30');
+      const moved = await time(card.id, `${DAY(1)} 12:30`);
       assert.equal(moved.code, 503, moved.raw);
       assert.equal(moved.data.code, 'owner_calendar_unavailable_or_conflict');
     } finally {
@@ -229,19 +237,19 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
       const url = String(input);
       if (url.endsWith('/api/agent/token')) return Response.json({ access_token: 'synthetic' });
       if (url.endsWith('/freeBusy')) return Response.json({ calendars: { [OWNER_PERSONAL_CALENDAR]: { busy: [
-        { start: '2026-12-16T13:00:00Z', end: '2026-12-16T17:00:00Z' }, { start: '2026-12-16T16:00:00Z', end: '2026-12-16T17:00:00Z' }] } } });
+        { start: `${DAY(0)}T13:00:00Z`, end: `${DAY(0)}T17:00:00Z` }, { start: `${DAY(0)}T16:00:00Z`, end: `${DAY(0)}T17:00:00Z` }] } } });
       if (url.includes('/events')) return Response.json({ items: [] });
       return busy(input, init);
     } });
     try {
-      const refused = await time(card.id, '2026-12-16 17:00', { guestEmails: [GUEST] });
+      const refused = await time(card.id, `${DAY(0)} 17:00`, { guestEmails: [GUEST] });
       assert.equal(refused.code, 409, refused.raw);
       assert.equal(refused.data.code, 'owner_calendar_unavailable_or_conflict');
       assert.equal(publicEvents(provider).length, 0, 'the default still refuses before any calendar write');
-      assert.equal((await time(card.id, '2026-12-16 17:00', { guestEmails: [GUEST], allowBusyDay: 'yes' })).code, 400);
-      const booked = await time(card.id, '2026-12-16 17:00', { guestEmails: [GUEST], allowBusyDay: true });
+      assert.equal((await time(card.id, `${DAY(0)} 17:00`, { guestEmails: [GUEST], allowBusyDay: 'yes' })).code, 400);
+      const booked = await time(card.id, `${DAY(0)} 17:00`, { guestEmails: [GUEST], allowBusyDay: true });
       assert.equal(booked.code, 200, booked.raw);
-      assert.equal(booked.data.card.eventTime.startIso, '2026-12-16T16:00:00.000Z');
+      assert.equal(booked.data.card.eventTime.startIso, `${DAY(0)}T16:00:00.000Z`);
       assert.ok(booked.data.card.eventTime.googleEventIds[HOLD_ORGANIZER], 'the guest invitation was booked');
     } finally {
       installOwnerAvailabilityFixture();
@@ -253,7 +261,7 @@ describe('cards time on a podcast Card with a Luma link and a guest invitation b
     const card = await podcastCard('Owner refused');
     refuseOwnerCalendar();
     try {
-      const refused = await time(card.id, '2026-12-16 12:30', { guestEmails: [GUEST] });
+      const refused = await time(card.id, `${DAY(0)} 12:30`, { guestEmails: [GUEST] });
       assert.equal(refused.code, 503, refused.raw);
       assert.equal(refused.data.code, 'owner_calendar_unavailable_or_conflict');
       assert.match(refused.data.error, /HTTP 403 on the freebusy read \(Request had insufficient authentication scopes\.\)/);
