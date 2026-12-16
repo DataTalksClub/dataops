@@ -222,7 +222,7 @@ function joinWrappedText(acc: string, nextLine: string): string {
  * public signing endpoint so signers read clean, responsive HTML text on any
  * phone width while signing the unchanged underlying PDF.
  */
-export async function extractPdfAgreementBlocks(bytes: Uint8Array): Promise<AgreementBlock[]> {
+export async function extractPdfAgreementBlocks(bytes: Uint8Array, inspect?: (lines: VisualLine[]) => void): Promise<AgreementBlock[]> {
   if (bytes.length > 25 * 1024 * 1024 || Buffer.from(bytes.subarray(0, 5)).toString('latin1') !== '%PDF-') {
     throw new Error('invalid-pdf');
   }
@@ -276,6 +276,7 @@ export async function extractPdfAgreementBlocks(bytes: Uint8Array): Promise<Agre
       }
     }
 
+    inspect?.(allLines);
     if (!allLines.length) return [];
 
     // Baseline body font size = size bucket with most characters across the agreement.

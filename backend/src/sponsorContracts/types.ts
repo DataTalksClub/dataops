@@ -28,6 +28,8 @@ export interface ContractSigner {
   name: string;
   email: string;
   order: number;
+  phone?: import('./phoneSignature').PhoneTransfer;
+  ink?: import('./phoneSignature').Ink;
   tokenHash?: string;
   tokenExpiresAt?: string;
   emailSentTo?: string;

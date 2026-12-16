@@ -121,6 +121,12 @@ function renderAgreementBlock(block) {
   }
   if (block.type === 'table' && Array.isArray(block.headers) && Array.isArray(block.rows)) {
     const headers = block.headers;
+    if (/^option$/i.test(headers[0]) && headers.length >= 3) {
+      return '<div class="contract-options">' + block.rows.map(row =>
+        '<section class="contract-option"><h4>' + escapeHtml(row[0]) + '</h4><dl>'
+        + headers.slice(1).map((label, index) => '<dt>' + escapeHtml(label) + '</dt><dd>' + escapeHtml(row[index + 1] || '') + '</dd>').join('')
+        + '</dl></section>').join('') + '</div>';
+    }
     return '<div class="contract-sign__table-wrap"><table class="contract-sign__prose-table"><thead><tr>'
       + headers.map((header) => '<th scope="col">' + escapeHtml(header) + '</th>').join('')
       + '</tr></thead><tbody>'
@@ -172,6 +178,181 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   const pdfUrl = (download) => (
     apiBase() + '/signing?pdf=1' + (download ? '&download=1' : '') + '&token=' + encodeURIComponent(token())
   );
+
+  let student = null;
+  let editing = false;
+  let phoneAvailable = false, phoneAttached = false;
+  let inkHash = '';
+  let timer;
+  const post = (action, payload) => request(apiBase() + '/' + action, { method: 'POST', body: JSON.stringify(payload) });
+  const review = () => student?.hash ? { reviewHash: student.hash } : {};
+  const field = (key, label, value, type = 'text', extra = '') =>
+    '<label class="contract-sign__field"><span class="dk-label contract-sign__label">' + label + '</span>'
+    + '<input class="dk-input contract-sign__input" type="' + type + '" name="' + key + '" required maxlength="160" value="'
+    + escapeHtml(value || '') + '" ' + extra + '></label>';
+
+  const studentForm = () => {
+    if (!student.supported) return '<p role="alert">This PDF is missing some student fields or option terms. Please request a corrected copy from ' + mailto + '.</p>';
+    if (student.hash && !editing) return '<section class="contract-sign__form"><h2 class="contract-sign__sign-title">Review your completed agreement</h2>'
+      + '<div class="contract-sign__doc-actions"><a class="dk-button dk-button--primary" target="_blank" rel="noopener noreferrer" href="' + escapeHtml(pdfUrl(false))
+      + '">Open filled PDF</a><button type="button" class="dk-button dk-button--secondary" id="edit-details">Edit details</button></div></section>';
+    const d = student.details || {};
+    const choices = student.choices;
+    return '<form id="student-details" class="dk-card contract-sign__sign contract-sign__form">'
+      + '<h2 class="contract-sign__sign-title">Student details</h2><p>Use the option and payment deadline in your offer email. You can review the filled PDF before signing.</p>'
+      + field('name', 'Full legal name', d.name || viewer.name, 'text', 'autocomplete="name"')
+      + field('address', 'Full address', d.address, 'text', 'autocomplete="street-address"')
+      + field('email', 'Email for this agreement', viewer.email, 'email', 'readonly')
+      + field('project', 'Course project — working title and one-line description', d.project)
+      + '<label class="contract-sign__field"><span class="dk-label contract-sign__label">Selected option</span>'
+      + '<select required name="option" class="dk-input contract-sign__input">'
+      + (choices.length === 1 ? '' : '<option value="">Choose your offer</option>')
+      + choices.map(c => '<option' + (d.option === c.option ? ' selected' : '') + ' value="' + escapeHtml(c.option) + '">' + escapeHtml(c.option + ' · ' + c.tuition) + '</option>').join('')
+      + '</select></label>'
+      + field('tuition', 'Upfront tuition', d.tuition || (choices.length === 1 ? choices[0].tuition : ''), 'text', 'readonly')
+      + field('deadline', 'Payment deadline from your offer email', d.deadline, 'date')
+      + field('company', 'Existing company — name and country, or “None”', d.company)
+      + '<p role="alert" class="dk-field-error"></p><button class="dk-button dk-button--primary dk-button--lg" type="submit">Generate filled PDF</button></form>';
+  };
+
+  const bindDetails = () => {
+    root.querySelector('#edit-details')?.addEventListener('click', () => {
+      editing = true;
+      inkHash = '';
+      form.consent = false;
+      render();
+    });
+    const details = root.querySelector('#student-details');
+    if (!details) return;
+    const fields = details.elements;
+    fields.option.addEventListener('change', () => {
+      fields.tuition.value = student.choices.find(c => c.option === fields.option.value)?.tuition || '';
+    });
+    details.addEventListener('submit', async event => {
+      event.preventDefault();
+      const submit = details.querySelector('button');
+      if (submit.disabled) return;
+      submit.disabled = true;
+      const values = Object.fromEntries(new FormData(details));
+      try {
+        const saved = await post('student-details', { token: token(), details: values });
+        student.details = values;
+        student.hash = saved.sha256;
+        editing = false;
+        form = { typedName: values.name, consent: false };
+        await load();
+        root.querySelector('#edit-details')?.focus();
+      } catch (error) {
+        details.querySelector('[role=alert]').textContent = error.message || 'Please check your details and try again.';
+        submit.disabled = false;
+      }
+    });
+  };
+
+  const draw = (canvas, strokes) => {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const stroke of strokes) {
+      ctx.beginPath();
+      for (const [x, y] of stroke) ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+  };
+
+  const phonePage = (credential) => {
+    setStatus('');
+    root.innerHTML = '<header class="contract-sign__head"><h1 class="contract-sign__title">Draw your signature</h1>'
+      + '<p>Use your finger, a stylus or a mouse. You’ll review and sign the agreement on the original page.</p></header>'
+      + '<canvas id="signature-pad" class="contract-ink" width="600" height="200" aria-label="Signature drawing area"></canvas>'
+      + '<div class="contract-sign__doc-actions"><button class="dk-button dk-button--secondary" id="clear-ink">Clear</button>'
+      + '<button class="dk-button dk-button--primary" id="upload-ink" disabled>Attach signature</button></div><p role="status"></p>';
+    const pad = root.querySelector('#signature-pad');
+    const upload = root.querySelector('#upload-ink');
+    const strokes = [];
+    let pointer = null, count = 0;
+    const add = e => {
+      if (pointer !== e.pointerId || count >= 1600) return;
+      const rect = pad.getBoundingClientRect();
+      strokes.at(-1).push([Math.max(0, Math.min(600, Math.round(600 * (e.clientX - rect.left) / rect.width))),
+        Math.max(0, Math.min(200, Math.round(200 * (e.clientY - rect.top) / rect.height)))]);
+      count++;
+      draw(pad, strokes);
+      upload.disabled = count < 2;
+    };
+    pad.addEventListener('pointerdown', e => {
+      if (pointer !== null || strokes.length >= 64 || count >= 1600) return;
+      pointer = e.pointerId;
+      pad.setPointerCapture(pointer);
+      strokes.push([]);
+      add(e);
+    });
+    pad.addEventListener('pointermove', add);
+    pad.addEventListener('lostpointercapture', () => { pointer = null; });
+    root.querySelector('#clear-ink').addEventListener('click', () => {
+      strokes.length = 0; count = 0; pointer = null;
+      draw(pad, strokes); upload.disabled = true;
+    });
+    upload.addEventListener('click', async () => {
+      upload.disabled = true;
+      try {
+        await post('phone-upload', { token: credential, ink: strokes });
+        root.innerHTML = '<h1 class="contract-sign__title">Signature attached</h1><p role="status">Return to the original page to review and sign. This agreement has not been signed yet.</p>';
+      } catch (error) {
+        root.querySelector('[role=status]').textContent = error.message || 'Please request another QR code.';
+        upload.disabled = false;
+      }
+    });
+  };
+
+  const phoneControls = () => '<div class="contract-sign__field" id="phone-controls">'
+    + '<strong>Draw a signature on your phone (optional)</strong>'
+    + '<p>Keep this page open. Scan a QR code or open a link on your phone to draw your signature, then finish here. You can also sign here with just your typed name.</p>'
+    + '<div class="contract-sign__doc-actions"><button type="button" class="dk-button dk-button--secondary" id="show-qr">Show QR code</button>'
+    + (phoneAvailable ? '<button type="button" class="dk-button dk-button--secondary" id="email-phone">Email me a phone link</button>' : '')
+    + '</div><div id="phone-transfer" role="status"></div></div>';
+
+  const bindPhone = () => {
+    const transfer = root.querySelector('#phone-transfer');
+    if (!transfer) return;
+    const poll = async () => {
+      if (!transfer.isConnected) return;
+      try {
+        const response = await post('phone-status', { token: token() });
+        if (!transfer.isConnected) return;
+        if (response.ink) {
+          inkHash = response.inkHash;
+          transfer.innerHTML = '<canvas width="600" height="200" class="contract-ink" aria-label="Attached signature"></canvas>'
+            + '<p>Signature attached. Check it before signing.</p><button type="button" class="contract-sign__link-button">Use typed name only</button>';
+          draw(transfer.querySelector('canvas'), response.ink);
+          transfer.querySelector('button').onclick = () => { phoneAttached = false; inkHash = ''; transfer.textContent = 'Only your typed name will be used.'; };
+          return;
+        }
+        if (response.expired) { transfer.textContent = 'This code expired. Request a new one.'; return; }
+      } catch { transfer.textContent = 'Could not check the signature. Request a new code.'; return; }
+      timer = setTimeout(poll, 3500);
+    };
+    const begin = async emailLink => {
+      clearTimeout(timer);
+      inkHash = '';
+      const buttons = root.querySelectorAll('#phone-controls button');
+      buttons.forEach(b => { b.disabled = true; });
+      transfer.textContent = 'Creating your private link…';
+      try {
+        const result = await post('phone-link', { token: token(), emailLink, ...review() });
+        transfer.innerHTML = '<img width="220" height="220" alt="Scan to open the signature pad" src="' + escapeHtml(result.qr) + '">'
+          + '<p>' + (result.mailed ? 'Check your email or scan this code. ' : emailLink ? 'The email could not be sent. Scan this code instead. ' : 'Scan this code with your phone camera. ')
+          + 'The link works once for 10 minutes.</p>';
+        timer = setTimeout(poll, 2500);
+      } catch (error) { transfer.textContent = error.message || 'Could not create a phone link.'; }
+      finally { buttons.forEach(b => { b.disabled = false; }); }
+    };
+    root.querySelector('#show-qr')?.addEventListener('click', () => begin(false));
+    root.querySelector('#email-phone')?.addEventListener('click', () => begin(true));
+    if (inkHash || phoneAttached) poll();
+  };
 
   const mySigner = () => (
     viewer ? (contract.signers || []).find((item) => item.role === viewer.role) : null
@@ -332,6 +513,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + '<input id="contract-sign-name" class="dk-input contract-sign__input" name="typedName"'
       + ' autocomplete="name" placeholder="Full name" required maxlength="200" value="'
       + escapeHtml(form.typedName) + '"></div>'
+      + phoneControls()
       + '<label class="dk-check contract-sign__consent">'
       + '<input id="contract-sign-consent" type="checkbox" name="consent"' + (form.consent ? ' checked' : '') + '>'
       + '<span>I have read the agreement and I agree to its terms</span></label>'
@@ -363,7 +545,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     const signer = mySigner();
     const sha = contract.status === 'signed' && contract.signedPdf
       ? contract.signedPdf.sha256
-      : contract.document && contract.document.sha256;
+      : student?.hash || (contract.document && contract.document.sha256);
     const activeLink = signer && signer.tokenExpiresAt && !signer.signedAt
       && contract.status !== 'signed' && contract.status !== 'declined';
     const expires = activeLink ? dateTime(signer.tokenExpiresAt) : '';
@@ -394,15 +576,19 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + '</header>'
       + (open ? '' : stateBanner())
       + termsCard()
+      + (student && open ? studentForm() : '')
       + documentSection()
       + (open
-        ? signBlock()
+        ? (student && (!student.hash || editing) ? '' : signBlock())
         : '<p class="contract-sign__contact">Questions? Email ' + mailto + '.</p>')
       + smallPrint();
     bind();
   };
 
   const bind = () => {
+    clearTimeout(timer);
+    if (student) bindDetails();
+    bindPhone();
     const formEl = root.querySelector('#contract-sign-form');
     if (formEl) {
       const nameEl = formEl.querySelector('#contract-sign-name');
@@ -447,7 +633,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     announce(action === 'sign' ? 'Signing' + ELLIPSIS : 'Declining' + ELLIPSIS);
     try {
       const payload = action === 'sign'
-        ? { token: token(), typedName: form.typedName.trim(), consent: true }
+        ? { token: token(), typedName: form.typedName.trim(), consent: true, ...review(), ...(inkHash ? { usePhone: true, inkHash } : {}) }
         : { token: token() };
       await request(apiBase() + '/' + action, { method: 'POST', body: JSON.stringify(payload) });
       declining = false;
@@ -467,6 +653,9 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     try {
       const result = await request(apiBase() + '/signing?token=' + encodeURIComponent(token()));
       contract = result.contract;
+      student = result.student || null;
+      phoneAvailable = result.phoneAvailable;
+      phoneAttached = result.phoneAttached;
       agreementBlocks = Array.isArray(result.agreementBlocks) ? result.agreementBlocks : [];
       viewer = result.viewer || null;
       pendingRole = result.pendingRole || null;
@@ -481,11 +670,36 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         + '<p class="contract-sign__intro" role="alert">' + escapeHtml(friendly.body) + '</p>'
         + '</header>'
         + '<section class="dk-card dk-card--muted contract-sign__state">'
-        + '<p>Need a fresh signing link? Email ' + mailto + ' and we will send you a new one.</p>'
+        + (token() && [403, 404].includes(error.status)
+          ? '<button type="button" class="dk-button dk-button--primary dk-button--lg" id="contract-sign-request-link">Request a new link here</button>'
+            + '<p id="contract-sign-recovery" role="status">It will be sent to your email address.</p>'
+          : '')
+        + '<p>Need help? Email ' + mailto + '.</p>'
         + '</section>';
+      const button = root.querySelector('#contract-sign-request-link');
+      if (button) button.addEventListener('click', async () => {
+        if (button.disabled) return;
+        const message = root.querySelector('#contract-sign-recovery');
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        message.textContent = 'Requesting a new link' + ELLIPSIS;
+        try {
+          await request(apiBase() + '/request-link', { method: 'POST', body: JSON.stringify({ token: token() }) });
+          message.textContent = 'If this link is eligible, a new link will be sent to the email address on file. Check your inbox and spam folder.';
+        } catch {
+          message.textContent = 'We could not submit your request. Please try again later.';
+          button.disabled = false;
+        } finally {
+          button.setAttribute('aria-busy', 'false');
+        }
+      });
       return false;
     }
   };
 
-  return { start: () => { load(); } };
+  return { start: () => {
+    const phone = new URLSearchParams((locationRef.hash || '').slice(1)).get('signature');
+    if (phone) phonePage(phone);
+    else load();
+  } };
 }

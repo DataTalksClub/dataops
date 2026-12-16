@@ -112,6 +112,10 @@ function harness({
     const method = options.method || "GET";
     calls.push(`${method} ${url}`);
     if (initialError && method === "GET") throw initialError;
+    if (method === "POST" && url.endsWith("/request-link")) {
+      assert.deepEqual(JSON.parse(options.body), {token: "t0k3n"});
+      return {};
+    }
     if (method === "POST" && url.endsWith("/sign")) {
       state.contract = onSign();
       return { contract: state.contract };
@@ -195,7 +199,7 @@ describe("signing page light document design & agreement rendering", () => {
     assert.match(html, /<ul class="contract-sign__prose-list"><li>Kickoff session on Monday, 11 January 2027;<\/li><li>Nine weekly sessions on Tuesdays\.<\/li><\/ul>/);
     assert.match(html, /<ol class="contract-sign__prose-list"><li>Timing: between 11 January 2027 and 21 March 2028\.<\/li>/);
     assert.match(html, /<dl class="dk-dl contract-sign__prose-dl"><dt>Student name<\/dt><dd>Test Student<\/dd>/);
-    assert.match(html, /<td data-label="Upfront tuition">1,000 USD<\/td>/);
+    assert.match(html, /<dt>Upfront tuition<\/dt><dd>1,000 USD<\/dd>/);
 
     // Visually separated signing block at the end: full name, consent, primary button, quiet Decline, next steps, mailto, small print
     assert.match(html, /Sign this agreement<\/h2>/);
@@ -252,7 +256,13 @@ describe("signing page light document design & agreement rendering", () => {
     await page.start();
     assert.doesNotMatch(page.root.innerHTML, /invalid_signing_token/);
     assert.match(page.root.innerHTML, /This signing link is no longer active<\/h1>/);
-    assert.match(page.root.innerHTML, /Need a fresh signing link\? Email <a href="mailto:alexey@datatalks\.club">/);
+    assert.match(page.root.innerHTML, /Request a new link here/);
+    const button = page.root.querySelector("#contract-sign-request-link");
+    await button.click();
+    await nextTicks();
+    assert.equal(button.disabled, true);
+    assert.match(page.root.querySelector("#contract-sign-recovery").textContent, /If this link is eligible/);
+    assert.equal(page.calls.at(-1), "POST /api/sponsor-crm/contracts/c1/request-link");
   });
 
   test("signing shows prominent signed PDF download and confirmation above the agreement text", async () => {

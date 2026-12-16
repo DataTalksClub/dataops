@@ -1,3 +1,6 @@
+import { getContract, updateContract } from '../src/db/sponsorContracts';
+import { reserveRecovery } from '../src/sponsorContracts/linkRecovery';
+import { decodeMimeBody } from './helpers/raw-mime';
 import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
@@ -398,4 +401,111 @@ describe('esign request', () => {
       ],
     });
   });
+  it('renews an expired emailed link once without disclosing eligibility or accepting an address', async () => {
+    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+      filename: 'test.pdf', pdfBase64: (await samplePdf()).toString('base64'),
+      signers: [{ email: TEST_SIGNER }], send: true,
+    }));
+    const token = new URL(created.link).searchParams.get('token');
+    const base = '/api/sponsor-crm/contracts/' + created.id;
+    const count = sentMail.length;
+    const fresh = await invoke('POST', base + '/request-link', { token });
+    assert.equal(fresh.statusCode, 202);
+    assert.equal(sentMail.length, count);
+    const contract = (await getContract(client, created.id))!;
+    await updateContract(client, contract, { signers: contract.signers.map((s: any) => ({ ...s, tokenExpiresAt: '2000-01-01T00:00:00Z' })) });
+    const results = await Promise.all([1, 2].map(() => invoke('POST', base + '/request-link', { token, email: 'other@example.test' })));
+    for (const result of results) assert.equal(result.body, fresh.body);
+    assert.equal(sentMail.length, count + 1);
+    const message = Buffer.from(sentMail.at(-1).raw, 'base64url').toString();
+    assert.ok(message.includes(TEST_SIGNER) && !message.includes('other@example.test'));
+    const link = decodeMimeBody(message).match(/https?:[^\s]+\?token=[\w-]+/)![0];
+    assert.notEqual(link, created.link);
+    assert.equal((await invoke('GET', base + '/signing?token=' + token)).statusCode, 403);
+    assert.equal((await invoke('GET', base + '/signing?token=' + new URL(link).searchParams.get('token'))).statusCode, 200);
+    for (const id of ['absent', created.id]) {
+      const bad = await invoke('POST', '/api/sponsor-crm/contracts/' + id + '/request-link', { token: 'z'.repeat(43) });
+      assert.equal(bad.body, fresh.body);
+    }
+    assert.equal(sentMail.length, count + 1);
+    const now = new Date();
+    assert.equal(await reserveRecovery(client, 'source', 'unknown', now), false);
+    assert.equal(await reserveRecovery(client, 'source', 'unknown', new Date(now.getTime() + 901000)), true);
+  });
+
+  it('requires consent to the current filled student PDF, with tuition from the document', async () => {
+    const pdf = await PDFDocument.create();
+    const page = pdf.addPage([595, 842]);
+    const regular = pdf.embedStandardFont(StandardFonts.Helvetica);
+    const bold = pdf.embedStandardFont(StandardFonts.HelveticaBold);
+    let y = 780;
+    function line(text: string, heading = false) {
+      page.drawText(text, { x: 50, y, font: heading ? bold : regular, size: heading ? 12 : 10 });
+      y -= 18;
+    }
+    line('Student Details', true);
+    line('Field: Value');
+    for (const label of ['Name', 'Address', 'Email', 'Project', 'Option', 'Tuition', 'Deadline', 'Company']) {
+      line(label + ': ______________________________');
+    }
+    line('1. Parties and Scope', true);
+    line('Terms of the agreement.');
+    line('3.2. The three Options:', true);
+    line('Option: Upfront tuition: Equity: Advisory');
+    for (const n of [1, 2, 3]) {
+      line('Option ' + n + ': US$' + n + '00: None: No');
+      line('advisory sessions.');
+    }
+    line('3.3. Selected Option', true);
+    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+      filename: 'student.pdf', pdfBase64: Buffer.from(await pdf.save()).toString('base64'),
+      signers: [{ email: TEST_SIGNER }], send: true,
+    }));
+    const token = new URL(created.link).searchParams.get('token');
+    const base = '/api/sponsor-crm/contracts/' + created.id;
+    const sign = { token, typedName: 'Test Student', consent: true };
+    const details = { name: sign.typedName, address: 'Example Street', email: TEST_SIGNER, project: 'Test project',
+      option: 'Option 2', tuition: '0', deadline: '2027-01-15', company: 'None' };
+    assert.equal((await invoke('POST', base + '/sign', sign)).statusCode, 409);
+    assert.equal((await invoke('POST', base + '/student-details', { token, details: { ...details, email: 'bad@example.test' } })).statusCode, 400);
+    const result = await invoke('POST', base + '/student-details', { token, details });
+    assert.equal(result.statusCode, 200, result.body);
+    const doc = (await getContract(client, created.id))!.document;
+    assert.equal(doc.review.details.tuition, 'US$200');
+    assert.notEqual(doc.sha256, doc.review.sha256);
+    assert.equal((await invoke('POST', base + '/sign', { ...sign, reviewHash: doc.sha256 })).statusCode, 409);
+    assert.equal((await invoke('POST', base + '/sign', { ...sign, reviewHash: data(result).sha256 })).statusCode, 200);
+  });
+
+  it('isolates a single-use phone signature and requires separate final consent', async () => {
+    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+      filename: 'test.pdf', pdfBase64: (await samplePdf()).toString('base64'),
+      signers: [{ email: TEST_SIGNER }], send: true,
+    }));
+    const token = new URL(created.link).searchParams.get('token');
+    const base = '/api/sponsor-crm/contracts/' + created.id;
+    const issued = await invoke('POST', base + '/phone-link', { token, emailLink: true });
+    assert.equal(issued.statusCode, 200, issued.body);
+    assert.match(data(issued).qr, /^data:image\/png;base64,/);
+    const raw = Buffer.from(sentMail.at(-1).raw, 'base64url').toString();
+    const phone = decodeMimeBody(raw).match(/#signature=([\w-]+)/)![1];
+    assert.notEqual(phone, token);
+    assert.equal((await invoke('GET', base + '/signing?token=' + phone)).statusCode, 403);
+    assert.equal((await invoke('POST', base + '/sign', { token: phone, typedName: 'Test', consent: true })).statusCode, 403);
+    assert.equal((await invoke('POST', base + '/phone-upload', { token: phone, ink: [[[900, 0]]] })).statusCode, 400);
+    const ink = [[[0, 0], [100, 120], [150, 70]]];
+    assert.equal((await invoke('POST', base + '/phone-upload', { token: phone, ink })).statusCode, 200);
+    assert.equal((await invoke('POST', base + '/phone-upload', { token: phone, ink })).statusCode, 403);
+    const state = data(await invoke('POST', base + '/phone-status', { token }));
+    assert.deepEqual(state.ink, ink);
+    assert.equal((await getContract(client, created.id))!.status, 'sent');
+    const signature = { token, usePhone: true, typedName: 'Test Signer', inkHash: state.inkHash };
+    assert.equal((await invoke('POST', base + '/sign', signature)).statusCode, 400);
+    assert.equal((await invoke('POST', base + '/sign', { ...signature, consent: true, inkHash: 'old' })).statusCode, 409);
+    const signed = await invoke('POST', base + '/sign', { ...signature, consent: true });
+    assert.equal(signed.statusCode, 200, signed.body);
+    assert.equal(data(signed).contract.status, 'signed');
+    assert.deepEqual((await getContract(client, created.id))!.signers[0].ink, ink);
+  });
+
 });

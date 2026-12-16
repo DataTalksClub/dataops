@@ -31,7 +31,7 @@ export async function createContract(client: DynamoDBDocumentClient, value: Reco
 }
 
 export async function getContract(client: DynamoDBDocumentClient, id: string) {
-  const result = await client.send(new GetCommand({ TableName: TABLE_SPONSOR_CRM, Key: { PK: key('contract', id), SK: key('contract', id) } }));
+  const result = await client.send(new GetCommand({ ConsistentRead: true, TableName: TABLE_SPONSOR_CRM, Key: { PK: key('contract', id), SK: key('contract', id) } }));
   return clean(result.Item);
 }
 

@@ -562,3 +562,55 @@
     font-weight: var(--dk-weight-bold);
   }
 }
+
+.contract-ink {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--dk-bg-page);
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+  touch-action: none;
+}
+
+.contract-options, .contract-option dl, #phone-transfer {
+  display: grid;
+  gap: var(--dk-space-3);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.contract-option {
+  padding: var(--dk-space-4);
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-lg);
+  background: var(--dk-bg-muted);
+  overflow-wrap: anywhere;
+}
+
+.contract-option h4, .contract-option dl, .contract-option dd {
+  margin: 0;
+}
+
+.contract-option h4 {
+  font-size: var(--dk-text-xl);
+}
+
+.contract-option dt {
+  margin-top: var(--dk-space-3);
+  font-weight: var(--dk-weight-bold);
+  line-height: var(--dk-leading-tight);
+}
+
+.contract-option dl {
+  gap: var(--dk-space-1);
+}
+
+#phone-transfer img {
+  max-width: 100%;
+  height: auto;
+}
+
+#student-details .contract-sign__input {
+  box-sizing: border-box;
+  width: 100%;
+}

@@ -179,3 +179,31 @@ example an Honorarvertrag), `dataops esign request <pdf> --signer EMAIL
   attached to the deal (`recordAttachmentId`).
 - Tests use a fake mail transport and a test signer; never send to real signers
   from tests or rehearsals, and create nothing on production.
+
+### Optional phone drawing and link recovery
+
+Signers can review and complete the agreement on desktop with a typed name.
+**Show QR code** creates a single-use, ten-minute signature pad link. An emailed
+invitation also offers delivery of that link to the original signer. Creating
+another link replaces the previous one. The QR is generated locally by the
+backend. Its fragment contains a separate random credential that authorizes
+one drawing for the pending signer and document version. It cannot retrieve
+the contract or authorize a signature. The original page previews the drawing.
+The signer can discard it, and still needs to enter their name, consent and
+submit there. The final PDF includes the drawing only if its preview hash matches.
+
+For expired emailed invitations, **Request a new link here** uses the expired
+credential and the original recipient on file. The response is the same for
+unknown, ineligible and throttled requests. Each 15-minute window allows five
+recovery attempts per source, five QR requests and two phone emails per signing
+credential. A separate 15-minute reservation prevents repeat recovery mail.
+
+### Student agreement review
+
+For the supported eight-blank Student Details template the student completes
+the form before signing. Email follows the invitation. Tuition comes from the
+chosen option in section 3.2 and the student enters the agreed payment deadline.
+The filled PDF is stored separately from the original. Editing details invalidates
+the previous review and phone link. Final consent must match the reviewed PDF
+hash. Check all three options and the deadline before signing. Ask the sender
+for a corrected document if the template is incomplete.

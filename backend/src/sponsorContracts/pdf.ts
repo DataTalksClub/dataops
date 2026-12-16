@@ -1,3 +1,4 @@
+import { drawInk } from './phoneSignature';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { createHash } from 'crypto';
 import { vatRuleFor, type ContractSigner, type ContractTerms } from './types';
@@ -108,10 +109,11 @@ export async function renderContractPdf(terms: ContractTerms, context: RenderCon
   line('browser) is recorded on the audit page of the signed document.');
   line('Signatures', true);
   for (const signer of context.signers) {
-    ensureSpace(70);
+    ensureSpace(110);
     const label = signer.role === 'counter' ? 'For DataTalks.Club' : 'For the sponsor';
     line(label + ': ' + signer.name + ' (' + signer.email + ')');
     if (signer.signedAt) {
+      if (signer.ink) { drawInk(page, signer.ink, 50, y); y -= 56; }
       line('Signed electronically at ' + signer.signedAt + (signer.ip ? ' from IP ' + signer.ip : ''));
     } else {
       line('Signature: ____________________________');
@@ -179,6 +181,11 @@ export async function renderSignedDocumentPdf(source: Uint8Array, context: Signe
   line('Signed under EU regulation 910/2014 (eIDAS) as a Simple Electronic Signature (SES).');
   for (const signer of context.signers) {
     line(signer.name + ' (' + signer.email + ')');
+    if (signer.ink) {
+      if (y < 120) { page = pdf.addPage([595.28, 841.89]); y = 790; }
+      drawInk(page, signer.ink, 50, y);
+      y -= 56;
+    }
     line(signer.signedAt ? 'Signed electronically at ' + signer.signedAt + (signer.ip ? ' from IP ' + signer.ip : '') : 'Not signed');
   }
   line('Audit trail (UTC)', true);
