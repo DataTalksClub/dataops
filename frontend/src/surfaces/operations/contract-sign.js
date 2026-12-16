@@ -203,15 +203,16 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + field('name', 'Full legal name', d.name || viewer.name, 'text', 'autocomplete="name"')
       + field('address', 'Full address', d.address, 'text', 'autocomplete="street-address"')
       + field('email', 'Email for this agreement', viewer.email, 'email', 'readonly')
-      + field('project', 'Course project — working title and one-line description', d.project)
+      + field('project', 'Course project (working title and one-line description)', d.project)
       + '<label class="contract-sign__field"><span class="dk-label contract-sign__label">Selected option</span>'
       + '<select required name="option" class="dk-input contract-sign__input">'
       + (choices.length === 1 ? '' : '<option value="">Choose your offer</option>')
-      + choices.map(c => '<option' + (d.option === c.option ? ' selected' : '') + ' value="' + escapeHtml(c.option) + '">' + escapeHtml(c.option + ' · ' + c.tuition) + '</option>').join('')
+      + choices.map(c => '<option' + (d.option === c.option ? ' selected' : '') + ' value="' + escapeHtml(c.option) + '">'
+        + escapeHtml(c.option + ' · ' + c.tuition) + '</option>').join('')
       + '</select></label>'
       + field('tuition', 'Upfront tuition', d.tuition || (choices.length === 1 ? choices[0].tuition : ''), 'text', 'readonly')
       + field('deadline', 'Payment deadline from your offer email', d.deadline, 'date')
-      + field('company', 'Existing company — name and country, or “None”', d.company)
+      + field('company', 'Existing company (name and country, or “None”)', d.company)
       + '<p role="alert" class="dk-field-error"></p><button class="dk-button dk-button--primary dk-button--lg" type="submit">Generate filled PDF</button></form>';
   };
 
@@ -299,7 +300,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       upload.disabled = true;
       try {
         await post('phone-upload', { token: credential, ink: strokes });
-        root.innerHTML = '<h1 class="contract-sign__title">Signature attached</h1><p role="status">Return to the original page to review and sign. This agreement has not been signed yet.</p>';
+        root.innerHTML = '<h1 class="contract-sign__title">Signature attached</h1>'
+          + '<p role="status">Return to the original page to review and sign. This agreement has not been signed yet.</p>';
       } catch (error) {
         root.querySelector('[role=status]').textContent = error.message || 'Please request another QR code.';
         upload.disabled = false;
@@ -343,7 +345,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       try {
         const result = await post('phone-link', { token: token(), emailLink, ...review() });
         transfer.innerHTML = '<img width="220" height="220" alt="Scan to open the signature pad" src="' + escapeHtml(result.qr) + '">'
-          + '<p>' + (result.mailed ? 'Check your email or scan this code. ' : emailLink ? 'The email could not be sent. Scan this code instead. ' : 'Scan this code with your phone camera. ')
+          + '<p>' + (result.mailed ? 'Check your email or scan this code. '
+            : emailLink ? 'The email could not be sent. Scan this code instead. ' : 'Scan this code with your phone camera. ')
           + 'The link works once for 10 minutes.</p>';
         timer = setTimeout(poll, 2500);
       } catch (error) { transfer.textContent = error.message || 'Could not create a phone link.'; }
