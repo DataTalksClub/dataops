@@ -12,6 +12,7 @@ export function holdGoogleProvider() {
   const events = new Map<string, Map<string, any>>();
   const calls: Array<{ url: URL; method: string; body?: any }> = [];
   let sequence = 0;
+  let revision = 0;
   const zoom = zoomFake();
   const state = { account: HOLD_ORGANIZER, failCalendar: '', loseInviteResponse: false, lumaStatus: 200 };
   const fetchImpl = (async (input: any, init: any = {}) => {
@@ -26,6 +27,8 @@ export function holdGoogleProvider() {
     const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ url, method, body });
     if (url.pathname === '/api/agent/token') return Response.json({ access_token: 'test-google' });
+    // Like Google, a conditional read fails when the revision it names is another resource's.
+    if (method === 'GET' && new Headers(init.headers || {}).get('If-Match')) return new Response('', { status: 412 });
     if (url.pathname.endsWith('/calendars/primary')) return Response.json({ id: state.account });
     const match = url.pathname.match(/\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/);
     assert.ok(match, `unexpected ${method} ${url.pathname}`);
@@ -51,21 +54,22 @@ export function holdGoogleProvider() {
         // attendee. Imports send no email; the copy PATCH strips attendees.
         assert.deepEqual(body.attendees, [{ email: calendar }]);
       }
-      const event = { ...body, id: `event-${++sequence}` };
+      const event = { ...body, id: `event-${++sequence}`, etag: `"r${++revision}"` };
       store.set(event.id, event);
       return Response.json(event);
     }
     if (method === 'POST' && !id) {
       assert.equal(calendar, PUBLIC_DTC_EVENTS_CALENDAR, 'insert is reserved for standalone public events');
       assert.ok(!('attendees' in body) || body.attendees.length === 0);
-      const event = { ...body, id: `event-${++sequence}` };
+      const event = { ...body, id: `event-${++sequence}`, etag: `"r${++revision}"` };
       store.set(event.id, event);
       return Response.json(event);
     }
     if (method === 'PATCH') {
       assert.ok(store.has(id!));
       assert.ok(!('conferenceData' in body));
-      const event = { ...store.get(id!), ...body };
+      // Like Google, a write moves the event to a new revision.
+      const event = { ...store.get(id!), ...body, etag: `"r${++revision}"` };
       store.set(id!, event);
       if (calendar === PUBLIC_DTC_EVENTS_CALENDAR) {
         assert.equal(url.searchParams.get('sendUpdates'), 'none');

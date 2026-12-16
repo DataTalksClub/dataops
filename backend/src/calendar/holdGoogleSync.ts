@@ -723,6 +723,21 @@ export async function fetchGoogleEvents(
   }));
 }
 
+/** The Orin connection every DataOps calendar write goes through, or the reason it is not the one selected. */
+async function orinConnectionProblem(deps: HoldGoogleDeps, token: string): Promise<string | undefined> {
+  try {
+    const account = await googleFetch(deps, `${GOOGLE}/calendars/primary`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    if (!account.ok) return `Google Calendar answered HTTP ${account.status} for the selected calendar connection's account.`;
+    if (String((await account.json()).id || '').toLowerCase() !== HOLD_ORGANIZER) {
+      return 'Calendar invitations require the Orin Google Calendar connection. Select it in calendar settings.';
+    }
+  } catch {
+    return "Google Calendar could not read the selected calendar connection's account.";
+  }
+  return undefined;
+}
+
 /**
  * Rewrite the description of one personal copy silently. It never touches the
  * organizer invitation, sends no notification, and goes out only through the
@@ -734,13 +749,12 @@ export async function patchGoogleEventCopy(
 ): Promise<GoogleEventFetch> {
   const resolved = await accessToken(deps);
   if ('problem' in resolved) return { state: 'deferred', reason: resolved.problem };
+  const problem = await orinConnectionProblem(deps, resolved.token);
+  if (problem) return { state: 'deferred', reason: problem };
+  // The revision guard belongs to the event write alone: on any other read Google would answer 412.
   const headers: Record<string, string> = { Authorization: `Bearer ${resolved.token}`, 'Content-Type': 'application/json' };
   if (expectedEtag) headers['If-Match'] = expectedEtag;
   try {
-    const account = await googleFetch(deps, `${GOOGLE}/calendars/primary`, { headers, signal: AbortSignal.timeout(15000) });
-    if (!account.ok || String((await account.json()).id || '').toLowerCase() !== HOLD_ORGANIZER) {
-      return { state: 'deferred', reason: 'Calendar invitations require the Orin Google Calendar connection. Select it in calendar settings.' };
-    }
     const response = await googleFetch(deps, `${eventsUrl(calendar)}/${encodeURIComponent(eventId)}?sendUpdates=none`,
       { method: 'PATCH', headers, body: JSON.stringify(patch), signal: AbortSignal.timeout(15000) });
     if (!response.ok) {
