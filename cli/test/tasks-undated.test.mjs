@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, test } from "node:test";
+import { afterEach, beforeEach, describe, test } from "node:test";
 
 import { captureIo, fakePortal, isolateConfig } from "./helpers.mjs";
 
@@ -66,6 +66,10 @@ const ready = (io) => run(["tasks", "ready", "--json"], io);
 afterEach(() => {
   globalThis.fetch = realFetch;
   delete process.env.DATAOPS_TODAY;
+});
+// A relative date (`+5d`) resolves against the pinned day, never against the real one.
+beforeEach(() => {
+  process.env.DATAOPS_TODAY = day;
 });
 
 describe("undated plan steps", () => {
