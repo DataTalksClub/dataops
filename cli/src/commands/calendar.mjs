@@ -30,8 +30,8 @@ Usage
   dataops calendar google-event <eventId> [--calendar ADDRESS]
   dataops calendar host-copies [--all] [--apply]
                                                 Q&A links (room, host view, presentation mode) on the host's
-                                                private calendar copies: every event not yet ended, --all adds
-                                                past ones; without --apply nothing is written
+                                                calendar: every event not yet ended, --all adds past ones;
+                                                without --apply nothing is written
   dataops calendar settings [--connection ID] [--filter-busy true|false] ...
   dataops calendar dismiss-alert <fingerprint>
   dataops calendar sync-holidays
@@ -77,13 +77,15 @@ Holds
   Evening podcast/webinar holds start 17:00 (60 min); workshops pass
   --duration 90 explicitly and start 16:30.
 
-Host calendar copies
-  Every invitation DataOps writes leaves a private copy of the event on the
-  host's own calendar. Besides the Zoom link it carries End Stream and the
-  Q&A links (room, host view, presentation mode). DataOps keeps it current: a
-  Q&A link or Event page saved on the Card updates it at once, and the event
-  preflight updates it again at T-24h and T-1h. host-copies brings every copy
-  up to date by hand (dataops cards host-copy CARD_ID for one Card).
+Host calendar entries
+  Besides the Zoom link, the host's calendar shows End Stream and the Q&A
+  links (room, host view, presentation mode). They sit on the host's own copy
+  of the event; where that copy is an invitation the guests read too, they
+  sit on a private entry beside it, "<title> (host links)", with no guest and
+  no reminder. DataOps keeps them current: a Q&A link or Event page saved on
+  the Card, and a written or moved invitation, update them at once, and the
+  event preflight updates them again at T-24h and T-1h. host-copies brings
+  every one up to date by hand (dataops cards host-copy CARD_ID for one Card).
 
 Google event read-back
   google-event reads one event as Google has it right now (summary,
@@ -931,8 +933,8 @@ export async function expireHolds(args, io) {
 }
 
 /**
- * Bring the Q&A links on the host's private calendar copies up to date with
- * their Cards: every event that has not ended, or --all; --apply writes, a run
+ * Bring the Q&A links on the host's calendar entries up to date with their
+ * Cards: every event that has not ended, or --all; --apply writes, a run
  * without it only plans.
  */
 export async function hostCopies(args, io) {
@@ -941,14 +943,19 @@ export async function hostCopies(args, io) {
   const result = await client(args).post("/api/calendar-holds/host-copies", { scope, dryRun: !apply });
   if (args.json) return result;
   const label = `${apply ? "Host copies" : "Dry run (nothing written): host copies"} (${scope === "all" ? "every event" : "events not yet ended"})`;
-  io.print(`${label}: ${result.cards} examined, ${result.changed} ${apply ? "rewritten" : "to rewrite"}, ${result.current} up to date, ${result.skipped} skipped, ${result.deferred} deferred`);
+  io.print(`${label}: ${result.cards} examined, ${result.changed} ${apply ? "written" : "to write"}, ${result.current} up to date, ${result.removed || 0} ${apply ? "removed" : "to remove"}, ${result.skipped} skipped, ${result.deferred} deferred`);
   for (const row of result.rows || []) {
     const when = row.startIso ? ` (${row.startIso.slice(0, 10)})` : "";
     if (row.state === "changed") {
-      io.print(`  ${apply ? "rewritten" : "to rewrite"}: ${row.cardId} ${row.title}${when}`);
+      const what = row.where === "entry"
+        ? (apply ? "private entry written" : "private entry to write beside the invitation")
+        : (apply ? "copy rewritten" : "copy to rewrite");
+      io.print(`  ${what}: ${row.cardId} ${row.title}${when}`);
       for (const [name, url] of [["Q&A", row.links?.url], ["Q&A host view", row.links?.hostViewUrl], ["Q&A presentation", row.links?.presentUrl]]) {
         if (url) io.print(`    ${name}: ${url}`);
       }
+    } else if (row.state === "removed") {
+      io.print(`  ${apply ? "private entry removed" : "private entry to remove"}: ${row.cardId} ${row.title}${when}`);
     } else if (row.state !== "current") {
       io.print(`  ${row.state}: ${row.cardId} ${row.title}${when}${row.reason ? ` (${row.reason})` : ""}`);
     }

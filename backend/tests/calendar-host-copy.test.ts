@@ -5,12 +5,17 @@ import { DEFAULT_HOLD_GOOGLE_CALENDARS } from '../src/calendar/dapierBroker';
 import { buildGuestInvite } from '../src/calendar/guestInvite';
 import { writeGuestInvite } from '../src/calendar/guestInviteSync';
 import {
+  HOST_ENTRY_TITLE_SUFFIX,
   hostCopyEventId,
   hostCopyPlan,
+  hostEntryPatch,
+  hostEntryUid,
   previewCardHostCopy,
   refreshHostCopyAfterCardWrite,
+  removeCardHostEntry,
   syncCardHostCopy,
   syncHostCopies,
+  syncHostCopyAfterInviteWrite,
 } from '../src/calendar/hostCopySync';
 import { hostCopyLines, privateHostDescription, withoutHostCopyLines } from '../src/calendar/hostStreamControl';
 import { HOLD_ORGANIZER, holdEventUid, type HoldGoogleDeps, type LiveGoogleEvent } from '../src/calendar/holdGoogleSync';
@@ -150,12 +155,57 @@ describe('the host copy description', () => {
     assert.equal(withoutHostCopyLines(withHost), guestDescription);
   });
 
-  it('the plan refuses a copy DataOps did not write, one that carries a guest, and a Card without host links', () => {
+  it('the plan refuses a copy DataOps did not write and a Card without host links', () => {
     const card = eventCard([{ name: 'Q&A', url: room }]);
     assert.deepEqual(hostCopyPlan(card, liveCopy(guestDescription, { iCalUID: 'someone-elses-event@google.com' })), { skip: 'not a copy DataOps wrote for this Card' });
-    assert.deepEqual(hostCopyPlan(card, liveCopy(guestDescription, { attendees: [{ email: HOST }, { email: 'guest@example.test' }] })),
-      { skip: 'the copy is not independent of its guests' });
     assert.deepEqual(hostCopyPlan(eventCard([]), liveCopy(guestDescription)), { skip: 'the Card carries no host links' });
+  });
+
+  it("a copy its guests read too gets the host lines on an entry of the host's own, never on itself", () => {
+    const card = eventCard([{ name: 'Q&A', url: room }]);
+    const shared = (extra: Partial<LiveGoogleEvent> = {}) =>
+      liveCopy(guestDescription, { attendees: [{ email: HOST }, { email: 'guest@example.test' }], ...extra });
+    assert.deepEqual(hostCopyPlan(card, shared()), {
+      target: 'entry',
+      entry: {
+        summary: `Live Q&A${HOST_ENTRY_TITLE_SUFFIX}`,
+        description: `Zoom link: ${zoomUrl}\n\nQ&A: ${room}\nQ&A presentation: ${present}\n\nPodcast document: ${DOC}`,
+        start: { dateTime: slot.startIso, timeZone: slot.timeZone }, end: { dateTime: slot.endIso, timeZone: slot.timeZone },
+      },
+      links: { url: room, presentUrl: present },
+    });
+    // The entry follows the invitation's title and time, as the host's calendar shows them.
+    const movedPlan = hostCopyPlan(card, shared({
+      summary: 'Live Q&A, moved',
+      start: { dateTime: '2031-02-03T16:00:00.000Z', timeZone: slot.timeZone }, end: { dateTime: '2031-02-03T17:00:00.000Z', timeZone: slot.timeZone },
+    }));
+    assert.equal(movedPlan.target, 'entry');
+    assert.equal(movedPlan.target === 'entry' ? movedPlan.entry.summary : '', `Live Q&A, moved${HOST_ENTRY_TITLE_SUFFIX}`);
+    assert.equal(movedPlan.target === 'entry' ? movedPlan.entry.start.dateTime : '', '2031-02-03T16:00:00.000Z');
+    // A past event gets none; with no host line left, an entry written earlier goes.
+    assert.deepEqual(hostCopyPlan(card, shared(), undefined, new Date('2031-06-01')), { skip: 'the invitation is shared with its guests and the event has ended' });
+    assert.deepEqual(hostCopyPlan(eventCard([]), shared()), { target: 'remove' });
+  });
+
+  it('the host entry is rewritten for a different title, time, text, visibility or reminder only', () => {
+    const body = {
+      summary: `Live Q&A${HOST_ENTRY_TITLE_SUFFIX}`, description: `Zoom link: ${zoomUrl}\n\nQ&A: ${room}`,
+      start: { dateTime: slot.startIso, timeZone: slot.timeZone }, end: { dateTime: slot.endIso, timeZone: slot.timeZone },
+    };
+    const current: LiveGoogleEvent = {
+      id: 'entry', summary: body.summary, description: `${body.description}\r\n`, visibility: 'private',
+      reminders: { useDefault: false, overrides: [] }, start: body.start, end: body.end,
+    };
+    assert.equal(hostEntryPatch(current, body), undefined);
+    assert.deepEqual(hostEntryPatch({ ...current, reminders: undefined }, body), {
+      description: body.description, visibility: 'private', reminders: { useDefault: false, overrides: [] },
+    });
+    assert.deepEqual(hostEntryPatch({ ...current, summary: 'Live Q&A', visibility: 'default' }, body), {
+      description: body.description, visibility: 'private', summary: body.summary,
+    });
+    assert.deepEqual(hostEntryPatch({ ...current, end: { dateTime: '2031-02-01T16:30:00.000Z', timeZone: slot.timeZone } }, body), {
+      description: body.description, visibility: 'private', end: body.end,
+    });
   });
 
   it("an event the Event lifecycle owns is known by its Card's Google identity too", () => {
@@ -226,9 +276,108 @@ describe('bringing the host copy up to date', () => {
     for (const call of writes(google)) assert.ok(!JSON.stringify(call.body).includes(room) || call.url.pathname.includes(encodeURIComponent(HOST)));
 
     const settled = writes(google).length;
-    assert.deepEqual(await syncCardHostCopy(withQna, deps), { state: 'synced', eventId: eventIds[HOST], changed: false, description: copy.description, links: synced.state === 'synced' ? synced.links : undefined });
+    assert.deepEqual(await syncCardHostCopy(withQna, deps), {
+      state: 'synced', eventId: eventIds[HOST], changed: false, description: copy.description, links: synced.state === 'synced' ? synced.links : undefined, where: 'copy',
+    });
     assert.equal(writes(google).length, settled, 'an up-to-date copy is not written again');
     assert.equal((await previewCardHostCopy(withQna, deps)).state, 'current');
+  });
+
+  /** An invitation with a guest, as Google shows it on the host's calendar: that copy carries the guest too. */
+  async function sharedInvite(card: Card, google: ReturnType<typeof holdGoogleProvider>, key = eventKey) {
+    const written = await writtenInvite(card, google, key);
+    google.events.get(HOST)!.get(written.eventIds[HOST])!.attendees.push({ email: 'guest@example.test' });
+    return written;
+  }
+  const hostEntry = (google: ReturnType<typeof holdGoogleProvider>, id: string) =>
+    [...google.events.get(HOST)!.values()].find(event => event.iCalUID === hostEntryUid(id))!;
+  const entryDescription = `Zoom link: ${zoomUrl}\n\nQ&A: ${room}\nQ&A presentation: ${present}\n\nPodcast document: ${DOC}`;
+
+  it("an invitation its guests read gets a private entry of the host's own beside it, once, silently", async () => {
+    const google = holdGoogleProvider();
+    const { calendar, card, eventIds } = await sharedInvite(eventCard([{ name: 'Podcast document', url: DOC }]), google);
+    const withQna = { ...card, cardLinks: [{ name: 'Podcast document', url: DOC }, { name: 'Q&A', url: room }] } as Card;
+    const deps = { calendar };
+    const before = writes(google).length;
+
+    const preview = await previewCardHostCopy(withQna, deps);
+    assert.deepEqual([preview.state, preview.where, preview.eventId, preview.changed], ['planned', 'entry', '', true]);
+    assert.equal(writes(google).length, before, 'a preview writes nothing');
+
+    const synced = await syncCardHostCopy(withQna, deps);
+    assert.equal(synced.state, 'synced');
+    assert.equal(synced.state === 'synced' && synced.where, 'entry');
+    const entry = hostEntry(google, card.id);
+    assert.equal(synced.eventId, entry.id);
+    assert.equal(entry.summary, `Live Q&A${HOST_ENTRY_TITLE_SUFFIX}`);
+    assert.equal(entry.description, entryDescription);
+    assert.deepEqual(
+      [entry.visibility, entry.organizer.email, entry.attendees, entry.reminders.useDefault, entry.guestsCanModify],
+      ['private', HOST, [{ email: HOST }], false, false],
+    );
+    // The entry covers the invitation's block on the host's calendar, the five-minute lead included.
+    assert.deepEqual([entry.start, entry.end], [
+      { dateTime: '2031-02-01T13:55:00.000Z', timeZone: slot.timeZone }, { dateTime: slot.endIso, timeZone: slot.timeZone },
+    ]);
+    const entryWrites = writes(google).slice(before);
+    assert.deepEqual(entryWrites.map(call => [call.method, call.url.pathname, call.url.searchParams.get('sendUpdates')]), [
+      ['POST', `/calendar/v3/calendars/${encodeURIComponent(HOST)}/events/import`, null],
+      ['PATCH', `/calendar/v3/calendars/${encodeURIComponent(HOST)}/events/${entry.id}`, 'none'],
+    ]);
+    // The invitation on the host's calendar and its organizer copy read the guest description as before.
+    for (const calendarId of [HOST, HOLD_ORGANIZER]) {
+      assert.equal(google.events.get(calendarId)!.get(eventIds[calendarId])!.description, `Zoom link: ${zoomUrl}\n\nPodcast document: ${DOC}`);
+    }
+    assert.equal(google.events.get(HOST)!.get(eventIds[HOST])!.attendees.some((attendee: { email: string }) => attendee.email === 'guest@example.test'), true);
+
+    const settled = writes(google).length;
+    assert.deepEqual(await syncCardHostCopy(withQna, deps), {
+      state: 'synced', eventId: entry.id, changed: false, description: entry.description, links: synced.links, where: 'entry',
+    });
+    assert.equal((await previewCardHostCopy(withQna, deps)).state, 'current');
+    assert.equal(writes(google).length, settled, 'an up-to-date entry is not written again');
+  });
+
+  it('the entry follows its invitation, and goes with its last host link or a released invitation', async () => {
+    const google = holdGoogleProvider();
+    const { calendar, card } = await sharedInvite(eventCard([{ name: 'Q&A', url: room }, { name: 'Podcast document', url: DOC }]), google);
+    await syncCardHostCopy(card, { calendar });
+    const entry = hostEntry(google, card.id);
+    const before = writes(google).length;
+
+    // The invitation moved and was renamed on Google; the Card followed it.
+    const invitation = google.events.get(HOST)!.get(card.eventTime!.googleEventIds[HOST])!;
+    Object.assign(invitation, {
+      summary: 'Live Q&A, moved', start: { dateTime: '2031-02-03T16:00:00.000Z', timeZone: slot.timeZone }, end: { dateTime: '2031-02-03T17:00:00.000Z', timeZone: slot.timeZone },
+    });
+    const moved = { ...card, eventTime: { ...card.eventTime!, startIso: '2031-02-03T16:00:00.000Z', endIso: '2031-02-03T17:00:00.000Z' } } as Card;
+    assert.equal((await previewCardHostCopy(moved, { calendar })).state, 'planned');
+    const synced = await syncCardHostCopy(moved, { calendar });
+    assert.equal(synced.state === 'synced' && synced.changed, true);
+    const movedEntry = hostEntry(google, card.id);
+    assert.deepEqual([movedEntry.summary, movedEntry.start.dateTime, movedEntry.end.dateTime], ['Live Q&A, moved (host links)', '2031-02-03T16:00:00.000Z', '2031-02-03T17:00:00.000Z']);
+    assert.equal(writes(google).length - before, 1, 'one silent write moves the entry');
+
+    // A rescheduled Card write brings the entry along in the same write.
+    const never = { send: () => { throw new Error('the database must not be reached'); } } as unknown as DynamoDBDocumentClient;
+    assert.equal(await syncHostCopyAfterInviteWrite(never, card.id, calendar), null, 'a failed sync never fails the invitation write');
+
+    // The Q&A link is gone and the Card was never approved for End Stream: nothing is left to show.
+    const withoutLinks = { ...moved, cardLinks: [{ name: 'Podcast document', url: DOC }] } as Card;
+    assert.deepEqual(await previewCardHostCopy(withoutLinks, { calendar }), { state: 'removal', eventId: entry.id });
+    assert.deepEqual(await syncCardHostCopy(withoutLinks, { calendar }), { state: 'removed', eventId: entry.id });
+    assert.equal(hostEntry(google, card.id), undefined);
+    assert.deepEqual(await syncCardHostCopy(withoutLinks, { calendar }), { state: 'skipped', reason: 'the Card carries no host links' });
+
+    // An invitation released on Google takes its entry along.
+    await syncCardHostCopy(moved, { calendar });
+    assert.ok(hostEntry(google, card.id));
+    const removal = writes(google).length;
+    const recreated = hostEntry(google, card.id).id;
+    assert.deepEqual(await removeCardHostEntry(card.id, calendar), { state: 'removed', eventId: recreated });
+    assert.equal(writes(google).slice(removal)[0].method, 'DELETE');
+    assert.equal(writes(google).slice(removal)[0].url.searchParams.get('sendUpdates'), 'none');
+    assert.deepEqual(await removeCardHostEntry(card.id, calendar), { state: 'skipped', reason: 'the Card has no host entry of its own' });
   });
 
   it('a dry run reports every copy and writes nothing; the real run changes only what is stale', async () => {
@@ -297,7 +446,7 @@ describe('host copy routes', () => {
   });
 
   /** A Card whose invitation DataOps wrote, with the fake Google behind the calendar connection. */
-  async function invitedCard(links: Array<{ name: string; url: string }>) {
+  async function invitedCard(links: Array<{ name: string; url: string }>, shared = false) {
     n++;
     google = holdGoogleProvider();
     setCalendarHoldGoogleDepsForTests({ credential: 'test-machine', connectionId: 'orin-calendar', fetchImpl: google.fetchImpl });
@@ -307,6 +456,8 @@ describe('host copy routes', () => {
     const invite = buildGuestInvite({ eventKey: `card:${card.id}`, title: card.title || 'Live Q&A', zoomUrl, documentUrl: DOC, guests: [], ...slot }, [HOST]);
     const written = await writeGuestInvite(invite, {}, { credential: 'test-machine', connectionId: 'orin-calendar', fetchImpl: google.fetchImpl });
     assert.equal(written.state, 'synced');
+    // A guest's invitation as Google shows it on the host's calendar: that copy carries the guest too.
+    if (shared) google.events.get(HOST)!.get(written.eventIds[HOST])!.attendees.push({ email: 'guest@example.test' });
     const eventTime = { eventKey: `card:${card.id}`, ...slot, durationMinutes: 60, googleEventIds: written.eventIds, sync: 'synced' as const, syncStartedAt: new Date().toISOString(), zoomUrl };
     return { card: await updateCardAdditive(client, card, () => ({ eventTime })), eventIds: written.eventIds };
   }
@@ -345,6 +496,26 @@ describe('host copy routes', () => {
     // A later write that leaves the Q&A links alone says nothing and writes nothing.
     const renamed = JSON.parse((await call('PUT', `/api/cards/${card.id}`, { cardLinks: links, title: 'Live Q&A renamed', expectedVersion: saved.card.version })).body);
     assert.equal(renamed.hostCopy, undefined);
+  });
+
+  it("a Card whose invitation has a guest gets the host's own entry through the same route, and after an invitation write", async () => {
+    const { card } = await invitedCard([{ name: 'Event document', url: DOC }, { name: 'Q&A', url: room }], true);
+    const path = `/api/cards/${card.id}/host-copy`;
+    const preview = JSON.parse((await call('GET', path)).body);
+    assert.deepEqual([preview.state, preview.where, preview.eventId], ['planned', 'entry', '']);
+    const written = JSON.parse((await call('POST', path, {})).body);
+    assert.equal(written.state, 'synced', JSON.stringify(written));
+    assert.equal(written.where, 'entry');
+    const entry = google.events.get(HOST)!.get(written.eventId)!;
+    assert.equal(entry.summary, `${card.title}${HOST_ENTRY_TITLE_SUFFIX}`);
+    assert.equal(entry.description, `Zoom link: ${zoomUrl}\n\nQ&A: ${room}\nQ&A presentation: ${present}\n\nEvent document: ${DOC}`);
+    assert.equal(JSON.parse((await call('POST', path, {})).body).changed, false);
+
+    // The invitation written again from the stored Card leaves the entry as it is.
+    const outcome = await syncHostCopyAfterInviteWrite(client, card.id, { credential: 'test-machine', connectionId: 'orin-calendar', fetchImpl: google.fetchImpl });
+    assert.equal(outcome?.state, 'synced');
+    assert.equal(outcome?.changed, false);
+    assert.equal(outcome?.where, 'entry');
   });
 
   it('the sweep plans by default, then rewrites the stale copies', async () => {

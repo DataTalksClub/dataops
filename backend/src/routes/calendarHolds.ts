@@ -27,7 +27,7 @@ import { getZoomMeeting, resolveEventZoom, ZoomMeetingError } from '../zoom/meet
 import { buildGuestInvite, GuestInviteValidationError, validateGuestInviteReadback } from '../calendar/guestInvite';
 import { HOST_LINE, HOST_STREAM_CONTROL_PATH, hostCopyLinks, withoutHostCopyLines } from '../calendar/hostStreamControl';
 import { reportGuestInviteFailure, writeGuestInvite } from '../calendar/guestInviteSync';
-import { hostCopyDeps, hostCopySweepCards, syncHostCopies } from '../calendar/hostCopySync';
+import { hostCopyDeps, hostCopySweepCards, removeCardHostEntry, syncHostCopies, syncHostCopyAfterInviteWrite } from '../calendar/hostCopySync';
 import { PUBLIC_DTC_EVENTS_CALENDAR, resolveHoldGoogleCalendars } from '../calendar/dapierBroker';
 import { resolveInteractiveActor } from '../identity/actor';
 import {
@@ -266,6 +266,8 @@ async function confirmRoute(id: string, event: LambdaEvent, client: DynamoDBDocu
         ...(podcastTitle ? { title: podcastTitle } : {}),
         documentUrl: next.documentUrl,
       });
+      // The host's copy or own entry follows the invitation just written.
+      if (result.sync.state === 'synced') await syncHostCopyAfterInviteWrite(client, card.id, deps);
       return json(200, { hold: result.hold, ...overlapBody });
     } catch (error) {
       if (error instanceof CardVersionConflictError || error instanceof CardInviteConflictError) {
@@ -330,7 +332,10 @@ async function releaseRoute(
   } catch (e: any) {
     return json(409, { error: String(e?.message || 'Cannot release hold'), code: e?.code || 'hold_state' });
   }
-  const sync = await deleteHoldGoogleEvents(existing.googleEventIds, await calendarInviteDeps(body, client));
+  const holdDeps = await calendarInviteDeps(body, client);
+  const sync = await deleteHoldGoogleEvents(existing.googleEventIds, holdDeps);
+  // A released invitation takes the host's own entry along.
+  if (sync.state === 'synced' && existing.cardId) await removeCardHostEntry(existing.cardId, holdDeps).catch((failure) => console.error('Host entry removal failed:', failure));
   const stored = {
     ...next,
     ...(sync.state === 'synced'
@@ -469,7 +474,7 @@ async function hostCopiesRoute(event: LambdaEvent, client: DynamoDBDocumentClien
   const sweep = await syncHostCopies(await hostCopySweepCards(client, scope), await hostCopyDeps(client), { dryRun });
   return json(200, {
     ...sweep,
-    note: 'Only the private copy on the host calendar is rewritten. Invitations, guests and public entries are never touched; no notification is sent.',
+    note: 'Only the host calendar is written: the private copy where it is the host\'s alone, else a private entry beside the invitation. Invitations, guests and public entries are never touched; no notification is sent.',
   });
 }
 

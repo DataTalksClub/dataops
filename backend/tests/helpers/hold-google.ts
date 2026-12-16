@@ -41,7 +41,8 @@ export function holdGoogleProvider() {
       !url.searchParams.has('iCalUID') || e.iCalUID === url.searchParams.get('iCalUID')) });
     if (method === 'GET') return Response.json(store.get(id!) || {}, { status: store.has(id!) ? 200 : 404 });
     if (method === 'POST' && id === 'import') {
-      assert.equal(body.organizer.email, HOLD_ORGANIZER);
+      // A copy is Orin's event on another calendar; the host's own entry belongs to its calendar alone.
+      assert.ok(body.organizer.email === HOLD_ORGANIZER || body.organizer.email === calendar);
       if (calendar === HOLD_ORGANIZER) {
         // The organizer invite carries real guests only (the required
         // attendees ride along, including Orin's personal Gmail as a guest).
@@ -54,7 +55,10 @@ export function holdGoogleProvider() {
         // attendee. Imports send no email; the copy PATCH strips attendees.
         assert.deepEqual(body.attendees, [{ email: calendar }]);
       }
-      const event = { ...body, id: `event-${++sequence}`, etag: `"r${++revision}"` };
+      // The host's own entry arrives with its calendar's default reminders, as an import can: the sync turns them off.
+      const event = body.organizer.email === calendar
+        ? { ...body, id: `event-${++sequence}`, etag: `"r${++revision}"`, reminders: { useDefault: true, overrides: [] } }
+        : { ...body, id: `event-${++sequence}`, etag: `"r${++revision}"` };
       store.set(event.id, event);
       return Response.json(event);
     }

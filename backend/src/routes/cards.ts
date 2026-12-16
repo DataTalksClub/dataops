@@ -16,7 +16,7 @@ import { settleSentGuestIntake } from '../events/guestIntakeWorker';
 import { cardEventInterval } from '../calendar/cardEventTime';
 import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, effectiveInviteZoomUrl, isSilentPublicEvent, parseCardGuests, syncCardInvite, syncCardPublicEntry, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
 import { cardEventLinksError, eventLinkForEventCard } from '../calendar/eventLinks';
-import { hostCopyDeps, previewCardHostCopy, refreshHostCopyAfterCardWrite, syncCardHostCopy } from '../calendar/hostCopySync';
+import { hostCopyDeps, previewCardHostCopy, refreshHostCopyAfterCardWrite, removeCardHostEntry, syncCardHostCopy, syncHostCopyAfterInviteWrite } from '../calendar/hostCopySync';
 import { addPrivateInviteGuests, HOLD_ORGANIZER, mergeHoldGoogleResults, type HoldGoogleResult } from '../calendar/holdGoogleSync';
 import { HOLD_ZOOM_LOCATION } from '../calendar/holds';
 import { PUBLIC_DTC_EVENTS_CALENDAR } from '../calendar/dapierBroker';
@@ -1285,8 +1285,11 @@ async function handleCardCalendarInvites(
       return workAdminForbidden('Administering this Card requires its owner or an admin');
     }
     try {
+      const inviteDeps = deleteEvent ? await calendarInviteDeps({}, client) : undefined;
       const { card, removed } = await unlinkCardInvite(client, existing, eventId, calendar || undefined,
-        deleteEvent ? { deleteEvent, deps: await calendarInviteDeps({}, client) } : {});
+        inviteDeps ? { deleteEvent, deps: inviteDeps } : {});
+      // A deleted invitation takes the host's own entry along.
+      if (inviteDeps) await removeCardHostEntry(id, inviteDeps).catch((failure) => console.error('Host entry removal failed:', failure));
       return json(200, { removed, invites: card.calendarInvites || [] });
     } catch (error) {
       if (error instanceof CardInviteInputError) return json(404, { error: error.message, code: 'invite_not_linked' });
@@ -1481,6 +1484,8 @@ async function handleCardTime(method: string, id: string, rawBody: string | null
       });
     }
     const result = await syncCardInvite(client, verified.card, interval, guests, deps, resolved.actor.id);
+    // The host's copy or own entry follows the invitation just written.
+    if (result.sync.state === 'synced') await syncHostCopyAfterInviteWrite(client, card.id, deps);
     const rescheduleTask = rescheduleChecklist
       ? await ensureEventRescheduleTask(client, {
         sourceKey: `card-time:${card.id}:${card.eventTime?.startIso}:${card.eventTime?.endIso}:${interval.startIso}:${interval.endIso}`,

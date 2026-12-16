@@ -39,15 +39,35 @@ test('cards host-copy says why a copy was skipped or deferred', async () => {
   assert.match(deferred.text(), /deferred \(evt-1: the Google event is gone\)/);
 });
 
+test('cards host-copy names the private entry an invitation shared with guests gets', async () => {
+  fakePortal({
+    'GET /api/cards/test/host-copy': { state: 'planned', eventId: '', description, changed: true, links, where: 'entry' },
+    'POST /api/cards/test/host-copy': { state: 'synced', eventId: 'entry-1', description, changed: true, links, where: 'entry' },
+  });
+  const preview = captureIo();
+  assert.equal(await run(['cards', 'host-copy', 'test'], preview), 0);
+  assert.match(preview.text(), /host entry to create \(nothing written\)/);
+  assert.ok(preview.text().includes(`Q&A presentation: ${present}`), preview.text());
+  const applied = captureIo();
+  assert.equal(await run(['cards', 'host-copy', 'test', '--apply'], applied), 0);
+  assert.match(applied.text(), /host entry written: entry-1/);
+  fakePortal({ 'GET /api/cards/test/host-copy': { state: 'removal', eventId: 'entry-1' } });
+  const removal = captureIo();
+  assert.equal(await run(['cards', 'host-copy', 'test'], removal), 0);
+  assert.match(removal.text(), /private entry to remove \(nothing written\): entry-1/);
+});
+
 test('calendar host-copies plans events not yet ended; --apply writes and --all adds past events', async () => {
   const calls = fakePortal({
     'POST /api/calendar-holds/host-copies': {
-      dryRun: true, cards: 4, changed: 1, current: 1, skipped: 1, deferred: 1,
+      dryRun: true, cards: 5, changed: 2, current: 1, skipped: 1, deferred: 1, removed: 1,
       rows: [
-        { cardId: 'aaaa', title: 'Live Q&A', startIso: '2031-02-01T14:00:00.000Z', state: 'changed', links },
+        { cardId: 'aaaa', title: 'Live Q&A', startIso: '2031-02-01T14:00:00.000Z', state: 'changed', links, where: 'copy' },
         { cardId: 'bbbb', title: 'Up to date', startIso: '2031-02-02T14:00:00.000Z', state: 'current' },
         { cardId: 'cccc', title: 'No room', startIso: '2031-02-03T14:00:00.000Z', state: 'skipped', reason: 'the Card carries no host links' },
         { cardId: 'dddd', title: 'Gone', startIso: null, state: 'deferred', reason: 'the Google event is gone' },
+        { cardId: 'eeee', title: 'With a guest', startIso: '2031-02-04T14:00:00.000Z', state: 'changed', links, where: 'entry' },
+        { cardId: 'ffff', title: 'No links left', startIso: '2031-02-05T14:00:00.000Z', state: 'removed', eventId: 'entry-9' },
       ],
     },
   });
@@ -55,8 +75,10 @@ test('calendar host-copies plans events not yet ended; --apply writes and --all 
   assert.equal(await run(['calendar', 'host-copies'], plan), 0);
   assert.deepEqual(calls[0].body, { scope: 'upcoming', dryRun: true });
   const text = plan.text();
-  assert.match(text, /Dry run \(nothing written\): host copies \(events not yet ended\): 4 examined, 1 to rewrite, 1 up to date, 1 skipped, 1 deferred/);
-  assert.match(text, /to rewrite: aaaa Live Q&A \(2031-02-01\)/);
+  assert.match(text, /Dry run \(nothing written\): host copies \(events not yet ended\): 5 examined, 2 to write, 1 up to date, 1 to remove, 1 skipped, 1 deferred/);
+  assert.match(text, /copy to rewrite: aaaa Live Q&A \(2031-02-01\)/);
+  assert.match(text, /private entry to write beside the invitation: eeee With a guest \(2031-02-04\)/);
+  assert.match(text, /private entry to remove: ffff No links left \(2031-02-05\)/);
   assert.ok(text.includes(`    Q&A presentation: ${present}`), text);
   assert.match(text, /skipped: cccc No room \(2031-02-03\) \(the Card carries no host links\)/);
   assert.match(text, /deferred: dddd Gone \(the Google event is gone\)/);
@@ -66,6 +88,8 @@ test('calendar host-copies plans events not yet ended; --apply writes and --all 
   const applied = captureIo();
   assert.equal(await run(['calendar', 'host-copies', '--all', '--apply'], applied), 0);
   assert.deepEqual(calls[0].body, { scope: 'all', dryRun: false });
-  assert.match(applied.text(), /Host copies \(every event\): 4 examined, 1 rewritten, 1 up to date, 1 skipped, 1 deferred/);
-  assert.match(applied.text(), /rewritten: aaaa Live Q&A \(2031-02-01\)/);
+  assert.match(applied.text(), /Host copies \(every event\): 5 examined, 2 written, 1 up to date, 1 removed, 1 skipped, 1 deferred/);
+  assert.match(applied.text(), /copy rewritten: aaaa Live Q&A \(2031-02-01\)/);
+  assert.match(applied.text(), /private entry written: eeee With a guest \(2031-02-04\)/);
+  assert.match(applied.text(), /private entry removed: ffff No links left \(2031-02-05\)/);
 });

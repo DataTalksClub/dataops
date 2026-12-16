@@ -690,6 +690,7 @@ export interface LiveGoogleEvent {
   end?: { dateTime?: string; timeZone?: string };
   extendedProperties?: { private?: Record<string, string> };
   attendees?: Array<{ email?: string; responseStatus?: string }>;
+  reminders?: { useDefault?: boolean; overrides?: unknown[] };
   etag?: string;
 }
 
@@ -738,13 +739,23 @@ async function orinConnectionProblem(deps: HoldGoogleDeps, token: string): Promi
   return undefined;
 }
 
+/** A silent rewrite of one entry on a personal calendar. */
+export interface GoogleCopyPatch {
+  description: string;
+  visibility: 'private';
+  summary?: string;
+  start?: { dateTime: string; timeZone: string };
+  end?: { dateTime: string; timeZone: string };
+  reminders?: { useDefault: false; overrides: [] };
+}
+
 /**
  * Rewrite the description of one personal copy silently. It never touches the
  * organizer invitation, sends no notification, and goes out only through the
  * Orin connection every DataOps calendar write uses.
  */
 export async function patchGoogleEventCopy(
-  calendar: string, eventId: string, patch: { description: string; visibility: 'private' },
+  calendar: string, eventId: string, patch: GoogleCopyPatch,
   expectedEtag: string | undefined, deps: HoldGoogleDeps,
 ): Promise<GoogleEventFetch> {
   const resolved = await accessToken(deps);
@@ -763,6 +774,81 @@ export async function patchGoogleEventCopy(
     return { state: 'ok', event: await response.json() as LiveGoogleEvent };
   } catch {
     return { state: 'deferred', reason: `Google Calendar event could not be updated on ${calendar}.` };
+  }
+}
+
+/** The one live event of a calendar under an iCalendar UID DataOps wrote; `gone` when Google holds none. */
+export async function findGoogleEventByUid(calendar: string, uid: string, deps: HoldGoogleDeps): Promise<GoogleEventFetch> {
+  const resolved = await accessToken(deps);
+  if ('problem' in resolved) return { state: 'deferred', reason: resolved.problem };
+  try {
+    const response = await googleFetch(deps, `${eventsUrl(calendar)}?iCalUID=${encodeURIComponent(uid)}`,
+      { headers: { Authorization: `Bearer ${resolved.token}` }, signal: AbortSignal.timeout(15000) });
+    if (!response.ok) return { state: 'deferred', reason: googleErrorDetail(response.status, await readBodyText(response, GOOGLE_ERROR_BODY_LIMIT)) };
+    const live = ((await response.json()) as { items?: LiveGoogleEvent[] }).items || [];
+    const matches = live.filter(event => event.status !== 'cancelled');
+    if (matches.length > 1) {
+      return { state: 'deferred', reason: `Google Calendar holds more than one ${calendar} entry with the identity of the host entry; reconcile them first.` };
+    }
+    return matches[0] ? { state: 'ok', event: matches[0] } : { state: 'gone' };
+  } catch {
+    return { state: 'deferred', reason: `Google Calendar events could not be listed from ${calendar}.` };
+  }
+}
+
+/** What the host's own entry says: its title, its description and its time. */
+export interface HostEntryBody {
+  summary: string;
+  description: string;
+  start: { dateTime: string; timeZone: string };
+  end: { dateTime: string; timeZone: string };
+}
+
+/**
+ * Import the host's own entry on the host calendar. It is a private event
+ * under a DataOps identity whose only attendee and organizer is that calendar,
+ * so it invites nobody, reminds nobody and depends on no invitation. Imports
+ * send no email, and the write goes out through the Orin connection like every
+ * DataOps calendar write.
+ */
+export async function importGoogleHostEntry(
+  calendar: string, uid: string, body: HostEntryBody, deps: HoldGoogleDeps,
+): Promise<GoogleEventFetch> {
+  const resolved = await accessToken(deps);
+  if ('problem' in resolved) return { state: 'deferred', reason: resolved.problem };
+  const problem = await orinConnectionProblem(deps, resolved.token);
+  if (problem) return { state: 'deferred', reason: problem };
+  const headers: Record<string, string> = { Authorization: `Bearer ${resolved.token}`, 'Content-Type': 'application/json' };
+  try {
+    const response = await googleFetch(deps, `${eventsUrl(calendar)}/import`, {
+      method: 'POST', headers, signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({
+        ...body, iCalUID: uid, organizer: { email: calendar }, attendees: [{ email: calendar }],
+        guestsCanModify: false, anyoneCanAddSelf: false, visibility: 'private',
+        reminders: { useDefault: false, overrides: [] },
+        extendedProperties: { private: { dataopsHostEntry: uid } },
+      }),
+    });
+    if (!response.ok) return { state: 'deferred', reason: googleErrorDetail(response.status, await readBodyText(response, GOOGLE_ERROR_BODY_LIMIT)) };
+    return { state: 'ok', event: await response.json() as LiveGoogleEvent };
+  } catch {
+    return { state: 'deferred', reason: `Google Calendar could not create the host entry on ${calendar}.` };
+  }
+}
+
+/** Delete one personal entry silently; a calendar that no longer holds it counts as deleted. */
+export async function deleteGoogleEventCopy(calendar: string, eventId: string, deps: HoldGoogleDeps): Promise<GoogleEventFetch> {
+  const resolved = await accessToken(deps);
+  if ('problem' in resolved) return { state: 'deferred', reason: resolved.problem };
+  try {
+    const response = await googleFetch(deps, `${eventsUrl(calendar)}/${encodeURIComponent(eventId)}?sendUpdates=none`,
+      { method: 'DELETE', headers: { Authorization: `Bearer ${resolved.token}` }, signal: AbortSignal.timeout(15000) });
+    if (!response.ok && response.status !== 404 && response.status !== 410) {
+      return { state: 'deferred', reason: googleErrorDetail(response.status, await readBodyText(response, GOOGLE_ERROR_BODY_LIMIT)) };
+    }
+    return { state: 'gone' };
+  } catch {
+    return { state: 'deferred', reason: `Google Calendar event could not be deleted on ${calendar}.` };
   }
 }
 

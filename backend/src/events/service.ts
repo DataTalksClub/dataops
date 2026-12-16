@@ -37,6 +37,7 @@ import {
 } from '../calendar/cardInvite';
 import { GuestInviteValidationError, isPodcastTemplateType, type GuestInvite } from '../calendar/guestInvite';
 import { checkHoldSuperseded } from '../calendar/supersededHold';
+import { removeCardHostEntry, syncHostCopyAfterInviteWrite } from '../calendar/hostCopySync';
 import { reportGuestInviteFailure, writeGuestInvite } from '../calendar/guestInviteSync';
 import { isPodcastInviteTitle, podcastInviteTitle, HOLD_ZOOM_LOCATION } from '../calendar/holds';
 import { resolveHoldGoogleCalendars } from '../calendar/dapierBroker';
@@ -715,6 +716,10 @@ export async function reconcileEventOperation(
       await closeCardInviteTasks(client, updatedCard, actor);
     }
   }
+
+  // The host's copy or own entry follows the invitation just written; a released one takes its entry along.
+  if (op.transition === 'release') await removeCardHostEntry(current.cardId, deps).catch((failure) => console.error('Host entry removal failed:', failure));
+  else await syncHostCopyAfterInviteWrite(client, current.cardId, deps);
 
   return { sync: { state: 'synced', eventIds: finalEventIds }, emailReceipts };
 }

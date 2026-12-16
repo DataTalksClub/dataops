@@ -788,11 +788,16 @@ export async function hostCopy(args, io) {
   const result = apply ? await apiFor(args).post(route, {}) : await apiFor(args).get(route);
   if (!args.json) {
     if (result.state === "skipped") io.print(`Host copy: skipped (${result.reason})`);
-    else if (result.state === "deferred") io.print(`Host copy: deferred (${result.eventId}: ${result.reason})`);
+    else if (result.state === "deferred") io.print(`Host copy: deferred (${result.eventId || "no entry"}: ${result.reason})`);
+    else if (result.state === "removal") io.print(`Host copy: ${apply ? "private entry removed" : "private entry to remove (nothing written)"}: ${result.eventId}`);
     else {
+      // An invitation its guests read too gets a private entry beside it, never the lines on itself.
+      const entry = result.where === "entry";
+      const what = entry ? "host entry" : "host copy";
       const head = result.state === "synced"
-        ? `Host copy ${result.changed ? "rewritten" : "already up to date"}: ${result.eventId}`
-        : `Host copy ${result.state === "planned" ? "would change" : "is up to date"} (nothing written): ${result.eventId}`;
+        ? `${what} ${result.changed ? (entry ? "written" : "rewritten") : "already up to date"}: ${result.eventId}`
+        : entry && !result.eventId ? "host entry to create (nothing written)"
+          : `${what} ${result.state === "planned" ? "would change" : "is up to date"} (nothing written): ${result.eventId}`;
       io.print(head);
       for (const [label, url] of [["Q&A", result.links?.url], ["Q&A host view", result.links?.hostViewUrl], ["Q&A presentation", result.links?.presentUrl]]) {
         if (url) io.print(`${label}: ${url}`);
