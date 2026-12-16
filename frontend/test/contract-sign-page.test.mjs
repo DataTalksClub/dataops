@@ -75,6 +75,8 @@ function harness({
   blocks = SAMPLE_BLOCKS,
   onSign = signedContract,
   initialError = null,
+  hash = "",
+  student = null,
 } = {}) {
   const state = { contract: initialContract, blocks };
   const root = new FakeElement("article");
@@ -91,6 +93,9 @@ function harness({
   const node = (id, tagName) => (named[id] ||= new FakeElement(tagName));
   const originalQuery = root.querySelector;
   root.querySelector = (selector) => {
+    if (["#signature-pad", "#clear-ink", "#upload-ink", "#phone-transfer", "#show-qr", "#email-phone"].includes(selector)) {
+      return node(selector.slice(1), "div");
+    }
     if (selector.startsWith("#contract-sign-")) return node(selector.slice(1), "div");
     return originalQuery.call(root, selector);
   };
@@ -116,6 +121,14 @@ function harness({
       assert.deepEqual(JSON.parse(options.body), {token: "t0k3n"});
       return {};
     }
+    if (url.endsWith("/phone-link")) {
+      assert.deepEqual(JSON.parse(options.body), {token: "t0k3n", emailLink: false});
+      return {qr: "data:image/png;base64,TEST"};
+    }
+    if (url.endsWith("/phone-upload")) {
+      assert.deepEqual(JSON.parse(options.body), {token: "phone-test", ink: [[[10, 10], [100, 110]]]});
+      return {uploaded: true};
+    }
     if (method === "POST" && url.endsWith("/sign")) {
       state.contract = onSign();
       return { contract: state.contract };
@@ -132,6 +145,7 @@ function harness({
       return {
         contract: state.contract,
         agreementBlocks: state.blocks,
+        student,
         viewer: { role: SIGNER.role, name: SIGNER.name, email: SIGNER.email },
         pendingRole: SIGNER.role,
       };
@@ -142,7 +156,7 @@ function harness({
   const page = createContractSignPage({
     documentRef,
     request,
-    locationRef: { pathname: "/contracts/c1", search: "?token=t0k3n" },
+    locationRef: { hash, pathname: "/contracts/c1", search: "?token=t0k3n" },
   });
 
   return {
@@ -308,4 +322,43 @@ describe("signing page light document design & agreement rendering", () => {
     assert.doesNotMatch(unknown.root.innerHTML, /We emailed you/);
     assert.match(unknown.root.innerHTML, /Everyone has signed\. You can download your signed PDF copy below\./);
   });
+});
+
+test("desktop generates the QR on request and keeps signing optional", async () => {
+  const page = harness();
+  await page.start();
+  assert.match(page.root.innerHTML, /Show QR code/);
+  assert.equal(page.calls.length, 1);
+  await page.root.querySelector("#show-qr").click();
+  assert.match(page.root.querySelector("#phone-transfer").innerHTML, /data:image\/png;base64,TEST/);
+  assert.equal(page.calls.at(-1), "POST /api/sponsor-crm/contracts/c1/phone-link");
+});
+
+test("phone fragment bypasses document loading and only posts a drawing", async () => {
+  const page = harness({hash: "#signature=phone-test"});
+  await page.start();
+  assert.equal(page.calls.length, 0);
+  assert.doesNotMatch(page.root.innerHTML, /Show QR code|contract-sign-form|Student Enrollment/);
+  const pad = page.root.querySelector("#signature-pad");
+  pad.getBoundingClientRect = () => ({left: 0, top: 0, width: 300, height: 100});
+  pad.setPointerCapture = () => {};
+  pad.getContext = () => ({clearRect() {}, beginPath() {}, lineTo() {}, stroke() {}});
+  await pad.dispatch("pointerdown", {pointerId: 1, clientX: 5, clientY: 5});
+  await pad.dispatch("pointermove", {pointerId: 1, clientX: 50, clientY: 55});
+  await pad.dispatch("lostpointercapture");
+  await page.root.querySelector("#upload-ink").click();
+  assert.deepEqual(page.calls, ["POST /api/sponsor-crm/contracts/c1/phone-upload"]);
+  assert.match(page.root.innerHTML, /has not been signed yet/);
+});
+
+test("student form precedes QR and signing controls", async () => {
+  const student = {supported: true, choices: [{option: "Option 1", tuition: "US$100"}]};
+  const page = harness({student});
+  await page.start();
+  assert.match(page.root.innerHTML, /Generate filled PDF/);
+  assert.doesNotMatch(page.root.innerHTML, /Show QR code/);
+  const ready = harness({student: {...student, hash: "test-hash"}});
+  await ready.start();
+  assert.match(ready.root.innerHTML, /Open filled PDF/);
+  assert.match(ready.root.innerHTML, /Show QR code/);
 });
