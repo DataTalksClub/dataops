@@ -222,10 +222,13 @@ describe("podcast", () => {
     });
   });
 
-  test("update reads transcript, clips and resources from JSON files", async () => {
-    const dir = await import("node:os").then((os) => os.tmpdir());
-    const { writeFileSync } = await import("node:fs");
+  test("update reads transcript, clips and resources from JSON files", async (t) => {
+    // A directory of its own: a shared runner's temp directory may hold another user's file of that name.
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
     const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "dataops-podcast-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
     const transcriptFile = join(dir, "synthetic-transcript.json");
     writeFileSync(transcriptFile, JSON.stringify([{ header: "Intro" }]));
     const calls = fakePortal({
