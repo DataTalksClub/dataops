@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { PUBLIC_DTC_EVENTS_CALENDAR } from '../../src/calendar/dapierBroker';
+import { DEFAULT_HOLD_GOOGLE_CALENDARS, PUBLIC_DTC_EVENTS_CALENDAR } from '../../src/calendar/dapierBroker';
 import { HOLD_ORGANIZER } from '../../src/calendar/holdGoogleSync';
 import { zoomFake } from './zoom-fake';
 
@@ -8,13 +8,19 @@ export const LUMA_SUBTITLE = 'Public subtitle - Guest Speaker';
 const LUMA_PAGE = `<html><head><meta property="og:title" content="Event · Luma">`
   + `<meta property="og:description" content="${LUMA_SUBTITLE}&#10;Opening of the Luma description&hellip;"></head></html>`;
 
+const [HOST] = DEFAULT_HOLD_GOOGLE_CALENDARS;
+
 export function holdGoogleProvider() {
   const events = new Map<string, Map<string, any>>();
   const calls: Array<{ url: URL; method: string; body?: any }> = [];
   let sequence = 0;
   let revision = 0;
   const zoom = zoomFake();
-  const state = { account: HOLD_ORGANIZER, failCalendar: '', loseInviteResponse: false, lumaStatus: 200 };
+  const state = {
+    account: HOLD_ORGANIZER, failCalendar: '', loseInviteResponse: false, lumaStatus: 200,
+    /** The Google Calendar connections the broker lists for the agent (see fetchDapierConnections). */
+    connections: [] as Array<Record<string, unknown>>,
+  };
   const fetchImpl = (async (input: any, init: any = {}) => {
     const url = new URL(String(input));
     const method = init.method || 'GET';
@@ -26,10 +32,15 @@ export function holdGoogleProvider() {
     if (zoomResponse) return zoomResponse;
     const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ url, method, body });
-    if (url.pathname === '/api/agent/token') return Response.json({ access_token: 'test-google' });
+    // A token names the connection it was minted for; the host's own connection answers as the host calendar.
+    if (url.pathname === '/api/agent/token') return Response.json({ access_token: `test-google:${body?.connection_id || ''}` });
+    if (url.pathname === '/api/agent/connections') return Response.json({ connections: state.connections });
     // Like Google, a conditional read fails when the revision it names is another resource's.
     if (method === 'GET' && new Headers(init.headers || {}).get('If-Match')) return new Response('', { status: 412 });
-    if (url.pathname.endsWith('/calendars/primary')) return Response.json({ id: state.account });
+    if (url.pathname.endsWith('/calendars/primary')) {
+      const token = String(new Headers(init.headers || {}).get('Authorization') || '');
+      return Response.json({ id: token.endsWith(':host-calendar') ? HOST : state.account });
+    }
     const match = url.pathname.match(/\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/);
     assert.ok(match, `unexpected ${method} ${url.pathname}`);
     const calendar = decodeURIComponent(match[1]);

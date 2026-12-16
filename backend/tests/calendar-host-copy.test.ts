@@ -10,6 +10,7 @@ import {
   hostCopyPlan,
   hostEntryPatch,
   hostEntryUid,
+  hostOwnConnection,
   previewCardHostCopy,
   refreshHostCopyAfterCardWrite,
   removeCardHostEntry,
@@ -148,6 +149,14 @@ describe('the host copy description', () => {
     assert.equal(privateHostDescription(guestDescription, HOLD_ORGANIZER, [{ email: HOST }], links), undefined);
     assert.equal(privateHostDescription(guestDescription, 'producer@example.test', [{ email: 'producer@example.test' }], links), undefined);
     assert.equal(privateHostDescription(guestDescription, HOST, [{ email: HOST }, { email: 'guest@example.test' }], links), undefined);
+  });
+
+  it('without a Zoom line to follow, the host lines close the description as one block', () => {
+    const stream = 'Stream: https://www.youtube.com/datatalksclub';
+    assert.equal(privateHostDescription(stream, HOST, [{ email: HOST }], { qna: { url: room, presentUrl: present } }),
+      `${stream}\n\nQ&A: ${room}\nQ&A presentation: ${present}`);
+    assert.equal(privateHostDescription(stream, HOST, [{ email: HOST }], { zoomUrl, qna: { url: room, presentUrl: present } }),
+      `${stream}\n\nZoom link: ${zoomUrl}\n\nQ&A: ${room}\nQ&A presentation: ${present}`);
   });
 
   it('without its host lines the copy is the guest description again', () => {
@@ -336,6 +345,33 @@ describe('bringing the host copy up to date', () => {
     });
     assert.equal((await previewCardHostCopy(withQna, deps)).state, 'current');
     assert.equal(writes(google).length, settled, 'an up-to-date entry is not written again');
+  });
+
+  it("the host's own entry is written through the host's own connection, where its reminders are the host's to turn off", async () => {
+    const google = holdGoogleProvider();
+    const { calendar, card } = await sharedInvite(eventCard([{ name: 'Q&A', url: room }, { name: 'Podcast document', url: DOC }]), google);
+    const minted = () => google.calls.filter(call => call.url.pathname === '/api/agent/token').map(call => call.body?.connection_id);
+    // The broker lists no connection of the host's: the entry goes through the selected one.
+    assert.equal(await hostOwnConnection(calendar), undefined);
+    const selected = minted().length;
+    assert.equal((await syncCardHostCopy(card, { calendar })).state, 'synced');
+    assert.deepEqual([...new Set(minted().slice(selected))], ['orin-calendar']);
+
+    google.state.connections = [{
+      connection_id: 'host-calendar', provider: 'google', agent: 'personal-scheduler', operations: ['use'], status: 'connected',
+      verified_account_id: HOST.toUpperCase(), scopes: ['https://www.googleapis.com/auth/calendar'],
+    }];
+    const own = await hostOwnConnection(calendar);
+    assert.equal(own?.connectionId, 'host-calendar');
+    // A moved invitation moves the entry through the host's own connection; the invitation is still read through the selected one.
+    const invitation = google.events.get(HOST)!.get(card.eventTime!.googleEventIds[HOST])!;
+    Object.assign(invitation, { start: { dateTime: '2031-02-03T16:00:00.000Z', timeZone: slot.timeZone }, end: { dateTime: '2031-02-03T17:00:00.000Z', timeZone: slot.timeZone } });
+    const moved = { ...card, eventTime: { ...card.eventTime!, startIso: '2031-02-03T16:00:00.000Z', endIso: '2031-02-03T17:00:00.000Z' } } as Card;
+    const before = minted().length;
+    const synced = await syncCardHostCopy(moved, { calendar, own: async () => own });
+    assert.equal(synced.state === 'synced' && synced.changed, true);
+    assert.deepEqual(minted().slice(before), ['orin-calendar', 'host-calendar', 'host-calendar']);
+    assert.equal(hostEntry(google, card.id).start.dateTime, '2031-02-03T16:00:00.000Z');
   });
 
   it('the entry follows its invitation, and goes with its last host link or a released invitation', async () => {

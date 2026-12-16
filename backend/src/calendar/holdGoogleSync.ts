@@ -724,14 +724,16 @@ export async function fetchGoogleEvents(
   }));
 }
 
-/** The Orin connection every DataOps calendar write goes through, or the reason it is not the one selected. */
-async function orinConnectionProblem(deps: HoldGoogleDeps, token: string): Promise<string | undefined> {
+/** The account a write must go out as, or the reason the selected connection is not that account's. */
+async function connectionProblem(deps: HoldGoogleDeps, token: string, account: string): Promise<string | undefined> {
   try {
-    const account = await googleFetch(deps, `${GOOGLE}/calendars/primary`,
+    const primary = await googleFetch(deps, `${GOOGLE}/calendars/primary`,
       { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
-    if (!account.ok) return `Google Calendar answered HTTP ${account.status} for the selected calendar connection's account.`;
-    if (String((await account.json()).id || '').toLowerCase() !== HOLD_ORGANIZER) {
-      return 'Calendar invitations require the Orin Google Calendar connection. Select it in calendar settings.';
+    if (!primary.ok) return `Google Calendar answered HTTP ${primary.status} for the selected calendar connection's account.`;
+    if (String((await primary.json()).id || '').toLowerCase() !== account) {
+      return account === HOLD_ORGANIZER
+        ? 'Calendar invitations require the Orin Google Calendar connection. Select it in calendar settings.'
+        : `A write for ${account} requires the Google Calendar connection of that account.`;
     }
   } catch {
     return "Google Calendar could not read the selected calendar connection's account.";
@@ -756,11 +758,11 @@ export interface GoogleCopyPatch {
  */
 export async function patchGoogleEventCopy(
   calendar: string, eventId: string, patch: GoogleCopyPatch,
-  expectedEtag: string | undefined, deps: HoldGoogleDeps,
+  expectedEtag: string | undefined, deps: HoldGoogleDeps, account: string = HOLD_ORGANIZER,
 ): Promise<GoogleEventFetch> {
   const resolved = await accessToken(deps);
   if ('problem' in resolved) return { state: 'deferred', reason: resolved.problem };
-  const problem = await orinConnectionProblem(deps, resolved.token);
+  const problem = await connectionProblem(deps, resolved.token, account);
   if (problem) return { state: 'deferred', reason: problem };
   // The revision guard belongs to the event write alone: on any other read Google would answer 412.
   const headers: Record<string, string> = { Authorization: `Bearer ${resolved.token}`, 'Content-Type': 'application/json' };
@@ -807,16 +809,17 @@ export interface HostEntryBody {
 /**
  * Import the host's own entry on the host calendar. It is a private event
  * under a DataOps identity whose only attendee and organizer is that calendar,
- * so it invites nobody, reminds nobody and depends on no invitation. Imports
- * send no email, and the write goes out through the Orin connection like every
- * DataOps calendar write.
+ * so it invites nobody and depends on no invitation. Imports send no email.
+ * Reminders are the account's own: written through the host's own connection
+ * (`account` = that calendar) the entry reminds nobody; through any other
+ * connection the host's calendar reminds for it as for any other event.
  */
 export async function importGoogleHostEntry(
-  calendar: string, uid: string, body: HostEntryBody, deps: HoldGoogleDeps,
+  calendar: string, uid: string, body: HostEntryBody, deps: HoldGoogleDeps, account: string = HOLD_ORGANIZER,
 ): Promise<GoogleEventFetch> {
   const resolved = await accessToken(deps);
   if ('problem' in resolved) return { state: 'deferred', reason: resolved.problem };
-  const problem = await orinConnectionProblem(deps, resolved.token);
+  const problem = await connectionProblem(deps, resolved.token, account);
   if (problem) return { state: 'deferred', reason: problem };
   const headers: Record<string, string> = { Authorization: `Bearer ${resolved.token}`, 'Content-Type': 'application/json' };
   try {

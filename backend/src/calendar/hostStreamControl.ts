@@ -80,7 +80,8 @@ export function privateHostDescription(
   const lines = description.split('\n');
   const zoomLine = zoomUrl ? lines.findIndex(line => line.includes(zoomUrl)) : -1;
   if (zoomLine === -1) {
-    return [description, ...(zoomUrl ? [`Zoom link: ${zoomUrl}`] : []), ...host].filter(Boolean).join('\n\n');
+    // No Zoom line to follow: the host lines close the description as one block.
+    return [[description, zoomUrl ? `Zoom link: ${zoomUrl}` : ''].filter(Boolean).join('\n\n'), host.join('\n')].filter(Boolean).join('\n\n');
   }
   lines.splice(zoomLine + 1, 0, '', ...host);
   return lines.join('\n');

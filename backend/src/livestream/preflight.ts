@@ -22,7 +22,7 @@ import { eventLinkForEventCard } from '../calendar/eventLinks';
 import { syncCardInvite } from '../calendar/cardInvite';
 import { PUBLIC_DTC_EVENTS_CALENDAR } from '../calendar/dapierBroker';
 import { fetchGoogleEvents, type HoldGoogleDeps } from '../calendar/holdGoogleSync';
-import { syncCardHostCopy } from '../calendar/hostCopySync';
+import { hostCopyDepsFor, syncCardHostCopy } from '../calendar/hostCopySync';
 import { HOLD_REQUIRED_ATTENDEES } from '../calendar/holds';
 import { calendarInviteDeps } from '../db/calendarHolds';
 import { getCardConsistent, listAllCards } from '../db/cards';
@@ -166,7 +166,7 @@ async function checkCard(client: DynamoDBDocumentClient, card: Card, stage: Pref
   }
   // The host's private copy takes the Card's Q&A links as they are now. A miss here is not a page: the copy
   // is written again on the next Card link change and by `dataops calendar host-copies`.
-  const hostCopy = await (deps.hostCopy ?? ((card, calendar) => syncCardHostCopy(card, { calendar, siteEvent: getEventByPublicId })))(card, calendar)
+  const hostCopy = await (deps.hostCopy ?? ((card, calendar) => syncCardHostCopy(card, hostCopyDepsFor(calendar))))(card, calendar)
     .catch((error) => { console.error('host copy sync failed', { cardId: card.id, error: (error as Error)?.name }); return null; });
   if (hostCopy && 'changed' in hostCopy && hostCopy.changed) repaired.push('host copy: Q&A links');
   return { status: problems.length ? 'alerted' : repaired.length ? 'repaired' : 'ok', problems, repaired };

@@ -19,6 +19,8 @@ export interface OwnerCalendarConfig {
   client?: DynamoDBDocumentClient;
   brokerUrl?: string;
   brokerCredential?: string;
+  /** The fetch for broker calls (tests); defaults to the module's. */
+  fetch?: typeof fetch;
   agent?: string;
   connectionId?: string;
   accountId?: string;
@@ -405,7 +407,7 @@ export async function fetchDapierConnections(config?: OwnerCalendarConfig): Prom
   }
 
   try {
-    const res = await fetcher(`${brokerUrl}/api/agent/connections`, {
+    const res = await (config?.fetch || fetcher)(`${brokerUrl}/api/agent/connections`, {
       headers: { Authorization: `Bearer ${credential}` },
       signal: AbortSignal.timeout(5000),
     });
