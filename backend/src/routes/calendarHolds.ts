@@ -27,6 +27,7 @@ import { getZoomMeeting, resolveEventZoom, ZoomMeetingError } from '../zoom/meet
 import { buildGuestInvite, GuestInviteValidationError, validateGuestInviteReadback } from '../calendar/guestInvite';
 import { HOST_LINE, HOST_STREAM_CONTROL_PATH, hostCopyLinks, withoutHostCopyLines } from '../calendar/hostStreamControl';
 import { reportGuestInviteFailure, writeGuestInvite } from '../calendar/guestInviteSync';
+import { hostCopyDeps, hostCopySweepCards, syncHostCopies } from '../calendar/hostCopySync';
 import { PUBLIC_DTC_EVENTS_CALENDAR, resolveHoldGoogleCalendars } from '../calendar/dapierBroker';
 import { resolveInteractiveActor } from '../identity/actor';
 import {
@@ -455,6 +456,23 @@ async function moveRoute(
   });
 }
 
+/** Bring the host's private calendar copies up to date with their Cards' Q&A links; a run plans unless `dryRun` is false. */
+async function hostCopiesRoute(event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
+  const auth = await resolveInteractiveActor(client, event, 'work-write');
+  if (!auth.ok) return auth.response;
+  if (!auth.actor.isAdmin && !auth.actor.testBypass) return json(403, { error: 'Rewriting calendar copies requires an admin' });
+  const body = parse(event) || {};
+  if (body.scope !== undefined && body.scope !== 'upcoming' && body.scope !== 'all') return json(400, { error: 'scope must be upcoming or all' });
+  if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') return json(400, { error: 'dryRun must be boolean' });
+  const scope = body.scope === 'all' ? 'all' : 'upcoming';
+  const dryRun = body.dryRun !== false;
+  const sweep = await syncHostCopies(await hostCopySweepCards(client, scope), await hostCopyDeps(client), { dryRun });
+  return json(200, {
+    ...sweep,
+    note: 'Only the private copy on the host calendar is rewritten. Invitations, guests and public entries are never touched; no notification is sent.',
+  });
+}
+
 async function expireRoute(event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
   const body = parse(event) || {};
   const q = event.queryStringParameters || {};
@@ -650,6 +668,10 @@ export async function handleCalendarHoldRoutes(
   if (path === '/api/calendar-holds/superseded') {
     if (method !== 'GET') return json(405, { error: 'Method not allowed' });
     return supersededAuditRoute(event, client);
+  }
+  if (path === '/api/calendar-holds/host-copies') {
+    if (method !== 'POST') return json(405, { error: 'Method not allowed' });
+    return hostCopiesRoute(event, client);
   }
   const detail = path.match(/^\/api\/calendar-holds\/([^/]+)$/);
   if (detail) {

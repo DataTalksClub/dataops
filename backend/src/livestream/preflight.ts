@@ -7,7 +7,9 @@
  *    invites both of his addresses, and the public DTC events entry has none
  *    of it,
  * 3. the stream's thumbnail is the event's own poster (T-1h, once the
- *    website has prepared the broadcast).
+ *    website has prepared the broadcast),
+ * 4. the host's private calendar copy carries the Card's Q&A links as they
+ *    are now (a room opened after the invitation was written).
  *
  * A Card-owned event with a missing meeting or a wrong invite is repaired by
  * re-running the same invite sync `cards time` uses; anything that cannot be
@@ -20,13 +22,14 @@ import { eventLinkForEventCard } from '../calendar/eventLinks';
 import { syncCardInvite } from '../calendar/cardInvite';
 import { PUBLIC_DTC_EVENTS_CALENDAR } from '../calendar/dapierBroker';
 import { fetchGoogleEvents, type HoldGoogleDeps } from '../calendar/holdGoogleSync';
+import { syncCardHostCopy } from '../calendar/hostCopySync';
 import { HOLD_REQUIRED_ATTENDEES } from '../calendar/holds';
 import { calendarInviteDeps } from '../db/calendarHolds';
 import { getCardConsistent, listAllCards } from '../db/cards';
 import { TABLE_ARTIFACTS } from '../db/tableNames';
 import { getTemplate } from '../db/templates';
 import { publishOperatorAlarm } from '../export/dynamoPitrCheck';
-import { SiteError } from '../sitePublish/siteClient';
+import { getEventByPublicId, SiteError } from '../sitePublish/siteClient';
 import type { Card } from '../types';
 import { getWebsiteLivestream, retryWebsiteLivestream, type WebsiteLivestream } from './client';
 import { linkedSiteEventId, usesLinkedEvent } from './linkedEvent';
@@ -57,6 +60,8 @@ export interface PreflightDeps {
   website?: { get: (siteEventId: string) => Promise<WebsiteLivestream>; retry: (siteEventId: string) => Promise<WebsiteLivestream> };
   /** Re-runs the Card's invite sync (tests); defaults to the one `cards time` uses. */
   resync?: (client: DynamoDBDocumentClient, card: Card, deps: HoldGoogleDeps) => Promise<unknown>;
+  /** Brings the host's private calendar copy up to date (tests); defaults to the Card's Q&A links. */
+  hostCopy?: (card: Card, deps: HoldGoogleDeps) => Promise<{ changed: boolean } | null>;
 }
 
 const rowKey = (cardId: string, stage: string) => ({ PK: `PREFLIGHT#${cardId}`, SK: `PREFLIGHT#${stage}` });
@@ -159,6 +164,11 @@ async function checkCard(client: DynamoDBDocumentClient, card: Card, stage: Pref
       if (!(error instanceof SiteError && error.code === 'site-not-ready')) problems = [...problems, `the website livestream could not be read (${(error as Error)?.name || 'error'})`];
     }
   }
+  // The host's private copy takes the Card's Q&A links as they are now. A miss here is not a page: the copy
+  // is written again on the next Card link change and by `dataops calendar host-copies`.
+  const hostCopy = await (deps.hostCopy ?? ((card, calendar) => syncCardHostCopy(card, { calendar, siteEvent: getEventByPublicId })))(card, calendar)
+    .catch((error) => { console.error('host copy sync failed', { cardId: card.id, error: (error as Error)?.name }); return null; });
+  if (hostCopy && 'changed' in hostCopy && hostCopy.changed) repaired.push('host copy: Q&A links');
   return { status: problems.length ? 'alerted' : repaired.length ? 'repaired' : 'ok', problems, repaired };
 }
 

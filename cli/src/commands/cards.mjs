@@ -91,6 +91,10 @@ Usage
                                                 ("Event page" takes only a DTC site event page)
   dataops cards link <card-id> <link-name> --remove
                                                 Remove a link from the Card
+  dataops cards host-copy <card-id> [--apply]
+                                                The host's private calendar copy of the event and its Q&A links (room,
+                                                host view, presentation mode); shows what a sync would change,
+                                                --apply rewrites that copy only: no guest, no public entry, no email
   dataops cards invite add <card-id> <event-id> --calendar CAL [--label LABEL] [--json]
                                                 Adopt an existing Google event without editing it
   dataops cards invite list <card-id> [--json]  The Card's invites, checked in Google (gone = stale)
@@ -776,6 +780,29 @@ export async function invitation(args, io) {
   return result;
 }
 
+/** The host's private calendar copy of the Card's event, with its Q&A links; --apply brings it up to date. */
+export async function hostCopy(args, io) {
+  const id = positional(args, 0, "dataops cards host-copy <card-id> [--apply]");
+  const apply = flag(args, "apply");
+  const route = `/api/cards/${enc(id)}/host-copy`;
+  const result = apply ? await apiFor(args).post(route, {}) : await apiFor(args).get(route);
+  if (!args.json) {
+    if (result.state === "skipped") io.print(`Host copy: skipped (${result.reason})`);
+    else if (result.state === "deferred") io.print(`Host copy: deferred (${result.eventId}: ${result.reason})`);
+    else {
+      const head = result.state === "synced"
+        ? `Host copy ${result.changed ? "rewritten" : "already up to date"}: ${result.eventId}`
+        : `Host copy ${result.state === "planned" ? "would change" : "is up to date"} (nothing written): ${result.eventId}`;
+      io.print(head);
+      for (const [label, url] of [["Q&A", result.links?.url], ["Q&A host view", result.links?.hostViewUrl], ["Q&A presentation", result.links?.presentUrl]]) {
+        if (url) io.print(`${label}: ${url}`);
+      }
+      for (const line of String(result.description || "").split("\n")) io.print(`  ${line}`);
+    }
+  }
+  return result;
+}
+
 function flag(args, name) {
   const value = args[name];
   if (value === undefined || value === false || value === "false") return false;
@@ -846,6 +873,7 @@ export const commands = {
   "event-slots": eventSlots,
   "format-audit": formatAudit,
   time,
+  "host-copy": hostCopy,
   list,
   show,
   create,

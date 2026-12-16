@@ -143,6 +143,11 @@ export const HOLD_ORGANIZER = 'orin@datatalks.club';
 const GOOGLE = 'https://www.googleapis.com/calendar/v3';
 const eventsUrl = (calendar: string) => `${GOOGLE}/calendars/${encodeURIComponent(calendar)}/events`;
 
+/** The stable identity of every Google copy DataOps writes for one event key. */
+export function holdEventUid(eventKey: string): string {
+  return `${createHash('sha256').update(eventKey).digest('hex')}@google.com`;
+}
+
 /** Bounds for Google error text surfaced in googleSync.reason (secret-free: body only, never headers/tokens). */
 export const GOOGLE_ERROR_MESSAGE_LIMIT = 200;
 const GOOGLE_ERROR_BODY_LIMIT = 4096;
@@ -268,7 +273,7 @@ async function syncEvents(
     }
     await assertOwnerAvailable(undefined, event.startIso, event.endIso, eventIds, deps.clock, deps.allowBusyDay === true);
     // Stable opaque UID enables recovery after partial writes without leaking the hold id.
-    const uid = `${createHash('sha256').update(event.eventKey).digest('hex')}@google.com`;
+    const uid = holdEventUid(event.eventKey);
     const normNonOrganizerEmails = (values: string[]) =>
       [...new Set(values.map((v) => v.trim().toLowerCase()).filter((v) => v && v !== HOLD_ORGANIZER))].sort();
     const desiredNonOrganizerGuests = normNonOrganizerEmails(event.attendees || []);
@@ -685,6 +690,7 @@ export interface LiveGoogleEvent {
   end?: { dateTime?: string; timeZone?: string };
   extendedProperties?: { private?: Record<string, string> };
   attendees?: Array<{ email?: string; responseStatus?: string }>;
+  etag?: string;
 }
 
 export type GoogleEventFetch =
@@ -717,6 +723,35 @@ export async function fetchGoogleEvents(
   }));
 }
 
+/**
+ * Rewrite the description of one personal copy silently. It never touches the
+ * organizer invitation, sends no notification, and goes out only through the
+ * Orin connection every DataOps calendar write uses.
+ */
+export async function patchGoogleEventCopy(
+  calendar: string, eventId: string, patch: { description: string; visibility: 'private' },
+  expectedEtag: string | undefined, deps: HoldGoogleDeps,
+): Promise<GoogleEventFetch> {
+  const resolved = await accessToken(deps);
+  if ('problem' in resolved) return { state: 'deferred', reason: resolved.problem };
+  const headers: Record<string, string> = { Authorization: `Bearer ${resolved.token}`, 'Content-Type': 'application/json' };
+  if (expectedEtag) headers['If-Match'] = expectedEtag;
+  try {
+    const account = await googleFetch(deps, `${GOOGLE}/calendars/primary`, { headers, signal: AbortSignal.timeout(15000) });
+    if (!account.ok || String((await account.json()).id || '').toLowerCase() !== HOLD_ORGANIZER) {
+      return { state: 'deferred', reason: 'Calendar invitations require the Orin Google Calendar connection. Select it in calendar settings.' };
+    }
+    const response = await googleFetch(deps, `${eventsUrl(calendar)}/${encodeURIComponent(eventId)}?sendUpdates=none`,
+      { method: 'PATCH', headers, body: JSON.stringify(patch), signal: AbortSignal.timeout(15000) });
+    if (!response.ok) {
+      return { state: 'deferred', reason: googleErrorDetail(response.status, await readBodyText(response, GOOGLE_ERROR_BODY_LIMIT)) };
+    }
+    return { state: 'ok', event: await response.json() as LiveGoogleEvent };
+  } catch {
+    return { state: 'deferred', reason: `Google Calendar event could not be updated on ${calendar}.` };
+  }
+}
+
 /** Read one live Google event: `gone` covers 404/410 and `cancelled`. */
 export async function fetchGoogleEvent(
   eventId: string,
@@ -744,7 +779,7 @@ export async function addPrivateInviteGuests(
   if (account.id?.toLowerCase() !== HOLD_ORGANIZER) throw new Error('Private invitations require the Orin Google Calendar connection.');
   const url = `${eventsUrl(HOLD_ORGANIZER)}/${encodeURIComponent(eventId)}`;
   const current = await request(url);
-  const uid = `${createHash('sha256').update(eventKey).digest('hex')}@google.com`;
+  const uid = holdEventUid(eventKey);
   if (current.id !== eventId || current.status === 'cancelled' || current.organizer?.email?.toLowerCase() !== HOLD_ORGANIZER
     || current.iCalUID !== uid || !/^https:\/\/[^/]*zoom\.us\//i.test(current.location || '')
     || !Array.isArray(current.attendees) || !current.attendees.length

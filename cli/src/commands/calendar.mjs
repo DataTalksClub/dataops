@@ -28,6 +28,10 @@ Usage
   dataops calendar holds [--status tentative|confirmed|released|expired] [--from YYYY-MM-DD] [--to YYYY-MM-DD]
   dataops calendar audit-holds (read-only: stale holds superseded by the Card invite)
   dataops calendar google-event <eventId> [--calendar ADDRESS]
+  dataops calendar host-copies [--all] [--apply]
+                                                Q&A links (room, host view, presentation mode) on the host's
+                                                private calendar copies: every event not yet ended, --all adds
+                                                past ones; without --apply nothing is written
   dataops calendar settings [--connection ID] [--filter-busy true|false] ...
   dataops calendar dismiss-alert <fingerprint>
   dataops calendar sync-holidays
@@ -72,6 +76,14 @@ Holds
   event document. Invites are sent by the system through Orin's Calendar identity.
   Evening podcast/webinar holds start 17:00 (60 min); workshops pass
   --duration 90 explicitly and start 16:30.
+
+Host calendar copies
+  Every invitation DataOps writes leaves a private copy of the event on the
+  host's own calendar. Besides the Zoom link it carries End Stream and the
+  Q&A links (room, host view, presentation mode). DataOps keeps it current: a
+  Q&A link or Event page saved on the Card updates it at once, and the event
+  preflight updates it again at T-24h and T-1h. host-copies brings every copy
+  up to date by hand (dataops cards host-copy CARD_ID for one Card).
 
 Google event read-back
   google-event reads one event as Google has it right now (summary,
@@ -913,6 +925,32 @@ export async function expireHolds(args, io) {
     io.print(`Orin follow-ups (${followUps.length}):`);
     for (const f of followUps) {
       io.print(`  ${f.holdId} (${f.date}) ${f.title}${f.taskId ? ` -> task ${f.taskId}` : ""}`);
+    }
+  }
+  return result;
+}
+
+/**
+ * Bring the Q&A links on the host's private calendar copies up to date with
+ * their Cards: every event that has not ended, or --all; --apply writes, a run
+ * without it only plans.
+ */
+export async function hostCopies(args, io) {
+  const apply = Boolean(args.apply === true || args.apply === "true");
+  const scope = args.all === true || args.all === "true" ? "all" : "upcoming";
+  const result = await client(args).post("/api/calendar-holds/host-copies", { scope, dryRun: !apply });
+  if (args.json) return result;
+  const label = `${apply ? "Host copies" : "Dry run (nothing written): host copies"} (${scope === "all" ? "every event" : "events not yet ended"})`;
+  io.print(`${label}: ${result.cards} examined, ${result.changed} ${apply ? "rewritten" : "to rewrite"}, ${result.current} up to date, ${result.skipped} skipped, ${result.deferred} deferred`);
+  for (const row of result.rows || []) {
+    const when = row.startIso ? ` (${row.startIso.slice(0, 10)})` : "";
+    if (row.state === "changed") {
+      io.print(`  ${apply ? "rewritten" : "to rewrite"}: ${row.cardId} ${row.title}${when}`);
+      for (const [name, url] of [["Q&A", row.links?.url], ["Q&A host view", row.links?.hostViewUrl], ["Q&A presentation", row.links?.presentUrl]]) {
+        if (url) io.print(`    ${name}: ${url}`);
+      }
+    } else if (row.state !== "current") {
+      io.print(`  ${row.state}: ${row.cardId} ${row.title}${when}${row.reason ? ` (${row.reason})` : ""}`);
     }
   }
   return result;

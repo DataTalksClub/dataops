@@ -7,10 +7,10 @@ import { TABLE_ARTIFACTS, TABLE_CARDS, TABLE_TEMPLATES } from '../src/db/tableNa
 import { invokeHistoricalHoldFixture as handler } from './helpers/historical-card-hold';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
-import { getCardConsistent } from '../src/db/cards';
+import { getCardConsistent, updateCardAdditive } from '../src/db/cards';
 import { saveCalendarOverlaySettings } from '../src/db/calendar';
 import { setCalendarHoldGoogleDepsForTests } from '../src/routes/calendarHolds';
-import { setDapierBrokerClientsForTests, PUBLIC_DTC_EVENTS_CALENDAR } from '../src/calendar/dapierBroker';
+import { DEFAULT_HOLD_GOOGLE_CALENDARS, setDapierBrokerClientsForTests, PUBLIC_DTC_EVENTS_CALENDAR } from '../src/calendar/dapierBroker';
 import { HOLD_ORGANIZER } from '../src/calendar/holdGoogleSync';
 import type { Template } from '../src/types';
 import { EMPTY_TEMPLATE, templateLink } from './helpers/cardTemplate';
@@ -86,6 +86,35 @@ describe('event preflight', () => {
     const calls = google.calls.length;
     await runEventPreflight(client, { now: new Date('2026-11-19T17:40:00Z'), calendar, pageOperator: pager });
     assert.equal(google.calls.length, calls, 'a finished stage is not checked again');
+    assert.deepEqual(alarms, []);
+  });
+
+  it("puts the Card's Q&A links on the host copy at T-24h, without alerting", async () => {
+    const { google, card } = await timedWebinar('pf-qna', '2026-11-20 18:00');
+    const room = 'https://datatalks.club/events/1/preflight-pf-qna/qna/';
+    // The room is opened after the invitation was written.
+    await updateCardAdditive(client, card, current => ({ cardLinks: [...(current.cardLinks || []), { name: 'Q&A', url: room }] }));
+    const hostEventId = card.eventTime!.googleEventIds[DEFAULT_HOLD_GOOGLE_CALENDARS[0]];
+    const hostCopy = () => google.events.get(DEFAULT_HOLD_GOOGLE_CALENDARS[0])!.get(hostEventId)!;
+    assert.ok(!String(hostCopy().description).includes(room));
+    alarms.length = 0;
+    const calendar = { credential: 'test-machine', fetchImpl: google.fetchImpl, connectionId: 'orin-selected' };
+    const result = await runEventPreflight(client, { now: new Date('2026-11-19T17:30:00Z'), calendar, pageOperator: pager });
+    assert.equal(result.alerted, 0, JSON.stringify(result));
+    assert.equal((await row(card.id, '24h'))?.status, 'repaired');
+    assert.deepEqual((await row(card.id, '24h'))?.repaired, ['host copy: Q&A links']);
+    assert.ok(String(hostCopy().description).includes(`Q&A: ${room}`));
+    assert.ok(String(hostCopy().description).includes(`Q&A presentation: ${room}present/`));
+    // The organizer invitation and the public entry never carry them.
+    for (const [calendarId, store] of google.events) {
+      if (calendarId === DEFAULT_HOLD_GOOGLE_CALENDARS[0]) continue;
+      for (const event of store.values()) assert.ok(!String(event.description).includes(room), calendarId);
+    }
+    const writes = () => google.calls.filter(call => call.method !== 'GET' && call.url.pathname.endsWith(`/events/${hostEventId}`)).length;
+    const before = writes();
+    await runEventPreflight(client, { now: new Date('2026-11-20T16:30:00Z'), calendar, pageOperator: pager });
+    assert.equal((await row(card.id, '1h'))?.status, 'ok');
+    assert.equal(writes(), before, 'an up-to-date copy is not written again');
     assert.deepEqual(alarms, []);
   });
 

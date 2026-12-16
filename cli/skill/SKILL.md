@@ -391,6 +391,17 @@ flights/travel, untitled, real meetings, weekends) plus other DataOps holds and
 events. DTC buffer blocks are soft and never flagged. When flags are present,
 pick another slot; still check the personal calendar in addition.
 
+The host's private calendar copy of an event carries the Q&A links next to
+the Zoom link and End Stream: the room, its host view and presentation mode.
+They come from the Card: save the room as its `Q&A` link (the host view as
+`Q&A host view`) and the copy updates at once; a Card with an Event page and
+no Q&A link takes the room the website reports for that event. The event
+preflight updates every copy again at T-24h and T-1h. To repair or backfill
+by hand: `dataops cards host-copy CARD_ID` shows the plan, `--apply` rewrites
+that one copy; `dataops calendar host-copies` plans every event not yet
+ended (`--all` adds past ones) and `--apply` writes. Only the private copy on
+the host calendar is ever rewritten: no guest, public entry or email.
+
 Assigning a day is confirm-first: `dataops cards create ... --guest-email E --date D`
 prints what that day holds and refuses until you pass `--confirm-day`; a day with
 no free window is refused unless `--allow-busy-day`. To find the nearest free day

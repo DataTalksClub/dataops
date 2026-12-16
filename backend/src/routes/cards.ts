@@ -16,6 +16,7 @@ import { settleSentGuestIntake } from '../events/guestIntakeWorker';
 import { cardEventInterval } from '../calendar/cardEventTime';
 import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, effectiveInviteZoomUrl, isSilentPublicEvent, parseCardGuests, syncCardInvite, syncCardPublicEntry, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
 import { cardEventLinksError, eventLinkForEventCard } from '../calendar/eventLinks';
+import { hostCopyDeps, previewCardHostCopy, refreshHostCopyAfterCardWrite, syncCardHostCopy } from '../calendar/hostCopySync';
 import { addPrivateInviteGuests, HOLD_ORGANIZER, mergeHoldGoogleResults, type HoldGoogleResult } from '../calendar/holdGoogleSync';
 import { HOLD_ZOOM_LOCATION } from '../calendar/holds';
 import { PUBLIC_DTC_EVENTS_CALENDAR } from '../calendar/dapierBroker';
@@ -435,6 +436,9 @@ async function handleCardRoutes(
         method, templateUpdateMatch[1], rawBody, event, client,
       );
     }
+
+    const hostCopyMatch = suffix.match(/^\/([^/]+)\/host-copy\/?$/);
+    if (hostCopyMatch) return await handleCardHostCopy(method, hostCopyMatch[1], rawBody, client, event);
 
     const calendarOnlyMatch = suffix.match(/^\/([^/]+)\/guest-intake\/send-calendar\/?$/);
     if (calendarOnlyMatch) {
@@ -1037,6 +1041,11 @@ async function handleSingle(
     // open hand-owned Tasks by the same delta, so no per-Task edits are
     // needed. Cards with a live event hold or invitation reject the anchor
     // write above and move through the Event lifecycle instead.
+    // A Q&A link or Event page saved after the invitation was written reaches the host's calendar copy now.
+    // Never fails the Card write; the event preflight brings the copy up to date again at T-24h and T-1h.
+    let hostCopy: Awaited<ReturnType<typeof refreshHostCopyAfterCardWrite>> | undefined;
+    try { hostCopy = await refreshHostCopyAfterCardWrite(client, existing, card); }
+    catch (failure) { console.error('Host copy refresh after Card write failed:', failure); }
     let movedTasks = 0;
     if (existing.anchorDate && card.anchorDate && card.anchorDate !== existing.anchorDate) {
       ({ updatedCount: movedTasks } = await redateCardTemplateTasks(client, card, {
@@ -1068,6 +1077,7 @@ async function handleSingle(
       },
       ...(body.title !== undefined ? { titleQuality: checkTitle(body.title, card.people) } : {}),
       ...(movedTasks ? { movedTasks } : {}),
+      ...(hostCopy ? { hostCopy } : {}),
     });
   }
 
@@ -1289,6 +1299,30 @@ async function handleCardCalendarInvites(
 }
 
 export { handleCardRoutes, resolveCardRoutePath };
+
+/**
+ * Handle /api/cards/:id/host-copy: the host's private calendar copy of the
+ * Card's event, which carries the Q&A links. GET shows what a sync would
+ * change; POST rewrites the copy (`dryRun` only plans).
+ */
+async function handleCardHostCopy(method: string, id: string, rawBody: string | null, client: DynamoDBDocumentClient, event: LambdaEvent): Promise<LambdaResponse> {
+  if (method !== 'GET' && method !== 'POST') return json(405, { error: 'Method not allowed' });
+  const resolved = await resolveInteractiveActor(client, event, method === 'POST' ? 'work-write' : 'work-read');
+  if (!resolved.ok) return resolved.response;
+  const card = await getCardConsistent(client, id);
+  if (!card) return json(404, { error: 'Card not found' });
+  if (!card.eventTime) return json(409, { error: 'The Card has no event time', code: 'card_has_no_event' });
+  let dryRun = false;
+  if (method === 'POST') {
+    if (!mayAdministerCard(resolved.actor, card)) return workAdminForbidden('Administering this Card requires its owner or an admin');
+    let body: { dryRun?: unknown };
+    try { body = JSON.parse(rawBody || '{}'); } catch { return json(400, { error: 'Invalid JSON body' }); }
+    if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') return json(400, { error: 'dryRun must be boolean' });
+    dryRun = body.dryRun === true;
+  }
+  const deps = await hostCopyDeps(client);
+  return json(200, method === 'POST' && !dryRun ? await syncCardHostCopy(card, deps) : await previewCardHostCopy(card, deps));
+}
 
 async function handleCardTime(method: string, id: string, rawBody: string | null, client: DynamoDBDocumentClient, event: LambdaEvent): Promise<LambdaResponse> {
   if (method !== 'POST') return json(405, { error: 'Method not allowed' });
