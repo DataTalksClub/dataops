@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { KnowledgeError, KnowledgeStore } from '../src/docs/knowledgeStore';
 import { KnowledgeValidationError, dispatchValidation, recordValidation, requireKnowledgeValidation, validationCandidate, withValidatedKnowledgePublisher } from '../src/docs/knowledgeValidation';
-import { syntheticKnowledge } from './helpers/knowledge';
+import { knowledgeCacheRoot, syntheticKnowledge } from './helpers/knowledge';
 
 const url = 'https://github.com/DataTalksClub/dataops-knowledge/actions/runs/123';
 const change = [{ path: 'content/example.md', bytes: 'New content' }];
@@ -47,7 +47,7 @@ test('failed gates stay rejected and dispatch errors stay loud and retryable', a
 });
 test('store enforces the full gate and publisher trust is scoped to its async request', async () => {
   const { s3, publication } = syntheticKnowledge({ 'asset.bin': 'Original' });
-  const store = new KnowledgeStore({ bucket: 'test-knowledge', client: s3, offline: false, validate: (target, prior, mutations, actor) => requireKnowledgeValidation(target, prior, mutations, actor, async () => {}) });
+  const store = new KnowledgeStore({ bucket: 'test-knowledge', client: s3, cacheDir: knowledgeCacheRoot(), offline: false, validate: (target, prior, mutations, actor) => requireKnowledgeValidation(target, prior, mutations, actor, async () => {}) });
   const mutation = [{ path: 'asset.bin', bytes: 'Changed' }];
   await assert.rejects(() => store.publish(mutation, publication.revision, 'editor', 'Edit'), KnowledgeValidationError);
   const saved = await withValidatedKnowledgePublisher(() => store.publish(mutation, publication.revision, 'publisher', 'Publish tested commit'));
@@ -87,7 +87,7 @@ test('the actual docs save route exposes pending, failed and accepted validation
   const { configureDocsRuntime, resetDocsRuntime, handleDocsRoutes } = await import('../src/docs/contentApi');
   const content = '---\nid: reference.example\ndoc_type: reference\nstatus: proposed\nconfidentiality: internal\n---\n# Example\n\n## References\n- Service documentation\n';
   const { s3, publication } = syntheticKnowledge({ 'content/example.md': content });
-  const store = new KnowledgeStore({ bucket: 'test-knowledge', client: s3, offline: false, validate: (target, prior, mutations, actor) => requireKnowledgeValidation(target, prior, mutations, actor, async () => {}) });
+  const store = new KnowledgeStore({ bucket: 'test-knowledge', client: s3, cacheDir: knowledgeCacheRoot(), offline: false, validate: (target, prior, mutations, actor) => requireKnowledgeValidation(target, prior, mutations, actor, async () => {}) });
   configureDocsRuntime(store);
   const event = { httpMethod: 'PUT', path: '/docs', headers: {}, queryStringParameters: { path: 'content/example.md' }, body: JSON.stringify({ content: content + '\nChanged.\n', expectedRevision: publication.revision }) };
   try {

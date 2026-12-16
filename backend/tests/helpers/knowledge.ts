@@ -1,4 +1,7 @@
 import {randomUUID} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {KnowledgeStore,checksum,type KnowledgeConfig,type Publication} from '../../src/docs/knowledgeStore';
 /** Faithful conditional-object semantics, injected at the SDK boundary; no GitHub calls. */
 export class MemoryS3 {
@@ -34,6 +37,15 @@ export class MemoryS3 {
     this.objects.set(`${bucket}/publications/${p.revision}.json`,Buffer.from(JSON.stringify(p)));this.objects.set(`${bucket}/active.json`,Buffer.from(JSON.stringify({revision:p.revision})));this.etags.set(`${bucket}/active.json`,'"initial"');return p;
   }
 }
+let processCacheRoot:string|undefined;
+/** One private cache root per test process: the shared /tmp/dataops-knowledge belongs to the runtime and can be owned by another account. */
+export function knowledgeCacheRoot():string {
+  if(!processCacheRoot) {
+    processCacheRoot=mkdtempSync(join(tmpdir(),'dataops-knowledge-test-'));
+    process.on('exit',()=>rmSync(processCacheRoot!,{recursive:true,force:true}));
+  }
+  return processCacheRoot;
+}
 export function syntheticKnowledge(files:Record<string,string|Uint8Array>,cacheDir?:string,signer?:KnowledgeConfig['signer']) {
-  const s3=new MemoryS3();const publication=s3.seed(files);const store=new KnowledgeStore({bucket:'test-knowledge',client:s3 as any,cacheDir,offline:false,signer,validate:async()=>{}});return{s3,store,publication};
+  const s3=new MemoryS3();const publication=s3.seed(files);const store=new KnowledgeStore({bucket:'test-knowledge',client:s3 as any,cacheDir:cacheDir||knowledgeCacheRoot(),offline:false,signer,validate:async()=>{}});return{s3,store,publication};
 }

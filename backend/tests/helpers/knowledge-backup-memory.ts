@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {ReadStream,existsSync} from 'node:fs';
 import {KnowledgeStore,type Publication} from '../../src/docs/knowledgeStore';
 import {KnowledgeJobs} from '../../src/knowledge/worker';
+import {knowledgeCacheRoot} from './knowledge';
 
 async function main() {
   const revisions=400;const entries=2500;let read=0;let heads=0;let uploaded=0;let spool='';
@@ -25,7 +26,7 @@ async function main() {
     assert.equal(uploaded,i.ContentLength);assert.equal(hash.digest('hex'),i.Metadata.sha256);
     return {};
   }};
-  const job=new KnowledgeJobs(new KnowledgeStore({bucket:'synthetic',client:client as any}),'synthetic-backup');
+  const job=new KnowledgeJobs(new KnowledgeStore({bucket:'synthetic',client:client as any,cacheDir:knowledgeCacheRoot()}),'synthetic-backup');
   job.chain=async()=>{throw new Error('Backup must not retain the publication chain');};
   await job.backup();
   assert.equal(read,revisions);assert.equal(heads,entries);assert.equal(existsSync(spool),false);

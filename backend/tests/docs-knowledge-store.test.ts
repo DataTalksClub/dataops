@@ -4,7 +4,7 @@ import {existsSync,mkdtempSync,rmSync,statSync,utimesSync,writeFileSync} from 'n
 import {resolve} from 'node:path';
 import {KnowledgeStore,RevisionConflict,KnowledgeError,normalizeRepoPath,bounded} from '../src/docs/knowledgeStore';
 import {KnowledgeJobs} from '../src/knowledge/worker';
-import {syntheticKnowledge} from './helpers/knowledge';
+import {knowledgeCacheRoot,syntheticKnowledge} from './helpers/knowledge';
 
 describe('immutable S3 knowledge publications',()=>{
  it('reuses unchanged payloads across publication revisions and prunes stale revision caches',async()=>{
@@ -64,7 +64,7 @@ describe('immutable S3 knowledge publications',()=>{
  it('failed pointer publication exposes no partial multi-file write and rejects unpublished restore',async()=>{
   const {store,s3,publication}=syntheticKnowledge({'content/a.md':'a'});
   await store.pin();s3.failKey='active.json';await assert.rejects(()=>store.publish([{path:'content/a.md',bytes:'b'},{path:'new.bin',bytes:new Uint8Array([0,255])}],publication.revision,'actor','Multiple'));
-  s3.failKey='';const reader=new KnowledgeStore({bucket:store.bucket,client:s3 as any});assert.deepEqual(Object.keys(await reader.tree()),['content/a.md']);
+  s3.failKey='';const reader=new KnowledgeStore({bucket:store.bucket,client:s3 as any,cacheDir:knowledgeCacheRoot()});assert.deepEqual(Object.keys(await reader.tree()),['content/a.md']);
   const orphan=[...s3.objects.keys()].filter(k=>k.includes('/publications/')).find(k=>!k.includes(publication.revision))!;
   const revision=JSON.parse(s3.objects.get(orphan)!.toString()).revision;
   await assert.rejects(()=>reader.publish([{path:'content/a.md',restoreRevision:revision}],publication.revision,'actor','Restore'));

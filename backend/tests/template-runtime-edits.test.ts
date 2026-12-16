@@ -25,7 +25,7 @@ import { reconcileAuthoredTemplates } from '../src/templates/authoredTemplates';
 import { templateFromYaml } from '../src/templates/yamlTemplates';
 import { configureDocsRuntime, resetDocsRuntime } from '../src/docs/contentApi';
 import { DOCUMENT_INDEX_PATH } from '../src/docs/derivedDocuments';
-import { syntheticKnowledge } from './helpers/knowledge';
+import { knowledgeCacheRoot, syntheticKnowledge } from './helpers/knowledge';
 import type { LambdaResponse } from '../src/types';
 
 const OPERATOR_ID = 'template-op';
@@ -238,7 +238,7 @@ describe('Templates runtime editing', () => {
       'workflow-templates/gated-template.yaml': 'type: gated-template\nname: Name gated-template\ntrigger:\n  mode: manual\ntasks: []\n',
     });
     const store = new KnowledgeStore({
-      bucket: fixture.store.bucket, client: fixture.s3, offline: false,
+      bucket: fixture.store.bucket, client: fixture.s3, cacheDir: knowledgeCacheRoot(), offline: false,
       validate: (target, prior, mutations, actor) => requireKnowledgeValidation(target, prior, mutations, actor, async () => {}),
     });
     configureDocsRuntime(store);
