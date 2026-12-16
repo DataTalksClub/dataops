@@ -372,6 +372,16 @@ describe('bringing the host copy up to date', () => {
     assert.equal(synced.state === 'synced' && synced.changed, true);
     assert.deepEqual(minted().slice(before), ['orin-calendar', 'host-calendar', 'host-calendar']);
     assert.equal(hostEntry(google, card.id).start.dateTime, '2031-02-03T16:00:00.000Z');
+
+    // A connection of the host's that Google answers with another account steps aside: the entry is still written.
+    const refused = { ...calendar, connectionId: 'another-calendar' };
+    assert.equal((await syncCardHostCopy(moved, { calendar, own: async () => refused })).state, 'synced');
+    Object.assign(invitation, { start: { dateTime: '2031-02-04T16:00:00.000Z', timeZone: slot.timeZone }, end: { dateTime: '2031-02-04T17:00:00.000Z', timeZone: slot.timeZone } });
+    const movedAgain = { ...moved, eventTime: { ...moved.eventTime!, startIso: '2031-02-04T16:00:00.000Z', endIso: '2031-02-04T17:00:00.000Z' } } as Card;
+    const fallback = minted().length;
+    assert.equal((await syncCardHostCopy(movedAgain, { calendar, own: async () => refused })).state, 'synced');
+    assert.deepEqual(minted().slice(fallback), ['orin-calendar', 'another-calendar', 'another-calendar', 'orin-calendar', 'orin-calendar']);
+    assert.equal(hostEntry(google, card.id).start.dateTime, '2031-02-04T16:00:00.000Z');
   });
 
   it('the entry follows its invitation, and goes with its last host link or a released invitation', async () => {

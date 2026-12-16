@@ -6,7 +6,7 @@ import { getEventByPublicId } from '../sitePublish/siteClient';
 import type { Card } from '../types';
 import {
   deleteGoogleEventCopy, fetchGoogleEvent, findGoogleEventByUid, holdEventUid, importGoogleHostEntry, patchGoogleEventCopy,
-  HOLD_ORGANIZER, type GoogleCopyPatch, type HoldGoogleDeps, type HostEntryBody, type LiveGoogleEvent,
+  HOLD_ORGANIZER, type GoogleCopyPatch, type GoogleEventFetch, type HoldGoogleDeps, type HostEntryBody, type LiveGoogleEvent,
 } from './holdGoogleSync';
 import { fetchDapierConnections } from './ownerCalendarOverlay';
 import {
@@ -45,10 +45,18 @@ export interface HostCopyDeps {
   own?: () => Promise<HoldGoogleDeps | undefined>;
 }
 
-/** The connection and the account the host's own entry is written through. */
-async function entryConnection(deps: HostCopyDeps): Promise<{ calendar: HoldGoogleDeps; account: string }> {
-  const own = deps.own ? await deps.own().catch(() => undefined) : undefined;
-  return own ? { calendar: own, account: HOST_COPY_CALENDAR } : { calendar: deps.calendar, account: HOLD_ORGANIZER };
+/** The host's own connection when one is looked up; never fails the caller. */
+async function ownConnection(deps: HostCopyDeps): Promise<HoldGoogleDeps | undefined> {
+  return deps.own ? deps.own().catch(() => undefined) : undefined;
+}
+
+/** The host's own entry of a Card as Google holds it, read through the host's own connection or the selected one. */
+async function findHostEntry(cardId: string, deps: HostCopyDeps): Promise<GoogleEventFetch> {
+  const uid = hostEntryUid(cardId);
+  const own = await ownConnection(deps);
+  const found = own ? await findGoogleEventByUid(HOST_COPY_CALENDAR, uid, own) : undefined;
+  // A read the host's own connection cannot make is made through the selected one.
+  return found && found.state !== 'deferred' ? found : findGoogleEventByUid(HOST_COPY_CALENDAR, uid, deps.calendar);
 }
 
 export type HostCopyOutcome =
@@ -174,11 +182,27 @@ async function locate(card: Pick<Card, 'eventTime' | 'calendarInvites'>, deps: H
   return { state: 'ok', eventId, live: read.event };
 }
 
-/** Bring the host's own entry of a Card to what it should say; it is created when Google holds none. */
+/**
+ * Bring the host's own entry of a Card to what it should say; it is created
+ * when Google holds none. It is written through the host's own connection,
+ * where its reminders are the host's; a connection Google refuses for this
+ * write (a scope it lacks, an account that changed) steps aside for the
+ * selected one, where the entry is written as before and simply reminds.
+ */
 async function syncHostEntry(
   cardId: string, body: HostEntryBody, links: HostQnaLinks | undefined, deps: HostCopyDeps,
 ): Promise<HostCopyOutcome> {
-  const { calendar, account } = await entryConnection(deps);
+  const own = await ownConnection(deps);
+  const through = own ? await writeHostEntry(cardId, body, links, own, HOST_COPY_CALENDAR) : undefined;
+  if (!own) return writeHostEntry(cardId, body, links, deps.calendar, HOLD_ORGANIZER);
+  if (through?.state !== 'deferred') return through!;
+  console.log("host entry not written through the host's own connection; writing it through the selected one", { cardId, reason: through.reason });
+  return writeHostEntry(cardId, body, links, deps.calendar, HOLD_ORGANIZER);
+}
+
+async function writeHostEntry(
+  cardId: string, body: HostEntryBody, links: HostQnaLinks | undefined, calendar: HoldGoogleDeps, account: string,
+): Promise<HostCopyOutcome> {
   const uid = hostEntryUid(cardId);
   const found = await findGoogleEventByUid(HOST_COPY_CALENDAR, uid, calendar);
   if (found.state === 'deferred') return { state: 'deferred', reason: found.reason };
@@ -208,14 +232,13 @@ async function syncHostEntry(
   return { state: 'synced', eventId: written.event.id, changed: true, description: body.description, links, where: 'entry' };
 }
 
-
 /** What a sync of this Card's copy would do; nothing is written. */
 export async function previewCardHostCopy(card: Card, deps: HostCopyDeps, now = new Date()): Promise<HostCopyPreview> {
   const located = await locate(card, deps.calendar);
   if (located.state !== 'ok') return located;
   const plan = hostCopyPlan(card, located.live, await resolveHostQnaLinks(card, deps), now);
   if ('skip' in plan) return { state: 'skipped', reason: plan.skip };
-  const entry = await findGoogleEventByUid(HOST_COPY_CALENDAR, hostEntryUid(card.id), (await entryConnection(deps)).calendar);
+  const entry = await findHostEntry(card.id, deps);
   if (plan.target === 'remove') {
     return entry.state === 'ok' ? { state: 'removal', eventId: entry.event.id }
       : entry.state === 'gone' ? { state: 'skipped', reason: 'the Card carries no host links' } : { state: 'deferred', reason: entry.reason };
