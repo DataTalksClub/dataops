@@ -38,7 +38,7 @@ test('existing private host copy alone exposes End Stream and can be retried wit
   const originalCount = provider.calls.length;
 
   const invite = buildGuestInvite({ eventKey: existing.eventKey, title, zoomUrl, documentUrl, guests: [guest],
-    hostStreamControlUrl: control, ...slot }, deps.calendarIds);
+    hostLinks: { zoomUrl, streamUrl: control }, ...slot }, deps.calendarIds);
   const first = await writeGuestInvite(invite, added.eventIds, deps);
   const retry = await writeGuestInvite(invite, first.eventIds, deps);
   assert.equal(first.state, 'synced');

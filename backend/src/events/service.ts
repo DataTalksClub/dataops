@@ -1,4 +1,4 @@
-import { hostStreamControlUrl } from '../calendar/hostStreamControl';
+import { hostCopyLinks } from '../calendar/hostStreamControl';
 import { cardEventInterval } from '../calendar/cardEventTime';
 import { manualCalendarPolicy } from './manualCalendarPolicy';
 import { claimGuestSlotAllocator, releaseAllocator, allocationDates } from './guestIntakeAllocator';
@@ -492,12 +492,12 @@ export async function reconcileEventOperation(
     });
   } else {
     // Guest invites are written, then read back from Google and validated.
+    const host = hostCopyLinks(cardSnapshot, op.desired.location);
     const invite: GuestInvite = {
       eventKey: identity.googleEventKey, summary: op.desired.summary, description: op.desired.description,
       location: op.desired.location, attendees: op.desired.attendees,
-      hostStreamControlUrl: current.status === 'approved'
-        ? hostStreamControlUrl(cardSnapshot, op.desired.location)
-        : undefined,
+      // The Q&A links are the Card's whenever it has them; End Stream waits for an approved event.
+      hostLinks: { ...host, streamUrl: current.status === 'approved' ? host.streamUrl : undefined },
       calendars: targetCalendars,
       startIso: op.desired.startIso, endIso: op.desired.endIso, timeZone: op.desired.timeZone,
     };

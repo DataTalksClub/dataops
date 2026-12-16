@@ -1,4 +1,4 @@
-import { privateHostDescription } from './hostStreamControl';
+import { privateHostDescription, type HostCopyLinks } from './hostStreamControl';
 import { OPERATIONS_SENDER } from '../identity/operatingIdentities';
 import { recordTemplateTypes } from '../cards/cardTitlePattern';
 import { resolveHoldGoogleCalendars } from './dapierBroker';
@@ -32,7 +32,8 @@ export interface GuestInviteInput {
   /** This event's own Zoom meeting link. */
   zoomUrl: string;
   documentUrl?: string;
-  hostStreamControlUrl?: string;
+  /** Host-only links for Alexey's personal copy: End Stream and the Q&A room with its presentation mode. */
+  hostLinks?: HostCopyLinks;
   /** Guest email addresses. The required Alexey addresses are always added. */
   guests: string[];
   /** Slot start/end (the invite window start is derived from it). */
@@ -51,7 +52,7 @@ export interface GuestInvite {
   eventKey: string;
   summary: string;
   description: string;
-  hostStreamControlUrl?: string;
+  hostLinks?: HostCopyLinks;
   location: string;
   attendees: string[];
   /** Personal calendars that must hold a copy of the invite. */
@@ -73,7 +74,7 @@ export function buildGuestInvite(input: GuestInviteInput, calendarIds?: string[]
     summary: input.proposed ? `${HOLD_PROPOSAL_PREFIX}${title}` : title,
     description: confirmedHoldDescription(input.zoomUrl, input.documentUrl, title, input.eventType),
     location: input.zoomUrl,
-    ...(input.hostStreamControlUrl ? { hostStreamControlUrl: input.hostStreamControlUrl } : {}),
+    ...(input.hostLinks ? { hostLinks: input.hostLinks } : {}),
     attendees: input.withGuests === false
       ? []
       // A public event has no outside guests: Alexey's two addresses are still the invitees.
@@ -93,7 +94,7 @@ export function diffLiveInvite(expected: GuestInvite, live: LiveGoogleEvent, whe
   const problems: string[] = [];
   if (norm(live.summary) !== norm(expected.summary)) problems.push(`${where}: title is "${live.summary || ''}", expected "${expected.summary}"`);
   const privateDescription = !checkGuests
-    ? privateHostDescription(expected.description, expected.location, expected.hostStreamControlUrl, where, live.attendees || [])
+    ? privateHostDescription(expected.description, where, live.attendees || [], expected.hostLinks)
     : undefined;
   if (privateDescription && live.visibility !== 'private') problems.push(`${where}: host controls must stay private`);
   if (norm(live.description) !== norm(privateDescription ?? expected.description)) problems.push(`${where}: description differs from the template (expected the Zoom link description)`);

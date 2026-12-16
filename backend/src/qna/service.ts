@@ -35,10 +35,10 @@ export const COURSE_QNA_HOST_VIEW_LINK_NAME = 'Course Q&A host view';
 const NATIVE_ORIGIN = 'https://datatalks.club';
 const NATIVE_EVENT_QNA_PATH = /^\/events\/([1-9]\d*)\/([a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+)*)\/qna\/?$/;
 const NATIVE_SERIES_QNA_PATH = /^\/events\/series\/qna\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
-const LEGACY_EXTERNAL_QNA_URL = /^https:\/\/qna\.dtcdev\.click\/r\/([^/?#\s]+)\/?$/i;
-const LEGACY_EXTERNAL_PRESENT_URL = /^https:\/\/qna\.dtcdev\.click\/(?:admin\/)?rooms\/([^/?#\s]+)\/present\/?$/i;
-const AUDIENCE_QNA_SLOT_NAME = /^(?:audience\s+|course\s+|event\s+|series\s+)?q\s*&\s*a(?:\s+(?:room|link|url))?$/i;
-const HOST_VIEW_SLOT_NAME = /\b(?:course\s+)?q\s*&\s*a\s+host\s+view\b/i;
+export const LEGACY_EXTERNAL_QNA_URL = /^https:\/\/qna\.dtcdev\.click\/r\/([^/?#\s]+)\/?$/i;
+export const LEGACY_EXTERNAL_PRESENT_URL = /^https:\/\/qna\.dtcdev\.click\/(?:admin\/)?rooms\/([^/?#\s]+)\/present\/?$/i;
+export const AUDIENCE_QNA_SLOT_NAME = /^(?:audience\s+|course\s+|event\s+|series\s+)?q\s*&\s*a(?:\s+(?:room|link|url))?$/i;
+export const HOST_VIEW_SLOT_NAME = /\b(?:course\s+)?q\s*&\s*a\s+host\s+view\b/i;
 
 export type ParsedNativeQnaUrl =
   | {
@@ -142,6 +142,10 @@ export function isNativeQnaUrl(raw: unknown): boolean {
 
 export function isLegacyExternalQnaUrl(raw: unknown): boolean {
   return typeof raw === 'string' && LEGACY_EXTERNAL_QNA_URL.test(raw.trim());
+}
+
+export function isLegacyExternalPresentUrl(raw: unknown): boolean {
+  return typeof raw === 'string' && LEGACY_EXTERNAL_PRESENT_URL.test(raw.trim());
 }
 
 function allCardLinks(card: Pick<Card, 'cardLinks' | 'references'>): CardLink[] {

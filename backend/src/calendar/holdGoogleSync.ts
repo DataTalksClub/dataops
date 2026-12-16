@@ -1,4 +1,4 @@
-import { HOST_STREAM_CONTROL_PATH, privateHostDescription } from './hostStreamControl';
+import { HOST_LINE, HOST_STREAM_CONTROL_PATH, privateHostDescription, type HostCopyLinks } from './hostStreamControl';
 import { assertOwnerAvailable, OwnerAvailabilityError, type OwnerAvailabilityClock } from './assertOwnerAvailable';
 /**
  * Google mirroring for calendar holds, per SOP
@@ -40,7 +40,8 @@ export interface HoldGoogleEvent {
   endIso: string;
   timeZone: string;
   description: string;
-  hostStreamControlUrl?: string;
+  /** Host-only links for Alexey's personal copy. */
+  hostLinks?: HostCopyLinks;
   /** Zoom meeting room (confirmed invites). Never Google Meet. */
   location?: string;
   /** Emails invited when the hold confirms; proposals stay attendee-free. */
@@ -417,7 +418,7 @@ async function syncEvents(
         (!liveCurrent.end?.timeZone || liveCurrent.end.timeZone === event.timeZone);
       const patchBody: Record<string, unknown> = isOrganizer ? { ...body } : { ...copyBody };
       if (!isOrganizer) {
-        const description = privateHostDescription(event.description, event.location, event.hostStreamControlUrl, calendar, liveCurrent.attendees || []);
+        const description = privateHostDescription(event.description, calendar, liveCurrent.attendees || [], event.hostLinks);
         if (description) {
           patchBody.description = description;
           patchBody.visibility = 'private';
@@ -461,6 +462,8 @@ export interface PublicCalendarEvent {
   eventKey: string;
   summary: string;
   subtitle?: string;
+  /** Host-only links for Alexey's personal copy of a public event. */
+  hostLinks?: HostCopyLinks;
   startIso: string;
   endIso: string;
   timeZone: string;
@@ -470,7 +473,7 @@ export interface PublicCalendarEvent {
 
 const YOUTUBE_STREAM_URL = 'https://www.youtube.com/datatalksclub';
 const PRIVATE_DETAIL_PATTERN = new RegExp(
-  `zoom\\.us|ops\\.dtcdev\\.click|conferenceData|passcode|${HOST_STREAM_CONTROL_PATH.source}`, 'i',
+  `zoom\\.us|ops\\.dtcdev\\.click|conferenceData|passcode|${HOST_STREAM_CONTROL_PATH.source}|${HOST_LINE.source}`, 'i',
 );
 
 /** The registration link, re-checked at the Google boundary before it is sent. */
@@ -635,6 +638,7 @@ export async function syncSilentGoogleCopies(
     summary: event.summary,
     description,
     location: YOUTUBE_STREAM_URL,
+    ...(event.hostLinks ? { hostLinks: event.hostLinks } : {}),
     startIso: event.startIso,
     endIso: event.endIso,
     timeZone: event.timeZone,

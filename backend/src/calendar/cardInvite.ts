@@ -1,4 +1,4 @@
-import { hostStreamControlUrl } from './hostStreamControl';
+import { hostCopyLinks } from './hostStreamControl';
 import { assertOwnerAvailable } from './assertOwnerAvailable';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { Card, CardCalendarInvite, TaskStatus } from '../types';
@@ -420,7 +420,7 @@ export async function syncCardInvite(
       }, deps);
       invite = buildGuestInvite({
         eventKey, eventType: template?.type, title: inviteTitle, guestTitle: podcastTitle, documentUrl, guests, zoomUrl: zoom.url,
-        hostStreamControlUrl: hostStreamControlUrl(card, zoom.url),
+        hostLinks: hostCopyLinks(card, zoom.url),
         startIso: interval.startIso, endIso: interval.endIso, timeZone: interval.timeZone,
       }, deps.calendarIds);
     } catch (error) {
@@ -446,6 +446,8 @@ export async function syncCardInvite(
     endIso: interval.endIso,
     timeZone: interval.timeZone,
     eventLink: eventLink!,
+    // The silent copies carry the Card's Q&A links on the host calendar; the public entry never does.
+    hostLinks: hostCopyLinks(card, undefined),
   };
   // A silent Card's description is its public subtitle. A guest invite
   // Card's description holds internal scheduling notes and never goes
