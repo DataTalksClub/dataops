@@ -9,7 +9,8 @@ const { trackTestServerProcessGroup } = require('./helpers/test-server-process-g
 const globalTeardown = require('./global-teardown');
 
 const { TEST_SERVER_PORT } = require('./test-server-port');
-const READY_TIMEOUT_MS = 30000;
+// Concurrent CI shards share runner resources during cold TypeScript startup.
+const READY_TIMEOUT_MS = process.env.CI ? 120_000 : 30_000;
 const POLL_INTERVAL_MS = 300;
 const READY_PATH = '/api/health';
 
