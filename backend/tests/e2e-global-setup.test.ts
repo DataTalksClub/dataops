@@ -275,6 +275,10 @@ describe('Playwright E2E bootstrap', () => {
           return true;
         }
       );
+      // A loaded machine can reject at the deadline before it hands the hanging probe to the server.
+      for (let waited = 0; probes < 2 && waited < 2000; waited += 10) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       assert.ok(probes >= 2);
     } finally {
       hangingResponse?.destroy();
