@@ -421,6 +421,10 @@ export async function pdfText(bytes: Buffer): Promise<string> {
   } finally { await task.destroy(); }
 }
 
+// The budget keeps OCR inside the 60-second, 1-GiB Lambda. A slow machine, such as a
+// self-hosted CI runner, raises it through PDF_OCR_TIMEOUT_MS.
+const ocrTimeoutMs = (): number => Number(process.env.PDF_OCR_TIMEOUT_MS) || 35_000;
+
 async function ocrPages(doc: import('pdfjs-dist').PDFDocumentProxy, pages: number[]): Promise<string> {
   // Bound memory and latency within the 60-second, 1-GiB Lambda. Never download
   // executables or language data at runtime, or write into Lambda's read-only tree.
@@ -457,7 +461,7 @@ async function ocrPages(doc: import('pdfjs-dist').PDFDocumentProxy, pages: numbe
   };
   try {
     return await Promise.race([operation(), new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { expired = true; reject(new Error('pdf-ocr-timeout')); }, 35000);
+      timer = setTimeout(() => { expired = true; reject(new Error('pdf-ocr-timeout')); }, ocrTimeoutMs());
     })]);
   } finally { if (timer) clearTimeout(timer); if (worker) await worker.terminate(); }
 }

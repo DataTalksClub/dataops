@@ -8,6 +8,9 @@ import { missingEvidence, validateFields } from '../src/invoices/model';
 import { sheetValues, validateHeaders } from '../src/invoices/providers';
 import { restoredRecord } from '../src/export/portableValidate';
 import type { Invoice } from '../src/invoices/model';
+// Real OCR takes seconds where the Lambda runs and over a minute on a slow self-hosted runner.
+// This file checks what the OCR reads, so it gives the worker room.
+process.env.PDF_OCR_TIMEOUT_MS = '180000';
 export const headers=['Date sent','Date paid','Provider','What','Price, $','Price, EUR','Statement','Count','Comment','Entry Type','Type','Period','Category'];
 const emptyReaderFacts:LlmExtraction={docType:'invoice',direction:'expense',counterparty:null,invoiceNumber:null,date:null,currency:null,net:null,vat:null,gross:null,vatRate:null,reverseCharge:false,paymentChannel:null,description:null,confidence:'low',uncertainFields:[]};
 const emptyReader=async()=>({fields:{...emptyReaderFacts,uncertainFields:[]},model:'synthetic-reader',latencyMs:1,usage:{inputTokens:0,outputTokens:0}});
