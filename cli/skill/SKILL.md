@@ -12,6 +12,26 @@ to, with the same permission checks and the same history attribution.
 Run `dataops agent-guide` to print this guide, `dataops --help` for every command
 family, and `dataops <family> --help` for flags and examples.
 
+## Personal data export and erasure
+
+Open the restricted Task with `dataops tasks show TASK_ID`. Read its SOP or
+look up `dataops kb show sop.internal-admin.privacy.process-personal-data-erasure`.
+Verify the requester and the exact approved scope before applying any changes.
+
+Run `dataops erasure --help` for the case commands. Use `discover` and
+`export` to identify records and prepare the recipient's copy before `erase`.
+Review the case with `status` and `receipt`. If a source is blocked or
+uncovered, record it as unresolved on the Task. The [privacy CLI reference](../../docs/privacy-cli.md)
+lists source coverage. Rehearse without real data with
+`dataops erasure synthetic-check --synthetic --retention-seconds 60`.
+
+Apply consent and suppression decisions per case. Escalate a suppression-only
+record that the scoped Relay erasure command skips through the Relay operator
+path. Record the exact contact and verify the resulting state. When the owner
+handles the reply, record the handoff and leave sending to them. Otherwise
+obtain approval for the exact wording and verify the original thread and
+recipient before authorizing a send.
+
 ## Setup
 
 Interactive machines sign in with the device flow, and a person approves the code
