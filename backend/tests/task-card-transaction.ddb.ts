@@ -234,7 +234,7 @@ function createTwoPartyBarrier(timeoutMs: number): () => Promise<void> {
   };
 }
 
-test('production Task/Card lifecycle is atomic on official DynamoDB Local', { timeout: 30_000 }, async (t) => {
+test('production Task/Card lifecycle is atomic on official DynamoDB Local', { timeout: 120_000 }, async (t) => {
   assert.equal(process.env.NODE_ENV, 'production');
   assert.ok(ENDPOINT?.startsWith('http://127.0.0.1:'), 'runner must provide an ephemeral loopback endpoint');
 

@@ -126,7 +126,8 @@ async function row(client: DynamoDBDocumentClient, tableName: string, pk: string
   }))).Item as Dict | undefined;
 }
 
-test('admin Card deletion is one transaction on official DynamoDB Local', { timeout: 30_000 }, async (t) => {
+// Nine tables come up one after another on a runner that other suites share: on a loaded one that alone took 30 s.
+test('admin Card deletion is one transaction on official DynamoDB Local', { timeout: 120_000 }, async (t) => {
   assert.equal(process.env.NODE_ENV, 'production');
   assert.ok(ENDPOINT?.startsWith('http://127.0.0.1:'), 'runner must provide an ephemeral loopback endpoint');
 
