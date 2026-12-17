@@ -47,10 +47,20 @@ if (process.env.DATAOPS_CAPABILITY_COVERAGE === '1') {
   reporters.push(['./e2e/capability-evidence-reporter.js']);
 }
 
+// The self-hosted CI host takes 75-500 us to wake a thread on another physical
+// core where bare metal needs 5 us, and Chromium and Playwright hand off
+// between processes on every call. A spec there runs two and a half to five
+// times longer than on the same host on 2026-12-16 (docs-outage 22 s to 107 s,
+// canonical-capability-behavior 143 s to 373 s). CI keeps its hang guard with
+// room for that; a local run still fails fast.
+const timeout = process.env.CI ? 90_000 : 30_000;
+const expectTimeout = process.env.CI ? 15_000 : 5_000;
+
 module.exports = defineConfig({
   testDir: './e2e',
   outputDir: './test-results',
-  timeout: 30000,
+  timeout,
+  expect: { timeout: expectTimeout },
   retries: process.env.CI ? 2 : 0,
   reporter: reporters,
   workers: 1,

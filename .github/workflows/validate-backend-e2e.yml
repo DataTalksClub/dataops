@@ -40,13 +40,19 @@ jobs:
   # the full suite against its own test server and records a blob report.
   # browser-e2e-report merges every shard blob of this run and proves
   # frontend capability coverage over the complete merged suite.
+  # The shards run one at a time. The self-hosted host has 8 physical cores
+  # and woke a thread across cores in 75-500 us on 2026-12-17. Alone, a shard
+  # needs two and a half to five times longer than on 2026-12-16; three at
+  # once covered a third of their tests in 27 minutes, with 17 failures.
+  # Each shard gets 75 minutes.
   browser-e2e:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Validate backend browser flows (shard ${{ matrix.shard }})
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'contabo' && '["self-hosted","contabo"]' || '["ubuntu-24.04"]') }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         shard: [1, 2, 3]
     env:
