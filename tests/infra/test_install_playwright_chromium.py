@@ -36,7 +36,12 @@ PLAYWRIGHT = f"""#!/bin/bash
 echo "playwright $*" >> "$STUB_LOG"
 case "$*" in
   "install-deps --dry-run chromium")
-    echo 'sudo -- sh -c "apt-get update&& apt-get install -y --no-install-recommends {PACKAGES}"' ;;
+    case "${{STUB_DRY_RUN:-command}}" in
+      command) echo 'sudo -- sh -c "apt-get update&& apt-get install -y --no-install-recommends {PACKAGES}"' ;;
+      missing) printf 'Missing system dependencies (3):\\n  libnss3\\n  xvfb\\n  fonts-liberation\\n'; exit 1 ;;
+      all) echo 'All system dependencies are installed.' ;;
+      silent) exit 1 ;;
+    esac ;;
   "install chromium") ;;
   *) exit 9 ;;
 esac
@@ -160,6 +165,31 @@ def test_cache_hit_installs_os_packages_only(run) -> None:
     done = run("--browser", "no")
     assert done.result.returncode == 0, done.result.stderr
     assert any(" install -y " in call for call in done.calls)
+    assert "playwright install chromium" not in done.calls
+
+
+def test_installs_the_packages_a_playwright_61_dry_run_reports_missing(run) -> None:
+    # Playwright 1.61.1 names what a simulation would still install and exits 1.
+    done = run(STUB_DRY_RUN="missing")
+    assert done.result.returncode == 0, done.result.stdout + done.result.stderr
+    install = next(call for call in done.calls if " install -y " in call)
+    assert install.endswith("install -y --no-install-recommends libnss3 xvfb fonts-liberation")
+    assert done.calls[-1] == "playwright install chromium"
+
+
+def test_skips_the_install_when_every_os_package_is_present(run) -> None:
+    done = run(STUB_DRY_RUN="all")
+    assert done.result.returncode == 0, done.result.stdout + done.result.stderr
+    assert not any(call.startswith("apt-get") for call in done.calls)
+    assert "::notice::Chromium OS packages are already installed" in done.result.stdout
+    assert done.calls[-1] == "playwright install chromium"
+
+
+def test_fails_loudly_when_the_dry_run_names_no_packages(run) -> None:
+    done = run(STUB_DRY_RUN="silent")
+    assert done.result.returncode == 1
+    assert "::error::playwright install-deps --dry-run named no apt packages (exit 1)" in done.result.stdout
+    assert not any(call.startswith("apt-get") for call in done.calls)
     assert "playwright install chromium" not in done.calls
 
 

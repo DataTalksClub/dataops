@@ -103,11 +103,24 @@ runner_mirrors() {
 }
 
 install_os_packages() {
-  local plan packages arch suffix fallbacks
-  plan="$("${playwright[@]}" install-deps --dry-run chromium)"
+  local plan plan_status=0 packages arch suffix fallbacks
+  # Playwright 1.61 answers a dry run with the packages an apt simulation would
+  # still install ("Missing system dependencies (N):", exit 1), or with "All
+  # system dependencies are installed." (exit 0). Older versions printed the
+  # apt-get command line and exited 0.
+  plan="$("${playwright[@]}" install-deps --dry-run chromium)" || plan_status=$?
   packages="$(printf '%s\n' "$plan" | sed -n 's/.*--no-install-recommends \([^"]*\).*/\1/p' | tail -n 1)"
   if [[ -z "${packages// /}" ]]; then
-    echo "::error::playwright install-deps --dry-run named no apt packages:"
+    packages="$(printf '%s\n' "$plan" \
+      | sed -n '/^Missing system dependencies ([0-9]*):$/,/^$/p' \
+      | sed -n 's/^  \([A-Za-z0-9][A-Za-z0-9.+:*-]*\)$/\1/p' | tr '\n' ' ')"
+  fi
+  if [[ -z "${packages// /}" ]]; then
+    if [[ "$plan" == *"All system dependencies are installed."* ]]; then
+      echo "::notice::Chromium OS packages are already installed on this runner"
+      return 0
+    fi
+    echo "::error::playwright install-deps --dry-run named no apt packages (exit ${plan_status}):"
     printf '%s\n' "$plan"
     return 1
   fi
