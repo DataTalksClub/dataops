@@ -364,10 +364,12 @@ test("student form precedes QR and signing controls", async () => {
   const page = harness({student});
   await page.start();
   assert.match(page.root.innerHTML, /Generate filled PDF/);
-  assert.doesNotMatch(page.root.innerHTML, /Show QR code/);
+  assert.match(page.root.innerHTML, /<select required name="option"/);
+  assert.doesNotMatch(page.root.innerHTML, /Show QR code|Go to signature|>Download PDF</);
   const ready = harness({student: {...student, hash: "test-hash"}});
   await ready.start();
   assert.match(ready.root.innerHTML, /Open filled PDF/);
+  assert.match(ready.root.innerHTML, /href="#contract-sign-sign-title">Go to signature/);
   assert.match(ready.root.innerHTML, /Show QR code/);
 });
 

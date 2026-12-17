@@ -443,6 +443,7 @@ describe('esign request', () => {
       page.drawText(text, { x: 50, y, font: heading ? bold : regular, size: heading ? 12 : 10 });
       y -= 18;
     }
+    line('Course: Sample Course ((https://maven.com/example/course))');
     line('Student Details', true);
     line('Field: Value');
     for (const label of ['Name', 'Address', 'Email', 'Project', 'Option', 'Tuition', 'Deadline', 'Company']) {
@@ -457,6 +458,9 @@ describe('esign request', () => {
       line('advisory sessions.');
     }
     line('3.3. Selected Option', true);
+    line('Student', true);
+    line('Field: Value');
+    line('Signature: ______________________________');
     const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
       filename: 'student.pdf', pdfBase64: Buffer.from(await pdf.save()).toString('base64'),
       signers: [{ email: TEST_SIGNER }], send: true,
@@ -464,6 +468,13 @@ describe('esign request', () => {
     const token = new URL(created.link).searchParams.get('token');
     const base = '/api/sponsor-crm/contracts/' + created.id;
     const sign = { token, typedName: 'Test Student', consent: true };
+    const signingPath = base + '/signing?token=' + token;
+    const before = data(await invoke('GET', signingPath));
+    const rendered = JSON.stringify(before.agreementBlocks);
+    assert.doesNotMatch(rendered, /Complete above|Field: Value|\(\(https:\/\/maven/);
+    assert.doesNotMatch(rendered, /"text":"Student Details"/);
+    assert.match(rendered, /https:\/\/maven.com\/example\/course/);
+    assert.deepEqual(before.student.choices.map((choice: any) => choice.option), ['Option 1', 'Option 2', 'Option 3']);
     const details = { name: sign.typedName, address: 'Example Street', email: TEST_SIGNER, project: 'Test project',
       option: 'Option 2', tuition: '0', deadline: '2027-01-15', company: 'None' };
     assert.equal((await invoke('POST', base + '/sign', sign)).statusCode, 409);
@@ -472,6 +483,8 @@ describe('esign request', () => {
     assert.equal(result.statusCode, 200, result.body);
     const doc = (await getContract(client, created.id))!.document;
     assert.equal(doc.review.details.tuition, 'US$200');
+    const reviewed = data(await invoke('GET', signingPath));
+    assert.deepEqual(reviewed.agreementBlocks.find((block: any) => block.type === 'dl').rows[0], ['Full legal name', sign.typedName]);
     assert.notEqual(doc.sha256, doc.review.sha256);
     assert.equal((await invoke('POST', base + '/sign', { ...sign, reviewHash: doc.sha256 })).statusCode, 409);
     assert.equal((await invoke('POST', base + '/sign', { ...sign, reviewHash: data(result).sha256 })).statusCode, 200);

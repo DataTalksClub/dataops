@@ -156,7 +156,7 @@ function signingEmail(contract: Record<string, any>, signer: ContractSigner, url
   const newline = String.fromCharCode(10);
   const footer = [
     '',
-    'You can sign on your computer. To draw your signature on your phone instead, scan the QR code or request a phone link on the signing page. Finish signing on the original page.',
+    'Open the link to review the agreement and complete any required details. To draw an optional signature on your phone, scan the QR code on the signing page. Confirm and sign on the original page.',
     'The link is valid until ' + expiresAt + ' (UTC) and is meant for ' + signer.email + ' only.',
     'Signing happens electronically under EU regulation 910/2014 (eIDAS) as a Simple Electronic Signature.',
   ];
