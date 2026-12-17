@@ -52,7 +52,10 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Check DataOps v1 app
     runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'contabo' && '["self-hosted","contabo"]' || '["ubuntu-24.04"]') }}
-    timeout-minutes: 60
+    # This job took 54 minutes alone on the self-hosted host on 2026-12-17
+    # with the sponsor finance suite at nine; beside another job that suite
+    # did not end within ten. GitHub-hosted runners finish the job in nine minutes.
+    timeout-minutes: ${{ vars.CI_RUNNER_MODE == 'contabo' && 90 || 60 }}
 
     steps:
       - name: Check out repository

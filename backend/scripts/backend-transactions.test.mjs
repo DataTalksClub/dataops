@@ -66,7 +66,7 @@ test('root aggregate invokes the four retained transaction suites once', () => {
   assert.match(aggregateSource, /^set -euo pipefail$/m);
   assert.match(
     aggregateSource,
-    /timeout --kill-after=30s 10m npm --prefix backend run "\$suite" &\n  suite_pid="\$\!"\n  wait "\$suite_pid"\n  suite_status=\$\?/,
+    /timeout --kill-after=30s "\$budget" npm --prefix backend run "\$suite" &\n  suite_pid="\$\!"\n  wait "\$suite_pid"\n  suite_status=\$\?/,
     'the aggregate must wait for each owned suite and preserve its exit status',
   );
   assert.match(aggregateSource, /^trap 'interrupt_suite INT 130' INT$/m,
@@ -75,6 +75,21 @@ test('root aggregate invokes the four retained transaction suites once', () => {
     'the aggregate must deterministically interrupt the active suite on SIGTERM');
   assert.doesNotMatch(aggregateSource, /timeout[^\n]*\s\|\|/, 'a timed suite must not swallow failure');
   assert.doesNotMatch(aggregateSource, /retry/i, 'failing suites must never be retried');
+});
+
+test('only the sponsor finance suite gets a thirty-minute hang guard', () => {
+  // 104 s on 2026-12-16, 553 s alone on the self-hosted host on 2026-12-17 and
+  // past 600 s beside one more job; the other three suites end within a minute there.
+  assert.match(
+    aggregateSource,
+    /suite_budget\(\) \{\n  case "\$1" in\n    test:sponsor-finance-transaction\) printf '30m' ;;\n    \*\) printf '10m' ;;\n  esac\n\}/,
+    'the budget must name the slow suite and keep ten minutes for the rest',
+  );
+  assert.match(
+    aggregateSource,
+    /budget="\$\(suite_budget "\$suite"\)"\n  started_at="\$\(date \+%s\)"\n  printf '==> START suite=%s timeout=%s\\n' "\$suite" "\$budget"/,
+    'each suite must run under its own budget and print it',
+  );
 });
 
 test('every transaction harness owns a bounded isolated loopback DynamoDB Local', () => {
@@ -143,7 +158,11 @@ test('make ci uses the same blocking aggregate as deployment checks', () => {
   assert.doesNotMatch(JSON.stringify(workflow), /AWS_(?:ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN)/,
     'the deploy workflow must use OIDC rather than static AWS credentials');
   assert.equal(workflow.jobs.deploy.needs, 'checks', 'deploy must wait for the aggregate checks job');
-  assert.equal(workflow.jobs.checks['timeout-minutes'], 60, 'checks must have the 60-minute CI limit');
+  assert.equal(
+    workflow.jobs.checks['timeout-minutes'],
+    "${{ vars.CI_RUNNER_MODE == 'contabo' && 90 || 60 }}",
+    'checks must have 90 minutes on the self-hosted host and 60 elsewhere',
+  );
   assert.doesNotMatch(workflowText, /test:task-card-transaction/,
     'retired Task/Card-only CI shortcut must stay absent');
   assert.doesNotMatch(makefile, /test:task-card-transaction/,

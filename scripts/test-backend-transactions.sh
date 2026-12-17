@@ -11,6 +11,17 @@ transaction_suites=(
   'test:invoice-publication'
 )
 
+# Each suite ends under its own hang guard. sponsor-finance-transaction took
+# 104 s on 2026-12-16 and 553 s alone on the self-hosted host on 2026-12-17,
+# which wakes a thread on another physical core in 75-500 us; beside one more
+# job it passed 600 s. The other three suites end within a minute there.
+suite_budget() {
+  case "$1" in
+    test:sponsor-finance-transaction) printf '30m' ;;
+    *) printf '10m' ;;
+  esac
+}
+
 active_suite=''
 suite_pid=''
 interrupt_suite() {
@@ -29,10 +40,11 @@ trap 'interrupt_suite TERM 143' TERM
 
 for suite in "${transaction_suites[@]}"; do
   active_suite="$suite"
+  budget="$(suite_budget "$suite")"
   started_at="$(date +%s)"
-  printf '==> START suite=%s timeout=10m\n' "$suite"
+  printf '==> START suite=%s timeout=%s\n' "$suite" "$budget"
   set +e
-  timeout --kill-after=30s 10m npm --prefix backend run "$suite" &
+  timeout --kill-after=30s "$budget" npm --prefix backend run "$suite" &
   suite_pid="$!"
   wait "$suite_pid"
   suite_status=$?

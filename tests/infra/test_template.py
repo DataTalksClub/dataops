@@ -838,6 +838,22 @@ def test_browser_e2e_is_visible_but_cannot_block_or_queue_deployment():
     assert "configure-aws-credentials" not in e2e_workflow
 
 
+def test_deploy_checks_take_the_self_hosted_host_s_pace():
+    workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+    checks = workflow.split("\n  checks:\n", 1)[1].split("\n  deploy:\n", 1)[0]
+    budget = (REPO_ROOT / "scripts" / "test-backend-transactions.sh").read_text(
+        encoding="utf-8"
+    )
+    # 54 minutes alone on 2026-12-17 with the sponsor finance suite at nine;
+    # beside another job that suite did not end within ten.
+    assert (
+        "timeout-minutes: ${{ vars.CI_RUNNER_MODE == 'contabo' && 90 || 60 }}"
+        in checks
+    )
+    assert "test:sponsor-finance-transaction) printf '30m' ;;" in budget
+    assert "*) printf '10m' ;;" in budget
+
+
 def test_deploy_workflow_passes_shared_auth_contract_through_github_oidc_only():
     workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
     deploy_job = workflow.split("\n  deploy:\n", 1)[1]
