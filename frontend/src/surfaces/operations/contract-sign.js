@@ -194,15 +194,20 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   const studentForm = () => {
     if (!student.supported) return '<p role="alert">This PDF is missing some student fields or option terms. Please request a corrected copy from ' + mailto + '.</p>';
     if (student.hash && !editing) return '<section class="contract-sign__form"><h2 class="contract-sign__sign-title">Review your completed agreement</h2>'
+      + '<p>Review the filled PDF, then continue to the signature. You can edit your details before signing.</p>'
       + '<div class="contract-sign__doc-actions">'
-      + '<a id="open-filled-pdf" class="dk-button dk-button--primary" target="_blank" rel="noopener noreferrer" href="'
+      + '<a id="open-filled-pdf" class="dk-button dk-button--secondary" target="_blank" rel="noopener noreferrer" href="'
       + escapeHtml(pdfUrl(false))
-      + '">Open filled PDF</a><button type="button" class="dk-button dk-button--secondary" id="edit-details">Edit details</button></div></section>';
+      + '">Open filled PDF</a>'
+      + '<a class="dk-button dk-button--primary" href="#contract-sign-sign-title">Go to signature</a>'
+      + '<button type="button" class="dk-button dk-button--secondary" id="edit-details">Edit details</button></div></section>';
     const d = student.details || {};
     const choices = student.choices;
     return '<form id="student-details" class="dk-card contract-sign__sign contract-sign__form">'
-      + '<h2 class="contract-sign__sign-title">Student Details</h2><p>Use the option and payment deadline in your offer email. You can review the filled PDF before signing.</p>'
-      + field('name', 'Full legal name', d.name || viewer.name, 'text', 'autocomplete="name"')
+      + '<h2 class="contract-sign__sign-title">Student Details</h2>'
+      + '<p>Fill in your details and select the option from your offer email. Tuition updates when you choose an option.</p>'
+      + '<p>Generate and review the filled PDF, then confirm and sign on this page.</p>'
+      + field('name', 'Full legal name', d.name || (viewer.name?.includes('@') ? '' : viewer.name), 'text', 'autocomplete="name"')
       + field('address', 'Full address', d.address, 'text', 'autocomplete="street-address"')
       + field('email', 'Email for this agreement', viewer.email, 'email', 'readonly')
       + field('project', 'Course project (working title and one-line description)', d.project)
@@ -434,7 +439,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     return '<section class="contract-sign__document" aria-labelledby="contract-sign-doc-title">'
       + '<div class="contract-sign__doc-head">'
       + '<h2 id="contract-sign-doc-title" class="contract-sign__doc-title">' + heading + '</h2>'
-      + (contract.status === 'signed' ? ''
+      + (contract.status === 'signed' || student?.supported ? ''
         : '<a id="contract-sign-download" class="dk-button dk-button--secondary dk-button--sm" href="'
           + escapeHtml(pdfUrl(true)) + '" download>Download PDF</a>')
       + '</div>'
@@ -514,7 +519,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     const ready = form.typedName.trim() && form.consent;
     return '<section class="dk-card dk-card--muted contract-sign__sign" aria-labelledby="contract-sign-sign-title">'
       + '<div class="contract-sign__sign-head">'
-      + '<h2 id="contract-sign-sign-title" class="contract-sign__sign-title">Sign this agreement</h2>'
+      + '<h2 id="contract-sign-sign-title" tabindex="-1" class="contract-sign__sign-title">Sign this agreement</h2>'
       + '<p class="contract-sign__sign-sub dk-muted">Type your full legal name and confirm below to sign.</p>'
       + '</div>'
       + '<form id="contract-sign-form" class="contract-sign__form" novalidate>'
@@ -664,6 +669,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       const result = await request(apiBase() + '/signing?token=' + encodeURIComponent(token()));
       contract = result.contract;
       student = result.student || null;
+      if (!form.typedName && student?.details?.name) form.typedName = student.details.name;
       phoneAvailable = result.phoneAvailable;
       phoneAttached = result.phoneAttached;
       agreementBlocks = Array.isArray(result.agreementBlocks) ? result.agreementBlocks : [];

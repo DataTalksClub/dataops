@@ -10,12 +10,14 @@ export interface StudentFields {
 }
 const entries = (d: StudentFields) => [d.name, d.address, d.email, d.project, d.option, d.tuition, d.deadline, d.company];
 const textOf = (b: AgreementBlock) => 'text' in b ? b.text : '';
+const fieldHeader = /^Field\s*:?\s*Value(?:\s|$)/i;
+const wrappedMavenLink = /\({1,2}(https:\/\/maven\.com\/[^()\s]+)\){1,2}/g;
 export function studentTemplate(blocks: AgreementBlock[], offer = '') {
   const heading = blocks.findIndex(b => /^Student Details$/i.test(textOf(b)));
   const section = blocks.findIndex(b => /^3\.2\.\s+The three Options/i.test(textOf(b)));
   const end = blocks.findIndex(b => /^3\.3\.\s/.test(textOf(b)));
   if (heading < 0 || section < 0 || end <= section) return;
-  const start = blocks.findIndex((b, i) => i > heading && /^Field:? Value/i.test(textOf(b)));
+  const start = blocks.findIndex((b, i) => i > heading && fieldHeader.test(textOf(b)));
   const next = blocks.findIndex((b, i) => i > heading && /^1\. Parties/i.test(textOf(b)));
   if (start < 0 || next <= start) return;
   const blank = blocks.slice(start, next).map(textOf).join(' ');
@@ -25,17 +27,26 @@ export function studentTemplate(blocks: AgreementBlock[], offer = '') {
   const locked = offer.match(/\boption\s*([123])\b/i)?.[1];
   const choices = options.filter(row => !locked || row[0] === 'Option ' + locked);
   const supported = (blank.match(/_{3,}/g) || []).length === 8 && options.length === 3 && choices.length > 0;
-  return { start, next, section, end, options, choices, supported };
+  return { heading, next, section, end, options, choices, supported };
 }
 
 export function studentBlocks(blocks: AgreementBlock[], template: NonNullable<ReturnType<typeof studentTemplate>>, details?: StudentFields) {
   const result = [...blocks];
-  const { start, next, section, end, options } = template;
+  const { heading, next, section, end, options } = template;
   result.splice(section + 1, end - section - 1, {
     type: 'table', headers: ['Option', 'Upfront tuition', 'Equity if a Qualifying Company is formed', 'Advisory and vesting if a Qualifying Company is formed'], rows: options,
   });
-  result.splice(start, next - start, { type: 'dl', rows: labels.map((label, i) => [label, details ? entries(details)[i] : 'Complete above']) });
-  return result;
+  const completedDetails: AgreementBlock[] = details
+    ? [blocks[heading], { type: 'dl', rows: labels.map((label, i) => [label, entries(details)[i]]) }]
+    : [];
+  result.splice(heading, next - heading, ...completedDetails);
+  return result.flatMap<AgreementBlock>(block => {
+    if (block.type !== 'p') return [block];
+    const text = block.text.replace(fieldHeader, '').replace(wrappedMavenLink, '$1').trim();
+    // Blank rows in the physical signature schedule are handled by electronic signing.
+    if (!text || /^(?:Full legal name|Selected Option|Date|Signature):\s*_{3,}$/i.test(text)) return [];
+    return [{ ...block, text }];
+  });
 }
 
 export function studentFields(input: unknown, email: string, choices: string[][]): StudentFields | undefined {
@@ -67,6 +78,18 @@ export async function filledStudentPdf(source: Buffer, d: StudentFields, rows: s
     const end = lines.findIndex(l => /^1\. Parties/.test(l.text));
     const blanks = lines.slice(heading + 1, end).filter(l => /_{3,}/.test(l.text));
     if (heading < 0 || end < 0 || blanks.length !== 8) throw new Error('unsupported-layout');
+    for (const line of lines) {
+      const maven = line.text.replace(wrappedMavenLink, '$1');
+      if (!/^Field\s*:?\s*Value$/i.test(line.text) && maven === line.text) continue;
+      const page = pdf.getPage(line.page - 1);
+      const width = line.endX - line.x;
+      page.drawRectangle({
+        x: line.x - 1, y: line.y - 3, width: width + 2, height: line.size + 5, color: rgb(1, 1, 1),
+      });
+      if (maven !== line.text) page.drawText(maven, {
+        x: line.x, y: line.y, font, size: fit(font, maven, width, line.size),
+      });
+    }
     const fields = blanks.map((line, i) => ({ line, value: entries(d)[i] }));
     const student = lines.map(l => l.text).lastIndexOf('Student');
     if (student > end) {
