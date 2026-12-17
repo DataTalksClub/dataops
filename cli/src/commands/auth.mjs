@@ -508,13 +508,14 @@ function runnerTokenRequest(endpoint, audience, env) {
     const url = new URL(endpoint);
     if (url.protocol !== "https:") return null;
     url.searchParams.set("audience", audience);
-    return { url: url.toString(), requestToken };
+    return { url: url.toString(), requestToken, audience };
   } catch {
     return null;
   }
 }
 
-async function requestRunnerToken({ url, requestToken }) {
+/** A successor from the runner, refused unless it is for `audience` and still unexpired. */
+async function requestRunnerToken({ url, requestToken, audience, now }) {
   let response;
   try {
     response = await fetch(url, {
@@ -527,8 +528,10 @@ async function requestRunnerToken({ url, requestToken }) {
   if (!response.ok) throw new Error(`the runner's token endpoint answered HTTP ${response.status}`);
   const body = await response.json();
   const claims = claimsOf(body?.value);
-  if (claims.iss !== GITHUB_OIDC_ISSUER || typeof claims.exp !== "number") {
-    throw new Error("the runner's token endpoint returned no OIDC token");
+  const mintedFor = [claims.aud].flat();
+  if (claims.iss !== GITHUB_OIDC_ISSUER || !Number.isFinite(claims.exp)
+    || !mintedFor.includes(audience) || claims.exp * 1000 <= now()) {
+    throw new Error(`the runner's token endpoint returned no unexpired OIDC token for ${audience}`);
   }
   return { token: body.value, expiresAt: claims.exp * 1000 };
 }
@@ -550,7 +553,7 @@ export function actionsOidcCredential(token, { env = process.env, now = () => Da
   let current = { token, expiresAt: claims.exp * 1000 };
   let refreshing = null;
   const refresh = () => {
-    refreshing ||= requestRunnerToken(request)
+    refreshing ||= requestRunnerToken({ ...request, now })
       .then((minted) => { current = minted; })
       .finally(() => { refreshing = null; });
     return refreshing;
@@ -560,8 +563,8 @@ export function actionsOidcCredential(token, { env = process.env, now = () => Da
     try {
       await refresh();
     } catch (error) {
-      // The portal accepts a token for a minute after it expires: a runner
-      // hiccup inside that window must not fail a call that can still pass.
+      // The token in hand has not expired yet: a runner hiccup inside the
+      // last minute must not fail a call that can still pass on it.
       if (current.expiresAt > now()) return current.token;
       throw new AuthError(`The GitHub Actions OIDC token expired and the runner issued no replacement: ${error.message}`);
     }

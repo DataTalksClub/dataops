@@ -124,7 +124,34 @@ describe("GitHub Actions OIDC credential", () => {
     fakeRunnerAndPortal({ reply: () => ({ status: 200, minted: "not-a-token" }) });
     const credential = actionsOidcCredential(FIRST, { env: runnerEnv(), now });
     clock = START + 300_001;
-    await assert.rejects(credential(), /returned no OIDC token/);
+    await assert.rejects(credential(), /no unexpired OIDC token for dataops-knowledge-publish/);
+  });
+
+  test("refuses a successor minted for another audience", async () => {
+    const other = oidc(claims(START / 1000 + 900, "another-audience"));
+    const calls = fakeRunnerAndPortal({ reply: () => ({ status: 200, minted: other }) });
+    const credential = actionsOidcCredential(FIRST, { env: runnerEnv(), now });
+    clock = START + 240_000;
+    assert.equal(await credential(), FIRST);
+    clock = START + 300_001;
+    await assert.rejects(credential(), /no unexpired OIDC token for dataops-knowledge-publish/);
+    assert.equal(calls.runner.length, 2);
+    assert.deepEqual(calls.portal, []);
+  });
+
+  test("refuses a successor that is already expired", async () => {
+    fakeRunnerAndPortal({ reply: () => ({ status: 200, minted: oidc(claims(START / 1000 + 240)) }) });
+    const credential = actionsOidcCredential(FIRST, { env: runnerEnv(), now });
+    clock = START + 300_001;
+    await assert.rejects(credential(), /no unexpired OIDC token/);
+  });
+
+  test("accepts a successor that lists the audience among several", async () => {
+    const several = oidc(claims(START / 1000 + 900, ["other-audience", "dataops-knowledge-publish"]));
+    fakeRunnerAndPortal({ reply: () => ({ status: 200, minted: several }) });
+    const credential = actionsOidcCredential(FIRST, { env: runnerEnv(), now });
+    clock = START + 240_000;
+    assert.equal(await credential(), several);
   });
 
   test("reports an unreachable runner endpoint by its cause", async () => {
