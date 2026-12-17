@@ -194,12 +194,12 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   const studentForm = () => {
     if (!student.supported) return '<p role="alert">This PDF is missing some student fields or option terms. Please request a corrected copy from ' + mailto + '.</p>';
     if (student.hash && !editing) return '<section class="contract-sign__form"><h2 class="contract-sign__sign-title">Review your completed agreement</h2>'
-      + '<div class="contract-sign__doc-actions"><a class="dk-button dk-button--primary" target="_blank" rel="noopener noreferrer" href="' + escapeHtml(pdfUrl(false))
+      + '<div class="contract-sign__doc-actions"><a id="open-filled-pdf" class="dk-button dk-button--primary" target="_blank" rel="noopener noreferrer" href="' + escapeHtml(pdfUrl(false))
       + '">Open filled PDF</a><button type="button" class="dk-button dk-button--secondary" id="edit-details">Edit details</button></div></section>';
     const d = student.details || {};
     const choices = student.choices;
     return '<form id="student-details" class="dk-card contract-sign__sign contract-sign__form">'
-      + '<h2 class="contract-sign__sign-title">Student details</h2><p>Use the option and payment deadline in your offer email. You can review the filled PDF before signing.</p>'
+      + '<h2 class="contract-sign__sign-title">Student Details</h2><p>Use the option and payment deadline in your offer email. You can review the filled PDF before signing.</p>'
       + field('name', 'Full legal name', d.name || viewer.name, 'text', 'autocomplete="name"')
       + field('address', 'Full address', d.address, 'text', 'autocomplete="street-address"')
       + field('email', 'Email for this agreement', viewer.email, 'email', 'readonly')
@@ -242,7 +242,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         editing = false;
         form = { typedName: values.name, consent: false };
         await load();
-        root.querySelector('#edit-details')?.focus();
+        root.querySelector('#open-filled-pdf')?.focus();
       } catch (error) {
         details.querySelector('[role=alert]').textContent = error.message || 'Please check your details and try again.';
         submit.disabled = false;
@@ -273,15 +273,20 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     const pad = root.querySelector('#signature-pad');
     const upload = root.querySelector('#upload-ink');
     const strokes = [];
-    let pointer = null, count = 0;
+    let pointer = null, count = 0, inkLength = 0;
     const add = e => {
       if (pointer !== e.pointerId || count >= 1600) return;
       const rect = pad.getBoundingClientRect();
-      strokes.at(-1).push([Math.max(0, Math.min(600, Math.round(600 * (e.clientX - rect.left) / rect.width))),
-        Math.max(0, Math.min(200, Math.round(200 * (e.clientY - rect.top) / rect.height)))]);
+      const stroke = strokes.at(-1);
+      const previous = stroke.at(-1);
+      const point = [Math.max(0, Math.min(600, Math.round(600 * (e.clientX - rect.left) / rect.width))),
+        Math.max(0, Math.min(200, Math.round(200 * (e.clientY - rect.top) / rect.height)))];
+      stroke.push(point);
+      if (previous) inkLength += Math.hypot(point[0] - previous[0], point[1] - previous[1]);
       count++;
       draw(pad, strokes);
-      upload.disabled = count < 2;
+      // Match the server's 15-unit minimum drawn length.
+      upload.disabled = inkLength <= 15;
     };
     pad.addEventListener('pointerdown', e => {
       if (pointer !== null || strokes.length >= 64 || count >= 1600) return;
@@ -293,7 +298,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     pad.addEventListener('pointermove', add);
     pad.addEventListener('lostpointercapture', () => { pointer = null; });
     root.querySelector('#clear-ink').addEventListener('click', () => {
-      strokes.length = 0; count = 0; pointer = null;
+      strokes.length = 0; count = 0; inkLength = 0; pointer = null;
       draw(pad, strokes); upload.disabled = true;
     });
     upload.addEventListener('click', async () => {
@@ -674,7 +679,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         + '</header>'
         + '<section class="dk-card dk-card--muted contract-sign__state">'
         + (token() && [403, 404].includes(error.status)
-          ? '<button type="button" class="dk-button dk-button--primary dk-button--lg" id="contract-sign-request-link">Request a new link here</button>'
+          ? '<button type="button" class="dk-button dk-button--primary dk-button--lg" id="contract-sign-request-link">Request new link</button>'
             + '<p id="contract-sign-recovery" role="status">It will be sent to your email address.</p>'
           : '')
         + '<p>Need help? Email ' + mailto + '.</p>'

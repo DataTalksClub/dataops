@@ -270,7 +270,7 @@ describe("signing page light document design & agreement rendering", () => {
     await page.start();
     assert.doesNotMatch(page.root.innerHTML, /invalid_signing_token/);
     assert.match(page.root.innerHTML, /This signing link is no longer active<\/h1>/);
-    assert.match(page.root.innerHTML, /Request a new link here/);
+    assert.match(page.root.innerHTML, /Request new link/);
     const button = page.root.querySelector("#contract-sign-request-link");
     await button.click();
     await nextTicks();
@@ -345,7 +345,14 @@ test("phone fragment bypasses document loading and only posts a drawing", async 
   pad.setPointerCapture = () => {};
   pad.getContext = () => ({clearRect() {}, beginPath() {}, lineTo() {}, stroke() {}});
   await pad.dispatch("pointerdown", {pointerId: 1, clientX: 5, clientY: 5});
+  await pad.dispatch("lostpointercapture");
+  await pad.dispatch("pointerdown", {pointerId: 1, clientX: 50, clientY: 55});
+  await pad.dispatch("lostpointercapture");
+  assert.equal(page.root.querySelector("#upload-ink").disabled, true);
+  await page.root.querySelector("#clear-ink").click();
+  await pad.dispatch("pointerdown", {pointerId: 1, clientX: 5, clientY: 5});
   await pad.dispatch("pointermove", {pointerId: 1, clientX: 50, clientY: 55});
+  assert.equal(page.root.querySelector("#upload-ink").disabled, false);
   await pad.dispatch("lostpointercapture");
   await page.root.querySelector("#upload-ink").click();
   assert.deepEqual(page.calls, ["POST /api/sponsor-crm/contracts/c1/phone-upload"]);
