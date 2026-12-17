@@ -194,7 +194,9 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   const studentForm = () => {
     if (!student.supported) return '<p role="alert">This PDF is missing some student fields or option terms. Please request a corrected copy from ' + mailto + '.</p>';
     if (student.hash && !editing) return '<section class="contract-sign__form"><h2 class="contract-sign__sign-title">Review your completed agreement</h2>'
-      + '<div class="contract-sign__doc-actions"><a id="open-filled-pdf" class="dk-button dk-button--primary" target="_blank" rel="noopener noreferrer" href="' + escapeHtml(pdfUrl(false))
+      + '<div class="contract-sign__doc-actions">'
+      + '<a id="open-filled-pdf" class="dk-button dk-button--primary" target="_blank" rel="noopener noreferrer" href="'
+      + escapeHtml(pdfUrl(false))
       + '">Open filled PDF</a><button type="button" class="dk-button dk-button--secondary" id="edit-details">Edit details</button></div></section>';
     const d = student.details || {};
     const choices = student.choices;
