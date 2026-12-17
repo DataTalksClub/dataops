@@ -51,7 +51,7 @@ export function createDocumentsSurface(context) {
       },
     });
   const contractsApi = (path, options = {}) =>
-    request(workApiUrl(`/api/sponsor-crm/contracts${path}`), {
+    request(workApiUrl(`/api/contracts${path}`), {
       ...options,
       headers: { "content-type": "application/json", ...(options.headers || {}) },
     });
@@ -734,7 +734,7 @@ export function createDocumentsSurface(context) {
         const detailStatus = el(documentRef, "p", "dk-muted", "");
         if (contract.signedPdf) {
           const download = el(documentRef, "a", "dk-button dk-button--secondary dk-button--sm", "Download PDF");
-          download.href = `/api/sponsor-crm/contracts/${encodeURIComponent(id)}/pdf?which=signed`;
+          download.href = `/api/contracts/${encodeURIComponent(id)}/pdf?which=signed`;
           download.target = "_blank";
           download.rel = "noopener";
           const verify = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Verify");

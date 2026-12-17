@@ -50,7 +50,6 @@ export type TuitionEsignEvidence = {
   alreadySignedBy: string[];
   signers: Array<{ role: string; name: string; email: string; signedAt?: string }>;
   auditTrail: Array<{ action: string; at: string; role?: string; detail?: string; ip?: string; userAgent?: string }>;
-  pdfPath: string;
   signedAt: string;
   createdAt: string;
   note: string;

@@ -167,8 +167,8 @@ describe("sponsor contract dialog", () => {
       assert.equal(h.sendButton.hidden, !(status === "draft" || status === "sent" || status === "viewed"), status);
       if (status === "signed") {
         assert.equal(h.links.hidden, false);
-        assert.match(h.links.innerHTML, /\/api\/sponsor-crm\/contracts\/dealcontract-9\/pdf/);
-        assert.match(h.links.innerHTML, /\/api\/sponsor-crm\/contracts\/dealcontract-9\/audit/);
+        assert.match(h.links.innerHTML, /\/api\/contracts\/dealcontract-9\/pdf/);
+        assert.match(h.links.innerHTML, /\/api\/contracts\/dealcontract-9\/audit/);
       } else {
         assert.equal(h.links.hidden, true, status);
       }

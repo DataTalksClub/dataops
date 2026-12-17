@@ -276,7 +276,7 @@ describe("signing page light document design & agreement rendering", () => {
     await nextTicks();
     assert.equal(button.disabled, true);
     assert.match(page.root.querySelector("#contract-sign-recovery").textContent, /If this link is eligible/);
-    assert.equal(page.calls.at(-1), "POST /api/sponsor-crm/contracts/c1/request-link");
+    assert.equal(page.calls.at(-1), "POST /api/contracts/c1/request-link");
   });
 
   test("signing shows prominent signed PDF download and confirmation above the agreement text", async () => {
@@ -289,7 +289,7 @@ describe("signing page light document design & agreement rendering", () => {
 
     assert.deepEqual(
       page.calls.filter((call) => call.startsWith("POST")),
-      ["POST /api/sponsor-crm/contracts/c1/sign"],
+      ["POST /api/contracts/c1/sign"],
     );
     const html = page.root.innerHTML;
     const bannerIndex = html.indexOf("Signed on ");
@@ -332,7 +332,7 @@ test("desktop generates the QR on request and keeps signing optional", async () 
   assert.equal(page.calls.length, 1);
   await page.root.querySelector("#show-qr").click();
   assert.match(page.root.querySelector("#phone-transfer").innerHTML, /data:image\/png;base64,TEST/);
-  assert.equal(page.calls.at(-1), "POST /api/sponsor-crm/contracts/c1/phone-link");
+  assert.equal(page.calls.at(-1), "POST /api/contracts/c1/phone-link");
 });
 
 test("phone fragment bypasses document loading and only posts a drawing", async () => {
@@ -355,7 +355,7 @@ test("phone fragment bypasses document loading and only posts a drawing", async 
   assert.equal(page.root.querySelector("#upload-ink").disabled, false);
   await pad.dispatch("lostpointercapture");
   await page.root.querySelector("#upload-ink").click();
-  assert.deepEqual(page.calls, ["POST /api/sponsor-crm/contracts/c1/phone-upload"]);
+  assert.deepEqual(page.calls, ["POST /api/contracts/c1/phone-upload"]);
   assert.match(page.root.innerHTML, /has not been signed yet/);
 });
 

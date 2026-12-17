@@ -48,7 +48,7 @@ Tests and rehearsals must use a test signer such as dev@... on a dev portal;
 never a real signer address.
 `;
 
-const PATH = "/api/sponsor-crm/contracts";
+const PATH = "/api/contracts";
 
 /** --send is a boolean flag; when it swallows the next word (a positional), put that back. */
 function takeSend(args) {

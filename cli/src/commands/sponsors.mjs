@@ -805,7 +805,7 @@ export async function sow(args, io) {
     ...(days !== undefined ? { expiresDays: Number(days) } : {}),
   };
   if (days !== undefined && (!Number.isInteger(body.expiresDays) || body.expiresDays < 1 || body.expiresDays > 60)) throw new UsageError("--expires-days must be a whole number from 1 to 60.");
-  const result = await apiFor(args).post("/api/sponsor-crm/contracts/sow", body);
+  const result = await apiFor(args).post("/api/contracts/sow", body);
   if (args.json) return result;
   if (result.dryRun) {
     io.print("DRY RUN - nothing created, nobody contacted.");
@@ -834,7 +834,7 @@ export async function contract(args, io) {
   if (action === "create") {
     const dealId = required(args, "dealId", "deal-id");
     const terms = jsonData(args);
-    const result = await api.post("/api/sponsor-crm/contracts", { dealId, terms });
+    const result = await api.post("/api/contracts", { dealId, terms });
     if (!args.json) {
       io.print("Created contract " + result.id + " for deal " + dealId + " (status " + result.status + ").");
       fields(io, [[
@@ -856,7 +856,7 @@ export async function contract(args, io) {
       body.expiresDays = Number(days);
       if (!Number.isInteger(body.expiresDays) || body.expiresDays < 1 || body.expiresDays > 60) throw new UsageError("--expires-days must be a whole number from 1 to 60.");
     }
-    const result = await api.post("/api/sponsor-crm/contracts/" + enc(id) + "/" + action, body);
+    const result = await api.post("/api/contracts/" + enc(id) + "/" + action, body);
     if (!args.json) {
       const delivery = result.emailDelivery || {};
       io.print("Contract " + id + ": " + (result.contract?.status || "sent") + ". Email " + (delivery.state || "unknown") + (delivery.reason ? " (" + delivery.reason + ")" : "") + (delivery.to ? " to " + delivery.to : "") + ".");
@@ -868,7 +868,7 @@ export async function contract(args, io) {
     return result;
   }
   if (action === "status") {
-    const result = await api.get("/api/sponsor-crm/contracts/" + enc(id));
+    const result = await api.get("/api/contracts/" + enc(id));
     if (!args.json) {
       fields(io, [[
         ["id", result.id],
@@ -883,7 +883,7 @@ export async function contract(args, io) {
     return result;
   }
   if (action === "audit") {
-    const result = await api.get("/api/sponsor-crm/contracts/" + enc(id) + "/audit");
+    const result = await api.get("/api/contracts/" + enc(id) + "/audit");
     if (!args.json) {
       table(io, result.items || [], [[
         ["at", (item) => item.createdAt || ""],
@@ -896,7 +896,7 @@ export async function contract(args, io) {
     return result;
   }
   if (action === "verify") {
-    const result = await api.post("/api/sponsor-crm/contracts/" + enc(id) + "/verify");
+    const result = await api.post("/api/contracts/" + enc(id) + "/verify");
     if (!args.json) {
       io.print(result.intact ? "Contract " + id + ": signed PDF intact (sha256 " + result.expected + ")." : "Contract " + id + ": TAMPER DETECTED (stored " + result.expected + ", actual " + result.actual + ").");
     }

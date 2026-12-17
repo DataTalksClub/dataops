@@ -72,7 +72,7 @@ describe('short-lead SoW from the knowledge template', () => {
 
   it('fills the template from the deal with no lead-time minimum and no fixed cancellation wording', async () => {
     const { deal, planned } = await shortLeadDeal(1);
-    const dry = data(await invoke('POST', '/api/sponsor-crm/contracts/sow', { dealId: deal.id, overrides: INVOICE }));
+    const dry = data(await invoke('POST', '/api/contracts/sow', { dealId: deal.id, overrides: INVOICE }));
     assert.equal(dry.dryRun, true);
     assert.deepEqual(dry.missing, []);
     assert.deepEqual(dry.signers, [{ email: SIGNER_A, name: 'Pat Sponsor' }]);
@@ -88,25 +88,25 @@ describe('short-lead SoW from the knowledge template', () => {
 
   it('lists the fields nothing could fill and refuses to create until they are given', async () => {
     const { deal } = await shortLeadDeal(2);
-    const dry = data(await invoke('POST', '/api/sponsor-crm/contracts/sow', { dealId: deal.id }));
+    const dry = data(await invoke('POST', '/api/contracts/sow', { dealId: deal.id }));
     assert.deepEqual(dry.missing.sort(), ['INVOICE_DUE_DATE', 'INVOICE_ISSUE_DATE', 'INVOICE_NUMBER', 'PAYMENT_TERMS', 'SPONSOR_ADDRESS']);
-    const refused = await invoke('POST', '/api/sponsor-crm/contracts/sow', { dealId: deal.id, linkOnly: true, ownerApproved: true });
+    const refused = await invoke('POST', '/api/contracts/sow', { dealId: deal.id, linkOnly: true, ownerApproved: true });
     assert.equal(refused.statusCode, 422);
     assert.equal(data(refused).code, 'sow_fields_missing');
   });
 
   it('needs the owner approval of the exact text before it creates anything', async () => {
     const { deal } = await shortLeadDeal(1);
-    const refused = await invoke('POST', '/api/sponsor-crm/contracts/sow', { dealId: deal.id, overrides: INVOICE, linkOnly: true });
+    const refused = await invoke('POST', '/api/contracts/sow', { dealId: deal.id, overrides: INVOICE, linkOnly: true });
     assert.equal(refused.statusCode, 400);
     assert.equal(data(refused).code, 'owner_approval_required');
-    assert.equal(data(await invoke('GET', `/api/sponsor-crm/contracts?dealId=${deal.id}`)).items.length, 0);
+    assert.equal(data(await invoke('GET', `/api/contracts?dealId=${deal.id}`)).items.length, 0);
   });
 
   it('link-only mints one link per signer without any email; signing in order stores the signed SoW on the deal', async () => {
     const { deal } = await shortLeadDeal(1);
     const before = sentMail.length;
-    const created = await invoke('POST', '/api/sponsor-crm/contracts/sow', {
+    const created = await invoke('POST', '/api/contracts/sow', {
       dealId: deal.id, overrides: INVOICE, linkOnly: true, ownerApproved: true,
       signers: [{ email: SIGNER_A, name: 'Pat Sponsor' }, { email: SIGNER_B, name: 'Sam Finance' }],
     });
@@ -121,20 +121,20 @@ describe('short-lead SoW from the knowledge template', () => {
 
     process.env.SKIP_AUTH = 'false';
     try {
-      const outOfOrder = await invoke('POST', `/api/sponsor-crm/contracts/${request.id}/sign`, { token: tokens[1], typedName: 'Sam Finance', consent: true });
+      const outOfOrder = await invoke('POST', `/api/contracts/${request.id}/sign`, { token: tokens[1], typedName: 'Sam Finance', consent: true });
       assert.equal(outOfOrder.statusCode, 409);
       assert.equal(data(outOfOrder).code, 'signer_out_of_order');
-      const first = await invoke('POST', `/api/sponsor-crm/contracts/${request.id}/sign`, { token: tokens[0], typedName: 'Pat Sponsor', consent: true });
+      const first = await invoke('POST', `/api/contracts/${request.id}/sign`, { token: tokens[0], typedName: 'Pat Sponsor', consent: true });
       assert.equal(first.statusCode, 200, first.body);
       assert.equal(data(first).contract.status, 'viewed');
-      const second = await invoke('POST', `/api/sponsor-crm/contracts/${request.id}/sign`, { token: tokens[1], typedName: 'Sam Finance', consent: true });
+      const second = await invoke('POST', `/api/contracts/${request.id}/sign`, { token: tokens[1], typedName: 'Sam Finance', consent: true });
       assert.equal(second.statusCode, 200, second.body);
       assert.equal(data(second).contract.status, 'signed');
     } finally {
       process.env.SKIP_AUTH = 'true';
     }
     assert.equal(sentMail.length, before, 'link-only also skips the signed-copy emails');
-    const status = data(await invoke('GET', `/api/sponsor-crm/contracts/${request.id}`));
+    const status = data(await invoke('GET', `/api/contracts/${request.id}`));
     assert.ok(status.recordAttachmentId);
     const attachments = await listDealAttachments(client, deal.id);
     assert.equal(attachments.length, 1);
@@ -147,7 +147,7 @@ describe('short-lead SoW from the knowledge template', () => {
   it('send mode emails each signer their own link', async () => {
     const { deal } = await shortLeadDeal(3);
     const before = sentMail.length;
-    const created = await invoke('POST', '/api/sponsor-crm/contracts/sow', {
+    const created = await invoke('POST', '/api/contracts/sow', {
       dealId: deal.id, overrides: INVOICE, send: true, ownerApproved: true,
       signers: [{ email: SIGNER_A }, { email: SIGNER_B }],
     });

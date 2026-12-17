@@ -424,7 +424,7 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
       const pageviews = await handleAcademyPageviewsRoutes(reqPath, method, event);
       if (pageviews) return pageviews;
     }
-    if (reqPath.startsWith('/api/sponsor-crm/contracts')) {
+    if (reqPath === '/api/contracts' || reqPath.startsWith('/api/contracts/')) {
       return await handleSponsorContractRoutes(reqPath, method, event, client, { skipAuth });
     }
     if (reqPath.startsWith('/api/sponsor-crm')) {

@@ -26,7 +26,7 @@ grant in `infra/template.full.yaml`.
 - Filing copies bytes: `POST /file-from-task` (task file stays untouched,
   original links keep working) and `POST /file-from-contract` (files the
   signed PDF once per contract; retries reuse the record, the audit trail
-  stays on `GET /api/sponsor-crm/contracts/:id/audit`).
+  stays on `GET /api/contracts/:id/audit`).
 
 API base: `/api/document-library`. CLI parity: `dataops library ...`
 (list, show, upload, download, verify, archive, restore,
@@ -35,8 +35,8 @@ before writing any download.
 
 ## Signing
 
-The Signing tab reuses the existing sponsor-contracts flow
-(`POST /api/sponsor-crm/contracts/esign`, send/verify/audit/PDF): dry run
+The Signing tab uses the shared contracts API
+(`POST /api/contracts/esign`, send/verify/audit/PDF): dry run
 first, explicit send, expiring single-use links, no parallel signer
 service. Tests and rehearsals must use a test signer; never a real
 address. Completed PDFs can be filed into the library from the tab.

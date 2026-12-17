@@ -4,7 +4,8 @@ import { decodeMimeBody } from './helpers/raw-mime';
 import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
-import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { TABLE_BOOKKEEPING } from '../src/db/tableNames';
 import { handler } from '../src/handler';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
@@ -58,22 +59,22 @@ describe('esign request', () => {
 
   it('is a dry run unless send is true: nothing stored, nothing emailed', async () => {
     const pdf = await samplePdf();
-    const response = await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }] });
+    const response = await invoke('POST', '/api/contracts/esign', { filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }] });
     assert.equal(response.statusCode, 200, response.body);
     const body = data(response);
     assert.equal(body.dryRun, true);
     assert.equal(body.document.sha256, sha256Hex(pdf));
     assert.equal(body.document.pages, 1);
     assert.equal(sentMail.length, 0);
-    const list = data(await invoke('GET', '/api/sponsor-crm/contracts'));
+    const list = data(await invoke('GET', '/api/contracts'));
     assert.equal(list.items.length, 0);
   });
 
   it('rejects non-PDFs, bad signers and unknown records', async () => {
     const pdf = (await samplePdf()).toString('base64');
-    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signers: [{ email: 'nope' }] })).statusCode, 400);
-    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: Buffer.from('hello').toString('base64'), signers: [{ email: TEST_SIGNER }] })).statusCode, 400);
-    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signers: [{ email: TEST_SIGNER }], recordId: 'missing-record' })).statusCode, 422);
+    assert.equal((await invoke('POST', '/api/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signers: [{ email: 'nope' }] })).statusCode, 400);
+    assert.equal((await invoke('POST', '/api/contracts/esign', { filename: 'a.pdf', pdfBase64: Buffer.from('hello').toString('base64'), signers: [{ email: TEST_SIGNER }] })).statusCode, 400);
+    assert.equal((await invoke('POST', '/api/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signers: [{ email: TEST_SIGNER }], recordId: 'missing-record' })).statusCode, 422);
     assert.equal(sentMail.length, 0);
   });
 
@@ -81,7 +82,7 @@ describe('esign request', () => {
     const organization = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Davy Test' }));
     const deal = data(await invoke('POST', '/api/sponsor-crm/deals', { organizationId: organization.id, status: 'open' }));
     const pdf = await samplePdf();
-    const created = await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const created = await invoke('POST', '/api/contracts/esign', {
       filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), title: 'Test Honorarvertrag', signers: [{ email: TEST_SIGNER, name: 'Test Signer' }], recordId: deal.id, send: true,
     });
     assert.equal(created.statusCode, 201, created.body);
@@ -99,7 +100,7 @@ describe('esign request', () => {
     const token = new URL(request.link).searchParams.get('token');
     process.env.SKIP_AUTH = 'false';
     try {
-      const view = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?token=' + token);
+      const view = await invoke('GET', '/api/contracts/' + request.id + '/signing?token=' + token);
       assert.equal(view.statusCode, 200, view.body);
       const viewed = data(view);
       assert.equal(viewed.contract.status, 'viewed');
@@ -109,31 +110,31 @@ describe('esign request', () => {
       assert.deepEqual(viewed.agreementBlocks[1], { type: 'h4', text: '1. Scope of Services' });
       assert.ok(viewed.agreementBlocks.some((block: any) => block.type === 'p' && block.text.includes('Honorarvertrag - pre-signed')));
       assert.ok(viewed.agreementBlocks.some((block: any) => block.type === 'ul' && block.items.length === 2));
-      const original = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?pdf=1&token=' + token);
+      const original = await invoke('GET', '/api/contracts/' + request.id + '/signing?pdf=1&token=' + token);
       assert.equal(original.statusCode, 200);
       assert.equal(sha256Hex(Buffer.from(original.body, 'base64')), sha256Hex(pdf));
-      const signed = await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/sign', { token, typedName: 'Test Signer', consent: true });
+      const signed = await invoke('POST', '/api/contracts/' + request.id + '/sign', { token, typedName: 'Test Signer', consent: true });
       assert.equal(signed.statusCode, 200, signed.body);
       assert.equal(data(signed).contract.status, 'signed');
       // After signing, the page still renders the agreement text cleanly without leaking raw audit-page IP/User-Agent lines.
-      const afterSignView = data(await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?token=' + token));
+      const afterSignView = data(await invoke('GET', '/api/contracts/' + request.id + '/signing?token=' + token));
       assert.deepEqual(afterSignView.agreementBlocks, viewed.agreementBlocks);
     } finally {
       process.env.SKIP_AUTH = 'true';
     }
 
-    const status = data(await invoke('GET', '/api/sponsor-crm/contracts/' + request.id));
+    const status = data(await invoke('GET', '/api/contracts/' + request.id));
     assert.equal(status.status, 'signed');
     assert.ok(status.signedPdf.sha256);
     assert.ok(status.recordAttachmentId, 'signed PDF attached to the deal');
-    const signedResponse = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/pdf');
+    const signedResponse = await invoke('GET', '/api/contracts/' + request.id + '/pdf');
     const signedBytes = Buffer.from(signedResponse.body, 'base64');
     assert.equal(sha256Hex(signedBytes), status.signedPdf.sha256);
     const signedDoc = await PDFDocument.load(signedBytes);
     assert.ok(signedDoc.getPageCount() >= 2, 'original page plus certificate page');
-    const verify = data(await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/verify'));
+    const verify = data(await invoke('POST', '/api/contracts/' + request.id + '/verify'));
     assert.equal(verify.intact, true);
-    const audit = data(await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/audit'));
+    const audit = data(await invoke('GET', '/api/contracts/' + request.id + '/audit'));
     for (const action of ['created', 'sent', 'viewed', 'signed', 'completed']) assert.ok(audit.items.some((event: any) => event.action === action), action);
     const attachments = await listDealAttachments(client, deal.id);
     assert.equal(attachments.length, 1);
@@ -159,19 +160,19 @@ describe('esign request', () => {
     const pdf = await samplePdf();
 
     // Without --title the signer sees the agreement's human title, never the file name.
-    const untitled = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const untitled = data(await invoke('POST', '/api/contracts/esign', {
       filename: 'student-contract-test.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }], recordId: agreement.id,
     }));
     assert.equal(untitled.document.title, 'Product Shipping with AI Cohort 1: Student Agreement');
-    const unlinked = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const unlinked = data(await invoke('POST', '/api/contracts/esign', {
       filename: 'student-contract_test.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }],
     }));
     assert.equal(unlinked.document.title, 'Student contract test');
-    assert.equal((await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    assert.equal((await invoke('POST', '/api/contracts/esign', {
       filename: 'a.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }], keyTerms: { summaryUrl: 'http://example.test/summary' },
     })).statusCode, 400);
 
-    const dryRun = await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const dryRun = await invoke('POST', '/api/contracts/esign', {
       filename: 'tuition-agreement.pdf',
       pdfBase64: pdf.toString('base64'),
       title: 'Student Tuition Agreement',
@@ -185,7 +186,7 @@ describe('esign request', () => {
     assert.equal(dryBody.document.recordKind, 'tuition-agreement');
     assert.equal(sentMail.length, mailCountBefore, 'dry run must not send email');
 
-    const created = await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const created = await invoke('POST', '/api/contracts/esign', {
       filename: 'tuition-agreement.pdf',
       pdfBase64: pdf.toString('base64'),
       title: 'Student Tuition Agreement',
@@ -217,20 +218,20 @@ describe('esign request', () => {
     process.env.AUTH_CALLBACK_URL = 'https://portal.example.test/auth/callback';
     process.env.AUTH_LOGOUT_URL = 'https://portal.example.test/login';
     try {
-      const view = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?token=' + token);
+      const view = await invoke('GET', '/api/contracts/' + request.id + '/signing?token=' + token);
       assert.equal(view.statusCode, 200, view.body);
       assert.equal(data(view).contract.status, 'viewed');
       assert.deepEqual(data(view).contract.document.keyTerms, { option: 'Option B: pay after you get a job', courseDates: '12 January to 6 April 2027', condition: 'Pay 10% of the first year salary increase', summaryUrl: 'https://example.test/summary' });
-      const embedded = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?pdf=1&token=' + token);
+      const embedded = await invoke('GET', '/api/contracts/' + request.id + '/signing?pdf=1&token=' + token);
       assert.match(String(embedded.headers?.['Content-Disposition']), /^inline;/);
-      const download = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?pdf=1&download=1&token=' + token);
+      const download = await invoke('GET', '/api/contracts/' + request.id + '/signing?pdf=1&download=1&token=' + token);
       assert.match(String(download.headers?.['Content-Disposition']), /^attachment;/);
       for (const attempt of [{ token }, { token, typedName: 'Test Signer' }, { token, typedName: '  ', consent: true }]) {
-        const refused = await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/sign', attempt);
+        const refused = await invoke('POST', '/api/contracts/' + request.id + '/sign', attempt);
         assert.equal(refused.statusCode, 400, refused.body);
         assert.equal(data(refused).code, 'signature_consent_required');
       }
-      const signed = await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/sign', { token, typedName: 'Test Signer', consent: true });
+      const signed = await invoke('POST', '/api/contracts/' + request.id + '/sign', { token, typedName: 'Test Signer', consent: true });
       assert.equal(signed.statusCode, 200, signed.body);
       assert.equal(data(signed).contract.status, 'signed');
       assert.equal(data(signed).contract.signers[0].typedName, 'Test Signer');
@@ -244,7 +245,7 @@ describe('esign request', () => {
       assert.ok(attached, 'signed PDF attachment');
       assert.equal(sha256Hex(Buffer.from(attached![1].replace(/\r\n/g, ''), 'base64')), data(signed).contract.signedPdf.sha256);
       // After completion the same link serves the signed copy.
-      const signedCopy = await invoke('GET', '/api/sponsor-crm/contracts/' + request.id + '/signing?pdf=1&token=' + token);
+      const signedCopy = await invoke('GET', '/api/contracts/' + request.id + '/signing?pdf=1&token=' + token);
       assert.equal(signedCopy.statusCode, 200);
       assert.equal(sha256Hex(Buffer.from(signedCopy.body, 'base64')), data(signed).contract.signedPdf.sha256);
     } finally {
@@ -255,16 +256,24 @@ describe('esign request', () => {
       }
     }
 
-    const status = data(await invoke('GET', '/api/sponsor-crm/contracts/' + request.id));
+    const status = data(await invoke('GET', '/api/contracts/' + request.id));
     assert.equal(status.status, 'signed');
     assert.equal(status.recordId, agreement.id);
     assert.equal(status.recordKind, 'tuition-agreement');
     assert.equal(status.recordAttachmentId, 'esign-' + request.id);
     assert.ok(status.signedPdf.sha256);
 
-    const verify = data(await invoke('POST', '/api/sponsor-crm/contracts/' + request.id + '/verify'));
+    const verify = data(await invoke('POST', '/api/contracts/' + request.id + '/verify'));
     assert.equal(verify.intact, true);
 
+    // Existing evidence can have a persisted URL from an older API namespace.
+    await client.send(new UpdateCommand({
+      TableName: TABLE_BOOKKEEPING,
+      Key: { PK: 'TUITION#' + agreement.id, SK: 'ESIGN#' + request.id },
+      UpdateExpression: 'SET pdfPath = :oldPath',
+      ConditionExpression: 'attribute_exists(PK)',
+      ExpressionAttributeValues: { ':oldPath': '/retired-contract-pdf' },
+    }));
     const tuitionAfter = data(await invoke('GET', '/api/tuition/' + agreement.id));
     assert.equal(tuitionAfter.evidence.length, 1);
     const evidence = tuitionAfter.evidence[0];
@@ -274,7 +283,7 @@ describe('esign request', () => {
     assert.equal(evidence.filename, 'tuition-agreement-signed.pdf');
     assert.equal(evidence.sha256, status.signedPdf.sha256);
     assert.equal(evidence.checksum, 'sha256:' + status.signedPdf.sha256);
-    assert.equal(evidence.pdfPath, '/api/sponsor-crm/contracts/' + request.id + '/pdf');
+    assert.equal(evidence.pdfPath, '/api/contracts/' + request.id + '/pdf');
     assert.equal(evidence.signers.length, 1);
     assert.equal(evidence.signers[0].email, TEST_SIGNER);
     assert.ok(evidence.signers[0].signedAt);
@@ -291,11 +300,11 @@ describe('esign request', () => {
     const long = await PDFDocument.create();
     for (let index = 1; index <= 65; index += 1) long.addPage().drawText('Clause ' + index + ' of the long agreement.');
     const pdf = Buffer.from(await long.save());
-    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const created = data(await invoke('POST', '/api/contracts/esign', {
       filename: 'long-agreement.pdf', pdfBase64: pdf.toString('base64'), title: 'Long Agreement', signers: [{ email: TEST_SIGNER, name: 'Test Signer' }], send: true,
     }));
     const token = new URL(created.link).searchParams.get('token');
-    const base = '/api/sponsor-crm/contracts/' + created.id + '/signing?token=' + token;
+    const base = '/api/contracts/' + created.id + '/signing?token=' + token;
     process.env.SKIP_AUTH = 'false';
     const realNow = Date.now;
     try {
@@ -307,7 +316,7 @@ describe('esign request', () => {
       // Gmail is down for every attempt of the completion send.
       gmailFailures = 3;
       const mailBefore = sentMail.length;
-      const signed = await invoke('POST', '/api/sponsor-crm/contracts/' + created.id + '/sign', { token, typedName: 'Test Signer', consent: true });
+      const signed = await invoke('POST', '/api/contracts/' + created.id + '/sign', { token, typedName: 'Test Signer', consent: true });
       assert.equal(signed.statusCode, 200, signed.body);
       assert.equal(gmailFailures, 0, 'three attempts');
       assert.equal(sentMail.length, mailBefore);
@@ -334,7 +343,7 @@ describe('esign request', () => {
       gmailFailures = 0;
       process.env.SKIP_AUTH = 'true';
     }
-    const audit = data(await invoke('GET', '/api/sponsor-crm/contracts/' + created.id + '/audit'));
+    const audit = data(await invoke('GET', '/api/contracts/' + created.id + '/audit'));
     assert.ok(audit.items.some((event: any) => event.action === 'signed_copy_not_sent'));
     assert.ok(audit.items.some((event: any) => event.action === 'signed_copy_sent'));
   });
@@ -374,7 +383,7 @@ describe('esign request', () => {
     page.drawText('over twelve months', { x: 310, y: 598, font: regular, size: 10 });
 
     const pdf = Buffer.from(await doc.save());
-    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const created = data(await invoke('POST', '/api/contracts/esign', {
       filename: 'compact-table.pdf',
       pdfBase64: pdf.toString('base64'),
       title: 'Student Enrollment Agreement',
@@ -382,7 +391,7 @@ describe('esign request', () => {
       send: true,
     }));
     const token = new URL(created.link).searchParams.get('token');
-    const viewed = data(await invoke('GET', '/api/sponsor-crm/contracts/' + created.id + '/signing?token=' + token));
+    const viewed = data(await invoke('GET', '/api/contracts/' + created.id + '/signing?token=' + token));
     const dlBlock = viewed.agreementBlocks.find((b: any) => b.type === 'dl');
     assert.deepEqual(dlBlock, {
       type: 'dl',
@@ -402,12 +411,12 @@ describe('esign request', () => {
     });
   });
   it('renews an expired emailed link once without disclosing eligibility or accepting an address', async () => {
-    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const created = data(await invoke('POST', '/api/contracts/esign', {
       filename: 'test.pdf', pdfBase64: (await samplePdf()).toString('base64'),
       signers: [{ email: TEST_SIGNER }], send: true,
     }));
     const token = new URL(created.link).searchParams.get('token');
-    const base = '/api/sponsor-crm/contracts/' + created.id;
+    const base = '/api/contracts/' + created.id;
     const count = sentMail.length;
     const fresh = await invoke('POST', base + '/request-link', { token });
     assert.equal(fresh.statusCode, 202);
@@ -424,7 +433,7 @@ describe('esign request', () => {
     assert.equal((await invoke('GET', base + '/signing?token=' + token)).statusCode, 403);
     assert.equal((await invoke('GET', base + '/signing?token=' + new URL(link).searchParams.get('token'))).statusCode, 200);
     for (const id of ['absent', created.id]) {
-      const bad = await invoke('POST', '/api/sponsor-crm/contracts/' + id + '/request-link', { token: 'z'.repeat(43) });
+      const bad = await invoke('POST', '/api/contracts/' + id + '/request-link', { token: 'z'.repeat(43) });
       assert.equal(bad.body, fresh.body);
     }
     assert.equal(sentMail.length, count + 1);
@@ -461,12 +470,12 @@ describe('esign request', () => {
     line('Student', true);
     line('Field: Value');
     line('Signature: ______________________________');
-    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const created = data(await invoke('POST', '/api/contracts/esign', {
       filename: 'student.pdf', pdfBase64: Buffer.from(await pdf.save()).toString('base64'),
       signers: [{ email: TEST_SIGNER }], send: true,
     }));
     const token = new URL(created.link).searchParams.get('token');
-    const base = '/api/sponsor-crm/contracts/' + created.id;
+    const base = '/api/contracts/' + created.id;
     const sign = { token, typedName: 'Test Student', consent: true };
     const signingPath = base + '/signing?token=' + token;
     const before = data(await invoke('GET', signingPath));
@@ -491,12 +500,12 @@ describe('esign request', () => {
   });
 
   it('isolates a single-use phone signature and requires separate final consent', async () => {
-    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const created = data(await invoke('POST', '/api/contracts/esign', {
       filename: 'test.pdf', pdfBase64: (await samplePdf()).toString('base64'),
       signers: [{ email: TEST_SIGNER }], send: true,
     }));
     const token = new URL(created.link).searchParams.get('token');
-    const base = '/api/sponsor-crm/contracts/' + created.id;
+    const base = '/api/contracts/' + created.id;
     const issued = await invoke('POST', base + '/phone-link', { token, emailLink: true });
     assert.equal(issued.statusCode, 200, issued.body);
     assert.match(data(issued).qr, /^data:image\/png;base64,/);

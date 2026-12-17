@@ -20,7 +20,7 @@ function harness({ library = { documents: { items: [] } }, contracts = { items: 
     navigateCanonicalWorkspace: (path, next = {}) => navigations.push([path, next]),
     request: async (url, options = {}) => {
       requests.push([String(url), options]);
-      if (String(url).includes("/api/sponsor-crm/contracts")) return structuredClone(contracts);
+      if (String(url).includes("/api/contracts")) return structuredClone(contracts);
       return structuredClone(library);
     },
     setRouteTitle: () => {},

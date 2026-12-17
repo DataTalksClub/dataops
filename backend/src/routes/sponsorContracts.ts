@@ -91,8 +91,8 @@ function findSignerByToken(contract: Record<string, any>, token: string, now = n
 /** Anonymous external requests: token-gated signing page reads and actions. */
 export function isAnonymousSponsorContractRequest(method: string, path: string): boolean {
   const m = method.toUpperCase();
-  if (m === 'POST' && /^\/api\/sponsor-crm\/contracts\/[^/]+\/(request-link|student-details|phone-link|phone-upload|phone-status)$/.test(path)) return true;
-  return /^(GET|POST)$/.test(m) && /^\x2Fapi\x2Fsponsor-crm\x2Fcontracts\x2F[^\x2F]+\x2F(signing|sign|decline)\x2F?$/.test(path);
+  if (m === 'POST' && /^\/api\/contracts\/[^/]+\/(request-link|student-details|phone-link|phone-upload|phone-status)$/.test(path)) return true;
+  return /^(GET|POST)$/.test(m) && /^\x2Fapi\x2Fcontracts\x2F[^\x2F]+\x2F(signing|sign|decline)\x2F?$/.test(path);
 }
 
 async function renderAndStoreDraft(client: DynamoDBDocumentClient, contract: Record<string, any>) {
@@ -232,7 +232,7 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   const wallToday = berlinDate(nowDate);
   const rawToday = typeof query.today === 'string' && query.today ? query.today : (body && typeof body.today === 'string' ? body.today : undefined);
   const today = realDate(rawToday) && String(rawToday) > wallToday ? String(rawToday) : wallToday;
-  const contractMatch = reqPath.match(/^\x2Fapi\x2Fsponsor-crm\x2Fcontracts\x2F([^\x2F]+)(\x2F.+)?$/);
+  const contractMatch = reqPath.match(/^\x2Fapi\x2Fcontracts\x2F([^\x2F]+)(\x2F.+)?$/);
   const contractId = contractMatch ? decodeURIComponent(contractMatch[1]) : '';
   if (contractId && contractMatch?.[2] === '/request-link' && m === 'POST') {
     return requestSigningLink(client, event, contractId, body?.token, nowDate);
@@ -248,20 +248,20 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
 
   // Staff: esign request for an uploaded PDF (already signed by DataTalks.Club)
   // and one external signer. Dry run unless body.send is true.
-  if (reqPath === '/api/sponsor-crm/contracts/esign' && m === 'POST') {
+  if (reqPath === '/api/contracts/esign' && m === 'POST') {
     if (!body) return json(400, { error: 'Invalid JSON' });
     return await handleEsignRequest(body, event, client);
   }
 
   // Staff: short-lead Statement of Work generated from the knowledge template
   // with the deal's data, signed through esign. Dry run unless send/linkOnly.
-  if (reqPath === '/api/sponsor-crm/contracts/sow' && m === 'POST') {
+  if (reqPath === '/api/contracts/sow' && m === 'POST') {
     if (!body) return json(400, { error: 'Invalid JSON' });
     return await handleSowRequest(body, event, client, today);
   }
 
   // Staff: create a contract for a deal
-  if (reqPath === '/api/sponsor-crm/contracts' && m === 'POST') {
+  if (reqPath === '/api/contracts' && m === 'POST') {
     if (!body) return json(400, { error: 'Invalid JSON' });
     if (!ID.test(String(body.dealId || ''))) return json(400, { error: 'Invalid dealId' });
     const deal = await getCrmRecord(client, 'deal', String(body.dealId));
@@ -282,7 +282,7 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   }
 
   // Staff: list contracts (optionally for one deal)
-  if (reqPath === '/api/sponsor-crm/contracts' && m === 'GET') {
+  if (reqPath === '/api/contracts' && m === 'GET') {
     const items = await listContracts(client, query.dealId && ID.test(query.dealId) ? query.dealId : undefined);
     return json(200, { items: items.map(publicContract), nextCursor: null });
   }
@@ -553,7 +553,7 @@ async function createEsignRequest(
   // Same send path as sponsor contracts: mints the expiring tokens, emails the
   // links (unless linkOnly), records delivery state and audit events.
   const sendEvent: LambdaEvent = { ...event, httpMethod: 'POST', body: JSON.stringify({ expiresDays: options.expiresDays }) };
-  const sent = await handleSponsorContractRoutes('/api/sponsor-crm/contracts/' + encodeURIComponent(withPdf.id) + '/send', 'POST', sendEvent, client, { skipAuth: true });
+  const sent = await handleSponsorContractRoutes('/api/contracts/' + encodeURIComponent(withPdf.id) + '/send', 'POST', sendEvent, client, { skipAuth: true });
   const result = JSON.parse(sent.body);
   if (sent.statusCode !== 200) return sent;
   const links = signers.map((signer, index) => ({ email: signer.email, name: signer.name, role: signerRole(index), link: result.signingUrls?.[signerRole(index)] || null }));
@@ -1055,7 +1055,6 @@ async function attachSignedPdfToTuition(
         ...(signer.signedAt ? { signedAt: signer.signedAt } : {}),
       })),
       auditTrail: auditEvents,
-      pdfPath: '/api/sponsor-crm/contracts/' + encodeURIComponent(contract.id) + '/pdf',
       signedAt,
       createdAt: signedAt,
       note: 'Signed via esign request ' + contract.id + ' (sha256 ' + sha256 + ')',

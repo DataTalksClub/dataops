@@ -15,7 +15,7 @@ const io = { print: (line) => lines.push(String(line)) };
 
 test("esign request is a dry run unless --send is given", async () => {
   lines.length = 0;
-  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": ({ body }) => ({ dryRun: true, status: "not-created", document: { title: "contract", pages: 1, sizeBytes: 13, sha256: "ab", alreadySignedBy: ["Alexey"], signers: body.signers.map((item) => ({ name: item.email, ...item })) } }) });
+  const calls = fakePortal({ "POST /api/contracts/esign": ({ body }) => ({ dryRun: true, status: "not-created", document: { title: "contract", pages: 1, sizeBytes: 13, sha256: "ab", alreadySignedBy: ["Alexey"], signers: body.signers.map((item) => ({ name: item.email, ...item })) } }) });
   const result = await esign.request({ _: [pdfPath], signer: "dev@example.test" }, io);
   assert.equal(result.dryRun, true);
   assert.equal(calls[0].body.send, false);
@@ -27,7 +27,7 @@ test("esign request is a dry run unless --send is given", async () => {
 
 test("esign request --send posts send=true with the record and prints link and status", async () => {
   lines.length = 0;
-  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": { status: 201, body: { id: "e1", status: "sent", link: "https://portal.test/contracts/e1?token=t", links: [{ email: "dev@example.test", link: "https://portal.test/contracts/e1?token=t" }], emailDelivery: { state: "sent", to: "dev@example.test" } } } });
+  const calls = fakePortal({ "POST /api/contracts/esign": { status: 201, body: { id: "e1", status: "sent", link: "https://portal.test/contracts/e1?token=t", links: [{ email: "dev@example.test", link: "https://portal.test/contracts/e1?token=t" }], emailDelivery: { state: "sent", to: "dev@example.test" } } } });
   const result = await esign.request({ _: [pdfPath], signer: "dev@example.test", record: "deal-1", option: "Option B", summaryUrl: "https://example.test/s", send: true }, io);
   assert.equal(calls[0].body.send, true);
   assert.deepEqual(calls[0].body.keyTerms, { option: "Option B", summaryUrl: "https://example.test/s" });
@@ -39,7 +39,7 @@ test("esign request --send posts send=true with the record and prints link and s
 
 test("esign request needs --signer; a --send that swallowed the pdf path still works", async () => {
   await assert.rejects(() => esign.request({ _: [pdfPath] }, io), /signer/);
-  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": { status: 201, body: { id: "e2", status: "sent" } } });
+  const calls = fakePortal({ "POST /api/contracts/esign": { status: 201, body: { id: "e2", status: "sent" } } });
   await esign.request({ _: [], send: pdfPath, signer: "dev@example.test" }, io);
   assert.equal(calls[0].body.send, true);
 });
@@ -47,8 +47,8 @@ test("esign request needs --signer; a --send that swallowed the pdf path still w
 test("esign resend refuses without --send; status joins the audit trail", async () => {
   await assert.rejects(() => esign.resend({ _: ["e1"] }, io), /--send/);
   fakePortal({
-    "GET /api/sponsor-crm/contracts/e1": { id: "e1", status: "signed", document: { title: "T" }, signers: [{ name: "S", email: "dev@example.test", signedAt: "2026-12-05T10:00:00Z" }], signedPdf: { sha256: "abc" } },
-    "GET /api/sponsor-crm/contracts/e1/audit": { items: [{ createdAt: "2026-12-05T10:00:00Z", action: "signed" }] },
+    "GET /api/contracts/e1": { id: "e1", status: "signed", document: { title: "T" }, signers: [{ name: "S", email: "dev@example.test", signedAt: "2026-12-05T10:00:00Z" }], signedPdf: { sha256: "abc" } },
+    "GET /api/contracts/e1/audit": { items: [{ createdAt: "2026-12-05T10:00:00Z", action: "signed" }] },
   });
   const result = await esign.status({ _: ["e1"] }, io);
   assert.equal(result.status, "signed");
@@ -58,7 +58,7 @@ test("esign resend refuses without --send; status joins the audit trail", async 
 test("esign request dry-run and status display tuition-agreement record kind and attachment", async () => {
   lines.length = 0;
   const calls = fakePortal({
-    "POST /api/sponsor-crm/contracts/esign": ({ body }) => ({
+    "POST /api/contracts/esign": ({ body }) => ({
       dryRun: true,
       status: "not-created",
       document: {
@@ -81,7 +81,7 @@ test("esign request dry-run and status display tuition-agreement record kind and
 
   lines.length = 0;
   fakePortal({
-    "GET /api/sponsor-crm/contracts/e2": {
+    "GET /api/contracts/e2": {
       id: "e2",
       status: "signed",
       recordId: "tuition-1",
@@ -91,7 +91,7 @@ test("esign request dry-run and status display tuition-agreement record kind and
       signers: [{ name: "Student", email: "dev@example.test", signedAt: "2026-12-10T10:00:00Z" }],
       signedPdf: { sha256: "abc123" },
     },
-    "GET /api/sponsor-crm/contracts/e2/audit": { items: [{ createdAt: "2026-12-10T10:00:00Z", action: "completed" }] },
+    "GET /api/contracts/e2/audit": { items: [{ createdAt: "2026-12-10T10:00:00Z", action: "completed" }] },
   });
   const status = await esign.status({ _: ["e2"] }, io);
   assert.equal(status.recordKind, "tuition-agreement");
@@ -102,7 +102,7 @@ test("esign request dry-run and status display tuition-agreement record kind and
 
 test("esign request takes several signers and --link asks for links without any email", async () => {
   lines.length = 0;
-  const calls = fakePortal({ "POST /api/sponsor-crm/contracts/esign": { status: 201, body: { id: "e3", status: "sent", linkOnly: true, links: [
+  const calls = fakePortal({ "POST /api/contracts/esign": { status: 201, body: { id: "e3", status: "sent", linkOnly: true, links: [
     { email: "a@example.test", link: "https://portal.test/contracts/e3?token=a" }, { email: "b@example.test", link: "https://portal.test/contracts/e3?token=b" }] } } });
   await esign.request({ _: [pdfPath], signer: "a@example.test, b@example.test", name: "Ann,Bo", link: true }, io);
   assert.deepEqual(calls[0].body.signers, [{ email: "a@example.test", name: "Ann" }, { email: "b@example.test", name: "Bo" }]);

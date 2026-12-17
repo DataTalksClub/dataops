@@ -32,7 +32,7 @@ export function wireSponsorContractDialog({ surface, api, safe, getDeals, setDea
     sendButton.hidden = !canSend(contract);
     if (contract && contract.status === 'signed' && contract.id) {
       links.hidden = false;
-      const contractUrl = '/api/sponsor-crm/contracts/' + encodeURIComponent(contract.id);
+      const contractUrl = '/api/contracts/' + encodeURIComponent(contract.id);
       links.innerHTML = 'Signed PDF: <a href="' + contractUrl + '/pdf">download</a>  b7 '
         + '<a href="' + contractUrl + '/audit">audit trail</a>';
     } else {

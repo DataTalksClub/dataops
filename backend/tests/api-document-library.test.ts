@@ -204,14 +204,14 @@ describe('API - Document library', () => {
 
   it('files a signed contract once and keeps the audit trail on the contract', async () => {
     const pdf = await samplePdf('Honorarvertrag - signed by Alexey');
-    const created = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const created = data(await invoke('POST', '/api/contracts/esign', {
       filename: 'honorarvertrag.pdf', pdfBase64: pdf.toString('base64'),
       title: 'Test Honorarvertrag', signers: [{ email: TEST_SIGNER, name: 'Test Signer' }], send: true,
     }));
     const token = new URL(created.link).searchParams.get('token');
     process.env.SKIP_AUTH = 'false';
     try {
-      const signed = await invoke('POST', `/api/sponsor-crm/contracts/${created.id}/sign`, { token, typedName: 'Test Signer', consent: true });
+      const signed = await invoke('POST', `/api/contracts/${created.id}/sign`, { token, typedName: 'Test Signer', consent: true });
       assert.equal(signed.statusCode, 200, signed.body);
     } finally {
       process.env.SKIP_AUTH = 'true';
@@ -223,8 +223,8 @@ describe('API - Document library', () => {
     assert.equal(filedBody.document.sourceContractId, created.id);
     assert.equal(filedBody.document.docType, 'contract');
     assert.equal(filedBody.document.dossier, 'signing');
-    assert.ok(filedBody.auditUrl.endsWith(`/api/sponsor-crm/contracts/${created.id}/audit`));
-    assert.ok(filedBody.pdfUrl.endsWith(`/api/sponsor-crm/contracts/${created.id}/pdf`));
+    assert.ok(filedBody.auditUrl.endsWith(`/api/contracts/${created.id}/audit`));
+    assert.ok(filedBody.pdfUrl.endsWith(`/api/contracts/${created.id}/pdf`));
 
     // A retry files nothing twice.
     const retry = await invoke('POST', '/api/document-library/file-from-contract', { contractId: created.id });
@@ -234,7 +234,7 @@ describe('API - Document library', () => {
     assert.equal(all.documents.items.filter((item: any) => item.sourceContractId === created.id).length, 1);
 
     // The signing audit evidence still reads from the contract.
-    const audit = data(await invoke('GET', `/api/sponsor-crm/contracts/${created.id}/audit`));
+    const audit = data(await invoke('GET', `/api/contracts/${created.id}/audit`));
     assert.ok(audit.items.some((event: any) => event.action === 'completed'));
     const verify = data(await invoke('GET', `/api/document-library/${filedBody.document.id}/verify`));
     assert.equal(verify.intact, true);
@@ -244,7 +244,7 @@ describe('API - Document library', () => {
     assert.equal((await invoke('GET', '/api/document-library/no-such-id')).statusCode, 404);
     const missing = await invoke('POST', '/api/document-library/file-from-task', { taskId: 'nope', fileId: 'nope' });
     assert.equal(missing.statusCode, 404);
-    const unsigned = data(await invoke('POST', '/api/sponsor-crm/contracts/esign', {
+    const unsigned = data(await invoke('POST', '/api/contracts/esign', {
       filename: 'unsigned.pdf', pdfBase64: (await samplePdf('unsigned')).toString('base64'),
       signers: [{ email: TEST_SIGNER }], send: true,
     }));

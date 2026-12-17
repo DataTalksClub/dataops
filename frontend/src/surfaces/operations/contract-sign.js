@@ -174,7 +174,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   const announce = (text) => { if (live) live.textContent = text; };
   const contractId = () => decodeURIComponent((locationRef.pathname || '').split('/').pop() || '');
   const token = () => new URLSearchParams(locationRef.search).get('token') || '';
-  const apiBase = () => '/api/sponsor-crm/contracts/' + encodeURIComponent(contractId());
+  const apiBase = () => '/api/contracts/' + encodeURIComponent(contractId());
   const pdfUrl = (download) => (
     apiBase() + '/signing?pdf=1' + (download ? '&download=1' : '') + '&token=' + encodeURIComponent(token())
   );

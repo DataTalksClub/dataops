@@ -104,6 +104,7 @@ const OPERATIONAL_API_ROUTES: ReadonlyArray<readonly [path: string, feature: str
   ['/api/me', 'me'],
   ['/api/newsletter-issues', 'newsletter-issues'],
   ['/api/recurring', 'recurring'],
+  ['/api/contracts/example-id/signing', 'contracts'],
   ['/api/sponsor-crm', 'sponsor-crm'],
   ['/api/tasks', 'tasks'],
   ['/api/team-members', 'team-members'],

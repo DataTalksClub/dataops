@@ -263,8 +263,8 @@ async function handleFileFromContract(body: Record<string, unknown>, client: Dyn
       document: filed,
       reused: false,
       contract: { id: contractId, status: record.status, signedAt: record.signedAt },
-      auditUrl: `/api/sponsor-crm/contracts/${encodeURIComponent(contractId)}/audit`,
-      pdfUrl: `/api/sponsor-crm/contracts/${encodeURIComponent(contractId)}/pdf`,
+      auditUrl: `/api/contracts/${encodeURIComponent(contractId)}/audit`,
+      pdfUrl: `/api/contracts/${encodeURIComponent(contractId)}/pdf`,
     });
   } catch (error) {
     try { await removeLibraryFile(location); } catch { console.error('Failed to clean up library filing after metadata failure'); }

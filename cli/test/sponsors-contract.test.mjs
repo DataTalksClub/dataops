@@ -41,7 +41,7 @@ const terms = {
 
 test("sponsors contract create posts deal terms and reports the draft status", async () => {
   const fetch = mockFetch(({ url, method }) => {
-    assert.ok(url.endsWith("/api/sponsor-crm/contracts"));
+    assert.ok(url.endsWith("/api/contracts"));
     assert.equal(method, "POST");
     return ok({ id: "contract-1", status: "draft", terms, signers: [] });
   });
@@ -60,7 +60,7 @@ test("sponsors contract create posts deal terms and reports the draft status", a
 
 test("sponsors contract send mints signing links and prints delivery", async () => {
   const fetch = mockFetch(({ url, method }) => {
-    assert.ok(url.endsWith("/api/sponsor-crm/contracts/contract-1/send"));
+    assert.ok(url.endsWith("/api/contracts/contract-1/send"));
     assert.equal(method, "POST");
     return ok({
       contract: { id: "contract-1", status: "sent" },
@@ -82,7 +82,7 @@ test("sponsors contract send mints signing links and prints delivery", async () 
 
 test("sponsors contract status shows the current lifecycle state", async () => {
   const fetch = mockFetch(({ url, method }) => {
-    assert.ok(url.endsWith("/api/sponsor-crm/contracts/contract-1"));
+    assert.ok(url.endsWith("/api/contracts/contract-1"));
     assert.equal(method, "GET");
     return ok({ id: "contract-1", status: "viewed", dealId: "deal-1", terms: { signingOrder: "sponsor-first" }, signers: [] });
   });
@@ -107,8 +107,8 @@ test("sponsors contract audit and verify reach their endpoints", async () => {
     assert.deepEqual(audit.items.map((item) => item.action), ["sent", "viewed"]);
     const verify = await contract({ _: ["verify", "contract-1"], json: true }, { print() {} });
     assert.equal(verify.intact, true);
-    assert.ok(fetch.calls[0].url.endsWith("/api/sponsor-crm/contracts/contract-1/audit"));
-    assert.ok(fetch.calls[1].url.endsWith("/api/sponsor-crm/contracts/contract-1/verify"));
+    assert.ok(fetch.calls[0].url.endsWith("/api/contracts/contract-1/audit"));
+    assert.ok(fetch.calls[1].url.endsWith("/api/contracts/contract-1/verify"));
   } finally {
     fetch.restore();
   }

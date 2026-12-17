@@ -162,7 +162,7 @@ For a PDF that DataTalks.Club has already signed and one external signer (for
 example an Honorarvertrag), `dataops esign request <pdf> --signer EMAIL
 [--record CRM-ID] [--send]` skips deals, terms and the countersigner.
 
-- API: `POST /api/sponsor-crm/contracts/esign` with `{filename, pdfBase64,
+- API: `POST /api/contracts/esign` with `{filename, pdfBase64,
   signer:{email,name?}, title?, recordId?, alreadySignedBy?, expiresDays?,
   send?}`. Without `send: true` it is a dry run: it validates the PDF, signer and
   record and creates and emails nothing.
@@ -170,7 +170,7 @@ example an Honorarvertrag), `dataops esign request <pdf> --signer EMAIL
   record with one `external` signer and reuses the sponsor send path (expiring
   single-use token, Gmail via Dapier as orin@datatalks.club, per-signer delivery
   state, audit events). Status, audit, PDF download and verify are the existing
-  `GET /api/sponsor-crm/contracts/:id[/audit|/pdf]` and `POST .../verify`.
+  `GET /api/contracts/:id[/audit|/pdf]` and `POST .../verify`.
 - The signer page `/contracts/:id?token=...` shows the document (`signing?pdf=1`
   serves the original, token-gated) instead of sponsorship terms.
 - On the signature the stored signed PDF is the original pages plus a

@@ -14,7 +14,13 @@ export async function handleTuitionRoutes(path: string, method: string, event: L
     if (!agreement) return json(404, { error: 'Tuition agreement not found' });
     const evidence = await tuitionEvidence(client, id);
     // Original records stay reachable as private, immutable evidence; never book cash from an obligation.
-    return json(200, { ...agreement, evidence: evidence.map(({ PK, SK, ...item }) => item) });
+    return json(200, {
+      ...agreement,
+      evidence: evidence.map(({ PK, SK, ...item }) => {
+        if (item.sourceKind !== 'ESIGN_SIGNED_PDF' || typeof item.contractId !== 'string') return item;
+        return { ...item, pdfPath: '/api/contracts/' + encodeURIComponent(item.contractId) + '/pdf' };
+      }),
+    });
   }
   if (method === 'GET' && !id) {
     const limit = Number(query.limit || 30), cursor = Number(query.cursor || 0);
