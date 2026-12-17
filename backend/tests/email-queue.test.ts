@@ -3,15 +3,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { getClient } from '../src/db/client';
 import { getFile } from '../src/db/files';
-import { listTasksByStatus } from '../src/db/tasks';
+import { getTaskConsistent, listTasksByStatus, updateTask } from '../src/db/tasks';
 import { createUserWithId } from '../src/db/users';
 import { setDefaultAssignee } from '../src/db/workspaceSettings';
 import { handler } from '../src/handler';
 import { drainEmailQueue } from '../src/emailQueue/drain';
-import { OUTBOX_BACKLOG_TASK_ID } from '../src/emailQueue/backlogTask';
+import { OUTBOX_BACKLOG_ACTOR, OUTBOX_BACKLOG_TASK_ID } from '../src/emailQueue/backlogTask';
 import { emailQueueItemId } from '../src/emailQueue/repository';
 import { addDays } from '../src/relativeDates';
 import {
@@ -456,6 +457,39 @@ describe('email outbox', () => {
     // Clear the rest so later tests start from an empty queue.
     for (const item of left) assert.equal((await call('POST', `/api/email-queue/items/${item.id}/reject`, { revision: item.revision }, ALEXEY)).status, 200);
     assert.equal((await call('GET', '/api/email-queue')).counts.scheduled, 0);
+  });
+
+  it('brings the backlog Task in line when another drain writes it first', async () => {
+    const day = addDays(berlinDay(new Date()), 3);
+    const now = new Date(Date.parse(sendMoment(day)) + 5 * 60_000);
+    assert.equal((await call('POST', '/api/email-queue/items', governedBody('raced-1'))).status, 201);
+    gmail.mode = 'ok';
+    let raced = false;
+    const taskKey = `TASK#${OUTBOX_BACKLOG_TASK_ID}`;
+    const racing = {
+      send: async (command: { input?: any }) => {
+        const input = command.input || {};
+        const touchesTask = (input.Key?.PK === taskKey && input.ConditionExpression)
+          || (input.TransactItems || []).some((item: any) => item.Update?.Key?.PK === taskKey);
+        if (touchesTask && !raced) {
+          raced = true;
+          // Another drain wrote the Task between this drain's read and its write.
+          const fresh = await getTaskConsistent(client, OUTBOX_BACKLOG_TASK_ID);
+          await updateTask(client, OUTBOX_BACKLOG_TASK_ID, {
+            currentTask: fresh!, expectedVersion: fresh!.version, actorId: OUTBOX_BACKLOG_ACTOR, triggerKind: 'email-outbox-backlog',
+            patch: { comment: 'Another drain wrote the Task first.' },
+          });
+        }
+        return client.send(command as never);
+      },
+    } as unknown as DynamoDBDocumentClient;
+    const run = await drainEmailQueue(racing, { now });
+    assert.equal(raced, true, 'the drain wrote the backlog Task');
+    assert.equal(run.sent, 1, JSON.stringify(run));
+    assert.deepEqual(
+      [(await call('GET', `/api/tasks/${OUTBOX_BACKLOG_TASK_ID}`)).status, (await call('GET', '/api/email-queue')).backlogTask.status],
+      ['done', 'done'],
+    );
   });
 
   it('does not pace ordinary transactional mail', async () => {

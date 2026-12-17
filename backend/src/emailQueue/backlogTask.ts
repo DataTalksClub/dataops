@@ -8,7 +8,7 @@
  * only changes when that derived state changes, so a person's own note,
  * assignee or waiting state on the Task is left alone in between.
  */
-import { getTaskConsistent, updateTask, createTask } from '../db/tasks';
+import { getTaskConsistent, TaskVersionConflictError, updateTask, createTask } from '../db/tasks';
 import { getUsersByNormalizedEmail } from '../db/users';
 import { OPERATIONS_SENDER } from '../identity/operatingIdentities';
 import { makeTaskHistoryEvent } from '../routes/taskValidation';
@@ -68,9 +68,24 @@ function taskText(state: Exclude<BacklogState, { kind: 'none' }>): { description
 
 /**
  * Bring the backlog Task in line with the queue. Returns the Task's id, or
- * null when the queue owes nothing and no Task exists.
+ * null when the queue owes nothing and no Task exists. Drains that overlap
+ * reach the Task at once, so a write can meet another drain's: on a version
+ * conflict the Task is read again and the sync starts over, up to three times.
  */
 export async function syncOutboxBacklogTask(
+  client: DynamoDBDocumentClient,
+  view: { items: EmailQueueItem[]; plan: Map<string, PlannedSend>; now: Date },
+): Promise<{ taskId: string; status: string; date: string; description: string } | null> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await syncOutboxBacklogTaskOnce(client, view);
+    } catch (error) {
+      if (!(error instanceof TaskVersionConflictError) || attempt === 2) throw error;
+    }
+  }
+}
+
+async function syncOutboxBacklogTaskOnce(
   client: DynamoDBDocumentClient,
   view: { items: EmailQueueItem[]; plan: Map<string, PlannedSend>; now: Date },
 ): Promise<{ taskId: string; status: string; date: string; description: string } | null> {
