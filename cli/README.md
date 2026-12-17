@@ -69,6 +69,7 @@ subcommands, flags, and examples.
 | `templates` | `list`, `show`, `create`, `update`, `reset`, `delete`, `sync` (see Template editing below) |
 | `kb` | knowledge base: `search`, `related <task|card>`, `show`, `tree`, `ls`, `resolve`, `backlinks`, `history`, `write`, `publish` |
 | `newsletter` | issues, sponsor slots and each issue's email built in DataOps: `list`, `show`, `create`, `update`, `draft`, `block`, `render`, `approve`, `test-send` (to the owner), `test-receipt`, `sponsor-test` (to the booked sponsor, cc Alexey), `sponsor-test-recipient` (record the sponsor's own request as the proof recipient), `schedule` (owner, via Relay) |
+| `erasure` | verified personal-data erasure for one person: `open`, `discover`, `export`, `erase`, `status`, `retain`, `receipt`, then `upload-export`, `draft` and `mail-status` for the original-thread reply, plus `authorize-replay` / `replay` / `expire` and `synthetic-check`. Exit 7 means the case is partial; blanket confirmation is refused while any source is unresolved |
 | `podcast` | episodes: `list`, `show`, `create`, `update`, `create-card`, `delete` |
 | `speakers` | website speaker/author profiles: `list`, `show`, `create`, `update` |
 | `books` | Book of the Week entries: `list`, `show`, `create`, `update` |

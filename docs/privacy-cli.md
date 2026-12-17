@@ -105,6 +105,50 @@ access or enabling dispatch. A retained or unresolved copy must appear in the
 receipt with its disposition. A broad recovery export or general-purpose
 contact export does not supply these guarantees.
 
+## Per-person erasure flow (`dataops erasure`)
+
+`dataops erasure` is the reusable operator flow for one verified person. The
+SOP with the exact operator commands and handoff is in the private knowledge
+base; this section is the public-safe contract. A case moves through `open`,
+`discover`, `export`, `erase`, `status`, `retain`, `receipt` and the email
+commands, and every printed result is identifier-free.
+
+| Source | Discover | Recipient export | Erase and independent verify | Replay |
+| --- | --- | --- | --- | --- |
+| Website | `dtc privacy erasure preview` (counts) | None. The website API has no export, so the source is tracked as `export_blocked` and is never erased by this flow | `dtc privacy erasure apply` and `verify`, behind a verified backup manifest | Not supported |
+| Legacy CMP database | `dtc privacy cmp preview` | None, same as Website | `dtc privacy cmp apply` and `verify` | Not supported |
+| Relay | Synthetic only | Synthetic only | Synthetic only. Real mode is `uncovered: real_mode_not_enabled_by_owner` | Synthetic only |
+| Slack moderation poller | Synthetic only | Synthetic only | Synthetic only. Real mode is `uncovered: real_mode_not_enabled_by_owner` | Synthetic only |
+| DataOps, final CMP shutdown dump, Slack moderation archive, external Slack | No adapter | None | None | None |
+| Mailchimp | Excluded by request | | | |
+
+Rules the flow enforces:
+
+- A live subject is read from stdin, never from arguments. The case directory
+  must be outside every git checkout. Case and verification references must be
+  opaque.
+- The recipient export is built from explicit allowlists and then checked: a
+  credential-like field name or any email other than the subject's rejects it.
+- Erasure runs only for sources whose export was written. A source that cannot
+  export, cannot be reached or fails is tracked (`uncovered`, `export_blocked`,
+  `failed`) and blocks blanket confirmation. `retain` records an operator
+  disposition with an opaque evidence reference. `receipt --confirm-complete`
+  is refused until every source is resolved.
+- The restricted recovery snapshot is sealed with AES-256-GCM before the first
+  mutation, expires, and is bound to the case and approval. Each mutation uses
+  a case-bound idempotency key, and each source is verified by a fresh read.
+- Do-not-readd suppression entries survive erasure and replay. Replay never
+  restores a subscription and brings contacts back with delivery disabled.
+- The reply goes through the email queue in the original Gmail thread with an
+  HTML and plain-text body, the verified address as the only recipient and the
+  export attached as a private Task file. The case key deduplicates the draft,
+  the owner approves the exact revision and `mail-status` refuses content that
+  differs from the case. The template is fixed in code and a live draft is
+  refused until its digest is recorded as agreed.
+
+`dataops erasure synthetic-check --synthetic --retention-seconds 60` exercises
+the whole flow against a disposable fixture, and deployment runs it.
+
 ## Slack moderation poller adapter
 
 On the operator machine with the Slack moderation CLI installed, run

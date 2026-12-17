@@ -8,6 +8,7 @@ on:
       - ".github/workflows/deploy-dataops-v1.yml"
       - "backend/**"
       - "cli/src/commands/privacy.mjs"
+      - "cli/src/commands/erasure.mjs"
       - "cli/src/privacy/**"
       - "mcp/**"
       - "frontend/**"
@@ -24,6 +25,7 @@ on:
       - ".github/workflows/deploy-dataops-v1.yml"
       - "backend/**"
       - "cli/src/commands/privacy.mjs"
+      - "cli/src/commands/erasure.mjs"
       - "cli/src/privacy/**"
       - "mcp/**"
       - "frontend/**"
@@ -137,6 +139,7 @@ jobs:
         run: |
           node cli/bin/dataops.mjs privacy synthetic-check --synthetic --retention-seconds 60 \
             --url https://ops.dtcdev.click --json
+          node cli/bin/dataops.mjs erasure synthetic-check --synthetic --retention-seconds 60 --json
 
   deploy:
     name: Deploy DataOps v1 app

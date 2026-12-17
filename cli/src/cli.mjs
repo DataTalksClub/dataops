@@ -28,6 +28,7 @@ import * as newsletter from "./commands/newsletter.mjs";
 import * as queue from "./commands/queue.mjs";
 import * as people from "./commands/people.mjs";
 import * as privacy from "./commands/privacy.mjs";
+import * as erasure from "./commands/erasure.mjs";
 import * as plans from "./commands/plans.mjs";
 import * as metrics from "./commands/metrics.mjs";
 import * as books from "./commands/books.mjs";
@@ -181,6 +182,7 @@ export const FAMILIES = {
   team: { group: "People", summary: people.teamSummary, help: people.teamHelp, commands: people.teamCommands },
   users: { group: "People", summary: people.usersSummary, help: people.usersHelp, commands: people.usersCommands },
   privacy: { group: "People", summary: privacy.summary, help: privacy.help, commands: privacy.commands },
+  erasure: { group: "People", summary: erasure.summary, help: erasure.help, commands: erasure.commands },
   login: { group: "Account", summary: "Sign in with a device code confirmed in the browser", help: AUTH_HELP, run: auth.login },
   logout: { group: "Account", summary: "Revoke this machine's token", help: AUTH_HELP, run: auth.logout },
   whoami: { group: "Account", summary: "Show who the credential acts as", help: AUTH_HELP, run: auth.whoami },
@@ -356,7 +358,7 @@ export async function run(argv, io = console) {
       for (const issue of result.titleQuality.issues || []) print(`Title check: ${issue.message}`);
       if (result.titleQuality.reviewRequired) print('Review the topic and title copies with dataops event title-check <card|hold|episode>; approve-title records the completed review.');
     }
-    if (commandName === "privacy" && result?.status === "partial") return EXIT.unavailable;
+    if ((commandName === "privacy" || commandName === "erasure") && result?.status === "partial") return EXIT.unavailable;
     return EXIT.ok;
   } catch (error) {
     if (wantsJson) {

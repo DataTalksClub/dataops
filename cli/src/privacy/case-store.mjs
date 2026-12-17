@@ -57,11 +57,17 @@ export function openStore(root) {
     locked(fn) {
       const lock = join(root, "operator", "lock");
       mkdirSync(lock, { mode: 0o700 });
+      let result;
       try {
-        return fn();
-      } finally {
+        result = fn();
+      } catch (error) {
         rmdirSync(lock);
+        throw error;
       }
+      // An async operation holds the lock until it settles.
+      if (typeof result?.then === "function") return result.finally(() => rmdirSync(lock));
+      rmdirSync(lock);
+      return result;
     },
   };
 }
