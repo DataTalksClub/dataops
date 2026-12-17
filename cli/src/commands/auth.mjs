@@ -497,3 +497,75 @@ export function sessionCredential(profile) {
   return async () => profile.token || null;
 }
 
+const GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+const ACTIONS_TOKEN_MARGIN_MS = 60_000;
+
+/** The runner's token endpoint for `audience`, or null when nothing can mint a successor. */
+function runnerTokenRequest(endpoint, audience, env) {
+  const requestToken = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (!endpoint || !requestToken || !audience) return null;
+  try {
+    const url = new URL(endpoint);
+    if (url.protocol !== "https:") return null;
+    url.searchParams.set("audience", audience);
+    return { url: url.toString(), requestToken };
+  } catch {
+    return null;
+  }
+}
+
+async function requestRunnerToken({ url, requestToken }) {
+  let response;
+  try {
+    response = await fetch(url, {
+      headers: { Authorization: `bearer ${requestToken}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (error) {
+    throw new Error(`could not reach the runner's token endpoint: ${describeCauseChain(error)}`);
+  }
+  if (!response.ok) throw new Error(`the runner's token endpoint answered HTTP ${response.status}`);
+  const body = await response.json();
+  const claims = claimsOf(body?.value);
+  if (claims.iss !== GITHUB_OIDC_ISSUER || typeof claims.exp !== "number") {
+    throw new Error("the runner's token endpoint returned no OIDC token");
+  }
+  return { token: body.value, expiresAt: claims.exp * 1000 };
+}
+
+/**
+ * A credential provider for the GitHub Actions OIDC token a workflow exports
+ * as DATAOPS_TOKEN (the knowledge publisher). GitHub signs it for about five
+ * minutes, less than a full `kb mirror`, and the portal refuses it once it
+ * expires. Inside the runner that minted it, the workflow's own token endpoint
+ * issues successors for the same audience, so every call presents a token that
+ * is not about to expire. Anywhere else this returns null and the token stays
+ * static.
+ */
+export function actionsOidcCredential(token, { env = process.env, now = () => Date.now() } = {}) {
+  const claims = claimsOf(token);
+  const audience = [claims.aud].flat().find((value) => typeof value === "string" && value) || "";
+  const request = runnerTokenRequest(env.ACTIONS_ID_TOKEN_REQUEST_URL, audience, env);
+  if (claims.iss !== GITHUB_OIDC_ISSUER || typeof claims.exp !== "number" || !request) return null;
+  let current = { token, expiresAt: claims.exp * 1000 };
+  let refreshing = null;
+  const refresh = () => {
+    refreshing ||= requestRunnerToken(request)
+      .then((minted) => { current = minted; })
+      .finally(() => { refreshing = null; });
+    return refreshing;
+  };
+  return async () => {
+    if (current.expiresAt > now() + ACTIONS_TOKEN_MARGIN_MS) return current.token;
+    try {
+      await refresh();
+    } catch (error) {
+      // The portal accepts a token for a minute after it expires: a runner
+      // hiccup inside that window must not fail a call that can still pass.
+      if (current.expiresAt > now()) return current.token;
+      throw new AuthError(`The GitHub Actions OIDC token expired and the runner issued no replacement: ${error.message}`);
+    }
+    return current.token;
+  };
+}
+

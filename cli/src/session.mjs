@@ -1,13 +1,15 @@
 import { createClient } from "./api.mjs";
 import { resolveProfile } from "./config.mjs";
-import { sessionCredential } from "./commands/auth.mjs";
+import { actionsOidcCredential, sessionCredential } from "./commands/auth.mjs";
 import { AuthError } from "./errors.mjs";
 import { berlinToday } from "./format.mjs";
 
 /** An authenticated client for the selected portal, or a clear sign-in error. */
 export function apiFor(args) {
   const profile = resolveProfile(args);
-  const credential = profile.source === "environment" ? null : sessionCredential(profile);
+  const credential = profile.source === "environment"
+    ? actionsOidcCredential(profile.token)
+    : sessionCredential(profile);
   if (!profile.token && !profile.accessToken && !profile.clientId) {
     throw new AuthError(
       "Not signed in. Run `dataops login`, or set DATAOPS_TOKEN (and DATAOPS_URL) for non-interactive use.",

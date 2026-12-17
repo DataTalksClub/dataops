@@ -397,6 +397,12 @@ go out in one request (split only above the API's request size), chained by
 repository's GitHub Action runs this command after its checks pass,
 authenticated by the workflow's GitHub OIDC token.
 
+GitHub signs that token for about five minutes, shorter than a full
+`kb mirror`. Inside the runner that minted it (`ACTIONS_ID_TOKEN_REQUEST_URL`
+is set), the CLI asks the workflow's token endpoint for a successor before the
+one in `DATAOPS_TOKEN` expires, so a run may outlast one token; anywhere else
+an environment token stays static.
+
 ## Agents
 
 Agents use the same device flow; there is no separate agent account. On each
