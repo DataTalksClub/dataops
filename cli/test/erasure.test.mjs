@@ -253,7 +253,7 @@ test("the template must be agreed before a live draft, and renders HTML and plai
   const { root } = liveCompleteCase(t);
   await assert.rejects(draftMail(root, { api: {}, thread: "thr", originalSubject: "Delete me" }), { code: "template_not_agreed" });
   const preview = templatePreview();
-  assert.match(preview.html, /<ul>/);
+  assert.match(preview.html, /<p>We deleted the personal data listed in the attached file/);
   assert.equal(preview.subject, "Re: {SUBJECT}");
   assert.equal(templateDigest().length, 64);
 });
@@ -287,8 +287,8 @@ test("queues one threaded draft with the protected export, deduplicates, and rec
   assert.deepEqual(posts[0].content.recipients, ["real@person.test"]);
   assert.equal(posts[0].content.threadId, "18c1");
   assert.equal(posts[0].content.subject, "Re: Delete my data");
-  assert.match(posts[0].content.html, /<li>/);
-  assert.match(posts[0].content.text, /do-not-readd suppression: kept so the address/);
+  assert.match(posts[0].content.html, /<p>We deleted the personal data listed in the attached file/);
+  assert.match(posts[0].content.text, /We deleted the personal data listed in the attached file/);
   assert.doesNotMatch(posts[0].content.text + posts[0].content.html, /Real@Person|real@person/);
   assert.deepEqual(posts[0].content.attachments, [{ fileId: "file-1", name: "your-data.json" }]);
 

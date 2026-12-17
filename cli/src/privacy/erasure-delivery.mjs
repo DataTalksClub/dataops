@@ -15,19 +15,11 @@ import { FlowError } from "./erasure-flow.mjs";
 const itemUrl = (id) => `/api/email-queue/items/${encodeURIComponent(id)}`;
 
 /** The mail as the case defines it, before the queue sees it. */
-export function buildMail(state, { thread, originalSubject, fileId, now }) {
-  const deleted = [];
-  const kept = [];
-  for (const entry of Object.values(state.sources)) {
-    if (entry.status === "erased_verified") {
-      deleted.push({ label: entry.label });
-      for (const item of entry.retained ?? []) kept.push({ label: item.name, note: item.note });
-    } else if (entry.status === "retained_disposition") {
-      kept.push({ label: entry.label, note: entry.reason });
-    }
+export function buildMail(state, { thread, originalSubject, fileId }) {
+  if (!Object.values(state.sources).some((entry) => entry.status === "erased_verified")) {
+    throw new FlowError("nothing_deleted_to_report");
   }
-  const expires = state.plan?.expiresAt ?? new Date(now).toISOString();
-  return { thread, fileId, ...renderEmail({ originalSubject, deleted, kept, expires: expires.slice(0, 10) }) };
+  return { thread, fileId, ...renderEmail({ originalSubject }) };
 }
 
 function requireDeliverable(state, store, { live, agreed }) {
@@ -58,13 +50,13 @@ export async function uploadExport(root, { api, taskId, upload }) {
 }
 
 /** Render the draft; in a live case also create the queue item (deduplicated by case key). */
-export async function draftMail(root, { api, thread, originalSubject, now = Date.now(), agreed = agreedTemplateDigest }) {
+export async function draftMail(root, { api, thread, originalSubject, agreed = agreedTemplateDigest }) {
   const store = openStore(root);
   return store.locked(async () => {
     const state = store.read("operator", "case.json");
     requireDeliverable(state, store, { live: state.mode === "live", agreed });
     if (!thread || !originalSubject) throw new FlowError("original_thread_and_subject_required");
-    const mail = buildMail(state, { thread, originalSubject, fileId: state.mail?.fileId, now });
+    const mail = buildMail(state, { thread, originalSubject, fileId: state.mail?.fileId });
     store.write("operator", "mail-preview.txt", `${mail.subject}\n\n${mail.text}`);
     store.write("operator", "mail-preview.html", mail.html);
     const contentHash = sha(JSON.stringify([state.subject.email, mail.thread, mail.subject, mail.text, mail.html, state.mail?.exportSha256 ?? null]));

@@ -65,6 +65,7 @@ const messages = {
   disposition_reason_and_opaque_evidence_ref_required: "Pass --reason and an opaque --evidence-ref with no identifiers.",
   source_already_resolved: "That source is already resolved.",
   scope_unresolved_or_unconfirmed: "Run receipt --confirm-complete after every source is resolved.",
+  nothing_deleted_to_report: "No verified deletions are available to report.",
   already_sent: "The email for this case was already sent.",
   template_not_agreed: "The email template has not been agreed. Show the template and obtain Alexey's agreement first.",
   receipt_or_export_missing: "The receipt or recipient export is missing.",
