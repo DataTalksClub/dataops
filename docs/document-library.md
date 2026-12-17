@@ -1,6 +1,6 @@
 # Document library
 
-The Documents surface (`/documents/library`, `/documents/signing`) keeps
+The Documents surface (`/documents`, `/documents/signing`) keeps
 important operations records in one place so they are not lost in task
 attachments, and surfaces the documents signed through the DataOps
 e-sign flow next to them.
@@ -17,7 +17,12 @@ grant in `infra/template.full.yaml`.
   (`reused: true`) instead of a second object. Uploads cap at 4 MiB
   (Lambda payload parity with task files).
 - Search by title/file text, filter by dossier (e.g. `azav`), document
-  type and tag. Dossiers are free text; `general` is the default.
+  type, tag and lifecycle. Dossiers are free text; `general` is the default.
+- `lifecycle` is `long-lived` for records with ongoing reference value and
+  `task-only` for material specific to one task. Uploads and signed-contract
+  filings default to `long-lived`; task-file filings default to `task-only`.
+  Edit the field in the Library or use `dataops library set-lifecycle`.
+  Lifecycle labels do not schedule deletion or change archive status.
 - Archive is reversible: the object, its links and backups are kept and
   the record stays readable by id. Nothing deletes library records.
 - `GET /:id/verify` recomputes the SHA-256 of the stored bytes against
@@ -29,7 +34,7 @@ grant in `infra/template.full.yaml`.
   stays on `GET /api/contracts/:id/audit`).
 
 API base: `/api/document-library`. CLI parity: `dataops library ...`
-(list, show, upload, download, verify, archive, restore,
+(list, show, set-lifecycle, upload, download, verify, archive, restore,
 file-from-task, file-from-contract). The CLI verifies size and SHA-256
 before writing any download.
 

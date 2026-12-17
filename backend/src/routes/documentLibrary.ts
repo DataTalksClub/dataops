@@ -12,6 +12,7 @@ import {
   setLibraryDocumentArchived,
   updateLibraryDocument,
   type LibraryDocType,
+  type LibraryDocumentPatch,
 } from '../db/documentLibrary';
 import { getContract } from '../db/sponsorContracts';
 import { CollectionCursorError, encodeCollectionCursor } from '../db/collectionPagination';
@@ -34,9 +35,10 @@ import { parseMultipart } from './files';
 import { noStoreJson as json, parseJsonObjectEvent as parse } from '../http';
 import { resolveInteractiveActor } from '../identity/actor';
 import { recordRequestError } from '../requestErrorLog';
-import type { LambdaEvent, LambdaResponse } from '../types';
+import { LIBRARY_LIFECYCLES, type LambdaEvent, type LambdaResponse, type LibraryLifecycle } from '../types';
 
 const DEFAULT_DOSSIER = 'general';
+const INVALID_LIFECYCLE = { error: `lifecycle must be one of: ${LIBRARY_LIFECYCLES.join(', ')}` };
 
 function isPreviewableType(contentType: string): boolean {
   const type = contentType.split(';')[0].trim().toLowerCase();
@@ -70,6 +72,11 @@ function docTypeOf(value: unknown): LibraryDocType | null {
   return (LIBRARY_DOC_TYPES as readonly string[]).includes(docType) ? (docType as LibraryDocType) : null;
 }
 
+function lifecycleOf(value: unknown): LibraryLifecycle | null {
+  const lifecycle = cleanText(value, 20).toLowerCase();
+  return LIBRARY_LIFECYCLES.find((option) => option === lifecycle) ?? null;
+}
+
 function sortLibrary(items: Record<string, unknown>[]): Record<string, unknown>[] {
   return [...items].sort((left, right) => (
     String(right.createdAt || '').localeCompare(String(left.createdAt || ''))
@@ -94,6 +101,8 @@ async function handleUpload(event: LambdaEvent, actorId: string, client: DynamoD
   const dossier = cleanText(parsed.fields.dossier, 80).toLowerCase() || DEFAULT_DOSSIER;
   const docType = docTypeOf(parsed.fields.docType);
   if (!docType) return json(400, { error: `docType must be one of: ${LIBRARY_DOC_TYPES.join(', ')}` });
+  const lifecycle = lifecycleOf(parsed.fields.lifecycle ?? 'long-lived');
+  if (!lifecycle) return json(400, INVALID_LIFECYCLE);
   const tags = parseTags(parsed.fields.tags);
   if (tags === null as unknown as undefined) return json(400, { error: 'tags must be a JSON array of strings' });
 
@@ -113,6 +122,7 @@ async function handleUpload(event: LambdaEvent, actorId: string, client: DynamoD
       title,
       dossier,
       docType,
+      lifecycle,
       ...(tags ? { tags } : {}),
       filename: parsed.file.filename,
       contentType: parsed.file.contentType,
@@ -139,9 +149,12 @@ async function handleList(actorId: string, event: LambdaEvent, client: DynamoDBD
   if (docType && !(LIBRARY_DOC_TYPES as readonly string[]).includes(docType)) {
     return json(400, { error: `docType must be one of: ${LIBRARY_DOC_TYPES.join(', ')}` });
   }
+  const lifecycle = params.lifecycle === undefined ? undefined : lifecycleOf(params.lifecycle);
+  if (lifecycle === null) return json(400, INVALID_LIFECYCLE);
   const filters = {
     ...(params.dossier ? { dossier: cleanText(params.dossier, 80).toLowerCase() } : {}),
     ...(docType ? { docType } : {}),
+    ...(lifecycle ? { lifecycle } : {}),
     ...(params.tag ? { tag: cleanText(params.tag, 30) } : {}),
     includeArchived: archived !== 'active',
   };
@@ -176,6 +189,8 @@ async function handleFileFromTask(body: Record<string, unknown>, actorId: string
   const dossier = cleanText(body.dossier, 80).toLowerCase() || DEFAULT_DOSSIER;
   const docType = docTypeOf(body.docType);
   if (!docType) return json(400, { error: `docType must be one of: ${LIBRARY_DOC_TYPES.join(', ')}` });
+  const lifecycle = body.lifecycle === undefined ? 'task-only' : lifecycleOf(body.lifecycle);
+  if (!lifecycle) return json(400, INVALID_LIFECYCLE);
   const tags = parseTags(body.tags);
   if (tags === null as unknown as undefined) return json(400, { error: 'tags must be a JSON array of strings' });
   let bytes: Buffer;
@@ -198,6 +213,7 @@ async function handleFileFromTask(body: Record<string, unknown>, actorId: string
       title,
       dossier,
       docType,
+      lifecycle,
       ...(tags ? { tags } : {}),
       filename: String(record.filename || 'document'),
       contentType: String(record.contentType || getMimeType(String(record.filename || ''))),
@@ -220,6 +236,8 @@ async function handleFileFromTask(body: Record<string, unknown>, actorId: string
 async function handleFileFromContract(body: Record<string, unknown>, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
   const contractId = cleanText(body.contractId, 160);
   if (!contractId) return json(400, { error: 'contractId is required' });
+  const lifecycle = body.lifecycle === undefined ? 'long-lived' : lifecycleOf(body.lifecycle);
+  if (!lifecycle) return json(400, INVALID_LIFECYCLE);
   const contract = await getContract(client, contractId);
   if (!contract) return json(404, { error: 'Contract not found', code: 'contract_not_found' });
   const existing = await findLibraryDocumentByContract(client, contractId);
@@ -249,6 +267,7 @@ async function handleFileFromContract(body: Record<string, unknown>, client: Dyn
       title,
       dossier,
       docType: 'contract',
+      lifecycle,
       filename,
       contentType: 'application/pdf',
       sizeBytes: bytes.length,
@@ -345,7 +364,7 @@ export async function handleDocumentLibraryRoutes(
     if (!action && (method === 'PATCH' || method === 'PUT')) {
       const body = parse(event);
       if (!body) return json(400, { error: 'Invalid JSON' });
-      const patch: { title?: string; dossier?: string; docType?: LibraryDocType; tags?: string[] } = {};
+      const patch: LibraryDocumentPatch = {};
       if (body.title !== undefined) {
         const title = cleanText(body.title, 200);
         if (!title) return json(400, { error: 'title must contain 1–200 characters' });
@@ -360,6 +379,11 @@ export async function handleDocumentLibraryRoutes(
         const docType = docTypeOf(body.docType);
         if (!docType) return json(400, { error: `docType must be one of: ${LIBRARY_DOC_TYPES.join(', ')}` });
         patch.docType = docType;
+      }
+      if (body.lifecycle !== undefined) {
+        const lifecycle = lifecycleOf(body.lifecycle);
+        if (!lifecycle) return json(400, INVALID_LIFECYCLE);
+        patch.lifecycle = lifecycle;
       }
       if (body.tags !== undefined) {
         const tags = parseTags(body.tags);

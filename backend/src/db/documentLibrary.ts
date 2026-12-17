@@ -6,6 +6,7 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
+import type { LibraryLifecycle } from '../types';
 import { cleanItem as cleanDbItem } from './cleanItem';
 import { TABLE_FILES } from './tableNames';
 import { readCollectionPage } from './collectionPage';
@@ -28,6 +29,7 @@ export type LibraryDocType = (typeof LIBRARY_DOC_TYPES)[number];
 export interface LibraryDocumentFilters {
   dossier?: string;
   docType?: string;
+  lifecycle?: LibraryLifecycle;
   tag?: string;
   includeArchived?: boolean;
 }
@@ -36,6 +38,7 @@ export interface LibraryDocumentInput {
   title: string;
   dossier: string;
   docType: LibraryDocType;
+  lifecycle: LibraryLifecycle;
   tags?: string[];
   filename: string;
   contentType: string;
@@ -49,6 +52,8 @@ export interface LibraryDocumentInput {
   sourceFileId?: string;
   sourceContractId?: string;
 }
+
+export type LibraryDocumentPatch = Partial<Pick<LibraryDocumentInput, 'title' | 'dossier' | 'docType' | 'lifecycle' | 'tags'>>;
 
 function libraryKey(id: string): { PK: string; SK: string } {
   return { PK: `FILE#${id}`, SK: `FILE#${id}` };
@@ -105,6 +110,11 @@ export function listLibraryDocumentsPage(
     expressions.push('#docType = :docType');
     names['#docType'] = 'docType';
     values[':docType'] = filters.docType;
+  }
+  if (filters.lifecycle) {
+    expressions.push('#lifecycle = :lifecycle');
+    names['#lifecycle'] = 'lifecycle';
+    values[':lifecycle'] = filters.lifecycle;
   }
   if (filters.tag) {
     expressions.push('contains(tags, :tag)');
@@ -171,7 +181,7 @@ export async function findLibraryDocumentByContract(
 export async function updateLibraryDocument(
   client: DynamoDBDocumentClient,
   id: string,
-  patch: { title?: string; dossier?: string; docType?: LibraryDocType; tags?: string[] },
+  patch: LibraryDocumentPatch,
 ): Promise<Record<string, unknown> | null> {
   const current = await getLibraryDocument(client, id);
   if (!current) return null;
