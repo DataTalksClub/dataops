@@ -96,6 +96,7 @@ describe('API - Document library', () => {
     assert.equal(created.document.title, 'Tax certificate');
     assert.equal(created.document.dossier, 'azav');
     assert.equal(created.document.docType, 'certificate');
+    assert.equal(created.document.lifecycle, 'long-lived');
     assert.ok(created.document.storagePath.startsWith('library/'));
 
     const second = await handler({
@@ -112,13 +113,14 @@ describe('API - Document library', () => {
   it('lists, searches and filters; archives and restores reversibly', async () => {
     const pdf = await samplePdf('second document');
     const { body, contentType } = buildMultipart(
-      { title: 'Operating policy', dossier: 'operations', docType: 'policy' },
+      { title: 'Operating policy', dossier: 'operations', docType: 'policy', lifecycle: 'task-only' },
       { fieldName: 'file', filename: 'policy.pdf', content: pdf, contentType: 'application/pdf' },
     );
     const uploaded = data(await handler({
       httpMethod: 'POST', path: '/api/document-library', headers: { 'content-type': contentType }, body, isBase64Encoded: false,
     }, {}));
     assert.equal(uploaded.document.dossier, 'operations');
+    assert.equal(uploaded.document.lifecycle, 'task-only');
 
     const byDossier = data(await invoke('GET', '/api/document-library?dossier=azav'));
     assert.equal(byDossier.documents.items.length, 1);
@@ -130,8 +132,14 @@ describe('API - Document library', () => {
     const byType = data(await invoke('GET', '/api/document-library?docType=certificate'));
     assert.equal(byType.documents.items.length, 1);
 
+    const taskOnly = data(await invoke('GET', '/api/document-library?dossier=operations&lifecycle=task-only'));
+    assert.deepEqual(taskOnly.documents.items.map((item: any) => item.id), [uploaded.document.id]);
+    const noMatches = data(await invoke('GET', '/api/document-library?dossier=operations&lifecycle=long-lived'));
+    assert.deepEqual(noMatches.documents.items, []);
+
     const archived = data(await invoke('POST', `/api/document-library/${uploaded.document.id}/archive`, { reason: 'superseded' }));
     assert.ok(archived.document.archivedAt);
+    assert.equal(archived.document.lifecycle, 'task-only');
     const active = data(await invoke('GET', '/api/document-library'));
     assert.ok(active.documents.items.every((item: any) => !item.archivedAt));
     const onlyArchived = data(await invoke('GET', '/api/document-library?archived=archived'));
@@ -148,10 +156,13 @@ describe('API - Document library', () => {
     const list = data(await invoke('GET', '/api/document-library?q=policy'));
     const id = list.documents.items[0].id;
     const before = data(await invoke('GET', `/api/document-library/${id}`));
-    const updated = data(await invoke('PATCH', `/api/document-library/${id}`, { title: 'Operating policy v2', dossier: 'azav', docType: 'report' }));
+    const updated = data(await invoke('PATCH', `/api/document-library/${id}`, { title: 'Operating policy v2', dossier: 'azav', docType: 'report', lifecycle: 'long-lived' }));
     assert.equal(updated.document.title, 'Operating policy v2');
     assert.equal(updated.document.dossier, 'azav');
     assert.equal(updated.document.docType, 'report');
+    assert.equal(updated.document.lifecycle, 'long-lived');
+    const matching = data(await invoke('GET', '/api/document-library?dossier=azav&docType=report&lifecycle=long-lived'));
+    assert.deepEqual(matching.documents.items.map((item: any) => item.id), [id]);
     assert.equal(updated.document.sha256, before.document.sha256);
     assert.equal(updated.document.storagePath, before.document.storagePath);
   });
@@ -190,6 +201,7 @@ describe('API - Document library', () => {
     const filedBody = data(filed);
     assert.equal(filedBody.document.sourceTaskId, task.id);
     assert.equal(filedBody.document.sourceFileId, fileId);
+    assert.equal(filedBody.document.lifecycle, 'task-only');
     assert.ok(filedBody.document.storagePath.startsWith('library/'));
 
     // The original task file still serves.
@@ -197,9 +209,10 @@ describe('API - Document library', () => {
     assert.equal(original.file.id, fileId);
 
     // Filing the same bytes again reuses the library record.
-    const again = data(await invoke('POST', '/api/document-library/file-from-task', { taskId: task.id, fileId }));
+    const again = data(await invoke('POST', '/api/document-library/file-from-task', { taskId: task.id, fileId, lifecycle: 'long-lived' }));
     assert.equal(again.reused, true);
     assert.equal(again.document.id, filedBody.document.id);
+    assert.equal(again.document.lifecycle, 'task-only');
   });
 
   it('files a signed contract once and keeps the audit trail on the contract', async () => {
@@ -222,6 +235,7 @@ describe('API - Document library', () => {
     const filedBody = data(filed);
     assert.equal(filedBody.document.sourceContractId, created.id);
     assert.equal(filedBody.document.docType, 'contract');
+    assert.equal(filedBody.document.lifecycle, 'long-lived');
     assert.equal(filedBody.document.dossier, 'signing');
     assert.ok(filedBody.auditUrl.endsWith(`/api/contracts/${created.id}/audit`));
     assert.ok(filedBody.pdfUrl.endsWith(`/api/contracts/${created.id}/pdf`));
@@ -242,6 +256,8 @@ describe('API - Document library', () => {
 
   it('rejects invalid input without storing anything', async () => {
     assert.equal((await invoke('GET', '/api/document-library/no-such-id')).statusCode, 404);
+    assert.equal((await invoke('GET', '/api/document-library?lifecycle=forever')).statusCode, 400);
+    assert.equal((await invoke('PATCH', '/api/document-library/no-such-id', { lifecycle: null })).statusCode, 400);
     const missing = await invoke('POST', '/api/document-library/file-from-task', { taskId: 'nope', fileId: 'nope' });
     assert.equal(missing.statusCode, 404);
     const unsigned = data(await invoke('POST', '/api/contracts/esign', {

@@ -397,6 +397,9 @@ export interface Task {
 
 // --- File ---
 
+export const LIBRARY_LIFECYCLES = ['long-lived', 'task-only'] as const;
+export type LibraryLifecycle = (typeof LIBRARY_LIFECYCLES)[number];
+
 export interface FileRecord {
   id: string;
   taskId: string;
@@ -407,6 +410,7 @@ export interface FileRecord {
   /** Document library only: dossier (folder) and document type labels, and the bare SHA-256 of the bytes. */
   dossier?: string;
   docType?: string;
+  lifecycle?: LibraryLifecycle;
   sha256?: string;
   storagePath: string;
   storageProvider?: 'local-dev' | 's3' | 'dropbox' | 'google-drive' | 'external-url' | 'unknown';

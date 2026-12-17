@@ -134,7 +134,7 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   "/documents": {
     view: "documents",
     tasksSection: "queue",
-    params: ["q", "dossier", "type"],
+    params: ["q", "dossier", "type", "lifecycle"],
   },
   "/documents/signing": { view: "documents", tasksSection: "queue", params: [] },
   "/processes": {

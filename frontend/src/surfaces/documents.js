@@ -17,6 +17,11 @@ const DOC_TYPES = [
   ["other", "Other"],
 ];
 
+const LIFECYCLES = [
+  ["long-lived", "Long-lived"],
+  ["task-only", "Task-only"],
+];
+
 const STATUS_LABEL = {
   draft: "Draft",
   sent: "Sent",
@@ -79,11 +84,12 @@ export function createDocumentsSurface(context) {
       q: params.get("q") || "",
       dossier: params.get("dossier") || "",
       type: params.get("type") || "",
+      lifecycle: params.get("lifecycle") || "",
     };
   }
 
   function filtersKey(filters) {
-    return [filters.q, filters.dossier, filters.type].join("|");
+    return JSON.stringify(filters);
   }
 
   function openUrl(url) {
@@ -103,9 +109,19 @@ export function createDocumentsSurface(context) {
     if (filters.q) query.q = filters.q;
     if (filters.dossier) query.dossier = filters.dossier;
     if (filters.type) query.docType = filters.type;
+    if (filters.lifecycle) query.lifecycle = filters.lifecycle;
     try {
-      const payload = await api(libraryPath("", query));
-      library = Array.isArray(payload?.documents?.items) ? payload.documents.items : [];
+      const items = [];
+      let cursor;
+      do {
+        const payload = await api(libraryPath("", { ...query, cursor }));
+        if (Array.isArray(payload?.documents?.items)) items.push(...payload.documents.items);
+        cursor = payload?.documents?.nextCursor;
+      } while (cursor);
+      library = items.sort((left, right) => (
+        String(right.createdAt || "").localeCompare(String(left.createdAt || ""))
+        || String(left.id || "").localeCompare(String(right.id || ""))
+      ));
       libraryLoadedKey = key;
       libraryFailedKey = "";
     } catch (caught) {
@@ -246,6 +262,10 @@ export function createDocumentsSurface(context) {
     return DOC_TYPES.find(([id]) => id === value)?.[1] || value || "Other";
   }
 
+  function lifecycleLabel(value) {
+    return LIFECYCLES.find(([id]) => id === value)?.[1] || value;
+  }
+
   function renderLibraryFilters(root) {
     const filters = currentFilters();
     const form = el(documentRef, "form", "documents-toolbar");
@@ -259,10 +279,12 @@ export function createDocumentsSurface(context) {
     dossier.setAttribute("aria-label", "Dossier");
     const type = selectInput([["", "All types"], ...DOC_TYPES], filters.type);
     type.setAttribute("aria-label", "Document type");
+    const lifecycle = selectInput([["", "All lifecycles"], ...LIFECYCLES], filters.lifecycle);
+    lifecycle.setAttribute("aria-label", "Lifecycle");
     const searchButton = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Search");
     searchButton.type = "submit";
-    form.append(field("Search", search), field("Dossier", dossier), field("Type", type), searchButton);
-    const active = filters.q || filters.dossier || filters.type;
+    form.append(field("Search", search), field("Dossier", dossier), field("Type", type), field("Lifecycle", lifecycle), searchButton);
+    const active = Object.values(filters).some(Boolean);
     if (active) {
       const clear = el(documentRef, "button", "dk-button dk-button--sm", "Clear");
       clear.type = "button";
@@ -275,6 +297,7 @@ export function createDocumentsSurface(context) {
         q: search.value.trim(),
         dossier: dossier.value,
         type: type.value,
+        lifecycle: lifecycle.value,
       });
     });
     root.append(form);
@@ -296,10 +319,10 @@ export function createDocumentsSurface(context) {
     if (library.length === 0) {
       const empty = el(documentRef, "div", "dk-card");
       const inner = el(documentRef, "div", "dk-empty dk-empty--compact");
-      const filters = currentFilters();
+      const filtered = Object.values(currentFilters()).some(Boolean);
       inner.append(el(documentRef, "p", "dk-empty__title",
-        filters.q || filters.dossier || filters.type ? "No documents match" : "No important records stored yet"));
-      if (!(filters.q || filters.dossier || filters.type)) {
+        filtered ? "No documents match" : "No important records stored yet"));
+      if (!filtered) {
         inner.append(el(documentRef, "p", "dk-muted", "Upload the AZAV dossier and other operations records so they are not lost."));
       }
       empty.append(inner);
@@ -324,7 +347,7 @@ export function createDocumentsSurface(context) {
       const table = el(documentRef, "table", "dk-table");
       const head = el(documentRef, "thead");
       const headRow = el(documentRef, "tr");
-      for (const [label, hide] of [["Date", ""], ["Name", ""], ["Type", "documents-hide-phone"], ["Size", "documents-hide-phone"], ["File", ""]]) {
+      for (const [label, hide] of [["Date", ""], ["Name", ""], ["Type", "documents-hide-phone"], ["Lifecycle", ""], ["Size", "documents-hide-phone"], ["File", ""]]) {
         const cell = el(documentRef, "th", hide, label);
         headRow.append(cell);
       }
@@ -342,6 +365,7 @@ export function createDocumentsSurface(context) {
         if (item.archivedAt) nameCell.append(el(documentRef, "span", "dk-muted", " · archived"));
         row.append(nameCell);
         row.append(el(documentRef, "td", "documents-hide-phone", docTypeLabel(item.docType)));
+        row.append(el(documentRef, "td", "", lifecycleLabel(item.lifecycle)));
         row.append(el(documentRef, "td", "documents-hide-phone", formatBytes(item.sizeBytes)));
         const fileCell = el(documentRef, "td");
         const open = el(documentRef, "button", "documents-action", "Open");
@@ -367,6 +391,7 @@ export function createDocumentsSurface(context) {
       ["File", String(item.filename || "")],
       ["Dossier", String(item.dossier || "")],
       ["Type", docTypeLabel(item.docType)],
+      ["Lifecycle", lifecycleLabel(item.lifecycle)],
       ["Size", `${formatBytes(item.sizeBytes)} · sha256 ${String(item.sha256 || "").slice(0, 12)}…`],
       ["Stored", formatDate(item.createdAt)],
     ];
@@ -450,9 +475,10 @@ export function createDocumentsSurface(context) {
       const title = textInput(String(item.title || ""));
       const dossier = textInput(String(item.dossier || ""), "e.g. azav");
       const type = selectInput(DOC_TYPES, String(item.docType || "other"));
+      const lifecycle = selectInput(LIFECYCLES, item.lifecycle);
       const tags = textInput(Array.isArray(item.tags) ? item.tags.join(", ") : "");
       const status = el(documentRef, "p", "dk-muted", "");
-      bodyEl.append(field("Title", title), field("Dossier", dossier), field("Type", type), field("Tags (comma separated)", tags), status);
+      bodyEl.append(field("Title", title), field("Dossier", dossier), field("Type", type), field("Lifecycle", lifecycle), field("Tags (comma separated)", tags), status);
       const save = el(documentRef, "button", "dk-button dk-button--primary dk-button--sm", "Save");
       save.type = "button";
       save.addEventListener("click", async () => {
@@ -468,6 +494,7 @@ export function createDocumentsSurface(context) {
               title: title.value.trim(),
               dossier: dossier.value.trim(),
               docType: type.value,
+              lifecycle: lifecycle.value,
               tags: tags.value.split(",").map((tag) => tag.trim()).filter(Boolean),
             }),
           });
@@ -528,12 +555,14 @@ export function createDocumentsSurface(context) {
       const newTitle = textInput("", "Defaults to the file name");
       const newDossier = textInput("", "e.g. azav");
       const newType = selectInput(DOC_TYPES, "other");
+      const newLifecycle = selectInput(LIFECYCLES, "long-lived");
       const uploadPane = el(documentRef, "div", "dk-stack");
-      uploadPane.append(field("File", fileInput), field("Title", newTitle), field("Dossier", newDossier), field("Type", newType));
+      uploadPane.append(field("File", fileInput), field("Title", newTitle), field("Dossier", newDossier), field("Type", newType), field("Lifecycle", newLifecycle));
       const taskId = textInput("", "Task the file is attached to");
       const fileId = textInput("", "File id from the task");
       const taskTitle = textInput("", "Library title");
       const taskDossier = textInput("", "e.g. azav");
+      const taskLifecycle = selectInput(LIFECYCLES, "task-only");
       const taskPane = el(documentRef, "div", "dk-stack");
       taskPane.hidden = true;
       taskPane.append(
@@ -541,13 +570,16 @@ export function createDocumentsSurface(context) {
         field("File id", fileId),
         field("Title", taskTitle),
         field("Dossier", taskDossier),
+        field("Lifecycle", taskLifecycle),
         el(documentRef, "p", "dk-muted", "The task file stays untouched; a copy is filed in the library."),
       );
       const contractId = textInput("", "Signed contract id");
+      const contractLifecycle = selectInput(LIFECYCLES, "long-lived");
       const contractPane = el(documentRef, "div", "dk-stack");
       contractPane.hidden = true;
       contractPane.append(
         field("Contract id", contractId),
+        field("Lifecycle", contractLifecycle),
         el(documentRef, "p", "dk-muted", "Files the signed PDF once; retries reuse the same record. The audit trail stays on the contract."),
       );
       panes.upload = uploadPane;
@@ -570,6 +602,7 @@ export function createDocumentsSurface(context) {
             if (newTitle.value.trim()) form.append("title", newTitle.value.trim());
             if (newDossier.value.trim()) form.append("dossier", newDossier.value.trim());
             form.append("docType", newType.value);
+            form.append("lifecycle", newLifecycle.value);
             await api("", { method: "POST", body: form });
           } else if (mode === "task") {
             if (!taskId.value.trim() || !fileId.value.trim()) {
@@ -581,6 +614,7 @@ export function createDocumentsSurface(context) {
               body: JSON.stringify({
                 taskId: taskId.value.trim(),
                 fileId: fileId.value.trim(),
+                lifecycle: taskLifecycle.value,
                 ...(taskTitle.value.trim() ? { title: taskTitle.value.trim() } : {}),
                 ...(taskDossier.value.trim() ? { dossier: taskDossier.value.trim() } : {}),
               }),
@@ -590,7 +624,7 @@ export function createDocumentsSurface(context) {
               status.textContent = "Contract id is required.";
               return;
             }
-            await api("/file-from-contract", { method: "POST", body: JSON.stringify({ contractId: contractId.value.trim() }) });
+            await api("/file-from-contract", { method: "POST", body: JSON.stringify({ contractId: contractId.value.trim(), lifecycle: contractLifecycle.value }) });
           }
           dialog.close();
           actionNotice = "Filed in the library.";

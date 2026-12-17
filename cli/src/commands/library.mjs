@@ -12,15 +12,16 @@ export const librarySummary = "Operations document library: important docs kept 
 export const libraryHelp = `dataops library - the operations document library (Library tab of Documents)
 
 Usage
-  dataops library list [--dossier D] [--type certificate|contract|filing|policy|report|evidence|other] [--tag TAG] [--q TEXT] [--archived active|archived|all]
+  dataops library list [--dossier D] [--type certificate|contract|filing|policy|report|evidence|other] [--tag TAG] [--lifecycle long-lived|task-only] [--q TEXT] [--archived active|archived|all]
   dataops library show <id>
-  dataops library upload <path> [--title TITLE] [--dossier DOSSIER] [--type TYPE] [--tags a,b]
+  dataops library set-lifecycle <id> <long-lived|task-only>
+  dataops library upload <path> [--title TITLE] [--dossier DOSSIER] [--type TYPE] [--lifecycle LIFECYCLE] [--tags a,b]
   dataops library download <id> [--output PATH]
   dataops library verify <id>
   dataops library archive <id> [--reason TEXT]
   dataops library restore <id>
-  dataops library file-from-task <task-id> <file-id> [--title TITLE] [--dossier DOSSIER] [--type TYPE]
-  dataops library file-from-contract <contract-id>
+  dataops library file-from-task <task-id> <file-id> [--title TITLE] [--dossier DOSSIER] [--type TYPE] [--lifecycle LIFECYCLE]
+  dataops library file-from-contract <contract-id> [--lifecycle LIFECYCLE]
 
 Uploads file a new object under library/ with sha256 dedup: the same bytes
 come back as reused instead of a second object. Filing from a task file or a
@@ -32,6 +33,7 @@ Archive is reversible; nothing is ever deleted through this family.
 export const libraryCommands = {
   list,
   show,
+  "set-lifecycle": setLifecycle,
   upload,
   download,
   verify,
@@ -46,11 +48,13 @@ function query(args) {
   const dossier = optionalString(args, "dossier");
   const type = optionalString(args, "type");
   const tag = optionalString(args, "tag");
+  const lifecycle = optionalString(args, "lifecycle");
   const q = optionalString(args, "q") ?? optionalString(args, "search");
   const archived = optionalString(args, "archived");
   if (dossier) params.dossier = dossier;
   if (type) params.docType = type;
   if (tag) params.tag = tag;
+  if (lifecycle) params.lifecycle = lifecycle;
   if (q) params.q = q;
   if (archived) params.archived = archived;
   return params;
@@ -72,6 +76,7 @@ export async function list(args, io) {
     ["TITLE", (item) => item.title],
     ["DOSSIER", (item) => item.dossier],
     ["TYPE", (item) => item.docType],
+    ["LIFECYCLE", (item) => item.lifecycle],
     ["SIZE", (item) => String(item.sizeBytes ?? "")],
     ["ARCHIVED", (item) => (item.archivedAt ? "yes" : "")],
   ], "No documents in the library.");
@@ -88,6 +93,7 @@ export async function show(args, io) {
     ["filename", item.filename],
     ["dossier", item.dossier],
     ["type", item.docType],
+    ["lifecycle", item.lifecycle],
     ["tags", Array.isArray(item.tags) ? item.tags.join(", ") : undefined],
     ["size", item.sizeBytes],
     ["sha256", item.sha256],
@@ -99,8 +105,17 @@ export async function show(args, io) {
   return result;
 }
 
+async function setLifecycle(args, io) {
+  const usage = "dataops library set-lifecycle <id> <long-lived|task-only>";
+  const id = positional(args, 0, usage);
+  const lifecycle = positional(args, 1, usage);
+  const result = await apiFor(args).patch(`/api/document-library/${enc(id)}`, { lifecycle });
+  if (!args.json) io.print(`Set lifecycle for ${id} to ${result.document.lifecycle}.`);
+  return result;
+}
+
 export async function upload(args, io) {
-  const usage = "dataops library upload <path> [--title TITLE] [--dossier DOSSIER] [--type TYPE]";
+  const usage = "dataops library upload <path> [--title TITLE] [--dossier DOSSIER] [--type TYPE] [--lifecycle LIFECYCLE]";
   const path = positional(args, 0, usage);
   const api = apiFor(args);
   const bytes = readFileSync(path);
@@ -108,6 +123,7 @@ export async function upload(args, io) {
     title: optionalString(args, "title"),
     dossier: optionalString(args, "dossier"),
     docType: optionalString(args, "type"),
+    lifecycle: optionalString(args, "lifecycle"),
   };
   const tags = optionalString(args, "tags");
   const { body, contentType } = multipart(
@@ -163,12 +179,14 @@ export async function restore(args, io) {
 }
 
 export async function fileFromTask(args, io) {
-  const usage = "dataops library file-from-task <task-id> <file-id> [--title TITLE] [--dossier DOSSIER] [--type TYPE]";
+  const usage = "dataops library file-from-task <task-id> <file-id> [--title TITLE] [--dossier DOSSIER] [--type TYPE] [--lifecycle LIFECYCLE]";
   const taskId = positional(args, 0, usage);
   const fileId = positional(args, 1, usage);
+  const lifecycle = optionalString(args, "lifecycle");
   const result = await apiFor(args).post("/api/document-library/file-from-task", {
     taskId,
     fileId,
+    ...(lifecycle ? { lifecycle } : {}),
     ...(optionalString(args, "title") ? { title: optionalString(args, "title") } : {}),
     ...(optionalString(args, "dossier") ? { dossier: optionalString(args, "dossier") } : {}),
     ...(optionalString(args, "type") ? { docType: optionalString(args, "type") } : {}),
@@ -179,7 +197,8 @@ export async function fileFromTask(args, io) {
 
 export async function fileFromContract(args, io) {
   const contractId = positional(args, 0, "dataops library file-from-contract <contract-id>");
-  const result = await apiFor(args).post("/api/document-library/file-from-contract", { contractId });
+  const lifecycle = optionalString(args, "lifecycle");
+  const result = await apiFor(args).post("/api/document-library/file-from-contract", { contractId, ...(lifecycle ? { lifecycle } : {}) });
   if (!args.json) io.print(result.reused ? `Already in the library as ${result.document.id}.` : `Filed signed contract ${contractId} as ${result.document.id}; the audit trail stays on the contract.`);
   return result;
 }

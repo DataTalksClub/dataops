@@ -25,24 +25,38 @@ const DOC = {
   filename: "tax.pdf",
   dossier: "azav",
   docType: "certificate",
+  lifecycle: "long-lived",
   sizeBytes: 9,
   sha256: createHash("sha256").update(Buffer.from("tax-bytes")).digest("hex"),
 };
 
 describe("library list/show/verify/archive/restore", () => {
-  test("list prints the dossier table and show prints fields", async () => {
-    fakePortal({
+  test("list filters by lifecycle and show prints it", async () => {
+    const calls = fakePortal({
       "GET /api/document-library": { documents: { items: [DOC] } },
       "GET /api/document-library/d-1": { document: DOC },
     });
     const io = captureIo();
-    assert.equal(await run(["library", "list", "--dossier", "azav"], io), 0);
+    assert.equal(await run(["library", "list", "--dossier", "azav", "--lifecycle", "long-lived"], io), 0);
     assert.ok(io.text().includes("Tax certificate"));
     assert.ok(io.text().includes("azav"));
+    assert.ok(io.text().includes("long-lived"));
+    assert.equal(calls[0].query.lifecycle, "long-lived");
 
     const showIo = captureIo();
     assert.equal(await run(["library", "show", "d-1"], showIo), 0);
     assert.ok(showIo.text().includes("d-1"));
+    assert.ok(showIo.text().includes("long-lived"));
+  });
+
+  test("set-lifecycle updates only the lifecycle", async () => {
+    const calls = fakePortal({
+      "PATCH /api/document-library/d-1": { document: { ...DOC, lifecycle: "task-only" } },
+    });
+    const io = captureIo();
+    assert.equal(await run(["library", "set-lifecycle", "d-1", "task-only"], io), 0);
+    assert.deepEqual(calls[0].body, { lifecycle: "task-only" });
+    assert.ok(io.text().includes("task-only"));
   });
 
   test("verify reports integrity and archive/restore round-trip", async () => {
