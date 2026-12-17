@@ -19,7 +19,7 @@ import {
   syncHostCopyAfterInviteWrite,
 } from '../src/calendar/hostCopySync';
 import { hostCopyLines, privateHostDescription, withoutHostCopyLines } from '../src/calendar/hostStreamControl';
-import { HOLD_ORGANIZER, holdEventUid, type HoldGoogleDeps, type LiveGoogleEvent } from '../src/calendar/holdGoogleSync';
+import { HOLD_ORGANIZER, fetchGoogleEvent, holdEventUid, type HoldGoogleDeps, type LiveGoogleEvent } from '../src/calendar/holdGoogleSync';
 import { saveCalendarOverlaySettings } from '../src/db/calendar';
 import { setCalendarHoldGoogleDepsForTests } from '../src/db/calendarHolds';
 import { createCard, updateCardAdditive } from '../src/db/cards';
@@ -300,6 +300,13 @@ describe('bringing the host copy up to date', () => {
   }
   const hostEntry = (google: ReturnType<typeof holdGoogleProvider>, id: string) =>
     [...google.events.get(HOST)!.values()].find(event => event.iCalUID === hostEntryUid(id))!;
+  /** The host calendar as a connection reads it: the selected connection is Orin's; `host-calendar` is the host's own. */
+  const asHost = (calendar: HoldGoogleDeps): HoldGoogleDeps => ({ ...calendar, connectionId: 'host-calendar' });
+  const remindersOf = async (connection: HoldGoogleDeps, eventId: string) => {
+    const seen = await fetchGoogleEvent(eventId, HOST, connection);
+    assert.equal(seen.state, 'ok');
+    return seen.state === 'ok' ? seen.event.reminders?.useDefault : undefined;
+  };
   const entryDescription = `Zoom link: ${zoomUrl}\n\nQ&A: ${room}\nQ&A presentation: ${present}\n\nPodcast document: ${DOC}`;
 
   it("an invitation its guests read gets a private entry of the host's own beside it, once, silently", async () => {
@@ -321,17 +328,19 @@ describe('bringing the host copy up to date', () => {
     assert.equal(entry.summary, `Live Q&A${HOST_ENTRY_TITLE_SUFFIX}`);
     assert.equal(entry.description, entryDescription);
     assert.deepEqual(
-      [entry.visibility, entry.organizer.email, entry.attendees, entry.reminders.useDefault, entry.guestsCanModify],
-      ['private', HOST, [{ email: HOST }], false, false],
+      [entry.visibility, entry.organizer.email, entry.attendees, entry.guestsCanModify],
+      ['private', HOST, [{ email: HOST }], false],
     );
     // The entry covers the invitation's block on the host's calendar, the five-minute lead included.
     assert.deepEqual([entry.start, entry.end], [
       { dateTime: '2031-02-01T13:55:00.000Z', timeZone: slot.timeZone }, { dateTime: slot.endIso, timeZone: slot.timeZone },
     ]);
+    // The import names reminders off. They are the importing account's own: the host's calendar keeps its defaults.
+    assert.equal(await remindersOf(calendar, entry.id), false);
+    assert.equal(await remindersOf(asHost(calendar), entry.id), true);
     const entryWrites = writes(google).slice(before);
     assert.deepEqual(entryWrites.map(call => [call.method, call.url.pathname, call.url.searchParams.get('sendUpdates')]), [
       ['POST', `/calendar/v3/calendars/${encodeURIComponent(HOST)}/events/import`, null],
-      ['PATCH', `/calendar/v3/calendars/${encodeURIComponent(HOST)}/events/${entry.id}`, 'none'],
     ]);
     // The invitation on the host's calendar and its organizer copy read the guest description as before.
     for (const calendarId of [HOST, HOLD_ORGANIZER]) {
@@ -356,24 +365,42 @@ describe('bringing the host copy up to date', () => {
     const selected = minted().length;
     assert.equal((await syncCardHostCopy(card, { calendar })).state, 'synced');
     assert.deepEqual([...new Set(minted().slice(selected))], ['orin-calendar']);
+    const entry = hostEntry(google, card.id);
 
+    // The host's connection holds event scopes alone, as the broker's Google Calendar preset grants them.
     google.state.connections = [{
       connection_id: 'host-calendar', provider: 'google', agent: 'personal-scheduler', operations: ['use'], status: 'connected',
-      verified_account_id: HOST.toUpperCase(), scopes: ['https://www.googleapis.com/auth/calendar'],
+      verified_account_id: HOST.toUpperCase(), scopes: [
+        'https://www.googleapis.com/auth/calendar.events.owned', 'https://www.googleapis.com/auth/calendar.freebusy', 'https://www.googleapis.com/auth/userinfo.email',
+      ],
     }];
     const own = await hostOwnConnection(calendar);
     assert.equal(own?.connectionId, 'host-calendar');
+    // Written through the selected connection, the entry leaves the host's reminders on; through the host's own connection they turn off.
+    assert.equal(await remindersOf(asHost(calendar), entry.id), true);
+    let before = minted().length;
+    const settled = await syncCardHostCopy(card, { calendar, own: async () => own });
+    assert.deepEqual([settled.state, settled.state === 'synced' && settled.changed, settled.state === 'synced' && settled.where], ['synced', true, 'entry']);
+    assert.deepEqual(minted().slice(before), ['orin-calendar', 'host-calendar', 'host-calendar']);
+    assert.equal(await remindersOf(asHost(calendar), entry.id), false);
+    before = minted().length;
+    const again = await syncCardHostCopy(card, { calendar, own: async () => own });
+    assert.equal(again.state === 'synced' && again.changed, false, 'an entry whose reminders are off is not written again');
+    assert.deepEqual(minted().slice(before), ['orin-calendar', 'host-calendar']);
+
     // A moved invitation moves the entry through the host's own connection; the invitation is still read through the selected one.
     const invitation = google.events.get(HOST)!.get(card.eventTime!.googleEventIds[HOST])!;
     Object.assign(invitation, { start: { dateTime: '2031-02-03T16:00:00.000Z', timeZone: slot.timeZone }, end: { dateTime: '2031-02-03T17:00:00.000Z', timeZone: slot.timeZone } });
     const moved = { ...card, eventTime: { ...card.eventTime!, startIso: '2031-02-03T16:00:00.000Z', endIso: '2031-02-03T17:00:00.000Z' } } as Card;
-    const before = minted().length;
+    before = minted().length;
     const synced = await syncCardHostCopy(moved, { calendar, own: async () => own });
     assert.equal(synced.state === 'synced' && synced.changed, true);
     assert.deepEqual(minted().slice(before), ['orin-calendar', 'host-calendar', 'host-calendar']);
     assert.equal(hostEntry(google, card.id).start.dateTime, '2031-02-03T16:00:00.000Z');
 
     // A connection of the host's that Google answers with another account steps aside: the entry is still written.
+    // Like the host's own it holds event scopes alone, so its account comes from OAuth's userinfo.
+    google.state.eventScopesAlone.add('another-calendar');
     const refused = { ...calendar, connectionId: 'another-calendar' };
     assert.equal((await syncCardHostCopy(moved, { calendar, own: async () => refused })).state, 'synced');
     Object.assign(invitation, { start: { dateTime: '2031-02-04T16:00:00.000Z', timeZone: slot.timeZone }, end: { dateTime: '2031-02-04T17:00:00.000Z', timeZone: slot.timeZone } });

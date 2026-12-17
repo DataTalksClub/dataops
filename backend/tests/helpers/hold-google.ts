@@ -20,6 +20,22 @@ export function holdGoogleProvider() {
     account: HOLD_ORGANIZER, failCalendar: '', loseInviteResponse: false, lumaStatus: 200,
     /** The Google Calendar connections the broker lists for the agent (see fetchDapierConnections). */
     connections: [] as Array<Record<string, unknown>>,
+    /** Connections holding event scopes alone: calendars/primary is beyond them, and Google answers 403. */
+    eventScopesAlone: new Set(['host-calendar']),
+  };
+  /** The account a broker token speaks as: the host's own connection answers as the host calendar. */
+  const accountOf = (init: any): string => {
+    const token = String(new Headers(init.headers || {}).get('Authorization') || '');
+    return token.endsWith(':host-calendar') ? HOST : state.account;
+  };
+  /**
+   * What the account reading an event sees of it. Like Google, an event's
+   * reminders are the authenticated user's own: a write turns them off for
+   * that account alone, and every other account keeps its calendar's defaults.
+   */
+  const view = (event: any, account: string) => {
+    const { remindersByAccount, ...rest } = event;
+    return { ...rest, reminders: remindersByAccount?.[account] || { useDefault: true, overrides: [] } };
   };
   const fetchImpl = (async (input: any, init: any = {}) => {
     const url = new URL(String(input));
@@ -37,10 +53,15 @@ export function holdGoogleProvider() {
     if (url.pathname === '/api/agent/connections') return Response.json({ connections: state.connections });
     // Like Google, a conditional read fails when the revision it names is another resource's.
     if (method === 'GET' && new Headers(init.headers || {}).get('If-Match')) return new Response('', { status: 412 });
+    const token = String(new Headers(init.headers || {}).get('Authorization') || '');
+    const account = accountOf(init);
     if (url.pathname.endsWith('/calendars/primary')) {
-      const token = String(new Headers(init.headers || {}).get('Authorization') || '');
-      return Response.json({ id: token.endsWith(':host-calendar') ? HOST : state.account });
+      if (state.eventScopesAlone.has(token.replace(/^.*:/, ''))) {
+        return Response.json({ error: { message: 'Request had insufficient authentication scopes.' } }, { status: 403 });
+      }
+      return Response.json({ id: state.account });
     }
+    if (url.pathname === '/oauth2/v3/userinfo') return Response.json({ email: account, email_verified: true });
     const match = url.pathname.match(/\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/);
     assert.ok(match, `unexpected ${method} ${url.pathname}`);
     const calendar = decodeURIComponent(match[1]);
@@ -49,8 +70,8 @@ export function holdGoogleProvider() {
     const store = events.get(calendar) || new Map<string, any>();
     events.set(calendar, store);
     if (method === 'GET' && !id) return Response.json({ items: [...store.values()].filter((e) =>
-      !url.searchParams.has('iCalUID') || e.iCalUID === url.searchParams.get('iCalUID')) });
-    if (method === 'GET') return Response.json(store.get(id!) || {}, { status: store.has(id!) ? 200 : 404 });
+      !url.searchParams.has('iCalUID') || e.iCalUID === url.searchParams.get('iCalUID')).map((e) => view(e, account)) });
+    if (method === 'GET') return Response.json(store.has(id!) ? view(store.get(id!), account) : {}, { status: store.has(id!) ? 200 : 404 });
     if (method === 'POST' && id === 'import') {
       // A copy is Orin's event on another calendar; the host's own entry belongs to its calendar alone.
       assert.ok(body.organizer.email === HOLD_ORGANIZER || body.organizer.email === calendar);
@@ -66,12 +87,11 @@ export function holdGoogleProvider() {
         // attendee. Imports send no email; the copy PATCH strips attendees.
         assert.deepEqual(body.attendees, [{ email: calendar }]);
       }
-      // The host's own entry arrives with its calendar's default reminders, as an import can: the sync turns them off.
-      const event = body.organizer.email === calendar
-        ? { ...body, id: `event-${++sequence}`, etag: `"r${++revision}"`, reminders: { useDefault: true, overrides: [] } }
-        : { ...body, id: `event-${++sequence}`, etag: `"r${++revision}"` };
+      // The reminders an import names are the importing account's own.
+      const { reminders, ...fields } = body;
+      const event = { ...fields, id: `event-${++sequence}`, etag: `"r${++revision}"`, ...(reminders ? { remindersByAccount: { [account]: reminders } } : {}) };
       store.set(event.id, event);
-      return Response.json(event);
+      return Response.json(view(event, account));
     }
     if (method === 'POST' && !id) {
       assert.equal(calendar, PUBLIC_DTC_EVENTS_CALENDAR, 'insert is reserved for standalone public events');
@@ -83,8 +103,13 @@ export function holdGoogleProvider() {
     if (method === 'PATCH') {
       assert.ok(store.has(id!));
       assert.ok(!('conferenceData' in body));
-      // Like Google, a write moves the event to a new revision.
-      const event = { ...store.get(id!), ...body, etag: `"r${++revision}"` };
+      // Like Google, a write moves the event to a new revision, and the reminders it names are its account's own.
+      const { reminders, ...fields } = body;
+      const current = store.get(id!);
+      const event = {
+        ...current, ...fields, etag: `"r${++revision}"`,
+        ...(reminders ? { remindersByAccount: { ...(current.remindersByAccount || {}), [account]: reminders } } : {}),
+      };
       store.set(id!, event);
       if (calendar === PUBLIC_DTC_EVENTS_CALENDAR) {
         assert.equal(url.searchParams.get('sendUpdates'), 'none');
@@ -99,7 +124,7 @@ export function holdGoogleProvider() {
         state.loseInviteResponse = false;
         throw new Error('response lost after committed invitation');
       }
-      return Response.json(event);
+      return Response.json(view(event, account));
     }
     if (method === 'DELETE') { store.delete(id!); return new Response(null, { status: 204 }); }
     throw new Error(`unexpected ${method}`);

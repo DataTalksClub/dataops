@@ -141,6 +141,7 @@ async function googleFetch(deps: HoldGoogleDeps, url: string, init: RequestInit)
 /** Orin owns the event; SOP target calendars contain copies of that same event. */
 export const HOLD_ORGANIZER = 'orin@datatalks.club';
 const GOOGLE = 'https://www.googleapis.com/calendar/v3';
+const USERINFO = 'https://www.googleapis.com/oauth2/v3/userinfo';
 const eventsUrl = (calendar: string) => `${GOOGLE}/calendars/${encodeURIComponent(calendar)}/events`;
 
 /** The stable identity of every Google copy DataOps writes for one event key. */
@@ -724,13 +725,25 @@ export async function fetchGoogleEvents(
   }));
 }
 
-/** The account a write must go out as, or the reason the selected connection is not that account's. */
+/**
+ * The account a write must go out as, or the reason the selected connection
+ * is not that account's. It is the primary calendar's id; a connection that
+ * holds event scopes alone (the host's own) may not read it, Google answers
+ * 403, and the account is then the email OAuth's userinfo returns.
+ */
 async function connectionProblem(deps: HoldGoogleDeps, token: string, account: string): Promise<string | undefined> {
+  const headers = { Authorization: `Bearer ${token}` };
   try {
-    const primary = await googleFetch(deps, `${GOOGLE}/calendars/primary`,
-      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
-    if (!primary.ok) return `Google Calendar answered HTTP ${primary.status} for the selected calendar connection's account.`;
-    if (String((await primary.json()).id || '').toLowerCase() !== account) {
+    let id: unknown;
+    const primary = await googleFetch(deps, `${GOOGLE}/calendars/primary`, { headers, signal: AbortSignal.timeout(15000) });
+    if (primary.ok) id = (await primary.json()).id;
+    else {
+      if (primary.status !== 403) return `Google Calendar answered HTTP ${primary.status} for the selected calendar connection's account.`;
+      const userinfo = await googleFetch(deps, USERINFO, { headers, signal: AbortSignal.timeout(15000) });
+      if (!userinfo.ok) return `Google answered HTTP ${userinfo.status} for the selected calendar connection's account.`;
+      id = (await userinfo.json()).email;
+    }
+    if (String(id || '').toLowerCase() !== account) {
       return account === HOLD_ORGANIZER
         ? 'Calendar invitations require the Orin Google Calendar connection. Select it in calendar settings.'
         : `A write for ${account} requires the Google Calendar connection of that account.`;
