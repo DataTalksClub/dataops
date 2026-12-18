@@ -576,6 +576,70 @@ describe("Planning surface production behavior", () => {
     assert.match(dom.grid.innerHTML, /Booked issue/);
   });
 
+  test("school holidays block open event slots but never a newsletter slot", async () => {
+    const dom = createCalendarDom();
+    const harness = createPlanningHarness({
+      calendar: dom,
+      today: "2026-08-10",
+      request: async (url) => String(url).includes("/overlays")
+        ? {
+          items: [
+            { provider: "newsletter-issues-readonly", id: "school-open", startDate: "2026-08-10", endDate: "2026-08-10",
+              label: "Weekly #1 · open", status: "planned", isAvailableSlot: true, href: "/newsletter?issueId=school-open" },
+            { provider: "newsletter-issues-readonly", id: "school-booked", startDate: "2026-08-11", endDate: "2026-08-11",
+              label: "Weekly #2 · Example Sponsor", status: "planned", isAvailableSlot: false, href: "/newsletter?issueId=school-booked" },
+            { provider: "owner-calendar", id: "owner-slot:2026-08-11:midday", startDate: "2026-08-11", endDate: "2026-08-11",
+              label: "12:30 Available", category: "Available slot", isAvailableSlot: true },
+            { provider: "newsletter-issues-readonly", id: "free-day-open", startDate: "2026-08-12", endDate: "2026-08-12",
+              label: "Weekly #3 · open", status: "planned", isAvailableSlot: true, href: "/newsletter?issueId=free-day-open" },
+            // A day that is both a school and a public holiday: the public holiday still blocks.
+            { provider: "newsletter-issues-readonly", id: "public-open", startDate: "2026-08-13", endDate: "2026-08-13",
+              label: "Weekly #4 · open", status: "planned", isAvailableSlot: true, href: "/newsletter?issueId=public-open" },
+            { provider: "owner-calendar", id: "owner-slot:2026-08-13:midday", startDate: "2026-08-13", endDate: "2026-08-13",
+              label: "13:00 Available", category: "Available slot", isAvailableSlot: true },
+          ],
+          sources: {},
+        }
+        : {
+          items: [], alerts: [],
+          holidays: [
+            { startDate: "2026-08-10", endDate: "2026-08-11", kind: "berlin-school-holiday", name: "Example school holidays" },
+            { startDate: "2026-08-12", endDate: "2026-08-12", kind: "school-free-day", name: "School-free day" },
+            { startDate: "2026-08-13", endDate: "2026-08-13", kind: "berlin-school-holiday", name: "Example school break" },
+            { startDate: "2026-08-13", endDate: "2026-08-13", kind: "berlin-public-holiday", name: "Example Holiday" },
+          ],
+        },
+    });
+    await harness.surface.renderCalendarSurface();
+    await nextTicks();
+    const html = dom.grid.innerHTML;
+    const tile = (id) => html.match(new RegExp(`<(a|button)[^>]*class="calendar-overlay[^>]*${id}[^>]*>[\\s\\S]*?</\\1>`))?.[0] || "";
+
+    // A newsletter slot in the school holidays is an ordinary free slot.
+    for (const [id, label] of [["school-open", "Weekly #1 · open"], ["free-day-open", "Weekly #3 · open"]]) {
+      assert.match(tile(id), new RegExp(`class="calendar-overlay is-newsletter is-available-slot" href="/newsletter\\?issueId=${id}" title="Free newsletter slot: ${label}"`));
+      assert.match(tile(id), /<small>Free newsletter slot<\/small>/);
+      assert.doesNotMatch(tile(id), /is-holiday-conflict|Blocked|conflicts with/);
+    }
+    assert.match(tile("school-booked"), /class="calendar-overlay is-newsletter" href="\/newsletter\?issueId=school-booked" title="Weekly #2 · Example Sponsor"/);
+    assert.doesNotMatch(tile("school-booked"), /is-holiday-conflict|Blocked/);
+
+    // An open event slot in the school holidays stays blocked, as before.
+    assert.match(html, /class="calendar-overlay is-owner-calendar is-available-slot is-holiday-conflict"\s+data-open-day="2026-08-11" title="Open event slot: 12:30 Available \(conflicts with Example school holidays\)"/);
+
+    // A public holiday blocks both kinds of slot, as before, and is the holiday named.
+    assert.match(tile("public-open"), /is-available-slot is-holiday-conflict" href="\/newsletter\?issueId=public-open" title="Free newsletter slot: Weekly #4 · open \(conflicts with Example Holiday\)"/);
+    assert.match(tile("public-open"), /<small>Blocked<\/small>/);
+    assert.match(html, /is-owner-calendar is-available-slot is-holiday-conflict"\s+data-open-day="2026-08-13" title="Open event slot: 13:00 Available \(conflicts with Example Holiday\)"/);
+
+    // The rule does not depend on the School holidays layer being shown.
+    dom.surface.querySelector('[data-layer="school"]').checked = false;
+    dom.surface.querySelector('[data-layer="school"]').onchange();
+    const hidden = dom.grid.innerHTML;
+    assert.match(hidden, /class="calendar-overlay is-newsletter is-available-slot" href="\/newsletter\?issueId=school-open"/);
+    assert.match(hidden, /is-owner-calendar is-available-slot is-holiday-conflict"\s+data-open-day="2026-08-11"/);
+  });
+
   test("never renders personal calendar events, even vacations and flights", async () => {
     const dom = createCalendarDom();
     const harness = createPlanningHarness({

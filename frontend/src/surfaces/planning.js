@@ -421,8 +421,12 @@ export function createPlanningSurface(context) {
           )),
           dayOverlays = overlaysOn(date),
           // A holiday blocks the day whether or not its layer is shown, so an
-          // open slot on it is flagged as a conflict rather than offered as free.
-          blockingHoliday = holidays.find((holiday) => holiday.startDate <= date && holiday.endDate >= date),
+          // open event slot on it is flagged as a conflict rather than offered
+          // as free. A newsletter goes out during school holidays, so only a
+          // public holiday blocks a newsletter slot.
+          holidaysOnDay = holidays.filter((holiday) => holiday.startDate <= date && holiday.endDate >= date),
+          publicHolidayOnDay = holidaysOnDay.find((holiday) => holiday.kind === "berlin-public-holiday"),
+          anyHolidayOnDay = publicHolidayOnDay || holidaysOnDay[0],
           fullDate = dateValue.toLocaleDateString("en", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }),
           compactDate = dateValue.toLocaleDateString("en", { day: "numeric", month: "short", timeZone: "UTC" }),
           weekday = dateValue.toLocaleDateString("en", { weekday: "short", timeZone: "UTC" }),
@@ -477,6 +481,7 @@ export function createPlanningSurface(context) {
               : overlay.href;
             const hrefAttr = overlayHref ? `href="${escapeHtml(overlayHref)}"` : "";
             const tag = overlayHref ? "a" : (isAvailable ? "button type=\"button\"" : "span");
+            const blockingHoliday = isOwnerCalendar ? anyHolidayOnDay : publicHolidayOnDay;
             const conflict = isAvailable && blockingHoliday;
             const slotClass = `${isAvailable ? " is-available-slot" : ""}${conflict ? " is-holiday-conflict" : ""}`;
             const openDayAttr = isAvailable && !overlayHref ? ` data-open-day="${escapeHtml(date)}"` : "";

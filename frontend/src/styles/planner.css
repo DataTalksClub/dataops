@@ -488,8 +488,9 @@
 }
 .calendar-overlay.is-available-slot small { font-weight: 700; }
 .calendar-overlay.is-available-slot:hover { border-style: solid; }
-/* An open slot on a holiday is not really free: show it struck through with a
-   danger tag instead of the success tone. */
+/* An open slot on a blocking holiday is not really free: show it struck through
+   with a danger tag instead of the success tone. School holidays block open
+   event slots only; a newsletter slot is blocked by a public holiday alone. */
 .calendar-surface .calendar-overlay.is-available-slot.is-holiday-conflict {
   background: var(--dk-bg-surface);
   color: var(--dk-text-muted);

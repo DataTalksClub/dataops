@@ -369,6 +369,28 @@ describe("operations calendar", () => {
     assert.equal(open.isAvailableSlot, true);
     assert.deepEqual(issue.slots, { primary: { sponsor: "Synthetic Alpha" }, secondary: {} }, "projection leaves stored slot records unchanged");
   });
+  it("offers an open newsletter issue in the school holidays as a free slot with no alert", async () => {
+    // 2027-03-22 is in the Berlin Easter school holidays and is not a public holiday.
+    const date = "2027-03-22";
+    const issue = buildNewsletterIssue({
+      kind: "weekly",
+      publicationDate: date,
+      issueNumber: 399,
+      status: "planned",
+      slots: { primary: {}, secondary: {} },
+    }, "calendar-school-holiday-issue");
+    await client.send(new PutCommand({ TableName: TABLE_NEWSLETTER_SLOTS, Item: issueItem(issue) }));
+    const overlays = parse(await invoke("GET", "/api/calendar-items/overlays", undefined, {}, { from: date, to: date }));
+    const items = overlays.items.filter((i: any) => i.provider === "newsletter-issues-readonly");
+    assert.equal(items.length, 1);
+    assert.equal(items[0].label, "Weekly #399 · open");
+    assert.equal(items[0].status, "planned");
+    assert.equal(items[0].isAvailableSlot, true);
+    assert.equal(items[0].newsletter.openSlots, 2);
+    const calendar = parse(await invoke("GET", "/api/calendar-items", undefined, {}, { from: date, to: date }));
+    assert.deepEqual(calendar.holidays.map((h: any) => h.kind), ["berlin-school-holiday"]);
+    assert.ok(!calendar.alerts.some((a: any) => a.affectedIds.some((id: string) => id.includes(issue.id))), "a newsletter issue raises no holiday alert");
+  });
   it("collapses canonically linked active holds and linked course launch cards", async () => {
     const holds: any[] = [
       { id: "linked-confirmed", date: "2027-04-12", status: "confirmed", title: "Same event", window: "evening", startIso: "2027-04-12T17:00:00+02:00", endIso: "2027-04-12T18:00:00+02:00" },
