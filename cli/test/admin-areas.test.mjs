@@ -101,7 +101,7 @@ describe("admin-only areas in help", () => {
     }
     assert.doesNotMatch(io.text(), /dataops secrets list/);
     // The owner's list: finance, bookkeeping, inventory, admin users, documents, CRM, sales campaigns.
-    for (const name of ["finance", "bookkeeping", "inventory", "invoices", "reconcile", "crm", "sponsors", "sales-campaigns", "library", "esign"]) {
+    for (const name of ["finance", "bookkeeping", "inventory", "invoices", "reconcile", "crm", "sponsors", "sales-campaigns", "email-queue", "library", "esign"]) {
       assert.ok(WHOLE_GROUPS.includes(name), `${name} is admin-only`);
     }
   });
@@ -142,6 +142,14 @@ describe("admin-only areas in help", () => {
     assert.match(newsletter.text(), /dataops newsletter sync-tasks/);
     assert.match(newsletter.text(), /dataops newsletter delete/);
 
+    // The erasure reply goes through the email queue; the rest of the case does not.
+    const erasure = captureIo();
+    assert.equal(await run(["erasure", "--help"], erasure), 0);
+    assert.doesNotMatch(erasure.text(), /^\s*draft --case-dir/m);
+    assert.doesNotMatch(erasure.text(), /^\s*mail-status --case-dir/m);
+    assert.match(erasure.text(), /^\s*upload-export --case-dir/m);
+    assert.match(erasure.text(), /^\s*status --case-dir/m);
+
     const unknown = captureIo();
     assert.equal(await run(["users", "nope"], unknown), 2);
     assert.match(unknown.errors[0], /One of: list\.$/);
@@ -168,6 +176,15 @@ describe("running an admin-only command as an operator", () => {
       [["crm", "companies", "list"], /^CRM is available to admin accounts only/],
       [["sponsors", "list"], /^CRM is available to admin accounts only/],
       [["sales-campaigns", "list"], /^Sales campaigns is available to admin accounts only/],
+      [["email-queue", "list"], /^Email queue is available to admin accounts only \(signed in as val@example\.test, role operator\)\./],
+      [["email-queue", "show", "eq-1"], /^Email queue is available to admin accounts only/],
+      [["email-queue", "review", "eq-1"], /^Email queue is available to admin accounts only/],
+      [["email-queue", "create", "--key", "k", "--to", "a@example.test", "--subject", "S", "--text", "T"], /^Email queue is available to admin accounts only/],
+      [["email-queue", "drain", "--dry-run"], /^Email queue is available to admin accounts only/],
+      [["email-queue", "settings"], /^Email queue is available to admin accounts only/],
+      [["email-queue", "--help"], /^Email queue is available to admin accounts only/],
+      [["erasure", "draft", "--case-dir", "/nowhere", "--thread", "t", "--subject", "s"], /^Email queue is available to admin accounts only/],
+      [["erasure", "mail-status", "--case-dir", "/nowhere"], /^Email queue is available to admin accounts only/],
       [["library", "list"], /^Documents is available to admin accounts only/],
       [["esign", "list"], /^Documents is available to admin accounts only/],
       [["users", "show", "u2"], /^User administration is available to admin accounts only/],
@@ -220,9 +237,24 @@ describe("running an admin-only command as an operator", () => {
 
   test("an admin runs the same commands unchanged", async () => {
     signInAs("admin");
-    const calls = fakePortal({ "GET /api/users/u2": { user: { id: "u2", name: "Orin" } } });
+    const calls = fakePortal({
+      "GET /api/users/u2": { user: { id: "u2", name: "Orin" } },
+      "GET /api/email-queue/forecast": { pacing: { dailyLimit: 10, days: [] } },
+    });
     assert.equal(await run(["users", "show", "u2"], captureIo()), 0);
-    assert.deepEqual(calls, ["GET /api/users/u2"]);
+    assert.equal(await run(["email-queue", "forecast", "--json"], captureIo()), 0);
+    assert.deepEqual(calls, ["GET /api/users/u2", "GET /api/email-queue/forecast"]);
+  });
+
+  test("the neighbours of the email queue stay open: the ad-hoc queue and template mail", async () => {
+    signInAs("operator");
+    const calls = fakePortal({ "GET /api/queue": { items: [] } });
+    assert.equal(await run(["queue", "list", "--json"], captureIo()), 0);
+    assert.deepEqual(calls, ["GET /api/queue"]);
+    const help = captureIo();
+    assert.equal(await run(["--help"], help), 0);
+    for (const name of ["queue", "email", "erasure"]) assert.ok(listed(help.text(), name), `${name} is listed`);
+    assert.equal(listed(help.text(), "email-queue"), false);
   });
 });
 
@@ -245,6 +277,17 @@ describe("a server admin_only_area refusal", () => {
     assert.equal(await run(["tuition", "list"], io), 3);
     assert.equal(io.errors.length, 1);
     assert.doesNotMatch(io.errors[0], /role admin/);
+  });
+
+  test("renders the email queue's refusal for a credential with no cached role", async () => {
+    process.env.DATAOPS_TOKEN = "dops_synthetic";
+    const calls = fakePortal({
+      "GET /api/email-queue/forecast": { status: 403, body: { error: "Email queue is available to admin accounts only", code: "admin_only_area", area: "email-queue" } },
+    });
+    const io = captureIo();
+    assert.equal(await run(["email-queue", "forecast"], io), 3);
+    assert.deepEqual(calls, ["GET /api/email-queue/forecast"]);
+    assert.deepEqual(io.errors, ["Email queue is available to admin accounts only. `dataops whoami` shows your account and role."]);
   });
 
   test("names the account when an open command reaches a closed API", async () => {
@@ -354,6 +397,15 @@ describe("the admin-only table", () => {
       for (const site of closedCallSites(file)) {
         const mapping = entry.functions[site];
         assert.ok(mapping, `${file}: ${site} calls a closed API; map it in CLOSED_API_SOURCES to its admin-only command or to { open: reason }`);
+        if (Array.isArray(mapping.via)) {
+          assert.ok(mapping.via.length, `${file}: ${site} names the admin-only commands that reach it`);
+          for (const command of mapping.via) {
+            const [group, subcommand] = command.split(" ");
+            assert.ok(FAMILIES[group]?.commands?.[subcommand], `${file}: ${command} exists`);
+            assert.ok(ADMIN_ONLY_COMMANDS[group]?.only?.includes(subcommand), `${file}: ${command} must be admin-only`);
+          }
+          continue;
+        }
         if (typeof mapping !== "string") {
           assert.ok(mapping.open, `${file}: ${site} needs a reason to stay open`);
           continue;

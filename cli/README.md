@@ -366,7 +366,9 @@ On failure, the message goes to stderr — as `{"error": {"message", "exitCode",
 
 Accounts are `admin` or not. Finance (`finance`, `reconcile`, `tuition`,
 `vies`), bookkeeping (`bookkeeping`, `inventory`, `invoices`), the CRM (`crm`,
-`sponsors`, `newsletter sync`), `sales-campaigns`, Documents (`library`,
+`sponsors`, `newsletter sync`), `sales-campaigns`, the email queue
+(`email-queue`, and `erasure draft` and `erasure mail-status`, which queue and
+read back the erasure reply there), Documents (`library`,
 `esign`), user administration (`users show` and the `team` commands that add,
 hand over, disable, enable or delete an account), `tokens`, `secrets` and
 `company` are for admin accounts only. The portal enforces this: a non-admin
@@ -384,7 +386,9 @@ by `dataops login` and refreshed by `dataops whoami`; help never calls the
 portal. With no cached role (API tokens, service credentials, `DATAOPS_TOKEN`)
 everything is listed and the portal decides. The table is
 `src/adminAreas.mjs`; a test fails when a command calls a closed API without
-being listed there.
+being listed there. `email` (template mail for a Task, `/api/email-templates`)
+and `queue` (the ad-hoc intake queue, `/api/queue`) do not touch the email
+queue and stay open to every account.
 
 Writes read the record's current version first and send it, so a write never
 overwrites a change it did not see.

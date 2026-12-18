@@ -12,6 +12,7 @@ export const ADMIN_AREAS = {
   bookkeeping: { label: "Bookkeeping", prefixes: ["/api/bookkeeping"] },
   crm: { label: "CRM", prefixes: ["/api/sponsor-crm"] },
   "sales-campaigns": { label: "Sales campaigns", prefixes: ["/api/sales-campaigns"] },
+  "email-queue": { label: "Email queue", prefixes: ["/api/email-queue"] },
   documents: { label: "Documents", prefixes: ["/api/document-library", "/api/contracts"] },
   users: { label: "User administration", prefixes: ["/api/users"] },
   tokens: { label: "API tokens", prefixes: ["/api/tokens"] },
@@ -36,6 +37,9 @@ export const ADMIN_ONLY_COMMANDS = {
   sponsors: { area: "crm" },
   newsletter: { area: "crm", only: ["sync"] },
   "sales-campaigns": { area: "sales-campaigns" },
+  "email-queue": { area: "email-queue" },
+  // The erasure reply is queued in, and read back from, the email queue.
+  erasure: { area: "email-queue", only: ["draft", "mail-status"] },
   library: { area: "documents" },
   esign: { area: "documents" },
   team: { area: "users", only: ["add-user", "handover", "reassign", "disable-user", "enable-user", "delete-user"] },
@@ -53,7 +57,9 @@ export const ADMIN_ONLY_COMMANDS = {
  * `groups`: the file only serves these wholly admin-only command groups.
  * `functions`: for a file that also serves open commands, each top-level
  * function naming a closed prefix (`<module>` is the text outside functions),
- * mapped to its admin-only `"group subcommand"` or to `{ open: reason }`.
+ * mapped to its admin-only `"group subcommand"`, to `{ via: [...] }` when the
+ * function is a helper reached only through those admin-only commands, or to
+ * `{ open: reason }`.
  */
 export const CLOSED_API_SOURCES = {
   "commands/finance.mjs": { groups: ["finance"] },
@@ -69,6 +75,13 @@ export const CLOSED_API_SOURCES = {
   "commands/sponsors.mjs": { groups: ["sponsors"] },
   "commands/sponsorFinance.mjs": { groups: ["sponsors"] },
   "commands/sales-campaigns.mjs": { groups: ["sales-campaigns"] },
+  "commands/email-queue.mjs": { groups: ["email-queue"] },
+  "privacy/erasure-delivery.mjs": {
+    functions: {
+      "<module>": { via: ["erasure mail-status"] },
+      draftMail: { via: ["erasure draft"] },
+    },
+  },
   "commands/library.mjs": { groups: ["library"] },
   "commands/esign.mjs": { groups: ["esign", "sponsors"] },
   "commands/tokens.mjs": { groups: ["tokens"] },
@@ -180,14 +193,19 @@ export function refusalFromResponse(error, viewer) {
 
 /**
  * Group help without the entries for hidden subcommands: the `dataops <group>
- * <subcommand>` line and the more deeply indented lines that continue it.
+ * <subcommand>` line and the more deeply indented lines that continue it. A
+ * group whose help lists its subcommands bare (`  draft --case-dir DIR`) has
+ * no such line, so there the indented bare entry is the one dropped.
  */
 export function helpWithout(help, group, subcommands) {
   if (!subcommands.length) return help;
-  const entry = new RegExp(`^(\\s*)dataops ${group} (${subcommands.map(escapeRegExp).join("|")})(\\s|$)`);
+  const names = subcommands.map(escapeRegExp).join("|");
+  const lines = String(help).split("\n");
+  const prefixed = new RegExp(`^(\\s*)dataops ${group} (${names})(\\s|$)`);
+  const entry = lines.some((line) => prefixed.test(line)) ? prefixed : new RegExp(`^(\\s+)(${names})(\\s|$)`);
   const kept = [];
   let skipDeeperThan = -1;
-  for (const line of String(help).split("\n")) {
+  for (const line of lines) {
     const indent = line.length - line.trimStart().length;
     if (skipDeeperThan >= 0 && line.trim() && indent > skipDeeperThan) continue;
     skipDeeperThan = -1;
