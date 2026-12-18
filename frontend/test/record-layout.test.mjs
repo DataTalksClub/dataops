@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
+import { escapeHtml } from "../src/core/html.js";
 import { createDisclosureMemory, hasRoomForAside, namedLink, recordLayout, recordSkeletonMarkup } from "../src/core/record.js";
 import { composeCardRecord, linksSummary, materialsSummary, tasksSummary } from "../src/surfaces/work-detail/card-layout.js";
 import { completionStepText, composeTaskRecord, historySummary, taskStatusBadges } from "../src/surfaces/work-detail/task-layout.js";
@@ -254,7 +255,7 @@ test("the sponsor newsletter record owns the canvas: one health badge, Edit, fac
   ];
   const view = createSponsorNewsletters({
     api: async (path) => (path.endsWith("/issues") ? { items: issues } : newsletter),
-    escapeHtml: (value) => String(value).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])),
+    escapeHtml,
     humanizeOptionLabel: (value) => String(value || "").replace(/^./, (c) => c.toUpperCase()),
     message: {}, surface, openDialog() {}, navigate() {}, renderEntityLoadState() {},
     newsletterPath: (id) => `/sponsors/newsletters/${id}`,
