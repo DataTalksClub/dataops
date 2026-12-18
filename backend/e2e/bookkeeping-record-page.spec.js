@@ -124,13 +124,16 @@ test('the address of a transaction opens it in one wave with its document beside
   await expect(article.locator('[name=category]')).toHaveValue('Infrastructure');
   await expect(article.locator('.dk-button--primary')).toHaveText(['Mark reviewed']);
   await expect(article.getByRole('button', { name: 'Save changes' })).toBeDisabled();
-  await page.waitForLoadState('networkidle');
   // The record with what it shows, its suggestions, and the PDF's address: no ledger, no list of every document or link, no month.
-  expect([...reads].sort()).toEqual([
+  // The shell keeps the network busy on a cold load, so the reads are polled for and then given a moment to stay as they are.
+  const expected = [
     `GET /api/bookkeeping/documents/${books.invoice.id}/download`,
     `GET /api/bookkeeping/transactions/${id}/record`,
     `GET /api/bookkeeping/transactions/${id}/suggestions`,
-  ]);
+  ];
+  await expect.poll(() => [...reads].sort()).toEqual(expected);
+  await page.waitForTimeout(1000);
+  expect([...reads].sort()).toEqual(expected);
   await page.reload();
   await expect(article.locator('h1')).toHaveText('Northwind Hosting');
   // Opened by its address, the way back is Bookkeeping itself.
@@ -309,7 +312,7 @@ test('on a phone a transaction is one column with its PDF behind a button, and n
   page.on('request', (request) => { if (/\/documents\/[^/]+\/download/.test(request.url())) downloads.push(request.url()); });
   await page.reload();
   await expect(article.locator('h1')).toHaveText('Harbor Marketplace');
-  await page.waitForLoadState('networkidle');
+  await page.waitForTimeout(1000);
   expect(downloads).toEqual([]);
   expect(errors).toEqual([]);
   await context.close();
