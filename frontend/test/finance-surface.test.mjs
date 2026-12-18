@@ -943,7 +943,7 @@ describe("Finance surface boundary", () => {
     // An exact deal link is that deal's page: the deal leads and its company
     // is the context and the way up to the company record.
     assert.match(record, /data-record-title[^>]*>One-off</);
-    assert.match(record, /Deal for\s*<button[^>]*data-record-company[^>]*>Safe Sponsor</);
+    assert.match(record, /Deal ·\s*<button[^>]*data-record-company[^>]*>Safe Sponsor</);
     assert.doesNotMatch(record, /data-status="talking"/, "company chips stay on the company record");
     assert.match(record, /role="tablist"/);
     assert.match(record, /data-record-tab="finance"/);

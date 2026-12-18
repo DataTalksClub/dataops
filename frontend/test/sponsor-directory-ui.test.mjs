@@ -587,7 +587,13 @@ test("the CRM tab bar does not clip the More dropdown that overlays the page", a
 
 test("the record overview grid cannot be widened past the viewport by long text", async () => {
   const { readFileSync } = await import("node:fs");
+  // The Overview is the record body of the shared layout (dakit .dk-record):
+  // its columns can shrink, and the tab panel around it can too.
+  const kit = readFileSync(new URL("../src/dakit/dakit.css", import.meta.url), "utf8");
+  const body = /\.dk-record__body \{([^}]*)\}/.exec(kit)[1];
+  assert.match(body, /grid-template-columns:\s*minmax\(0, 1fr\)/);
+  assert.match(body, /min-width:\s*0/);
   const css = readFileSync(new URL("../src/styles/finance.css", import.meta.url), "utf8");
-  const rule = /\[data-record-panel="overview"\] \.crm-record-overview \{([^}]*)\}/.exec(css)[1];
-  assert.match(rule, /grid-template-columns:\s*minmax\(0, 1fr\)/);
+  const panel = /\.crm-record \[data-record-panel\],\s*\.crm-record \[data-person-panel\] \{([^}]*)\}/.exec(css)[1];
+  assert.match(panel, /min-width:\s*0/);
 });
