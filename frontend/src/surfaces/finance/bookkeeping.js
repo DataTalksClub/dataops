@@ -534,8 +534,9 @@ export function createBookkeepingSurface(context) {
     });
     const readEvidence = () => Promise.all([api("/documents"), api("/links"), api("/accounts"), api("/reports")]);
     // Everything a lens shows beyond the ledger rows: the year's finance
-    // summary, the statement lines without a ledger row and the statement links.
-    const loadLensReads = () => Promise.allSettled([financeSummary.ensure(), refreshBankOnlyRows(), loadStatementLinks()]);
+    // summary, the statement lines without a ledger row, the statement links
+    // and the months' review state.
+    const loadLensReads = () => Promise.allSettled([financeSummary.ensure(), refreshBankOnlyRows(), loadStatementLinks(), review.refresh()]);
     function applyEvidence([docResult, linkResult, accountResult, reportResult]) {
       documents = docResult.items || [];
       links = linkResult.items || [];
@@ -930,8 +931,7 @@ export function createBookkeepingSurface(context) {
       ledgerLoaded = true;
       applyEvidence(evidence);
       renderAll();
-      if (lens !== addressedLens) { void refreshBankOnlyRows(); void loadStatementLinks(); }
-      void review.refresh();
+      if (lens !== addressedLens) { void refreshBankOnlyRows(); void loadStatementLinks(); void review.refresh(); }
       ledgerScroll.restore();
       const notice = takeInvoiceNotice();
       if (notice) status.textContent = notice;

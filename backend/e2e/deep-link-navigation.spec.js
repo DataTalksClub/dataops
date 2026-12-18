@@ -215,7 +215,7 @@ test('a Bookkeeping month opens from Finance with every read in one wave', async
   const reads = [
     '/api/bookkeeping/transactions', '/api/bookkeeping/invoices',
     '/api/bookkeeping/documents', '/api/bookkeeping/links', '/api/bookkeeping/accounts', '/api/bookkeeping/reports',
-    '/api/finance/summary',
+    '/api/finance/summary', '/api/bookkeeping/review',
     `/api/reconcile/months/${shifted(-1)}`, `/api/reconcile/months/${month}`, `/api/reconcile/months/${shifted(1)}`,
   ];
   await slow(reads);
@@ -228,9 +228,9 @@ test('a Bookkeeping month opens from Finance with every read in one wave', async
   await page.waitForLoadState('networkidle');
   expect(documents).toEqual([]);
   // The address names the month, so nothing waits for the ledger to work it out.
-  expect([...requests].sort()).toEqual(reads.map((path) => (
-    path === '/api/finance/summary' ? `GET ${path}?year=${year}` : `GET ${path}`
-  )).sort());
+  // The month's review state is one of those reads, not a round after them.
+  const query = { '/api/finance/summary': `?year=${year}`, '/api/bookkeeping/review': `?period=${month}` };
+  expect([...requests].sort()).toEqual(reads.map((path) => `GET ${path}${query[path] || ''}`).sort());
   expect(chainedReads(timeline)).toEqual([]);
 
   // Finance, then one loading state, then the month with its sections filled.
@@ -256,10 +256,11 @@ test('a link to a Bookkeeping line item reads the ledger and its evidence togeth
   expect(new Set(requests).size).toBe(requests.length);
   expect(requests).toEqual(expect.arrayContaining(ledgerReads.map((path) => `GET ${path}`)));
   // Only what depends on the line item's month waits for the ledger: the
-  // year's summary, that month's statement lines and the item's suggestions.
+  // year's summary, that month's statement lines and review state, and the
+  // item's suggestions.
   const chained = chainedReads(timeline);
   expect(chained.filter((request) => ledgerReads.some((path) => request === `GET ${path}`))).toEqual([]);
-  expect(chained.every((request) => /\/api\/(finance\/summary|reconcile\/months\/|bookkeeping\/transactions\/[^/]+\/suggestions)/.test(request))).toBe(true);
+  expect(chained.every((request) => /\/api\/(finance\/summary|reconcile\/months\/|bookkeeping\/review\?|bookkeeping\/transactions\/[^/]+\/suggestions)/.test(request))).toBe(true);
 });
 
 test('a Card link on a plan opens the Card dialog over the plan', async ({ page }) => {
