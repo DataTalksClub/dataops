@@ -194,6 +194,9 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   let recipient = null;
   let ownerSigns = false, ownerApproval = false;
   let signatureProfile = null, drawingSignature = false, profileError = '';
+  const ownerInk = [];
+  let ownerInkReady = false;
+  const usingSavedSignature = () => signatureProfile && !drawingSignature;
   let editing = false;
   let phoneAvailable = false, phoneAttached = false;
   let inkHash = '';
@@ -475,19 +478,22 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
 
   const approvalProfile = () => {
     if (profileError) return '<p role="status">' + escapeHtml(profileError) + '</p>';
-    if (signatureProfile && !drawingSignature) return '<div class="contract-sign__form" id="approval-profile">'
+    if (usingSavedSignature()) return '<div class="contract-sign__form" id="approval-profile">'
       + '<p>Saved signature</p><canvas class="contract-ink" width="600" height="200" aria-label="Your saved signature"></canvas>'
-      + '<div class="contract-sign__doc-actions"><button type="button" class="dk-button dk-button--secondary" id="replace-profile">Replace signature</button>'
+      + '<div class="contract-sign__doc-actions"><button type="button" class="dk-button dk-button--secondary" id="replace-profile">Draw a new signature</button>'
       + '<button type="button" class="contract-sign__link-button" id="remove-profile">Remove saved signature</button></div>'
       + '<p role="status"></p></div>';
-    return '<div class="contract-sign__form" id="approval-profile"><p>Draw your signature. You can use it again when you approve another agreement.</p>'
+    return '<div class="contract-sign__form" id="approval-profile"><p>Draw your signature below. You can save it for future agreements if you want.</p>'
       + '<canvas class="contract-ink" width="600" height="200" aria-label="Draw your signature"></canvas>'
       + '<div class="contract-sign__doc-actions"><button type="button" class="dk-button dk-button--secondary" id="clear-profile">Clear</button>'
-      + '<button type="button" class="dk-button dk-button--secondary" id="save-profile" disabled>Save signature</button></div>'
+      + '<button type="button" class="dk-button dk-button--secondary" id="save-profile"'
+      + (ownerInkReady ? '' : ' disabled') + '>Save for future agreements</button>'
+      + (signatureProfile ? '<button type="button" class="contract-sign__link-button" id="use-saved-profile">Use saved signature</button>' : '')
+      + '</div>'
       + '<p role="status"></p></div>';
   };
 
-  const bindProfile = () => {
+  const bindProfile = (sync) => {
     const section = root.querySelector('#approval-profile');
     if (!section) return;
     const canvas = section.querySelector('canvas');
@@ -498,6 +504,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         const response = await profileRequest(method, body);
         signatureProfile = method === 'DELETE' ? null : { rev: response.revision, ink: body.ink };
         drawingSignature = false;
+        ownerInk.length = 0;
+        ownerInkReady = false;
         form.consent = false;
         render();
       } catch (error) {
@@ -506,8 +514,17 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       }
     };
     if (save) {
-      const strokes = bindDrawing(canvas, section.querySelector('#clear-profile'), ready => { save.disabled = !ready; });
-      save.addEventListener('click', () => update(save, 'PUT', { ink: strokes }));
+      bindDrawing(canvas, section.querySelector('#clear-profile'), ready => {
+        ownerInkReady = ready;
+        save.disabled = !ready;
+        sync();
+      }, ownerInk);
+      save.addEventListener('click', () => update(save, 'PUT', { ink: ownerInk.slice() }));
+      section.querySelector('#use-saved-profile')?.addEventListener('click', () => {
+        drawingSignature = false;
+        form.consent = false;
+        render();
+      });
     } else {
       draw(canvas, signatureProfile.ink);
       section.querySelector('#replace-profile').addEventListener('click', () => {
@@ -521,7 +538,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   };
 
   const readyToSign = () => form.typedName.trim() && form.consent
-    && (!ownerApproval || (signatureProfile && !drawingSignature))
+    && (!ownerApproval || (!profileError && (usingSavedSignature() || ownerInkReady)))
     && (!ownerSigns || ownerApproval || recipientInkReady || Boolean(inkHash));
 
   const mySigner = () => (
@@ -696,7 +713,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + '<div class="contract-sign__sign-head">'
       + '<h2 id="contract-sign-sign-title" tabindex="-1" class="contract-sign__sign-title">' + (ownerApproval ? 'Approve and sign' : 'Sign this agreement') + '</h2>'
       + '<p class="contract-sign__sign-sub dk-muted">'
-      + (ownerApproval ? 'Approve this version of the agreement with your saved signature.'
+      + (ownerApproval ? 'Sign this version of the agreement.'
         : recipient ? 'Confirm your name and agree to the terms to sign.'
           : 'Type your full legal name and confirm below to sign.')
       + '</p>'
@@ -808,7 +825,6 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
-    if (ownerApproval) bindProfile();
     const formEl = root.querySelector('#contract-sign-form');
     if (formEl) {
       const nameEl = formEl.querySelector('#contract-sign-name');
@@ -819,6 +835,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         submit.disabled = !readyToSign();
       };
       bindPhone(sync);
+      if (ownerApproval) bindProfile(sync);
       const pad = root.querySelector('#recipient-signature-pad');
       if (pad) {
         bindDrawing(pad, root.querySelector('#clear-recipient-signature'), ready => {
@@ -863,7 +880,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       const payload = action === 'sign'
         ? {
           token: token(), typedName: form.typedName.trim(), consent: true, ...review(),
-          ...(ownerApproval ? { signatureRevision: signatureProfile.rev } : {}),
+          ...(ownerApproval && usingSavedSignature() ? { signatureRevision: signatureProfile.rev } : {}),
+          ...(ownerApproval && !usingSavedSignature() ? { drawnInk: ownerInk } : {}),
           ...(ownerSigns && !ownerApproval && recipientInkReady ? { drawnInk: recipientInk } : {}),
           ...(inkHash && !recipientInkReady ? { usePhone: true, inkHash } : {}),
         }

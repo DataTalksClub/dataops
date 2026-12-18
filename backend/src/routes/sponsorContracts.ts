@@ -165,7 +165,7 @@ function signingEmail(contract: Record<string, any>, signer: ContractSigner, url
   const footer = [
     '',
     ownerApproval
-      ? 'Sign in to DataOps to review and sign. You can draw a signature or use one you’ve already saved.'
+      ? 'Sign in to DataOps to review and sign. Draw a signature for this agreement or use one you’ve already saved.'
       : 'Open the link to check your details, read the agreement and sign.',
     'Your private link expires on ' + new Intl.DateTimeFormat('en-GB', {
       dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC',
@@ -910,15 +910,24 @@ async function handleSigningRequest(
   if (!pending || pending.role !== signer.role) {
     return json(409, { error: 'Signing order: it is not this signer\x27s turn (next: ' + (pending ? pending.role : 'none') + ')', code: 'signer_out_of_order' });
   }
-  let ownerSignature: Awaited<ReturnType<typeof savedSignature>>;
+  let ownerInk: ContractSigner['ink'];
+  let usedSavedSignature = false;
   if (isSign && (ownerApproval || isApproval)) {
     const user = browserUserId && await getUser(client, browserUserId);
     if (!ownerApproval || !isApproval || !user || user.disabled || user.email.trim().toLowerCase() !== signer.email) {
       return json(403, { error: 'Sign in with the approver’s account to sign.' });
     }
-    ownerSignature = await savedSignature(client, user.id);
-    if (!ownerSignature || ownerSignature.revision !== body?.signatureRevision) {
-      return json(409, { error: 'Save or reload your signature before approving.' });
+    if (body?.signatureRevision !== undefined) {
+      const signature = await savedSignature(client, user.id);
+      if (!signature || signature.revision !== body.signatureRevision) {
+        return json(409, { error: 'Your saved signature changed. Reload the page or draw a new signature.' });
+      }
+      ownerInk = signature.ink;
+      usedSavedSignature = true;
+    } else if (validInk(body?.drawnInk)) {
+      ownerInk = body.drawnInk;
+    } else {
+      return json(400, { error: 'Draw your signature before signing.', code: 'drawn_signature_required' });
     }
   }
   const phone = signer.phone;
@@ -991,7 +1000,7 @@ async function handleSigningRequest(
     return json(409, { error: 'Review your uploaded signature again.' });
   }
   const drawnInk = isSign && ownerSigns && !ownerApproval ? body?.drawnInk : undefined;
-  const ink = ownerSignature?.ink || (validInk(drawnInk) ? drawnInk : !isDecline && body?.usePhone ? uploaded : undefined);
+  const ink = ownerInk || (validInk(drawnInk) ? drawnInk : !isDecline && body?.usePhone ? uploaded : undefined);
   if (isSign && ownerSigns && !ownerApproval && !ink) {
     return json(400, { error: 'Draw your signature before signing.', code: 'drawn_signature_required' });
   }
@@ -1023,7 +1032,7 @@ async function handleSigningRequest(
     return json(409, { error: leadTimeError, code: 'contract_lead_time_expired' });
   }
   const allSigned = nextSigners.every((item: any) => item.signedAt);
-  const signDetail = (ownerApproval ? 'Approved using a saved signature. ' : '') + 'Signed by ' + signer.name + ' (' + (signer.emailSentTo || signer.email) + '), typed name "' + typedName + '", confirmed having read and agreed to the document';
+  const signDetail = (usedSavedSignature ? 'Approved using a saved signature. ' : '') + 'Signed by ' + signer.name + ' (' + (signer.emailSentTo || signer.email) + '), typed name "' + typedName + '", confirmed having read and agreed to the document';
   if (!allSigned) {
     const nextStatus = contract.status === 'sent' ? 'viewed' : contract.status;
     const updated = await updateContract(
@@ -1065,7 +1074,7 @@ async function handleSigningRequest(
   const firstSignatureDate = nextSigners[0].signedAt || now;
   const prepared = recipientReview && sourceBytes
     ? await signedRecipientPdf(sourceBytes, recipientReview, berlinDate(new Date(firstSignatureDate)),
-      ownerSignature && { date: berlinDate(nowDate), ink: ownerSignature.ink }, nextSigners[0].ink)
+      ownerInk && { date: berlinDate(nowDate), ink: ownerInk }, nextSigners[0].ink)
     : sourceBytes;
   const bytes = contract.document
     ? await renderSignedDocumentPdf(prepared!, { contractId, title: contract.document.title, sourceSha256: reviewed?.sha256 || contract.document.sha256, alreadySignedBy: contract.document.alreadySignedBy || [], signers: nextSigners, auditEvents })
