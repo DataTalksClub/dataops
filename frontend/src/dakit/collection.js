@@ -1,4 +1,4 @@
-/* dakit 0.2.0 77b9b32 */
+/* dakit 0.2.0 b85919d */
 /* dakit collection header (docs/guidelines.md "Action placement"): a create
    action belongs to the collection it creates into, right after that
    collection's title, never in the page header's far corner.

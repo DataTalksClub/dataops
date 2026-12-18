@@ -1,4 +1,4 @@
-/* dakit 0.2.0 77b9b32 */
+/* dakit 0.2.0 b85919d */
 /* dakit tag input (docs/tag-input.md): a multi-select combobox. The chosen
    values sit in the field as removable chips; typing filters a listbox of
    the rest, and Enter or a click adds the active option.
