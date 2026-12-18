@@ -22,7 +22,7 @@ describe('individual tuition billing', () => {
     const subject = { type: 'tuition-agreement', id };
     assert.deepEqual(await parseTaskSubject(client, subject), { subject });
     const [task] = await attachSubjects(client, [{ id: 'existing-task', subject } as Task]);
-    assert.equal(task.id, 'existing-task'); assert.equal((task.subject as any).href, `/bookkeeping?view=tuition&agreement=${id}`);
+    assert.equal(task.id, 'existing-task'); assert.equal((task.subject as any).href, `/bookkeeping/tuition/${id}`);
     assert.match((task.subject as any).label, /Synthetic Student/);
     assert.equal((await call('GET', '/api/tuition')).body.total, 1);
     const updated = await call('PUT', `/api/tuition/${id}`, { version: 1, notes: 'Preserve agreed condition' });

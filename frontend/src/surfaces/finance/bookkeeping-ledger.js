@@ -285,7 +285,7 @@ export function createBookkeepingRouter({
     && String(locationRef.pathname || "").replace(/\/+$/, "") === BOOKKEEPING_PATH
     && (isLive ? Boolean(isLive()) : true);
   function sync({ push = false } = {}) {
-    if (getRoute().view === "tuition" || !historyRef?.replaceState || !ownsHistory()) return;
+    if (!historyRef?.replaceState || !ownsHistory()) return;
     const { lens, defaultLens, filters, tx, view, invoice } = getRoute();
     const query = writeBookkeepingRoute({ lens, defaultLens, filters, tx, view, invoice });
     const next = `${BOOKKEEPING_PATH}${query}`;
@@ -307,8 +307,6 @@ export function createBookkeepingRouter({
   function restore() {
     if (!ownsHistory()) return;
     const route = readBookkeepingRoute(locationRef.search);
-    // Tuition keeps its own history entries.
-    if (route.view === "tuition") return;
     setRoute(route);
     render();
     const entry = route.tx ? findEntry(route.tx) : null;

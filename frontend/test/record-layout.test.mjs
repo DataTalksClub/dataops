@@ -16,6 +16,7 @@ import { composeLibraryRecord, composeSigningRecord, historyLabel, signingState 
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
 import { createUnitDetail } from "../src/surfaces/promotion-unit-card.js";
 import { postStep } from "../src/surfaces/promotion-record.js";
+import { tuitionRecordMarkup } from "../src/surfaces/finance/tuition-record.js";
 
 const savedDocument = globalThis.document;
 const savedMatchMedia = globalThis.matchMedia;
@@ -1274,4 +1275,44 @@ test("the bookkeeping transaction dialog is a record: one state, the amount once
   // The dialog head carries the title; the record has none.
   const dialog = bookkeepingTransactionDialogMarkup({ title: "Example Hosting", content: done, escape: escapeHtml });
   assert.equal(count(dialog, /Example Hosting/g), 1);
+});
+
+// What every string-built record on the shared layout must hold.
+function assertRecordRules(markup, { primary, secondary, menu, sections, closed }) {
+  const head = markup.slice(0, markup.indexOf("</header>"));
+  const labels = (text, pattern) => [...text.matchAll(pattern)].map((match) => match[1].trim());
+  assert.deepEqual(labels(markup, /dk-button--primary"[^>]*>([^<]+)</g), primary, "one filled button");
+  assert.deepEqual(labels(head, /class="dk-button dk-button--secondary"[^>]*>([^<]+)</g), secondary, "at most two secondary buttons");
+  assert.ok(secondary.length <= 2);
+  assert.deepEqual(labels(head, /role="menuitem"[^>]*>([^<]+)</g), menu);
+  // Destructive actions sit in the More menu only, last.
+  const danger = labels(markup, /dk-menu__item--danger"[^>]*>([^<]+)</g);
+  assert.deepEqual(danger, menu.filter((label) => label.endsWith("…")));
+  assert.ok(!/dk-button[^"]*--danger/.test(markup));
+  assert.deepEqual(labels(markup, /dk-record__section-title">([^<]+)</g), sections);
+  // Secondary material is closed and each closed row says what is inside.
+  assert.deepEqual(labels(markup, /dk-disclosure__title">([^<]+)</g), closed);
+  assert.equal(markup.split("dk-disclosure__meta").length - 1, closed.length);
+  assert.ok(!/<details[^>]* open/.test(markup));
+  assert.equal(markup.split('class="dk-next').length - 1 >= 1, true);
+  assert.ok(markup.indexOf("dk-next") < markup.indexOf("dk-record__body"), "the step comes before the contents");
+}
+
+test("a tuition agreement is a page record: the step's button is the one filled button, Cancel is in the menu", () => {
+  const markup = tuitionRecordMarkup({
+    id: "t-1", version: 1, studentName: "Ada Example", title: "Bootcamp: instalment 1 of 3", trigger: "Due on enrolment",
+    status: "invoiced", amount: "1200.00", currency: "EUR", dueOn: "2026-12-27", notes: "Pays by transfer.",
+    createdAt: "2026-11-01T10:00:00Z", updatedAt: "2026-11-02T10:00:00Z",
+    evidence: [{ sourceKind: "HISTORY", record: { note: "Imported from the earlier billing sheet" } }],
+  }, { escapeHtml, today: "2026-12-18", tasks: [{ id: "task-1", description: "Send the invoice", status: "todo", date: "2026-12-20" }] });
+  assertRecordRules(markup, {
+    primary: ["Mark settled"],
+    secondary: ["Edit"],
+    menu: ["Mark conditional", "Mark due", "Cancel agreement…"],
+    sections: ["Details", "Notes", "Tasks"],
+    closed: ["Original records"],
+  });
+  assert.match(markup, /class="dk-record__back" href="\/bookkeeping\?view=tuition"/);
+  for (const once of ["1,200.00 EUR", "27 Dec 2026", "Ada Example", "Invoiced<"]) assert.equal(markup.split(once).length - 1, 1, once);
+  assert.doesNotMatch(markup, /t-1"?<|HISTORY/);
 });

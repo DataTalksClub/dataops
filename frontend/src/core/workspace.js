@@ -70,8 +70,10 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   "/bookkeeping": {
     view: "bookkeeping",
     tasksSection: "queue",
-    params: ["month", "q", "account", "dir", "category", "needs", "tx", "view", "agreement", "invoice"],
+    params: ["month", "q", "account", "dir", "category", "needs", "tx", "view", "invoice"],
   },
+  // One tuition agreement; the list is /bookkeeping?view=tuition.
+  "/bookkeeping/tuition/:agreementId": { view: "bookkeeping", tasksSection: "queue", params: [] },
   // Inventory is its own top-level surface; `item` is the open item, `tx` the open payment.
   "/inventory": { view: "inventory", tasksSection: "queue", params: ["item", "tx"] },
   // /invertory is a bookmarked misspelling; it lands on /inventory.

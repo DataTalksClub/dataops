@@ -55,6 +55,7 @@ describe("canonical workspace routing", () => {
       "/recurring",
       "/finance",
       "/bookkeeping",
+      "/bookkeeping/tuition/:agreementId",
       "/inventory",
       "/invertory",
       "/sponsors",

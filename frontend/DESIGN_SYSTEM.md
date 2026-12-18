@@ -546,6 +546,17 @@ badge with the amount and the purchase date, and the invoice it was bought
 with as a named link (its own PDF, or the payment's record). Only a pending
 item has a next step, `Mark received`, the one filled button.
 
+A tuition agreement (`/bookkeeping/tuition/<id>`) is a page record: the way
+back to Tuition agreements, the student as context, one status badge (a second
+only for Overdue) with the amount and the due date. The Next band says the
+step the status waits for ("Send the invoice") and carries the one filled
+button (`Mark invoiced`); a settled or cancelled agreement's band is idle.
+`Edit` is the one secondary button; status corrections and `Cancel agreement…`
+are More menu items, and Cancel asks first. Details, Notes, the Tasks about
+the agreement and the signed agreement follow as named links; records kept
+from earlier billing are one closed row. The page reads only its agreement
+and its Tasks.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before

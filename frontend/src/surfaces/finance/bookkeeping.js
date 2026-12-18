@@ -108,7 +108,7 @@ export function createBookkeepingSurface(context) {
     let ledgerLoaded = false;
     let markEntriesLoaded;
     const entriesLoaded = new Promise((resolve) => { markEntriesLoaded = resolve; });
-    const loadTuition = createTuitionLoader(surface.querySelector("[data-tuition]"), context, new URLSearchParams(locationRef?.search || "").get("agreement"));
+    const loadTuition = createTuitionLoader(surface.querySelector("[data-tuition]"), context);
     let vocab = {};
     const suggestions = suggestionLoader({ load: (id) => api(`/transactions/${encodeURIComponent(id)}/suggestions`) });
 
