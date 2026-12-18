@@ -103,6 +103,12 @@ export function createBookkeepingSurface(context) {
     let defaultLens = "", invoicesMounted = false, invoiceReviewApi = null, invoiceMountPromise = null;
     const reconciliationCache = new Map();
     let reconciliationGeneration = 0;
+    // Nothing paints over the loading state until the ledger's own reads are
+    // in: reads that start with them (the lens' summary and statement lines)
+    // may answer first and must not draw an empty month.
+    let ledgerLoaded = false;
+    let markEntriesLoaded;
+    const entriesLoaded = new Promise((resolve) => { markEntriesLoaded = resolve; });
     const loadTuition = createTuitionLoader(surface.querySelector("[data-tuition]"), context, new URLSearchParams(locationRef?.search || "").get("agreement"));
     let vocab = {};
     const suggestions = suggestionLoader({ load: (id) => api(`/transactions/${encodeURIComponent(id)}/suggestions`),
@@ -129,6 +135,7 @@ export function createBookkeepingSurface(context) {
       getEntries: () => entries,
       getTodayIsoDate: todayIsoDate,
       refresh: () => {
+        if (!ledgerLoaded) return;
         renderLedger();
         if (view === "package") renderPackageReview();
       },
@@ -226,6 +233,7 @@ export function createBookkeepingSurface(context) {
         : [...new Set(entries.map((e) => monthOf(e)).filter((m) => /^\d{4}-\d{2}$/.test(m)))].sort().slice(-13);
       try {
         const next = await loadStatementLinkIndex(periods, { request, workApiUrl });
+        await entriesLoaded;
         if (mine !== statementLinkLoad) return;
         statementLinks = next;
       } catch {
@@ -303,6 +311,7 @@ export function createBookkeepingSurface(context) {
       select.value = current || "";
     }
     function renderFilterOptions() {
+      if (!ledgerLoaded) return;
       const options = [...entries, ...bankOnlyEntries];
       vocab = Object.fromEntries(CLASSIFICATION_FIELDS.map(({ field }) => [field, vocabulary(options, field)]));
       optionList(surface.querySelector('[data-filter="account"]'), accountsOf(options, statementLinks), "All accounts", filters.account);
@@ -312,6 +321,7 @@ export function createBookkeepingSurface(context) {
       if (search.value !== filters.q) search.value = filters.q;
     }
     function renderLedger() {
+      if (!ledgerLoaded) return;
       const sourceRows = ledgerEntriesForLens();
       const financeEntriesById = financeSummary.entryMap();
       const scoped = monthlyLedgerEntries(sourceRows, lens, financeEntriesById);
@@ -371,6 +381,7 @@ export function createBookkeepingSurface(context) {
           if (generation === reconciliationGeneration) reconciliationCache.set(period, view);
           return view;
         }));
+        await entriesLoaded;
         if (generation !== reconciliationGeneration || requestedLens !== lens) return;
         bankOnlyEntries = bankOnlyEntriesFromMonthViews(views, entries);
         renderFilterOptions();
@@ -561,14 +572,11 @@ export function createBookkeepingSurface(context) {
       safeAction,
       surface,
     });
-    async function refreshEvidence() {
-      const [docResult, linkResult, accountResult, reportResult] =
-        await Promise.all([
-          api("/documents"),
-          api("/links"),
-          api("/accounts"),
-          api("/reports"),
-        ]);
+    const readEvidence = () => Promise.all([api("/documents"), api("/links"), api("/accounts"), api("/reports")]);
+    // Everything a lens shows beyond the ledger rows: the year's finance
+    // summary, the statement lines without a ledger row and the statement links.
+    const loadLensReads = () => Promise.allSettled([financeSummary.ensure(), refreshBankOnlyRows(), loadStatementLinks()]);
+    function applyEvidence([docResult, linkResult, accountResult, reportResult]) {
       documents = docResult.items || [];
       links = linkResult.items || [];
       suggestions.clear();
@@ -581,6 +589,11 @@ export function createBookkeepingSurface(context) {
       surface.querySelector("[data-account]").innerHTML =
         accountOptionsMarkup(accounts, escapeHtml);
       renderDocuments();
+    }
+    // After a change to the evidence: the summary and the reconciliation were
+    // computed from the old evidence, so they are read again with it.
+    async function refreshEvidence() {
+      applyEvidence(await readEvidence());
       financeSummary.invalidate();
       renderLedger();
       void financeSummary.ensure();
@@ -939,8 +952,17 @@ export function createBookkeepingSurface(context) {
     setupAccountsReady = true;
     if (view === "tuition") renderView();
     try {
-      const [transactions, invoices] = await Promise.allSettled([api("/transactions"), api("/invoices")]);
-      if (transactions.status === "rejected") throw transactions.reason;
+      // One wave: the ledger, its evidence and, when the address names the
+      // period, what that period shows. Only a period that has to be worked
+      // out from the transactions (no month in the address, or a linked line
+      // item in another month) waits for them.
+      const ledgerReads = Promise.allSettled([api("/transactions"), api("/invoices")]);
+      const evidenceReads = readEvidence();
+      evidenceReads.catch(() => {});
+      const addressedLens = /^\d{4}(-\d{2})?$/.test(lens) ? lens : "";
+      const addressedLensReads = addressedLens ? loadLensReads() : null;
+      const [transactions, invoices] = await ledgerReads;
+      if (transactions.status === "rejected") { markEntriesLoaded(); throw transactions.reason; }
       entries = transactions.value.items || [];
       if (invoices.status === "fulfilled") applyInvoiceItems(invoices.value.items || []);
       else status.textContent = "Could not load forwarded invoices. Reopen Bookkeeping to retry.";
@@ -963,8 +985,13 @@ export function createBookkeepingSurface(context) {
         : null;
       const linked = selectedEntry() || draftLinked;
       if (linked && !inLens(linked, lens)) lens = monthOf(linked) || lens;
+      markEntriesLoaded();
+      const evidence = await evidenceReads;
+      if (lens === addressedLens) await addressedLensReads;
+      ledgerLoaded = true;
+      applyEvidence(evidence);
       renderAll();
-      await refreshEvidence();
+      if (lens !== addressedLens) { void refreshBankOnlyRows(); void loadStatementLinks(); }
       if (draftLinked) {
         const draftId = String(selectedId).slice("invoice-draft:".length);
         selectedId = "";
