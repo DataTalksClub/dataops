@@ -470,6 +470,39 @@ describe("podcast episodes", () => {
     assert.equal(data(cancelled).status, "cancelled", "a cancelled episode stays cancelled");
   });
 
+  it("lists episodes with their Cards read together, not one episode after another", async () => {
+    const template = await createTemplate(client, {
+      name: "Podcast list reads", type: "podcast", origin: "git",
+      sourcePath: "workflow-templates/podcast-list-reads.yaml", sourceRevision: "test-list-reads-sha",
+      taskDefinitions: [{ refId: "record", description: "Record", offsetDays: 0 }],
+    });
+    const linkedIds: string[] = [];
+    for (const recordingDate of ["2028-02-07", "2028-02-14", "2028-02-21"]) {
+      const card = await createCard(client, { ...templateLink(template), title: `Synthetic list read ${recordingDate}`, anchorDate: recordingDate, stage: "preparation" });
+      const episode = data(await invoke("POST", "/api/podcast-episodes", { ...booked, title: `Synthetic list read ${recordingDate}`, recordingDate }));
+      const linked = await invoke("PUT", `/api/podcast-episodes/${episode.id}`, { version: episode.version, cardId: card.id });
+      assert.equal(linked.statusCode, 200, linked.body);
+      linkedIds.push(episode.id);
+    }
+    // Card reads are held open briefly so reads issued together overlap.
+    let open = 0, most = 0;
+    const observed = { send: async (command: any) => {
+      if (command.input?.TableName !== TABLE_CARDS) return client.send(command);
+      open += 1; most = Math.max(most, open);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return await client.send(command);
+      } finally { open -= 1; }
+    } } as unknown as DynamoDBDocumentClient;
+    const event = { httpMethod: "GET", path: "/api/podcast-episodes", headers: {}, queryStringParameters: { from: "2028-02-01", to: "2028-02-28" }, body: null };
+    const listed = await handlePodcastEpisodeRoutes("/api/podcast-episodes", "GET", event, observed);
+    assert.equal(listed.statusCode, 200, listed.body);
+    const items = data(listed).items;
+    assert.deepEqual(items.map((item: any) => item.id), linkedIds, "the list keeps its order");
+    assert.ok(items.every((item: any) => item.card?.title.startsWith("Synthetic list read")));
+    assert.ok(most >= linkedIds.length, `the ${linkedIds.length} episodes' Cards are read at the same time (most at once: ${most})`);
+  });
+
   it("derives the furthest stage from the stored status and the done stage Tasks", () => {
     const done = (...refs: string[]) => new Set(refs);
     assert.equal(statusFromCard("booked", STAGE_REFS, done()), "booked");

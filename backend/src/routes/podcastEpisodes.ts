@@ -466,6 +466,9 @@ const presented = async (client: DynamoDBDocumentClient, episode: PodcastEpisode
   };
 };
 
+/** Episodes of a list whose Cards and stage Tasks are read at the same time. */
+const LIST_READ_GROUP = 25;
+
 async function withCard(client: DynamoDBDocumentClient, episode: PodcastEpisode) {
   const card = episode.cardId ? await getCard(client, episode.cardId) : null;
   return { ...(await presented(client, episode)), card: card ? await summarizeCard(client, card) : null };
@@ -543,8 +546,14 @@ export async function handlePodcastEpisodeRoutes(
         (query.season === undefined || episode.season === Number(query.season)) &&
         (query.cardId === undefined || episode.cardId === query.cardId),
     );
-    const enriched = [];
-    for (const episode of items) enriched.push(await withCard(client, summarizeEpisode(episode)));
+    // Each episode's Card and stage Tasks are independent reads: a group of
+    // episodes is read together, not one episode after another.
+    const enriched: Awaited<ReturnType<typeof withCard>>[] = [];
+    for (let index = 0; index < items.length; index += LIST_READ_GROUP) {
+      enriched.push(...await Promise.all(
+        items.slice(index, index + LIST_READ_GROUP).map((episode) => withCard(client, summarizeEpisode(episode))),
+      ));
+    }
     return json(200, {
       items: enriched.filter((episode) => query.status === undefined || episode.status === query.status),
     });
