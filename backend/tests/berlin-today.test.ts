@@ -26,30 +26,33 @@ describe('Berlin today consolidation (23:30 UTC)', () => {
   it('uses Berlin day (2026-01-16, not UTC 2026-01-15) in sponsorNewsletters and sponsorCrm todayOf(event) at 23:30 UTC', async (t) => {
     t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-01-15T23:30:00Z') });
 
+    const items = [
+      {
+        PK: 'NEWSLETTER#nl-1',
+        SK: 'NEWSLETTER#nl-1',
+        id: 'nl-1',
+        name: 'Late Night Tech',
+        slug: 'late-night-tech',
+        subscriptionStatus: 'subscribed',
+        expectedIntervalDays: 7,
+        lastReceivedAt: '2026-01-04T10:00:00Z',
+        senders: ['news@example.com'],
+      },
+      {
+        PK: 'DEAL#deal-1',
+        SK: 'DEAL#deal-1',
+        id: 'deal-1',
+        organizationId: 'org-1',
+        title: 'Test Deal',
+        status: 'proposal_sent',
+        followUpAt: '2026-01-16',
+      },
+    ];
+    // A list read answers with every row; a read by key answers with that row.
     const client = {
-      send: async () => ({
-        Items: [
-          {
-            PK: 'NEWSLETTER#nl-1',
-            SK: 'NEWSLETTER#nl-1',
-            id: 'nl-1',
-            name: 'Late Night Tech',
-            slug: 'late-night-tech',
-            subscriptionStatus: 'subscribed',
-            expectedIntervalDays: 7,
-            lastReceivedAt: '2026-01-04T10:00:00Z',
-            senders: ['news@example.com'],
-          },
-          {
-            PK: 'DEAL#deal-1',
-            SK: 'DEAL#deal-1',
-            id: 'deal-1',
-            organizationId: 'org-1',
-            title: 'Test Deal',
-            status: 'proposal_sent',
-            followUpAt: '2026-01-16',
-          },
-        ],
+      send: async (command: { input?: { Key?: { PK?: string } } }) => ({
+        Items: items,
+        Item: items.find((item) => item.PK === command.input?.Key?.PK),
       }),
     } as unknown as DynamoDBDocumentClient;
 
