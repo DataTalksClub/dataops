@@ -143,6 +143,25 @@ describe('sponsor CRM', () => {
     assert.equal(listed.openTasks.length, 7);
   });
 
+  it('links a Task about a company, a deal or a person to that record', async () => {
+    const organization = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Subject Sponsor', sourceKey: 'subject-org' }));
+    const deal = data(await invoke('POST', '/api/sponsor-crm/deals', { organizationId: organization.id, status: 'open', sourceKey: 'subject-deal' }));
+    const person = data(await invoke('POST', '/api/sponsor-crm/contacts', {
+      organizationId: organization.id, name: 'Subject Person', emails: ['subject-person@example.invalid'], sourceKey: 'subject-contact',
+    }));
+    const subjectOf = async (subject: { type: string; id: string }) => {
+      const created = await invoke('POST', '/api/tasks', { description: `About ${subject.type}`, date: '2026-08-12', subject });
+      assert.equal(created.statusCode, 201, created.body);
+      return data(await invoke('GET', `/api/tasks/${data(created).id}`)).subject;
+    };
+    assert.equal((await subjectOf({ type: 'sponsor-company', id: organization.id })).href, `/sponsors/companies/${organization.id}`);
+    assert.equal((await subjectOf({ type: 'sponsor-deal', id: deal.id })).href, `/sponsors/deals/${deal.id}`);
+    // The person's own record, not a People search for an id that matches no name.
+    assert.deepEqual(await subjectOf({ type: 'sponsor-person', id: person.id }), {
+      type: 'sponsor-person', id: person.id, label: 'Subject Person', href: `/sponsors/people/${person.id}`,
+    });
+  });
+
   it('creates five stable finance tasks on deal creation and schedules them on agreement', async () => {
     const org = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Follow-up fixture' }));
     const input = { organizationId: org.id, status: 'open', sourceKey: 'finance-follow-up-test', amountEur: 1200 };
