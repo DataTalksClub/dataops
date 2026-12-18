@@ -1,4 +1,4 @@
-/* dakit 0.2.0 4698ffa */
+/* dakit 0.2.0 77b9b32 */
 /* dakit record detail (docs/record-detail.md): one record on a page, in a
    dialog body or in a split detail pane, always in the same order: the way
    back, what it is, where it stands, the one next step, the facts, then
@@ -9,7 +9,7 @@
      dakitRecord.factsMarkup([[term, value], ...])           .dk-dl key facts
      dakitRecord.sectionMarkup({ title, bodyHtml })          a titled section
      dakitRecord.disclosureMarkup({ title, meta, bodyHtml }) secondary material, closed
-     dakitRecord.markup({ headHtml, nextHtml, asideHtml, mainHtml })
+     dakitRecord.markup({ headHtml, nextHtml, asideHtml, mainHtml, documentHtml })
      dakitRecord.record / head / next / facts / section / disclosure   DOM twins
 
    The builder holds the action rules so a screen cannot drift from them:
@@ -245,13 +245,23 @@
       '<div class="dk-disclosure__body">' + (o.bodyHtml || "") + "</div></details>";
   }
 
+  // documentHtml: the document the record is checked against (a PDF frame,
+  // a scan). It takes a column beside the whole record once the record is
+  // wide enough and is not shown below that; keep a button that opens it.
   function markup(options) {
     var o = options || {};
     var aside = Boolean(o.asideHtml);
-    return '<article class="dk-record' + (aside ? " dk-record--aside" : "") + (o.className ? " " + escape(o.className) : "") + '"' + attrs(o.attributes) + ">" +
-      (o.headHtml || "") + (o.nextHtml || "") +
+    var doc = Boolean(o.documentHtml);
+    var column = (o.headHtml || "") + (o.nextHtml || "") +
       '<div class="dk-record__body">' + (aside ? '<aside class="dk-record__aside">' + o.asideHtml + "</aside>" : "") +
-      '<div class="dk-record__main">' + (o.mainHtml || "") + "</div></div></article>";
+      '<div class="dk-record__main">' + (o.mainHtml || "") + "</div></div>";
+    return '<article class="dk-record' + (aside ? " dk-record--aside" : "") + (doc ? " dk-record--document" : "") +
+      (o.className ? " " + escape(o.className) : "") + '"' + attrs(o.attributes) + ">" +
+      (doc
+        ? '<div class="dk-record__review"><div class="dk-record__column">' + column + '</div><aside class="dk-record__document" aria-label="' +
+          escape(o.documentLabel || "Document") + '">' + o.documentHtml + "</aside></div>"
+        : column) +
+      "</article>";
   }
 
   // DOM twins. Built with createElement (no markup parsing), so they work in
@@ -447,10 +457,23 @@
     var o = options || {};
     var doc = docOf(o);
     var aside = list(o.aside);
-    var node = el(doc, "article", "dk-record" + (aside.length ? " dk-record--aside" : "") + (o.className ? " " + o.className : ""));
+    // `document` is the Document to build in; the document shown beside the
+    // record is `documentContent` (a node or nodes).
+    var papers = list(o.documentContent);
+    var node = el(doc, "article", "dk-record" + (aside.length ? " dk-record--aside" : "") + (papers.length ? " dk-record--document" : "") + (o.className ? " " + o.className : ""));
     setAttrs(node, o.attrs);
-    if (o.head) node.append(o.head);
-    if (o.next) node.append(o.next);
+    var column = node;
+    if (papers.length) {
+      var review = el(doc, "div", "dk-record__review");
+      column = el(doc, "div", "dk-record__column");
+      var paper = el(doc, "aside", "dk-record__document");
+      paper.setAttribute("aria-label", o.documentLabel || "Document");
+      papers.forEach(function (child) { paper.append(child); });
+      review.append(column, paper);
+      node.append(review);
+    }
+    if (o.head) column.append(o.head);
+    if (o.next) column.append(o.next);
     var body = el(doc, "div", "dk-record__body");
     if (aside.length) {
       var side = el(doc, "aside", "dk-record__aside");
@@ -460,7 +483,7 @@
     var main = el(doc, "div", "dk-record__main");
     list(o.main).forEach(function (child) { main.append(child); });
     body.append(main);
-    node.append(body);
+    column.append(body);
     return node;
   }
 
