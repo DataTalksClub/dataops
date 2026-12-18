@@ -382,9 +382,16 @@ tr.bk-month__column-totals > th {
 }
 /* Rows are dakit list rows: the content sits inset from the edges of the
    row's own area, so the hover band and the focus ring have room around the
-   photo slot and the price. The list reaches out by the same inset, which
-   keeps the photo slot and the price on the header's two edges. */
-.bk-inv-list { --bk-inv-inset: var(--dk-space-3); list-style: none; margin: 0 calc(-1 * var(--bk-inv-inset)); padding: 0; }
+   photo slot and the price. The header, the total and the section title
+   carry the same inset, which keeps them on the rows' two content edges. */
+.inventory-surface { --bk-inv-inset: var(--dk-space-3); }
+.inventory-surface .inv-header.dk-page-header,
+.inventory-surface .bk-inv-total,
+.inventory-surface .bk-inv-out > summary { padding-inline: var(--bk-inv-inset); }
+@media (max-width: 640px) {
+  .inventory-surface { --bk-inv-inset: var(--dk-space-2); }
+}
+.bk-inv-list { list-style: none; margin: 0; padding: 0; }
 /* Resting row: two lines. Line one is the name and its amount; line two is
    the state, date and vendor on the left with the invoice link on the right.
    The whole row opens the item's sheet; the name is its keyboard trigger. */

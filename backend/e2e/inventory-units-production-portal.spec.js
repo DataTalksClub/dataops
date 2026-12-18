@@ -209,13 +209,16 @@ test.describe("Inventory: units, a cancelled order and its credit note, what is 
       const header = await box(page.locator(".inv-header"));
       const add = await box(page.locator("[data-inventory-add]"));
       expect(surface.width).toBeLessThanOrEqual(896);
-      // Content keeps the header's two edges; the row itself reaches past them by its inset,
-      // so the hover band and the focus ring have room around the photo slot and the price.
+      // The title, the photo slots and the prices share two edges, inset from the row's own
+      // area, so the hover band and the focus ring have room around the photo slot and the price.
       const amountBox = await box(list.locator('[data-inv="lamp"] .bk-inv-amount'));
-      expect(Math.round(lampThumb.x)).toBe(Math.round(header.x));
+      const title = await box(page.locator(".inv-header .dk-page-header__title"));
+      const inset = viewport.width > 640 ? 12 : 8;
+      expect(Math.round(lampThumb.x)).toBe(Math.round(title.x));
       expect(Math.round(amountBox.x + amountBox.width)).toBe(Math.round(add.x + add.width));
-      expect(Math.round(lampThumb.x - row.x)).toBe(12);
-      expect(Math.round(row.x + row.width - amountBox.x - amountBox.width)).toBe(12);
+      expect(Math.round(row.x)).toBe(Math.round(header.x));
+      expect(Math.round(lampThumb.x - row.x)).toBe(inset);
+      expect(Math.round(row.x + row.width - amountBox.x - amountBox.width)).toBe(inset);
       await list.locator('[data-inv="monitor"]').hover();
       const band = await list.locator('[data-inv="monitor"]').evaluate((node) => getComputedStyle(node).backgroundColor);
       const tile = await list.locator('[data-inv="monitor"] .bk-inv-thumb').evaluate((node) => getComputedStyle(node).backgroundColor);
