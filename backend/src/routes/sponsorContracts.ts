@@ -3,9 +3,9 @@ import type { LambdaEvent, LambdaResponse } from '../types';
 import { extractPdfAgreementBlocks, type AgreementBlock } from '../documents/pdfAgreementBlocks';
 import { berlinDate } from '../sponsorFinance/core';
 import { realDate } from '../sponsorCrm/model';
-import { getCrmRecord, listCrmRecords, updateDealAtomic } from '../db/sponsorCrm';
+import { getCrmRecord, listDealDeliverables, updateDealAtomic } from '../db/sponsorCrm';
 import { draftSow, presignProvider } from '../sponsorContracts/sowDraft';
-import { dealMoneyFacts } from '../sponsorFinance/ledger';
+import { scopedDealMoneyFacts } from '../sponsorFinance/ledger';
 import { lastViesCheck } from '../vies/service';
 import { addTuitionEvidence, getTuitionAgreement } from '../db/tuition';
 import {
@@ -698,10 +698,10 @@ async function handleSowRequest(body: Record<string, unknown>, event: LambdaEven
   }
   const organization = deal.organizationId ? await getCrmRecord(client, 'organization', String(deal.organizationId)) : null;
   const contact = deal.primaryContactId ? await getCrmRecord(client, 'contact', String(deal.primaryContactId)) : null;
-  const deliverables = (await listCrmRecords(client, 'deliverable')).filter((item) => item.dealId === deal.id);
+  const deliverables = await listDealDeliverables(client, deal.id);
   const vies = organization?.vatId ? await lastViesCheck(client, organization).catch(() => null) : null;
   const invoice = organization
-    ? (await dealMoneyFacts(client, today, { organizations: [organization], deals: [deal], deliverables }).catch(() => new Map())).get(deal.id) || null
+    ? (await scopedDealMoneyFacts(client, today, { organizations: [organization], deals: [deal], deliverables }).catch(() => new Map())).get(deal.id) || null
     : null;
   let signers: EsignSigner[] | string;
   if (body.signers !== undefined) signers = parseEsignSigners(body);

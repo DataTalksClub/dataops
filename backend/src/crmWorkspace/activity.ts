@@ -1,7 +1,7 @@
 import { QueryCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getCrmRecord, listOrganizationDeals } from '../db/sponsorCrm';
-import { listTasksByStatus } from '../db/tasks';
-import type { Task } from '../types';
+import { listOpenSubjectTasks } from '../db/taskSubjects';
+import type { Task, TaskSubject } from '../types';
 import { berlinToday } from './berlin';
 import { pipelineTaskDate, pipelineTaskDeferred } from '../sponsorCrm/pipeline';
 import { realDate } from '../sponsorCrm/model';
@@ -134,11 +134,9 @@ export async function readActivity(
   const streams: Array<{ pk: string; rows: Record<string, unknown>[]; more: boolean }> = [];
   const itemKeys = new Map<TimelineItem, { pk: string; sk: string }>();
   const nextPositions: Record<string, string | null> = {};
-  async function readSource(pk: string) {
-    if (positions[pk] === null) {
-      streams.push({ pk, rows: [], more: false });
-      return [];
-    }
+  type Source = { pk: string; rows: Record<string, unknown>[]; more: boolean };
+  async function readSource(pk: string): Promise<Source> {
+    if (positions[pk] === null) return { pk, rows: [], more: false };
     const result = await client.send(new QueryCommand({
       TableName: TABLE_SPONSOR_CRM,
       KeyConditionExpression: 'PK = :pk',
@@ -147,18 +145,44 @@ export async function readActivity(
       Limit: fetchLimit,
       ...(positions[pk] ? { ExclusiveStartKey: { PK: pk, SK: positions[pk] } } : {}),
     }));
-    const rows = result.Items || [];
-    streams.push({ pk, rows, more: !!result.LastEvaluatedKey });
-    return rows;
+    return { pk, rows: result.Items || [], more: !!result.LastEvaluatedKey };
+  }
+  // A source joins the merge in the order the timeline lists it, whichever read landed first.
+  function take(source: Source) {
+    streams.push(source);
+    return source.rows;
   }
   function addItem(item: TimelineItem, row: Record<string, unknown>) {
     items.push(item);
     itemKeys.set(item, { pk: String(row.PK), sk: String(row.SK) });
   }
 
+  const todayParam = query.today === undefined ? berlinToday() : query.today;
+  if (!realDate(todayParam)) return { status: 400, body: { error: 'Invalid today date' } };
+  // The record's open Tasks are those about it; a person shows their company's.
+  const orgId = target === 'contact' ? String(record.organizationId || '') : target === 'organization' ? id : '';
+  const workSubject: TaskSubject | null = target === 'deal' ? { type: 'sponsor-deal', id }
+    : orgId ? { type: 'sponsor-company', id: orgId } : null;
+
   try {
-    if (wanted.has('note')) {
-      const notes = await readSource(`NOTE#${target}:${id}`);
+    // Every source is independent of the others: all are read at once.
+    const historyBooking = target === 'deal' ? id : `${target}:${id}`;
+    const [noteSource, messageSource, historySource, dealHistories, open] = await Promise.all([
+      wanted.has('note') ? readSource(`NOTE#${target}:${id}`) : null,
+      wanted.has('touch') || wanted.has('mail') ? readSource(`MESSAGE_TARGET#${target}:${id}`) : null,
+      wanted.has('history') ? readSource(`HISTORY#${historyBooking}`) : null,
+      // Org-scoped DEAL# read, never the whole-workspace snapshot: the snapshot
+      // scan trips the storage bounds on prod-sized sources and fails the whole
+      // read with workspace_source_too_large.
+      wanted.has('deal-history') && target === 'organization'
+        ? listOrganizationDeals(client, id).then((deals) => Promise.all(
+          deals.map(async (deal) => ({ deal, source: await readSource(`HISTORY#${deal.id}`) }))))
+        : null,
+      workSubject ? listOpenSubjectTasks(client, workSubject) : [],
+    ]);
+
+    if (noteSource) {
+      const notes = take(noteSource);
       queries.push({ kind: 'note', scanned: notes.length, matched: notes.length });
       for (const note of notes) {
         const body = String(note.body || '');
@@ -175,8 +199,8 @@ export async function readActivity(
       }
     }
 
-    if (wanted.has('touch') || wanted.has('mail')) {
-      const messages = await readSource(`MESSAGE_TARGET#${target}:${id}`);
+    if (messageSource) {
+      const messages = take(messageSource);
       queries.push({ kind: 'message', scanned: messages.length, matched: messages.length });
       for (const message of messages) {
         const isTouch = message.sourceType === 'touch';
@@ -203,10 +227,9 @@ export async function readActivity(
       }
     }
 
-    if (wanted.has('history')) {
-      const booking = target === 'deal' ? id : `${target}:${id}`;
-      const events = await readSource(`HISTORY#${booking}`);
-      historyReads.push({ booking, itemsRead: events.length });
+    if (historySource) {
+      const events = take(historySource);
+      historyReads.push({ booking: historyBooking, itemsRead: events.length });
       for (const event of events) {
         if (DEDUPED_HISTORY_ACTIONS.has(String(event.action || ''))) continue;
         addItem({
@@ -227,13 +250,9 @@ export async function readActivity(
       }
     }
 
-    if (wanted.has('deal-history') && target === 'organization') {
-      // Org-scoped DEAL# scan, never the whole-workspace snapshot: the snapshot
-      // scan trips the storage bounds on prod-sized sources and fails the whole
-      // read with workspace_source_too_large.
-      const deals = await listOrganizationDeals(client, id);
-      for (const deal of deals) {
-        const events = await readSource(`HISTORY#${deal.id}`);
+    if (dealHistories) {
+      for (const { deal, source } of dealHistories) {
+        const events = take(source);
         historyReads.push({ booking: deal.id, itemsRead: events.length });
         for (const event of events) {
           if (event.oldStatus === undefined && event.newStatus === undefined) continue;
@@ -260,25 +279,10 @@ export async function readActivity(
     // be completion evidence. Closed work stays in the canonical Tasks API.
     // Eligibility reuses A's queue semantics so relatedWork[0] is the actual next
     // eligible action — never a snoozed/future row masquerading as overdue.
-    const todayParam = query.today === undefined ? berlinToday() : query.today;
-    if (!realDate(todayParam)) return { status: 400, body: { error: 'Invalid today date' } };
     const now = Date.now();
-    // Two independent status reads: issued together, not one after the other.
-    const open: Task[] = (await Promise.all([
-      listTasksByStatus(client, 'todo'),
-      listTasksByStatus(client, 'waiting'),
-    ])).flat();
-    const orgId = target === 'contact' ? String(record.organizationId || '') : target === 'organization' ? id : '';
+    const scope: RelatedWork['scope'] = target === 'contact' ? 'related-company' : 'direct';
     for (const task of open) {
-      const subject = task.subject;
-      if (!subject || (subject.type !== 'sponsor-company' && subject.type !== 'sponsor-deal')) continue;
-      let scope: RelatedWork['scope'] | null = null;
-      if (target === 'deal' && subject.type === 'sponsor-deal' && subject.id === id) scope = 'direct';
-      else if (target === 'organization' && subject.type === 'sponsor-company' && subject.id === id) scope = 'direct';
-      else if (target === 'contact' && subject.type === 'sponsor-company' && orgId && subject.id === orgId) {
-        scope = 'related-company';
-      }
-      if (!scope) continue;
+      const subject = task.subject as TaskSubject & { type: 'sponsor-company' | 'sponsor-deal' };
       const effectiveDate = taskEffectiveDate(task);
       const deferred = taskDeferred(task, todayParam, now);
       const wakeup = deferredWakeup(task);

@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'crypto';
 import { DeleteCommand, GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_SESSIONS, TABLE_SPONSOR_CRM } from './tableNames';
-import { transact, listCrmItems, queryCrmPartition } from './sponsorCrm';
+import { transact, listCrmItems, listCrmItemsOf, queryCrmPartition } from './sponsorCrm';
 
 const key = (kind: string, id: string) => kind.toUpperCase() + '#' + id;
 const compact = (record: Record<string, any>) => Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined));
@@ -40,8 +40,10 @@ export async function getContract(client: DynamoDBDocumentClient, id: string, op
   return clean(result.Item);
 }
 
+/** Contracts not in the trash, newest first. With a deal, only that deal's contracts are read. */
 export async function listContracts(client: DynamoDBDocumentClient, dealId?: string) {
-  const items = (await listCrmItems(client, 'CONTRACT#')).map((item) => clean(item)).filter((item): item is Record<string, any> => Boolean(item));
+  const rows = dealId ? await listCrmItemsOf(client, 'CONTRACT#', 'dealId', dealId) : await listCrmItems(client, 'CONTRACT#');
+  const items = rows.map((item) => clean(item)).filter((item): item is Record<string, any> => Boolean(item));
   const filtered = items.filter((item) => !item.trashedAt && (!dealId || item.dealId === dealId));
   return filtered.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || a.id.localeCompare(b.id));
 }

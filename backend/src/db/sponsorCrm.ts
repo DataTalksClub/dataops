@@ -161,14 +161,37 @@ export async function listCrmRecords(client: DynamoDBDocumentClient, kind: strin
 }
 
 /**
- * Deals of one organization: the DEAL partition of the type index, filtered
- * to the organization. Reads deals only, never the rest of the table.
+ * Raw items of one indexed type that name a parent record: the type's
+ * partition of the type index, filtered in storage to that parent. Reads that
+ * type only, never the rest of the table, and returns only the matching rows.
  */
-export async function listOrganizationDeals(client: DynamoDBDocumentClient, organizationId: string) {
-  const rows = await queryCrmType(client, 'DEAL', {
-    filter: { expression: 'organizationId = :organizationId', values: { ':organizationId': organizationId } },
+export function listCrmItemsOf(client: DynamoDBDocumentClient, prefix: string, attribute: 'organizationId' | 'dealId', id: string) {
+  return queryCrmType(client, entityTypeOfPrefix(prefix), {
+    filter: { expression: `${attribute} = :${attribute}`, values: { [`:${attribute}`]: id } },
   });
-  return rows.map(item => clean(item)!).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Ordered like listCrmRecords, so a scoped read agrees with the full list it replaces. */
+async function listCrmRecordsOf(client: DynamoDBDocumentClient, kind: string, attribute: 'organizationId' | 'dealId', id: string) {
+  const rows = await listCrmItemsOf(client, `${kind.toUpperCase()}#`, attribute, id);
+  return rows.map(item => clean(item)!).sort((a, b) =>
+    String(b.updatedAt).localeCompare(String(a.updatedAt)) ||
+    a.id.localeCompare(b.id));
+}
+
+/** Deals of one organization, by id. */
+export async function listOrganizationDeals(client: DynamoDBDocumentClient, organizationId: string) {
+  return (await listCrmRecordsOf(client, 'deal', 'organizationId', organizationId)).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** Contacts of one organization. */
+export function listOrganizationContacts(client: DynamoDBDocumentClient, organizationId: string) {
+  return listCrmRecordsOf(client, 'contact', 'organizationId', organizationId);
+}
+
+/** Deliverables of one deal. */
+export function listDealDeliverables(client: DynamoDBDocumentClient, dealId: string) {
+  return listCrmRecordsOf(client, 'deliverable', 'dealId', dealId);
 }
 
 function messageTargetWrites(message: Record<string, unknown>) {

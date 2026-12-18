@@ -1,6 +1,6 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { getCrmRecord, listCrmRecords } from '../db/sponsorCrm';
-import { chaseDates } from './chase';
+import { getCrmRecord, listDealDeliverables } from '../db/sponsorCrm';
+import { dealChaseDates } from './chase';
 import type { ProjectionContext } from './repository';
 
 /** Latest published date across delivered deliverables; the invoice is owed from then on. */
@@ -15,10 +15,10 @@ export function deliveredOn(deliverables: Array<Record<string, unknown>>): strin
 export async function dealProjectionContext(client: DynamoDBDocumentClient, dealId: string): Promise<ProjectionContext> {
   const [deal, deliverables, chased] = await Promise.all([
     getCrmRecord(client, 'deal', dealId),
-    listCrmRecords(client, 'deliverable'),
-    chaseDates(client, dealId),
+    listDealDeliverables(client, dealId),
+    dealChaseDates(client, [dealId]),
   ]);
-  const delivered = deliveredOn(deliverables.filter((item) => item.dealId === dealId));
+  const delivered = deliveredOn(deliverables);
   return {
     ...(deal ? { dealStatus: String(deal.status) } : {}),
     ...(delivered ? { deliveredOn: delivered } : {}),

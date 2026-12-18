@@ -1,11 +1,12 @@
 import { BatchGetCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { listCrmRecords, listCrmItems } from '../db/sponsorCrm';
-import { TABLE_BOOKKEEPING } from '../db/tableNames';
-import { berlinDate, displayMoney, scaledMoney, sourceKey } from './core';
+import { TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM } from '../db/tableNames';
+import type { Task } from '../types';
+import { berlinDate, displayMoney, financeKey, scaledMoney, sourceKey } from './core';
 import { settlementBalance, type SettlementAdjustment } from './settlementAdjustment';
 import { financeEnabled } from './repository';
 import { deliveredOn } from './context';
-import { chaseDates } from './chase';
+import { chaseDates, dealChaseDates } from './chase';
 import { daysBetween, deriveFollowUp, deriveStates, followUpUrgency } from './followUp';
 import type { FinanceState, FollowUp, InvoiceState, PaymentState, RecordedPayment, TimingState, WaitingOn } from './types';
 
@@ -51,18 +52,70 @@ export type FinanceLedger = {
 
 const FOLLOW_UP_CODES = new Set<FollowUp['code']>(['reconcile', 'unblock', 'payment-follow-up', 'send-invoice', 'classify']);
 
-async function ledgerSources(client: DynamoDBDocumentClient, ids: string[]) {
-  const found = new Map<string, Record<string, unknown>>();
-  for (let index = 0; index < ids.length; index += 100) {
-    let keys = ids.slice(index, index + 100).map((id) => ({ PK: sourceKey('transaction', id), SK: sourceKey('transaction', id) }));
-    for (let attempt = 0; keys.length && attempt < 5; attempt++) {
-      const result = await client.send(new BatchGetCommand({ RequestItems: { [TABLE_BOOKKEEPING]: { Keys: keys } } }));
-      for (const item of (result.Responses?.[TABLE_BOOKKEEPING] || []) as Record<string, unknown>[]) found.set(String(item.id), item);
-      keys = (result.UnprocessedKeys?.[TABLE_BOOKKEEPING]?.Keys || []) as typeof keys;
+/** Items by key, in batches, retrying what storage left unprocessed. */
+async function batchGet(client: DynamoDBDocumentClient, table: string, keys: string[]) {
+  const found: Record<string, unknown>[] = [];
+  for (let index = 0; index < keys.length; index += 100) {
+    let pending = keys.slice(index, index + 100).map((key) => ({ PK: key, SK: key }));
+    for (let attempt = 0; pending.length && attempt < 5; attempt++) {
+      const result = await client.send(new BatchGetCommand({ RequestItems: { [table]: { Keys: pending } } }));
+      found.push(...(result.Responses?.[table] || []) as Record<string, unknown>[]);
+      pending = (result.UnprocessedKeys?.[table]?.Keys || []) as typeof pending;
     }
-    if (keys.length) throw Object.assign(new Error('Finance data is temporarily unavailable; retry'), { statusCode: 503 });
+    if (pending.length) throw Object.assign(new Error('Finance data is temporarily unavailable; retry'), { statusCode: 503 });
   }
   return found;
+}
+
+async function ledgerSources(client: DynamoDBDocumentClient, ids: string[]) {
+  const items = await batchGet(client, TABLE_BOOKKEEPING, ids.map((id) => sourceKey('transaction', id)));
+  return new Map(items.map((item) => [String(item.id), item]));
+}
+
+/** The stored finance facts a ledger is built from. */
+type FinanceSources = {
+  states: Map<string, FinanceState>;
+  recorded: Map<string, RecordedPayment>;
+  /** First day each deal's sponsor was followed up with, by deal id. */
+  chased: Map<string, string>;
+};
+
+/** Every deal's finance facts: the whole finance partitions and one pass over Task history. */
+async function portfolioSources(client: DynamoDBDocumentClient): Promise<FinanceSources> {
+  const [financeStates, financePayments, chased] = await Promise.all([
+    listCrmItems(client, 'SPONSOR_FINANCE#'),
+    listCrmItems(client, 'SPONSOR_FINANCE_PAYMENT#'),
+    chaseDates(client),
+  ]);
+  const states = new Map<string, FinanceState>();
+  const recorded = new Map<string, RecordedPayment>();
+  for (const item of [...financeStates, ...financePayments]) {
+    if (item.recordType === 'sponsor-finance') states.set(String(item.dealId), item as unknown as FinanceState);
+    else if (item.recordType === 'sponsor-finance-payment') recorded.set(String(item.id), item as unknown as RecordedPayment);
+  }
+  return { states, recorded, chased };
+}
+
+/**
+ * The finance facts of the named deals only: each deal's state by its key,
+ * the payments those states name by theirs, and the deals' own Tasks. What a
+ * record page costs is its record, not the portfolio.
+ */
+async function dealSources(client: DynamoDBDocumentClient, dealIds: string[], tasks?: Task[]): Promise<FinanceSources> {
+  const [stateItems, chased] = await Promise.all([
+    batchGet(client, TABLE_SPONSOR_CRM, dealIds.map(financeKey)),
+    dealChaseDates(client, dealIds, tasks),
+  ]);
+  const states = new Map<string, FinanceState>();
+  for (const item of stateItems) {
+    if (item.recordType === 'sponsor-finance') states.set(String(item.dealId), item as unknown as FinanceState);
+  }
+  const recordedIds = [...states.values()].flatMap((state) => state.recordedPaymentIds || []);
+  const recorded = new Map<string, RecordedPayment>();
+  for (const item of await batchGet(client, TABLE_SPONSOR_CRM, [...new Set(recordedIds)])) {
+    if (item.recordType === 'sponsor-finance-payment') recorded.set(String(item.id), item as unknown as RecordedPayment);
+  }
+  return { states, recorded, chased };
 }
 
 /**
@@ -82,20 +135,21 @@ export async function financeLedger(
   today = berlinDate(),
   preload?: CrmPreload,
 ): Promise<FinanceLedger> {
-  const [organizations, deals, deliverables, financeStates, financePayments, chased] = await Promise.all([
+  const [organizations, deals, deliverables, sources] = await Promise.all([
     preload?.organizations ?? listCrmRecords(client, 'organization'),
     preload?.deals ?? listCrmRecords(client, 'deal'),
     preload?.deliverables ?? listCrmRecords(client, 'deliverable'),
-    listCrmItems(client, 'SPONSOR_FINANCE#'),
-    listCrmItems(client, 'SPONSOR_FINANCE_PAYMENT#'),
-    chaseDates(client),
+    portfolioSources(client),
   ]);
-  const states = new Map<string, FinanceState>();
-  const recorded = new Map<string, RecordedPayment>();
-  for (const item of [...financeStates, ...financePayments]) {
-    if (item.recordType === 'sponsor-finance') states.set(String(item.dealId), item as unknown as FinanceState);
-    else if (item.recordType === 'sponsor-finance-payment') recorded.set(String(item.id), item as unknown as RecordedPayment);
-  }
+  return buildLedger(client, today, { organizations, deals, deliverables }, sources);
+}
+
+async function buildLedger(
+  client: DynamoDBDocumentClient,
+  today: string,
+  { organizations, deals, deliverables }: CrmPreload,
+  { states, recorded, chased }: FinanceSources,
+): Promise<FinanceLedger> {
   const linkedIds = [...states.values()].flatMap((state) => state.paymentLinkIds.map((id) => id.split('#').at(-1)!));
   const sources = await ledgerSources(client, [...new Set(linkedIds)]);
   const orgName = new Map<string, string>(organizations.map((item) => [item.id, String(item.displayName || 'Unknown sponsor')]));
@@ -237,5 +291,24 @@ export async function dealMoneyFacts(client: DynamoDBDocumentClient, today: stri
   const facts = new Map<string, LedgerRow>();
   if (!financeEnabled()) return facts;
   for (const row of (await financeLedger(client, today, preload)).rows) facts.set(row.dealId, row);
+  return facts;
+}
+
+/**
+ * Money facts of the deals in `records` (a deal page, one company's deals),
+ * read by those deals' keys instead of from the whole portfolio. `records`
+ * carries the deals with their organizations and deliverables; `tasks`, when
+ * the caller already read the deals' Tasks, saves reading them again.
+ */
+export async function scopedDealMoneyFacts(
+  client: DynamoDBDocumentClient,
+  today: string,
+  records: CrmPreload,
+  tasks?: Task[],
+): Promise<Map<string, LedgerRow>> {
+  const facts = new Map<string, LedgerRow>();
+  if (!financeEnabled() || !records.deals.length) return facts;
+  const sources = await dealSources(client, records.deals.map((deal) => deal.id), tasks);
+  for (const row of (await buildLedger(client, today, records, sources)).rows) facts.set(row.dealId, row);
   return facts;
 }

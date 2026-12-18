@@ -19,6 +19,7 @@ import {
   hardDeleteCrmRecord,
   listBookingHistory,
   listCrmRecords,
+  listDealDeliverables,
   updateContactAtomic,
   updateCrmRecord,
   updateDealAtomic,
@@ -27,13 +28,13 @@ import {
   type CrmRecord,
 } from '../db/sponsorCrm';
 import { hardDeleteDeal } from '../db/dealDeletion';
-import { listOpenDealTasks } from '../db/taskSubjects';
+import { listDealTasks, listOpenDealTasks, openTasksOf } from '../db/taskSubjects';
 import { listTasksByStatus } from '../db/tasks';
 import { getWorkspaceSettings, resolveDefaultAssigneeId } from '../db/workspaceSettings';
 import { importCrmSnapshot } from '../sponsorCrm/importSnapshot';
 import { listColdEntries, remindColdEntries, touchTarget, TOUCH_CHANNELS } from '../sponsorCrm/coldContacts';
 import { syncOutreachFollowUp } from '../sponsorCrm/outreachFollowUp';
-import { dealMoneyFacts } from '../sponsorFinance/ledger';
+import { dealMoneyFacts, scopedDealMoneyFacts, type LedgerRow } from '../sponsorFinance/ledger';
 import { dealHasSignedContract, listContracts } from '../db/sponsorContracts';
 import { listDealAttachments, publicDealAttachment } from '../db/dealAttachments';
 import {
@@ -275,6 +276,24 @@ const publicMoney = (facts: DealMoneyFacts | undefined) => facts ? {
   ...(facts.lastPaymentOn ? { lastPaymentOn: facts.lastPaymentOn } : {}),
 } : undefined;
 
+type DealFacts = {
+  /** The deal's deliverables that are not archived. */
+  deliverables: CrmRecord[];
+  money: LedgerRow | undefined;
+  contract: Record<string, any> | undefined;
+  attachments: Awaited<ReturnType<typeof listDealAttachments>>;
+  openTasks: Task[];
+};
+
+const dealView = (deal: CrmRecord, facts: DealFacts) => publicDeal(deal, {
+  contract: facts.contract ? { id: facts.contract.id, status: facts.contract.status } : null,
+  attachments: facts.attachments.map(publicDealAttachment),
+  money: deriveMoney(facts.money), fulfillment: deriveFulfillment(facts.deliverables), deliverables: facts.deliverables,
+  openTasks: facts.openTasks.map(publicDealTask),
+  ...(facts.money ? { finance: publicMoney(facts.money) } : {}),
+});
+
+/** A list of deals: one CRM snapshot and one open-Task read serve every row. */
 async function decorateDeals(client: DynamoDBDocumentClient, deals: CrmRecord[], today: string) {
   const [organizations, allDeals, deliverables] = await Promise.all([
     listCrmRecords(client, 'organization'),
@@ -287,16 +306,36 @@ async function decorateDeals(client: DynamoDBDocumentClient, deals: CrmRecord[],
     Promise.all(deals.map((deal) => listDealAttachments(client, String(deal.id)))),
   ]);
   const contractsByDeal = new Map((await listContracts(client)).map((contract) => [String(contract.dealId), contract]));
-  return deals.map((deal, index) => {
-    const kids = deliverables.filter((item) => item.dealId === deal.id && !item.archivedAt);
-    const money = facts.get(deal.id);
-    return publicDeal(deal, {
-      contract: contractsByDeal.has(String(deal.id)) ? { id: contractsByDeal.get(String(deal.id))!.id, status: contractsByDeal.get(String(deal.id))!.status } : null,
-      attachments: (attachmentLists[index] || []).map(publicDealAttachment),
-      money: deriveMoney(money), fulfillment: deriveFulfillment(kids), deliverables: kids,
-      openTasks: (tasksByDeal.get(deal.id) || []).map(publicDealTask),
-      ...(money ? { finance: publicMoney(money) } : {}),
-    });
+  return deals.map((deal, index) => dealView(deal, {
+    deliverables: deliverables.filter((item) => item.dealId === deal.id && !item.archivedAt),
+    money: facts.get(deal.id),
+    contract: contractsByDeal.get(String(deal.id)),
+    attachments: attachmentLists[index] || [],
+    openTasks: tasksByDeal.get(deal.id) || [],
+  }));
+}
+
+/**
+ * One deal, from reads scoped to that deal: its company by key, its own
+ * deliverables, contracts, attachments and Tasks, and its finance state by
+ * key. Opening a deal costs that deal, not the CRM.
+ */
+async function decorateDeal(client: DynamoDBDocumentClient, deal: CrmRecord, today: string) {
+  const [organization, deliverables, tasks, attachments, contracts] = await Promise.all([
+    deal.organizationId ? getCrmRecord(client, 'organization', String(deal.organizationId)) : null,
+    listDealDeliverables(client, deal.id),
+    listDealTasks(client, deal.id),
+    listDealAttachments(client, String(deal.id)),
+    listContracts(client, deal.id),
+  ]);
+  const facts = await scopedDealMoneyFacts(client, today, { organizations: organization ? [organization] : [], deals: [deal], deliverables }, tasks);
+  return dealView(deal, {
+    deliverables: deliverables.filter((item) => !item.archivedAt),
+    money: facts.get(deal.id),
+    // The list keeps the last contract of its newest-first read; so does the record.
+    contract: contracts.at(-1),
+    attachments,
+    openTasks: openTasksOf(tasks),
   });
 }
 
@@ -973,8 +1012,8 @@ export async function handleSponsorCrmRoutes(path: string, method: string, event
     const record = await getCrmRecord(client, kind, id);
     if (!record) return json(404, { error: 'Not found' });
     if (kind === 'deal') {
-      const [[view], card] = await Promise.all([
-        decorateDeals(client, [record], today),
+      const [view, card] = await Promise.all([
+        decorateDeal(client, record, today),
         getCard(client, sponsorPostAdoptionCardId(record.id)),
       ]);
       return json(200, { ...view, ...(card?.sponsorPostAdoption && card.dealId === record.id ? { sponsorPostCardId: card.id } : {}) });

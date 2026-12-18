@@ -4,7 +4,7 @@ import { before, after, describe, it } from 'node:test';
 import assert from 'node:assert';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { BatchWriteCommand, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
-import { TABLE_SPONSOR_CRM } from '../src/db/tableNames';
+import { TABLE_SPONSOR_CRM, TABLE_TASKS } from '../src/db/tableNames';
 import { readActivity } from '../src/crmWorkspace/activity';
 import { handler } from '../src/handler';
 import { appendBookingHistory } from '../src/db/sponsorCrm';
@@ -302,7 +302,15 @@ describe('crm workspace activity', () => {
       cursor = body.nextCursor || undefined;
       assert.ok(++pages < 200, 'pagination must advance to the end');
     } while (cursor);
-    assert.deepEqual(scans, [], 'activity must never scan the table');
+    // The CRM table is never scanned. The only Scan is the one for the Tasks
+    // about this company, filtered in storage and split into segments.
+    assert.ok(scans.length > 0 && scans.every((scan) =>
+      scan.TableName === TABLE_TASKS &&
+      scan.FilterExpression === 'begins_with(PK, :task) AND subject.#type = :type0 AND subject.id = :id0' &&
+      scan.ExpressionAttributeValues?.[':type0'] === 'sponsor-company' &&
+      scan.ExpressionAttributeValues?.[':id0'] === org.id &&
+      scan.TotalSegments > 1,
+    ), 'activity must scan nothing but the Tasks about this record');
     assert.ok(queries.length > 1, 'the deals query must paginate across storage pages');
     // Only the DEAL partition of the type index, filtered to this organization.
     assert.ok(queries.every((query) =>

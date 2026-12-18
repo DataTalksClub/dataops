@@ -1,9 +1,9 @@
 import type { Task } from '../types';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { listCrmRecords, type CrmRecord } from '../db/sponsorCrm';
-import { listOpenDealTasks } from '../db/taskSubjects';
+import { getCrmRecord, listCrmRecords, listDealDeliverables, listOrganizationContacts, type CrmRecord } from '../db/sponsorCrm';
+import { listDealTasks, listOpenDealTasks, openTasksOf } from '../db/taskSubjects';
 import { financeEnabled } from '../sponsorFinance/repository';
-import { dealMoneyFacts } from '../sponsorFinance/ledger';
+import { dealMoneyFacts, scopedDealMoneyFacts, type LedgerRow } from '../sponsorFinance/ledger';
 import { deriveFulfillment, deriveMoney, realDate } from './model';
 
 export const PIPELINE_STAGES = ['open', 'agreed', 'invoiced', 'running', 'closed', 'lost'] as const;
@@ -49,13 +49,50 @@ export function pipelineStage(deal: CrmRecord, money: string, fulfillment: strin
   return deal.status === 'agreed' ? 'agreed' : 'open';
 }
 
-/** One request-wide CRM snapshot, one open-task read; return only visible row fields. */
-export async function sponsorPipeline(client: DynamoDBDocumentClient, query: Record<string, string | undefined>, today: string) {
+type PipelineSources = {
+  organizations: CrmRecord[]; contacts: CrmRecord[]; deals: CrmRecord[]; deliverables: CrmRecord[];
+  /** Open Tasks by deal id. */
+  tasks: Map<string, Task[]>;
+  facts: Map<string, LedgerRow>;
+};
+
+/** Every deal's row: one request-wide CRM snapshot and one open-Task read. */
+async function portfolioSources(client: DynamoDBDocumentClient, today: string): Promise<PipelineSources> {
   const [organizations, contacts, deals, deliverables, tasks] = await Promise.all([
     listCrmRecords(client, 'organization'), listCrmRecords(client, 'contact'),
     listCrmRecords(client, 'deal'), listCrmRecords(client, 'deliverable'), listOpenDealTasks(client),
   ]);
   const facts = await dealMoneyFacts(client, today, { organizations, deals, deliverables });
+  return { organizations, contacts, deals, deliverables, tasks, facts };
+}
+
+/**
+ * One deal's row, from reads scoped to that deal: the deal and its company by
+ * key, the company's contacts, the deal's own deliverables and Tasks, and its
+ * finance state by key. A deal page asks for its row; it does not pay for the
+ * Pipeline.
+ */
+async function dealSources(client: DynamoDBDocumentClient, dealId: string, today: string): Promise<PipelineSources> {
+  const none: PipelineSources = { organizations: [], contacts: [], deals: [], deliverables: [], tasks: new Map(), facts: new Map() };
+  const deal = await getCrmRecord(client, 'deal', dealId);
+  if (!deal) return none;
+  const organizationId = String(deal.organizationId || '');
+  const [organization, contacts, deliverables, dealTasks] = await Promise.all([
+    organizationId ? getCrmRecord(client, 'organization', organizationId) : null,
+    organizationId ? listOrganizationContacts(client, organizationId) : [],
+    listDealDeliverables(client, dealId),
+    listDealTasks(client, dealId),
+  ]);
+  const organizations = organization ? [organization] : [];
+  const facts = await scopedDealMoneyFacts(client, today, { organizations, deals: [deal], deliverables }, dealTasks);
+  return { organizations, contacts, deals: [deal], deliverables, tasks: new Map([[dealId, openTasksOf(dealTasks)]]), facts };
+}
+
+/** Pipeline rows, filtered, counted and paged; only the visible row fields are returned. */
+export async function sponsorPipeline(client: DynamoDBDocumentClient, query: Record<string, string | undefined>, today: string) {
+  const { organizations, contacts, deals, deliverables, tasks, facts } = query.dealId
+    ? await dealSources(client, query.dealId, today)
+    : await portfolioSources(client, today);
   const orgs = new Map(organizations.map((item) => [item.id, item]));
   const people = new Map(contacts.filter((item) => !item.archivedAt && item.active !== false).map((item) => [item.id, item]));
   const primary = new Map(contacts.filter((item) => item.primary && !item.archivedAt && item.active !== false).map((item) => [String(item.organizationId), item]));

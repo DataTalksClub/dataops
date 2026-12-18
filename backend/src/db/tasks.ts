@@ -12,7 +12,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { readAllPages } from './readAllPages';
 import { TABLE_CARDS, TABLE_TASKS } from './tableNames';
 import { applyOpenQueueUpdateParts } from './taskOpenQueueIndex';
-import type { Task, TaskHistoryEvent, TaskStatus } from '../types';
+import type { Task, TaskHistoryEvent, TaskStatus, TaskSubject } from '../types';
 import {
   CardLifecycleConflictError,
   ShelvedCardTaskError,
@@ -437,6 +437,46 @@ function scanTasks(
   }));
 }
 
+/** Concurrent Scan segments of a subject read: storage drops the other rows, so latency is the slowest segment. */
+const SUBJECT_SCAN_SEGMENTS = 8;
+const SUBJECT_SCAN_GROUP = 20;
+
+/**
+ * Tasks of every status about the given records: a Task whose subject is one
+ * of them and, for a sponsor deal, a Card Task that deal adopted.
+ *
+ * The table has no key on a Task's subject, so this is a Scan filtered in
+ * storage and split into concurrent segments. It returns only the matching
+ * Tasks, never the open backlog a status read would transfer and parse.
+ */
+async function listTasksAboutSubjects(client: DynamoDBDocumentClient, subjects: TaskSubject[]): Promise<Task[]> {
+  // A filter expression is capped in size; a long list of records is read in groups.
+  const groups: TaskSubject[][] = [];
+  for (let index = 0; index < subjects.length; index += SUBJECT_SCAN_GROUP) groups.push(subjects.slice(index, index + SUBJECT_SCAN_GROUP));
+  const reads = groups.flatMap((group) => {
+    const values: Record<string, unknown> = { ':task': 'TASK#' };
+    const terms = group.flatMap((subject, index) => {
+      values[`:type${index}`] = subject.type;
+      values[`:id${index}`] = subject.id;
+      const about = `subject.#type = :type${index} AND subject.id = :id${index}`;
+      return subject.type === 'sponsor-deal' ? [about, `adoptedSponsorDealId = :id${index}`] : [about];
+    });
+    // Storage rejects parentheses it does not need, so one term stands bare.
+    const about = terms.length === 1 ? terms[0] : `(${terms.map((term) => (term.includes(' AND ') ? `(${term})` : term)).join(' OR ')})`;
+    return Array.from({ length: SUBJECT_SCAN_SEGMENTS }, (_, segment) =>
+      readAllTaskPages(client, (exclusiveStartKey) => new ScanCommand({
+        TableName: TABLE_TASKS,
+        FilterExpression: `begins_with(PK, :task) AND ${about}`,
+        ExpressionAttributeNames: { '#type': 'type' },
+        ExpressionAttributeValues: values,
+        Segment: segment,
+        TotalSegments: SUBJECT_SCAN_SEGMENTS,
+        ExclusiveStartKey: exclusiveStartKey,
+      })));
+  });
+  return (await Promise.all(reads)).flat();
+}
+
 /**
  * List tasks for a specific date using GSI-Date.
  */
@@ -737,6 +777,7 @@ export {
   listTasksByCard,
   listTasksByCardConsistent,
   listTasksByStatus,
+  listTasksAboutSubjects,
   listTasksByOwner,
   listTasksUpdatedSince,
   listTaskSearchRows,

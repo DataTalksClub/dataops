@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { route } from '../src/router';
-import { TABLE_SPONSOR_CRM } from '../src/db/tableNames';
+import { TABLE_SPONSOR_CRM, TABLE_TASKS } from '../src/db/tableNames';
 import { ENTITY_TYPE_INDEX, entityTypeOf } from '../src/db/sponsorCrmTypeIndex';
 const now = '2026-10-17T00:00:00Z';
 const record = (kind: string, id: string, fields: Record<string, unknown>) => ({ PK: `${kind}#${id}`, SK: `${kind}#${id}`, id, version: 1, createdAt: now, updatedAt: now, ...fields });
@@ -15,29 +15,51 @@ function fake(taskRows: Record<string, unknown>[] = [], records = items) {
   // A full CRM scan, or a second query for a type already read, is redundant.
   let redundant = 0;
   const queriedTypes = new Set<string>();
+  // Reads that take a whole type or the open backlog, against reads scoped to one record.
+  const wholeReads: string[] = [];
+  const scopedReads: string[] = [];
   const views = new Map<string, Record<string, unknown>>();
   const client = { send: async (command: any) => {
+    const input = command.input;
+    if (command.constructor.name === 'ScanCommand' && input.TableName === TABLE_TASKS) {
+      // The Tasks about named records: filtered in storage, split into segments.
+      assert.match(input.FilterExpression, /^begins_with\(PK, :task\) AND /);
+      if (input.Segment === 0) scopedReads.push(`tasks about ${input.ExpressionAttributeValues[':id0']}`);
+      const ids = Object.entries(input.ExpressionAttributeValues).filter(([name]) => name.startsWith(':id')).map(([, value]) => value);
+      return { Items: input.Segment === 0 ? taskRows.filter((row) => ids.includes((row.subject as any)?.id) || ids.includes(row.adoptedSponsorDealId)) : [] };
+    }
     if (command.constructor.name === 'ScanCommand') {
-      assert.equal(command.input.TableName, TABLE_SPONSOR_CRM); redundant++;
+      assert.equal(input.TableName, TABLE_SPONSOR_CRM); redundant++;
       return { Items: records };
     }
-    if (command.constructor.name === 'QueryCommand' && command.input.IndexName === ENTITY_TYPE_INDEX) {
-      const type = command.input.ExpressionAttributeValues[':type'];
+    if (command.constructor.name === 'QueryCommand' && input.IndexName === ENTITY_TYPE_INDEX) {
+      const type = input.ExpressionAttributeValues[':type'];
+      if (input.FilterExpression) {
+        const attribute = String(input.FilterExpression).split(' ')[0];
+        const parent = input.ExpressionAttributeValues[`:${attribute}`];
+        scopedReads.push(`${type} of ${parent}`);
+        return { Items: records.filter((row) => entityTypeOf(row.PK) === type && row[attribute] === parent) };
+      }
       if (queriedTypes.has(type)) redundant++;
-      queriedTypes.add(type);
+      queriedTypes.add(type); wholeReads.push(type);
       return { Items: records.filter((row) => entityTypeOf(row.PK) === type) };
     }
-    if (command.constructor.name === 'GetCommand') return { Item: views.get(command.input.Key?.SK) };
-    if (command.constructor.name === 'PutCommand' && command.input.Item?.PK.startsWith('SAVEDVIEW#')) {
-      views.set(command.input.Item.SK, structuredClone(command.input.Item)); return {};
+    if (command.constructor.name === 'GetCommand') {
+      const record = records.find((row) => row.PK === input.Key?.PK && row.SK === input.Key?.SK);
+      if (record) scopedReads.push(String(record.PK));
+      return { Item: record || views.get(input.Key?.SK) };
+    }
+    if (command.constructor.name === 'PutCommand' && input.Item?.PK.startsWith('SAVEDVIEW#')) {
+      views.set(input.Item.SK, structuredClone(input.Item)); return {};
     }
     if (command.constructor.name === 'QueryCommand') {
-      if (String(command.input.ExpressionAttributeValues[':pk'] || '').startsWith('SAVEDVIEW#')) return { Items: [...views.values()] };
-      return { Items: taskRows.filter((row) => row.status === command.input.ExpressionAttributeValues[':status']) };
+      if (String(input.ExpressionAttributeValues[':pk'] || '').startsWith('SAVEDVIEW#')) return { Items: [...views.values()] };
+      wholeReads.push(`tasks ${input.ExpressionAttributeValues[':status']}`);
+      return { Items: taskRows.filter((row) => row.status === input.ExpressionAttributeValues[':status']) };
     }
     throw new Error(`Unexpected ${command.constructor.name}`);
   } } as unknown as DynamoDBDocumentClient;
-  return { client, redundantReads: () => redundant };
+  return { client, redundantReads: () => redundant, wholeReads, scopedReads };
 }
 async function get(query: Record<string, string> = {}, taskRows: Record<string, unknown>[] = [], records = items) {
   const f = fake(taskRows, records);
@@ -76,6 +98,24 @@ describe('bounded sponsor funnel', () => {
     assert.deepEqual(body.items.map((item: any) => item.id), ['deal-060']);
     assert.equal(body.total, 1); assert.equal(body.nextCursor, null);
     assert.equal((await get({ view: 'all', dealId: 'no-such-deal', limit: '1' })).body.total, 0);
+  });
+  it('builds the one row of a deal from reads scoped to that deal, never the whole CRM or the open backlog', async () => {
+    const task = { id: 'next', status: 'todo', date: '2026-10-18', description: 'Send the deck', version: 1, taskHistory: [], subject: { type: 'sponsor-deal', id: 'deal-060' } };
+    const other = { ...task, id: 'other', description: 'Another deal', subject: { type: 'sponsor-deal', id: 'deal-001' } };
+    const closed = { ...task, id: 'closed', status: 'done', date: '2026-10-01' };
+    const { status, body, wholeReads, scopedReads } = await get({ view: 'all', dealId: 'deal-060', limit: '1' }, [task, other, closed]);
+    assert.equal(status, 200);
+    // No list of every organization, contact, deal or deliverable, and no read of every open Task.
+    assert.deepEqual(wholeReads, []);
+    assert.deepEqual([...scopedReads].sort(), [
+      'CONTACT of org', 'DEAL#deal-060', 'DELIVERABLE of deal-060', 'ORGANIZATION#org', 'tasks about deal-060',
+    ]);
+    // The row is the one the list shows for that deal.
+    const listed = (await get({ view: 'all', limit: '100' }, [task, other, closed])).body.items.find((item: any) => item.id === 'deal-060');
+    assert.deepEqual(body.items, [listed]);
+    assert.equal(body.items[0].nextTask.id, 'next');
+    assert.equal(body.items[0].primaryContact.name, 'Synthetic Person');
+    assert.equal(body.items[0].organizationName, 'Synthetic company');
   });
   for (const query of [{ limit: '101' }, { cursor: '-1' }, { view: 'wrong' }, { stage: 'wrong' }, { sort: 'wrong' }]) {
     it(`rejects invalid filter ${JSON.stringify(query)}`, async () => assert.equal((await get(query)).status, 400));

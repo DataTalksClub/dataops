@@ -4,7 +4,7 @@ import type { Task, TaskSubject, TaskSubjectType } from '../types';
 import { getPlan } from '../plans/store';
 import { getTuitionAgreement } from './tuition';
 import { getCrmRecord } from './sponsorCrm';
-import { listTasksByStatus } from './tasks';
+import { listTasksAboutSubjects, listTasksByStatus } from './tasks';
 import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
 
 /**
@@ -113,4 +113,26 @@ export async function listOpenDealTasks(client: DynamoDBDocumentClient): Promise
   }
   for (const list of byDeal.values()) list.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.id.localeCompare(b.id));
   return byDeal;
+}
+
+const isOpen = (task: Task) => task.status === 'todo' || task.status === 'waiting';
+
+/**
+ * Every Task about one sponsor deal, any status: the deal's subject Tasks and
+ * the Card Tasks it adopted. One scoped read serves the deal's open Tasks and
+ * its follow-up history.
+ */
+export async function listDealTasks(client: DynamoDBDocumentClient, dealId: string): Promise<Task[]> {
+  const tasks = await listTasksAboutSubjects(client, [{ type: 'sponsor-deal', id: dealId }]);
+  return tasks.filter((task) => sponsorDealOf(task) === dealId)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.id.localeCompare(b.id));
+}
+
+/** The open (todo or waiting) Tasks among a record's Tasks. */
+export const openTasksOf = (tasks: Task[]): Task[] => tasks.filter(isOpen);
+
+/** Open Tasks whose subject is the given record. */
+export async function listOpenSubjectTasks(client: DynamoDBDocumentClient, subject: TaskSubject): Promise<Task[]> {
+  const tasks = await listTasksAboutSubjects(client, [subject]);
+  return tasks.filter((task) => isOpen(task) && task.subject?.type === subject.type && task.subject.id === subject.id);
 }

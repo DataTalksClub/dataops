@@ -21,6 +21,7 @@ import {
   listTasksByCard,
   listTasksByCardConsistent,
   listTasksByStatus,
+  listTasksAboutSubjects,
   listTasksByOwner,
   listTasksUpdatedSince,
   listTaskSearchRowsCached,
@@ -862,9 +863,8 @@ export async function handleTaskRoutes(
     }
 
     if (subjectFilter && !ownerFilter) {
-      return await ownerListResponse(async () => (
-        await Promise.all(['todo', 'waiting', 'done', 'skipped'].map((value) => listTasksByStatus(client, value)))
-      ).flat());
+      // The Tasks about one record, read scoped to it, not every Task of every status.
+      return await ownerListResponse(() => listTasksAboutSubjects(client, [subjectFilter as TaskSubject]));
     }
 
     if (ownerFilter) {
