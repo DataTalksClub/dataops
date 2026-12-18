@@ -51,7 +51,7 @@ describe('Seed users script', () => {
     const orin = after.find((u) => u.name === 'Orin');
     assert.strictEqual(orin!.id, '00000000-0000-0000-0000-000000000004');
     assert.strictEqual(orin!.email, 'orin@datatalks.club');
-    assert.strictEqual(orin!.role, 'operator');
+    assert.strictEqual(orin!.role, 'admin');
   });
 
   it('is idempotent — running seed twice does not duplicate users', async () => {
@@ -88,6 +88,6 @@ describe('Seed users script', () => {
     assert.strictEqual(USERS[3].id, '00000000-0000-0000-0000-000000000004');
     assert.strictEqual(USERS[3].name, 'Orin');
     assert.strictEqual(USERS[3].email, 'orin@datatalks.club');
-    assert.strictEqual(USERS[3].role, 'operator');
+    assert.strictEqual(USERS[3].role, 'admin');
   });
 });

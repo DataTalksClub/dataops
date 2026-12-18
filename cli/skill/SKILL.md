@@ -55,7 +55,9 @@ dataops whoami                           # confirm identity and role before writ
 ```
 
 Finance, bookkeeping, inventory, invoices, the CRM and sponsors, sales
-campaigns, the document library and e-signing, user administration, tokens,
+campaigns, the email queue (`email-queue`, `erasure draft`,
+`erasure mail-status`), the document library and e-signing, user
+administration, tokens,
 secrets and company settings are for `admin` accounts only. A signed-in
 non-admin does not see those commands in `--help`, and running one exits 3 with
 `<Area> is available to admin accounts only` (`code: admin_only_area` under
@@ -842,13 +844,13 @@ response carries `tasks` (light rows, oldest first), `checkedAt` and
 owner and today's date is the subscription: it surfaces same-day work within
 the hour, including Tasks assigned to Orin after its last check.
 
-## The Orin operator account
+## The Orin account
 
 Agents sign in as Orin (`orin@datatalks.club`), never on someone's personal
 credentials. One-time setup by an admin:
 
 ```bash
-dataops team add-user --email orin@datatalks.club --name Orin   # role is operator unless said otherwise
+dataops team add-user --email orin@datatalks.club --name Orin --role admin
 ```
 
 then Orin signs in on its host with Google SSO:
@@ -857,14 +859,15 @@ then Orin signs in on its host with Google SSO:
 dataops login --label "orin@<host>"
 ```
 
-Orin is an `operator`: it does all execution work â€” list, create, update,
-complete with proof, wait, follow-ups, snooze, notes â€” on its own, a
-teammate's, or unassigned Tasks, and new Tasks default to assigning to it.
-It cannot do administration: user/team management, the secrets store
-(admin-only, so Orin never touches secrets), deleting Tasks, or changing
-assignees (`tasks assign`, `tasks handover` need an admin â€” ask Alexey).
+Orin is an `admin`, like the owner: it can use every area and every command,
+including the admin-only ones, and new Tasks default to assigning to it.
 Viewing another queue (`tasks list --owner orin`, or the web queue's Assignee
 filter) is read-only: it only changes what is listed, never who acts.
+
+Every other account is not an admin. It works Tasks, Cards, the ad-hoc queue,
+the newsletter, calendar, podcast, marketing and the knowledge base, and
+cannot use the admin-only areas or administration commands. The list is in the
+CLI README under "Admin-only areas"; `dataops whoami` shows the role.
 
 ## Anything else
 
