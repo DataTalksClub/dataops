@@ -6,6 +6,9 @@ import { createDisclosureMemory, hasRoomForAside, namedLink, recordLayout, recor
 import { composeCardRecord, linksSummary, materialsSummary, tasksSummary } from "../src/surfaces/work-detail/card-layout.js";
 import { completionStepText, composeTaskRecord, historySummary, taskStatusBadges } from "../src/surfaces/work-detail/task-layout.js";
 import { createSponsorNewsletters } from "../src/surfaces/finance/sponsor-newsletters.js";
+import { composeEmailRecord } from "../src/surfaces/email-queue-record.js";
+import { normalizeItem } from "../src/surfaces/email-queue-model.js";
+import { setAccessRole } from "../src/core/access.js";
 import { FakeDocument, FakeElement } from "./support/fake-dom.mjs";
 
 const savedDocument = globalThis.document;
@@ -287,4 +290,183 @@ test("the sponsor newsletter record owns the canvas: one health badge, Edit, fac
 
   view.showList();
   assert.equal(classes.has("has-newsletter-record"), false);
+});
+
+// ── Email queue item: a record in the queue's detail pane ──────────────────
+const queuedEmail = (extra = {}) => normalizeItem({
+  id: "eq-1", revision: 2, status: "pending-approval", basis: "custom", from: "Team <team@example.test>",
+  recipients: [{ email: "ada@example.test", name: "Ada Synthetic" }], subject: "Synthetic <hello>", text: "Hi Ada",
+  campaignId: "camp-1", organizationId: "org-1", contactId: "p-1", taskId: "task-1", tags: ["sponsors"],
+  createdAt: "2026-12-04T09:00:00Z", updatedAt: "2026-12-04T09:00:00Z",
+  history: [{ at: "2026-12-04T09:00:00Z", action: "created", by: "u-1", note: "Waiting for review" }],
+  ...extra,
+});
+const emailPacing = { today: "2026-12-04", dailyLimit: 10, sendHourBerlin: 9, days: [{ date: "2026-12-04", limit: 10, used: 3, remaining: 7 }] };
+function emailRecord(item, extra = {}) {
+  globalThis.document = new FakeDocument(new FakeElement("main"));
+  const calls = [];
+  const on = Object.fromEntries(["approve", "release", "retry", "reload", "hold", "askChanges", "askReject", "sendChanges", "reject", "closeForm"]
+    .map((name) => [name, (...args) => calls.push([name, ...args])]));
+  const record = composeEmailRecord({
+    item, pacing: emailPacing, documentRef: globalThis.document, memory: extra.memory || createDisclosureMemory(), canApproveNow: true,
+    message: [block("mail")], on, linkNode: (target) => namedLink(target.label, target.href, { newTab: false }), ...extra,
+  });
+  return { record, calls };
+}
+const labels = (nodes) => nodes.map((node) => node.textContent);
+
+test("a queued email leads with its state and the one step; Reject is in the menu; the message comes before the closed rows", async () => {
+  setAccessRole("admin");
+  const { record, calls } = emailRecord(queuedEmail());
+  assert.match(record.className, /^dk-record eq-record$/);
+  assert.deepEqual(record.children.map((child) => child.className.split(" ")[0]), ["dk-record__head", "dk-next", "dk-record__body"]);
+  // The pane's head is the way back and the subject, so the record starts at its context.
+  assert.equal(record.querySelector(".dk-record__back"), null);
+  assert.equal(record.querySelector(".dk-record__context").textContent, "Custom email · Sales campaign · Company");
+  assert.deepEqual(record.querySelectorAll(".dk-record__context a").map((a) => a.href), ["/sales-campaigns/camp-1", "/sponsors/companies/org-1"]);
+  assert.equal(record.querySelector(".dk-record__title"), null, "the pane's head carries the subject");
+  assert.deepEqual(labels(record.querySelectorAll(".dk-record__state .dk-badge")), ["Needs approval"]);
+  // One filled button, the step's; one secondary; the destructive action only in the More menu.
+  assert.deepEqual(labels(record.querySelectorAll(".dk-button--primary")), ["Approve revision 2"]);
+  assert.deepEqual(labels(record.querySelectorAll(".dk-record__actions .dk-button--secondary")).filter(Boolean), ["Request changes"]);
+  assert.deepEqual(labels(record.querySelectorAll(".dk-menu__item")), ["Reject…"]);
+  assert.match(record.querySelector(".dk-menu__item").className, /dk-menu__item--danger/);
+  assert.equal(record.querySelector(".dk-button--danger"), null);
+  assert.equal(record.querySelector(".dk-next__text").textContent, "Approve it, or ask for changes");
+  assert.equal(record.querySelector(".dk-next__meta").textContent, "Goes out on the next open day: Today · 7 of 10 slots left");
+  // Each control once.
+  const controls = labels(record.querySelectorAll("button")).filter(Boolean);
+  assert.equal(new Set(controls).size, controls.length);
+  // The message, then two closed rows that say what is inside.
+  const main = record.querySelector(".dk-record__main");
+  assert.deepEqual(main.children.map((child) => child.className.split(" ").at(-1)), ["eq-message", "dk-disclosures"]);
+  const rows = record.querySelectorAll(".dk-disclosure");
+  assert.deepEqual(rows.map((row) => row.getAttribute("data-section")), ["details", "history"]);
+  assert.deepEqual(labels(rows.map((row) => row.querySelector(".dk-disclosure__meta"))), ["sponsors · 2 links", "Last: Queued, 4 Dec, 10:00"]);
+  assert.equal(rows.some((row) => row.open), false);
+  // The campaign and the company are in the context line only; the other links are named, never an address.
+  assert.deepEqual(rows[0].querySelectorAll("a").map((a) => [a.textContent, a.href]), [["Contact in CRM", "/sponsors/people/p-1"], ["Task", "/tasks?taskId=task-1"]]);
+  assert.deepEqual(labels(rows[0].querySelectorAll("dt")), ["Tags", "Links"]);
+
+  await record.querySelector("[data-action=approve]").dispatch("click");
+  await record.querySelector("[data-action=reject]").dispatch("click");
+  assert.deepEqual(calls.map(([name]) => name), ["approve", "askReject"]);
+});
+
+test("a queued email's step follows its state, and a state that allows nothing offers nothing", () => {
+  setAccessRole("admin");
+  const read = (extra, options) => {
+    const { record } = emailRecord(queuedEmail(extra), options);
+    return {
+      badge: labels(record.querySelectorAll(".dk-record__state .dk-badge")),
+      fact: labels(record.querySelectorAll(".dk-record__fact")),
+      step: record.querySelector(".dk-next__text").textContent,
+      idle: /dk-next--idle/.test(record.querySelector(".dk-next").className),
+      filled: labels(record.querySelectorAll(".dk-button--primary")),
+      other: labels(record.querySelectorAll(".dk-record__actions .dk-button--secondary, .dk-next .dk-button--secondary")).filter(Boolean),
+      menu: labels(record.querySelectorAll(".dk-menu__item")),
+      record,
+    };
+  };
+  const approved = { approval: { basis: "alexey", reviewedBy: "u-1", reviewedAt: "2026-12-04T09:30:00Z", revision: 2 } };
+
+  const scheduled = read({ status: "scheduled", sendDate: "2026-12-04", dailyRemaining: 7, ...approved });
+  assert.deepEqual([scheduled.badge, scheduled.fact, scheduled.idle, scheduled.filled, scheduled.other, scheduled.menu],
+    [["Scheduled"], ["Today, 09:00 Berlin"], true, [], ["Hold"], ["Reject…"]]);
+  assert.equal(scheduled.record.querySelector(".dk-record__fact time").getAttribute("datetime"), "2026-12-04");
+  // How it was approved is said in words; the account id never shows.
+  const details = scheduled.record.querySelector("[data-section=details]");
+  assert.equal(details.querySelector(".dk-disclosure__meta").textContent, "Approved by hand · 7 of 10 slots left that day · sponsors · 2 links");
+  assert.doesNotMatch(details.textContent, /u-1/);
+
+  const held = read({ status: "held", hold: { by: "u-1", at: "2026-12-04T09:40:00Z", reason: "Waiting for the price list" } });
+  assert.deepEqual([held.badge, held.filled, held.other, held.menu], [["On hold"], ["Release"], [], ["Reject…"]]);
+  assert.equal(held.record.querySelector(".dk-next__meta").textContent, "Waiting for the price list · Held 4 Dec, 10:40");
+
+  const failed = read({ status: "failed", attempts: 2, failure: { at: "2026-12-04T09:40:00Z", reason: "provider_error", message: "The provider refused it" } });
+  assert.deepEqual([failed.badge, failed.step, failed.filled, failed.menu], [["Failed"], "The provider refused it", ["Try again"], ["Reject…"]]);
+  assert.equal(failed.record.querySelector(".dk-next__meta").textContent, "Tried twice · last try 4 Dec, 10:40");
+
+  // Changes were asked for: the note is the step, and approving as it stands is no longer the filled button.
+  const changes = read({ status: "changes-requested", changeRequest: { by: "u-1", at: "2026-12-04T09:40:00Z", note: "Mention the dates" } });
+  assert.deepEqual([changes.step, changes.filled, changes.other, changes.menu], ["Mention the dates", [], ["Approve revision 2"], ["Reject…"]]);
+
+  for (const [status, extra, badge, step] of [
+    ["sent", { receipt: { messageId: "<18c2f0a9d4e7b315@mail.example.test>", sentAt: "2026-12-04T09:50:00Z" } }, "Sent", "Nothing left to do"],
+    ["rejected", { rejection: { by: "u-1", at: "2026-12-04T09:40:00Z", note: "Answered elsewhere" } }, "Rejected", "Nothing left to do: it will not be sent"],
+    ["bounced", {}, "Bounced", "Nothing left to do: the address did not take it"],
+  ]) {
+    const done = read({ status, ...extra });
+    assert.deepEqual([done.badge, done.step, done.idle, done.filled, done.other, done.menu], [[badge], step, true, [], [], []], status);
+    assert.equal(done.record.querySelector(".dk-record__actions"), null, `${status}: no empty action row`);
+  }
+  const sent = read({ status: "sent", receipt: { messageId: "<18c2f0a9d4e7b315@mail.example.test>", sentAt: "2026-12-04T09:50:00Z" } });
+  assert.deepEqual(sent.fact, ["4 Dec, 10:50"]);
+  assert.match(sent.record.querySelector("[data-section=details]").textContent, /Provider message18c2f0a9/);
+  assert.doesNotMatch(sent.record.textContent, /mail\.example\.test/);
+
+  const replied = read({ status: "replied", receipt: { sentAt: "2026-12-04T09:50:00Z" }, reply: { at: "2026-12-04T11:00:00Z", snippet: "Thursday works" } });
+  assert.deepEqual([replied.badge, replied.fact, replied.step, replied.idle], [["Replied"], ["Sent 4 Dec, 10:50"], "Thursday works", false]);
+  assert.equal(replied.record.querySelector(".dk-next__label").textContent, "Reply");
+
+  // Without a revision no decision can be made: the step says so and offers the reload.
+  const unnumbered = read({ revision: null });
+  assert.deepEqual([unnumbered.filled, unnumbered.other, unnumbered.menu], [[], ["Reload the queue"], []]);
+
+  // Approve waits for the exact copy; every control waits while an action is in flight.
+  assert.equal(read({}, { canApproveNow: false }).record.querySelector("[data-action=approve]").disabled, true);
+  assert.equal(read({}, { busy: true }).record.querySelectorAll("button").every((button) => button.disabled), true);
+});
+
+test("a queued email's forms take the step's place, and the confirming button is the danger one", async () => {
+  setAccessRole("admin");
+  const rejecting = emailRecord(queuedEmail(), { form: "reject" });
+  const band = rejecting.record.querySelector(".dk-next");
+  assert.equal(band.getAttribute("data-form"), "reject");
+  assert.equal(band.querySelector(".dk-next__text").textContent, "Reject this email? It will not be sent.");
+  assert.deepEqual(band.querySelectorAll("button").map((button) => [button.textContent, button.className]),
+    [["Reject email", "dk-button dk-button--danger"], ["Keep", "dk-button dk-button--secondary"]]);
+  assert.equal(rejecting.record.querySelector(".dk-button--primary"), null);
+  await band.querySelector("[data-action=reject-confirm]").dispatch("click");
+  await band.querySelector("[data-action=keep]").dispatch("click");
+  assert.deepEqual(rejecting.calls.map(([name]) => name), ["reject", "closeForm"]);
+
+  const asking = emailRecord(queuedEmail(), { form: "changes", error: "The action failed." });
+  const form = asking.record.querySelector(".dk-next");
+  assert.deepEqual(labels(asking.record.querySelectorAll(".dk-button--primary")), ["Send request"]);
+  const note = form.querySelector("textarea");
+  note.focus = () => asking.calls.push(["focus"]);
+  note.value = "  ";
+  await form.querySelector("[data-action=send-changes]").dispatch("click");
+  assert.equal(note.getAttribute("aria-invalid"), "true", "an empty request is not sent");
+  note.value = " Mention the dates ";
+  await form.querySelector("[data-action=send-changes]").dispatch("click");
+  assert.deepEqual(asking.calls, [["focus"], ["sendChanges", "Mention the dates"]]);
+  // Why the last action failed is said once, above the message.
+  const alerts = asking.record.querySelectorAll("[role=alert]");
+  assert.deepEqual(labels(alerts), ["The action failed."]);
+  assert.equal(asking.record.querySelector(".dk-record__main").children[0], alerts[0]);
+});
+
+test("a queued email keeps opened rows open, and an account without the admin-only areas gets no link into them", () => {
+  setAccessRole("admin");
+  const memory = createDisclosureMemory();
+  memory.set("eq-1", "history", true);
+  const { record } = emailRecord(queuedEmail(), { memory });
+  assert.deepEqual(record.querySelectorAll(".dk-disclosure").map((row) => Boolean(row.open)), [false, true]);
+  assert.deepEqual(labels(record.querySelectorAll(".eq-history dd")), ["QueuedWaiting for review"]);
+
+  setAccessRole("operator");
+  try {
+    const plain = emailRecord(queuedEmail()).record;
+    assert.equal(plain.querySelector(".dk-record__context").textContent, "Custom email · Sales campaign");
+    assert.deepEqual(plain.querySelectorAll(".dk-record__context a"), []);
+    assert.deepEqual(plain.querySelectorAll("a").map((a) => a.href), ["/tasks?taskId=task-1"]);
+    // An email with nothing to add has no Details row at all.
+    const bare = emailRecord(queuedEmail({ campaignId: "", organizationId: "", contactId: "", taskId: "", tags: [], history: [] })).record;
+    assert.equal(bare.querySelector(".dk-disclosures"), null);
+    assert.equal(bare.querySelector(".dk-record__context").textContent, "Custom email");
+  } finally {
+    setAccessRole("admin");
+  }
 });

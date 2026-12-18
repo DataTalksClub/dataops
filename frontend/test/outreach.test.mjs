@@ -10,6 +10,7 @@ import {
   campaignDrafts, cadenceText, createPayload, crmLinks, filterCampaigns, formOf, monthDay, movesDates, nextLine, normalizeDetail,
   patchPayload, pipelineRows, relativeDay, statusCounts, validateCampaign,
 } from "../src/surfaces/sales-campaigns-model.js";
+import { detailsSummary, emailActions, emailStep, historyLabel, historySummary, otherLinks } from "../src/surfaces/email-queue-record.js";
 import { apiFailure } from "../src/surfaces/api-failure.js";
 import { parseWorkspaceLocation } from "../src/core/workspace.js";
 import { SELF_LOADING_VIEWS } from "../src/shell/startup-orchestration.js";
@@ -207,6 +208,62 @@ test("an account without the admin-only areas keeps only the links it can open",
   } finally {
     setAccessRole("admin");
   }
+});
+
+test("the open email says its history in plain words and keeps no account id", () => {
+  const item = mk("a", { history: [
+    { at: "2026-12-04T09:00:00Z", action: "created", by: "u-1", note: "Waiting for review" },
+    { at: "2026-12-04T10:00:00Z", action: "approved", by: "u-1", revision: 2 },
+    { at: "", action: "edited" },
+    { at: "2026-12-04T11:00:00Z", action: "some-new_step", by: "system:email-outbox" },
+  ] });
+  assert.deepEqual(item.history, [
+    { at: "2026-12-04T09:00:00Z", action: "created", note: "Waiting for review" },
+    { at: "2026-12-04T10:00:00Z", action: "approved", note: "" },
+    { at: "2026-12-04T11:00:00Z", action: "some-new_step", note: "" },
+  ]);
+  assert.deepEqual(item.history.map(historyLabel), ["Queued", "Approved", "Some new step"]);
+  assert.equal(historySummary(item.history), "Last: Some new step, 4 Dec, 12:00");
+  assert.equal(historySummary([]), "");
+  assert.deepEqual(mk("b").history, []);
+});
+
+test("the open email's links leave out what its context line carries, and its closed row says what is inside", () => {
+  const item = mk("a", { campaignId: "c1", organizationId: "org-1", dealId: "deal-1", status: "scheduled", dailyRemaining: 7,
+    approval: { basis: "governed", reviewedBy: "system:email-outbox-governed", reviewedAt: "2026-12-04T09:00:00Z", revision: 2 } });
+  assert.deepEqual(otherLinks(item), [{ label: "Deal in CRM", href: "/sponsors/deals/deal-1" }]);
+  assert.equal(detailsSummary(item, pacing), "Approved automatically · 7 of 10 slots left that day · sponsors · Deal in CRM");
+  assert.equal(detailsSummary(mk("b", { tags: [] }), pacing), "");
+});
+
+test("every status has one step, and only what it allows beside it", () => {
+  const cases = {
+    "pending-approval": ["approve", true, ["request-changes"], ["reject"]],
+    "changes-requested": ["approve", false, [], ["reject"]],
+    scheduled: ["", false, ["hold"], ["reject"]],
+    sending: ["", false, [], []],
+    held: ["release", true, [], ["reject"]],
+    failed: ["retry", true, [], ["reject"]],
+    blocked: ["retry", true, [], ["reject"]],
+    unknown: ["", false, [], []],
+    sent: ["", false, [], []],
+    replied: ["", false, [], []],
+    rejected: ["", false, [], []],
+    bounced: ["", false, [], []],
+  };
+  for (const [status, [act, filled, secondary, more]] of Object.entries(cases)) {
+    const item = mk("a", { status });
+    const step = emailStep(item, pacing);
+    assert.deepEqual([step.act, step.filled], [act, filled], status);
+    assert.ok(step.text, `${status} says something`);
+    assert.deepEqual(emailActions(item), { secondary, more }, status);
+  }
+  // No revision, no decision: only the reload is offered.
+  const unnumbered = mk("a", { revision: null });
+  assert.equal(emailStep(unnumbered, pacing).act, "reload");
+  assert.deepEqual(emailActions(unnumbered), { secondary: [], more: [] });
+  // The day is full today, so a waiting email names the next open day.
+  assert.equal(emailStep(mk("a"), pacing).meta, "Goes out on the next open day: Mon 7 Dec · 10 of 10 slots left");
 });
 
 // ── Sales campaigns ───────────────────────────────────────────────────────

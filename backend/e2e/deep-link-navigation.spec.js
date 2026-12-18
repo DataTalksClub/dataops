@@ -143,7 +143,7 @@ test('a link to an email outside the open tab reads it together with the queue',
   const { requests, documents, timeline } = watchApi(page);
   await link.click();
 
-  await expect(page.locator('.eq-title')).toHaveText('Synthetic rejected hello');
+  await expect(page.locator('.eq-detail .dk-split__title')).toHaveText('Synthetic rejected hello');
   await settled(page, timeline);
   expect(documents).toEqual([]);
   // The rejected email is not in the "To review" tab: its own read does not wait for the list.
@@ -165,7 +165,7 @@ test('a link to an email waiting for review asks only for its exact copy after i
   const { requests, timeline } = watchApi(page);
   await link.click();
 
-  await expect(page.locator('.eq-title')).toHaveText('Synthetic waiting hello');
+  await expect(page.locator('.eq-detail .dk-split__title')).toHaveText('Synthetic waiting hello');
   await expect(page.locator('.eq-queue')).not.toContainText('Loading');
   await settled(page, timeline);
   expect(new Set(requests).size).toBe(requests.length);

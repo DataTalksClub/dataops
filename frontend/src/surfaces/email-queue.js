@@ -1,15 +1,17 @@
-// The queue groups outgoing email by Berlin send date. The detail presents
-// the exact reviewed envelope and message, with delivery metadata available
-// on demand. Individual and batch approvals carry the matching review token.
+// The queue groups outgoing email by Berlin send date. The open email is a
+// record in the detail pane (email-queue-record.js): its state and the step
+// expected next, then the exact reviewed envelope and message, with delivery
+// facts and history in closed rows. Individual and batch approvals carry the
+// matching review token.
 import {
   EMAIL_QUEUE_PATH, STATUS_FILTERS, allTags, approvePayload, batchNotice, batchOutcome, canApprove, canDecide, chunks, clockText, dayLabel, emailPath,
-  filterItems, groupByDay, hasEnvelope, nextSend, normalizeItem, normalizeQueue, pruneSelection, recipientsLine, relatedLinks, revisionOf, sendHourText,
-  statusInfo, subtitleText, taskPath, toOf,
+  filterItems, groupByDay, hasEnvelope, normalizeItem, normalizeQueue, pruneSelection, recipientsLine, revisionOf, statusInfo, subtitleText, taskPath, toOf,
 } from "./email-queue-model.js";
 import { apiFailure } from "./api-failure.js";
+import { composeEmailRecord } from "./email-queue-record.js";
+import { createDisclosureMemory, recordSkeletonMarkup } from "../core/record.js";
 import { escapeHtml } from "../core/html.js";
 import { renderMail, postStage } from "./promotion-preview.js";
-import { createMoreMenu } from "./promotion-mobile.js";
 import { SPLIT_BACK_ICON } from "./split-back-icon.js";
 
 const QUEUE_API = "/api/email-queue";
@@ -17,15 +19,6 @@ const itemUrl = (id) => `${QUEUE_API}/items/${encodeURIComponent(id)}`;
 // The copy in memory is fetched again when it is older than this.
 const STALE_MS = 30000;
 const WRITE = (body) => ({ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-// What the bar says under an email that needs nothing more.
-const NOTED = {
-  sent: "Sent. Nothing left to do.",
-  replied: "The recipient replied.",
-  rejected: "Rejected. Nothing left to do.",
-  bounced: "Bounced: the address did not take it.",
-};
-// Why an email waits when the queue did not number its revision.
-const NO_REVISION = "The queue did not say which revision this is, so no decision can be made on it yet.";
 // Why a review that answered does not let an approval through.
 const NO_ENVELOPE = "The exact copy came back without its envelope, so it cannot be approved from here.";
 
@@ -43,7 +36,7 @@ export function createEmailQueueSurface(context) {
   let itemRead = "";
   let loading = false;
   let loadError = "";
-  // { id, error }: the email in the URL that the queue could not produce.
+  // { id, error, gone }: the email in the URL that the queue could not produce.
   let missing = null;
   // Batch selection: id -> revision.
   let selection = new Map();
@@ -55,7 +48,10 @@ export function createEmailQueueSurface(context) {
   let notice = null;
   let actionError = "";
   let busy = false;
+  // "", "changes" or "reject": the form that took the place of the open email's step.
   let form = "";
+  // Which closed rows of an email a person opened: a repaint keeps them open.
+  const memory = createDisclosureMemory();
   let state = { item: "", status: "review", tag: "", q: "" };
 
   function h(tag, className = "", ...children) {
@@ -67,13 +63,6 @@ export function createEmailQueueSurface(context) {
     }
     return node;
   }
-  // A line of facts that reads with a middot between its parts: "Today · 2026-12-04 · 09:00 Berlin".
-  const inline = (...parts) => {
-    const node = h("span", "eq-inline");
-    parts.filter((part) => part !== null && part !== undefined && part !== false && part !== "")
-      .forEach((part, index) => node.append(...(index ? [" · "] : []), part));
-    return node;
-  };
   const badge = (info) => h("span", `dk-badge${info.tone ? ` dk-badge--${info.tone}` : ""}`, info.label);
 
   const chip = (text) => h("span", "dk-chip", text);
@@ -201,7 +190,11 @@ export function createEmailQueueSurface(context) {
       if (mine !== generation) return;
       if (result?.item && !queue.items.some((i) => i.id === id)) extra = normalizeItem(result.item);
     } catch (caught) {
-      if (mine === generation) missing = { id, error: apiFailure(caught, "It may have been removed.").message };
+      if (mine === generation) {
+        const failure = apiFailure(caught, "The email did not load.");
+        // An email the queue does not have is gone; anything else can be tried again.
+        missing = { id, error: failure.message, gone: ["not_found", "invalid_request"].includes(failure.code) || failure.status === 404 };
+      }
     }
     if (mine !== generation) return;
     itemRead = "";
@@ -401,12 +394,11 @@ export function createEmailQueueSurface(context) {
 
   function batchBar() {
     const count = selection.size;
-    const bar = h("div", "dk-split__foot eq-foot eq-foot--batch");
-    if (actionError) bar.append(h("p", "eq-foot__error", actionError));
+    const bar = h("div", "dk-split__foot eq-foot");
     bar.append(
-      h("span", "eq-foot__note", busy && !actionError ? "Checking the selected emails…" : count === 1 ? "1 selected" : `${count} selected`),
+      h("span", "eq-foot__note", busy ? "Checking the selected emails…" : count === 1 ? "1 selected" : `${count} selected`),
       button("primary", count === 1 ? "Approve 1 selected" : `Approve ${count} selected`, () => void approveBatch(), { action: "approve-batch" }),
-      button("secondary", "Clear", () => { selection = new Map(); actionError = ""; paint(); }));
+      button("secondary", "Clear", () => { selection = new Map(); paint(); }));
     return bar;
   }
 
@@ -462,92 +454,39 @@ export function createEmailQueueSurface(context) {
   }
 
   // ── Detail ─────────────────────────────────────────────────────────────
-  // What happened to it, above the envelope. Each line is one element, so the
-  // times stay machine-readable and nothing runs into the line before it.
-  function outcome(item) {
-    const stamp = (iso) => when(iso, clockText(iso));
-    const { hold, rejection, changeRequest, failure } = item;
-    if (item.status === "sending") return callout("warning", ["Sending now. The receipt appears here once the provider has taken it."]);
-    if (item.status === "unknown") {
-      return callout("warning", ["Send unconfirmed: the provider did not say whether it went. Check the Sent folder before sending it again."]);
-    }
-    if (item.status === "blocked") {
-      return callout("danger", [h("span", "dk-callout__title", "Blocked: a send rule stopped this email."), failure?.message || failure?.reason || "No reason was given."]);
-    }
-    if (item.status === "held") {
-      return callout("warning", ["On hold. It goes out on the next open day once it is released.", hold?.reason, hold?.at ? stamp(hold.at) : null]);
-    }
-    if (item.status === "rejected") {
-      return callout("info", ["Rejected. It will not be sent.", rejection?.note, rejection?.at ? stamp(rejection.at) : null]);
-    }
-    if (item.status === "changes-requested") {
-      return callout("info", ["Changes requested. It comes back for approval once they are made.", changeRequest?.note, changeRequest?.at ? stamp(changeRequest.at) : null]);
-    }
-    if (failure) {
-      const tries = item.attempts ? `Tried ${item.attempts === 1 ? "once" : `${item.attempts} times`}.` : null;
-      return callout("danger", [h("span", "dk-callout__title", "Send failed"), failure.message || failure.reason || "No reason was given.", tries,
-        failure.at ? h("span", "", "Last try ", stamp(failure.at), ".") : null,
-        item.nextAttemptAt ? h("span", "", "Next try ", stamp(item.nextAttemptAt), ".") : null]);
-    }
-    if (item.status === "replied") {
-      return callout("success", [h("span", "dk-callout__title", "Replied"), item.reply?.snippet || "The recipient wrote back.", item.reply?.at ? stamp(item.reply.at) : null]);
-    }
-    if (item.receipt) {
-      // The provider's message id, without its brackets and domain, cut to its first 8 characters.
-      const id = String(item.receipt.messageId || "").replace(/[<>]/g, "").split("@")[0].slice(0, 8);
-      return callout("info", [h("span", "dk-callout__title", "Sent"),
-        h("span", "", item.receipt.sentAt ? stamp(item.receipt.sentAt) : "Handed to the provider", `.${id ? ` Provider message ${id}.` : ""}`)]);
-    }
-    return null;
+  // The sandbox hides how tall the message is, so the frame is sized from the
+  // message's text at the frame's width: a long email lengthens the pane
+  // instead of scrolling inside the frame. CSS turns the count into a height.
+  function fitFrame(frame, text) {
+    const fit = () => {
+      const perLine = Math.max(24, Math.floor((frame.clientWidth || 640) / 7));
+      let lines = 0;
+      for (const paragraph of text.trim().split(/\n\s*\n/)) {
+        for (const line of paragraph.split("\n")) lines += Math.max(1, Math.ceil(line.length / perLine));
+        // The gap after a paragraph is most of a line.
+        lines += 0.7;
+      }
+      frame.style.setProperty("--eq-lines", lines.toFixed(1));
+    };
+    fit();
+    const Observer = documentRef.defaultView?.ResizeObserver;
+    if (!Observer) return;
+    const observer = new Observer(() => { if (frame.isConnected) fit(); else observer.disconnect(); });
+    observer.observe(frame);
   }
 
-  function deliveryDetails(item) {
-    const dl = h("dl", "dk-dl dk-dl--divided");
-    const add = (term, ...value) => dl.append(h("dt", "", term), h("dd", "", ...value));
-    const today = queue.pacing.today;
-    add("Revision", h("span", "dk-mono", canDecide(item) ? `r${item.revision}` : "–"),
-      !canDecide(item) ? h("span", "dk-dl__note", "Not given by the queue")
-        : item.updatedAt ? h("span", "dk-dl__note", "Changed ", when(item.updatedAt, clockText(item.updatedAt))) : null);
-    add("Basis", item.basisLabel, item.template?.sectionHeading
-      ? h("span", "dk-dl__note", `${item.template.sectionHeading}, revision ${item.template.revision}`) : null);
-    add("Status", badge(statusInfo(item.status)));
-    if (item.sendDate) {
-      const hour = sendHourText(queue.pacing.sendHourBerlin);
-      add("Send date", inline(when(item.sendDate, dayLabel(item.sendDate, today)), h("span", "dk-mono", item.sendDate), ...(hour ? [hour] : [])));
-    } else if (waitingOn(item)) {
-      const next = nextSend(queue.pacing);
-      add("Send date", next ? ["Goes out on the next open day, ", h("span", "dk-mono", next.date), next.text ? ` (${next.text})` : ""] : "Goes out on the next open day");
-    }
-    if (item.sendDate && item.dailyRemaining != null) {
-      const limit = queue.pacing.days.find((d) => d.date === item.sendDate)?.limit || queue.pacing.dailyLimit;
-      add("Daily slots", `${item.dailyRemaining} of ${limit || "the day's"} left that day`);
-    }
-    if (item.rollovers) add("Rollovers", item.rollovers === 1 ? "Once: the day was full, so it moved to the next open day." : `${item.rollovers} times: those days were full.`);
-
-    if (item.approval?.reviewedBy) {
-      const who = item.approval.basis === "governed" ? "Approved automatically" : `Approved by ${item.approval.reviewedBy}`;
-      add("Approval", who, item.approval.revision ? `, revision ${item.approval.revision}` : "",
-        item.approval.reviewedAt ? [" · ", when(item.approval.reviewedAt, clockText(item.approval.reviewedAt))] : "");
-    }
-    if (item.tags.length) add("Tags", h("span", "eq-tags", ...item.tags.map(chip)));
-    const links = relatedLinks(item);
-    if (links.length) add("Links", h("span", "eq-tags eq-links", ...links.map(linkOf)));
-
-    return h("details", "eq-metadata", h("summary", "", "Delivery details"), dl);
-  }
-
-  const waitingOn = (item) => item.status === "pending-approval" || item.status === "changes-requested";
-
-  function body(item, review) {
-    if (review?.loading) return h("p", "eq-note", "Loading the exact version…");
-    if (review?.error) return h("section", "eq-body", callout("danger", [review.error],
-      [button("secondary", "Retry", () => void loadReview(item, generation))]));
+  /** The message as it goes out: its envelope, then its body. A list of nodes. */
+  function message(item, review) {
+    if (review?.loading) return [h("p", "eq-note", "Loading the exact version…")];
+    if (review?.error) return [callout("danger", [review.error], [button("secondary", "Retry", () => void loadReview(item, generation))])];
 
     const frame = h("iframe", "eq-frame");
     frame.setAttribute("sandbox", "");
     frame.title = `Email message, revision ${item.revision ?? "unknown"}`;
     const html = item.html || item.text.split(/\r?\n\s*\r?\n/).map((text) =>
       `<p>${escapeHtml(text).replace(/\r?\n/g, "<br>")}</p>`).join("");
+    fitFrame(frame, item.text || html.replace(/<style[\s\S]*?<\/style>/gi, "").replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(?:p|div|tr|li|h\d)>/gi, "\n\n").replace(/<[^>]+>/g, ""));
     // Styled mail may supply only its foreground, assuming a white canvas.
     // Unstyled mail uses the same palette as the Content queue preview.
     const styled = /<(?:style|link)\b|\s(?:style|color|bgcolor|background)\s*=/i.test(html);
@@ -582,91 +521,7 @@ export function createEmailQueueSurface(context) {
     const replica = renderMail(documentRef, null, "", { textNode: frame, envelope: { from: item.from || "–", routes } });
     const attachments = (review?.content?.attachments || item.attachments || []).map((a) =>
       typeof a === "string" ? a : a?.name || a?.filename || "").filter(Boolean);
-    return h("section", "eq-body", postStage(documentRef, "mail", replica),
-      attachments.length ? h("p", "eq-note", `Attachments: ${attachments.join(", ")}`) : null);
-  }
-
-  // The bar under the message. One primary action, and only what this status allows.
-  function foot(item, review) {
-    const bar = h("div", "dk-split__foot eq-foot");
-    if (actionError) bar.append(h("p", "eq-foot__error", actionError));
-    const reject = () => { form = "reject"; paint(); };
-    // Every decision names a revision. Without one the bar says so, and offers to read the queue again.
-    if (!canDecide(item)) {
-      bar.append(h("span", "eq-foot__note", NO_REVISION),
-        button("secondary", "Reload the queue", () => void renderEmailQueueSurface({ refetch: true }), { action: "reload" }));
-      return bar;
-    }
-    if (form === "changes") {
-      const note = h("textarea", "dk-textarea");
-      note.rows = 3;
-      note.placeholder = "What should change before you approve it?";
-      note.setAttribute("aria-label", "What should change");
-      bar.append(h("div", "eq-foot__form", note),
-        button("primary", "Send request", () => {
-          if (!note.value.trim()) { note.setAttribute("aria-invalid", "true"); actionError = "Say what should change."; paint(); note.focus(); return; }
-          void act(`${itemUrl(item.id)}/request-changes`, { revision: item.revision, note: note.value.trim() }, () => {
-            notice = { tone: "success", text: "Changes requested. It comes back for approval once they are made." };
-            moveOn(item.id);
-          });
-        }, { action: "request-changes" }),
-        button("secondary", "Back", () => { form = ""; actionError = ""; paint(); }));
-      bar.dataset.form = "changes";
-      return bar;
-    }
-    if (form === "reject") {
-      bar.append(h("span", "eq-foot__note", "Reject it? It will not be sent."),
-        button("danger", "Reject email", () => void act(`${itemUrl(item.id)}/reject`, { revision: item.revision }, () => {
-          notice = { tone: "success", text: "Email rejected." };
-          moveOn(item.id);
-        }), { action: "reject-confirm" }),
-        button("secondary", "Keep", () => { form = ""; paint(); }));
-      bar.dataset.form = "reject";
-      return bar;
-    }
-    // What this status allows, and nothing else: no empty slot where another status would have a button.
-    const status = item.status;
-    const approve = button("primary", `Approve revision ${item.revision}`, () => void approveOne(item, review), { action: "approve" });
-    // Fail closed: the exact copy has to be on screen before it can be approved.
-    approve.disabled = busy || !review?.content;
-    if (canApprove(item)) {
-      const requestChanges = () => { form = "changes"; paint(); };
-      const rejectButton = button("secondary", "Reject", reject, { action: "reject" });
-      rejectButton.classList.add("promo-desk__minor", "promo-desk__reject");
-      const more = createMoreMenu(documentRef, {
-        open: form === "more",
-        items: [{ label: "Reject", menu: "reject", danger: true, run: reject, disabled: busy }],
-        onToggle(open, { silent = false } = {}) {
-          form = open ? "more" : "";
-          if (silent) return;
-          paint();
-          documentRef.querySelector(open ? ".eq-foot [data-menu]" : ".eq-foot [data-act=more]")?.focus();
-        },
-      });
-      more.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") { form = ""; paint(); documentRef.querySelector(".eq-foot [data-act=more]")?.focus(); }
-      });
-      bar.append(h("div", "promo-desk__bar", approve,
-        button("secondary", "Request changes", requestChanges, { action: "request-changes" }), rejectButton, more));
-      return bar;
-    }
-    bar.append(...[
-      status === "held" ? [button("primary", "Release", () => void act(`${itemUrl(item.id)}/release`, { revision: item.revision }, () => {
-        notice = { tone: "success", text: "Released. It goes out on the next open day." };
-      }), { action: "release" }),
-      button("secondary", "Reject", reject, { action: "reject" })] : null,
-      // A failed or blocked email only goes out again when someone puts it back.
-      status === "scheduled" || status === "blocked" || status === "failed" ? [
-        status === "scheduled" ? button("secondary", "Hold", () => void act(`${itemUrl(item.id)}/hold`, { revision: item.revision }, () => {
-          notice = { tone: "warning", text: "On hold until you release it." };
-        }), { action: "hold" })
-          : button("primary", "Try again", () => void act(`${itemUrl(item.id)}/retry`, { revision: item.revision }, (result) => {
-            notice = { tone: "success", text: `Back in the queue.${decided(result?.item)}` };
-          }), { action: "retry" }),
-        button("secondary", "Reject", reject, { action: "reject" })] : null,
-      NOTED[status] ? h("span", "eq-foot__note", NOTED[status]) : null,
-    ].filter(Boolean).flat());
-    return bar;
+    return [postStage(documentRef, "mail", replica), attachments.length ? h("p", "eq-note", `Attachments: ${attachments.join(", ")}`) : null];
   }
 
   const approveOne = (item, review) => act(`${itemUrl(item.id)}/approve`, { revision: item.revision, reviewToken: review.token }, (result) => {
@@ -674,13 +529,53 @@ export function createEmailQueueSurface(context) {
     moveOn(item.id);
   });
 
+  // A form takes the step's place in the record; the cursor goes to it.
+  function openForm(name) {
+    form = name;
+    actionError = "";
+    paint();
+    documentList.querySelector(name === "changes" ? ".eq-record textarea" : ".eq-record [data-action=keep]")?.focus();
+  }
+
+  /** The open email as a record: every decision names the revision on screen. */
+  function record(item, review) {
+    const decide = (action, extra, onDone) => void act(`${itemUrl(item.id)}/${action}`, { revision: item.revision, ...extra }, onDone);
+    return composeEmailRecord({
+      item,
+      pacing: queue.pacing,
+      documentRef,
+      memory,
+      busy,
+      // Fail closed: the exact copy has to be on screen before it can be approved.
+      canApproveNow: !!review?.content,
+      form,
+      error: actionError,
+      message: message(item, review),
+      linkNode: linkOf,
+      on: {
+        approve: () => void approveOne(item, review),
+        release: () => decide("release", {}, () => { notice = { tone: "success", text: "Released. It goes out on the next open day." }; }),
+        // A failed or blocked email only goes out again when someone puts it back.
+        retry: () => decide("retry", {}, (result) => { notice = { tone: "success", text: `Back in the queue.${decided(result?.item)}` }; }),
+        hold: () => decide("hold", {}, () => { notice = { tone: "warning", text: "On hold until you release it." }; }),
+        reload: () => void renderEmailQueueSurface({ refetch: true }),
+        askChanges: () => openForm("changes"),
+        askReject: () => openForm("reject"),
+        closeForm: () => { form = ""; actionError = ""; paint(); },
+        sendChanges: (note) => decide("request-changes", { note }, () => {
+          notice = { tone: "success", text: "Changes requested. It comes back for approval once they are made." };
+          moveOn(item.id);
+        }),
+        reject: () => decide("reject", {}, () => {
+          notice = { tone: "success", text: "Email rejected." };
+          moveOn(item.id);
+        }),
+      },
+    });
+  }
+
   function detailPane() {
     const pane = h("section", "dk-split__detail eq-detail");
-    const back = h("button", "dk-split__back");
-    back.type = "button";
-    back.innerHTML = SPLIT_BACK_ICON;
-    back.setAttribute("aria-label", "Back to queue");
-    back.addEventListener("click", () => go({ item: "" }));
     const blank = (title, desc, ...actions) => h("div", "dk-split__empty", h("div", "dk-empty",
       h("p", "dk-empty__title", title), desc ? h("p", "dk-empty__desc", desc) : null,
       actions.length ? h("div", "dk-empty__actions", ...actions) : null));
@@ -689,7 +584,7 @@ export function createEmailQueueSurface(context) {
       const rows = visible();
       const loaded = loadedAt && loadedFor === tabKey();
       let title = "Pick an email";
-      let desc = "Its envelope comes first, then the message.";
+      let desc = "Its state and what it needs come first, then the message.";
       let actions = [];
       if (!loadedAt && loading) { title = "Loading…"; desc = ""; }
       else if (!loadedAt && loadError) { title = "Queue not loaded"; desc = "Use Retry in the list to load it again."; }
@@ -700,22 +595,38 @@ export function createEmailQueueSurface(context) {
         actions = [button("secondary", "Clear filters", () => go({ status: "all", tag: "", q: "", campaign: "" }))];
       } else if (state.status === "review" && queue.counts?.review) {
         title = `${queue.counts.review} to review`;
-        desc = "Pick an email on the left. Its envelope comes first, then the message.";
+        desc = "Pick an email on the left. Its state and what it needs come first, then the message.";
       }
       pane.append(h("header", "dk-split__head", h("h2", "dk-split__title", "Email")), blank(title, desc, ...actions));
       return pane;
     }
+    // The way back is named after the list it returns to. It shows where one pane shows at a time.
+    const back = h("button", "dk-split__back");
+    back.type = "button";
+    back.innerHTML = SPLIT_BACK_ICON;
+    back.append("Emails");
+    back.setAttribute("aria-label", "Back to Emails");
+    back.addEventListener("click", () => go({ item: "" }));
     const item = current();
-    const head = h("header", "dk-split__head", back, h("h2", "dk-split__title eq-title", item ? presented(item).subject || "(no subject)" : "Email"));
+    // The pane's head names the email, as a dialog's head does; the record under it starts at its context.
+    const head = h("header", "dk-split__head", back, h("h2", "dk-split__title", item ? presented(item).subject || "(no subject)" : "Email"));
     if (!item) {
-      const waiting = (loading || itemRead === state.item) && !missing;
-      pane.append(head, blank(waiting ? "Loading…" : "This email is not in the queue", waiting ? "" : missing?.error || "It may have been removed.",
-        waiting ? null : button("secondary", "Back to the queue", () => go({ item: "" }))));
+      if ((loading || itemRead === state.item) && !missing) {
+        // The email is on its way: its own shape, in its own place.
+        const scroll = h("div", "dk-split__scroll");
+        scroll.innerHTML = recordSkeletonMarkup("Loading the email");
+        pane.append(head, scroll);
+        return pane;
+      }
+      const toQueue = button("secondary", "Back to the queue", () => go({ item: "" }));
+      pane.append(head, missing && !missing.gone
+        ? blank("This email did not load", missing.error, button("secondary", "Retry", () => { missing = null; void renderEmailQueueSurface({ refetch: true }); }), toQueue)
+        : blank("This email is not in the queue", "It may have been removed.", toQueue));
       return pane;
     }
     const shown = presented(item);
     const review = canApprove(item) ? reviewFor(shown) : null;
-    pane.append(head, h("div", "dk-split__scroll", outcome(shown), body(shown, review), deliveryDetails(shown)), foot(shown, review));
+    pane.append(head, h("div", "dk-split__scroll", record(shown, review)));
     return pane;
   }
 

@@ -413,6 +413,17 @@ one state badge, the saved date, `Mark processed` as the one filled button (a
 processed material offers `Reopen`), the content, then Provenance as a closed
 row of label/value facts. The pane scrolls; nothing inside it does.
 
+An email in the Email queue (`/email-queue?item=<id>`) is the same pane record
+with a next step. The pane head holds the way back ("Emails", phones) and the
+subject; the record starts at its context (the basis, then the sales campaign
+and the company as links) and one state badge with the send time. The Next
+band says the one step and carries the screen's one filled button (`Approve
+revision N`, `Release`, `Try again`); `Request changes` or `Hold` is the one
+secondary button and `Reject…` is in the More menu. Its confirmation and the
+Request changes form take the band's place. The message with its envelope is
+the content; `Details` and `History` are closed rows. The message frame is as
+tall as its text, so the pane stays the only scroller.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before

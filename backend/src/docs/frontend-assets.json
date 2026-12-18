@@ -124,6 +124,7 @@
     "src/surfaces/document-reviews.js",
     "src/surfaces/documents.js",
     "src/surfaces/email-queue-model.js",
+    "src/surfaces/email-queue-record.js",
     "src/surfaces/email-queue.js",
     "src/surfaces/finance/bookkeeping-dialogs.js",
     "src/surfaces/finance/bookkeeping-evidence.js",

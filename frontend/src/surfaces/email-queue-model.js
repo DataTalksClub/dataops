@@ -20,7 +20,8 @@ import { canOfferPath } from "../core/access.js";
 //           failure: { at, reason, message?, fatal? } | null, reply: { at, snippet? } | null,
 //           hold: { by, at, reason? } | null, rejection: { by, at, note? } | null,
 //           changeRequest: { by, at, note } | null, attempts, nextAttemptAt?,
-//           campaignId?, organizationId?, contactId?, dealId?, taskId?, createdAt, updatedAt }
+//           campaignId?, organizationId?, contactId?, dealId?, taskId?, createdAt, updatedAt,
+//           history: [{ at, action, by, revision?, note? }] }
 // Statuses and their tabs: pending-approval and changes-requested are to
 // review; scheduled, sending and held are scheduled; sent and replied are sent;
 // failed, unknown, blocked, bounced and rejected need a look.
@@ -136,6 +137,9 @@ export function normalizeItem(raw) {
     taskId: str(raw?.taskId),
     createdAt: str(raw?.createdAt),
     updatedAt: str(raw?.updatedAt),
+    // What happened to it, oldest first: { at, action, note }.
+    history: list(raw?.history).filter((entry) => entry?.at && entry?.action)
+      .map((entry) => ({ at: str(entry.at), action: str(entry.action), note: str(entry.note) })),
   };
 }
 
