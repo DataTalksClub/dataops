@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'crypto';
-import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_SESSIONS, TABLE_SPONSOR_CRM } from './tableNames';
 import { transact, listCrmItems, queryCrmPartition } from './sponsorCrm';
@@ -12,6 +12,10 @@ const clean = (item?: Record<string, any>): Record<string, any> | null => {
   delete copy.PK; delete copy.SK; delete copy.GSI5PK;
   return copy;
 };
+
+const CONTRACT_TRASH_DAYS = 60;
+export const isTrashableContract = (contract: Record<string, any>) => contract.kind === 'document'
+  && !contract.recordId && !contract.dealId && !contract.organizationId && !contract.recordAttachmentId && !contract.document?.sow;
 
 export const contractStored = (record: Record<string, unknown>) => ({ PK: key('contract', String(record.id)), SK: key('contract', String(record.id)), ...compact(record) });
 export const contractHistoryPut = (contractId: string, event: Record<string, unknown>) => {
@@ -30,15 +34,49 @@ export async function createContract(client: DynamoDBDocumentClient, value: Reco
   return item;
 }
 
-export async function getContract(client: DynamoDBDocumentClient, id: string) {
+export async function getContract(client: DynamoDBDocumentClient, id: string, options: { includeTrash?: boolean } = {}) {
   const result = await client.send(new GetCommand({ ConsistentRead: true, TableName: TABLE_SPONSOR_CRM, Key: { PK: key('contract', id), SK: key('contract', id) } }));
+  if (result.Item?.trashedAt && !options.includeTrash) return null;
   return clean(result.Item);
 }
 
 export async function listContracts(client: DynamoDBDocumentClient, dealId?: string) {
   const items = (await listCrmItems(client, 'CONTRACT#')).map((item) => clean(item)).filter((item): item is Record<string, any> => Boolean(item));
-  const filtered = dealId ? items.filter((item) => item.dealId === dealId) : items;
+  const filtered = items.filter((item) => !item.trashedAt && (!dealId || item.dealId === dealId));
   return filtered.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || a.id.localeCompare(b.id));
+}
+
+export async function listTrashedContracts(client: DynamoDBDocumentClient) {
+  return (await listCrmItems(client, 'CONTRACT#')).flatMap((raw) => {
+    const item = clean(raw);
+    return item?.trashedAt && isTrashableContract(item) ? [item] : [];
+  }).sort((a, b) => String(b.trashedAt).localeCompare(String(a.trashedAt)) || a.id.localeCompare(b.id));
+}
+
+export async function trashContract(client: DynamoDBDocumentClient, contract: Record<string, any>, actorId: string, now: Date) {
+  if (contract.trashedAt) return contract;
+  return updateContract(client, contract, {
+    trashedAt: now.toISOString(),
+    purgeAfter: new Date(now.getTime() + CONTRACT_TRASH_DAYS * 86400000).toISOString(),
+  }, { actorId, action: 'trashed' });
+}
+
+export async function restoreContract(client: DynamoDBDocumentClient, contract: Record<string, any>, actorId: string) {
+  if (!contract.trashedAt) return contract;
+  return updateContract(client, contract, { trashedAt: undefined, purgeAfter: undefined }, { actorId, action: 'restored' });
+}
+
+export async function deleteClaimedContract(client: DynamoDBDocumentClient, contract: Record<string, any>) {
+  const historyPk = key('contract-history', contract.id);
+  for (const row of await queryCrmPartition(client, historyPk)) {
+    await client.send(new DeleteCommand({ TableName: TABLE_SPONSOR_CRM, Key: { PK: historyPk, SK: row.SK } }));
+  }
+  const pk = key('contract', contract.id);
+  await client.send(new DeleteCommand({
+    TableName: TABLE_SPONSOR_CRM, Key: { PK: pk, SK: pk },
+    ConditionExpression: 'version = :version AND attribute_exists(purgeClaimedAt)',
+    ExpressionAttributeValues: { ':version': contract.version },
+  }));
 }
 
 export async function updateContract(client: DynamoDBDocumentClient, existing: Record<string, any>, changes: Record<string, unknown>, audit?: Record<string, unknown>) {

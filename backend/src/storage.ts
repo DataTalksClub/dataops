@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto';
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, DeleteObjectsCommand, GetObjectCommand, HeadObjectCommand, ListObjectVersionsCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { FileRecord } from './types';
 
@@ -123,6 +123,31 @@ export async function removeFile(file: FileLocation): Promise<void> {
   }
   if (file.storageProvider !== 'local-dev' || !isLocalFilesystemStorageAllowed()) throw new FileStorageError('File storage provider is unavailable', 409, 'file_storage_unavailable');
   await fs.rm(localPath(file.storagePath), { force: true });
+}
+
+/** Remove the isolated storage prefix owned by a permanently purged signature request. */
+export async function purgeContractFiles(contractId: string): Promise<void> {
+  if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(contractId)) {
+    throw new FileStorageError('Invalid signing document id', 409, 'file_storage_mismatch');
+  }
+  const prefix = `tasks/${contractId}/`;
+  if (process.env.DATAOPS_FILE_STORAGE_PROVIDER !== 's3' && !process.env.TASK_FILES_BUCKET) {
+    if (!isLocalFilesystemStorageAllowed()) throw new FileStorageError('File storage provider is unavailable', 409, 'file_storage_unavailable');
+    await fs.rm(localPath(prefix), { recursive: true, force: true });
+    return;
+  }
+  const name = bucket();
+  for (;;) {
+    const page = await client().send(new ListObjectVersionsCommand({ Bucket: name, Prefix: prefix }));
+    const entries = [...(page.Versions || []), ...(page.DeleteMarkers || [])];
+    if (!entries.length) return;
+    const objects = entries.map(({ Key, VersionId }) => {
+      if (!Key?.startsWith(prefix) || !VersionId) throw new FileStorageError('Unexpected signing object version', 409, 'file_storage_mismatch');
+      return { Key, VersionId };
+    });
+    const result = await client().send(new DeleteObjectsCommand({ Bucket: name, Delete: { Objects: objects, Quiet: true } }));
+    if (result.Errors?.length) throw new Error('Failed to purge one or more signing document object versions');
+  }
 }
 
 /**

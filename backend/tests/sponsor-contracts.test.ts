@@ -7,12 +7,13 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { handler } from '../src/handler';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
-import { contractTokenHash, createContract, updateContract } from '../src/db/sponsorContracts';
+import { contractTokenHash, createContract, getContract, listContractAudit, updateContract } from '../src/db/sponsorContracts';
 import { createUserWithId } from '../src/db/users';
 import { setContractEmailDepsForTests } from '../src/sponsorContracts/emailDelivery';
 import { renderContractPdf, sha256Hex } from '../src/sponsorContracts/pdf';
 import { addDays } from '../src/relativeDates';
 import { berlinDate } from '../src/sponsorFinance/core';
+import { readFile, saveFile } from '../src/storage';
 
 const USER_ID = '00000000-0000-0000-0000-00000000000c';
 
@@ -65,6 +66,59 @@ describe('sponsor contracts', () => {
     assert.equal(sha256Hex(signed).length, 64);
     const reverse = await renderContractPdf(termsFor('NL'), { contractId: 'c-nl', signers: [] });
     assert.ok(reverse.byteLength > 500);
+  });
+
+  it('moves standalone signing documents to trash, suspends their links and restores without sending email', async () => {
+    const token = 'signing-test-token';
+    const testSigner = { role: 'external', name: 'Recipient', email: 'recipient@example.test', order: 0,
+      tokenHash: contractTokenHash(token), tokenExpiresAt: new Date(Date.now() + 86400000).toISOString() };
+    const draft = await createContract(client, { kind: 'document', status: 'sent', document: { title: 'Trash fixture' }, signers: [testSigner] }, USER_ID);
+    const base = `/api/contracts/${draft.id}`;
+    const first = await invoke('POST', `${base}/trash`);
+    assert.equal(first.statusCode, 200, first.body);
+    const { trashedAt, purgeAfter } = data(first).contract;
+    assert.equal(Date.parse(purgeAfter) - Date.parse(trashedAt), 60 * 86400000);
+    assert.equal(data(await invoke('POST', `${base}/trash`)).contract.purgeAfter, purgeAfter);
+    assert.equal((await invoke('GET', base)).statusCode, 404);
+    assert.equal((await invoke('GET', `${base}/pdf`)).statusCode, 404);
+    assert.equal((await invoke('GET', `${base}/signing?token=${token}`)).statusCode, 404);
+    assert.equal((await invoke('POST', `${base}/resend`)).statusCode, 404);
+    assert.ok(!data(await invoke('GET', '/api/contracts')).items.some(({ id }: any) => id === draft.id));
+    assert.ok(data(await invoke('GET', '/api/contracts/trash')).items.some(({ id }: any) => id === draft.id));
+    const restored = await invoke('POST', `${base}/restore`);
+    assert.equal(restored.statusCode, 200, restored.body);
+    assert.equal(data(restored).contract.trashedAt, undefined);
+    assert.equal(data(restored).contract.status, 'sent');
+    assert.equal(data(restored).contract.signers[0].tokenExpiresAt, testSigner.tokenExpiresAt);
+    assert.equal((await invoke('GET', base)).statusCode, 200);
+    assert.deepEqual((await listContractAudit(client, draft.id)).map(({ action }) => action), ['created', 'trashed', 'restored']);
+    const linked = await createContract(client, { kind: 'document', status: 'draft', recordId: 'linked-record', signers: [] }, USER_ID);
+    assert.equal((await invoke('POST', `/api/contracts/${linked.id}/trash`)).statusCode, 409);
+    assert.equal((await invoke('GET', `/api/contracts/${linked.id}`)).statusCode, 200);
+  });
+
+  it('purges expired signing documents and their original files on the scheduled job', async () => {
+    const now = new Date();
+    const makeTrashed = async (trashDays: number) => {
+      const contract = await createContract(client, { kind: 'document', status: 'draft', signers: [] }, USER_ID);
+      const source = await saveFile(contract.id, 'document-source.pdf', Buffer.from('%PDF-TEST'), 'application/pdf');
+      await updateContract(client, contract, {
+        document: { title: 'Retention fixture', source },
+        trashedAt: new Date(now.getTime() - trashDays * 86400000).toISOString(),
+        purgeAfter: new Date(now.getTime() + (60 - trashDays) * 86400000).toISOString(),
+      });
+      return { id: contract.id, source };
+    };
+    const expired = await makeTrashed(61);
+    const recoverable = await makeTrashed(59);
+    const response = await handler({ source: 'aws.events', 'detail-type': 'Scheduled Event', detail: { dataopsAction: 'purge-signing-trash' } }, {});
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(data(response).purged, 1);
+    assert.equal(await getContract(client, expired.id, { includeTrash: true }), null);
+    assert.deepEqual(await listContractAudit(client, expired.id), []);
+    await assert.rejects(readFile(expired.source), /not found/);
+    assert.ok(await getContract(client, recoverable.id, { includeTrash: true }));
+    assert.ok((await readFile(recoverable.source)).length);
   });
 
   it('rejects terms with less than one month lead time', async () => {

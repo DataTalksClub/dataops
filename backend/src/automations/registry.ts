@@ -167,6 +167,17 @@ export const AUTOMATIONS: readonly AutomationDefinition[] = Object.freeze([
     settings: [],
   },
   {
+    id: 'purge-signing-trash',
+    name: 'Signing document trash retention',
+    description: 'Removes standalone signing documents and their stored files after 60 days in trash.',
+    runsIn: 'Backend Lambda',
+    system: true,
+    infraSchedule: 'BackendFunctionDailySigningTrashPurge',
+    schedule: { kind: 'cron', expression: 'cron(15 7 * * ? *)' },
+    runSource: 'recorded',
+    settings: [],
+  },
+  {
     id: 'execution-export',
     name: 'Execution data export',
     description: 'Exports Cards, Tasks, Templates and the rest of the execution data as a portable archive to the retained archive bucket.',

@@ -17,6 +17,7 @@ import { GUEST_REMINDER_AUTOMATION_ID, guestReminderSummary, runGuestReminders }
 import { runNewsletterSendGates } from './newsletter/sendGateAlerts';
 import { recordAutomationRun } from './automations/runs';
 import { expireCalendarHolds } from './db/calendarHolds';
+import { purgeExpiredSigningDocuments } from './sponsorContracts/trashRetention';
 import { writePortableExportArchive } from './export/archive';
 import { backupConfigFromEnv, writeRawDynamoBackup } from './export/dynamoBackup';
 import { checkDynamoPitrStatus, DEFAULT_ALERT_EMAIL, publishPitrGuardAlert } from './export/dynamoPitrCheck';
@@ -337,6 +338,11 @@ async function handleInvocation(
     const detail = typeof event === 'object' && event !== null
       ? (event as Record<string, unknown>).detail as Record<string, unknown> | undefined
       : undefined;
+    if (detail?.dataopsAction === 'purge-signing-trash') {
+      const result = await recordedRun('purge-signing-trash', () => purgeExpiredSigningDocuments(client!),
+        ({ purged }) => `${purged} signing document(s) removed from trash`);
+      return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) };
+    }
     if (detail?.dataopsAction === 'export') {
       const archiveBucket = process.env.DATAOPS_EXPORT_ARCHIVE_BUCKET || '';
       const archivePrefix = process.env.DATAOPS_EXPORT_ARCHIVE_PREFIX || 'execution-exports';

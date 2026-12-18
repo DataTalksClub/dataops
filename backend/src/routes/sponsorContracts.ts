@@ -16,10 +16,14 @@ import {
   dealHasSignedContract,
   getContract,
   ipHash,
+  isTrashableContract,
   listContractAudit,
   listContracts,
+  listTrashedContracts,
   newSigningToken,
   recordContractFailedAttempt,
+  restoreContract,
+  trashContract,
   updateContract,
   validContractEmail,
 } from '../db/sponsorContracts';
@@ -286,7 +290,32 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
     const items = await listContracts(client, query.dealId && ID.test(query.dealId) ? query.dealId : undefined);
     return json(200, { items: items.map(publicContract), nextCursor: null });
   }
+  if (reqPath === '/api/contracts/trash' && m === 'GET') {
+    return json(200, { items: (await listTrashedContracts(client)).map(publicContract), nextCursor: null });
+  }
   if (contractId && !ID.test(contractId)) return json(400, { error: 'Invalid contract id' });
+  const lifecycleAction = contractMatch?.[2];
+  if (contractId && m === 'POST' && (lifecycleAction === '/trash' || lifecycleAction === '/restore')) {
+    const contract = await getContract(client, contractId, { includeTrash: true });
+    if (!contract) return json(404, { error: 'Contract not found', code: 'contract_not_found' });
+    if (!isTrashableContract(contract)) {
+      return json(409, { error: 'Only standalone signing documents without a linked business record can be moved to trash or restored.', code: 'contract_trash_unavailable' });
+    }
+    if (contract.purgeClaimedAt) {
+      return json(409, { error: 'The 60-day trash period has ended and this document is being removed.', code: 'contract_purge_in_progress' });
+    }
+    try {
+      const updated = lifecycleAction === '/trash'
+        ? await trashContract(client, contract, actor(event), nowDate)
+        : await restoreContract(client, contract, actor(event));
+      return json(200, { contract: publicContract(updated) });
+    } catch (error) {
+      if (['ConditionalCheckFailedException', 'TransactionCanceledException'].includes((error as Error).name)) {
+        return json(409, { error: 'The document changed. Reload it before trying again.', code: 'contract_version_conflict' });
+      }
+      throw error;
+    }
+  }
   if (contractId && m === 'GET' && !reqPath.endsWith('/pdf') && !reqPath.endsWith('/audit')) {
     const contract = await getContract(client, contractId);
     if (!contract) return json(404, { error: 'Contract not found', code: 'contract_not_found' });

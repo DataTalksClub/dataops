@@ -324,6 +324,14 @@ def test_backend_schedules_are_explicit_identity_stable_resources_with_exact_beh
             "target_id": "BackendFunctionDailyBackendExportLambdaTarget",
             "input": '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"export"}}',
         },
+        "BackendFunctionDailySigningTrashPurge": {
+            "target": "BackendTargetFunctionName",
+            "description": "Purge standalone signing documents after 60 days in trash.",
+            "expression": "cron(15 7 * * ? *)",
+            "state": "ENABLED",
+            "target_id": "BackendFunctionDailySigningTrashPurgeTarget",
+            "input": '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"purge-signing-trash"}}',
+        },
         "BackendFunctionDailyDynamoBackup": {
             "target": "BackendTargetFunctionName",
             "description": "Dump every DataOps DynamoDB table to the retained archive bucket once per day.",

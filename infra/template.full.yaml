@@ -1329,8 +1329,15 @@ Resources:
             Resource: !Sub ${BookkeepingDocumentsBucket.Arn}/*
         - Statement:
             Effect: Allow
-            Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+            Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:DeleteObjectVersion]
             Resource: !Sub ${TaskFilesBucket.Arn}/tasks/*
+        - Statement:
+            Effect: Allow
+            Action: s3:ListBucketVersions
+            Resource: !GetAtt TaskFilesBucket.Arn
+            Condition:
+              StringLike:
+                s3:prefix: 'tasks/*/'
         - Statement:
             Effect: Allow
             Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
@@ -1694,6 +1701,25 @@ Resources:
       FunctionName: !Ref BackendTargetFunctionName
       Principal: events.amazonaws.com
       SourceArn: !GetAtt BackendFunctionDailyBackendExport.Arn
+
+  BackendFunctionDailySigningTrashPurge:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Purge standalone signing documents after 60 days in trash.
+      ScheduleExpression: cron(15 7 * * ? *)
+      State: ENABLED
+      Targets:
+        - Arn: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${BackendTargetFunctionName}
+          Id: BackendFunctionDailySigningTrashPurgeTarget
+          Input: '{"source":"aws.events","detail-type":"Scheduled Event","detail":{"dataopsAction":"purge-signing-trash"}}'
+
+  BackendFunctionDailySigningTrashPurgePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref BackendTargetFunctionName
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt BackendFunctionDailySigningTrashPurge.Arn
 
   BackendFunctionDailyDynamoBackup:
     Type: AWS::Events::Rule

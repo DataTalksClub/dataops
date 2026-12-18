@@ -43,6 +43,13 @@ Usage
       is the uploaded document plus a certificate page with the audit trail.
   dataops esign verify <id>
       Recompute the SHA-256 of the stored signed PDF against the recorded hash.
+  dataops esign trash <id>
+      Move a signing document to Trash. Signing links stop working while the
+      document is in Trash. DataOps purges it after 60 days unless restored.
+  dataops esign list --trash
+      List signing documents in Trash and their scheduled purge dates.
+  dataops esign restore <id>
+      Restore a signing document from Trash without sending email.
 
 Tests and rehearsals must use a test signer such as dev@... on a dev portal;
 never a real signer address.
@@ -81,6 +88,8 @@ function printStatus(io, result, audit) {
     ["id", result.id],
     ["status", result.status],
     ["document", result.document?.title],
+    ["trashed at", result.trashedAt],
+    ["purge after", result.purgeAfter],
     ["record", result.recordId ? (result.recordKind ? result.recordKind + " " + result.recordId : result.recordId) : undefined],
     ["signers", (result.signers || []).map((item) => item.name + " <" + item.email + ">" + (item.signedAt ? " signed " + item.signedAt : "")).join(", ") || undefined],
     ["email", signer.emailDeliveryState ? (result.linkOnly ? "none (link only)" : signer.emailDeliveryState + (signer.emailSentAt ? " " + signer.emailSentAt : "") + (signer.emailReason ? " (" + signer.emailReason + ")" : "")) : undefined],
@@ -209,4 +218,34 @@ export async function verify(args, io) {
   return result;
 }
 
-export const commands = { request, status, resend, pdf, verify };
+export async function list(args, io) {
+  if (args.trash !== true) throw new UsageError("Usage: dataops esign list --trash");
+  const result = await apiFor(args).get(PATH + "/trash");
+  if (!args.json) table(io, result.items, [
+    ["ID", (item) => item.id],
+    ["DOCUMENT", (item) => item.document?.title],
+    ["TRASHED AT", (item) => item.trashedAt],
+    ["PURGE AFTER", (item) => item.purgeAfter],
+  ], "No signing documents in Trash.");
+  return result;
+}
+
+export async function trash(args, io) {
+  const id = positional(args, 0, "dataops esign trash <id>");
+  const result = await apiFor(args).post(PATH + "/" + enc(id) + "/trash", {});
+  if (!args.json) {
+    io.print("Moved signing document " + id + " to Trash.");
+    fields(io, [["purge after", result.contract.purgeAfter]]);
+    io.print("Restore with: dataops esign restore " + id);
+  }
+  return result;
+}
+
+export async function restore(args, io) {
+  const id = positional(args, 0, "dataops esign restore <id>");
+  const result = await apiFor(args).post(PATH + "/" + enc(id) + "/restore", {});
+  if (!args.json) io.print("Restored signing document " + id + " from Trash.");
+  return result;
+}
+
+export const commands = { request, status, resend, pdf, verify, list, trash, restore };

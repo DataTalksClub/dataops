@@ -113,3 +113,29 @@ test("esign request takes several signers and --link asks for links without any 
   await assert.rejects(() => esign.request({ _: [pdfPath], signer: "a@example.test", link: true, send: true }, io), /not both/);
   await assert.rejects(() => esign.request({ _: [pdfPath], signer: "1@x.test,2@x.test,3@x.test,4@x.test,5@x.test,6@x.test" }, io), /one to five/);
 });
+
+test("esign trash lists recoverable documents and restores them without a delete", async () => {
+  lines.length = 0;
+  const contract = {
+    id: "e4",
+    document: { title: "Test agreement" },
+    trashedAt: "2026-12-18T10:00:00Z",
+    purgeAfter: "2027-02-16T10:00:00Z",
+  };
+  const calls = fakePortal({
+    "POST /api/contracts/e4/trash": { contract },
+    "GET /api/contracts/trash": { items: [contract] },
+    "POST /api/contracts/e4/restore": { contract: { id: "e4", document: contract.document } },
+  });
+  assert.deepEqual(await esign.trash({ _: ["e4"] }, io), { contract });
+  assert.deepEqual(await esign.list({ _: [], trash: true }, io), { items: [contract] });
+  assert.deepEqual(await esign.restore({ _: ["e4"] }, io), {
+    contract: { id: "e4", document: contract.document },
+  });
+  assert.equal(calls.length, 3);
+  assert.ok(lines.some((line) => line.includes("dataops esign restore e4")));
+  assert.ok(lines.some((line) => line.includes("Test agreement") && line.includes(contract.purgeAfter)));
+  assert.ok(lines.some((line) => line.includes("Restored signing document e4")));
+  await assert.rejects(() => esign.list({ _: [] }, io), /list --trash/);
+  assert.equal(calls.length, 3);
+});

@@ -97,6 +97,8 @@ export interface ContractRecord {
   declinedAt?: string;
   draftPdf?: StoredPdf;
   signedPdf?: SignedPdf;
+  trashedAt?: string;
+  purgeAfter?: string;
 }
 
 /** EU member states (2026): reverse charge applies to EU business customers outside DE. */
@@ -174,7 +176,7 @@ export function validateContractSigningLeadTime(
 }
 
 export function publicContract(contract: Record<string, any>) {
-  const { signers, document, ...rest } = contract;
+  const { signers, document, purgeClaimedAt, ...rest } = contract;
   return {
     ...rest,
     ...(document ? { document: { title: document.title, filename: document.filename, sha256: document.sha256, sizeBytes: document.sizeBytes, pages: document.pages, alreadySignedBy: document.alreadySignedBy, ...(document.keyTerms ? { keyTerms: document.keyTerms } : {}) } } : {}),
