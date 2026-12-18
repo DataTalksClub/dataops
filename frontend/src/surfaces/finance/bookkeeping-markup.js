@@ -2,8 +2,9 @@ import "../../dakit/collection.js";
 // Static shell for the bookkeeping surface. The page is the transaction
 // list: one header line with the month navigator, Add transaction and the
 // ⋯ menu, then the table. Files, the accountant package/VAT, tuition
-// and forwarded invoices are secondary views (?view=…) reached from the
-// ⋯ menu. Inventory is a separate surface at /inventory.
+// and the list of forwarded invoices are secondary views (?view=…) reached
+// from the ⋯ menu; one invoice is a page of its own (invoices.js).
+// Inventory is a separate surface at /inventory.
 import { financeSectionHead, html } from "./shared.js";
 import { periodNavMarkup } from "../period-nav.js";
 

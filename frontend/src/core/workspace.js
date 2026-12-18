@@ -66,12 +66,13 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   "/recurring": { view: "tasks", tasksSection: "recurring", params: [] },
   // Annual money in/out, net profit excluding VAT and the VAT position.
   "/finance": { view: "finance", tasksSection: "queue", params: ["year"] },
-  // `invoice` is the forwarded-invoice draft open for review (with view=invoices).
   "/bookkeeping": {
     view: "bookkeeping",
     tasksSection: "queue",
-    params: ["month", "q", "account", "dir", "category", "needs", "tx", "view", "invoice"],
+    params: ["month", "q", "account", "dir", "category", "needs", "tx", "view"],
   },
+  // One forwarded invoice; the list is /bookkeeping?view=invoices.
+  "/bookkeeping/invoices/:invoiceId": { view: "bookkeeping", tasksSection: "queue", params: [] },
   // One tuition agreement; the list is /bookkeeping?view=tuition.
   "/bookkeeping/tuition/:agreementId": { view: "bookkeeping", tasksSection: "queue", params: [] },
   // Inventory is its own top-level surface; `item` is the open item, `tx` the open payment.

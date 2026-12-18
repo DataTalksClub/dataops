@@ -52,22 +52,16 @@ test("statement evidence opens from a bank row without routing to a ledger trans
 });
 
 test("the route keeps the month next to the open item", () => {
-  const route = readBookkeepingRoute("?month=2026-11&tx=abc&view=&invoice=");
-  assert.deepEqual(route, { lens: "2026-11", tx: "abc", view: "", invoice: "" });
+  const route = readBookkeepingRoute("?month=2026-11&tx=abc&view=");
+  assert.deepEqual(route, { lens: "2026-11", tx: "abc", view: "" });
 
-  const query = writeBookkeepingRoute({ lens: "2026-11", defaultLens: "2026-11", tx: "abc", view: "", invoice: "" });
+  const query = writeBookkeepingRoute({ lens: "2026-11", defaultLens: "2026-11", tx: "abc", view: "" });
   assert.equal(query, "?tx=abc");
 
-  const invoiceQuery = writeBookkeepingRoute({
-    lens: "2026-11", defaultLens: "2026-10", tx: "", view: "invoices", invoice: "draft-1",
-  });
-  assert.equal(invoiceQuery, "?month=2026-11&view=invoices&invoice=draft-1");
-
-  // The invoice id never travels without the invoice review.
-  const dropped = writeBookkeepingRoute({
-    lens: "2026-11", defaultLens: "2026-10", tx: "", view: "", invoice: "draft-1",
-  });
-  assert.equal(dropped, "?month=2026-11");
+  // The invoice list is a view of the ledger address; one invoice has a page of its own.
+  const listQuery = writeBookkeepingRoute({ lens: "2026-11", defaultLens: "2026-10", tx: "", view: "invoices" });
+  assert.equal(listQuery, "?month=2026-11&view=invoices");
+  assert.equal(readBookkeepingRoute("?view=invoices&invoice=draft-1").invoice, undefined);
 
   assert.equal(readBookkeepingRoute("?view=bogus").view, "");
   assert.equal(readBookkeepingRoute("?month=all").lens, "all");
@@ -76,10 +70,10 @@ test("the route keeps the month next to the open item", () => {
 
 test("an old address with filter parameters opens the month unfiltered", () => {
   const route = readBookkeepingRoute("?month=2026-11&q=veselka&account=Card&dir=expense&category=Travel&tx=abc");
-  assert.deepEqual(route, { lens: "2026-11", tx: "abc", view: "", invoice: "" });
+  assert.deepEqual(route, { lens: "2026-11", tx: "abc", view: "" });
   // The address the surface writes back carries none of them.
   assert.equal(writeBookkeepingRoute({ ...route, defaultLens: "2026-10" }), "?month=2026-11&tx=abc");
-  assert.deepEqual(LEDGER_PARAMS, ["month", "tx", "view", "invoice"]);
+  assert.deepEqual(LEDGER_PARAMS, ["month", "tx", "view"]);
 });
 
 test("the Bookkeeping view renders no filter controls", () => {
@@ -163,8 +157,8 @@ test("opening an item pushes history; Back restores the list context", () => {
   const originalAddEventListener = globalThis.addEventListener;
   globalThis.addEventListener = (name, listener) => listeners.set(name, listener);
   const entries = [{ id: "tx-1" }, { id: "tx-2" }];
-  let rendered = 0, opened = null, closed = 0, drafted = null;
-  const state = { lens: "2026-11", defaultLens: "2026-11", tx: "", view: "", invoice: "" };
+  let rendered = 0, opened = null, closed = 0;
+  const state = { lens: "2026-11", defaultLens: "2026-11", tx: "", view: "" };
   try {
     const router = createBookkeepingRouter({
       locationRef,
@@ -173,14 +167,12 @@ test("opening an item pushes history; Back restores the list context", () => {
       setRoute: (route) => {
         state.lens = route.lens || state.defaultLens;
         state.view = route.view;
-        state.invoice = route.invoice;
         state.tx = route.tx;
       },
       render: () => { rendered += 1; },
       findEntry: (id) => entries.find((entry) => entry.id === id) || null,
       openEntry: (entry) => { opened = entry.id; },
       closeEntry: () => { closed += 1; state.tx = ""; },
-      openDraft: (invoiceId) => { drafted = invoiceId; },
     });
     // Opening a transaction pushes ?tx= next to the list context.
     state.tx = "tx-1";
@@ -199,55 +191,18 @@ test("opening an item pushes history; Back restores the list context", () => {
     // The URL already matches, so no redundant history write happens.
     assert.deepEqual(replaces, []);
 
-    // Back to an invoice draft reopens that draft, not the full list.
-    locationRef.search = "?view=invoices&invoice=draft-9";
+    // Back to the forwarded-invoice list shows that view again.
+    locationRef.search = "?view=invoices";
     listeners.get("popstate")();
     assert.equal(state.view, "invoices");
-    assert.equal(drafted, "draft-9");
     assert.equal(rendered, 2);
 
     // A re-render in another month replaces in place instead of pushing.
     state.view = "";
-    state.invoice = "";
     state.lens = "2026-09";
     router.sync();
     assert.deepEqual(pushes, ["/bookkeeping?tx=tx-1"]);
     assert.equal(replaces.at(-1), "/bookkeeping?month=2026-09");
-  } finally {
-    globalThis.addEventListener = originalAddEventListener;
-  }
-});
-
-test("Back to the forwarded-invoice list with no open draft leaves the list on its own", () => {
-  const locationRef = { pathname: "/bookkeeping", search: "" };
-  const historyRef = {
-    state: null,
-    pushState: () => {},
-    replaceState: () => {},
-  };
-  const listeners = new Map();
-  const originalAddEventListener = globalThis.addEventListener;
-  globalThis.addEventListener = (name, listener) => listeners.set(name, listener);
-  const drafted = [];
-  try {
-    createBookkeepingRouter({
-      locationRef,
-      historyRef,
-      getRoute: () => ({ lens: "", defaultLens: "", tx: "", view: "", invoice: "" }),
-      setRoute: () => {},
-      render: () => {},
-      findEntry: () => null,
-      openEntry: () => {},
-      closeEntry: () => {},
-      // An empty id is how the surface closes a draft left open by an
-      // earlier visit.
-      openDraft: (invoiceId) => { drafted.push(invoiceId); },
-    });
-    locationRef.search = "?view=invoices&invoice=draft-9";
-    listeners.get("popstate")();
-    locationRef.search = "?view=invoices";
-    listeners.get("popstate")();
-    assert.deepEqual(drafted, ["draft-9", ""]);
   } finally {
     globalThis.addEventListener = originalAddEventListener;
   }
@@ -264,8 +219,8 @@ function routerHarness({ pathname = "/bookkeeping", isLive } = {}) {
     pushState: (state, _title, url) => { writes.push(["push", url, state]); locationRef.search = url.slice(pathname.length); historyRef.state = state; },
     replaceState: (state, _title, url) => { writes.push(["replace", url]); locationRef.search = url.slice(pathname.length); historyRef.state = state; },
   };
-  const route = { lens: "", defaultLens: "", tx: "", view: "", invoice: "" };
-  const calls = { set: 0, rendered: 0, opened: 0, closed: 0, drafted: [] };
+  const route = { lens: "", defaultLens: "", tx: "", view: "" };
+  const calls = { set: 0, rendered: 0, opened: 0, closed: 0 };
   const originalAddEventListener = globalThis.addEventListener;
   globalThis.addEventListener = (name, listener, options) => {
     listeners.set(name, listener);
@@ -280,7 +235,6 @@ function routerHarness({ pathname = "/bookkeeping", isLive } = {}) {
     findEntry: () => null,
     openEntry: () => { calls.opened += 1; },
     closeEntry: () => { calls.closed += 1; },
-    openDraft: (invoiceId) => { calls.drafted.push(invoiceId); },
     isLive,
   });
   return {
@@ -296,7 +250,7 @@ test("Back to another workspace is the shell's: the surface neither restores nor
     harness.locationRef.search = "?month=2026-11";
     harness.popstate();
     harness.router.sync({ push: true });
-    assert.deepEqual(harness.calls, { set: 0, rendered: 0, opened: 0, closed: 0, drafted: [] });
+    assert.deepEqual(harness.calls, { set: 0, rendered: 0, opened: 0, closed: 0 });
     assert.deepEqual(harness.writes, []);
   } finally {
     harness.restore();

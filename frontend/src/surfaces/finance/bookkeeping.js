@@ -25,7 +25,8 @@ import {
   suggestionLoader,
   vocabulary,
 } from "./bookkeeping-ledger.js";
-import { mountInvoiceReview } from "./invoices.js";
+import { invoicePath } from "./invoice-record.js";
+import { createScrollMemory, mountInvoiceList, rememberInvoiceOrigin, takeInvoiceNotice } from "./invoices.js";
 import { createBookkeepingTransactionModal } from "./bookkeeping-transaction-modal.js";
 import { importStatementWithReview, confirmStatementReplacement } from "./bookkeeping-statement-import.js";
 import { loadStatementLinkIndex, reconciliationPeriodsFor, statementLinkPeriods } from "./bookkeeping-statement.js";
@@ -91,10 +92,7 @@ export function createBookkeepingSurface(context) {
     // Secondary views (files, package/VAT, invoices, tuition) ride ?view= on
     // the ledger path; inventory is a separate surface at /inventory.
     let view = initialRoute.view;
-    // The invoice draft open for review while ?view=invoices. It travels in
-    // the URL next to the list context so Back returns to the same list.
-    let selectedInvoiceId = initialRoute.invoice || "";
-    let defaultLens = "", invoicesMounted = false, invoiceReviewApi = null, invoiceMountPromise = null;
+    let defaultLens = "", invoiceList = null;
     const reconciliationCache = new Map();
     let reconciliationGeneration = 0;
     // Nothing paints over the loading state until the ledger's own reads are
@@ -166,12 +164,11 @@ export function createBookkeepingSurface(context) {
     const router = createBookkeepingRouter({
       locationRef,
       historyRef,
-      getRoute: () => ({ lens, defaultLens, tx: selectedId, view, invoice: selectedInvoiceId }),
+      getRoute: () => ({ lens, defaultLens, tx: selectedId, view }),
       setRoute: (route) => {
         const previousLens = lens;
         lens = route.lens || defaultLens || lens;
         view = route.view;
-        selectedInvoiceId = route.invoice;
         selectedId = route.tx;
         if (lens !== previousLens) {
           bankOnlyEntries = [];
@@ -196,7 +193,6 @@ export function createBookkeepingSurface(context) {
         markSelectedLedgerRow(ledger, selectedId);
         if (transactionDialog.open) transactionDialog.close();
       },
-      openDraft: (invoiceId) => openMountedInvoice(invoiceId),
       isLive: () => surface.isConnected,
     });
     const syncUrl = router.sync;
@@ -266,40 +262,29 @@ export function createBookkeepingSurface(context) {
         section.hidden = section.dataset.secondary !== view;
       });
       if (view === "tuition") loadTuition();
-      if (view === "invoices" && !invoicesMounted) {
-        invoicesMounted = true;
-        // One mount per surface lifetime; every opener awaits the same
-        // promise, so a second click while the review is still mounting
-        // still lands on its own draft instead of the full list.
-        invoiceMountPromise = mountInvoiceReview(surface.querySelector("[data-invoice-review]"), context, {
+      // One mount per surface lifetime; the list reads itself when it mounts.
+      if (view === "invoices" && !invoiceList) {
+        invoiceList = mountInvoiceList(surface.querySelector("[data-invoice-review]"), context, {
           onInvoicesChanged: (items) => {
             applyInvoiceItems(items);
             renderLedger();
           },
-          onSelectInvoice: (id) => openInvoiceReview(id),
-        });
-        invoiceMountPromise.then((handle) => {
-          invoiceReviewApi = handle;
-        }, (error) => {
+        }).catch((error) => {
           status.textContent = `Could not load forwarded invoices: ${error.message}`;
         });
       }
     }
-    // No id: the forwarded-invoice list stands alone, closing a draft left open earlier.
-    async function openMountedInvoice(invoiceId) {
-      try {
-        const handle = invoiceReviewApi || await invoiceMountPromise;
-        if (invoiceId) await handle?.openInvoice(invoiceId); else handle?.closeInvoice();
-      } catch (error) {
-        status.textContent = `Could not open the invoice: ${error.message}`;
+    const ledgerScroll = createScrollMemory(ledger, historyRef);
+    // One forwarded invoice is a page of its own (/bookkeeping/invoices/<id>).
+    // Opened from the ledger it returns here: the address keeps the month,
+    // and this history entry keeps how far the ledger was scrolled.
+    function openInvoice(invoiceId, { replace = false } = {}) {
+      if (!invoiceId) return;
+      if (!replace) {
+        rememberInvoiceOrigin({ label: "Bookkeeping", href: `${locationRef.pathname}${locationRef.search}` });
+        ledgerScroll.keep();
       }
-    }
-    async function openInvoiceReview(invoiceId, { push = true } = {}) {
-      view = "invoices";
-      selectedInvoiceId = invoiceId || "";
-      renderView();
-      syncUrl({ push });
-      await openMountedInvoice(selectedInvoiceId);
+      context.navigateCanonicalWorkspace?.(invoicePath(invoiceId), {}, replace ? { history: "replace" } : {});
     }
     function renderLedger() {
       if (!ledgerLoaded) return;
@@ -379,7 +364,7 @@ export function createBookkeepingSurface(context) {
       // A draft row id opens its invoice draft for review instead of the
       // transaction dialog; bank-only rows have no line item to open.
       if (String(id).startsWith("invoice-draft:")) {
-        void openInvoiceReview(String(id).slice("invoice-draft:".length), { push });
+        openInvoice(String(id).slice("invoice-draft:".length), { replace: !push });
         return;
       }
       const entry = entries.find((e) => e.id === id);
@@ -583,15 +568,6 @@ export function createBookkeepingSurface(context) {
       invoiceDrafts = (Array.isArray(items) ? items : []).filter((item) => item.status === "pending");
       surface.querySelector("[data-invoices-meta]").textContent = invoiceDrafts.length ? `${invoiceDrafts.length} to review` : "";
     }
-    // The invoice review can publish drafts, so the ledger reloads once it closes.
-    function reloadAfterInvoices() {
-      void Promise.all([api("/transactions"), api("/invoices")]).then(([txResult, invResult]) => {
-        entries = txResult.items || [];
-        applyInvoiceItems(invResult.items || []);
-        renderAll();
-        refreshReconciliation();
-      }).catch(() => {});
-    }
 
     const transactionModal = createBookkeepingTransactionModal({
       dialog: transactionDialog,
@@ -640,7 +616,6 @@ export function createBookkeepingSurface(context) {
       showLedger: () => {
         if (!view) return;
         view = "";
-        selectedInvoiceId = "";
         renderView();
         syncUrl({ push: true });
       },
@@ -664,7 +639,7 @@ export function createBookkeepingSurface(context) {
       // Every line item opens in place: a posted transaction opens its
       // detail dialog, a pending draft opens that draft for review.
       event.preventDefault();
-      if (action.action === "invoice") void openInvoiceReview(action.id);
+      if (action.action === "invoice") openInvoice(action.id);
       else openTransaction(action.id);
     });
     ledger.addEventListener("change", (event) => {
@@ -696,11 +671,8 @@ export function createBookkeepingSurface(context) {
       if (!link) return;
       // The section's ← button returns the way browser Back does.
       const returned = link.dataset.viewLink === "" && router.returnToPrevious();
-      const previousView = view;
       view = link.dataset.viewLink || "";
-      if (view !== "invoices") selectedInvoiceId = ""; else if (!selectedInvoiceId) void openMountedInvoice("");
       renderView();
-      if (view === "" && previousView === "invoices") reloadAfterInvoices();
       if (view === "package") {
         renderPackageReview();
         renderVat();
@@ -960,15 +932,18 @@ export function createBookkeepingSurface(context) {
       renderAll();
       if (lens !== addressedLens) { void refreshBankOnlyRows(); void loadStatementLinks(); }
       void review.refresh();
+      ledgerScroll.restore();
+      const notice = takeInvoiceNotice();
+      if (notice) status.textContent = notice;
       if (draftLinked) {
+        // A draft has no transaction dialog: its address is the invoice's page.
         const draftId = String(selectedId).slice("invoice-draft:".length);
         selectedId = "";
-        await openInvoiceReview(draftId, { push: false });
+        openInvoice(draftId, { replace: true });
       } else {
         // A linked transaction the ledger does not have says so in the record's place.
         if (selectedId && !selectedEntry() && !/^(bank-only|invoice-draft):/.test(selectedId)) transactionModal.renderMissing();
         else if (selectedId) openTransaction(selectedId, { push: false });
-        if (view === "invoices" && selectedInvoiceId) await openMountedInvoice(selectedInvoiceId);
       }
       if (view === "package") await renderVat();
     } catch (error) {

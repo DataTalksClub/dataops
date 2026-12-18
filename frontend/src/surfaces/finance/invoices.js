@@ -1,144 +1,109 @@
-// The forwarded-invoice review queue (Bookkeeping → Forwarded invoices): a
-// list–detail split. The list holds every invoice, the ones to review first;
-// the pane shows the selected one as a record (invoice-record.js). The
-// selection lives in the address (?view=invoices&invoice=<id>), which the
-// bookkeeping surface owns: a row asks it to open an invoice through
-// `onSelectInvoice`.
+// Forwarded invoices. One invoice is a record page at
+// /bookkeeping/invoices/<id> (mountInvoicePage): it reads its own record and
+// shows it beside its PDF. Every invoice waiting for review is a plain list
+// at /bookkeeping?view=invoices (mountInvoiceList); a row opens the page.
 import { createDisclosureMemory, recordSkeletonMarkup } from "../../core/record.js";
-import { SPLIT_BACK_ICON } from "../split-back-icon.js";
 import {
-  invoiceFormValues, invoiceMissingFields, invoiceNextMarkup, invoiceQueueMarkup, invoiceReadinessMarkup,
-  invoiceRecordMarkup, invoiceShortName, invoiceTitle, orderInvoiceQueue,
+  INVOICE_DEFAULT_ORIGIN, INVOICE_LIST_PATH, invoiceFormValues, invoiceListMarkup, invoiceMissingFields, invoiceMoney,
+  invoiceNextMarkup, invoicePath, invoiceReadinessMarkup, invoiceRecordMarkup, invoiceShortName, invoiceTitle,
+  invoiceUnavailableMarkup, orderInvoiceQueue,
 } from "./invoice-record.js";
 import { askToConfirm } from "./record-confirm.js";
-
-export function invoiceReviewShellMarkup() {
-  return `<header class="dk-page-header invoice-queue__header">
-      <div class="dk-page-header__main">
-        <h1 class="dk-page-header__title" id="invoice-review-heading">Forwarded invoices</h1>
-      </div>
-    </header>
-    <p class="dk-callout invoice-queue__notice" aria-live="polite" data-invoice-status hidden></p>
-    <div class="dk-split invoice-split" data-dk-split="forwarded-invoices" data-view="list">
-      <section class="dk-split__list" aria-label="Forwarded invoices">
-        <header class="dk-split__head">
-          <h2 class="dk-split__title">Invoices</h2>
-          <span class="dk-split__count" data-invoice-count></span>
-          <button type="button" class="dk-button dk-button--secondary dk-button--sm" data-invoice-refresh>Refresh</button>
-        </header>
-        <div class="dk-split__scroll" data-invoice-list><p class="invoice-queue__loading" role="status">Loading invoices…</p></div>
-        <div class="dk-split__foot" data-invoice-foot></div>
-      </section>
-      <section class="dk-split__detail" aria-label="Selected invoice" data-invoice-detail></section>
-    </div>`;
-}
-
-function paneMarkup({ title, bodyHtml = "", emptyTitle = "" }, escapeHtml) {
-  const back = `<a class="dk-split__back" href="/bookkeeping?view=invoices" aria-label="Back to Invoices" data-invoice-back>${SPLIT_BACK_ICON}Invoices</a>`;
-  if (emptyTitle) {
-    return `<header class="dk-split__head"><h2 class="dk-split__title">Invoice</h2></header>
-      <div class="dk-split__empty"><div class="dk-empty"><p class="dk-empty__title">${escapeHtml(emptyTitle)}</p></div></div>`;
-  }
-  return `<header class="dk-split__head">${back}<h2 class="dk-split__title">${escapeHtml(title)}</h2></header>
-    <div class="dk-split__scroll">${bodyHtml}</div>`;
-}
-
-/** Mark the open invoice's row, so the pane can be matched to its row. */
-export function markOpenInvoiceRow(list, record) {
-  list.querySelectorAll("[data-review-invoice]").forEach((row) => {
-    if (record && row.dataset.reviewInvoice === record.id) row.setAttribute("aria-current", "true");
-    else row.removeAttribute("aria-current");
-  });
-}
+import { financeSectionHead } from "./shared.js";
 
 const plainClick = (event) => !(event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 
-export async function mountInvoiceReview(host, context, options = {}) {
-  const { request, workApiUrl, escapeHtml } = context;
-  const { onInvoicesChanged, onSelectInvoice } = options;
-  const documentRef = host.ownerDocument || globalThis.document;
-  const api = (path = "", init = {}) =>
-    request(workApiUrl(`/api/bookkeeping/invoices${path}`), {
-      ...init,
-      headers: { "content-type": "application/json" },
-    });
-  const json = (method, body) => ({ method, body: JSON.stringify(body) });
-  host.innerHTML = invoiceReviewShellMarkup();
-  const split = host.querySelector(".invoice-split");
-  const status = host.querySelector("[data-invoice-status]");
-  const list = host.querySelector("[data-invoice-list]");
-  const detail = host.querySelector("[data-invoice-detail]");
-  const disclosures = createDisclosureMemory();
-  let items = [];
-  let people = {};
-  let selected;
-  let openGeneration = 0;
+// Where an invoice was opened from. The opener leaves it here; the page
+// moves it into its own history entry, so reload and Forward keep the way
+// back, and the entry below is known to be the place to return to.
+const ORIGIN_STATE = "invoiceOrigin";
+let openedFrom = null;
+/** Called by whatever opens an invoice page, just before it navigates. */
+export function rememberInvoiceOrigin(origin) {
+  openedFrom = origin ? { label: origin.label, href: origin.href } : null;
+}
+// What the place returned to should say once: "Verified and published: …".
+let leftNotice = "";
+/** The one line an invoice left for the page it returned to, read once. */
+export function takeInvoiceNotice() {
+  const notice = leftNotice;
+  leftNotice = "";
+  return notice;
+}
 
-  function say(text = "", tone = "") {
-    status.textContent = text;
-    status.hidden = !text;
-    status.className = `dk-callout${tone ? ` dk-callout--${tone}` : ""} invoice-queue__notice`;
-    if (tone === "danger") status.setAttribute("role", "alert"); else status.removeAttribute("role");
-  }
-  async function safe(action) {
-    try {
-      await action();
-    } catch (error) {
-      say(`Needs attention: ${error.message}`, "danger");
-    }
-  }
-  const form = () => detail.querySelector("[data-invoice-fields]");
-  const isDirty = () => form()?.dataset.dirty === "true";
-  const waiting = () => orderInvoiceQueue(items).filter((item) => item.status === "pending");
-  function recordOptions(record) {
-    const others = waiting().filter((item) => item.id !== record.id);
-    return {
-      people,
-      siblings: Object.fromEntries(items.map((item) => [item.id, invoiceShortName(item)])),
-      isOpen: (key, fallback) => disclosures.isOpen(record.id, key, fallback),
-      nextId: others[0]?.id || "",
-      more: others.length,
-    };
-  }
-  function paintList() {
-    list.innerHTML = invoiceQueueMarkup(items, escapeHtml, { selectedId: selected?.id || "" });
-    const pending = waiting().length;
-    host.querySelector("[data-invoice-count]").textContent = items.length ? `${pending} to review` : "";
-  }
-  function paintEmpty() {
-    detail.innerHTML = paneMarkup({ emptyTitle: "Select an invoice to review it" }, escapeHtml);
-  }
-  function paintRecord(record) {
-    selected = record;
-    detail.innerHTML = paneMarkup({
-      title: invoiceTitle(record),
-      bodyHtml: invoiceRecordMarkup(record, escapeHtml, recordOptions(record)),
-    }, escapeHtml);
-    markOpenInvoiceRow(list, selected);
-  }
-  // The list reads the queue; a changed record replaces its row without a second read.
-  function keep(record) {
-    items = items.some((item) => item.id === record.id)
-      ? items.map((item) => (item.id === record.id ? record : item))
-      : [...items, record];
-    paintList();
-    onInvoicesChanged?.(items);
-  }
+// How far the place an invoice was opened from was scrolled, kept in that
+// place's history entry and put back when Back returns to it.
+const SCROLL_STATE = "invoiceOriginScroll";
+export function createScrollMemory(element, historyRef) {
+  // Whatever scrolls `element` (its own box or the page around it) is the
+  // ancestor that is scrolled; it is found again by how far up it sits.
+  const ancestor = (depth) => {
+    let node = element;
+    for (let step = 0; step < depth && node; step += 1) node = node.parentElement;
+    return node;
+  };
+  return {
+    keep() {
+      if (!historyRef?.replaceState) return;
+      for (let node = element, depth = 0; node; node = node.parentElement, depth += 1) {
+        if (node.scrollTop > 0) {
+          historyRef.replaceState({ ...historyRef.state, [SCROLL_STATE]: { top: node.scrollTop, depth } }, "");
+          return;
+        }
+      }
+    },
+    restore() {
+      const kept = historyRef?.state?.[SCROLL_STATE];
+      if (!kept?.top) return;
+      const { [SCROLL_STATE]: _used, ...rest } = historyRef.state;
+      historyRef.replaceState(rest, "");
+      const reach = () => {
+        const box = ancestor(kept.depth);
+        if (box) box.scrollTop = kept.top;
+        return Boolean(box) && box.scrollTop >= kept.top - 1;
+      };
+      if (reach() || typeof globalThis.setTimeout !== "function") return;
+      // What sits under the table arrives a moment later and makes the page
+      // long enough: keep trying briefly, unless the person scrolls first.
+      const until = Date.now() + 2000;
+      let stopped = false;
+      const stop = () => { stopped = true; };
+      for (const name of ["wheel", "touchstart", "keydown"]) globalThis.addEventListener?.(name, stop, { once: true, passive: true });
+      const again = () => {
+        if (stopped || element.isConnected === false || reach() || Date.now() > until) return;
+        globalThis.setTimeout(again, 50);
+      };
+      globalThis.setTimeout(again, 50);
+    },
+  };
+}
+
+export const INVOICE_LIST_ORIGIN = Object.freeze({ label: "Forwarded invoices", href: INVOICE_LIST_PATH });
+
+/** The plain list of every forwarded invoice, the ones to review first. */
+export async function mountInvoiceList(host, context, { onInvoicesChanged } = {}) {
+  const { request, workApiUrl, escapeHtml } = context;
+  const api = (path = "") => request(workApiUrl(`/api/bookkeeping/invoices${path}`));
+  host.innerHTML = `${financeSectionHead({
+      id: "invoice-review-heading",
+      title: "Forwarded invoices",
+      create: '<button type="button" class="dk-button dk-button--secondary dk-button--sm" data-invoice-refresh>Refresh</button>',
+      meta: '<p class="invoice-list__count" data-invoice-count></p>',
+    })}
+    <div data-invoice-list><p class="invoice-list__status" role="status">Loading invoices…</p></div>
+    <div class="invoice-list__foot" data-invoice-foot></div>`;
+  const list = host.querySelector("[data-invoice-list]");
   async function refresh() {
-    const [queue, readiness, users] = await Promise.allSettled([
-      api(), api("/readiness"), request(workApiUrl("/api/users")),
-    ]);
-    if (users.status === "fulfilled") {
-      people = Object.fromEntries((users.value?.users || []).map((user) => [user.id, user.name || user.email]));
-    }
+    const [queue, readiness] = await Promise.allSettled([api(), api("/readiness")]);
+    if (host.isConnected === false) return;
     if (queue.status === "fulfilled") {
-      items = queue.value.items || [];
-      paintList();
+      const items = queue.value.items || [];
+      list.innerHTML = invoiceListMarkup(items, escapeHtml);
+      const waiting = items.filter((item) => item.status === "pending").length;
+      host.querySelector("[data-invoice-count]").textContent = items.length ? `${waiting} to review` : "";
       onInvoicesChanged?.(items);
-      // The open invoice names its duplicates and the next one from the queue.
-      if (selected && !isDirty()) paintRecord(items.find((item) => item.id === selected.id) || selected);
     } else {
-      list.innerHTML = `<div class="invoice-queue__failed" role="alert"><p>The invoices could not be loaded: ${
+      list.innerHTML = `<div class="invoice-list__status" role="alert"><p>The invoices could not be loaded: ${
         escapeHtml(queue.reason.message)}</p></div>`;
     }
     host.querySelector("[data-invoice-foot]").innerHTML = invoiceReadinessMarkup(
@@ -146,71 +111,230 @@ export async function mountInvoiceReview(host, context, options = {}) {
       escapeHtml,
     );
   }
+  // A row is a link to the invoice's page; the page returns here.
+  list.addEventListener("click", (event) => {
+    if (event.target.closest("[data-review-invoice]") && plainClick(event)) rememberInvoiceOrigin(INVOICE_LIST_ORIGIN);
+  });
+  host.querySelector("[data-invoice-refresh]").addEventListener("click", () => void refresh());
+  await refresh();
+  return { refresh };
+}
 
-  // While values are edited the Next band follows them: what is still
+const pdfStateMarkup = (text, retry = false) => `<div class="invoice-document__state"><p role="${retry ? "alert" : "status"}">${text}</p>${
+  retry ? '<button type="button" class="dk-button dk-button--secondary dk-button--sm" data-invoice-pdf-retry>Retry</button>' : ""}</div>`;
+
+/** Renders the invoice page into `root` and keeps it current after each change. */
+export async function mountInvoicePage(root, context, id) {
+  const { request, workApiUrl, escapeHtml, setRouteTitle, navigateCanonicalWorkspace } = context;
+  const documentRef = root.ownerDocument || globalThis.document;
+  const historyRef = context.historyRef || globalThis.history;
+  const api = (path = "", init = {}) =>
+    request(workApiUrl(`/api/bookkeeping/invoices${path}`), { ...init, headers: { "content-type": "application/json" } });
+  const json = (method, body) => ({ method, body: JSON.stringify(body) });
+  root.innerHTML = `<p class="dk-callout invoice-page__notice" aria-live="polite" data-invoice-status hidden></p>
+    <div data-invoice-page></div>`;
+  const page = root.querySelector("[data-invoice-page]");
+  const status = root.querySelector("[data-invoice-status]");
+  const disclosures = createDisclosureMemory();
+  const alive = () => root.isConnected !== false;
+
+  // The way back: what the opener left, kept in this history entry.
+  if (openedFrom && historyRef?.replaceState) {
+    historyRef.replaceState({ ...historyRef.state, [ORIGIN_STATE]: openedFrom }, "");
+  }
+  openedFrom = null;
+  const cameFrom = historyRef?.state?.[ORIGIN_STATE] || null;
+  const origin = cameFrom || INVOICE_DEFAULT_ORIGIN;
+
+  let selected = null;
+  let items = [];
+  let people = {};
+  let pdf = { state: "idle", url: "" };
+
+  function say(text = "", tone = "") {
+    status.textContent = text;
+    status.hidden = !text;
+    status.className = `dk-callout${tone ? ` dk-callout--${tone}` : ""} invoice-page__notice`;
+    if (tone === "danger") status.setAttribute("role", "alert"); else status.removeAttribute("role");
+  }
+  async function safe(action) {
+    try {
+      await action();
+    } catch (error) {
+      if (alive()) say(`Needs attention: ${error.message}`, "danger");
+    }
+  }
+  const form = () => page.querySelector("[data-invoice-fields]");
+  const isDirty = () => form()?.dataset.dirty === "true";
+  function recordOptions(record) {
+    const others = orderInvoiceQueue(items).filter((item) => item.status === "pending" && item.id !== record.id);
+    return {
+      origin,
+      people,
+      siblings: Object.fromEntries(items.map((item) => [item.id, invoiceShortName(item)])),
+      isOpen: (key, fallback) => disclosures.isOpen(record.id, key, fallback),
+      nextId: others[0]?.id || "",
+      more: others.length,
+      documentHtml: '<div class="invoice-document" data-invoice-pdf></div>',
+    };
+  }
+
+  // The PDF beside the values: read only when its column is shown.
+  const pdfHost = () => page.querySelector("[data-invoice-pdf]");
+  const pdfShown = () => {
+    const host = pdfHost();
+    return Boolean(host) && host.getClientRects?.().length > 0;
+  };
+  function paintPdf() {
+    const host = pdfHost();
+    if (!host) return;
+    if (pdf.state === "ready") {
+      // The link is short-lived; the frame keeps the page it loaded.
+      host.innerHTML = `<iframe class="invoice-document__frame" title="Invoice PDF" src="${escapeHtml(pdf.url)}#toolbar=0&amp;navpanes=0&amp;view=FitH"></iframe>`;
+    } else if (pdf.state === "failed") {
+      host.innerHTML = pdfStateMarkup("The PDF could not be shown here. Open PDF still works.", true);
+    } else {
+      host.innerHTML = pdfStateMarkup("Loading the PDF…");
+    }
+  }
+  async function showPdf({ again = false } = {}) {
+    if (!selected || !pdfShown()) return;
+    if (pdf.state === "loading" || (pdf.state !== "idle" && !again)) return paintPdf();
+    const recordId = selected.id;
+    pdf = { state: "loading", url: "" };
+    paintPdf();
+    try {
+      const result = await api(`/${encodeURIComponent(recordId)}/document`);
+      pdf = { state: "ready", url: result.url };
+    } catch {
+      pdf = { state: "failed", url: "" };
+    }
+    if (alive() && selected?.id === recordId) paintPdf();
+    return undefined;
+  }
+  const Observer = globalThis.ResizeObserver;
+  const watcher = Observer ? new Observer(() => {
+    if (!alive()) return watcher.disconnect();
+    if (pdf.state === "idle") void showPdf();
+    return undefined;
+  }) : null;
+
+  function paintRecord(record, { focus = false } = {}) {
+    selected = record;
+    page.innerHTML = invoiceRecordMarkup(record, escapeHtml, recordOptions(record));
+    setRouteTitle?.(invoiceTitle(record));
+    if (focus) page.querySelector(".dk-record__title")?.focus?.({ preventScroll: true });
+    const article = page.querySelector(".dk-record");
+    if (watcher && article) {
+      watcher.disconnect();
+      watcher.observe(article);
+    }
+    if (pdf.state === "idle") void showPdf(); else paintPdf();
+  }
+
+  // Back to where the invoice was opened from. Opened inside the app, that
+  // place is the history entry below, so the month, its filters and the
+  // scroll position come back with it; a direct address has no such entry.
+  function leave(notice = "") {
+    leftNotice = notice;
+    if (cameFrom && historyRef?.back) return historyRef.back();
+    return navigateCanonicalWorkspace?.(...routeOf(origin.href));
+  }
+  function routeOf(href) {
+    const url = new URL(href, "http://local");
+    return [url.pathname, Object.fromEntries(url.searchParams)];
+  }
+  // Another invoice (a possible duplicate, the next one to review) takes
+  // this page's place, so the way back still leads to where this began.
+  function openOther(otherId) {
+    rememberInvoiceOrigin(cameFrom);
+    return navigateCanonicalWorkspace?.(invoicePath(otherId), {}, { history: "replace" });
+  }
+
+  // While values are edited the Next band follows them: how many are still
   // missing, and that verifying will save first.
   function followEdits() {
     const current = form();
     if (!current || !selected) return;
     current.dataset.dirty = "true";
-    const missing = invoiceMissingFields(invoiceFormValues(current));
-    detail.querySelector("[data-invoice-next]").outerHTML = invoiceNextMarkup(selected, { ...recordOptions(selected), missing, dirty: true });
+    const values = invoiceFormValues(current);
+    const missing = invoiceMissingFields(values);
+    page.querySelector("[data-invoice-next]").outerHTML = invoiceNextMarkup(selected, { ...recordOptions(selected), missing, dirty: true });
     current.querySelectorAll("[data-invoice-needed]").forEach((marker) => {
       marker.hidden = !missing.includes(marker.dataset.invoiceNeeded);
     });
-    detail.querySelector("[data-invoice-save]").disabled = false;
-    detail.querySelector("[data-invoice-unsaved]").hidden = false;
+    current.querySelectorAll("[data-invoice-not-found]").forEach((hint) => {
+      const name = hint.dataset.invoiceNotFound;
+      hint.hidden = missing.includes(name) || String(values[name] ?? "").trim() !== "";
+    });
+    page.querySelector("[data-invoice-save]").disabled = false;
+    page.querySelector("[data-invoice-unsaved]").hidden = false;
   }
+  function goToField(name) {
+    const control = form()?.elements?.[name];
+    if (!control) return;
+    const row = control.closest("details");
+    if (row) row.open = true;
+    control.scrollIntoView?.({ block: "center" });
+    control.focus({ preventScroll: true });
+  }
+  const finished = (record) => `${record.status === "rejected" ? "Rejected" : "Verified and published"}: ${
+    [invoiceTitle(record), invoiceMoney(record.fields?.amount, record.fields?.currency)].filter(Boolean).join(", ")}.`;
   async function act(run, done) {
     const record = selected;
     await safe(async () => {
       const result = await run(record);
-      if (selected?.id !== record.id) return keep(result);
+      if (!alive()) return;
+      items = items.map((item) => (item.id === result.id ? result : item));
+      // A finished invoice has nothing more to show: back to where it was opened from.
+      const closed = result.status === "rejected" || (result.status === "confirmed" && result.publicationStatus === "complete");
+      if (record.status === "pending" && closed) return void leave(finished(result));
       paintRecord(result);
-      keep(result);
       say(...(done?.(result) || [""]));
     });
   }
+  const notPublished = ["Verified, but publication did not finish. See the Next step.", "warning"];
   const save = (verified) => act(
     (record) => api(`/${encodeURIComponent(record.id)}`, json("PUT", {
       revision: record.revision, fields: invoiceFormValues(form()), ...(verified ? { verified: true } : {}),
     })),
-    (result) => (result.status === "confirmed" && result.publicationStatus !== "complete"
-      ? ["Verified, but publication did not finish. See the Next step.", "warning"]
-      : [""]),
+    (result) => (result.status === "confirmed" ? notPublished : [""]),
   );
   const post = (action, done) => act(
     (record) => api(`/${encodeURIComponent(record.id)}/${action}`, json("POST", { revision: record.revision })),
     done,
   );
 
-  detail.addEventListener("input", (event) => {
+  page.addEventListener("input", (event) => {
     if (event.target.closest("[data-invoice-fields]")) followEdits();
   });
-  detail.addEventListener("submit", (event) => {
+  page.addEventListener("submit", (event) => {
     if (!event.target.closest("[data-invoice-fields]")) return;
     event.preventDefault();
     void save(false);
   });
   // A disclosure a person opened stays open when the record is repainted.
-  detail.addEventListener("toggle", (event) => {
+  page.addEventListener("toggle", (event) => {
     const key = event.target?.dataset?.invoiceSection;
     if (key && selected) disclosures.set(selected.id, key, Boolean(event.target.open));
   }, true);
-  detail.addEventListener("click", async (event) => {
-    const target = event.target;
-    const button = target.closest("button, a");
-    if (!button || !selected) return;
+  page.addEventListener("click", async (event) => {
+    const button = event.target.closest("button, a");
+    if (!button) return undefined;
+    if (button.matches("[data-invoice-retry]")) return void load();
     if (button.matches("[data-invoice-back]")) {
-      if (!plainClick(event)) return;
+      if (!plainClick(event)) return undefined;
       event.preventDefault();
-      return select("");
+      return void leave();
     }
+    if (!selected) return undefined;
     if (button.dataset.invoiceOpen) {
-      if (!plainClick(event)) return;
+      if (!plainClick(event)) return undefined;
       event.preventDefault();
-      return select(button.dataset.invoiceOpen);
+      return void openOther(button.dataset.invoiceOpen);
     }
+    if (button.dataset.invoiceGo) return goToField(button.dataset.invoiceGo);
+    if (button.matches("[data-invoice-pdf-retry]")) return void showPdf({ again: true });
     if (button.matches("[data-invoice-document]")) {
       return safe(async () => {
         const result = await api(`/${encodeURIComponent(selected.id)}/document`);
@@ -232,8 +356,7 @@ export async function mountInvoiceReview(host, context, options = {}) {
     }
     if (button.matches("[data-invoice-verify]")) {
       button.disabled = true;
-      return isDirty() ? save(true) : post("verify", (result) => (result.publicationStatus === "complete"
-        ? [""] : ["Verified, but publication did not finish. See the Next step.", "warning"]));
+      return isDirty() ? save(true) : post("verify", () => notPublished);
     }
     if (button.matches("[data-invoice-reject]")) {
       const confirmed = await askToConfirm({
@@ -256,73 +379,28 @@ export async function mountInvoiceReview(host, context, options = {}) {
     return undefined;
   });
 
-  async function openRecord(id) {
-    const generation = ++openGeneration;
+  async function load() {
     say();
-    split.setAttribute("data-view", "detail");
-    const known = items.find((item) => item.id === id);
-    if (selected?.id !== id) {
-      detail.innerHTML = paneMarkup({
-        title: known ? invoiceTitle(known) : "Loading…",
-        bodyHtml: recordSkeletonMarkup("Loading invoice"),
-      }, escapeHtml);
+    selected = null;
+    pdf = { state: "idle", url: "" };
+    page.innerHTML = recordSkeletonMarkup("Loading invoice");
+    // One wave: the invoice, the others it may name (a possible duplicate,
+    // the next one to review) and the accounts its history names.
+    const [record, queue, users] = await Promise.allSettled([
+      api(`/${encodeURIComponent(id)}`), api(), request(workApiUrl("/api/users")),
+    ]);
+    if (!alive()) return;
+    if (record.status === "rejected") {
+      const missing = record.reason?.status === 404;
+      page.innerHTML = invoiceUnavailableMarkup({ missing, error: record.reason?.message || "request failed", origin }, escapeHtml);
+      setRouteTitle?.(missing ? "Invoice not found" : "Invoice unavailable");
+      return;
     }
-    try {
-      const record = await api(`/${encodeURIComponent(id)}`);
-      if (generation !== openGeneration) return true;
-      paintRecord(record);
-      globalThis.dakitSplit?.show(split, "detail");
-      return true;
-    } catch (error) {
-      if (generation !== openGeneration) return true;
-      selected = undefined;
-      markOpenInvoiceRow(list, selected);
-      const missing = error.status === 404;
-      detail.innerHTML = paneMarkup({
-        title: missing ? "Invoice not found" : "Invoice unavailable",
-        bodyHtml: `<div class="invoice-record__unavailable"><p role="${missing ? "status" : "alert"}">${escapeHtml(missing
-          ? "No forwarded invoice exists at this address. Pick one from the list."
-          : `The invoice could not be loaded: ${error.message}`)}</p>
-          <div><button type="button" class="dk-button dk-button--secondary" data-invoice-retry="${escapeHtml(id)}">Retry</button></div></div>`,
-      }, escapeHtml);
-      return false;
+    items = queue.status === "fulfilled" ? queue.value.items || [] : [];
+    if (users.status === "fulfilled") {
+      people = Object.fromEntries((users.value?.users || []).map((user) => [user.id, user.name || user.email]));
     }
+    paintRecord(record.value, { focus: true });
   }
-  detail.addEventListener("click", (event) => {
-    const retry = event.target.closest("[data-invoice-retry]");
-    if (retry) void openRecord(retry.dataset.invoiceRetry);
-    const back = !selected && event.target.closest("[data-invoice-back]");
-    if (back && plainClick(event)) {
-      event.preventDefault();
-      select("");
-    }
-  });
-  function closeInvoice() {
-    openGeneration += 1;
-    selected = undefined;
-    say();
-    paintEmpty();
-    markOpenInvoiceRow(list, selected);
-    globalThis.dakitSplit?.show(split, "list");
-    split.setAttribute("data-view", "list");
-  }
-  // A row, the way back and "Next invoice" change the address; the surface
-  // that owns it answers by calling openInvoice or closeInvoice.
-  function select(id) {
-    if (onSelectInvoice) return onSelectInvoice(id);
-    return id ? openRecord(id) : closeInvoice();
-  }
-  list.addEventListener("click", (event) => {
-    const row = event.target.closest("[data-review-invoice]");
-    if (!row || !plainClick(event)) return;
-    event.preventDefault();
-    select(row.dataset.reviewInvoice);
-  });
-  host
-    .querySelector("[data-invoice-refresh]")
-    .addEventListener("click", () => safe(refresh));
-  paintEmpty();
-  // The queue loads beside whatever invoice the address opens.
-  const loaded = refresh();
-  return { openInvoice: (id) => (id ? openRecord(id) : undefined), closeInvoice, refresh, loaded };
+  await load();
 }

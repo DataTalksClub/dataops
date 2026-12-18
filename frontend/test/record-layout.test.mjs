@@ -1318,7 +1318,7 @@ test("a tuition agreement is a page record: the step's button is the one filled 
   assert.doesNotMatch(markup, /t-1"?<|HISTORY/);
 });
 
-test("a forwarded invoice is a pane record: Verify in the Next band, Open PDF beside it, Reject in the menu", () => {
+test("a forwarded invoice is a page record: Verify in the Next band, Open PDF beside it, Reject in the menu", () => {
   const markup = invoiceRecordMarkup({
     id: "a".repeat(64), revision: 1, status: "pending", missingEvidence: [], duplicateInvoiceIds: [], publicationStatus: "not-confirmed",
     fields: {
@@ -1337,8 +1337,9 @@ test("a forwarded invoice is a pane record: Verify in the Next band, Open PDF be
     sections: ["Invoice", "Payment"],
     closed: ["Tax and EUR estimate", "Classification and archive", "Publication", "What was read from the PDF", "History"],
   });
-  // In a pane the pane head carries the way back and the title.
-  assert.ok(!markup.includes("dk-record__back") && !markup.includes("dk-record__title"));
+  // A page: the way back names where it goes, and the provider is the title.
+  assert.match(markup, /<a class="dk-record__back" href="\/bookkeeping" data-invoice-back>[\s\S]*?<span>Bookkeeping<\/span>/);
+  assert.match(markup, /<h1 class="dk-record__title"[^>]*>Example Hosting<\/h1>/);
   assert.equal(markup.split("1,190.00 EUR").length - 1, 1);
   assert.doesNotMatch(markup, /intake-1|artifact-1|op-1|f{64}/);
 });

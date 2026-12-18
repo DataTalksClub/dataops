@@ -5,6 +5,7 @@
 // surface (bookkeeping.js) owns fetching, events and saving.
 import { sponsorRecordPath } from "../../core/sponsor-routes.js";
 import { html } from "./shared.js";
+import { invoicePath } from "./invoice-record.js";
 import { cashDate, entryDirection, formatAmount, ledgerDate, monthLabel, monthOf } from "./bookkeeping-format.js";
 import { bookkeepingVendorPresentation } from "./bookkeeping-vendors.js";
 import { accountLabel } from "./bookkeeping-statement.js";
@@ -12,7 +13,7 @@ import { countsInLedgerTotals, monthTotalsRowMarkup } from "./bookkeeping-totals
 import { reviewChipMarkup, reviewRowClass, reviewRowId } from "./bookkeeping-review.js";
 
 // Query parameters the bookkeeping route keeps in the URL.
-export const LEDGER_PARAMS = ["month", "tx", "view", "invoice"];
+export const LEDGER_PARAMS = ["month", "tx", "view"];
 export const SECONDARY_VIEWS = ["files", "package", "invoices", "tuition"];
 
 // The classification columns: "Type" is stored as `subtype`, "Category" as
@@ -205,19 +206,16 @@ export function readBookkeepingRoute(search) {
     lens: /^\d{4}(-\d{2})?$/.test(month) || month === "all" ? month : "",
     tx: get("tx"),
     view: SECONDARY_VIEWS.includes(view) ? view : "",
-    invoice: get("invoice"),
   };
 }
 
-// Plain state -> query string. The default month stays out of the URL; the
-// invoice id only travels while the invoice review is open.
-export function writeBookkeepingRoute({ lens, defaultLens, tx, view, invoice }) {
+// Plain state -> query string. The default month stays out of the URL.
+export function writeBookkeepingRoute({ lens, defaultLens, tx, view }) {
   const params = new URLSearchParams();
   const values = {
     month: lens === defaultLens ? "" : lens,
     tx: tx || "",
     view: view || "",
-    invoice: view === "invoices" ? invoice || "" : "",
   };
   for (const name of LEDGER_PARAMS) if (values[name]) params.set(name, values[name]);
   const query = params.toString();
@@ -237,8 +235,6 @@ export function markSelectedLedgerRow(ledger, selectedId) {
 // secondary view) pushes a history entry so browser Back returns to the
 // same transaction list; re-renders replace in place. The surface owns its mutable state; the
 // router reaches it through accessors so the surface module stays small.
-// openDraft("") leaves the forwarded-invoice list on its own, closing a
-// draft left open by an earlier visit.
 // The address the shell routes to this surface; a history entry anywhere
 // else (another workspace) is the shell's to restore.
 const BOOKKEEPING_PATH = "/bookkeeping";
@@ -252,7 +248,7 @@ let liveRouter = null;
 
 export function createBookkeepingRouter({
   locationRef, historyRef, getRoute, setRoute, render, findEntry,
-  openEntry, closeEntry, openDraft, isLive,
+  openEntry, closeEntry, isLive,
 }) {
   // A surface reads and writes history only while it is the one on screen
   // at the bookkeeping address. The shell renders a new surface for each
@@ -290,7 +286,6 @@ export function createBookkeepingRouter({
     if (entry) openEntry(entry);
     else closeEntry();
     sync();
-    if (route.view === "invoices") void openDraft(route.invoice);
   }
   const lifetime = new AbortController();
   if (typeof globalThis.addEventListener === "function")
@@ -625,7 +620,7 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
   const dealLink = sponsorDealLink(entry, counterparty, e);
   const reviewStatus = reviewChipMarkup(review, { ...entry, counterparty }, e);
   const whoAnchor = isDraft
-    ? html`<a class="bk-who" href="?view=invoices" data-open-invoice-review="${e(entry.invoiceDraftId)}"
+    ? html`<a class="bk-who" href="${e(invoicePath(entry.invoiceDraftId))}" data-open-invoice-review="${e(entry.invoiceDraftId)}"
         aria-label="Review pending invoice draft from ${e(counterparty)}"><span class="bk-who__name">${e(counterparty)}</span
         >${showDescription ? html`<span class="bk-who__what" title="${e(description)}">${e(description)}</span>` : ""}</a>`
     : html`<a class="bk-who" href="?tx=${encodeURIComponent(entry.id)}" data-open-tx="${e(entry.id)}"

@@ -55,6 +55,7 @@ describe("canonical workspace routing", () => {
       "/recurring",
       "/finance",
       "/bookkeeping",
+      "/bookkeeping/invoices/:invoiceId",
       "/bookkeeping/tuition/:agreementId",
       "/inventory",
       "/invertory",
@@ -106,14 +107,17 @@ describe("canonical workspace routing", () => {
     assert.equal(canonicalWorkspaceUrl("/bookkeeping", { month: "2026-09" }), "/bookkeeping?month=2026-09");
   });
 
-  test("the forwarded-invoice draft open for review is part of the bookkeeping address", () => {
-    // Undeclared, the shell drops it when it canonicalises the address on
-    // Back/Forward, and the entry reopens the list without the draft.
-    const url = "/bookkeeping?view=invoices&invoice=draft-9";
+  test("one forwarded invoice has a page address of its own inside Bookkeeping", () => {
+    const url = `/bookkeeping/invoices/${"a".repeat(64)}`;
     const route = parseWorkspaceLocation(url, browserLocation(url));
-    assert.equal(route.params.get("invoice"), "draft-9");
+    assert.equal(route.view, "bookkeeping");
     assert.equal(route.canonicalUrl, url);
     assert.equal(route.normalized, false);
+    // The list keeps its address; an invoice no longer rides on it as a parameter.
+    const list = "/bookkeeping?view=invoices";
+    assert.equal(parseWorkspaceLocation(list, browserLocation(list)).canonicalUrl, list);
+    const stale = `${list}&invoice=draft-9`;
+    assert.equal(parseWorkspaceLocation(stale, browserLocation(stale)).canonicalUrl, list);
   });
 
   test("the inventory page answers on its own /inventory address", () => {

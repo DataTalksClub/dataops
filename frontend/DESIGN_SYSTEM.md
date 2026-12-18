@@ -557,21 +557,35 @@ the agreement and the signed agreement follow as named links; records kept
 from earlier billing are one closed row. The page reads only its agreement
 and its Tasks.
 
-Forwarded invoices (`/bookkeeping?view=invoices&invoice=<id>`) are a review
-queue, so a split pane: the list holds every invoice, the ones to review
-first, and the pane head holds the way back ("Invoices", phones) and the
-provider. The record starts at its context (kind and what it is for) and one
-state badge (a second for Original needed, Possible duplicate or Not
-published) with the amount, the date sent and the invoice number. The Next
-band says what is left ("Fill in what is missing before verifying", with the
-missing values named) and carries the one filled button, `Verify and publish`,
-which saves edited values first; a failed publication offers `Retry
-publication`, and a finished invoice offers `Next invoice`. `Open PDF` is the
-one secondary button; `Re-read values from the PDF` and `Reject invoice…` are
-More menu items. The Invoice and Payment values come first; Tax, Classification
-and archive, Publication, What was read from the PDF and History are closed
-rows, and a closed row that holds a missing value opens. A verified invoice
-shows facts, not disabled inputs.
+A forwarded invoice (`/bookkeeping/invoices/<id>`) is a page record checked
+beside its document (dakit record detail, rules 32 to 39). It opens alone: no
+list of the other invoices and no queue heading around it. The way back names
+where it was opened from ("Bookkeeping" with the month and filters of the
+ledger, or "Forwarded invoices") and returns there, scrolled as it was; a
+verified or rejected invoice returns there by itself and the ledger says what
+happened. The head holds the kind, the provider, one state badge (a second
+for Original needed, Possible duplicate or Not published) and the amount;
+while the invoice is edited the form holds its date and number, afterwards
+the head does. On a wide screen the PDF takes a sticky column beside the
+whole record; below 1040px `Open PDF`, the one secondary button, opens it.
+The values are a `.dk-form-grid`: Invoice and Payment first; Tax,
+Classification and archive, Publication, What was read from the PDF and
+History are closed rows, and a row holding a missing or doubtful value opens.
+A missing value says `needed` in its label; a value the reader doubted
+carries one line under it in words ("Two readings of the PDF disagree on this
+value."); no reader code (`missing:vatRate`) reaches the screen, and no box
+above the form repeats the fields. The Next band counts what is missing ("3
+values still needed") with a secondary button that focuses the first one;
+when nothing is missing it carries the one filled button, `Verify and
+publish`, which saves edited values first. A failed publication offers `Retry
+publication`; a finished invoice opened later offers `Next invoice` as a
+link. `Re-read values from the PDF` and `Reject invoice…` are More menu
+items, and Reject asks first. A verified invoice shows facts, not disabled
+inputs.
+
+All forwarded invoices (`/bookkeeping?view=invoices`, from Bookkeeping's More
+menu) are a plain list, the ones to review first; a row opens the invoice's
+page. Whether verified invoices can publish is a closed row under the list.
 
 ## Accessibility
 

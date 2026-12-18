@@ -674,53 +674,63 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
   .tuition-form { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* ---- forwarded invoices: a review queue (list–detail split) --------------
-   The queue owns the canvas while it is open: the Bookkeeping heading and its
-   month navigator (which do not filter invoices) step aside, the section
-   drops its card frame, and height reaches the split so the panes scroll. */
+/* ---- forwarded invoices: the list and the record page --------------------
+   The list is a secondary view of Bookkeeping; one invoice is a page of its
+   own, checked beside its PDF (dakit .dk-record--document). */
+/* The month navigator does not filter invoices: it steps aside for the list. */
 .bookkeeping-surface[data-bk-view="invoices"] > .bk-header { display: none; }
-.bookkeeping-surface[data-bk-view="invoices"],
-.invoice-review-section:not([hidden]),
-.invoice-review-section > [data-invoice-review] { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
-.invoice-review-section.bookkeeping-section { overflow: visible; gap: var(--dk-space-3); border: 0; border-radius: 0; background: transparent; }
-.invoice-review-section > .bk-back { align-self: flex-start; }
-/* Kit parts inside the queue keep the kit's look: the surface's older
-   plain-button and summary-chevron rules step back for them. */
-.bookkeeping-surface .invoice-split .dk-menu__item,
-.bookkeeping-surface .invoice-split .dk-menu__item:hover { all: revert-layer; }
-.bookkeeping-surface .invoice-split .dk-disclosure > summary::before { content: none; }
-.invoice-review-section > [data-invoice-review] { gap: var(--dk-gap-block); }
-.invoice-queue__header .dk-page-header__title { margin: 0; }
-.invoice-queue__notice { margin: 0; }
-.invoice-queue__notice[hidden] { display: none; }
-.invoice-queue__loading,
-.invoice-queue__failed { margin: 0; padding: var(--dk-space-4); color: var(--dk-text-muted); }
-.invoice-queue__what { overflow: hidden; color: var(--dk-text-muted); font-size: var(--dk-text-sm); text-overflow: ellipsis; white-space: nowrap; }
-.invoice-readiness { width: 100%; color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
+.invoice-review-section > .bk-back { margin: var(--dk-space-3) var(--dk-space-4) 0; }
+.invoice-list__count { margin: 0; color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
+.invoice-list__count:empty { display: none; }
+.invoice-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.invoice-list__status,
+.invoice-list__foot { margin: 0; padding: 0 var(--dk-space-4); color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
+.invoice-list__status p { margin: 0; }
+.invoice-list__foot { padding-top: var(--dk-space-3); padding-bottom: var(--dk-space-3); border-top: 1px solid var(--dk-border-default); }
+.invoice-list__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dk-space-2) var(--dk-space-4);
+  min-height: var(--dk-size-touch);
+  padding: var(--dk-space-3) var(--dk-space-4);
+  border-top: 1px solid var(--dk-border-default);
+  color: inherit;
+  text-decoration: none;
+}
+.invoice-list__row:hover { background: var(--dk-bg-hover); }
+.invoice-list__row:focus-visible { outline: 3px solid var(--dk-focus-ring); outline-offset: -3px; }
+.invoice-list__main { flex: 1 1 240px; display: grid; gap: var(--dk-space-1); min-width: 0; overflow-wrap: anywhere; }
+.invoice-list__name { color: var(--dk-text-heading); }
+.invoice-list__what,
+.invoice-list__meta { color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
+.invoice-list__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-1) var(--dk-space-3); }
 .invoice-readiness > summary { cursor: pointer; }
 .invoice-readiness ul { display: grid; gap: var(--dk-space-2); margin: var(--dk-space-2) 0 0; padding: 0; list-style: none; }
 .invoice-readiness__why { display: block; overflow-wrap: anywhere; }
 
+.invoice-surface { display: grid; gap: var(--dk-gap-block); min-width: 0; }
+/* A record beside its document uses the room a wide screen has: the page
+   canvas grows to the record's own limit, so the PDF is wide enough to read. */
+body[data-view="library"] .library-view #document-list:has(> .invoice-surface) { max-width: calc(var(--dk-size-measure) * 2); }
+/* The page scrolls inside its own padding: the PDF column starts level with
+   the record and leaves that padding free below. */
+.invoice-record { --dk-record-document-inset: 0px; --dk-record-document-offset: calc(var(--dk-space-6) * 2); }
+.invoice-surface [hidden] { display: none; }
+.invoice-page__notice { margin: 0; }
 .invoice-record__form { display: grid; gap: var(--dk-gap-section); min-width: 0; }
-.invoice-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--dk-space-4); }
-.invoice-field { display: grid; align-content: start; min-width: 0; }
-.invoice-field > :is(.dk-input, .dk-select) { width: 100%; }
-.invoice-field--wide { grid-column: 1 / -1; }
-.invoice-field__needed { color: var(--dk-warning-text); }
 .invoice-record__quiet { margin: 0; color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 .invoice-record__save { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-2) var(--dk-space-3); }
-.invoice-record__check ul,
+.invoice-record__notes :is(p, ul) { margin: 0; }
+.invoice-record__notes ul,
 .invoice-record__list { display: grid; gap: var(--dk-space-2); margin: 0; padding: 0; list-style: none; }
 .invoice-record__error { margin: var(--dk-space-1) 0 0; color: var(--dk-danger-text); }
 .invoice-record__event { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--dk-space-1) var(--dk-space-4); }
 .invoice-record__event-meta { color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
-.invoice-record__unavailable { display: grid; gap: var(--dk-space-3); }
-.invoice-record__unavailable p { margin: 0; }
 .invoice-record .dk-disclosure__body { display: grid; gap: var(--dk-space-3); }
-@container dk-record (max-width: 420px) {
-  .invoice-fields { grid-template-columns: minmax(0, 1fr); }
-}
-@media (max-width: 820px) {
-  /* The pane's own way back ("Invoices") is the one way back while an invoice is open. */
-  .invoice-review-section:has(.dk-split[data-view="detail"]) > .bk-back { display: none; }
-}
+/* The PDF fills its column; while it loads or fails the column says so. */
+.invoice-document { display: grid; min-width: 0; min-height: 0; }
+.invoice-document__frame { width: 100%; height: 100%; border: 0; }
+.invoice-document__state { display: grid; place-content: center; justify-items: center; gap: var(--dk-space-3); padding: var(--dk-space-4); color: var(--dk-text-muted); text-align: center; }
+.invoice-document__state p { margin: 0; }

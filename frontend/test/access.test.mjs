@@ -131,6 +131,7 @@ describe("which addresses are closed", () => {
     assert.deepEqual(closed, [
       "/finance",
       "/bookkeeping",
+      "/bookkeeping/invoices/:invoiceId",
       "/bookkeeping/tuition/:agreementId",
       "/inventory",
       "/invertory",
