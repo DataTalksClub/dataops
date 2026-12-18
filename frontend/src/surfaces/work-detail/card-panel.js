@@ -426,10 +426,12 @@ export function createCardPanel(context) {
         if (meta) meta.textContent = label;
       },
     }, card);
+    const materialsSetup = renderWebinarMaterialsAction(sectionContext, card, templates);
     parts.materials = {
       docs: visibleCardDocs(card).map((doc) => ({ ...doc, title: cardDocLabel(doc) })),
+      setup: Boolean(materialsSetup),
       nodes: [
-        renderWebinarMaterialsAction(sectionContext, card, templates),
+        materialsSetup,
         ...renderCardDocumentSections({ card, request, workApiUrl }),
         renderCardRunFlow({ card, request, workApiUrl }),
       ],

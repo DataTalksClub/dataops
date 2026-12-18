@@ -130,6 +130,15 @@ test("the Card record leads with its state, next step and Tasks; details are nam
   assert.equal(Boolean(wide.querySelector('[data-card-section="about"]').open), true);
   assert.equal(Boolean(wide.querySelector('[data-card-section="links"]').open), false);
 
+  // A materials form still to be created starts open and says so, at any width.
+  globalThis.matchMedia = () => ({ matches: false });
+  const setup = composeCardRecord(createDisclosureMemory(), card, {
+    ...parts, head: null, next: null, materials: { nodes: [block("create-form")], docs: [], setup: true },
+  });
+  const materials = setup.querySelector('[data-card-section="materials"]');
+  assert.equal(Boolean(materials.open), true);
+  assert.equal(materials.querySelector(".dk-disclosure__meta").textContent, "Form not created yet");
+
   // A Card without Tasks keeps one column: no empty second column.
   const plain = composeCardRecord(memory, card, { ...parts, head: null, next: null, tasks: null });
   assert.doesNotMatch(plain.className, /dk-record--aside/);

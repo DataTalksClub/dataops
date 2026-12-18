@@ -38,14 +38,14 @@ export function tasksSummary(progress) {
  * renderers' output; an empty list means the Card has nothing of that kind
  * and the row is left out.
  */
-function group(memory, cardId, { key, title, meta = "", nodes, openWhenWide = false }) {
+function group(memory, cardId, { key, title, meta = "", nodes, openWhenWide = false, openFirst = false }) {
   const body = nodes.filter(Boolean);
   if (!body.length) return null;
   const node = recordLayout.disclosure({
     title,
     meta,
     body,
-    open: memory.isOpen(cardId, key, openWhenWide && hasRoomForAside()),
+    open: memory.isOpen(cardId, key, openFirst || (openWhenWide && hasRoomForAside())),
     attrs: { "data-card-section": key },
     onToggle: (open) => memory.set(cardId, key, open),
   });
@@ -70,7 +70,7 @@ function rows(nodes, className) {
  *   notices             alerts that need a decision now (a template update)
  *   about               the description
  *   invitation          { node, label } for a guest invitation
- *   materials           { nodes, docs } documents and run flow
+ *   materials           { nodes, docs, setup } documents and run flow; setup: a form awaits creation
  *   links               { nodes, card }
  *   event               { nodes, label } public listing, livestream, time, invites, Q&A
  *   issue               the newsletter issue section (hides itself when none)
@@ -85,7 +85,13 @@ export function composeCardRecord(memory, card, parts) {
       key: "invitation", title: "Guest invitation", meta: parts.invitation?.label, nodes: [parts.invitation?.node],
     }),
     group(memory, card.id, {
-      key: "materials", title: "Materials", meta: materialsSummary(parts.materials?.docs || []), nodes: parts.materials?.nodes || [],
+      key: "materials",
+      title: "Materials",
+      // A form still to be created is a step waiting on the operator: the
+      // row says so and starts open.
+      meta: parts.materials?.setup ? "Form not created yet" : materialsSummary(parts.materials?.docs || []),
+      nodes: parts.materials?.nodes || [],
+      openFirst: Boolean(parts.materials?.setup),
     }),
     group(memory, card.id, { key: "event", title: "Event", meta: parts.event?.label, nodes: parts.event?.nodes || [] }),
     group(memory, card.id, {

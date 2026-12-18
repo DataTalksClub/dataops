@@ -1,3 +1,4 @@
+const { openCardSection } = require('./helpers/card-sections');
 const { test, expect } = require('@playwright/test');
 const { createDocsCacheRoot } = require('./helpers/docs-content-root');
 const { startOwnedTestServer, stopOwnedTestServer } = require('./helpers/isolated-capability-server');
@@ -71,6 +72,9 @@ test('webinar workflow creates a form; speaker saves, validates and submits link
 
   await page.setExtraHTTPHeaders({});
   await page.goto(`${server.baseURL}/cards?cardId=${card.id}`);
+  // With the form created, Materials is a closed row that names its state.
+  const row = await openCardSection(page, 'materials');
+  await expect(row.locator('.dk-disclosure__meta')).toContainText('ready');
   const materials = page.locator('[data-card-sponsor-docs]');
   await expect(materials).toContainText('Submitted / Ready');
   await expect(materials.getByRole('link', { name: doc.title })).toHaveAttribute('href', new URL(doc.docUrl).pathname);
