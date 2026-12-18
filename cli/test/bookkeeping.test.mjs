@@ -196,12 +196,124 @@ test("set is a dry run by default and applies stored values through audited ledg
   calls = fakePortal({
     "GET /api/bookkeeping/transactions/ledger-123": existing,
     "PUT /api/bookkeeping/transactions/ledger-123": ({ body }) => ({ status: 200, body: { ...existing, ...body, audit: [{ action: "updated" }] } }),
+    "PUT /api/bookkeeping/transactions/ledger-123/classification": ({ body }) => ({ status: 200, body: { ...existing, ...body, audit: [{ action: "updated" }] } }),
   });
   io = captureIo();
   assert.equal(await run(["bookkeeping", "set", "ledger-123", "--category", "Refund", "--amount-eur", "578.80", "--rate-source", "ECB 30 Oct 2026", "--apply", "--json"], io), 0);
-  assert.deepEqual(calls.map((call) => call.method), ["GET", "PUT"]);
-  assert.equal(calls[1].body.amountEur, "578.80");
+  assert.deepEqual(calls.map((call) => `${call.method} ${call.route}`), [
+    "GET /api/bookkeeping/transactions/ledger-123",
+    "PUT /api/bookkeeping/transactions/ledger-123",
+    "PUT /api/bookkeeping/transactions/ledger-123/classification",
+  ]);
+  assert.deepEqual(calls[1].body, { amountEur: "578.80", rateSource: "ECB 30 Oct 2026" });
+  assert.deepEqual(calls[2].body, { category: "Refund" });
   assert.equal(io.json().transaction.audit[0].action, "updated");
+});
+
+test("set classifies a payment a sponsor deal holds through the classification route only", async () => {
+  const held = { id: "receipt-held", sourceType: "sponsor-receipt", sponsorDealId: "invented-deal", category: null, subtype: null };
+  const calls = fakePortal({
+    "GET /api/bookkeeping/transactions/receipt-held": held,
+    "PUT /api/bookkeeping/transactions/receipt-held/classification": ({ body }) => ({ status: 200, body: { ...held, ...body } }),
+  });
+  const io = captureIo();
+  assert.equal(await run(["bookkeeping", "set", "receipt-held", "--category", "Newsletter", "--subtype", "Sponsorship", "--apply", "--json"], io), 0);
+  assert.deepEqual(calls.map((call) => `${call.method} ${call.route}`), [
+    "GET /api/bookkeeping/transactions/receipt-held",
+    "PUT /api/bookkeeping/transactions/receipt-held/classification",
+  ]);
+  assert.deepEqual(calls[1].body, { category: "Newsletter", subtype: "Sponsorship" });
+  assert.equal(io.json().transaction.category, "Newsletter");
+});
+
+const reviewState = (overrides = {}) => ({
+  period: "2043-02", pending: 2, unclassified: 1, ready: false,
+  rows: [
+    { id: "tx-ready", kind: "transaction", date: "2043-02-03", counterparty: "Invented Tool", amount: "12.00", currency: "EUR", review: "pending", classified: true },
+    { id: "invoice-draft:abc", kind: "invoice-draft", date: "2043-02-10", counterparty: "Invented Host", amount: "8.57", currency: "EUR", review: "pending", classified: true, needs: "Verify and publish the invoice; it still lacks paid date" },
+    { id: "tx-blank", kind: "transaction", date: "2043-02-12", counterparty: "Invented Shop", amount: "40.00", currency: "EUR", review: "reviewed", classified: false },
+    { id: "tx-done", kind: "transaction", date: "2043-02-14", counterparty: "Invented Done", amount: "5.00", currency: "EUR", review: "reviewed", classified: true },
+    { id: "tx-tax", kind: "transaction", date: "2043-02-15", counterparty: "Invented Tax Office", amount: "90.00", currency: "EUR", review: "exempt", classified: true },
+  ],
+  ...overrides,
+});
+
+test("review lists what keeps a month's accountant outputs back", async () => {
+  fakePortal({ "GET /api/bookkeeping/review": ({ query }) => { assert.equal(query.period, "2043-02"); return reviewState(); } });
+  const io = captureIo();
+  assert.equal(await run(["bookkeeping", "review", "2043-02"], io), 0);
+  const text = io.text();
+  assert.match(text, /^2043-02: 2 rows pending review, 1 row without a category\. The accountant outputs are refused until both are zero\./);
+  assert.match(text, /Invented Tool {2}\[pending review\] {2}tx-ready/);
+  assert.match(text, /Invented Host {2}\[pending review\] {2}invoice-draft:abc\n {6}Verify and publish the invoice; it still lacks paid date/);
+  assert.match(text, /Invented Shop {2}\[no category\] {2}tx-blank/);
+  assert.doesNotMatch(text, /Invented Done|Invented Tax Office/);
+
+  fakePortal({ "GET /api/bookkeeping/review": reviewState({ pending: 0, unclassified: 0, ready: true, rows: [] }) });
+  const ready = captureIo();
+  assert.equal(await run(["bookkeeping", "review", "2043-02"], ready), 0);
+  assert.match(ready.text(), /every row is reviewed and classified; the accountant outputs are available/);
+  assert.equal(await run(["bookkeeping", "review", "2043"], captureIo()), 2);
+});
+
+test("mark-reviewed previews, then marks the named rows or every ready row on --apply; unmark-reviewed sets them back", async () => {
+  const saved = (changed) => ({ period: "2043-02", changed, state: reviewState({ pending: 1 }) });
+  let calls = fakePortal({
+    "GET /api/bookkeeping/review": reviewState(),
+    "POST /api/bookkeeping/review/mark": ({ body }) => saved(body.ids.length),
+    "POST /api/bookkeeping/review/undo": ({ body }) => saved(body.ids.length),
+  });
+  let io = captureIo();
+  assert.equal(await run(["bookkeeping", "mark-reviewed", "2043-02", "tx-ready"], io), 0);
+  assert.deepEqual(calls.map((call) => call.method), [], "a dry run of named rows asks the portal nothing");
+  assert.match(io.text(), /dry-run: would have 1 row of 2043-02 marked reviewed\. Add --apply to write\./);
+
+  io = captureIo();
+  assert.equal(await run(["bookkeeping", "mark-reviewed", "2043-02", "--all", "--apply"], io), 0);
+  assert.deepEqual(calls.at(-1).body, { period: "2043-02", ids: ["tx-ready"] }, "--all takes the posted rows that are pending, never a draft");
+  assert.match(io.text(), /2043-02: 1 row marked reviewed\. Still pending review: 1; without a category: 1\./);
+
+  io = captureIo();
+  assert.equal(await run(["bookkeeping", "unmark-reviewed", "2043-02", "tx-done", "tx-blank", "--apply", "--json"], io), 0);
+  assert.equal(calls.at(-1).route, "/api/bookkeeping/review/undo");
+  assert.deepEqual(calls.at(-1).body, { period: "2043-02", ids: ["tx-done", "tx-blank"] });
+  assert.equal(io.json().changed, 2);
+
+  for (const args of [["mark-reviewed", "2043-02"], ["mark-reviewed", "2043-02", "tx-ready", "--all"], ["unmark-reviewed", "2043-02", "--all"], ["mark-reviewed", "tx-ready"]]) {
+    assert.equal(await run(["bookkeeping", ...args], captureIo()), 2, args.join(" "));
+  }
+});
+
+test("a refused month output prints the plain refusal and where to see the rows", async () => {
+  const refusal = {
+    error: "February 2043 cannot be exported yet: 2 rows pending review, 1 row without a category.",
+    code: "month_not_ready", reportPeriod: "2043-02",
+    reasons: [{ code: "pending_review", count: 2, rowIds: ["tx-ready", "invoice-draft:abc"] }, { code: "unclassified", count: 1, rowIds: ["tx-blank"] }],
+    rows: reviewState().rows.slice(0, 3).map((row) => ({ ...row, internal: "synthetic-secret-not-for-cli" })),
+    token: "synthetic-secret-not-for-cli",
+  };
+  fakePortal({
+    "GET /api/bookkeeping/reports/accountant": { status: 409, body: refusal },
+    "GET /api/reconcile/months/2043-02/package": { status: 409, body: refusal },
+    "POST /api/bookkeeping/review/mark": { status: 409, body: { error: "Verify and publish the invoice; it still lacks paid date", code: "review_refused", refused: [] } },
+  });
+  for (const args of [["api", "GET", "/api/bookkeeping/reports/accountant?period=2043-02&format=csv"], ["reconcile", "package", "2043-02", "--draft"]]) {
+    const io = captureIo();
+    assert.equal(await run(args, io), 5, args.join(" "));
+    assert.deepEqual(io.errors, [`error: ${refusal.error}`, "Show the rows: dataops bookkeeping review 2043-02"]);
+    assert.equal(io.text(), "");
+  }
+  const io = captureIo();
+  assert.equal(await run(["api", "GET", "/api/bookkeeping/reports/accountant?period=2043-02&format=csv", "--json"], io), 5);
+  const error = JSON.parse(io.errors.join("")).error;
+  assert.equal(error.code, "month_not_ready");
+  assert.deepEqual(error.details.reasons, [{ code: "pending_review", count: 2 }, { code: "unclassified", count: 1 }]);
+  assert.deepEqual(error.details.rows.map((row) => [row.id, row.review, row.classified]), [["tx-ready", "pending", true], ["invoice-draft:abc", "pending", true], ["tx-blank", "reviewed", false]]);
+  assert.doesNotMatch(io.errors.join(""), /synthetic-secret-not-for-cli/);
+
+  const refused = captureIo();
+  assert.equal(await run(["bookkeeping", "mark-reviewed", "2043-02", "invoice-draft:abc", "--apply"], refused), 5);
+  assert.deepEqual(refused.errors, ["error: Verify and publish the invoice; it still lacks paid date"]);
 });
 
 test("sponsor receipt conversion uses the owner-aware canonical receipt route", async () => {

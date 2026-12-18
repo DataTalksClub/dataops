@@ -82,6 +82,25 @@ function financeGateDetails(error) {
   return { reportPeriod: body.reportPeriod, blockers };
 }
 
+// A month's accountant outputs are refused while a row is pending review or
+// has no category: the reasons with their counts and the rows to act on.
+const MONTH_REVIEW_ROW_FIELDS = ["id", "kind", "date", "counterparty", "amount", "currency", "review", "needs"];
+function monthNotReadyDetails(error) {
+  const body = error.body;
+  if (error.status !== 409 || error.code !== "month_not_ready" || !body || typeof body !== "object"
+    || typeof body.reportPeriod !== "string" || !Array.isArray(body.reasons) || !Array.isArray(body.rows)) return undefined;
+  return {
+    reportPeriod: body.reportPeriod,
+    reasons: body.reasons.filter((reason) => reason && typeof reason.code === "string" && Number.isInteger(reason.count))
+      .map((reason) => ({ code: reason.code, count: reason.count })),
+    rows: body.rows.filter((row) => row && typeof row === "object" && typeof row.id === "string")
+      .map((row) => ({
+        ...Object.fromEntries(MONTH_REVIEW_ROW_FIELDS.filter((field) => typeof row[field] === "string").map((field) => [field, row[field]])),
+        classified: row.classified !== false,
+      })),
+  };
+}
+
 // Only the refused domain and the company behind it: never the rest of an API
 // error body wholesale.
 function domainClaimDetails(error) {
@@ -106,7 +125,7 @@ export function errorPayload(error) {
   if (error instanceof ApiError) {
     payload.status = error.status;
     if (error.code) payload.code = error.code;
-    const details = financeGateDetails(error) || domainClaimDetails(error);
+    const details = monthNotReadyDetails(error) || financeGateDetails(error) || domainClaimDetails(error);
     if (details) payload.details = details;
   }
   if (error instanceof ConflictError && error.details) payload.details = error.details;
@@ -127,6 +146,10 @@ export function hintFor(error) {
     if (claimedBy?.stale) return `Domain ${domain} is claimed by organization ${claimedBy.id}, which no longer exists. Repair that claim instead of adding a second company.`;
     if (claimedBy) return `Domain ${domain} belongs to ${claimedBy.displayName || claimedBy.id}. Open it: dataops crm company show ${claimedBy.id}`;
     return `Domain ${domain} is already claimed. Ask for its holder: dataops crm lookup --domain ${domain}`;
+  }
+  if (error instanceof ApiError && error.code === "month_not_ready") {
+    const period = monthNotReadyDetails(error)?.reportPeriod;
+    return period ? `Show the rows: dataops bookkeeping review ${period}` : "";
   }
   if (error instanceof ApiError && error.status === 403) {
     return "Your role does not allow this. `dataops whoami` shows who you are signed in as.";

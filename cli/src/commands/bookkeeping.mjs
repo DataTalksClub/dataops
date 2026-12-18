@@ -17,6 +17,20 @@ Usage
       [--amount-eur AMOUNT --rate-source TEXT] [--apply]
       Set classification and/or the booked EUR amount on an existing row.
       Dry-run by default; --apply writes the row and records an audit entry.
+      --category and --subtype (the table's Type) also work on a payment a
+      sponsor deal holds: nothing else about that payment changes.
+
+  dataops bookkeeping review YYYY-MM [--json]
+      What still keeps the month's accountant outputs back: rows pending
+      review and expenses without a category. The CSV, the copied table, the
+      snapshot, the archive and the package are refused until both are zero.
+  dataops bookkeeping mark-reviewed YYYY-MM (<row-id>... | --all) [--apply]
+      Mark posted rows of the month reviewed, under your account. --all takes
+      every row the review lists as ready to mark. An invoice draft is
+      reviewed by verifying it (dataops invoices verify); a statement line
+      first needs its receipt or its kind. Dry-run by default.
+  dataops bookkeeping unmark-reviewed YYYY-MM <row-id>... [--apply]
+      Set rows back to pending review.
 
   dataops bookkeeping sync --sheet <spreadsheet-id> [--apply]
   dataops bookkeeping sync <csv-dir> [--apply]
@@ -453,7 +467,11 @@ export async function set(args, io) {
         { amountEur: changes.amountEur, rateSource: changes.rateSource },
       );
     } else {
-      result.transaction = await api.put(`/api/bookkeeping/transactions/${encodeURIComponent(transaction.id)}`, changes);
+      const { category, subtype, ...other } = changes;
+      const classification = { ...(category ? { category } : {}), ...(subtype ? { subtype } : {}) };
+      const route = `/api/bookkeeping/transactions/${encodeURIComponent(transaction.id)}`;
+      if (Object.keys(other).length) result.transaction = await api.put(route, other);
+      if (Object.keys(classification).length) result.transaction = await api.put(`${route}/classification`, classification);
     }
   }
   if (!args.json) {
@@ -514,4 +532,62 @@ export async function inventorySync(args, io) {
   return outcome;
 }
 
-export const commands = { show, set, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
+const MONTH_ARG = /^\d{4}-(0[1-9]|1[0-2])$/;
+const rowsText = (count) => `${count} ${count === 1 ? "row" : "rows"}`;
+
+function reviewLine(row) {
+  const what = row.review === "pending"
+    ? `pending review${row.classified === false ? ", no category" : ""}`
+    : "no category";
+  return `  ${row.date || "          "}  ${String(row.amount || "").padStart(10)} ${String(row.currency || "").padEnd(3)}  ${row.counterparty || "(no counterparty)"}  [${what}]  ${row.id}${row.needs ? `\n      ${row.needs}` : ""}`;
+}
+
+export async function review(args, io) {
+  const period = String(args._[0] || "");
+  if (args._.length !== 1 || !MONTH_ARG.test(period)) throw new UsageError("Usage: dataops bookkeeping review YYYY-MM [--json]");
+  const state = await apiFor(args).get("/api/bookkeeping/review", { query: { period } });
+  if (!args.json) {
+    const blocking = state.rows.filter((row) => row.review === "pending" || row.classified === false);
+    if (state.ready) io.print(`${period}: every row is reviewed and classified; the accountant outputs are available.`);
+    else {
+      io.print(`${period}: ${[state.pending ? `${rowsText(state.pending)} pending review` : "", state.unclassified ? `${rowsText(state.unclassified)} without a category` : ""].filter(Boolean).join(", ")}. The accountant outputs are refused until both are zero.`);
+      for (const row of blocking) io.print(reviewLine(row));
+    }
+  }
+  return state;
+}
+
+async function changeReview(args, io, action) {
+  const undo = action === "undo";
+  const usage = undo
+    ? "Usage: dataops bookkeeping unmark-reviewed YYYY-MM <row-id>... [--apply]"
+    : "Usage: dataops bookkeeping mark-reviewed YYYY-MM (<row-id>... | --all) [--apply]";
+  const [period, ...named] = args._.map(String);
+  if (!MONTH_ARG.test(period || "") || (undo && args.all) || (args.all ? named.length > 0 : named.length === 0)) throw new UsageError(usage);
+  const api = apiFor(args);
+  let ids = named;
+  if (args.all) {
+    const state = await api.get("/api/bookkeeping/review", { query: { period } });
+    ids = state.rows.filter((row) => row.kind === "transaction" && row.review === "pending").map((row) => row.id);
+  }
+  const result = { mode: args.apply ? "apply" : "dry-run", period, action: undo ? "unmark-reviewed" : "mark-reviewed", ids };
+  if (args.apply && ids.length) {
+    const saved = await api.post(`/api/bookkeeping/review/${undo ? "undo" : "mark"}`, { period, ids });
+    result.changed = saved.changed;
+    result.pending = saved.state.pending;
+    result.unclassified = saved.state.unclassified;
+    result.ready = saved.state.ready;
+  }
+  if (!args.json) {
+    const verb = undo ? "set back to pending" : "marked reviewed";
+    if (!ids.length) io.print(`${period}: no row is ready to be ${verb}.`);
+    else if (!args.apply) io.print(`dry-run: would have ${rowsText(ids.length)} of ${period} ${verb}. Add --apply to write.`);
+    else io.print(`${period}: ${rowsText(result.changed)} ${verb}. Still pending review: ${result.pending}; without a category: ${result.unclassified}.`);
+  }
+  return result;
+}
+
+export const markReviewed = (args, io) => changeReview(args, io, "mark");
+export const unmarkReviewed = (args, io) => changeReview(args, io, "undo");
+
+export const commands = { show, set, review, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
