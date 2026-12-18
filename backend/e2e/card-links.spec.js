@@ -87,9 +87,15 @@ test.describe('Card links', () => {
     const section = page.locator('#card-panel .workflow-links-section');
     await expect(section.locator('.link-row')).toHaveCount(3);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    // A row control is 40px tall. A text control (the "Hide missing" toggle)
+    // keeps its line and carries dakit's hit area instead.
     for (const control of await section.locator('a, button').all()) {
       const box = await control.boundingBox();
-      expect(box.height).toBeGreaterThanOrEqual(40);
+      const area = await control.evaluate((node) => {
+        const style = getComputedStyle(node, '::after');
+        return style.content !== 'none' && style.position === 'absolute' ? parseFloat(style.height) : 0;
+      });
+      expect(Math.max(box.height, area)).toBeGreaterThanOrEqual(40);
     }
   });
 });

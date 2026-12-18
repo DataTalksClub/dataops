@@ -1,4 +1,13 @@
-import { formatEditedTimestamp } from "../core/dates.js";
+// "18 Jan 2027, 10:30 CET". Formatted here: the reviewer's page is served to
+// anonymous visitors and may load only the modules its allowlist names.
+const POSTED_AT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Berlin", day: "numeric", month: "short", year: "numeric",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short",
+});
+function postedAt(value) {
+  const parsed = new Date(String(value || ""));
+  return Number.isNaN(parsed.getTime()) ? String(value || "") : POSTED_AT.format(parsed);
+}
 
 /** Threaded discussion shared by task editors and the external reviewer page. */
 export function createDocumentReviewPanel({
@@ -102,7 +111,7 @@ export function createDocumentReviewPanel({
         const entry = node("div");
         const byline = node("p");
         byline.className = "dk-cluster";
-        const when = node("time", formatEditedTimestamp(post.createdAt));
+        const when = node("time", postedAt(post.createdAt));
         when.className = "dk-muted";
         when.dateTime = post.createdAt;
         byline.append(node("strong", post.author.name), when);

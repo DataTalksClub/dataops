@@ -56,6 +56,23 @@ describe('anonymous page assets in the shipped manifest', () => {
   }
 });
 
+describe('anonymous page stylesheets', () => {
+  // A page's own stylesheet is as much a part of it as its modules: one the
+  // allowlist does not name is refused, and the page renders unstyled.
+  const HTML: Array<[string, (method: string, path: string) => boolean]> = [
+    ['src/document-review.html', isAnonymousDocumentReviewAsset],
+  ];
+  const shared = (path: string) => isAnonymousSponsorContractAsset('GET', path);
+  for (const [page, isAllowed] of HTML) {
+    it(`lets an anonymous visitor load every stylesheet ${page} links`, () => {
+      const html = readFileSync(join(FRONTEND_ROOT, page), 'utf8');
+      const links = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((match) => match[1]);
+      assert.ok(links.length > 0);
+      assert.deepStrictEqual(links.filter((path) => !isAllowed('GET', path) && !shared(path)), []);
+    });
+  }
+});
+
 describe('anonymous page scripts', () => {
   it('parse as modules', () => {
     for (const [entry] of PAGES) {
