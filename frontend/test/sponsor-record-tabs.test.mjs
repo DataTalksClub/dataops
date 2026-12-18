@@ -118,7 +118,9 @@ test("missing companies degrade honestly and retry refetches", async () => {
   const { host, record, calls } = recordHarness({ routes });
   await record.openCompany("gone");
   assert.match(host.innerHTML, /Company not found/);
-  assert.equal(calls.length, 1);
+  // The summary and the activity preview are read together, so a missing
+  // company costs the one preview read that was already in flight.
+  assert.deepEqual(calls.map(({ path }) => path).sort(), ["/activity/organization/gone?limit=3", "/directory/companies/gone"]);
   const failing = recordHarness({
     routes: { "GET /directory/companies/c1": httpError(500, "boom") },
   });
@@ -1206,7 +1208,7 @@ function dealHarness({ routes, context: extra = {} } = {}) {
       "GET /directory/companies/c1": company,
       "GET /deals/d1": deal,
       "GET /activity/deal/d1?limit=3": dealActivity,
-      "GET /pipeline?view=all&organizationId=c1&limit=100": { items: [pipelineRow], nextCursor: null },
+      "GET /pipeline?view=all&dealId=d1&limit=1": { items: [pipelineRow], nextCursor: null },
       ...routes,
     },
     context: { ownerName: (id) => ({ op1: "Ada Owner" })[id] || "", ...extra },
@@ -1352,7 +1354,7 @@ test("a deal that cannot load keeps Back and never shows another deal", async ()
 
 test("without its Pipeline row a deal page shows the deal from its own record", async () => {
   const { host, calls, record } = dealHarness({
-    routes: { "GET /pipeline?view=all&organizationId=c1&limit=100": httpError(503, "pipeline down") },
+    routes: { "GET /pipeline?view=all&dealId=d1&limit=1": httpError(503, "pipeline down") },
     context: { ownerName: () => "" },
   });
   seedPanels(host);
@@ -1419,4 +1421,79 @@ test("the deal overview shows the signed SoW and payment timing recorded on the 
   assert.match(markup, /Signed SoW/);
   assert.match(markup, /https:\/\/example\.test\/signed-sow\.pdf/);
   assert.doesNotMatch(dealOverviewMarkup({ deal: { status: "open" }, company: null, recent: [] }, context), /Signed SoW/);
+});
+
+// One open, one paint: the regression guard for the "Deal" click that showed
+// a list, then "Loading deal", then a header over "Loading deal overview".
+function paintLog(host) {
+  const paints = [];
+  let markup = host.innerHTML;
+  Object.defineProperty(host, "innerHTML", {
+    get: () => markup,
+    set: (value) => { markup = value; paints.push(value); },
+  });
+  return paints;
+}
+
+test("a deal opens by its ID alone: one wave of reads, one loading state, one paint", async () => {
+  let releaseDeal;
+  const dealGate = new Promise((resolve) => { releaseDeal = resolve; });
+  const { host, calls, record } = dealHarness({
+    routes: { "GET /deals/d1": async () => { await dealGate; return deal; } },
+    context: { ensureOwners: async () => { calls.push({ method: "GET", path: "owners" }); } },
+  });
+  const panels = seedPanels(host);
+  const paints = paintLog(host);
+  const pending = record.openCompany(null, { dealId: "d1", returnLabel: "Back to Pipeline" });
+  // Everything that only needs the deal's ID is already in flight, before
+  // any response: nothing waits on a read it does not depend on.
+  assert.deepEqual(calls.map(({ path }) => path), [
+    "/deals/d1",
+    "/activity/deal/d1?limit=3",
+    "/pipeline?view=all&dealId=d1&limit=1",
+    "owners",
+  ]);
+  assert.equal(paints.length, 1, "exactly one loading state");
+  assert.match(paints[0], /data-record-back>Back to Pipeline</, "the loading state already holds Back");
+  assert.match(paints[0], /data-record-title[^>]*>Loading deal…</, "and is shaped like the record: its title slot");
+  assert.doesNotMatch(paints[0], /Loading pipeline|role="tablist"/, "no list and no half-built record");
+  releaseDeal();
+  const opened = await pending;
+  const paths = calls.map(({ path }) => path);
+  assert.deepEqual(paths.slice(4), ["/directory/companies/c1"], "the company is read once the deal names it");
+  assert.equal(new Set(paths).size, paths.length, "no record is fetched twice");
+  assert.equal(paints.length, 2, "the finished record is the only paint after the loading state");
+  assert.match(host.innerHTML, /data-record-title[^>]*>Autumn newsletters, invoice DEMO-48</);
+  assert.match(host.innerHTML, /data-status="invoiced"[^>]*>Invoiced</, "the Pipeline stage is in the first header paint");
+  assert.match(panels.overview.innerHTML, /Deal details/);
+  assert.doesNotMatch(panels.overview.innerHTML, /Loading/, "the Overview arrives with the record, never as a second loading state");
+  assert.equal(opened.companyId, "c1");
+  assert.equal(record.getSelectedDeal().id, "d1");
+});
+
+test("a deal that does not exist reports the failure to its opener", async () => {
+  const { host, calls, record } = dealHarness({ routes: { "GET /deals/d1": httpError(404, "Not found") } });
+  seedPanels(host);
+  const opened = await record.openCompany(null, { dealId: "d1" });
+  assert.equal(opened.loadError.status, 404);
+  assert.match(host.innerHTML, /Deal not found/);
+  assert.ok(!calls.some(({ path }) => path.startsWith("/directory/companies")), "no company read without a deal to name it");
+});
+
+test("a company opens with its summary and preview together and paints once", async () => {
+  const { host, calls, record } = recordHarness({
+    routes: {
+      "GET /directory/companies/c1": company,
+      "GET /activity/organization/c1?limit=3": preview,
+    },
+  });
+  const panels = seedPanels(host);
+  const paints = paintLog(host);
+  const pending = record.openCompany("c1");
+  assert.deepEqual(calls.map(({ path }) => path), ["/directory/companies/c1", "/activity/organization/c1?limit=3"]);
+  await pending;
+  assert.equal(paints.length, 2, "one loading state, then the record");
+  assert.match(paints[0], /Loading company…/);
+  assert.doesNotMatch(panels.overview.innerHTML, /Loading/);
+  assert.match(panels.overview.innerHTML, /Company summary/);
 });

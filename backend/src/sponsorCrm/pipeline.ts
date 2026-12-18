@@ -94,6 +94,7 @@ export async function sponsorPipeline(client: DynamoDBDocumentClient, query: Rec
   });
   const search = String(query.search || '').trim().toLowerCase();
   const searched = rows.filter((row) => (!query.organizationId || row.organizationId === query.organizationId)
+    && (!query.dealId || row.id === query.dealId)
     && (!search || [row.organizationName, row.title, row.primaryContact?.name, row.primaryContact?.email, row.nextTask?.description].some((value) => String(value || '').toLowerCase().includes(search))));
   const counts = Object.fromEntries(PIPELINE_STAGES.map((stage) => [stage, searched.filter((row) => row.stage === stage).length]));
   const view = query.view || 'actionable';

@@ -69,6 +69,14 @@ describe('bounded sponsor funnel', () => {
     assert.equal((await get({ search: 'not-a-match' })).body.total, 0);
     assert.equal((await get({ search: 'person@example.test' })).body.total, 74);
   });
+  it('returns the one row of a deal asked for by id, whatever page of the list it sits on', async () => {
+    // The deal page reads its own Pipeline row: one deal, limit 1, any view.
+    const { status, body } = await get({ view: 'all', dealId: 'deal-060', limit: '1' });
+    assert.equal(status, 200);
+    assert.deepEqual(body.items.map((item: any) => item.id), ['deal-060']);
+    assert.equal(body.total, 1); assert.equal(body.nextCursor, null);
+    assert.equal((await get({ view: 'all', dealId: 'no-such-deal', limit: '1' })).body.total, 0);
+  });
   for (const query of [{ limit: '101' }, { cursor: '-1' }, { view: 'wrong' }, { stage: 'wrong' }, { sort: 'wrong' }]) {
     it(`rejects invalid filter ${JSON.stringify(query)}`, async () => assert.equal((await get(query)).status, 400));
   }

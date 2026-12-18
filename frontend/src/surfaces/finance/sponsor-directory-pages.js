@@ -64,7 +64,6 @@ export function createSponsorDirectoryPages({
   setDeals,
   getOrganizations,
   setOrganizations,
-  ensureOwnerDirectory,
   reopenDealDetail,
   reopenCompanyDetail,
   personDetail,
@@ -760,23 +759,21 @@ export function createSponsorDirectoryPages({
     if (preset) safe(() => openContactEditor({ organizationId: preset }), "Could not open contact editor");
   });
 
-  // Record opening reads the cheap D record summary only (single Get, no
-  // child collections): F People/Deals tabs fetch on click. Editing forms
-  // load their full option sets on demand instead.
-  async function loadCompanySummary(organizationId) {
-    const summary = await api(`/directory/companies/${encodeURIComponent(organizationId)}`);
-    setOrganizations([
-      ...getOrganizations().filter((item) => item.id !== organizationId),
-      {
-        id: summary.id,
-        displayName: summary.displayName,
-        domain: summary.domain,
-        active: summary.active,
-        version: summary.version,
-        updatedAt: summary.updatedAt,
-      },
-    ]);
-    return summary;
+  // The edit dialogs and the message composer resolve the open record from
+  // the page caches, so a record that loaded is copied into them. Nothing is
+  // fetched for this: the record's own open already read the deal and the
+  // cheap D company summary.
+  function adoptOpenedRecord(opened) {
+    if (opened?.selectedDeal) {
+      setDeals([...getDeals().filter((value) => value.id !== opened.selectedDeal.id), opened.selectedDeal]);
+    }
+    if (opened?.company?.id) {
+      const { id, displayName, domain, active, version, updatedAt } = opened.company;
+      setOrganizations([
+        ...getOrganizations().filter((item) => item.id !== id),
+        { id, displayName, domain, active, version, updatedAt },
+      ]);
+    }
   }
 
   // Record mode: the record renders in the split detail pane, so the split
@@ -808,44 +805,40 @@ export function createSponsorDirectoryPages({
   let currentPersonId = null;
   const getOpenPersonId = () => (surface.querySelector("[data-crm-person]") ? currentPersonId : null);
 
-  function showRecord({ dealId, companyId, personId } = {}) {
-    const deal = dealId ? getDeals().find((item) => item.id === dealId) : null;
-    const organization = companyId
-      ? getOrganizations().find((item) => item.id === companyId)
-      : null;
-    if (deal) {
+  // Shows the record pane at once and starts its reads. Nothing is fetched
+  // first to decide what to show: the record's own open reads the deal or
+  // company by ID and paints its single loading state immediately, so the
+  // list never stays (or flashes) in front of a record that was asked for.
+  // Resolves when the record has painted; rejects when it could not load.
+  async function showRecord({ dealId, companyId, personId } = {}) {
+    if (dealId || companyId) {
       currentPersonId = null;
-      openRecordRef = { kind: "deal", id: dealId };
-      setRecordTab("pipeline");
-      // isCurrent threads through reopenDealDetail once F forwards it;
-      // passing it now is forward-compatible and ignored until then.
-      safe(() => reopenDealDetail(deal, { isCurrent: capturePageCurrent() }), "Could not open deal");
-      return true;
-    }
-    if (organization) {
-      currentPersonId = null;
-      openRecordRef = { kind: "company", id: companyId };
-      setRecordTab("companies");
-      safe(() => reopenCompanyDetail(organization, null, { isCurrent: capturePageCurrent() }), "Could not open company");
+      openRecordRef = dealId ? { kind: "deal", id: dealId } : { kind: "company", id: companyId };
+      setRecordTab(dealId ? "pipeline" : "companies");
+      const isCurrent = capturePageCurrent();
+      const opened = dealId
+        ? await reopenDealDetail({ id: dealId }, { isCurrent })
+        : await reopenCompanyDetail({ id: companyId }, null, { isCurrent });
+      if (!isCurrent()) return true;
+      if (opened?.loadError) throw opened.loadError;
+      adoptOpenedRecord(opened);
       return true;
     }
     if (personId) {
       currentPersonId = personId;
       openRecordRef = { kind: "person", id: personId };
       setRecordTab("people");
-      safe(async () => {
-        const detail = surface.querySelector("[data-crm-detail]");
-        surface.classList.add("has-booking-detail");
-        const split = surface.querySelector("[data-crm-split]");
-        if (split) {
-          split.dataset.view = "detail";
-          globalThis.dakitSplit?.show(split, "detail");
-        }
-        detail.innerHTML = `<div data-crm-person></div>`;
-        const host = detail.querySelector("[data-crm-person]");
-        personDetail.wire(host);
-        await personDetail.openPerson(personId, { isCurrent: capturePageCurrent() });
-      }, "Could not open person");
+      const detail = surface.querySelector("[data-crm-detail]");
+      surface.classList.add("has-booking-detail");
+      const split = surface.querySelector("[data-crm-split]");
+      if (split) {
+        split.dataset.view = "detail";
+        globalThis.dakitSplit?.show(split, "detail");
+      }
+      detail.innerHTML = `<div data-crm-person></div>`;
+      const host = detail.querySelector("[data-crm-person]");
+      personDetail.wire(host);
+      await personDetail.openPerson(personId, { isCurrent: capturePageCurrent() });
       return true;
     }
     return false;
@@ -864,22 +857,9 @@ export function createSponsorDirectoryPages({
     safe(async () => {
       try {
         if (!keepContext) captureReturnContext(kind, id, getCurrentView());
-          if (kind === "deal") {
-            const item = await api(`/deals/${encodeURIComponent(id)}`);
-            if (current()) return;
-            await Promise.all([loadCompanySummary(item.organizationId), ensureOwnerDirectory()]);
-            if (current()) return;
-            setDeals([...getDeals().filter((value) => value.id !== id), item]);
-            showRecord({ dealId: id });
-          } else if (kind === "person") {
-            showRecord({ personId: id });
-          } else {
-            await Promise.all([loadCompanySummary(id), ensureOwnerDirectory()]);
-            if (current()) return;
-            showRecord({ companyId: id });
-          }
-        if (current()) return;
+        // The address moves with the click, not after the record loaded.
         navigateCanonicalWorkspace(sponsorRecordPath(kind, id), {}, { render: false });
+        await showRecord(kind === "deal" ? { dealId: id } : kind === "person" ? { personId: id } : { companyId: id });
       } catch (error) {
         // A stale opener's rejection must never paint over a newer record.
         if (current()) return;
@@ -894,7 +874,7 @@ export function createSponsorDirectoryPages({
           id,
           status: error.status === 404 ? "not-found" : "error",
           error: error.message,
-          retry: () => openRecord(kind, id, focusSelector),
+          retry: () => openRecord(kind, id, focusSelector, { keepContext: true }),
           returnToList: () => navigateCanonicalWorkspace(sponsorsPath(getCurrentView())),
         });
       }
@@ -906,7 +886,7 @@ export function createSponsorDirectoryPages({
     pipeline,
     seedListParams,
     fetchCompanyOptions,
-    loadCompanySummary,
+    adoptOpenedRecord,
     showRecord,
     openRecord,
     getOpenPersonId,

@@ -1898,9 +1898,9 @@ describe("CRM directory controllers", () => {
     await finance.renderSponsorCrmSurface();
     await settle();
     // The list loads only; opening a deal reads its own Pipeline row for the
-    // page header (view=all, organizationId, limit=100), which is not a refresh.
+    // page header (view=all, dealId, limit=1), which is not a refresh.
     const pipelineCalls = () => requests.filter((entry) => requestPath(entry.url) === "/api/sponsor-crm/pipeline"
-      && !entry.url.includes("limit=100")).length;
+      && !entry.url.includes("dealId=")).length;
     assert.equal(pipelineCalls(), 1, "pipeline loads once before the save");
     const form = document.surface.querySelector("[data-deal-dialog]").querySelector("form");
     form.formEntries = [

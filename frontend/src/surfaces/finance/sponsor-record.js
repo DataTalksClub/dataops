@@ -14,6 +14,7 @@ import {
   errorMarkup,
   loadingMarkup,
   overviewMarkup,
+  recordLoadingMarkup,
   peopleListMarkup,
   deleteDealDialogMarkup,
   deleteCompanyDialogMarkup,
@@ -53,8 +54,8 @@ import {
  *   GET /deals?organizationId=&limit=&cursor= -> { items, nextCursor }
  *   GET /deals/:id -> the decorated deal { id, organizationId, title,
  *     status, productKind, amountEur, openTasks[], finance, contract, ... }
- *   GET /pipeline?view=all&organizationId=&limit=100 -> { items } whose rows
- *     carry the stage and nextTask shown on the Pipeline row
+ *   GET /pipeline?view=all&dealId=&limit=1 -> { items } whose one row
+ *     carries the stage and nextTask shown on the Pipeline row
  *
  * E (directory/navigation owner) provides: mount root
  * `[data-crm-record]`, `closeRecord` (canonical Back restoring list
@@ -172,46 +173,85 @@ export function createSponsorRecord(context) {
       ${!record.dealMode && context.onDeleteCompany ? deleteCompanyDialogMarkup() : ""}`;
   }
 
+  /**
+   * One open, one paint. Every read the first view needs starts at once and
+   * the record shell renders when they have all landed, so the operator sees
+   * a single record-shaped loading state and then the finished page: no list
+   * behind it, no header-then-body sequence, no request waiting on another
+   * that it does not depend on. A deal opened by its ID alone (companyId
+   * null: a link from Bookkeeping, a cold /sponsors/deals/:id) reads its
+   * company as soon as the deal names it, while the deal's Pipeline row and
+   * its activity are still in flight.
+   */
   async function openCompany(companyId, { dealId = null, returnLabel = "Back", isCurrent = null } = {}) {
     const mine = ++token;
     const host = root();
     if (!host) throw new Error("createSponsorRecord: missing [data-crm-record] mount (E integration)");
+    if (!companyId && !dealId) throw new Error("createSponsorRecord.openCompany requires a company or a deal");
     record = {
-      companyId, company: null, deals: [], selectedDealId: dealId,
+      companyId: companyId || null, company: null, deals: [], selectedDealId: dealId,
       // A record opened on one deal is that deal's page; see the module note.
       dealMode: Boolean(dealId),
       isCurrent: typeof isCurrent === "function" ? isCurrent : null,
       selectedDeal: null, activeTab: "overview", returnLabel,
       row: null, factsLoaded: false, factsTried: false, selectionError: null,
       loaded: new Set(), cursors: {}, people: [], dealsLoaded: false,
-      preview: { items: [], relatedWork: [] },
+      preview: { items: [], relatedWork: [] }, loadError: null,
     };
-    host.innerHTML = loadingMarkup(record.dealMode ? "Loading deal" : "Loading company", context);
-    const settle = (read) => Promise.resolve().then(read).then((value) => ({ value }), (error) => ({ error }));
+    const opened = record;
+    host.innerHTML = recordLoadingMarkup({ dealMode: record.dealMode, returnLabel }, context);
+    // Starts the read now (not a microtask later) and never rejects.
+    const settle = (read) => {
+      try {
+        return Promise.resolve(read()).then((value) => ({ value }), (error) => ({ error }));
+      } catch (error) {
+        return Promise.resolve({ error });
+      }
+    };
+    const readCompany = (id) => settle(() => api(`/directory/companies/${encodeURIComponent(id)}`));
+    // An exact deal is read by its ID, so the deal page never depends on
+    // which page of the company's deals happens to be loaded.
+    const dealRead = dealId ? settle(() => api(`/deals/${encodeURIComponent(dealId)}`)) : Promise.resolve(null);
     // The company summary is D's cheap projection (GET
     // /directory/companies/:id): direct lookup + notes, no finance/mail/deal
     // bodies. No snapshot fallback and no legacy single-record enrichment —
     // a missing D route is an honest error, never a silent downgrade.
-    // An exact deal is read by its ID beside it, so the deal page never
-    // depends on which page of the company's deals happens to be loaded.
+    const companyRead = companyId
+      ? readCompany(companyId)
+      : dealRead.then((result) => (result.value?.organizationId
+        ? readCompany(result.value.organizationId)
+        : { error: result.error || new Error("Deal could not be loaded.") }));
+    const overview = createActivityLoader(record.dealMode
+      ? { api, targetType: "deal", targetId: dealId, limit: 3 }
+      // The company's own timeline needs its ID, which a company open has.
+      : { api, targetType: "organization", targetId: companyId, limit: 3 });
     const [companyResult, dealResult] = await Promise.all([
-      settle(() => api(`/directory/companies/${encodeURIComponent(companyId)}`)),
-      dealId ? settle(() => api(`/deals/${encodeURIComponent(dealId)}`)) : null,
+      companyRead,
+      dealRead,
+      overview.load(),
+      record.dealMode ? loadDealFacts(mine) : null,
+      // Owner names beside the next action: loaded before the header paints.
+      typeof context.ensureOwners === "function" ? settle(() => context.ensureOwners()) : null,
     ]);
-    if (!current(mine)) return record;
+    if (!current(mine)) return opened;
     if (companyResult.error) {
+      record.loadError = companyResult.error;
       host.innerHTML = companyResult.error?.status === 404
-        ? emptyMarkup("Company not found", "It may have been archived or removed.", context)
+        ? emptyMarkup(
+          record.dealMode && !companyId ? "Deal not found" : "Company not found",
+          "It may have been archived or removed.", context,
+        )
         : errorMarkup(companyResult.error?.message, context);
       return record;
     }
     record.company = companyResult.value || {};
+    record.companyId = companyId || record.company.id || dealResult?.value?.organizationId || null;
     const deal = dealResult?.value || null;
     if (dealResult?.error) {
       record.selectionError = dealResult.error?.status === 404
         ? `Deal ${dealId} was not found.`
         : `Deal ${dealId} could not be loaded: ${dealResult.error?.message || "unknown error"}.`;
-    } else if (deal && deal.organizationId !== companyId) {
+    } else if (deal && deal.organizationId !== record.companyId) {
       record.selectionError = `Deal ${dealId} does not belong to this company.`;
     } else if (deal) {
       record.selectedDeal = deal;
@@ -219,57 +259,70 @@ export function createSponsorRecord(context) {
       // Deals tab; the tab's own page replaces it when it loads.
       record.deals = [deal];
     }
-    // The deal's row facts come before its header renders (best effort), so
-    // the stage and next action are the Pipeline's from the first paint.
-    if (record.dealMode && record.selectedDeal) await loadDealFacts(mine);
-    if (!current(mine)) return record;
     host.innerHTML = shellMarkup(record.activeTab);
     host.querySelector("[data-record-title]")?.focus?.();
-    await loadOverview(mine);
+    const target = panel("overview");
+    if (target) {
+      if (record.dealMode) paintDealOverview(target, overview);
+      else paintCompanyOverview(target, overview);
+    }
     return record;
   }
 
+  // Reloads the Overview on its own: a Retry, or a return to a tab whose
+  // first load failed. The first load rides the record open above.
   async function loadOverview(mine) {
     if (!current(mine)) return;
     const target = panel("overview");
     if (!target || !record) return;
-    return record.dealMode ? loadDealOverview(mine, target) : loadCompanyOverview(mine, target);
+    if (record.dealMode && !record.selectedDeal) {
+      target.innerHTML = errorMarkup(record.selectionError || "Deal could not be loaded.", context);
+      return;
+    }
+    target.innerHTML = loadingMarkup(record.dealMode ? "Loading deal overview" : "Loading overview", context);
+    const dealId = record.selectedDealId;
+    const loader = createActivityLoader(record.dealMode
+      ? { api, targetType: "deal", targetId: dealId, limit: 3 }
+      : { api, targetType: "organization", targetId: record.companyId, limit: 3 });
+    await Promise.all([loader.load(), record.dealMode ? loadDealFacts(mine) : null]);
+    if (!current(mine) || !record || record.selectedDealId !== dealId) return;
+    if (record.dealMode) {
+      paintHeader();
+      paintDealOverview(target, loader);
+    } else {
+      paintCompanyOverview(target, loader);
+    }
   }
 
   /**
    * The deal's Pipeline row: the stage and the next action shown on the row
-   * the operator clicked, from the same read the list uses. Best effort: read
-   * once per record before the page renders, so the header never flips; when
-   * the read fails the page shows the deal from its own record, and Retry
-   * (which clears factsTried) reads it again.
+   * the operator clicked, from the same read the list uses, asked for that
+   * one deal. Best effort: read once per record beside the deal itself, so
+   * the header never flips; when the read fails the page shows the deal from
+   * its own record, and Retry (which clears factsTried) reads it again.
    */
   async function loadDealFacts(mine) {
     if (!record || record.factsLoaded || record.factsTried) return;
     record.factsTried = true;
+    const dealId = record.selectedDealId;
     try {
-      const query = new URLSearchParams({ view: "all", organizationId: record.companyId, limit: "100" });
+      const query = new URLSearchParams({ view: "all", dealId, limit: "1" });
       const result = await api(`/pipeline?${query}`);
-      if (!current(mine) || !record) return;
-      record.row = (result.items || []).find((item) => item.id === record.selectedDealId) || null;
+      if (!current(mine) || !record || record.selectedDealId !== dealId) return;
+      record.row = (result.items || []).find((item) => item.id === dealId) || null;
       record.factsLoaded = true;
     } catch {
       // The deal record's own status and open Tasks stand in.
     }
   }
 
-  async function loadDealOverview(mine, target) {
+  // The deal's own timeline, notes and open Tasks: a company timeline never
+  // counts a deal's Tasks, which is why a deal page cannot read one.
+  function paintDealOverview(target, loader) {
     if (!record.selectedDeal) {
       target.innerHTML = errorMarkup(record.selectionError || "Deal could not be loaded.", context);
       return;
     }
-    target.innerHTML = loadingMarkup("Loading deal overview", context);
-    const dealId = record.selectedDeal.id;
-    // The deal's own timeline, notes and open Tasks: a company timeline
-    // never counts a deal's Tasks, which is why a deal page cannot read one.
-    const loader = createActivityLoader({ api, targetType: "deal", targetId: dealId, limit: 3 });
-    await Promise.all([loader.load(), loadDealFacts(mine)]);
-    if (!current(mine) || !record || record.selectedDealId !== dealId) return;
-    paintHeader();
     if (loader.state.status === "error") {
       // Unknown, not empty: the deal's facts stay, nothing claims what the
       // unloaded activity would have shown.
@@ -287,13 +340,7 @@ export function createSponsorRecord(context) {
     record.loaded.add("overview");
   }
 
-  async function loadCompanyOverview(mine, target) {
-    target.innerHTML = loadingMarkup("Loading overview", context);
-    const loader = createActivityLoader({
-      api, targetType: "organization", targetId: record.companyId, limit: 3,
-    });
-    await loader.load();
-    if (!current(mine) || !record) return;
+  function paintCompanyOverview(target, loader) {
     if (loader.state.status === "error") {
       // Unknown, not empty: render no content claims, only the error.
       target.innerHTML = overviewMarkup({
@@ -897,5 +944,9 @@ export function createSponsorRecord(context) {
     return record?.company || null;
   }
 
-  return { openCompany, switchTab, selectDeal, getSelectedDealId, getCompany, destroy, closeWith, wire };
+  function getSelectedDeal() {
+    return record?.selectedDeal || null;
+  }
+
+  return { openCompany, switchTab, selectDeal, getSelectedDealId, getSelectedDeal, getCompany, destroy, closeWith, wire };
 }

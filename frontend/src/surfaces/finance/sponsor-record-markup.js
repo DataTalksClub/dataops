@@ -94,6 +94,26 @@ export function loadingMarkup(label, context = {}) {
   return html`<div class="honest-state"><strong>${escape(label)}…</strong></div>`;
 }
 
+/**
+ * The one loading state of a record open, shaped like the record it becomes:
+ * the working Back control and the title slot where the header will be, then
+ * reserved lines where the sections land. Nothing here names a record that
+ * has not loaded.
+ */
+export function recordLoadingMarkup({ dealMode = false, returnLabel = "Back" } = {}, context = {}) {
+  return html`<header class="dk-split__head${dealMode ? " crm-deal-head" : ""}">
+      <button type="button" class="dk-split__back" data-record-back>${escape(returnLabel)}</button>
+      <div class="booking-detail-title">
+        <h2 class="dk-split__title" data-record-title tabindex="-1">${dealMode ? "Loading deal…" : "Loading company…"}</h2>
+      </div>
+    </header>
+    <div class="crm-record-loading" role="status" aria-label="${dealMode ? "Loading deal" : "Loading company"}">
+      <span class="dk-skeleton"></span>
+      <span class="dk-skeleton"></span>
+      <span class="dk-skeleton"></span>
+    </div>`;
+}
+
 export function errorMarkup(message, context = {}) {
   return html`<div class="honest-state">
     <strong>Unavailable</strong>

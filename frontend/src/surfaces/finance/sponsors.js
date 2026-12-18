@@ -340,9 +340,7 @@ export function createSponsorCrmSurface(context) {
           const companyId = record.kind === "company"
             ? record.id
             : deals.find((item) => item.id === record.id)?.organizationId || organizationId;
-          await directoryPages.loadCompanySummary(companyId);
-          if (!isCurrent()) return;
-          await reopenCompanyDetail({ id: companyId }, null, { isCurrent });
+          directoryPages.adoptOpenedRecord(await reopenCompanyDetail({ id: companyId }, null, { isCurrent }));
           return;
         }
         await refresh();
@@ -383,6 +381,8 @@ export function createSponsorCrmSurface(context) {
       // Next-task owner beside due/description (same lookup pipeline uses;
       // Unassigned/Unavailable honest, raw IDs never rendered, no new reads).
       ownerName: (id) => ownerDirectory.name(id),
+      // Read beside the record itself, before its header paints.
+      ensureOwners: () => ensureOwnerDirectory(),
       // F adopts this in its close path (E bridge removed: F delegates Back).
       closeRecord: () => directoryPages.closeRecord(),
       // Back names the list it returns to (Pipeline, Companies, People).
@@ -417,8 +417,6 @@ export function createSponsorCrmSurface(context) {
       setDeals: (items) => { deals = items; },
       getOrganizations: () => organizations,
       setOrganizations: (items) => { organizations = items; },
-      ensureOwnerDirectory,
-      ensureOwnerDirectory,
       reopenDealDetail: (...args) => reopenDealDetail(...args),
       reopenCompanyDetail: (...args) => reopenCompanyDetail(...args),
       personDetail,
@@ -744,11 +742,9 @@ export function createSponsorCrmSurface(context) {
         if (!isPostCloseCurrent) return;
         try {
           if (id && submitHadDetail) {
-            await directoryPages.loadCompanySummary(saved.id);
-            if (!isPostCloseCurrent()) return;
-            await reopenCompanyDetail(saved, getSelectedDealId(), {
+            directoryPages.adoptOpenedRecord(await reopenCompanyDetail(saved, getSelectedDealId(), {
               isCurrent: isPostCloseCurrent,
-            });
+            }));
             return;
           }
           await refresh();
@@ -828,12 +824,10 @@ export function createSponsorCrmSurface(context) {
         if (!isPostCloseCurrent) return;
         try {
           if (submitHadDetail) {
-            await directoryPages.loadCompanySummary(saved.organizationId);
-            if (!isPostCloseCurrent()) return;
             deals = [...deals.filter((value) => value.id !== saved.id), saved];
-            await reopenDealDetail(saved, {
+            directoryPages.adoptOpenedRecord(await reopenDealDetail(saved, {
               isCurrent: isPostCloseCurrent,
-            });
+            }));
             return;
           }
           await refresh();
@@ -897,34 +891,32 @@ export function createSponsorCrmSurface(context) {
       }, "Could not save sponsor message draft");
     };
     setView(initialTab, false);
+    // A route that names a deal, company or person opens that record in the
+    // same turn the surface is built, before any await: its tab's list is
+    // never shown behind it, not even as a loading placeholder. The record
+    // paints its own load failure (retryable, with a way back to the list).
+    const coldRecord = [
+      [requestedDealId, "deal"],
+      [requestedCompanyId, "company"],
+      [requestedPersonId, "person"],
+    ].find(([id]) => id);
+    if (coldRecord) directoryPages.openRecord(coldRecord[1], coldRecord[0]);
     try {
-      const coldRecord = Boolean(requestedDealId || requestedCompanyId || requestedPersonId);
-      await refresh({ coldRecord });
+      await refresh({ coldRecord: Boolean(coldRecord) });
       if (stale()) return;
       if (requestedNewsletterId) await sponsorNewsletters.showNewsletter(requestedNewsletterId);
-      // [id, kind, where its load state renders, tab to return to, open it]
-      const record = [
-        [requestedDealId, "deal", "[data-crm-detail]", "pipeline", async (id) => directoryPages.openRecord("deal", id)],
-        [requestedCompanyId, "company", "[data-crm-detail]", "companies", async (id) => directoryPages.openRecord("company", id)],
-        [requestedPersonId, "person", "[data-crm-detail]", "people", async (id) => directoryPages.openRecord("person", id)],
-        [requestedLeadId, "lead", "[data-crm-leads]", "leads", (id) => sponsorLeads.focusLead(id)],
-      ].find(([id]) => id);
-      if (record) {
-        const [id, kind, container, tab, open] = record;
+      if (requestedLeadId) {
         try {
-          await open(id);
+          await sponsorLeads.focusLead(requestedLeadId);
         } catch (error) {
           if (stale()) return;
-          // A deal or company that cannot load still takes the detail pane,
-          // which Pipeline shows only while a record is open.
-          if (container === "[data-crm-detail]") surface.classList.add("has-booking-detail");
-          renderEntityLoadState(surface.querySelector(container), {
-            kind,
-            id,
+          renderEntityLoadState(surface.querySelector("[data-crm-leads]"), {
+            kind: "lead",
+            id: requestedLeadId,
             status: error.status === 404 ? "not-found" : "error",
             error: error.message,
             retry: () => renderSponsorCrmSurface(),
-            returnToList: () => navigateCanonicalWorkspace(sponsorsPath(tab)),
+            returnToList: () => navigateCanonicalWorkspace(sponsorsPath("leads")),
           });
         }
       }

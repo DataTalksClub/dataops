@@ -52,6 +52,7 @@ export function createSponsorCompanyDetail({
   onAddDeal,
   getReturnLabel,
   openLinkedRecord,
+  ensureOwners,
 }) {
   const record = createSponsorRecord({
     api,
@@ -78,6 +79,7 @@ export function createSponsorCompanyDetail({
     openLinkedRecord,
     openContactEditor,
     ownerName,
+    ensureOwners,
     loadArchive: loadArchive || defaultLoadArchive,
     onReviewDraft: onReviewDraft || onReviewDraftDefault,
     onArchiveCompany,
@@ -184,8 +186,11 @@ export function createSponsorCompanyDetail({
     return detail.querySelector("[data-crm-record]");
   }
 
+  // A deal opens by its ID alone: the record reads the deal and, from it, the
+  // company, so a caller that only has the ID (a cross-surface link, a cold
+  // deep link) never fetches the deal first just to learn its company.
   async function reopenDealDetail(deal, { isCurrent = null } = {}) {
-    await reopenCompanyDetail({ id: deal.organizationId }, deal, { isCurrent });
+    return reopenCompanyDetail({ id: deal.organizationId || null }, deal, { isCurrent });
   }
 
   async function reopenCompanyDetail(organization, highlightedDeal = null, { isCurrent = null } = {}) {
@@ -193,7 +198,8 @@ export function createSponsorCompanyDetail({
     surface.classList.add("has-booking-detail");
     // The queue marks this company as the selected row; on a phone the split
     // shows the detail pane.
-    surface.dataset.selectedCompany = organization.id;
+    if (organization.id) surface.dataset.selectedCompany = organization.id;
+    else delete surface.dataset.selectedCompany;
     if (split) split.dataset.view = "detail";
     draw();
     const host = mount();
@@ -204,13 +210,17 @@ export function createSponsorCompanyDetail({
       ? highlightedDeal
       : highlightedDeal?.id || null;
     const returnLabel = typeof getReturnLabel === "function" ? getReturnLabel() : "CRM";
-    await record.openCompany(organization.id, {
+    if (sponsorCommunications) sponsorCommunications.selectedBookingId = dealId;
+    globalThis.dakitSplit?.show(split, "detail");
+    const opened = await record.openCompany(organization.id, {
       dealId,
       returnLabel,
       isCurrent,
     });
-    if (sponsorCommunications) sponsorCommunications.selectedBookingId = dealId;
-    globalThis.dakitSplit?.show(split, "detail");
+    if (opened?.companyId && record.getCompany() === opened.company) {
+      surface.dataset.selectedCompany = opened.companyId;
+    }
+    return opened;
   }
 
   return { reopenDealDetail, reopenCompanyDetail, getSelectedDealId: () => record.getSelectedDealId() };
