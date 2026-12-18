@@ -38,7 +38,21 @@ export function createNewsletterEditor({
   const { el, button } = dom;
   const confirmUser = confirmFn || ((message) => globalThis.confirm(message));
 
-  async function mount(container, issueId) {
+  // The draft read on its own, so a page can start it beside its other reads
+  // and hand the settled result to mount(). Never rejects.
+  function readDraft(issueId) {
+    let read;
+    try {
+      read = Promise.resolve(request(workApiUrl(`/api/newsletter-issues/${enc(issueId)}/draft`)));
+    } catch (error) {
+      read = Promise.reject(error);
+    }
+    return read.then((value) => ({ value }), (error) => ({ error }));
+  }
+
+  // `draftRead` is a readDraft() result already in flight: the page that
+  // started it beside the issue itself shows one loading state for both.
+  async function mount(container, issueId, { draftRead = null } = {}) {
     const base = workApiUrl(`/api/newsletter-issues/${enc(issueId)}/draft`);
     const section = el("section", "newsletter-editor");
     section.dataset.newsletterEditor = "";
@@ -451,9 +465,11 @@ export function createNewsletterEditor({
       showPreview();
     }
 
-    say("Loading the email draft…");
+    if (!draftRead) say("Loading the email draft…");
     try {
-      draft = (await request(base)).draft;
+      const read = await (draftRead || readDraft(issueId));
+      if (read.error) throw read.error;
+      draft = read.value.draft;
       say("");
       render();
       schedulePreview(0);
@@ -468,5 +484,5 @@ export function createNewsletterEditor({
     return section;
   }
 
-  return { mount };
+  return { mount, readDraft };
 }

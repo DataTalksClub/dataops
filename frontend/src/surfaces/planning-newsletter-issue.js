@@ -171,8 +171,11 @@ export function createNewsletterIssuePage(context) {
     const status = surface.querySelector('[role="status"]');
     const body = surface.querySelector("[data-issue-body]");
     let item = null;
+    // The email draft only needs the issue's id, so it is read beside the
+    // issue: one loading state, then the whole page at once.
+    const draftRead = editor.readDraft(issueId);
     try {
-      item = await request(workApiUrl(`/api/newsletter-issues/${enc(issueId)}`));
+      [item] = await Promise.all([request(workApiUrl(`/api/newsletter-issues/${enc(issueId)}`)), draftRead]);
     } catch (error) {
       status.textContent = "";
       body.innerHTML = error?.status === 404 ? notFoundMarkup() : failureMarkup(error?.message);
@@ -182,7 +185,7 @@ export function createNewsletterIssuePage(context) {
     surface.querySelector("#newsletter-issue-title").textContent = item.label || "Newsletter issue";
     body.innerHTML = readyMarkup(item);
     // The email editor loads on its own and reports its own failures in place.
-    editor.mount(body, item.id).catch((error) => console.error("Newsletter editor failed to render:", error));
+    editor.mount(body, item.id, { draftRead }).catch((error) => console.error("Newsletter editor failed to render:", error));
     return true;
   }
 
