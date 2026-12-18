@@ -43,7 +43,9 @@ try {
   title.textContent = value.title;
   const identity = document.createElement("p");
   identity.textContent = `Reviewing as ${reviewer.name}`;
+  identity.className = "dk-muted";
   const content = document.createElement("pre");
+  content.className = "document-review__content";
   content.textContent = value.content;
   root.replaceChildren(
     title,

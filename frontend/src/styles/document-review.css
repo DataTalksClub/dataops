@@ -1,0 +1,26 @@
+/* The page a reviewer opens from a link, usually on a phone: the document
+   as one reading column, then its comments. Everything else is dakit. */
+body {
+  padding: var(--dk-space-4);
+}
+#document-review-root {
+  max-width: var(--dk-size-measure);
+  margin: 0 auto;
+}
+/* The document is plain text: its line breaks stay, a long line wraps
+   instead of running off the screen, and it reads in the page's own type. */
+.document-review__content {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: inherit;
+}
+.document-reviews blockquote {
+  margin: 0;
+  color: var(--dk-text-muted);
+  overflow-wrap: anywhere;
+}
+.document-reviews p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

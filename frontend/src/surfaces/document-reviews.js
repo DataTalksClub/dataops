@@ -1,3 +1,5 @@
+import { formatEditedTimestamp } from "../core/dates.js";
+
 /** Threaded discussion shared by task editors and the external reviewer page. */
 export function createDocumentReviewPanel({
   documentRef: doc,
@@ -32,7 +34,7 @@ export function createDocumentReviewPanel({
   function button(label, run) {
     const el = node("button", label);
     el.type = "button";
-    el.className = "dk-btn dk-btn--secondary";
+    el.className = "dk-button dk-button--secondary";
     el.addEventListener("click", async () => {
       el.disabled = true;
       try {
@@ -49,12 +51,14 @@ export function createDocumentReviewPanel({
     const el = node("form");
     el.className = "dk-stack";
     const input = node("textarea");
+    input.className = "dk-textarea";
     input.required = true;
     input.maxLength = 2000;
     input.setAttribute("aria-label", label);
     let quoteInput;
     if (quote) {
       quoteInput = node("input");
+      quoteInput.className = "dk-input";
       quoteInput.maxLength = 1000;
       quoteInput.placeholder = "Quoted text (optional)";
       quoteInput.setAttribute("aria-label", "Quoted text (optional)");
@@ -62,8 +66,12 @@ export function createDocumentReviewPanel({
     }
     const send = node("button", label);
     send.type = "submit";
-    send.className = "dk-btn dk-btn--primary";
-    el.append(input, send);
+    send.className = "dk-button dk-button--primary";
+    // The button is as wide as its label, under the field it sends.
+    const actions = node("div");
+    actions.className = "dk-cluster";
+    actions.append(send);
+    el.append(input, actions);
     el.addEventListener("submit", async (event) => {
       event.preventDefault();
       send.disabled = true;
@@ -84,21 +92,27 @@ export function createDocumentReviewPanel({
     threads.replaceChildren();
     for (const thread of data.threads || []) {
       const article = node("article");
-      article.className = "dk-stack";
+      article.className = "dk-card dk-stack";
       article.append(
         node("h3", thread.resolved ? "Resolved thread" : "Open thread"),
       );
       if (thread.quote) article.append(node("blockquote", thread.quote));
       for (const post of thread.posts) {
+        // Who and when on one muted line, then what they said.
         const entry = node("div");
-        entry.append(
-          node("strong", post.author.name),
-          node("time", post.createdAt),
-          node("p", post.body),
-        );
+        const byline = node("p");
+        byline.className = "dk-cluster";
+        const when = node("time", formatEditedTimestamp(post.createdAt));
+        when.className = "dk-muted";
+        when.dateTime = post.createdAt;
+        byline.append(node("strong", post.author.name), when);
+        entry.append(byline, node("p", post.body));
         article.append(entry);
       }
-      article.append(
+      const resolve = node("div");
+      resolve.className = "dk-cluster";
+      article.append(resolve);
+      resolve.append(
         button(
           thread.resolved ? "Reopen thread" : "Resolve thread",
           async () => {
@@ -142,7 +156,10 @@ export function createDocumentReviewPanel({
       { quote: true },
     ),
   );
-  root.append(button("Refresh comments", refresh));
+  const tools = node("div");
+  tools.className = "dk-cluster";
+  tools.append(button("Refresh comments", refresh));
+  root.append(tools);
   if (staff && !reviewToken) {
     root.append(
       node("h2", "Reviewers"),
@@ -153,15 +170,18 @@ export function createDocumentReviewPanel({
       reviewers,
     );
     const invite = node("form");
+    invite.className = "dk-cluster";
     const name = node("input");
+    name.className = "dk-input";
     name.required = true;
     name.maxLength = 120;
     name.placeholder = "Reviewer name";
     name.setAttribute("aria-label", "Reviewer name");
     const send = node("button", "Create review link");
     send.type = "submit";
-    send.className = "dk-btn dk-btn--secondary";
+    send.className = "dk-button dk-button--secondary";
     const link = node("input");
+    link.className = "dk-input dk-mono";
     link.readOnly = true;
     link.hidden = true;
     link.setAttribute("aria-label", "New review link");
