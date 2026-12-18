@@ -9,6 +9,12 @@ export const summary = "Bookkeeping: sync from the spreadsheet, fill classificat
 export const help = `dataops bookkeeping - keep DataOps transactions in step with the bookkeeping sheet
 
 Usage
+  dataops bookkeeping list [--search TEXT] [--month YYYY-MM] [--limit N] [--json]
+      List ledger transactions, newest first. --search matches counterparty,
+      description, statement reference, comment and id (case-insensitive);
+      --month filters by transaction month or booked period. Read-only: this
+      is the CLI counterpart of the web bookkeeping ledger view.
+
   dataops bookkeeping show <transaction-id> [--json]
       Read all stored transaction fields, void state, audit history and
       document/evidence links. No writes.
@@ -416,6 +422,33 @@ export async function addIncome(args, io) {
   return result;
 }
 
+export async function list(args, io) {
+  if (args._.length) throw new UsageError("Usage: dataops bookkeeping list [--search TEXT] [--month YYYY-MM] [--limit N] [--json]");
+  const month = args.month === undefined ? "" : String(args.month);
+  if (month && !MONTH_ARG.test(month)) throw new UsageError("--month must be YYYY-MM.");
+  const limit = args.limit === undefined ? 50 : Number(args.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new UsageError("--limit must be an integer between 1 and 1000.");
+  const needle = args.search === undefined ? "" : String(args.search).trim().toLowerCase();
+  const items = await transactions(apiFor(args));
+  const matched = items.filter((item) => {
+    if (month && !(String(item.transactionDate || "").startsWith(month) || item.period === month)) return false;
+    if (needle) {
+      const haystack = [item.counterparty, item.description, item.statementRef, item.comment, item.id].filter(Boolean).join(" ").toLowerCase();
+      if (!haystack.includes(needle)) return false;
+    }
+    return true;
+  }).sort((a, b) => String(b.transactionDate || "").localeCompare(String(a.transactionDate || "")));
+  const result = { total: matched.length, items: matched.slice(0, limit) };
+  if (!args.json) {
+    for (const item of result.items) {
+      const kind = [item.entryType, item.subtype, item.category].filter(Boolean).join(" / ");
+      io.print(`${item.transactionDate || "          "}  ${String(item.amount ?? "").padStart(10)} ${String(item.currency || "").padEnd(3)}  ${item.counterparty || "(no counterparty)"}  ${item.description || ""}${kind ? `  [${kind}]` : ""}  ${item.id}`);
+    }
+    io.print(`${result.total} ${result.total === 1 ? "row" : "rows"}${result.total > result.items.length ? `, first ${result.items.length} shown` : ""}.`);
+  }
+  return result;
+}
+
 export async function show(args, io) {
   if (args._.length !== 1 || !String(args._[0]).trim())
     throw new UsageError("Usage: dataops bookkeeping show <transaction-id> [--json]");
@@ -592,4 +625,4 @@ async function changeReview(args, io, action) {
 export const markReviewed = (args, io) => changeReview(args, io, "mark");
 export const unmarkReviewed = (args, io) => changeReview(args, io, "undo");
 
-export const commands = { show, set, review, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
+export const commands = { list, show, set, review, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };

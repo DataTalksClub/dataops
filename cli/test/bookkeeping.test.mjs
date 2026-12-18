@@ -238,6 +238,28 @@ const reviewState = (overrides = {}) => ({
   ...overrides,
 });
 
+test("list searches the ledger by text and month", async () => {
+  const rows = [
+    { id: "tx-a", transactionDate: "2043-02-03", amount: "-2100.00", currency: "EUR", counterparty: "Invented AI", description: "Ultra Annual Subscription", entryType: "Expense", subtype: "Subscription", category: "Work-related tools", period: "2043-02" },
+    { id: "tx-b", transactionDate: "2043-02-01", amount: "-9.99", currency: "EUR", counterparty: "Invented Cafe", description: "Business lunch", period: "2043-02" },
+    { id: "tx-c", transactionDate: "2043-01-15", amount: "500.00", currency: "EUR", counterparty: "Invented AI", description: "Refund", period: "2043-01" },
+  ];
+  fakePortal({ "GET /api/bookkeeping/transactions": { items: rows } });
+  const io = captureIo();
+  assert.equal(await run(["bookkeeping", "list", "--search", "invented ai"], io), 0);
+  const text = io.text();
+  assert.match(text, /tx-a/);
+  assert.match(text, /tx-c/);
+  assert.doesNotMatch(text, /tx-b/);
+  assert.match(text, /2 rows\./);
+
+  const byMonth = captureIo();
+  assert.equal(await run(["bookkeeping", "list", "--month", "2043-02"], byMonth), 0);
+  assert.match(byMonth.text(), /tx-a/);
+  assert.doesNotMatch(byMonth.text(), /tx-c/);
+  assert.equal(await run(["bookkeeping", "list", "--month", "2043"], captureIo()), 2);
+});
+
 test("review lists what keeps a month's accountant outputs back", async () => {
   fakePortal({ "GET /api/bookkeeping/review": ({ query }) => { assert.equal(query.period, "2043-02"); return reviewState(); } });
   const io = captureIo();
