@@ -70,7 +70,7 @@ import {
 } from "../finance/accountantReport";
 
 import { accountantPaymentBlockers, paymentRowDigest, validUnpaidDisposition, type InvoiceDisposition } from "../finance/accountantReadiness";
-import { assertMonthReady, monthReviewState, type MonthReviewState } from "../finance/monthReview";
+import { assertMonthReady, monthReviewState, type MonthReviewState, type ReviewRow } from "../finance/monthReview";
 import { timed, timedSync } from "../requestTiming";
 import { preloadBookkeepingTable, withBookkeepingReadSnapshot } from "../db/bookkeepingTableRead";
 
@@ -761,6 +761,82 @@ export async function loadMonthReviews(client: DynamoDBDocumentClient, periods: 
     receivedInvoiceDocuments: data.receivedInvoiceDocuments,
   });
   return timedSync("view", () => periods.map((period) => reviewStateFor(viewFor(period, data, pairing, decisions), data)));
+}
+
+const DAY_MS = 86_400_000;
+// A payment and its bank line may sit this many days apart (the window the record's statement match uses).
+const STATEMENT_MATCH_DAYS = 10;
+
+function matchPeriods(transaction: Readonly<Record<string, unknown>>) {
+  const day = String(transaction.paidDate || transaction.transactionDate || "").slice(0, 10);
+  const at = DATE_PREFIX.test(day) ? Date.parse(`${day}T00:00:00Z`) : NaN;
+  if (!Number.isFinite(at)) return [];
+  const month = (time: number) => new Date(time).toISOString().slice(0, 7);
+  const periods = new Set([month(at - STATEMENT_MATCH_DAYS * DAY_MS), month(at), month(at + STATEMENT_MATCH_DAYS * DAY_MS)]);
+  return [...periods].sort();
+}
+
+// Every distinct value in use, the most common spelling winning among case and space variants.
+function valuesInUse(transactions: ReadonlyArray<Record<string, unknown>>, field: string) {
+  const byKey = new Map<string, Map<string, number>>();
+  for (const transaction of transactions) {
+    const value = String(transaction[field] ?? "").trim();
+    if (!value) continue;
+    const spellings = byKey.get(value.toLowerCase()) || new Map<string, number>();
+    spellings.set(value, (spellings.get(value) || 0) + 1);
+    byKey.set(value.toLowerCase(), spellings);
+  }
+  return [...byKey.values()]
+    .map((spellings) => [...spellings.entries()].sort((a, b) => b[1] - a[1])[0][0])
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * What one posted transaction's record shows beside its own fields, from one
+ * read of the books: the rows of the months a bank line for it can sit in,
+ * the statement it is paired with, its review row with the month that holds
+ * it, its evidence links and documents, and the Type and Category values in use.
+ */
+export async function transactionRecordContext(client: DynamoDBDocumentClient, transaction: Readonly<Record<string, unknown>>) {
+  return withBookkeepingReadSnapshot(async () => {
+    // The links and documents the record lists come from the same one read of the table as the snapshot.
+    preloadBookkeepingTable(client);
+    const [links, documents] = await Promise.all([listBookkeepingItems(client, "link"), listBookkeepingItems(client, "document")]);
+    return transactionRecordFrom(transaction, links, documents, await readSnapshot(client, { preloaded: { links, documents } }));
+  });
+}
+
+function transactionRecordFrom(
+  transaction: Readonly<Record<string, unknown>>,
+  links: Awaited<ReturnType<typeof listBookkeepingItems>>,
+  documents: Awaited<ReturnType<typeof listBookkeepingItems>>,
+  data: Snapshot,
+) {
+  const id = String(transaction.id || "");
+  const decisions = mergedDecisions(data.months);
+  const pairing = pairAll(data.bank, data.ledger, decisions, data.config.tolerances, undefined, {
+    issuedInvoices: data.issuedInvoices,
+    receivedInvoiceDocuments: data.receivedInvoiceDocuments,
+  });
+  const views = matchPeriods(transaction).map((period) => viewFor(period, data, pairing, decisions));
+  let review: (ReviewRow & { period: string }) | null = null;
+  for (const view of views) {
+    const row = reviewStateFor(view, data).rows.find((candidate) => candidate.id === id);
+    if (row) { review = { ...row, period: view.period }; break; }
+  }
+  const statementIds = new Set(views.flatMap((view) => view.rows)
+    .filter((row) => row.ledger?.id === id && row.bank?.statementId).map((row) => String(row.bank!.statementId)));
+  const statement = statementIds.size === 1 ? data.statements.find((candidate) => statementIds.has(candidate.id)) || null : null;
+  const evidence = links.filter((link) => String(link.transactionId) === id && link.coverageType === "evidence");
+  const linked = new Set(evidence.map((link) => String(link.documentId)));
+  return {
+    months: views.map((view) => ({ period: view.period, rows: view.rows })),
+    statement,
+    review,
+    links: evidence,
+    documents: documents.filter((document) => linked.has(String(document.id))),
+    vocabulary: { subtype: valuesInUse(data.transactions, "subtype"), category: valuesInUse(data.transactions, "category") },
+  };
 }
 
 async function unavailableReportEvidence(client: DynamoDBDocumentClient, row: MonthRow, bookedIds: Set<string>) {

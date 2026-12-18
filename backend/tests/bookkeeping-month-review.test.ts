@@ -400,6 +400,31 @@ describe("review actions and the export gate", () => {
     }
   });
 
+  it("answers one transaction with everything its record shows: its evidence, its review row and month, the rows of the months around it and the values in use", async () => {
+    const period = "2042-11";
+    await payment("record-a", period, { subtype: "Subscription", category: "Tools" });
+    await payment("record-b", period, { subtype: "subscription", category: "Tools" });
+    const { status, body } = await call("GET", "/api/bookkeeping/transactions/record-a/record");
+    assert.equal(status, 200);
+    assert.equal(body.transaction.id, "record-a");
+    assert.equal(body.transaction.counterparty, "Invented record-a");
+    assert.deepEqual(body.documents.map((document: any) => [document.id, document.originalFilename]), [["proof-record-a", "invented.pdf"]]);
+    assert.deepEqual(body.links.map((link: any) => [link.documentId, link.transactionId, link.coverageType]), [["proof-record-a", "record-a", "evidence"]]);
+    assert.equal(body.documents[0].s3Key, undefined);
+    assert.deepEqual([body.review.id, body.review.kind, body.review.review, body.review.period], ["record-a", "transaction", "pending", period]);
+    // The sixth of a month is within ten days of the month before it.
+    assert.deepEqual(body.months.map((month: any) => month.period), ["2042-10", period]);
+    assert.ok(body.months[1].rows.some((row: any) => row.ledger?.id === "record-a"));
+    assert.equal(body.statement, null);
+    assert.ok(body.vocabulary.category.includes("Tools") && body.vocabulary.category.includes("Consulting"));
+    assert.equal(body.vocabulary.subtype.filter((value: string) => value.toLowerCase() === "subscription").length, 1);
+
+    await call("POST", "/api/bookkeeping/review/mark", { period, ids: ["record-a"] });
+    assert.equal((await call("GET", "/api/bookkeeping/transactions/record-a/record")).body.review.review, "reviewed");
+    assert.equal((await call("GET", "/api/bookkeeping/transactions/no-such-row/record")).status, 404);
+    assert.equal((await call("PUT", "/api/bookkeeping/transactions/record-a/record", {})).status, 405);
+  });
+
   it("treats closing and reviewing as separate: a closed month still takes marks, and still refuses export for a row added later", async () => {
     const period = "2042-07";
     await payment("closed-a", period);

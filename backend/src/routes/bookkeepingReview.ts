@@ -10,9 +10,9 @@ import {
 import { bookkeepingTransactionView } from "../bookkeepingVendors";
 import { monthName, MonthNotReadyError, type MonthReviewState, type ReviewRow } from "../finance/monthReview";
 import { headerValue } from "../httpHeaders";
-import { loadMonthReviews } from "../reconcile/monthService";
+import { loadMonthReviews, transactionRecordContext } from "../reconcile/monthService";
 import type { LambdaEvent, LambdaResponse } from "../types";
-import { json, parse } from "./bookkeepingShared";
+import { json, parse, publicDocument, publicLink } from "./bookkeepingShared";
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const MAX_PERIODS = 12;
@@ -151,6 +151,22 @@ export async function handleBookkeepingReviewRoutes(
   if (classification) {
     if (method !== "PUT") return json(405, { error: "Method not allowed" });
     return classify(client, decodeURIComponent(classification[1]), event);
+  }
+  // One transaction with everything its record page shows, in one answer.
+  const record = path.match(/^\/api\/bookkeeping\/transactions\/([^/]+)\/record$/);
+  if (record) {
+    if (method !== "GET") return json(405, { error: "Method not allowed" });
+    const id = decodeURIComponent(record[1]);
+    const item = await getBookkeepingItem(client, "bookkeeping", id);
+    if (!item) return json(404, { error: "Not found" });
+    const sponsorDealId = item.sponsorDealId || await transactionSponsorDeal(client, id);
+    const context = await transactionRecordContext(client, item);
+    return json(200, {
+      ...context,
+      transaction: bookkeepingTransactionView(sponsorDealId ? { ...item, sponsorDealId } : item),
+      links: context.links.map(publicLink),
+      documents: context.documents.map(publicDocument),
+    });
   }
   if (path === "/api/bookkeeping/review" && method === "GET") {
     const query = event.queryStringParameters || {};
