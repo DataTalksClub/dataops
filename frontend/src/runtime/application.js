@@ -296,6 +296,8 @@ accessShell = createAccessShell({
   documentList, documentRef: document, getActiveWorkspaceRoute, isOperationsWorkspaceVisible,
   navigateCanonicalWorkspace, readLocalPreviewContext, request, setRouteTitle, storage: localStorage,
   usersFromWorkPayload, workApiUrl,
+  // The Email queue is admin-only: its count is asked once the account turns out to be an admin.
+  onAdminAccess: () => emailQueueSurface?.refreshEmailQueueBadge(),
 });
 
 const {
@@ -973,8 +975,9 @@ inboxSurface.refreshInboxBadge();
 // show before anyone opens the section.
 promotionSurface.refreshPromotionBadge();
 // The Email queue badge counts the emails waiting on Alexey's approval, for
-// the same reason.
-emailQueueSurface.refreshEmailQueueBadge();
+// the same reason. The queue is admin-only, so only a remembered admin asks at
+// startup; an admin nothing remembers asks when the role arrives (onAdminAccess).
+if (!accessShell.isClosed("email-queue")) emailQueueSurface.refreshEmailQueueBadge();
 
 // Refresh "Saved · 2 min ago" every minute so the relative time stays current.
 setInterval(() => {

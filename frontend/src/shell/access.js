@@ -33,6 +33,7 @@ export function createAccessShell({
   getActiveWorkspaceRoute,
   isOperationsWorkspaceVisible,
   navigateCanonicalWorkspace,
+  onAdminAccess = () => {},
   readLocalPreviewContext,
   request,
   setRouteTitle,
@@ -81,6 +82,9 @@ export function createAccessShell({
       // Without storage the role is asked again on the next load.
     }
     if (changed) onChange();
+    // Work that only an admin may ask the server for starts here, never before
+    // the role is known: the sidebar count of an admin-only area, for one.
+    if (changed && isAdminRole(next)) onAdminAccess();
   }
 
   async function refresh() {

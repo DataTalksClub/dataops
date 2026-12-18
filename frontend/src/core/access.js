@@ -11,8 +11,11 @@ export const ADMIN_ONLY_MESSAGE = "This area is available to admin accounts only
 
 // Workspace views closed to non-admin accounts. Every route of a view is
 // closed with it: /sponsors/* for the CRM, /documents/signing for Documents.
+// The Email queue holds sponsor outreach, so the whole Sales group is closed.
 export const ADMIN_ONLY_VIEWS = Object.freeze(
-  new Set(["finance", "bookkeeping", "inventory", "sponsors", "sales-campaigns", "documents", "admin", "users"]),
+  new Set([
+    "finance", "bookkeeping", "inventory", "sponsors", "sales-campaigns", "email-queue", "documents", "admin", "users",
+  ]),
 );
 
 const item = (key, label) => Object.freeze({ key, label, adminOnly: ADMIN_ONLY_VIEWS.has(key) });

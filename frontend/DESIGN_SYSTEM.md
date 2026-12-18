@@ -143,10 +143,14 @@ Device authorization uses a standalone page outside the workspace shell.
   account can open visible; do not add a More menu. The list lives in
   `frontend/src/core/access.js` and `frontend/index.html` mirrors it.
 - Accounts are admin or not. Finance, Bookkeeping, Inventory, CRM, Sales
-  campaigns, Documents, Admin and Users are admin-only: every other account
-  does not see them in the sidebar, the rail or the drawer, and a group left
-  with nothing to show (Finance, Admin) is not drawn at all. Mark such an item,
-  and a group made only of such items, with `data-admin-only`. Until the role
+  campaigns, Email queue, Documents, Admin and Users are admin-only: every
+  other account does not see them in the sidebar, the rail or the drawer, and a
+  group left with nothing to show (Sales, Finance, Admin) is not drawn at all,
+  so such an account sees four groups: Tasks, Operations, Marketing and
+  Knowledge. Mark such an item, and a group made only of such items, with
+  `data-admin-only`. A sidebar count that belongs to an admin-only item is
+  requested only for an admin (`onAdminAccess` in `shell/access.js`), never
+  while the role is unknown. Until the role
   is known the admin-only destinations stay hidden; the last role the server
   reported is remembered per browser so an admin's sidebar does not jump on
   reload. Opening an admin-only address without the role shows the one

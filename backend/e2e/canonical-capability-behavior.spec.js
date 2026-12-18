@@ -886,10 +886,12 @@ test.describe('canonical frontend capability behavior', () => {
     const closed = operatorPage.locator('[data-access-state="admin-only"]');
     await expect(closed.getByRole('heading', { level: 1 })).toHaveText('This area is available to admin accounts only');
     await expect(operatorPage.locator('[data-crm-detail]')).toHaveCount(0);
-    for (const view of ['sponsors', 'sales-campaigns', 'finance', 'bookkeeping', 'inventory', 'documents', 'admin', 'users']) {
+    for (const view of ['sponsors', 'sales-campaigns', 'email-queue', 'finance', 'bookkeeping', 'inventory', 'documents', 'admin', 'users']) {
       await expect(operatorPage.locator(`.workspace-nav-button[data-workspace-view="${view}"]`)).toBeHidden();
     }
-    await expect(operatorPage.locator('.workspace-nav-button[data-workspace-view="email-queue"]')).toBeVisible();
+    // With the Email queue closed nothing in Sales is left, so the group is not drawn.
+    await expect(operatorPage.locator('.dk-nav-group__label:visible')).toHaveText(['Tasks', 'Operations', 'Marketing', 'Knowledge']);
+    await expect(operatorPage.locator('.workspace-nav-button[data-workspace-view="promotion"]')).toBeVisible();
     await expect(page.locator('.workspace-nav-button[data-workspace-view="sponsors"]')).toBeVisible();
     await closed.getByRole('link', { name: 'Back to Queue' }).click();
     await expect(operatorPage).toHaveURL(/\/tasks$/);

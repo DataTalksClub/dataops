@@ -50,21 +50,22 @@ describe("which destinations an account sees", () => {
       assert.deepEqual(labels(visibleNavGroups(role)), [
         ["Tasks", ["Queue", "Cards", "Templates", "Recurring", "Inbox"]],
         ["Operations", ["Newsletter", "Calendar", "Podcast"]],
-        ["Sales", ["Email queue"]],
         ["Marketing", ["Plans", "Campaigns", "Content queue", "Metrics"]],
         ["Knowledge", ["Operating Model", "Process Docs"]],
       ], `role ${role}`);
     }
   });
 
-  test("closes exactly the eight admin-only views", () => {
+  test("closes exactly the nine admin-only views", () => {
     assert.deepEqual(
       [...ADMIN_ONLY_VIEWS].sort(),
-      ["admin", "bookkeeping", "documents", "finance", "inventory", "sales-campaigns", "sponsors", "users"],
+      ["admin", "bookkeeping", "documents", "email-queue", "finance", "inventory", "sales-campaigns", "sponsors", "users"],
     );
     assert.equal(canSeeView("finance", "admin"), true);
     assert.equal(canSeeView("finance", "operator"), false);
-    assert.equal(canSeeView("email-queue", "operator"), true);
+    assert.equal(canSeeView("email-queue", "admin"), true);
+    assert.equal(canSeeView("email-queue", "operator"), false);
+    assert.equal(canSeeView("promotion", "operator"), true);
     assert.equal(canSeeView("tasks", ""), true);
   });
 
@@ -93,7 +94,7 @@ describe("which destinations an account sees", () => {
       groups.filter((entry) => entry.adminOnly).map((entry) => entry.label),
       NAV_GROUPS.filter(({ items }) => items.every((entry) => entry.adminOnly)).map(({ label }) => label),
     );
-    assert.deepEqual(groups.filter((entry) => entry.adminOnly).map((entry) => entry.label), ["Finance", "Admin"]);
+    assert.deepEqual(groups.filter((entry) => entry.adminOnly).map((entry) => entry.label), ["Sales", "Finance", "Admin"]);
   });
 
   test("one stylesheet rule hides the marked destinations unless the page is marked admin", () => {
@@ -145,6 +146,7 @@ describe("which addresses are closed", () => {
       "/sponsors/people/:personId",
       "/sponsors/leads/:leadId",
       "/sponsors/newsletters/:newsletterId",
+      "/email-queue",
       "/sales-campaigns",
       "/sales-campaigns/:campaignId",
       "/documents",
@@ -161,10 +163,13 @@ describe("which addresses are closed", () => {
     assert.equal(adminOnlyViewForPath("/sponsors"), "sponsors");
     assert.equal(adminOnlyViewForPath("/sponsors/deals/deal-1"), "sponsors");
     assert.equal(adminOnlyViewForPath("/sales-campaigns/c%201"), "sales-campaigns");
+    assert.equal(adminOnlyViewForPath("/email-queue"), "email-queue");
+    assert.equal(adminOnlyViewForPath("/email-queue?item=eq-1"), "email-queue");
+    assert.equal(adminOnlyViewForPath("/email-queue?campaign=c1&status=review"), "email-queue");
     assert.equal(adminOnlyViewForPath("/documents/signing"), "documents");
     assert.equal(adminOnlyViewForPath("/admin"), "admin");
     assert.equal(adminOnlyViewForPath("/users"), "users");
-    for (const open of ["/", "/tasks?taskId=1", "/cards", "/email-queue?campaign=c1", "/newsletter/42", "/processes", ""]) {
+    for (const open of ["/", "/tasks?taskId=1", "/cards", "/promotion", "/newsletter/42", "/processes", ""]) {
       assert.equal(adminOnlyViewForPath(open), "", open);
     }
   });
@@ -182,9 +187,11 @@ describe("which addresses are closed", () => {
     assert.equal(accessRole(), "");
     assert.equal(isAdminAccess(), false);
     assert.equal(canOfferPath("/finance"), false);
+    assert.equal(canOfferPath("/email-queue?item=eq-1"), false);
     assert.equal(canOfferPath("/tasks"), true);
     setAccessRole("admin");
     assert.equal(canOfferPath("/finance"), true);
+    assert.equal(canOfferPath("/email-queue?item=eq-1"), true);
     setAccessRole(null);
     assert.equal(accessRole(), "");
   });
@@ -208,6 +215,7 @@ function createShellHarness(options = {}) {
   const requests = [];
   const navigations = [];
   const titles = [];
+  const adminAccess = [];
   let route = options.route || null;
   let answer = options.answer || (() => ({ user: { id: "u1", role: "operator" } }));
   const shell = createAccessShell({
@@ -216,6 +224,7 @@ function createShellHarness(options = {}) {
     getActiveWorkspaceRoute: () => route,
     isOperationsWorkspaceVisible: () => options.workspaceVisible ?? true,
     navigateCanonicalWorkspace: (...args) => navigations.push(args),
+    onAdminAccess: () => adminAccess.push(shell.role()),
     readLocalPreviewContext: async () => options.localContext || null,
     request: async (url) => {
       requests.push(String(url));
@@ -227,6 +236,7 @@ function createShellHarness(options = {}) {
     workApiUrl: (url) => url,
   });
   return {
+    adminAccess,
     documentList,
     documentRef,
     navigations,
@@ -389,6 +399,51 @@ describe("learning and remembering the role", () => {
   });
 });
 
+describe("work only an admin may ask for", () => {
+  test("starts when the server reports an admin, once", async () => {
+    const harness = createShellHarness({ answer: () => ({ user: { id: "u1", role: "admin" } }) });
+    assert.deepEqual(harness.adminAccess, []);
+    await harness.shell.refresh();
+    assert.deepEqual(harness.adminAccess, ["admin"]);
+    harness.shell.learn("admin");
+    await harness.shell.refresh();
+    assert.deepEqual(harness.adminAccess, ["admin"]);
+  });
+
+  test("never starts for another account, an unknown role or an outage", async () => {
+    const operator = createShellHarness();
+    await operator.shell.refresh();
+    operator.shell.learn("");
+    assert.deepEqual(operator.adminAccess, []);
+
+    const offline = createShellHarness({ answer: () => { throw new Error("offline"); } });
+    await offline.shell.refresh();
+    assert.deepEqual(offline.adminAccess, []);
+  });
+
+  test("leaves a remembered admin to the startup request and restarts after a correction", async () => {
+    // The page asks at startup for a remembered admin, so confirming it adds nothing.
+    const remembered = createShellHarness({ remembered: "admin", answer: () => ({ user: { role: "admin" } }) });
+    assert.equal(remembered.shell.isClosed("email-queue"), false);
+    await remembered.shell.refresh();
+    assert.deepEqual(remembered.adminAccess, []);
+
+    const corrected = createShellHarness({ remembered: "operator" });
+    assert.equal(corrected.shell.isClosed("email-queue"), true);
+    corrected.shell.learn("admin");
+    assert.deepEqual(corrected.adminAccess, ["admin"]);
+  });
+
+  test("the page asks for the Email queue count through the access check only", () => {
+    const source = readFileSync(path.join(repoRoot, "frontend/src/runtime/application.js"), "utf8");
+    const calls = [...source.matchAll(/^.*refreshEmailQueueBadge\(\).*$/gm)].map(([line]) => line.trim());
+    assert.deepEqual(calls, [
+      "onAdminAccess: () => emailQueueSurface?.refreshEmailQueueBadge(),",
+      'if (!accessShell.isClosed("email-queue")) emailQueueSurface.refreshEmailQueueBadge();',
+    ]);
+  });
+});
+
 describe("opening a closed address", () => {
   test("shows one calm state with a single way back to the Queue, and loads nothing", async () => {
     const harness = createShellHarness({ remembered: "operator" });
@@ -417,9 +472,18 @@ describe("opening a closed address", () => {
     const admin = createShellHarness({ remembered: "admin" });
     assert.equal(admin.shell.renderClosedView("finance"), false);
     assert.equal(admin.documentList.children.length, 0);
+    assert.equal(admin.shell.renderClosedView("email-queue"), false);
     const operator = createShellHarness({ remembered: "operator" });
-    assert.equal(operator.shell.renderClosedView("email-queue"), false);
+    assert.equal(operator.shell.renderClosedView("promotion"), false);
     assert.equal(operator.shell.renderClosedView("tasks"), false);
+  });
+
+  test("closes the Email queue and every address in it without asking the queue for anything", () => {
+    const harness = createShellHarness({ remembered: "operator" });
+    assert.equal(harness.shell.isClosed("email-queue"), true);
+    assert.equal(harness.shell.renderClosedView("email-queue"), true);
+    assert.equal(harness.state(), "admin-only");
+    assert.deepEqual(harness.requests, []);
   });
 
   test("waits quietly while the role is unknown, then repaints", async () => {
