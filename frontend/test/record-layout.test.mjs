@@ -13,6 +13,8 @@ import { setAccessRole } from "../src/core/access.js";
 import { renderEpisodePage } from "../src/surfaces/podcast/detail.js";
 import { episodeNextStep } from "../src/surfaces/podcast/model.js";
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
+import { createUnitDetail } from "../src/surfaces/promotion-unit-card.js";
+import { postStep } from "../src/surfaces/promotion-record.js";
 
 const savedDocument = globalThis.document;
 const savedMatchMedia = globalThis.matchMedia;
@@ -882,4 +884,126 @@ test("a sales campaign that is missing or failed says so with the way back; link
   } finally {
     setAccessRole("admin");
   }
+});
+
+// A synthetic content queue post: a rewritten draft for two platforms, with a score and one correction note.
+function contentPost(extra = {}) {
+  return {
+    id: "post-1", occasionKey: "standalone:workshop", channel: "dtc-social", platforms: ["linkedin", "x"], title: "Workshop announcement",
+    body: "Evaluation sets drift three weeks after launch.\n\nFree workshop on Thursday.", plannedDate: "2026-12-08", plannedTime: "10:30",
+    status: "draft", version: 3, createdAt: "2026-12-01T10:00:00Z", createdBy: "writer",
+    versions: [
+      { n: 1, kind: "draft", at: "2026-12-01T10:00:00Z", by: "writer", body: "Join our amazing workshop!" },
+      { n: 2, kind: "rewrite", at: "2026-12-02T10:00:00Z", by: "writer", body: "Evaluation sets drift three weeks after launch.\n\nFree workshop on Thursday.", note: "Less salesy" },
+    ],
+    changeRequest: { body: "Less salesy", revisedAt: "2026-12-02T10:00:00Z" },
+    slopScore: { score: 0.12, pass: true, stale: false, band: "human-like", scoredAt: "2026-12-02T11:00:00Z" },
+    typefully: { draftId: "d-1", url: "https://typefully.example.invalid/d-1" },
+    corrections: [{ id: "c-1", rejectedCopy: "Join our amazing workshop!", comment: "No hype words.", createdAt: "2026-12-02T12:00:00Z", updatedAt: "2026-12-02T12:00:00Z" }],
+    ...extra,
+  };
+}
+
+function contentPostDetail(unit, { owner = true, ui = {} } = {}) {
+  const state = { platform: {}, version: {}, diff: {}, collapsed: true, editing: null, draft: null, requesting: null, requestText: "", ...ui };
+  const calls = [];
+  const actions = {
+    canGoBack: () => false, repaint: () => calls.push("repaint"), approve: () => calls.push("approve"), reject: () => calls.push("reject"),
+    saveCorrection: () => {}, deleteCorrection: () => {}, recalculate: () => {}, setCollapsed: () => {},
+  };
+  const build = () => createUnitDetail(new FakeDocument(), {
+    unit, occasion: { key: "standalone:workshop", kind: "event", title: "Evaluation workshop", date: "2026-12-10" }, today: "2026-12-05",
+    viewer: { owner }, ui: state, actions,
+  });
+  return { ...build(), build, state, calls };
+}
+
+test("a content queue post leads with its state and the one decision; Reject is in the menu; the preview comes before the closed rows", async () => {
+  const { body, foot } = contentPostDetail(contentPost());
+  assert.equal(foot, null, "no pinned bar with a second copy of the actions");
+  const order = body.children.map((node) => node.className.split(" ")[0]);
+  assert.deepEqual(order, ["dk-record__head", "dk-next", "dk-record__body"]);
+  assert.equal(body.querySelector(".dk-record__title"), null, "the pane head carries the post's name");
+  assert.match(body.querySelector(".dk-record__context").textContent, /^Post on LinkedIn \+ X · DTC · Evaluation workshop$/);
+  assert.equal(body.querySelector(".dk-record__context a").href, "/campaigns/standalone%3Aworkshop");
+  assert.deepEqual(body.querySelectorAll(".dk-record__state .dk-badge").map((n) => n.textContent), ["Rewritten"]);
+  assert.deepEqual(body.querySelectorAll(".dk-record__fact").map((n) => n.textContent), ["Tue 8 Dec, 10:30", "2 days before the event"]);
+
+  // One filled button, the step's; at most two secondary; the destructive one in the menu, last.
+  const filled = body.querySelectorAll(".dk-button--primary");
+  assert.deepEqual(filled.map((n) => n.textContent), ["Approve"]);
+  assert.ok(body.querySelector(".dk-next").contains(filled[0]));
+  assert.match(body.querySelector(".dk-next__text").textContent, /Mira rewrote it: approve it, or ask again/);
+  assert.equal(body.querySelector(".dk-next__meta").textContent, "You asked: Less salesy");
+  assert.deepEqual(body.querySelectorAll(".dk-record__actions .dk-button--secondary").map((n) => n.textContent).filter(Boolean), ["Request changes", "Edit"]);
+  const items = body.querySelectorAll(".dk-record__more .dk-menu__item");
+  assert.equal(items.at(-1).textContent, "Reject…");
+  assert.ok(items.at(-1).classList.contains("dk-menu__item--danger"));
+  assert.equal(body.querySelector(".dk-record__actions .dk-button--danger"), null);
+
+  // No control twice.
+  const acts = body.querySelectorAll("[data-act]").map((n) => n.dataset.act);
+  assert.equal(new Set(acts).size, acts.length, `each control once: ${acts.join(", ")}`);
+  for (const gone of ["skip", "more"]) assert.ok(!acts.includes(gone), gone);
+
+  // The preview first (versions and platform tabs in its head), then closed rows that say what is inside.
+  const main = body.querySelector(".dk-record__main");
+  assert.deepEqual(main.children.map((node) => node.className.split(" ")[0]), ["dk-record__section", "dk-disclosures"]);
+  const head = main.querySelector(".dk-record__section-head");
+  assert.equal(head.querySelector(".dk-record__section-title").textContent, "Preview");
+  assert.deepEqual(head.querySelectorAll(".promo-vrail__n").map((n) => n.textContent), ["2", "1"]);
+  assert.deepEqual(head.querySelectorAll(".promo-desk__tab").map((n) => n.getAttribute("aria-label")), ["LinkedIn", "X"]);
+  assert.ok(main.querySelector(".dk-record__section .promo-stage"));
+  const rows = main.querySelectorAll(".dk-disclosure");
+  assert.deepEqual(rows.map((row) => [row.querySelector(".dk-disclosure__title").textContent, row.querySelector(".dk-disclosure__meta").textContent, row.open]), [
+    ["Slop score", "0.12 · passes", false],
+    ["Corrections", "1 note on rejected copy", false],
+    ["Details", "Typefully", false],
+  ]);
+  // The state word and the planned time are said once.
+  assert.equal(body.textContent.split("Rewritten").length - 1, 1);
+  assert.equal(body.textContent.split("10:30").length - 1, 1);
+});
+
+test("a content queue post's step follows its state", () => {
+  const step = (extra, options) => postStep(contentPost({ changeRequest: undefined, ...extra }), { owner: true, ...options });
+  assert.deepEqual(step({}), { text: "Approve it, or ask for changes", meta: "", idle: false, act: "approve", filled: true });
+  assert.equal(step({}, { group: [1, 2, 3] }).text, "Approve all 3 posts, or ask for changes");
+  assert.deepEqual(step({}, { owner: false }), { text: "Waiting for the owner's review", meta: "", idle: true, act: "", filled: false });
+  assert.equal(step({ body: "" }).text, "Mira hasn't written this yet");
+  assert.deepEqual(step({ blockedBy: "Editor" }), { text: "Blocked: Editor", meta: "Approving it clears the blocker", idle: false, act: "approve", filled: true });
+  assert.deepEqual(step({ status: "changes-requested", changeRequest: { body: "Shorter" } }), {
+    text: "Mira rewrites it on her next run", meta: "You asked: Shorter", idle: false, act: "reopen", filled: false,
+  });
+  assert.equal(step({ status: "approved" }).idle, true);
+  assert.equal(step({ status: "approved", queueHold: "approval not verified" }).text, "Not in the scheduling queue: approval not verified");
+  assert.equal(step({ status: "scheduled" }).meta, "Changing it withdraws the approval");
+  assert.deepEqual(step({ status: "rejected" }), { text: "Nothing left to do: it will not go out", meta: "", idle: true, act: "reopen", filled: false });
+  assert.equal(step({ status: "published" }, { published: "https://example.invalid/p/1" }).act, "open");
+  assert.equal(step({ status: "published" }).act, "");
+  assert.equal(step({}, { video: true, media: false }).text, "Attach the video, then approve it");
+});
+
+test("a content queue post's forms take the step's place: Reject confirms with the danger button, a composer or editor leaves one filled button", async () => {
+  const rejecting = contentPostDetail(contentPost());
+  await rejecting.body.querySelector('[data-act="reject"]').click();
+  assert.deepEqual(rejecting.calls, ["repaint"]);
+  const asked = rejecting.build().body;
+  const form = asked.querySelector('.dk-next[data-form="reject"]');
+  assert.deepEqual(form.querySelectorAll("button").map((n) => [n.textContent, n.className]), [
+    ["Reject post", "dk-button dk-button--danger"],
+    ["Keep", "dk-button dk-button--secondary"],
+  ]);
+  assert.equal(asked.querySelector(".dk-button--primary"), null);
+  await form.querySelector('[data-act="keep"]').click();
+  assert.equal(rejecting.state.rejecting, null);
+
+  for (const ui of [{ requesting: "post-1" }, { editing: "post-1" }]) {
+    const open = contentPostDetail(contentPost(), { ui });
+    assert.equal(open.body.querySelector(".dk-next"), null);
+    assert.equal(open.body.querySelector(".dk-record__actions"), null);
+    assert.equal(open.body.querySelectorAll(".dk-button--primary").length + open.foot.querySelectorAll(".dk-button--primary").length, 1);
+  }
+  // While editing, the closed rows step aside too: the form is the screen.
+  assert.equal(contentPostDetail(contentPost(), { ui: { editing: "post-1" } }).body.querySelector(".dk-disclosures"), null);
 });

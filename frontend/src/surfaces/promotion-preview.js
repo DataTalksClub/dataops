@@ -18,10 +18,9 @@
  *     body instead of unit.body. `collapsed` cuts the text where the feed
  *     does (LinkedIn ~3 lines/210 chars, a single long X post at 280) with
  *     a clickable "…more" / "Show more" that expands in place. The desk
- *     prepends its version rail into the returned element (it is a flex
- *     row, items aligned to the top), so the rail hugs the card's left edge.
+ *     shows the versions in the preview section's head, above the stage.
  *   foldsAt(unit, platform, version?) -> boolean: whether the collapsed
- *     view hides anything (drives the "Show collapsed" checkbox).
+ *     view hides anything (drives the More menu's "Show the full post").
  *   countIssues(doc, unit, platform, version?) -> HTMLElement | null: the
  *     quiet bottom note ("333 / 280 · long post, needs Premium",
  *     "Fill before it goes out: [CODE]"), only when there is a problem.

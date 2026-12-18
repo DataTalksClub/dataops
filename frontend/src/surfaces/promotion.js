@@ -2,8 +2,10 @@
 //
 // A page header ("N to review · M going out this week" and a campaign filter
 // that autocompletes), then a dk-split: one list on the left and the post in
-// focus on the right (promotion-unit-card.js) with its action bar pinned to
-// the bottom of the pane. A segmented "Needs you N | All M" in the list head
+// focus on the right as a record (promotion-record.js frames it,
+// promotion-unit-card.js and promotion-video.js fill it). The pane's head
+// holds the way back (phones), the post's name, "N of M" and the arrows; the
+// pane's foot appears only while a form is open (Request changes, edit). A segmented "Needs you N | All M" in the list head
 // (saved on the profile as contentQueue.view) picks the list. "Needs you" is
 // the review queue, one group per campaign, most urgent first, "No campaign"
 // last; no group heads when one campaign is left or the filter picks one.
@@ -16,8 +18,9 @@
 // announcement (Slack + email + Telegram, promotion-siblings.js) are one row
 // with a tab per destination; Approve, Request changes and Reject act on all.
 //
-// Approve, Request changes, Reject and Save and approve go to the server at
-// once and move on to the next post; a toast appears only when a call fails.
+// Approve, Request changes, Reject (after its confirmation) and Save and
+// approve go to the server at once and move on to the next post; a toast
+// appears only when a call fails.
 // "Back" (Z) reopens the post acted on last, as a stack. "Move back to review"
 // (approved, rejected, changes-requested) puts a decided post back into the
 // queue as a draft and keeps it in focus.
@@ -28,11 +31,11 @@
 // Phone (promotion-mobile.js): one pane at a time. /content opens on the
 // list; a tapped row, or ?post=, opens the post full screen with "Queue" back
 // to the list in its head (a tapped row is a history entry, so the OS Back
-// returns to the list too). The bar keeps Approve and Request changes and a
-// "More" menu; a quick horizontal swipe on the post steps through the queue.
+// returns to the list too). A quick horizontal swipe on the post steps
+// through the queue.
 //
 // Keys (hints only in tooltips): A approve, R request changes, E edit,
-// X reject, J/K next/previous, 1/2 platform, D diff, Z back, Esc closes,
+// X reject (X again confirms), J/K next/previous, 1/2 platform, D diff, Z back, Esc closes,
 // C comments on the text selected in the card (promotion-comments.js).
 import { SPLIT_BACK_ICON } from "./split-back-icon.js";
 import { accountLabel, avatarFor, mailShortLabel, platformLogo, platformsFor } from "./promotion-preview.js";
@@ -40,12 +43,13 @@ import { createTypefullySync } from "./promotion-typefully-sync.js";
 import { createQuoteButton } from "./promotion-comments.js";
 import { siblingLogo } from "./promotion-siblings.js";
 import { applyEdit } from "./promotion-propagate.js";
+import { missingPost } from "./promotion-record.js";
 import { createSlopRecalculate } from "./promotion-slop.js";
 import { createUnitDetail, el, hasUnitCopy, isRevised, needsReview, shortDate } from "./promotion-unit-card.js";
 import { createVideoDetail, isShortVideo } from "./promotion-video.js";
 import { attachSwipe, isPhone, trackKeyboard } from "./promotion-mobile.js";
 import {
-  NO_CAMPAIGN, allGroups, appendUnitMetaBadges, attachCampaignOptions, campaignOf, campaignOptions, dayDiff, excerpt, goingOutThisWeek, leadText, planUnits, plural, queueGroups,
+  NO_CAMPAIGN, allGroups, appendUnitMetaBadges, attachCampaignOptions, campaignOf, campaignOptions, dayDiff, excerpt, goingOutThisWeek, planUnits, plural, queueGroups,
   reviewItems, unitStatus,
 } from "./promotion-queue.js";
 
@@ -75,6 +79,9 @@ export function createPromotionSurface(context) {
   let error = "";
   let inflight = null;
   let current = "";
+  // The post the URL asked for, until the plan answers; then `missing` when the plan does not have it.
+  let asked = "";
+  let missing = "";
   let campaign = "";
   let approvalFilter = "";
   let view = "detail";
@@ -90,7 +97,7 @@ export function createPromotionSurface(context) {
   const pinned = new Map();
   const ui = {
     platform: {}, version: {}, diff: {}, sibling: {}, collapsed: true, editing: null, draft: null,
-    requesting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false, more: false, correctionForm: null, slop: {},
+    requesting: null, rejecting: null, requestText: "", quotes: [], quotesKey: "", focusQuote: false, correctionForm: null, slop: {},
   };
   const windowRef = documentRef.defaultView || globalThis;
 
@@ -202,7 +209,7 @@ export function createPromotionSurface(context) {
     ui.requesting = null;
     ui.requestText = "";
     ui.quotes = [];
-    ui.more = false;
+    ui.rejecting = null;
     ui.correctionForm = null;
   };
 
@@ -365,13 +372,6 @@ export function createPromotionSurface(context) {
         method: "DELETE",
       }),
     }),
-    skip: () => {
-      // Skip: leave this post as it is and move on to the next one in the queue.
-      const { items } = queueGroups(plan, { campaign, hidden, pinned });
-      if (!items.length) return;
-      const index = items.findIndex(({ unit }) => unit.id === current);
-      select(items[(index + 1 + items.length) % items.length].unit.id);
-    },
     repaint: () => paint(),
     setCollapsed,
     back,
@@ -402,6 +402,7 @@ export function createPromotionSurface(context) {
   }
 
   function select(id, { toDetail = true } = {}) {
+    missing = "";
     if (id !== current) {
       resetForms();
     }
@@ -758,10 +759,19 @@ export function createPromotionSurface(context) {
     back.addEventListener("click", toList);
     head.append(back);
     if (!found) {
-      head.append(el(documentRef, "h2", "dk-split__title", "Content queue"));
+      head.append(el(documentRef, "h2", "dk-split__title", missing ? "Post not found" : "Content queue"));
       const empty = el(documentRef, "div", "dk-split__empty");
       const box = el(documentRef, "div", "dk-empty");
-      box.append(el(documentRef, "p", "dk-empty__title", "Nothing left to review"), el(documentRef, "p", "dk-empty__desc", "New drafts from Mira land here."));
+      if (missing) {
+        box.append(...missingPost(documentRef, missing, items.length > 0, () => {
+          missing = "";
+          current = "";
+          if (!items.length) listView = "all";
+          paint({ top: true });
+        }));
+      } else {
+        box.append(el(documentRef, "p", "dk-empty__title", "Nothing left to review"), el(documentRef, "p", "dk-empty__desc", "New drafts from Mira land here."));
+      }
       empty.append(box);
       pane.append(head, empty);
       return pane;
@@ -769,21 +779,10 @@ export function createPromotionSurface(context) {
     const { occasion, siblings } = found;
     // A row of siblings shows the destination tab picked, or its first unit.
     const unit = siblings.find((item) => item.id === ui.sibling[found.unit.id]) || found.unit;
-    const camp = campaignOf(occasion);
-    const title = el(documentRef, "h2", "dk-split__title promo-queue__title", camp ? camp.title : "No campaign");
+    // The post's own name; its campaign is the record's context link.
+    const title = el(documentRef, "h2", "dk-split__title promo-queue__title", unit.title || excerpt(unit, 80));
     title.tabIndex = -1;
-    if (camp) title.title = camp.title; // the full name when the head cuts it short
-    const ctx = el(documentRef, "p", "promo-queue__ctx");
-    ctx.append(el(documentRef, "span", "dk-mono promo-queue__when", `${shortDate(unit.plannedDate)}${unit.plannedTime ? `, ${unit.plannedTime}` : ""}`));
-    const lead = leadText(unit, occasion);
-    if (lead) {
-      const leadNode = el(documentRef, "span", "promo-queue__lead", lead);
-      leadNode.title = lead;
-      ctx.append(leadNode);
-    }
-    const today = plan?.window?.today;
-    const late = today && unit.plannedDate ? dayDiff(today, unit.plannedDate) : 0;
-    if (late > 0 && !["published", "rejected"].includes(unit.status)) ctx.append(el(documentRef, "span", "promo-queue__late", `${plural(late, "day")} late`));
+    title.title = title.textContent; // the full name when the head cuts it short
     const index = items.findIndex(({ unit: item }) => item.id === found.unit.id);
     const position = el(documentRef, "span", "promo-queue__pos", index >= 0 ? `${index + 1} of ${items.length}` : "Not in the queue");
     const step = (delta) => {
@@ -801,19 +800,21 @@ export function createPromotionSurface(context) {
       button.addEventListener("click", () => step(delta));
       return button;
     };
+    const today = plan?.window?.today || "";
     const detail = isShortVideo(unit)
-      ? createVideoDetail(documentRef, { unit, viewer: plan?.viewer, ui, actions, api })
-      : createUnitDetail(documentRef, { unit, siblings, viewer: plan?.viewer, ui, actions, campaignOptions: attachCampaignOptions(plan) });
-    // The date line and the platform tabs: one line under the title on a phone, inline on a desktop.
-    const sub = el(documentRef, "div", "promo-queue__sub");
-    sub.append(ctx, detail.tabs);
-    head.append(title, sub, position, arrow("Previous (K)", SPLIT_BACK_ICON, -1), arrow("Next (J)", CHEVRON_NEXT, 1));
+      ? createVideoDetail(documentRef, { unit, occasion, today, viewer: plan?.viewer, ui, actions, api })
+      : createUnitDetail(documentRef, { unit, occasion, today, siblings, viewer: plan?.viewer, ui, actions, campaignOptions: attachCampaignOptions(plan) });
+    head.append(title, position, arrow("Previous (K)", SPLIT_BACK_ICON, -1), arrow("Next (J)", CHEVRON_NEXT, 1));
     const scroll = el(documentRef, "div", "dk-split__scroll promo-queue__scroll");
     scroll.append(detail.body);
-    attachSwipe(windowRef, scroll, { step, allowed: () => isPhone(windowRef) && !ui.editing && !ui.requesting && !ui.more });
-    const foot = el(documentRef, "div", "dk-split__foot promo-queue__foot");
-    foot.append(detail.foot);
-    pane.append(head, scroll, foot);
+    attachSwipe(windowRef, scroll, { step, allowed: () => isPhone(windowRef) && !ui.editing && !ui.requesting });
+    pane.append(head, scroll);
+    // A form in progress (Request changes, edit) keeps its bar in the pane's foot.
+    if (detail.foot) {
+      const foot = el(documentRef, "div", "dk-split__foot promo-queue__foot");
+      foot.append(detail.foot);
+      pane.append(foot);
+    }
     return pane;
   }
 
@@ -830,7 +831,13 @@ export function createPromotionSurface(context) {
     if (error) {
       const callout = el(documentRef, "div", "dk-callout dk-callout--danger", error);
       callout.setAttribute("role", "alert");
-      content.replaceChildren(callout);
+      const retry = el(documentRef, "button", "dk-button dk-button--secondary", "Retry");
+      retry.type = "button";
+      retry.dataset.act = "retry-load";
+      retry.addEventListener("click", actions.reload);
+      const row = el(documentRef, "div", "dk-cluster");
+      row.append(retry);
+      content.replaceChildren(callout, row);
       return;
     }
     if (!plan) {
@@ -839,6 +846,9 @@ export function createPromotionSurface(context) {
     }
     const { groups, items, headed } = queueGroups(plan, { campaign, approval: approvalFilter, hidden, pinned });
     const rows = [...items, ...allGroups(plan, { campaign, approval: approvalFilter, hidden }).groups.flatMap((day) => day.items)];
+    if (asked) missing = asked === current && !planUnits(plan).some(({ unit }) => unit.id === asked) ? asked : "";
+    asked = "";
+    if (missing !== current) missing = "";
     let found = null;
     if (current && !hidden.has(current)) {
       found = rows.find(({ siblings }) => siblings.some((item) => item.id === current));
@@ -852,13 +862,13 @@ export function createPromotionSurface(context) {
         found = single ? { ...single, siblings: [single.unit] } : null;
       }
     }
-    if (!found) {
+    if (!found && !missing) {
       found = items[0] || (listView === "all" ? rows[0] : null) || null;
       current = found?.unit.id || "";
     }
     writeUrl();
     const split = el(documentRef, "div", "dk-split promo-queue__split");
-    split.dataset.view = found ? view : "list";
+    split.dataset.view = found || missing ? view : "list";
     split.append(listPane(groups, items.length, headed), detailPane(found, items));
     content.replaceChildren(header(reviewItems(plan, { hidden }).length), split);
     const list = content.querySelector(".promo-queue__list .dk-split__scroll");
@@ -897,10 +907,7 @@ export function createPromotionSurface(context) {
       button.click();
     };
     if (key === "escape") {
-      if (ui.more) {
-        ui.more = false;
-        paint();
-      } else if (ui.editing || ui.requesting || ui.correctionForm) {
+      if (ui.editing || ui.requesting || ui.rejecting || ui.correctionForm) {
         resetForms();
         paint();
       }
@@ -929,7 +936,7 @@ export function createPromotionSurface(context) {
     if (key === "a") press("approve");
     else if (key === "r") press("request");
     else if (key === "e") press("edit");
-    else if (key === "x") press("reject");
+    else if (key === "x") press(ui.rejecting ? "reject-confirm" : "reject");
     else if (key === "d") press("diff");
     else if (/^[1-4]$/.test(key)) {
       const tab = root.querySelectorAll("[data-plat]")[Number(key) - 1];
@@ -940,12 +947,6 @@ export function createPromotionSurface(context) {
     }
   }
   documentRef.addEventListener?.("keydown", onKey);
-  // A tap anywhere outside the "More" menu closes it.
-  documentRef.addEventListener?.("click", (event) => {
-    if (!ui.more || event.target?.closest?.(".promo-more")) return;
-    ui.more = false;
-    paint();
-  });
   trackKeyboard(windowRef, documentRef.documentElement);
   // The OS Back from a post opened on a phone returns to the list (see select).
   windowRef.addEventListener?.("popstate", () => {
@@ -973,6 +974,7 @@ export function createPromotionSurface(context) {
 
     const route = getActiveWorkspaceRoute();
     current = route.params.get("post") || "";
+    asked = current;
     const linked = Boolean(current);
     campaign = route.params.get("campaign") || "";
     approvalFilter = route.params.get("approval") || "";

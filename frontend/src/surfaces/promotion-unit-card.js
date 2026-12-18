@@ -1,8 +1,9 @@
 /**
- * The post in focus on the Content queue (promotion.js): everything in the
- * detail pane under its head.
+ * A text post in focus on the Content queue (promotion.js): the record in
+ * the detail pane (promotion-record.js builds its frame) and, while a form is
+ * open, the bar in the pane's foot.
  *
- *   const { body, foot } = createUnitDetail(documentRef, { unit, siblings, viewer, ui, actions });
+ *   const { body, foot } = createUnitDetail(documentRef, { unit, occasion, today, siblings, viewer, ui, actions });
  *
  * siblings  The units of one announcement shown as one row (Slack + email +
  *           Telegram, promotion-siblings.js), `unit` being the tab shown.
@@ -10,25 +11,23 @@
  *           Approve, Request changes and Reject act on all of them (the
  *           surface resolves the row), Edit edits the shown one.
  *
- * body  The scroller content: platform tabs (logo icons, one per platform the
- *       post goes to; a single-platform post keeps the empty row so nothing
- *       moves), the version column hugging the card's left edge
- *       ([3][2][1] newest on top, then [Diff]), the platform replica (or the
- *       in-place editor, or the side-by-side diff), the Request changes form,
- *       and the quiet bottom note (character count, placeholders) only when
- *       there is a problem.
- * foot  The bar pinned to the bottom of the pane (`dk-split__foot`):
- *       Approve, Request changes, Edit, Reject, "Move back to review" (owner,
- *       on approved, rejected and changes-requested posts) and the "Show
- *       collapsed" check; in edit mode Save and approve / Save / Cancel, the
- *       platforms the post goes to (toggles, Typefully posts), "Use LinkedIn
- *       text" on a platform with its own text, and for a row of related posts
- *       an "Apply to N related posts" check (off by default). Buttons carry
- *       data-act so keyboard shortcuts can press them; key hints live only in
- *       their tooltips. On a phone the bar keeps Approve and Request changes
- *       (and Move back to review, Open the published post) and puts Edit,
- *       Reject, Skip, Back and "Show collapsed" in a "More" menu
- *       (promotion-mobile.js).
+ * body  The record: context, state, Request changes and Edit, the More menu
+ *       (Move back to review, Show the full post, Calculate slop score, Add a
+ *       correction note, Back to the last post, Reject…), the Next band with
+ *       Approve, then the Preview section. Its head holds the versions
+ *       ([3][2][1] newest first, then [Diff]) and the platform tabs (logo
+ *       icons, one per platform the post goes to); its body the platform
+ *       replica (or the in-place editor, or the side-by-side diff) and the
+ *       quiet note (character count, placeholders) only when there is a
+ *       problem. Slop score, Corrections and Details are closed rows.
+ * foot  null, except while a form is open: the Request changes composer, or
+ *       in edit mode Save and approve / Save / Cancel, the platforms the post
+ *       goes to (toggles, Typefully posts), "Use LinkedIn text" on a platform
+ *       with its own text, and for a row of related posts an "Apply to N
+ *       related posts" check (off by default). The record's own actions and
+ *       its Next band step aside while a form is open, so the screen never
+ *       shows two filled buttons. Buttons carry data-act so keyboard
+ *       shortcuts can press them; key hints live only in their tooltips.
  *
  * A platform tab whose platform has its own text (not the shared one) wears a
  * small dot and says so in its tooltip.
@@ -37,12 +36,13 @@
  *   platform[unitId]   'li' | 'x' | 'mail' | 'chat'
  *   version[unitId]    the version number shown (absent = newest)
  *   diff[unitId]       true while the Diff view is on
- *   collapsed          boolean, the "Show collapsed" check (default true)
+ *   collapsed          boolean: long posts show folded, as in the feed (default true)
  *   editing            unit id in edit mode, or null
  *   draft              the post's draft while editing (promotion-composer.js createDraft)
  *   applySiblings      the "Apply to N related posts" check while editing
  *   sibling[leadId]    the sibling unit id whose tab is shown
  *   requesting         unit id with the Request changes form open, or null
+ *   rejecting          unit id whose Reject is waiting for its confirmation, or null
  *   requestText        the composer's general note
  *   quotes             pending inline comments [{ block, start, end, text, note }]
  *                      on the card as shown; they belong to `quotesKey`
@@ -50,15 +50,15 @@
  *                      any of those changes or the card is not shown
  *   quotesKey          see quotes
  *   focusQuote         true once a quote was added: its note takes the focus
- *   more               true while the phone bar's "More" menu is open
+ *   rows               which closed rows a person opened, per post
  *
  * actions
  *   approve(unit) reject(unit) requestChanges(unit, text) reopen(unit)
  *   save(unit, body, { approve, platforms, related }) restore(unit, n) clearBlocker(unit)
  *                      platforms: the Typefully platforms when they changed;
  *                      related: the sibling units to carry the edit over to
- *   setCollapsed(on)   the "Show collapsed" check (saved to the person's preferences)
- *   back() canGoBack() reopen the post acted on last (the bar's Back button, Z)
+ *   setCollapsed(on)   fold long posts or show them whole (saved to the person's preferences)
+ *   back() canGoBack() reopen the post acted on last (More menu, Z)
  *   repaint()
  *
  * Versions come from `unit.versions` ({ n, kind, at, by, body, note?, from? },
@@ -72,8 +72,7 @@ import { createDraft, createEditor, resetOwn } from "./promotion-composer.js";
 import { KIND_PLATFORM, PLATFORM_KIND, PLATFORM_LABEL, TYPEFULLY_PLATFORMS, ownPlatforms, platformChoices, unitPlatforms } from "./promotion-platform-copy.js";
 import { formatRequestBody, markQuotes, quoteChipText } from "./promotion-comments.js";
 import { destinationParts, siblingLogo } from "./promotion-siblings.js";
-import { createMoreMenu } from "./promotion-mobile.js";
-import { approvalBadgeInfo, scheduleModeInfo } from "./promotion-queue.js";
+import { composePostRecord } from "./promotion-record.js";
 import { createCorrectionsSection } from "./promotion-corrections.js";
 
 export function el(documentRef, tag, className, text = "") {
@@ -120,7 +119,7 @@ export function versionLabel(version) {
   return KIND_LABEL[version.kind] || version.kind;
 }
 
-function stamp(iso) {
+export function stamp(iso) {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
@@ -131,30 +130,11 @@ function versionTitle(version) {
   return `v${version.n} · ${versionLabel(version)} · ${stamp(version.at)}${version.note ? `\nYour note: ${version.note}` : ""}`;
 }
 
-const APPROVABLE = ["draft", "rejected", "changes-requested"];
-const REQUESTABLE = ["draft", "approved", "scheduled"];
-const REOPENABLE = ["approved", "rejected", "changes-requested"];
-const BACK_ICON =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" '
-  + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
 const SEND_HINT = "Enter to send, Shift+Enter for a new line";
 const MARKDOWN_PHRASE = "Remove the markdown, it shows as typed";
 const QUICK_PHRASES = ["Shorter", "Fix the opening line", "Less salesy, more concrete", "Wrong date or link", "Sounds AI-written"];
 
-/** One quiet line for a post that is not waiting on Alexey. */
-function stateText(unit) {
-  if (unit.status === "changes-requested") return ["neutral", "With Mira. She rewrites it on her next run."];
-  if (unit.status === "draft" && !hasUnitCopy(unit)) return ["neutral", "Mira hasn't written this yet."];
-  if (unit.blockedBy) return ["danger", `Blocked: ${unit.blockedBy}`];
-  if (unit.status === "approved" && unit.queueHold) return ["warning", `Not in the scheduling queue: ${unit.queueHold}.`];
-  if (unit.status === "approved") return ["info", "Approved, waiting to be scheduled."];
-  if (unit.status === "scheduled") return ["success", "Scheduled. Changing it withdraws the approval."];
-  if (unit.status === "published") return ["neutral", "Published."];
-  if (unit.status === "rejected") return ["danger", "Rejected. It will not go out."];
-  return null;
-}
-
-export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer, ui, actions, campaignOptions = [] }) {
+export function createUnitDetail(documentRef, { unit, occasion = null, today = "", siblings = [unit], viewer, ui, actions, campaignOptions = [] }) {
   const group = siblings.length > 1 ? siblings : null;
   const owner = Boolean(viewer?.owner);
   const button = (label, className, act, key, onClick) => {
@@ -190,78 +170,11 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
   }
   ui.quotes ||= [];
 
-  const body = el(documentRef, "div", "promo-desk");
-  body.dataset.unitId = unit.id;
-  // What it is and where it goes, one quiet line above the card:
+  // What it is and where it goes, for the record's context line:
   // "Post on LinkedIn + X · Alexey", "LinkedIn article · Alexey", "Slack · channel not set".
-  const what = el(documentRef, "p", "promo-desk__what");
-  what.append(avatarFor(documentRef, unit, "promo-desk__acct"));
-  (group ? destinationParts(group) : describeUnit(editing && ui.draft.platforms ? { ...unit, platforms: ui.draft.platforms } : unit)).forEach((part, at) => {
-    if (at) what.append(part.sep || " · ");
-    what.append(part.warn ? el(documentRef, "span", "promo-desk__missing", part.text) : part.text);
-  });
-  // A narrow screen cuts the line short; the tooltip keeps all of it.
-  what.title = what.textContent;
-  body.append(what);
-
-  // One quiet, compact metadata line: schedule authority, verified provider evidence, and remote timestamp.
-  const modeInfo = scheduleModeInfo(unit);
-  const authority = el(documentRef, "p", "promo-desk__authority");
-  authority.dataset.scheduleMode = modeInfo.mode;
-  const authParts = [];
-  authParts.push(el(documentRef, "span", "promo-desk__authority-label", modeInfo.label));
-
-  const extProvider = unit.externalSchedule?.provider
-    ? unit.externalSchedule.provider.charAt(0).toUpperCase() + unit.externalSchedule.provider.slice(1)
-    : "";
-  if (modeInfo.mode === "typefully" && unit.typefully?.url) {
-    const link = el(documentRef, "a", "promo-desk__authority-link", "Open in Typefully");
-    link.href = unit.typefully.url;
-    link.target = "_blank";
-    link.rel = "noopener";
-    if (unit.typefully.draftId) link.title = `Typefully draft ${unit.typefully.draftId}`;
-    authParts.push(link);
-  } else if (modeInfo.mode === "external" && modeInfo.url) {
-    const link = el(documentRef, "a", "promo-desk__authority-link", extProvider ? `Open in ${extProvider}` : "Open external schedule");
-    link.href = modeInfo.url;
-    link.target = "_blank";
-    link.rel = "noopener";
-    if (unit.externalSchedule?.externalId) link.title = `${extProvider || "External"} ID ${unit.externalSchedule.externalId}`;
-    authParts.push(link);
-  } else if (unit.status === "published" && (unit.externalUrl || unit.typefully?.url)) {
-    const link = el(documentRef, "a", "promo-desk__authority-link", "Open published post");
-    link.href = unit.externalUrl || unit.typefully.url;
-    link.target = "_blank";
-    link.rel = "noopener";
-    authParts.push(link);
-  }
-
-  if (modeInfo.mode === "external" && unit.externalSchedule?.externalId && !modeInfo.url) {
-    authParts[0].title = `${extProvider || "External"} ID ${unit.externalSchedule.externalId}`;
-  } else if (modeInfo.mode === "dataops-auto") {
-    const outboxText = unit.status === "published"
-      ? "Sent via email outbox"
-      : (unit.emailOutbox?.status || unit.outboxId || unit.status === "scheduled" ? "Queued in email outbox" : "");
-    if (outboxText) authParts.push(el(documentRef, "span", "", outboxText));
-  } else if (modeInfo.mode === "manual" && unit.taskId) {
-    const taskLink = el(documentRef, "a", "promo-desk__authority-link", "Owning task");
-    taskLink.href = `/tasks?taskId=${encodeURIComponent(unit.taskId)}`;
-    authParts.push(taskLink);
-  }
-
-  const remotePublished = unit.typefully?.publishedAt || unit.externalSchedule?.publishedAt || (unit.status === "published" ? unit.publishedAt : "");
-  const remoteScheduled = unit.typefully?.scheduledAt || unit.externalSchedule?.scheduledAt;
-  if (remotePublished) {
-    authParts.push(el(documentRef, "span", "", `Published ${stamp(remotePublished)}`));
-  } else if (remoteScheduled) {
-    authParts.push(el(documentRef, "span", "", `Scheduled ${stamp(remoteScheduled)}`));
-  }
-
-  authParts.forEach((part, idx) => {
-    if (idx) authority.append(" · ");
-    authority.append(part);
-  });
-  body.append(authority);
+  const kind = group ? destinationParts(group) : describeUnit(editing && ui.draft.platforms ? { ...unit, platforms: ui.draft.platforms } : unit);
+  // What needs a decision before the post itself: a missing campaign, a Typefully sync that went wrong.
+  const callouts = [];
 
   if (unit.needsOccasion) {
     const attach = el(documentRef, "div", "dk-callout promo-desk__callout");
@@ -293,7 +206,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       controls.append(select, attachBtn);
       attach.append(controls);
     }
-    body.append(attach);
+    callouts.push(attach);
   }
 
   if (owner && unit.typefully?.syncState === "conflict" && actions?.resolveTypefully) {
@@ -317,7 +230,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     takeBtn.addEventListener("click", () => actions.resolveTypefully(unit, "take-typefully"));
     controls.append(keepBtn, takeBtn);
     callout.append(controls);
-    body.append(callout);
+    callouts.push(callout);
   } else if (owner && unit.typefully?.syncState === "missing" && actions?.resolveTypefully) {
     const callout = el(documentRef, "div", "dk-callout dk-callout--warning promo-desk__callout");
     callout.dataset.promoTypefullyMissing = "";
@@ -330,7 +243,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     unlinkBtn.addEventListener("click", () => actions.resolveTypefully(unit, "unlink"));
     controls.append(unlinkBtn);
     callout.append(controls);
-    body.append(callout);
+    callouts.push(callout);
   } else if (unit.typefully?.syncState === "partial" || unit.typefully?.syncState === "error") {
     const callout = el(documentRef, "div", "dk-callout dk-callout--warning promo-desk__callout");
     callout.dataset.promoTypefullyPartial = "";
@@ -353,41 +266,10 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       }
       if (receipts.childNodes.length) callout.append(receipts);
     }
-    body.append(callout);
+    callouts.push(callout);
   }
-  const state = needsReview(unit) ? null : stateText(unit);
-  const badgeInfo = approvalBadgeInfo(unit);
-  if (state || badgeInfo.mark !== "none" || ["approved", "scheduled", "published"].includes(unit.status)) {
-    const line = el(documentRef, "p", "promo-desk__state");
-    if (state) {
-      const stateWrap = el(documentRef, "span", "promo-desk__statetext");
-      stateWrap.append(el(documentRef, "span", `dk-dot dk-dot--${state[0]}`), state[1]);
-      line.append(stateWrap);
-    }
-    if (badgeInfo.mark !== "none" || ["approved", "scheduled", "published"].includes(unit.status)) {
-      const approvalWrap = el(documentRef, "span", "promo-desk__approval");
-      const badgeClass = badgeInfo.tone === "neutral" ? "dk-badge" : `dk-badge dk-badge--${badgeInfo.tone}`;
-      const badge = el(documentRef, "span", badgeClass, badgeInfo.label);
-      badge.dataset.approvalMark = badgeInfo.mark;
-      approvalWrap.append(badge);
-      const who = unit.approvedBy || unit.approval?.by;
-      const ref = unit.approvalRef || unit.approval?.ref;
-      const details = [who ? `by ${who}` : "", ref ? `ref ${ref}` : ""].filter(Boolean).join(" · ");
-      if (details) approvalWrap.append(el(documentRef, "span", "dk-mono promo-desk__approvalmeta", details));
-      line.append(approvalWrap);
-    }
-    if (owner && unit.blockedBy) {
-      const clear = el(documentRef, "button", "dk-button dk-button--sm dk-button--secondary", "Clear blocker");
-      clear.type = "button";
-      clear.dataset.act = "clear-blocker";
-      clear.addEventListener("click", () => actions.clearBlocker(unit));
-      line.append(clear);
-    }
-    body.append(line);
-  }
-
-  // Platform tabs: logos only, shown in the detail header so the card starts right under it.
-  const tools = el(documentRef, "div", "promo-desk__tools");
+  // The preview's head controls: the versions, then the platform tabs (logos only).
+  const tools = [];
   if (group) {
     // One announcement, several destinations: a tab per sibling unit.
     const tabs = el(documentRef, "div", "dk-tabs dk-tabs--sm promo-desk__tabs");
@@ -409,7 +291,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       });
       tabs.append(tab);
     });
-    tools.append(tabs);
+    tools.push(tabs);
   } else if (platforms.length > 1 && copy) {
     const tabs = el(documentRef, "div", "dk-tabs dk-tabs--sm promo-desk__tabs");
     tabs.setAttribute("role", "tablist");
@@ -432,27 +314,43 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       });
       tabs.append(tab);
     });
-    tools.append(tabs);
+    tools.push(tabs);
   }
+
+  const content = [];
+  const rows = [];
+  const more = [];
+  const mode = editing ? "editing" : ui.requesting === unit.id && copy ? "requesting" : "";
+  const startEdit = () => {
+    ui.editing = unit.id;
+    ui.requesting = null;
+    ui.rejecting = null;
+    ui.draft = createDraft(unit);
+    ui.applySiblings = false;
+    delete ui.version[unit.id];
+    ui.diff[unit.id] = false;
+    actions.repaint();
+  };
+  const menuItem = (name, label, onClick) => ({ label, onClick, attrs: { "data-act": name } });
+  const finish = () => ({
+    body: composePostRecord(documentRef, {
+      unit, occasion, today, owner, group, ui, actions, kind, mode, callouts, tools, content, rows, more,
+      edit: copy && unit.status !== "published" ? { label: "Edit", start: startEdit } : null,
+    }),
+    foot: mode ? footBar() : null,
+  });
 
   if (!copy) {
     const empty = el(documentRef, "div", "dk-empty dk-empty--compact");
     empty.append(el(documentRef, "p", "dk-empty__title", "No text yet"), el(documentRef, "p", "dk-empty__desc", "Mira is still drafting this one."));
-    body.append(empty);
-    return { body, foot: footBar(), tabs: tools };
+    content.push(empty);
+    return finish();
   }
 
-  // The version column: newest on top, then Diff. One version keeps its space.
+  // The versions, newest first, then Diff: in the preview's head, before the platform tabs.
   function rail() {
     const nav = el(documentRef, "nav", "promo-vrail");
-    if (versions.length < 2 || editing) {
-      nav.className += " promo-vrail--empty";
-      nav.setAttribute("aria-hidden", "true");
-      return nav;
-    }
     nav.setAttribute("aria-label", "Versions");
-    // On a phone the row shares the "where it goes" line, which leaves it this much room.
-    body.style?.setProperty?.("--promo-versions", String(versions.length));
     for (const version of versions.slice().reverse()) {
       const item = el(documentRef, "button", `promo-vrail__n${version.note ? " promo-vrail__n--note" : ""}`, String(version.n));
       item.type = "button";
@@ -481,6 +379,7 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     nav.append(diff);
     return nav;
   }
+  if (versions.length > 1 && !editing) tools.unshift(rail());
 
   let editor = null;
   const related = () => (group && ui.applySiblings ? group.filter((item) => item.id !== unit.id) : []);
@@ -533,18 +432,16 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
         actions.repaint();
       },
     });
-    editor.element.prepend(rail());
-    body.append(scheduleRow(), editor.element);
+    content.push(scheduleRow(), editor.element);
     globalThis.setTimeout?.(() => editor.focus(), 0);
   } else if (showDiff) {
     const main = el(documentRef, "div", "promo-desk__diff");
-    main.append(rail(), createVersionDiff(documentRef, previous, viewed, versionLabel));
-    body.append(main);
+    main.append(createVersionDiff(documentRef, previous, viewed, versionLabel));
+    content.push(main);
   } else {
     const card = createPostCard(documentRef, unit, { platform, collapsed: ui.collapsed, version: asVersion });
     markQuotes(documentRef, card, ui.quotes);
-    card.prepend(rail());
-    body.append(card);
+    content.push(card);
   }
 
   if (viewed !== latest && !editing) {
@@ -556,41 +453,29 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       restore.addEventListener("click", () => actions.restore(unit, viewed.n));
       caption.append(" · ", restore);
     }
-    body.append(caption);
+    content.push(caption);
   }
 
-  // Stored slop-detect score plus the Recalculate button (phase 2): the score
+  // The stored slop-detect score as a closed row that says the score: it
   // describes the current copy, so older versions and the editor show none.
-  // When the scorer is down the section says "Score unavailable" and keeps
-  // the last stored score; the card never crashes on a failed rescore.
-  function slopSection() {
-    if (editing || showDiff || viewed !== latest || !copy) return null;
+  // A post never scored offers "Calculate slop score" in the More menu
+  // instead of a row that would open to one button. When the scorer is down
+  // the row says so and keeps the last stored score.
+  function slopRow() {
     const slop = unit.slopScore;
     const state = ui.slop?.[unit.id];
+    const canScore = owner && Boolean(actions?.recalculate);
+    if (!slop && !state) {
+      if (canScore) more.push(menuItem("recalculate", "Calculate slop score", () => actions.recalculate(unit)));
+      return null;
+    }
     const section = el(documentRef, "div", "promo-desk__slop");
     section.dataset.slopSection = "";
-    const head = el(documentRef, "div", "dk-cluster promo-desk__slop-head");
-    if (slop) {
-      const value = Number(slop.score);
-      const scoreText = Number.isFinite(value) ? `Slop ${value.toFixed(2)}` : "Slop score";
-      const tone = slop.stale ? "" : slop.pass ? "success" : "danger";
-      head.append(el(documentRef, "span", `dk-badge${tone ? ` dk-badge--${tone}` : ""} dk-mono`, scoreText));
-      if (slop.stale) head.append(el(documentRef, "span", "dk-badge dk-badge--warning", "Stale, edited since scoring"));
-    } else {
-      head.append(el(documentRef, "span", "promo-desk__slop-empty", "Slop score: not scored yet"));
-    }
-    if (owner && actions?.recalculate) {
-      const scoring = state?.status === "scoring";
-      const retry = button(scoring ? "Scoring…" : "Recalculate", "dk-button dk-button--secondary", "recalculate", null, () => actions.recalculate(unit));
-      retry.disabled = scoring;
-      retry.title = scoring ? "The scorer is checking the current copy" : "Score the current copy again through the slop scorer";
-      head.append(retry);
-    }
-    section.append(head);
-    const metaParts = [];
-    if (slop?.scoredAt) metaParts.push(`Scored ${stamp(slop.scoredAt)}`);
-    if (slop?.band) metaParts.push(slop.band);
-    if (metaParts.length) section.append(el(documentRef, "div", "promo-desk__slop-meta", metaParts.join(" · ")));
+    const value = Number(slop?.score);
+    const score = slop ? (Number.isFinite(value) ? value.toFixed(2) : "Scored") : "";
+    const verdict = !slop ? "Not scored yet" : slop.stale ? "stale, edited since scoring" : slop.pass ? "passes" : "over the limit";
+    const facts = [slop?.scoredAt ? `Scored ${stamp(slop.scoredAt)}` : "", slop?.band || ""].filter(Boolean);
+    if (facts.length) section.append(el(documentRef, "p", "promo-desk__slop-meta", facts.join(" · ")));
     const flagged = Array.isArray(slop?.flaggedPhrases) ? slop.flaggedPhrases.filter(Boolean) : [];
     if (flagged.length) section.append(el(documentRef, "p", "promo-desk__slop-flagged", `Flagged: ${flagged.join(", ")}`));
     if (state?.status === "scoring") {
@@ -604,7 +489,24 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     } else if (state?.status === "non-english") {
       section.append(el(documentRef, "p", "promo-desk__slop-meta", "Not scored: this copy is not English, and the slop model only reads English."));
     }
-    return section;
+    if (canScore) {
+      const scoring = state?.status === "scoring";
+      const retry = button(scoring ? "Scoring…" : "Recalculate", "dk-button--secondary dk-button--sm", "recalculate", null, () => actions.recalculate(unit));
+      retry.disabled = scoring;
+      retry.title = scoring ? "The scorer is checking the current copy" : "Score the current copy again through the slop scorer";
+      const row = el(documentRef, "div", "dk-cluster");
+      row.append(retry);
+      section.append(row);
+    }
+    return {
+      key: "slop",
+      title: "Slop score",
+      meta: [score, verdict].filter(Boolean).join(" · "),
+      body: section,
+      // A score over the limit, or a scorer that just answered, is why the reader came.
+      open: Boolean(state),
+      fallbackOpen: Boolean(slop && !slop.pass && !slop.stale),
+    };
   }
 
   if (!editing && !showDiff) {
@@ -612,18 +514,34 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     if (note) {
       const notes = el(documentRef, "div", "promo-desk__notes");
       notes.append(note);
-      body.append(notes);
+      content.push(notes);
     }
-    const slop = slopSection();
-    if (slop) body.append(slop);
+    if (foldsAt(unit, platform, asVersion)) {
+      more.push(menuItem("collapsed", ui.collapsed ? "Show the full post" : "Show the post collapsed", () => actions.setCollapsed(!ui.collapsed)));
+    }
+    if (viewed === latest) {
+      const slop = slopRow();
+      if (slop) rows.push(slop);
+    }
     if (actions?.saveCorrection && actions?.deleteCorrection) {
       const prevVersion = versions.length >= 2 ? versions[versions.length - 2] : null;
-      body.append(createCorrectionsSection(documentRef, {
-        unit,
-        previousBody: prevVersion?.body || "",
-        ui,
-        actions,
-      }));
+      const count = (unit.corrections || []).length;
+      const formOpen = ui.correctionForm?.unitId === unit.id;
+      const startNote = () => {
+        ui.correctionForm = { unitId: unit.id, correctionId: null, rejectedCopy: prevVersion?.body || "", comment: "", approvedCopy: unit.body || "" };
+        actions.repaint();
+      };
+      // No notes yet: the row would open to one button, so the button is a menu item.
+      if (!count && !formOpen) more.push(menuItem("add-correction", "Add a correction note", startNote));
+      else {
+        rows.push({
+          key: "corrections",
+          title: "Corrections",
+          meta: count ? `${count} ${count === 1 ? "note" : "notes"} on rejected copy` : "A new note",
+          body: createCorrectionsSection(documentRef, { unit, previousBody: prevVersion?.body || "", ui, actions, onAdd: startNote }),
+          open: formOpen,
+        });
+      }
     }
   }
 
@@ -792,9 +710,10 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
     return label;
   }
 
+  // The bar in the pane's foot while a form is open.
   function footBar() {
     const bar = el(documentRef, "div", "promo-desk__bar");
-    if (ui.requesting === unit.id && !editing && copy) return requestBar(bar);
+    if (mode === "requesting") return requestBar(bar);
     if (editing) {
       const review = owner && needsReview(unit);
       if (review) bar.append(button("Save and approve", "dk-button--primary", "save-approve", "⌘↵", () => save(true)));
@@ -823,90 +742,8 @@ export function createUnitDetail(documentRef, { unit, siblings = [unit], viewer,
       if (group) bar.append(relatedCheck());
       return bar;
     }
-    // On a phone the minor actions (class promo-desk__minor) move into the "More" menu.
-    const more = [];
-    // Back to the post acted on last: always in place, so the bar never shifts.
-    const back = el(documentRef, "button", "dk-button promo-desk__reject promo-desk__back promo-desk__minor");
-    back.type = "button";
-    back.dataset.act = "back";
-    back.title = "Back to the last post (Z)";
-    back.innerHTML = BACK_ICON;
-    back.append(el(documentRef, "span", "promo-desk__backlabel", "Back"));
-    back.disabled = !actions.canGoBack?.();
-    back.addEventListener("click", () => actions.back());
-    bar.append(back);
-    if (owner && APPROVABLE.includes(unit.status) && copy) {
-      const approve = button("Approve", "dk-button--primary", "approve", "A", () => actions.approve(unit));
-      if (group) approve.title = `Approve all ${group.length} posts (A)`;
-      bar.append(approve);
-    }
-    if (owner && REQUESTABLE.includes(unit.status) && copy) {
-      const request = button("Request changes", "dk-button--secondary", "request", "R", () => {
-        ui.requesting = ui.requesting === unit.id ? null : unit.id;
-        actions.repaint();
-      });
-      request.setAttribute("aria-expanded", String(ui.requesting === unit.id));
-      bar.append(request);
-    }
-    if (copy && unit.status !== "published") {
-      const edit = () => {
-        ui.editing = unit.id;
-        ui.requesting = null;
-        ui.draft = createDraft(unit);
-        ui.applySiblings = false;
-        delete ui.version[unit.id];
-        ui.diff[unit.id] = false;
-        actions.repaint();
-      };
-      bar.append(button("Edit", "dk-button--secondary promo-desk__minor", "edit", "E", edit));
-      more.push({ label: "Edit", menu: "edit", run: edit });
-    }
-    if (owner && unit.status === "draft") {
-      const reject = button("Reject", "promo-desk__reject promo-desk__minor", "reject", "X", () => actions.reject(unit));
-      if (group) reject.title = `Reject all ${group.length} posts (X)`;
-      bar.append(reject);
-      more.push({ label: group ? `Reject all ${group.length}` : "Reject", menu: "reject", danger: true, run: () => actions.reject(unit) });
-    }
-    if (owner && REOPENABLE.includes(unit.status) && copy) {
-      const reopen = button("Move back to review", "dk-button--secondary", "reopen", null, () => actions.reopen(unit));
-      reopen.title = unit.status === "changes-requested"
-        ? "Back into the queue as a draft; your change request is withdrawn"
-        : `Back into the queue as a draft; the ${unit.status === "rejected" ? "rejection" : "approval"} is cleared`;
-      bar.append(reopen);
-    }
-    bar.append(button("Skip", "promo-desk__reject promo-desk__minor", "skip", "J", () => actions.skip(unit)));
-    more.push({ label: "Skip", menu: "skip", run: () => actions.skip(unit) });
-    more.push({ label: "Back to the last post", menu: "back", disabled: back.disabled, run: () => actions.back() });
-    const published = unit.externalUrl || unit.typefully?.url;
-    if (unit.status === "published" && published) {
-      const open = el(documentRef, "a", "dk-button dk-button--secondary", "Open the published post");
-      open.href = published;
-      open.target = "_blank";
-      open.rel = "noopener";
-      bar.append(open);
-    }
-    bar.append(el(documentRef, "span", "promo-desk__spacer"));
-    const folds = copy && !showDiff && foldsAt(unit, platform, asVersion);
-    const label = el(documentRef, "label", `dk-check promo-desk__collapse${folds ? "" : " promo-desk__collapse--off"}`);
-    const box = el(documentRef, "input");
-    box.type = "checkbox";
-    box.dataset.act = "collapsed";
-    box.disabled = !folds;
-    box.checked = Boolean(folds && ui.collapsed);
-    box.addEventListener("change", () => actions.setCollapsed(box.checked));
-    label.append(box, el(documentRef, "span", "", "Show collapsed"));
-    bar.append(label);
-    if (folds) more.push({ label: "Show collapsed", menu: "collapsed", checked: Boolean(ui.collapsed), run: () => actions.setCollapsed(!ui.collapsed) });
-    bar.append(createMoreMenu(documentRef, {
-      open: Boolean(ui.more),
-      items: more,
-      onToggle: (open, { silent = false } = {}) => {
-        ui.more = open;
-        if (!silent) actions.repaint();
-      },
-    }));
     return bar;
   }
 
-  return { body, foot: footBar(), tabs: tools };
+  return finish();
 }

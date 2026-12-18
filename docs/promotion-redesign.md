@@ -18,20 +18,29 @@ them.
     check again", "Today and tomorrow", "This week", "Later". Each row shows
     two lines of text, platform marks, date and time, campaign. Units on the
     `other` channel are internal notes and stay out.
-  - Right, the post in focus (`promotion-unit-card.js`): head with campaign,
-    date, lead time ("1 day before the workshop", "N days late"), "2 of 31"
-    and ‹ ›; logo platform tabs; the version column `[3][2][1][Diff]` hugging
-    the card; the platform replica (`promotion-preview.js`) or its in-place
-    editor (`promotion-composer.js`); the Request changes form; the
-    character/placeholder note only when there is a problem.
-  - The bar pinned to the pane's foot: Approve, Request changes, Edit,
-    Reject, "Show collapsed". In edit mode: Save and approve, Save, Cancel.
+  - Right, the post in focus as a record (`promotion-record.js` frames it,
+    `promotion-unit-card.js` and `promotion-video.js` fill it). The pane head
+    has the post's name, "2 of 31" and ‹ ›. The record starts at its context
+    line (what it is, where it goes, the campaign as a link), then one state
+    badge with the planned time and lead time ("1 day before the workshop";
+    "N days late" as a second badge), Request changes and Edit, and a More
+    menu (Move back to review, Show the full post, Calculate slop score, Add
+    a correction note, Back to the last post, Reject… last). The Next band
+    says what is expected and carries the one filled button, Approve; Reject
+    asks there before it rejects. The Preview section has the versions
+    `[3][2][1][Diff]` and the logo platform tabs in its head, then the
+    platform replica (`promotion-preview.js`) or its in-place editor
+    (`promotion-composer.js`) and the character/placeholder note only when
+    there is a problem. Slop score, Corrections and Details are closed rows.
+  - The pane's foot appears only while a form is open: the Request changes
+    composer, or in edit mode Save and approve, Save, Cancel.
 - Approve, Request changes, Reject and Save and approve move on to the next
   post with an Undo toast. The request is sent when the toast times out, when
   the next action starts, or when the page is hidden.
 - Keys (in tooltips only): A, R, E, X, J/K, 1/2, D, Z, Esc.
-- Phone: one pane at a time with "‹ Queue (N)", the bar fixed to the bottom
-  of the screen, versions as a row above the card, the diff as stacked pairs.
+- Phone: one pane at a time with "‹ Queue (N)", the same record in one
+  column, an open form's bar fixed to the bottom of the screen, the diff as
+  stacked pairs.
 
 ## Versions
 

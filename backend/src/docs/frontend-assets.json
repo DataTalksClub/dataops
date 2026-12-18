@@ -253,6 +253,7 @@
     "src/surfaces/promotion-preview.js",
     "src/surfaces/promotion-propagate.js",
     "src/surfaces/promotion-queue.js",
+    "src/surfaces/promotion-record.js",
     "src/surfaces/promotion-replicas.js",
     "src/surfaces/promotion-siblings.js",
     "src/surfaces/promotion-slop.js",

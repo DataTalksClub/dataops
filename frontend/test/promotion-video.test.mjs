@@ -101,16 +101,22 @@ test("checks: Shorts over a minute warn, over three minutes stop; Reels past 90s
 });
 
 test("no video yet: a calm drop zone, Approve waits for the video", () => {
-  const { body, foot, tabs } = detail(unit());
+  const { body, foot } = detail(unit());
   const zone = body.querySelector(".promo-vdrop");
   assert.ok(zone);
   assert.equal(zone.querySelector(".promo-vdrop__title").textContent, "Drop a video or choose a file");
   assert.ok(zone.querySelector('input[type="file"]') || zone.querySelector('[data-act="choose-video"]'));
   assert.equal(body.querySelector(".promo-phone"), null);
-  const approve = foot.querySelector('[data-act="approve"]');
+  // The record: Approve in the Next band waits for the video; nothing is pinned in a foot.
+  assert.equal(foot, null);
+  assert.match(body.querySelector(".dk-next__text").textContent, /Attach the video, then approve it/);
+  const approve = body.querySelector('.dk-next [data-act="approve"]');
   assert.equal(approve.disabled, true);
   assert.equal(approve.title, "Attach the video first");
-  assert.deepEqual(tabs.querySelectorAll(".promo-desk__tab").map((tab) => tab.getAttribute("aria-label")), ["TikTok", "Instagram Reels", "YouTube Shorts"]);
+  assert.deepEqual(body.querySelectorAll(".dk-record__actions .dk-button--secondary").map((b) => b.textContent).filter(Boolean), ["Request changes", "Edit captions"]);
+  assert.ok(body.querySelector('.dk-record__more [data-act="reject"]'));
+  assert.match(body.querySelector(".dk-record__context").textContent, /^Short video · TikTok, Instagram Reels, YouTube Shorts · /);
+  assert.deepEqual(body.querySelectorAll(".dk-record__section-head .promo-desk__tab").map((tab) => tab.getAttribute("aria-label")), ["TikTok", "Instagram Reels", "YouTube Shorts"]);
 });
 
 test("with a video: the phone shows the platform's chrome and its own caption, and plays the signed URL", async () => {
@@ -122,7 +128,7 @@ test("with a video: the phone shows the platform's chrome and its own caption, a
   assert.equal(phone.querySelector(".promo-phone__caption-text").textContent, "How I review a week of posts in 30 seconds #buildinpublic");
   assert.ok(phone.querySelector(".promo-phone__rail"), "TikTok's right rail");
   assert.match(phone.querySelector(".promo-phone__sound").textContent, /original sound/);
-  assert.equal(first.foot.querySelector('[data-act="approve"]').disabled, false);
+  assert.equal(first.body.querySelector('[data-act="approve"]').disabled, false);
   assert.deepEqual(first.apiCalls[0], { method: "GET", path: "/units/v-1/media", body: undefined });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(first.calls.at(-1), ["repaint"], "repaints once the playback link arrives");
@@ -231,7 +237,7 @@ test("publishing by hand: an approved short offers download, copy and Mark publi
 
   const done = detail(unit({ media: MEDIA, status: "approved", publishedUrls: { tiktok: "https://www.tiktok.com/@al_grigor/video/1" } }));
   assert.match(done.body.querySelector(".promo-video__published").textContent, /Published/);
-  assert.match(done.body.querySelector(".promo-desk__state").textContent, /Published on 1 of 3/);
+  assert.match(done.body.querySelector(".dk-next").textContent, /Post the rest by hand.*Out on 1 of 3/);
 
   const draft = detail(unit({ media: MEDIA }));
   assert.equal(draft.body.querySelector(".promo-video__mark"), null, "nothing to publish before approval");

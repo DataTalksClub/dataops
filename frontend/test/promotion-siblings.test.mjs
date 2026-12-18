@@ -86,7 +86,9 @@ test("the queue shows siblings as one row with destination tabs; Approve approve
   assert.deepEqual(tabs.map((t) => t.getAttribute("aria-label")), ["Slack", "Telegram"]);
   await tabs[1].click();
   assert.equal(root.querySelector(".promo-desk").dataset.unitId, "tg");
-  assert.match(root.querySelector(".promo-desk__what").textContent, /Slack · channel not set \+ Telegram · chat not set/);
+  assert.match(root.querySelector(".dk-record__context").textContent, /Slack · channel not set \+ Telegram · chat not set/);
+  assert.equal(root.querySelector('.dk-next [data-act="approve"]').textContent, "Approve all 2");
+  assert.equal(root.querySelector('.dk-record__more [data-act="reject"]').textContent, "Reject all 2…");
   await doc.dispatch("keydown", { key: "a", target: { tagName: "BODY" } });
   // The Typefully sync runs on load for owners; it is not one of the post actions under test.
   const sent = requests.filter((r) => r.method === "POST" && r.url !== "/api/promotion/typefully/sync").map((r) => r.url).sort();

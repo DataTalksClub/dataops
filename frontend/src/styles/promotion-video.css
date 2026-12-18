@@ -12,12 +12,6 @@
   min-width: 0;
 }
 
-.promo-video__what,
-.promo-video__state {
-  margin-left: 0;
-  padding-left: 0;
-}
-
 /* ---------- the phone ---------- */
 .promo-phone {
   --promo-phone-w: 296px;

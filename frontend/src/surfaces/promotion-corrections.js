@@ -154,7 +154,9 @@ function renderCorrectionItem(documentRef, { unit, item, ui, actions }) {
   card.dataset.correctionId = item.id;
 
   const meta = el(documentRef, "div", "promo-corrections__meta");
-  const stampText = [formatStamp(item.updatedAt || item.createdAt), item.updatedBy || item.createdBy].filter(Boolean).join(" · ");
+  // The author is stored as an account id; only a name is worth showing.
+  const by = String(item.updatedBy || item.createdBy || "");
+  const stampText = [formatStamp(item.updatedAt || item.createdAt), /^[0-9a-f-]{20,}$/i.test(by) ? "" : by].filter(Boolean).join(" · ");
   meta.append(el(documentRef, "span", "promo-corrections__stamp", stampText));
 
   const itemActions = el(documentRef, "div", "promo-corrections__itemactions");
@@ -208,49 +210,17 @@ function renderCorrectionItem(documentRef, { unit, item, ui, actions }) {
   return card;
 }
 
-export function createCorrectionsSection(documentRef, { unit, previousBody = "", ui, actions }) {
+/**
+ * The body of the post's Corrections row: the notes, the form while one is
+ * being written, and "Add note". The row's title and count are the row's own
+ * (promotion-unit-card.js); `onAdd` opens the form for a new note.
+ */
+export function createCorrectionsSection(documentRef, { unit, previousBody = "", ui, actions, onAdd }) {
   const items = unit.corrections || [];
   const formOpen = ui.correctionForm?.unitId === unit.id;
   const section = el(documentRef, "section", "promo-corrections");
   section.setAttribute("aria-label", "Copy bank corrections");
   section.dataset.correctionsCount = String(items.length);
-
-  const head = el(documentRef, "div", "promo-corrections__head");
-  const titleWrap = el(documentRef, "div", "promo-corrections__titlewrap");
-  titleWrap.append(el(documentRef, "h2", "promo-corrections__title", "Corrections & rejected versions"));
-  if (items.length) {
-    titleWrap.append(el(documentRef, "span", "dk-badge", String(items.length)));
-  }
-  head.append(titleWrap);
-
-  if (!formOpen) {
-    const addBtn = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Add note");
-    addBtn.type = "button";
-    addBtn.dataset.act = "add-correction";
-    addBtn.addEventListener("click", () => {
-      ui.correctionForm = {
-        unitId: unit.id,
-        correctionId: null,
-        rejectedCopy: previousBody || "",
-        comment: "",
-        approvedCopy: unit.body || "",
-      };
-      actions.repaint();
-    });
-    head.append(addBtn);
-  }
-  section.append(head);
-
-  if (!items.length && !formOpen) {
-    section.append(
-      el(
-        documentRef,
-        "p",
-        "promo-corrections__empty",
-        "Record rejected copy and what to avoid next time so agents read it before drafting.",
-      ),
-    );
-  }
 
   if (formOpen && !ui.correctionForm.correctionId) {
     section.append(renderCorrectionForm(documentRef, { unit, ui, actions, previousBody }));
@@ -266,6 +236,16 @@ export function createCorrectionsSection(documentRef, { unit, previousBody = "",
       }
     }
     section.append(list);
+  }
+
+  if (!formOpen) {
+    const addBtn = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Add note");
+    addBtn.type = "button";
+    addBtn.dataset.act = "add-correction";
+    addBtn.addEventListener("click", onAdd);
+    const row = el(documentRef, "div", "dk-cluster");
+    row.append(addBtn);
+    section.append(row);
   }
 
   return section;

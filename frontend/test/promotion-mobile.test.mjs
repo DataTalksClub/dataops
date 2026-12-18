@@ -74,14 +74,15 @@ test("a phone opens /content on the list; a tapped row opens the post, Queue goe
   assert.equal(splitView(root), "list");
 });
 
-test("?post= opens straight on the post, its head naming the campaign, the date and N of M with arrows", async () => {
+test("?post= opens straight on the post, its head naming the post and N of M with arrows", async () => {
   const { root, surface } = mount({ params: { post: "week" } });
   await surface.renderPromotionSurface();
   assert.equal(splitView(root), "detail");
   assert.equal(shownPost(root), "week");
   const head = root.querySelector(".promo-queue__head");
-  assert.equal(head.querySelector(".promo-queue__title").textContent, "Prompt Injection");
-  assert.match(head.querySelector(".promo-queue__sub .promo-queue__ctx").textContent, /Sat 5 Dec, 15:00/);
+  assert.equal(head.querySelector(".promo-queue__title").textContent, "Post week");
+  assert.equal(root.querySelector(".dk-record__context a").textContent, "Prompt Injection");
+  assert.equal(root.querySelector(".dk-record__fact").textContent, "Sat 5 Dec, 15:00");
   assert.equal(head.querySelector(".promo-queue__pos").textContent, "2 of 3");
   await head.querySelector(".promo-queue__step--next").click();
   assert.equal(shownPost(root), "later");
@@ -89,60 +90,53 @@ test("?post= opens straight on the post, its head naming the campaign, the date 
   assert.equal(shownPost(root), "week");
 });
 
-test("the More menu holds Edit, Reject, Skip, Back and Show collapsed, and runs them", async () => {
+test("the record's More menu holds Reject and Back; the arrow moves on, Edit takes the foot for Save and Cancel", async () => {
   const { root, doc, surface, requests } = mount({ params: { post: "soon" } });
   await surface.renderPromotionSurface();
-  const foot = () => root.querySelector(".promo-queue__foot");
-  const more = () => foot().querySelector('[data-act="more"]');
-  const item = (name) => foot().querySelector(`.promo-more__menu [data-menu="${name}"]`);
-  assert.equal(more().getAttribute("aria-expanded"), "false");
-  assert.equal(foot().querySelector(".promo-more__menu"), null);
-  // Approve and Request changes stay in the bar; the rest are minor actions a phone folds away.
-  for (const act of ["approve", "request"]) assert.equal(foot().querySelector(`[data-act="${act}"]`).classList.contains("promo-desk__minor"), false, act);
-  for (const act of ["edit", "reject", "skip", "back"]) assert.ok(foot().querySelector(`[data-act="${act}"]`).classList.contains("promo-desk__minor"), act);
+  const record = () => root.querySelector(".promo-queue__scroll .dk-record");
+  const item = (name) => record().querySelector(`.dk-record__more .dk-menu [data-act="${name}"]`);
+  const more = () => record().querySelector("[data-dk-record-more]");
+  // The same record on a phone as on a desktop: nothing pinned, one menu.
+  assert.equal(root.querySelector(".promo-queue__foot"), null);
+  assert.equal(more().getAttribute("aria-haspopup"), "menu");
+  assert.equal(record().querySelector(".dk-menu").hidden, true);
+  assert.equal(item("back"), null, "nothing acted on yet");
+  assert.ok(item("reject").classList.contains("dk-menu__item--danger"));
 
-  await more().click();
-  assert.equal(more().getAttribute("aria-expanded"), "true");
-  assert.deepEqual(foot().querySelectorAll(".dk-menu__item").map((node) => node.dataset.menu), ["edit", "reject", "skip", "back"]);
-  assert.equal(item("back").disabled, true, "nothing acted on yet");
-  // Esc closes it.
-  await doc.dispatch("keydown", { key: "Escape", target: { tagName: "BODY" } });
-  assert.equal(foot().querySelector(".promo-more__menu"), null);
-
-  // Skip moves on; Reject posts and moves on; Back returns to the rejected post.
-  await more().click();
-  await item("skip").click();
+  // The Next arrow moves on; Reject asks first, then posts and moves on; Back returns to the rejected post.
+  await root.querySelector(".promo-queue__step--next").click();
   assert.equal(shownPost(root), "week");
-  await more().click();
   await item("reject").click();
+  assert.deepEqual(posts(requests), [], "Reject waits for its confirmation");
+  // Esc keeps the post.
+  await doc.dispatch("keydown", { key: "Escape", target: { tagName: "BODY" } });
+  assert.equal(record().querySelector('[data-form="reject"]'), null);
+  await item("reject").click();
+  await record().querySelector('[data-form="reject"] [data-act="reject-confirm"]').click();
   await nextTicks(4);
   assert.deepEqual(posts(requests).map((r) => r.url), ["/api/promotion/units/week/reject"]);
   assert.equal(shownPost(root), "later");
-  await more().click();
-  assert.equal(item("back").disabled, false);
   await item("back").click();
   assert.equal(shownPost(root), "week");
 
-  // Edit puts the post in edit mode: Save and Cancel take the bar.
-  await more().click();
-  await item("edit").click();
-  assert.ok(foot().querySelector('[data-act="save"]'));
-  assert.ok(foot().querySelector('[data-act="cancel-edit"]'));
-  assert.equal(foot().querySelector('[data-act="more"]'), null);
+  // Edit puts the post in edit mode: Save and Cancel take the foot, the record's own actions step aside.
+  await record().querySelector('[data-act="edit"]').click();
+  const foot = root.querySelector(".promo-queue__foot");
+  assert.ok(foot.querySelector('[data-act="save"]'));
+  assert.ok(foot.querySelector('[data-act="cancel-edit"]'));
+  assert.equal(record().querySelector(".dk-record__actions"), null);
+  assert.equal(record().querySelector(".dk-next"), null);
+  assert.equal(root.querySelectorAll(".dk-button--primary").length, 1, "one filled button while editing");
 });
 
-test("the More menu offers Show collapsed as a switch when the post folds", async () => {
+test("the More menu names what the collapse item will do when the post folds", async () => {
   const body = Array.from({ length: 12 }, (_, n) => `Line ${n} of a long post that folds under the more link.`).join("\n");
   const { root, surface, requests } = mount({ params: { post: "soon" }, body });
   await surface.renderPromotionSurface();
-  const foot = () => root.querySelector(".promo-queue__foot");
-  await foot().querySelector('[data-act="more"]').click();
-  const toggle = () => foot().querySelector('.promo-more__menu [data-menu="collapsed"]');
-  assert.equal(toggle().getAttribute("role"), "menuitemcheckbox");
-  assert.equal(toggle().getAttribute("aria-checked"), "true", "collapsed by default");
+  const toggle = () => root.querySelector('.dk-record__more [data-act="collapsed"]');
+  assert.equal(toggle().textContent, "Show the full post", "collapsed by default");
   await toggle().click();
-  assert.equal(foot().querySelector(".promo-more__menu"), null, "the menu closes");
-  assert.equal(foot().querySelector('[data-act="collapsed"]').checked, false);
+  assert.equal(toggle().textContent, "Show the post collapsed");
   await new Promise((resolve) => setTimeout(resolve, 700));
   assert.deepEqual(requests.filter((r) => r.method === "PATCH").map((r) => r.body), [{ "contentQueue.showCollapsed": false }]);
 });

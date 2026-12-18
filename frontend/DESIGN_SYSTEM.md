@@ -472,6 +472,22 @@ follow (Posts; Pipeline and Email drafts), the facts sit in the details
 column, and the playbook checklist is a closed row. `Pause campaign` and
 `Close campaign` are More menu items; closing confirms with a danger button.
 
+A Content queue post (`/content?post=`) is the same record in a split pane
+for a review desk: the pane head holds the way back (phones), the post's name,
+"N of M" and the arrows; the record starts at "Post on LinkedIn + X · DTC ·
+campaign link", one state badge (`Needs you`, `Rewritten`, `With Mira`,
+`Approved`, `Scheduled`, `Published`, `Rejected`; a second only for `N days
+late`) with the planned time and its distance from the event. `Request
+changes` and `Edit` are the two secondary buttons; the Next band carries the
+one filled button, `Approve`, or says what the post waits for. `Reject…` is
+last in the More menu and the band asks before it rejects, with a danger
+button. The Preview section has the versions and the platform tabs in its
+head; Slop score, Corrections and Details are closed rows, and a row that
+would open to a single button is a More menu item instead (`Calculate slop
+score`, `Add a correction note`). The pane's foot exists only while a form is
+open (the Request changes composer, the editor's Save), and the record's own
+actions step aside for it. There is no Skip: the Next arrow is that control.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before

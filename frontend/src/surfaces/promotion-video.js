@@ -2,21 +2,24 @@
  * A short video (channel `alexey-shorts`) in focus on the Content queue: the
  * desk promotion.js shows in place of createUnitDetail for these units.
  *
- *   const { body, foot, tabs } = createVideoDetail(documentRef, { unit, viewer, ui, actions, api });
+ *   const { body, foot } = createVideoDetail(documentRef, { unit, occasion, today, viewer, ui, actions, api });
  *
- * tabs  TikTok | Instagram | YouTube Shorts, logos only (keys 1/2/3).
- * body  The phone-frame replica of the active platform playing the real
- *       video (promotion-video-card.js), or, while there is no video, a calm
- *       drop zone with a progress bar. Beside it: the video's facts, the
- *       caption that platform shows, and the manual publishing steps
- *       (Download video, Copy caption, Mark published with the post's link).
- *       Under it, only when something is wrong, the platform's checks.
- *       Editing swaps the side panel for the three caption fields; the phone
- *       follows as you type.
- * foot  Approve (needs the video), Request changes, Edit, Reject, Skip; in
- *       edit mode Save and approve / Save / Cancel.
+ * body  The record (promotion-record.js builds its frame: context, state,
+ *       Request changes and Edit captions, Reject in the More menu, the Next
+ *       band with Approve, which needs the video). Its Video section has the
+ *       TikTok | Instagram | YouTube Shorts tabs in its head, logos only
+ *       (keys 1/2/3), then the phone-frame replica of the active platform
+ *       playing the real video (promotion-video-card.js), or, while there is
+ *       no video, a calm drop zone with a progress bar. Beside it: the
+ *       video's facts, the caption that platform shows, and the manual
+ *       publishing steps (Download video, Copy caption, Mark published with
+ *       the post's link). Under it, only when something is wrong, the
+ *       platform's checks. Editing swaps the side panel for the three
+ *       caption fields; the phone follows as you type.
+ * foot  null, except while a form is open: the Request changes composer, or
+ *       in edit mode Save and approve / Save / Cancel.
  *
- * actions (from promotion.js): approve, reject, requestChanges, save, skip,
+ * actions (from promotion.js): approve, reject, requestChanges, save,
  *   repaint, reload. `api(path, options)` calls /api/promotion.
  *
  * Uploading: the browser PUTs the file straight to S3 with a presigned URL
@@ -24,7 +27,8 @@
  * size and a poster frame from it with a <video> and a canvas. Progress
  * lives here, per unit, so a repaint mid-upload keeps the bar.
  */
-import { platformLogo } from "./promotion-preview.js";
+import { accountLabel, platformLogo } from "./promotion-preview.js";
+import { composePostRecord } from "./promotion-record.js";
 import { el, hasUnitCopy, needsReview } from "./promotion-unit-card.js";
 import {
   LIMITS, SHORT_PLATFORMS, captionFor, captionSections, clock, composeCaptions, createPhone, videoChecks, videoIcon,
@@ -34,8 +38,6 @@ export { isShortVideo, shortExcerpt } from "./promotion-video-card.js";
 
 export const VIDEO_TYPES = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm" };
 export const MAX_VIDEO_BYTES = 1024 ** 3;
-const APPROVABLE = ["draft", "rejected", "changes-requested"];
-const REQUESTABLE = ["draft", "approved", "scheduled"];
 const PUBLISHABLE = ["approved", "scheduled", "published"];
 const QUICK_PHRASES = ["Shorter caption", "Better hook in the first second", "Wrong date or link", "Add a title for YouTube", "Sounds AI-written"];
 
@@ -192,21 +194,7 @@ function playback(unit, api, repaint) {
   return null;
 }
 
-/** One quiet line for a short that is not waiting on Alexey. */
-function stateText(unit) {
-  const done = SHORT_PLATFORMS.filter(([kind]) => unit.publishedUrls?.[kind]).length;
-  if (unit.status === "published") return ["neutral", "Published on TikTok, Instagram and YouTube."];
-  if (unit.status === "changes-requested") return ["neutral", "With Mira. She rewrites it on her next run."];
-  if (unit.blockedBy) return ["danger", `Blocked: ${unit.blockedBy}`];
-  if (unit.status === "draft" && !hasUnitCopy(unit)) return ["neutral", "Mira hasn't written the captions yet."];
-  if (PUBLISHABLE.includes(unit.status)) {
-    return ["info", done ? `Approved. Published on ${done} of 3; post the rest by hand.` : "Approved. Post it by hand on each platform, then mark it published."];
-  }
-  if (unit.status === "rejected") return ["danger", "Rejected. It will not go out."];
-  return null;
-}
-
-export function createVideoDetail(documentRef, { unit, viewer, ui, actions, api }) {
+export function createVideoDetail(documentRef, { unit, occasion = null, today = "", viewer, ui, actions, api }) {
   const owner = Boolean(viewer?.owner);
   const platform = SHORT_PLATFORMS.some(([kind]) => kind === ui.platform[unit.id]) ? ui.platform[unit.id] : "tiktok";
   const editing = ui.editing === unit.id;
@@ -226,7 +214,6 @@ export function createVideoDetail(documentRef, { unit, viewer, ui, actions, api 
   };
 
   // ---------- tabs ----------
-  const tabs = el(documentRef, "div", "promo-desk__tools");
   const tablist = el(documentRef, "div", "dk-tabs dk-tabs--sm promo-desk__tabs");
   tablist.setAttribute("role", "tablist");
   tablist.setAttribute("aria-label", "Platform");
@@ -245,27 +232,9 @@ export function createVideoDetail(documentRef, { unit, viewer, ui, actions, api 
     });
     tablist.append(tab);
   });
-  tabs.append(tablist);
 
   // ---------- body ----------
-  const body = el(documentRef, "div", "promo-desk promo-video");
-  body.dataset.unitId = unit.id;
-  const what = el(documentRef, "p", "promo-desk__what promo-video__what", "Short video · TikTok, Instagram Reels, YouTube Shorts · Alexey");
-  body.append(what);
-  const state = needsReview(unit) ? null : stateText(unit);
-  if (state) {
-    const line = el(documentRef, "p", "promo-desk__state promo-video__state");
-    line.append(el(documentRef, "span", `dk-dot dk-dot--${state[0]}`), state[1]);
-    if (owner && unit.blockedBy) {
-      const clear = el(documentRef, "button", "dk-button dk-button--sm dk-button--secondary", "Clear blocker");
-      clear.type = "button";
-      clear.dataset.act = "clear-blocker";
-      clear.addEventListener("click", () => actions.clearBlocker(unit));
-      line.append(clear);
-    }
-    body.append(line);
-  }
-
+  const content = [];
   const row = el(documentRef, "div", "promo-video__row");
   const startUpload = (file) => {
     if (!file || !api) return;
@@ -292,7 +261,7 @@ export function createVideoDetail(documentRef, { unit, viewer, ui, actions, api 
   if (editing) side.append(captionEditor());
   else side.append(...sidePanel());
   row.append(side);
-  body.append(row);
+  content.push(row);
 
   if (!editing) {
     const checks = videoChecks(unit, platform);
@@ -304,7 +273,7 @@ export function createVideoDetail(documentRef, { unit, viewer, ui, actions, api 
         note.append(el(documentRef, "span", check.tone === "over" ? "is-over" : "is-warn", check.text));
       });
       notes.append(note);
-      body.append(notes);
+      content.push(notes);
     }
   }
 
@@ -610,55 +579,38 @@ export function createVideoDetail(documentRef, { unit, viewer, ui, actions, api 
     return bar;
   }
 
+  // The bar in the pane's foot while a form is open.
   function footBar() {
     const bar = el(documentRef, "div", "promo-desk__bar");
-    if (ui.requesting === unit.id && !editing && copy) return requestBar(bar);
-    if (editing) {
-      const review = owner && needsReview(unit) && Boolean(media);
-      if (review) bar.append(button("Save and approve", "dk-button--primary", "save-approve", "⌘↵", () => save(true)));
-      bar.append(
-        button("Save", review ? "dk-button--secondary" : "dk-button--primary", "save", review ? null : "⌘↵", () => save(false)),
-        button("Cancel", "dk-button--secondary", "cancel-edit", "Esc", cancelEdit),
-      );
-      return bar;
-    }
-    // Back to the post acted on last, in the same place as on every other post.
-    const back = el(documentRef, "button", "dk-button promo-desk__reject promo-desk__back");
-    back.type = "button";
-    back.dataset.act = "back";
-    back.title = "Back to the last post (Z)";
-    back.append(videoIcon(documentRef, "chevronLeft", "promo-desk__back-icon"), "Back");
-    back.disabled = !actions.canGoBack?.();
-    back.addEventListener("click", () => actions.back());
-    bar.append(back);
-    if (owner && APPROVABLE.includes(unit.status) && copy) {
-      const approve = button("Approve", "dk-button--primary", "approve", "A", () => actions.approve(unit));
-      if (!media) {
-        approve.disabled = true;
-        approve.title = "Attach the video first";
-      }
-      bar.append(approve);
-    }
-    if (owner && REQUESTABLE.includes(unit.status) && copy) {
-      const request = button("Request changes", "dk-button--secondary", "request", "R", () => {
-        ui.requesting = ui.requesting === unit.id ? null : unit.id;
-        actions.repaint();
-      });
-      request.setAttribute("aria-expanded", String(ui.requesting === unit.id));
-      bar.append(request);
-    }
-    if (unit.status !== "published") {
-      bar.append(button(copy ? "Edit captions" : "Write captions", "dk-button--secondary", "edit", "E", () => {
-        ui.editing = unit.id;
-        ui.requesting = null;
-        ui.draft = captionSections(unit.body);
-        actions.repaint();
-      }));
-    }
-    if (owner && unit.status === "draft") bar.append(button("Reject", "promo-desk__reject", "reject", "X", () => actions.reject(unit)));
-    bar.append(button("Skip", "promo-desk__reject", "skip", "J", () => actions.skip(unit)));
+    if (!editing) return requestBar(bar);
+    const review = owner && needsReview(unit) && Boolean(media);
+    if (review) bar.append(button("Save and approve", "dk-button--primary", "save-approve", "⌘↵", () => save(true)));
+    bar.append(
+      button("Save", review ? "dk-button--secondary" : "dk-button--primary", "save", review ? null : "⌘↵", () => save(false)),
+      button("Cancel", "dk-button--secondary", "cancel-edit", "Esc", cancelEdit),
+    );
     return bar;
   }
 
-  return { body, foot: footBar(), tabs };
+  const mode = editing ? "editing" : ui.requesting === unit.id && copy ? "requesting" : "";
+  const body = composePostRecord(documentRef, {
+    unit, occasion, today, owner, ui, actions, mode, content,
+    kind: [{ text: "Short video" }, { text: "TikTok, Instagram Reels, YouTube Shorts" }, { text: accountLabel(unit) }],
+    video: true,
+    media: Boolean(media),
+    sectionTitle: "Video",
+    tools: [tablist],
+    className: "promo-video",
+    edit: unit.status !== "published" ? {
+      label: copy ? "Edit captions" : "Write captions",
+      start: () => {
+        ui.editing = unit.id;
+        ui.requesting = null;
+        ui.rejecting = null;
+        ui.draft = captionSections(unit.body);
+        actions.repaint();
+      },
+    } : null,
+  });
+  return { body, foot: mode ? footBar() : null };
 }

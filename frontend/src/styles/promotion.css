@@ -214,11 +214,8 @@ body[data-workspace-view="promotion"] .document-list {
   color: var(--dk-text-primary);
 }
 
-/* The detail head: campaign, date and lead time, tabs, position, arrows.
-   The campaign name gives way first (ellipsis). The date, "N days late",
-   tabs, position and arrows never shrink. Only once the name is down to
-   4rem, in a pane too narrow for everything, does the lead time truncate,
-   rather than pushing the Next arrow out of the pane. */
+/* The detail head: the post's name, its place in the queue and the arrows.
+   The name gives way (ellipsis); the position and the arrows never shrink. */
 .promo-queue__head {
   flex-wrap: nowrap;
 }
@@ -227,93 +224,21 @@ body[data-workspace-view="promotion"] .document-list {
   flex: none;
 }
 
-/* The huge shrink weight makes the name take all of the squeeze until it
-   hits its min-width; a small one leaks a sub-pixel into the lead time,
-   which then shows an ellipsis for no reason. */
 .promo-queue__title.dk-split__title {
-  flex: 0 1000000 auto;
+  flex: 1 1 auto;
   min-width: 4rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.promo-queue__ctx {
-  display: flex;
-  flex: 1 1 auto;
-  gap: var(--dk-space-3);
-  min-width: 0;
-  margin: 0 0 0 var(--dk-space-1);
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  white-space: nowrap;
-}
-
-.promo-queue__ctx > * {
-  flex: none;
-}
-
-/* The date line and the tabs: inline in the desktop head, their own line on a phone. */
-.promo-queue__sub {
-  display: contents;
-}
-
-.promo-queue__ctx > .promo-queue__lead {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.promo-queue__when {
-  color: var(--dk-text-primary);
-}
-
 .promo-queue__late {
   color: var(--dk-warning-text);
-}
-
-.promo-desk__what {
-  margin: 0 0 var(--dk-space-1) calc(32px + var(--dk-space-3));
-  overflow: hidden;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.promo-desk__authority {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--dk-space-1);
-  margin: 0;
-  padding-left: var(--promo-rail);
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
-
-.promo-desk__authority-label {
-  color: var(--dk-text-primary);
-  font-weight: var(--dk-weight-bold);
-}
-
-.promo-desk__authority-link {
-  display: inline-flex;
-  align-items: center;
-  color: var(--dk-text-link);
-  text-decoration: none;
-}
-
-.promo-desk__authority-link:hover {
-  text-decoration: underline;
 }
 
 .promo-desk__callout {
   display: grid;
   gap: var(--dk-space-2);
-  max-width: 556px;
-  margin-left: var(--promo-rail);
 }
 
 .promo-desk__callout-text {
@@ -335,31 +260,12 @@ body[data-workspace-view="promotion"] .document-list {
 
 /* The account marker sits in the same 14px box as the platform marks, in
    greyscale so the row reads as one monochrome set. */
-.promo-queue__acct.promo-post__avatar,
-.promo-desk__acct.promo-post__avatar {
+.promo-queue__acct.promo-post__avatar {
   display: inline-block;
   width: 14px;
   height: 14px;
   filter: grayscale(1);
   vertical-align: -2px;
-}
-
-.promo-desk__acct.promo-post__avatar {
-  margin-right: var(--dk-space-2);
-}
-
-.dk-button.promo-desk__back {
-  gap: var(--dk-space-1);
-  padding-left: var(--dk-space-1);
-}
-
-.promo-desk__back svg {
-  width: 16px;
-  height: 16px;
-}
-
-.promo-desk__back:disabled {
-  opacity: 0.4;
 }
 
 .promo-queue__mailkind {
@@ -378,46 +284,21 @@ body[data-workspace-view="promotion"] .document-list {
   white-space: nowrap;
 }
 
-/* The post in focus. The version column (36px + gap) sits left of the card,
-   so tabs, notes and the bar indent by the same amount and line up with it. */
+/* The post in focus: a record (dakit .dk-record, promotion-record.js). Its
+   preview section carries the versions and the platform tabs in its head. */
 .promo-desk {
-  --promo-rail: calc(32px + var(--dk-space-3));
-  display: flex;
-  flex-direction: column;
-  gap: var(--dk-space-3);
   padding-bottom: var(--dk-space-8);
 }
 
-.promo-desk__state {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--dk-space-2);
-  margin: 0;
-  padding-left: var(--promo-rail);
-  color: var(--dk-text-muted);
+.promo-desk__preview > .dk-record__section-head {
+  justify-content: flex-start;
 }
 
-.promo-desk__statetext {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--dk-space-2);
-}
-
-.promo-desk__statetext .dk-dot {
+/* The tabs sit at the head's end; the versions follow the title. */
+.promo-desk__preview .promo-desk__tabs {
   flex: none;
-}
-
-.promo-desk__approval {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--dk-space-2);
-}
-
-.promo-desk__approvalmeta {
-  font-size: var(--dk-text-sm);
-  color: var(--dk-text-muted);
+  width: auto;
+  margin-left: auto;
 }
 
 .promo-queue__approvalfilter {
@@ -430,7 +311,6 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-desk__schedule {
-  padding-left: var(--promo-rail);
   gap: var(--dk-space-3);
   flex-wrap: wrap;
 }
@@ -439,16 +319,6 @@ body[data-workspace-view="promotion"] .document-list {
   display: flex;
   flex-direction: column;
   gap: var(--dk-space-1);
-}
-
-.promo-desk__tools {
-  display: flex;
-  align-items: center;
-  flex: none;
-}
-
-.promo-desk__tools:empty {
-  display: none;
 }
 
 .promo-desk__tab .promo-plogo {
@@ -518,9 +388,8 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-vrail {
   display: flex;
   flex: none;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: var(--dk-space-1);
-  width: 32px;
 }
 
 .promo-vrail__n,
@@ -564,7 +433,9 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-vrail__diff {
-  margin-top: var(--dk-space-2);
+  width: auto;
+  margin-left: var(--dk-space-1);
+  padding: 0 var(--dk-space-2);
   font-family: var(--dk-font-sans);
 }
 
@@ -605,27 +476,20 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 .promo-desk__notes {
-  margin-top: var(--dk-space-4);
   color: var(--dk-text-muted);
   font-family: var(--dk-font-mono);
   font-size: var(--dk-text-sm);
 }
 
-/* Stored slop score and the Recalculate button under the post card. */
+/* The Slop score row: when it was scored, what was flagged, Recalculate. */
 .promo-desk__slop {
-  margin-top: var(--dk-space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--dk-space-1);
-}
-
-.promo-desk__slop-head {
+  display: grid;
+  justify-items: start;
   gap: var(--dk-space-2);
-  align-items: center;
 }
 
-.promo-desk__slop-meta,
-.promo-desk__slop-empty {
+.promo-desk__slop-meta {
+  margin: 0;
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
   line-height: var(--dk-leading-normal);
@@ -646,7 +510,7 @@ body[data-workspace-view="promotion"] .document-list {
   line-height: var(--dk-leading-normal);
 }
 
-/* Request changes: a composer that takes over the bottom bar. */
+/* Request changes: a composer in the pane's foot. */
 .promo-desk__bar.promo-desk__bar--request {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -764,20 +628,19 @@ body[data-workspace-view="promotion"] .document-list {
   }
 }
 
-/* The bar pinned to the bottom of the pane. */
+/* The bar of an open form (Request changes, edit) in the pane's foot. */
 .promo-queue__foot.dk-split__foot {
-  padding: var(--dk-space-3) var(--dk-space-4);
+  padding: var(--dk-space-3) var(--dk-pad-panel);
   background: var(--dk-bg-surface);
 }
 
 .promo-desk__bar {
   display: flex;
   flex: 1 1 auto;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--dk-space-2);
   min-width: 0;
-  padding-left: calc(var(--dk-pad-panel) - var(--dk-space-4) + 32px + var(--dk-space-3));
 }
 
 .dk-button.promo-desk__reject {
@@ -793,72 +656,6 @@ body[data-workspace-view="promotion"] .document-list {
 
 .promo-desk__spacer {
   flex: 1 1 auto;
-}
-
-.promo-desk__hint {
-  margin-left: auto;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
-
-.promo-desk__collapse {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  white-space: nowrap;
-}
-
-/* Nothing folds: the check keeps its place but is not shown. */
-.promo-desk__collapse--off {
-  visibility: hidden;
-}
-
-/* The phone bar's "More" menu; the desktop bar shows those actions as buttons. */
-.promo-more {
-  display: none;
-}
-
-/* A narrow detail pane (a 1280 screen with the list open): the bar drops its
-   indent and Back keeps only its arrow, so "Show collapsed" stays in view.
-   Narrower still, the bar is the phone's: the minor actions and "Show
-   collapsed" move into the "More" menu. */
-.promo-queue__foot.dk-split__foot {
-  container-type: inline-size;
-}
-
-@container (max-width: 720px) {
-  .promo-desk__bar {
-    gap: var(--dk-space-1);
-    padding-left: 0;
-  }
-
-  .promo-desk__backlabel {
-    display: none;
-  }
-
-  .dk-button.promo-desk__back {
-    padding: 0 var(--dk-space-2);
-  }
-}
-
-@container (max-width: 600px) {
-  .promo-desk__minor,
-  .promo-desk__collapse {
-    display: none;
-  }
-
-  .promo-more {
-    position: relative;
-    display: inline-flex;
-    flex: none;
-  }
-
-  .promo-more__menu {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + var(--dk-space-2));
-    z-index: 1;
-    min-width: 220px;
-  }
 }
 
 @media (pointer: coarse) {
@@ -924,7 +721,7 @@ body[data-workspace-view="promotion"] .document-list {
   text-decoration: none;
 }
 
-/* The undo toast floats above the pinned bar, never over its buttons. */
+/* The failure toast floats above the bar of an open form, never over its buttons. */
 .promo-toast {
   bottom: calc(var(--dk-size-control-md) + 3 * var(--dk-space-4));
 }
@@ -952,13 +749,12 @@ body[data-workspace-view="promotion"] .document-list {
   }
 
   /* Head: "Queue" back to the list, N of M and the arrows on one line; the
-     campaign under it; then the date with the platform tabs at its right. */
+     post's name under it. */
   .promo-queue__head.dk-split__head {
     display: grid;
     grid-template-areas:
       "back pos prev next"
-      "title title title title"
-      "sub sub sub sub";
+      "title title title title";
     grid-template-columns: minmax(0, 1fr) auto auto auto;
     align-items: center;
     gap: 0 var(--dk-space-1);
@@ -992,26 +788,7 @@ body[data-workspace-view="promotion"] .document-list {
   .promo-queue__title.dk-split__title {
     grid-area: title;
     min-width: 0;
-  }
-
-  .promo-queue__sub {
-    display: flex;
-    grid-area: sub;
-    align-items: center;
-    gap: var(--dk-space-2);
-    min-width: 0;
-    min-height: 36px;
-  }
-
-  .promo-queue__ctx {
-    flex-wrap: wrap;
-    gap: 0 var(--dk-space-2);
-    margin: 0;
     white-space: normal;
-  }
-
-  .promo-queue__sub > .promo-desk__tools {
-    margin-left: auto;
   }
 
   .promo-desk__tab.dk-tab {
@@ -1023,33 +800,23 @@ body[data-workspace-view="promotion"] .document-list {
     padding: var(--dk-space-3) 0 0;
   }
 
+  /* Room under the record for the bar of an open form. */
   .promo-desk {
-    --promo-rail: 0px;
-    position: relative;
+    padding-bottom: var(--dk-space-8);
+  }
+
+  .promo-queue__detail:has(> .promo-queue__foot) .promo-desk {
     padding-bottom: 176px;
   }
 
-  .promo-desk > .promo-stage:has(> .promo-vrail:not(.promo-vrail--empty)),
   .promo-desk__diff {
     flex-direction: column;
     align-items: stretch;
   }
 
-  .promo-desk > .promo-stage > .promo-post {
+  .promo-desk .promo-stage > .promo-post {
     flex: 1 1 auto;
     max-width: none;
-  }
-
-  /* The "where it goes" line keeps room on its right for the versions. */
-  .promo-desk__what {
-    margin: 0;
-    padding-block: var(--dk-space-2);
-    line-height: 20px;
-  }
-
-  .promo-desk__callout {
-    max-width: none;
-    margin-left: 0;
   }
 
   .promo-desk__callout .dk-button,
@@ -1061,39 +828,9 @@ body[data-workspace-view="promotion"] .document-list {
     max-width: none;
   }
 
-  /* Each version button is a 44px tap target, then Diff. */
-  .promo-desk:has(.promo-vrail:not(.promo-vrail--empty)) > .promo-desk__what {
-    padding-right: calc(var(--promo-versions, 3) * 48px + 64px);
-  }
-
-  .promo-desk__acct.promo-post__avatar {
-    margin-right: var(--dk-space-2);
-  }
-
-  /* Versions: a compact row on the same line as "where it goes", so a post
-     with one version starts its card at the same height as one with three. */
-  .promo-vrail {
-    position: absolute;
-    top: 0;
-    right: 0;
-    flex-direction: row;
-    width: auto;
-  }
-
-  .promo-vrail--empty {
-    display: none;
-  }
-
   .promo-vrail__n,
   .promo-vrail__diff {
-    width: 32px;
     height: 36px;
-  }
-
-  .promo-vrail__diff {
-    width: auto;
-    margin: 0 0 0 var(--dk-space-2);
-    padding: 0 var(--dk-space-2);
   }
 
   /* The bar: pinned above the home indicator (and the keyboard while typing). */
@@ -1107,11 +844,6 @@ body[data-workspace-view="promotion"] .document-list {
       max(var(--dk-space-4), env(safe-area-inset-left));
   }
 
-  .promo-desk__bar {
-    gap: var(--dk-space-2);
-    padding-left: 0;
-  }
-
   .promo-desk__bar > .dk-button {
     flex: 1 1 0;
     min-width: 0;
@@ -1119,46 +851,11 @@ body[data-workspace-view="promotion"] .document-list {
     padding: 0 var(--dk-space-2);
   }
 
-  .promo-desk__minor,
-  .promo-desk__spacer,
-  .promo-desk__hint,
-  .promo-desk__collapse {
+  .promo-desk__spacer {
     display: none;
   }
 
-  .promo-more {
-    position: relative;
-    display: inline-flex;
-    flex: none;
-  }
-
-  .promo-more__button.dk-icon-button {
-    width: var(--dk-size-touch);
-    height: var(--dk-size-touch);
-    border-color: var(--dk-border-default);
-  }
-
-  .promo-more__menu {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + var(--dk-space-2));
-    z-index: 1;
-    min-width: 220px;
-  }
-
-  .promo-more__menu .dk-menu__item {
-    min-height: var(--dk-size-touch);
-  }
-
-  .promo-more__menu .dk-menu__item:disabled {
-    color: var(--dk-text-faint);
-  }
-
   /* Edit: Save and Cancel share the first line, the platforms wrap under them. */
-  .promo-desk__bar:has(> [data-act="save"]) {
-    flex-wrap: wrap;
-  }
-
   .promo-desk__bar:has(> [data-act="save"]) > .dk-button {
     flex: 1 1 auto;
   }
@@ -1700,43 +1397,7 @@ body[data-workspace-view="promotion"] .document-list {
 .promo-corrections {
   display: grid;
   gap: var(--dk-space-3);
-  width: 100%;
-  max-width: 556px;
-  margin: var(--dk-space-4) 0 0;
-  padding: var(--dk-space-4);
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-surface);
-  box-sizing: border-box;
-}
-
-.promo-corrections__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--dk-space-2);
-}
-
-.promo-corrections__titlewrap {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--dk-space-2);
   min-width: 0;
-}
-
-.promo-corrections__title {
-  margin: 0;
-  color: var(--dk-text-heading);
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-bold);
-}
-
-.promo-corrections__empty {
-  margin: 0;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  line-height: 1.45;
 }
 
 .promo-corrections__list {
@@ -1862,13 +1523,7 @@ body[data-workspace-view="promotion"] .document-list {
 }
 
 @media (max-width: 720px) {
-  .promo-corrections {
-    max-width: none;
-    padding: var(--dk-space-3);
-  }
-
-  .promo-corrections__formactions .dk-button,
-  .promo-corrections__head .dk-button {
+  .promo-corrections__formactions .dk-button {
     min-height: var(--dk-size-touch, 36px);
   }
 }

@@ -21,11 +21,11 @@ const unit = (extra = {}) => ({
 
 const ui = () => ({ platform: {}, version: {}, diff: {}, collapsed: true, editing: null, draft: null, requesting: null, requestText: "" });
 
-function detail(u, { owner = true, campaignOptions = [], slop } = {}) {
+function detail(u, { owner = true, campaignOptions = [], slop, occasion = null, today = "" } = {}) {
   const calls = [];
   const actions = new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) });
   const doc = new FakeDocument();
-  const out = createUnitDetail(doc, { unit: u, viewer: { owner }, ui: { ...ui(), ...(slop ? { slop } : {}) }, actions, campaignOptions });
+  const out = createUnitDetail(doc, { unit: u, occasion, today, viewer: { owner }, ui: { ...ui(), ...(slop ? { slop } : {}) }, actions, campaignOptions });
   return { ...out, calls };
 }
 
@@ -47,75 +47,142 @@ test("review state: ready drafts need review, a revision is marked", () => {
   assert.equal(shortDate("2026-12-08"), "Tue 8 Dec");
 });
 
-test("platform tabs go to the header, not above the card; a single-platform post has none", () => {
-  const { body, tabs } = detail(unit());
-  assert.equal(body.querySelector(".promo-desk__tools"), null);
-  assert.equal(tabs.querySelector(".promo-desk__tab"), null);
+const acts = (node) => (node ? node.querySelectorAll("[data-act]").map((b) => b.dataset.act) : []);
+const next = (body) => body.querySelector(".dk-next");
+const menu = (body) => acts(body.querySelector(".dk-record__more .dk-menu"));
+const buttons = (body) => body.querySelectorAll(".dk-record__actions .dk-button--secondary").map((b) => b.dataset.act).filter(Boolean);
+const details = (body) => body.querySelector('[data-section="details"]');
+
+test("the post is a record: no foot until a form opens, a single-platform post has no tabs", () => {
+  const { body, foot } = detail(unit());
+  assert.ok(body.classList.contains("dk-record"));
+  assert.equal(body.dataset.unitId, "u-1");
+  assert.equal(foot, null);
+  assert.equal(body.querySelector(".promo-desk__tab"), null);
+  assert.equal(body.querySelector(".dk-record__title"), null, "the pane head carries the title");
+  assert.deepEqual(body.querySelectorAll(".dk-button--primary").map((b) => b.dataset.act), ["approve"]);
 });
 
-test("a blocked draft says why, keeps Approve for the owner and offers Clear blocker", async () => {
-  const { body, foot, calls } = detail(unit({ blockedBy: "Waiting on the event link" }));
-  assert.match(body.querySelector(".promo-desk__state").textContent, /Blocked: Waiting on the event link/);
-  assert.ok(foot.querySelector('[data-act="approve"]'));
-  await body.querySelector('[data-act="clear-blocker"]').click();
+test("a blocked draft says why in the Next band, keeps Approve for the owner and offers Clear blocker in the menu", async () => {
+  const { body, calls } = detail(unit({ blockedBy: "Waiting on the event link" }));
+  assert.match(next(body).textContent, /Blocked: Waiting on the event link/);
+  assert.deepEqual(acts(next(body)), ["approve"]);
+  await body.querySelector('.dk-record__more [data-act="clear-blocker"]').click();
   assert.ok(calls.some((call) => call[0] === "clearBlocker"));
+  // Approved and blocked: clearing the blocker is the step.
+  assert.deepEqual(acts(next(detail(unit({ status: "approved", blockedBy: "Orin" })).body)), ["clear-blocker"]);
 });
 
-test("an approved post offers Request changes, Edit and Move back to review, not Approve or Reject", () => {
-  const { foot } = detail(unit({ status: "approved" }));
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "request", "edit", "reopen", "skip", "more"]);
+test("an approved post offers Request changes and Edit, Move back to review in the menu, not Approve or Reject", () => {
+  const { body } = detail(unit({ status: "approved" }));
+  assert.deepEqual(buttons(body), ["request", "edit"]);
+  // The rest in the menu (the test's actions always report a post to go back to).
+  assert.deepEqual(menu(body), ["reopen", "recalculate", "add-correction", "back"]);
+  assert.equal(body.querySelector(".dk-button--primary"), null);
+  assert.ok(next(body).classList.contains("dk-next--idle"));
+  assert.equal(body.querySelector('[data-act="approve"]'), null);
+  assert.equal(body.querySelector('[data-act="reject"]'), null);
 });
 
-test("Move back to review: owner only, on approved, rejected and changes-requested posts", async () => {
+test("Move back to review: owner only, once, on approved, rejected and changes-requested posts", async () => {
   for (const status of ["approved", "rejected", "changes-requested"]) {
-    const { foot, calls } = detail(unit({ status }));
-    const reopen = foot.querySelector('[data-act="reopen"]');
-    assert.equal(reopen?.textContent, "Move back to review", status);
-    await reopen.click();
+    const { body, calls } = detail(unit({ status }));
+    const reopen = body.querySelectorAll('[data-act="reopen"]');
+    assert.equal(reopen.length, 1, status);
+    assert.equal(reopen[0].textContent, "Move back to review", status);
+    await reopen[0].click();
     assert.deepEqual(calls.filter((call) => call[0] === "reopen").map((call) => call[1].id), ["u-1"]);
-    assert.equal(detail(unit({ status }), { owner: false }).foot.querySelector('[data-act="reopen"]'), null, `${status}: not for non-owners`);
+    assert.equal(detail(unit({ status }), { owner: false }).body.querySelector('[data-act="reopen"]'), null, `${status}: not for non-owners`);
   }
-  assert.match(detail(unit({ status: "changes-requested" })).foot.querySelector('[data-act="reopen"]').title, /change request is withdrawn/);
+  assert.match(detail(unit({ status: "changes-requested" })).body.querySelector('[data-act="reopen"]').title, /change request is withdrawn/);
+  // A rejected or returned post can still be approved, but that is no longer the filled button.
+  const rejected = detail(unit({ status: "rejected" })).body;
+  assert.deepEqual(buttons(rejected), ["approve", "edit"]);
+  assert.equal(rejected.querySelector(".dk-button--primary"), null);
+  assert.deepEqual(rejected.querySelectorAll(".dk-record__state .dk-badge").map((n) => n.className), ["dk-badge dk-badge--danger"]);
   for (const status of ["draft", "scheduled", "published"]) {
-    assert.equal(detail(unit({ status })).foot.querySelector('[data-act="reopen"]'), null, status);
+    assert.equal(detail(unit({ status })).body.querySelector('[data-act="reopen"]'), null, status);
   }
 });
 
-test("a published post links to the post and cannot be edited", () => {
-  const { foot } = detail(unit({ status: "published", externalUrl: "https://example.com/p/1" }));
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "skip", "more"]);
-  assert.equal(foot.querySelector("a").href, "https://example.com/p/1");
+test("a change request in flight says what was asked", () => {
+  const { body } = detail(unit({ status: "changes-requested", changeRequest: { body: "Shorter hook" } }));
+  assert.match(next(body).textContent, /Mira rewrites it on her next run/);
+  assert.match(next(body).querySelector(".dk-next__meta").textContent, /You asked: Shorter hook/);
 });
 
-test("a post with no text yet says so and can only be rejected", () => {
-  const { body, foot } = detail(unit({ body: "" }));
+test("a published post links to the post from the Next band and cannot be edited", () => {
+  const { body } = detail(unit({ status: "published", externalUrl: "https://example.com/p/1" }));
+  assert.deepEqual(buttons(body), []);
+  const open = next(body).querySelector("a");
+  assert.equal(open.textContent, "Open the published post");
+  assert.equal(open.getAttribute("href"), "https://example.com/p/1");
+  assert.equal(body.querySelector('[data-act="edit"]'), null);
+});
+
+test("a post with no text yet says so and can only be rejected, after a confirmation", async () => {
+  const state = { ...ui() };
+  const calls = [];
+  const actions = { canGoBack: () => false, repaint: () => calls.push(["repaint"]), reject: (...args) => calls.push(["reject", ...args]) };
+  const build = () => createUnitDetail(new FakeDocument(), { unit: unit({ body: "" }), viewer: { owner: true }, ui: state, actions });
+  let { body } = build();
   assert.match(body.textContent, /No text yet/);
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "reject", "skip", "more"]);
+  assert.match(next(body).textContent, /Mira hasn't written this yet/);
+  assert.deepEqual(acts(body), ["reject"]);
+  await body.querySelector('[data-act="reject"]').click();
+  assert.equal(state.rejecting, "u-1");
+  assert.deepEqual(calls.map((call) => call[0]), ["repaint"], "nothing is rejected yet");
+  ({ body } = build());
+  const form = body.querySelector('.dk-next[data-form="reject"]');
+  assert.match(form.textContent, /Reject this post\? It will not go out\./);
+  assert.ok(form.querySelector('[data-act="reject-confirm"]').classList.contains("dk-button--danger"));
+  assert.equal(body.querySelector(".dk-button--primary"), null, "the confirming button is the danger one");
+  await form.querySelector('[data-act="reject-confirm"]').click();
+  assert.equal(calls.at(-1)[0], "reject");
+  assert.equal(state.rejecting, null);
 });
 
-test("shows human, automatic, and unmarked approval badges with by and ref metadata", () => {
+test("the record's head: what it is, the campaign as a link, one state badge, the planned time, and late as the exception", () => {
+  const occasion = { key: "card:ws", kind: "webinar", title: "Prompt Injection", date: "2026-12-10" };
+  const { body } = detail(unit({ plannedTime: "09:00" }), { occasion, today: "2026-12-09" });
+  const context = body.querySelector(".dk-record__context");
+  assert.match(context.textContent, /LinkedIn.*Alexey.*Prompt Injection/);
+  assert.equal(context.querySelector("a").href, "/campaigns/card%3Aws");
+  assert.deepEqual(body.querySelectorAll(".dk-record__state .dk-badge").map((n) => n.textContent), ["Needs you", "1 day late"]);
+  assert.deepEqual(body.querySelectorAll(".dk-record__fact").map((n) => n.textContent), ["Tue 8 Dec, 09:00", "2 days before the webinar"]);
+  // An occasion of kind "other" is no campaign: no link.
+  assert.equal(detail(unit(), { occasion: { key: "standalone:x", kind: "other", title: "Misc" } }).body.querySelector(".dk-record__context a"), null);
+});
+
+test("how it was approved is a fact in Details, with by and ref", () => {
   const human = detail(unit({
     status: "approved",
     approvalMark: "human",
     approvedBy: "alexey",
     approvalRef: "t168u",
   }));
-  const humanBadge = human.body.querySelector("[data-approval-mark]");
-  assert.equal(humanBadge.dataset.approvalMark, "human");
-  assert.match(humanBadge.textContent, /Human-approved/);
-  assert.match(human.body.textContent, /by alexey · ref t168u/);
+  const humanMark = details(human.body).querySelector("[data-approval-mark]");
+  assert.equal(humanMark.dataset.approvalMark, "human");
+  assert.equal(humanMark.textContent, "Human-approved, by alexey, ref t168u");
+  assert.match(details(human.body).querySelector(".dk-disclosure__meta").textContent, /Typefully · Human-approved/);
+  assert.equal(details(human.body).open, false, "closed until asked for");
+  assert.equal(human.body.querySelectorAll(".dk-record__state .dk-badge").length, 1, "one state badge");
 
   const auto = detail(unit({
     status: "approved",
     approval: { mode: "auto", by: "orin", at: "2026-12-06T12:00:00Z" },
   }));
-  assert.equal(auto.body.querySelector("[data-approval-mark]").dataset.approvalMark, "automatic");
-  assert.match(auto.body.textContent, /Approved automatically/);
+  assert.equal(details(auto.body).querySelector("[data-approval-mark]").dataset.approvalMark, "automatic");
+  assert.match(details(auto.body).textContent, /Approved automatically, by orin/);
 
   const unmarked = detail(unit({ status: "approved" }));
-  assert.equal(unmarked.body.querySelector("[data-approval-mark]").dataset.approvalMark, "none");
-  assert.match(unmarked.body.textContent, /Approval: none/);
-  assert.ok(unmarked.body.querySelector(".promo-desk__statetext .dk-dot"));
+  assert.equal(details(unmarked.body).querySelector("[data-approval-mark]").dataset.approvalMark, "none");
+  assert.match(details(unmarked.body).textContent, /None recorded/);
+  // A draft nobody approved has no approval fact, and no Details row that would only repeat its name.
+  assert.equal(details(detail(unit()).body), null);
+  const linked = details(detail(unit({ typefully: { draftId: "d-1", url: "https://typefully.example.invalid/d-1" } })).body);
+  assert.equal(linked.querySelector("[data-approval-mark]"), null);
+  assert.equal(linked.querySelector("a").textContent, "Open in Typefully");
 });
 
 test("renders copy-bank corrections section and supports add/edit/delete callbacks", () => {
@@ -215,19 +282,19 @@ test("detail pane renders schedule authority evidence, attach-to-occasion, and c
       scheduledAt: "2026-12-12T14:00:00Z",
     },
   }));
-  const auth = maven.body.querySelector(".promo-desk__authority");
+  const auth = details(maven.body);
   assert.ok(auth);
-  assert.match(auth.textContent, /External · Maven/);
-  assert.match(auth.textContent, /Open in Maven/);
+  assert.match(auth.querySelector("[data-schedule-mode]").textContent, /External · Maven · Open in Maven/);
   assert.doesNotMatch(auth.textContent, /mvn-901/, "raw provider ID stays in tooltip, not inline");
   assert.match(auth.querySelector("a").title, /mvn-901/);
-  assert.match(auth.textContent, /Scheduled 12 Dec/);
+  assert.match(auth.querySelector(".dk-disclosure__meta").textContent, /External · Maven · .*Scheduled 12 Dec/);
+  assert.deepEqual(auth.querySelectorAll("dt").map((n) => n.textContent), ["Scheduling", "Scheduled for", "Approval"]);
 
   const autoMail = detail(unit({ channel: "email", scheduleMode: "dataops-auto", status: "scheduled" }));
-  assert.match(autoMail.body.querySelector(".promo-desk__authority").textContent, /DataOps auto · Queued in email outbox/);
+  assert.match(details(autoMail.body).textContent, /DataOps auto.*Queued in the email outbox/);
 
   const manualTask = detail(unit({ channel: "dtc-slack", scheduleMode: "manual", taskId: "t-77" }));
-  const taskLink = manualTask.body.querySelector(".promo-desk__authority a");
+  const taskLink = details(manualTask.body).querySelector("a");
   assert.equal(taskLink.textContent, "Owning task");
   assert.equal(taskLink.href, "/tasks?taskId=t-77");
 
@@ -300,7 +367,9 @@ test("detail pane renders schedule authority evidence, attach-to-occasion, and c
   ]);
 });
 
-test("the slop section shows the stored score, stale state and a Recalculate button", async () => {
+const slopRow = (body) => body.querySelector('[data-section="slop"]');
+
+test("the Slop score row says the score while closed and opens to the details and Recalculate", async () => {
   const scored = unit({
     slopScore: {
       score: 0.2456, band: "ai-edited", threshold: 0.18, pass: false,
@@ -309,42 +378,47 @@ test("the slop section shows the stored score, stale state and a Recalculate but
     },
   });
   const { body, calls } = detail(scored);
+  const row = slopRow(body);
+  assert.equal(row.querySelector(".dk-disclosure__meta").textContent, "0.25 · over the limit");
+  assert.equal(row.open, true, "a score over the limit opens the row");
   const section = body.querySelector("[data-slop-section]");
-  assert.ok(section);
-  assert.match(section.textContent, /Slop 0\.25/);
   assert.match(section.textContent, /ai-edited/);
   assert.match(section.textContent, /Flagged: em-dash ×2, vocab ×1/);
-  assert.equal(section.querySelector(".dk-badge--danger")?.textContent, "Slop 0.25");
+  assert.doesNotMatch(section.textContent, /0\.25/, "the score is said once, on the row");
   const retry = section.querySelector('[data-act="recalculate"]');
   assert.equal(retry.textContent, "Recalculate");
   await retry.click();
   assert.deepEqual(calls.filter((call) => call[0] === "recalculate").map((call) => call[1].id), ["u-1"]);
 
   const stale = detail(unit({ slopScore: { score: 0.06, pass: true, stale: true, scoredAt: "2026-12-02T21:00:00Z" } }));
-  assert.match(stale.body.querySelector("[data-slop-section]").textContent, /Stale, edited since scoring/);
+  assert.equal(slopRow(stale.body).querySelector(".dk-disclosure__meta").textContent, "0.06 · stale, edited since scoring");
+  assert.equal(slopRow(stale.body).open, false);
+  assert.equal(slopRow(detail(unit({ slopScore: { score: 0.1, pass: true } })).body).querySelector(".dk-disclosure__meta").textContent, "0.10 · passes");
 
+  // Never scored: no row that would open to one button; the owner's menu offers the score.
   const fresh = detail(unit());
-  assert.match(fresh.body.querySelector("[data-slop-section]").textContent, /not scored yet/);
-  assert.ok(fresh.body.querySelector('[data-act="recalculate"]'), "owner gets Recalculate");
-  assert.equal(detail(unit(), { owner: false }).body.querySelector('[data-act="recalculate"]'), null, "no button for non-owners");
+  assert.equal(slopRow(fresh.body), null);
+  assert.equal(fresh.body.querySelector('.dk-record__more [data-act="recalculate"]').textContent, "Calculate slop score");
+  assert.equal(detail(unit(), { owner: false }).body.querySelector('[data-act="recalculate"]'), null, "not for non-owners");
 });
 
-test("the slop section reports scoring and unavailable states without crashing", () => {
+test("the Slop score row reports scoring and unavailable states without crashing", () => {
   const scoring = detail(unit(), { slop: { "u-1": { status: "scoring" } } });
   const scoringBtn = scoring.body.querySelector('[data-act="recalculate"]');
   assert.equal(scoringBtn.disabled, true);
   assert.equal(scoringBtn.textContent, "Scoring…");
+  assert.equal(slopRow(scoring.body).open, true);
 
   const down = detail(unit({
     slopScore: { score: 0.1, pass: true, stale: false, scoredAt: "2026-12-02T21:00:00Z" },
   }), { slop: { "u-1": { status: "unavailable" } } });
-  const note = down.body.querySelector("[data-slop-section]");
-  assert.match(note.textContent, /Score unavailable/);
-  assert.match(note.textContent, /Slop 0\.10/, "the stored score stays visible");
+  assert.match(down.body.querySelector("[data-slop-section]").textContent, /Score unavailable/);
+  assert.match(slopRow(down.body).querySelector(".dk-disclosure__meta").textContent, /0\.10/, "the stored score stays visible");
 
   const nonEnglish = detail(unit(), { slop: { "u-1": { status: "non-english" } } });
   assert.match(nonEnglish.body.querySelector("[data-slop-section]").textContent, /not English/);
 
   const downFresh = detail(unit(), { slop: { "u-1": { status: "unavailable" } } });
   assert.match(downFresh.body.querySelector("[data-slop-section]").textContent, /Score unavailable: the scorer is down\. Nothing was saved/);
+  assert.equal(slopRow(downFresh.body).querySelector(".dk-disclosure__meta").textContent, "Not scored yet");
 });

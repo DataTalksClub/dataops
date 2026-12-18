@@ -190,13 +190,18 @@ test("the page header, the campaign groups and the detail head", async () => {
   // Row dates carry the month.
   assert.equal(queued(root)[0].querySelector(".promo-queue__meta .dk-mono").textContent, "Fri 4 Dec 09:00");
   assert.equal(selected(root), "soon");
-  assert.equal(root.querySelector(".promo-queue__title").textContent, "Prompt Injection");
-  assert.match(root.querySelector(".promo-queue__ctx").textContent, /Fri 4 Dec, 09:00/);
-  // A long name is cut with an ellipsis; the tooltips keep the full text.
-  assert.equal(root.querySelector(".promo-queue__title").title, "Prompt Injection");
-  assert.equal(root.querySelector(".promo-queue__lead").textContent, "5 days before the workshop");
-  assert.equal(root.querySelector(".promo-queue__lead").title, "5 days before the workshop");
+  // The pane head names the post; the record under it says where it goes, its campaign (a link) and when.
+  assert.equal(root.querySelector(".promo-queue__title").textContent, "Post soon");
+  // A long name is cut with an ellipsis; the tooltip keeps the full text.
+  assert.equal(root.querySelector(".promo-queue__title").title, "Post soon");
+  const record = root.querySelector(".promo-queue__scroll .dk-record");
+  assert.equal(record.querySelector(".dk-record__context a").textContent, "Prompt Injection");
+  assert.equal(record.querySelector(".dk-record__context a").href, "/campaigns/card%3Aws");
+  assert.deepEqual(record.querySelectorAll(".dk-record__state .dk-badge").map((n) => n.textContent), ["Needs you"]);
+  assert.deepEqual(record.querySelectorAll(".dk-record__fact").map((n) => n.textContent), ["Fri 4 Dec, 09:00", "5 days before the workshop"]);
   assert.equal(root.querySelector(".promo-queue__pos").textContent, "1 of 4");
+  // Nothing is pinned under the post until a form opens.
+  assert.equal(root.querySelector(".promo-queue__foot"), null);
   // No schedule views and no tabs in the header.
   assert.equal(root.querySelector(".promo-modes"), null);
   assert.equal(root.querySelector(".dk-page-header .dk-tabs"), null);
@@ -210,10 +215,21 @@ test("?post= opens that post, even one that is not in the queue", async () => {
   assert.equal(root.querySelector('[data-act="approve"]'), null);
 });
 
+test("?post= naming a post the plan does not have says so and offers the queue", async () => {
+  const { root, surface } = mount({ params: { post: "gone" } });
+  await surface.renderPromotionSurface();
+  assert.equal(root.querySelector(".promo-desk"), null);
+  assert.equal(root.querySelector(".promo-queue__detail .dk-split__title").textContent, "Post not found");
+  assert.match(root.querySelector(".promo-queue__detail .dk-empty").textContent, /This post is not in the content plan/);
+  assert.equal(root.querySelector(".promo-queue__split").dataset.view, "detail");
+  await root.querySelector("[data-promo-missing]").click();
+  assert.equal(root.querySelector(".promo-desk").dataset.unitId, "soon");
+});
+
 test("Move back to review posts /reopen with the version and keeps the post in focus", async () => {
   const { root, surface, requests } = mount({ params: { post: "rejected" } });
   await surface.renderPromotionSurface();
-  await root.querySelector('.promo-queue__foot [data-act="reopen"]').click();
+  await root.querySelector('.dk-next [data-act="reopen"]').click();
   await nextTicks(4);
   assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/rejected/reopen", method: "POST", body: { version: 1 } }]);
   assert.equal(root.querySelector(".promo-desk").dataset.unitId, "rejected");
@@ -252,7 +268,7 @@ test("the campaign combobox filters as you type and picks with the keyboard", as
 test("Approve goes to the server at once and moves on, with no toast", async () => {
   const { root, doc, surface, requests } = mount();
   await surface.renderPromotionSurface();
-  assert.equal(root.querySelector('[data-act="back"]').disabled, true);
+  assert.equal(root.querySelector('[data-act="back"]'), null, "nothing acted on yet");
   await press(doc, "a");
   assert.equal(selected(root), "revised");
   assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/soon/approve", method: "POST", body: { version: 1 } }]);
@@ -260,19 +276,22 @@ test("Approve goes to the server at once and moves on, with no toast", async () 
   assert.equal(root.querySelector('[data-act="undo"]'), null);
 });
 
-test("Back (Z or the bar button) reopens the posts acted on, last first", async () => {
+test("Back (Z or the More menu) reopens the posts acted on, last first", async () => {
   const { root, doc, surface } = mount();
   await surface.renderPromotionSurface();
-  await press(doc, "x"); // soon
+  await press(doc, "x"); // soon: asks first
+  assert.equal(selected(root), "soon");
+  assert.match(root.querySelector('.dk-next[data-form="reject"]').textContent, /Reject this post\? It will not go out\./);
+  await press(doc, "x"); // X again confirms
   await press(doc, "a"); // revised
   assert.equal(selected(root), "later");
   await press(doc, "z");
   assert.equal(selected(root), "revised");
-  const back = root.querySelector('[data-act="back"]');
+  const back = root.querySelector('.dk-record__more [data-act="back"]');
   assert.equal(back.title, "Back to the last post (Z)");
   await back.click();
   assert.equal(selected(root), "soon");
-  assert.equal(root.querySelector('[data-act="back"]').disabled, true);
+  assert.equal(root.querySelector('[data-act="back"]'), null);
 });
 
 test("a failed action says so in a toast", async () => {
@@ -309,18 +328,18 @@ test("after the last post of a campaign the desk moves to the next group; N of M
   assert.equal(selected(root), "later");
 });
 
-test("Skip goes to the next post in the campaign, then the next campaign", async () => {
+test("the Next arrow goes to the next post in the campaign, then the next campaign", async () => {
   const { root, surface } = mount({ plan: twoCampaigns() });
   await surface.renderPromotionSurface();
   const order = [];
   for (let step = 0; step < 4; step += 1) {
     order.push(selected(root));
-    await root.querySelector('.promo-queue__foot [data-act="skip"]').click();
+    await root.querySelector(".promo-queue__step--next").click();
   }
   assert.deepEqual(order, ["ws-0", "ws-1", "ws-2", "dd-1"]);
 });
 
-test("Request changes turns the bottom bar into a composer with quick phrases; Send for review goes to Mira", async () => {
+test("Request changes opens a composer in the pane's foot with quick phrases; Send for review goes to Mira", async () => {
   const { root, doc, surface, requests } = mount();
   await surface.renderPromotionSurface();
   await press(doc, "r");
@@ -338,17 +357,29 @@ test("Request changes turns the bottom bar into a composer with quick phrases; S
   assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/soon/request-changes", method: "POST", body: { version: 1, body: "Shorter." } }]);
 });
 
-test("the bar: Approve, Request changes, Edit, Reject and Show collapsed; non-owners only edit", async () => {
+const acts = (node) => node.querySelectorAll("[data-act]").map((b) => b.dataset.act);
+
+test("the record's actions: Approve in the Next band, Request changes and Edit beside the state, Reject in the menu; non-owners only edit", async () => {
   const { root, surface } = mount();
   await surface.renderPromotionSurface();
-  const foot = root.querySelector(".promo-queue__foot");
-  assert.deepEqual(foot.querySelectorAll("button").map((b) => b.dataset.act), ["back", "approve", "request", "edit", "reject", "skip", "more"]);
-  assert.ok(foot.querySelector('[data-act="collapsed"]'));
-  assert.equal(foot.querySelector('[data-act="approve"]').title, "Approve (A)");
+  const record = root.querySelector(".promo-queue__scroll .dk-record");
+  assert.deepEqual(acts(record.querySelector(".dk-next")), ["approve"]);
+  assert.deepEqual(record.querySelectorAll(".dk-button--primary").map((b) => b.dataset.act), ["approve"], "one filled button");
+  assert.deepEqual(record.querySelectorAll(".dk-record__actions .dk-button--secondary").map((b) => b.dataset.act).filter(Boolean), ["request", "edit"]);
+  // The menu: the rarely used tools, then Reject last.
+  assert.deepEqual(acts(record.querySelector(".dk-record__more .dk-menu")), ["recalculate", "add-correction", "reject"]);
+  assert.ok(record.querySelector('[data-act="reject"]').classList.contains("dk-menu__item--danger"));
+  assert.equal(record.querySelector('[data-act="approve"]').title, "Approve (A)");
+  // Each control once: nothing in a foot, no Skip beside the Next arrow.
+  assert.equal(root.querySelector(".promo-queue__foot"), null);
+  assert.equal(root.querySelector('[data-act="skip"]'), null);
 
   const other = mount({ owner: false });
   await other.surface.renderPromotionSurface();
-  assert.deepEqual(other.root.querySelector(".promo-queue__foot").querySelectorAll("button").map((b) => b.dataset.act), ["back", "edit", "skip", "more"]);
+  const theirs = other.root.querySelector(".promo-queue__scroll .dk-record");
+  assert.deepEqual(acts(theirs.querySelector(".dk-record__head")), ["edit", "add-correction"]);
+  assert.match(theirs.querySelector(".dk-next").textContent, /Waiting for the owner's review/);
+  assert.equal(theirs.querySelector(".dk-button--primary"), null);
 });
 
 test("Edit swaps the bar for Save and approve / Save / Cancel; Save writes the body", async () => {
@@ -483,12 +514,11 @@ test("versions: newest on top, a note dot, Diff disabled on v1, restore posts n"
   assert.deepEqual(mutations(requests), [{ url: "/api/promotion/units/soon/restore", method: "POST", body: { n: 1, version: 1 } }]);
 });
 
-test("a post with one version keeps the empty version column", async () => {
+test("a post with one version shows no version buttons; the versions sit in the preview's head", async () => {
   const { root, surface } = mount();
   await surface.renderPromotionSurface();
-  const rail = root.querySelector(".promo-vrail");
-  assert.ok(rail.className.includes("promo-vrail--empty"));
-  assert.equal(rail.getAttribute("aria-hidden"), "true");
+  assert.equal(root.querySelector(".promo-vrail"), null);
+  assert.ok(root.querySelector(".promo-desk__preview .dk-record__section-head .promo-desk__tabs"));
 });
 
 test("platform tabs are logo icons with labels; 2 switches to X", async () => {
@@ -646,18 +676,18 @@ test("any other row opens read-only; J/K and N of M walk the queue only", async 
   assert.equal(root.querySelector(".promo-queue__pos").textContent, "1 of 1");
 });
 
-test("Show collapsed starts from the saved preference and saves a change, debounced", async () => {
+test("collapsed posts start from the saved preference; the More menu item saves a change, debounced", async () => {
   const long = `${"A long line of post copy that keeps going. ".repeat(12)}`;
   const { root, surface, requests } = mount({
     plan: makePlan([unit("long", { body: long })]),
     preferences: { "contentQueue.showCollapsed": false },
   });
   await surface.renderPromotionSurface();
-  const box = root.querySelector('[data-act="collapsed"]');
-  assert.equal(box.checked, false);
-  box.checked = true;
-  await box.dispatch("change");
-  assert.equal(root.querySelector('[data-act="collapsed"]').checked, true);
+  // One menu item that names what it will do.
+  const item = () => root.querySelector('.dk-record__more [data-act="collapsed"]');
+  assert.equal(item().textContent, "Show the post collapsed");
+  await item().click();
+  assert.equal(item().textContent, "Show the full post");
   assert.deepEqual(mutations(requests), []);
   await new Promise((resolve) => setTimeout(resolve, 700));
   assert.deepEqual(mutations(requests), [{ url: "/api/me/preferences", method: "PATCH", body: { "contentQueue.showCollapsed": true } }]);
