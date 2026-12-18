@@ -356,7 +356,7 @@ test.describe("Bookkeeping and Sponsors design prototype", () => {
     await expect(archiveHost).toContainText("Archived draft v2");
     await expect(page.locator(".crm-master")).toBeHidden();
     await expect(page).toHaveURL(/\/sponsors\/deals\/booking-example$/);
-    await expect(page.locator("[data-record-back]")).toHaveText("Back to Pipeline");
+    await expect(page.locator("[data-record-back]")).toHaveText("Pipeline");
     await expectPalette(page, false);
     await expectNoPageOverflow(page, 1440);
     await page.screenshot({ path: path.join(SCREENSHOTS, "sponsors-desktop-light.png") });
@@ -365,7 +365,7 @@ test.describe("Bookkeeping and Sponsors design prototype", () => {
     await expect(page.locator("[data-record-title]")).toHaveText("One-off");
     await expect(page.locator(".crm-deal-head [data-record-company]")).toHaveText("Example Learning Lab");
     await expectPalette(page, true);
-    await expect(page.locator("[data-crm-detail] .dk-split__title")).toHaveCSS(
+    await expect(page.locator("[data-crm-detail] [data-record-title]")).toHaveCSS(
       "color",
       "rgb(240, 246, 252)",
     );

@@ -838,7 +838,7 @@ test.describe('canonical frontend capability behavior', () => {
     await expect(page.locator('[data-record-title]')).toHaveText('One-off');
     await expect(page.locator('[data-crm-detail] [data-record-company]').first()).toContainText(`Synthetic Sponsor ${id}`);
     await expect(page.locator('[data-crm-detail] [data-status="agreed"]').first()).toHaveText('Agreed');
-    await expect(page.locator('[data-record-back]')).toHaveText('Back to Pipeline');
+    await expect(page.locator('[data-record-back]')).toHaveText('Pipeline');
     // Final record design surfaces the D company summary (notes included) in
     // the Overview Company summary section; finance stays classified/denied
     // for operators (proven above), not note-redacted.

@@ -64,7 +64,9 @@ describe("CRM follow-ups and DNC frontend surface components", () => {
     const html = personHeaderMarkup(dncPerson, { canEdit: true }, {});
     assert.ok(html.includes("Do Not Contact"));
     assert.ok(html.includes("data-toggle-person-dnc"));
-    assert.ok(html.includes("Remove DNC"));
+    assert.ok(html.includes("Remove Do-Not-Contact"));
+    // The toggle is one menu item, never a button beside Edit.
+    assert.match(html, /class="dk-menu__item" role="menuitem" data-toggle-(person|company)-dnc/);
 
     const normalPerson = { id: "p2", name: "Normal Person", doNotContact: false };
     const normalHtml = personHeaderMarkup(normalPerson, { canEdit: true }, {});
@@ -77,7 +79,9 @@ describe("CRM follow-ups and DNC frontend surface components", () => {
     const html = recordHeaderMarkup(dncCompany, { canEdit: true }, {});
     assert.ok(html.includes("Do Not Contact"));
     assert.ok(html.includes("data-toggle-company-dnc"));
-    assert.ok(html.includes("Remove DNC"));
+    assert.ok(html.includes("Remove Do-Not-Contact"));
+    // The toggle is one menu item, never a button beside Edit.
+    assert.match(html, /class="dk-menu__item" role="menuitem" data-toggle-(person|company)-dnc/);
 
     const normalCompany = { id: "c2", displayName: "Normal Corp", doNotContact: false };
     const normalHtml = recordHeaderMarkup(normalCompany, { canEdit: true }, {});

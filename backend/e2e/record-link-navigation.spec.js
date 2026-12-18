@@ -146,7 +146,8 @@ test('the Bookkeeping "Deal" chip opens the deal in one transition', async ({ pa
   expect(loading).toEqual(['Loading deal']);
   expect(states.some((state) => state.headings.includes('Pipeline'))).toBe(false);
   const afterClick = states.slice(1).map((state) => state.headings.join(' / '));
-  expect([...new Set(afterClick)]).toEqual(['CRM / Loading deal…', 'CRM / One-off']);
+  // The record owns the canvas: the CRM heading steps aside for the deal's own.
+  expect([...new Set(afterClick)]).toEqual(['Loading deal…', 'One-off / Deal details / Recent activity']);
 
   // Only what the deal page shows, each read once, none of them a list.
   const crm = requests.filter((request) => request.includes('/api/sponsor-crm/'));

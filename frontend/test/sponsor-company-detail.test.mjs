@@ -202,7 +202,12 @@ test("record header renders permanent delete only when the handler option is set
   const { recordHeaderMarkup } = await import("../src/surfaces/finance/sponsor-record-markup.js");
   const header = recordHeaderMarkup(organization, {}, {});
   assert.doesNotMatch(header, /data-delete-company/);
-  assert.match(recordHeaderMarkup(organization, { canDelete: true }, {}), /data-delete-company>Delete</);
+  // Delete is the last item of the More menu, in danger text: never a button
+  // beside Edit.
+  const deletable = recordHeaderMarkup(organization, { canDelete: true, canEdit: true }, {});
+  assert.match(deletable, /class="dk-menu__item dk-menu__item--danger" role="menuitem" data-delete-company>Delete company…<\/button><\/div>/);
+  assert.doesNotMatch(deletable, /dk-button--danger|dk-button--primary/);
+  assert.equal(deletable.match(/class="dk-button dk-button--secondary"/g).length, 1, "Edit is the one button");
 });
 
 test("migration projects the B archive read-only without send hooks", async () => {
@@ -269,7 +274,7 @@ test("reopenDealDetail opens the deal's own page under a return label naming the
   // The record paints into the [data-crm-record] mount root it resolves itself.
   const rendered = surface.querySelector("[data-crm-record]");
   await detail.reopenDealDetail({ id: "d1", organizationId: "c1" });
-  assert.match(rendered.innerHTML, /data-record-back>Back to Pipeline</);
+  assert.match(rendered.innerHTML, /data-record-back>[\s\S]*?<span>Pipeline<\/span>/);
   assert.match(rendered.innerHTML, /data-record-title[^>]*>Spring newsletter</, "the deal is the page title");
   assert.match(rendered.innerHTML, /id="record-tab-overview"[^>]*aria-selected="true"/, "the deal's Overview opens first");
   assert.match(rendered.innerHTML, /aria-label="Deal record sections"/);
@@ -292,7 +297,7 @@ test("reopenCompanyDetail stays the company record with the same return label", 
   // The record paints into the [data-crm-record] mount root it resolves itself.
   const rendered = surface.querySelector("[data-crm-record]");
   await detail.reopenCompanyDetail(organization);
-  assert.match(rendered.innerHTML, /data-record-back>Back to Companies</);
+  assert.match(rendered.innerHTML, /data-record-back>[\s\S]*?<span>Companies<\/span>/);
   assert.match(rendered.innerHTML, /data-record-title[^>]*>Acme</, "the company stays the company record's title");
   assert.match(rendered.innerHTML, /aria-label="Company record sections"/);
   assert.match(rendered.innerHTML, /data-edit-company/, "company actions stay on the company record");

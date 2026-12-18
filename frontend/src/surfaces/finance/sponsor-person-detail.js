@@ -1,3 +1,4 @@
+import { recordLayout } from "../../core/record.js";
 import { escapeHtml as escape } from "../../core/html.js";
 import { html } from "./shared.js";
 import {
@@ -7,7 +8,7 @@ import {
   formatBerlinDateTime,
   wireActivityPanel,
 } from "./sponsor-activity.js";
-import { emptyMarkup, errorMarkup, loadingMarkup, deletePersonDialogMarkup } from "./sponsor-record-markup.js";
+import { backLabel, emptyMarkup, errorMarkup, loadingMarkup, deletePersonDialogMarkup } from "./sponsor-record-markup.js";
 
 /**
  * Person record: identity + Overview/Activity tabs with progressive
@@ -39,6 +40,12 @@ export const PERSON_TABS = Object.freeze([
   ["activity", "Activity"],
 ]);
 
+/**
+ * The person record's head (dakit record detail): the company is the context
+ * line, the role a plain fact, Primary the one badge and Do Not Contact or
+ * Archived the exception. Edit is the one button; Do Not Contact and Delete
+ * are menu items, Delete last.
+ */
 export function personHeaderMarkup(person, options = {}, context = {}) {
   const { companyName = null, returnLabel = "Back", canEdit = false, canDelete = false } = options;
   const isDnc = Boolean(person?.doNotContact || (Array.isArray(person?.tags) && person.tags.includes("do-not-contact")));
@@ -56,51 +63,38 @@ export function personHeaderMarkup(person, options = {}, context = {}) {
   const followupLabel = person?.follow_up_at
     ? `Follow-up ${person.follow_up_at}${person?.follow_up_status === "done" ? " (done)" : ""}`
     : "";
-  return html`<header class="dk-split__head">
-    <button type="button" class="dk-split__back" data-person-back>${escape(returnLabel)}</button>
-    <div class="booking-detail-title">
-      <h2 class="dk-split__title" data-person-title tabindex="-1">${escape(person?.name || "Unnamed person")}</h2>
-      <p>
-        ${person?.role ? html`<span class="status-label" data-status="role">${escape(person.role)}</span>` : ""}
-        ${person?.primary ? html`<span class="status-label" data-status="primary">Primary</span>` : ""}
-        ${person?.active === false ? html`<span class="status-label" data-status="archived">Archived</span>` : ""}
-        ${isDnc ? html`<span class="status-label" data-status="dnc">Do Not Contact</span>` : ""}
-        ${followupLabel ? html`<span class="status-label" data-status="followup">${escape(followupLabel)}</span>` : ""}
-      </p>
-      <p class="crm-record-sub">
-        ${companyLink}
-        ${person?.lastTouch ? html` · Last touch ${escape(formatBerlinDate(person.lastTouch))}` : ""}
-        ${person?.lastContactedAt ? html` · Last contacted ${escape(formatBerlinDateTime(person.lastContactedAt))}` : ""}
-      </p>
-    </div>
-    <div style="display:flex;gap:8px;align-items:center;">
-      <button type="button" data-toggle-person-dnc class="button button--secondary">
-        ${isDnc ? "Remove DNC" : "Mark Do-Not-Contact"}
-      </button>
-      ${canEdit ? html`<button type="button" data-edit-person> Edit </button>` : ""}
-      ${canDelete ? html`<button type="button" data-delete-person>Delete</button>` : ""}
-    </div>
-  </header>`;
+  const status = [];
+  if (isDnc) status.push({ label: "Do Not Contact", tone: "danger", attributes: 'data-status="dnc"' });
+  else if (person?.active === false) status.push({ label: "Archived", attributes: 'data-status="archived"' });
+  if (person?.primary) status.push({ label: "Primary", tone: "info", attributes: 'data-status="primary"' });
+  return recordLayout.headMarkup({
+    back: { label: backLabel(returnLabel, "People"), attributes: "data-person-back" },
+    contextHtml: html`Person · ${companyLink}`,
+    title: person?.name || "Unnamed person",
+    titleAttributes: 'data-person-title tabindex="-1"',
+    status,
+    facts: [person?.role || "", followupLabel].filter(Boolean),
+    secondary: canEdit ? [{ label: "Edit person", attributes: "data-edit-person" }] : [],
+    more: [
+      { label: isDnc ? "Remove Do-Not-Contact" : "Mark Do-Not-Contact", attributes: "data-toggle-person-dnc" },
+      canDelete ? { label: "Delete person…", danger: true, attributes: "data-delete-person" } : null,
+    ],
+    moreLabel: "More person actions",
+  });
 }
 
+/** Contact channels as named facts: the value is the link, by its own text. */
 export function personChannelsMarkup(person, context = {}) {
   const emails = Array.isArray(person?.emails) ? person.emails.filter(Boolean) : [];
   const rows = [
-    ...emails.map((email) => ({ label: "Email", value: email, href: `mailto:${email}` })),
-    ...(person?.linkedin ? [{ label: "LinkedIn", value: person.linkedin, href: person.linkedin }] : []),
-    ...(person?.telegram ? [{ label: "Telegram", value: person.telegram, href: "" }] : []),
+    ...emails.map((email) => ["Email", { html: html`<a href="mailto:${escape(email)}">${escape(email)}</a>` }]),
+    ...(person?.linkedin
+      ? [["LinkedIn", { html: html`<a href="${escape(person.linkedin)}" target="_blank" rel="noopener">LinkedIn profile</a>` }]]
+      : []),
+    ...(person?.telegram ? [["Telegram", person.telegram]] : []),
   ];
   if (!rows.length) return emptyMarkup("No contact channels", "Add an email, LinkedIn or Telegram handle.", context);
-  return html`<ul class="crm-directory-list">
-    ${rows
-      .map(
-        (row) => html`<li class="crm-directory-row">
-          <div><strong>${escape(row.label)}</strong><p>${escape(row.value)}</p></div>
-          <div class="row-actions">${row.href ? html`<a href="${escape(row.href)}">${escape(row.label === "Email" ? "Write" : "Open")}</a>` : ""}</div>
-        </li>`,
-      )
-      .join("")}
-  </ul>`;
+  return recordLayout.factsMarkup(rows);
 }
 
 export function personTabsMarkup(active, context = {}) {
@@ -114,22 +108,31 @@ export function personTabsMarkup(active, context = {}) {
 }
 
 export function personOverviewMarkup(person, context = {}) {
-  return html`<div class="crm-record-overview">
-    <section aria-label="Contact channels"><h3>Channels</h3>${personChannelsMarkup(person, context)}</section>
-    ${person?.notes
-      ? html`<section aria-label="Person notes"><h3>Notes</h3><p>${escape(person.notes)}</p></section>`
-      : ""}
+  const touches = recordLayout.factsMarkup([
+    ["Last touch", person?.lastTouch ? formatBerlinDate(person.lastTouch) : ""],
+    ["Last contacted", person?.lastContactedAt ? formatBerlinDateTime(person.lastContactedAt) : ""],
+  ]);
+  return html`<div class="dk-record__body crm-record-overview">
+    <aside class="dk-record__aside">
+      ${recordLayout.sectionMarkup({ title: "Channels", label: "Contact channels", bodyHtml: personChannelsMarkup(person, context) })}
+      ${touches ? recordLayout.sectionMarkup({ title: "Contact history", bodyHtml: touches }) : ""}
+    </aside>
+    <div class="dk-record__main">${person?.notes
+      ? recordLayout.sectionMarkup({ title: "Notes", label: "Person notes", bodyHtml: html`<p>${escape(person.notes)}</p>` })
+      : html`<p class="crm-record-quiet">No notes yet.</p>`}</div>
   </div>`;
 }
 
 export function personDetailMarkup(person, options = {}, context = {}) {
   const { activeTab = "overview" } = options;
-  return html`${personHeaderMarkup(person, options, context)}
+  return html`<article class="dk-record dk-record--aside crm-record" data-record-shape="person">
+    <div class="crm-record-head" data-person-header>${personHeaderMarkup(person, options, context)}</div>
     ${personTabsMarkup(activeTab, context)}
     ${PERSON_TABS.map(
       ([id]) => html`<section role="tabpanel" id="person-panel-${id}" aria-labelledby="person-tab-${id}"
         data-person-panel="${id}"${id === activeTab ? "" : " hidden"}></section>`,
     ).join("")}
+    </article>
     ${options.canDelete ? deletePersonDialogMarkup() : ""}`;
 }
 

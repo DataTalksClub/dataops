@@ -7,6 +7,7 @@ import {
 import { createRecordArchive } from "./sponsor-record-archive.js";
 import {
   RECORD_TABS,
+  companyNextMarkup,
   dealHeaderMarkup,
   dealOverviewMarkup,
   dealsListMarkup,
@@ -149,7 +150,9 @@ export function createSponsorRecord(context) {
       ? dealHeaderMarkup({
         deal: record.selectedDeal, company: record.company, row: record.row, returnLabel,
       }, context)
-      : recordHeaderMarkup(record.company, headerOptions(), context);
+      // The company's next step joins the head once its activity is read.
+      : recordHeaderMarkup(record.company, headerOptions(), context)
+        + (record.companyNext ? companyNextMarkup(record.companyNext, context) : "");
   }
 
   function paintHeader() {
@@ -163,12 +166,16 @@ export function createSponsorRecord(context) {
   }
 
   function shellMarkup(active) {
-    return html`<div data-record-header>${headerMarkup()}</div>
+    // One record, one canvas (dakit record detail): head and next step, the
+    // record's one tab bar, then the open section.
+    return html`<article class="dk-record dk-record--aside crm-record" data-record-shape="${record.dealMode ? "deal" : "company"}">
+      <div class="crm-record-head" data-record-header>${headerMarkup()}</div>
       ${recordTabsMarkup(active, context, { label: record.dealMode ? "Deal record sections" : "Company record sections" })}
       ${RECORD_TABS.map(
         ([id]) => html`<section role="tabpanel" id="record-panel-${id}" aria-labelledby="record-tab-${id}"
           data-record-panel="${id}"${id === active ? "" : " hidden"}></section>`,
       ).join("")}
+      </article>
       ${context.onDeleteDeal ? deleteDealDialogMarkup() : ""}
       ${!record.dealMode && context.onDeleteCompany ? deleteCompanyDialogMarkup() : ""}`;
   }
@@ -259,6 +266,9 @@ export function createSponsorRecord(context) {
       // Deals tab; the tab's own page replaces it when it loads.
       record.deals = [deal];
     }
+    // The company's next step is part of the head, so it is known before
+    // the shell paints: the record never opens without it and adds it later.
+    if (!record.dealMode) noteCompanyNext(overview);
     host.innerHTML = shellMarkup(record.activeTab);
     host.querySelector("[data-record-title]")?.focus?.();
     const target = panel("overview");
@@ -340,6 +350,17 @@ export function createSponsorRecord(context) {
     record.loaded.add("overview");
   }
 
+  // Records the company's next step from its activity read; true when it changed.
+  function noteCompanyNext(loader) {
+    if (loader.state.status === "error") return false;
+    // D rev 4 orders relatedWork eligible-first with an exact boolean;
+    // consume it strictly (no older-shape fallback — no compat shims).
+    const nextTask = loader.state.relatedWork.find((task) => task.eligible === true) || null;
+    const changed = !record.companyNext || record.companyNext.nextTask?.taskId !== nextTask?.taskId;
+    record.companyNext = { nextTask, relatedWork: loader.state.relatedWork };
+    return changed;
+  }
+
   function paintCompanyOverview(target, loader) {
     if (loader.state.status === "error") {
       // Unknown, not empty: render no content claims, only the error.
@@ -349,14 +370,12 @@ export function createSponsorRecord(context) {
       return;
     }
     record.preview = { items: loader.state.items, relatedWork: loader.state.relatedWork };
+    // A reload of the Overview (Retry) may change the next step.
+    if (noteCompanyNext(loader)) paintHeader();
     target.innerHTML = overviewMarkup({
       company: record.company,
       primaryPerson: record.company.primaryPerson,
-      // D rev 4 orders relatedWork eligible-first with an exact boolean;
-      // consume it strictly (no older-shape fallback — no compat shims).
-      nextTask: loader.state.relatedWork.find((task) => task.eligible === true) || null,
       recent: loader.state.items.slice(0, 3),
-      relatedWork: loader.state.relatedWork,
     }, context);
     record.loaded.add("overview");
   }

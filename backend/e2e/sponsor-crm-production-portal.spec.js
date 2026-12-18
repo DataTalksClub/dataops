@@ -564,7 +564,7 @@ test.describe("production sponsor CRM portal", () => {
     // the company is the context and the way up, and Back names its list.
     await expect(page.locator("[data-record-title]")).toHaveText(booking.title);
     await expect(page.locator("[data-crm-detail] [data-record-company]").first()).toContainText("Synthetic Sponsor");
-    await expect(page.locator("[data-record-back]")).toHaveText("Back to Pipeline");
+    await expect(page.locator("[data-record-back]")).toHaveText("Pipeline");
     await expect(page.locator('[data-record-tabs][role="tablist"]')).toBeVisible();
     await expect(page.locator('[data-record-tab="overview"]')).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("[data-crm-detail] [data-toggle-company-dnc]")).toHaveCount(0);
@@ -573,7 +573,7 @@ test.describe("production sponsor CRM portal", () => {
     await page.locator('[data-crm-detail] [data-record-company]').first().click();
     await expect(page).toHaveURL(/\/sponsors\/companies\/org-1$/);
     await expect(page.locator('[data-record-title]')).toHaveText(organization.displayName);
-    await expect(page.locator('[data-record-back]')).toHaveText('Back to Pipeline');
+    await expect(page.locator('[data-record-back]')).toHaveText('Pipeline');
     await page.locator('[data-record-back]').click();
     await expect(page.locator('[data-crm-bookings]')).toContainText(booking.title);
     await page.goto(`/sponsors/deals/${booking.id}`);

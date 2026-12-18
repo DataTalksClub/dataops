@@ -29,7 +29,7 @@ body[data-workspace-view="sponsors"] .document-list {
 .danger-button,
 .danger-text-button,
 [class*="period-nav__"]),
-.sponsor-crm-surface button:not(.dk-button, .dk-icon-button, .dk-tab, .dk-split__item, .dk-split__back, .primary-button,
+.sponsor-crm-surface button:not(.dk-button, .dk-icon-button, .dk-tab, .dk-split__item, .dk-split__back, .dk-record__back, .dk-menu__item, .primary-button,
 .quiet-button,
 .danger-button,
 .danger-text-button),
@@ -47,7 +47,7 @@ body[data-workspace-view="sponsors"] .document-list {
 .danger-button,
 .danger-text-button,
 [class*="period-nav__"]):hover,
-.sponsor-crm-surface button:not(.dk-button, .dk-icon-button, .dk-tab, .dk-split__item, .dk-split__back, .primary-button,
+.sponsor-crm-surface button:not(.dk-button, .dk-icon-button, .dk-tab, .dk-split__item, .dk-split__back, .dk-record__back, .dk-menu__item, .primary-button,
 .quiet-button,
 .danger-button,
 .danger-text-button):hover,
@@ -919,7 +919,6 @@ body[data-workspace-view="sponsors"] .document-list {
 .sponsor-crm-surface .crm-record-loading {
   display: grid;
   gap: var(--dk-gap-control);
-  padding: var(--dk-gap-block) var(--dk-space-3);
   max-width: 40rem;
 }
 .sponsor-crm-surface .crm-record-loading .dk-skeleton:nth-child(2) { width: 72%; }
@@ -982,20 +981,6 @@ body[data-workspace-view="sponsors"] .document-list {
 .crm-activity-tools label {
   display: grid;
   gap: 4px;
-}
-/* Loaded record/person overview keeps headings and channel rows off the
-   frame; the channel list carries no UA list indent. */
-[data-person-panel="overview"] .crm-record-overview,
-[data-record-panel="overview"] .crm-record-overview {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  overflow-wrap: anywhere;
-  gap: 12px;
-  padding: 12px;
-}
-[data-person-panel="overview"] .crm-record-overview h3,
-[data-record-panel="overview"] .crm-record-overview h3 {
-  margin: 0;
 }
 [data-person-panel] .crm-directory-list,
 [data-record-panel] .crm-directory-list {
@@ -1835,43 +1820,16 @@ The summary is a tab and carries the active page's name. */
 
 /* Deal-first record (/sponsors/deals/:id). The deal is the page identity and
    its company is the context; company actions stay on the company record. */
-.sponsor-crm-surface .crm-deal-head .dk-split__title {
-  font-size: var(--dk-text-lg);
-}
-.sponsor-crm-surface .crm-deal-kicker {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--dk-space-1);
-  margin: 0;
-}
-.sponsor-crm-surface .crm-deal-kicker .crm-row-link {
-  min-height: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-.sponsor-crm-surface .booking-detail-title > p.crm-deal-next:last-child {
-  display: grid;
-  gap: var(--dk-space-1);
-}
+
+
+
+
 .sponsor-crm-surface .crm-deal-secondary {
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
 }
-.sponsor-crm-surface .crm-deal-actions {
-  display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--dk-space-2);
-}
-.sponsor-crm-surface .status-label.crm-deal-value {
-  background: transparent;
-  color: var(--dk-text-heading);
-  font-variant-numeric: tabular-nums;
-}
+
+
 /* Pipeline stages without a chip of their own: fill only, neutral border. */
 .status-label[data-status="invoiced" i] {
   background: var(--dk-info-bg);
@@ -1890,32 +1848,11 @@ The summary is a tab and carries the active page's name. */
   color: var(--dk-text-heading);
   font-size: var(--dk-text-lg);
 }
-.crm-deal-facts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 0;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-}
-.crm-deal-facts > div {
-  min-width: 0;
-  padding: var(--dk-space-3);
-  border-bottom: 1px solid var(--dk-border-default);
-}
-.crm-deal-facts dt {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
-.crm-deal-facts dd {
-  margin: 0;
-  color: var(--dk-text-heading);
-  overflow-wrap: anywhere;
-}
-@media (max-width: 640px) {
-  .crm-deal-facts {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
+
+
+
+
+
 @media (max-width: 640px) {
   .crm-stack-table,
   .crm-stack-table tbody,
@@ -1946,4 +1883,147 @@ The summary is a tab and carries the active page's name. */
     width: auto;
     margin-right: var(--dk-space-2, 8px);
   }
+}
+
+/* CRM record (dakit record detail, docs/record-detail.md) ----------------------
+   An open deal, company or person owns the canvas: the CRM heading and its
+   tab bar step aside, the page scrolls (no boxed inner scroller), and the
+   record keeps to the reading measure plus its facts column. */
+.sponsor-crm-surface.has-booking-detail > .crm-header,
+.sponsor-crm-surface.has-booking-detail > .crm-views {
+  display: none;
+}
+.dk-main.page-shell:has(.sponsor-crm-surface.has-booking-detail),
+#library-view:has(.sponsor-crm-surface.has-booking-detail),
+#document-list:has(.sponsor-crm-surface.has-booking-detail),
+.sponsor-crm-surface.has-booking-detail {
+  flex: none;
+  min-height: auto;
+}
+.sponsor-crm-surface.has-booking-detail > .crm-layout {
+  display: block;
+  flex: none;
+  min-height: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.sponsor-crm-surface.has-booking-detail .crm-detail-pane {
+  display: block;
+  overflow: visible;
+  background: transparent;
+}
+.crm-record {
+  gap: var(--dk-gap-block);
+}
+.crm-record-head {
+  display: grid;
+  gap: var(--dk-gap-block);
+  min-width: 0;
+}
+.crm-record .dk-record__context .crm-row-link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--dk-text-link);
+  font: inherit;
+}
+.crm-record .dk-record__context .crm-row-link:hover {
+  color: var(--dk-text-link-hover);
+  text-decoration: underline;
+}
+.crm-record [data-record-panel],
+.crm-record [data-person-panel] {
+  min-width: 0;
+}
+.crm-record .crm-record-overview {
+  padding: 0;
+}
+.crm-record-quiet {
+  margin: 0;
+  color: var(--dk-text-muted);
+}
+.crm-deal-deliverables {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.crm-deal-deliverables > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem 6rem;
+  align-items: baseline;
+  gap: var(--dk-gap-control);
+  padding: var(--dk-space-2) 0;
+  border-top: 1px solid var(--dk-border-default);
+}
+.crm-deal-deliverables > li:last-child {
+  border-bottom: 1px solid var(--dk-border-default);
+}
+.crm-deal-deliverables > li > :last-child {
+  text-align: right;
+}
+/* Open work on a record: one row per task, name then date, the row is the control. */
+.crm-record .crm-activity-related {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.crm-record .crm-activity-related > li {
+  border-top: 1px solid var(--dk-border-default);
+}
+.crm-record .crm-activity-related > li:last-child {
+  border-bottom: 1px solid var(--dk-border-default);
+}
+.crm-record .crm-activity-related button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--dk-gap-control);
+  width: 100%;
+  min-height: var(--dk-size-control-lg);
+  padding: var(--dk-space-2) 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--dk-text-primary);
+  font-weight: var(--dk-weight-regular);
+  text-align: left;
+}
+.crm-record .crm-activity-related button:hover {
+  background: var(--dk-bg-hover);
+}
+.crm-record .crm-activity-related button strong {
+  font-weight: var(--dk-weight-regular);
+  overflow-wrap: anywhere;
+}
+.crm-record .crm-activity-related button span {
+  color: var(--dk-text-muted);
+  font-family: var(--dk-font-mono);
+  font-size: var(--dk-text-sm);
+  white-space: nowrap;
+}
+.crm-record section > h4,
+.crm-record section > h3:not([class]) {
+  margin: 0 0 var(--dk-space-3);
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-lg);
+  font-weight: var(--dk-weight-regular);
+}
+.crm-record [data-record-panel="overview"]:not([hidden]),
+.crm-record [data-person-panel="overview"]:not([hidden]) {
+  display: grid;
+  gap: var(--dk-gap-block);
+}
+.crm-record .dk-dl .crm-row-link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dk-text-link);
+  font: inherit;
 }

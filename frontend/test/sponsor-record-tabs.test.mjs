@@ -19,6 +19,7 @@ import {
   overviewMarkup,
   peopleListMarkup,
   recordShellMarkup,
+  companyNextMarkup,
   recordTabsMarkup,
 } from "../src/surfaces/finance/sponsor-record-markup.js";
 import { createApiStub, escapeHtml, FakeNode, httpError } from "./support/fake-record-dom.mjs";
@@ -101,8 +102,10 @@ test("opening a company fetches only the projection plus an activity preview", a
   assert.match(host.innerHTML, /Acme &lt;Co&gt;/);
   assert.match(host.innerHTML, /role="tablist"/);
   assert.match(host.innerHTML, /data-record-tab="finance"/);
-  assert.match(panels.overview.innerHTML, /Next action/);
-  assert.match(panels.overview.innerHTML, /Send deck/);
+  // The next step sits under the head, once; the Overview does not repeat it.
+  assert.match(host.innerHTML, /class="dk-next"/);
+  assert.equal(host.innerHTML.match(/Send deck/g).length, 1);
+  assert.doesNotMatch(panels.overview.innerHTML, /Send deck|dk-next/);
   assert.match(panels.overview.innerHTML, /Company summary/);
   assert.match(panels.overview.innerHTML, /Warm intro via conference/);
   assert.match(panels.overview.innerHTML, /Called Ada/);
@@ -269,9 +272,10 @@ test("overview shows effective dates and links to People without faking contacts
   const panels = seedPanels(host);
   await record.openCompany("c1");
   const overview = panels.overview.innerHTML;
-  assert.match(overview, /25 Oct/, "effective date drives the due moment");
-  assert.match(overview, /deferred/, "deferred wakeup is labeled");
-  assert.match(overview, /originally 20 Oct/, "original date is distinct optional context only");
+  const head = host.innerHTML;
+  assert.match(head, /25 Oct/, "effective date drives the due moment");
+  assert.match(head, /deferred/, "deferred wakeup is labeled");
+  assert.match(head, /originally 20 Oct/, "original date is distinct optional context only");
   assert.doesNotMatch(overview, /No primary person yet/, "no fake no-contact claim");
   const viewPeople = host.querySelector("[data-record-overview]") || panels.overview;
   assert.match(panels.overview.innerHTML, /data-goto-people/, "absent primary offers View People");
@@ -335,8 +339,9 @@ test("record shell is accessible and honest states escape content", () => {  con
   assert.match(people, /data-add-person/);
   const deals = dealsListMarkup({ deals: [{ id: "d1", status: "agreed", productKind: "package" }], selectedDealId: "d1" }, context);
   assert.match(deals, /Selected/);
-  const overview = overviewMarkup({ company: { notes: "<hi>" }, primaryPerson: null, nextTask: null, recent: [] }, context);
-  assert.match(overview, /No open task/);
+  const overview = overviewMarkup({ company: { notes: "<hi>" }, primaryPerson: null, recent: [] }, context);
+  assert.doesNotMatch(overview, /No open task/, "the next step belongs to the head");
+  assert.match(companyNextMarkup({ nextTask: null }, context), /dk-next--idle[\s\S]*No open task/);
   assert.match(overview, /&lt;hi&gt;/);
 });
 
@@ -1073,7 +1078,7 @@ test("the next task follows D eligibility ordering, never a deferred row", async
     });
     const panels = seedPanels(host);
     await record.openCompany("c1");
-    const next = panels.overview.innerHTML;
+    const next = host.innerHTML;
     if (expected) assert.match(next, /Call back/, `${name}: the eligible todo wins`);
     else assert.match(next, /No task due now/, `${name}: deferred work never masquerades as due`);
     void record;
@@ -1222,28 +1227,39 @@ test("an exact deal link is that deal's page, not its company's Overview", async
   const panels = seedPanels(host);
   await record.openCompany("c1", { dealId: "d1", returnLabel: "Back to Pipeline" });
   const page = host.innerHTML;
-  assert.match(page, /data-record-back>Back to Pipeline</, "Back names the list it returns to");
+  assert.match(page, /data-record-back>[\s\S]*?<span>Pipeline<\/span>/, "Back names the list it returns to");
   assert.match(page, /data-record-title[^>]*>Autumn newsletters, invoice DEMO-48</, "the deal is the page title");
   assert.match(page, /data-record-company[^>]*>Acme &lt;Co&gt;</, "the company is the context, escaped");
   assert.match(page, /data-status="invoiced"[^>]*>Invoiced</, "the Pipeline stage");
-  assert.match(page, /data-status="value">€1,200</, "the value the row shows");
+  assert.match(page, /data-deal-value>€1,200</, "the value the row shows");
   assert.match(page, /aria-label="Deal record sections"/);
   assert.match(page, /id="record-tab-overview"[^>]*aria-selected="true"/, "the deal's Overview opens first");
   assert.match(page, /data-open-task="t9"/, "the next action's Task opens from the header");
+  // One anatomy (dakit record detail): one filled button, Delete only in the
+  // More menu, and the next step said once, under the head.
+  assert.equal(page.match(/dk-button--primary/g).length, 1, "one filled button on the page");
+  if (/data-delete-deal/.test(page)) {
+    assert.match(page, /dk-menu__item dk-menu__item--danger" role="menuitem" data-delete-deal="d1"/, "Delete is a menu item");
+  }
+  assert.doesNotMatch(page, /<button[^>]*class="dk-button[^"]*"[^>]*data-delete-deal/, "never a button beside Edit");
+  assert.equal(page.match(/data-open-task="t9"/g).length, 1, "the next step and its control appear once");
+  assert.equal(page.match(/Check invoice DEMO-48 is paid by its 15 Nov due date/g).length, 1);
+  assert.equal(page.match(/data-record-company/g).length, 1, "one link to the company");
   assert.doesNotMatch(page, /data-toggle-company-dnc|data-edit-company|data-archive-company|data-delete-company/, "no company actions on a deal page");
   assert.doesNotMatch(page, /id="record-tab-deals"[^>]*aria-selected="true"/, "the company's deal list is not the landing tab");
   assert.ok(host.querySelector("[data-record-title]").focused, "title takes keyboard focus");
 
   const overview = panels.overview.innerHTML;
-  assert.match(overview, /Next action/);
-  assert.match(overview, /Check invoice DEMO-48 is paid by its 15 Nov due date/, "the row's next action text");
-  assert.match(overview, /16 Nov/, "the row's next action date");
-  assert.match(overview, /Ada Owner/, "a readable owner");
+  const band = page.match(/data-deal-next-action>[\s\S]*?<\/div><\/div>/)[0];
+  assert.match(band, /Check invoice DEMO-48 is paid by its 15 Nov due date/, "the row's next action text");
+  assert.match(band, /16 Nov/, "the row's next action date");
+  assert.match(band, /Ada Owner/, "a readable owner");
   assert.match(overview, /Deal details/);
+  // The head already says stage and value: the details do not repeat them.
+  assert.doesNotMatch(overview, /<dt>Stage<\/dt>|<dt>Value<\/dt>|Next action/);
   assert.match(overview, /Invoice DEMO-48/);
   assert.match(overview, /due 15 Nov/);
   assert.match(overview, /Primary contact[\s\S]*Ada · CTO · ada@acme\.example/);
-  assert.match(overview, /data-record-company[^>]*>View company record</, "the company record is one click away");
   assert.match(overview, /Record created/, "recent activity is the deal's own");
 
   const paths = calls.map(({ path }) => path);
@@ -1268,8 +1284,9 @@ test("the deal page's next action is the Pipeline row's text and date", () => {
   };
   const headerAction = (item) => {
     const header = dealHeaderMarkup({ deal, company, row: item, returnLabel: "Back to Pipeline" }, { ...context, ownerName: () => "Ada Owner" });
-    const line = header.match(/<span data-deal-next-action>([\s\S]*?)<\/span>/)[1];
-    return stripTags(line).join(" ").replace("Next action:", "").trim();
+    const text = header.match(/class="dk-next__text">([\s\S]*?)<\/p>/)[1];
+    const meta = header.match(/class="dk-next__meta">([\s\S]*?)<\/p>/)?.[1] || "";
+    return stripTags(`${text} ${meta}`).join(" ").trim();
   };
   const cases = [
     ["a due task", { ...pipelineRow }, "Check invoice DEMO-48 is paid by its 15 Nov due date", "16 Nov"],
@@ -1343,7 +1360,7 @@ test("a deal that cannot load keeps Back and never shows another deal", async ()
     const panels = seedPanels(host);
     await record.openCompany("c1", { dealId, returnLabel: "Back to Pipeline" });
     assert.equal(record.getSelectedDealId(), dealId, `${name}: the requested ID is preserved, never replaced`);
-    assert.match(host.innerHTML, /data-record-back>Back to Pipeline</, `${name}: the page keeps its way back`);
+    assert.match(host.innerHTML, /data-record-back>[\s\S]*?<span>Pipeline<\/span>/, `${name}: the page keeps its way back`);
     assert.doesNotMatch(host.innerHTML, /crm-deal-head/, `${name}: no deal header without the deal`);
     assert.match(panels.overview.innerHTML, message, `${name}: the failure is the page's first content`);
     assert.doesNotMatch(panels.overview.innerHTML, /Next action|Recent activity|View company record/, `${name}: nothing claims a deal that is not loaded`);
@@ -1361,7 +1378,11 @@ test("without its Pipeline row a deal page shows the deal from its own record", 
   await record.openCompany("c1", { dealId: "d1", returnLabel: "Back to Pipeline" });
   const page = host.innerHTML;
   assert.match(page, /data-status="open"/, "the deal's own status stands in for the stage");
-  assert.match(page, /data-deal-next-action>[\s\S]*Check invoice DEMO-48 is paid by its 15 Nov due date · 16 Nov/, "its first open Task stands in for the row's action");
+  assert.match(
+    page,
+    /data-deal-next-action>[\s\S]*Check invoice DEMO-48 is paid by its 15 Nov due date<\/p><p class="dk-next__meta">16 Nov/,
+    "its first open Task stands in for the row's action",
+  );
   assert.match(page, /Unavailable assignee/, "an unknown owner is never a raw ID");
   assert.equal(calls.filter(({ path }) => path.startsWith("/pipeline?")).length, 1, "the Pipeline is read once");
 });
@@ -1409,7 +1430,7 @@ test("Mark Do-Not-Contact persists and repaints the reopened company header", as
     delete globalThis.window;
   }
   assert.equal(record.getCompany().doNotContact, true, "the reopened record shows the stored flag");
-  assert.match(host.innerHTML, /Remove DNC/, "the header follows the stored state");
+  assert.match(host.innerHTML, /Remove Do-Not-Contact/, "the header follows the stored state");
 });
 
 test("the deal overview shows the signed SoW and payment timing recorded on the deal", () => {
@@ -1454,7 +1475,7 @@ test("a deal opens by its ID alone: one wave of reads, one loading state, one pa
     "owners",
   ]);
   assert.equal(paints.length, 1, "exactly one loading state");
-  assert.match(paints[0], /data-record-back>Back to Pipeline</, "the loading state already holds Back");
+  assert.match(paints[0], /data-record-back>[\s\S]*?<span>Pipeline<\/span>/, "the loading state already holds Back");
   assert.match(paints[0], /data-record-title[^>]*>Loading deal…</, "and is shaped like the record: its title slot");
   assert.doesNotMatch(paints[0], /Loading pipeline|role="tablist"/, "no list and no half-built record");
   releaseDeal();

@@ -1,4 +1,5 @@
 import { escapeHtml as escape } from "../../core/html.js";
+import { recordLayout } from "../../core/record.js";
 import { html } from "./shared.js";
 import {
   activityItemMarkup,
@@ -101,17 +102,20 @@ export function loadingMarkup(label, context = {}) {
  * has not loaded.
  */
 export function recordLoadingMarkup({ dealMode = false, returnLabel = "Back" } = {}, context = {}) {
-  return html`<header class="dk-split__head${dealMode ? " crm-deal-head" : ""}">
-      <button type="button" class="dk-split__back" data-record-back>${escape(returnLabel)}</button>
-      <div class="booking-detail-title">
-        <h2 class="dk-split__title" data-record-title tabindex="-1">${dealMode ? "Loading deal…" : "Loading company…"}</h2>
-      </div>
-    </header>
-    <div class="crm-record-loading" role="status" aria-label="${dealMode ? "Loading deal" : "Loading company"}">
+  const label = dealMode ? "Loading deal" : "Loading company";
+  return html`<article class="dk-record crm-record" data-record-loading>
+    ${recordLayout.headMarkup({
+      back: { label: backLabel(returnLabel, dealMode ? "Pipeline" : "Companies"), attributes: "data-record-back" },
+      context: dealMode ? "Deal" : "Company",
+      title: `${label}…`,
+      titleAttributes: 'data-record-title tabindex="-1"',
+    })}
+    <div class="crm-record-loading" role="status" aria-label="${label}">
       <span class="dk-skeleton"></span>
       <span class="dk-skeleton"></span>
       <span class="dk-skeleton"></span>
-    </div>`;
+    </div>
+  </article>`;
 }
 
 export function errorMarkup(message, context = {}) {
@@ -186,44 +190,63 @@ export function archiveDisclosureMarkup(archive, context = {}) {
   </details>`;
 }
 
+// The status tone a pipeline stage or a relationship means; anything else
+// stays a neutral badge.
+const STATE_TONES = Object.freeze({
+  open: "info", invoiced: "info", running: "info", agreed: "success", closed: "success", converted: "success",
+  lost: "danger", ignored: "danger",
+});
+
+/**
+ * "Pipeline" from "Back to Pipeline": the way back names where it goes. A
+ * record opened cold (no origin list) names the list it belongs to.
+ */
+export function backLabel(returnLabel, fallback) {
+  const label = String(returnLabel || "").replace(/^Back to\s+/i, "").trim();
+  return !label || label === "Back" ? fallback : label;
+}
+
+/**
+ * The company record's head (dakit record detail): one badge for the
+ * relationship and one for an exception (Do Not Contact, Archived), the
+ * domain and follow-up as plain facts. Edit is the one button; Do Not
+ * Contact, Archive and Delete are menu items, Delete last.
+ */
 export function recordHeaderMarkup(company, options = {}, context = {}) {
-  const { selectedDeal = null, returnLabel = "Back", canArchive = false, canEdit = false, canDelete = false } = options;
-  const primary = company?.primaryPerson;
-  const showPrimary = primary !== undefined
-    || (company != null && Object.prototype.hasOwnProperty.call(company, "primaryPerson"));
+  const { returnLabel = "Back", canArchive = false, canEdit = false, canDelete = false } = options;
   const archived = Boolean(company?.archivedAt) || company?.active === false;
   const isDnc = Boolean(company?.doNotContact || (Array.isArray(company?.tags) && company.tags.includes("do-not-contact")));
   const followupLabel = company?.follow_up_at
     ? `Follow-up ${company.follow_up_at}${company?.follow_up_status === "done" ? " (done)" : ""}`
     : "";
-  return html`<header class="dk-split__head">
-    <button type="button" class="dk-split__back" data-record-back>${escape(returnLabel)}</button>
-    <div class="booking-detail-title">
-      <h2 class="dk-split__title" data-record-title tabindex="-1">${escape(company?.displayName || "Unknown sponsor")}</h2>
-      <p>
-        ${company?.domain ? html`<span class="status-label" data-status="domain">${escape(company.domain)}</span>` : ""}
-        ${company?.relationship ? html`<span class="status-label" data-status="${escape(company.relationship)}">${escape(humanize(company.relationship, context))}</span>` : ""}
-        ${archived ? html`<span class="status-label" data-status="archived">Archived</span>` : ""}
-        ${isDnc ? html`<span class="status-label" data-status="dnc">Do Not Contact</span>` : ""}
-        ${followupLabel ? html`<span class="status-label" data-status="followup">${escape(followupLabel)}</span>` : ""}
-        ${selectedDeal ? html`<span class="status-label" data-status="${escape(selectedDeal.status)}">${escape(humanize(selectedDeal.status, context))}</span>` : ""}
-      </p>
-      <p class="crm-record-sub">
-        ${showPrimary ? (primary ? html`Primary: ${escape(primary.name || "Unnamed")}${primary.email ? html` · ${escape(primary.email)}` : ""}` : "No primary person yet") : ""}
-        ${showPrimary && company?.lastTouch ? " · " : ""}${company?.lastTouch ? html`Last touch ${escape(formatBerlinDate(company.lastTouch))}` : ""}
-      </p>
-    </div>
-    <div style="display:flex;gap:8px;align-items:center;">
-      <button type="button" data-toggle-company-dnc class="button button--secondary">
-        ${isDnc ? "Remove DNC" : "Mark Do-Not-Contact"}
-      </button>
-      ${canEdit ? html`<button type="button" data-edit-company>Edit company</button>` : ""}
-      ${canArchive ? (archived
-        ? html`<button type="button" data-restore-company>Restore</button>`
-        : html`<button type="button" data-archive-company>Archive</button>`) : ""}
-      ${canDelete ? html`<button type="button" data-delete-company>Delete</button>` : ""}
-    </div>
-  </header>`;
+  const status = [];
+  if (isDnc) status.push({ label: "Do Not Contact", tone: "danger", attributes: 'data-status="dnc"' });
+  else if (archived) status.push({ label: "Archived", attributes: 'data-status="archived"' });
+  if (company?.relationship) {
+    status.push({
+      label: humanize(company.relationship, context),
+      tone: STATE_TONES[company.relationship],
+      attributes: `data-status="${escape(company.relationship)}"`,
+    });
+  }
+  if (isDnc && archived) status.splice(1, 1, { label: "Archived", attributes: 'data-status="archived"' });
+  return recordLayout.headMarkup({
+    back: { label: backLabel(returnLabel, "Companies"), attributes: "data-record-back" },
+    context: "Company",
+    title: company?.displayName || "Unknown sponsor",
+    titleAttributes: 'data-record-title tabindex="-1"',
+    status,
+    facts: [company?.domain || "", followupLabel].filter(Boolean),
+    secondary: canEdit ? [{ label: "Edit company", attributes: "data-edit-company" }] : [],
+    more: [
+      { label: isDnc ? "Remove Do-Not-Contact" : "Mark Do-Not-Contact", attributes: "data-toggle-company-dnc" },
+      canArchive ? (archived
+        ? { label: "Restore company", attributes: "data-restore-company" }
+        : { label: "Archive company", attributes: "data-archive-company" }) : null,
+      canDelete ? { label: "Delete company…", danger: true, attributes: "data-delete-company" } : null,
+    ],
+    moreLabel: "More company actions",
+  });
 }
 
 /** Confirm dialog for permanently deleting a deal; the guard error shows in the alert. */
@@ -236,7 +259,7 @@ export function deleteDealDialogMarkup() {
       </header>
       <p role="alert" data-delete-deal-error></p>
       <footer>
-        <button type="button" class="primary-button" data-delete-deal-confirm>Delete deal</button>
+        <button type="button" class="dk-button dk-button--danger" data-delete-deal-confirm>Delete deal</button>
         <button type="button" data-delete-deal-cancel>Cancel</button>
       </footer>
     </form>
@@ -244,47 +267,56 @@ export function deleteDealDialogMarkup() {
 }
 
 /**
- * Header for a record opened on one exact deal (/sponsors/deals/:id). The
- * deal is the identity; its company is the context and the way up to the
- * company record, whose company-level actions do not repeat here.
+ * Head for a record opened on one exact deal (/sponsors/deals/:id). The deal
+ * is the identity; its company is the context line and the way up to the
+ * company record. The stage is the one badge; value and product are plain
+ * facts and are not repeated in the details. Edit is the one button and
+ * Delete is a menu item. Under the head sits the next step, said once.
  */
 export function dealHeaderMarkup({ deal, company, row = null, returnLabel = "Back" }, context = {}) {
   const canEditDeal = typeof context?.onEditDeal === "function";
   const canDeleteDeal = typeof context?.onDeleteDeal === "function";
   const next = dealNextAction(row, deal);
   const stage = row?.stage || deal?.status || "";
-  const trail = [next.when, next.assigneeId ? ownerLabel(next.assigneeId, context) : ""]
-    .filter(Boolean)
-    .map((value) => ` · ${escape(value)}`)
-    .join("");
+  const product = PRODUCT_LABELS[deal?.productKind] || (deal?.productKind ? humanize(deal.productKind, context) : "");
+  const head = recordLayout.headMarkup({
+    className: "crm-deal-head",
+    back: { label: backLabel(returnLabel, "Pipeline"), attributes: "data-record-back" },
+    contextHtml: html`Deal · <button type="button" class="crm-row-link" data-record-company${
+      company?.id ? "" : " disabled"
+    }>${escape(company?.displayName || "Unknown sponsor")}</button>`,
+    title: dealTitle(deal, context),
+    titleAttributes: 'data-record-title tabindex="-1"',
+    status: stage
+      ? [{ label: stageLabel(stage, context), tone: STATE_TONES[stage], attributes: `data-status="${escape(stage)}"` }]
+      : [],
+    facts: [
+      deal?.amountEur != null ? { text: formatDealAmount(deal.amountEur), data: true, attributes: "data-deal-value" } : null,
+      // With a title as the name, the product is a fact beside the value.
+      deal?.title && product ? product : null,
+    ],
+    secondary: canEditDeal ? [{ label: "Edit deal", attributes: `data-edit-deal="${escape(deal.id)}"` }] : [],
+    more: canDeleteDeal
+      ? [{ label: "Delete deal…", danger: true, attributes: `data-delete-deal="${escape(deal.id)}"` }]
+      : [],
+    moreLabel: "More deal actions",
+  });
   const deferredTask = next.deferredTask;
-  return html`<header class="dk-split__head crm-deal-head">
-    <button type="button" class="dk-split__back" data-record-back>${escape(returnLabel)}</button>
-    <div class="booking-detail-title">
-      <p class="crm-deal-kicker">Deal for
-        <button type="button" class="crm-row-link" data-record-company${company?.id ? "" : " disabled"}>${escape(company?.displayName || "Unknown sponsor")}</button>
-      </p>
-      <h2 class="dk-split__title" data-record-title tabindex="-1">${escape(dealTitle(deal, context))}</h2>
-      <p>
-        ${stage ? html`<span class="status-label" data-status="${escape(stage)}">${escape(stageLabel(stage, context))}</span>` : ""}
-        ${deal?.amountEur != null ? html`<span class="status-label crm-deal-value" data-status="value">${escape(formatDealAmount(deal.amountEur))}</span>` : ""}
-        ${deal?.contract ? html`<span class="status-label" data-status="contract" data-contract-chip>${escape("contract: " + deal.contract.status)}</span>` : ""}
-      </p>
-      <p class="crm-record-sub crm-deal-next">
-        <span data-deal-next-action><strong>Next action:</strong> ${escape(next.text)}${trail}</span>
-        ${deferredTask
-          ? html`<span class="crm-deal-secondary">Deferred task: ${escape(deferredTask.description || "Open task")}${
-            deferredTask.date ? html` · ${escape(formatBerlinDate(deferredTask.date))}` : ""
-          }</span>`
-          : ""}
-      </p>
-    </div>
-    <div class="crm-deal-actions">
-      ${next.taskId ? html`<button type="button" data-open-task="${escape(next.taskId)}">Open task</button>` : ""}
-      ${canEditDeal ? html`<button type="button" data-edit-deal="${escape(deal.id)}">Edit deal</button>` : ""}
-      ${canDeleteDeal ? html`<button type="button" data-delete-deal="${escape(deal.id)}">Delete deal</button>` : ""}
-    </div>
-  </header>`;
+  const band = recordLayout.nextMarkup({
+    text: next.text,
+    meta: [next.when, next.assigneeId ? ownerLabel(next.assigneeId, context) : ""].filter(Boolean).join(" · "),
+    idle: !next.taskId && !deferredTask && next.text === "No open task",
+    attributes: "data-deal-next-action",
+    detailHtml: deferredTask
+      ? html`<p class="dk-next__meta crm-deal-secondary">Deferred task: ${escape(deferredTask.description || "Open task")}${
+        deferredTask.date ? html` · ${escape(formatBerlinDate(deferredTask.date))}` : ""
+      }</p>`
+      : "",
+    action: next.taskId
+      ? { label: "Open task", variant: "primary", attributes: `data-open-task="${escape(next.taskId)}"` }
+      : null,
+  });
+  return head + band;
 }
 
 /** Invoice and payment state in the words the Pipeline and Money tabs use. */
@@ -300,82 +332,69 @@ function invoiceSummary(finance, context = {}) {
   return parts.join(" · ");
 }
 
+/** The signed Statement of Work as a named link, or its file name. */
+function signedSowFact(document) {
+  if (!document) return "";
+  if (document.kind !== "link") return signedSowLabel(document);
+  return { html: html`<a href="${escape(document.url)}" target="_blank" rel="noopener">Signed Statement of Work</a>` };
+}
+
 /**
- * Overview for a record opened on one exact deal: the deal's next action and
- * facts first, then its contact, open work and activity, and only then the
- * company as context. An activity failure hides the activity and work
- * sections instead of claiming they are empty.
+ * Overview for a record opened on one exact deal. The head already says the
+ * stage, value, product and next step, so none of them repeats here: the
+ * details column holds the remaining facts, and the main column holds what
+ * the deal contains (deliverables, open work, recent activity), then the
+ * company's summary. An activity failure hides the activity
+ * and work sections instead of claiming they are empty.
  */
 export function dealOverviewMarkup(
   { deal, company, row = null, recent, relatedWork = [], activityError = "" },
   context = {},
 ) {
-  const next = dealNextAction(row, deal);
   const contact = row ? row.primaryContact : null;
-  const facts = [
-    ["Stage", stageLabel(row?.stage || deal?.status, context)],
-    ["Value", deal?.amountEur != null ? formatDealAmount(deal.amountEur) : ""],
-    ["Product", PRODUCT_LABELS[deal?.productKind] || humanize(deal?.productKind, context)],
+  const person = contact || company?.primaryPerson || null;
+  const contactFact = person
+    ? [person.name || "Unnamed", person.role, person.email].filter(Boolean).join(" · ")
+    : "None yet";
+  const facts = recordLayout.factsMarkup([
     ["Invoice", invoiceSummary(deal?.finance, context)],
     ["Contract", deal?.contract ? humanize(deal.contract.status, context) : ""],
     ["Payment timing", deal?.paymentTiming ? humanize(deal.paymentTiming, context) : ""],
-    ["Signed SoW", signedSowLabel(deal?.sowDocument)],
+    ["Signed SoW", signedSowFact(deal?.sowDocument)],
     ["Last touch", row ? (row.lastContacted ? formatBerlinDate(row.lastContacted) : "Never") : ""],
-  ].filter(([, value]) => value);
-  const primary = company?.primaryPerson;
-  const person = contact || primary || null;
-  return html`<div class="crm-record-overview crm-deal-overview">
-    <section aria-label="Next action">
-      <h3>Next action</h3>
-      <p><strong>${escape(next.text)}</strong>${next.when ? html` · ${escape(next.when)}` : ""}${
-        next.assigneeId ? html` · ${escape(ownerLabel(next.assigneeId, context))}` : ""
-      }</p>
-      ${next.taskId ? html`<button type="button" data-open-task="${escape(next.taskId)}">Open task</button>` : ""}
-    </section>
-    <section aria-label="Deal details">
-      <h3>Deal details</h3>
-      <dl class="crm-deal-facts">
-        ${facts.map(([term, value]) => html`<div><dt>${escape(term)}</dt><dd>${escape(value)}</dd></div>`).join("")}
-      </dl>
-    </section>
-    ${deal?.deliverables?.length ? html`<section aria-label="Deliverables">
-      <h3>Deliverables</h3>
-      <ul>${deal.deliverables.map((item) => {
+    ["Primary contact", contactFact],
+  ], { className: "crm-deal-facts" });
+  const deliverables = deal?.deliverables?.length
+    ? recordLayout.sectionMarkup({
+      title: "Deliverables",
+      bodyHtml: html`<ul class="crm-deal-deliverables">${deal.deliverables.map((item) => {
         const name = item.title || item.contentType || humanize(item.channel, context);
         const date = item.plannedPublicationDate || item.publishedAt;
-        return html`<li>${escape(name)}${date ? html` · ${escape(formatBerlinDate(date))}` : ""}${
-          item.cardId ? html` · <a href="/cards?cardId=${encodeURIComponent(item.cardId)}">Open Card</a>` : ""
+        return html`<li><span>${escape(name)}</span>${
+          date ? html`<span class="dk-mono">${escape(formatBerlinDate(date))}</span>` : "<span></span>"
+        }${
+          item.cardId ? html`<a href="/cards?cardId=${encodeURIComponent(item.cardId)}">Open card</a>` : "<span></span>"
         }</li>`;
-      }).join("")}</ul>
-    </section>` : ""}
-    <section aria-label="Primary contact">
-      <h3>Primary contact</h3>
-      ${person
-        ? html`<p>${escape(person.name || "Unnamed")}${[person.role, person.email].filter(Boolean).map((value) => html` · ${escape(value)}`).join("")}</p>`
-        : html`<p>No primary contact</p>`}
-    </section>
-    ${activityError
-      ? errorMarkup(activityError, context)
-      : html`${relatedWork.length ? relatedWorkMarkup(relatedWork) : ""}
-        <section aria-label="Recent activity">
-          <h3>Recent activity</h3>
-          ${(recent?.length
-            ? html`<ul class="crm-activity-list">${recent.map((item) => activityItemMarkup(item, context)).join("")}</ul>`
-            : html`<p>No recent activity.</p>`)}
-        </section>`}
-    <section aria-label="Company">
-      <h3>Company</h3>
-      <p>${escape(company?.displayName || "Unknown sponsor")}${company?.domain ? html` · ${escape(company.domain)}` : ""}${
-        company?.relationship ? html` · ${escape(humanize(company.relationship, context))}` : ""
-      }</p>
-      <button type="button" data-record-company${company?.id ? "" : " disabled"}>View company record</button>
-    </section>
-    ${company?.notes
-      ? html`<section aria-label="Company summary">
-          <h3>Company summary</h3>
-          <p>${escape(company.notes)}</p>
-        </section>`
-      : ""}
+      }).join("")}</ul>`,
+    })
+    : "";
+  const activity = activityError
+    ? errorMarkup(activityError, context)
+    : html`${relatedWork.length ? relatedWorkMarkup(relatedWork) : ""}
+      ${recordLayout.sectionMarkup({
+        title: "Recent activity",
+        bodyHtml: recent?.length
+          ? html`<ul class="crm-activity-list">${recent.map((item) => activityItemMarkup(item, context)).join("")}</ul>`
+          : html`<p class="crm-record-quiet">No recent activity.</p>`,
+      })}`;
+  // Short standing context about the company: kept in sight, after the
+  // deal's own content.
+  const aboutCompany = company?.notes
+    ? recordLayout.sectionMarkup({ title: "Company summary", bodyHtml: html`<p>${escape(company.notes)}</p>` })
+    : "";
+  return html`<div class="dk-record__body crm-record-overview crm-deal-overview">
+    <aside class="dk-record__aside">${recordLayout.sectionMarkup({ title: "Deal details", bodyHtml: facts })}</aside>
+    <div class="dk-record__main">${deliverables}${activity}${aboutCompany}</div>
   </div>`;
 }
 
@@ -389,7 +408,7 @@ export function deleteCompanyDialogMarkup() {
       </header>
       <p role="alert" data-delete-company-error></p>
       <footer>
-        <button type="button" class="primary-button" data-delete-company-confirm>Delete company</button>
+        <button type="button" class="dk-button dk-button--danger" data-delete-company-confirm>Delete company</button>
         <button type="button" data-delete-company-cancel>Cancel</button>
       </footer>
     </form>
@@ -406,7 +425,7 @@ export function deletePersonDialogMarkup() {
       </header>
       <p role="alert" data-delete-person-error></p>
       <footer>
-        <button type="button" class="primary-button" data-delete-person-confirm>Delete person</button>
+        <button type="button" class="dk-button dk-button--danger" data-delete-person-confirm>Delete person</button>
         <button type="button" data-delete-person-cancel>Cancel</button>
       </footer>
     </form>
@@ -425,85 +444,82 @@ export function recordTabsMarkup(active, context = {}, { label = "Company record
 
 export function recordShellMarkup(company, options = {}, context = {}) {
   const { selectedDeal = null, returnLabel = "Back", activeTab = "overview", canArchive = false, canEdit = false, canDelete = false } = options;
-  return html`${recordHeaderMarkup(company, { selectedDeal, returnLabel, canArchive, canEdit, canDelete }, context)}
+  return html`<article class="dk-record dk-record--aside crm-record">
+    <div class="crm-record-head" data-record-header>${recordHeaderMarkup(company, { selectedDeal, returnLabel, canArchive, canEdit, canDelete }, context)}</div>
     ${recordTabsMarkup(activeTab, context)}
     ${RECORD_TABS.map(
       ([id]) => html`<section role="tabpanel" id="record-panel-${id}" aria-labelledby="record-tab-${id}"
         data-record-panel="${id}"${id === activeTab ? "" : " hidden"}></section>`,
-    ).join("")}`;
+    ).join("")}
+  </article>`;
 }
 
+/** The company's next step as the record's one next band. */
 export function nextTaskMarkup(nextTask, emptyMessage, context = {}) {
   if (typeof emptyMessage !== "string") {
     emptyMessage = "No open task. Nothing is due for this company.";
   }
-  if (!nextTask) return html`<p>${escape(emptyMessage)}</p>`;
+  if (!nextTask) return recordLayout.nextMarkup({ text: emptyMessage, idle: true });
   const due = nextTask.effectiveDate || nextTask.date;
   const wakeup = nextTask.deferredUntil || (nextTask.deferred ? nextTask.effectiveDate : "");
   const original = nextTask.date && nextTask.date !== due ? nextTask.date : "";
-  const deferredNote = nextTask.deferred
-    ? html` · deferred${wakeup && wakeup !== due ? html` until ${escape(formatBerlinDate(wakeup))}` : ""}`
-    : "";
-  const duePart = due ? html` · ${escape(formatBerlinDate(due))}` : "";
-  const originalPart = original
-    ? html` <small>(originally ${escape(formatBerlinDate(original))})</small>`
-    : "";
   // Readable owner via the injected ownerName(id) lookup (E's existing
   // ownerDirectory.name in pipeline use). Never a raw ID: a missing lookup
   // reads Unassigned, an unknown ID reads Unavailable assignee.
-  const ownerPart = html`<span>${escape(` · ${ownerLabel(nextTask.assigneeId, context)}`)}</span>`;
-  const taskButton = nextTask.taskId
-    ? html`<button type="button" data-open-task="${escape(nextTask.taskId)}">Open task</button>`
-    : "";
-  return html`<p><strong>${escape(nextTask.description || "Open task")}</strong>${duePart}${ownerPart}${deferredNote}${originalPart}</p>
-    ${taskButton}`;
+  const meta = [
+    due ? formatBerlinDate(due) : "",
+    ownerLabel(nextTask.assigneeId, context),
+    nextTask.deferred ? `deferred${wakeup && wakeup !== due ? ` until ${formatBerlinDate(wakeup)}` : ""}` : "",
+    original ? `originally ${formatBerlinDate(original)}` : "",
+  ].filter(Boolean).join(" · ");
+  return recordLayout.nextMarkup({
+    text: nextTask.description || "Open task",
+    meta,
+    action: nextTask.taskId
+      ? { label: "Open task", variant: "primary", attributes: `data-open-task="${escape(nextTask.taskId)}"` }
+      : null,
+  });
 }
 
-export function overviewMarkup({ company, primaryPerson, nextTask, recent, relatedWork = [], activityError = "" }, context = {}) {
-  // An absent primaryPerson (cheap D summary) renders a View People action,
-  // never a no-contact claim.
-  const person = primaryPerson !== undefined ? primaryPerson : company?.primaryPerson;
-  if (activityError) {
-    // Unknown, not empty: identity and the verified company summary stay,
-    // but nothing claims what the unloaded activity would have shown.
-    return html`<div class="crm-record-overview">
-    ${company?.notes
-      ? html`<section aria-label="Company summary">
-          <h3>Company summary</h3>
-          <p>${escape(company.notes)}</p>
-        </section>`
-      : ""}
-    ${errorMarkup(activityError, context)}
-  </div>`;
-  }
-  // Deferred-only related work is verified non-due: say so instead of
-  // claiming nothing is open.
+/**
+ * The company's next step, shown once under the record head. Deferred-only
+ * related work is verified non-due: say so instead of claiming nothing is open.
+ */
+export function companyNextMarkup({ nextTask = null, relatedWork = [] } = {}, context = {}) {
   const emptyNote = relatedWork.length
     ? "No task due now. Related work is listed under Activity."
     : "No open task. Nothing is due for this company.";
-  return html`<div class="crm-record-overview">
-    <section aria-label="Next action">
-      <h3>Next action</h3>
-      ${nextTaskMarkup(nextTask, emptyNote, context)}
-    </section>
-    <section aria-label="Primary person">
-      <h3>Primary person</h3>
-      ${person
-        ? html`<p>${escape(person.name || "Unnamed")}${person.email ? html` · ${escape(person.email)}` : ""}</p>`
-        : html`<p><button type="button" data-goto-people>View People</button></p>`}
-    </section>
-    ${company?.notes
-      ? html`<section aria-label="Company summary">
-          <h3>Company summary</h3>
-          <p>${escape(company.notes)}</p>
-        </section>`
-      : ""}
-    <section aria-label="Recent activity">
-      <h3>Recent activity</h3>
-      ${(recent?.length
+  return nextTaskMarkup(nextTask, emptyNote, context);
+}
+
+export function overviewMarkup({ company, primaryPerson, recent, activityError = "" }, context = {}) {
+  // An absent primaryPerson (cheap D summary) renders a View People action,
+  // never a no-contact claim.
+  const person = primaryPerson !== undefined ? primaryPerson : company?.primaryPerson;
+  const summary = company?.notes
+    ? recordLayout.sectionMarkup({ title: "Company summary", bodyHtml: html`<p>${escape(company.notes)}</p>` })
+    : "";
+  if (activityError) {
+    // Unknown, not empty: identity and the verified company summary stay,
+    // but nothing claims what the unloaded activity would have shown.
+    return html`<div class="dk-record__body crm-record-overview">
+    <div class="dk-record__main">${summary}${errorMarkup(activityError, context)}</div>
+  </div>`;
+  }
+  const facts = recordLayout.factsMarkup([
+    ["Primary person", person
+      ? [person.name || "Unnamed", person.email].filter(Boolean).join(" · ")
+      : { html: html`<button type="button" class="crm-row-link" data-goto-people>View people</button>` }],
+    ["Last touch", company?.lastTouch ? formatBerlinDate(company.lastTouch) : ""],
+  ]);
+  return html`<div class="dk-record__body crm-record-overview">
+    <aside class="dk-record__aside">${recordLayout.sectionMarkup({ title: "Company details", bodyHtml: facts })}</aside>
+    <div class="dk-record__main">${summary}${recordLayout.sectionMarkup({
+      title: "Recent activity",
+      bodyHtml: recent?.length
         ? html`<ul class="crm-activity-list">${recent.map((item) => activityItemMarkup(item, context)).join("")}</ul>`
-        : html`<p>No recent activity.</p>`)}
-    </section>
+        : html`<p class="crm-record-quiet">No recent activity.</p>`,
+    })}</div>
   </div>`;
 }
 

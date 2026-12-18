@@ -67,9 +67,14 @@ test('/sponsors: opening a pipeline deal replaces the board with its detail', as
   await page.locator('[data-crm-bookings] [data-open-deal]').first().click();
   await expect(page).toHaveURL(/\/sponsors\/deals\//);
   await expect(page.locator('.crm-master')).toBeHidden();
-  const title = page.locator('.dk-split__detail .dk-split__title');
+  // The open record owns the canvas (dakit record detail): its own title,
+  // no CRM heading or tab bar above it.
+  const title = page.locator('.dk-split__detail [data-record-title]');
   await expect(title).toBeVisible();
   await expect(title).toBeInViewport();
+  await expect(page.locator('.crm-header')).toBeHidden();
+  await expect(page.locator('[data-crm-nav]')).toBeHidden();
+  await expect(page.locator('[role="tablist"]:visible')).toHaveCount(1);
 });
 
 test('/templates: list and preview share the split and the page stays put', async ({ page }) => {
