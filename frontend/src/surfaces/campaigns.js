@@ -1,9 +1,10 @@
 // Campaigns at /campaigns: one row per campaign with how much of its playbook
 // is planned and what has to start next. Current (/campaigns) is sorted by how
 // soon the next missing playbook post is due; Archive (/campaigns?scope=archive)
-// pages through past campaigns. /campaigns/<key> is one campaign: its Cards,
-// coverage, the playbook checklist and its posts, each linking to the review
-// desk at /content?post=<id>.
+// pages through past campaigns. /campaigns/<key> is one campaign as a record
+// page (core/record.js): its state, the next step said once, its posts, each
+// linking to the review desk at /content?post=<id>, and the playbook checklist
+// as a closed row.
 //
 // Data: GET /api/promotion/campaigns?scope&page&pageSize and
 // GET /api/promotion/campaigns/<key>. Posts are created with
@@ -15,10 +16,12 @@ import {
   assessCampaign,
   campaignCards,
   campaignName,
+  campaignNext,
+  campaignState,
   channelLabel,
   channelMarks,
+  channelsLine,
   countsLine,
-  coverageLine,
   deliveryLine,
   diffDays,
   firstLine,
@@ -27,13 +30,17 @@ import {
   monthDay,
   nextLine,
   planSteps,
+  plural,
   relativeDay,
+  runLine,
   scheduleAuthorityLabel,
   stageLabel,
   trackPercent,
   trackSlots,
   unitStatus,
 } from "./campaigns-model.js";
+import { apiFailure } from "./api-failure.js";
+import { createDisclosureMemory, recordLayout, recordSkeletonMarkup } from "../core/record.js";
 
 export const ARCHIVE_PAGE_SIZE = 20;
 // Current is one page (the API's largest): upcoming campaigns are few.
@@ -58,6 +65,8 @@ export function createCampaignsSurface(context) {
     workApiUrl,
   } = context;
   let generation = 0;
+  // Which closed rows a person opened, per campaign, kept across rerenders.
+  const disclosures = createDisclosureMemory();
 
   function h(tag, className = "", ...children) {
     const node = documentRef.createElement(tag);
@@ -273,25 +282,53 @@ export function createCampaignsSurface(context) {
     return callout;
   }
 
-  function facts(row) {
-    const cards = campaignCards(row.campaign);
-    const dl = h("dl", "dk-dl");
-    dl.append(
-      h("dt", "", "Cards"),
-      h("dd", "", cards.length
-        ? h("div", "cg-cards", ...cards.map((card) => dialogLink(card.href, `Card: ${card.title}`)))
-        : h("span", "cg-dim", "No Card")),
-      h("dt", "", "Coverage"),
-      h("dd", "", coverageLine(row), row.leadHint && row.quiet !== row.leadHint ? h("span", "cg-dim", ` · ${row.leadHint}`) : null),
-      h("dt", "", "State"),
-      h("dd", "", row.issues.length
-        ? h("div", "cg-issues", ...row.issues.map((issue) => h("span", "cg-issue", dot("danger"), issue)))
-        : row.quiet),
-    );
-    return h("section", "cg-facts", dl);
+  const BACK = { label: "Campaigns", href: "/campaigns" };
+  const part = (name, options) => recordLayout[name]({ document: documentRef, ...options });
+
+  // The way back alone: what a campaign that is loading, missing or failed keeps.
+  const bareHead = (title = "") => part("head", { back: BACK, context: ["Campaign"], title });
+
+  function detailHead(row, addPost) {
+    const { campaign } = row;
+    // One control per capability: when the next step is to add a post, its button is the one.
+    const adding = campaignNext(row).action === "add";
+    // A link to the Card names a dialog over this campaign; its title is the campaign's own.
+    const context = [kindLabel(campaign), ...campaignCards(campaign).flatMap((card) => [" · ", dialogLink(card.href, "Card")])];
+    return part("head", {
+      back: BACK,
+      context,
+      title: campaignName(campaign),
+      status: campaignState(row),
+      facts: campaign.date
+        ? [fullDay(campaign.date, today()), relativeDay(campaign.date, today()).toLowerCase()]
+        : ["No date"],
+      secondary: adding ? [] : [{ label: "Add post", attrs: { "data-campaign-add": "" }, onClick: () => addPost() }],
+    });
   }
 
-  function planSection(row) {
+  function nextBand(row, addPost) {
+    const step = campaignNext(row);
+    const action = step.action === "review"
+      ? { label: step.label, variant: "primary", href: `/content?campaign=${encodeURIComponent(row.campaign.key)}`, attrs: { "data-campaign-review": "" } }
+      : step.action === "add"
+        ? { label: "Add post", variant: "primary", attrs: { "data-campaign-add": "" }, onClick: () => addPost(step.step) }
+        : null;
+    return part("next", { text: step.text, meta: step.meta, idle: step.idle, action });
+  }
+
+  // What describes the campaign, each fact once: the head already has its date and state.
+  function details(row) {
+    const { campaign } = row;
+    const rows = [
+      ["Channels", channelsLine(row)],
+      ["Posts run", runLine(row)],
+      ["Lead time", row.leadHint],
+      ["Promotion", campaign.promotion === "not-needed" ? campaign.notNeededReason || "Not needed" : ""],
+    ].filter(([, value]) => value);
+    return rows.length ? part("section", { title: "Details", body: recordLayout.facts(rows, { document: documentRef }) }) : null;
+  }
+
+  function planDisclosure(row) {
     const { coverage, campaign } = row;
     if (!coverage || !campaign.playbook) return null;
     const byId = new Map(campaign.units.map((unit) => [unit.id, unit]));
@@ -308,21 +345,24 @@ export function createCampaignsSurface(context) {
       item.dataset.step = step.key;
       return item;
     });
-    const title = h("h2", "dk-section-header__title", `Plan · ${campaign.playbook.name}`,
-      h("span", "cg-dim", ` · ${coverage.planned} of ${coverage.expected} planned`));
-    return h("section", "cg-sec", title, h("ol", "cg-planlist", ...items));
+    // Counts first: on a phone the row is cut at its end, and the name is the part to lose.
+    const meta = [`${coverage.planned} of ${coverage.expected} planned`, coverage.missed ? `${coverage.missed} missed` : "", campaign.playbook.name];
+    return part("disclosure", {
+      title: "Playbook",
+      meta: meta.filter(Boolean).join(" · "),
+      open: disclosures.isOpen(campaign.key, "playbook"),
+      onToggle: (open) => disclosures.set(campaign.key, "playbook", open),
+      attrs: { "data-campaign-playbook": "" },
+      body: h("ol", "cg-planlist", ...items),
+    });
   }
 
   function postsSection(row) {
     const { campaign, units } = row;
-    const review = row.toReview
-      ? link("cg-review-link", `/content?campaign=${encodeURIComponent(campaign.key)}`, `Review ${row.toReview === 1 ? "1 post" : `${row.toReview} posts`}`)
-      : null;
-    const header = h("div", "cg-sec__head", h("h2", "dk-section-header__title", "Posts"), review);
     if (!units.length) {
-      return h("section", "cg-sec", header, h("div", "dk-empty dk-empty--compact",
+      return part("section", { title: "Posts", body: h("div", "dk-empty dk-empty--compact",
         h("p", "dk-empty__title", "No posts yet"),
-        h("p", "dk-empty__desc", "Add the first post, or ask Mira to draft the promotion.")));
+        h("p", "dk-empty__desc", "Posts appear here as they are planned.")) });
     }
     const list = h("ol", "cg-posts");
     const eventRow = () => h("li", "cg-evrow",
@@ -347,7 +387,8 @@ export function createCampaignsSurface(context) {
       list.append(item);
     }
     if (!placed) list.append(eventRow());
-    return h("section", "cg-sec", header, list);
+    const meta = [plural(units.length, "post"), row.counts.blocked ? `${row.counts.blocked} blocked` : ""].filter(Boolean).join(" · ");
+    return part("section", { title: "Posts", meta, body: list });
   }
 
   function addPostDialog(campaign, onCreated) {
@@ -372,7 +413,8 @@ export function createCampaignsSurface(context) {
     date.type = "date";
     date.name = "plannedDate";
     date.required = true;
-    date.value = campaign.date && campaign.date >= today() ? campaign.date : today();
+    const startDate = campaign.date && campaign.date >= today() ? campaign.date : today();
+    date.value = startDate;
     const time = h("input", "dk-input");
     time.type = "time";
     time.name = "plannedTime";
@@ -426,27 +468,50 @@ export function createCampaignsSurface(context) {
         field("Title", title), field("Text", text), error),
       h("div", "dk-dialog__foot", cancel, submit));
     dialog.append(form);
+    // Opened from the next step, the form starts on that playbook post.
+    dialog.start = (step) => {
+      channel.value = step?.channel && NEW_POST_CHANNELS.includes(step.channel) ? step.channel : NEW_POST_CHANNELS[0];
+      date.value = step?.date || startDate;
+      title.value = `${campaignName(campaign)}: ${step ? stageLabel(step) : ""}`;
+      dialog.showModal();
+    };
     return dialog;
+  }
+
+  // Not found or failed: which campaign, why, and the way back or Retry.
+  function problem(surface, caught) {
+    const failure = apiFailure(caught, "This campaign did not load.");
+    const missing = !caught || failure.status === 404;
+    const callout = h("div", `dk-callout dk-callout--${missing ? "warning" : "danger"}`,
+      h("div", "dk-callout__body", missing ? "No campaign has this address. It may have been removed, or the link is incomplete." : failure.message));
+    callout.setAttribute("role", "alert");
+    if (!missing) {
+      const retry = h("button", "dk-button dk-button--secondary", "Retry");
+      retry.type = "button";
+      retry.addEventListener("click", () => void renderCampaignsSurface());
+      callout.append(h("div", "dk-callout__actions", retry));
+    }
+    surface.replaceChildren(part("record", { head: bareHead(missing ? "Campaign not found" : "Campaign did not load"), main: [callout] }));
   }
 
   async function renderDetail(surface, key, mine) {
     setRouteTitle("Campaigns");
-    const crumb = h("nav", "dk-page-header__crumb", link("", "/campaigns", "Campaigns"));
-    crumb.setAttribute("aria-label", "Breadcrumb");
-    const body = h("div", "dk-stack cg-body", h("p", "cg-loading", "Loading campaign…"));
-    surface.append(h("header", "dk-page-header", h("div", "dk-page-header__main", crumb, h("h1", "dk-page-header__title", "Campaign"))), body);
+    // One loading state, shaped like the record that will replace it.
+    const pending = h("div", "cg-pending");
+    pending.innerHTML = recordSkeletonMarkup("Loading campaign");
+    surface.append(bareHead(), h("p", "cg-loading", "Loading campaign…"), pending);
 
     let campaign;
     try {
       campaign = (await request(workApiUrl(`/api/promotion/campaigns/${encodeURIComponent(key)}`)))?.campaign;
     } catch (caught) {
       if (mine !== generation) return;
-      body.replaceChildren(errorCallout(caught, "This campaign is unavailable"));
+      problem(surface, caught);
       return;
     }
     if (mine !== generation) return;
     if (!campaign) {
-      body.replaceChildren(errorCallout(null, "No campaign with this address"));
+      problem(surface, null);
       return;
     }
     campaign.units ||= [];
@@ -454,18 +519,16 @@ export function createCampaignsSurface(context) {
     setRouteTitle(campaignName(campaign));
 
     const dialog = addPostDialog(campaign, () => void renderCampaignsSurface());
-    const add = h("button", "dk-button dk-button--secondary", "Add post");
-    add.type = "button";
-    add.addEventListener("click", () => dialog.showModal());
-    const subtitle = h("p", "dk-page-header__subtitle", `${kindLabel(campaign)}`,
-      campaign.date ? [" · ", h("span", "dk-mono", fullDay(campaign.date)), ` · ${relativeDay(campaign.date, today()).toLowerCase()}`] : " · no date");
-    const header = h("header", "dk-page-header",
-      h("div", "dk-page-header__main", crumb, h("h1", "dk-page-header__title", campaignName(campaign)), subtitle),
-      h("div", "dk-page-header__actions", add));
-    surface.replaceChildren(header, facts(row));
-    const plan = planSection(row);
-    if (plan) surface.append(plan);
-    surface.append(postsSection(row), dialog);
+    const addPost = (step) => dialog.start(step);
+    const facts = details(row);
+    const plan = planDisclosure(row);
+    surface.replaceChildren(part("record", {
+      className: "cg-record",
+      head: detailHead(row, addPost),
+      next: nextBand(row, addPost),
+      aside: facts ? [facts] : [],
+      main: [postsSection(row), plan ? h("div", "dk-disclosures", plan) : null],
+    }), dialog);
   }
 
   async function renderCampaignsSurface() {

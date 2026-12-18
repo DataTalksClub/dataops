@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { createCampaignsSurface, campaignPath, ARCHIVE_PAGE_SIZE } from "../src/surfaces/campaigns.js";
 import {
   assessCampaign,
+  campaignNext,
+  campaignState,
+  channelsLine,
   countsLine,
-  coverageLine,
+  runLine,
   deliveryLine,
   platformDelivery,
   firstLine,
@@ -91,7 +94,8 @@ test("assessment: counts, next post due, coverage line, issues", () => {
   assert.equal(row.daysTo, 6);
   assert.deepEqual(nextLine(row), { tone: "danger", text: "Start today: Education post, Alexey X + LinkedIn" });
   assert.equal(countsLine(row), "3 posts · 1 to review · 1 blocked");
-  assert.equal(coverageLine(row), "3 posts over 7 days, LinkedIn + X, Slack, newsletter");
+  assert.equal(channelsLine(row), "LinkedIn + X, Slack, newsletter");
+  assert.equal(runLine(row), "Dec 4 to Dec 10, 7 days");
   assert.equal(row.leadHint, "Starts 5 days before, plan is 10+");
   assert.deepEqual(row.issues, ["1 blocked, going out tomorrow"]);
   assert.equal(firstLine(webinar.units[0]), "Join us on Wednesday");
@@ -227,47 +231,109 @@ test("archive pages through past campaigns with dakit pager controls", async () 
   assert.match(m.root.all("cg-row")[0].textContent, /no playbook/);
 });
 
-test("detail shows cards, coverage, the playbook checklist and posts linking to the review desk", async () => {
+test("detail is a record: way back, one state, the next step once, posts, then the playbook as a closed row", async () => {
   const m = mount(campaignPath("card:webinar-1"), (url) => {
     assert.equal(url, "/api/promotion/campaigns/card%3Awebinar-1");
     return { campaign: webinar };
   });
   await m.surface.renderCampaignsSurface();
-  const text = m.root.textContent;
-  assert.match(text, /Example webinar with a guest/);
-  assert.match(text, /Webinar · Wed 9 Dec · in 6 days/);
-  assert.match(text, /Cards/);
-  assert.equal(m.root.all("cg-cards")[0].children[0].textContent, "Card: Example webinar with a guest");
-  const cardLink = m.root.all("cg-cards")[0].children[0];
-  assert.equal(cardLink.href, "/cards?cardId=webinar-1");
+  const record = m.root.all("dk-record")[0];
+  const text = record.textContent;
+  // Head: the way back named after the list, kind and Card as context, the name, one badge, the date.
+  const back = record.all("dk-record__back")[0];
+  assert.equal(back.textContent, "Campaigns");
+  assert.equal(back.getAttribute("href"), "/campaigns");
+  const context = record.all("dk-record__context")[0];
+  assert.equal(context.textContent, "Webinar · Card");
+  assert.equal(record.all("dk-record__title")[0].textContent, "Example webinar with a guest");
+  const state = record.all("dk-record__state")[0];
+  assert.deepEqual(state.all("dk-badge").map((b) => b.textContent), ["Needs attention"]);
+  assert.deepEqual(state.all("dk-record__fact").map((f) => f.textContent), ["Wed 9 Dec", "in 6 days"]);
   // The Card is a dialog over this campaign, opened by the application's link
   // handler: the surface does not take the click and leave for the Cards board.
+  const cardLink = context.children.find((c) => c.tagName === "A");
+  assert.equal(cardLink.href, "/cards?cardId=webinar-1");
   const before = m.navigations.length;
   let prevented = false;
   cardLink.click({ preventDefault() { prevented = true; } });
   assert.equal(prevented, false);
   assert.equal(m.navigations.length, before);
-  assert.match(text, /3 posts over 7 days, LinkedIn \+ X, Slack, newsletter · Starts 5 days before, plan is 10\+/);
-  assert.match(text, /Plan · Course-related event · 2 of 4 planned/);
-  const steps = m.root.all("cg-step");
+
+  // The next step is said once and carries the page's one filled button.
+  const next = record.all("dk-next")[0];
+  assert.equal(next.all("dk-next__text")[0].textContent, "1 draft to review");
+  assert.equal(next.all("dk-next__meta")[0].textContent, "1 blocked, going out tomorrow");
+  const primary = record.all("dk-button--primary");
+  assert.deepEqual(primary.map((b) => b.textContent), ["Review 1 post"]);
+  assert.equal(primary[0].getAttribute("href"), "/content?campaign=card%3Awebinar-1");
+  assert.deepEqual(record.all("dk-record__actions")[0].all("dk-button--secondary").map((b) => b.textContent), ["Add post"]);
+  assert.equal(text.split("1 draft to review").length, 2, "the step is not repeated in the facts");
+  assert.equal(text.split("Needs attention").length, 2, "the state is said once");
+
+  // Facts once, as a label/value list.
+  const dl = record.all("dk-dl")[0];
+  assert.deepEqual(dl.children.map((c) => c.textContent), [
+    "Channels", "LinkedIn + X, Slack, newsletter", "Posts run", "Dec 4 to Dec 10, 7 days", "Lead time", "Starts 5 days before, plan is 10+",
+  ]);
+
+  // Contents: the posts register, each post linking to the review desk.
+  const posts = record.all("cg-posts")[0].children;
+  assert.deepEqual(posts.map((li) => li.dataset.unitId || "event"), ["u2", "u1", "event", "u3"]);
+  assert.match(posts[1].textContent, /Dec 7 15:00/);
+  assert.match(posts[1].textContent, /Join us on Wednesday/);
+  assert.equal(record.all("cg-pauth").map((n) => n.textContent).join("|"), "Manual|Typefully|Manual");
+  assert.equal(record.all("cg-post")[0].href, "/content?post=u2");
+  assert.match(record.all("dk-record__section-meta")[0].textContent, /^3 posts · 1 blocked$/);
+
+  // The playbook checklist is a closed row that says what is inside.
+  const playbook = record.all("dk-disclosure")[0];
+  assert.notEqual(playbook.open, true);
+  assert.equal(playbook.all("dk-disclosure__title")[0].textContent, "Playbook");
+  assert.equal(playbook.all("dk-disclosure__meta")[0].textContent, "2 of 4 planned · 1 missed · Course-related event");
+  const steps = playbook.all("cg-step");
   assert.deepEqual(steps.map((s) => s.textContent.replace(/\s+/g, " ")), [
     "Nov 29AnnouncementAlexey X + LinkedInMissed",
     "Dec 3Education postAlexey X + LinkedInMissing",
     "Dec 7ReminderAlexey X + LinkedInNeeds review",
     "Dec 7ReminderSlackWaiting on Orin",
   ]);
-  assert.equal(m.root.all("cg-slink")[0].href, "/content?post=u1");
-  const posts = m.root.all("cg-posts")[0].children;
-  assert.deepEqual(posts.map((li) => li.dataset.unitId || "event"), ["u2", "u1", "event", "u3"]);
-  assert.match(posts[1].textContent, /Dec 7 15:00/);
-  assert.match(posts[1].textContent, /Join us on Wednesday/);
-  assert.equal(m.root.all("cg-pauth").map((n) => n.textContent).join("|"), "Manual|Typefully|Manual");
-  assert.equal(m.root.all("cg-post")[0].href, "/content?post=u2");
-  const review = m.root.all("cg-review-link")[0];
-  assert.equal(review.textContent, "Review 1 post");
-  assert.equal(review.href, "/content?campaign=card%3Awebinar-1");
-  review.click();
-  assert.deepEqual(m.navigations.at(-1), ["/content", { campaign: "card:webinar-1" }]);
+  assert.equal(record.all("cg-slink")[0].href, "/content?post=u1");
+  assert.ok(text.indexOf("Posts") < text.indexOf("Playbook"), "the posts come before the playbook");
+});
+
+test("the next step follows the campaign: review first, then the next playbook post, then nothing due", () => {
+  const assess = (campaign) => assessCampaign(campaign, TODAY);
+  assert.deepEqual(campaignState(assess(launch)), { label: "On plan", tone: "success" });
+  assert.equal(campaignNext(assess(launch)).idle, true);
+  // No drafts to review: the next playbook post nobody started, with the post to add.
+  const step = campaignNext(assess(later));
+  assert.equal(step.text, "Announcement for DTC X + LinkedIn");
+  assert.equal(step.meta, "Due in 17 days");
+  assert.equal(step.action, "add");
+  assert.equal(step.step.channel, "dtc-social");
+  // A past campaign is over; one that needs no promotion says so.
+  const past = assess({ ...launch, date: "2026-11-20", units: [unit("p1", { plannedDate: "2026-11-10", status: "published" })] });
+  assert.deepEqual(campaignState(past), { label: "Done", tone: "success" });
+  assert.equal(campaignNext(past).idle, true);
+  const none = assess({ ...launch, promotion: "not-needed", notNeededReason: "Internal session", units: [] });
+  assert.deepEqual(campaignState(none), { label: "No promotion", tone: "" });
+  assert.equal(campaignNext(none).meta, "Internal session");
+});
+
+test("when the next step is to add a post, its button is the only Add post and opens the form on that post", async () => {
+  const m = mount(campaignPath("standalone:launch-2"), () => ({ campaign: later }));
+  await m.surface.renderCampaignsSurface();
+  const record = m.root.all("dk-record")[0];
+  const add = [...record.all("dk-button--primary"), ...record.all("dk-button--secondary")].filter((b) => b.textContent === "Add post");
+  assert.equal(add.length, 1);
+  assert.match(add[0].className, /dk-button--primary/);
+  add[0].click();
+  const dialog = m.root.all("cg-add-dialog")[0];
+  assert.equal(dialog.open, true);
+  const form = dialog.children[0];
+  assert.equal(form.all("dk-select")[0].value, "dtc-social");
+  assert.equal(form.all("dk-input").find((f) => f.name === "plannedDate").value, "2026-12-20");
+  assert.equal(form.all("dk-input").find((f) => f.name === "title").value, "Later launch: Announcement");
 });
 
 test("detail Add post creates a unit on this campaign", async () => {
@@ -287,14 +353,32 @@ test("detail Add post creates a unit on this campaign", async () => {
   assert.deepEqual(JSON.parse(options.body), { occasionKey: "card:webinar-1", channel: "dtc-slack", title: "New post", plannedDate: "2026-12-09" });
 });
 
-test("detail with no playbook skips the checklist; an unknown campaign shows an error", async () => {
-  const m = mount(campaignPath("standalone:x"), () => ({ campaign: { ...launch, playbook: null, coverage: null, units: [] } }));
-  await m.surface.renderCampaignsSurface();
+test("detail with no playbook has no playbook row; loading, a missing campaign and a failure each say so with the way back", async () => {
+  let release;
+  const m = mount(campaignPath("standalone:x"), () => new Promise((resolve) => { release = () => resolve({ campaign: { ...launch, playbook: null, coverage: null, units: [] } }); }));
+  const rendering = m.surface.renderCampaignsSurface();
+  // One loading state, with the way back already there.
+  assert.match(m.root.textContent, /Loading campaign…/);
+  assert.equal(m.root.all("dk-record__back")[0].getAttribute("href"), "/campaigns");
+  release();
+  await rendering;
   assert.equal(m.root.all("cg-planlist").length, 0);
+  assert.equal(m.root.all("dk-disclosure").length, 0);
   assert.match(m.root.textContent, /No posts yet/);
-  const missing = mount(campaignPath("standalone:y"), () => new Error("Campaign standalone:y not found"));
+  assert.doesNotMatch(m.root.textContent, /Loading/);
+
+  const failed = mount(campaignPath("standalone:y"), () => new Error("The service is unavailable"));
+  await failed.surface.renderCampaignsSurface();
+  assert.match(failed.root.textContent, /Campaign did not load/);
+  assert.match(failed.root.textContent, /The service is unavailable/);
+  assert.equal(failed.root.all("dk-record__back")[0].getAttribute("href"), "/campaigns");
+  assert.deepEqual(failed.root.all("dk-button").map((b) => b.textContent), ["Retry"]);
+
+  const missing = mount(campaignPath("standalone:z"), () => Object.assign(new Error("Campaign standalone:z not found"), { status: 404 }));
   await missing.surface.renderCampaignsSurface();
-  assert.match(missing.root.textContent, /not found/);
+  assert.match(missing.root.textContent, /Campaign not found/);
+  assert.doesNotMatch(missing.root.textContent, /standalone:z/, "the storage key is not shown");
+  assert.equal(missing.root.all("dk-button").length, 0);
 });
 
 test("campaign detail shows concise schedule authority labels for all four modes", async () => {

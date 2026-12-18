@@ -17,7 +17,11 @@ const toDate = (iso) => new Date(`${iso}T12:00:00Z`);
 
 export const diffDays = (a, b) => Math.round((toDate(a) - toDate(b)) / 864e5);
 export const monthDay = (iso) => `${MONTHS[toDate(iso).getUTCMonth()]} ${toDate(iso).getUTCDate()}`;
-export const fullDay = (iso) => `${WEEKDAYS[toDate(iso).getUTCDay()]} ${toDate(iso).getUTCDate()} ${MONTHS[toDate(iso).getUTCMonth()]}`;
+/** "Wed 9 Dec", with the year when it is not this one. */
+export function fullDay(iso, today = "") {
+  const day = `${WEEKDAYS[toDate(iso).getUTCDay()]} ${toDate(iso).getUTCDate()} ${MONTHS[toDate(iso).getUTCMonth()]}`;
+  return !today || iso.slice(0, 4) === today.slice(0, 4) ? day : `${day} ${iso.slice(0, 4)}`;
+}
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** "Today", "Tomorrow", "in 6 days", "3 days ago". */
@@ -219,9 +223,8 @@ export function countsLine(row) {
   return parts.join(" · ");
 }
 
-/** "6 posts over 7 days, LinkedIn + X, Slack, newsletter". */
-export function coverageLine(row) {
-  if (!row.units.length) return "No posts planned yet";
+/** "LinkedIn + X, Slack, newsletter": where the campaign's posts go. */
+export function channelsLine(row) {
   const groups = new Set();
   for (const unit of row.units) {
     const marks = channelMarks(unit.channel);
@@ -231,9 +234,63 @@ export function coverageLine(row) {
     } else groups.add(COVERAGE_GROUP[unit.channel] || channelLabel(unit.channel));
   }
   const social = ["LinkedIn", "X"].filter((name) => groups.has(name)).join(" + ");
-  const rest = [...groups].filter((name) => name !== "LinkedIn" && name !== "X");
-  const span = diffDays(row.units[row.units.length - 1].plannedDate, row.units[0].plannedDate) + 1;
-  return `${plural(row.units.length, "post")} over ${plural(span, "day")}, ${[social, ...rest].filter(Boolean).join(", ")}`;
+  return [social, ...[...groups].filter((name) => name !== "LinkedIn" && name !== "X")].filter(Boolean).join(", ");
+}
+
+/** "Dec 4 to Dec 10, 7 days": from the first post to the last. */
+export function runLine(row) {
+  if (!row.units.length) return "";
+  const first = row.units[0].plannedDate;
+  const last = row.units[row.units.length - 1].plannedDate;
+  return first === last ? monthDay(first) : `${monthDay(first)} to ${monthDay(last)}, ${plural(diffDays(last, first) + 1, "day")}`;
+}
+
+/** The campaign's one state: what the badge in its head says. */
+export function campaignState(row) {
+  if (row.campaign.promotion === "not-needed") return { label: "No promotion", tone: "" };
+  if (row.daysTo < 0) return row.quiet === "Done" ? { label: "Done", tone: "success" } : { label: "Ended", tone: "" };
+  if (row.issues.length) return { label: "Needs attention", tone: "danger" };
+  if (!row.units.length) return { label: "Not started", tone: "" };
+  if (row.toReview) return { label: "Needs attention", tone: "warning" };
+  if (row.leadHint) return { label: "Late start", tone: "warning" };
+  return { label: "On plan", tone: "success" };
+}
+
+/**
+ * The campaign's next step, said once: drafts to review first, then the next
+ * playbook post nobody has started, then whatever else needs someone. `action`
+ * is "review" (open the review desk) or "add" (add the post, `step` prefilled).
+ */
+export function campaignNext(row) {
+  const { campaign } = row;
+  const rest = (skip) => row.issues.filter((issue) => issue !== skip).join(" · ");
+  if (campaign.promotion === "not-needed") {
+    return { idle: true, text: "No promotion is planned for this one.", meta: campaign.notNeededReason || "" };
+  }
+  if (row.toReview) {
+    const urgent = row.issues.find((issue) => / to review, /.test(issue));
+    return {
+      text: urgent || `${plural(row.toReview, "draft")} to review`,
+      meta: rest(urgent),
+      action: "review",
+      label: `Review ${plural(row.toReview, "post")}`,
+    };
+  }
+  if (row.daysTo < 0) {
+    return { idle: true, text: row.quiet === "Done" ? "The campaign is over and every post went out." : `The campaign is over: ${row.quiet.toLowerCase()}.`, meta: "" };
+  }
+  const next = row.dueInDays === null ? null : row.coverage.next;
+  if (next) {
+    return {
+      text: `${stageLabel(next)} for ${channelLabel(next.channel)}`,
+      meta: [`Due ${dueText(row.dueInDays)}`, rest()].filter(Boolean).join(" · "),
+      action: "add",
+      step: next,
+    };
+  }
+  if (!row.units.length) return { text: "Add the first post", meta: "Or ask Mira to draft the promotion.", action: "add", step: null };
+  if (row.issues.length) return { text: row.issues[0], meta: rest(row.issues[0]) };
+  return { idle: true, text: "Nothing is due right now.", meta: "" };
 }
 
 /** Track geometry: a position in percent along the 3-weeks-before -> event axis. */

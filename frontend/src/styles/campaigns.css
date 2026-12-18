@@ -27,7 +27,6 @@
 .cg-state { color: var(--dk-text-primary); }
 .cg-issue { display: inline-flex; align-items: baseline; gap: var(--dk-space-2); color: var(--dk-text-heading); }
 .cg-issue .dk-dot { flex: none; translate: 0 -1px; }
-.cg-issues { display: grid; gap: 0; }
 .cg-meta { color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 .cg-dim { color: var(--dk-text-muted); }
 
@@ -55,11 +54,7 @@
 .cg-pager__range { margin-right: auto; }
 
 /* Detail */
-.cg-facts .dk-dl { max-width: 760px; }
-.cg-cards { display: grid; gap: 0; }
-.cg-sec { display: grid; gap: var(--dk-space-3); max-width: 920px; }
-.cg-sec__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--dk-space-3); }
-.cg-review-link { font-size: var(--dk-text-sm); }
+
 
 .cg-planlist { list-style: none; margin: 0; padding: 0; }
 .cg-step { display: grid; grid-template-columns: 80px 140px minmax(0, 1fr) auto; gap: var(--dk-space-3); align-items: center; padding: var(--dk-space-2) 0; border-bottom: 1px solid var(--dk-border-default); }
