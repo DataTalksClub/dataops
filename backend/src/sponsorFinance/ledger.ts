@@ -1,4 +1,4 @@
-import { BatchGetCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { BatchGetCommand, GetCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { listCrmRecords, listCrmItems } from '../db/sponsorCrm';
 import { TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM } from '../db/tableNames';
 import type { Task } from '../types';
@@ -52,24 +52,18 @@ export type FinanceLedger = {
 
 const FOLLOW_UP_CODES = new Set<FollowUp['code']>(['reconcile', 'unblock', 'payment-follow-up', 'send-invoice', 'classify']);
 
-/** Items by key, in batches, retrying what storage left unprocessed. */
-async function batchGet(client: DynamoDBDocumentClient, table: string, keys: string[]) {
-  const found: Record<string, unknown>[] = [];
-  for (let index = 0; index < keys.length; index += 100) {
-    let pending = keys.slice(index, index + 100).map((key) => ({ PK: key, SK: key }));
-    for (let attempt = 0; pending.length && attempt < 5; attempt++) {
-      const result = await client.send(new BatchGetCommand({ RequestItems: { [table]: { Keys: pending } } }));
-      found.push(...(result.Responses?.[table] || []) as Record<string, unknown>[]);
-      pending = (result.UnprocessedKeys?.[table]?.Keys || []) as typeof pending;
+async function ledgerSources(client: DynamoDBDocumentClient, ids: string[]) {
+  const found = new Map<string, Record<string, unknown>>();
+  for (let index = 0; index < ids.length; index += 100) {
+    let keys = ids.slice(index, index + 100).map((id) => ({ PK: sourceKey('transaction', id), SK: sourceKey('transaction', id) }));
+    for (let attempt = 0; keys.length && attempt < 5; attempt++) {
+      const result = await client.send(new BatchGetCommand({ RequestItems: { [TABLE_BOOKKEEPING]: { Keys: keys } } }));
+      for (const item of (result.Responses?.[TABLE_BOOKKEEPING] || []) as Record<string, unknown>[]) found.set(String(item.id), item);
+      keys = (result.UnprocessedKeys?.[TABLE_BOOKKEEPING]?.Keys || []) as typeof keys;
     }
-    if (pending.length) throw Object.assign(new Error('Finance data is temporarily unavailable; retry'), { statusCode: 503 });
+    if (keys.length) throw Object.assign(new Error('Finance data is temporarily unavailable; retry'), { statusCode: 503 });
   }
   return found;
-}
-
-async function ledgerSources(client: DynamoDBDocumentClient, ids: string[]) {
-  const items = await batchGet(client, TABLE_BOOKKEEPING, ids.map((id) => sourceKey('transaction', id)));
-  return new Map(items.map((item) => [String(item.id), item]));
 }
 
 /** The stored finance facts a ledger is built from. */
@@ -103,7 +97,7 @@ async function portfolioSources(client: DynamoDBDocumentClient): Promise<Finance
  */
 async function dealSources(client: DynamoDBDocumentClient, dealIds: string[], tasks?: Task[]): Promise<FinanceSources> {
   const [stateItems, chased] = await Promise.all([
-    batchGet(client, TABLE_SPONSOR_CRM, dealIds.map(financeKey)),
+    getCrmItems(client, dealIds.map(financeKey)),
     dealChaseDates(client, dealIds, tasks),
   ]);
   const states = new Map<string, FinanceState>();
@@ -112,10 +106,21 @@ async function dealSources(client: DynamoDBDocumentClient, dealIds: string[], ta
   }
   const recordedIds = [...states.values()].flatMap((state) => state.recordedPaymentIds || []);
   const recorded = new Map<string, RecordedPayment>();
-  for (const item of await batchGet(client, TABLE_SPONSOR_CRM, [...new Set(recordedIds)])) {
+  for (const item of await getCrmItems(client, [...new Set(recordedIds)])) {
     if (item.recordType === 'sponsor-finance-payment') recorded.set(String(item.id), item as unknown as RecordedPayment);
   }
   return { states, recorded, chased };
+}
+
+/**
+ * Sponsor CRM rows by key, each its own read, issued together. The portal's
+ * role may batch-read the bookkeeping and Task tables only, and a record page
+ * names a handful of keys.
+ */
+async function getCrmItems(client: DynamoDBDocumentClient, keys: string[]) {
+  const items = await Promise.all(keys.map(async (key) =>
+    (await client.send(new GetCommand({ TableName: TABLE_SPONSOR_CRM, Key: { PK: key, SK: key } }))).Item as Record<string, unknown> | undefined));
+  return items.filter((item): item is Record<string, unknown> => Boolean(item));
 }
 
 /**

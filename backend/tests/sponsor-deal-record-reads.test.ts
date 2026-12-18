@@ -9,7 +9,7 @@
  */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { PutCommand, QueryCommand, ScanCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { BatchGetCommand, PutCommand, QueryCommand, ScanCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
@@ -55,6 +55,8 @@ describe('one deal is read by reads scoped to that deal', () => {
       if (command instanceof QueryCommand && input.TableName === TABLE_TASKS && input.IndexName === 'GSI-Status') {
         whole.push(`every ${input.ExpressionAttributeValues[':status']} Task`);
       }
+      // The portal's role may batch-read the bookkeeping and Task tables, not the CRM table.
+      if (command instanceof BatchGetCommand && input.RequestItems?.[TABLE_SPONSOR_CRM]) whole.push('batch read of the CRM table');
       if (command instanceof ScanCommand) {
         if (input.TableName === TABLE_TASKS && String(input.FilterExpression).includes('subject.id = :id0')) taskScans.push(input);
         else whole.push(`scan of ${input.TableName}`);
@@ -107,7 +109,15 @@ describe('one deal is read by reads scoped to that deal', () => {
       PK: `SPONSOR_FINANCE#${dealId}`, SK: `SPONSOR_FINANCE#${dealId}`, recordType: 'sponsor-finance', dealId,
       invoiceRequirement: 'required', amountDue: '1200.00', currency: 'EUR', invoiceNumber: 'SYN-2026-001',
       issuedOn: '2026-10-01', sentOn: '2026-10-01', dueOn: '2026-10-31',
-      paymentLinkIds: [], recordedPaymentIds: [], version: 1, createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
+      paymentLinkIds: [], recordedPaymentIds: [`SPONSOR_FINANCE_PAYMENT#${dealId}#synthetic-payment`], version: 1,
+      createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z',
+    } }));
+    // A payment reported before its bookkeeping row exists: read by its key for the one deal.
+    await client.send(new PutCommand({ TableName: TABLE_SPONSOR_CRM, Item: {
+      PK: `SPONSOR_FINANCE_PAYMENT#${dealId}#synthetic-payment`, SK: `SPONSOR_FINANCE_PAYMENT#${dealId}#synthetic-payment`,
+      id: `SPONSOR_FINANCE_PAYMENT#${dealId}#synthetic-payment`, recordType: 'sponsor-finance-payment', dealId, paymentId: 'synthetic-payment',
+      receivedOn: '2026-11-05', amount: '400.00', currency: 'EUR', method: 'bank-transfer', actorId: USER_ID, financeVersion: 1,
+      createdAt: '2026-11-05T00:00:00.000Z',
     } }));
   });
 
