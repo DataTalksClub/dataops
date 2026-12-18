@@ -437,6 +437,26 @@ function scanTasks(
   }));
 }
 
+/**
+ * Open (todo and waiting) Tasks that are about a sponsor deal: a deal's
+ * subject Tasks and the Card Tasks a deal adopted. Read from the status index
+ * and filtered in storage, so the Card backlog that makes up most open work
+ * is neither transferred nor parsed to list the deals' next steps.
+ */
+async function listOpenSponsorDealTasks(client: DynamoDBDocumentClient): Promise<Task[]> {
+  const perStatus = await Promise.all((['todo', 'waiting'] as const).map((status) =>
+    readAllTaskPages(client, (exclusiveStartKey) => new QueryCommand({
+      TableName: TABLE_TASKS,
+      IndexName: 'GSI-Status',
+      KeyConditionExpression: '#s = :status',
+      FilterExpression: 'subject.#type = :deal OR attribute_exists(adoptedSponsorDealId)',
+      ExpressionAttributeNames: { '#s': 'status', '#type': 'type' },
+      ExpressionAttributeValues: { ':status': status, ':deal': 'sponsor-deal' },
+      ExclusiveStartKey: exclusiveStartKey,
+    }))));
+  return perStatus.flat();
+}
+
 /** Concurrent Scan segments of a subject read: storage drops the other rows, so latency is the slowest segment. */
 const SUBJECT_SCAN_SEGMENTS = 8;
 const SUBJECT_SCAN_GROUP = 20;
@@ -778,6 +798,7 @@ export {
   listTasksByCardConsistent,
   listTasksByStatus,
   listTasksAboutSubjects,
+  listOpenSponsorDealTasks,
   listTasksByOwner,
   listTasksUpdatedSince,
   listTaskSearchRows,

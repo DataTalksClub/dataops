@@ -181,6 +181,26 @@ describe('one deal is read by reads scoped to that deal', () => {
     }
   });
 
+  it('the Pipeline list takes only the open Tasks about deals out of storage, not the open backlog', async () => {
+    const transferred: string[] = [];
+    const filters: unknown[] = [];
+    const via = { send: async (command: any) => {
+      const result = await client.send(command);
+      if (command instanceof QueryCommand && command.input.IndexName === 'GSI-Status') {
+        filters.push(command.input.FilterExpression);
+        transferred.push(...(result.Items || []).map((item: any) => String(item.id)));
+      }
+      return result;
+    } } as unknown as DynamoDBDocumentClient;
+    const list = await call(via, 'GET', `/api/sponsor-crm/pipeline?view=all&limit=100&today=${TODAY}`);
+    assert.equal(list.status, 200);
+    assert.deepEqual(filters, Array(2).fill('subject.#type = :deal OR attribute_exists(adoptedSponsorDealId)'));
+    assert.ok(transferred.includes(taskId));
+    // The open Task that is about no deal never leaves storage.
+    assert.ok(!transferred.includes(foreignTaskIds[2]));
+    assert.ok(list.body.items.find((item: any) => item.id === dealId).nextTask);
+  });
+
   it('the Tasks about one record are listed without reading every Task', async () => {
     const { via, whole } = observed();
     const tasks = await call(via, 'GET', `/api/tasks?subjectType=sponsor-deal&subjectId=${dealId}`);

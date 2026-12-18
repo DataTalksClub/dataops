@@ -4,6 +4,7 @@ import { listTasksAboutSubjects } from '../db/tasks';
 import type { Task } from '../types';
 
 const CHASE_ACTIONS = new Set(['follow-up-sent', 'waiting-started']);
+const CHASE_SCAN_SEGMENTS = 8;
 
 /** Record the earliest chase day in one Task's history against its deal. */
 function noteChases(found: Map<string, string>, dealId: string, history: unknown) {
@@ -25,21 +26,26 @@ function noteChases(found: Map<string, string>, dealId: string, history: unknown
  */
 export async function chaseDates(client: DynamoDBDocumentClient): Promise<Map<string, string>> {
   const found = new Map<string, string>();
-  let cursor: Record<string, unknown> | undefined;
-  do {
-    const page: ScanCommandOutput = await client.send(new ScanCommand({
-      TableName: TABLE_TASKS,
-      FilterExpression: 'subject.#type = :deal',
-      ProjectionExpression: 'subject, taskHistory',
-      ExpressionAttributeNames: { '#type': 'type' },
-      ExpressionAttributeValues: { ':deal': 'sponsor-deal' },
-      ...(cursor ? { ExclusiveStartKey: cursor } : {}),
-    }));
-    for (const item of page.Items || []) {
-      noteChases(found, String((item.subject as { id?: unknown } | undefined)?.id || ''), item.taskHistory);
-    }
-    cursor = page.LastEvaluatedKey;
-  } while (cursor);
+  // The segments of the one scan run at the same time.
+  await Promise.all(Array.from({ length: CHASE_SCAN_SEGMENTS }, async (_, segment) => {
+    let cursor: Record<string, unknown> | undefined;
+    do {
+      const page: ScanCommandOutput = await client.send(new ScanCommand({
+        TableName: TABLE_TASKS,
+        FilterExpression: 'subject.#type = :deal',
+        ProjectionExpression: 'subject, taskHistory',
+        ExpressionAttributeNames: { '#type': 'type' },
+        ExpressionAttributeValues: { ':deal': 'sponsor-deal' },
+        Segment: segment,
+        TotalSegments: CHASE_SCAN_SEGMENTS,
+        ...(cursor ? { ExclusiveStartKey: cursor } : {}),
+      }));
+      for (const item of page.Items || []) {
+        noteChases(found, String((item.subject as { id?: unknown } | undefined)?.id || ''), item.taskHistory);
+      }
+      cursor = page.LastEvaluatedKey;
+    } while (cursor);
+  }));
   return found;
 }
 

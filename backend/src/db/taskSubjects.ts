@@ -4,7 +4,7 @@ import type { Task, TaskSubject, TaskSubjectType } from '../types';
 import { getPlan } from '../plans/store';
 import { getTuitionAgreement } from './tuition';
 import { getCrmRecord } from './sponsorCrm';
-import { listTasksAboutSubjects, listTasksByStatus } from './tasks';
+import { listOpenSponsorDealTasks, listTasksAboutSubjects } from './tasks';
 import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
 
 /**
@@ -97,11 +97,7 @@ export async function attachSubjects<T extends Task>(client: DynamoDBDocumentCli
 
 /** Open Tasks (todo or waiting) about sponsor deals, grouped by deal id, earliest date first. */
 export async function listOpenDealTasks(client: DynamoDBDocumentClient): Promise<Map<string, Task[]>> {
-  // Two independent status reads: issued together, not one after the other.
-  const open = (await Promise.all([
-    listTasksByStatus(client, 'todo'),
-    listTasksByStatus(client, 'waiting'),
-  ])).flat();
+  const open = await listOpenSponsorDealTasks(client);
   const byDeal = new Map<string, Task[]>();
   for (const task of open) {
     const dealId = sponsorDealOf(task);
