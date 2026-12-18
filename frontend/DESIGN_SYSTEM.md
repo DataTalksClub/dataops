@@ -461,6 +461,17 @@ the target, the trend, and the measurements as a closed row; `Open Metrics` is
 its one action, and it has a next step only while its baseline and target are
 unset. Neither has a destructive action, so neither has a More menu.
 
+A campaign (`/campaigns/:key`) and a sales campaign (`/sales-campaigns/:id`)
+are sibling page records with the same head and order: the way back to their
+list, the kind with the Card or the company as the context link, one state
+badge (a sales campaign adds `Overdue` as its exception) with the date, and a
+Next band that carries the one filled button: `Review N posts` or `Add post`
+on a campaign, `Step done, next` or `Round done, next` on a sales campaign
+(`Resume` or `Reopen`, unfilled, when it is paused or closed). The contents
+follow (Posts; Pipeline and Email drafts), the facts sit in the details
+column, and the playbook checklist is a closed row. `Pause campaign` and
+`Close campaign` are More menu items; closing confirms with a danger button.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before

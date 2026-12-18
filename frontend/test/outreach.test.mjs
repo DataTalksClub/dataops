@@ -7,8 +7,8 @@ import {
   subtitleText, toOf,
 } from "../src/surfaces/email-queue-model.js";
 import {
-  campaignDrafts, cadenceText, createPayload, crmLinks, filterCampaigns, formOf, monthDay, movesDates, nextLine, normalizeDetail,
-  patchPayload, pipelineRows, relativeDay, statusCounts, validateCampaign,
+  campaignBadges, campaignDrafts, cadenceText, createPayload, crmLinks, filterCampaigns, formOf, monthDay, movesDates, nextLine, nextStep,
+  normalizeDetail, patchPayload, pipelineRows, relativeDay, statusCounts, validateCampaign,
 } from "../src/surfaces/sales-campaigns-model.js";
 import { detailsSummary, emailActions, emailStep, historyLabel, historySummary, otherLinks } from "../src/surfaces/email-queue-record.js";
 import { apiFailure } from "../src/surfaces/api-failure.js";
@@ -331,6 +331,30 @@ test("dates read as a person says them", () => {
   assert.equal(cadenceText(21), "Every 3 weeks");
   assert.equal(cadenceText(45), "Every 45 days");
   assert.equal(cadenceText(0), "No cadence set");
+});
+
+test("the campaign page says one state and one next step, with the control that goes with it", () => {
+  const at = (campaign) => ({ ...dated, campaign: { ...dated.campaign, ...campaign } });
+  // A dated step is done by moving on to the step after it; the last step has no control.
+  const first = nextStep(dated, TODAY);
+  assert.equal(first.text, dated.pipeline[0].label);
+  assert.equal(first.action, "step-done");
+  assert.equal(first.to, dated.pipeline[1].date);
+  assert.equal(nextStep(at({ nextActionDate: dated.pipeline.at(-1).date }), TODAY).action, null);
+  // An evergreen round is named by what the campaign says happens on it.
+  const round = nextStep(evergreen, TODAY);
+  assert.deepEqual([round.text, round.meta, round.action], ["Send the newsletter offer", "Due Tue 1 Dec, 3 days ago", "advance"]);
+  assert.deepEqual(campaignBadges(evergreen, TODAY), [{ label: "Active", tone: "success" }, { label: "Overdue", tone: "danger" }]);
+  // Paused and closed campaigns are idle, never overdue, and offer the way back to work.
+  const paused = { ...evergreen, campaign: { ...evergreen.campaign, status: "paused" } };
+  assert.deepEqual([nextStep(paused, TODAY).idle, nextStep(paused, TODAY).action], [true, "resume"]);
+  assert.deepEqual(campaignBadges(paused, TODAY), [{ label: "Paused", tone: "warning" }]);
+  const closed = { ...evergreen, campaign: { ...evergreen.campaign, status: "closed" } };
+  assert.deepEqual([nextStep(closed, TODAY).idle, nextStep(closed, TODAY).action], [true, "reopen"]);
+  assert.deepEqual(campaignBadges(closed, TODAY), [{ label: "Closed", tone: "" }]);
+  assert.deepEqual(nextStep({ campaign: { ...evergreen.campaign, nextActionDate: "" }, pipeline: [] }, TODAY), { idle: true, text: "Nothing planned", meta: "", action: null });
+  // Several contacts are told apart, since the campaign holds no names.
+  assert.deepEqual(crmLinks({ ...evergreen.campaign, contactIds: ["p-1", "p-2"] }).map((l) => l.label), ["Contact 1 in CRM", "Contact 2 in CRM"]);
 });
 
 test("a campaign leads to its CRM records and to its drafts", () => {

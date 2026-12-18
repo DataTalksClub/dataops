@@ -12,7 +12,7 @@ import { setAccessRole } from "../src/core/access.js";
 
 import { renderEpisodePage } from "../src/surfaces/podcast/detail.js";
 import { episodeNextStep } from "../src/surfaces/podcast/model.js";
-import { FakeDocument, FakeElement } from "./support/fake-dom.mjs";
+import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
 
 const savedDocument = globalThis.document;
 const savedMatchMedia = globalThis.matchMedia;
@@ -721,4 +721,165 @@ test("a goal is a record page: the way back to its plan, one state with value an
   assert.equal(uncalibrated.match(/Set the baseline and the target/g).length, 1);
   assert.match(uncalibrated, /dk-badge">No data<\/span><span class="dk-record__fact">33 now<\/span><span class="dk-record__fact">No target yet</);
   assert.doesNotMatch(uncalibrated, /<dt>Baseline<\/dt>|<dt>Expected by now<\/dt>/, "an empty fact is dropped");
+});
+
+// ── Sales campaign page ────────────────────────────────────────────────────
+const salesDetail = (campaign = {}) => ({
+  campaign: {
+    id: "sc-1", kind: "dated", title: "Synthetic course sponsors", status: "active", tags: ["sponsors", "course"],
+    milestoneDate: "2027-05-20", leadTimeMonths: 5, outreachStartDate: "2026-11-20", nextActionDate: "2026-11-20",
+    organizationId: "org-1", dealId: "deal-1", description: "Three slots.", version: 3, ...campaign,
+  },
+  pipeline: [
+    { key: "outreach_start", label: "Outreach starts", date: "2026-11-20" },
+    { key: "first_follow_up", label: "First follow-up", date: "2026-12-11" },
+    { key: "milestone", label: "Course/event milestone", date: "2027-05-20" },
+  ],
+});
+
+async function salesCampaignPage(detail, { queue = { items: [] }, respond } = {}) {
+  const { createSalesCampaignsSurface } = await import("../src/surfaces/sales-campaigns.js");
+  const doc = new FakeDocument();
+  const create = doc.createElement.bind(doc);
+  // A dialog opens and closes; closing tells its listeners.
+  doc.createElement = (tag) => Object.assign(create(tag), tag !== "dialog" ? {} : {
+    showModal() { this.open = true; },
+    close() { this.open = false; void this.dispatch("close"); },
+  });
+  const root = doc.createElement("div");
+  Object.defineProperty(root, "firstElementChild", { get() { return this.children[0] || null; } });
+  const requests = [];
+  const surface = createSalesCampaignsSurface({
+    documentList: root,
+    documentRef: doc,
+    getActiveWorkspaceRoute: () => ({ params: new URLSearchParams({ campaignId: "sc-1" }) }),
+    navigateCanonicalWorkspace() {},
+    request: async (url, options) => {
+      requests.push([url, options]);
+      if (respond) return respond(url, options);
+      if (options?.method === "PATCH") return { ...detail, campaign: { ...detail.campaign, ...JSON.parse(options.body) } };
+      return url.startsWith("/api/email-queue") ? queue : detail;
+    },
+    setRouteTitle() {},
+    todayIsoDate: () => "2026-12-05",
+    workApiUrl: (path, params = {}) => `${path}${Object.keys(params).length ? `?${new URLSearchParams(params)}` : ""}`,
+  });
+  const rendering = surface.renderSalesCampaignsSurface();
+  const loading = root.textContent;
+  await rendering;
+  return { root, requests, loading, record: root.querySelector(".dk-record") };
+}
+
+test("a sales campaign reads like a marketing campaign: way back, state, the one step, pipeline and drafts, facts once", async () => {
+  setAccessRole("admin");
+  const { record, loading, requests } = await salesCampaignPage(salesDetail(), {
+    queue: { items: [{ id: "draft-1", campaignId: "sc-1", status: "pending-approval", subject: "Synthetic offer", recipients: [] }] },
+  });
+  // One loading state with the way back, and both reads made together.
+  assert.equal(loading.match(/Loading campaign/g).length, 1);
+  assert.deepEqual(requests.map(([url]) => url).sort(), ["/api/email-queue?campaignId=sc-1", "/api/sales-campaigns/sc-1"]);
+
+  const back = record.querySelector(".dk-record__back");
+  assert.equal(back.textContent, "Sales campaigns");
+  assert.equal(back.getAttribute("href"), "/sales-campaigns");
+  assert.equal(record.querySelector(".dk-record__context").textContent, "Dated campaign · Company in CRM");
+  assert.equal(record.querySelector(".dk-record__context a").href, "/sponsors/companies/org-1");
+  assert.equal(record.querySelector(".dk-record__title").textContent, "Synthetic course sponsors");
+  // One state badge; Overdue is the one exception beside it.
+  assert.deepEqual(labels(record.querySelectorAll(".dk-record__state .dk-badge")), ["Active", "Overdue"]);
+  assert.deepEqual(labels(record.querySelectorAll(".dk-record__fact")), ["Milestone Thu 20 May 2027", "in 6 months"]);
+
+  // Actions: the step's button is the only filled one; Edit is secondary; Pause and Close are menu items, Close last and in danger.
+  assert.deepEqual(labels(record.querySelectorAll(".dk-button--primary")), ["Step done, next"]);
+  assert.deepEqual(labels(record.querySelectorAll(".dk-record__actions .dk-button--secondary")).filter(Boolean), ["Edit"]);
+  assert.deepEqual(labels(record.querySelectorAll(".dk-menu__item")), ["Pause campaign", "Close campaign"]);
+  assert.match(record.querySelectorAll(".dk-menu__item")[1].className, /dk-menu__item--danger/);
+  assert.equal(record.querySelectorAll(".dk-button--danger").length, 0);
+
+  // The next step once: in the band, not again as a fact.
+  const next = record.querySelector(".dk-next");
+  assert.equal(next.querySelector(".dk-next__text").textContent, "Outreach starts");
+  assert.equal(next.querySelector(".dk-next__meta").textContent, "Due Fri 20 Nov, 2 weeks ago");
+  const text = record.textContent;
+  assert.equal(text.split("Overdue").length, 2, "Overdue is said once");
+  assert.equal(text.split("Active").length, 2, "the state is said once");
+  assert.doesNotMatch(text, /Next step|Status/);
+  assert.deepEqual(labels(record.querySelectorAll(".dk-dl dt")), ["Lead time", "CRM", "Tags", "Notes"]);
+  assert.deepEqual(record.querySelectorAll(".dk-dl a").map((a) => [a.textContent, a.href]), [["Deal in CRM", "/sponsors/deals/deal-1"]]);
+  assert.doesNotMatch(text, /org-1|deal-1|sc-1/, "no raw ids");
+
+  // Contents before reference: the pipeline, then the drafts, each draft by its subject.
+  assert.deepEqual(labels(record.querySelectorAll(".dk-record__section-title")), ["Details", "Pipeline", "Email drafts"]);
+  assert.equal(record.querySelector(".dk-record__section-meta").textContent, "0 of 3 done");
+  const steps = record.querySelectorAll(".sc-step");
+  assert.deepEqual(steps.map((step) => labels(step.querySelectorAll(".dk-button"))), [[], [], ["Start here"]],
+    "the step after the next one is reached with the band's button, not a second control");
+  assert.deepEqual(record.querySelectorAll(".sc-draft").map((a) => [a.querySelector(".sc-draft__subject").textContent, a.href]),
+    [["Synthetic offer", "/email-queue?item=draft-1"]]);
+  assert.deepEqual(record.querySelectorAll("a").filter((a) => a.textContent === "Open in the Email queue").map((a) => a.href),
+    ["/email-queue?campaign=sc-1"]);
+});
+
+test("a sales campaign's step follows its state; closing asks first with a danger button", async () => {
+  setAccessRole("admin");
+  // Evergreen: closing the round is the step's button, and the lone pipeline row is not repeated under it.
+  const evergreen = await salesCampaignPage({
+    campaign: { id: "sc-1", kind: "evergreen", title: "Synthetic nudge", status: "active", cadenceDays: 30, nextActionDate: "2026-12-10", nextAction: "Send the offer", version: 1 },
+    pipeline: [{ key: "cadence_action", label: "Send the offer", date: "2026-12-10" }],
+  });
+  assert.deepEqual(labels(evergreen.record.querySelectorAll(".dk-button--primary")), ["Round done, next"]);
+  assert.deepEqual(labels(evergreen.record.querySelectorAll(".dk-record__state .dk-badge")), ["Active"]);
+  assert.deepEqual(labels(evergreen.record.querySelectorAll(".dk-record__fact")), ["Monthly"]);
+  assert.deepEqual(labels(evergreen.record.querySelectorAll(".dk-record__section-title")), ["Email drafts"]);
+  assert.equal(evergreen.record.textContent.split("Send the offer").length, 2);
+
+  // Paused and closed: the band is idle and offers the way back to work; no filled button.
+  const paused = await salesCampaignPage(salesDetail({ status: "paused" }));
+  assert.match(paused.record.querySelector(".dk-next").className, /dk-next--idle/);
+  assert.deepEqual(labels(paused.record.querySelectorAll(".dk-next .dk-button")), ["Resume"]);
+  assert.equal(paused.record.querySelectorAll(".dk-button--primary").length, 0);
+  assert.deepEqual(labels(paused.record.querySelectorAll(".dk-menu__item")), ["Close campaign"]);
+  assert.equal(paused.record.textContent.split("Paused").length, 3, "the badge and the band's sentence, nothing else");
+  const closed = await salesCampaignPage(salesDetail({ status: "closed" }));
+  assert.deepEqual(labels(closed.record.querySelectorAll(".dk-next .dk-button")), ["Reopen"]);
+  assert.equal(closed.record.querySelectorAll(".dk-menu__item").length, 0);
+  assert.equal(closed.record.querySelectorAll(".sc-step .dk-button").length, 0);
+
+  // Close campaign opens a confirmation whose confirming button is the danger one, then saves the state.
+  const page = await salesCampaignPage(salesDetail());
+  page.record.querySelectorAll(".dk-menu__item")[1].click();
+  const dialog = page.root.querySelectorAll("dialog").at(-1);
+  assert.match(dialog.textContent, /Close this campaign\?/);
+  const confirm = dialog.querySelector(".dk-button--danger");
+  assert.equal(confirm.textContent, "Close campaign");
+  assert.equal(dialog.querySelectorAll(".dk-button--primary").length, 0);
+  confirm.click();
+  await nextTicks(6);
+  const patch = page.requests.find(([, options]) => options?.method === "PATCH");
+  assert.equal(patch[0], "/api/sales-campaigns/sc-1");
+  assert.deepEqual(JSON.parse(patch[1].body), { version: 3, status: "closed" });
+  assert.match(page.root.textContent, /Campaign closed\./);
+});
+
+test("a sales campaign that is missing or failed says so with the way back; links into closed areas are plain text", async () => {
+  setAccessRole("admin");
+  const missing = await salesCampaignPage(null, { respond: (url) => { if (url.startsWith("/api/email-queue")) return { items: [] }; throw Object.assign(new Error("not found"), { status: 404 }); } });
+  assert.equal(missing.record.querySelector(".dk-record__title").textContent, "Campaign not found");
+  assert.equal(missing.record.querySelector(".dk-record__back").getAttribute("href"), "/sales-campaigns");
+  assert.equal(missing.record.querySelectorAll(".dk-button").length, 0);
+  const failed = await salesCampaignPage(null, { respond: (url) => { if (url.startsWith("/api/email-queue")) return { items: [] }; throw new Error("Synthetic outage"); } });
+  assert.match(failed.record.textContent, /Campaign did not load/);
+  assert.match(failed.record.textContent, /Synthetic outage/);
+  assert.deepEqual(labels(failed.record.querySelectorAll(".dk-button")), ["Retry"]);
+
+  setAccessRole("operator");
+  try {
+    const plain = (await salesCampaignPage(salesDetail())).record;
+    assert.equal(plain.querySelector(".dk-record__context").textContent, "Dated campaign · Company in CRM");
+    assert.deepEqual(plain.querySelectorAll(".dk-record__context a"), []);
+    assert.deepEqual(plain.querySelectorAll(".dk-dl a"), []);
+    assert.equal(plain.querySelectorAll("a").filter((a) => a.textContent === "Open in the Email queue").length, 0);
+  } finally {
+    setAccessRole("admin");
+  }
 });

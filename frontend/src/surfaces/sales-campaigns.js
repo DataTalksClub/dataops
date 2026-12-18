@@ -1,20 +1,22 @@
 // Sales campaigns at /sales-campaigns, the sales sibling of /campaigns
 // (marketing promotion). The list is one row per campaign: the date it turns
 // on, its kind and title, and what is next. /sales-campaigns/<id> is one
-// campaign: its facts (kind, milestone and lead time or cadence, CRM record),
-// the pipeline as a dated action list where every step but the milestone is an
-// email, and the drafts linked to it, each opening in the Email queue. New and
-// Edit share one dialog; an evergreen campaign's primary action moves it to its
-// next round. Data: /api/sales-campaigns (see sales-campaigns-model.js), the
+// campaign as a record page (core/record.js), in the same order as a marketing
+// campaign: its state, the next step said once, the pipeline as a dated action
+// list, the drafts linked to it (each opening in the Email queue), and its
+// facts beside them. New and Edit share one dialog; Pause and Close are in the
+// More menu. Data: /api/sales-campaigns (see sales-campaigns-model.js), the
 // drafts from /api/email-queue, the company names from the CRM directory.
 import {
   KIND_FILTERS, KIND_LABEL, MAX_CADENCE_DAYS, MAX_LEAD_TIME_MONTHS, SALES_CAMPAIGNS_PATH, STATUS_FILTERS,
-  cadenceText, campaignDrafts, campaignDraftsPath, campaignPath, createPayload, crmLinks, doneCount,
-  filterCampaigns, formOf, monthDay, movesDates, nextLine, normalizeDetail, patchPayload, pipelineRows,
+  cadenceText, campaignBadges, campaignDrafts, campaignDraftsPath, campaignPath, createPayload, crmLinks, doneCount,
+  filterCampaigns, formOf, monthDay, movesDates, nextLine, nextStep, normalizeDetail, patchPayload, pipelineRows,
   relativeDay, statusCounts, validateCampaign,
 } from "./sales-campaigns-model.js";
 import { emailPath, normalizeQueue, statusInfo } from "./email-queue-model.js";
 import { apiFailure } from "./api-failure.js";
+import { canOfferPath } from "../core/access.js";
+import { recordLayout, recordSkeletonMarkup } from "../core/record.js";
 
 const API = "/api/sales-campaigns";
 const QUEUE_API = "/api/email-queue";
@@ -44,14 +46,6 @@ export function createSalesCampaignsSurface(context) {
   const chip = (text) => h("span", "dk-chip", text);
   const badge = (info) => h("span", `dk-badge${info.tone ? ` dk-badge--${info.tone}` : ""}`, info.label);
   const dot = (tone) => h("span", `dk-dot dk-dot--${tone || "neutral"}`);
-  // A line of facts that reads with a middot between its parts.
-  const inline = (...parts) => {
-    const node = h("span", "sc-inline");
-    parts.filter((part) => part !== null && part !== undefined && part !== false && part !== "")
-      .forEach((part, index) => node.append(...(index ? [" · "] : []), part));
-    return node;
-  };
-
   const button = (kind, label, onClick, attrs = {}) => {
     const node = h("button", `dk-button${kind === "secondary" ? " dk-button--secondary" : " dk-button--primary"}`, label);
     node.type = "button";
@@ -242,56 +236,90 @@ export function createSalesCampaignsSurface(context) {
   }
 
   // ── Detail ─────────────────────────────────────────────────────────────
-  function facts(detail, today) {
+  const BACK = { label: "Sales campaigns", href: SALES_CAMPAIGNS_PATH };
+  const part = (name, options) => recordLayout[name]({ document: documentRef, ...options });
+  // A link by its name; plain text for an account that cannot open where it leads.
+  const named = (item) => (canOfferPath(item.href) ? Object.assign(h("a", "sc-link", item.label), { href: item.href }) : h("span", "", item.label));
+
+  function detailHead(detail, today) {
     const { campaign: c } = detail;
-    const dl = h("dl", "dk-dl");
-    const add = (term, ...value) => dl.append(h("dt", "", term), h("dd", "", ...value));
-    if (c.kind === "dated") {
-      add("Milestone", inline(when(c.milestoneDate, monthDay(c.milestoneDate, today, { weekday: true })), relativeDay(c.milestoneDate, today)));
+    const company = crmLinks(c).find((item) => item.href.startsWith("/sponsors/companies/"));
+    const facts = c.kind === "dated"
+      ? [`Milestone ${monthDay(c.milestoneDate, today, { weekday: true })}`, relativeDay(c.milestoneDate, today)]
+      : [cadenceText(c.cadenceDays)];
+    return part("head", {
+      back: BACK,
+      context: [`${KIND_LABEL[c.kind]} campaign`, ...(company ? [" · ", named(company)] : [])],
+      title: c.title,
+      status: campaignBadges(detail, today),
+      facts,
+      secondary: [{ label: "Edit", attrs: { "data-action": "edit" }, onClick: () => openDialog(editDialog(c)) }],
+      more: [
+        c.status === "active" ? { label: "Pause campaign", attrs: { "data-action": "pause" }, onClick: () => void setStatus(c, "paused") } : null,
+        c.status !== "closed" ? { label: "Close campaign", danger: true, attrs: { "data-action": "close" }, onClick: () => openDialog(closeDialog(c)) } : null,
+      ].filter(Boolean),
+    });
+  }
 
-      add("Lead time", c.leadTimeMonths === 1 ? "A month before" : `${c.leadTimeMonths} months before`,
-        c.outreachStartDate ? h("span", "dk-dl__note", `Outreach starts ${monthDay(c.outreachStartDate, today)}.`) : null);
-    } else {
-      add("Cadence", cadenceText(c.cadenceDays));
-    }
-    add("Next step", inline(when(c.nextActionDate, monthDay(c.nextActionDate, today, { weekday: true })), relativeDay(c.nextActionDate, today)),
-      c.nextAction ? h("span", "dk-dl__note", c.nextAction) : null);
+  // The one step the campaign waits on, with the control that goes with it.
+  function nextBand(detail, today) {
+    const { campaign: c } = detail;
+    const step = nextStep(detail, today);
+    const actions = {
+      advance: { label: "Round done, next", variant: "primary", attrs: { "data-action": "advance" }, onClick: () => void move(c, null) },
+      "step-done": { label: "Step done, next", variant: "primary", attrs: { "data-action": "step-done" }, onClick: () => void move(c, step.to) },
+      resume: { label: "Resume", attrs: { "data-action": "resume" }, onClick: () => void setStatus(c, "active") },
+      reopen: { label: "Reopen", attrs: { "data-action": "reopen" }, onClick: () => void setStatus(c, "active") },
+    };
+    return part("next", { text: step.text, meta: step.meta, idle: step.idle, action: actions[step.action] || null });
+  }
 
-    const crm = crmLinks(c);
-    if (crm.length) add("CRM", h("span", "sc-links", ...crm.map((l) => link("sc-link", l.href, l.label))));
-    if (c.tags.length) add("Tags", h("span", "sc-links", ...c.tags.map(chip)));
-    if (c.description) add("Notes", h("span", "sc-notes", c.description));
-    if (c.status !== "active") add("Status", c.status === "paused" ? "Paused. Nothing is due until it resumes." : "Closed.");
-    return h("section", "sc-facts", dl);
+  // What describes the campaign. The head has its state, milestone and cadence; the band has its next step.
+  function details(detail, today) {
+    const { campaign: c } = detail;
+    const lead = c.kind !== "dated" ? "" : `${c.leadTimeMonths === 1 ? "A month" : `${c.leadTimeMonths} months`} before the milestone`;
+    const crm = crmLinks(c).filter((item) => !item.href.startsWith("/sponsors/companies/"));
+    const rows = [
+      ["Lead time", lead],
+      ["Last round", c.lastAdvancedAt ? monthDay(c.lastAdvancedAt.slice(0, 10), today, { weekday: true }) : ""],
+      ["CRM", crm.length ? h("span", "sc-links", ...crm.map(named)) : ""],
+      ["Tags", c.tags.join(", ")],
+      ["Notes", c.description ? h("span", "sc-notes", c.description) : ""],
+    ].filter(([, value]) => value);
+    return rows.length ? part("section", { title: "Details", body: recordLayout.facts(rows, { document: documentRef }) }) : null;
   }
 
   function pipeline(detail, today) {
     const { campaign: c } = detail;
     const rows = pipelineRows(detail, today);
-    const deal = c.dealId ? link("sc-link", `/sponsors/deals/${enc(c.dealId)}`, "Deal in CRM") : null;
+    const step = nextStep(detail, today);
+    // A lone step that is the next one is what the band above already says.
+    if (!step.idle && rows.length === 1 && rows[0].step === "next") return null;
     const steps = h("ol", "sc-steps");
     for (const m of rows) {
       // "Start here" moves the pointer onto a later step, or back onto a done one.
       // It sits on every row but one, so it stays quiet: the step, not its button, is the content.
-      const jump = c.status === "active" && m.step !== "next"
+      // The step right after the next one is reached with the band's own button.
+      const jump = c.status === "active" && m.step !== "next" && m.date !== step.to
         ? button("secondary", m.step === "done" ? "Do again" : "Start here", () => void move(c, m.date), { action: "reschedule" }) : null;
       if (jump) jump.classList.add("dk-button--sm");
       const li = h("li", `sc-step sc-step--${m.late ? "late" : m.step}`,
         when(m.date, monthDay(m.date, today)),
         h("span", "sc-step__main",
           h("span", "sc-step__title", m.label),
-          m.late ? badge({ tone: "danger", label: "Overdue" })
-            : m.step === "done" ? badge({ tone: "success", label: "Done" })
-              : m.step === "next" ? badge({ tone: "info", label: "Up next" }) : null,
+          m.step === "done" ? badge({ tone: "success", label: "Done" }) : m.step === "next" && c.status !== "closed" ? badge({ tone: "info", label: "Up next" }) : null,
           m.step === "later" ? h("span", "sc-step__rel", relativeDay(m.date, today)) : null),
-        h("span", "sc-step__actions", m.email ? link("sc-link", campaignDraftsPath(c.id), "Email drafts") : deal, jump));
+        jump);
       li.dataset.step = m.key;
       steps.append(li);
     }
-    const title = h("h2", "dk-section-header__title", "Pipeline", rows.length ? h("span", "sc-dim", ` · ${doneCount(rows)} of ${rows.length} done`) : null);
     const none = h("div", "dk-empty dk-empty--compact", h("p", "dk-empty__title", "No steps yet"),
       h("p", "dk-empty__desc", "The steps follow from the campaign's dates."));
-    return h("section", "sc-sec", title, rows.length ? steps : none);
+    return part("section", {
+      title: "Pipeline",
+      meta: rows.length ? `${doneCount(rows)} of ${rows.length} done` : "",
+      body: rows.length ? steps : none,
+    });
   }
 
   // The queue's emails for a campaign. The read needs only the campaign's id,
@@ -302,37 +330,50 @@ export function createSalesCampaignsSurface(context) {
   );
 
   function drafts(campaign, { items, problem }) {
-    const section = h("section", "sc-sec");
-    const title = h("h2", "dk-section-header__title", "Email drafts");
     const linked = campaignDrafts(campaign, items);
-    section.append(title);
+    let body;
     if (problem) {
-      section.append(callout("warning", `${problem} Linked drafts cannot be checked right now.`, button("secondary", "Retry", () => void renderSalesCampaignsSurface())));
+      const retry = button("secondary", "Retry", () => void renderSalesCampaignsSurface());
+      body = callout("warning", `${problem} Linked drafts cannot be checked right now.`, retry);
     } else if (!linked.length) {
-      section.append(h("div", "dk-empty dk-empty--compact", h("p", "dk-empty__title", "No linked drafts"),
-        h("p", "dk-empty__desc", "Emails queued for this campaign are reviewed and approved in the Email queue."),
-        h("div", "dk-empty__actions", link("sc-link", campaignDraftsPath(campaign.id), "Open the Email queue"))));
+      body = h("div", "dk-empty dk-empty--compact", h("p", "dk-empty__title", "No linked drafts"),
+        h("p", "dk-empty__desc", "Emails queued for this campaign are reviewed and approved in the Email queue."));
     } else {
-      title.append(h("span", "sc-dim", ` · ${linked.length}`));
-      const ul = h("ul", "sc-drafts");
+      body = h("ul", "sc-drafts");
       for (const d of linked) {
-        ul.append(h("li", "", link("sc-draft", emailPath(d.id),
-          h("span", "sc-draft__subject", d.missing ? `Draft ${d.id.slice(0, 8)}` : d.subject || "(no subject)"),
+        body.append(h("li", "", link("sc-draft", emailPath(d.id),
+          h("span", "sc-draft__subject", d.missing ? "Linked draft" : d.subject || "(no subject)"),
           d.missing ? h("span", "sc-step__rel", "not in the queue") : badge(statusInfo(d.status)),
           !d.missing && d.sendDate ? when(d.sendDate, monthDay(d.sendDate, todayIsoDate())) : null)));
       }
-      section.append(ul, h("p", "sc-more", link("sc-link", campaignDraftsPath(campaign.id), "Review these in the Email queue")));
     }
-    return section;
+    // The one way into the queue for this campaign, whatever the section shows.
+    const queue = named({ label: "Open in the Email queue", href: campaignDraftsPath(campaign.id) });
+    return part("section", { title: "Email drafts", actions: [queue], body });
+  }
+
+  // One loading state, shaped like the record that will replace it.
+  function loadingState() {
+    const pending = h("div", "sc-pending");
+    pending.innerHTML = recordSkeletonMarkup("Loading campaign");
+    return [part("head", { back: BACK, context: ["Sales campaign"] }), h("p", "sc-note", "Loading campaign…"), pending];
+  }
+
+  // Not found or failed: which campaign, why, and the way back or Retry.
+  function problemState(failure) {
+    const missing = failure.status === 404;
+    const retry = missing ? null : button("secondary", "Retry", () => void renderSalesCampaignsSurface());
+    const text = missing ? "No sales campaign has this address. It may have been removed, or the link is incomplete." : failure.message;
+    return part("record", {
+      head: part("head", { back: BACK, context: ["Sales campaign"], title: missing ? "Campaign not found" : "Campaign did not load" }),
+      main: [callout(missing ? "warning" : "danger", text, retry)],
+    });
   }
 
   async function renderDetail(surface, id, mine) {
-    const crumb = h("nav", "dk-page-header__crumb", link("", SALES_CAMPAIGNS_PATH, "Sales campaigns"));
-    crumb.setAttribute("aria-label", "Breadcrumb");
-    const placeholder = h("header", "dk-page-header", h("div", "dk-page-header__main", crumb, h("h1", "dk-page-header__title", "Campaign")));
     const pending = notice;
     notice = null;
-    surface.append(placeholder, h("p", "sc-note", "Loading campaign…"));
+    surface.append(...loadingState());
     // As on the list: the newest render owns the canvas.
     const own = () => { if (documentList.firstElementChild !== surface) documentList.replaceChildren(surface); };
     const draftsRead = readDrafts(id);
@@ -341,11 +382,8 @@ export function createSalesCampaignsSurface(context) {
       detail = normalizeDetail(await request(workApiUrl(`${API}/${enc(id)}`)));
     } catch (caught) {
       if (mine !== generation) return;
-      const failure = apiFailure(caught, "This campaign did not load.");
-      const missing = failure.status === 404;
       own();
-      surface.replaceChildren(placeholder, callout(missing ? "warning" : "danger", missing ? "No sales campaign has this address." : failure.message,
-        h("div", "dk-callout__actions", button("secondary", "Back to campaigns", () => navigateCanonicalWorkspace(SALES_CAMPAIGNS_PATH)))));
+      surface.replaceChildren(problemState(apiFailure(caught, "This campaign did not load.")));
       return;
     }
     const queued = await draftsRead;
@@ -354,19 +392,46 @@ export function createSalesCampaignsSurface(context) {
     own();
     const today = todayIsoDate();
     setRouteTitle(c.title);
-    // Evergreen has one rolling step, so closing the round is the page's one primary action.
-    const roundDone = c.kind === "evergreen" && c.status === "active"
-      ? button("primary", "Round done, next", () => void move(c, null), { action: "advance" }) : null;
-    const subtitle = h("p", "dk-page-header__subtitle", KIND_LABEL[c.kind],
-      c.kind === "dated" && c.milestoneDate
-        ? [" · Milestone ", monthDay(c.milestoneDate, today, { weekday: true }), ` · ${relativeDay(c.milestoneDate, today)}`]
-        : c.kind === "evergreen" ? [" · ", cadenceText(c.cadenceDays)] : "",
-      c.status === "active" ? null : [" · ", c.status === "paused" ? "Paused" : "Closed"]);
+    const facts = details(detail, today);
     surface.replaceChildren(
-      h("header", "dk-page-header", h("div", "dk-page-header__main", crumb, h("h1", "dk-page-header__title", c.title), subtitle),
-        h("div", "dk-page-header__actions", roundDone, button("secondary", "Edit", () => openDialog(editDialog(c)), { action: "edit" }))),
       ...(pending ? [callout(pending.tone, pending.text)] : []),
-      facts(detail, today), pipeline(detail, today), drafts(c, queued));
+      part("record", {
+        className: "sc-record",
+        head: detailHead(detail, today),
+        next: nextBand(detail, today),
+        aside: facts ? [facts] : [],
+        main: [pipeline(detail, today), drafts(c, queued)],
+      }));
+  }
+
+  /** Pause, resume, close or reopen: the campaign's state changes and the page says so. */
+  async function setStatus(campaign, status) {
+    const said = { paused: "Campaign paused.", closed: "Campaign closed.", active: campaign.status === "closed" ? "Campaign reopened." : "Campaign resumed." };
+    try {
+      await request(workApiUrl(`${API}/${enc(campaign.id)}`), WRITE("PATCH", { version: campaign.version, status }));
+      notice = { tone: "success", text: said[status] };
+    } catch (caught) {
+      const failure = apiFailure(caught, "The campaign was not changed.");
+      notice = { tone: "danger", text: failure.status === 409 ? "This campaign changed while it was open. The latest version is shown: check it and try again." : failure.message };
+    }
+    await renderSalesCampaignsSurface();
+  }
+
+  // Closing ends the campaign's steps, so it asks first.
+  function closeDialog(campaign) {
+    const dialog = h("dialog", "dk-dialog sc-dialog");
+    dialog.setAttribute("aria-labelledby", "sc-close-title");
+    const cancel = button("secondary", "Cancel", () => dialog.close());
+    const confirm = h("button", "dk-button dk-button--danger", "Close campaign");
+    confirm.type = "button";
+    confirm.dataset.action = "confirm-close";
+    confirm.addEventListener("click", () => { dialog.close(); void setStatus(campaign, "closed"); });
+    dialog.addEventListener("close", () => dialog.remove());
+    dialog.append(
+      h("div", "dk-dialog__head", Object.assign(h("h2", "", "Close this campaign?"), { id: "sc-close-title" })),
+      h("div", "dk-dialog__body", h("p", "", `"${campaign.title}" leaves the active list and nothing more is due on it. Its pipeline and drafts stay, and it can be reopened.`)),
+      h("div", "dk-dialog__foot", cancel, confirm));
+    return dialog;
   }
 
   /** Move the pointer: onto a given step, or (no date) an evergreen campaign on to its next round. */
@@ -482,7 +547,9 @@ export function createSalesCampaignsSurface(context) {
       h("div", "dk-dialog__head", Object.assign(h("h2", "", isNew ? "New sales campaign" : "Edit campaign"), { id: "sc-dialog-title" })),
       h("div", "dk-dialog__body",
         field("Title", title), field("Kind", kind), datedBlock, evergreenBlock, restart,
-        field("Status", status), field("Company in CRM", company, companyNote), field("Tags", tags, "Separate tags with commas."), field("Notes", description), error),
+        // An existing campaign is paused, closed and reopened from its page, not from this form.
+        isNew ? field("Status", status) : null, field("Company in CRM", company, companyNote),
+        field("Tags", tags, "Separate tags with commas."), field("Notes", description), error),
       h("div", "dk-dialog__foot", cancel, submit)), { noValidate: true });
     node.addEventListener("submit", async (event) => {
       event.preventDefault();

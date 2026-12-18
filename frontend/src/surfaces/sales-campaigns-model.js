@@ -174,13 +174,49 @@ export function nextLine(detail, today) {
 
 export const doneCount = (rows) => rows.filter((row) => row.step === "done").length;
 
+const STATUS_TONE = { active: "success", paused: "warning", closed: "" };
+
+/** The head's badges: the lifecycle state, and Overdue as the one exception. */
+export function campaignBadges(detail, today) {
+  const { campaign: c } = detail;
+  const late = c.status === "active" && isDate(c.nextActionDate) && isDate(today) && c.nextActionDate < today;
+  return [{ label: STATUS_LABEL[c.status], tone: STATUS_TONE[c.status] }, ...(late ? [{ label: "Overdue", tone: "danger" }] : [])];
+}
+
+/**
+ * The campaign's next step, said once. `action` names the one control that
+ * goes with it: "advance" (an evergreen round is done), "step-done" (a dated
+ * step is done; `to` is the date of the step after it), "resume" or "reopen".
+ */
+export function nextStep(detail, today) {
+  const { campaign: c } = detail;
+  if (c.status === "closed") return { idle: true, text: "Closed. Nothing more is due.", meta: "", action: "reopen" };
+  if (c.status === "paused") return { idle: true, text: "Paused. Nothing is due until it resumes.", meta: "", action: "resume" };
+  const rows = pipelineRows(detail, today);
+  const row = rows.find((r) => r.step === "next");
+  const date = row?.date || c.nextActionDate || rows.find((r) => r.step === "later")?.date;
+  if (!date) return { idle: true, text: "Nothing planned", meta: "", action: null };
+  // An evergreen round is named by what the campaign says happens on it.
+  const text = c.kind === "evergreen" ? c.nextAction || row?.label || "Next round" : row?.label || c.nextAction || "Next step";
+  const note = c.nextAction && c.nextAction !== text ? c.nextAction : "";
+  const due = `Due ${monthDay(date, today, { weekday: true })}, ${relativeDay(date, today)}`;
+  // Done with an evergreen round, the campaign moves on a cadence; done with a dated step, onto the step after it.
+  const after = row ? rows[row.index + 1] : null;
+  const action = c.kind === "evergreen" ? "advance" : after ? "step-done" : null;
+  return { idle: false, text, meta: [due, note].filter(Boolean).join(" · "), action, ...(action === "step-done" ? { to: after.date } : {}) };
+}
+
 /** Where a campaign leads in the CRM: its company, its deal, its contacts. */
 export function crmLinks(campaign) {
   const enc = encodeURIComponent;
   return [
     campaign.organizationId ? { label: "Company in CRM", href: `/sponsors/companies/${enc(campaign.organizationId)}` } : null,
     campaign.dealId ? { label: "Deal in CRM", href: `/sponsors/deals/${enc(campaign.dealId)}` } : null,
-    ...campaign.contactIds.map((id) => ({ label: "Contact in CRM", href: `/sponsors/people/${enc(id)}` })),
+    // Several contacts are told apart by number: the campaign holds their ids, not their names.
+    ...campaign.contactIds.map((id, index, all) => ({
+      label: all.length > 1 ? `Contact ${index + 1} in CRM` : "Contact in CRM",
+      href: `/sponsors/people/${enc(id)}`,
+    })),
   ].filter(Boolean);
 }
 

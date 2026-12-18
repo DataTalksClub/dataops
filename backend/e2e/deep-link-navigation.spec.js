@@ -183,6 +183,9 @@ test('a sales campaign opens with its email drafts in one wave and one paint', a
 
   await expect(page.getByRole('heading', { name: 'Synthetic sponsor push' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Email drafts' })).toBeVisible();
+  // The campaign is a record page: the way back is named after the list it returns to.
+  await expect(page.locator('#document-list .dk-record__back')).toHaveText('Sales campaigns');
+  await expect(page.locator('#document-list .dk-next')).toContainText('Outreach starts');
   await page.waitForLoadState('networkidle');
   expect(documents).toEqual([]);
   expect([...requests].sort()).toEqual([
