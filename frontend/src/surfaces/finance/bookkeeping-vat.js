@@ -209,41 +209,10 @@ export function createBookkeepingFinance({ loadYear, getLens, getEntries, getTod
     return pendingPromise;
   }
 
-  function selectedTotals() {
-    const lens = getLens();
-    if (/^\d{4}-\d{2}$/.test(lens)) {
-      return summaries.get(lens.slice(0, 4))?.months?.find((month) => month.month === lens) || null;
-    }
-    if (/^\d{4}$/.test(lens)) return summaries.get(lens)?.totals || null;
-    const yearsOfSummary = [...summaries.values()];
-    if (!yearsOfSummary.length) return null;
-    return yearsOfSummary.reduce((totals, summary) => {
-      for (const key of ["outputVat", "inputVat", "vatPaid", "vatRefunded", "projectedVat"])
-        totals[key] += Number(summary.totals?.[key] || 0);
-      return totals;
-    }, { outputVat: 0, inputVat: 0, vatPaid: 0, vatRefunded: 0, projectedVat: 0 });
-  }
-
   function markup(escapeHtml) {
-    const totals = selectedTotals();
     const lens = getLens();
-    const isSingleMonth = /^\d{4}-\d{2}$/.test(lens);
-    const periodLabel = isSingleMonth ? monthLabel(lens) : lens === "all" ? "All records" : lens;
-    const vatMarkup = totals
-      ? html`<section class="bk-period-vat" aria-labelledby="bk-period-vat-heading">
-          <h2 id="bk-period-vat-heading">VAT totals${isSingleMonth ? "" : ` · ${escapeHtml(periodLabel)}`}</h2>
-          <dl><div><dt>Output VAT</dt><dd>${escapeHtml(formatAmount(totals.outputVat, "EUR"))}</dd></div>
-            <div><dt>Input VAT</dt><dd>${escapeHtml(formatAmount(totals.inputVat, "EUR"))}</dd></div>
-            <div><dt>VAT paid</dt><dd>${escapeHtml(formatAmount(totals.vatPaid, "EUR"))}</dd></div>
-            <div><dt>VAT refunded</dt><dd>${escapeHtml(formatAmount(totals.vatRefunded, "EUR"))}</dd></div>
-            <div><dt>VAT position</dt><dd>${escapeHtml(formatAmount(totals.projectedVat, "EUR"))}</dd></div>
-          </dl>
-        </section>`
-      : error
-        ? html`<p class="bk-period-vat__error" role="status">Could not load monthly VAT totals.</p>`
-        : html`<p class="bk-period-vat__loading" role="status">Loading monthly VAT totals…</p>`;
     const mandatoryState = summaries.has(lens.slice(0, 4)) ? "ready" : error ? "error" : "loading";
-    return `${vatMarkup}${mandatoryPaymentsMarkup(entries(), lens, escapeHtml, mandatoryState)}`;
+    return mandatoryPaymentsMarkup(entries(), lens, escapeHtml, mandatoryState);
   }
 
   function hasMandatoryEntry(id) {

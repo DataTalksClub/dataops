@@ -185,9 +185,8 @@ test("the table renders one compact row per transaction without changing stored 
   assert.match(markup, /<option value="Infrastructure" selected>/);
   assert.match(markup, /No invoice/);
   assert.match(markup, /Invoice<\/th>/);
-  assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€86\.00<\/span>/, "the month totals row closes the table with money out");
-  assert.match(markup, /Money in <span class="dk-mono bk-amount--positive">€2,000\.00<\/span>/);
-  assert.match(markup, /Grand total <span class="dk-mono bk-amount--positive">€1,914\.00<\/span>/);
+  assert.match(markup, /title="Net column total in EUR">€1,901\.10<\/td>/, "one Total row closes the table");
+  assert.doesNotMatch(markup, /Money in|Money out|Grand total|bk-month__totals-row/);
   assert.equal(JSON.stringify(rows), before);
 });
 
@@ -211,8 +210,7 @@ test("amounts use their displayed sign for refunds, bank rows and foreign curren
   assert.match(markup, /bk-col-eur bk-amount--positive"><span[^>]*>\+\$18\.00<\/span>/);
   assert.match(markup, /bk-col-eur"><span[^>]*>EUR\?<\/span>/);
   assert.match(markup, /bk-col-eur">\+€0\.00<\/td>/);
-  assert.match(markup, /Money in <span class="dk-mono bk-amount--positive">€25\.00<\/span>/);
-  assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€12\.00<\/span>/);
+  assert.match(markup, /title="Net column total in EUR">€13\.00<\/td>/, "the refund and the transfer both count");
 });
 
 test("allocated invoices replace the aggregate row while totals and payment drill-through remain singular", () => {
@@ -262,7 +260,7 @@ test("allocated invoices replace the aggregate row while totals and payment dril
   assert.equal((markup.match(/class="bk-row/g) || []).length, 3, "the main table shows only the three invoice rows");
   assert.match(markup, /class="bk-month__count dk-mono">3<\/span>/, "the visible row count follows expanded rows");
   assert.doesNotMatch(markup, /Synthetic Card Settlement/, "the opaque payment total is not a fourth monetary row");
-  assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€123\.00<\/span>/, "the month total still counts the payment once");
+  assert.match(markup, /title="Net column total in EUR">-€123\.00<\/td>/, "the month total still counts the payment once");
   assert.match(markup, /Synthetic Compute GmbH[\s\S]*Dedicated cluster[\s\S]*−€100\.00/);
   assert.match(markup, /Synthetic Domain Ltd[\s\S]*Domain renewal[\s\S]*−€20\.00/);
   assert.match(markup, /Synthetic Mail BV[\s\S]*Email service[\s\S]*−€3\.00/);
@@ -330,7 +328,7 @@ test("allocated invoice Net and VAT use each child's VAT rather than the payment
     { net: "−€3.00", vat: "–" },
   ]);
   assert.equal(payment.allocations[0].paidDate, "2026-09-30", "the stored invoice date remains untouched by projection");
-  assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€146\.00<\/span>/, "the original payment remains the sole month-total source");
+  assert.match(markup, /title="Net column total in EUR">-€121\.00<\/td>/, "the Total row adds the invoice rows as displayed");
 });
 
 test("classified owner, fee, and TK statement rows stay visible without becoming editable ledger records", () => {
@@ -658,7 +656,7 @@ test("monthly tax partition keeps consulting fees and allocation totals in the o
   assert.match(ordinaryMarkup, /Synthetic Compliance Advisor/);
   assert.doesNotMatch(ordinaryMarkup, /Synthetic Tax Office|Synthetic Refund Office|Synthetic Health Fund/);
   assert.equal((ordinaryMarkup.match(/bk-row--allocation-child/g) || []).length, 2);
-  assert.match(ordinaryMarkup, /Money out <span class="dk-mono bk-amount--negative">€80\.00<\/span>/);
+  assert.match(ordinaryMarkup, /title="Net column total in EUR">-€80\.00<\/td>/);
 
   const taxMarkup = mandatoryPaymentsMarkup(financeEntries, month, escapeHtml);
   assert.equal((taxMarkup.match(/<tr>/g) || []).length, 4, "one row per classified exception plus the table header");
@@ -828,13 +826,10 @@ test("the month totals reconcile with the filtered ledger and show net, VAT and 
     financeEntriesById: new Map([["out-2", { vatEur: "20.00" }]]),
   });
   const columnTotals = markup.match(/<tr class="bk-month__column-totals">[\s\S]*?<\/tr>/)[0];
-  const total = markup.match(/<tr class="bk-month__totals-row">[\s\S]*?<\/tr>/)[0];
   assert.match(columnTotals, /data-month-total="2026-10"/);
-  assert.match(columnTotals, /title="Net column total">-€160\.00<\/td>/);
+  assert.match(columnTotals, /title="Net column total in EUR">-€160\.00<\/td>/);
   assert.match(columnTotals, /title="VAT column total in EUR">€26\.32<\/td>/);
-  assert.match(total, /Money in <span class="dk-mono">€0\.00<\/span>/);
-  assert.match(total, /Money out <span class="dk-mono bk-amount--negative">€186\.32<\/span>/);
-  assert.match(total, /Grand total <span class="dk-mono bk-amount--negative">-€186\.32<\/span>/);
+  assert.doesNotMatch(markup, /bk-month__totals-row/, "the Total row is the whole footer");
   assert.doesNotMatch(markup, /bk-month__head/);
 });
 
@@ -1167,9 +1162,7 @@ test("posted refunds stay out of money in/out totals, even when the refund excee
     [],
   );
   const markup = ledgerTableMarkup({ groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml });
-  assert.match(markup, /Money in <span class="dk-mono bk-amount--positive">€200\.00<\/span>/);
-  assert.match(markup, /Money out <span class="dk-mono bk-amount--negative">€50\.00<\/span>/);
-  assert.doesNotMatch(markup, /€100\.00<\/span>.*Money|Money.*€100\.00.*refund/i);
+  assert.match(markup, /title="Net column total in EUR">€280\.00<\/td>/, "the refund counts as displayed in the Net column");
 });
 
 test("single-month view names the month once: VAT/tax/owner headings carry no month", async () => {
@@ -1188,17 +1181,13 @@ test("single-month view names the month once: VAT/tax/owner headings carry no mo
   const single = financeFor("2026-10");
   await single.ensure();
   const singleMarkup = single.markup(escapeHtml);
-  assert.match(singleMarkup, /<h2 id="bk-period-vat-heading">VAT totals<\/h2>/,
-    "single-month VAT heading carries no month; the period navigator names it once");
-  assert.doesNotMatch(singleMarkup, /VAT totals ·/, "no month suffix repeats in single-month view");
+  assert.doesNotMatch(singleMarkup, /VAT totals|bk-period-vat/, "the page carries no VAT totals block");
   assert.match(singleMarkup, /<h2 id="bk-mandatory-payments-heading">Taxes &amp; health insurance<\/h2>/);
 
   const year = financeFor("2026");
   await year.ensure();
-  assert.match(year.markup(escapeHtml), /<h2 id="bk-period-vat-heading">VAT totals · 2026<\/h2>/,
-    "year view keeps its boundary in the VAT heading");
+  assert.doesNotMatch(year.markup(escapeHtml), /VAT totals|bk-period-vat/);
   const all = financeFor("all");
   await all.ensure();
-  assert.match(all.markup(escapeHtml), /<h2 id="bk-period-vat-heading">VAT totals · All records<\/h2>/,
-    "all-records view keeps its boundary in the VAT heading");
+  assert.doesNotMatch(all.markup(escapeHtml), /VAT totals|bk-period-vat/);
 });

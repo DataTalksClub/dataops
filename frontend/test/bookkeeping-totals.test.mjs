@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { groupByMonth, ledgerTableMarkup, pendingInvoiceEntry } from "../src/surfaces/finance/bookkeeping-ledger.js";
-import { excludedRowsText, monthTotals, monthTotalsRowMarkup } from "../src/surfaces/finance/bookkeeping-totals.js";
+import { monthTotals, monthTotalsRowMarkup } from "../src/surfaces/finance/bookkeeping-totals.js";
 import { escapeHtml } from "../src/core/html.js";
 
 const base = { transactionDate: "2026-07-10", currency: "EUR" };
@@ -35,88 +35,55 @@ const finance = new Map([
 const group = () => groupByMonth(rows)[0];
 const text = (markup) => markup.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
-test("month totals count posted EUR rows only and keep the excluded rows as separate sums", () => {
+test("the Total row counts every row on screen: posted, pending review and awaiting a receipt", () => {
+  // No rate is known for USD in this month, so only the three USD rows are missing.
   const totals = monthTotals(group(), finance);
   assert.equal(totals.rows, 10);
-  assert.equal(totals.counted, 5);
-  assert.equal(totals.net, 1000 + 500 - 100 - 40 - 2.5);
-  assert.equal(totals.vat, 209, "the VAT column total adds income and expense VAT as displayed");
-  assert.equal(totals.vatOnIncome, 190);
-  assert.equal(totals.vatOnExpenses, 19);
-  assert.equal(totals.moneyIn, 1690);
-  assert.equal(totals.moneyOut, 161.5);
-  assert.equal(totals.cashTotal, 1528.5);
-  assert.deepEqual(totals.pending, { count: 2, net: -238, unconverted: 1 });
-  assert.deepEqual(totals.awaitingReceipt, { count: 1, net: -12, unconverted: 0 });
-  assert.deepEqual(totals.unconverted, { count: 2, amounts: ["+$300.00", "−$45.50"] });
-  assert.equal(totals.unallocated, 0);
+  assert.equal(totals.unconverted, 3);
+  // 1000 + 500 - 100 - 40 - 2.50 posted, -200 pending draft (238 less 38 VAT), -12 awaiting a receipt.
+  assert.equal(totals.net, 1145.5);
+  assert.equal(totals.vat, 190 + 19 + 38);
 });
 
-test("net, VAT on income and VAT on expenses derive the cash total to the cent", () => {
-  const totals = monthTotals(group(), finance);
-  const derived = Math.round((totals.net + totals.vatOnIncome - totals.vatOnExpenses - totals.supplierCredits.net + totals.unallocated) * 100) / 100;
-  assert.equal(derived, totals.cashTotal);
-  assert.ok(totals.cashTotal < totals.net + totals.vatOnIncome, "expense VAT is why cash can be below net");
-});
-
-test("the footer says in words which rows are left out and what they amount to", () => {
-  assert.deepEqual(excludedRowsText(monthTotals(group(), finance)), [
-    "2 pending review rows −€238.00, 1 more without EUR value",
-    "1 statement line awaiting a receipt −€12.00",
-    "2 rows without EUR value: +$300.00, −$45.50",
+test("a foreign row counts at the rate Finance converted it with, or at the nearest known rate", () => {
+  const withRates = new Map([
+    ...finance,
+    // Finance converted this posted row itself.
+    ["in-usd", { currency: "USD", eur: 250, rate: 1.2, rateDate: "2026-07-10" }],
   ]);
-  assert.deepEqual(excludedRowsText(monthTotals(groupByMonth([draft("only-usd", { amount: "9.00", currency: "USD" })])[0])), [
-    "1 pending review row without EUR value",
-  ]);
-  const many = Array.from({ length: 6 }, (_, index) => expense(`usd-${index}`, `${index + 1}.00`, { currency: "USD" }));
-  assert.deepEqual(excludedRowsText(monthTotals(groupByMonth(many)[0])), [
-    "6 rows without EUR value: −$1.00, −$2.00, −$3.00, −$4.00 and 2 more",
-  ]);
+  const totals = monthTotals(group(), withRates);
+  assert.equal(totals.unconverted, 0, "the other USD rows use the month's known USD rate");
+  // +250.00 converted by Finance; -45.50 / 1.2 = -37.92; pending -25.00 / 1.2 = -20.83.
+  assert.equal(totals.net, Math.round((1145.5 + 250 - 37.92 - 20.83) * 100) / 100);
 });
 
-test("the rendered footer lets a reader reconcile net, VAT and cash with the rows", () => {
-  const markup = ledgerTableMarkup({ groups: [group()], vocab: {}, e: escapeHtml, financeEntriesById: finance, hideGroupHead: true });
-  const columnTotals = text(markup.match(/<tr class="bk-month__column-totals">[\s\S]*?<\/tr>/)[0]);
-  const footer = markup.match(/<tr class="bk-month__totals-row">[\s\S]*?<\/tr>/)[0];
-  assert.equal(columnTotals, "Total 5 of 10 rows €1,357.50 €209.00");
-  assert.equal(text(footer.match(/<div class="bk-month__totals-line" data-totals-cash>[\s\S]*?<\/div>/)[0]),
-    "Cash incl. VAT Money in €1,690.00 − Money out €161.50 = Grand total €1,528.50");
-  assert.equal(text(footer.match(/<div class="bk-month__totals-line" data-totals-derivation>[\s\S]*?<\/div>/)[0]),
-    "Net to cash Net €1,357.50 + VAT on income €190.00 − VAT on expenses €19.00 = Grand total €1,528.50");
-  assert.equal(text(footer.match(/<div class="bk-month__totals-line" data-totals-excluded>[\s\S]*?<\/div>/)[0]),
-    "Not counted 2 pending review rows −€238.00, 1 more without EUR value 1 statement line awaiting a receipt −€12.00"
-    + " 2 rows without EUR value: +$300.00, −$45.50");
+test("a row's booked EUR amount gives the rate for other rows in its currency", () => {
+  const booked = groupByMonth([
+    income("booked", "110.00", { currency: "USD", amountEur: "100.00" }),
+    expense("plain", "55.00", { currency: "USD" }),
+  ])[0];
+  const totals = monthTotals(booked);
+  assert.equal(totals.unconverted, 0);
+  assert.equal(totals.net, 50);
 });
 
-test("a month where every row counts and nothing carries VAT keeps a one-line footer", () => {
+test("the footer is one Total row: no cash line, no derivation, no list of excluded rows", () => {
+  const markup = monthTotalsRowMarkup(group(), finance, escapeHtml);
+  assert.equal((markup.match(/<tr/g) || []).length, 1);
+  assert.equal(text(markup), "Total 3 rows without a EUR rate €1,145.50 €247.00");
+  assert.doesNotMatch(markup, /Cash incl|Money in|Money out|Grand total|Net to cash|Not counted|of 10 rows/);
+});
+
+test("a month in which every row converts shows only the two totals", () => {
   const plain = groupByMonth([income("a", "100.00"), expense("b", "30.00")])[0];
-  const markup = monthTotalsRowMarkup(plain, new Map(), escapeHtml);
-  assert.doesNotMatch(markup, /data-totals-derivation|data-totals-excluded|bk-month__totals-count/);
-  assert.match(text(markup), /^Total €70\.00 €0\.00 Cash incl\. VAT Money in €100\.00 − Money out €30\.00 = Grand total €70\.00$/);
+  assert.equal(text(monthTotalsRowMarkup(plain, new Map(), escapeHtml)), "Total €70.00 €0.00");
 });
 
-test("supplier refunds stay in the Net column and are named in the derivation, not in cash", () => {
-  const refund = expense("refund", "24.00", { subtype: "Refund" });
-  const month = groupByMonth([income("a", "100.00"), expense("b", "30.00"), refund])[0];
-  const totals = monthTotals(month, new Map([["refund", { vatEur: 4 }]]));
-  assert.equal(totals.net, 90);
-  assert.equal(totals.cashTotal, 70);
-  assert.deepEqual(totals.supplierCredits, { count: 1, net: 20 });
-  const markup = monthTotalsRowMarkup(month, new Map([["refund", { vatEur: 4 }]]), escapeHtml);
-  assert.match(text(markup), /Net to cash Net €90\.00 − Supplier refunds €20\.00 = Grand total €70\.00/);
-});
-
-test("a payment whose invoice rows do not add up to it shows the difference instead of hiding it", () => {
-  const payment = expense("payment", "100.00", { allocations: [
-    { amount: "60.00", currency: "EUR", vatAmount: "10.00", vatCurrency: "EUR" },
-    { amount: "30.00", currency: "EUR" },
-  ] });
-  const month = groupByMonth([payment])[0];
-  const totals = monthTotals(month);
-  assert.equal(totals.rows, 2);
-  assert.equal(totals.moneyOut, 100, "cash counts the payment once");
-  assert.equal(totals.net, -80);
-  assert.equal(totals.unallocated, -10);
-  assert.match(text(monthTotalsRowMarkup(month, new Map(), escapeHtml)),
-    /Net -€80\.00 \+ VAT on income €0\.00 − VAT on expenses €10\.00 \+ Not split into invoice rows -€10\.00 = Grand total -€100\.00/);
+test("a pending invoice shows and counts its net amount, VAT apart", () => {
+  const pending = groupByMonth([draft("draft-only", { amount: "119.00", vatAmount: "19.00" })])[0];
+  const totals = monthTotals(pending);
+  assert.equal(totals.net, -100);
+  assert.equal(totals.vat, 19);
+  const table = ledgerTableMarkup({ groups: [pending], vocab: {}, e: escapeHtml });
+  assert.match(table, /bk-col-eur bk-amount--negative">−€100\.00<\/td>/, "the row's Net cell is net of VAT like every other row");
 });

@@ -120,7 +120,8 @@ export function originalValue(entry) {
 export function netValue(entry, financeEntry) {
   const gross = eurValue(entry);
   if (gross === null) return null;
-  const vat = Number(financeEntry?.vatEur);
+  // A pending draft has no Finance entry yet: its VAT is the parsed invoice's.
+  const vat = Number(financeEntry?.vatEur ?? (entry?.pendingInvoiceDraft ? ledgerVatEur(entry) : undefined));
   if (!Number.isFinite(vat) || vat === 0) return gross;
   return Math.round((gross - Math.sign(gross || 1) * Math.abs(vat)) * 100) / 100;
 }

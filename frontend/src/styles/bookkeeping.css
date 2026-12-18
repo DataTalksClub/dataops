@@ -135,8 +135,7 @@
 .bk-month__title { color: var(--dk-text-heading); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-bold); }
 .bk-month__count { margin-left: var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-regular); }
 
-tr.bk-month__column-totals > :is(th, td),
-tr.bk-month__totals-row > td {
+tr.bk-month__column-totals > :is(th, td) {
   height: 32px;
   padding: var(--dk-space-1) var(--dk-space-2);
   border-bottom: 1px solid var(--dk-border-default);
@@ -147,10 +146,6 @@ tr.bk-month__totals-row > td {
 tr.bk-month__column-totals > th {
   text-align: left;
 }
-tr.bk-month__totals-row > .bk-month__totals-cash {
-  font-weight: var(--dk-weight-regular);
-  white-space: normal;
-}
 .bk-month__totals-label {
   flex: none;
   color: var(--dk-text-muted);
@@ -159,39 +154,12 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
-.bk-month__totals-count {
+.bk-month__totals-missing {
   margin-left: var(--dk-space-2);
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
   font-weight: var(--dk-weight-regular);
 }
-/* One footer line per statement: cash, how net becomes cash, what is left out. */
-.bk-month__totals-line {
-  display: flex;
-  align-items: baseline;
-  gap: var(--dk-space-1) var(--dk-space-4);
-  min-width: 0;
-  padding: var(--dk-space-1) 0;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
-.bk-month__totals-name { flex: none; margin-right: auto; }
-.bk-month__totals-figures {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: flex-end;
-  gap: var(--dk-space-1) var(--dk-space-2);
-  min-width: 0;
-}
-.bk-month__totals-figure { white-space: nowrap; }
-.bk-month__totals-figure .dk-mono {
-  color: var(--dk-text-heading);
-  font-weight: var(--dk-weight-bold);
-  font-variant-numeric: tabular-nums;
-}
-.bk-month__totals-op { color: var(--dk-text-faint); }
-.bk-month__totals-note + .bk-month__totals-note::before { content: "·"; margin-right: var(--dk-space-2); color: var(--dk-text-faint); }
 
 .bk-col-date { width: 6.5em; color: var(--dk-text-muted); }
 .bk-col-date time { color: var(--dk-text-body); }
@@ -247,13 +215,6 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
 .bookkeeping-surface .bk-col-subtype .bk-inline-select { width: 8.5em; }
 .bookkeeping-surface .bk-col-category .bk-inline-select { width: 10.5em; }
 
-.bk-period-vat { padding: var(--dk-space-4) var(--dk-space-3); border-top: 1px solid var(--dk-border-default); }
-.bk-period-vat h2 { margin: 0 0 var(--dk-space-2); color: var(--dk-text-heading); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-bold); }
-.bk-period-vat dl { display: flex; flex-wrap: wrap; gap: var(--dk-space-2) var(--dk-space-5); margin: 0; }
-.bk-period-vat dl div { display: flex; gap: var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
-.bk-period-vat dd { margin: 0; color: var(--dk-text-heading); font-family: var(--dk-font-mono); }
-.bk-period-vat__loading,
-.bk-period-vat__error { margin: 0; padding: var(--dk-space-3); color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 
 .bk-mandatory-payments { padding: var(--dk-space-4) var(--dk-space-3); border-top: 1px solid var(--dk-border-default); }
 .bk-mandatory-payments h2 { margin: 0 0 var(--dk-space-2); color: var(--dk-text-heading); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-bold); }
@@ -347,10 +308,6 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   .bk-who__what { font-size: var(--dk-text-sm); }
   .bk-col-money { width: auto; }
   .bk-month__totals-spacer { display: none; }
-  .bk-month__totals-line { flex-direction: column; gap: 0; }
-  .bk-month__totals-figures { justify-content: flex-start; }
-  .bk-month__totals-note { flex-basis: 100%; }
-  .bk-month__totals-note + .bk-month__totals-note::before { content: none; }
   /* The tax and health-insurance review table wraps instead of scrolling. */
   .bk-mandatory-payments table { min-width: 0; }
   /* Narrow screens keep what answers the question: where the money went, and which tax was paid. */
