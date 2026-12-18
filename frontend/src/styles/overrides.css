@@ -190,10 +190,7 @@ body[data-workspace-view="tasks"] .card-mutation-feedback-controls button {
   border-color: var(--dk-border-default);
   background: var(--dk-bg-muted);
   color: var(--dk-text-muted);
-}/* Source revision hashes retain the monospace font. */.runtime-template-definition dd.runtime-template-mono {
-  font-family: var(--dk-font-mono);
-  font-size: 12px;
-}/* Cards uses the flat family header like every other route: no boxed
+}/* Source revision hashes retain the monospace font. *//* Cards uses the flat family header like every other route: no boxed
    container, actions in a plain toolbar row. *//* Board actions and artifact links meet the 44px mobile target. */
 @media (max-width: 820px) {body[data-workspace-view="tasks"] .workflow-board-actions > button {
     min-height: 44px;

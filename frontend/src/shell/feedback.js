@@ -63,6 +63,10 @@ export function createFeedbackShell({
       confirmOk.textContent = okText;
       confirmCancel.textContent = cancelText;
       confirmOk.classList.toggle("is-danger", Boolean(danger));
+      // A destructive confirmation is never the filled accent button.
+      confirmOk.classList.toggle("dk-button", Boolean(danger));
+      confirmOk.classList.toggle("dk-button--danger", Boolean(danger));
+      confirmOk.classList.toggle("primary-button", !danger);
       confirmModal.hidden = false;
       confirmResolve = resolve;
       confirmCancel.focus();

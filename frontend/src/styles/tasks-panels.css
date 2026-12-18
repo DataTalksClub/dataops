@@ -796,18 +796,6 @@ body[data-workspace-view="tasks"] .workflow-references-section .task-history .ta
   }body[data-workspace-view="tasks"] .recurring-row-actions .task-action-btn {
     width: 100%;
     padding-inline: 6px;
-  }body[data-workspace-view="tasks"] .runtime-template-definition {
-    grid-template-columns: 1fr;
-  }body[data-workspace-view="tasks"] .runtime-template-definition dt,
-body[data-workspace-view="tasks"] .runtime-template-definition dd {
-    border-bottom: 0;
-  }body[data-workspace-view="tasks"] .runtime-template-definition dt {
-    padding-bottom: 2px;
-  }body[data-workspace-view="tasks"] .runtime-template-definition dd {
-    padding-top: 2px;
-  }body[data-workspace-view="tasks"] .runtime-template-definition dt:not(:first-child) {
-    border-top: 1px solid var(--dk-border-default);
-    padding-top: 8px;
   }
 }
 
@@ -1362,28 +1350,6 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
     height: 100dvh;
     max-height: 100dvh;
   }
-}
-
-.runtime-template-editor-help,
-.runtime-template-editor-message {
-  margin: 0.5rem 0;
-  color: var(--dk-text-muted);
-  font-size: 0.92rem;
-}
-
-.runtime-template-editor-json {
-  width: 100%;
-  font-family: var(--dk-mono, ui-monospace, monospace);
-  font-size: 0.85rem;
-  min-height: 16rem;
-  white-space: pre;
-}
-
-.runtime-template-editor-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
 }
 
 .ops-queue-blocked-hint {

@@ -23,23 +23,33 @@ test.describe('Git-authored runtime templates', () => {
 
     await page.goto(`/templates?templateId=${encodeURIComponent(template.id)}`);
     await expect(page.getByRole('heading', { name: /Synthetic Git-authored workflow/ })).toBeVisible();
-    const definitionDetails = page.locator('.runtime-template-provenance');
-    await expect(definitionDetails).toHaveJSProperty('open', false);
-    await expect(definitionDetails.getByText('workflow-templates/synthetic-git-workflow.yaml')).toBeHidden();
-    await definitionDetails.getByText('Definition details', { exact: true }).click();
-    await expect(definitionDetails.getByText('workflow-templates/synthetic-git-workflow.yaml')).toBeVisible();
+    const projection = page.locator('.runtime-template-projection');
+    // The record: where it is authored, its facts, one filled button, and
+    // nothing to reset while the Git version is in use.
+    await expect(projection.locator('.dk-record__context')).toHaveText('Manual template · Authored in Git');
+    await expect(projection.locator('.dk-record__state')).toContainText('1 step');
+    await expect(projection.locator('.dk-button--primary')).toHaveText(['Start card']);
+    await expect(projection.locator('[data-dk-record-more]')).toHaveCount(0);
+    const source = projection.locator('[data-template-section="source"]');
+    await expect(source).toHaveJSProperty('open', false);
+    await expect(source.locator('summary')).toContainText('Authored in Git');
+    await expect(source.getByText('workflow-templates/synthetic-git-workflow.yaml')).toBeHidden();
+    await source.locator('summary').click();
+    await expect(source.getByText('workflow-templates/synthetic-git-workflow.yaml')).toBeVisible();
+    await expect(source.getByRole('button', { name: 'Copy path' })).toBeVisible();
     await expect(page.getByText('0123456789ab')).toBeVisible();
-    await expect(page.getByText(/Git seed lives in dataops-knowledge/)).toBeVisible();
+    await expect(source.getByText(/comes from the workflow file in the knowledge repository/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'New runtime template' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Save template' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Delete template' })).toHaveCount(0);
 
     // Edit definition pins the effective definition: the save is a
     // compare-and-swap PUT carrying the fetched version pair, so a stale form
-    // cannot overwrite a newer pin or Git base.
-    const projection = page.locator('.runtime-template-projection');
-    await projection.getByText('Edit definition (web)', { exact: true }).click();
-    const editor = projection.locator('.runtime-template-editor');
+    // cannot overwrite a newer pin or Git base. The editor takes the next
+    // step's place and holds the one filled button while it is open.
+    await projection.getByRole('button', { name: 'Edit definition' }).click();
+    const editor = projection.locator('.template-editor');
+    await expect(projection.locator('.dk-button--primary')).toHaveText(['Save definition']);
     const textarea = editor.locator('textarea');
     const definition = JSON.parse(await textarea.inputValue());
     definition.taskDefinitions[0].description = 'Prepare a synthetic output (pinned)';
@@ -48,9 +58,17 @@ test.describe('Git-authored runtime templates', () => {
       response.request().method() === 'PUT'
       && new URL(response.url()).pathname.endsWith(`/api/templates/${template.id}`)
     ));
-    await editor.getByRole('button', { name: 'Save pin' }).click();
+    await editor.getByRole('button', { name: 'Save definition' }).click();
     expect((await savedResponse).status()).toBe(200);
-    await expect(editor.getByText(/Pinned synthetic-git-workflow to version/)).toBeVisible();
+    await expect(projection.getByRole('status').filter({ hasText: /Saved as version \d+\. New cards use this definition\./ })).toBeVisible();
+    await expect(editor).toHaveCount(0);
+    await expect(projection.locator('.dk-record__state .dk-badge')).toHaveText('Edited in DataOps');
+    // Reset is destructive: it lives in the More menu and confirms first.
+    await projection.locator('[data-dk-record-more]').click();
+    await projection.getByRole('menuitem', { name: 'Reset to the Git version…' }).click();
+    await expect(page.locator('#confirm-ok')).toHaveClass(/dk-button--danger/);
+    await page.locator('#confirm-cancel').click();
+    await expect(projection.locator('.dk-record__state .dk-badge')).toHaveText('Edited in DataOps');
 
     await projection.getByRole('button', { name: 'Start card' }).click();
     const form = page.locator('.quick-form-overlay');
@@ -86,8 +104,14 @@ test.describe('Git-authored runtime templates', () => {
     await expect(templatesSummary.locator('.surface-summary-detail')).toHaveText('Synthetic route failure (503)');
     await request.delete('/__e2e__/route-faults');
 
+    // A stale link keeps the list and says which template is missing in the pane.
     await page.goto('/templates?templateId=missing-git-template');
-    await expect(page.getByText(/template not found/i)).toBeVisible();
+    const pane = page.locator('.runtime-template-projection');
+    await expect(pane.getByRole('heading', { name: 'Template not found', level: 2 })).toBeVisible();
+    await expect(pane).toContainText('missing-git-template');
+    await expect(page.locator('.runtime-template-row').first()).toBeVisible();
+    await pane.getByRole('button', { name: 'Return to templates' }).click();
+    await expect(pane).toContainText('Choose a template');
     recordCapabilityEvidence(testInfo, [{
       route: '/templates?templateId=<id>',
       roleId: 'admin',

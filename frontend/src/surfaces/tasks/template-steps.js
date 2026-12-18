@@ -1,5 +1,6 @@
 import { renderIcon } from "../../core/icons.js";
-import { documentHref, opensInNewTab } from "../../core/links.js";
+import { documentHref } from "../../core/links.js";
+import { namedLink, recordLayout } from "../../core/record.js";
 import { browserRequirementParts } from "../../core/task-display.js";
 
 // A step's own bindings, read from its definition and nothing else: the
@@ -24,7 +25,7 @@ export function templateStepBindings(task, resolveDocReference = () => null) {
 
 // The Templates Steps list. Open rows persist across surface rerenders, keyed
 // by template and step ref.
-export function createTemplateSteps({ appendDefinition, dayOffsetLabel, humanize, resolveDocReference = () => null }) {
+export function createTemplateSteps({ dayOffsetLabel, humanize, resolveDocReference = () => null }) {
   const openStepRefs = new Set();
 
   // One Steps row: the name (with a browser glyph when the step needs an
@@ -60,7 +61,7 @@ export function createTemplateSteps({ appendDefinition, dayOffsetLabel, humanize
     const open = openStepRefs.has(key);
     toggle.setAttribute("aria-expanded", String(open));
     item.append(toggle);
-    let detail = open ? renderTemplateStepDetail(task) : null;
+    let detail = open ? renderTemplateStepDetail(template, task) : null;
     if (detail) item.append(detail);
     toggle.addEventListener("click", () => {
       const next = !openStepRefs.has(key);
@@ -68,7 +69,7 @@ export function createTemplateSteps({ appendDefinition, dayOffsetLabel, humanize
       else openStepRefs.delete(key);
       toggle.setAttribute("aria-expanded", String(next));
       if (next) {
-        detail = renderTemplateStepDetail(task);
+        detail = renderTemplateStepDetail(template, task);
         item.append(detail);
       } else if (detail) {
         detail.remove();
@@ -78,54 +79,47 @@ export function createTemplateSteps({ appendDefinition, dayOffsetLabel, humanize
     return item;
   }
 
-  function appendStepLink(list, label, binding, suffix = "") {
-    const value = document.createElement(binding.href ? "a" : "span");
-    value.textContent = `${binding.title}${suffix}`;
-    if (binding.href) {
-      value.href = binding.href;
-      value.title = binding.id;
-      opensInNewTab(value);
-    }
-    const term = document.createElement("dt");
-    term.textContent = label;
-    const desc = document.createElement("dd");
-    desc.append(value);
-    list.append(term, desc);
+  // A document the reader cannot open still gets a name, never its id.
+  function bindingLink(binding, title, suffix = "") {
+    const label = title === binding.id ? humanize(String(title).split(".").pop()) : title;
+    if (!binding.href) return `${label}${suffix}`;
+    const link = namedLink(`${label}${suffix}`, binding.href);
+    link.title = binding.id;
+    return link;
   }
 
-  function renderTemplateStepDetail(task) {
-    const detail = document.createElement("dl");
-    detail.className = "runtime-template-definition runtime-template-step-detail";
+  // The step's own settings as label and value pairs, in plain words: other
+  // steps by their names, never by their refs.
+  function renderTemplateStepDetail(template, task) {
     const bindings = templateStepBindings(task, resolveDocReference);
-    if (bindings.processDoc) {
-      appendStepLink(
-        detail,
-        "Process doc",
-        bindings.processDoc,
-        bindings.instructionStepId ? ` · step ${bindings.instructionStepId}` : "",
-      );
-    } else if (!bindings.templates.length) {
-      appendDefinition(detail, "Process doc", task.instructionExemptReason || "None bound to this step");
-    }
-    for (const template of bindings.templates) appendStepLink(detail, "Template", template);
-    if (bindings.instructionsUrl) {
-      appendStepLink(detail, "Instructions", {
-        id: bindings.instructionsUrl,
-        title: bindings.instructionsUrl,
-        href: bindings.instructionsUrl,
-      });
-    }
+    const stepName = (ref) => (template.taskDefinitions || []).find((step) => step.refId === ref)?.description || humanize(ref);
+    const words = (values) => (Array.isArray(values) ? values.map(humanize).filter(Boolean).join(", ") : "");
     const browser = browserRequirementParts(task.browserRequirement);
-    if (browser.classified) appendDefinition(detail, "Browser", browser.label);
-    if (task.ownerRole) appendDefinition(detail, "Owner role", humanize(task.ownerRole));
-    if (task.taskKind) appendDefinition(detail, "Kind", humanize(task.taskKind));
-    if (Array.isArray(task.tools) && task.tools.length) appendDefinition(detail, "Tools", task.tools.join(", "));
-    if (Array.isArray(task.requires) && task.requires.length) appendDefinition(detail, "Requires", task.requires.join(", "));
-    if (Array.isArray(task.dependsOn) && task.dependsOn.length) appendDefinition(detail, "After", task.dependsOn.join(", "));
-    if (task.optionalGroup) appendDefinition(detail, "Optional group", task.optionalGroup);
-    if (task.requiredLinkName) appendDefinition(detail, "Card link", task.requiredLinkName);
-    if (task.closure?.successCriteria) appendDefinition(detail, "Done when", task.closure.successCriteria);
-    return detail;
+    const rows = [];
+    if (bindings.processDoc) {
+      rows.push(["Process doc", bindingLink(
+        bindings.processDoc,
+        bindings.processDoc.title,
+        bindings.instructionStepId ? ` · step ${bindings.instructionStepId}` : "",
+      )]);
+    } else if (task.instructionExemptReason) {
+      rows.push(["Process doc", task.instructionExemptReason]);
+    }
+    for (const binding of bindings.templates) rows.push(["Template", bindingLink(binding, binding.title)]);
+    if (bindings.instructionsUrl) rows.push(["Instructions", namedLink("Open the instructions", bindings.instructionsUrl)]);
+    rows.push(
+      ["Browser", browser.classified ? browser.label : ""],
+      ["Owner role", humanize(task.ownerRole)],
+      ["Kind", humanize(task.taskKind)],
+      ["Tools", words(task.tools)],
+      ["Requires", words(task.requires)],
+      ["After", Array.isArray(task.dependsOn) ? task.dependsOn.map(stepName).join(", ") : ""],
+      ["Optional group", humanize(task.optionalGroup)],
+      ["Card link", task.requiredLinkName],
+      ["Done when", task.closure?.successCriteria],
+    );
+    if (!rows.some(([, value]) => value)) rows.push(["Settings", "Nothing set for this step"]);
+    return recordLayout.facts(rows, { className: "runtime-template-step-detail" });
   }
 
   return { renderTemplateStep };

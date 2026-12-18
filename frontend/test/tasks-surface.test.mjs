@@ -2364,9 +2364,8 @@ describe("Tasks surface boundary", () => {
     harness.api.renderTasksSurface([], "templates");
 
     assert.match(harness.documentList.textContent, /Authored templates/);
-    assert.match(
-      harness.documentList.textContent,
-      /Edit definition \(web\)/,
+    assert.ok(
+      findByText(harness.documentList, "Edit definition", "button"),
       "Valeria AC: templates editable via web",
     );
     assert.match(
@@ -2374,10 +2373,11 @@ describe("Tasks surface boundary", () => {
       /workflow-templates\/newsletter.yaml/,
     );
     assert.match(harness.documentList.textContent, /1234567890ab/);
-    assert.match(harness.documentList.textContent, /Git seed/);
+    assert.match(harness.documentList.textContent, /knowledge repository/);
     assert.ok(findByText(harness.documentList, "Start card", "button"));
-    assert.ok(findByText(harness.documentList, "Save pin", "button"));
-    assert.ok(findByText(harness.documentList, "Reset to Git base", "button"));
+    // Nothing was edited here, so there is nothing to reset and no editor open.
+    assert.equal(harness.documentList.querySelector("textarea"), null);
+    assert.equal(findByText(harness.documentList, "Reset to the Git version…", "button"), undefined);
     assert.equal(findByText(harness.documentList, "Create card", "button"), undefined);
     for (const mutation of [
       "New runtime template",
@@ -2434,13 +2434,15 @@ describe("Tasks surface boundary", () => {
     );
     harness.api.renderTasksSurface([], "templates");
 
-    const editor = harness.documentList.querySelector(".runtime-template-editor");
-    assert.ok(editor, "JSON editor renders on the template detail");
+    await findByText(harness.documentList, "Edit definition", "button").dispatch("click");
+    const editor = harness.documentList.querySelector(".template-editor");
+    assert.ok(editor, "the JSON editor takes the next step's place");
+    assert.equal(findByText(harness.documentList, "Start card", "button"), undefined, "one filled button while editing");
     const textarea = editor.querySelector("textarea");
     const definition = JSON.parse(textarea.value);
     definition.taskDefinitions[0].description = "Prepare a synthetic output (pinned)";
     textarea.value = JSON.stringify(definition, null, 2);
-    await findByText(editor, "Save pin", "button").dispatch("click");
+    await findByText(editor, "Save definition", "button").dispatch("click");
 
     assert.equal(writes.length, 1);
     assert.equal(writes[0].expectedVersion, 2);
@@ -2449,8 +2451,11 @@ describe("Tasks surface boundary", () => {
       assert.equal(writes[0].definition[owned], undefined, `${owned} is server-owned`);
     }
     // The save confirms in place: still the template detail, showing the pin.
-    assert.match(harness.documentList.textContent, /Pinned synthetic-git-workflow to version 3/);
-    assert.match(harness.documentList.textContent, /New cards use this definition/);
+    assert.match(harness.documentList.textContent, /Saved as version 3\. New cards use this definition/);
+    assert.equal(harness.documentList.querySelector(".template-editor"), null, "the editor closes after a save");
+    assert.match(harness.documentList.textContent, /Edited in DataOps/);
+    const reset = findByText(harness.documentList, "Reset to the Git version…", "button");
+    assert.ok(reset.classList.contains("dk-menu__item--danger"), "Reset is a destructive item in the More menu");
     assert.ok(
       harness.documentList.querySelector(".runtime-template-projection"),
       "save stays on the template instead of dropping to the queue",
@@ -2830,12 +2835,10 @@ describe("Tasks surface boundary", () => {
     harness.api.renderTasksSurface([], "templates");
     collectClasses(harness.documentList);
 
-    // Intentionally rule-less by design: the icons are styled by descendant
-    // selectors (.runtime-template-title > svg,
-    // .runtime-template-row .dk-split__name > svg), the inspector is laid out
+    // Intentionally rule-less by design: the icon is styled by a descendant
+    // selector (.runtime-template-row .dk-split__name > svg), the inspector is laid out
     // by the kit (.dk-fill, .dk-split), and the hooks gate behavior, not paint.
     const unstyledByDesign = new Set([
-      "runtime-template-icon",
       "runtime-template-trigger-icon",
       "runtime-template-readonly",
       "runtime-template-inspector",
@@ -2913,15 +2916,11 @@ describe("Tasks surface boundary", () => {
     assert.equal(overlay.querySelector("select").value, template.id);
     overlay.remove();
 
+    // A live card is a plain link to the Card; the shell turns it into a route change.
     const liveCardsList = harness.documentList.querySelector(".runtime-template-live-cards");
-    const liveCardBtn = liveCardsList.querySelector("li button");
-    assert.ok(liveCardBtn, "live card row must be interactive button");
-    await liveCardBtn.dispatch("click");
-    assert.deepEqual(harness.navigations.at(-1), {
-      path: "/cards",
-      params: { cardId: "card-1" },
-      options: {},
-    });
+    const liveCardLink = liveCardsList.querySelector("li a");
+    assert.equal(liveCardLink.href, "/cards?cardId=card-1");
+    assert.equal(liveCardLink.textContent, "Newsletter run");
   });
 
   test("labels template select options with the template name", async () => {

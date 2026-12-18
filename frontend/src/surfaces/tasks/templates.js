@@ -1,9 +1,12 @@
+import { recordSkeletonMarkup } from "../../core/record.js";
 import { SPLIT_BACK_ICON } from "../split-back-icon.js";
+import { createTemplateRecord } from "./template-record.js";
 import { createTemplateListController } from "./template-list.js";
 import { createTemplateSteps } from "./template-steps.js";
 
 export function createTemplatesSurface(context) {
   const {
+    confirmDialog,
     countLabel,
     getAllDocuments,
     getWorkspaceEntityState,
@@ -33,16 +36,14 @@ export function createTemplatesSurface(context) {
     editorBusy: false,
     editorMessage: "",
     editorOpen: false,
+    editorDraft: null,
+    editorError: "",
   };
-
-  const definitionDetailsOpen = new Map();
-  let renderedDefinitionDetails = null;
 
   // Selecting a Template re-renders the whole surface (route change plus a
   // fresh fetch), which recreates the list element. The list controller owns
   // the scroll offset, filter text, and collapsed groups across rerenders.
   const { renderTemplateStep } = createTemplateSteps({
-    appendDefinition: (...args) => appendDefinition(...args),
     dayOffsetLabel: (...args) => dayOffsetLabel(...args),
     humanize: (...args) => humanize(...args),
     resolveDocReference,
@@ -88,12 +89,6 @@ export function createTemplatesSurface(context) {
     const path = make("path");
     path.setAttribute("d", pathData);
     icon.append(path);
-    return icon;
-  }
-
-  function templateIcon() {
-    const icon = strokeIcon("M6 3h9l4 4v14H6ZM14 3v5h5M9 12h7M9 16h7");
-    icon.classList.add("runtime-template-icon");
     return icon;
   }
 
@@ -162,11 +157,7 @@ export function createTemplatesSurface(context) {
   function renderTemplatesSurface() {
     // A late work snapshot rebuilds this pane. Read the native disclosure state
     // before replacing it, including changes whose toggle event is still queued.
-    if (renderedDefinitionDetails) {
-      const { templateId, element } = renderedDefinitionDetails;
-      definitionDetailsOpen.set(templateId, element.open);
-      renderedDefinitionDetails = null;
-    }
+    templateRecord.rememberDisclosures();
     return renderRuntimeTemplateInspector();
   }
 
@@ -177,26 +168,6 @@ export function createTemplatesSurface(context) {
     const section = document.createElement("section");
     section.className = "runtime-template-inspector dk-fill";
     section.setAttribute("aria-label", "Authored templates");
-
-    const entity = getWorkspaceEntityState();
-    if (
-      runtimeState.selectedId
-      && entity?.kind === "template"
-      && entity.status !== "ready"
-    ) {
-      const state = document.createElement("div");
-      renderEntityLoadState(state, {
-        ...entity,
-        retry: () => navigateCanonicalWorkspace(
-          "/templates",
-          { templateId: runtimeState.selectedId },
-          { history: "none" },
-        ),
-        returnToList: () => navigateCanonicalWorkspace("/templates"),
-      });
-      section.append(state);
-      return section;
-    }
 
     // The route decides which pane a phone shows (dakit list–detail split).
     // The list pane (search, groups, rows) renders through the list
@@ -284,31 +255,7 @@ export function createTemplatesSurface(context) {
     return button;
   }
 
-  function renderTemplateDetail() {
-    const selected = runtimeState.templates.find((template) => template.id === runtimeState.selectedId);
-    const pane = document.createElement("section");
-    pane.className = "dk-split__detail runtime-template-projection";
-    pane.setAttribute("aria-label", "Selected template");
-    if (!selected) {
-      const empty = document.createElement("div");
-      empty.className = "dk-split__empty";
-      const state = document.createElement("div");
-      state.className = "dk-empty";
-      const prompt = document.createElement("p");
-      prompt.className = "dk-empty__title";
-      prompt.textContent = "Choose a template";
-      const hint = document.createElement("p");
-      hint.className = "dk-empty__desc";
-      hint.textContent = "Choose a template from the list to preview its steps and existing cards. Use Start card in the preview when you’re ready to begin.";
-      state.append(prompt, hint);
-      empty.append(state);
-      pane.append(empty);
-      return pane;
-    }
-
-    const facts = templateFacts(selected);
-    const detail = document.createElement("article");
-    detail.className = "dk-split__scroll runtime-template-preview";
+  function splitBack() {
     const back = document.createElement("button");
     back.type = "button";
     back.className = "dk-split__back";
@@ -319,244 +266,172 @@ export function createTemplatesSurface(context) {
       {},
       { restoreFocus: { kind: "split-list" } },
     ));
+    return back;
+  }
 
+  // The detail pane: its head holds the way back (phones) and the Template's
+  // name; the record below starts at its context line. Loading, not found and
+  // failed states take the record's place, so the list never disappears.
+  function renderTemplateDetail() {
+    const selectedId = runtimeState.selectedId;
+    const selected = runtimeState.templates.find((template) => template.id === selectedId);
+    const pane = document.createElement("section");
+    pane.className = "dk-split__detail runtime-template-projection";
+    pane.setAttribute("aria-label", "Selected template");
     const header = document.createElement("header");
     header.className = "dk-split__head";
     const heading = document.createElement("h2");
-    heading.className = "dk-split__title runtime-template-title";
+    heading.className = "dk-split__title";
     heading.tabIndex = -1;
-    heading.appendChild(templateIcon());
-    heading.append(document.createTextNode(selected.name || selected.id));
-    const guidance = document.createElement("p");
-    guidance.className = "runtime-template-guidance";
-    guidance.textContent = `${triggerLabel(selected.triggerType)} · ${
-      facts.cards.length
-        ? `Last used ${relativeDayLabel(facts.lastUsed) || "recently"}`
-        : "Not started yet"
-    }`;
-    const create = document.createElement("button");
-    create.type = "button";
-    create.className = "primary-button";
-    create.textContent = "Start card";
-    create.addEventListener("click", () => openQuickWorkflowForm({ template: selected }));
-    header.append(back, heading, create);
-
-    // What the Template does comes before where it came from. Provenance is
-    // maintainer detail and belongs at the foot of the pane.
-    const stepsSection = document.createElement("section");
-    stepsSection.className = "runtime-template-block";
-    const stepsHeading = document.createElement("h5");
-    stepsHeading.textContent = "Steps";
-    const tasks = document.createElement("ol");
-    tasks.className = "runtime-template-readonly-tasks";
-    for (const task of selected.taskDefinitions || []) {
-      tasks.append(renderTemplateStep(selected, task));
+    pane.append(header);
+    if (!selectedId) {
+      heading.textContent = "Template";
+      header.append(heading);
+      const empty = document.createElement("div");
+      empty.className = "dk-split__empty";
+      const state = document.createElement("div");
+      state.className = "dk-empty";
+      const prompt = document.createElement("p");
+      prompt.className = "dk-empty__title";
+      prompt.textContent = "Choose a template";
+      const hint = document.createElement("p");
+      hint.className = "dk-empty__desc";
+      hint.textContent = "Choose a template from the list to see its steps and live cards. Use Start card there when you’re ready to begin.";
+      state.append(prompt, hint);
+      empty.append(state);
+      pane.append(empty);
+      return pane;
     }
-    if (!(selected.taskDefinitions || []).length) {
-      tasks.append(renderHonestState(
-        "This template defines no steps",
-        "A card started from it will be empty.",
-      ));
+
+    const scroll = document.createElement("div");
+    scroll.className = "dk-split__scroll";
+    pane.append(scroll);
+    const entity = getWorkspaceEntityState();
+    if (!selected && entity?.kind === "template" && ["not-found", "error"].includes(entity.status)) {
+      heading.textContent = entity.status === "not-found" ? "Template not found" : "Template unavailable";
+      header.append(splitBack(), heading);
+      renderEntityLoadState(scroll, {
+        ...entity,
+        retry: () => navigateCanonicalWorkspace("/templates", { templateId: selectedId }, { history: "none" }),
+        returnToList: () => navigateCanonicalWorkspace("/templates"),
+      });
+      return pane;
     }
-    stepsSection.append(stepsHeading, tasks);
-
-    const cardUpdates = renderTemplateCardUpdates(selected);
-
-    const definitionSection = document.createElement("details");
-    definitionSection.className = "runtime-template-block runtime-template-provenance";
-    definitionSection.open = definitionDetailsOpen.get(selected.id) === true;
-    renderedDefinitionDetails = { templateId: selected.id, element: definitionSection };
-    const definitionSummary = document.createElement("summary");
-    definitionSummary.textContent = "Definition details";
-    const provenanceNote = document.createElement("p");
-    provenanceNote.textContent =
-      "Git seed lives in dataops-knowledge at workflow-templates/<type>.yaml (see Source). "
-      + "Saving below pins the whole definition over that seed; new cards use the pin immediately. "
-      + "Reset restores the Git base. CLI: dataops templates update|reset.";
-    const definition = document.createElement("dl");
-    definition.className = "runtime-template-definition";
-    // Provenance only. Steps and trigger are already stated in the fact strip
-    // and the heading; repeating them here just made the foot longer.
-    appendDefinition(definition, "Type", humanize(selected.type));
-    appendDefinition(definition, "Source", selected.sourcePath || "Authored workflow template");
-    const overviewDocs = [
-      ...(Array.isArray(selected.sourceDocIds) ? selected.sourceDocIds : []),
-      ...(Array.isArray(selected.references)
-        ? selected.references.map((ref) =>
-          typeof ref === "string" ? ref : ref?.name || ref?.title || ref?.url || "",
-        )
-        : []),
-    ].filter(Boolean);
-    if (overviewDocs.length > 0) {
-      appendDefinition(definition, "Process docs", overviewDocs.join(", "));
+    if (!selected) {
+      heading.textContent = "Loading…";
+      header.append(splitBack(), heading);
+      scroll.innerHTML = recordSkeletonMarkup("Loading the template");
+      return pane;
     }
-    appendDefinition(
-      definition,
-      "Revision",
-      selected.sourceRevision ? String(selected.sourceRevision).slice(0, 12) : "Unavailable",
-      selected.sourceRevision ? "runtime-template-mono" : "",
-    );
-    appendDefinition(
-      definition,
-      "Git blob",
-      selected.sourceBlobSha ? String(selected.sourceBlobSha).slice(0, 12) : "Unavailable",
-      selected.sourceBlobSha ? "runtime-template-mono" : "",
-    );
-    definitionSection.append(definitionSummary, definition, provenanceNote);
-
-    const editorSection = renderTemplateEditor(selected);
-
-    detail.append(guidance, stepsSection, cardUpdates, editorSection, definitionSection);
-    pane.append(header, detail);
+    heading.textContent = selected.name || "Unnamed template";
+    header.append(splitBack(), heading);
+    scroll.append(templateRecord.renderRecord(selected));
     return pane;
   }
 
-  const TEMPLATE_EDITOR_SERVER_FIELDS = new Set([
-    "id", "version", "revision", "origin", "pinned", "base", "baseSourceRevision", "baseSourceBlobSha",
-    "sourcePath", "sourceRevision", "sourceBlobSha", "createdAt", "updatedAt", "PK", "SK",
-  ]);
+  const rerender = () => renderTasksSurface(getAllDocuments(), "templates");
 
-  function definitionPayloadFromTemplate(template) {
-    const clean = { ...template };
-    for (const field of TEMPLATE_EDITOR_SERVER_FIELDS) delete clean[field];
-    return clean;
+  function closeEditor(message = "") {
+    runtimeState = { ...runtimeState, editorOpen: false, editorBusy: false, editorDraft: null, editorError: "", editorMessage: message };
   }
 
-  function renderTemplateEditor(template) {
-    const section = document.createElement("details");
-    section.className = "runtime-template-block runtime-template-editor";
-    section.open = Boolean(runtimeState.editorOpen && runtimeState.selectedId === template.id);
-    const summary = document.createElement("summary");
-    summary.textContent = "Edit definition (web)";
-    section.append(summary);
-
-    const help = document.createElement("p");
-    help.className = "runtime-template-editor-help";
-    const gitPath = template.sourcePath
-      || `workflow-templates/${template.type || "template"}.yaml`;
-    help.textContent =
-      `Edit the JSON definition and Save to pin it in DataOps (durable). `
-      + `Git seed path: ${gitPath}. Push that YAML in dataops-knowledge when you want the seed updated; `
-      + `pin wins for new cards until you Reset to Git base. Same payload as `
-      + `dataops templates update --from-file.`;
-    section.append(help);
-
-    const textarea = document.createElement("textarea");
-    textarea.className = "dk-input runtime-template-editor-json";
-    textarea.rows = 18;
-    textarea.spellcheck = false;
-    textarea.setAttribute("aria-label", "Template definition JSON");
-    textarea.value = JSON.stringify(definitionPayloadFromTemplate(template), null, 2);
-    textarea.disabled = runtimeState.editorBusy;
-    section.append(textarea);
-
-    const actions = document.createElement("div");
-    actions.className = "runtime-template-editor-actions";
-    const save = document.createElement("button");
-    save.type = "button";
-    save.className = "primary-button";
-    save.textContent = runtimeState.editorBusy ? "Saving…" : "Save pin";
-    save.disabled = runtimeState.editorBusy;
-    const reset = document.createElement("button");
-    reset.type = "button";
-    reset.className = "dk-button";
-    reset.textContent = "Reset to Git base";
-    reset.disabled = runtimeState.editorBusy || template.origin !== "git";
-    reset.title = template.origin === "git"
-      ? "Drop the pin and restore the authored YAML seed"
-      : "Only Git-origin templates can be reset";
-    actions.append(save, reset);
-    section.append(actions);
-
-    if (runtimeState.editorMessage) {
-      const msg = document.createElement("p");
-      msg.className = "runtime-template-editor-message";
-      msg.setAttribute("role", "status");
-      msg.textContent = runtimeState.editorMessage;
-      section.append(msg);
+  // Saving writes the whole definition with the fetched version pair, so a
+  // stale form cannot overwrite a newer one.
+  async function saveDefinition(template, text) {
+    let definition;
+    try {
+      definition = JSON.parse(text);
+    } catch (error) {
+      definition = null;
+      runtimeState.editorError = `Invalid JSON: ${error.message || "parse failed"}`;
     }
-
-    section.addEventListener("toggle", () => {
-      runtimeState.editorOpen = section.open;
-    });
-
-    save.addEventListener("click", async () => {
-      let definition;
-      try {
-        definition = JSON.parse(textarea.value);
-      } catch (error) {
-        runtimeState.editorMessage = `Invalid JSON: ${error.message || "parse failed"}`;
-        runtimeState.editorOpen = true;
-        renderTasksSurface(getAllDocuments(), "templates");
-        return;
-      }
-      if (!definition || typeof definition !== "object" || Array.isArray(definition)) {
-        runtimeState.editorMessage = "Definition must be a JSON object.";
-        runtimeState.editorOpen = true;
-        renderTasksSurface(getAllDocuments(), "templates");
-        return;
-      }
-      runtimeState.editorBusy = true;
-      runtimeState.editorMessage = "Saving pin…";
-      runtimeState.editorOpen = true;
-      renderTasksSurface(getAllDocuments(), "templates");
-      try {
-        const payload = await request(workApiUrl(`/api/templates/${encodeURIComponent(template.id)}`), {
-          method: "PUT",
-          body: JSON.stringify({
-            definition,
-            expectedVersion: template.version,
-            revision: template.revision,
-          }),
-        });
-        const next = payload?.template || payload;
-        runtimeState.editorMessage =
-          `Pinned ${next?.type || template.type} to version ${next?.version ?? "?"}. New cards use this definition.`;
-        runtimeState.editorBusy = false;
-        await refreshRuntimeTemplates({ force: true });
-        if (next?.id) runtimeState.selectedId = next.id;
-        runtimeState.editorOpen = true;
-        renderTasksSurface(getAllDocuments(), "templates");
-      } catch (error) {
-        runtimeState.editorBusy = false;
-        runtimeState.editorMessage = `Save failed: ${error.message || "request failed"}`;
-        runtimeState.editorOpen = true;
-        renderTasksSurface(getAllDocuments(), "templates");
-      }
-    });
-
-    reset.addEventListener("click", async () => {
-      if (!window.confirm("Reset this template to the Git YAML seed and drop the pin?")) return;
-      runtimeState.editorBusy = true;
-      runtimeState.editorMessage = "Resetting to Git base…";
-      runtimeState.editorOpen = true;
-      renderTasksSurface(getAllDocuments(), "templates");
-      try {
-        const payload = await request(workApiUrl(`/api/templates/${encodeURIComponent(template.id)}/reset`), {
-          method: "POST",
-          body: JSON.stringify({
-            expectedVersion: template.version,
-            revision: template.revision,
-          }),
-        });
-        const next = payload?.template || payload;
-        runtimeState.editorMessage = payload?.applied === false
-          ? "Already on the Git base."
-          : `Reset ${next?.type || template.type} to the Git seed.`;
-        runtimeState.editorBusy = false;
-        await refreshRuntimeTemplates({ force: true });
-        runtimeState.editorOpen = true;
-        renderTasksSurface(getAllDocuments(), "templates");
-      } catch (error) {
-        runtimeState.editorBusy = false;
-        runtimeState.editorMessage = `Reset failed: ${error.message || "request failed"}`;
-        runtimeState.editorOpen = true;
-        renderTasksSurface(getAllDocuments(), "templates");
-      }
-    });
-
-    return section;
+    if (definition && (typeof definition !== "object" || Array.isArray(definition))) {
+      definition = null;
+      runtimeState.editorError = "The definition must be a JSON object.";
+    }
+    if (!definition) {
+      rerender();
+      return;
+    }
+    runtimeState = { ...runtimeState, editorBusy: true, editorError: "", editorDraft: text };
+    rerender();
+    try {
+      const payload = await request(workApiUrl(`/api/templates/${encodeURIComponent(template.id)}`), {
+        method: "PUT",
+        body: JSON.stringify({ definition, expectedVersion: template.version, revision: template.revision }),
+      });
+      const next = payload?.template || payload;
+      await refreshRuntimeTemplates({ force: true });
+      if (next?.id) runtimeState.selectedId = next.id;
+      closeEditor(`Saved as version ${next?.version ?? "?"}. New cards use this definition.`);
+    } catch (error) {
+      runtimeState = { ...runtimeState, editorBusy: false, editorError: `Save failed: ${error.message || "request failed"}` };
+    }
+    rerender();
   }
+
+  async function resetToGit(template) {
+    const confirmed = await confirmDialog(
+      `Reset ${template.name || "this template"} to the Git version? The definition edited in DataOps is discarded and new cards use the Git version.`,
+      { okText: "Reset to the Git version", danger: true },
+    );
+    if (!confirmed) return;
+    runtimeState = { ...runtimeState, editorBusy: true, editorMessage: "Resetting to the Git version…" };
+    rerender();
+    try {
+      const payload = await request(workApiUrl(`/api/templates/${encodeURIComponent(template.id)}/reset`), {
+        method: "POST",
+        body: JSON.stringify({ expectedVersion: template.version, revision: template.revision }),
+      });
+      await refreshRuntimeTemplates({ force: true });
+      closeEditor(payload?.applied === false ? "Already on the Git version." : "Reset to the Git version.");
+    } catch (error) {
+      closeEditor(`Reset failed: ${error.message || "request failed"}`);
+    }
+    rerender();
+  }
+
+  const templateRecord = createTemplateRecord({
+    countLabel,
+    getView: () => ({ ...runtimeState, editing: runtimeState.editorOpen }),
+    humanize,
+    relativeDayLabel,
+    renderHonestState,
+    renderTemplateStep,
+    resolveDocReference,
+    templateFacts,
+    triggerLabel,
+    actions: {
+      startCard: (template) => openQuickWorkflowForm({ template }),
+      openEditor: () => {
+        runtimeState = { ...runtimeState, editorOpen: true, editorDraft: null, editorError: "", editorMessage: "" };
+        rerender();
+      },
+      closeEditor: () => {
+        closeEditor();
+        rerender();
+      },
+      draftDefinition: (text) => {
+        runtimeState.editorDraft = text;
+      },
+      saveDefinition,
+      resetToGit,
+      reviewCards: reviewTemplateCards,
+      applyReview: applyTemplateCardBatch,
+      selectForUpdate: (cardId, checked) => {
+        const selected = new Set(runtimeState.batchReview?.selectedIds || []);
+        if (checked) selected.add(cardId);
+        else selected.delete(cardId);
+        if (runtimeState.batchReview) runtimeState.batchReview.selectedIds = [...selected];
+        rerender();
+      },
+      cancelReview: () => {
+        runtimeState = { ...runtimeState, batchReview: null, batchMessage: "", batchApplyResults: null };
+        rerender();
+      },
+    },
+  });
+
 
   function cardsForTemplate(templateId) {
 
@@ -574,15 +449,15 @@ export function createTemplatesSurface(context) {
     // left alone: a Card is behind when it was projected from a different
     // definition revision or version, or carries no snapshot at all. This only
     // ranks rows; the reviewed preview remains the authority for applying.
-    const behind = cards.filter((card) => (
+    const isBehind = (card) => (
       (card.templateSourceRevision || null) !== (template.sourceRevision || null)
       || Number(card.templateVersion || 0) !== Number(template.version || 0)
       || !card.templateDefinitionSnapshot
-    )).length;
+    );
     const lastUsed = cards.reduce((latest, card) => (
       !latest || String(card.updatedAt || "") > String(latest) ? card.updatedAt || "" : latest
     ), "");
-    return { steps, cards, behind, lastUsed };
+    return { steps, cards, behind: cards.filter(isBehind).length, lastUsed, isBehind };
   }
 
   function relativeDayLabel(timestamp) {
@@ -621,182 +496,6 @@ export function createTemplatesSurface(context) {
     });
   }
 
-  function batchPreviewSummary(preview) {
-    const counts = preview?.counts || {};
-    const changed = Number(counts.cardFields || 0)
-      + Number(counts.added || 0)
-      + Number(counts.updated || 0)
-      + Number(counts.skipped || 0)
-      + Number(counts.retainedCompleted || 0);
-    if (preview?.state === "current") return "Current";
-    return `${changed} changes · Template v${preview?.targetTemplateVersion || "?"}`;
-  }
-
-  // The live Cards, named, with the one fact that decides whether the operator
-// needs the review step: whether the Card was projected from this revision.
-  function renderTemplateLiveCards(template, cards) {
-    const list = document.createElement("ul");
-    list.className = "runtime-template-live-cards";
-    const facts = templateFacts(template);
-    const shown = cards.slice(0, 5);
-    for (const card of shown) {
-      const behind = !card.templateDefinitionSnapshot
-        || (card.templateSourceRevision || null) !== (template.sourceRevision || null)
-        || Number(card.templateVersion || 0) !== Number(template.version || 0);
-      const item = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      const name = document.createElement("strong");
-      name.textContent = card.title || card.id;
-      const meta = document.createElement("span");
-      meta.textContent = behind
-        ? "Behind this revision"
-        : `Current · ${countLabel(Number(card.openTaskCount || 0), "open task")}`;
-      if (behind) meta.className = "is-attention";
-      button.append(name, meta);
-      button.addEventListener("click", () => {
-        navigateCanonicalWorkspace("/cards", { cardId: card.id });
-      });
-      item.append(button);
-      list.append(item);
-    }
-    if (facts.cards.length > shown.length) {
-      const rest = document.createElement("li");
-      rest.className = "runtime-template-live-cards-more";
-      rest.textContent =
-        `+${facts.cards.length - shown.length} more from this template`;
-      list.append(rest);
-    }
-    return list;
-  }
-
-  function renderTemplateCardUpdates(template) {
-    const section = document.createElement("section");
-    section.className = "runtime-template-block runtime-template-card-updates";
-    const heading = document.createElement("div");
-    heading.className = "runtime-template-card-updates-heading";
-    const title = document.createElement("h5");
-    title.textContent = "Live cards";
-    const cards = cardsForTemplate(template.id);
-    const count = document.createElement("span");
-    count.textContent = countLabel(cards.length, "active card");
-    heading.append(title, count);
-    section.append(heading);
-    if (!cards.length) {
-      section.append(renderHonestState(
-        "No active cards use this template",
-        "New cards will start at the current authored revision.",
-      ));
-      return section;
-    }
-
-    const review = runtimeState.batchReview?.templateId === template.id
-      ? runtimeState.batchReview
-      : null;
-    if (runtimeState.batchMessage) {
-      const message = document.createElement("p");
-      message.className = "runtime-template-batch-message";
-      message.setAttribute("role", "status");
-      message.textContent = runtimeState.batchMessage;
-      section.append(message);
-    }
-    if (!review) {
-      // Naming the live Cards answers "what is already running from this?"
-      // without opening the reviewed preview, which is the expensive step.
-      section.append(renderTemplateLiveCards(template, cards));
-      const guidance = document.createElement("p");
-      guidance.textContent = "Preview current template differences, then select the cards to update.";
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "task-action-btn";
-      button.textContent = `Review ${countLabel(cards.length, "card")} for updates`;
-      button.disabled = runtimeState.batchBusy;
-      button.addEventListener("click", () => reviewTemplateCards(template, cards));
-      section.append(guidance, button);
-      return section;
-    }
-
-    if (runtimeState.batchApplyResults) {
-      const results = document.createElement("ul");
-      results.className = "runtime-template-batch-results";
-      for (const result of runtimeState.batchApplyResults) {
-        const item = document.createElement("li");
-        const card = cards.find(({ id }) => id === result.cardId);
-        const label = card?.title || result.cardId;
-        item.className = `is-${result.status}`;
-        item.textContent = result.status === "failed"
-          ? `${label}: conflict (reload before retrying)`
-          : `${label}: ${result.status}`;
-        results.append(item);
-      }
-      const reload = document.createElement("button");
-      reload.type = "button";
-      reload.className = "task-action-btn";
-      reload.textContent = "Reload batch previews";
-      reload.disabled = runtimeState.batchBusy;
-      reload.addEventListener("click", () => reviewTemplateCards(template, cards));
-      section.append(results, reload);
-      return section;
-    }
-
-    const selectedIds = new Set(review.selectedIds || []);
-    const list = document.createElement("div");
-    list.className = "runtime-template-card-update-list";
-    for (const result of review.results || []) {
-      const row = document.createElement("label");
-      row.className = "runtime-template-card-update-row";
-      const card = cards.find(({ id }) => id === result.cardId);
-      const preview = result.preview;
-      const selectable = result.status === "ready" && preview?.state !== "current";
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.disabled = !selectable || runtimeState.batchBusy;
-      checkbox.checked = selectedIds.has(result.cardId);
-      checkbox.setAttribute("aria-label", `Select ${card?.title || result.cardId}`);
-      checkbox.addEventListener("change", () => {
-        if (checkbox.checked) selectedIds.add(result.cardId);
-        else selectedIds.delete(result.cardId);
-        runtimeState.batchReview.selectedIds = [...selectedIds];
-        renderTasksSurface(getAllDocuments(), "templates");
-      });
-      const text = document.createElement("span");
-      const name = document.createElement("strong");
-      name.textContent = card?.title || result.cardId;
-      const meta = document.createElement("small");
-      meta.textContent = result.status === "ready"
-        ? batchPreviewSummary(preview)
-        : result.error || "Preview failed";
-      text.append(name, meta);
-      row.append(checkbox, text);
-      list.append(row);
-    }
-    section.append(list);
-
-    const actions = document.createElement("div");
-    actions.className = "runtime-template-card-update-actions";
-    const apply = document.createElement("button");
-    apply.type = "button";
-    apply.className = "primary-button";
-    apply.textContent = runtimeState.batchBusy
-      ? "Applying…"
-      : `Apply ${countLabel(selectedIds.size, "selected card")}`;
-    apply.disabled = runtimeState.batchBusy || selectedIds.size === 0;
-    apply.addEventListener("click", () => applyTemplateCardBatch(template, review));
-    const cancel = document.createElement("button");
-    cancel.type = "button";
-    cancel.className = "task-action-btn";
-    cancel.textContent = "Cancel batch review";
-    cancel.disabled = runtimeState.batchBusy;
-    cancel.addEventListener("click", () => {
-      runtimeState.batchReview = null;
-      runtimeState.batchMessage = "";
-      runtimeState.batchApplyResults = null;
-      renderTasksSurface(getAllDocuments(), "templates");
-    });
-    actions.append(apply, cancel);
-    section.append(actions);
-    return section;
-  }
 
   // The preview request stays bounded; the pane names the first few live Cards
   // and the review list is what an operator works through explicitly.
@@ -862,14 +561,6 @@ export function createTemplatesSurface(context) {
     }
   }
 
-  function appendDefinition(list, label, value, valueClass) {
-    const term = document.createElement("dt");
-    term.textContent = label;
-    const definition = document.createElement("dd");
-    definition.textContent = value || "None";
-    if (valueClass) definition.className = valueClass;
-    list.append(term, definition);
-  }
 
   async function resolveTemplateRouteEntity(route, token) {
     await refreshRuntimeTemplates({ token });
@@ -906,9 +597,11 @@ export function createTemplatesSurface(context) {
   }
 
   function setRuntimeTemplateRoute(route, entity) {
-    runtimeState.selectedId = route?.tasksSection === "templates"
+    const selectedId = route?.tasksSection === "templates"
       ? (entity?.templateId ?? route.params.get("templateId"))
       : null;
+    if (selectedId !== runtimeState.selectedId) closeEditor();
+    runtimeState.selectedId = selectedId;
     if (runtimeState.batchReview?.templateId !== runtimeState.selectedId) {
       runtimeState.batchReview = null;
       runtimeState.batchMessage = "";

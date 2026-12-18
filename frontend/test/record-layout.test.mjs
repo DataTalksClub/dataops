@@ -1007,3 +1007,93 @@ test("a content queue post's forms take the step's place: Reject confirms with t
   // While editing, the closed rows step aside too: the form is the screen.
   assert.equal(contentPostDetail(contentPost(), { ui: { editing: "post-1" } }).body.querySelector(".dk-disclosures"), null);
 });
+
+test("the Template record in the detail pane: one filled button, the cards to update as the step, steps before closed rows", async () => {
+  globalThis.document = new FakeDocument(new FakeElement("main"));
+  const { createTemplateRecord, templateStatus } = await import("../src/surfaces/tasks/template-record.js");
+  const template = {
+    id: "tpl-1", name: "Podcast episode", type: "podcast-episode", triggerType: "manual", origin: "git", pinned: true,
+    version: 3, updatedAt: "2026-12-12T09:00:00Z", ownerRole: "community-manager", tags: ["podcast"],
+    sourcePath: "workflow-templates/podcast-episode.yaml", sourceRevision: "0123456789abcdef0123",
+    cardLinkDefinitions: [{ name: "Recording" }], references: [{ name: "Guest playbook", url: "https://example.test/playbook" }],
+    taskDefinitions: [{ refId: "record", description: "Record the conversation", offsetDays: 0 }],
+  };
+  const cards = [
+    { id: "card-1", title: "Agents for ad-hoc analysis", openTaskCount: 2 },
+    { id: "card-2", title: "Data contracts two years in", openTaskCount: 4 },
+  ];
+  const calls = [];
+  let view = {};
+  const { renderRecord } = createTemplateRecord({
+    actions: new Proxy({}, { get: (_, name) => (...args) => calls.push([name, ...args]) }),
+    countLabel: (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`,
+    getView: () => view,
+    humanize: (value) => String(value || "").replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()),
+    relativeDayLabel: () => "yesterday",
+    renderHonestState: (title) => block("empty", title),
+    renderTemplateStep: (_, step) => block("step", step.description),
+    templateFacts: () => ({ steps: 1, cards, behind: 1, lastUsed: "2026-12-17", isBehind: (card) => card.id === "card-1" }),
+    triggerLabel: () => "Manual",
+  });
+
+  const record = renderRecord(template);
+  const head = record.querySelector(".dk-record__head");
+  // The pane head carries the name: the record starts at its context line.
+  assert.equal(head.querySelector(".dk-record__title"), null);
+  assert.equal(head.querySelector(".dk-record__context").textContent, "Manual template · Authored in Git");
+  assert.deepEqual(head.querySelectorAll(".dk-badge").map((badge) => badge.textContent), ["Edited in DataOps"]);
+  assert.deepEqual(head.querySelectorAll(".dk-record__fact").map((fact) => fact.textContent), ["1 step", "2 live cards", "Changed 12 Dec"]);
+  // One filled button; Edit is the one secondary; Reset is destructive, in More.
+  assert.deepEqual(record.querySelectorAll(".dk-button--primary").map((control) => control.textContent), ["Start card"]);
+  assert.deepEqual(
+    head.querySelectorAll(".dk-record__actions .dk-button--secondary").map((control) => control.textContent || control.getAttribute("aria-label")),
+    ["Edit definition", "More actions"],
+  );
+  assert.deepEqual(head.querySelectorAll(".dk-menu__item--danger").map((item) => item.textContent), ["Reset to the Git version…"]);
+  assert.equal(record.querySelectorAll(".dk-button--danger").length, 0);
+  // The step is said once and its control is secondary.
+  const next = record.querySelector(".dk-next");
+  assert.equal(next.querySelector(".dk-next__text").textContent, "1 card is behind this template");
+  assert.deepEqual(next.querySelectorAll(".dk-button").map((control) => control.className), ["dk-button dk-button--secondary"]);
+  assert.equal(record.textContent.split("behind this template").length - 1, 1);
+  // Contents before reference material; the live cards are links by name.
+  assert.deepEqual(record.querySelectorAll(".dk-record__section-title").map((title) => title.textContent), ["Steps", "Live cards"]);
+  assert.deepEqual(record.querySelectorAll(".runtime-template-live-cards a").map((link) => [link.textContent, link.href]), [
+    ["Agents for ad-hoc analysis", "/cards?cardId=card-1"], ["Data contracts two years in", "/cards?cardId=card-2"],
+  ]);
+  // Closed rows say what is inside; nothing is an empty row; no id as text.
+  const rows = record.querySelectorAll(".dk-disclosure");
+  assert.ok(rows.every((row) => !row.open));
+  assert.deepEqual(
+    rows.map((row) => [row.querySelector(".dk-disclosure__title").textContent, row.querySelector(".dk-disclosure__meta").textContent]),
+    [["Process documents", "1 document"], ["Details", "Podcast episode · 1 card link"], ["Source", "Git, edited in DataOps"]],
+  );
+  assert.ok(record.querySelectorAll("dd").every((value) => value.textContent.trim()), "no blank fact");
+  assert.doesNotMatch(record.textContent, /tpl-1|card-1|https?:\/\/|community-manager/);
+  for (const once of ["Authored in Git", "2 live cards", "Changed 12 Dec", "Edited in DataOps"]) {
+    assert.equal(record.textContent.split(once).length - 1, 1, `${once} appears once`);
+  }
+
+  // Editing takes the step's place and holds the screen's one filled button.
+  view = { editing: true };
+  const editing = renderRecord(template);
+  assert.equal(editing.querySelector(".dk-next"), null);
+  assert.deepEqual(editing.querySelectorAll(".dk-button--primary").map((control) => control.textContent), ["Save definition"]);
+  assert.equal(editing.querySelector(".dk-record__actions"), null);
+  assert.doesNotMatch(editing.querySelector("textarea").value, /"version"|"pinned"|"sourcePath"/);
+
+  // A started review happens in the band; Apply stays secondary beside Start card.
+  view = { batchReview: { templateId: "tpl-1", selectedIds: ["card-1"], results: [
+    { cardId: "card-1", status: "ready", preview: { state: "update-available", targetTemplateVersion: 3, counts: { added: 1 } } },
+    { cardId: "card-2", status: "ready", preview: { state: "current" } },
+  ] } };
+  const reviewing = renderRecord(template);
+  assert.deepEqual(reviewing.querySelectorAll(".dk-button--primary").map((control) => control.textContent), ["Start card"]);
+  assert.deepEqual(reviewing.querySelector(".dk-next").querySelectorAll(".dk-button").map((control) => control.textContent), ["Apply 1 selected card", "Cancel batch review"]);
+  assert.deepEqual(reviewing.querySelectorAll("input").map((input) => [input.checked, input.disabled]), [[true, false], [false, true]]);
+
+  // A template nobody edited and nobody uses: no badge, nothing to reset, an idle band.
+  view = {};
+  assert.equal(templateStatus({ status: "active" }), null);
+  assert.deepEqual(templateStatus({ status: "review-due" }), { label: "Review due", tone: "warning" });
+});

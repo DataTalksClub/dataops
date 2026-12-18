@@ -520,50 +520,6 @@
   padding-left: 20px;
   color: var(--dk-text-primary);
   font-size: 12px;
-}.runtime-template-card-updates {
-  display: grid;
-  gap: 10px;
-  border-top: 1px solid var(--dk-border-default);
-  padding-top: 14px;
-}.runtime-template-card-updates-heading,
-.runtime-template-card-update-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}.runtime-template-card-updates-heading h5:not([class*="dk-"]),
-.runtime-template-card-updates > p:not([class*="dk-"]),
-.runtime-template-batch-results {
-  margin: 0;
-}.runtime-template-card-updates-heading span,
-.runtime-template-card-updates > p:not([class*="dk-"]),
-.runtime-template-card-update-row small {
-  color: var(--dk-text-muted);
-  font-size: 12px;
-}.runtime-template-card-update-list {
-  display: grid;
-  gap: 6px;
-}.runtime-template-card-update-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 8px;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-surface);
-  padding: 8px;
-}.runtime-template-card-update-row > span {
-  display: grid;
-  gap: 2px;
-}.runtime-template-batch-results {
-  display: grid;
-  gap: 4px;
-  padding-left: 20px;
-  font-size: 12px;
-}.runtime-template-batch-results .is-failed,
-.runtime-template-batch-message {
-  color: var(--dk-warning-text);
 }.workflow-checklist-section .task-history-list {
   display: grid;
   gap: 6px;
@@ -613,54 +569,7 @@
 .newsletter-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-3); }
 
 /* Template list direct start and live card navigation */
-.runtime-template-start-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 24px;
-  padding: 2px 10px;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-sm);
-  background: var(--dk-bg-surface);
-  color: var(--dk-text-primary);
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-regular);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-.runtime-template-start-btn:hover {
-  border-color: var(--dk-border-strong);
-  background: var(--dk-bg-muted);
-  color: var(--dk-text-heading);
-}
-.runtime-template-start-btn:focus-visible {
-  outline: 2px solid var(--dk-focus-ring);
-  outline-offset: 1px;
-}
-.runtime-template-live-cards li button {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  padding: 8px 11px;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background 120ms ease;
-}
-.runtime-template-live-cards li button:hover {
-  background: var(--dk-bg-hover);
-}
-.runtime-template-live-cards li button:focus-visible {
-  outline: 2px solid var(--dk-focus-ring);
-  outline-offset: -2px;
-}
+
 
 /* Keep optional Card inputs out of the checklist until requested. */
 .card-add-details > summary {

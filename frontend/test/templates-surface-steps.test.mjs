@@ -94,6 +94,9 @@ describe("template step bindings", () => {
   });
 });
 
+const sourceRow = (section) => byClass(section, "dk-disclosure")
+  .find((row) => row.getAttribute("data-template-section") === "source");
+
 describe("templates surface Steps", () => {
   test("Steps heading, browser icon beside the name, due offset kept, row opens its bindings in place", async () => {
     const surface = renderSurface();
@@ -102,7 +105,7 @@ describe("templates surface Steps", () => {
     const section = surface.renderTemplatesSurface();
     root.replaceChildren(section);
 
-    const headings = walk(section).filter((el) => el.tagName?.toLowerCase() === "h5");
+    const headings = byClass(section, "dk-record__section-title");
     assert.ok(headings.some((el) => el.textContent === "Steps"));
     assert.ok(!walk(section).some((el) => el._textContent === "What a new card runs"));
 
@@ -125,6 +128,8 @@ describe("templates surface Steps", () => {
     assert.match(detail.textContent, /Create events in Meetup\.com · step 12/);
     assert.doesNotMatch(detail.textContent, /Unrelated/);
     assert.match(detail.textContent, /Meetup URL attached/);
+    assert.ok(detail.classList.contains("dk-dl"), "a step's settings are the shared label and value list");
+    assert.doesNotMatch(detail.textContent, /None bound/, "a setting with no value is left out");
 
     byClass(remind, "runtime-template-step-toggle")[0].click();
     const remindLinks = walk(byClass(remind, "runtime-template-step-detail")[0])
@@ -132,7 +137,7 @@ describe("templates surface Steps", () => {
     assert.deepEqual(remindLinks.map((a) => a.href), ["/03-programs/templates/remind-guest.md"]);
   });
 
-  test("Definition details stays open through a late work snapshot, and an explicit close stays closed", async () => {
+  test("Source stays open through a late work snapshot, and an explicit close stays closed", async () => {
     const state = { workSnapshot: { cards: [] } };
     const surface = renderSurface({ state });
     await surface.refreshRuntimeTemplates();
@@ -140,7 +145,7 @@ describe("templates surface Steps", () => {
     const renderDetails = () => {
       const section = surface.renderTemplatesSurface();
       root.replaceChildren(section);
-      return byClass(section, "runtime-template-provenance")[0];
+      return sourceRow(section);
     };
     const initial = renderDetails();
     assert.equal(Boolean(initial.open), false);
@@ -156,14 +161,14 @@ describe("templates surface Steps", () => {
     assert.equal(renderDetails().open, false);
   });
 
-  test("Definition details remembers each template independently across route changes", async () => {
+  test("Source remembers each template independently across route changes", async () => {
     const surface = renderSurface({ templates: [TEMPLATE, { ...TEMPLATE, id: "tpl-2", name: "Another workshop" }] });
     await surface.refreshRuntimeTemplates();
     const select = (id) => {
       surface.setRuntimeTemplateRoute({ tasksSection: "templates", params: new URLSearchParams(`templateId=${id}`) }, { templateId: id });
       const section = surface.renderTemplatesSurface();
       root.replaceChildren(section);
-      return byClass(section, "runtime-template-provenance")[0];
+      return sourceRow(section);
     };
     select("tpl-1").open = true;
     assert.equal(select("tpl-2").open, false);

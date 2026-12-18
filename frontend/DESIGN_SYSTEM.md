@@ -424,6 +424,24 @@ Request changes form take the band's place. The message with its envelope is
 the content; `Details` and `History` are closed rows. The message frame is as
 tall as its text, so the pane stays the only scroller.
 
+A Template (`/templates?templateId=<id>`) is a pane record too: people move
+through several in a row and each has parts of its own, its steps. The pane
+head holds the way back ("Templates", phones) and the name; the record starts
+at what starts it and where it is authored ("Manual template · Authored in
+Git"), a badge only when the reader must know a state (`Edited in DataOps`,
+`Draft`, `Review due`, `Retired`), then the step count, live cards and the last
+change. `Start card` is the one filled button and `Edit definition` the one
+secondary; `Reset to the Git version…` is in the More menu, only when there is
+an edit to discard, and confirms with a `--danger` button. The Next band says
+how many live cards are behind and carries `Review N cards for updates`; the
+review (checkboxes, `Apply`, `Cancel`) happens inside the band, and the JSON
+editor takes the band's place with `Save definition` as the one filled button
+while it is open. Steps come first, each row opening its own settings as a
+label and value list with other steps named, then Live cards as links;
+Process documents, Details and Source are closed rows. The workflow file path
+appears only in Source, as a machine value with `Copy path`. Loading, not
+found and failed states take the record's place and the list stays.
+
 The newsletter issue (`/newsletter/<id>`) is a page record that holds an
 editor. The head names the planner as the way back, the kind as context, one
 state badge and the send day, time and distance; `Edit issue` is its one

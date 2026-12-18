@@ -159,7 +159,8 @@ test.describe('reviewed Card Template updates', () => {
 
     await page.goto(`/templates?templateId=${encodeURIComponent(template.id)}`);
     const inspector = page.locator('.runtime-template-projection');
-    await expect(inspector).toContainText('2 active cards');
+    await expect(inspector).toContainText('2 live cards');
+    await expect(inspector.getByRole('group', { name: 'Next' })).toContainText('2 cards are behind this template');
     await inspector.getByRole('button', { name: 'Review 2 cards for updates' }).click();
     await expect(inspector).toContainText('Nothing is selected automatically');
     await expect(inspector.getByRole('button', { name: 'Apply 0 selected cards' })).toBeDisabled();

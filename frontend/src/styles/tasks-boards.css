@@ -933,8 +933,7 @@ body[data-workspace-view="tasks"] .runtime-template-row {
   gap: var(--dk-space-2) var(--dk-space-3);
 }
 body[data-workspace-view="tasks"] .runtime-template-row .dk-split__name { grid-area: name; }
-body[data-workspace-view="tasks"] .runtime-template-row .dk-split__name > svg,
-body[data-workspace-view="tasks"] .runtime-template-title > svg {
+body[data-workspace-view="tasks"] .runtime-template-row .dk-split__name > svg{
   flex: none;
   color: var(--dk-text-faint);
 }
@@ -960,14 +959,6 @@ body[data-workspace-view="tasks"] .runtime-template-chip {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-body[data-workspace-view="tasks"] .runtime-template-row-open {
-  grid-area: open;
-  display: none;
-  color: var(--dk-text-link);
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-regular);
-  white-space: nowrap;
-}
 body[data-workspace-view="tasks"] .runtime-template-chip + .runtime-template-chip::before {
   content: "\00b7";
   margin: 0 var(--dk-space-2);
@@ -986,68 +977,15 @@ body[data-workspace-view="tasks"] .runtime-template-row small {
   line-height: 1.4;
   text-overflow: ellipsis;
 }
-body[data-workspace-view="tasks"] .runtime-template-start-btn {
-  grid-area: start;
-}
-body[data-workspace-view="tasks"] .runtime-template-row-open {
-  grid-area: open;
-  display: none;
-  color: var(--dk-text-link);
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-regular);
-  white-space: nowrap;
-}
-body[data-workspace-view="tasks"] .runtime-template-row:hover .runtime-template-row-open,
-body[data-workspace-view="tasks"] .runtime-template-row:focus-visible .runtime-template-row-open {
-  display: block;
-}
 
 /* The detail scroller (.dk-split__scroll) stacks the preview blocks. */
-body[data-workspace-view="tasks"] .runtime-template-preview {
-  display: grid;
-  align-content: start;
-  gap: var(--dk-space-5);
-}
-body[data-workspace-view="tasks"] .runtime-template-preview p {
-  min-width: 0;
-  margin: 0;
-}
-body[data-workspace-view="tasks"] .runtime-template-title {
-  display: flex;
-  align-items: center;
-  gap: var(--dk-space-2);
-}
-body[data-workspace-view="tasks"] .runtime-template-guidance {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
+
+
 
 /* Block headings tie the pane together; they sit above the facts they label. */
-body[data-workspace-view="tasks"] .runtime-template-block {
-  display: grid;
-  gap: var(--dk-space-3);
-  min-width: 0;
-}
-body[data-workspace-view="tasks"] .runtime-template-block > h5:not([class*="dk-"]) {
-  margin: 0;
-  color: var(--dk-text-heading);
-  padding: var(--dk-space-2) var(--dk-space-3);
-  font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-bold);
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
+
 /* A fact with nothing to report must not wear the weight of a real number. */
-body[data-workspace-view="tasks"] .runtime-template-facts dd.is-quiet {
-  color: var(--dk-text-faint);
-  font-size: var(--dk-text-body);
-  font-weight: var(--dk-weight-bold);
-}
-body[data-workspace-view="tasks"] .runtime-template-block > p {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  line-height: 1.5;
-}
+
 
 /* Steps read as an ordered run, so the sequence and the day offset are both
    legible without counting rows. */
@@ -1109,7 +1047,7 @@ body[data-workspace-view="tasks"] .runtime-template-step-toggle {
   display: flex;
   flex: 1 1 0;
   min-width: 0;
-  align-items: baseline;
+  align-items: center;
   gap: var(--dk-space-3);
   margin: 0;
   padding: 0;
@@ -1131,109 +1069,121 @@ body[data-workspace-view="tasks"] .runtime-template-step-browser {
   vertical-align: -2px;
   color: var(--dk-text-muted);
 }
-body[data-workspace-view="tasks"] .runtime-template-step-detail {
+
+/* The Template record in the detail pane (dakit record detail). The record
+   supplies the head, the next band, sections and closed rows; these rules
+   only lay out what is the Template's own: the step settings, the live cards
+   and the review and edit forms that take the band's place. */
+.runtime-template-step-detail {
   flex: 1 0 100%;
-  margin: var(--dk-space-2) 0 0;
+  margin: var(--dk-space-2) 0 var(--dk-space-1);
+  padding-inline-start: var(--dk-space-7);
+}
+.runtime-template-live-cards,
+.template-links,
+.template-review--results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.runtime-template-live-cards {
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-md);
+}
+.runtime-template-live-cards li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--dk-space-3);
+  min-width: 0;
+  padding: var(--dk-space-2) var(--dk-space-3);
+  border-top: 1px solid var(--dk-border-default);
+}
+.runtime-template-live-cards li:first-child {
+  border-top: 0;
+}
+.runtime-template-live-cards a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.runtime-template-live-cards span,
+.runtime-template-live-cards-more,
+.template-review__meta,
+.template-record__status {
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+.runtime-template-live-cards span {
+  flex: none;
+  white-space: nowrap;
+}
+.runtime-template-live-cards span.is-attention,
+.template-review .is-failed {
+  color: var(--dk-warning-text);
+}
+.template-record__status {
+  margin: 0;
+}
+.template-review {
+  display: grid;
+  gap: var(--dk-space-2);
+  margin-top: var(--dk-space-3);
+}
+.dk-check.template-review__row {
+  justify-content: flex-start;
+  align-items: flex-start;
+  min-width: 0;
+}
+/* A started review stacks: the cards, then Apply and Cancel under them. */
+.dk-next.template-next--review {
+  flex-direction: column;
+  align-items: stretch;
+}
+.template-review--results .template-review__row {
+  display: block;
+  font-size: var(--dk-text-sm);
+}
+.template-review__text {
+  display: grid;
+  gap: var(--dk-space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.template-editor,
+.template-source {
+  display: grid;
+  gap: var(--dk-space-3);
+  min-width: 0;
+}
+.template-editor__json {
+  font-size: var(--dk-text-sm);
+  white-space: pre;
+}
+.template-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dk-gap-control);
+}
+.template-links {
+  display: grid;
+  gap: var(--dk-space-2);
+}
+.template-source__file {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Live Cards: the pane names what is already running so the expensive review
    step is only worth taking when something is actually behind. */
-body[data-workspace-view="tasks"] .runtime-template-live-cards {
-  display: grid;
-  gap: 0;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  list-style: none;
-}
-body[data-workspace-view="tasks"] .runtime-template-live-cards li {
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  border-top: 1px solid var(--dk-border-default);
-  padding: 0;
-}
-body[data-workspace-view="tasks"] .runtime-template-live-cards li:first-child {
-  border-top: 0;
-}
-body[data-workspace-view="tasks"] .runtime-template-live-cards li > button {
-  min-width: 0;
-  width: 100%;
-}
-body[data-workspace-view="tasks"] .runtime-template-live-cards li > button > strong {
-  flex: 1 1 auto;
-}
-body[data-workspace-view="tasks"] .runtime-template-live-cards strong {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--dk-text-primary);
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-regular);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-body[data-workspace-view="tasks"] .runtime-template-live-cards span {
-  flex: 0 0 auto;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  white-space: nowrap;
-}
-body[data-workspace-view="tasks"] .runtime-template-live-cards span.is-attention {
-  color: var(--attention-due);
-  font-weight: var(--dk-weight-regular);
-}
-body[data-workspace-view="tasks"] .runtime-template-live-cards-more {
-  padding: var(--dk-space-2) var(--dk-space-3);
-  background: var(--dk-bg-muted);
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
+
 
 /* Provenance is maintainer detail: last, quietest, and monospaced where it is
    literal. */
-body[data-workspace-view="tasks"] .runtime-template-provenance {
-  gap: 8px;
-  border-top: 1px solid var(--dk-border-default);
-  padding-top: var(--dk-space-4);
-}
-body[data-workspace-view="tasks"] .runtime-template-provenance > p {
-  color: var(--dk-text-faint);
-  font-size: var(--dk-text-sm);
-}
-body[data-workspace-view="tasks"] .runtime-template-definition {
-  display: grid;
-  grid-template-columns: minmax(76px, 0.32fr) minmax(0, 1fr);
-  gap: 0;
-  margin: 0;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  overflow: hidden;
-}
-body[data-workspace-view="tasks"] .runtime-template-definition dt,
-body[data-workspace-view="tasks"] .runtime-template-definition dd {
-  min-width: 0;
-  margin: 0;
-  border-bottom: 1px solid var(--dk-border-default);
-  padding: var(--dk-space-2) var(--dk-space-3);
-  overflow-wrap: anywhere;
-  font-size: var(--dk-text-sm);
-}
-body[data-workspace-view="tasks"] .runtime-template-definition dt {
-  background: var(--dk-bg-muted);
-  color: var(--dk-text-faint);
-  font-weight: var(--dk-weight-regular);
-}
-body[data-workspace-view="tasks"] .runtime-template-definition dd {
-  color: var(--dk-text-muted);
-}
-body[data-workspace-view="tasks"] .runtime-template-definition dt:nth-last-of-type(1),
-body[data-workspace-view="tasks"] .runtime-template-definition dd:nth-last-of-type(1) {
-  border-bottom: 0;
-}
+
 
 body[data-workspace-view="tasks"] .ops-card-chips {
   display: flex;
@@ -1345,30 +1295,7 @@ body[data-workspace-view="tasks"] .ops-queue-row[data-completed="true"] .ops-que
 }
 
 /* Web editor for pinning a template definition over the Git seed. */
-body[data-workspace-view="tasks"] .runtime-template-editor {
-  display: grid;
-  gap: var(--dk-space-3);
-  min-width: 0;
-}
-body[data-workspace-view="tasks"] .runtime-template-editor-help,
-body[data-workspace-view="tasks"] .runtime-template-editor-message {
-  margin: 0;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  line-height: 1.5;
-}
-body[data-workspace-view="tasks"] .runtime-template-editor-json {
-  width: 100%;
-  min-height: 16rem;
-  font-family: var(--dk-font-mono, ui-monospace, monospace);
-  font-size: var(--dk-text-sm);
-  white-space: pre;
-}
-body[data-workspace-view="tasks"] .runtime-template-editor-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--dk-space-2);
-}
+
 body[data-workspace-view="tasks"] .ops-queue-blocked {
   display: grid;
   gap: var(--dk-space-2);
