@@ -9,6 +9,7 @@ import { createDocumentLink, putBookkeepingItem } from '../src/db/bookkeeping';
 import { createCrmRecord } from '../src/db/sponsorCrm';
 import { putViesCheck } from '../src/vies/store';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { reviewMonth } from './helpers/review';
 
 const invoke = (method: string, path: string, body?: unknown) =>
   handler({ httpMethod: method, path, headers: {}, body: body === undefined ? null : JSON.stringify(body), queryStringParameters: null }, {});
@@ -40,7 +41,7 @@ describe('VAT preflight on the monthly tax pack', () => {
     }
     const paymentResponse = await invoke('POST', '/api/bookkeeping/transactions', {
       transactionDate: '2026-10-05', counterparty: 'Synthetic ApS', description: 'Sponsorship',
-      amount: '500', currency: 'EUR', sourceType: 'manual',
+      amount: '500', currency: 'EUR', sourceType: 'manual', entryType: 'income',
     });
     const payment = JSON.parse(paymentResponse.body);
     const evidence = (await putBookkeepingItem(client, 'document', { documentType: 'receipt', status: 'active', originalFilename: 'synthetic-vies-payment.pdf' })).item;
@@ -57,9 +58,10 @@ describe('VAT preflight on the monthly tax pack', () => {
     });
     await recordedCheck('DK12345678', 'valid');
     await recordedCheck('DK99999999', 'not-found');
+    await reviewMonth(client, '2026-10');
 
     const snapshot = await invoke('POST', '/api/bookkeeping/reports/snapshot', { month: '2026-10' });
-    assert.equal(snapshot.statusCode, 201);
+    assert.equal(snapshot.statusCode, 201, snapshot.body);
     const preflight = JSON.parse(snapshot.body).vatPreflight;
     assert.equal(preflight.scanned, 3, 'domestic customers are out of scope');
     assert.equal(preflight.issueCount, 2);

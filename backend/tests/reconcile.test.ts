@@ -17,6 +17,7 @@ import { assertMonthOpen, mutateMonth } from '../src/reconcile/monthService';
 import { setStatementPdfTextForTests, statementPeriodForMonth } from '../src/reconcile/statementIntake';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { reviewMonth } from './helpers/review';
 
 const invoke = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}, query?: Record<string, string>) =>
   handler({ httpMethod: method, path, headers, body: body === undefined ? null : JSON.stringify(body), queryStringParameters: query || null }, {});
@@ -611,6 +612,7 @@ describe('reconcile API', () => {
     const closed = await operator('POST', '/api/reconcile/months/2026-12/close', {});
     assert.equal(closed.statusCode, 200, closed.body);
 
+    await reviewMonth(client, '2026-12');
     const packageResponse = await invoke('GET', '/api/reconcile/months/2026-12/package', undefined, AUTH);
     assert.equal(packageResponse.statusCode, 200, packageResponse.body);
     const pack = JSON.parse(packageResponse.body);

@@ -70,6 +70,7 @@ import {
 } from "../finance/accountantReport";
 
 import { accountantPaymentBlockers, paymentRowDigest, validUnpaidDisposition, type InvoiceDisposition } from "../finance/accountantReadiness";
+import { assertMonthReady, monthReviewState, type MonthReviewState } from "../finance/monthReview";
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const LOG_LIMIT = 2000;
@@ -404,6 +405,8 @@ export type Snapshot = {
   months: Map<string, MonthRecord>;
   config: ReconcileConfig;
   pendingEmailInvoices: PendingEmailInvoice[];
+  transactions: Awaited<ReturnType<typeof listTransactions>>;
+  invoices: Invoice[];
 };
 
 const DATE_PREFIX = /^\d{4}-\d{2}-\d{2}$/;
@@ -645,6 +648,8 @@ export async function snapshot(
     months: new Map(months.map((month) => [month.period, { ...month, decisions: withDefaults(month.decisions) }])),
     config,
     pendingEmailInvoices,
+    transactions,
+    invoices,
   };
 }
 
@@ -717,6 +722,31 @@ export async function buildMonth(client: DynamoDBDocumentClient, period: string)
 function accountantExcluded(row: MonthRow) {
   return row.tax || Boolean(row.exception?.satisfied && ["internal_transfer", "owner_withdrawal"].includes(row.exception.kind))
     || Boolean(row.ledger && !isAccountantReportRowIncluded({ ...row.ledger, entryType: Number(row.amount) < 0 ? "expense" : "income" }));
+}
+
+function reviewStateFor(view: MonthView, data: Snapshot, alsoTransactionIds?: ReadonlySet<string>): MonthReviewState {
+  return monthReviewState({
+    period: view.period,
+    transactions: data.transactions,
+    invoices: data.invoices,
+    monthRows: view.rows,
+    dispositions: view.invoiceDispositions,
+    excludedLedgerIds: new Set(view.rows.flatMap((row) => accountantExcluded(row) && row.ledger ? [row.ledger.id] : [])),
+    feeLedgerIds: new Set(view.rows.flatMap((row) => row.exception?.kind === "bank_fee" && row.exception.satisfied && row.ledger ? [row.ledger.id] : [])),
+    alsoTransactionIds,
+  });
+}
+
+/** Which rows of each month are pending review, reviewed or exempt, and which lack a category. */
+export async function loadMonthReviews(client: DynamoDBDocumentClient, periods: string[]): Promise<MonthReviewState[]> {
+  for (const period of periods) if (!MONTH.test(period)) throw badRequest("period must be YYYY-MM");
+  const data = await snapshot(client);
+  const decisions = mergedDecisions(data.months);
+  const pairing = pairAll(data.bank, data.ledger, decisions, data.config.tolerances, undefined, {
+    issuedInvoices: data.issuedInvoices,
+    receivedInvoiceDocuments: data.receivedInvoiceDocuments,
+  });
+  return periods.map((period) => reviewStateFor(viewFor(period, data, pairing, decisions), data));
 }
 
 async function unavailableReportEvidence(client: DynamoDBDocumentClient, row: MonthRow, bookedIds: Set<string>) {
@@ -803,6 +833,10 @@ export async function prepareAccountantReport(
       counterparty: String(parent.counterparty || ""), amount: String(parent.amount || ""), currency: String(parent.currency || "EUR"),
       status: "needs-attribution", reason: "Selected cash report parent has no reconciliation row; resolve its source/payment attribution before export" });
   }
+  // Review and classification come first: a month whose rows nobody has
+  // marked reviewed, or that still has rows without a category, yields no
+  // accountant output whatever its payment evidence says.
+  assertMonthReady(reviewStateFor(view, data, new Set(included.map((row) => String(row.id)))));
   if (blockers.length) throw new MonthGateError(`Accountant export blocked: ${blockers.length} unresolved payment/evidence item(s)`, blockers, period);
   const parents = projected.filter((entry) => accountantCashDate(entry).startsWith(period));
   return { view, rows, included, rowByLedger, parents, isIncluded, selectedRows, omitted };

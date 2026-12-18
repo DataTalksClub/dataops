@@ -30,6 +30,7 @@ import {
   uploadStream,
 } from "./bookkeepingShared";
 import { bookkeepingDocumentsBucket } from "../runtimePaths";
+import { monthNotReadyResponse } from "./bookkeepingReview";
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -74,6 +75,8 @@ export async function handleBookkeepingReportRoutes(
     let prepared: Awaited<ReturnType<typeof prepareAccountantReport>>;
     try { prepared = await prepareAccountantReport(client, month, ledger); }
     catch (error) {
+      const notReady = monthNotReadyResponse(error);
+      if (notReady) return notReady;
       if (error instanceof MonthGateError) return json(409, { reportPeriod: month, error: error.message, blockers: error.blockers });
       throw error;
     }
@@ -248,6 +251,8 @@ export async function handleBookkeepingReportRoutes(
     let prepared: Awaited<ReturnType<typeof assertAccountantArchiveReady>>;
     try { prepared = await assertAccountantArchiveReady(client, month); }
     catch (error) {
+      const notReady = monthNotReadyResponse(error);
+      if (notReady) return notReady;
       if (error instanceof MonthGateError) return json(409, { reportPeriod: month, error: error.message, blockers: error.blockers });
       throw error;
     }

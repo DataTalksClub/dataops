@@ -14,6 +14,7 @@ import { Readable } from 'stream';
 import { handleBookkeepingTransactionRoutes } from '../src/routes/bookkeepingTransactions';
 import { attachProof } from '../src/reconcile/monthService';
 import { TABLE_BOOKKEEPING } from '../src/db/tableNames';
+import { reviewMonth } from './helpers/review';
 
 const invoke=(method:string,path:string,body?:unknown,headers?:Record<string,string>,query?:Record<string,string>)=>handler({httpMethod:method,path,headers:headers||{},body:body===undefined?null:JSON.stringify(body),queryStringParameters:query||null},{});
 const valid={transactionDate:'2026-07-01',counterparty:'Synthetic Vendor',description:'Synthetic service',amount:'10.25',currency:'EUR',sourceType:'manual'};
@@ -163,6 +164,7 @@ describe('bookkeeping API',()=>{
     const link=await invoke('POST','/api/bookkeeping/links',{documentId:receipt.id,transactionId:transaction.id,coverageType:'evidence'});assert.equal(link.statusCode,201);
     const duplicate=await invoke('POST','/api/bookkeeping/links',{documentId:receipt.id,transactionId:transaction.id,coverageType:'evidence'});assert.equal(duplicate.statusCode,200);assert.equal(JSON.parse(duplicate.body).id,JSON.parse(link.body).id);
     await attachProof(client, '2026-08', 'synthetic-operator', transaction.id, receipt.id);
+    await reviewMonth(client, '2026-08');
     const snapshot=await invoke('POST','/api/bookkeeping/reports/snapshot',{month:'2026-08'});assert.equal(snapshot.statusCode,201);const report=JSON.parse(snapshot.body).report;assert.deepEqual(report.transactionIds,[transaction.id]);assert.equal(report.documentIds.length,3);
     const retry=await invoke('POST','/api/bookkeeping/reports/snapshot',{month:'2026-08'});assert.equal(retry.statusCode,200);assert.equal(JSON.parse(retry.body).report.id,report.id);
   });
@@ -186,7 +188,7 @@ describe('bookkeeping API',()=>{
   it('records VAT amounts and keeps tax and health-insurance entries out of monthly snapshots',async()=>{
     const bad=await invoke('POST','/api/bookkeeping/transactions',{...valid,description:'bad vat',vatAmount:'-1',vatCurrency:'eur'});assert.equal(bad.statusCode,400);assert.deepEqual(JSON.parse(bad.body).fields.sort(),['vatAmount','vatCurrency']);
     const income=JSON.parse((await invoke('POST','/api/bookkeeping/transactions',{...valid,transactionDate:'2026-09-05',description:'VAT income',entryType:'income',vatAmount:'19.00',vatCurrency:'EUR'})).body);
-    await invoke('POST','/api/bookkeeping/transactions',{...valid,transactionDate:'2026-09-06',description:'VAT expense',entryType:'expense',vatAmount:'7.00',vatCurrency:'EUR'});
+    await invoke('POST','/api/bookkeeping/transactions',{...valid,transactionDate:'2026-09-06',description:'VAT expense',entryType:'expense',category:'Consulting',vatAmount:'7.00',vatCurrency:'EUR'});
     await invoke('POST','/api/bookkeeping/transactions',{...valid,transactionDate:'2026-09-07',description:'Income tax payment',category:'Taxes',entryType:'expense',amount:'100.00'});
     await invoke('POST','/api/bookkeeping/transactions',{...valid,transactionDate:'2026-09-08',description:'Health insurance premium',category:'Health Insurance',entryType:'expense'});
     await invoke('POST','/api/bookkeeping/transactions',{...valid,transactionDate:'2026-09-09',counterparty:'Finanzamt',description:'UMS.ST 2026',entryType:'expense',amount:'500.00'});
@@ -204,6 +206,7 @@ describe('bookkeeping API',()=>{
       await invoke('POST', '/api/bookkeeping/links', { documentId: evidence.id, transactionId: transaction.id, coverageType: 'evidence' });
       await attachProof(client, '2026-09', 'synthetic-operator', String(transaction.id), evidence.id);
     }
+    await reviewMonth(client, '2026-09');
     const snapshot=await invoke('POST','/api/bookkeeping/reports/snapshot',{month:'2026-09',privateDocumentIds:[ownerEvidence.id]});assert.equal(snapshot.statusCode,201,snapshot.body);
     const report=JSON.parse(snapshot.body).report;
     assert.equal(report.reconciliation.excludedTransactionCount,5);

@@ -8,6 +8,7 @@ import {
 } from "../finance/accountantReport";
 import { prepareAccountantReport, MonthGateError } from "../reconcile/monthService";
 import type { LambdaEvent, LambdaResponse } from "../types";
+import { monthNotReadyResponse } from "./bookkeepingReview";
 import { json } from "./bookkeepingShared";
 
 export { accountantReportRows, formatAccountantCsv, formatAccountantTsv, formatAccountantHtml };
@@ -33,6 +34,8 @@ export async function handleBookkeepingAccountantReportRoutes(
   let prepared: Awaited<ReturnType<typeof prepareAccountantReport>>;
   try { prepared = await prepareAccountantReport(client, period); }
   catch (error) {
+    const notReady = monthNotReadyResponse(error);
+    if (notReady) return notReady;
     if (error instanceof MonthGateError) return json(409, { reportPeriod: period, error: error.message, blockers: error.blockers });
     throw error;
   }

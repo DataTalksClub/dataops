@@ -4,6 +4,7 @@ import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { handleBookkeepingRoutes } from "../src/routes/bookkeeping";
 import { formatAccountantCsv, formatAccountantHtml, selectAccountantReportRows } from "../src/finance/accountantReport";
 import { monthPackage } from "../src/reconcile/monthService";
+import { REVIEWED } from "./helpers/review";
 
 const entries = [
   {
@@ -20,6 +21,7 @@ const entries = [
     currency: "EUR",
     entryType: "expense",
     category: "Consulting",
+    ...REVIEWED,
   },
   {
     PK: "BOOKKEEPING#synthetic-owner",
@@ -63,6 +65,7 @@ const entries = [
     currency: "EUR",
     entryType: "expense",
     category: "Consulting",
+    ...REVIEWED,
   },
   {
     PK: "BOOKKEEPING#synthetic-invoice-paid-current",
@@ -78,6 +81,7 @@ const entries = [
     currency: "EUR",
     entryType: "expense",
     category: "Consulting",
+    ...REVIEWED,
   },
 ];
 
@@ -106,7 +110,7 @@ describe("native accountant report API", () => {
     const period = "2033-10";
     const payment = (id: string, paidDate: string, counterparty: string) => ({
       id, transactionDate: "2033-09-30", paidDate, counterparty, description: "Invented service",
-      amount: "23.00", currency: "EUR", entryType: "expense", category: "Consulting",
+      amount: "23.00", currency: "EUR", entryType: "expense", category: "Consulting", ...REVIEWED,
     });
     const rows = [
       payment("invented-late", "2033-10-31", "Invented Late"),
@@ -150,7 +154,7 @@ describe("native accountant report API", () => {
     const period = "2033-11";
     const income = (id: string, paidDate: string, dealId: string, description: string) => ({
       id, paidDate, transactionDate: paidDate, sponsorDealId: dealId, counterparty: `Invented Sponsor ${id.slice(-1)}`,
-      description, amount: "1200.00", currency: "EUR", entryType: "income",
+      description, amount: "1200.00", currency: "EUR", entryType: "income", ...REVIEWED,
     });
     const rows = [
       income("invented-sp-a", "2033-11-03", "invented-deal-a", "Sponsor payment for deal invented-deal-a"),
@@ -202,7 +206,7 @@ describe("native accountant report API", () => {
 
   it("serves a semantic HTML table with the same cells and cash order as TSV", async () => {
     const rows = [...entries, { id: "html-special", paidDate: "2026-10-31", amount: "1.25", currency: "EUR", entryType: "expense",
-      counterparty: `Invented & <Vendor> "Quote" 'A'`, description: "<script>alert(1)</script>\nSecond line" }];
+      counterparty: `Invented & <Vendor> "Quote" 'A'`, description: "<script>alert(1)</script>\nSecond line", category: "Consulting", ...REVIEWED }];
     const source = verifiedClient(rows);
     const response = await handleBookkeepingRoutes("/api/bookkeeping/reports/accountant", "GET", {
       httpMethod: "GET", path: "/api/bookkeeping/reports/accountant", headers: {},
@@ -234,7 +238,7 @@ describe("native accountant report API", () => {
   });
 
   it("applies the same payment readiness and currency gates to HTML", async () => {
-    const row = { id: "invented-pending", transactionDate: "2033-10-01", amount: "5.00", currency: "EUR", entryType: "expense" };
+    const row = { id: "invented-pending", transactionDate: "2033-10-01", amount: "5.00", currency: "EUR", entryType: "expense", category: "Consulting", ...REVIEWED };
     const unverified = { send: async (command: any) => ({ Items: command.input.ExpressionAttributeValues?.[":transaction"] ? [row] : [] }) } as unknown as DynamoDBDocumentClient;
     for (const format of ["csv", "tsv", "html"]) {
       const response = await handleBookkeepingRoutes("/api/bookkeeping/reports/accountant", "GET", {
@@ -315,6 +319,8 @@ describe("native accountant report API", () => {
         description: "Missing currency service",
         amount: "10.00",
         entryType: "expense",
+        category: "Consulting",
+        ...REVIEWED,
       },
       {
         PK: "BOOKKEEPING#synthetic-lowercase-currency-eur",
@@ -327,6 +333,8 @@ describe("native accountant report API", () => {
         amountEur: "19.00",
         currency: "eur",
         entryType: "expense",
+        category: "Consulting",
+        ...REVIEWED,
       },
       {
         PK: "BOOKKEEPING#synthetic-padded-currency-eur",
@@ -339,6 +347,8 @@ describe("native accountant report API", () => {
         amountEur: "29.00",
         currency: " EUR ",
         entryType: "expense",
+        category: "Consulting",
+        ...REVIEWED,
       },
     ];
     const response = await handleBookkeepingRoutes(
@@ -392,6 +402,8 @@ describe("native accountant report API", () => {
       amount: "12.00",
       currency: "USD",
       entryType: "expense",
+      category: "Consulting",
+      ...REVIEWED,
     };
     const response = await handleBookkeepingRoutes(
       "/api/bookkeeping/reports/accountant",
@@ -423,6 +435,7 @@ describe("native accountant report API", () => {
       entryType: "expense",
       category: "Tools",
       statementRef: "Synthetic bank statement",
+      ...REVIEWED,
       allocations: [
         { id: "alloc-100", documentId: "synthetic-doc-100", transactionDate: "2026-09-30", paidDate: "2026-09-30", counterparty: "Synthetic Compute GmbH", description: "Dedicated cluster", amount: "100.00", currency: "EUR", amountEur: "100.00", category: "Infrastructure" },
         { id: "alloc-20", documentId: "synthetic-doc-20", transactionDate: "2026-09-30", paidDate: "2026-09-30", counterparty: "Synthetic Domain Ltd", description: "Domain renewal", amount: "20.00", currency: "EUR", amountEur: "20.00", category: "Domains" },

@@ -45,6 +45,7 @@ import {
   unpairRows,
   voidLedgerRow,
 } from "../reconcile/monthService";
+import { MonthNotReadyError } from "../finance/monthReview";
 import { tableCsv } from "../reconcile/month";
 import { importStatement, recognizeStatement, UnrecognizedStatementError } from "../reconcile/statementIntake";
 import { autoMatchMonths, matchesOf } from "../reconcile/autoMatch";
@@ -59,6 +60,7 @@ const header = (event: LambdaEvent, name: string) =>
   Object.entries(event.headers || {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1] || "";
 
 function fail(error: unknown): LambdaResponse {
+  if (error instanceof MonthNotReadyError) return json(409, error.body());
   recordRequestError(error);
   const statusCode = Number((error as { statusCode?: number }).statusCode || 0);
   if (statusCode === 401 || statusCode === 403) return json(statusCode, { error: statusCode === 401 ? "Unauthorized" : "Forbidden" });

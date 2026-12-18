@@ -18,6 +18,7 @@ import { deriveInventoryItems, dismissedInventorySeedId, inventoryItemId, invent
 import {
   BOOKKEEPING_AUDIT_PARTITION_PREFIX,
   BOOKKEEPING_AUDIT_STORAGE_VERSION,
+  MAX_BOOKKEEPING_AUDIT_ENTRIES,
   BookkeepingAuditIntegrityError,
   bookkeepingAuditEvents,
   bookkeepingAuditPartitionKey,
@@ -705,6 +706,52 @@ export async function transactionSponsorDeal(client: DynamoDBDocumentClient, id:
     new GetCommand({ TableName: TABLE_BOOKKEEPING, Key: { PK: claim, SK: claim } }),
   );
   return result.Item ? String(result.Item.dealId) : null;
+}
+
+/**
+ * Set fields that carry no payment data (the review mark, Type, Category) on
+ * a transaction a sponsor deal holds as its payment. The deal pins the row's
+ * id, amount, currency and updatedAt, and every other writer is refused, so
+ * this write changes the named fields and the audit trail only and leaves
+ * `updatedAt` as it is. A row whose audit lives in the audit partition keeps
+ * that trail untouched: the fields themselves say who set the mark and when.
+ */
+export async function annotateClaimedTransaction(
+  client: DynamoDBDocumentClient,
+  current: BookkeepingItem,
+  fields: Record<string, string | undefined>,
+  auditEvent: BookkeepingAuditEvent,
+) {
+  const names: Record<string, string> = {};
+  const values: Record<string, unknown> = {
+    ":updatedAt": current.updatedAt, ":amount": current.amount, ":currency": current.currency, ":voided": "voided",
+  };
+  const sets: string[] = [];
+  const removes: string[] = [];
+  Object.entries(fields).forEach(([name, value], index) => {
+    names[`#field${index}`] = name;
+    if (value === undefined) removes.push(`#field${index}`);
+    else { values[`:value${index}`] = value; sets.push(`#field${index} = :value${index}`); }
+  });
+  if (current.auditStorageVersion === undefined) {
+    names["#audit"] = "audit";
+    values[":audit"] = [...(Array.isArray(current.audit) ? current.audit : []), auditEvent].slice(-MAX_BOOKKEEPING_AUDIT_ENTRIES);
+    sets.push("#audit = :audit");
+  }
+  try {
+    await client.send(new UpdateCommand({
+      TableName: TABLE_BOOKKEEPING,
+      Key: { PK: key("bookkeeping", current.id), SK: key("bookkeeping", current.id) },
+      UpdateExpression: `${sets.length ? `SET ${sets.join(", ")}` : ""}${removes.length ? ` REMOVE ${removes.join(", ")}` : ""}`.trim(),
+      ConditionExpression: "updatedAt = :updatedAt AND amount = :amount AND currency = :currency AND (attribute_not_exists(voidStatus) OR voidStatus <> :voided)",
+      ExpressionAttributeNames: names,
+      ExpressionAttributeValues: values,
+    }));
+  } catch (error) {
+    if (isConditionalMutationFailure(error)) throw new BookkeepingItemLockedError();
+    throw error;
+  }
+  return getBookkeepingItem(client, "bookkeeping", current.id);
 }
 
 /** Store what a document's text says (date, amount, provider) for matching. */

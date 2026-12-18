@@ -10,6 +10,7 @@ import { handleBookkeepingSuggestionRoutes } from "./bookkeepingSuggestions";
 import { handleBookkeepingAccountantReportRoutes } from "./bookkeepingAccountantReport";
 import { handleBookkeepingAuditRoutes } from "./bookkeepingAudit";
 import { handleBookkeepingInventoryRoutes } from "./bookkeepingInventory";
+import { handleBookkeepingReviewRoutes } from "./bookkeepingReview";
 
 export async function handleBookkeepingRoutes(
   path: string,
@@ -22,6 +23,7 @@ export async function handleBookkeepingRoutes(
   if (path.startsWith("/api/bookkeeping/invoices")) return handleInvoiceRoutes(path, method, event, client, sessionAuthorized);
   return (
     (await handleBookkeepingAuditRoutes(path, method, event, client)) ??
+    (await handleBookkeepingReviewRoutes(path, method, event, client)) ??
     (await handleBookkeepingAccountantReportRoutes(path, method, event, client)) ??
     (await handleBookkeepingSuggestionRoutes(path, method, event, client)) ??
     (await handleBookkeepingTransactionRoutes(path, method, event, client)) ??

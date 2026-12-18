@@ -7,6 +7,7 @@ import { createTables, startLocal, stopLocal } from "../scripts/local-dynamodb";
 import { attachProof } from "../src/reconcile/monthService";
 import { handleBookkeepingReportRoutes } from "../src/routes/bookkeepingReports";
 import * as storage from "../src/routes/bookkeepingShared";
+import { REVIEWED } from "./helpers/review";
 
 describe("portal package payment readiness", () => {
   let client: DynamoDBDocumentClient;
@@ -37,7 +38,7 @@ describe("portal package payment readiness", () => {
   }, client);
   const payment = async (month: string, suffix: string) => (await putBookkeepingItem(client, "bookkeeping", {
     id: `invented-payment-${suffix}`, transactionDate: `${month}-06`, paidDate: `${month}-06`,
-    counterparty: `Invented Vendor ${suffix}`, description: "Invented service", amount: "31.00", currency: "EUR", entryType: "expense", category: "Consulting",
+    counterparty: `Invented Vendor ${suffix}`, description: "Invented service", amount: "31.00", currency: "EUR", entryType: "expense", category: "Consulting", ...REVIEWED,
   })).item;
   async function confirmPayment(transactionId: string, month: string) {
     const document = (await putBookkeepingItem(client, "document", {
