@@ -84,6 +84,11 @@ async function routeBookkeeping(page) {
     if (pathname.endsWith("/links")) return route.fulfill({ json: { items: [{ id: "link-july", documentId: "document-july", transactionId: "entry-production" }] } });
     if (pathname.endsWith("/accounts")) return route.fulfill({ json: { items: [{ id: "account-business", displayName: "Business account", kind: "bank" }] } });
     if (pathname.endsWith("/reports")) return route.fulfill({ json: { items: [] } });
+    // One transaction's record page reads the transaction with what it shows, and its suggestions.
+    const record = /\/transactions\/([^/]+)\/(record|suggestions)$/.exec(pathname);
+    const transaction = record && transactions.find((item) => item.id === decodeURIComponent(record[1]));
+    if (transaction && record[2] === "suggestions") return route.fulfill({ json: { documents: [], sponsor: { deals: [] } } });
+    if (transaction) return route.fulfill({ json: { transaction, links: [], documents: [], months: [], statement: null, review: null, vocabulary: {} } });
     return route.fulfill({ status: 404, json: { error: "Synthetic route unavailable" } });
   });
 }
@@ -310,11 +315,11 @@ test.describe("Bookkeeping and Sponsors design prototype", () => {
     await page.screenshot({ path: path.join(SCREENSHOTS, "bookkeeping-mobile-light.png") });
 
     await studioRow.locator(".bk-col-date").click();
-    const transactionDialog = page.locator("#bookkeeping-transaction-dialog");
-    await expect(transactionDialog).toBeVisible();
-    await expect(transactionDialog).toContainText("Example Studio");
-    await transactionDialog.getByRole("button", { name: "Close transaction details" }).click();
-    await expect(transactionDialog).toBeHidden();
+    const transactionRecord = page.locator(".bk-tx-record");
+    await expect(transactionRecord.getByRole("heading", { level: 1 })).toHaveText("Example Studio");
+    await expectNoPageOverflow(page, 390);
+    await transactionRecord.getByRole("link", { name: /^Bookkeeping/ }).click();
+    await expect(studioRow).toBeVisible();
 
     const accessibility = await new AxeBuilder({ page }).include(".bookkeeping-surface").analyze();
     expect(accessibility.violations.filter((item) => ["critical", "serious"].includes(item.impact))).toEqual([]);

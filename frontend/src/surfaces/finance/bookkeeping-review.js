@@ -115,14 +115,6 @@ export function reviewBarMarkup(state, e) {
     </div>`;
 }
 
-/** The record's own words for its review, for the Details list. */
-export function reviewFact(row) {
-  if (!row || row.review === "exempt") return "";
-  if (row.review === "pending") return "Pending";
-  const day = String(row.reviewedAt || "").slice(0, 10);
-  return day ? `Reviewed ${ledgerDate(day)}` : "Reviewed";
-}
-
 /**
  * Holds the review state of the lens' months and performs the review
  * actions. `onChange` runs whenever the state on screen is replaced.

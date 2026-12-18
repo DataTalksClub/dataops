@@ -661,8 +661,9 @@ describe("Finance surface boundary", () => {
     );
   });
 
-  test("an inventory item's Invoice link (no allocated PDF) fetches and opens the original ledger transaction", async () => {
-    const { document: doc, finance, requests } = createHarness({
+  test("an inventory item's Invoice link (no allocated PDF) opens the payment's record page, with the way back to Inventory", async () => {
+    const { document: doc, finance, requests, navigations } = createHarness({
+      locationRef: { pathname: "/inventory", search: "" },
       request: async (url) => {
         const path = requestPath(url);
         if (path === "/api/bookkeeping/inventory") return { items: [{
@@ -672,15 +673,6 @@ describe("Finance surface boundary", () => {
           source: { transactionId: "tx-1", description: "MacBook Pro 14", counterparty: "Amazon",
             date: "2026-03-19", amount: "1813.58", currency: "EUR", amountEur: "1813.58" },
         }] };
-        if (path === "/api/bookkeeping/transactions/tx-1")
-          return { id: "tx-1", counterparty: "Amazon", transactionDate: "2026-03-19",
-            description: "MacBook Pro 14", amount: "-1813.58", currency: "EUR",
-            amountEur: "-1813.58", entryType: "expense" };
-        if (path === "/api/bookkeeping/documents" || path === "/api/bookkeeping/links")
-          return { items: [] };
-        if (path === "/api/bookkeeping/transactions/tx-1/suggestions")
-          return { documents: [], sponsor: { deals: [] } };
-        if (path.startsWith("/api/reconcile/months/")) return { month: { rows: [] } };
         throw new Error(`Unexpected request: ${url}`);
       },
     });
@@ -701,7 +693,8 @@ describe("Finance surface boundary", () => {
       "tapping the item never opens the payment",
     );
     assert.match(doc.surface.querySelector("[data-inventory-editor]").innerHTML, /Laptop/);
-    // The Invoice link keeps its destination: the payment with its invoices.
+    // The Invoice link keeps its destination: the payment with its invoices,
+    // now a page of Bookkeeping that reads its own record.
     await host.dispatch("click", {
       target: {
         closest: (selector) =>
@@ -709,14 +702,9 @@ describe("Finance surface boundary", () => {
       },
     });
     await settle();
-    await settle();
-    const dialog = doc.surface.querySelector("[data-inventory-transaction-dialog]");
-    assert.match(dialog.innerHTML, /Amazon/);
-    assert.match(dialog.innerHTML, /MacBook Pro 14/);
-    assert.ok(
-      requests.some(({ url }) => requestPath(url) === "/api/bookkeeping/transactions/tx-1"),
-      "the payment dialog fetches the original ledger transaction",
-    );
+    assert.deepEqual(navigations.at(-1), { path: "/bookkeeping/transactions/tx-1", params: {} });
+    assert.ok(!requests.some(({ url }) => /\/api\/bookkeeping\/(transactions|documents|links)/.test(requestPath(url))),
+      "the inventory reads nothing of the payment");
   });
 
   test("the open inventory item rides the address, and a link to it reopens it", async () => {

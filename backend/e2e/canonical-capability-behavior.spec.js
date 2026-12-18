@@ -674,10 +674,10 @@ test.describe('canonical frontend capability behavior', () => {
     expect(proof.ok()).toBe(true);
     await page.goto('/bookkeeping?month=2026-08');
     await row.locator('.bk-col-date').click();
-    await expect(page).toHaveURL(new RegExp(`tx=${transaction.id}`));
-    const detail = page.locator('#bookkeeping-transaction-dialog');
-    await expect(detail.getByRole('button', { name: /Open invoice/ })).toHaveCount(1);
-    await page.keyboard.press('Escape');
+    await expect(page).toHaveURL(new RegExp(`/bookkeeping/transactions/${transaction.id}$`));
+    const detail = page.locator('.bk-tx-record');
+    await expect(detail.locator('.dk-record__document')).toHaveAttribute('aria-label', 'synthetic-evidence.pdf');
+    await expect(detail.getByRole('button', { name: 'Open PDF' })).toHaveCount(1);
     const links = await json(await context.request.get('/api/bookkeeping/links'));
     expect(links.items.some((link) => link.transactionId === transaction.id)).toBe(true);
 

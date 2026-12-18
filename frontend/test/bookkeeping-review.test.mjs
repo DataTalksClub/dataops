@@ -11,10 +11,9 @@ import {
   notReadyMessage,
   notReadyReasons,
   reviewBarMarkup,
-  reviewFact,
   reviewPeriodsFor,
 } from "../src/surfaces/finance/bookkeeping-review.js";
-import { bookkeepingTransactionSummaryMarkup } from "../src/surfaces/finance/bookkeeping-transaction-dialog.js";
+import { transactionRecordMarkup } from "../src/surfaces/finance/bookkeeping-transaction-record.js";
 
 const period = "2044-03";
 const tx = (id, extra = {}) => ({
@@ -307,34 +306,35 @@ test("a year or all-records full export is the working ledger and is not held ba
   } finally { harness.restore(); }
 });
 
-const record = (review, extra = {}) => bookkeepingTransactionSummaryMarkup({
+const record = (review, extra = {}) => transactionRecordMarkup({
   transaction: tx("rec"), invoices: [{ id: "doc-1", originalFilename: "invented.pdf" }], review,
-  statementLink: { statementId: "s", accountName: "Invented Bank", rowKey: "r" }, escape: escapeHtml, formatAmount: (value) => `€${value}`, ...extra,
+  statementLink: { statementId: "s", accountLabel: "Invented Bank" }, escape: escapeHtml, formatAmount: (value) => `€${value}`, ...extra,
 });
 
 test("the transaction record offers the mark as its next step once nothing else is open, and in its head while a step is", () => {
   const settled = record(reviewRow("rec"));
-  assert.match(settled, /Mark it reviewed/);
+  assert.match(settled, /Check it against the PDF, then mark it reviewed/);
   assert.equal((settled.match(/data-mark-reviewed/g) || []).length, 1, "the control is said once");
   assert.match(settled, /class="dk-button dk-button--primary"[^>]*data-mark-reviewed/);
-  assert.match(settled, /<dt[^>]*>Review<\/dt>\s*<dd[^>]*>Pending<\/dd>/);
+  assert.match(settled, /<span class="dk-badge dk-badge--info" data-tx-state="pending">Pending review<\/span>/);
 
   const open = record(reviewRow("rec"), { invoices: [], statementLink: null });
   assert.match(open, /Attach the invoice/);
   assert.equal((open.match(/data-mark-reviewed/g) || []).length, 1);
   assert.match(open, /class="dk-button dk-button--secondary"[^>]*data-mark-reviewed/, "the mark waits in the head as a secondary action");
-  assert.doesNotMatch(open, /Mark it reviewed/);
+  assert.doesNotMatch(open, /mark it reviewed/);
 });
 
-test("a reviewed record says when, offers the way back in its menu, and an exempt one says nothing", () => {
+test("a reviewed record says so and when, offers the way back in its menu, and an exempt one says nothing", () => {
   const reviewed = record(reviewRow("rec", { review: "reviewed", reviewedAt: "2044-04-02T08:00:00.000Z", reviewedBy: "invented-admin" }));
-  assert.equal(reviewFact({ review: "reviewed", reviewedAt: "2044-04-02T08:00:00.000Z" }), "Reviewed 2 Apr 2044");
-  assert.match(reviewed, /<dd[^>]*>Reviewed 2 Apr 2044<\/dd>/);
+  assert.match(reviewed, /<span class="dk-badge dk-badge--success" data-tx-state="reviewed">Reviewed<\/span>/);
+  assert.match(reviewed, /<dt>Reviewed on<\/dt><dd>2 Apr 2044<\/dd>/);
   assert.match(reviewed, /data-unmark-reviewed[^>]*>Set back to pending review</);
   assert.match(reviewed, /Nothing left to do/);
   assert.doesNotMatch(reviewed, /data-mark-reviewed/);
 
   for (const markup of [record(reviewRow("rec", { review: "exempt" })), record(null)]) {
-    assert.doesNotMatch(markup, /data-mark-reviewed|data-unmark-reviewed|>Review</);
+    assert.doesNotMatch(markup, /data-mark-reviewed|data-unmark-reviewed|Reviewed|Pending review/);
+    assert.match(markup, /data-tx-state="posted">Posted</);
   }
 });

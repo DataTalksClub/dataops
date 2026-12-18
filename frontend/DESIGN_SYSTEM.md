@@ -527,23 +527,54 @@ record loads before the dialog opens; opened by its address the dialog shows
 the record skeleton once, then the record, or says that it does not exist or
 did not load.
 
-A bookkeeping transaction (`/bookkeeping?tx=<id>`, and `/inventory?tx=<id>`
-for an item's payment) is a dialog record over its month table. The dialog
-head carries the counterparty; the record starts at `Expense` or `Income`,
-with the sponsor deal as a link, then one badge that says whether the invoice
-is attached and three facts: the EUR amount once in mono, the day the money
-moved and the account. The Next band is the invoice first (`Attach the
-invoice`, with the best suggestion's `Attach` as the one filled button), then
-the statement match (the candidate line and `Link line` in the band), then
-idle. Attached files are listed by name and open from it; `What for` is edited
-in place; Details holds only what the head does not say. The matched statement
-line and suggestions beyond an attached invoice are closed rows. A row
-pending review offers `Mark reviewed`: a secondary button in the head while
-another step is open, and the band's one filled button (`Mark it reviewed`)
-once the invoice is attached and the statement matched. Details says `Review`
-once: `Pending` or `Reviewed <day>`. A reviewed row keeps `Set back to pending
-review` as the one item of its More menu; a row that needs no review (taxes,
-health insurance, owner withdrawals) shows none of this.
+Everything a row of the Bookkeeping table opens is one kind of screen: a page
+record, beside its document where it has one. A posted transaction
+(`/bookkeeping/transactions/<id>`), a forwarded invoice
+(`/bookkeeping/invoices/<id>`) and a statement line that has no transaction
+(`/bookkeeping/statement-lines/<month>/<key>`) share the frame in
+`surfaces/finance/record-page.js`: the way back named after where the record
+was opened from ("Bookkeeping, December 2026", "Inventory", "Forwarded
+invoices") which returns there scrolled as it was, the kind as context, the
+counterparty as the page's one heading, the state badges, the amount first
+among the facts, the Next band with the one step, then the values. A row is a
+real link to that address, so it opens in a new tab; a plain click anywhere on
+the row opens it in place. No row opens a dialog, and a row of one table never
+opens a different kind of screen than its neighbour. An invoice that is
+verified becomes a posted transaction: the same page, the same PDF beside it,
+with the head saying which state it is in and the forwarded invoice one named
+link away.
+
+A posted transaction reads only itself, in one wave: the record with its
+evidence, review row and statement context (`GET
+/api/bookkeeping/transactions/<id>/record`) beside its suggestions, never the
+month's ledger. Its head says `Expense` or `Income`, with the sponsor deal as a
+link, then the review state as the one badge (`Pending review`, `Reviewed`,
+`Posted` for a row that needs no review, `Voided`); a second badge only names
+what the next step is about (`No invoice`, `No category`). The facts are the
+EUR amount once in mono, the day the money moved and the account. The first
+attached file is the document beside the record (`Open PDF` below 1040px);
+further files are named links under Other documents. A transaction without a
+file has no pane for one: the record keeps the reading measure. The Next band
+says the one step in this order: `Attach the invoice` (the best suggestion's
+`Attach` is the filled button, otherwise `Upload PDF`), `Set the category`
+(`Go to Category`, with `needed` at the field), `Match it to a statement
+line` (the candidate line and `Link line` in the band), `Check it against the
+PDF, then mark it reviewed` (`Mark reviewed`), then idle. While another step
+leads, `Mark reviewed` is a secondary button in the head; a reviewed row keeps
+`Set back to pending review` as the one item of its More menu. What can be
+changed is a `.dk-form-grid` (What for, Type, Category) with `Save changes`;
+a split payment lists its invoice rows; Details holds only what the head and
+the form do not say, with the forwarded invoice the payment was booked from as
+a named link. The matched statement line and suggestions beyond an attached
+invoice are closed rows. No sentence explains a block.
+
+A statement line is the same page with what a line has: `Statement line` and
+its kind as context (`Bank fee`, `Owner withdrawal`), `Recorded` or `Pending
+review` with `No receipt` or `Proof needed`, the amount, the day and the
+account, and `Open statement` as its one secondary button. A line that waits
+for its receipt takes the PDF in the Next band (`Upload PDF`); it is booked
+with it and the transaction opens in its place. A line that has its
+transaction by now opens that transaction.
 
 In the month table review has its own last column, `Review`, the same on
 every kind of row, so its marks form one vertical line and every description
@@ -569,10 +600,10 @@ counterparty, what, the signed amount, the decision (`Not paid in <month>`,
 `Deferred to <month>`) and the reviewer's recorded reason on the line below.
 A charge and its full refund that both moved no money are listed in neither.
 
-An inventory item (`/inventory?item=<id>`) is the same dialog record, read
-only: the name as the dialog title, kind and vendor as context, one state
-badge with the amount and the purchase date, and the invoice it was bought
-with as a named link (its own PDF, or the payment's record). Only a pending
+An inventory item (`/inventory?item=<id>`) is a dialog record, read only: the
+name as the dialog title, kind and vendor as context, one state badge with the
+amount and the purchase date, and the invoice it was bought with as a named
+link (its own PDF, or the payment's record page, which returns to Inventory). Only a pending
 item has a next step, `Mark received`, the one filled button.
 
 A tuition agreement (`/bookkeeping/tuition/<id>`) is a page record: the way
@@ -586,10 +617,10 @@ the agreement and the signed agreement follow as named links; records kept
 from earlier billing are one closed row. The page reads only its agreement
 and its Tasks.
 
-A forwarded invoice (`/bookkeeping/invoices/<id>`) is a page record checked
-beside its document (dakit record detail, rules 32 to 39). It opens alone: no
+A forwarded invoice (`/bookkeeping/invoices/<id>`) is that page while its
+values are still checked against the PDF (dakit record detail, rules 32 to 39). It opens alone: no
 list of the other invoices and no queue heading around it. The way back names
-where it was opened from ("Bookkeeping" with the month and filters of the
+where it was opened from ("Bookkeeping, December 2026" with the month of the
 ledger, or "Forwarded invoices") and returns there, scrolled as it was; a
 verified or rejected invoice returns there by itself and the ledger says what
 happened. The head holds the kind, the provider, one state badge (a second

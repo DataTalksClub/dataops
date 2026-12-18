@@ -55,22 +55,24 @@ test.describe("production portal bookkeeping", () => {
     await entryForm.locator("[name=description]").fill("Synthetic browser evidence");
     await entryForm.locator("[name=amount]").fill("20.00");
     await addButton.click();
-    const createdRow = page.locator(".bk-row").filter({ hasText: "Synthetic Portal Vendor" });
-    await expect(createdRow).toContainText("−€20.00");
-    const transactionId = await createdRow.getAttribute("data-tx");
-    const detail = page.locator("#bookkeeping-transaction-dialog");
-    await expect(detail).toBeVisible();
-    await expect(detail).toContainText("Synthetic Portal Vendor");
+    // The new transaction opens as its record page: the counterparty is the
+    // title, then one state, the amount once and the one next step.
+    const detail = page.locator(".bk-tx-record");
+    await expect(page).toHaveURL(/\/bookkeeping\/transactions\/[^/?]+$/);
+    const transactionId = decodeURIComponent(new URL(page.url()).pathname.split("/").pop());
+    await expect(detail.getByRole("heading", { level: 1 })).toHaveText("Synthetic Portal Vendor");
     await expect(detail.locator("[name=description]")).toHaveValue("Synthetic browser evidence");
-    // The transaction is a record in its dialog: the counterparty is the
-    // dialog title, then one state, the amount once and the one next step.
-    await expect(detail.getByRole("heading", { level: 2 })).toHaveText("Synthetic Portal Vendor");
     await expect(detail.locator(".dk-record__context")).toHaveText("Expense");
-    await expect(detail.locator(".dk-badge")).toHaveText("No invoice");
+    await expect(detail.locator(".dk-badge")).toHaveText(["Pending review", "No invoice"]);
     await expect(detail.getByText("€20.00")).toHaveCount(1);
     await expect(detail.locator(".dk-next__text")).toHaveText("Attach the invoice");
-    await expect(detail.locator(".dk-button--primary")).toHaveCount(0);
-    await page.keyboard.press("Escape");
+    await expect(detail.locator(".dk-button--primary")).toHaveText(["Upload PDF"]);
+    await expect(page.locator(".bookkeeping-ledger, dialog[open]")).toHaveCount(0);
+    // The way back returns to the month, where the new row is.
+    await detail.getByRole("link", { name: /^Bookkeeping/ }).click();
+    const createdRow = page.locator(".bk-row").filter({ hasText: "Synthetic Portal Vendor" });
+    await expect(createdRow).toContainText("−€20.00");
+    expect(await createdRow.getAttribute("data-tx")).toBe(transactionId);
     const updated = await context.request.put(`/api/bookkeeping/transactions/${transactionId}`, {
       data: { category: "synthetic-testing", counterparty: "Saved Portal Vendor", description: "Saved operator description" },
     });
@@ -85,22 +87,26 @@ test.describe("production portal bookkeeping", () => {
     });
     await page.goto("/bookkeeping?month=2026-10");
     await expect(savedRow.getByRole("button", { name: "View synthetic-upload.pdf", exact: true })).toHaveCount(1);
+    await expect(savedRow.locator("a[data-record-link]")).toHaveAttribute("href", `/bookkeeping/transactions/${transactionId}`);
     await savedRow.locator(".bk-col-date").click();
-    await expect(detail).toContainText("Saved Portal Vendor");
+    await expect(page).toHaveURL(new RegExp(`/bookkeeping/transactions/${transactionId}$`));
+    await expect(detail.getByRole("heading", { level: 1 })).toHaveText("Saved Portal Vendor");
     await expect(detail.locator("[name=description]")).toHaveValue("Saved operator description");
-    await expect(detail.getByRole("button", { name: /Open invoice/ })).toHaveText("synthetic-upload.pdf");
-    await expect(detail.locator(".dk-badge")).toHaveText("Invoice attached");
+    // The attached file is the document beside the record, and Open PDF opens it.
+    await expect(detail.locator(".dk-record__document")).toHaveAttribute("aria-label", "synthetic-upload.pdf");
+    await expect(detail.getByRole("button", { name: "Open PDF" })).toHaveCount(1);
+    await expect(detail.locator(".dk-badge")).toHaveText(["Pending review"]);
     await expect(detail.locator(".dk-next__text")).not.toHaveText("Attach the invoice");
-    await page.keyboard.press("Escape");
-    // Closing returns through history; let that settle before the next address.
-    await expect(detail).toBeHidden();
-    await expect(page).not.toHaveURL(/tx=/);
-    // A link to a transaction the ledger does not have says so in the record's place.
+    await detail.getByRole("link", { name: "Bookkeeping, October 2026" }).click();
+    // October is the month Bookkeeping opens on, so its address does not name it.
+    await expect(page).toHaveURL(/\/bookkeeping$/);
+    await expect(savedRow).toBeVisible();
+    // The address a transaction had over its month lands on its page; one the books do not have says so in the record's place.
     await page.goto("/bookkeeping?month=2026-10&tx=00000000-0000-4000-8000-00000000dead");
-    await expect(detail).toContainText("This transaction is not in the ledger");
-    await detail.getByRole("button", { name: "Back to the transactions" }).click();
-    await expect(detail).toBeHidden();
-    await expect(page).not.toHaveURL(/tx=/);
+    await expect(page).toHaveURL(/\/bookkeeping\/transactions\/00000000-0000-4000-8000-00000000dead$/);
+    await expect(detail.getByRole("heading", { level: 1 })).toHaveText("Transaction not found");
+    await detail.getByRole("link", { name: "Bookkeeping" }).click();
+    await expect(page).toHaveURL(/\/bookkeeping$/);
     const linksResponse = await context.request.get(
       `${server.baseURL}/api/bookkeeping/links`,
     );

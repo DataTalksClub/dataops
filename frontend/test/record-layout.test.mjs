@@ -1239,43 +1239,42 @@ function findLink(root, text) {
   return root.querySelectorAll("a").find((link) => link.textContent === text);
 }
 
-test("the bookkeeping transaction dialog is a record: one state, the amount once, one filled button, closed rows with meta", async () => {
-  const { bookkeepingTransactionDialogMarkup, bookkeepingTransactionSummaryMarkup } =
-    await import("../src/surfaces/finance/bookkeeping-transaction-dialog.js");
+test("a bookkeeping transaction is a page record like the forwarded invoice: one state, the amount once, one filled button, closed rows with meta", async () => {
+  const { transactionRecordMarkup } = await import("../src/surfaces/finance/bookkeeping-transaction-record.js");
   const count = (markup, pattern) => (markup.match(pattern) || []).length;
   const transaction = {
     id: "tx-1", entryType: "expense", counterparty: "Example Hosting", description: "Managed database", amount: "18.50",
     currency: "EUR", transactionDate: "2024-08-12", category: "Software",
   };
   const suggestions = { documents: [{ id: "doc-2", documentType: "receipt", reasons: ["same amount"] }, { id: "doc-3", documentType: "invoice" }] };
-  const options = { transaction, suggestions, accountName: "Finom", editableWhat: true, escape: escapeHtml, formatAmount: (value) => `€${Number(value).toFixed(2)}` };
+  const review = { id: "tx-1", kind: "transaction", review: "reviewed", classified: true, reviewedAt: "2024-09-01T08:00:00Z", period: "2024-08" };
+  const options = { transaction, suggestions, accountName: "Finom", escape: escapeHtml, formatAmount: (value) => `€${Number(value).toFixed(2)}` };
   const statementLink = { accountLabel: "Finom", statementPeriod: "2024-08", line: { date: "2024-08-12", amount: "-18.50", currency: "EUR" } };
 
   // Done: nothing filled, the statement line and further suggestions closed and named.
-  const done = bookkeepingTransactionSummaryMarkup({ ...options, invoices: [{ id: "doc-1", originalFilename: "hosting.pdf" }], statementLink });
+  const done = transactionRecordMarkup({ ...options, review, invoices: [{ id: "doc-1", originalFilename: "hosting.pdf" }], statementLink });
+  assertRecordRules(done, {
+    primary: [],
+    secondary: ["Open PDF"],
+    menu: ["Set back to pending review"],
+    sections: ["Booking", "Details"],
+    closed: ["Statement line", "Other suggestions"],
+  });
   assert.equal(count(done, /class="dk-badge/g), 1);
   assert.equal(count(done, /class="dk-record__fact/g), 3);
-  assert.equal(count(done, /dk-button--primary/g), 0);
-  assert.equal(count(done, /class="dk-next[ "]/g), 1);
-  assert.equal(count(done, /<details class="dk-disclosure"/g), 2);
-  assert.equal(count(done, /<details[^>]* open/g), 0);
-  assert.equal(count(done, /class="dk-disclosure__meta"/g), 2);
-  assert.ok(done.indexOf("data-tx-invoices") < done.indexOf("Details") && done.indexOf("Details") < done.indexOf("dk-disclosures"),
-    "what the record contains comes before its facts, and closed rows last");
-  assert.doesNotMatch(done, /Reject|Delete|Void|dk-record__more/, "the dialog has no destructive action to place");
+  assert.equal(count(done, /<h1 class="dk-record__title"[^>]*>Example Hosting<\/h1>/g), 1);
+  assert.ok(done.indexOf("data-tx-fields") < done.indexOf("Details") && done.indexOf("Details") < done.indexOf("dk-disclosures"),
+    "what can be changed comes before the facts, and closed rows last");
+  assert.doesNotMatch(done, /Reject|Delete|Void/, "the record has no destructive action to place");
 
   // To do: the one filled button is the first suggestion's Attach; the statement match stays secondary.
-  const todo = bookkeepingTransactionSummaryMarkup({
-    ...options, invoices: [],
+  const todo = transactionRecordMarkup({
+    ...options, review: { ...review, review: "pending" }, invoices: [],
     statementCandidates: [{ bankKey: "k1", line: { date: "2024-08-12", amount: "-18.50", currency: "EUR" } }],
   });
   assert.equal(count(todo, /dk-button--primary/g), 1);
   assert.equal(count(todo, /18\.50/g), 2, "the transaction's amount once, and the candidate line's own");
   assert.equal(count(todo, /data-tx-amount/g), 1);
-
-  // The dialog head carries the title; the record has none.
-  const dialog = bookkeepingTransactionDialogMarkup({ title: "Example Hosting", content: done, escape: escapeHtml });
-  assert.equal(count(dialog, /Example Hosting/g), 1);
 });
 
 // What every string-built record on the shared layout must hold.
@@ -1338,7 +1337,7 @@ test("a forwarded invoice is a page record: Verify in the Next band, Open PDF be
     closed: ["Tax and EUR estimate", "Classification and archive", "Publication", "What was read from the PDF", "History"],
   });
   // A page: the way back names where it goes, and the provider is the title.
-  assert.match(markup, /<a class="dk-record__back" href="\/bookkeeping" data-invoice-back>[\s\S]*?<span>Bookkeeping<\/span>/);
+  assert.match(markup, /<a class="dk-record__back" href="\/bookkeeping" data-record-back>[\s\S]*?<span>Bookkeeping<\/span>/);
   assert.match(markup, /<h1 class="dk-record__title"[^>]*>Example Hosting<\/h1>/);
   assert.equal(markup.split("1,190.00 EUR").length - 1, 1);
   assert.doesNotMatch(markup, /intake-1|artifact-1|op-1|f{64}/);

@@ -131,7 +131,9 @@ describe("which addresses are closed", () => {
     assert.deepEqual(closed, [
       "/finance",
       "/bookkeeping",
+      "/bookkeeping/transactions/:transactionId",
       "/bookkeeping/invoices/:invoiceId",
+      "/bookkeeping/statement-lines/:period/:bankKey",
       "/bookkeeping/tuition/:agreementId",
       "/inventory",
       "/invertory",
@@ -161,6 +163,9 @@ describe("which addresses are closed", () => {
   test("resolves concrete addresses, with a query or a record id", () => {
     assert.equal(adminOnlyViewForPath("/finance?year=2026"), "finance");
     assert.equal(adminOnlyViewForPath("/bookkeeping?month=2026-11&tx=1"), "bookkeeping");
+    assert.equal(adminOnlyViewForPath("/bookkeeping/transactions/tx-1"), "bookkeeping");
+    assert.equal(adminOnlyViewForPath("/bookkeeping/statement-lines/2026-11/finom%3Aline-1"), "bookkeeping");
+    assert.equal(adminOnlyViewForPath("/inventory?tx=tx-1"), "inventory");
     assert.equal(adminOnlyViewForPath("/invertory"), "inventory");
     assert.equal(adminOnlyViewForPath("/sponsors"), "sponsors");
     assert.equal(adminOnlyViewForPath("/sponsors/deals/deal-1"), "sponsors");

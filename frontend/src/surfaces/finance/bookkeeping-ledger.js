@@ -6,6 +6,7 @@
 import { sponsorRecordPath } from "../../core/sponsor-routes.js";
 import { html } from "./shared.js";
 import { invoicePath } from "./invoice-record.js";
+import { statementLinePath, transactionPath } from "./bookkeeping-paths.js";
 import { cashDate, entryDirection, formatAmount, ledgerDate, monthLabel, monthOf } from "./bookkeeping-format.js";
 import { bookkeepingVendorPresentation } from "./bookkeeping-vendors.js";
 import { accountLabel } from "./bookkeeping-statement.js";
@@ -13,7 +14,7 @@ import { countsInLedgerTotals, monthTotalsRowMarkup } from "./bookkeeping-totals
 import { reviewCellMarkup, reviewPhoneChips, reviewRowClass, reviewRowId } from "./bookkeeping-review.js";
 
 // Query parameters the bookkeeping route keeps in the URL.
-export const LEDGER_PARAMS = ["month", "tx", "view"];
+export const LEDGER_PARAMS = ["month", "view"];
 export const SECONDARY_VIEWS = ["files", "package", "invoices", "tuition"];
 
 // The classification columns: "Type" is stored as `subtype`, "Category" as
@@ -193,10 +194,9 @@ export function inLens(entry, lens) {
   return /^\d{4}$/.test(lens) ? month.startsWith(lens) : month === lens;
 }
 
-// The bookkeeping route as plain state: lens, the open line item (a
-// transaction id, or an invoice draft id while the invoice review is open)
-// and the secondary view. The month always travels with the item so Back
-// returns to the same transaction list. Any other parameter is ignored.
+// The bookkeeping route as plain state: the lens and the secondary view. A
+// row's record is a page of its own, not part of this address. Any other
+// parameter is ignored.
 export function readBookkeepingRoute(search) {
   const params = new URLSearchParams(search || "");
   const get = (name) => String(params.get(name) || "").trim();
@@ -204,17 +204,15 @@ export function readBookkeepingRoute(search) {
   const view = get("view");
   return {
     lens: /^\d{4}(-\d{2})?$/.test(month) || month === "all" ? month : "",
-    tx: get("tx"),
     view: SECONDARY_VIEWS.includes(view) ? view : "",
   };
 }
 
 // Plain state -> query string. The default month stays out of the URL.
-export function writeBookkeepingRoute({ lens, defaultLens, tx, view }) {
+export function writeBookkeepingRoute({ lens, defaultLens, view }) {
   const params = new URLSearchParams();
   const values = {
     month: lens === defaultLens ? "" : lens,
-    tx: tx || "",
     view: view || "",
   };
   for (const name of LEDGER_PARAMS) if (values[name]) params.set(name, values[name]);
@@ -222,23 +220,14 @@ export function writeBookkeepingRoute({ lens, defaultLens, tx, view }) {
   return query ? `?${query}` : "";
 }
 
-// Highlight the open line item in the rendered table.
-export function markSelectedLedgerRow(ledger, selectedId) {
-  ledger.querySelectorAll("[data-tx]").forEach((row) => {
-    if (row.dataset.tx === selectedId) row.setAttribute("aria-selected", "true");
-    else row.removeAttribute("aria-selected");
-  });
-}
-
 // History routing for the bookkeeping surface: the route mirrors the month
-// and the open item. User navigation (opening a line item, a draft, or a
-// secondary view) pushes a history entry so browser Back returns to the
-// same transaction list; re-renders replace in place. The surface owns its mutable state; the
+// and the secondary view. Opening a secondary view pushes a history entry so
+// browser Back returns to the same transaction list; re-renders replace in place. The surface owns its mutable state; the
 // router reaches it through accessors so the surface module stays small.
 // The address the shell routes to this surface; a history entry anywhere
 // else (another workspace) is the shell's to restore.
 const BOOKKEEPING_PATH = "/bookkeeping";
-// History state of an entry the surface pushed to open an item or a view:
+// History state of an entry the surface pushed to open a view:
 // the entry below it is where its own back buttons return, as Back does.
 const OPENED_FROM = "bookkeepingOpenedFrom";
 // The router of the bookkeeping surface on screen. The shell renders a new
@@ -247,8 +236,7 @@ const OPENED_FROM = "bookkeepingOpenedFrom";
 let liveRouter = null;
 
 export function createBookkeepingRouter({
-  locationRef, historyRef, getRoute, setRoute, render, findEntry,
-  openEntry, closeEntry, isLive,
+  locationRef, historyRef, getRoute, setRoute, render, isLive,
 }) {
   // A surface reads and writes history only while it is the one on screen
   // at the bookkeeping address. The shell renders a new surface for each
@@ -267,7 +255,7 @@ export function createBookkeepingRouter({
       historyRef.pushState({ ...historyRef.state, [OPENED_FROM]: true }, "", next);
     else historyRef.replaceState(historyRef.state, "", next);
   }
-  // The back button or Close of an item opened from the entry below returns
+  // The back button of a view opened from the entry below returns
   // there, as browser Back does, so Back afterwards does not open it again.
   // A direct address has no such entry: false, and the caller navigates.
   function returnToPrevious() {
@@ -275,16 +263,12 @@ export function createBookkeepingRouter({
     historyRef.back();
     return true;
   }
-  // Browser Back/Forward restores the route (list context + open item)
-  // without reloading the surface. Back to another workspace is the shell's.
+  // Browser Back/Forward restores the route without reloading the surface. Back to another workspace is the shell's.
   function restore() {
     if (!ownsHistory()) return;
     const route = readBookkeepingRoute(locationRef.search);
     setRoute(route);
     render();
-    const entry = route.tx ? findEntry(route.tx) : null;
-    if (entry) openEntry(entry);
-    else closeEntry();
     sync();
   }
   const lifetime = new AbortController();
@@ -296,26 +280,25 @@ export function createBookkeepingRouter({
 }
 
 // What a click inside the ledger should do, without touching history or
-// rendering: open a document, open a transaction line item, or open one pending invoice draft for review. Form controls and
-// sponsor deal links keep their own behavior.
+// rendering: open a document or a statement, or open the record page of the
+// row (`href`): a posted transaction, a forwarded invoice or a statement
+// line. Form controls and sponsor deal links keep their own behavior.
 export function ledgerClickAction(target) {
   if (!target?.closest) return null;
   const documentId = target.closest("[data-view-document]")?.dataset.viewDocument;
   if (documentId) return { action: "document", id: documentId };
   const statementId = target.closest("[data-view-bank-statement]")?.dataset.viewBankStatement;
   if (statementId) return { action: "statement", id: statementId };
-  // Both the counterparty link and the invoice-count icon open the line
-  // item: anchors (allocation children) as well as buttons.
+  // The row's own link, and the invoice-count icon of a payment with several invoices.
   const opener = target.closest("[data-open-tx]");
-  if (opener?.dataset.openTx) return { action: "transaction", id: opener.dataset.openTx };
+  if (opener?.dataset.openTx) return { action: "record", href: transactionPath(opener.dataset.openTx) };
   if (target.closest("select, button, input, a[data-deal-link]")) return null;
-  const draft = target.closest("[data-open-invoice-review]") || target.closest("[data-pending-invoice]");
-  if (draft) {
-    const id = draft.dataset.openInvoiceReview || draft.dataset.pendingInvoice;
-    if (id) return { action: "invoice", id };
-  }
-  const row = target.closest("[data-tx]");
-  if (row?.dataset.tx) return { action: "transaction", id: row.dataset.tx };
+  // Anywhere else on a row opens what the row's link opens. An invoice listed
+  // under the table (not paid yet) is a link to its page as well.
+  const row = target.closest("tr");
+  const link = target.closest("a[data-record-link], a[data-open-invoice-review]") || row?.querySelector?.("a[data-record-link]");
+  if (link) return { action: "record", href: link.getAttribute("href") };
+  if (row?.dataset?.tx) return { action: "record", href: transactionPath(row.dataset.tx) };
   return null;
 }
 
@@ -602,7 +585,7 @@ function sponsorDealLink(entry, counterparty, e) {
 // recorded unpaid or deferred decision already covers it.
 const UNREVIEWED_DRAFT = Object.freeze({ kind: "invoice-draft", review: "pending", classified: true });
 
-export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, vocab, selectedId, financeEntry, statementLinks = new Map(), reviewOf = () => null, e }) {
+export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, vocab, financeEntry, statementLinks = new Map(), reviewOf = () => null, e }) {
   const isDraft = Boolean(entry.pendingInvoiceDraft);
   const net = netValue(entry, financeEntry);
   const review = reviewOf(reviewRowId(entry)) || (isDraft ? UNREVIEWED_DRAFT : null);
@@ -620,17 +603,17 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
   const dealLink = sponsorDealLink(entry, counterparty, e);
   const phoneChips = reviewPhoneChips(review);
   const whoAnchor = isDraft
-    ? html`<a class="bk-who" href="${e(invoicePath(entry.invoiceDraftId))}" data-open-invoice-review="${e(entry.invoiceDraftId)}"
+    ? html`<a class="bk-who" href="${e(invoicePath(entry.invoiceDraftId))}" data-record-link data-open-invoice-review="${e(entry.invoiceDraftId)}"
         aria-label="Review pending invoice draft from ${e(counterparty)}"><span class="bk-who__name">${e(counterparty)}</span
         >${showDescription ? html`<span class="bk-who__what" title="${e(description)}">${e(description)}</span>` : ""}</a>`
-    : html`<a class="bk-who" href="?tx=${encodeURIComponent(entry.id)}" data-open-tx="${e(entry.id)}"
+    : html`<a class="bk-who" href="${e(transactionPath(entry.id))}" data-record-link data-open-tx="${e(entry.id)}"
         ><span class="bk-who__name">${e(counterparty)}</span
         >${showDescription ? html`<span class="bk-who__what" title="${e(description)}">${e(description)}</span>` : ""}</a>`;
   const whoCell = dealLink || phoneChips
     ? html`<div class="bk-who-cell">${whoAnchor}${phoneChips}${dealLink}</div>`
     : whoAnchor;
   return html`<tr class="bk-row${isDraft ? " bk-row--pending-draft" : ""}${reviewRowClass(review)}"
-      ${isDraft ? `data-pending-invoice="${e(entry.invoiceDraftId)}"` : `data-tx="${e(entry.id)}"`}${!isDraft && entry.id === selectedId ? ' aria-selected="true"' : ""}>
+      ${isDraft ? `data-pending-invoice="${e(entry.invoiceDraftId)}"` : `data-tx="${e(entry.id)}"`}>
       <td class="bk-col-date">${dateCell(entry, e)}</td>
       <td class="bk-col-who">${whoCell}</td>
       ${ledgerAmountCellMarkup(entry, net, "No EUR value recorded yet. Convert it before the report", e)}
@@ -669,11 +652,11 @@ function bankOnlyRowMarkup(entry, e, reviewOf = () => null) {
   return html`<tr class="bk-row bk-row--statement-only${reviewRowClass(review)}" data-bank-only="${e(entry.bankKey)}">
       <td class="bk-col-date">${dateCell(entry, e)}</td>
       <td class="bk-col-who">
-        <span class="bk-who">
+        <a class="bk-who" href="${e(statementLinePath(entry.period, entry.bankKey))}" data-record-link>
           <span class="bk-who__name">${e(entry.counterparty)}</span>
           ${description ? html`<span class="bk-who__what" title="${e(description)}">${e(description)}</span>` : ""}
           ${hideStatus ? "" : html`<span class="bk-who__what bk-statement-status">${e(status)}</span>`}
-        </span>
+        </a>
       </td>
       <td class="bk-col-money bk-col-eur${amountClass(eur ?? statementValue ?? original)}"${moneyTitle ? ` title="${e(moneyTitle)}"` : ""}>${eur === null
         ? html`<span class="bk-unconverted" title="${e(moneyTitle || "No EUR value recorded for this statement row")}">${e(shownAmount || "EUR?")}</span>`
@@ -724,7 +707,7 @@ function allocationChildMarkup(entry, allocation, { getAllocationDocument = () =
   const pdfAction = invoiceCellMarkup(document ? [document] : [], false, e, entry.id);
   const counterparty = allocation.counterparty || entry.counterparty || "";
   const dealLink = sponsorDealLink(entry, counterparty, e);
-  const paymentLink = html`<a class="bk-who" href="?tx=${encodeURIComponent(entry.id)}" data-open-tx="${e(entry.id)}"
+  const paymentLink = html`<a class="bk-who" href="${e(transactionPath(entry.id))}" data-record-link data-open-tx="${e(entry.id)}"
           aria-label="Open original payment for ${e(counterparty || "invoice")}">
           <span class="bk-who__name">${e(counterparty)}</span>
           <span class="bk-who__what" title="${e(allocation.description || "")}">${e(allocation.description || "")}</span>
@@ -766,7 +749,6 @@ export function ledgerTableMarkup({
   hasInvoice = () => false,
   getAllocationDocument = () => null,
   vocab,
-  selectedId,
   financeEntriesById = new Map(),
   // A single-month lens already names the month in the period navigator, so
   // the in-table month group head would repeat it in every section.
@@ -794,7 +776,7 @@ export function ledgerTableMarkup({
               .map((allocation, index) => allocationChildMarkup(entry, allocation, { getAllocationDocument, statementLinks, reviewOf, first: index === 0, e }))
               .join("");
           }
-          return ledgerRowMarkup(entry, { hasEvidence, hasInvoice, vocab, selectedId, financeEntry: financeEntriesById.get(entry.id), statementLinks, reviewOf, e });
+          return ledgerRowMarkup(entry, { hasEvidence, hasInvoice, vocab, financeEntry: financeEntriesById.get(entry.id), statementLinks, reviewOf, e });
         }).join("")}
         ${monthTotalsRowMarkup(group, financeEntriesById, e)}
       </tbody>`;
@@ -810,28 +792,4 @@ export function emptyLedgerMarkup({ lensTitle, latest, e }) {
       <p class="dk-empty__title">No transactions recorded for ${e(lensTitle)}</p>
       ${latest ? html`<p class="dk-empty__desc">The latest recorded transaction is from ${e(ledgerDate(latest))}.</p>` : ""}
     </div>`;
-}
-
-/**
- * Suggestions per transaction, read once when its dialog opens and dropped
- * whenever attachments change. `get(id)` is the loaded result, `{ failed }`
- * after a failed read, or undefined before one; `ensure(id)` settles when
- * the read is in.
- */
-export function suggestionLoader({ load }) {
-  const cache = new Map();
-  const reads = new Map();
-  return {
-    clear: () => cache.clear(),
-    get: (id) => cache.get(id),
-    ensure(id) {
-      if (cache.has(id)) return Promise.resolve();
-      if (!reads.has(id)) {
-        reads.set(id, Promise.resolve().then(() => load(id))
-          .then((result) => cache.set(id, result || {}), () => cache.set(id, { failed: true }))
-          .then(() => { reads.delete(id); }));
-      }
-      return reads.get(id);
-    },
-  };
 }

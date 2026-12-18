@@ -339,11 +339,10 @@ try {
       // An item without an allocated document opens the payment instead.
       const before = await page.evaluate(() => window.__opened.length);
       await page.click('[data-inv="i3"] [data-inv-source]');
-      await page.waitForSelector("[data-inventory-transaction-dialog][open]");
-      assert.ok(api.calls.some((call) => call.p === "/api/bookkeeping/transactions/tx-1"));
+      // The payment is a record page of Bookkeeping: nothing of it is read or opened here.
+      assert.equal(await page.$("[data-inventory-transaction-dialog]"), null);
+      assert.equal(api.calls.filter((call) => call.p.startsWith("/api/bookkeeping/transactions")).length, 0);
       assert.equal(await page.evaluate(() => window.__opened.length), before);
-      await page.keyboard.press("Escape");
-      await page.waitForSelector("[data-inventory-transaction-dialog]:not([open])", { state: "attached" });
 
       // Add: the one primary action. Pick an invoice (expenses only), name
       // the item, and it joins the list.

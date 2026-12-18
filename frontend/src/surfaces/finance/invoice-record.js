@@ -5,6 +5,7 @@
 // check against the PDF, then publication and history closed. What a value
 // still needs is said once, at its field, in words.
 import { recordLayout } from "../../core/record.js";
+import { BOOKKEEPING_ORIGIN } from "./record-page.js";
 
 export const INVOICE_LIST_PATH = "/bookkeeping?view=invoices";
 export const invoicePath = (id) => `/bookkeeping/invoices/${encodeURIComponent(id)}`;
@@ -429,9 +430,6 @@ function historyDisclosure(record, people, e, open) {
   });
 }
 
-/** Where the page goes back to unless it was opened from somewhere else. */
-export const INVOICE_DEFAULT_ORIGIN = Object.freeze({ label: "Bookkeeping", href: "/bookkeeping" });
-
 /**
  * The invoice as a record. `origin` is the way back ({ label, href }),
  * `siblings` names other drafts by id, `people` names accounts by id,
@@ -440,7 +438,7 @@ export const INVOICE_DEFAULT_ORIGIN = Object.freeze({ label: "Bookkeeping", href
  */
 export function invoiceRecordMarkup(record, escapeHtml, options = {}) {
   const e = (value) => escapeHtml(String(value ?? ""));
-  const { people = {}, isOpen = (key, fallback) => fallback, origin = INVOICE_DEFAULT_ORIGIN, documentHtml = "", siblings = {} } = options;
+  const { people = {}, isOpen = (key, fallback) => fallback, origin = BOOKKEEPING_ORIGIN, documentHtml = "", siblings = {} } = options;
   const fields = record.fields || {};
   const editable = record.status === "pending";
   const kind = DOCUMENT_KINDS[record.extraction?.documentType] || "Invoice";
@@ -477,12 +475,12 @@ export function invoiceRecordMarkup(record, escapeHtml, options = {}) {
     : "";
   const main = `${sections}${save}${disclosures}`;
   return recordLayout.markup({
-    className: "invoice-record",
+    className: "bk-record-page invoice-record",
     attributes: `data-invoice-record="${e(record.id)}"`,
     documentLabel: "Invoice PDF",
     documentHtml,
     headHtml: recordLayout.headMarkup({
-      back: { label: origin.label, href: origin.href, attributes: "data-invoice-back" },
+      back: { label: origin.label, href: origin.href, attributes: "data-record-back" },
       context: kind,
       title: invoiceTitle(record),
       titleAttributes: 'tabindex="-1"',
@@ -502,21 +500,6 @@ export function invoiceRecordMarkup(record, escapeHtml, options = {}) {
     }),
     nextHtml: invoiceNextMarkup(record, options),
     mainHtml: editable ? `<form class="invoice-record__form" data-invoice-fields novalidate>${main}</form>` : main,
-  });
-}
-
-/** No invoice at this address, or it could not be read. */
-export function invoiceUnavailableMarkup({ missing, error = "", origin = INVOICE_DEFAULT_ORIGIN }, escapeHtml) {
-  return recordLayout.markup({
-    className: "invoice-record",
-    headHtml: recordLayout.headMarkup({
-      back: { label: origin.label, href: origin.href, attributes: "data-invoice-back" },
-      title: missing ? "Invoice not found" : "Invoice unavailable",
-    }),
-    mainHtml: `<p role="${missing ? "status" : "alert"}">${escapeHtml(missing
-      ? "No forwarded invoice exists at this address. It may have been removed."
-      : `The invoice could not be loaded: ${error}`)}</p>
-      <div><button type="button" class="dk-button dk-button--secondary" data-invoice-retry>Retry</button></div>`,
   });
 }
 

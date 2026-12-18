@@ -18,17 +18,14 @@ import {
   ledgerClickAction,
   linkedEvidenceDocuments,
   ledgerTableMarkup,
-  markSelectedLedgerRow,
   pendingInvoiceEntry,
   readBookkeepingRoute,
-  resolveAccountName,
-  suggestionLoader,
   vocabulary,
 } from "./bookkeeping-ledger.js";
-import { invoicePath } from "./invoice-record.js";
-import { createScrollMemory, mountInvoiceList, rememberInvoiceOrigin, takeInvoiceNotice } from "./invoices.js";
-import { createBookkeepingTransactionModal } from "./bookkeeping-transaction-modal.js";
-import { importStatementWithReview, confirmStatementReplacement } from "./bookkeeping-statement-import.js";
+import { mountInvoiceList } from "./invoices.js";
+import { transactionPath } from "./bookkeeping-paths.js";
+import { createScrollMemory, plainClick, rememberRecordOrigin, takeRecordNotice } from "./record-page.js";
+import { createPdfUpload } from "./bookkeeping-upload.js";
 import { loadStatementLinkIndex, reconciliationPeriodsFor, statementLinkPeriods } from "./bookkeeping-statement.js";
 import { openBookkeepingDialog } from "./bookkeeping-dialogs.js";
 import {
@@ -89,7 +86,6 @@ export function createBookkeepingSurface(context) {
     // The lens is a month ("YYYY-MM"), a year, or "all". Without one in the
     // URL it opens on the latest month that has transactions.
     let lens = initialRoute.lens;
-    let selectedId = initialRoute.tx || "";
     // Secondary views (files, package/VAT, invoices, tuition) ride ?view= on
     // the ledger path; inventory is a separate surface at /inventory.
     let view = initialRoute.view;
@@ -104,10 +100,8 @@ export function createBookkeepingSurface(context) {
     const entriesLoaded = new Promise((resolve) => { markEntriesLoaded = resolve; });
     const loadTuition = createTuitionLoader(surface.querySelector("[data-tuition]"), context);
     let vocab = {};
-    const suggestions = suggestionLoader({ load: (id) => api(`/transactions/${encodeURIComponent(id)}/suggestions`) });
 
     const ledger = surface.querySelector(".bookkeeping-ledger"),
-      transactionDialog = surface.querySelector("#bookkeeping-transaction-dialog"),
       entryDialog = surface.querySelector(".bookkeeping-entry-dialog"),
       form = entryDialog.querySelector("form"),
       status = surface.querySelector("[data-bookkeeping-status]");
@@ -139,10 +133,6 @@ export function createBookkeepingSurface(context) {
         if (!ledgerLoaded) return;
         renderLedger();
         if (view === "package") renderPackageReview();
-        if (selectedId && transactionDialog.open) {
-          const entry = entries.find((candidate) => candidate.id === selectedId);
-          if (entry) transactionModal.render(entry);
-        }
       },
     });
     const isReportExemptEntry = (entry) => isReportExempt(entry) || financeSummary.hasMandatoryEntry(entry.id);
@@ -165,12 +155,11 @@ export function createBookkeepingSurface(context) {
     const router = createBookkeepingRouter({
       locationRef,
       historyRef,
-      getRoute: () => ({ lens, defaultLens, tx: selectedId, view }),
+      getRoute: () => ({ lens, defaultLens, view }),
       setRoute: (route) => {
         const previousLens = lens;
         lens = route.lens || defaultLens || lens;
         view = route.view;
-        selectedId = route.tx;
         if (lens !== previousLens) {
           bankOnlyEntries = [];
           delete ledger.dataset.reviewFocus;
@@ -184,16 +173,6 @@ export function createBookkeepingSurface(context) {
         navigation.refresh();
         renderView();
         renderLedger();
-      },
-      findEntry: (id) => entries.find((entry) => entry.id === id) || null,
-      openEntry: (entry) => {
-        markSelectedLedgerRow(ledger, selectedId);
-        transactionModal.render(entry);
-      },
-      closeEntry: () => {
-        selectedId = "";
-        markSelectedLedgerRow(ledger, selectedId);
-        if (transactionDialog.open) transactionDialog.close();
       },
       isLive: () => surface.isConnected,
     });
@@ -278,16 +257,14 @@ export function createBookkeepingSurface(context) {
       }
     }
     const ledgerScroll = createScrollMemory(ledger, historyRef);
-    // One forwarded invoice is a page of its own (/bookkeeping/invoices/<id>).
-    // Opened from the ledger it returns here: the address keeps the month,
+    // What a row opens (a transaction, a forwarded invoice, a statement line)
+    // is a page of its own. It returns here: the address keeps the month,
     // and this history entry keeps how far the ledger was scrolled.
-    function openInvoice(invoiceId, { replace = false } = {}) {
-      if (!invoiceId) return;
-      if (!replace) {
-        rememberInvoiceOrigin({ label: "Bookkeeping", href: `${locationRef.pathname}${locationRef.search}` });
-        ledgerScroll.keep();
-      }
-      context.navigateCanonicalWorkspace?.(invoicePath(invoiceId), {}, replace ? { history: "replace" } : {});
+    function openRecord(href) {
+      const period = /^\d{4}-\d{2}$/.test(lens) ? monthLabel(lens) : /^\d{4}$/.test(lens) ? lens : "";
+      rememberRecordOrigin({ label: period ? `Bookkeeping, ${period}` : "Bookkeeping", href: `${locationRef.pathname}${locationRef.search}` });
+      ledgerScroll.keep();
+      context.navigateCanonicalWorkspace?.(href, {});
     }
     function renderLedger() {
       if (!ledgerLoaded) return;
@@ -305,7 +282,6 @@ export function createBookkeepingSurface(context) {
         hasInvoice,
         getAllocationDocument: allocationDocument,
         vocab,
-        selectedId,
         financeEntriesById,
         statementLinks,
         reviewOf: review.rowOf,
@@ -369,25 +345,6 @@ export function createBookkeepingSurface(context) {
       getDrafts: () => activePendingDraftEntries(), reviewOf: review.rowOf, render: renderLedger, e: escapeHtml,
       getWorkingMonth: () => String(todayIsoDate?.() || new Date().toISOString()).slice(0, 7),
     });
-    function selectedEntry() {
-      return entries.find((entry) => entry.id === selectedId) || null;
-    }
-    function openTransaction(id, { push = true } = {}) {
-      if (!id) return;
-      if (id === selectedId && transactionDialog.open) return;
-      // A draft row id opens its invoice draft for review instead of the
-      // transaction dialog; bank-only rows have no line item to open.
-      if (String(id).startsWith("invoice-draft:")) {
-        openInvoice(String(id).slice("invoice-draft:".length), { replace: !push });
-        return;
-      }
-      const entry = entries.find((e) => e.id === id);
-      if (!entry) return;
-      selectedId = id;
-      markSelectedLedgerRow(ledger, selectedId);
-      syncUrl({ push });
-      transactionModal.render(entry);
-    }
     function replaceEntry(saved) {
       entries = entries.some((e) => e.id === saved.id)
         ? entries.map((e) => (e.id === saved.id ? saved : e))
@@ -439,55 +396,7 @@ export function createBookkeepingSurface(context) {
       }
     }
 
-    // ---- evidence ------------------------------------------------------------
-    async function uploadPdf({ file, documentType, transactionId, accountId, statementMonth }) {
-      const bytes = await file.arrayBuffer(),
-        sha256 = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]
-          .map((value) => value.toString(16).padStart(2, "0"))
-          .join(""),
-        ownership = { idempotencyKey: crypto.randomUUID() };
-      const prepared = await api("/documents/prepare", {
-        method: "POST",
-        body: JSON.stringify({
-          sha256,
-          byteSize: file.size,
-          documentType,
-          originalFilename: file.name,
-          ...ownership,
-          sourceRef: `portal-${sha256.slice(0, 24)}`,
-          accountId,
-          statementMonth,
-        }),
-      });
-      let completed = prepared;
-      if (prepared.outcome !== "existing") {
-        const uploaded = await fetch(prepared.uploadUrl, {
-          method: "PUT",
-          headers: prepared.uploadHeaders || { "content-type": "application/pdf" },
-          body: file,
-        });
-        if (!uploaded.ok) throw new Error("Upload failed");
-        completed = await api(`/documents/${prepared.document.id}/complete`, {
-          method: "POST",
-          body: JSON.stringify(ownership),
-        });
-      }
-      if (documentType === "bank-statement") {
-        const imported = await importStatementWithReview(completed.document.id, { period: statementMonth, request, workApiUrl,
-          confirmReplacement: (preview) => confirmStatementReplacement(preview, { document, openDialog: openBookkeepingDialog }) });
-        if (!imported.committed) return "statement-kept";
-      }
-      if (transactionId)
-        await api("/links", {
-          method: "POST",
-          body: JSON.stringify({
-            documentId: completed.document.id,
-            transactionId,
-            coverageType: "evidence",
-          }),
-        });
-      return prepared.outcome;
-    }
+    const uploadPdf = createPdfUpload({ api, request, workApiUrl });
     // ---- secondary views --------------------------------------------------
     function documentMonth(d) {
       if (/^\d{4}-\d{2}$/.test(String(d.statementMonth || "")))
@@ -554,7 +463,6 @@ export function createBookkeepingSurface(context) {
     function applyEvidence([docResult, linkResult, accountResult, reportResult]) {
       documents = docResult.items || [];
       links = linkResult.items || [];
-      suggestions.clear();
       accounts = accountResult.items || [];
       reports = reportResult.items || [];
       const setupButton = surface.querySelector("[data-setup-accounts]");
@@ -572,10 +480,6 @@ export function createBookkeepingSurface(context) {
       financeSummary.invalidate();
       renderLedger();
       void financeSummary.ensure();
-      if (selectedId && transactionDialog.open) {
-        const entry = entries.find((e) => e.id === selectedId);
-        if (entry) transactionModal.render(entry);
-      }
       if (view === "package") renderPackageReview();
       refreshReconciliation();
     }
@@ -583,39 +487,6 @@ export function createBookkeepingSurface(context) {
       invoiceDrafts = (Array.isArray(items) ? items : []).filter((item) => item.status === "pending");
       surface.querySelector("[data-invoices-meta]").textContent = invoiceDrafts.length ? `${invoiceDrafts.length} to review` : "";
     }
-
-    const transactionModal = createBookkeepingTransactionModal({
-      dialog: transactionDialog,
-      request,
-      workApiUrl,
-      api,
-      escapeHtml,
-      formatAmount,
-      humanize: humanizeOptionLabel,
-      suggestions,
-      getAccountName: (entry) => resolveAccountName(entry, statementLinks),
-      getSelectedId: () => selectedId,
-      getEntry: (id) => entries.find((entry) => entry.id === id) || null,
-      getFinanceEntry: (id) => financeSummary.entryMap().get(id) || null,
-      getAttached: hasInvoice,
-      openDocument: (id) => viewDocument(id),
-      refreshEvidence,
-      onStatementLinked: refreshReconciliation,
-      saveField,
-      onTransactionUpdated: () => renderLedger(),
-      getReview: (id) => review.rowOf(id),
-      markReviewed: (id) => reviewActions.markReviewed([id]),
-      unmarkReviewed: (id) => reviewActions.unmarkReviewed(id),
-      safeAction,
-      setStatus: (text) => {
-        status.textContent = text;
-      },
-      onClose: () => {
-        selectedId = "";
-        ledger.querySelector('[aria-selected="true"]')?.removeAttribute("aria-selected");
-        if (!router.returnToPrevious()) syncUrl();
-      },
-    });
 
     const navigation = mountBookkeepingNavigation({
       surface, status, setLens, lensEntries, todayIsoDate,
@@ -651,11 +522,11 @@ export function createBookkeepingSurface(context) {
         safeAction(() => viewDocument(action.id), "Could not open the file");
         return;
       }
-      // Every line item opens in place: a posted transaction opens its
-      // detail dialog, a pending draft opens that draft for review.
+      // Every row opens its record page. A modified click on the row's link
+      // is the browser's: the record in a new tab.
+      if (!plainClick(event)) return;
       event.preventDefault();
-      if (action.action === "invoice") openInvoice(action.id);
-      else openTransaction(action.id);
+      openRecord(action.href);
     });
     ledger.addEventListener("change", (event) => {
       const to = event.target.closest("[data-withdrawal-destination]");
@@ -783,11 +654,9 @@ export function createBookkeepingSurface(context) {
         replaceEntry(saved);
         const month = monthOf(saved);
         if (month && lens !== "all" && !inLens(saved, lens)) lens = month;
-        selectedId = saved.id;
         renderAll();
-        void review.refresh();
-        status.textContent = "Transaction added.";
-        transactionModal.render(saved);
+        // The new transaction opens as its record, where its invoice is attached.
+        openRecord(transactionPath(saved.id));
       }, "Could not add the transaction");
     });
 
@@ -821,7 +690,7 @@ export function createBookkeepingSurface(context) {
         }
         const documentType = surface.querySelector("[data-document-type]").value;
         const statement = ["bank-statement", "private-account-statement"].includes(documentType);
-        const outcome = await uploadPdf({
+        const { outcome } = await uploadPdf({
           file,
           documentType,
           accountId: statement ? surface.querySelector("[data-account]").value || undefined : undefined,
@@ -908,8 +777,7 @@ export function createBookkeepingSurface(context) {
     try {
       // One wave: the ledger, its evidence and, when the address names the
       // period, what that period shows. Only a period that has to be worked
-      // out from the transactions (no month in the address, or a linked line
-      // item in another month) waits for them.
+      // out from the transactions (no month in the address) waits for them.
       const ledgerReads = Promise.allSettled([api("/transactions"), api("/invoices")]);
       const evidenceReads = readEvidence();
       evidenceReads.catch(() => {});
@@ -932,13 +800,6 @@ export function createBookkeepingSurface(context) {
         years.map((y) => html`<option>${y}</option>`).join(""),
       );
       vatYears.value = years[0] || "";
-      // Opening a line item by link: show its month, then open it without
-      // pushing (the link itself is the history entry).
-      const draftLinked = selectedId && String(selectedId).startsWith("invoice-draft:")
-        ? activePendingDraftEntries().find((e) => e.id === selectedId) || null
-        : null;
-      const linked = selectedEntry() || draftLinked;
-      if (linked && !inLens(linked, lens)) lens = monthOf(linked) || lens;
       markEntriesLoaded();
       const evidence = await evidenceReads;
       if (lens === addressedLens) await addressedLensReads;
@@ -950,18 +811,8 @@ export function createBookkeepingSurface(context) {
       else if (openInvoices.periods().length) void review.refresh();
       void openInvoices.refresh();
       ledgerScroll.restore();
-      const notice = takeInvoiceNotice();
+      const notice = takeRecordNotice();
       if (notice) status.textContent = notice;
-      if (draftLinked) {
-        // A draft has no transaction dialog: its address is the invoice's page.
-        const draftId = String(selectedId).slice("invoice-draft:".length);
-        selectedId = "";
-        openInvoice(draftId, { replace: true });
-      } else {
-        // A linked transaction the ledger does not have says so in the record's place.
-        if (selectedId && !selectedEntry() && !/^(bank-only|invoice-draft):/.test(selectedId)) transactionModal.renderMissing();
-        else if (selectedId) openTransaction(selectedId, { push: false });
-      }
       if (view === "package") await renderVat();
     } catch (error) {
       ledger.textContent = `Could not load bookkeeping: ${error.message}`;

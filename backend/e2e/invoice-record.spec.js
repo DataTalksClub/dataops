@@ -40,7 +40,7 @@ test('an invoice clicked in the ledger opens alone as a page, and Back returns t
   expect(scrolled).toBe(40);
   await draft.locator('[data-open-invoice-review]').click();
   await expect(page).toHaveURL(invoiceUrl('b'));
-  expect(await page.evaluate(() => history.state.invoiceOrigin)).toEqual({ label: 'Bookkeeping', href: '/bookkeeping?month=2026-11' });
+  expect(await page.evaluate(() => history.state.recordOrigin)).toEqual({ label: 'Bookkeeping, November 2026', href: '/bookkeeping?month=2026-11' });
   // Only the invoice: the Bookkeeping heading, the month navigator and the list of the other invoices are gone.
   await expect(record(page).locator('h1')).toHaveText('Lumen Analytics');
   await expect(page.locator('h1')).toHaveCount(1);

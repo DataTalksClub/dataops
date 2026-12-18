@@ -55,7 +55,9 @@ describe("canonical workspace routing", () => {
       "/recurring",
       "/finance",
       "/bookkeeping",
+      "/bookkeeping/transactions/:transactionId",
       "/bookkeeping/invoices/:invoiceId",
+      "/bookkeeping/statement-lines/:period/:bankKey",
       "/bookkeeping/tuition/:agreementId",
       "/inventory",
       "/invertory",
@@ -118,6 +120,28 @@ describe("canonical workspace routing", () => {
     assert.equal(parseWorkspaceLocation(list, browserLocation(list)).canonicalUrl, list);
     const stale = `${list}&invoice=draft-9`;
     assert.equal(parseWorkspaceLocation(stale, browserLocation(stale)).canonicalUrl, list);
+  });
+
+  test("a posted transaction and a statement line have page addresses of their own, and the old ?tx= address lands on the page", () => {
+    for (const url of ["/bookkeeping/transactions/tx%201", "/bookkeeping/statement-lines/2026-11/finom%3Aline-1"]) {
+      const route = parseWorkspaceLocation(url, browserLocation(url));
+      assert.equal(route.view, "bookkeeping");
+      assert.equal(route.canonicalUrl, url);
+      assert.equal(route.normalized, false);
+    }
+    // A link written while a transaction was a dialog over its month or over the inventory.
+    for (const old of ["/bookkeeping?month=2026-11&tx=tx%201", "/bookkeeping?tx=tx%201", "/inventory?tx=tx%201"]) {
+      const route = parseWorkspaceLocation(old, browserLocation(old));
+      assert.equal(route.view, "bookkeeping");
+      assert.equal(route.path, "/bookkeeping/transactions/tx%201");
+      assert.equal(route.canonicalUrl, "/bookkeeping/transactions/tx%201");
+      assert.equal(route.normalized, true);
+    }
+    const draft = `/bookkeeping?tx=invoice-draft:${"a".repeat(64)}`;
+    assert.equal(parseWorkspaceLocation(draft, browserLocation(draft)).canonicalUrl, `/bookkeeping/invoices/${"a".repeat(64)}`);
+    // The ledger address no longer carries a record.
+    assert.equal(canonicalWorkspaceUrl("/bookkeeping", { month: "2026-11", tx: "tx-1" }), "/bookkeeping?month=2026-11");
+    assert.deepEqual(WORKSPACE_ROUTE_DEFINITIONS["/inventory"].params, ["item"]);
   });
 
   test("the inventory page answers on its own /inventory address", () => {

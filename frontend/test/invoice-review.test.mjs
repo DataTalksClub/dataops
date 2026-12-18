@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   invoiceIdOf, invoiceListMarkup, invoiceMissingFields, invoiceNextMarkup, invoicePath, invoiceReadinessMarkup, invoiceRecordMarkup,
-  invoiceStateBadges, invoiceUnavailableMarkup, invoiceWarnings,
+  invoiceStateBadges, invoiceWarnings,
 } from "../src/surfaces/finance/invoice-record.js";
 import { escapeHtml as escape } from "../src/core/html.js";
 
@@ -35,7 +35,7 @@ test("one invoice has an address of its own", () => {
 
 test("a pending invoice is a page record: the way back, the provider, one state, and nothing of the queue around it", () => {
   const markup = invoiceRecordMarkup(draft, escape);
-  assert.match(markup, /<a class="dk-record__back" href="\/bookkeeping" data-invoice-back>[\s\S]*?<span>Bookkeeping<\/span><\/a>/);
+  assert.match(markup, /<a class="dk-record__back" href="\/bookkeeping" data-record-back>[\s\S]*?<span>Bookkeeping<\/span><\/a>/);
   assert.ok(markup.includes('<p class="dk-record__context">Invoice</p>'));
   assert.match(markup, /<h1 class="dk-record__title" tabindex="-1">Example &lt;Vendor&gt;<\/h1>/);
   assert.ok(markup.includes('<span class="dk-badge dk-badge--info">To review</span>'));
@@ -46,7 +46,7 @@ test("a pending invoice is a page record: the way back, the provider, one state,
   assert.doesNotMatch(markup, /Forwarded invoices|dk-split|data-review-invoice|data-invoice-readiness|to review</);
   // The way back follows where the invoice was opened from.
   const fromList = invoiceRecordMarkup(draft, escape, { origin: { label: "Forwarded invoices", href: "/bookkeeping?view=invoices" } });
-  assert.match(fromList, /class="dk-record__back" href="\/bookkeeping\?view=invoices" data-invoice-back>[\s\S]*?<span>Forwarded invoices<\/span>/);
+  assert.match(fromList, /class="dk-record__back" href="\/bookkeeping\?view=invoices" data-record-back>[\s\S]*?<span>Forwarded invoices<\/span>/);
   // Open PDF is the one secondary button; the rare and the destructive action are menu items, the destructive one last.
   assert.equal(count(markup.slice(0, markup.indexOf("</header>")), "dk-button dk-button--secondary\""), 1);
   const menu = menuOf(markup);
@@ -239,18 +239,11 @@ test("the PDF takes a column beside the record when the page passes one", () => 
   const plain = invoiceRecordMarkup(draft, escape);
   assert.ok(!plain.includes("dk-record--document") && !plain.includes("dk-record__document"));
   const beside = invoiceRecordMarkup(draft, escape, { documentHtml: '<div data-invoice-pdf></div>' });
-  assert.match(beside, /<article class="dk-record dk-record--document invoice-record"/);
+  assert.match(beside, /<article class="dk-record dk-record--document bk-record-page invoice-record"/);
   assert.match(beside, /<aside class="dk-record__document" aria-label="Invoice PDF"><div data-invoice-pdf><\/div><\/aside>/);
   // The whole record, head included, is the column beside the document.
   assert.ok(beside.indexOf("dk-record__column") < beside.indexOf("dk-record__head"));
   assert.ok(beside.indexOf("dk-disclosures") < beside.indexOf("dk-record__document\""));
-});
-
-test("an address without an invoice says so in the record's place, with the way back and Retry", () => {
-  const missing = invoiceUnavailableMarkup({ missing: true }, escape);
-  assert.match(missing, /Invoice not found[\s\S]*No forwarded invoice exists at this address[\s\S]*data-invoice-retry>Retry/);
-  assert.match(missing, /class="dk-record__back" href="\/bookkeeping" data-invoice-back/);
-  assert.match(invoiceUnavailableMarkup({ missing: false, error: "offline <now>" }, escape), /Invoice unavailable[\s\S]*role="alert">The invoice could not be loaded: offline &lt;now&gt;/);
 });
 
 test("the list of all forwarded invoices is plain rows, the ones to review first, each a link to its page", () => {

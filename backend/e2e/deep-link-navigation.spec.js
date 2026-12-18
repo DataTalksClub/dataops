@@ -4,7 +4,8 @@
 // surroundings first and only then ask for what the link named: the queue's
 // list before the linked email, the campaign before its email drafts, the
 // ledger before its evidence and before the month's summary and statement
-// lines. Each step was a round trip and usually another loading message.
+// lines. A Bookkeeping transaction is a page of its own now and reads only
+// itself. Each step was a round trip and usually another loading message.
 // These tests pin the target: reads that do not depend on each other start
 // together, each is made once, and the page shows one loading state shaped
 // like the destination. A link to a Card opens the Card dialog over the page
@@ -238,29 +239,31 @@ test('a Bookkeeping month opens from Finance with every read in one wave', async
   expect(loading).toEqual(['Loading transactions']);
 });
 
-test('a link to a Bookkeeping line item reads the ledger and its evidence together', async ({ page }) => {
+test('a link to a Bookkeeping transaction reads its record in one wave and never the ledger', async ({ page }) => {
   await openOrigin(page);
-  const ledgerReads = [
-    '/api/bookkeeping/transactions', '/api/bookkeeping/invoices',
-    '/api/bookkeeping/documents', '/api/bookkeeping/links', '/api/bookkeeping/accounts', '/api/bookkeeping/reports',
-  ];
-  await slow(ledgerReads);
+  const recordReads = [`/api/bookkeeping/transactions/${transactionId}/record`, `/api/bookkeeping/transactions/${transactionId}/suggestions`];
+  await slow(recordReads);
+  // The address a transaction had while it was a dialog over its month lands on its page.
   const link = await addLink(page, `/bookkeeping?tx=${transactionId}`);
+  await recordStates(page);
   const { requests, documents, timeline } = watchApi(page);
   await link.click();
 
-  await expect(page.locator('#bookkeeping-transaction-dialog')).toBeVisible();
-  await expect(page.locator('#bookkeeping-transaction-dialog')).toContainText('Synthetic Link Sponsor');
+  await expect(page).toHaveURL(new RegExp(`/bookkeeping/transactions/${transactionId}$`));
+  await expect(page.locator('.bk-tx-record h1')).toHaveText('Synthetic Link Sponsor');
   await page.waitForLoadState('networkidle');
   expect(documents).toEqual([]);
-  expect(new Set(requests).size).toBe(requests.length);
-  expect(requests).toEqual(expect.arrayContaining(ledgerReads.map((path) => `GET ${path}`)));
-  // Only what depends on the line item's month waits for the ledger: the
-  // year's summary, that month's statement lines and review state, and the
-  // item's suggestions.
-  const chained = chainedReads(timeline);
-  expect(chained.filter((request) => ledgerReads.some((path) => request === `GET ${path}`))).toEqual([]);
-  expect(chained.every((request) => /\/api\/(finance\/summary|reconcile\/months\/|bookkeeping\/review\?|bookkeeping\/transactions\/[^/]+\/suggestions)/.test(request))).toBe(true);
+  // The record and what may belong to it, together and once each: no ledger,
+  // no list of every document or link, no month of statement lines.
+  expect([...requests].sort()).toEqual(recordReads.map((path) => `GET ${path}`).sort());
+  expect(chainedReads(timeline)).toEqual([]);
+  // Plans, then one loading state shaped like the record, then the record.
+  const states = await statesOf(page);
+  expect([...new Set(states.flatMap((state) => state.loading))]).toEqual([]);
+  expect(await page.locator('.bookkeeping-ledger, dialog[open]').count()).toBe(0);
+  const painted = states.filter((state) => state.headings.includes('Synthetic Link Sponsor'));
+  expect(painted.length).toBeGreaterThan(0);
+  expect(painted.every((state) => state.headings.includes('Booking'))).toBe(true);
 });
 
 test('a Card link on a plan opens the Card dialog over the plan', async ({ page }) => {

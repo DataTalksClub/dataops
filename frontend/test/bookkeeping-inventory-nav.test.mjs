@@ -60,7 +60,8 @@ test("the inventory surface owns its add action, table host and dialogs", () => 
   assert.doesNotMatch(markup, /data-inventory-scan/);
   assert.doesNotMatch(markup, /Scan ledger/);
   assert.match(markup, /data-inventory\b/);
-  assert.match(markup, /<dialog[^>]*data-inventory-transaction-dialog/);
+  // An item's payment is a bookkeeping record page, not a dialog of this surface.
+  assert.doesNotMatch(markup, /transaction-dialog/);
   assert.match(markup, /<dialog[^>]*data-inventory-add-dialog/);
   // Tapping an item opens its editor: a dakit dialog, filled when it opens.
   assert.match(markup, /<dialog class="dk-dialog" data-inventory-editor aria-labelledby="inventory-editor-title"><\/dialog>/);

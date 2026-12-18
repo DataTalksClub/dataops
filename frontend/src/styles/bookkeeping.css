@@ -98,10 +98,6 @@
 .bk-month { --dk-focus-ring: var(--dk-text-muted); }
 .bk-row { cursor: pointer; }
 .bk-row--pending-draft td { background: var(--dk-bg-muted); }
-.bk-row[aria-selected="true"] td {
-  border-bottom-color: var(--dk-border-strong);
-  background: var(--dk-bg-muted);
-}
 .bk-row:hover td { background: var(--dk-bg-hover); }
 
 .bk-month__head th {
@@ -627,8 +623,7 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
   text-align: center;
 }
 
-/* ---- Transaction record: a dk-record inside a dk-dialog ---- */
-.bk-transaction-dialog { --dk-dialog-width: calc(2 * var(--dk-size-split-list)); }
+/* ---- Transaction and statement line records ---- */
 /* A control that reads as a link: a file opened by its name, an invoice by
    its number. Kept out of the surface's boxed-button rule. */
 .bk-text-link {
@@ -655,12 +650,8 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
 .bk-tx-row__amount { flex: none; margin-left: auto; color: var(--dk-text-heading); }
 .bk-tx-row > .dk-button { flex: none; margin-left: auto; }
 .bk-tx-note { margin: 0; color: var(--dk-text-muted); }
-.bk-tx-what { display: grid; min-width: 0; }
-.bk-tx-what__row,
 .bk-tx-match { display: flex; align-items: center; gap: var(--dk-space-2); min-width: 0; }
-.bk-tx-what__row .dk-input,
 .bk-tx-match .dk-select { flex: 1 1 0; min-width: 0; }
-.bk-tx-what__row .dk-button,
 .bk-tx-match .dk-button { flex: none; }
 .bk-tx-record .dk-next .bk-tx-candidates { margin-top: var(--dk-space-1); }
 @media (max-width: 820px) {
@@ -772,25 +763,27 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
 .invoice-readiness ul { display: grid; gap: var(--dk-space-2); margin: var(--dk-space-2) 0 0; padding: 0; list-style: none; }
 .invoice-readiness__why { display: block; overflow-wrap: anywhere; }
 
-.invoice-surface { display: grid; gap: var(--dk-gap-block); min-width: 0; }
+/* ---- A record page of Bookkeeping: an invoice, a transaction, a statement line ---- */
+.bk-record-surface { display: grid; gap: var(--dk-gap-block); min-width: 0; }
 /* A record beside its document uses the room a wide screen has: the page
    canvas grows to the record's own limit, so the PDF is wide enough to read. */
-body[data-view="library"] .library-view #document-list:has(> .invoice-surface) { max-width: calc(var(--dk-size-measure) * 2); }
+body[data-view="library"] .library-view #document-list:has(> .bk-record-surface) { max-width: calc(var(--dk-size-measure) * 2); }
 /* The page scrolls inside its own padding: the PDF column starts level with
    the record and leaves that padding free below. */
-.invoice-record { --dk-record-document-inset: 0px; --dk-record-document-offset: calc(var(--dk-space-6) * 2); }
-.invoice-surface [hidden] { display: none; }
-.invoice-page__notice { margin: 0; }
-.invoice-record__form { display: grid; gap: var(--dk-gap-section); min-width: 0; }
+.bk-record-page { --dk-record-document-inset: 0px; --dk-record-document-offset: calc(var(--dk-space-6) * 2); }
+.bk-record-surface [hidden] { display: none; }
+.bk-record-notice { margin: 0; }
+.invoice-record__form,
+.bk-tx-form { display: grid; gap: var(--dk-gap-section); min-width: 0; }
 .invoice-record__quiet { margin: 0; color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 .invoice-record__save { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-2) var(--dk-space-3); }
 .invoice-record__list { display: grid; gap: var(--dk-space-2); margin: 0; padding: 0; list-style: none; }
 .invoice-record__error { margin: var(--dk-space-1) 0 0; color: var(--dk-danger-text); }
 .invoice-record__event { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--dk-space-1) var(--dk-space-4); }
 .invoice-record__event-meta { color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
-.invoice-record .dk-disclosure__body { display: grid; gap: var(--dk-space-3); }
+.bk-record-page .dk-disclosure__body { display: grid; gap: var(--dk-space-3); }
 /* The PDF fills its column; while it loads or fails the column says so. */
-.invoice-document { display: grid; min-width: 0; min-height: 0; }
-.invoice-document__frame { width: 100%; height: 100%; border: 0; }
-.invoice-document__state { display: grid; place-content: center; justify-items: center; gap: var(--dk-space-3); padding: var(--dk-space-4); color: var(--dk-text-muted); text-align: center; }
-.invoice-document__state p { margin: 0; }
+.bk-document { display: grid; min-width: 0; min-height: 0; }
+.bk-document__frame { width: 100%; height: 100%; border: 0; }
+.bk-document__state { display: grid; place-content: center; justify-items: center; gap: var(--dk-space-3); padding: var(--dk-space-4); color: var(--dk-text-muted); text-align: center; }
+.bk-document__state p { margin: 0; }

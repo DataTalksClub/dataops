@@ -3,7 +3,7 @@ import "../../dakit/collection.js";
 // list: one header line with the month navigator, Add transaction and the
 // ⋯ menu, then the table. Files, the accountant package/VAT, tuition
 // and the list of forwarded invoices are secondary views (?view=…) reached
-// from the ⋯ menu; one invoice is a page of its own (invoices.js).
+// from the ⋯ menu; what a row opens is a page of its own (index.js).
 // Inventory is a separate surface at /inventory.
 import { financeSectionHead, html } from "./shared.js";
 import { periodNavMarkup } from "../period-nav.js";
@@ -136,7 +136,6 @@ export function bookkeepingSurfaceMarkup() {
     <!-- Lives at the surface root, outside the ledger pane: the pane is hidden
          while a secondary view (files, VAT) is open, and a dialog
          inside a hidden ancestor cannot be shown. -->
-    <dialog class="dk-dialog bk-transaction-dialog" id="bookkeeping-transaction-dialog" aria-labelledby="bookkeeping-transaction-dialog-title"></dialog>
     <dialog class="surface-dialog bookkeeping-entry-dialog">
       <form method="dialog" novalidate>
         <header>

@@ -5,6 +5,7 @@
 import { html } from "./shared.js";
 import { cashDate, formatAmount, ledgerDate } from "./bookkeeping-format.js";
 import { eurValue, originalValue, resolveAccountName, signedAmount } from "./bookkeeping-ledger.js";
+import { transactionPath } from "./bookkeeping-paths.js";
 
 // Codes for the owner's own accounts. Which transfer goes to which account
 // is stored data (reconcile config); only public bank names live here.
@@ -79,7 +80,7 @@ function destinationCell(row, e) {
 function noteCell(row, e) {
   const text = row.note ? e(row.note) : "–";
   return row.transactionId
-    ? html`<a class="bk-withdrawals__note" href="?tx=${encodeURIComponent(row.transactionId)}" data-open-tx="${e(row.transactionId)}">${text}</a>`
+    ? html`<a class="bk-withdrawals__note" href="${e(transactionPath(row.transactionId))}" data-record-link data-open-tx="${e(row.transactionId)}">${text}</a>`
     : text;
 }
 

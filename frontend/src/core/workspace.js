@@ -69,14 +69,18 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   "/bookkeeping": {
     view: "bookkeeping",
     tasksSection: "queue",
-    params: ["month", "q", "account", "dir", "category", "needs", "tx", "view"],
+    params: ["month", "q", "account", "dir", "category", "needs", "view"],
   },
-  // One forwarded invoice; the list is /bookkeeping?view=invoices.
+  // What a row of the transaction table opens, each a page of its own: a
+  // posted transaction, a forwarded invoice (their list is
+  // /bookkeeping?view=invoices) and a statement line without a transaction.
+  "/bookkeeping/transactions/:transactionId": { view: "bookkeeping", tasksSection: "queue", params: [] },
   "/bookkeeping/invoices/:invoiceId": { view: "bookkeeping", tasksSection: "queue", params: [] },
+  "/bookkeeping/statement-lines/:period/:bankKey": { view: "bookkeeping", tasksSection: "queue", params: [] },
   // One tuition agreement; the list is /bookkeeping?view=tuition.
   "/bookkeeping/tuition/:agreementId": { view: "bookkeeping", tasksSection: "queue", params: [] },
-  // Inventory is its own top-level surface; `item` is the open item, `tx` the open payment.
-  "/inventory": { view: "inventory", tasksSection: "queue", params: ["item", "tx"] },
+  // Inventory is its own top-level surface; `item` is the open item.
+  "/inventory": { view: "inventory", tasksSection: "queue", params: ["item"] },
   // /invertory is a bookmarked misspelling; it lands on /inventory.
   "/invertory": { view: "inventory", tasksSection: "queue", params: [], canonicalPath: "/inventory" },
   // Bare /sponsors opens the default tab; every tab and record is a path.
@@ -199,6 +203,15 @@ export function isRealIsoDate(value) {
   );
 }
 
+// A transaction used to be addressed as ?tx=<id> over the ledger or the
+// inventory. It is a page now, and a link written before that lands on it.
+function movedRecordPath(path, query) {
+  const id = ["/bookkeeping", "/inventory"].includes(path) ? String(query.get("tx") || "").trim() : "";
+  if (!id) return "";
+  const draft = /^invoice-draft:(.+)$/.exec(id);
+  return draft ? `/bookkeeping/invoices/${encodeURIComponent(draft[1])}` : `/bookkeeping/transactions/${encodeURIComponent(id)}`;
+}
+
 export function canonicalWorkspaceUrl(path, params = new URLSearchParams()) {
   let matched;
   try {
@@ -263,6 +276,8 @@ export function parseWorkspaceLocation(
 
   const trimmedPath =
     rawPath.endsWith("/") && rawPath !== "/" ? rawPath.slice(0, -1) : rawPath;
+  const moved = movedRecordPath(trimmedPath, new URLSearchParams(rawQuery));
+  if (moved) return parseWorkspaceLocation(moved, location);
   const matched = matchRoutePath(WORKSPACE_ROUTE_DEFINITIONS, trimmedPath);
   if (!matched) return { invalid: true, reason: "unknown path" };
   const definition = matched.definition.canonicalPath

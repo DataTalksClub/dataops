@@ -157,7 +157,7 @@ test("cash month uses paid date only, falling back to the transaction booking da
 test("the table renders one compact row per transaction without changing stored values", () => {
   const before = JSON.stringify(rows);
   const vocab = { subtype: vocabulary(rows, "subtype"), category: vocabulary(rows, "category"), period: vocabulary(rows, "period") };
-  const markup = ledgerTableMarkup({ groups: groupByMonth(rows), hasEvidence: (id) => id === "a", vocab, selectedId: "b", e: escapeHtml });
+  const markup = ledgerTableMarkup({ groups: groupByMonth(rows), hasEvidence: (id) => id === "a", vocab, e: escapeHtml });
   assert.equal((markup.match(/class="bk-row/g) || []).length, 4);
   assert.match(markup, /−\$100\.00/);
   assert.match(markup, /bk-col-eur bk-amount--negative"[^>]*>−€86\.00<\/td>/);
@@ -170,7 +170,9 @@ test("the table renders one compact row per transaction without changing stored 
   assert.match(markup, />−\$15\.00<\/span>/, "a row without EUR shows its original value highlighted");
   assert.match(markup, /<time datetime="2026-09-07">/, "the cash date is primary when transaction and paid dates differ");
   assert.equal((markup.match(/class="bk-date__paid"/g) || []).length, 0);
-  assert.match(markup, /class="bk-row"\s+data-tx="b" aria-selected="true"/);
+  // Each row's link is the address of its record: a new tab opens the same page a click does.
+  assert.match(markup, /class="bk-row"\s+data-tx="b">[\s\S]*?<a class="bk-who" href="\/bookkeeping\/transactions\/b" data-record-link data-open-tx="b"/);
+  assert.doesNotMatch(markup, /aria-selected|href="\?tx=/);
   assert.doesNotMatch(markup, /is-uncategorised|is-pending-review|data-review-state/, "without a review state no row is marked");
   assert.match(markup, /<option value="Infrastructure" selected>/);
   assert.match(markup, /No invoice/);

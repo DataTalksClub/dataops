@@ -4,79 +4,16 @@
 // at /bookkeeping?view=invoices (mountInvoiceList); a row opens the page.
 import { createDisclosureMemory, recordSkeletonMarkup } from "../../core/record.js";
 import {
-  INVOICE_DEFAULT_ORIGIN, INVOICE_LIST_PATH, invoiceFormValues, invoiceListMarkup, invoiceMissingFields, invoiceMoney,
+  INVOICE_LIST_PATH, invoiceFormValues, invoiceListMarkup, invoiceMissingFields, invoiceMoney,
   invoiceNextMarkup, invoicePath, invoiceReadinessMarkup, invoiceRecordMarkup, invoiceShortName, invoiceTitle,
-  invoiceUnavailableMarkup, orderInvoiceQueue,
+  orderInvoiceQueue,
 } from "./invoice-record.js";
 import { askToConfirm } from "./record-confirm.js";
+import {
+  createDocumentColumn, createRecordReturn, DOCUMENT_COLUMN, mountRecordFrame, openInNewTab, plainClick,
+  recordUnavailableMarkup, rememberRecordOrigin, takeRecordOrigin,
+} from "./record-page.js";
 import { financeSectionHead } from "./shared.js";
-
-const plainClick = (event) => !(event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
-
-// Where an invoice was opened from. The opener leaves it here; the page
-// moves it into its own history entry, so reload and Forward keep the way
-// back, and the entry below is known to be the place to return to.
-const ORIGIN_STATE = "invoiceOrigin";
-let openedFrom = null;
-/** Called by whatever opens an invoice page, just before it navigates. */
-export function rememberInvoiceOrigin(origin) {
-  openedFrom = origin ? { label: origin.label, href: origin.href } : null;
-}
-// What the place returned to should say once: "Verified and published: …".
-let leftNotice = "";
-/** The one line an invoice left for the page it returned to, read once. */
-export function takeInvoiceNotice() {
-  const notice = leftNotice;
-  leftNotice = "";
-  return notice;
-}
-
-// How far the place an invoice was opened from was scrolled, kept in that
-// place's history entry and put back when Back returns to it.
-const SCROLL_STATE = "invoiceOriginScroll";
-export function createScrollMemory(element, historyRef) {
-  // Whatever scrolls `element` (its own box or the page around it) is the
-  // ancestor that is scrolled; it is found again by how far up it sits.
-  const ancestor = (depth) => {
-    let node = element;
-    for (let step = 0; step < depth && node; step += 1) node = node.parentElement;
-    return node;
-  };
-  return {
-    keep() {
-      if (!historyRef?.replaceState) return;
-      for (let node = element, depth = 0; node; node = node.parentElement, depth += 1) {
-        if (node.scrollTop > 0) {
-          historyRef.replaceState({ ...historyRef.state, [SCROLL_STATE]: { top: node.scrollTop, depth } }, "");
-          return;
-        }
-      }
-    },
-    restore() {
-      const kept = historyRef?.state?.[SCROLL_STATE];
-      if (!kept?.top) return;
-      const { [SCROLL_STATE]: _used, ...rest } = historyRef.state;
-      historyRef.replaceState(rest, "");
-      const reach = () => {
-        const box = ancestor(kept.depth);
-        if (box) box.scrollTop = kept.top;
-        return Boolean(box) && box.scrollTop >= kept.top - 1;
-      };
-      if (reach() || typeof globalThis.setTimeout !== "function") return;
-      // What sits under the table arrives a moment later and makes the page
-      // long enough: keep trying briefly, unless the person scrolls first.
-      const until = Date.now() + 2000;
-      let stopped = false;
-      const stop = () => { stopped = true; };
-      for (const name of ["wheel", "touchstart", "keydown"]) globalThis.addEventListener?.(name, stop, { once: true, passive: true });
-      const again = () => {
-        if (stopped || element.isConnected === false || reach() || Date.now() > until) return;
-        globalThis.setTimeout(again, 50);
-      };
-      globalThis.setTimeout(again, 50);
-    },
-  };
-}
 
 export const INVOICE_LIST_ORIGIN = Object.freeze({ label: "Forwarded invoices", href: INVOICE_LIST_PATH });
 
@@ -113,15 +50,12 @@ export async function mountInvoiceList(host, context, { onInvoicesChanged } = {}
   }
   // A row is a link to the invoice's page; the page returns here.
   list.addEventListener("click", (event) => {
-    if (event.target.closest("[data-review-invoice]") && plainClick(event)) rememberInvoiceOrigin(INVOICE_LIST_ORIGIN);
+    if (event.target.closest("[data-review-invoice]") && plainClick(event)) rememberRecordOrigin(INVOICE_LIST_ORIGIN);
   });
   host.querySelector("[data-invoice-refresh]").addEventListener("click", () => void refresh());
   await refresh();
   return { refresh };
 }
-
-const pdfStateMarkup = (text, retry = false) => `<div class="invoice-document__state"><p role="${retry ? "alert" : "status"}">${text}</p>${
-  retry ? '<button type="button" class="dk-button dk-button--secondary dk-button--sm" data-invoice-pdf-retry>Retry</button>' : ""}</div>`;
 
 /** Renders the invoice page into `root` and keeps it current after each change. */
 export async function mountInvoicePage(root, context, id) {
@@ -131,32 +65,20 @@ export async function mountInvoicePage(root, context, id) {
   const api = (path = "", init = {}) =>
     request(workApiUrl(`/api/bookkeeping/invoices${path}`), { ...init, headers: { "content-type": "application/json" } });
   const json = (method, body) => ({ method, body: JSON.stringify(body) });
-  root.innerHTML = `<p class="dk-callout invoice-page__notice" aria-live="polite" data-invoice-status hidden></p>
-    <div data-invoice-page></div>`;
-  const page = root.querySelector("[data-invoice-page]");
-  const status = root.querySelector("[data-invoice-status]");
+  const { page, say } = mountRecordFrame(root);
   const disclosures = createDisclosureMemory();
   const alive = () => root.isConnected !== false;
-
-  // The way back: what the opener left, kept in this history entry.
-  if (openedFrom && historyRef?.replaceState) {
-    historyRef.replaceState({ ...historyRef.state, [ORIGIN_STATE]: openedFrom }, "");
-  }
-  openedFrom = null;
-  const cameFrom = historyRef?.state?.[ORIGIN_STATE] || null;
-  const origin = cameFrom || INVOICE_DEFAULT_ORIGIN;
+  const cameFrom = takeRecordOrigin(historyRef);
+  const { origin, leave, replaceWith } = createRecordReturn({ cameFrom, historyRef, navigateCanonicalWorkspace });
 
   let selected = null;
   let items = [];
   let people = {};
-  let pdf = { state: "idle", url: "" };
+  const pdf = createDocumentColumn({
+    page, escapeHtml, alive,
+    loadUrl: async () => (await api(`/${encodeURIComponent(selected.id)}/document`)).url,
+  });
 
-  function say(text = "", tone = "") {
-    status.textContent = text;
-    status.hidden = !text;
-    status.className = `dk-callout${tone ? ` dk-callout--${tone}` : ""} invoice-page__notice`;
-    if (tone === "danger") status.setAttribute("role", "alert"); else status.removeAttribute("role");
-  }
   async function safe(action) {
     try {
       await action();
@@ -175,81 +97,19 @@ export async function mountInvoicePage(root, context, id) {
       isOpen: (key, fallback) => disclosures.isOpen(record.id, key, fallback),
       nextId: others[0]?.id || "",
       more: others.length,
-      documentHtml: '<div class="invoice-document" data-invoice-pdf></div>',
+      documentHtml: DOCUMENT_COLUMN,
     };
   }
-
-  // The PDF beside the values: read only when its column is shown.
-  const pdfHost = () => page.querySelector("[data-invoice-pdf]");
-  const pdfShown = () => {
-    const host = pdfHost();
-    return Boolean(host) && host.getClientRects?.().length > 0;
-  };
-  function paintPdf() {
-    const host = pdfHost();
-    if (!host) return;
-    if (pdf.state === "ready") {
-      // The link is short-lived; the frame keeps the page it loaded.
-      host.innerHTML = `<iframe class="invoice-document__frame" title="Invoice PDF" src="${escapeHtml(pdf.url)}#toolbar=0&amp;navpanes=0&amp;view=FitH"></iframe>`;
-    } else if (pdf.state === "failed") {
-      host.innerHTML = pdfStateMarkup("The PDF could not be shown here. Open PDF still works.", true);
-    } else {
-      host.innerHTML = pdfStateMarkup("Loading the PDF…");
-    }
-  }
-  async function showPdf({ again = false } = {}) {
-    if (!selected || !pdfShown()) return;
-    if (pdf.state === "loading" || (pdf.state !== "idle" && !again)) return paintPdf();
-    const recordId = selected.id;
-    pdf = { state: "loading", url: "" };
-    paintPdf();
-    try {
-      const result = await api(`/${encodeURIComponent(recordId)}/document`);
-      pdf = { state: "ready", url: result.url };
-    } catch {
-      pdf = { state: "failed", url: "" };
-    }
-    if (alive() && selected?.id === recordId) paintPdf();
-    return undefined;
-  }
-  const Observer = globalThis.ResizeObserver;
-  const watcher = Observer ? new Observer(() => {
-    if (!alive()) return watcher.disconnect();
-    if (pdf.state === "idle") void showPdf();
-    return undefined;
-  }) : null;
 
   function paintRecord(record, { focus = false } = {}) {
     selected = record;
     page.innerHTML = invoiceRecordMarkup(record, escapeHtml, recordOptions(record));
     setRouteTitle?.(invoiceTitle(record));
     if (focus) page.querySelector(".dk-record__title")?.focus?.({ preventScroll: true });
-    const article = page.querySelector(".dk-record");
-    if (watcher && article) {
-      watcher.disconnect();
-      watcher.observe(article);
-    }
-    if (pdf.state === "idle") void showPdf(); else paintPdf();
+    pdf.watch(page.querySelector(".dk-record"));
   }
 
-  // Back to where the invoice was opened from. Opened inside the app, that
-  // place is the history entry below, so the month, its filters and the
-  // scroll position come back with it; a direct address has no such entry.
-  function leave(notice = "") {
-    leftNotice = notice;
-    if (cameFrom && historyRef?.back) return historyRef.back();
-    return navigateCanonicalWorkspace?.(...routeOf(origin.href));
-  }
-  function routeOf(href) {
-    const url = new URL(href, "http://local");
-    return [url.pathname, Object.fromEntries(url.searchParams)];
-  }
-  // Another invoice (a possible duplicate, the next one to review) takes
-  // this page's place, so the way back still leads to where this began.
-  function openOther(otherId) {
-    rememberInvoiceOrigin(cameFrom);
-    return navigateCanonicalWorkspace?.(invoicePath(otherId), {}, { history: "replace" });
-  }
+  const openOther = (otherId) => replaceWith(invoicePath(otherId));
 
   // While values are edited the Next band follows them: how many are still
   // missing, and that verifying will save first.
@@ -321,8 +181,8 @@ export async function mountInvoicePage(root, context, id) {
   page.addEventListener("click", async (event) => {
     const button = event.target.closest("button, a");
     if (!button) return undefined;
-    if (button.matches("[data-invoice-retry]")) return void load();
-    if (button.matches("[data-invoice-back]")) {
+    if (button.matches("[data-record-retry]")) return void load();
+    if (button.matches("[data-record-back]")) {
       if (!plainClick(event)) return undefined;
       event.preventDefault();
       return void leave();
@@ -334,15 +194,10 @@ export async function mountInvoicePage(root, context, id) {
       return void openOther(button.dataset.invoiceOpen);
     }
     if (button.dataset.invoiceGo) return goToField(button.dataset.invoiceGo);
-    if (button.matches("[data-invoice-pdf-retry]")) return void showPdf({ again: true });
+    if (button.matches("[data-record-pdf-retry]")) return void pdf.show({ again: true });
     if (button.matches("[data-invoice-document]")) {
       return safe(async () => {
-        const result = await api(`/${encodeURIComponent(selected.id)}/document`);
-        const link = documentRef.createElement("a");
-        link.href = result.url;
-        link.target = "_blank";
-        link.rel = "noopener";
-        link.click();
+        openInNewTab(documentRef, (await api(`/${encodeURIComponent(selected.id)}/document`)).url);
       });
     }
     if (button.matches("[data-invoice-copy-checksum]")) {
@@ -382,7 +237,7 @@ export async function mountInvoicePage(root, context, id) {
   async function load() {
     say();
     selected = null;
-    pdf = { state: "idle", url: "" };
+    pdf.reset();
     page.innerHTML = recordSkeletonMarkup("Loading invoice");
     // One wave: the invoice, the others it may name (a possible duplicate,
     // the next one to review) and the accounts its history names.
@@ -392,7 +247,12 @@ export async function mountInvoicePage(root, context, id) {
     if (!alive()) return;
     if (record.status === "rejected") {
       const missing = record.reason?.status === 404;
-      page.innerHTML = invoiceUnavailableMarkup({ missing, error: record.reason?.message || "request failed", origin }, escapeHtml);
+      page.innerHTML = recordUnavailableMarkup({
+        missing, origin, className: "invoice-record",
+        title: missing ? "Invoice not found" : "Invoice unavailable",
+        message: missing ? "No forwarded invoice exists at this address. It may have been removed."
+          : `The invoice could not be loaded: ${record.reason?.message || "request failed"}`,
+      }, escapeHtml);
       setRouteTitle?.(missing ? "Invoice not found" : "Invoice unavailable");
       return;
     }
