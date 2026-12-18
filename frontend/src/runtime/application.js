@@ -26,7 +26,7 @@ import {
   taskNeedsProofInstruction, usersFromWorkPayload,
 } from "../core/operations-model.js";
 import { createWorkModel } from "../core/work-model.js";
-import { createFinanceSurface } from "../surfaces/finance/index.js";
+import { bindBookkeepingData, createFinanceSurface, forgetBookkeepingData } from "../surfaces/finance/index.js";
 import { createAdminSurface } from "../surfaces/operations/index.js";
 import { createPlanningSurface } from "../surfaces/planning.js";
 import { createTasksSurface } from "../surfaces/tasks/index.js";
@@ -285,8 +285,8 @@ const {
   fetchImpl: (...args) => fetch(...args),
   HTMLElementClass: HTMLElement,
   isOperationsWorkspaceVisible,
-  onActorKnown: (actor) => accessShell.learn(actor.role),
-  onSignOut: () => accessShell.forget(),
+  onActorKnown: (actor) => { accessShell.learn(actor.role); bindBookkeepingData(actor.id); },
+  onSignOut: () => { accessShell.forget(); forgetBookkeepingData(); },
   refreshDocuments,
   showWorkspaceSurface,
   windowRef: window,

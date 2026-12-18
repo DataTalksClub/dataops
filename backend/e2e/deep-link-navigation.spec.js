@@ -234,9 +234,66 @@ test('a Bookkeeping month opens from Finance with every read in one wave', async
   expect([...requests].sort()).toEqual(reads.map((path) => `GET ${path}${query[path] || ''}`).sort());
   expect(chainedReads(timeline)).toEqual([]);
 
-  // Finance, then one loading state, then the month with its sections filled.
+  // Finance, then the month: the table's own loading state first, and after it
+  // at most the place the year's summary fills, never a second whole-page state.
   const loading = [...new Set((await statesOf(page)).flatMap((state) => state.loading))];
-  expect(loading).toEqual(['Loading transactions']);
+  expect(loading[0]).toBe('Loading transactions');
+  expect(loading.slice(1).every((state) => state === SUMMARY_LOADING)).toBe(true);
+});
+
+const SUMMARY_LOADING = 'Loading tax and health-insurance entries';
+const MONTH_READS = [
+  '/api/bookkeeping/transactions', '/api/bookkeeping/invoices',
+  '/api/bookkeeping/documents', '/api/bookkeeping/links', '/api/bookkeeping/accounts', '/api/bookkeeping/reports',
+  '/api/finance/summary', '/api/bookkeeping/review', '/api/reconcile/months/2026-10', '/api/reconcile/months/2026-11', '/api/reconcile/months/2026-12',
+];
+
+// A slowed read must not reach into the next test.
+test.afterEach(() => fetch(`${server.baseURL}/__e2e__/route-faults`, { method: 'DELETE' }));
+
+test('the month table is drawn when the transactions arrive and does not wait for a slow summary', async ({ page }) => {
+  await openOrigin(page);
+  await slow(['/api/finance/summary'], 2500);
+  await page.goto(`${server.baseURL}/bookkeeping?month=2026-11`);
+  const row = page.locator('.bookkeeping-ledger [data-tx]', { hasText: 'Synthetic Link Sponsor' });
+  await expect(row).toBeVisible({ timeout: 2000 });
+  // The summary has not answered: its section says so in its own place, under the drawn table.
+  await expect(page.locator('.bookkeeping-ledger .bk-mandatory-payments').first()).toContainText(SUMMARY_LOADING);
+  await expect(page.locator('.bookkeeping-ledger')).not.toContainText(SUMMARY_LOADING, { timeout: 5000 });
+  await expect(row).toBeVisible();
+});
+
+test('returning to a month shows it at once from memory while every read is taken again behind it', async ({ page }) => {
+  await openOrigin(page, '/bookkeeping?month=2026-11');
+  const row = page.locator('.bookkeeping-ledger [data-tx]', { hasText: 'Synthetic Link Sponsor' });
+  await expect(row).toBeVisible();
+  await page.waitForLoadState('networkidle');
+
+  // Leave the month the way a record page does, then come back with every read slow.
+  await (await addLink(page, '/finance')).click();
+  await expect(page).toHaveURL(/\/finance$/);
+  await expect(page.locator('#document-list h1').first()).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  // Long enough away that nothing in memory counts as just read.
+  await page.waitForTimeout(10_500);
+  await slow(MONTH_READS, 2000);
+  await recordStates(page);
+  const { requests, timeline } = watchApi(page);
+  const leftAt = Date.now();
+  await page.goBack();
+  await expect(row).toBeVisible({ timeout: 1000 });
+  expect(Date.now() - leftAt).toBeLessThan(1500);
+  // No read has answered yet, and the page shows the month, never a loading state.
+  const monthReads = () => timeline.filter((entry) => /\/api\/(bookkeeping|finance|reconcile)\//.test(entry.request));
+  expect(monthReads().length).toBeGreaterThan(5);
+  expect(monthReads().every((entry) => entry.finishedAt === null)).toBe(true);
+  await page.waitForLoadState('networkidle');
+  await expect(row).toBeVisible();
+  expect((await statesOf(page)).flatMap((state) => state.loading)).toEqual([]);
+  // Each address is read again exactly once.
+  const monthRequests = requests.filter((request) => /\/api\/(bookkeeping|finance|reconcile)\//.test(request));
+  expect(new Set(monthRequests).size).toBe(monthRequests.length);
+  expect(monthRequests).toEqual(expect.arrayContaining(['GET /api/bookkeeping/transactions', 'GET /api/finance/summary?year=2026', 'GET /api/bookkeeping/review?period=2026-11']));
 });
 
 test('a link to a Bookkeeping transaction reads its record in one wave and never the ledger', async ({ page }) => {

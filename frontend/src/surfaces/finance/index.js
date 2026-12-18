@@ -1,4 +1,5 @@
 import { createBookkeepingSurface } from "./bookkeeping.js";
+import { observeBookkeepingWrites } from "./bookkeeping-data.js";
 import { statementLineOf, transactionIdOf, transactionPath } from "./bookkeeping-paths.js";
 import { mountStatementLinePage } from "./bookkeeping-statement-line.js";
 import { mountTransactionPage } from "./bookkeeping-transaction-page.js";
@@ -10,7 +11,11 @@ import { createSponsorCrmSurface } from "./sponsors.js";
 import { mountTuitionAgreementPage, tuitionAgreementIdOf } from "./tuition-record.js";
 import "./bookkeeping-statement.js";
 
-export function createFinanceSurface(context) {
+export { bindBookkeepingData, forgetBookkeepingData } from "./bookkeeping-data.js";
+
+export function createFinanceSurface(rawContext) {
+  // Every finance page's writes are noted by the Bookkeeping page's memory.
+  const context = { ...rawContext, request: observeBookkeepingWrites(rawContext.request) };
   const bookkeeping = createBookkeepingSurface(context);
   const inventory = createInventorySurface(context);
   const sponsors = createSponsorCrmSurface(context);

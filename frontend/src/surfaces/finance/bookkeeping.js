@@ -1,3 +1,4 @@
+import { openBookkeepingData } from "./bookkeeping-data.js";
 import { createTuitionLoader } from "./tuition.js";
 import { mountBookkeepingNavigation } from "./bookkeeping-navigation.js";
 import { bookkeepingSurfaceMarkup } from "./bookkeeping-markup.js";
@@ -67,6 +68,7 @@ export function createBookkeepingSurface(context) {
   const historyRef = context.historyRef || globalThis.history;
 
   async function renderBookkeepingSurface() {
+    const memory = openBookkeepingData(context.request), request = memory.request;
     documentList.replaceChildren();
     const surface = document.createElement("section");
     surface.className = "bookkeeping-surface dk-fill";
@@ -105,6 +107,7 @@ export function createBookkeepingSurface(context) {
       entryDialog = surface.querySelector(".bookkeeping-entry-dialog"),
       form = entryDialog.querySelector("form"),
       status = surface.querySelector("[data-bookkeeping-status]");
+    if (memory.has(workApiUrl("/api/bookkeeping/transactions"))) ledger.textContent = "";
     const api = (path, options = {}) =>
       request(workApiUrl(`/api/bookkeeping${path}`), {
         headers: {
@@ -473,6 +476,23 @@ export function createBookkeepingSurface(context) {
         accountOptionsMarkup(accounts, escapeHtml);
       renderDocuments();
     }
+    function failEvidence() {
+      surface.querySelector(".bookkeeping-documents").textContent = "Could not load private documents.";
+      status.textContent = "Retry by reopening Bookkeeping.";
+    }
+    // A background read answered differently from memory: all are taken again (from memory now) and drawn in place.
+    async function refreshFromServer() {
+      ledgerLoaded = false;
+      const [transactions, invoices, evidence] = await Promise.allSettled([api("/transactions"), api("/invoices"), readEvidence()]);
+      if (transactions.status === "fulfilled") entries = transactions.value.items || [];
+      if (invoices.status === "fulfilled") applyInvoiceItems(invoices.value.items || []);
+      if (evidence.status === "fulfilled") applyEvidence(evidence.value);
+      financeSummary.invalidate();
+      reconciliationCache.clear();
+      await Promise.allSettled([loadLensReads(), openInvoices.refresh()]);
+      ledgerLoaded = true;
+      renderAll();
+    }
     // After a change to the evidence: the summary and the reconciliation were
     // computed from the old evidence, so they are read again with it.
     async function refreshEvidence() {
@@ -801,14 +821,16 @@ export function createBookkeepingSurface(context) {
       );
       vatYears.value = years[0] || "";
       markEntriesLoaded();
-      const evidence = await evidenceReads;
-      if (lens === addressedLens) await addressedLensReads;
+      // The table is drawn as soon as the ledger is in, together with what
+      // memory already holds; every other read fills its own place as it answers.
+      const evidence = await memory.known(evidenceReads, lens === addressedLens ? addressedLensReads : loadLensReads());
       ledgerLoaded = true;
-      applyEvidence(evidence);
+      if (evidence) applyEvidence(evidence);
+      else evidenceReads.then((late) => { applyEvidence(late); renderLedger(); }, failEvidence);
       renderAll();
+      memory.onRefreshed(() => surface.isConnected !== false && safeAction(refreshFromServer, "Could not refresh bookkeeping"));
       // The invoices decide which earlier months the month carries, so those are read once they are in.
-      if (lens !== addressedLens) { void refreshBankOnlyRows(); void loadStatementLinks(); void review.refresh(); }
-      else if (openInvoices.periods().length) void review.refresh();
+      if (lens === addressedLens && openInvoices.periods().length) void review.refresh();
       void openInvoices.refresh();
       ledgerScroll.restore();
       const notice = takeRecordNotice();
@@ -816,9 +838,7 @@ export function createBookkeepingSurface(context) {
       if (view === "package") await renderVat();
     } catch (error) {
       ledger.textContent = `Could not load bookkeeping: ${error.message}`;
-      surface.querySelector(".bookkeeping-documents").textContent =
-        "Could not load private documents.";
-      status.textContent = "Retry by reopening Bookkeeping.";
+      failEvidence();
     }
   }
 

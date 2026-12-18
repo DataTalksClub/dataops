@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, test } from "node:test";
+import { afterEach, beforeEach, describe, test } from "node:test";
 
 import { formatAmount } from "../src/surfaces/finance/bookkeeping-format.js";
 
-import { createFinanceSurface } from "../src/surfaces/finance/index.js";
+import { createFinanceSurface, forgetBookkeepingData } from "../src/surfaces/finance/index.js";
+import { observeBookkeepingWrites } from "../src/surfaces/finance/bookkeeping-data.js";
 import { ledgerRowMarkup } from "../src/surfaces/finance/bookkeeping-ledger.js";
 import { escapeHtml } from "../src/core/html.js";
 import { createSponsorFinance } from "../src/surfaces/finance/sponsor-finance.js";
@@ -420,6 +421,8 @@ async function openSponsorTab(document, view) {
 }
 
 describe("Finance surface boundary", () => {
+  // Each test is a session of its own: nothing an earlier one read is in memory.
+  beforeEach(forgetBookkeepingData);
   test("treats missing sponsor finance as an empty state and keeps actual failures visible", async () => {
     createHarness();
     const surface = new FakeElement("section");
@@ -632,6 +635,189 @@ describe("Finance surface boundary", () => {
     assert.match(ledgerHtml, /data-pending-invoice="draft-nov-1"/);
     assert.match(ledgerHtml, /data-review-state="draft"[^>]*>Draft</);
     assert.match(ledgerHtml, /Contabo GmbH/);
+  });
+
+  // A synthetic books server for the month page: answers can change between
+  // visits, and `hold` keeps an address unanswered to show what does not wait for it.
+  function monthServer() {
+    const invoiceId = "c".repeat(64);
+    const answers = {
+      "/api/bookkeeping/transactions": { items: [
+        { id: "tx-a", transactionDate: "2026-11-03", paidDate: "2026-11-03", counterparty: "Synthetic Hosting", description: "Servers", entryType: "expense", amount: "40.00", currency: "EUR", category: "Hosting" },
+        { id: "tx-b", transactionDate: "2026-11-09", paidDate: "2026-11-09", counterparty: "Synthetic Tools", description: "Licences", entryType: "expense", amount: "25.00", currency: "EUR", category: "Software" },
+      ] },
+      "/api/bookkeeping/invoices": { items: [{ id: invoiceId, status: "pending", fields: { transactionDate: "2026-11-20", counterparty: "Synthetic Draft Vendor", description: "Draft invoice", amount: "9.00", currency: "EUR" } }] },
+      "/api/bookkeeping/documents": { items: [] }, "/api/bookkeeping/links": { items: [] },
+      "/api/bookkeeping/accounts": { items: [] }, "/api/bookkeeping/reports": { items: [] },
+      "/api/bookkeeping/review?period=2026-11": { period: "2026-11", pending: 1, unclassified: 0, rows: [
+        { id: "tx-a", kind: "transaction", review: "pending", classified: true },
+        { id: "tx-b", kind: "transaction", review: "reviewed", classified: true },
+      ] },
+      "/api/finance/summary?year=2026": { entries: [], months: [{ month: "2026-11", moneyIn: 0, moneyOut: 65 }], totals: {} },
+    };
+    const held = new Map();
+    const calls = [];
+    const request = async (url, options = {}) => {
+      const method = String(options.method || "GET").toUpperCase();
+      const address = String(url);
+      calls.push(`${method} ${address}`);
+      if (held.has(address)) await held.get(address).promise;
+      if (/^\/api\/reconcile\/months\/\d{4}-\d{2}$/.test(address)) return { period: address.slice(-7), rows: [], statements: [] };
+      const answer = answers[`${method} ${address}`] ?? answers[address];
+      if (answer === undefined) throw new Error(`Unexpected request: ${method} ${address}`);
+      return structuredClone(answer);
+    };
+    const hold = (address) => { let release; const promise = new Promise((resolve) => { release = resolve; }); held.set(address, { promise, release }); };
+    const release = (address) => { held.get(address)?.release(); held.delete(address); };
+    const open = () => createHarness({
+      request,
+      locationRef: { pathname: "/bookkeeping", search: "?month=2026-11" },
+      historyRef: { state: null, replaceState() {}, pushState() {} },
+    });
+    return { answers, calls, hold, release, open, invoiceId, reads: Object.keys(answers) };
+  }
+  const ledgerOf = (document) => document.surface.querySelector(".bookkeeping-ledger");
+  const shown = (document) => ledgerOf(document).innerHTML || ledgerOf(document).textContent;
+  // The data layer reads the wall clock: a later visit is one the memory is no longer "just read" for.
+  async function later(run) {
+    const real = Date.now;
+    Date.now = () => real() + 60_000;
+    try { return await run(); } finally { Date.now = real; }
+  }
+
+  test("a first visit draws the table when the transactions arrive, without waiting for the summary, review or statement lines", async () => {
+    const books = monthServer();
+    books.hold("/api/finance/summary?year=2026");
+    books.hold("/api/bookkeeping/review?period=2026-11");
+    books.hold("/api/reconcile/months/2026-11");
+    const { document, finance } = books.open();
+    await finance.renderBookkeepingSurface();
+    await settle();
+    assert.match(shown(document), /Synthetic Hosting/);
+    assert.match(shown(document), /Synthetic Tools/);
+    assert.doesNotMatch(shown(document), /Loading transactions/);
+    // The section the summary fills says so in its own place.
+    assert.match(shown(document), /Loading tax and health-insurance entries/);
+    assert.doesNotMatch(shown(document), /data-review-state="pending"/);
+
+    books.release("/api/bookkeeping/review?period=2026-11");
+    await settle();
+    assert.match(shown(document), /data-review-state="pending"/, "the review marks fill in when their read answers");
+    books.release("/api/finance/summary?year=2026");
+    books.release("/api/reconcile/months/2026-11");
+    await settle();
+    assert.doesNotMatch(shown(document), /Loading tax and health-insurance entries/);
+    assert.match(shown(document), /Synthetic Hosting/);
+  });
+
+  test("returning to a month shows its table, review marks and sections at once from memory, before any request answers", async () => {
+    const books = monthServer();
+    const first = books.open();
+    await first.finance.renderBookkeepingSurface();
+    await settle();
+    const complete = shown(first.document);
+    assert.match(complete, /data-review-state="pending"/);
+
+    await later(async () => {
+      // Nothing answers on the way back: every read hangs.
+      for (const address of [...books.reads, "/api/reconcile/months/2026-10", "/api/reconcile/months/2026-11", "/api/reconcile/months/2026-12"]) books.hold(address);
+      const before = books.calls.length;
+      const back = books.open();
+      await back.finance.renderBookkeepingSurface();
+      assert.equal(shown(back.document), complete, "the same month, complete, with no answer from the server");
+      assert.doesNotMatch(shown(back.document), /Loading/);
+      // Every read is taken again behind what is shown, each address once.
+      const again = books.calls.slice(before);
+      assert.deepEqual([...again].sort(), [...new Set(again)].sort());
+      assert.ok(again.includes("GET /api/bookkeeping/transactions") && again.includes("GET /api/finance/summary?year=2026"));
+      for (const address of [...books.reads, "/api/reconcile/months/2026-10", "/api/reconcile/months/2026-11", "/api/reconcile/months/2026-12"]) books.release(address);
+      await settle();
+      assert.equal(shown(back.document), complete, "unchanged answers leave the page as it is");
+    });
+  });
+
+  test("an answer that changed while away is drawn in place after the month was shown from memory", async () => {
+    const books = monthServer();
+    const first = books.open();
+    await first.finance.renderBookkeepingSurface();
+    await settle();
+    books.answers["/api/bookkeeping/transactions"].items.push(
+      { id: "tx-c", transactionDate: "2026-11-15", paidDate: "2026-11-15", counterparty: "Synthetic Added Elsewhere", description: "Booked by another session", entryType: "expense", amount: "5.00", currency: "EUR", category: "Software" },
+    );
+    await later(async () => {
+      books.hold("/api/bookkeeping/transactions");
+      const back = books.open();
+      await back.finance.renderBookkeepingSurface();
+      assert.match(shown(back.document), /Synthetic Hosting/);
+      assert.doesNotMatch(shown(back.document), /Synthetic Added Elsewhere/);
+      books.release("/api/bookkeeping/transactions");
+      await settle();
+      await settle();
+      assert.match(shown(back.document), /Synthetic Added Elsewhere/);
+      assert.match(shown(back.document), /Synthetic Hosting/);
+    });
+  });
+
+  test("an edited transaction, a row marked reviewed and a verified invoice are on the month at once on return", async () => {
+    const books = monthServer();
+    const first = books.open();
+    await first.finance.renderBookkeepingSurface();
+    await settle();
+    assert.match(shown(first.document), /Synthetic Draft Vendor/);
+
+    // The record pages are other finance surfaces: their writes pass through the same observer.
+    const recordPage = observeBookkeepingWrites(async (url, options) => {
+      const address = String(url);
+      if (address === "/api/bookkeeping/transactions/tx-b") {
+        return { ...books.answers["/api/bookkeeping/transactions"].items[1], counterparty: "Synthetic Tools Renamed" };
+      }
+      if (address === "/api/bookkeeping/review/mark") {
+        return { period: "2026-11", changed: 1, state: { period: "2026-11", pending: 0, unclassified: 0, rows: [
+          { id: "tx-a", kind: "transaction", review: "reviewed", classified: true },
+          { id: "tx-b", kind: "transaction", review: "reviewed", classified: true },
+        ] } };
+      }
+      if (address === `/api/bookkeeping/invoices/${books.invoiceId}/verify`) return { id: books.invoiceId, status: "confirmed", fields: {} };
+      if (address === "/api/bookkeeping/transactions" && !options?.method) {
+        // The verified invoice is a transaction now.
+        return { items: [...books.answers["/api/bookkeeping/transactions"].items.map((item) => (item.id === "tx-b" ? { ...item, counterparty: "Synthetic Tools Renamed" } : item)),
+          { id: "tx-from-invoice", transactionDate: "2026-11-20", paidDate: "2026-11-20", counterparty: "Synthetic Draft Vendor Posted", description: "Draft invoice", entryType: "expense", amount: "9.00", currency: "EUR", category: "Software" }] };
+      }
+      throw new Error(`Unexpected write: ${address}`);
+    });
+    await recordPage("/api/bookkeeping/transactions/tx-b", { method: "PUT", body: "{}" });
+    await recordPage("/api/bookkeeping/review/mark", { method: "POST", body: "{}" });
+    await recordPage(`/api/bookkeeping/invoices/${books.invoiceId}/verify`, { method: "POST", body: "{}" });
+    await settle();
+
+    await later(async () => {
+      for (const address of books.reads) books.hold(address);
+      const back = books.open();
+      await back.finance.renderBookkeepingSurface();
+      const html = shown(back.document);
+      assert.match(html, /Synthetic Tools Renamed/, "the edit");
+      assert.doesNotMatch(html, /data-review-state="pending"/, "the review mark");
+      assert.doesNotMatch(html, new RegExp(`data-pending-invoice="${books.invoiceId}"`), "the verified draft is no longer a draft row");
+      assert.match(html, /Synthetic Draft Vendor Posted/, "the transaction the invoice became");
+      for (const address of books.reads) books.release(address);
+    });
+  });
+
+  test("after sign-out nothing is shown from memory", async () => {
+    const books = monthServer();
+    const first = books.open();
+    await first.finance.renderBookkeepingSurface();
+    await settle();
+    forgetBookkeepingData();
+    books.hold("/api/bookkeeping/transactions");
+    const next = books.open();
+    const rendering = next.finance.renderBookkeepingSurface();
+    await settle();
+    assert.doesNotMatch(shown(next.document), /Synthetic Hosting/);
+    books.release("/api/bookkeeping/transactions");
+    await rendering;
+    await settle();
+    assert.match(shown(next.document), /Synthetic Hosting/);
   });
 
   test("the inventory surface mounts standalone and fetches its items", async () => {

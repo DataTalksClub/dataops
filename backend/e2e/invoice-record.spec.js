@@ -31,6 +31,8 @@ test('an invoice clicked in the ledger opens alone as a page, and Back returns t
   const draft = page.locator(`[data-pending-invoice="${id('b')}"]`);
   await expect(draft).toBeVisible();
   await expect(draft.locator('[data-open-invoice-review]')).toHaveAttribute('href', `/bookkeeping/invoices/${id('b')}`);
+  // The rows are drawn before the sections under them have answered: the page is as long as it gets once they have.
+  await page.waitForLoadState('networkidle');
   // Scrolled a little: the row stays in view, so clicking it does not scroll the page again.
   const scrolled = await page.evaluate(() => {
     const main = document.querySelector('main.dk-main');
