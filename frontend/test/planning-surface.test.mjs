@@ -1,3 +1,4 @@
+import { setAccessRole } from "../src/core/access.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 
@@ -330,6 +331,10 @@ function calendarEntry({ id, title, date, kind = "webinar", kindLabel = "Webinar
     entity: { type: "card", id }, href: `/cards?cardId=${id}`,
   };
 }
+
+// These tests run as an admin account, which is offered links into the
+// admin-only areas; the cases that say otherwise switch the role themselves.
+setAccessRole("admin");
 
 describe("Planning surface production behavior", () => {
   test("calendar tile cleanup is display-only and keeps linked source entries available", () => {
@@ -1713,6 +1718,19 @@ describe("Planning surface production behavior", () => {
     assert.match(html, /href="\/cards\?cardId=card-9"/);
     assert.doesNotMatch(html, /data-slot-book|data-slot-release|data-create-card|data-edit=/, "past rows are read-only");
     assert.equal(dom.alerts.innerHTML, "", "past issues raise no alerts");
+
+    // An account that cannot open the CRM reads the sponsor's name unlinked.
+    setAccessRole("operator");
+    try {
+      dom.viewPast.onclick();
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      setAccessRole("admin");
+    }
+    assert.match(dom.slots.innerHTML, /<strong>Secondary:<\/strong> Second<\/span>/);
+    assert.doesNotMatch(dom.slots.innerHTML, /\/sponsors\//);
+    dom.viewPast.onclick();
+    await new Promise((r) => setTimeout(r, 0));
 
     dom.viewUpcoming.onclick();
     await new Promise((r) => setTimeout(r, 0));

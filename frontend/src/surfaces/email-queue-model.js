@@ -1,3 +1,4 @@
+import { canOfferPath } from "../core/access.js";
 // Email queue model (email-queue.js renders it). Pure functions of the
 // /api/email-queue payloads. Contract: backend/src/routes/emailQueue.ts.
 //   GET /api/email-queue?status=&tag=&basis=&q=&campaignId=
@@ -369,7 +370,10 @@ export function batchNotice({ approved, failed }, items = []) {
 // ── Links ────────────────────────────────────────────────────────────────
 export const emailPath = (id) => `${EMAIL_QUEUE_PATH}?item=${encodeURIComponent(id)}`;
 
-/** Where an email leads: what the backend linked, then its campaign, CRM record and task. */
+/**
+ * Where an email leads: what the backend linked, then its campaign, CRM record
+ * and task. Links into an admin-only area are left out for other accounts.
+ */
 export function relatedLinks(item) {
   const derived = [
     item.campaignId ? { label: "Sales campaign", href: `/sales-campaigns/${encodeURIComponent(item.campaignId)}` } : null,
@@ -379,7 +383,7 @@ export function relatedLinks(item) {
     item.taskId ? { label: "Task", href: `/tasks?taskId=${encodeURIComponent(item.taskId)}` } : null,
   ].filter(Boolean);
   const hrefs = new Set(item.links.map((l) => l.href));
-  return [...item.links, ...derived.filter((l) => !hrefs.has(l.href))];
+  return [...item.links, ...derived.filter((l) => !hrefs.has(l.href))].filter((l) => canOfferPath(l.href));
 }
 
 export const taskPath = (taskId) => `/tasks?taskId=${encodeURIComponent(taskId)}`;

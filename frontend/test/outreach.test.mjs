@@ -1,3 +1,4 @@
+import { setAccessRole } from "../src/core/access.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -22,6 +23,10 @@ const pacing = {
   today: TODAY, dailyLimit: 10, sendHourBerlin: 9, firstSendDate: "2026-12-07", subsequentSendDates: ["2026-12-08"],
   days: [{ date: TODAY, limit: 10, used: 10, remaining: 0 }, { date: "2026-12-05", limit: 10, used: 3, remaining: 7 }],
 };
+
+// These tests run as an admin account, which is offered links into the
+// admin-only areas; the cases that say otherwise switch the role themselves.
+setAccessRole("admin");
 
 test("an email waiting on a person is approvable, whatever its basis; a scheduled one is not", () => {
   assert.equal(canApprove(mk("a")), true);
@@ -186,6 +191,22 @@ test("an email links on to its campaign, its CRM record and its task, once each"
     { label: "Task", href: "/tasks?taskId=task-1" },
   ]);
   assert.deepEqual(relatedLinks(mk("b")), []);
+});
+
+test("an account without the admin-only areas keeps only the links it can open", () => {
+  const item = mk("a", {
+    campaignId: "c 1", organizationId: "org-1", dealId: "deal-1", contactId: "p-1", taskId: "task-1",
+    links: [{ label: "Deal", href: "/sponsors/deals/deal-1" }, { label: "Brief", href: "https://docs.example.invalid/finance" }],
+  });
+  setAccessRole("operator");
+  try {
+    assert.deepEqual(relatedLinks(item), [
+      { label: "Brief", href: "https://docs.example.invalid/finance" },
+      { label: "Task", href: "/tasks?taskId=task-1" },
+    ]);
+  } finally {
+    setAccessRole("admin");
+  }
 });
 
 // ── Sales campaigns ───────────────────────────────────────────────────────

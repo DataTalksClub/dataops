@@ -1,3 +1,4 @@
+import { isAdminAccess } from "../../core/access.js";
 import { createFormFeedback, reportFieldValidation, setControlPending } from "../operations-overview.js";
 
 export function createQuickCardForm(context) {
@@ -130,6 +131,9 @@ export function createQuickCardForm(context) {
     const lookupLabel = document.createElement("summary");
     lookupLabel.textContent = "Use a saved guest (optional)";
     savedGuestLookup.append(lookupLabel, guestSearch.label, findGuest, savedGuest);
+    // Saved guests come from the CRM directory, an admin-only area; other
+    // accounts enter the guest by hand.
+    savedGuestLookup.hidden = !isAdminAccess();
     guestWrap.append(savedGuestLookup, guestEmail.label, guestName.label, topic.label, scheduling, skipEmail.label, guestHint);
     guestHint.setAttribute("aria-live", "polite");
     const templateControl = { label: selectLabel, input: templateSelect };

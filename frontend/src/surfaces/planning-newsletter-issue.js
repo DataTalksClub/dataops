@@ -3,6 +3,7 @@
 // The issue facts are read-only (the planner's rows and dialog edit them);
 // the email itself is built below them (operations/newsletter-editor.js).
 import { formatIssueDate } from "../core/dates.js";
+import { canOfferPath } from "../core/access.js";
 import { sponsorRecordPath } from "../core/sponsor-routes.js";
 import { renderPageHeaderMarkup } from "./operations-overview.js";
 import { createNewsletterEditor } from "./operations/newsletter-editor.js";
@@ -35,11 +36,14 @@ export function createNewsletterIssuePage(context) {
     return getActiveWorkspaceRoute?.()?.params?.get("issueId") || "";
   }
 
-  /** One slot's sponsor, linked to its company when the booking recorded one. */
+  /**
+   * One slot's sponsor, linked to its company when the booking recorded one
+   * and the account can open the CRM.
+   */
   function sponsorLine(item, position) {
     const slot = item.slots?.[position] || {};
     const sponsor = slot.sponsor
-      ? slot.organizationId
+      ? slot.organizationId && canOfferPath(sponsorRecordPath("company", slot.organizationId))
         ? `<a href="${escapeHtml(sponsorRecordPath("company", slot.organizationId))}">${escapeHtml(slot.sponsor)}</a>`
         : escapeHtml(slot.sponsor)
       : "open";

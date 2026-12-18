@@ -1155,6 +1155,9 @@ body[data-workspace-view="tasks"] .work-dialog-lead {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-bg-hover);
 }
+/* A record the account cannot open is named, not offered. */
+div.task-context-card { cursor: default; }
+div.task-context-card:hover { border-color: var(--dk-border-default); background: var(--dk-bg-muted); }
 .task-context-card-icon {
   display: grid;
   flex: none;

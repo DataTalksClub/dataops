@@ -1,3 +1,4 @@
+import { canOfferPath } from "../../core/access.js";
 import { createQueueHistory } from "./queue-history.js";
 import { isTaskDeferred, taskAttentionDate } from "../../core/task-attention.js";
 import { cardKind } from "../../core/card-kind.js";
@@ -702,8 +703,11 @@ export function createTaskQueue(context) {
         icon: task.subject.type === "tuition-agreement" ? "receipt" : "megaphone",
         type,
         title: `${label} · ${type}`,
-        href: task.subject.href,
-        open: () => navigateCanonicalWorkspace(task.subject.href),
+        // A sponsor or tuition record sits in an admin-only area: other
+        // accounts see the name without a link.
+        ...(canOfferPath(task.subject.href)
+          ? { href: task.subject.href, open: () => navigateCanonicalWorkspace(task.subject.href) }
+          : {}),
       };
     }
     if (task.cardId) {

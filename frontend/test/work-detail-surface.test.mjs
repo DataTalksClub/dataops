@@ -1,3 +1,4 @@
+import { setAccessRole } from "../src/core/access.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 
@@ -269,6 +270,10 @@ async function waitFor(predicate, description) {
   }
   throw new Error(`Timed out waiting for ${description}`);
 }
+
+// These tests run as an admin account, which is offered links into the
+// admin-only areas; the cases that say otherwise switch the role themselves.
+setAccessRole("admin");
 
 describe("Work Detail surface boundary", () => {
   test("directly imports the production factory and exposes the stable Work Detail facade", () => {
@@ -2132,6 +2137,18 @@ describe("Work Detail surface boundary", () => {
     assert.match(row.textContent, /Open deal/);
     await row.click();
     assert.equal(harness.navigations.at(-1).path, "/sponsors/deals/deal-1");
+
+    // An account that cannot open the CRM reads the name without a way in.
+    setAccessRole("operator");
+    try {
+      await hydrateTask(harness, task);
+    } finally {
+      setAccessRole("admin");
+    }
+    const named = harness.taskPanelBody.querySelector(".task-context-card");
+    assert.equal(named.tagName, "DIV");
+    assert.match(named.textContent, /Synthetic Sponsor Co/);
+    assert.doesNotMatch(named.textContent, /Open deal/);
   });
 
   test("opens a task with its card context first and folds attachments and history", async () => {

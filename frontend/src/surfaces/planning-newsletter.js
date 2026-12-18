@@ -15,6 +15,7 @@ import {
   plannerStatusClass,
   stageLabel,
 } from "./planning-newsletter-slots.js";
+import { canOfferPath } from "../core/access.js";
 import { sponsorRecordPath } from "../core/sponsor-routes.js";
 
 export function createNewsletterPlanner(context) {
@@ -273,8 +274,9 @@ export function createNewsletterPlanner(context) {
       const names = Object.entries(item.slots || {})
         .filter(([, slot]) => slot?.sponsor)
         .map(([position, slot]) => {
-          // A sponsor matched to its company links to it in the Sponsors tab.
-          const name = slot.organizationId
+          // A sponsor matched to its company links to it in the CRM, for
+          // an account that can open the CRM.
+          const name = slot.organizationId && canOfferPath(sponsorRecordPath("company", slot.organizationId))
             ? `<a href="${escapeHtml(sponsorRecordPath("company", slot.organizationId))}">${escapeHtml(slot.sponsor)}</a>`
             : escapeHtml(slot.sponsor);
           return `<span class="newsletter-past-sponsor"><strong>${

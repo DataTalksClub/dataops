@@ -1,3 +1,4 @@
+import { setAccessRole } from "../src/core/access.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, test } from "node:test";
 
@@ -342,6 +343,10 @@ function queueDueCells(root) {
     due: cell.dataset.due,
   }));
 }
+
+// These tests run as an admin account, which is offered links into the
+// admin-only areas; the cases that say otherwise switch the role themselves.
+setAccessRole("admin");
 
 describe("Tasks surface boundary", () => {
   test("directly imports the production factory and exposes the stable Tasks facade", () => {
@@ -1308,6 +1313,28 @@ describe("Tasks surface boundary", () => {
     await link.click();
     assert.equal(navigations.at(-1).path, "/sponsors/deals/deal-1");
     assert.deepEqual(openedTasks, []);
+  });
+
+  test("names the sponsor without a link for an account that cannot open the CRM", () => {
+    const task = canonicalTask({
+      id: "sponsor-task",
+      description: "Chase the signed order form",
+      date: "2026-08-12",
+      subject: { type: "sponsor-deal", id: "deal-1", label: "Synthetic Sponsor Co", href: "/sponsors/deals/deal-1" },
+    });
+    const { api, documentList } = createHarness({
+      taskRouteContext: { date: "", tasks: [task], cardId: "", filterCard: null, contextCardId: "", contextCard: null, failures: [] },
+    });
+    setAccessRole("operator");
+    try {
+      api.renderTasksSurface([], "queue");
+    } finally {
+      setAccessRole("admin");
+    }
+    assert.deepEqual(queueOrigins(documentList), [
+      { label: "Synthetic Sponsor Co", kind: "sponsor", icon: "megaphone" },
+    ]);
+    assert.deepEqual(findAllByClass(documentList, "ops-queue-origin-link"), []);
   });
 
   test("opens the Card from Where and summarises it with its podcast episode", async () => {
@@ -4606,6 +4633,27 @@ describe("Tasks surface boundary", () => {
       await findByText(overlay, "Close", "button").click();
       assert.equal(storage.size, 0);
     } finally { globalThis.sessionStorage = oldStorage; }
+  });
+
+  test("an account without the CRM gets no saved-guest lookup and still enters the guest by hand", async () => {
+    const requests = [];
+    const harness = createHarness({ request: async (url) => {
+      requests.push(url);
+      if (url === "/api/templates") return { templates: [{ id: "podcast", type: "podcast", guestIntake: { enabled: true } }] };
+      throw new Error(`Unexpected request ${url}`);
+    } });
+    setAccessRole("operator");
+    try {
+      await harness.api.openQuickWorkflowForm();
+    } finally {
+      setAccessRole("admin");
+    }
+    const overlay = findAllByClass(harness.shellBody, "quick-form-overlay").at(-1);
+    const select = overlay.querySelector("select"); select.value = "podcast"; await select.dispatch("change");
+    assert.equal(overlay.querySelector("[data-saved-guest]").closest("details").hidden, true);
+    assert.equal(overlay.querySelector("[data-guest-event-fields]").hidden, false);
+    assert.equal(overlay.querySelector("[data-guest-email]").disabled, false);
+    assert.equal(requests.some((url) => url.startsWith("/api/sponsor-crm")), false);
   });
 
   test("unapproved event types expose no automatic invitation fields", async () => {

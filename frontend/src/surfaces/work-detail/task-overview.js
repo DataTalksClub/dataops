@@ -1,3 +1,4 @@
+import { canOfferPath } from "../../core/access.js";
 import { cardKind } from "../../core/card-kind.js";
 import { renderIcon } from "../../core/icons.js";
 import { opensInNewTab } from "../../core/links.js";
@@ -73,10 +74,15 @@ export function renderTaskContext(task, view, deps) {
       : task.subject.type === "sponsor-company" ? "Sponsor"
       : task.subject.type === "sponsor-person" ? "Person"
       : "Sponsor deal";
-    const subjectRow = document.createElement("button");
-    subjectRow.type = "button";
+    // A sponsor or tuition record sits in an admin-only area: other accounts
+    // read its name here without a way in.
+    const canOpen = canOfferPath(task.subject.href);
+    const subjectRow = document.createElement(canOpen ? "button" : "div");
     subjectRow.className = "task-context-card";
-    subjectRow.title = `Open the ${type.toLowerCase()}`;
+    if (canOpen) {
+      subjectRow.type = "button";
+      subjectRow.title = `Open the ${type.toLowerCase()}`;
+    }
     const icon = document.createElement("span");
     icon.className = "task-context-card-icon";
     icon.append(renderIcon(task.subject.type === "tuition-agreement" ? "receipt" : "megaphone", { size: 16 }));
@@ -93,8 +99,11 @@ export function renderTaskContext(task, view, deps) {
       : task.subject.type === "sponsor-company" ? "Open company"
       : task.subject.type === "sponsor-person" ? "Open person"
       : "Open deal";
-    subjectRow.append(icon, text, open);
-    subjectRow.addEventListener("click", () => deps.openSubject(task.subject));
+    subjectRow.append(icon, text);
+    if (canOpen) {
+      subjectRow.append(open);
+      subjectRow.addEventListener("click", () => deps.openSubject(task.subject));
+    }
     context.append(subjectRow);
   }
 
