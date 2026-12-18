@@ -9,9 +9,8 @@ import {
 } from "../db/bookkeeping";
 import { bookkeepingTransactionView } from "../bookkeepingVendors";
 import { monthName, MonthNotReadyError, type MonthReviewState, type ReviewRow } from "../finance/monthReview";
-import { planReviewBackfill } from "../finance/monthReviewMigration";
 import { headerValue } from "../httpHeaders";
-import { loadMonthReviews, snapshot } from "../reconcile/monthService";
+import { loadMonthReviews } from "../reconcile/monthService";
 import type { LambdaEvent, LambdaResponse } from "../types";
 import { json, parse } from "./bookkeepingShared";
 
@@ -63,12 +62,9 @@ async function annotate(
   return updateBookkeepingTransaction(client, id, String(previous.updatedAt), { ...fields, audit });
 }
 
-function writeMark(client: DynamoDBDocumentClient, id: string, actor: string, at: string, reviewed: boolean, basis?: string) {
+function writeMark(client: DynamoDBDocumentClient, id: string, actor: string, at: string, reviewed: boolean) {
   return annotate(client, id, { reviewedAt: reviewed ? at : undefined, reviewedBy: reviewed ? actor : undefined }, () => ({
-    action: reviewed ? "reviewed" : "review-undone",
-    actor,
-    at: reviewed ? at : new Date().toISOString(),
-    ...(basis ? { basis } : {}),
+    action: reviewed ? "reviewed" : "review-undone", actor, at,
   }));
 }
 
@@ -145,27 +141,6 @@ async function changeMarks(
   return json(200, { period, changed, state: next });
 }
 
-async function migrate(client: DynamoDBDocumentClient, event: LambdaEvent): Promise<LambdaResponse> {
-  const body = parse(event.body || null) || {};
-  const data = await snapshot(client, { includePendingEmailInvoices: false });
-  const closedMonths = new Map([...data.months.values()].flatMap((month) =>
-    month.state === "closed" && month.closed ? [[month.period, month.closed] as const] : []));
-  const plan = planReviewBackfill({ transactions: data.transactions, invoices: data.invoices, closedMonths });
-  const counts = {
-    planned: plan.length,
-    invoiceVerified: plan.filter((item) => item.basis === "invoice-verified").length,
-    monthClosed: plan.filter((item) => item.basis === "month-closed").length,
-    closedMonths: [...closedMonths.keys()].sort(),
-  };
-  if (body.apply !== true) return json(200, { applied: false, ...counts });
-  let written = 0;
-  for (const item of plan) {
-    await writeMark(client, item.id, item.reviewedBy, item.reviewedAt, true, item.basis);
-    written += 1;
-  }
-  return json(200, { applied: true, written, ...counts });
-}
-
 export async function handleBookkeepingReviewRoutes(
   path: string,
   method: string,
@@ -188,6 +163,5 @@ export async function handleBookkeepingReviewRoutes(
   }
   if (path === "/api/bookkeeping/review/mark" && method === "POST") return changeMarks(client, event, true);
   if (path === "/api/bookkeeping/review/undo" && method === "POST") return changeMarks(client, event, false);
-  if (path === "/api/bookkeeping/review/migrate" && method === "POST") return migrate(client, event);
   return null;
 }

@@ -5,7 +5,6 @@ import { getClient } from "../src/db/client";
 import { createDocumentLink, getBookkeepingItem, putBookkeepingItem } from "../src/db/bookkeeping";
 import { paymentRowDigest, type InvoiceDisposition } from "../src/finance/accountantReadiness";
 import { isClassified, monthReviewState, MonthNotReadyError, notReadyReasons } from "../src/finance/monthReview";
-import { planReviewBackfill } from "../src/finance/monthReviewMigration";
 import type { Invoice } from "../src/invoices/model";
 import { createInvoice } from "../src/invoices/store";
 import type { MonthRow } from "../src/reconcile/month";
@@ -163,30 +162,6 @@ describe("month review state", () => {
       { code: "unclassified", count: 2, rowIds: ["blank", "pending"] },
     ]);
     assert.deepEqual(body.rows.map((row) => row.id), ["blank", "pending"]);
-  });
-});
-
-describe("review migration plan", () => {
-  it("marks rows of a verified invoice and rows a closed month already held, and nothing else", () => {
-    const invoiceId = "1".repeat(64);
-    const verified = { ...draft(invoiceId, {}), status: "confirmed" as const, verification: { revision: 1, actor: "invented-verifier", at: "2041-02-10T10:00:00.000Z", method: "operator" as const } };
-    const closedMonths = new Map([["2041-01", { by: "invented-closer", at: "2041-02-04T10:00:00.000Z" }]]);
-    const row = (id: string, date: string, extra: Record<string, unknown> = {}) => ({ id, transactionDate: date, createdAt: "2041-01-20T00:00:00.000Z", amount: "1.00", ...extra });
-    const plan = planReviewBackfill({ closedMonths, invoices: [verified, draft("2".repeat(64), {})], transactions: [
-      row("from-invoice", "2041-02-09", { invoiceId, sourceType: "invoice" }),
-      row("closed-month", "2041-01-15"),
-      row("closed-by-paid-date", "2040-12-30", { paidDate: "2041-01-02" }),
-      row("added-after-close", "2041-01-29", { createdAt: "2041-02-04T21:00:00.000Z" }),
-      row("open-month", "2041-02-15"),
-      row("already", "2041-01-16", { reviewedAt: "2041-02-01T00:00:00.000Z" }),
-      row("voided", "2041-01-17", { voidStatus: "voided" }),
-      row("pending-draft-row", "2041-02-16", { invoiceId: "2".repeat(64) }),
-    ] });
-    assert.deepEqual(plan, [
-      { id: "from-invoice", reviewedBy: "invented-verifier", reviewedAt: "2041-02-10T10:00:00.000Z", basis: "invoice-verified" },
-      { id: "closed-month", reviewedBy: "invented-closer", reviewedAt: "2041-02-04T10:00:00.000Z", basis: "month-closed" },
-      { id: "closed-by-paid-date", reviewedBy: "invented-closer", reviewedAt: "2041-02-04T10:00:00.000Z", basis: "month-closed" },
-    ]);
   });
 });
 
@@ -429,21 +404,5 @@ describe("review actions and the export gate", () => {
     const refused = await report(period);
     assert.equal(refused.body.error, "July 2042 cannot be exported yet: 1 row pending review.");
     assert.equal((await undo(period, ["closed-a"])).status, 200);
-  });
-
-  it("migrates verified-invoice rows and closed-month rows once, and plans nothing on a second pass", async () => {
-    const dry = await call("POST", "/api/bookkeeping/review/migrate", {});
-    assert.equal(dry.status, 200);
-    assert.equal(dry.body.applied, false);
-    assert.ok(dry.body.closedMonths.includes("2042-07"));
-    assert.equal(dry.body.monthClosed, 1, "the row the closed month held; the one added after the close stays pending");
-    assert.equal((await getBookkeepingItem(client, "bookkeeping", "closed-a"))?.reviewedAt, undefined, "a dry run writes nothing");
-    const applied = await call("POST", "/api/bookkeeping/review/migrate", { apply: true });
-    assert.deepEqual([applied.body.applied, applied.body.written], [true, dry.body.planned]);
-    const row = await getBookkeepingItem(client, "bookkeeping", "closed-a");
-    assert.equal(row?.reviewedBy, "invented-closer");
-    assert.equal((row?.audit as any[]).at(-1).basis, "month-closed");
-    assert.equal((await getBookkeepingItem(client, "bookkeeping", "closed-late"))?.reviewedAt, undefined);
-    assert.equal((await call("POST", "/api/bookkeeping/review/migrate", {})).body.planned, 0);
   });
 });
