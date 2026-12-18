@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test');
+const { createDocsCacheRoot } = require('./helpers/docs-content-root');
 const { startOwnedTestServer, stopOwnedTestServer } = require('./helpers/isolated-capability-server');
 const { seedBookkeepingRecords, send, MONTH } = require('./helpers/bookkeeping-records');
 const { invoiceId, mockInvoices, syntheticInvoicePdf } = require('./helpers/synthetic-invoices');
@@ -11,7 +12,9 @@ const { invoiceId, mockInvoices, syntheticInvoicePdf } = require('./helpers/synt
 let server;
 let books;
 test.beforeAll(async () => {
-  server = await startOwnedTestServer({ environment: { SPONSOR_FINANCE_ENABLED: 'true' } });
+  server = await startOwnedTestServer({
+    environment: { SPONSOR_FINANCE_ENABLED: 'true', DTC_CACHE_ROOT: createDocsCacheRoot('bookkeeping-record-page') },
+  });
   books = await seedBookkeepingRecords(server.baseURL);
 });
 test.afterAll(async () => stopOwnedTestServer(server));

@@ -1,11 +1,16 @@
 const { test, expect } = require('@playwright/test');
+const { createDocsCacheRoot } = require('./helpers/docs-content-root');
 const { startOwnedTestServer, stopOwnedTestServer } = require('./helpers/isolated-capability-server');
 const { invoiceId: id, mockInvoices } = require('./helpers/synthetic-invoices');
 
 // One forwarded invoice is a record page at /bookkeeping/invoices/<id>, checked
 // beside its PDF. The list of all of them is a plain view of Bookkeeping.
 let server;
-test.beforeAll(async () => { server = await startOwnedTestServer({ environment: { SPONSOR_FINANCE_ENABLED: 'true' } }); });
+// The spec owns its docs content root: without one a clean runner has none, the
+// shell keeps asking for it, and the page never goes network-idle.
+test.beforeAll(async () => {
+  server = await startOwnedTestServer({ environment: { SPONSOR_FINANCE_ENABLED: 'true', DTC_CACHE_ROOT: createDocsCacheRoot('invoice-record') } });
+});
 test.afterAll(async () => stopOwnedTestServer(server));
 
 async function open(browser, url, viewport = { width: 1440, height: 900 }) {
