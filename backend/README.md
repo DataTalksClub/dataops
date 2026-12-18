@@ -236,6 +236,7 @@ the same answer: `403` with
 | `bookkeeping` | `/api/bookkeeping` (inventory and invoices included) |
 | `crm` | `/api/sponsor-crm` |
 | `sales-campaigns` | `/api/sales-campaigns` |
+| `email-queue` | `/api/email-queue` (list, items, review, receipts, forecast, settings, backlog Task, drain, import) |
 | `documents` | `/api/document-library`, `/api/contracts` |
 | `users` | `/api/users` |
 
@@ -253,6 +254,20 @@ receipts, statements, replacement invoice documents) in `bookkeeping`, unless
 the document came through an email route that is not an invoice route. A
 non-admin account never sees these records in a listing and gets the same
 `403 admin_only_area` for reading, downloading, changing or attaching one.
+
+The email queue is closed because the outbox holds sponsor outreach: message
+bodies, recipients, CRM record ids and snippets of replies. Only the HTTP
+surface is closed. Features that queue mail as part of their own work write to
+the queue in process and never pass the gate: an approved Content queue email
+(`promotion/autoDispatch.ts`) is queued when its owner approves it and by the
+scheduled reconcile, and the sender worker and cron drain the queue with no
+account attached. Its neighbours hold no outbox data and stay open:
+`/api/email-templates/send` (a direct template send for a Task),
+`/api/text-templates` and `/api/queue` (the ad-hoc intake queue). The backlog
+Task the queue keeps for the operations account is an ordinary Task with counts
+only. `resolveAttachments` takes the acting account and refuses a file in an
+admin-only area with `403 attachment_forbidden` before reading anything back,
+so no caller can use an email to learn a closed file's name, size or hash.
 
 ## Docs
 

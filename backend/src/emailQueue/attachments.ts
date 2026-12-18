@@ -8,6 +8,8 @@ import { createHash } from 'node:crypto';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { getFile } from '../db/files';
+import type { VerifiedActor } from '../identity/actor';
+import { adminOnlyAreaForFile, isHeldToAdminOnlyAreas } from '../identity/adminOnlyAreas';
 import type { FileRecord } from '../types';
 import { getMimeType, readLibraryFile, readFile } from '../storage';
 import type { MimeAttachment } from '../sponsorDocs/emailDelivery';
@@ -19,6 +21,9 @@ import {
   type EmailAttachment,
   type EmailQueueItem,
 } from './model';
+
+/** The refusal for a file the acting account may not read. */
+export const ATTACHMENT_FORBIDDEN = 'attachment_forbidden';
 
 export type AttachmentOutcome<T> = { ok: true; value: T } | { ok: false; code: string; message: string };
 
@@ -41,10 +46,17 @@ export function readAttachmentBytes(record: FileRecord): Promise<Buffer> {
   return Promise.reject(new Error('not a stored Task file or library document'));
 }
 
-/** The attachments a request names, resolved to the exact stored files; a name given in the request replaces the stored filename. */
+/**
+ * The attachments a request names, resolved to the exact stored files; a name
+ * given in the request replaces the stored filename. `actor` is the account
+ * the request acts for: a file in an admin-only area is refused to any other
+ * account before anything about it is read back, so queueing an email is
+ * never a way to learn a closed file's name, size or hash.
+ */
 export async function resolveAttachments(
   client: DynamoDBDocumentClient,
   requested: unknown,
+  actor: VerifiedActor,
 ): Promise<AttachmentOutcome<EmailAttachment[]>> {
   if (requested === undefined || requested === null) return { ok: true, value: [] };
   if (!Array.isArray(requested) || requested.length > EMAIL_CONTENT_LIMITS.attachments) {
@@ -59,6 +71,9 @@ export async function resolveAttachments(
     }
     const record = await getFile(client, fileId);
     if (!record) return { ok: false, code: 'attachment_not_found', message: `Attachment ${fileId} is not a stored file` };
+    if (isHeldToAdminOnlyAreas(actor) && adminOnlyAreaForFile(record)) {
+      return { ok: false, code: ATTACHMENT_FORBIDDEN, message: `Attachment ${fileId} is in an area available to admin accounts only` };
+    }
     const sha256 = contentSha256(record);
     const attachment = {
       fileId,

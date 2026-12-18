@@ -4,7 +4,7 @@
  * The workspace has two account categories: `admin` sees everything, every
  * other account works in the Tasks, Operations, Marketing and Knowledge areas
  * and cannot open finance, bookkeeping and inventory, the CRM, sales
- * campaigns, the document library, or account management.
+ * campaigns, the email queue, the document library, or account management.
  *
  * The router asks this module once, after it has established who is calling
  * and before any handler runs, so the browser, the CLI, the MCP server and API
@@ -34,6 +34,7 @@ export type AdminOnlyArea =
   | 'bookkeeping'
   | 'crm'
   | 'sales-campaigns'
+  | 'email-queue'
   | 'documents'
   | 'users';
 
@@ -42,6 +43,7 @@ const AREA_LABELS: Record<AdminOnlyArea, string> = {
   bookkeeping: 'Bookkeeping and inventory',
   crm: 'CRM',
   'sales-campaigns': 'Sales campaigns',
+  'email-queue': 'Email queue',
   documents: 'Documents',
   users: 'Users',
 };
@@ -55,6 +57,10 @@ const AREA_PREFIXES: ReadonlyArray<readonly [string, AdminOnlyArea]> = [
   ['/api/bookkeeping', 'bookkeeping'],
   ['/api/sponsor-crm', 'crm'],
   ['/api/sales-campaigns', 'sales-campaigns'],
+  // The outbox holds sponsor outreach: bodies, recipients, CRM record ids and
+  // reply snippets. Features that queue mail themselves (promotion dispatch)
+  // write to the queue in process and never come through this prefix.
+  ['/api/email-queue', 'email-queue'],
   ['/api/document-library', 'documents'],
   ['/api/contracts', 'documents'],
   ['/api/users', 'users'],

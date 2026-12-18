@@ -26,10 +26,13 @@ import { setSponsorDocEmailDepsForTests } from '../src/sponsorDocs/emailDelivery
 import { setKnowledgeEmailTemplateLoaderForTests } from '../src/sponsorDocs/knowledgeEmailTemplate';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 
+/** The operations account that runs the outbox: an admin, like every account the email queue is open to. */
 const ORIN = '10000000-0000-0000-0000-000000000001';
 const ALEXEY = '10000000-0000-0000-0000-000000000002';
 /** An admin who is not the owner: may run the outbox, may not release custom mail. */
 const OTHER_ADMIN = '10000000-0000-0000-0000-000000000003';
+/** A non-admin account: the email queue is closed to it. */
+const OPERATOR = '10000000-0000-0000-0000-000000000004';
 
 function invoke(method: string, path: string, body?: unknown, actorId: string = ORIN) {
   const url = new URL(path, 'http://email-queue.test');
@@ -123,7 +126,8 @@ describe('email outbox', () => {
     const port = await startLocal();
     client = await getClient(port);
     await createTables(client);
-    await createUserWithId(client, ORIN, { name: 'Orin Test', email: 'orin@datatalks.club', role: 'operator' });
+    await createUserWithId(client, ORIN, { name: 'Orin Test', email: 'orin@datatalks.club', role: 'admin' });
+    await createUserWithId(client, OPERATOR, { name: 'Operator Test', email: 'outbox-operator@example.test', role: 'operator' });
     await createUserWithId(client, ALEXEY, { name: 'Alexey Test', email: 'alexey@datatalks.club', role: 'admin' });
     await createUserWithId(client, OTHER_ADMIN, { name: 'Other Admin', email: 'other@datatalks.club', role: 'admin' });
     await setDefaultAssignee(client, { defaultAssigneeId: ORIN, expectedVersion: 0 });
@@ -295,10 +299,16 @@ describe('email outbox', () => {
     const forbidden = await call('POST', `/api/email-queue/items/${id}/approve`, { revision: 1, reviewToken: otherReview.reviewToken }, OTHER_ADMIN);
     assert.equal(forbidden.status, 403);
     assert.equal(forbidden.error.code, 'approver_forbidden');
-    assert.equal((await call('GET', '/api/queue')).status, 200, 'ordinary operators keep reading the queue');
-    const operatorReview = await call('GET', `/api/email-queue/items/${id}/review`, {}, ORIN);
-    assert.equal(operatorReview.status, 200, 'an operator may review');
-    assert.equal((await call('POST', `/api/email-queue/items/${id}/approve`, { revision: 1, reviewToken: operatorReview.reviewToken }, ORIN)).status, 403);
+    const orinReview = await call('GET', `/api/email-queue/items/${id}/review`, {}, ORIN);
+    assert.equal(orinReview.status, 200, 'the operations account may review');
+    assert.equal((await call('POST', `/api/email-queue/items/${id}/approve`, { revision: 1, reviewToken: orinReview.reviewToken }, ORIN)).error.code, 'approver_forbidden');
+    // A non-admin account works the ad-hoc queue and is refused the email queue outright.
+    assert.equal((await call('GET', '/api/queue', undefined, OPERATOR)).status, 200, 'ordinary operators keep reading the queue');
+    const operatorReview = await call('GET', `/api/email-queue/items/${id}/review`, {}, OPERATOR);
+    assert.equal(operatorReview.status, 403);
+    assert.equal(operatorReview.code, 'admin_only_area');
+    assert.equal(operatorReview.reviewToken, undefined);
+    assert.equal((await call('POST', `/api/email-queue/items/${id}/approve`, { revision: 1, reviewToken: orinReview.reviewToken }, OPERATOR)).code, 'admin_only_area');
 
     // A token presented to somebody else does not carry over.
     const alexeyReview = await call('GET', `/api/email-queue/items/${id}/review`, {}, ALEXEY);
@@ -685,7 +695,7 @@ describe('email outbox', () => {
     assert.match(mime, /^Bcc: d@example\.invalid\r$/m);
     assert.match(mime, /^Subject: Envelope\r$/m);
 
-    assert.equal((await call('PUT', '/api/email-queue/settings', { dailyLimit: 0, version: 0 }, ORIN)).status, 403);
+    assert.equal((await call('PUT', '/api/email-queue/settings', { dailyLimit: 0, version: 0 }, OPERATOR)).code, 'admin_only_area');
     assert.equal((await call('PUT', '/api/email-queue/settings', { dailyLimit: 0, version: 0 }, ALEXEY)).status, 400);
     const raised = await call('PUT', '/api/email-queue/settings', { dailyLimit: 25, version: 0 }, ALEXEY);
     assert.equal(raised.status, 200, JSON.stringify(raised));

@@ -14,7 +14,7 @@ import { queryTargetMessages } from '../crmWorkspace/reads';
 import { getTaskConsistent } from '../db/tasks';
 import { resolveInteractiveActor, type VerifiedActor } from '../identity/actor';
 import { isBlockedRecipient, OPERATIONS_SENDER, OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
-import { resolveAttachments } from '../emailQueue/attachments';
+import { ATTACHMENT_FORBIDDEN, resolveAttachments, type AttachmentOutcome } from '../emailQueue/attachments';
 import { OUTBOX_BACKLOG_TASK_ID, syncOutboxBacklogTask } from '../emailQueue/backlogTask';
 import { drainEmailQueue, outboxPlan, preSendProblem } from '../emailQueue/drain';
 import {
@@ -84,13 +84,16 @@ const governedFailure = (error: GovernedTemplateError): LambdaResponse => {
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const validateAgainstSender = (input: Record<string, unknown>): ValidatedEnvelope | string =>
   validateEmailContent(input, { senderIdentity: OUTBOX_SENDER_IDENTITY, blocked: isBlockedRecipient });
+const attachmentRefusal = (outcome: Extract<AttachmentOutcome<unknown>, { ok: false }>): LambdaResponse =>
+  fail(outcome.code === ATTACHMENT_FORBIDDEN ? 403 : 422, outcome.code, outcome.message);
 /** A request's content with its attachments resolved to the stored files they name, or the refusal. */
 async function contentWithAttachments(
   client: DynamoDBDocumentClient,
   input: Record<string, unknown>,
+  actor: VerifiedActor,
 ): Promise<{ ok: true; input: Record<string, unknown> } | { ok: false; response: LambdaResponse }> {
-  const attachments = await resolveAttachments(client, input.attachments);
-  if (!attachments.ok) return { ok: false, response: fail(422, attachments.code, attachments.message) };
+  const attachments = await resolveAttachments(client, input.attachments, actor);
+  if (!attachments.ok) return { ok: false, response: attachmentRefusal(attachments) };
   return { ok: true, input: { ...input, attachments: attachments.value } };
 }
 
@@ -359,12 +362,12 @@ async function renderGoverned(
 const withPlan = async (client: DynamoDBDocumentClient, item: EmailQueueItem) => publicItem(item, (await outboxPlan(client, new Date())).plan, null);
 
 /** Create one item; an identical retry returns the stored item. */
-async function createItem(client: DynamoDBDocumentClient, body: Record<string, unknown>, actorId: string, now: Date, source: string) {
+async function createItem(client: DynamoDBDocumentClient, body: Record<string, unknown>, actor: VerifiedActor, now: Date, source: string) {
   const common = commonFields(body, source);
   if (typeof common === 'string') return fail(400, 'invalid_request', common);
   const id = emailQueueItemId(common.idempotencyKey);
   const basis: EmailBasis = body.basis === 'governed' && source !== 'import' ? 'governed' : 'custom';
-  const resolved = await contentWithAttachments(client, contentInput(body));
+  const resolved = await contentWithAttachments(client, contentInput(body), actor);
   if (!resolved.ok) return resolved.response;
   // Governed copy comes from the template; the envelope alone is validated here.
   const input = resolved.input;
@@ -397,7 +400,7 @@ async function createItem(client: DynamoDBDocumentClient, body: Record<string, u
     if (!same) return fail(409, 'duplicate_idempotency_key', 'this idempotencyKey already holds a different email', { item: await withPlan(client, existing) });
     return json(200, { item: await withPlan(client, existing), created: false, duplicate: true });
   }
-  const item = newItem({ id, content, basis, ...(template ? { template } : {}), governed, common, createdBy: actorId, now });
+  const item = newItem({ id, content, basis, ...(template ? { template } : {}), governed, common, createdBy: actor.id, now });
   try {
     await putEmailQueueItem(client, item);
   } catch (error) {
@@ -602,8 +605,8 @@ async function editItem(client: DynamoDBDocumentClient, actor: VerifiedActor, it
   }
   // Attachments in a patch name stored files; the ones kept from the current revision are already resolved.
   if (patch.attachments !== undefined && patch.attachments !== null) {
-    const attachments = await resolveAttachments(client, patch.attachments);
-    if (!attachments.ok) return fail(422, attachments.code, attachments.message);
+    const attachments = await resolveAttachments(client, patch.attachments, actor);
+    if (!attachments.ok) return attachmentRefusal(attachments);
     current.attachments = attachments.value;
   }
   const checked = validateAgainstSender(current);
@@ -728,7 +731,7 @@ export async function handleEmailQueueRoutes(
     if (auth.response) return auth.response;
     const body = parseJsonObjectEventOrEmpty(event);
     if (!body) return fail(400, 'invalid_request', 'Invalid JSON body');
-    const created = await createItem(client, body, auth.actor.id, now, 'api');
+    const created = await createItem(client, body, auth.actor, now, 'api');
     if (created.statusCode === 201) await refreshBacklog(client);
     return created;
   }
@@ -745,7 +748,7 @@ export async function handleEmailQueueRoutes(
       if (!isRecord(draft)) return fail(400, 'invalid_request', 'every draft must be an object');
       const common = commonFields(draft, 'import');
       if (typeof common === 'string') return fail(400, 'invalid_request', common);
-      const resolved = await contentWithAttachments(client, contentInput(draft));
+      const resolved = await contentWithAttachments(client, contentInput(draft), auth.actor);
       if (!resolved.ok) return resolved.response;
       const input = resolved.input;
       const envelope = validateAgainstSender(input);
