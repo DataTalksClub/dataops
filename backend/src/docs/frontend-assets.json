@@ -132,6 +132,7 @@
     "src/surfaces/finance/bookkeeping-reporting.js",
     "src/surfaces/finance/bookkeeping-statement-import.js",
     "src/surfaces/finance/bookkeeping-statement.js",
+    "src/surfaces/finance/bookkeeping-totals.js",
     "src/surfaces/finance/bookkeeping-transaction-dialog.js",
     "src/surfaces/finance/bookkeeping-transaction-modal.js",
     "src/surfaces/finance/bookkeeping-vat.js",

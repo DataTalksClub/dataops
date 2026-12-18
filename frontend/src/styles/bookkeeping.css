@@ -159,23 +159,39 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   letter-spacing: 0.02em;
   text-transform: uppercase;
 }
+.bk-month__totals-count {
+  margin-left: var(--dk-space-2);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+  font-weight: var(--dk-weight-regular);
+}
+/* One footer line per statement: cash, how net becomes cash, what is left out. */
+.bk-month__totals-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dk-space-1) var(--dk-space-4);
+  min-width: 0;
+  padding: var(--dk-space-1) 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+.bk-month__totals-name { flex: none; margin-right: auto; }
 .bk-month__totals-figures {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--dk-space-1) var(--dk-space-4);
-  min-width: 0;
   justify-content: flex-end;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
+  gap: var(--dk-space-1) var(--dk-space-2);
+  min-width: 0;
 }
-.bk-month__totals-figures > :first-child { margin-right: auto; }
 .bk-month__totals-figure { white-space: nowrap; }
 .bk-month__totals-figure .dk-mono {
   color: var(--dk-text-heading);
   font-weight: var(--dk-weight-bold);
   font-variant-numeric: tabular-nums;
 }
+.bk-month__totals-op { color: var(--dk-text-faint); }
+.bk-month__totals-note + .bk-month__totals-note::before { content: "·"; margin-right: var(--dk-space-2); color: var(--dk-text-faint); }
 
 .bk-col-date { width: 6.5em; color: var(--dk-text-muted); }
 .bk-col-date time { color: var(--dk-text-body); }
@@ -318,6 +334,7 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   .bk-who__what { font-size: var(--dk-text-sm); }
   .bk-col-money { width: auto; }
   .bk-month__totals-spacer { display: none; }
+  .bk-month__totals-line { flex-direction: column; gap: 0; }
   .bk-month__totals-figures { justify-content: flex-start; }
   /* The tax and health-insurance review table wraps instead of scrolling. */
   .bk-mandatory-payments table { min-width: 0; }

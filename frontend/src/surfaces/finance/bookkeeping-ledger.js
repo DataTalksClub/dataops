@@ -8,6 +8,7 @@ import { html } from "./shared.js";
 import { cashDate, entryDirection, formatAmount, ledgerDate, monthLabel, monthOf } from "./bookkeeping-format.js";
 import { bookkeepingVendorPresentation } from "./bookkeeping-vendors.js";
 import { accountLabel } from "./bookkeeping-statement.js";
+import { countsInLedgerTotals, monthTotalsRowMarkup } from "./bookkeeping-totals.js";
 
 // Query parameters the bookkeeping route keeps in the URL.
 export const LEDGER_PARAMS = ["month", "q", "account", "dir", "category", "tx", "view", "invoice"];
@@ -125,7 +126,6 @@ export function netValue(entry, financeEntry) {
 }
 
 const filled = (value) => String(value ?? "").trim() !== "";
-const countsInLedgerTotals = (entry) => !entry.pendingInvoiceDraft && !entry.missingReceipt;
 const cents = (value) => Math.sign(value) * Math.round(Math.abs(value) * 100 + 1e-8);
 
 // A row still needs classifying while the sheet's Type or Category is blank.
@@ -531,13 +531,13 @@ export function groupByMonth(entries) {
     });
 }
 
-function signedAmount(value, currency) {
+export function signedAmount(value, currency) {
   if (value === null) return "";
   const text = formatAmount(Math.abs(value), currency);
   return value < 0 ? `−${text}` : `+${text}`;
 }
 
-function amountClass(value) {
+export function amountClass(value) {
   if (!Number.isFinite(value) || value === 0) return "";
   return value > 0 ? " bk-amount--positive" : " bk-amount--negative";
 }
@@ -551,7 +551,7 @@ function ledgerAmountCellMarkup(entry, eur, missingTitle, e) {
     : e(signedAmount(eur, "EUR"))}</td>`;
 }
 
-function ledgerVatEur(entry) {
+export function ledgerVatEur(entry) {
   if (!entry) return null;
   if (filled(entry.vatEur) && Number.isFinite(Number(entry.vatEur))) return Number(entry.vatEur);
   const currency = String(entry.vatCurrency || entry.currency || "EUR").toUpperCase();
@@ -737,7 +737,7 @@ function bankOnlyRowMarkup(entry, e) {
     </tr>`;
 }
 
-function allocationLedgerEntry(entry, allocation) {
+export function allocationLedgerEntry(entry, allocation) {
   const vatCurrency = String(allocation.vatCurrency || allocation.currency || entry.currency || "EUR")
     .trim()
     .toUpperCase();
@@ -797,54 +797,6 @@ export function ledgerHeadMarkup() {
 }
 
 const COLUMN_COUNT = 8;
-
-function monthTotalsRowMarkup(group, financeEntriesById, e) {
-  let net = 0, vat = 0;
-  for (const entry of group.entries) {
-    if (!countsInLedgerTotals(entry)) continue;
-    if (entry.reconciliationOnly) {
-      net += cents(eurValue(entry) ?? 0);
-      continue;
-    }
-    const allocations = Array.isArray(entry.allocations) ? entry.allocations : [];
-    if (allocations.length) {
-      for (const allocation of allocations) {
-        const child = allocationLedgerEntry(entry, allocation);
-        net += cents(netValue(child, child) ?? 0);
-        vat += cents(ledgerVatEur(child) ?? 0);
-      }
-    } else {
-      const financeEntry = financeEntriesById.get(entry.id);
-      net += cents(netValue(entry, financeEntry) ?? 0);
-      vat += cents(ledgerVatEur(financeEntry) ?? 0);
-    }
-  }
-  const { moneyIn } = group;
-  const moneyOut = Math.abs(group.moneyOut);
-  const cashTotal = (cents(moneyIn) - cents(moneyOut)) / 100;
-  const signedNet = net / 100;
-  return html`<tr class="bk-month__column-totals">
-      <th colspan="2" scope="row" data-month-total="${e(group.month)}"
-        title="Totals for the rows shown, excluding pending drafts and statement lines awaiting receipts">
-        <span class="bk-month__totals-label">Total</span>
-      </th>
-      <td class="bk-col-money bk-col-eur${amountClass(signedNet)}" title="Net column total">${e(formatAmount(signedNet, "EUR"))}</td>
-      <td class="bk-col-vat" title="VAT column total in EUR">${e(formatAmount(vat / 100, "EUR"))}</td>
-      <td colspan="${COLUMN_COUNT - 4}" class="bk-month__totals-spacer"></td>
-    </tr>
-    <tr class="bk-month__totals-row">
-      <td colspan="${COLUMN_COUNT}" class="bk-month__totals-cash">
-        <span class="bk-month__totals-figures">
-          <span>Cash incl. VAT</span>
-          <span class="bk-month__totals-figure">Money in <span class="dk-mono${amountClass(moneyIn)}">${e(formatAmount(moneyIn, "EUR"))}</span></span>
-          <span class="bk-month__totals-figure">Money out <span class="dk-mono${amountClass(-moneyOut)}">${e(formatAmount(moneyOut, "EUR"))}</span></span>
-          <span class="bk-month__totals-figure"
-            title="Money in minus money out">Grand total <span class="dk-mono${amountClass(cashTotal)}">${e(formatAmount(cashTotal, "EUR"))}</span></span>
-          ${group.unconverted ? html`<span>${group.unconverted} without EUR</span>` : ""}
-        </span>
-      </td>
-    </tr>`;
-}
 
 export function ledgerTableMarkup({
   groups,
