@@ -50,9 +50,6 @@ Usage
   dataops inventory remove <item-id> [--apply]
       Delete an item and keep it from being re-derived (a tombstone). Use it to
       collapse duplicate or mislabelled records.
-  dataops inventory split-units [--apply]
-      One-off: items recorded as several units under one name ("2 x ...")
-      become one item per unit at the unit price. Prints the counts only.
 
 Types: computer, phone, audio, furniture, accessory, other.
 Sync new physical purchases from the ledger with: dataops bookkeeping inventory-sync
@@ -280,13 +277,7 @@ export async function photo(args, io) {
   return result;
 }
 
-export async function splitUnits(args, io) {
-  const result = await api(args).post("/api/bookkeeping/inventory/split-units", { apply: Boolean(args.apply) });
-  if (!args.json) io.print(`${args.apply ? "apply" : "dry-run"}: ${args.apply ? "split" : "would split"} ${result.items} ${result.items === 1 ? "item" : "items"} into ${result.units} units`);
-  return result;
-}
-
 export const commands = {
   list, show, add, set, cancel, credit, "credit-matches": creditMatches, photo,
-  dispose, "remove-disposal": removeDisposal, remove, "split-units": splitUnits,
+  dispose, "remove-disposal": removeDisposal, remove,
 };

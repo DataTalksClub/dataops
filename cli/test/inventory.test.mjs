@@ -183,14 +183,3 @@ test("inventory photo stores an image, refuses other files and removes the photo
   assert.equal(await run(["inventory", "photo", "aaaa", "--remove", "--apply"], captureIo()), 0);
   assert.equal(portal.some((call) => call.method === "DELETE"), true);
 });
-
-test("inventory split-units reports counts and applies only with --apply", async () => {
-  const portal = fakePortal({ "POST /api/bookkeeping/inventory/split-units": (call) => ({ items: 1, units: 2, applied: call.body.apply }) });
-  let io = captureIo();
-  assert.equal(await run(["inventory", "split-units"], io), 0);
-  assert.match(io.text(), /dry-run: would split 1 item into 2 units/);
-  assert.deepEqual(portal[0].body, { apply: false });
-  io = captureIo();
-  assert.equal(await run(["inventory", "split-units", "--apply"], io), 0);
-  assert.match(io.text(), /apply: split 1 item into 2 units/);
-});

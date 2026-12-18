@@ -16,7 +16,6 @@ import { json, parse, s3 } from "./bookkeepingShared";
 import { listInvoices } from "../invoices/store";
 import type { Invoice } from "../invoices/model";
 import { creditSettlement, resolveCreditNote, suggestCreditNoteMatches } from "../finance/inventoryCredit";
-import { splitMultiUnitItems } from "../finance/inventoryUnitSplit";
 import {
   InventoryPhotoError,
   decodeInventoryPhoto,
@@ -183,12 +182,6 @@ export async function handleBookkeepingInventoryRoutes(
     const ref = event.queryStringParameters?.ref;
     const matches = suggestCreditNoteMatches(items, transactions, invoices);
     return json(200, { matches: ref ? matches.filter((match) => match.creditNote.ref === ref) : matches });
-  }
-
-  // One-off: split items recorded as several units into one item per unit.
-  if (path === "/api/bookkeeping/inventory/split-units" && method === "POST") {
-    const body = parse(event.body || null) || {};
-    return json(200, await splitMultiUnitItems(client, body.apply === true));
   }
 
   if (path === "/api/bookkeeping/inventory/sweep" && method === "POST") {

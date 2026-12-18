@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { handler } from '../src/handler';
 import { getClient } from '../src/db/client';
 import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
-import { putBookkeepingItem, putBookkeepingTransactionWithItems, sweepInventory, updateBookkeepingTransaction, listBookkeepingItems, getBookkeepingItem } from '../src/db/bookkeeping';
+import { putBookkeepingItem, putBookkeepingTransactionWithItems, sweepInventory, updateBookkeepingTransaction, getBookkeepingItem } from '../src/db/bookkeeping';
 import { createInvoice } from '../src/invoices/store';
 import type { Invoice } from '../src/invoices/model';
 import { setBookkeepingStorageForTests } from '../src/routes/bookkeepingShared';
@@ -14,7 +14,6 @@ import {
   leadingCount,
   splitAmount,
 } from '../src/finance/inventory';
-import { planUnitSplit } from '../src/finance/inventoryUnitSplit';
 
 const invoke = (method: string, path: string, body?: unknown) =>
   handler({ httpMethod: method, path, headers: {}, body: body === undefined ? null : JSON.stringify(body), queryStringParameters: null }, {});
@@ -148,36 +147,15 @@ describe('inventory units, cancellation, credit notes and photos through the API
     assert.equal((await sweepInventory(client)).created.length, 0);
   });
 
-  it('migrates items recorded as several units, keeping state, links and sums, idempotently', async () => {
-    await putBookkeepingItem(client, 'bookkeeping', { ...transaction({ description: 'Synthetic workstations (2 units)', amount: '2000.01' }), id: 'unit-tx-legacy' });
-    const legacy = {
-      id: 'legacy-multi-unit', transactionId: 'unit-tx-legacy', manual: true, name: '2 x Synthetic workstation', type: 'computer',
-      vendor: 'Synthetic Shop', acquisitionDate: '2026-03-19', amount: '2000.01', currency: 'EUR', amountEur: '2000.01',
-      status: 'awaiting-delivery', awaitingDelivery: true, usage: 'active', notes: 'Expected next week.',
-    };
-    await putBookkeepingItem(client, 'inventory', legacy);
-    await putBookkeepingItem(client, 'inventory', { ...legacy, id: 'legacy-ram-kit', name: '2 x 16 GB RAM kit', amount: '80.00', amountEur: '80.00' });
-    const before = await inventory();
-
-    assert.deepEqual(planUnitSplit(await listBookkeepingItems(client, 'inventory')).map((entry) => [entry.item.id, entry.count]), [['legacy-multi-unit', 2]]);
-    const preview = await read('POST', '/api/bookkeeping/inventory/split-units', {});
-    assert.deepEqual(preview, { items: 1, units: 2, applied: false });
-    assert.equal((await inventory()).length, before.length);
-
-    assert.deepEqual(await read('POST', '/api/bookkeeping/inventory/split-units', { apply: true }), { items: 1, units: 2, applied: true });
-    const units = await ofTransaction('unit-tx-legacy');
-    const split = units.filter((item) => item.name === 'Synthetic workstation');
-    assert.deepEqual(split.map((item) => [item.amount, item.amountEur, item.unit, item.units]), [['1000.01', '1000.01', 1, 2], ['1000.00', '1000.00', 2, 2]]);
-    // The first unit keeps the original id; both keep state, notes and the payment.
-    assert.equal(split[0].id, 'legacy-multi-unit');
-    assert.ok(split.every((item) => item.status === 'awaiting-delivery' && item.awaitingDelivery === true && item.manual === true
-      && item.notes === 'Expected next week.' && item.source.transactionId === 'unit-tx-legacy'));
-    assert.equal(cents(split), 200001);
-    // The measure-prefixed name is one thing and stays.
-    assert.equal(units.find((item) => item.id === 'legacy-ram-kit').name, '2 x 16 GB RAM kit');
-
-    assert.deepEqual(await read('POST', '/api/bookkeeping/inventory/split-units', { apply: true }), { items: 0, units: 0, applied: true });
-    assert.equal((await inventory()).length, before.length + 1);
+  it('keeps the units of one purchase independent', async () => {
+    await putBookkeepingItem(client, 'bookkeeping', { ...transaction({ description: 'Synthetic order (2 units)', amount: '2000.01' }), id: 'unit-tx-legacy' });
+    const created = await read('POST', '/api/bookkeeping/inventory/items', {
+      transactionId: 'unit-tx-legacy', name: 'Synthetic workstation', quantity: 2, type: 'computer', awaitingDelivery: true, notes: 'Expected next week.',
+    });
+    assert.deepEqual(created.items.map((item: any) => [item.amount, item.unit, item.units, item.status, item.notes]), [
+      ['1000.01', 1, 2, 'awaiting-delivery', 'Expected next week.'],
+      ['1000.00', 2, 2, 'awaiting-delivery', 'Expected next week.'],
+    ]);
   });
 
   it('records N items by hand for quantity N and refuses a count hidden in the name', async () => {
