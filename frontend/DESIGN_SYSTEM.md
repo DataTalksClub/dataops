@@ -450,6 +450,17 @@ Publication and Notes follow, with the remaining facts in the details column.
 The date the head states is not repeated below. Nothing on the page is long
 enough to need a closed row.
 
+A plan (`/plans/:planId`) and a goal (`/plans/:planId/goals/:goalRef`) are page
+records. A plan goes back to Plans and states itself once: one state badge with
+the horizon, the owner and the goal progress. Its next step is the earliest
+open Task with `Open task` as the one filled button (`No open task` when there
+is none); goals, Cards, campaigns and Tasks follow, the objective and details
+sit in the facts column, and Closed tasks, Notes and Sources are closed rows. A
+goal goes back to its plan by name, shows its state with the current value and
+the target, the trend, and the measurements as a closed row; `Open Metrics` is
+its one action, and it has a next step only while its baseline and target are
+unset. Neither has a destructive action, so neither has a More menu.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before

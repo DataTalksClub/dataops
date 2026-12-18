@@ -13,38 +13,6 @@
   min-width: 0;
 }
 
-.mkt-trail {
-  margin: 0 0 var(--dk-space-1);
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
-
-.mkt-trail a {
-  color: var(--dk-text-muted);
-  text-decoration: none;
-}
-
-.mkt-trail a:hover {
-  color: var(--dk-text-primary);
-  text-decoration: underline;
-}
-
-.mkt-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--dk-space-2) var(--dk-space-4);
-  margin: var(--dk-space-1) 0 0;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
-
-.mkt-objective {
-  margin: var(--dk-space-2) 0 0;
-  color: var(--dk-text-primary);
-  max-width: 72ch;
-}
-
 .mkt-section {
   display: grid;
   gap: var(--dk-space-3);
@@ -84,23 +52,6 @@
   border-radius: var(--dk-radius-md);
   background: var(--dk-bg-muted);
   text-align: center;
-}
-
-.mkt-goal-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--dk-space-1) var(--dk-space-2);
-}
-
-.mkt-goal-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--dk-space-1);
-  font-size: var(--dk-text-sm);
-}
-
-.mkt-sparkline-cell {
-  width: 132px;
 }
 
 .mkt-sparkline {
@@ -249,23 +200,6 @@
   pointer-events: none;
 }
 
-.mkt-notes-list {
-  display: grid;
-  gap: var(--dk-space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.mkt-note-item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--dk-space-2);
-  padding: var(--dk-space-2) 0;
-  border-bottom: 1px solid var(--dk-border-default);
-}
-
 .mkt-inline-form {
   display: flex;
   flex-wrap: wrap;
@@ -382,46 +316,117 @@
   font-variant-numeric: tabular-nums;
 }
 
-.mkt-work-row__mark {
-  color: var(--dk-text-muted);
-}
-
 .mkt-work-row.is-done .mkt-work-row__title {
   color: var(--dk-text-muted);
   text-decoration: line-through;
 }
 
-.mkt-goal-row .mkt-num {
+/* On a phone a goal is two lines: its title, then progress, state and the
+   link to Metrics on one baseline. */
+/* A plan and a goal are record pages (dakit record detail). */
+.mkt-objective {
+  margin: 0;
+  color: var(--dk-text-primary);
+}
+
+/* A goal row: its name, then progress, the sparkline and the state in fixed
+   columns so the rows line up. */
+.mkt-goal-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 120px minmax(72px, auto);
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.mkt-goal-row__progress {
+  grid-column: 2;
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .mkt-goal-row__spark {
-  flex: 0 0 auto;
+  grid-column: 3;
 }
 
-/* On a phone a goal is two lines: its title, then progress, state and the
-   link to Metrics on one baseline. */
+.mkt-goal-row > .dk-badge {
+  grid-column: 4;
+  justify-self: end;
+}
+
+.mkt-notes-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mkt-note-item {
+  display: grid;
+  gap: var(--dk-space-1);
+  padding: var(--dk-space-2) 0;
+  border-bottom: 1px solid var(--dk-border-default);
+}
+
+.mkt-note-item__text,
+.mkt-note-item__meta {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mkt-note-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-1) var(--dk-space-2);
+}
+
+.dk-disclosure__body .mkt-work-row:last-child,
+.dk-disclosure__body .mkt-note-item:last-child {
+  border-bottom: 0;
+}
+
+/* Links are touch-height on a touch screen; centre their text in that height
+   so it shares a baseline with the rest of the row. */
+.mkt-record .mkt-link {
+  display: inline-flex;
+  align-items: center;
+}
+
+.mkt-snapshots td {
+  vertical-align: top;
+}
+
+/* On a phone a goal is two lines: its name, then progress and state on one
+   baseline. The trend is on the goal's own page. */
 @media (max-width: 640px) {
   .mkt-goal-row {
-    display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto;
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .mkt-goal-row .mkt-work-row__title {
     grid-column: 1 / -1;
   }
 
-  .mkt-goal-row > .mkt-link:last-child {
-    grid-column: -2 / -1;
-    justify-self: end;
+  .mkt-goal-row__progress {
+    grid-column: 1;
+    text-align: left;
   }
 
-  /* Links are touch-height on a phone; centre their text in that height so
-     it shares a baseline with the rest of the row. */
-  .mkt-work-row .mkt-link {
-    display: inline-flex;
-    align-items: center;
+  .mkt-goal-row__spark {
+    display: none;
+  }
+
+  .mkt-goal-row > .dk-badge {
+    grid-column: 2;
+  }
+
+  /* Four columns fit a phone when the cells give up their side padding. */
+  .mkt-snapshots :is(th, td) {
+    padding-inline: 0 var(--dk-space-2);
+  }
+
+  .mkt-snapshots :is(th, td):last-child {
+    padding-inline-end: 0;
   }
 }
 
@@ -438,9 +443,4 @@
 .mkt-hint code {
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.mkt-done-tasks summary {
-  cursor: pointer;
-  padding: var(--dk-space-2) 0;
 }

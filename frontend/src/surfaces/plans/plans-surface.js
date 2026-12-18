@@ -1,20 +1,22 @@
-import { escapeHtml } from "../../core/html.js";
+import { createDisclosureMemory, recordSkeletonMarkup } from "../../core/record.js";
 import { goalDetailMarkup } from "./goal.js";
 import { formatApiError, mountPageFrame } from "./frame.js";
 import { defaultPlanFilter, planDetailMarkup, planListMarkup } from "./plans.js";
 import {
   berlinToday,
-  html,
   normalizeGoalPayload,
   normalizePlanPayload,
   normalizePlansPayload,
   normalizeSnapshotsPayload,
+  recordProblemMarkup,
   seriesKeyForGoal,
 } from "./shared.js";
 
 // Plans at /plans: the plan list filtered by status, a plan with its goals,
 // its linked work (GET /api/plans/:id/work: Cards, campaigns and Tasks whose
-// subject is the plan), notes and sources, and one goal's series.
+// subject is the plan), notes and sources, and one goal's series. A plan and
+// a goal are record pages (core/record.js): each owns the canvas, with the
+// way back named after where it goes.
 export function createPlansSurface(context) {
   const {
     documentList,
@@ -32,6 +34,9 @@ export function createPlansSurface(context) {
   // The list's status tab survives reloads within the session. Until one is
   // picked, the list opens on the first tab that has a plan.
   let planFilter = null;
+  // Which closed rows (Notes, Sources, Measurements) a person opened on a
+  // record, so adding a note or a task does not close them again.
+  const disclosures = createDisclosureMemory();
 
   // Owner ids resolve to names through the safe team directory, fetched once
   // per session. A failed read is not cached and degrades to "Unknown user".
@@ -46,6 +51,20 @@ export function createPlansSurface(context) {
       },
     );
     return ownerNamesPromise;
+  }
+
+  // Metric names come from the vocabulary, fetched once per session. A
+  // failed read is not cached; the goal then shows the key in plain words.
+  let metricLabelsPromise = null;
+  function loadMetricLabels() {
+    metricLabelsPromise ||= request(workApiUrl("/api/metrics/vocabulary")).then(
+      (vocabulary) => new Map((vocabulary?.metrics || []).filter((metric) => metric?.key && metric.label).map((metric) => [metric.key, metric.label])),
+      () => {
+        metricLabelsPromise = null;
+        return new Map();
+      },
+    );
+    return metricLabelsPromise;
   }
 
   async function fetchSeriesForGoal(goal) {
@@ -72,6 +91,11 @@ export function createPlansSurface(context) {
     const today = typeof todayIsoDate === "function" ? todayIsoDate() : berlinToday();
     const mine = ++generation;
 
+    const routePlanId = query?.get?.("planId") || params.planId;
+    const routeGoalRef = query?.get?.("goalRef") || params.goalRef;
+    const recordKey = routeGoalRef ? `${routePlanId}/${routeGoalRef}` : routePlanId;
+    const isOpen = (key) => disclosures.isOpen(recordKey, key);
+
     let currentPlan = null;
     let listState = null;
 
@@ -82,13 +106,26 @@ export function createPlansSurface(context) {
       reload: () => loadCurrentRoute(),
       onClick,
       onSubmit,
+      loadingHtml: routePlanId ? recordSkeletonMarkup(routeGoalRef ? "Loading goal" : "Loading plan") : "",
     });
+    // A toggle does not bubble: listen on the way down.
+    surface.addEventListener("toggle", (event) => {
+      const key = event.target?.getAttribute?.("data-mkt-disclosure");
+      if (key) disclosures.set(recordKey, key, Boolean(event.target.open));
+    }, true);
 
-    function retryCallout(message) {
-      return html`<div class="dk-callout dk-callout--warning" role="status">
-        ${escapeHtml(message)}
-        <button type="button" class="dk-button dk-button--secondary dk-button--sm" data-mkt-retry>Retry</button>
-      </div>`;
+    // The record that could not be shown, where it would have been.
+    function problemMarkup(kind, error, back) {
+      const missing = error?.status === 404;
+      return recordProblemMarkup({
+        back,
+        context: kind,
+        title: missing ? `${kind} not found` : `${kind} could not be loaded`,
+        message: missing
+          ? `Nothing is at this address. The ${kind.toLowerCase()} may have been renamed or removed.`
+          : formatApiError(error, "The server did not answer. Try again."),
+        retry: !missing,
+      });
     }
 
     async function loadPlanList() {
@@ -107,7 +144,7 @@ export function createPlansSurface(context) {
     }
 
     async function loadPlanDetail(planId) {
-      setRouteTitle(`Plans · ${planId}`);
+      setRouteTitle("Plans");
       try {
         // The plan, its linked work and the owner names depend only on the
         // route's plan id, so they are read together; only the goal series
@@ -121,7 +158,7 @@ export function createPlansSurface(context) {
         if (mine !== generation) return;
         const plan = normalizePlanPayload(payload);
         if (!plan) {
-          body.innerHTML = html`<p class="dk-callout dk-callout--warning">Plan not found.</p>`;
+          body.innerHTML = problemMarkup("Plan", { status: 404 }, { label: "Plans", href: "/plans" });
           return;
         }
         setRouteTitle(`Plans · ${plan.title || plan.id}`);
@@ -144,16 +181,18 @@ export function createPlansSurface(context) {
         const ownerNames = ownersResult.value;
 
         currentPlan = plan;
-        body.innerHTML = planDetailMarkup(plan, work, seriesMap, ownerNames, workError, today);
+        body.innerHTML = planDetailMarkup(plan, work, seriesMap, ownerNames, workError, today, isOpen);
       } catch (error) {
         if (mine !== generation) return;
-        body.innerHTML = retryCallout(formatApiError(error, "Could not load plan."));
+        body.innerHTML = problemMarkup("Plan", error, { label: "Plans", href: "/plans" });
       }
     }
 
     async function loadGoalDetail(planId, goalRef) {
-      setRouteTitle(`Plans · ${goalRef}`);
+      setRouteTitle("Plans");
       try {
+        const ownersRead = loadOwnerNames();
+        const labelsRead = loadMetricLabels();
         const [goalResult, planResult] = await Promise.allSettled([
           request(
             workApiUrl(
@@ -177,33 +216,30 @@ export function createPlansSurface(context) {
           goal = (plan.goals || []).find((g) => g.ref === goalRef) || null;
         }
 
+        // The way back from a goal is its plan, named when the plan loaded.
+        const back = { label: plan?.title || "Plan", href: `/plans/${encodeURIComponent(planId)}` };
         if (!goal) {
-          const msg =
-            goalResult.status === "rejected"
-              ? formatApiError(goalResult.reason, "Goal not found.")
-              : "Goal not found.";
-          body.innerHTML = html`<div class="dk-callout dk-callout--warning" role="status">${escapeHtml(msg)}</div>`;
+          const reason = goalResult.status === "rejected" ? goalResult.reason : { status: 404 };
+          body.innerHTML = problemMarkup("Goal", reason, back);
           return;
         }
 
-        if (!snapshots.length) {
-          snapshots = await fetchSeriesForGoal(goal);
-          if (mine !== generation) return;
-        }
+        if (!snapshots.length) snapshots = await fetchSeriesForGoal(goal);
+        const [ownerNames, metricLabels] = await Promise.all([ownersRead, labelsRead]);
+        if (mine !== generation) return;
 
         setRouteTitle(`Plans · ${goal.title || goal.ref}`);
-        body.innerHTML = goalDetailMarkup(plan, goal, snapshots);
+        const named = { ...goal, metricLabel: metricLabels.get(goal.metricKey) };
+        body.innerHTML = goalDetailMarkup(plan, named, snapshots, ownerNames, today, isOpen);
       } catch (error) {
         if (mine !== generation) return;
-        body.innerHTML = retryCallout(formatApiError(error, "Could not load goal."));
+        body.innerHTML = problemMarkup("Goal", error, { label: "Plan", href: `/plans/${encodeURIComponent(planId)}` });
       }
     }
 
     async function loadCurrentRoute() {
-      const planId = query?.get?.("planId") || params.planId;
-      const goalRef = query?.get?.("goalRef") || params.goalRef;
-      if (planId && goalRef) return loadGoalDetail(planId, goalRef);
-      if (planId) return loadPlanDetail(planId);
+      if (routePlanId && routeGoalRef) return loadGoalDetail(routePlanId, routeGoalRef);
+      if (routePlanId) return loadPlanDetail(routePlanId);
       return loadPlanList();
     }
 

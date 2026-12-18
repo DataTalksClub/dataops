@@ -1,5 +1,5 @@
 import { escapeHtml } from "../../core/html.js";
-import { formatNumber, html, snapshotRange } from "./shared.js";
+import { formatNumber, html, shortDate, snapshotRange } from "./shared.js";
 
 function niceMax(value) {
   if (value <= 0) return 1;
@@ -134,14 +134,21 @@ export function goalChartMarkup(snapshots, goal) {
     .map((p, i) => {
       const cx = xFor(i);
       const cy = yFor(Number(p.value));
-      const label = `${p.periodEnd}: ${formatNumber(p.value, p.unit || unit)}${p.provisional ? " (provisional)" : ""}${p.note ? ` (${p.note})` : ""}`;
+      const label = `${shortDate(p.periodEnd) || p.periodEnd}: ${formatNumber(p.value, p.unit || unit)}${p.provisional ? " (provisional)" : ""}${p.note ? ` (${p.note})` : ""}`;
+      // Every point when there are few; otherwise every few, always the first
+      // and the last, and none so close to the last that the labels touch.
+      const step = Math.ceil(points.length / 6);
+      const lastIndex = points.length - 1;
       const showTick =
-        points.length <= 8 || i === 0 || i === points.length - 1 || i % Math.ceil(points.length / 6) === 0;
+        points.length <= 8 || i === 0 || i === lastIndex || (i % step === 0 && lastIndex - i >= step);
       const slotW = points.length === 1 ? plotW : plotW / points.length;
+      // Week-ending dates in words; the last one ends at the plot edge so it is not cut off.
+      const tick = shortDate(p.periodEnd, String(p.periodEnd)) || String(p.periodEnd);
+      const anchor = points.length > 1 && i === points.length - 1 ? "end" : "middle";
       return html`<g class="mkt-chart__point-group" data-mkt-hover="${escapeHtml(label)}">
         <rect class="mkt-chart__hit" x="${(cx - slotW / 2).toFixed(1)}" y="${top}" width="${slotW.toFixed(1)}" height="${plotH}"><title>${escapeHtml(label)}</title></rect>
         <circle class="mkt-chart__dot${p.provisional ? " is-provisional" : ""}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="4"/>
-        ${showTick ? html`<text class="mkt-chart__tick" x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="middle">${escapeHtml(String(p.periodEnd).slice(5, 10))}</text>` : ""}
+        ${showTick ? html`<text class="mkt-chart__tick" x="${cx.toFixed(1)}" y="${H - 8}" text-anchor="${anchor}">${escapeHtml(tick)}</text>` : ""}
       </g>`;
     })
     .join("");

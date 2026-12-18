@@ -1,7 +1,7 @@
 import { html } from "./shared.js";
 
 // The page frame the Plans and Metrics surfaces share: a body that loaders
-// fill, a hover tooltip for chart marks, shell navigation for in-page links,
+// fill (a record page passes its own record-shaped loading state), a hover tooltip for chart marks, shell navigation for in-page links,
 // dialog close and retry buttons, and one write-error notice per submit.
 
 function isPlainLeftClick(event) {
@@ -21,14 +21,14 @@ export function formatApiError(error, fallback) {
   return error?.message || fallback;
 }
 
-export function mountPageFrame({ doc, documentList, navigateCanonicalWorkspace, reload, onClick, onSubmit }) {
+export function mountPageFrame({ doc, documentList, navigateCanonicalWorkspace, reload, onClick, onSubmit, loadingHtml }) {
   documentList.replaceChildren();
   const surface = doc.createElement("section");
   surface.className = "mkt-surface";
   const body = doc.createElement("div");
   body.className = "mkt-body";
   body.setAttribute("aria-live", "polite");
-  body.innerHTML = html`<p class="mkt-muted">Loading…</p>`;
+  body.innerHTML = loadingHtml || html`<p class="mkt-muted">Loading…</p>`;
   const tooltip = doc.createElement("div");
   tooltip.className = "mkt-tooltip";
   tooltip.setAttribute("role", "status");

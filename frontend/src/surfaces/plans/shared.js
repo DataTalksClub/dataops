@@ -1,4 +1,5 @@
 import { escapeHtml } from "../../core/html.js";
+import { recordLayout } from "../../core/record.js";
 
 export function html(strings, ...values) {
   return strings.reduce(
@@ -38,27 +39,54 @@ export function formatDelta(delta, unit = "") {
   return `${prefix}${formatNumber(Math.abs(num), unit)}`;
 }
 
-const GOAL_BADGE_TONE = {
-  "on-track": "dk-badge--success",
-  "at-risk": "dk-badge--warning",
-  "off-track": "dk-badge--danger",
-  "off-track-2w": "dk-badge--danger",
-  "no-data": "",
+// A plan's and a goal's state in plain words, with the status tone it means.
+const GOAL_STATE = {
+  "on-track": { label: "On track", tone: "success" },
+  "at-risk": { label: "At risk", tone: "warning" },
+  "off-track": { label: "Off track", tone: "danger" },
+  "off-track-2w": { label: "Off track", tone: "danger" },
+  "no-data": { label: "No data" },
 };
 
-const PLAN_BADGE_TONE = {
-  active: "dk-badge--success",
-  draft: "",
-  paused: "dk-badge--warning",
-  done: "dk-badge--info",
+const PLAN_STATE = {
+  active: { label: "Active", tone: "success" },
+  draft: { label: "Draft" },
+  paused: { label: "Paused", tone: "warning" },
+  done: { label: "Done", tone: "info" },
 };
+
+export const goalState = (status) => GOAL_STATE[status] || GOAL_STATE["no-data"];
+export const planState = (status) => PLAN_STATE[status] || PLAN_STATE.draft;
 
 export function statusBadge(status, kind = "goal") {
-  const value = String(status || "no-data");
-  const map = kind === "plan" ? PLAN_BADGE_TONE : GOAL_BADGE_TONE;
-  const tone = map[value] || "";
-  const label = value.replace(/-/g, " ");
-  return html`<span class="dk-badge ${tone}">${escapeHtml(label)}</span>`;
+  const state = kind === "plan" ? planState(status) : goalState(status);
+  return html`<span class="dk-badge${state.tone ? ` dk-badge--${state.tone}` : ""}">${escapeHtml(state.label)}</span>`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "30 Nov", with the year when it is not this year's. */
+export function shortDate(value, today = berlinToday()) {
+  const iso = String(value || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return "";
+  const label = `${Number(iso.slice(8))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
+  return iso.slice(0, 4) === String(today).slice(0, 4) ? label : `${label} ${iso.slice(0, 4)}`;
+}
+
+export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * A plan or goal that could not be shown, in the record's place: the way
+ * back, which record it was and why, and Retry when trying again can help.
+ */
+export function recordProblemMarkup({ back, context, title, message, retry = false }) {
+  return html`<article class="dk-record" data-mkt-record-problem>
+    ${recordLayout.headMarkup({ back: { ...back, attributes: "data-mkt-nav" }, context, title })}
+    <div class="dk-callout dk-callout--warning" role="status">
+      ${escapeHtml(message)}
+      ${retry ? html`<button type="button" class="dk-button dk-button--secondary dk-button--sm" data-mkt-retry>Retry</button>` : ""}
+    </div>
+  </article>`;
 }
 
 // Plan and metrics reads use collection { items } envelopes and bare detail
@@ -93,6 +121,8 @@ export function seriesKeyForGoal(goal) {
 
 // An owner id rendered as the team member's display name. An id the team
 // directory does not know reads "Unknown user", never a raw UUID.
+export const ownerName = (ownerId, ownerNames) => (ownerId ? ownerNames?.get(ownerId) || "Unknown user" : "");
+
 export function ownerNameMarkup(ownerId, ownerNames) {
   if (!ownerId) return "–";
   const name = ownerNames?.get(ownerId);

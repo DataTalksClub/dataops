@@ -612,3 +612,113 @@ test("the podcast episode page leads with its state and one step; nothing is sai
   });
   assert.deepEqual(episodeNextStep({ status: "cancelled" }), { idle: true, text: "Cancelled. Nothing is due.", meta: "", action: "" });
 });
+
+test("a plan is a record page: the way back to Plans, one state, the next open Task, contents, then closed rows", async () => {
+  const { planDetailMarkup } = await import("../src/surfaces/plans/plans.js");
+  const plan = {
+    id: "synthetic-plan", version: 4, title: "Synthetic <visibility> plan", status: "active", ownerId: "u-1",
+    objective: "Synthetic objective.", tags: ["alpha", "beta"], startDate: "2026-11-02", endDate: "2026-12-20",
+    createdAt: "2026-11-01T09:00:00Z", updatedAt: "2026-11-20T09:00:00Z",
+    goals: [
+      { ref: "clicks", title: "Synthetic clicks", status: "on-track", value: 30, target: { value: 90, date: "2026-12-20" }, snapshots: [] },
+      { ref: "links", title: "Synthetic links", status: "at-risk", value: 2, target: { value: 9, date: "2026-12-20" }, snapshots: [] },
+    ],
+    notesLog: [{ createdAt: "2026-11-10T10:00:00Z", authorId: "u-1", text: "Synthetic note", ref: "https://notes.example.test/a" }],
+    sources: [{ name: "Synthetic research", url: "https://research.example.test/doc" }],
+  };
+  const work = {
+    cards: [{ id: "c-1", title: "Synthetic Card", anchorDate: "2026-12-01", stage: "Draft the outline" }],
+    campaigns: [{ key: "standalone:synthetic", title: "Synthetic campaign", date: "2026-12-05", counts: { draft: 1, approved: 2 } }],
+    tasks: [
+      { id: "t-2", description: "Later synthetic task", date: "2026-12-10", status: "todo", assigneeId: null },
+      { id: "t-1", description: "First synthetic task", date: "2026-11-18", status: "todo", assigneeId: "u-1" },
+      { id: "t-0", description: "Finished synthetic task", date: "2026-11-05", status: "done", assigneeId: "u-1" },
+    ],
+  };
+  const names = new Map([["u-1", "Synthetic Owner"]]);
+  const markup = planDetailMarkup(plan, work, new Map(), names, "", "2026-11-25");
+
+  assert.match(markup, /^<article class="dk-record dk-record--aside mkt-record"/);
+  assert.match(markup, /<a class="dk-record__back" href="\/plans" data-mkt-nav>/);
+  assert.match(markup, /<p class="dk-record__context">Plan<\/p><h1 class="dk-record__title">Synthetic &lt;visibility&gt; plan<\/h1>/);
+  // One state badge with three plain facts: horizon, owner and goal progress, each said once.
+  const head = markup.slice(0, markup.indexOf("</header>"));
+  assert.equal(head.match(/class="dk-badge/g).length, 1);
+  assert.match(head, /dk-badge--success">Active<\/span><span class="dk-record__fact">2 Nov–20 Dec<\/span><span class="dk-record__fact">Synthetic Owner<\/span>/);
+  assert.equal(markup.match(/2 goals: 1 on track, 1 at risk/g).length, 1);
+  assert.equal(markup.match(/2 Nov–20 Dec/g).length, 1);
+  assert.doesNotMatch(head, /<button|dk-button/, "a plan's head has no action of its own");
+  // The next step is the earliest open Task, with the page's one filled button.
+  assert.match(markup, /dk-next__text">First synthetic task<\/p><p class="dk-next__meta">Overdue since 18 Nov · Synthetic Owner</);
+  assert.equal(markup.match(/dk-button--primary/g).length, 1);
+  assert.match(markup, /<a class="dk-button dk-button--primary" href="\/tasks\?taskId=t-1">Open task<\/a>/);
+  assert.doesNotMatch(markup, /dk-button--danger|dk-menu__item/, "nothing destructive, so no More menu");
+  // Contents in order, before the closed rows; Card and Task links open as dialogs (no frame navigation).
+  const order = ['aria-label="Goals"', 'aria-label="Cards"', 'aria-label="Campaigns"', 'aria-label="Tasks"', "dk-disclosures"].map((part) => markup.indexOf(part));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.ok(order.every((at) => at > 0));
+  assert.match(markup, /href="\/cards\?cardId=c-1">Synthetic Card</);
+  assert.doesNotMatch(markup, /href="\/(cards|tasks)\?[^"]*" data-mkt-nav/);
+  assert.equal(markup.match(/href="\/content\?campaign=standalone%3Asynthetic"/g).length, 1, "one link per campaign");
+  // Closed, named rows that say what is inside; nothing open until the reader opens it.
+  assert.doesNotMatch(markup, /<details[^>]* open/);
+  assert.match(markup, /dk-disclosure__title">Closed tasks<\/span><span class="dk-disclosure__meta">1</);
+  assert.match(markup, /dk-disclosure__title">Notes<\/span><span class="dk-disclosure__meta">1 note · last 10 Nov</);
+  assert.match(markup, /dk-disclosure__title">Sources<\/span><span class="dk-disclosure__meta">1 link</);
+  // Facts as a label/value list; the owner and horizon are not repeated there.
+  assert.match(markup, /<dl class="dk-dl"><dt>Tags<\/dt><dd>alpha, beta<\/dd><dt>Created<\/dt><dd>1 Nov<\/dd><dt>Last change<\/dt><dd>20 Nov<\/dd><\/dl>/);
+  // Links are named: no address is shown as text.
+  assert.doesNotMatch(markup.replace(/href="[^"]*"/g, ""), /https?:\/\//);
+  // A reader's choice survives a rerender; a plan with no open Task says so in the same place.
+  assert.match(planDetailMarkup(plan, work, new Map(), names, "", "2026-11-25", (key) => key === "notes"), /<details class="dk-disclosure" open data-mkt-disclosure="notes">/);
+  const idle = planDetailMarkup(plan, { ...work, tasks: [] }, new Map(), names, "", "2026-11-25");
+  assert.match(idle, /class="dk-next dk-next--idle"[\s\S]*No open task/);
+  assert.doesNotMatch(idle, /dk-button--primary/);
+  // Work that failed to load says so in its section and claims no next step.
+  const failed = planDetailMarkup(plan, {}, new Map(), names, "Work unavailable", "2026-11-25");
+  assert.match(failed, /aria-label="Work"[\s\S]*Work unavailable[\s\S]*data-mkt-retry/);
+  assert.doesNotMatch(failed, /dk-next/);
+});
+
+test("a goal is a record page: the way back to its plan, one state with value and target, the trend, then measurements", async () => {
+  const { goalDetailMarkup } = await import("../src/surfaces/plans/goal.js");
+  const snapshots = [
+    { period: "2026-W46", value: 25, unit: "count", pushedBy: "u-1", pushedAt: "2026-11-16T08:00:00Z" },
+    { period: "2026-W47", value: 33, unit: "count", provisional: true, note: "Synthetic note", artifactId: "artifact-1", pushedBy: "u-1", pushedAt: "2026-11-23T08:00:00Z" },
+  ];
+  const goal = {
+    ref: "clicks", title: "Synthetic clicks", metricKey: "gsc_nonbrand_clicks", scope: "prefix:/synthetic/", source: "gsc", window: "week",
+    status: "at-risk", value: 33, expected: 41.26, baseline: { value: 20, date: "2026-11-01", note: "Synthetic baseline" },
+    target: { value: 100, date: "2027-02-28" },
+  };
+  const plan = { id: "synthetic-plan", title: "Synthetic plan" };
+  const markup = goalDetailMarkup(plan, goal, snapshots, new Map([["u-1", "Synthetic Owner"]]), "2026-11-25");
+
+  assert.match(markup, /^<article class="dk-record dk-record--aside mkt-record"/);
+  assert.match(markup, /<a class="dk-record__back" href="\/plans\/synthetic-plan" data-mkt-nav>[\s\S]*?<span>Synthetic plan<\/span><\/a>/);
+  assert.equal(markup.match(/Synthetic plan/g).length, 1, "the plan is named once, as the way back");
+  assert.match(markup, /<p class="dk-record__context">Goal<\/p><h1 class="dk-record__title">Synthetic clicks<\/h1>/);
+  const head = markup.slice(0, markup.indexOf("</header>"));
+  assert.equal(head.match(/class="dk-badge/g).length, 1);
+  assert.match(head, /dk-badge--warning">At risk<\/span><span class="dk-record__fact">33 now<\/span><span class="dk-record__fact">Target 100 by 28 Feb 2027<\/span>/);
+  // No filled button and nothing destructive: Open Metrics is the one action; no next step unless one exists.
+  assert.doesNotMatch(markup, /dk-button--primary|dk-button--danger|dk-menu__item|dk-next/);
+  assert.equal(head.match(/dk-button /g).length, 1);
+  assert.match(head, /<a class="dk-button dk-button--secondary" href="\/metrics" data-mkt-nav>Open Metrics<\/a>/);
+  // Facts in words: no metric key, scope prefix or source code, and the target is not repeated.
+  assert.match(markup, /<dt>Metric<\/dt><dd>Gsc nonbrand clicks<\/dd><dt>Measured on<\/dt><dd>Pages under \/synthetic\/<\/dd><dt>Source<\/dt><dd>Google Search Console<\/dd>/);
+  assert.match(markup, /<dt>Counted<\/dt><dd>Each week<\/dd><dt>Baseline<\/dt><dd>20 on 1 Nov: Synthetic baseline<\/dd><dt>Expected by now<\/dt><dd>41.3<\/dd>/);
+  assert.doesNotMatch(markup, /gsc_nonbrand_clicks|prefix:|<dt>Target<\/dt>/);
+  // The trend first, then the measurements as a closed row that says what is inside.
+  assert.ok(markup.indexOf('aria-label="Trend"') < markup.indexOf("dk-disclosures"));
+  assert.match(markup, /<details class="dk-disclosure" data-mkt-disclosure="measurements">[\s\S]*dk-disclosure__title">Measurements<\/span><span class="dk-disclosure__meta">2 recorded · latest 16–22 Nov</);
+  assert.match(markup, /href="\/api\/artifacts\/artifact-1" target="_blank" rel="noopener">Open artifact<\/a>/);
+  assert.match(markup, /23 Nov · Synthetic Owner/);
+  assert.doesNotMatch(markup, />u-1<|>artifact-1</, "no raw ids as text");
+
+  // A goal measured before its baseline and target are set has that as its next step, said once.
+  const uncalibrated = goalDetailMarkup(plan, { ...goal, status: "no-data", baseline: null, target: null, expected: null, calibrationRequired: true }, snapshots);
+  assert.equal(uncalibrated.match(/Set the baseline and the target/g).length, 1);
+  assert.match(uncalibrated, /dk-badge">No data<\/span><span class="dk-record__fact">33 now<\/span><span class="dk-record__fact">No target yet</);
+  assert.doesNotMatch(uncalibrated, /<dt>Baseline<\/dt>|<dt>Expected by now<\/dt>/, "an empty fact is dropped");
+});

@@ -206,23 +206,23 @@ describe("plans and metrics API contract and rendering", () => {
     assert.match(chart, /mkt-chart__baseline/);
     assert.match(chart, /mkt-chart__target/);
     assert.doesNotMatch(chart, /mkt-chart__marker|Step published/);
-    assert.match(chart, /11-22/);
+    assert.match(chart, />22 Nov</);
     assert.doesNotMatch(chart, /NaN/);
-    assert.match(goalDetailMarkup(plan, goal, snapshots), /2026-11-16 – 2026-11-22/);
-    assert.match(goalDetailMarkup(plan, goal, snapshots), /provisional/);
+    const page = goalDetailMarkup(plan, goal, snapshots, new Map(), "2026-11-25");
+    assert.match(page, />16–22 Nov</);
+    assert.match(page, /dk-badge--warning">Provisional</);
+    assert.match(page, /dk-disclosure__meta">2 recorded · latest 16–22 Nov</);
     assert.match(goalChartMarkup([], goal), /No snapshots/);
   });
 
-  test("a note ref is a compact badge: long values truncate with a title, URLs link", () => {
+  test("a note ref is a compact badge: long values truncate with a title, a URL is a named link", () => {
     assert.equal(noteRefMarkup(""), "");
     assert.equal(noteRefMarkup("review"), '<span class="dk-badge mkt-note-ref">review</span>');
     const id = "Sentinel_e4e303ed9a1b4c2d";
     assert.equal(noteRefMarkup(id), `<span class="dk-badge mkt-note-ref" title="${id}">Sentinel_e4e303…</span>`);
     const url = "https://example.com/report?a=1&b=2";
     const link = noteRefMarkup(url);
-    assert.match(link, /^<a class="dk-badge mkt-note-ref" href="https:\/\/example\.com\/report\?a=1&amp;b=2"/);
-    assert.match(link, /title="https:\/\/example\.com\/report\?a=1&amp;b=2"/);
-    assert.match(link, /target="_blank" rel="noopener">https:\/\/example…<\/a>$/);
+    assert.equal(link, '<a class="mkt-link mkt-note-ref" href="https://example.com/report?a=1&amp;b=2" target="_blank" rel="noopener">Reference</a>');
     assert.match(noteRefMarkup('<b>"x"</b>'), /&lt;b&gt;/);
     const markup = planDetailMarkup({ ...plan, notesLog: [{ createdAt: "2026-12-01T10:00:00Z", ref: id, text: "Checked" }] },
       {}, new Map(), new Map(), "", "2026-12-02");
@@ -233,28 +233,28 @@ describe("plans and metrics API contract and rendering", () => {
     const work = { ...planWork, tasks: [planTask, { ...planTask, id: "task-0", status: "done", description: "Done earlier", date: "2026-11-01" }] };
     const markup = planDetailMarkup({ ...plan, objective: "One useful article a week", sources: [{ name: "Research", url: "https://example.com/r" }] },
       work, new Map(), new Map([["marketer", "Mara"]]), "", "2026-12-02");
-    assert.match(markup, /Objective:<\/strong> One useful article a week/);
+    assert.match(markup, /<h2 class="dk-record__section-title">Objective<\/h2><p class="mkt-objective">One useful article a week<\/p>/);
     assert.match(markup, /mkt-sparkline__line/);
     assert.match(markup, /33 → 100 by 28 Feb 2027/);
     const unmeasured = planDetailMarkup({ ...plan, goals: [{ ref: "g", title: "Clicks", status: "no-data", value: null, target: null }] }, {}, new Map(), new Map(), "", "2026-11-25");
-    assert.match(unmeasured, /<span class="mkt-muted mkt-nowrap">No target yet<\/span>/);
+    assert.match(unmeasured, /<span class="mkt-muted mkt-goal-row__progress">No target yet<\/span>/);
     assert.doesNotMatch(unmeasured, /mkt-goal-row__spark|→ no target yet/);
-    assert.match(markup, /at risk/);
-    assert.match(markup, /href="\/metrics"[^>]*>Metrics →/);
+    assert.match(markup, /dk-badge--warning">At risk</);
+    assert.equal(markup.match(/href="\/metrics"/g).length, 1, "one link to Metrics, on the Goals heading");
     // Articles stay off the page until blog planning ships; no placeholder.
     assert.doesNotMatch(markup, /Articles/);
     assert.match(markup, /href="\/content\?campaign=standalone%3Alaunch"/);
-    assert.match(markup, /12 posts · 2 draft/);
-    assert.match(markup, /<h2 id="mkt-tasks-heading"[^>]*>Tasks<\/h2>/);
+    assert.match(markup, /12 posts · 2 drafts/);
+    assert.match(markup, /<h2 class="dk-record__section-title">Tasks<\/h2>/);
     assert.match(markup, /href="\/tasks\?taskId=task-1"/);
     // Dialog links are left to the application's link handler, which opens
     // them over the plan; the frame's own navigation would leave the page.
     assert.doesNotMatch(markup, /href="\/tasks\?taskId=[^"]*" data-mkt-nav/);
     assert.ok(markup.indexOf("Refresh the free courses page") < markup.indexOf("Done earlier"), "open work first");
-    assert.match(markup, /1 closed task/);
+    assert.match(markup, /dk-disclosure__title">Closed tasks<\/span><span class="dk-disclosure__meta">1</);
     assert.match(markup, /data-mkt-add-task-form/);
     assert.match(markup, /Add task/);
-    assert.match(markup, /<h2 id="mkt-notes-heading"[^>]*>Notes<\/h2>/);
+    assert.match(markup, /dk-disclosure__title">Notes<\/span><span class="dk-disclosure__meta">None yet</);
     assert.match(markup, /href="https:\/\/example.com\/r"/);
     assert.doesNotMatch(markup, /Steps|Add step|data-mkt-step-tab|plans\/steps/);
 
@@ -265,7 +265,7 @@ describe("plans and metrics API contract and rendering", () => {
     assert.match(empty, /No tasks yet\. Add the next action below/);
     assert.match(empty, /No notes yet/);
     assert.match(empty, /No sources yet[\s\S]*--source NAME=URL/);
-    assert.doesNotMatch(empty, /mkt-cards-heading/);
+    assert.doesNotMatch(empty, /aria-label="Cards"/);
     assert.match(planDetailMarkup(plan, {}, new Map(), new Map(), "Work unavailable"), /Work unavailable/);
     const withCards = planDetailMarkup(plan, { ...planWork, cards: [{ id: "c1", title: "Teaching kit", templateId: "t", anchorDate: "2027-01-12", stage: "Draft" }] }, new Map(), new Map(), "", "2026-12-02");
     assert.match(withCards, /href="\/cards\?cardId=c1">Teaching kit/);
@@ -346,10 +346,33 @@ describe("plans and metrics API contract and rendering", () => {
     assert.match(notice.textContent, /Record changed/);
   });
 
+  test("a plan or goal that cannot be shown says which, in the record's place, with the way back", async () => {
+    const missing = async (url) => {
+      if (url === "/api/team-members") return { teamMembers: [] };
+      const error = new Error("Not found"); error.status = 404; throw error;
+    };
+    const gone = surfaceHarness(missing, route("/plans/gone", { planId: "gone" }));
+    const pending = gone.surface.renderPlansSurface();
+    assert.match(page(gone.root), /class="dk-record record-skeleton" role="status" aria-label="Loading plan"/);
+    await pending;
+    assert.match(page(gone.root), /<a class="dk-record__back" href="\/plans" data-mkt-nav>[\s\S]*<h1 class="dk-record__title">Plan not found<\/h1>/);
+    assert.match(page(gone.root), /The plan may have been renamed or removed\./);
+    assert.doesNotMatch(page(gone.root), /data-mkt-retry/, "retrying cannot bring back a missing record");
+
+    const failing = surfaceHarness(async (url) => {
+      if (url === "/api/team-members") return { teamMembers: [] };
+      if (url.includes("/goals/")) throw new Error("Service unavailable");
+      return plan;
+    }, route("/plans/academy/goals/nonbrand", { planId: "academy", goalRef: "missing" }));
+    await failing.surface.renderPlansSurface();
+    assert.match(page(failing.root), /<a class="dk-record__back" href="\/plans\/academy" data-mkt-nav>[\s\S]*<span>Academy Visibility<\/span>/);
+    assert.match(page(failing.root), /<h1 class="dk-record__title">Goal could not be loaded<\/h1>[\s\S]*Service unavailable[\s\S]*data-mkt-retry/);
+  });
+
   test("API errors render retry states and navigation uses the shell", async () => {
     const h = surfaceHarness(async () => { const error = new Error("Not found"); error.status = 404; throw error; }, route("/plans"));
     await h.surface.renderPlansSurface();
-    assert.match(page(h.root), /Not found \(404\)/);
+    assert.match(page(h.root), /Not found \(404\)[\s\S]*data-mkt-retry/);
     let prevented = false;
     await h.root.children[0].dispatch("click", {
       button: 0, preventDefault() { prevented = true; },
