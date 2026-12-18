@@ -34,6 +34,7 @@ export function createAccessShell({
   isOperationsWorkspaceVisible,
   navigateCanonicalWorkspace,
   onAdminAccess = () => {},
+  onRefreshed = () => {},
   readLocalPreviewContext,
   request,
   setRouteTitle,
@@ -90,6 +91,7 @@ export function createAccessShell({
   async function refresh() {
     try {
       learn(await loadAccountRole({ readLocalPreviewContext, request, usersFromWorkPayload, workApiUrl }));
+      onRefreshed();
     } catch {
       if (status === "known") return;
       status = "failed";

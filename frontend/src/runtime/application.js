@@ -272,7 +272,7 @@ operatingModelSurface = createOperatingModelSurface({
 const {
   account: {
     activeWorkOwner, activeWorkOwnerId, closeSettingsMenu,
-    currentOperatorFromPayload, getAccountIdentityState,
+    currentOperatorFromPayload, ensureAccountIdentity, getAccountIdentityState,
     isSettingsMenuOpen, readLocalPreviewContext, refreshAccountIdentity,
   },
   preferences: {
@@ -298,6 +298,8 @@ accessShell = createAccessShell({
   usersFromWorkPayload, workApiUrl,
   // The Email queue is admin-only: its count is asked once the account turns out to be an admin.
   onAdminAccess: () => emailQueueSurface?.refreshEmailQueueBadge(),
+  // The Tasks views name the account through the work model; any other route asks once.
+  onRefreshed: () => getActiveWorkspaceRoute()?.view !== "tasks" && ensureAccountIdentity({ request, usersFromWorkPayload, workApiUrl }),
 });
 
 const {

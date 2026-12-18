@@ -232,6 +232,7 @@ function createShellHarness(options = {}) {
     isOperationsWorkspaceVisible: () => options.workspaceVisible ?? true,
     navigateCanonicalWorkspace: (...args) => navigations.push(args),
     onAdminAccess: () => adminAccess.push(shell.role()),
+    onRefreshed: () => options.onRefreshed?.(),
     readLocalPreviewContext: async () => options.localContext || null,
     request: async (url) => {
       requests.push(String(url));
@@ -348,6 +349,22 @@ describe("learning and remembering the role", () => {
     assert.equal(fresh.shell.getStatus(), "failed");
     assert.equal(fresh.shell.isClosed("users"), true);
     assert.equal(fresh.navigations.length, 1);
+  });
+
+  test("says when the server has answered, and stays quiet when it has not", async () => {
+    // The shell uses this to name the account on a route that never loads the work model.
+    let refreshed = 0;
+    const answered = createShellHarness({ onRefreshed: () => { refreshed += 1; } });
+    await answered.shell.refresh();
+    assert.equal(refreshed, 1);
+
+    const offline = createShellHarness({
+      remembered: "admin",
+      answer: () => { throw new Error("offline"); },
+      onRefreshed: () => { refreshed += 1; },
+    });
+    await offline.shell.refresh();
+    assert.equal(refreshed, 1);
   });
 
   test("forgets the role on sign-out and survives blocked storage", async () => {

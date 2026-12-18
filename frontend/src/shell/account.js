@@ -247,6 +247,22 @@ export function createAccountShell({
     if (actor) onActorKnown(actor);
   }
 
+  /**
+   * The work model names the signed-in account on the Tasks views. A route
+   * that never loads it (Calendar, CRM, a record page opened by its address)
+   * asks once here, so the avatar and the account menu do not stay at
+   * "Loading signed-in identity".
+   */
+  async function ensureAccountIdentity({ request, usersFromWorkPayload, workApiUrl }) {
+    if (identityState.loaded) return;
+    const [me, users] = await Promise.allSettled([
+      request(workApiUrl("/api/me")),
+      request(workApiUrl("/api/users")),
+    ]);
+    if (identityState.loaded || users.status !== "fulfilled") return;
+    await refreshAccountIdentity(me.status === "fulfilled" ? me.value : null, usersFromWorkPayload(users.value));
+  }
+
   settingsSignOutButton.addEventListener("click", async () => {
     if (!(await canLeaveCurrentDocument())) return;
     settingsSignOutButton.disabled = true;
@@ -264,6 +280,7 @@ export function createAccountShell({
     activeWorkOwnerId,
     closeSettingsMenu,
     currentOperatorFromPayload,
+    ensureAccountIdentity,
     getAccountIdentityState,
     isSettingsMenuOpen: () => !settingsMenu.hidden,
     localPreviewActor,

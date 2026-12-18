@@ -202,6 +202,39 @@ describe("account identity and work-scope behavior", () => {
     assert.equal(localPreviewActor(members, { actorEmail: "missing@example.com" }), null);
   });
 
+  test("names the signed-in account on a route that never loads the work model", async () => {
+    const harness = createAccountHarness();
+    const asked = [];
+    const deps = {
+      request: async (url) => {
+        asked.push(url);
+        return url === "/api/me" ? { user: members[0] } : { users: members };
+      },
+      usersFromWorkPayload: (payload) => payload.users,
+      workApiUrl: (url) => url,
+    };
+    assert.equal(harness.shell.getAccountIdentityState().loaded, false);
+    await harness.shell.ensureAccountIdentity(deps);
+    assert.deepEqual(asked, ["/api/me", "/api/users"]);
+    assert.equal(harness.actorName.textContent, "Alexey Grigorev");
+    assert.equal(harness.menuName.textContent, "Alexey Grigorev");
+
+    // Once it is known (here, or from the work model) nothing is asked again.
+    await harness.shell.ensureAccountIdentity(deps);
+    assert.equal(asked.length, 2);
+
+    // The member list failing leaves the menu as it was instead of naming nobody.
+    const offline = createAccountHarness();
+    await offline.shell.ensureAccountIdentity({
+      ...deps,
+      request: async (url) => {
+        if (url === "/api/users") throw new Error("offline");
+        return { user: members[0] };
+      },
+    });
+    assert.equal(offline.shell.getAccountIdentityState().loaded, false);
+  });
+
   test("keeps signed-in identity separate from the selected teammate work scope", async () => {
     const harness = createAccountHarness();
     await harness.shell.refreshAccountIdentity({ user: members[0] }, members);
