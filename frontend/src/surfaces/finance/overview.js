@@ -1,10 +1,15 @@
-// Finance overview: one calm annual report. Three key numbers on top (profit,
-// taxes, owner pay), then taxes, one chart and a short month table; everything
-// else sits behind a disclosure. A finished year shows actuals only (assessed
-// per Bescheid, paid, refunded) and never an estimate; the running year adds a
-// rough planning estimate. Every figure comes from GET /api/finance/summary,
-// which also powers `dataops finance summary`. Pure markup helpers are exported for tests.
+// Finance overview: one annual report on a three-column grid. The year first
+// (profit and owner pay, taxes paid by type, the VAT position), then what is
+// ahead for the running year (tax still to pay, what is safe to withdraw, the
+// next debits), then the months: two charts and one table whose columns
+// reconcile left to right. A finished year shows actuals only (assessed per
+// Bescheid, paid, refunded) and never an estimate. Every figure is said once
+// and comes from GET /api/finance/summary, which also powers
+// `dataops finance summary`. Pure markup helpers are exported for tests.
 import { html } from "./shared.js";
+import { cashChartMarkup, chartSlots, profitChartMarkup } from "./overview-charts.js";
+
+export { profitChartMarkup, cashChartMarkup, chartSlots };
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const YEAR = /^\d{4}$/;
@@ -27,8 +32,8 @@ export function formatEur(value, { sign = false } = {}) {
   return sign && rounded > 0 ? `+${text}` : text;
 }
 
-const shortMonth = (month) =>
-  new Date(`${month}-01T00:00:00Z`).toLocaleString("en-US", { month: "short", timeZone: "UTC" });
+/** An amount that is subtracted in the register it sits in. */
+const minus = (value) => formatEur(-Number(value || 0));
 
 function berlinToday() {
   const parts = new Intl.DateTimeFormat("en-GB", {
@@ -56,47 +61,64 @@ export function shownMonths(summary, today) {
     .map((m) => ({ ...m, inProgress: m.month === current }));
 }
 
-export function statusLine(summary, today) {
-  const year = summary.period.label;
-  if (summary.taxReturn?.closed) return `${year} · closed · assessed per Bescheid`;
-  if (isFinishedYear(summary, today)) return `${year} · finished · actual figures`;
-  const current = today.slice(0, 7);
-  return current.startsWith(year) ? `${year} · in progress · through ${longMonth(current)}` : year;
+/** Nothing was booked for the year and no assessment or refund belongs to it. */
+export function isEmptyYear(summary) {
+  return !summary.totals.entryCount && !summary.taxReturn && !(summary.taxRefunds || []).length;
 }
 
-const tile = (label, value, sub, attr) => html`<section class="fin-tile">
-      <h2 class="fin-tile__label">${label}</h2>
-      <p class="fin-tile__value" ${attr}>${value}</p>
-      <p class="fin-tile__sub">${sub}</p>
-    </section>`;
+/** The period, its state and the currency, once for the whole page. */
+export function statusLine(summary, today) {
+  const year = summary.period.label;
+  if (summary.taxReturn?.closed) return `${year} · closed · assessed per Bescheid · EUR`;
+  if (isFinishedYear(summary, today)) return `${year} · finished · actual figures · EUR`;
+  const current = today.slice(0, 7);
+  return current.startsWith(year) ? `${year} · in progress · through ${longMonth(current)} · EUR` : `${year} · EUR`;
+}
 
-/** Key numbers first: profit, taxes, owner pay; cash in/out as one quiet line. */
-export function headlineMarkup(summary, e) {
+const row = (label, value, attr = "") => html`<div class="fin-reg__row"><dt>${label}</dt><dd${attr ? ` ${attr}` : ""}>${value}</dd></div>`;
+
+/**
+ * One figure block: a label, the lead figure, and the few rows the figure is
+ * made of or goes with. The label names the basis once; nothing under it
+ * restates it.
+ */
+function figure({ id, label, basis = "", value, state = "", attr = "", rows = "", extra = "", size = "" }) {
+  return html`<section class="fin-fig${size ? ` fin-fig--${size}` : ""}" aria-labelledby="${id}">
+      <h2 id="${id}" class="fin-fig__label">${label}${basis ? html` <span class="fin-fig__basis">${basis}</span>` : ""}</h2>
+      <p class="fin-fig__value"><span ${attr}>${value}</span>${state ? html` <span class="fin-fig__state">${state}</span>` : ""}</p>
+      ${rows ? html`<dl class="fin-reg">${rows}</dl>` : ""}${extra}
+    </section>`;
+}
+
+/** Profit with its two operands, and what the owner took out of it. */
+export function profitMarkup(summary) {
   const t = summary.totals;
-  const official = summary.taxReturn;
-  const assessed = official ? official.assessed.incomeTax + official.assessed.soli + official.assessed.tradeTax : 0;
-  const taxes = official
-    ? tile("Taxes assessed", formatEur(assessed), html`Income tax, Soli and trade tax per Bescheid · refunded ${formatEur(official.refunded)}`, "data-fin-taxes-total")
-    : tile("Taxes paid", formatEur(t.taxesTotal), "Income tax, trade tax and TK actually paid", "data-fin-taxes-total");
-  return html`<div class="fin-top"><div class="fin-hero">
-      ${tile("Profit", formatEur(t.netProfitExVat), html`Income ${formatEur(t.incomeNetOfVat)} − expenses ${formatEur(t.expensesNetOfVat)}, excluding VAT`, "data-fin-profit")}
-      ${taxes}
-      ${tile("Owner pay", formatEur(t.ownerPay), "Actual withdrawals to the owner", "data-fin-owner-pay")}
-    </div>
-    <p class="fin-cashline" data-fin-cash>Money in <strong>${formatEur(t.moneyIn)}</strong>
-      <span aria-hidden="true">·</span> Money out <strong>${formatEur(t.moneyOut)}</strong>
-      <span aria-hidden="true">·</span> Net cash <strong>${formatEur(t.net, { sign: true })}</strong>
-      <span class="fin-muted">EUR, including taxes and owner pay</span></p></div>`;
+  return html`<div class="fin-col fin-col--profit">
+      ${figure({ id: "fin-profit-heading", label: "Profit", basis: "excl. VAT", value: formatEur(t.netProfitExVat), attr: "data-fin-profit",
+        rows: row("Income", formatEur(t.incomeNetOfVat), "data-fin-income") + row("Expenses", minus(t.expensesNetOfVat), "data-fin-expenses") })}
+      ${figure({ id: "fin-owner-heading", label: "Owner pay", value: formatEur(t.ownerPay), attr: "data-fin-owner-pay" })}
+    </div>`;
+}
+
+const UNNAMED_TAX_PAYMENT = "Tax office payment";
+
+/** Rows of the payments counted under "other": each named by its purpose, as Bookkeeping names them. */
+function otherTaxRows(summary) {
+  const t = summary.totals;
+  if (!t.otherTaxes) return [];
+  const named = (summary.otherTaxPayments || []).filter((p) => p.eur);
+  if (!named.length) return [[UNNAMED_TAX_PAYMENT, t.otherTaxes]];
+  return named.map((p) => [p.purpose || UNNAMED_TAX_PAYMENT, p.eur]);
 }
 
 const taxRow = (label, cells, attr = "") => html`<tr${attr ? ` ${attr}` : ""}><th scope="row">${label}</th>${cells
   .map((v) => html`<td class="fin-num">${v === null ? "" : typeof v === "string" ? v : formatEur(v)}</td>`).join("")}</tr>`;
 
 /**
- * Taxes for the year. A closed year shows the official numbers only: assessed
- * per Bescheid, paid, and the refund that belongs to that tax year. An open
- * year shows what was actually paid, by type. Only payments count: a refund
- * is never a negative tax.
+ * Taxes for the year, in their one place on the page. An open year leads with
+ * the total actually paid and lists it by type; only payments count, and a
+ * refund is never a negative tax. A closed year shows the official numbers:
+ * assessed per Bescheid, paid, and the refund that belongs to that tax year.
  */
 export function taxesMarkup(summary, e) {
   const t = summary.totals;
@@ -104,17 +126,16 @@ export function taxesMarkup(summary, e) {
   const official = summary.taxReturn;
   if (official) {
     const a = official.assessed, p = official.paid;
-    const assessedTotal = a.incomeTax + a.soli + a.tradeTax + a.vat;
+    const assessed = a.incomeTax + a.soli + a.tradeTax;
+    const assessedTotal = assessed + a.vat;
     const paidTotal = p.incomeTax + p.soli + p.tradeTax + p.vat;
-    const balance = (assessed, paid) => formatEur(assessed - paid, { sign: true });
-    const carried = official.offsets?.length
-      ? html`<p class="fin-muted">Not paid out but carried: ${official.offsets
-          .map((o) => html`<strong>${formatEur(o.amount)}</strong> to ${e(o.target)}`).join("; ")}.</p>`
-      : "";
-    return html`<section class="fin-block" aria-labelledby="fin-taxes-heading">
-      <h2 id="fin-taxes-heading" class="fin-block__title">Taxes for ${year}
-        <span class="fin-badge" data-fin-closed-badge>closed</span></h2>
-      <div class="fin-table-wrap"><table class="fin-table fin-table--compact">
+    const balance = (owed, paid) => formatEur(owed - paid, { sign: true });
+    const carried = (official.offsets || []).filter((o) => o.amount).map((o) => html`<tr data-fin-official-carried><th scope="row">Carried to ${e(o.target)}</th>
+          <td></td><td class="fin-num">${formatEur(o.amount)}</td><td></td></tr>`).join("");
+    return html`<section class="fin-fig fin-col fin-col--taxes" aria-labelledby="fin-taxes-heading">
+      <h2 id="fin-taxes-heading" class="fin-fig__label">Taxes assessed <span class="fin-fig__basis">income tax, Soli and trade tax</span></h2>
+      <p class="fin-fig__value"><span data-fin-taxes-total>${formatEur(assessed)}</span></p>
+      <div class="fin-table-wrap"><table class="fin-table fin-table--official">
         ${headRow(["", "Assessed", "Paid", "Balance"])}
         <tbody>
           ${taxRow("Income tax", [a.incomeTax, p.incomeTax, balance(a.incomeTax, p.incomeTax)], "data-fin-official-income-tax")}
@@ -124,19 +145,18 @@ export function taxesMarkup(summary, e) {
           ${taxRow("TK health insurance", [null, t.healthInsurance, null], 'data-fin-tax="health-insurance"')}
         </tbody>
         <tfoot>
-          ${taxRow("Total", [assessedTotal, paidTotal, balance(assessedTotal, paidTotal)], "class=\"fin-table__total\" data-fin-official-balance")}
-          <tr class="fin-table__total" data-fin-official-refund><th scope="row">Refunded for ${year}${official.refundedOn
+          ${taxRow("Total with VAT", [assessedTotal, paidTotal, balance(assessedTotal, paidTotal)], "class=\"fin-table__total\" data-fin-official-balance")}
+          <tr data-fin-official-refund><th scope="row">Refunded for ${year}${official.refundedOn
           ? html` <span class="fin-muted">paid out ${e(official.refundedOn)}</span>` : ""}</th>
           <td></td><td class="fin-num">${formatEur(official.refunded)}</td><td></td></tr>
+          ${carried}
         </tfoot>
       </table></div>
-      <p class="fin-muted">Balance is assessed minus paid; refunds and amounts carried forward are shown separately.</p>
-      ${carried}
       ${refundsMarkup(summary, e)}
       <details class="fin-details" data-fin-official-sources>
         <summary>Documents these figures come from</summary>
-        ${official.notes?.length ? html`<ul class="fin-gaps">${official.notes.map((note) => html`<li>${e(note)}</li>`).join("")}</ul>` : ""}
-        <ul class="fin-gaps">${official.sources.map((source) => html`<li>${e(source)}</li>`).join("")}</ul>
+        ${official.notes?.length ? html`<ul class="fin-list">${official.notes.map((note) => html`<li>${e(note)}</li>`).join("")}</ul>` : ""}
+        <ul class="fin-list">${official.sources.map((source) => html`<li>${e(source)}</li>`).join("")}</ul>
       </details>
     </section>`;
   }
@@ -144,19 +164,38 @@ export function taxesMarkup(summary, e) {
     ["Income tax + Soli", t.incomeTax, "income-tax"],
     ["Trade tax", t.tradeTax, "trade-tax"],
     ["TK health insurance", t.healthInsurance, "health-insurance"],
-    ...(t.otherTaxes ? [["Other taxes", t.otherTaxes, "other"]] : []),
+    ...otherTaxRows(summary).map(([label, value]) => [e(label), value, "other"]),
   ];
-  return html`<section class="fin-block" aria-labelledby="fin-taxes-heading">
-      <h2 id="fin-taxes-heading" class="fin-block__title">Taxes paid in ${year}</h2>
-      <div class="fin-table-wrap"><table class="fin-table fin-table--compact">
-        <tbody>${lines.map(([label, value, key]) => html`<tr><th scope="row">${label}</th>
-          <td class="fin-num" data-fin-tax="${key}">${formatEur(value)}</td></tr>`).join("")}</tbody>
-        <tfoot><tr class="fin-table__total"><th scope="row">Total</th><td class="fin-num" data-fin-tax="total">${formatEur(t.taxesTotal)}</td></tr></tfoot>
-      </table></div>
-      ${t.vatPaid || t.vatRefunded ? html`<p class="fin-muted" data-fin-vat>VAT passed on to the Finanzamt:
-        ${formatEur(t.vatPaid - t.vatRefunded)} (not a cost, so not in the total).</p>` : ""}
-      ${refundsMarkup(summary, e)}
-    </section>`;
+  return html`<div class="fin-col fin-col--taxes">${figure({
+    id: "fin-taxes-heading", label: "Taxes paid", value: formatEur(t.taxesTotal), attr: 'data-fin-taxes-total data-fin-tax="total"',
+    rows: lines.map(([label, value, key]) => row(label, formatEur(value), `data-fin-tax="${key}"`)).join(""),
+    extra: refundsMarkup(summary, e),
+  })}</div>`;
+}
+
+/**
+ * The VAT position, separate from taxes paid because VAT is never a cost:
+ * VAT charged on income minus VAT on expenses minus what already went to the
+ * tax office. Positive is still owed, negative was paid beyond the year's VAT.
+ */
+export function vatMarkup(summary, e) {
+  const t = summary.totals;
+  const year = e(summary.period.label);
+  if (!t.outputVat && !t.inputVat && !t.vatPaid && !t.vatRefunded) {
+    return html`<div class="fin-col fin-col--vat"><section class="fin-fig" aria-labelledby="fin-vat-heading" data-fin-vat>
+      <h2 id="fin-vat-heading" class="fin-fig__label">VAT position</h2>
+      <p class="fin-fig__value fin-fig__value--none" data-fin-vat-none>No VAT in ${year}</p>
+    </section></div>`;
+  }
+  const position = Number(t.vatOutstanding) || 0;
+  const state = position > 0 ? "owed to the tax office" : position < 0 ? "overpaid, due back" : "settled";
+  return html`<div class="fin-col fin-col--vat" data-fin-vat>${figure({
+    id: "fin-vat-heading", label: "VAT position", value: formatEur(Math.abs(position)), state, attr: "data-fin-vat-position",
+    rows: row("Charged on income", formatEur(t.outputVat), "data-fin-vat-charged")
+      + row("Paid on expenses", minus(t.inputVat), "data-fin-vat-deductible")
+      + row("Paid to the tax office", minus(t.vatPaid), "data-fin-vat-paid")
+      + (t.vatRefunded ? row("Tax office refund", formatEur(t.vatRefunded, { sign: true }), "data-fin-vat-refunded") : ""),
+  })}</div>`;
 }
 
 /** Refund payments that belong to this tax year, on demand, with the bank date they arrived on. */
@@ -166,8 +205,7 @@ export function refundsMarkup(summary, e) {
   const sum = refunds.reduce((total, r) => total + (r.eur || 0), 0);
   return html`<details class="fin-details" data-fin-refunds>
       <summary>Refunds for ${e(summary.period.label)}: ${formatEur(sum)} in ${refunds.length} payment${refunds.length === 1 ? "" : "s"}</summary>
-      <p class="fin-muted">A refund belongs to the tax year it settles, not the year the money arrived. It is never income, profit or a negative tax.</p>
-      <div class="fin-table-wrap"><table class="fin-table fin-table--compact">
+      <div class="fin-table-wrap"><table class="fin-table">
         ${headRow(["Received", "Amount"])}
         <tbody>${refunds.map((r) => html`<tr>
           <th scope="row">${MONTH.test(r.month) ? html`<a href="${e(bookkeepingMonthUrl(r.month))}">${e(r.date)}</a>` : e(r.date)}
@@ -177,161 +215,105 @@ export function refundsMarkup(summary, e) {
     </details>`;
 }
 
-/** Placeholder for the running year's rough estimate; finished years never get one. */
-export function taxEstimateSectionMarkup(year, e) {
-  return html`<section class="fin-block" aria-labelledby="fin-estimate-heading" data-fin-estimate>
-      <h2 id="fin-estimate-heading" class="fin-block__title">Planning for ${e(year)} <span class="fin-badge">rough estimate</span></h2>
-      <div data-fin-estimate-body><p class="fin-muted">Calculating…</p></div>
-    </section>`;
-}
+const skeleton = () => html`<div class="fin-skeleton" aria-hidden="true"><span class="dk-skeleton"></span><span class="dk-skeleton"></span><span class="dk-skeleton"></span></div>`;
 
-/** Running year only: expected tax, what is already paid, and what is safe to take out. */
-export function taxEstimateMarkup(est, e) {
-  if (est.assessment) return "";
-  const safe = est.planning.safeToWithdrawEur === null
-    ? html`<span class="fin-muted">needs a bank statement</span>`
-    : formatEur(est.planning.safeToWithdrawEur);
-  return html`<div data-fin-estimate-result>
-      <dl class="fin-stats" data-fin-planning>
-        <div><dt>Expected tax for ${e(String(est.year))}</dt><dd data-fin-est-total>${formatEur(est.totalEstimate)}</dd></div>
-        <div><dt>Already paid</dt><dd data-fin-est-paid>${formatEur(est.paidTotal)}</dd></div>
-        <div><dt>${est.remaining >= 0 ? "Still to pay" : "Paid ahead"}</dt><dd data-fin-est-remaining>${formatEur(Math.abs(est.remaining))}</dd></div>
-        <div><dt>Safe to withdraw now</dt><dd data-fin-planning-safe>${safe}</dd></div>
-        <div><dt>Projected year-end after tax</dt><dd data-fin-planning-after-tax>${formatEur(est.planning.projectedAfterTaxEur)}</dd></div>
-      </dl>
+/** The running year's second row: the rough estimate and the next debits fill it when they arrive. */
+export function aheadMarkup() {
+  return html`<div class="fin-row fin-row--ahead" data-fin-ahead>
+      <div class="fin-ahead__plan" data-fin-estimate><div class="fin-ahead__plan-body" data-fin-estimate-body>${skeleton()}${skeleton()}</div></div>
+      <div class="fin-col fin-col--debits" data-fin-upcoming>${skeleton()}</div>
     </div>`;
 }
 
-// Bar path with a 4px rounded data end and a flat end on the baseline.
-function bar(x, width, base, end) {
-  const r = Math.min(4, width / 2, Math.abs(end - base));
-  if (Math.abs(end - base) < 0.5) return "";
-  const up = end < base;
-  const tip = up ? end + r : end - r;
-  const sweepY = up ? end : end;
-  return up
-    ? `M${x},${base}V${tip}Q${x},${sweepY} ${x + r},${sweepY}H${x + width - r}Q${x + width},${sweepY} ${x + width},${tip}V${base}Z`
-    : `M${x},${base}V${tip}Q${x},${sweepY} ${x + r},${sweepY}H${x + width - r}Q${x + width},${sweepY} ${x + width},${tip}V${base}Z`;
-}
-
-function niceMax(value) {
-  if (value <= 0) return 1;
-  const power = 10 ** Math.floor(Math.log10(value));
-  for (const step of [1, 2, 2.5, 5, 10]) if (step * power >= value) return step * power;
-  return 10 * power;
-}
-
-const compact = (value) =>
-  Math.abs(value) >= 1000 ? `${Math.round(value / 100) / 10}k` : String(Math.round(value));
-
 /**
- * One axis in EUR: money in rises above the baseline, money out hangs below
- * it, and a dot marks the month's net. Position carries direction, so the two
- * fills need no status colours.
+ * Running year only: the tax still to pay (expected minus paid) and what is
+ * safe to withdraw (the account balance minus that tax). The balance carries
+ * its statement date, because an old balance changes what the figure means.
  */
-export function cashChartMarkup(months, e) {
-  const W = 720, H = 260, left = 48, right = 12, top = 16, bottom = 28;
-  const plotW = W - left - right, plotH = H - top - bottom;
-  const max = niceMax(Math.max(...months.map((m) => Math.max(m.moneyIn, m.moneyOut)), 1));
-  const y = (v) => top + plotH / 2 - (v / max) * (plotH / 2);
-  const slot = plotW / months.length;
-  const barW = Math.max(6, Math.min(28, slot * 0.5));
-  const ticks = [max, max / 2, 0, -max / 2, -max];
-  const grid = ticks.map((v) => html`<line class="fin-chart__grid${v === 0 ? " fin-chart__base" : ""}" x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/>
-      <text class="fin-chart__tick" x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v < 0 ? "−" : ""}${compact(Math.abs(v))}</text>`).join("");
-  const marks = months.map((m, i) => {
-    const cx = left + slot * i + slot / 2;
-    const x = cx - barW / 2;
-    const label = `${m.month}: in ${formatEur(m.moneyIn)}, out ${formatEur(m.moneyOut)}, net ${formatEur(m.net, { sign: true })} EUR`;
-    return html`<g class="fin-chart__month${m.inProgress ? " is-in-progress" : ""}" data-fin-hover="${e(label)}">
-        <rect class="fin-chart__hit" x="${left + slot * i}" y="${top}" width="${slot}" height="${plotH}"><title>${e(label)}</title></rect>
-        <path class="fin-chart__in" d="${bar(x, barW, y(0) - 1, y(m.moneyIn))}"/>
-        <path class="fin-chart__out" d="${bar(x, barW, y(0) + 1, y(-m.moneyOut))}"/>
-        ${m.moneyIn || m.moneyOut ? html`<circle class="fin-chart__net" cx="${cx}" cy="${y(m.net)}" r="4.5"/>` : ""}
-        <text class="fin-chart__tick" x="${cx}" y="${H - 8}" text-anchor="middle">${shortMonth(m.month)}</text>
-      </g>`;
-  }).join("");
-  return html`<figure class="fin-chart">
-      <figcaption class="fin-chart__caption">
-                <span class="fin-legend"><span class="fin-legend__swatch fin-legend__swatch--in"></span>Money in</span>
-        <span class="fin-legend"><span class="fin-legend__swatch fin-legend__swatch--out"></span>Money out</span>
-        <span class="fin-legend"><span class="fin-legend__dot"></span>Net</span>
-      </figcaption>
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Money in and out per month; the table below has the same numbers">${grid}${marks}</svg>
-    </figure>`;
+export function taxEstimateMarkup(est, e) {
+  if (est.assessment) return "";
+  const year = e(String(est.year));
+  const ahead = est.remaining < 0;
+  const balance = est.planning.businessBalance || {};
+  const asOf = (balance.accounts || []).map((a) => String(a.asOf || "").slice(0, 10)).filter(Boolean).sort()[0] || "";
+  const known = est.planning.safeToWithdrawEur !== null && est.planning.safeToWithdrawEur !== undefined;
+  const balanceRow = balance.totalEur === null || balance.totalEur === undefined ? ""
+    : row(html`Account balance${asOf ? html` <span class="fin-reg__state" data-fin-balance-as-of>as of ${e(asOf)}</span>` : ""}`,
+      formatEur(balance.totalEur), "data-fin-planning-balance");
+  return html`${figure({
+      id: "fin-estimate-heading", size: "sm", label: ahead ? "Tax paid ahead" : "Tax still to pay", basis: "rough estimate",
+      value: formatEur(Math.abs(est.remaining)), attr: "data-fin-est-remaining",
+      rows: row(`Expected tax for ${year}`, formatEur(est.totalEstimate), "data-fin-est-total")
+        + row("Paid toward it", minus(est.paidTotal), "data-fin-est-paid"),
+    })}
+    ${figure({
+      id: "fin-safe-heading", size: "sm", label: "Safe to withdraw now", basis: "rough estimate",
+      value: known ? formatEur(est.planning.safeToWithdrawEur) : html`<span class="fin-muted">needs a bank statement</span>`, attr: "data-fin-planning-safe",
+      rows: balanceRow + row("Year-end after tax", formatEur(est.planning.projectedAfterTaxEur), "data-fin-planning-after-tax"),
+    })}`;
 }
 
-/**
- * Monthly net profit excluding VAT, one bar per month: profit rises above
- * the baseline, a loss hangs below it. Subtle horizontal gridlines with
- * intermediate EUR labels follow the actual data range, negatives included,
- * so a month reads roughly without opening the table. Exact figures stay in
- * the month table and the hover text.
- */
-export function profitChartMarkup(months, e) {
-  if (!months.length) return "";
-  const W = 720, H = 260, left = 52, right = 12, top = 16, bottom = 28;
-  const plotW = W - left - right, plotH = H - top - bottom;
-  const values = months.map((m) => Number(m.netProfitExVat) || 0);
-  const bound = niceMax(Math.max(...values.map((v) => Math.abs(v)), 1));
-  const y = (v) => top + ((bound - v) / (2 * bound)) * plotH;
-  const slot = plotW / months.length;
-  const barW = Math.max(6, Math.min(36, slot * 0.55));
-  const base = y(0);
-  const labelOf = (v) => (Math.abs(v) >= 1000 ? compact(v) : String(Math.round(v * 10) / 10));
-  const ticks = [bound, bound / 2, 0, -bound / 2, -bound];
-  const grid = ticks.map((v) => html`<line class="fin-chart__grid${v === 0 ? " fin-chart__base" : ""}" x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/>
-      <text class="fin-chart__tick" x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v < 0 ? "−" : ""}${labelOf(Math.abs(v))}</text>`).join("");
-  const marks = months.map((m, i) => {
-    const value = values[i];
-    const cx = left + slot * i + slot / 2;
-    const x = cx - barW / 2;
-    const label = `${m.month}: profit ${formatEur(value, { sign: true })} EUR, excluding VAT`;
-    const d = value >= 0 ? bar(x, barW, base - 1, y(value)) : bar(x, barW, base + 1, y(value));
-    return html`<g class="fin-chart__month${m.inProgress ? " is-in-progress" : ""}" data-fin-hover="${e(label)}">
-        <rect class="fin-chart__hit" x="${left + slot * i}" y="${top}" width="${slot}" height="${plotH}"><title>${e(label)}</title></rect>
-        ${d ? html`<path class="fin-chart__${value >= 0 ? "profit" : "loss"}" d="${d}"/>` : ""}
-        <text class="fin-chart__tick" x="${cx}" y="${H - 8}" text-anchor="middle">${shortMonth(m.month)}</text>
-      </g>`;
-  }).join("");
-  return html`<figure class="fin-chart">
-      <figcaption class="fin-chart__caption">
-        <span class="fin-legend"><span class="fin-legend__swatch fin-legend__swatch--profit"></span>Profit</span>
-        <span class="fin-legend"><span class="fin-legend__swatch fin-legend__swatch--loss"></span>Loss</span>
-        <span class="fin-muted">EUR, excluding VAT</span>
-      </figcaption>
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly net profit excluding VAT; the table below has the same numbers">${grid}${marks}</svg>
-    </figure>`;
-}
+const MONTH_COLUMNS = [
+  ["Income", "incomeNetOfVat", "", "profit"], ["− Expenses", "expensesNetOfVat", "", "profit"], ["= Profit", "netProfitExVat", "sign", "profit"],
+  ["Taxes", "taxesTotal", "", "paid"], ["Owner pay", "ownerPay", "", "paid"],
+  ["Money in", "moneyIn", "", "cash"], ["− Money out", "moneyOut", "", "cash"], ["= Net cash", "net", "sign", "cash"],
+];
+const MONTH_GROUPS = [["profit", "Excl. VAT", 3], ["paid", "Paid from profit", 2], ["cash", "Cash, incl. VAT, taxes and owner pay", 3]];
 
 /**
- * One row per month that has happened: money in and out, profit, one combined
- * taxes figure and the owner's withdrawals. The
- * split of taxes by type appears once, under the year total.
+ * One row per month that has happened, in three groups that each reconcile
+ * on screen: income minus expenses is profit (all excluding VAT); taxes and
+ * owner pay are what was paid from that profit; money in minus money out is
+ * net cash (cash including VAT, with taxes and owner pay inside money out).
+ * The group label states the basis once.
  */
 export function monthTableMarkup(summary, e, today = "9999-12-31") {
   const months = shownMonths(summary, today);
-  const t = summary.totals;
-  const cell = (v, opts) => html`<td class="fin-num">${formatEur(v, opts)}</td>`;
-  const cash = (v) => html`<td class="fin-num fin-col-cash">${formatEur(v)}</td>`;
-  const cells = (r) => html`${cash(r.moneyIn)}${cash(r.moneyOut)}${cell(r.netProfitExVat, { sign: true })}${cell(r.taxesTotal)}${cell(r.ownerPay)}`;
-  const split = [["Income tax + Soli", t.incomeTax], ["Trade tax", t.tradeTax], ["TK", t.healthInsurance], ...(t.otherTaxes ? [["Other", t.otherTaxes]] : [])]
-    .map(([label, value]) => html`${label} ${formatEur(value)}`).join(" · ");
-  return html`<div class="fin-table-wrap"><table class="fin-table fin-table--months">
+  const first = new Set(MONTH_GROUPS.map(([group]) => MONTH_COLUMNS.find((c) => c[3] === group)[1]));
+  const cls = (key) => `fin-num${first.has(key) ? " fin-col-group" : ""}`;
+  const cells = (r) => MONTH_COLUMNS.map(([, key, mode]) => html`<td class="${cls(key)}">${formatEur(r[key], { sign: mode === "sign" })}</td>`).join("");
+  return html`<div class="fin-table-wrap fin-table-wrap--months"><table class="fin-table fin-table--months">
       <caption class="fin-sr">Per month, EUR</caption>
-      <thead><tr><th scope="col">Month</th><th scope="col" class="fin-num fin-col-cash">Money in</th>
-        <th scope="col" class="fin-num fin-col-cash">Money out</th><th scope="col" class="fin-num">Profit</th>
-        <th scope="col" class="fin-num">Taxes</th><th scope="col" class="fin-num">Owner pay</th></tr></thead>
+      <thead>
+        <tr class="fin-table__groups"><td></td>${MONTH_GROUPS.map(([, label, span]) =>
+          html`<th scope="colgroup" colspan="${span}" class="fin-col-group"><span>${label}</span></th>`).join("")}</tr>
+        <tr><th scope="col">Month</th>${MONTH_COLUMNS.map(([label, key]) => html`<th scope="col" class="${cls(key)}">${label}</th>`).join("")}</tr>
+      </thead>
       <tbody>${months.map((r) => {
         const href = MONTH.test(r.month) ? bookkeepingMonthUrl(r.month) : "";
         const name = html`${e(longMonth(r.month))}`;
         return html`<tr${r.inProgress ? ' class="is-in-progress" data-fin-in-progress' : ""}${href ? " data-fin-bookkeeping-row" : ""}>
         <th scope="row">${href ? html`<a class="fin-table__month-link" data-fin-month-link href="${e(href)}">${name}</a>` : name}${r.inProgress
-          ? html` <span class="fin-badge">in progress</span>` : ""}</th>${cells(r)}</tr>`;
+          ? html` <span class="fin-muted fin-table__state">in progress</span>` : ""}</th>${cells(r)}</tr>`;
       }).join("")}</tbody>
-      <tfoot><tr class="fin-table__total" data-fin-year-total><th scope="row">${e(summary.period.label)} total</th>${cells(t)}</tr>
-        <tr class="fin-table__split" data-fin-tax-split><th scope="row">Taxes by type</th><td colspan="5">${split}</td></tr></tfoot>
+      <tfoot><tr class="fin-table__total" data-fin-year-total><th scope="row">${e(summary.period.label)} total</th>${cells(summary.totals)}</tr></tfoot>
     </table></div>`;
+}
+
+const swatch = (kind, label, value, attr) =>
+  html`<span class="fin-legend"><span class="fin-legend__${kind}"></span>${label} <span class="fin-legend__value" ${attr}>${value}</span></span>`;
+
+/**
+ * The two month charts side by side. The cash legend carries the year's cash
+ * figures, so money in, money out and net cash are labelled where they are
+ * drawn and said once above the table.
+ */
+export function chartsMarkup(summary, e, today, { width } = {}) {
+  const t = summary.totals;
+  const slots = chartSlots(summary, today);
+  return html`<div class="fin-charts" data-fin-charts>
+      <figure class="fin-chart" data-fin-chart="cash">
+        <figcaption class="fin-chart__caption"><span class="fin-chart__title">Cash <span class="fin-fig__basis">incl. VAT, taxes and owner pay</span></span>
+          <span class="fin-chart__legend" data-fin-cash>${swatch("swatch fin-legend__swatch--in", "Money in", formatEur(t.moneyIn), "data-fin-money-in")}
+          ${swatch("swatch fin-legend__swatch--out", "Money out", formatEur(t.moneyOut), "data-fin-money-out")}
+          ${swatch("dot", "Net cash", formatEur(t.net, { sign: true }), "data-fin-net-cash")}</span></figcaption>
+        <div data-fin-chart-plot>${cashChartMarkup(slots, e, { width })}</div>
+      </figure>
+      <figure class="fin-chart" data-fin-chart="profit">
+        <figcaption class="fin-chart__caption"><span class="fin-chart__title">Profit <span class="fin-fig__basis">excl. VAT</span></span></figcaption>
+        <div data-fin-chart-plot>${profitChartMarkup(slots, e, { width })}</div>
+      </figure>
+    </div>`;
 }
 
 export function activateFinanceMonthlyRow(event, selection = globalThis.getSelection?.()) {
@@ -358,52 +340,64 @@ export function periodControlsMarkup(period, today, e) {
   for (let y = Number(currentYear); y >= 2024; y -= 1) years.push(String(y));
   if (!years.includes(year)) years.push(year);
   years.sort((a, b) => Number(b) - Number(a));
-  return html`<div class="fin-period" role="group" aria-label="Year">
-      ${years.map((y) => html`<button type="button" class="fin-period__year" data-fin-year="${e(y)}" aria-pressed="${y === year}">${e(y)}</button>`).join("")}
+  return html`<div class="dk-tabs dk-tabs--sm fin-period" role="group" aria-label="Year">
+      ${years.map((y) => html`<button type="button" class="dk-tab" data-fin-year="${e(y)}" aria-pressed="${y === year}">${e(y)}</button>`).join("")}
     </div>`;
 }
 
 const TAX_TYPE = { "income-tax": "Income tax + Soli", "trade-tax": "Trade tax", vat: "VAT", "health-insurance": "Health insurance (TK)", other: "Other" };
 
-/** Next tax and TK auto-debits: the amount due and the balance first, the schedule on demand. */
+/**
+ * Next tax and TK auto-debits: the amount due first, the schedule on demand.
+ * A balance that does not cover the next 30 days is a state on the figure.
+ */
 export function upcomingMarkup(u, e) {
-  const balance = u.balance
-    ? html`${formatEur(u.balance.amount)} <span class="fin-muted">as of ${e(u.balance.asOf)}${u.balance.stale ? ", stale" : ""}</span>`
-    : html`<span class="fin-muted">unknown</span>`;
   const status = (d) => (d.status === "paid" ? `Paid ${d.matched.date}` : d.status === "not-seen" ? "Not seen yet" : "Scheduled");
-  return html`<section class="fin-block" aria-labelledby="fin-upcoming-heading">
-      <h2 id="fin-upcoming-heading" class="fin-block__title">Upcoming tax debits</h2>
-      <dl class="fin-stats">
-        <div><dt>Due in the next 30 days</dt><dd data-fin-due30>${formatEur(u.dueNext30)}</dd></div>
-        <div><dt>Due in the next ${e(String(u.days))} days</dt><dd>${formatEur(u.dueInWindow)}</dd></div>
-        <div><dt>Account balance</dt><dd>${balance}</dd></div>
-      </dl>
-      ${u.shortfall ? html`<p class="fin-error" role="alert">Shortfall: the balance does not cover the ${formatEur(u.dueNext30)} EUR due in the next 30 days.</p>` : ""}
-      ${u.debits.length ? html`<details class="fin-details" data-fin-upcoming-schedule>
+  const schedule = u.debits.length ? html`<details class="fin-details" data-fin-upcoming-schedule>
         <summary>Schedule: ${u.debits.length} debit${u.debits.length === 1 ? "" : "s"}</summary>
-        <div class="fin-table-wrap"><table class="fin-table fin-table--compact">
-        ${headRow(["Date", "Amount", "Tax", "Status"])}
+        <div class="fin-table-wrap"><table class="fin-table fin-table--schedule">
+        ${headRow(["Date", "Tax", "Amount"])}
         <tbody>${u.debits.map((d) => html`<tr class="${d.status === "paid" ? "is-done" : ""}">
-          <th scope="row">${e(d.date)}${d.approximate ? " ~" : ""}${d.shifted ? html` <span class="fin-muted">${e(d.shifted)}</span>` : ""}</th>
-          <td class="fin-num">${formatEur(d.amount)}</td><td class="fin-num">${e(TAX_TYPE[d.taxType] || d.taxType)}</td>
-          <td class="fin-num">${e(status(d))}</td></tr>`).join("")}</tbody>
-      </table></div></details>` : html`<p class="fin-muted">No scheduled debits in this window.</p>`}
-      ${u.warnings.length ? html`<ul class="fin-gaps">${u.warnings.map((w) => html`<li>${e(w)}</li>`).join("")}</ul>` : ""}
-    </section>`;
+          <th scope="row">${e(d.date)}${d.approximate ? " ~" : ""}</th>
+          <td>${e(TAX_TYPE[d.taxType] || d.taxType)} <span class="fin-muted">${e(status(d))}</span></td>
+          <td class="fin-num">${formatEur(d.amount)}</td></tr>`).join("")}</tbody>
+      </table></div></details>` : html`<p class="fin-muted" data-fin-upcoming-none>No scheduled debits in this window.</p>`;
+  return figure({
+    id: "fin-upcoming-heading", size: "sm", label: "Tax debits, next 30 days", value: formatEur(u.dueNext30), attr: "data-fin-due30",
+    state: u.shortfall ? html`<span class="dk-badge dk-badge--danger" data-fin-shortfall>balance short</span>` : "",
+    rows: row(`Next ${e(String(u.days))} days`, formatEur(u.dueInWindow), "data-fin-due-window"),
+    extra: schedule,
+  });
 }
 
-export function overviewMarkup(summary, e, today = "9999-12-31") {
+/** A year with nothing in it says so once instead of drawing a page of zeros. */
+export function emptyYearMarkup(summary, e) {
+  return html`<div class="dk-empty" data-fin-empty>
+      <p class="dk-empty__title">Nothing booked in ${e(summary.period.label)}</p>
+      <div class="dk-empty__actions"><a class="dk-button dk-button--secondary dk-button--sm" href="/bookkeeping">Open Bookkeeping</a></div>
+    </div>`;
+}
+
+export function overviewMarkup(summary, e, today = "9999-12-31", options = {}) {
+  if (isEmptyYear(summary)) return emptyYearMarkup(summary, e);
   const finished = isFinishedYear(summary, today);
-  return html`${headlineMarkup(summary, e)}
-    ${taxesMarkup(summary, e)}
-    ${finished ? "" : taxEstimateSectionMarkup(summary.period.label, e)}
-    <section class="fin-block" aria-labelledby="fin-months-heading">
-      <h2 id="fin-months-heading" class="fin-block__title">By month</h2>
-      ${cashChartMarkup(shownMonths(summary, today), e)}
-      ${profitChartMarkup(shownMonths(summary, today), e)}
+  return html`<div class="fin-row fin-row--year${summary.taxReturn ? " is-assessed" : ""}" data-fin-year-row>
+      ${profitMarkup(summary)}
+      ${taxesMarkup(summary, e)}
+      ${vatMarkup(summary, e)}
+    </div>
+    ${finished ? "" : aheadMarkup()}
+    <section class="fin-months" aria-labelledby="fin-months-heading">
+      <h2 id="fin-months-heading" class="fin-section-title">By month</h2>
+      ${chartsMarkup(summary, e, today, options)}
       ${monthTableMarkup(summary, e, today)}
     </section>`;
 }
+
+const errorMarkup = (title, message, retry) => html`<div class="dk-callout dk-callout--danger fin-error" role="alert">
+      <div class="dk-callout__body"><span class="dk-callout__title">${title}</span><span>${message}</span></div>
+      <div class="dk-callout__actions"><button type="button" class="dk-button dk-button--secondary dk-button--sm" ${retry}>Try again</button></div>
+    </div>`;
 
 export function createFinanceOverviewSurface(context) {
   const { documentList, escapeHtml, request, setRouteTitle, todayIsoDate, workApiUrl } = context;
@@ -420,41 +414,63 @@ export function createFinanceOverviewSurface(context) {
     documentList.append(surface);
     setRouteTitle("Finance");
     surface.innerHTML = html`<header class="dk-page-header">
-        <div class="dk-page-header__main"><h1 class="dk-page-header__title">Finance</h1></div>
-        <div data-fin-controls>${periodControlsMarkup(period, today, escapeHtml)}</div>
+        <div class="dk-page-header__main"><h1 class="dk-page-header__title">Finance</h1>
+          <p class="dk-page-header__subtitle fin-period-label" data-fin-label></p></div>
+        <div class="dk-page-header__actions" data-fin-controls>${periodControlsMarkup(period, today, escapeHtml)}</div>
       </header>
-      <p class="fin-period-label" data-fin-label></p>
-      <div class="fin-body" data-fin-body aria-live="polite"><p class="fin-muted">Loading…</p></div>
-      <div class="fin-body" data-fin-upcoming></div>
+      <div class="fin-body" data-fin-body aria-live="polite"><div class="fin-row fin-row--loading" data-fin-loading>
+        <span class="fin-sr">Loading</span>${skeleton()}${skeleton()}${skeleton()}</div></div>
       <div class="fin-tooltip" data-fin-tooltip role="status" hidden></div>`;
 
     const body = surface.querySelector("[data-fin-body]");
     const tooltip = surface.querySelector("[data-fin-tooltip]");
     const currentYear = today.slice(0, 4);
 
-    // The upcoming-debit schedule and its balance check are period-independent,
-    // so the markup is fetched once; whether it shows is a per-year decision:
-    // they belong to the live current year only, never to a closed year.
+    // The upcoming-debit schedule is period-independent, so it is fetched
+    // once; whether it shows is a per-year decision: it belongs to the live
+    // current year only, never to a closed year.
     let upcomingHtml = "";
+    let upcomingError = "";
     let estimateClosed = false;
     let estimatePending = true;
+    let shown = null;
 
     function syncUpcoming() {
       const box = surface.querySelector("[data-fin-upcoming]");
       if (!box) return;
-      box.innerHTML = !estimatePending && period.year === currentYear && !estimateClosed ? upcomingHtml : "";
+      const live = period.year === currentYear && !estimateClosed;
+      if (!live) box.innerHTML = "";
+      else if (upcomingError) box.innerHTML = errorMarkup("Could not load upcoming tax debits", upcomingError, "data-fin-upcoming-retry");
+      else if (upcomingHtml && !estimatePending) box.innerHTML = upcomingHtml;
+      // An assessed year has neither an estimate nor debits: the row goes.
+      const rowEl = surface.querySelector("[data-fin-ahead]");
+      if (rowEl) rowEl.hidden = estimateClosed;
     }
 
-    request(workApiUrl("/api/finance/upcoming?days=60"))
-      .then((u) => {
-        upcomingHtml = upcomingMarkup(u, escapeHtml);
-        syncUpcoming();
-      })
-      .catch((error) => {
-        const message = escapeHtml(error?.message || "request failed");
-        const box = surface.querySelector("[data-fin-upcoming]");
-        if (box) box.innerHTML = html`<p class="fin-error" role="alert">Could not load upcoming tax debits: ${message}</p>`;
-      });
+    function loadUpcoming() {
+      upcomingError = "";
+      request(workApiUrl("/api/finance/upcoming?days=60"))
+        .then((u) => { upcomingHtml = upcomingMarkup(u, escapeHtml); })
+        .catch((error) => { upcomingError = escapeHtml(error?.message || "request failed"); })
+        .finally(syncUpcoming);
+    }
+    loadUpcoming();
+
+    // Each chart is drawn for the width its column has, so its text keeps a
+    // readable size from a phone to a wide window.
+    function drawCharts() {
+      if (!shown) return;
+      const slots = chartSlots(shown, today);
+      for (const chart of surface.querySelectorAll("[data-fin-chart]")) {
+        const plot = chart.querySelector("[data-fin-chart-plot]");
+        const width = Math.round(plot.clientWidth);
+        if (!width || plot.dataset.width === String(width)) continue;
+        plot.dataset.width = String(width);
+        plot.innerHTML = (chart.dataset.finChart === "cash" ? cashChartMarkup : profitChartMarkup)(slots, escapeHtml, { width });
+      }
+    }
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(drawCharts) : null;
+    observer?.observe(body);
 
     async function load() {
       const mine = ++generation;
@@ -464,7 +480,9 @@ export function createFinanceOverviewSurface(context) {
         const summary = await request(workApiUrl(`/api/finance/summary?${query}`));
         if (mine !== generation) return;
         surface.querySelector("[data-fin-label]").textContent = statusLine(summary, today);
+        shown = isEmptyYear(summary) ? null : summary;
         body.innerHTML = overviewMarkup(summary, escapeHtml, today);
+        drawCharts();
         // A finished year is actuals only: no estimate is even requested.
         estimateClosed = isFinishedYear(summary, today);
         estimatePending = !estimateClosed;
@@ -472,8 +490,8 @@ export function createFinanceOverviewSurface(context) {
         else loadTaxEstimate();
       } catch (error) {
         if (mine !== generation) return;
-        body.innerHTML = html`<p class="fin-error" role="alert">Could not load the finance summary: ${escapeHtml(error?.message || "request failed")}</p>
-          <button type="button" class="dk-button dk-button--secondary" data-fin-retry>Retry</button>`;
+        shown = null;
+        body.innerHTML = errorMarkup("Could not load the finance summary", escapeHtml(error?.message || "request failed"), "data-fin-retry");
       } finally {
         if (mine === generation) body.removeAttribute("aria-busy");
       }
@@ -485,7 +503,7 @@ export function createFinanceOverviewSurface(context) {
       const box = surface.querySelector("[data-fin-estimate-body]");
       if (!box) return;
       estimatePending = true;
-      box.innerHTML = html`<p class="fin-muted">Calculating…</p>`;
+      box.innerHTML = skeleton() + skeleton();
       try {
         const estimate = await request(workApiUrl(`/api/finance/tax-estimate?year=${encodeURIComponent(period.year)}`));
         if (mine !== generation) return;
@@ -497,9 +515,7 @@ export function createFinanceOverviewSurface(context) {
         if (mine !== generation) return;
         estimateClosed = false;
         estimatePending = false;
-        const message = escapeHtml(error?.message || "request failed");
-        box.innerHTML = html`<p class="fin-error" role="alert">Could not calculate the tax estimate: ${message}</p>
-          <button type="button" class="dk-button dk-button--secondary dk-button--sm" data-fin-tax-estimate>Retry</button>`;
+        box.innerHTML = errorMarkup("Could not calculate the tax estimate", escapeHtml(error?.message || "request failed"), "data-fin-tax-estimate");
         syncUpcoming();
       }
     }
@@ -518,6 +534,7 @@ export function createFinanceOverviewSurface(context) {
       if (yearButton && yearButton.getAttribute("data-fin-year") !== period.year) choose({ year: yearButton.getAttribute("data-fin-year") });
       if (event.target.closest("[data-fin-retry]")) load();
       if (event.target.closest("[data-fin-tax-estimate]")) loadTaxEstimate();
+      if (event.target.closest("[data-fin-upcoming-retry]")) loadUpcoming();
     });
     surface.addEventListener("pointerover", (event) => {
       const mark = event.target.closest?.("[data-fin-hover]");
@@ -528,7 +545,7 @@ export function createFinanceOverviewSurface(context) {
     surface.addEventListener("pointermove", (event) => {
       if (tooltip.hidden) return;
       const box = surface.getBoundingClientRect();
-      tooltip.style.left = `${Math.min(event.clientX - box.left + 12, box.width - 240)}px`;
+      tooltip.style.left = `${Math.max(0, Math.min(event.clientX - box.left + 12, box.width - 240))}px`;
       tooltip.style.top = `${event.clientY - box.top + 12}px`;
     });
     surface.addEventListener("pointerout", (event) => {
