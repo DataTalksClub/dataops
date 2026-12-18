@@ -209,8 +209,24 @@ test.describe("Inventory: units, a cancelled order and its credit note, what is 
       const header = await box(page.locator(".inv-header"));
       const add = await box(page.locator("[data-inventory-add]"));
       expect(surface.width).toBeLessThanOrEqual(896);
-      expect(Math.round(row.x)).toBe(Math.round(header.x));
-      expect(Math.round(row.x + row.width)).toBe(Math.round(add.x + add.width));
+      // Content keeps the header's two edges; the row itself reaches past them by its inset,
+      // so the hover band and the focus ring have room around the photo slot and the price.
+      const amountBox = await box(list.locator('[data-inv="lamp"] .bk-inv-amount'));
+      expect(Math.round(lampThumb.x)).toBe(Math.round(header.x));
+      expect(Math.round(amountBox.x + amountBox.width)).toBe(Math.round(add.x + add.width));
+      expect(Math.round(lampThumb.x - row.x)).toBe(12);
+      expect(Math.round(row.x + row.width - amountBox.x - amountBox.width)).toBe(12);
+      await list.locator('[data-inv="monitor"]').hover();
+      const band = await list.locator('[data-inv="monitor"]').evaluate((node) => getComputedStyle(node).backgroundColor);
+      const tile = await list.locator('[data-inv="monitor"] .bk-inv-thumb').evaluate((node) => getComputedStyle(node).backgroundColor);
+      expect(tile).not.toBe(band);
+      await shot(page, `${viewport.name}-list-row-hover`);
+      await list.locator('[data-inv-open="monitor"]').focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(list.locator('[data-inv="monitor"]')).toHaveCSS("outline-style", "solid");
+      await shot(page, `${viewport.name}-list-row-focus`);
+      await page.mouse.move(0, 0);
       if (viewport.width > 1000) expect(surface.width).toBe(896);
       else expect(surface.width).toBeGreaterThan(viewport.width - 48);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
@@ -221,6 +237,9 @@ test.describe("Inventory: units, a cancelled order and its credit note, what is 
       await expect(out.locator('[data-inv="chair"] .dk-badge')).toHaveText("Credited");
       await expect(out.locator('[data-inv="chair"] .bk-inv-open')).not.toHaveCSS("text-decoration-line", "line-through");
       await expect(editor).toBeHidden();
+      await out.locator('[data-inv="chair"]').hover();
+      await shot(page, `${viewport.name}-list-section-open-row-hover`);
+      await page.mouse.move(0, 0);
       await shot(page, `${viewport.name}-list-section-open`);
 
       // The pending unit: Mark received is the one filled button; the cancellation is in More and asks first.
