@@ -18,7 +18,7 @@ import { createInventoryPhotos, photoSlotMarkup } from "./inventory-photo.js";
 export const INVENTORY_TYPES = ["computer", "phone", "audio", "furniture", "accessory", "other"];
 
 // The sheet's close control: an X drawn in the icon button's own colour.
-const CLOSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"'
+export const CLOSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"'
   + ' stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
 const GROUPED = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

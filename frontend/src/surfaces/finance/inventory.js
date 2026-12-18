@@ -6,7 +6,7 @@
 // address, so a link reopens it. "Add" records an item by hand for a picked invoice: one
 // invoice can yield several items that share it, and a purchase of several
 // units of one thing records one item per unit.
-import { createBookkeepingInventory, INVENTORY_TYPES } from "./bookkeeping-inventory.js";
+import { CLOSE_ICON, createBookkeepingInventory, INVENTORY_TYPES } from "./bookkeeping-inventory.js";
 import { INVOICE_SOURCE_PREFIX } from "./bookkeeping-ledger.js";
 import { transactionPath } from "./bookkeeping-paths.js";
 import { rememberRecordOrigin } from "./record-page.js";
@@ -25,12 +25,15 @@ export function inventorySurfaceMarkup() {
     <div class="bookkeeping-inventory" data-inventory aria-live="polite">Loading inventory…</div>
     <!-- At the surface root: a dialog inside a hidden ancestor cannot be shown. -->
     <dialog class="dk-dialog" data-inventory-editor aria-labelledby="inventory-editor-title"></dialog>
-    <dialog class="surface-dialog bk-add-dialog" data-inventory-add-dialog aria-labelledby="inventory-add-dialog-title">
-      <header>
-        <h3 id="inventory-add-dialog-title">Add to inventory</h3>
-        <p data-add-hint>Pick the invoice the item was bought on.</p>
-      </header>
-      <div class="bk-add-picker" data-add-picker></div>
+    <dialog class="dk-dialog bk-add-dialog" data-inventory-add-dialog aria-labelledby="inventory-add-dialog-title">
+      <div class="dk-dialog__head">
+        <div>
+          <h2 id="inventory-add-dialog-title">Add to inventory</h2>
+          <p data-add-hint>Pick the invoice the item was bought on.</p>
+        </div>
+        <button type="button" class="dk-icon-button" data-add-close aria-label="Close">${CLOSE_ICON}</button>
+      </div>
+      <div class="dk-dialog__body bk-add-picker" data-add-picker></div>
     </dialog>`;
 }
 
@@ -142,7 +145,7 @@ export function createInventorySurface(context) {
           .filter((tx) => !query || `${tx.description || ""} ${tx.counterparty || ""}`.toLowerCase().includes(query))
           .slice(0, 50);
         addHint.textContent = "Pick the invoice the item was bought on.";
-        addPicker.innerHTML = html`<input class="dk-input bk-add-search" data-add-search value="${escapeHtml(addState.query || "")}"
+        addPicker.innerHTML = html`<input class="dk-input bk-add-search" data-add-search type="search" enterkeyhint="search" value="${escapeHtml(addState.query || "")}"
             placeholder="Search invoices…" aria-label="Search invoices" />
           ${matches.length ? html`<div class="bk-add-options">${matches.map((tx) => html`<button type="button" class="bk-add-option" data-add-tx="${escapeHtml(tx.id)}">
               <span class="bk-add-date">${escapeHtml(String(tx.paidDate || tx.transactionDate || ""))}</span>
@@ -187,7 +190,6 @@ export function createInventorySurface(context) {
         <div class="bk-add-actions">
           <button type="button" class="dk-button dk-button--primary" data-add-save>Add item</button>
           <button type="button" class="dk-button dk-button--secondary" data-add-back>Back</button>
-          <button type="button" class="dk-button dk-button--secondary" data-add-close>Close</button>
         </div>`;
     }
 
@@ -236,14 +238,12 @@ export function createInventorySurface(context) {
         renderAddPicker();
         return;
       }
-      if (event.target.closest("[data-add-close]")) {
-        addDialog.close();
-        return;
-      }
       if (event.target.closest("[data-add-save]")) {
         void safeAction(addFromInvoice, "Could not add the item");
       }
     });
+
+    addDialog.querySelector("[data-add-close]").addEventListener("click", () => addDialog.close());
 
     addPicker.addEventListener("input", (event) => {
       const search = event.target.closest("[data-add-search]");

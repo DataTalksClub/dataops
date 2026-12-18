@@ -331,6 +331,59 @@ test.describe("Inventory: units, a cancelled order and its credit note, what is 
     });
   }
 
+  // Add to inventory on a phone: a full-screen sheet that can be closed from
+  // its head, a list of invoices that are rows and not boxed buttons, and a
+  // form with one filled button. Nothing scrolls sideways.
+  for (const viewport of [{ width: 412, height: 915 }, { width: 360, height: 800 }]) {
+    test(`Add to inventory is a sheet with Close and one filled button on a ${viewport.width}px phone`, async ({ browser }) => {
+      const context = await browser.newContext({ baseURL: server.baseURL, viewport, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+      const page = await context.newPage();
+      await routeInventory(page, newWorld());
+      await page.route("**/api/bookkeeping/transactions", (route) => route.fulfill({ json: { items: [
+        { id: "tx-display", transactionDate: "2026-12-02", counterparty: "Synthetic Electronics And Office Supplies International",
+          description: "Ultra-wide curved conference display with integrated speakerphone", amount: "12499.99", currency: "EUR", entryType: "expense" },
+        { id: "tx-lamp", transactionDate: "2026-10-02", counterparty: "Synthetic Home", description: "Desk lamp", amount: "35.40", currency: "EUR", entryType: "expense" },
+      ] } }));
+      await page.goto("/inventory");
+      await expect(page.locator('[data-inv="lamp"]')).toBeVisible();
+      const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await fits();
+      await page.locator("[data-inventory-add]").tap();
+      const dialog = page.locator("dialog[data-inventory-add-dialog]");
+      const options = dialog.locator(".bk-add-option");
+      await expect(options).toHaveCount(2);
+      const sheet = await box(dialog);
+      expect(sheet.width).toBe(viewport.width);
+      expect(sheet.height).toBe(viewport.height);
+      await fits();
+      const close = dialog.getByRole("button", { name: "Close" });
+      const closeBox = await box(close);
+      expect(Math.min(closeBox.width, closeBox.height)).toBeGreaterThanOrEqual(44);
+      // Rows, not boxes: one divider under a row, regular weight, at least 44px tall, inside the sheet.
+      const rows = await options.evaluateAll((nodes) => nodes.map((node) => {
+        const style = getComputedStyle(node);
+        const rect = node.getBoundingClientRect();
+        return { top: style.borderTopWidth, left: style.borderLeftWidth, weight: style.fontWeight, height: rect.height, right: rect.right };
+      }));
+      for (const row of rows) {
+        expect([row.top, row.left]).toEqual(["0px", "0px"]);
+        expect(row.weight).toBe("400");
+        expect(row.height).toBeGreaterThanOrEqual(44);
+        expect(row.right).toBeLessThanOrEqual(viewport.width);
+      }
+      await options.first().tap();
+      await expect(dialog.locator('[data-add-field="name"]')).toBeVisible();
+      await expect(dialog.locator(".dk-button--primary")).toHaveText(["Add item"]);
+      expect(await dialog.locator(".dk-button--primary").evaluate((node) => getComputedStyle(node).backgroundColor))
+        .not.toBe(await dialog.locator("[data-add-back]").evaluate((node) => getComputedStyle(node).backgroundColor));
+      await expect(dialog.locator('[data-add-field="quantity"]')).toHaveAttribute("inputmode", "numeric");
+      await fits();
+      await close.tap();
+      await expect(dialog).toBeHidden();
+      await context.close();
+    });
+  }
+
   // The same page at wide windows: the column keeps its width and the row stays one row.
   for (const width of [1920, 2400]) {
     test(`the list keeps a readable width in a ${width}px window`, async ({ browser }) => {
