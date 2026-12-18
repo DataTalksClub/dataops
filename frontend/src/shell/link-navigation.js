@@ -13,12 +13,11 @@
 // dialog) keeps doing so: it calls preventDefault, and this handler leaves
 // every already-handled click alone.
 
-// The workspace route a click on this anchor should open, or null when the
-// browser must handle the click itself: a modified or non-primary click, a
-// link that opens elsewhere (target, download), another origin, a fragment,
-// or an address that is not a workspace route (a document, a file, an API
-// download, a standalone page).
-export function workspaceRouteForClick(event, { locationRef, parseWorkspaceLocation }) {
+// The address a plain click on an anchor asks this application for, or null
+// when the browser must handle the click itself: a click already handled, a
+// modified or non-primary click, a link that opens elsewhere (target,
+// download), another origin or a fragment.
+function plainClickUrl(event, locationRef) {
   if (event.defaultPrevented) return null;
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null;
   const anchor = event.target?.closest?.("a[href]");
@@ -31,9 +30,26 @@ export function workspaceRouteForClick(event, { locationRef, parseWorkspaceLocat
   } catch {
     return null;
   }
-  if (url.origin !== locationRef.origin || url.hash) return null;
+  return url.origin === locationRef.origin && !url.hash ? url : null;
+}
+
+// The workspace route a click on this anchor should open, or null when the
+// address is not a workspace route (a document, a file, an API download, a
+// standalone page) or the browser must handle the click itself.
+export function workspaceRouteForClick(event, { locationRef, parseWorkspaceLocation }) {
+  const url = plainClickUrl(event, locationRef);
+  if (!url) return null;
   const route = parseWorkspaceLocation(`${url.pathname}${url.search}`);
   return route && !route.invalid ? route : null;
+}
+
+// The knowledge document a click on this anchor should open
+// (`/06-finance/…/template.md` names `content/06-finance/…/template.md`), or
+// null for any other address.
+export function documentPathForClick(event, { locationRef, localDocPathFromHref }) {
+  const url = plainClickUrl(event, locationRef);
+  if (!url || url.search || url.pathname.startsWith("/api/")) return null;
+  return localDocPathFromHref(url.pathname) || null;
 }
 
 // A link to a Task (`/tasks?taskId=…`, `/?taskId=…`), to a Card
@@ -60,13 +76,23 @@ export function bindInAppLinks({
   canLeaveCurrentDocument,
   documentRef,
   getActiveWorkspaceRoute,
+  localDocPathFromHref,
   locationRef,
   navigateCanonicalWorkspace,
+  openDocument,
   parseWorkspaceLocation,
 }) {
   documentRef.addEventListener("click", (event) => {
     const route = workspaceRouteForClick(event, { locationRef, parseWorkspaceLocation });
-    if (!route) return;
+    if (!route) {
+      // A document opens in the editor of this application; it asks about
+      // unsaved work itself.
+      const documentPath = documentPathForClick(event, { locationRef, localDocPathFromHref });
+      if (!documentPath) return;
+      event.preventDefault();
+      openDocument(documentPath);
+      return;
+    }
     event.preventDefault();
     const dialogs = dialogLinkTarget(route);
     const page = dialogs ? getActiveWorkspaceRoute() : null;

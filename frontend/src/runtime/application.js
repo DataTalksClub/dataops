@@ -943,8 +943,10 @@ bindInAppLinks({
   canLeaveCurrentDocument,
   documentRef: document,
   getActiveWorkspaceRoute,
+  localDocPathFromHref,
   locationRef: window.location,
   navigateCanonicalWorkspace,
+  openDocument,
   parseWorkspaceLocation,
 });
 

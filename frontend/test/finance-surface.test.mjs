@@ -3008,6 +3008,9 @@ test("resolved sponsor payment renders the send-with-template thank-you template
   };
   await sponsorFinance.loadFinance({ id: "deal-paid-1", version: 3 });
   assert.match(panel.innerHTML, /data-finance-thank-you="required"/);
+  // The template link is the template's own address, not the Work Queue with a parameter it ignores.
+  assert.match(panel.innerHTML, /<a href="\/06-finance-and-compliance\/create-and-collect-invoices\/templates\/email-to-sponsor-when-payment-has-been-received\.md" data-finance-thank-you-doc=/);
+  assert.doesNotMatch(panel.innerHTML, /href="\/\?doc=/);
   assert.match(panel.innerHTML, /Send from orin@: template exists, no Alexey approval/);
   assert.match(panel.innerHTML, /Send it directly/);
   assert.match(panel.innerHTML, /no draft step: the template exists, so no Alexey approval is needed/);

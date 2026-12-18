@@ -1,4 +1,5 @@
 import { html } from "./shared.js";
+import { documentHref } from "../../core/links.js";
 import { formatAmount, ledgerDate } from "./bookkeeping-format.js";
 import { createTemplateViewSurface } from "../knowledge/template-view.js";
 import {
@@ -532,7 +533,7 @@ export function createSponsorFinance(context) {
               </p>`
             : html`<p>
                 Reply in the sponsor's invoice or payment email thread using
-                <a href="/?doc=${encodeURIComponent(thankYou.templateId)}" data-finance-thank-you-doc="${escapeHtml(thankYou.templateId)}">
+                <a href="${escapeHtml(documentHref(thankYou.templatePath))}" data-finance-thank-you-doc="${escapeHtml(thankYou.templateId)}">
                   <code>${escapeHtml(thankYou.templateId)}</code>
                 </a>
                 (SOP Step ${escapeHtml(thankYou.sopStep || 10)}). Keep the thread's CC list.

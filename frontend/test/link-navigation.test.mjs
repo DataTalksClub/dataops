@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { parseWorkspaceLocation } from "../src/core/workspace.js";
-import { bindInAppLinks, dialogLinkTarget, workspaceRouteForClick } from "../src/shell/link-navigation.js";
+import { bindInAppLinks, dialogLinkTarget, documentPathForClick, workspaceRouteForClick } from "../src/shell/link-navigation.js";
 
 const locationRef = { href: "https://ops.example.test/bookkeeping", origin: "https://ops.example.test", pathname: "/bookkeeping", search: "" };
 const parse = (raw) => parseWorkspaceLocation(raw, locationRef);
@@ -57,18 +57,24 @@ test("the browser keeps every click that is not a plain in-app navigation", () =
   assert.equal(routeFor(click({ closest: () => null })), null, "not a link");
 });
 
+// As the knowledge surface resolves it: a `.md` address names a document under content/.
+const localDocPathFromHref = (href) => (href.endsWith(".md") ? `content/${href.replace(/^\/+/, "").replace(/^content\//, "")}` : "");
+
 function boundDocument({ canLeave = true, active = null } = {}) {
   let handler;
   const navigations = [];
+  const documents = [];
   bindInAppLinks({
     canLeaveCurrentDocument: async () => canLeave,
     getActiveWorkspaceRoute: () => active,
     documentRef: { addEventListener: (type, listener) => { assert.equal(type, "click"); handler = listener; } },
+    localDocPathFromHref,
     locationRef,
+    openDocument: (path) => documents.push(path),
     navigateCanonicalWorkspace: (path, params, options) => navigations.push({ path, params, options }),
     parseWorkspaceLocation: parse,
   });
-  return { dispatch: (event) => handler(event), navigations };
+  return { dispatch: (event) => handler(event), navigations, documents };
 }
 
 test("an in-app link becomes one route change instead of a page load", async () => {
@@ -147,4 +153,22 @@ test("a Card link opens the Card dialog over the page the operator is on", () =>
   assert.equal(overTask.navigations[0].path, "/campaigns/card%3Ac0");
   assert.equal(overTask.navigations[0].params.get("card"), "c1");
   assert.equal(overTask.navigations[0].params.has("taskId"), false);
+});
+
+test("a link to a document opens it in the application instead of reloading it", () => {
+  const template = "/06-finance/invoices/templates/payment-received.md";
+  const deps = { locationRef, localDocPathFromHref };
+  assert.equal(documentPathForClick(click(anchor(template)), deps), "content/06-finance/invoices/templates/payment-received.md");
+  assert.equal(documentPathForClick(click(anchor(template), { ctrlKey: true }), deps), null, "Ctrl-click opens a new tab");
+  assert.equal(documentPathForClick(click(anchor(template, { target: "_blank" })), deps), null);
+  assert.equal(documentPathForClick(click(anchor("/api/files/notes.md")), deps), null, "an API download is not a document");
+  assert.equal(documentPathForClick(click(anchor("/sponsor-docs/abc")), deps), null);
+  assert.equal(routeFor(click(anchor("/?doc=template.finance.payment-received"))).path, "/", "a ?doc= on the queue address is just the queue");
+
+  const { dispatch, navigations, documents } = boundDocument({ active: parse("/sponsors/deals/deal-1") });
+  const event = click(anchor(template));
+  dispatch(event);
+  assert.equal(event.defaultPrevented, true, "the browser does not reload the application");
+  assert.deepEqual(documents, ["content/06-finance/invoices/templates/payment-received.md"]);
+  assert.equal(navigations.length, 0);
 });
