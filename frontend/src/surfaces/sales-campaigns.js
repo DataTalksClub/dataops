@@ -294,17 +294,16 @@ export function createSalesCampaignsSurface(context) {
     return h("section", "sc-sec", title, rows.length ? steps : none);
   }
 
-  async function drafts(campaign, mine) {
+  // The queue's emails for a campaign. The read needs only the campaign's id,
+  // so it starts with the campaign itself; a failure is a note in the section.
+  const readDrafts = (id) => request(workApiUrl(QUEUE_API, { campaignId: id })).then(
+    (result) => ({ items: normalizeQueue(result).items, problem: "" }),
+    (caught) => ({ items: [], problem: apiFailure(caught, "The email queue did not load.").message }),
+  );
+
+  function drafts(campaign, { items, problem }) {
     const section = h("section", "sc-sec");
     const title = h("h2", "dk-section-header__title", "Email drafts");
-    let items = [];
-    let problem = "";
-    try {
-      items = normalizeQueue(await request(workApiUrl(QUEUE_API, { campaignId: campaign.id }))).items;
-    } catch (caught) {
-      problem = apiFailure(caught, "The email queue did not load.").message;
-    }
-    if (mine !== generation) return null;
     const linked = campaignDrafts(campaign, items);
     section.append(title);
     if (problem) {
@@ -336,6 +335,7 @@ export function createSalesCampaignsSurface(context) {
     surface.append(placeholder, h("p", "sc-note", "Loading campaign…"));
     // As on the list: the newest render owns the canvas.
     const own = () => { if (documentList.firstElementChild !== surface) documentList.replaceChildren(surface); };
+    const draftsRead = readDrafts(id);
     let detail;
     try {
       detail = normalizeDetail(await request(workApiUrl(`${API}/${enc(id)}`)));
@@ -348,6 +348,7 @@ export function createSalesCampaignsSurface(context) {
         h("div", "dk-callout__actions", button("secondary", "Back to campaigns", () => navigateCanonicalWorkspace(SALES_CAMPAIGNS_PATH)))));
       return;
     }
+    const queued = await draftsRead;
     if (mine !== generation) return;
     const { campaign: c } = detail;
     own();
@@ -365,9 +366,7 @@ export function createSalesCampaignsSurface(context) {
       h("header", "dk-page-header", h("div", "dk-page-header__main", crumb, h("h1", "dk-page-header__title", c.title), subtitle),
         h("div", "dk-page-header__actions", roundDone, button("secondary", "Edit", () => openDialog(editDialog(c)), { action: "edit" }))),
       ...(pending ? [callout(pending.tone, pending.text)] : []),
-      facts(detail, today), pipeline(detail, today));
-    const linked = await drafts(c, mine);
-    if (linked && mine === generation) surface.append(linked);
+      facts(detail, today), pipeline(detail, today), drafts(c, queued));
   }
 
   /** Move the pointer: onto a given step, or (no date) an evergreen campaign on to its next round. */
