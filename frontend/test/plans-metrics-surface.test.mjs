@@ -291,6 +291,26 @@ describe("plans and metrics API contract and rendering", () => {
     }
   });
 
+  test("a plan page starts the plan, its work and the owner names together", async () => {
+    const calls = [];
+    let releasePlan;
+    const { root, surface } = surfaceHarness((url) => {
+      calls.push(url);
+      if (url === "/api/team-members") return Promise.resolve({ teamMembers: [] });
+      if (url.endsWith("/work")) return Promise.resolve(planWork);
+      if (url === "/api/plans/academy") return new Promise((resolve) => { releasePlan = () => resolve(plan); });
+      return Promise.resolve({});
+    }, route("/plans/academy", { planId: "academy" }));
+    const rendering = surface.renderPlansSurface();
+    await Promise.resolve();
+    // Nothing that only needs the plan id waits for the plan itself.
+    assert.deepEqual([...calls].sort(), ["/api/plans/academy", "/api/plans/academy/work", "/api/team-members"]);
+    releasePlan();
+    await rendering;
+    assert.ok(page(root).includes("Refresh the free courses page"));
+    assert.equal(calls.filter((url) => url === "/api/plans/academy/work").length, 1, "the work is read once");
+  });
+
   test("Add task creates an ad-hoc Task with the plan as subject; notes send the plan version", async () => {
     const writes = [];
     const request = async (url, options) => {

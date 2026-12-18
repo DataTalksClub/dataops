@@ -109,6 +109,12 @@ export function createPlansSurface(context) {
     async function loadPlanDetail(planId) {
       setRouteTitle(`Plans · ${planId}`);
       try {
+        // The plan, its linked work and the owner names depend only on the
+        // route's plan id, so they are read together; only the goal series
+        // wait for the plan, which names the goals.
+        const settled = (read) => read.then((value) => ({ value }), (error) => ({ error }));
+        const workRead = settled(request(workApiUrl(`/api/plans/${encodeURIComponent(planId)}/work`)));
+        const ownersRead = settled(loadOwnerNames());
         const payload = await request(
           workApiUrl(`/api/plans/${encodeURIComponent(planId)}`),
         );
@@ -120,30 +126,22 @@ export function createPlansSurface(context) {
         }
         setRouteTitle(`Plans · ${plan.title || plan.id}`);
 
-        // The work linked to this plan: Cards, campaigns and subject Tasks.
-        let work = {};
-        let workError = "";
-        try {
-          work = await request(workApiUrl(`/api/plans/${encodeURIComponent(plan.id)}/work`));
-        } catch (error) {
-          workError = formatApiError(error, "Could not load this plan's work.");
-        }
-        if (mine !== generation) return;
-
         const seriesMap = new Map();
         const goalsNeedingSeries = (plan.goals || []).filter(
           (g) => !Array.isArray(g.snapshots) && !Array.isArray(g.series),
         );
-        if (goalsNeedingSeries.length) {
-          const results = await Promise.all(
-            goalsNeedingSeries.map(async (g) => [seriesKeyForGoal(g), await fetchSeriesForGoal(g)]),
-          );
-          for (const [key, series] of results) seriesMap.set(key, series);
-        }
+        const [workResult, ownersResult, seriesResults] = await Promise.all([
+          workRead,
+          ownersRead,
+          Promise.all(goalsNeedingSeries.map(async (g) => [seriesKeyForGoal(g), await fetchSeriesForGoal(g)])),
+        ]);
         if (mine !== generation) return;
-
-        const ownerNames = await loadOwnerNames();
-        if (mine !== generation) return;
+        for (const [key, series] of seriesResults) seriesMap.set(key, series);
+        // The work linked to this plan: Cards, campaigns and subject Tasks.
+        const work = workResult.error ? {} : workResult.value;
+        const workError = workResult.error ? formatApiError(workResult.error, "Could not load this plan's work.") : "";
+        if (ownersResult.error) throw ownersResult.error;
+        const ownerNames = ownersResult.value;
 
         currentPlan = plan;
         body.innerHTML = planDetailMarkup(plan, work, seriesMap, ownerNames, workError, today);
