@@ -91,7 +91,6 @@ body:not([data-workspace-view="docs"]) .knowledge-tools { display: none; }
 .bookkeeping-documents > .dk-empty,
 .bookkeeping-vat-summary > .dk-empty,
 .bookkeeping-package-review > .dk-empty { padding: var(--dk-space-4); }
-.invoice-review-section [data-invoice-list] > .dk-empty { padding: var(--dk-space-4) 0; }
 .bookkeeping-surface .bookkeeping-ledger > .dk-empty { padding: var(--dk-space-6) var(--dk-space-4); }
 .bookkeeping-private-statements { display: grid; padding: var(--dk-space-4); }
 .bookkeeping-private-statements [data-private-statements] { display: grid; gap: var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-body); }

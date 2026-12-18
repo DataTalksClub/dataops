@@ -266,6 +266,7 @@ export function createBookkeepingSurface(context) {
             applyInvoiceItems(items);
             renderLedger();
           },
+          onSelectInvoice: (id) => openInvoiceReview(id),
         });
         invoiceMountPromise.then((handle) => {
           invoiceReviewApi = handle;

@@ -17,6 +17,7 @@ import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
 import { createUnitDetail } from "../src/surfaces/promotion-unit-card.js";
 import { postStep } from "../src/surfaces/promotion-record.js";
 import { tuitionRecordMarkup } from "../src/surfaces/finance/tuition-record.js";
+import { invoiceRecordMarkup } from "../src/surfaces/finance/invoice-record.js";
 
 const savedDocument = globalThis.document;
 const savedMatchMedia = globalThis.matchMedia;
@@ -1315,4 +1316,29 @@ test("a tuition agreement is a page record: the step's button is the one filled 
   assert.match(markup, /class="dk-record__back" href="\/bookkeeping\?view=tuition"/);
   for (const once of ["1,200.00 EUR", "27 Dec 2026", "Ada Example", "Invoiced<"]) assert.equal(markup.split(once).length - 1, 1, once);
   assert.doesNotMatch(markup, /t-1"?<|HISTORY/);
+});
+
+test("a forwarded invoice is a pane record: Verify in the Next band, Open PDF beside it, Reject in the menu", () => {
+  const markup = invoiceRecordMarkup({
+    id: "a".repeat(64), revision: 1, status: "pending", missingEvidence: [], duplicateInvoiceIds: [], publicationStatus: "not-confirmed",
+    fields: {
+      counterparty: "Example Hosting", description: "Cloud hosting", invoiceNumber: "INV-1", transactionDate: "2026-12-01", amount: "1190.00",
+      currency: "EUR", paidDate: "2026-12-03", amountEur: "1190.00", paymentEvidence: "Bank line", accountContext: "Business account", archiveRequired: true,
+    },
+    extraction: { method: "deterministic-text", evidence: ["Total on page 1"], issues: [] },
+    source: { intakeItemIds: ["intake-1"], artifactId: "artifact-1", checksum: "f".repeat(64) },
+    destinations: { dropbox: { state: "pending", operationId: "op-1" }, sheets: { state: "pending", operationId: "op-2" } },
+    audit: [{ action: "staged", actor: "email-intake", at: "2026-12-01T08:00:00Z", revision: 1 }],
+  }, escapeHtml);
+  assertRecordRules(markup, {
+    primary: ["Verify and publish"],
+    secondary: ["Open PDF"],
+    menu: ["Re-read values from the PDF", "Reject invoice…"],
+    sections: ["Invoice", "Payment"],
+    closed: ["Tax and EUR estimate", "Classification and archive", "Publication", "What was read from the PDF", "History"],
+  });
+  // In a pane the pane head carries the way back and the title.
+  assert.ok(!markup.includes("dk-record__back") && !markup.includes("dk-record__title"));
+  assert.equal(markup.split("1,190.00 EUR").length - 1, 1);
+  assert.doesNotMatch(markup, /intake-1|artifact-1|op-1|f{64}/);
 });

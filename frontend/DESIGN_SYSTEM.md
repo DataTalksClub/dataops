@@ -557,6 +557,22 @@ the agreement and the signed agreement follow as named links; records kept
 from earlier billing are one closed row. The page reads only its agreement
 and its Tasks.
 
+Forwarded invoices (`/bookkeeping?view=invoices&invoice=<id>`) are a review
+queue, so a split pane: the list holds every invoice, the ones to review
+first, and the pane head holds the way back ("Invoices", phones) and the
+provider. The record starts at its context (kind and what it is for) and one
+state badge (a second for Original needed, Possible duplicate or Not
+published) with the amount, the date sent and the invoice number. The Next
+band says what is left ("Fill in what is missing before verifying", with the
+missing values named) and carries the one filled button, `Verify and publish`,
+which saves edited values first; a failed publication offers `Retry
+publication`, and a finished invoice offers `Next invoice`. `Open PDF` is the
+one secondary button; `Re-read values from the PDF` and `Reject invoice…` are
+More menu items. The Invoice and Payment values come first; Tax, Classification
+and archive, Publication, What was read from the PDF and History are closed
+rows, and a closed row that holds a missing value opens. A verified invoice
+shows facts, not disabled inputs.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before
