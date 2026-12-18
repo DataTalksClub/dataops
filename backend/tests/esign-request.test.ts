@@ -599,8 +599,16 @@ describe('esign request', () => {
     assert.equal(data(withoutInk).code, 'drawn_signature_required');
     const invalidInk = await invoke('POST', base + '/sign', { ...recipientConsent, drawnInk: [[[20, 40]]] });
     assert.equal(invalidInk.statusCode, 400);
+    const issued = await invoke('POST', base + '/phone-link', { token: recipientToken, emailLink: true, reviewHash });
+    assert.equal(issued.statusCode, 200, issued.body);
+    assert.match(data(issued).qr, /^data:image\/png;base64,/);
+    const raw = Buffer.from(sentMail.at(-1).raw, 'base64url').toString();
+    const phone = decodeMimeBody(raw).match(/#signature=([\w-]+)/)![1];
     const recipientInk = [[[18, 60], [42, 4], [85, 68], [120, 25]]];
-    const recipient = await invoke('POST', base + '/sign', { ...recipientConsent, drawnInk: recipientInk });
+    assert.equal((await invoke('POST', base + '/phone-upload', { token: phone, ink: recipientInk })).statusCode, 200);
+    const { inkHash } = data(await invoke('POST', base + '/phone-status', { token: recipientToken }));
+    assert.equal((await invoke('POST', base + '/sign', { ...recipientConsent, usePhone: true, inkHash: 'old' })).statusCode, 409);
+    const recipient = await invoke('POST', base + '/sign', { ...recipientConsent, usePhone: true, inkHash });
     assert.equal(recipient.statusCode, 200, recipient.body);
     assert.deepEqual((await getContract(client, request.id))?.signers[0].ink, recipientInk);
     assert.equal(data(recipient).awaitingRole, 'external-2');

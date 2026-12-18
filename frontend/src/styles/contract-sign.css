@@ -639,3 +639,17 @@
 .contract-sign__download-links button {
   padding: 0;
 }
+
+.contract-sign__desktop-transfer summary {
+  cursor: pointer;
+}
+
+.contract-sign__desktop-transfer #phone-controls {
+  margin-top: var(--dk-space-3);
+}
+
+@media (max-width: 639px) {
+  .contract-sign__desktop-transfer {
+    display: none;
+  }
+}

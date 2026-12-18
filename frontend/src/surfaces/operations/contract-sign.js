@@ -381,7 +381,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     + (phoneAvailable ? '<button type="button" class="dk-button dk-button--secondary" id="email-phone">Email me a phone link</button>' : '')
     + '</div><div id="phone-transfer" role="status"></div></div>';
 
-  const bindPhone = () => {
+  const bindPhone = (sync) => {
     const transfer = root.querySelector('#phone-transfer');
     if (!transfer) return;
     const poll = async () => {
@@ -392,9 +392,16 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         if (response.ink) {
           inkHash = response.inkHash;
           transfer.innerHTML = '<canvas width="600" height="200" class="contract-ink" aria-label="Attached signature"></canvas>'
-            + '<p>Signature attached. Check it before signing.</p><button type="button" class="contract-sign__link-button">Use typed name only</button>';
+            + '<p>Signature attached. Check it before signing.</p><button type="button" class="contract-sign__link-button">'
+            + (ownerSigns ? 'Remove attached signature' : 'Use typed name only') + '</button>';
           draw(transfer.querySelector('canvas'), response.ink);
-          transfer.querySelector('button').onclick = () => { phoneAttached = false; inkHash = ''; transfer.textContent = 'Only your typed name will be used.'; };
+          transfer.querySelector('button').onclick = () => {
+            phoneAttached = false;
+            inkHash = '';
+            transfer.textContent = ownerSigns ? 'Attached signature removed.' : 'Only your typed name will be used.';
+            sync();
+          };
+          sync();
           return;
         }
         if (response.expired) { transfer.textContent = 'This code expired. Request a new one.'; return; }
@@ -404,6 +411,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     const begin = async emailLink => {
       clearTimeout(timer);
       inkHash = '';
+      sync();
       const buttons = root.querySelectorAll('#phone-controls button');
       buttons.forEach(b => { b.disabled = true; });
       transfer.textContent = 'Creating your private link…';
@@ -475,7 +483,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
 
   const readyToSign = () => form.typedName.trim() && form.consent
     && (!ownerApproval || (signatureProfile && !drawingSignature))
-    && (!ownerSigns || ownerApproval || recipientInkReady);
+    && (!ownerSigns || ownerApproval || recipientInkReady || Boolean(inkHash));
 
   const mySigner = () => (
     viewer ? (contract.signers || []).find((item) => item.role === viewer.role) : null
@@ -663,6 +671,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
           + '<p>Sign below with your finger, stylus or mouse.</p>'
           + '<canvas id="recipient-signature-pad" class="contract-ink" width="600" height="200" aria-label="Draw your signature"></canvas>'
           + '<button type="button" class="dk-button dk-button--secondary" id="clear-recipient-signature">Clear signature</button></div>'
+          + '<details class="contract-sign__desktop-transfer"><summary>Sign on your phone</summary>'
+          + phoneControls() + '</details>'
         : recipient ? '' : phoneControls())
       + '<label class="dk-check contract-sign__consent">'
       + '<input id="contract-sign-consent" type="checkbox" name="consent"' + (form.consent ? ' checked' : '') + '>'
@@ -757,7 +767,6 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
-    bindPhone();
     if (ownerApproval) bindProfile();
     const formEl = root.querySelector('#contract-sign-form');
     if (formEl) {
@@ -768,6 +777,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         form = { typedName: nameEl.value, consent: consentEl.checked };
         submit.disabled = !readyToSign();
       };
+      bindPhone(sync);
       const pad = root.querySelector('#recipient-signature-pad');
       if (pad) {
         bindDrawing(pad, root.querySelector('#clear-recipient-signature'), ready => {
@@ -813,8 +823,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         ? {
           token: token(), typedName: form.typedName.trim(), consent: true, ...review(),
           ...(ownerApproval ? { signatureRevision: signatureProfile.rev } : {}),
-          ...(ownerSigns && !ownerApproval ? { drawnInk: recipientInk } : {}),
-          ...(inkHash ? { usePhone: true, inkHash } : {}),
+          ...(ownerSigns && !ownerApproval && recipientInkReady ? { drawnInk: recipientInk } : {}),
+          ...(inkHash && !recipientInkReady ? { usePhone: true, inkHash } : {}),
         }
         : { token: token() };
       await request(apiBase() + '/' + (ownerApproval && action === 'sign' ? 'approve' : action), { method: 'POST', body: JSON.stringify(payload) });
