@@ -406,11 +406,10 @@ describe("workspace nav layout contract", () => {
       assert.match(html, new RegExp(`</span><span class="dk-nav-item__label">${label}</span></a>`));
     }
 
-    // The queue is the landing page, so it carries the initial selection.
-    assert.match(
-      html,
-      /class="dk-nav-item workspace-nav-button is-active"[^>]*data-tasks-section="queue"/,
-    );
+    // The markup selects no destination: the route boot script marks the one
+    // the address names (route-boot.test.mjs), so a deep link never paints
+    // the Queue selected first.
+    assert.doesNotMatch(html, /workspace-nav-button[^"]*is-active/);
     assert.match(html, /<h2 class="dk-nav-group__label">Tasks<\/h2>/);
 
     // The collapsible group and the Artifacts tab are gone from both the

@@ -83,7 +83,7 @@
         </div>
         <nav class="dk-sidebar__nav" aria-label="DataOps workspace">
           <div class="dk-nav-group"><h2 class="dk-nav-group__label">Tasks</h2>
-          <a class="dk-nav-item workspace-nav-button is-active" aria-current="page" href="/tasks" data-tasks-section="queue"><span class="dk-nav-item__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5.5 5h13l2.5 8v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4Z"/><path d="M3 13h4l1.5 2.5h7L17 13h4"/></svg></span><span class="dk-nav-item__label">Queue</span></a>
+          <a class="dk-nav-item workspace-nav-button" href="/tasks" data-tasks-section="queue"><span class="dk-nav-item__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5.5 5h13l2.5 8v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4Z"/><path d="M3 13h4l1.5 2.5h7L17 13h4"/></svg></span><span class="dk-nav-item__label">Queue</span></a>
           <a class="dk-nav-item workspace-nav-button" href="/cards" data-tasks-section="workflows"><span class="dk-nav-item__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="9.5" y="4" width="5" height="16" rx="1.5"/><rect x="16" y="4" width="5" height="16" rx="1.5"/></svg></span><span class="dk-nav-item__label">Cards</span></a>
           <a class="dk-nav-item workspace-nav-button" href="/templates" data-tasks-section="templates"><span class="dk-nav-item__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9.5h17M9.5 9.5V20"/></svg></span><span class="dk-nav-item__label">Templates</span></a>
           <a class="dk-nav-item workspace-nav-button" href="/recurring" data-tasks-section="recurring"><span class="dk-nav-item__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v4h-4"/></svg></span><span class="dk-nav-item__label">Recurring</span></a>
@@ -114,6 +114,22 @@
           <a class="dk-nav-item workspace-nav-button" data-admin-only href="/users" data-workspace-view="users"><span class="dk-nav-item__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2"/><path d="M3 20c0-4 2-6 6-6s6 2 6 6m1-6c3 0 5 2 5 5"/></svg></span><span class="dk-nav-item__label">Users</span></a>
           </div>
         </nav>
+        <script>
+          // Route boot: mark the destination the address names before first
+          // paint, so a cold deep link never shows another one selected. An
+          // address no destination owns stays unmarked until the app routes it.
+          (function () {
+            var path = location.pathname.replace(/\/+$/, "") || "/tasks";
+            var items = document.querySelectorAll("#sidebar .workspace-nav-button");
+            for (var index = 0; index < items.length; index += 1) {
+              var href = items[index].getAttribute("href");
+              if (path !== href && path.indexOf(href + "/") !== 0) continue;
+              items[index].classList.add("is-active");
+              items[index].setAttribute("aria-current", "page");
+              return;
+            }
+          })();
+        </script>
         <div class="dk-sidebar__foot">
           <button id="settings-button" class="dk-account-trigger" type="button" data-dk-popover-trigger="settings-menu" aria-label="Account" aria-controls="settings-menu" aria-expanded="false"><span class="dk-avatar dk-avatar--sm" data-account-menu-avatar aria-hidden="true">?</span><span class="dk-account-trigger__name" data-account-menu-name>Account</span><svg class="dk-account-trigger__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 15 5 5 5-5M7 9l5-5 5 5"/></svg></button>
           <button id="sidebar-collapse-button" class="dk-icon-button dk-sidebar__toggle" type="button" data-dk-sidebar-toggle aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg></button>
