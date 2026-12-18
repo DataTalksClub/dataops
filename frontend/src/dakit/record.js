@@ -1,4 +1,4 @@
-/* dakit 0.2.0 d9f0415 */
+/* dakit 0.2.0 4698ffa */
 /* dakit record detail (docs/record-detail.md): one record on a page, in a
    dialog body or in a split detail pane, always in the same order: the way
    back, what it is, where it stands, the one next step, the facts, then
@@ -329,7 +329,7 @@
     if (o.back) {
       var back = el(doc, o.back.href ? "a" : "button", "dk-record__back");
       if (o.back.href) back.setAttribute("href", o.back.href); else back.type = "button";
-      back.append(icon(doc, BACK), el(doc, "span", "", o.back.label));
+      back.append(icon(doc, BACK, "dk-record__back-icon"), el(doc, "span", "", o.back.label));
       setAttrs(back, o.back.attrs);
       if (o.back.onClick) back.addEventListener("click", o.back.onClick);
       node.append(back);

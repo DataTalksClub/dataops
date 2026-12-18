@@ -9,6 +9,9 @@ import { createSponsorNewsletters } from "../src/surfaces/finance/sponsor-newsle
 import { composeEmailRecord } from "../src/surfaces/email-queue-record.js";
 import { normalizeItem } from "../src/surfaces/email-queue-model.js";
 import { setAccessRole } from "../src/core/access.js";
+
+import { renderEpisodePage } from "../src/surfaces/podcast/detail.js";
+import { episodeNextStep } from "../src/surfaces/podcast/model.js";
 import { FakeDocument, FakeElement } from "./support/fake-dom.mjs";
 
 const savedDocument = globalThis.document;
@@ -539,4 +542,73 @@ test("the newsletter issue page leads with its state and one step; slots and the
   assert.deepEqual(rows.map(([label]) => label), ["Approved", "Relay", "Relay campaign", "Payload fingerprint"]);
   assert.equal(rows[0][1], "Grace · 2027-03-02 10:00 · version 7");
   assert.equal(rows[1][1], "Scheduled · 2027-03-05 13:00");
+});
+
+test("the podcast episode page leads with its state and one step; nothing is said twice", () => {
+  const body = new FakeElement("body");
+  const document = new FakeDocument(new FakeElement("main"), body);
+  document.body = body;
+  globalThis.document = document;
+  const episode = {
+    id: "ep-1", version: 2, season: 25, episode: 4, title: "Synthetic <episode>", guests: [{ name: "Ada Example" }],
+    status: "edited", recordingDate: "2026-11-04", releaseDate: "2026-11-20", releaseAssignmentStatus: "provisional",
+    websiteSlug: "s25e04-synthetic", notes: "Trim the intro.", links: { youtube: "https://video.example.test/watch?v=1" },
+    cardId: "card-1",
+    card: { id: "card-1", title: "Synthetic card", stage: "after-event", taskCount: 9, openTaskCount: 2, podcastDocUrl: "/podcast-docs/doc-1" },
+    release: { fullyScheduled: false, warnings: [{ code: "slot-not-final", message: "Recorded, but the release slot is still provisional: confirm the final slot" }] },
+    readiness: { spotify: "scheduled", transcript: "reviewed", website: "not-recorded", scheduledLocalDate: "2026-11-20" },
+    publication: { transcript: { reviewedAt: "2026-11-10T10:00:00.000Z", proofUrl: "https://review.example.test/1" } },
+  };
+  const root = document.createElement("div");
+  renderEpisodePage(root, { documentRef: document, episode, editing: false, notice: null, actions: {}, listHref: "/podcast", today: "2026-11-12" });
+  const record = root.querySelector(".dk-record");
+  assert.ok(record.classList.contains("dk-record--aside"));
+  // Order: the way back, the head, the next step, the facts, then the sections.
+  assert.deepEqual(record.children.map((child) => child.className.split(" ")[0]), ["dk-record__head", "podcast-episode__lead", "dk-record__body"]);
+  const head = record.querySelector(".dk-record__head");
+  assert.equal(head.children[0].className, "dk-record__back");
+  assert.equal(head.children[0].getAttribute("href"), "/podcast");
+  assert.equal(head.children[0].textContent, "Podcast");
+  assert.equal(head.querySelector("h1.dk-record__title").textContent, "Synthetic <episode>");
+  assert.equal(head.querySelector(".dk-record__context").textContent, "Episode · Season 25");
+  assert.deepEqual(head.querySelectorAll(".dk-badge").map((badge) => badge.className), ["dk-badge dk-badge--info"]);
+  assert.deepEqual(head.querySelectorAll(".dk-record__fact").map((fact) => fact.textContent), ["S25E4", "Release 20 Nov 2026", "with Ada Example"]);
+  // One filled button, the next step's; Edit is the one secondary; the rest is in More, destructive last.
+  const primary = record.querySelectorAll(".dk-button--primary");
+  assert.deepEqual(primary.map((control) => control.textContent), ["Open Card"]);
+  assert.ok(primary[0].closest(".dk-next"));
+  assert.deepEqual(head.querySelectorAll(".dk-record__actions .dk-button--secondary").map((control) => control.textContent || control.getAttribute("aria-label")), ["Edit", "More actions"]);
+  assert.deepEqual(head.querySelectorAll(".dk-menu__item").map((item) => item.textContent), ["Mark booked", "Mark recorded", "Mark scheduled", "Mark published", "Cancel episode…"]);
+  assert.deepEqual(head.querySelectorAll(".dk-menu__item--danger").map((item) => item.textContent), ["Cancel episode…"]);
+  assert.equal(record.querySelectorAll(".dk-button--danger").length, 0);
+  assert.equal(record.querySelectorAll("select").length, 0);
+  // The step is said once, with the Card's progress as its meta.
+  const text = record.textContent;
+  assert.equal(text.split("Schedule the release").length - 1, 1);
+  assert.equal(record.querySelector(".dk-next__meta").textContent, "Card in After event, 2 of 9 Tasks open. The status follows its Tasks.");
+  // No fact, id or date twice; no address as text.
+  for (const once of ["S25E4", "20 Nov 2026", "4 Nov 2026", "Ada Example", "Provisional", "s25e04-synthetic", "Edited"]) {
+    assert.equal(text.split(once).length - 1, 1, `${once} appears once`);
+  }
+  assert.doesNotMatch(text, /https?:\/\/|podcast-docs|card-1|ep-1/);
+  // Facts in the aside, contents in the main column; nothing is an empty row.
+  const aside = record.querySelector(".dk-record__aside");
+  assert.deepEqual(aside.querySelectorAll("dt").map((term) => term.textContent), ["Recording", "Website slug", "Guest"]);
+  assert.deepEqual(record.querySelector(".dk-record__main").querySelectorAll(".dk-record__section-title").map((title) => title.textContent), ["Publication", "Notes"]);
+  assert.deepEqual(record.querySelector(".podcast-publication").querySelectorAll("dt").map((term) => term.textContent), ["Release slot", "Spotify schedule", "Spotify", "Transcript", "Website"]);
+  assert.ok(record.querySelectorAll("dd").every((value) => value.textContent.trim()), "no blank fact");
+
+  // What the step is at each point of an episode's life.
+  assert.deepEqual(
+    ["booked", "recorded", "edited", "scheduled"].map((status) => episodeNextStep({ ...episode, status }).text),
+    ["Record the episode", "Edit the recording", "Schedule the release", "Publish the episode page"],
+  );
+  assert.deepEqual(episodeNextStep({ status: "booked", recordingDate: "2026-11-04" }), {
+    idle: false, text: "Create the Card that runs this episode", meta: "From the podcast template, anchored on the recording date.", action: "create-card",
+  });
+  assert.equal(episodeNextStep({ status: "booked" }).action, "edit");
+  assert.deepEqual(episodeNextStep({ ...episode, status: "published", card: { ...episode.card, openTaskCount: 0 } }), {
+    idle: true, text: "Published. Nothing is due.", meta: "Card in After event, all 9 Tasks done.", action: "open-card",
+  });
+  assert.deepEqual(episodeNextStep({ status: "cancelled" }), { idle: true, text: "Cancelled. Nothing is due.", meta: "", action: "" });
 });

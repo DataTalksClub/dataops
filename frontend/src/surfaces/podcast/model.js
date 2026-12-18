@@ -232,3 +232,51 @@ export function cardStageLabel(stage) {
     }[stage] || String(stage || "")
   );
 }
+
+/** The linked Card's Tasks as words: "3 of 9 Tasks open", "all 9 Tasks done". */
+export function cardProgress(card) {
+  const total = Number(card?.taskCount) || 0;
+  const open = Number(card?.openTaskCount) || 0;
+  if (!total) return "no Tasks yet";
+  if (!open) return total === 1 ? "its Task is done" : `all ${total} Tasks done`;
+  return `${open} of ${total} Tasks open`;
+}
+
+// What moves an episode to its next status.
+const STAGE_STEPS = Object.freeze({
+  booked: "Record the episode",
+  recorded: "Edit the recording",
+  edited: "Schedule the release",
+  scheduled: "Publish the episode page",
+});
+
+/**
+ * The one step an episode waits for, and the control that does it: the Card
+ * that runs the episode once it has one, else what stands before the Card.
+ * `action` is "open-card", "create-card", "edit" or "" (nothing to press).
+ */
+export function episodeNextStep(episode) {
+  const card = episode?.card || null;
+  const stage = card ? cardStageLabel(card.stage) : "";
+  const cardLine = card ? `Card${stage ? ` in ${stage}` : ""}, ${cardProgress(card)}.` : "";
+  if (!isUpcoming(episode)) {
+    return {
+      idle: true,
+      text: episode?.status === "published" ? "Published. Nothing is due." : "Cancelled. Nothing is due.",
+      meta: cardLine,
+      action: card ? "open-card" : "",
+    };
+  }
+  const text = STAGE_STEPS[episode.status];
+  if (card) return { idle: false, text, meta: `${cardLine} The status follows its Tasks.`, action: "open-card" };
+  if (episode.cardId) return { idle: false, text, meta: "The linked Card could not be loaded.", action: "" };
+  if (!episode.recordingDate) {
+    return { idle: false, text: "Set the recording date", meta: "The Card's Tasks count from it.", action: "edit" };
+  }
+  return {
+    idle: false,
+    text: "Create the Card that runs this episode",
+    meta: "From the podcast template, anchored on the recording date.",
+    action: "create-card",
+  };
+}

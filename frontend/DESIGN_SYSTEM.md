@@ -438,6 +438,18 @@ button until a block is opened (`Save block`). History and Technical details
 are closed rows. Removals ask in a dialog whose confirming button is
 `--danger`.
 
+A podcast episode (`/podcast/:id`) is a page record: the way back to Podcast
+(the list it was opened from), `Episode · Season N` as context, one status
+badge (a second only for Stuck or Late) with the episode code, the date that
+decides what to do and the guest. The Next band says the step the status waits
+for ("Record the episode") with the Card's progress and carries the one filled
+button, `Open Card`; without a Card it is `Create Card`, and a published or
+cancelled episode's band is idle. `Edit` is the one secondary button; status
+corrections (`Mark recorded`) and `Cancel episode…` are More menu items.
+Publication and Notes follow, with the remaining facts in the details column.
+The date the head states is not repeated below. Nothing on the page is long
+enough to need a closed row.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before

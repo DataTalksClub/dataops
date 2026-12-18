@@ -181,7 +181,6 @@ function harness(episodes) {
     request: async () => ({ items: episodes }),
     setRouteTitle: () => {},
     getDialogs: () => undefined,
-    getSplit: () => undefined,
   });
   return { surface, documentList, calls };
 }

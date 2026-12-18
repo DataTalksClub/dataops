@@ -1,10 +1,12 @@
-// Podcast: distinct Pipeline and Seasons / Episodes panes, each with a
-// selected-episode detail split. The active pane stays in the URL so a
-// selected episode can be linked, reloaded and reached with Back on a phone.
+// Podcast: the Pipeline, Seasons / Episodes and Schedule lists, and the page
+// of one episode. An episode is a destination with parts of its own (guest,
+// recording, publication, its Card), so /podcast/<id> owns the canvas: the
+// lists' heading and tabs step aside and the way back is the page's own link.
+// The list an episode was opened from stays in its URL (?view=seasons).
 import "../../dakit/collection.js";
 import { createPageHeader } from "../operations-overview.js";
 import { openCreateEpisodeDialog } from "./create-dialog.js";
-import { renderEpisodeDetail } from "./detail.js";
+import { renderEpisodeLoading, renderEpisodePage, renderEpisodeUnavailable } from "./detail.js";
 import { element, emptyState, formatDate, select, statusChip } from "./dom.js";
 import { renderSchedule } from "./schedule.js";
 import { renderSeasonsOverview } from "./seasons.js";
@@ -27,7 +29,6 @@ export function createPodcastSurface(context) {
     request,
     setRouteTitle,
     getDialogs = () => globalThis.dakitDialogs,
-    getSplit = () => globalThis.dakitSplit,
     today = () => new Date().toISOString().slice(0, 10),
   } = context;
 
@@ -39,9 +40,14 @@ export function createPodcastSurface(context) {
     season: "",
     query: "",
     editingId: "",
+    // What the last write on an episode said, shown on that episode's page
+    // until the person acts again or leaves it: { id, text }.
     notice: null,
+    // Why the open episode cannot be shown: { id, missing } or { id, error }.
+    unavailable: null,
   };
   let inFlight = null;
+  let episodeFlight = null;
 
   function routeEpisodeId() {
     return getActiveWorkspaceRoute()?.params?.get("episodeId") || "";
@@ -64,9 +70,48 @@ export function createPodcastSurface(context) {
     return getActiveWorkspaceView() === "podcast";
   }
 
+  /** Where the open episode's way back leads: the list it was opened from. */
+  function listHref() {
+    return currentView() === "seasons" ? "/podcast?view=seasons" : "/podcast";
+  }
+
+  // An episode's page reads that one episode, not the register around it.
+  // One read at a time; a read that changes nothing paints nothing, and an
+  // open edit form is never replaced under the person typing in it.
+  async function refreshEpisode(id, options = {}) {
+    if (episodeFlight?.id === id) {
+      await episodeFlight.promise;
+      return;
+    }
+    const known = state.episodes.find((episode) => episode.id === id);
+    const before = JSON.stringify(known || null);
+    let changed = true;
+    const promise = (async () => {
+      try {
+        const episode = await request(apiUrl(`/api/podcast-episodes/${enc(id)}`));
+        changed = JSON.stringify(episode) !== before;
+        replaceEpisode(episode);
+        state.unavailable = null;
+      } catch (error) {
+        if (error?.status === 404) {
+          state.episodes = state.episodes.filter((episode) => episode.id !== id);
+          state.unavailable = { id, missing: true };
+        } else if (known) changed = false;
+        else state.unavailable = { id, error: error?.message || "request failed" };
+      }
+    })();
+    episodeFlight = { id, promise };
+    await promise;
+    episodeFlight = null;
+    if (options.rerender === false || !changed || !isActive()) return;
+    if (routeEpisodeId() === id && state.editingId !== id) renderPodcastSurface();
+  }
+
   // One load at a time; whoever started it re-renders when it lands, so a
   // route's render and its hydration never paint the page twice.
   async function refreshPodcastEpisodes(options = {}) {
+    const openId = isScheduleRoute() ? "" : routeEpisodeId();
+    if (openId) return refreshEpisode(openId, options);
     if (inFlight) {
       await inFlight;
       return;
@@ -101,10 +146,6 @@ export function createPodcastSurface(context) {
   }
 
   const actions = {
-    back() {
-      state.editingId = "";
-      navigateCanonicalWorkspace("/podcast", viewParams(), { restoreFocus: { kind: "split-list" } });
-    },
     edit(episode) {
       state.editingId = episode.id;
       state.notice = null;
@@ -122,11 +163,12 @@ export function createPodcastSurface(context) {
       const merged = mergeSaved(episode, saved);
       replaceEpisode(merged.episode);
       state.editingId = "";
-      state.notice = merged.cardSync === "failed"
+      const text = merged.cardSync === "failed"
         ? "Saved. The linked Card did not take the new date or guests; update the Card by hand."
         : changes.status && Object.keys(changes).length === 1
           ? `Marked ${merged.episode.status}.`
           : "Episode saved.";
+      state.notice = { id: episode.id, text };
       renderPodcastSurface({ focusDetail: true });
     },
     async createCard(episode) {
@@ -135,19 +177,13 @@ export function createPodcastSurface(context) {
         body: JSON.stringify({ version: episode.version }),
       });
       replaceEpisode({ ...result.episode, card: result.card });
-      state.notice = `Created Card “${result.card?.title || "Podcast"}”.`;
+      state.notice = { id: episode.id, text: `Created Card “${result.card?.title || "Podcast"}”.` };
       renderPodcastSurface({ focusDetail: true });
     },
     async reload(id) {
       state.editingId = "";
       state.notice = null;
-      try {
-        const episode = await request(apiUrl(`/api/podcast-episodes/${enc(id)}`));
-        replaceEpisode(episode);
-      } catch (error) {
-        if (error?.status !== 404) state.error = error?.message || "Episode could not be reloaded.";
-        else state.episodes = state.episodes.filter((episode) => episode.id !== id);
-      }
+      await refreshEpisode(id, { rerender: false });
       renderPodcastSurface({ focusDetail: true });
     },
     openEpisode(id) {
@@ -170,7 +206,7 @@ export function createPodcastSurface(context) {
         if (!matchesStatusFilter(created, state.filter)) state.filter = "upcoming";
         state.season = "";
         state.query = "";
-        state.notice = "Episode created.";
+        state.notice = { id: created.id, text: "Episode created." };
         navigateCanonicalWorkspace(`/podcast/${enc(created.id)}`, viewParams());
       },
     });
@@ -189,8 +225,7 @@ export function createPodcastSurface(context) {
   function selectEpisode(id) {
     state.editingId = "";
     state.notice = null;
-    navigateCanonicalWorkspace(`/podcast/${enc(id)}`, viewParams(), { render: false });
-    renderPodcastSurface({ opened: true });
+    actions.openEpisode(id);
   }
 
   function searchInput() {
@@ -233,12 +268,11 @@ export function createPodcastSurface(context) {
     tools.append(stage, season, searchInput());
   }
 
-  function renderRow(episode, selectedId, flag = null) {
+  function renderRow(episode, flag = null) {
     const item = element(documentRef, "li");
     const row = element(documentRef, "a", "dk-split__item podcast-row");
     row.href = `/podcast/${enc(episode.id)}${currentView() === "seasons" ? "?view=seasons" : ""}`;
     row.dataset.episodeId = episode.id;
-    if (episode.id === selectedId) row.setAttribute("aria-current", "true");
     const name = element(documentRef, "span", "dk-split__name");
     const code = episodeCode(episode);
     if (code) name.append(element(documentRef, "span", "dk-mono podcast-row__code", code));
@@ -279,7 +313,7 @@ export function createPodcastSurface(context) {
     return item;
   }
 
-  function renderList(selectedId, view, grid) {
+  function renderList(view, grid) {
     // No pane header: the view tab names the list and New episode sits in
     // the page header, so the pane opens straight on its filter row.
     const pane = element(documentRef, "section", "dk-split__list podcast-list");
@@ -293,9 +327,9 @@ export function createPodcastSurface(context) {
     if (view === "seasons") {
       scroll.classList.add("podcast-seasons-scroll");
       renderSeasonsOverview(scroll, {
-        documentRef, grid, query: state.query, selectedId, onSelect: selectEpisode, renderRow,
+        documentRef, grid, query: state.query, onSelect: selectEpisode, renderRow,
       });
-      pane.append(scroll, element(documentRef, "div", "dk-split__handle"));
+      pane.append(scroll);
       return pane;
     }
     const pipelineEpisodes = state.episodes.filter(
@@ -317,23 +351,20 @@ export function createPodcastSurface(context) {
       label.id = `podcast-group-${group.id}`;
       const list = element(documentRef, "ul", "dk-split__items");
       list.setAttribute("aria-labelledby", label.id);
-      for (const episode of group.episodes) list.append(renderRow(episode, selectedId, episodeFlag(episode, today())));
+      for (const episode of group.episodes) list.append(renderRow(episode, episodeFlag(episode, today())));
       section.append(label, list);
       scroll.append(section);
     }
-    pane.append(scroll, element(documentRef, "div", "dk-split__handle"));
+    pane.append(scroll);
     return pane;
   }
 
-  // Pipeline and Seasons / Episodes keep the open episode; Schedule is its own page.
   function renderViewTabs(schedule) {
     const nav = element(documentRef, "nav", "dk-tabs dk-tabs--sm podcast-views");
     nav.setAttribute("aria-label", "Podcast views");
-    const openId = schedule ? "" : routeEpisodeId();
-    const base = openId ? `/podcast/${enc(openId)}` : "/podcast";
     const current = schedule ? "schedule" : currentView();
     for (const [view, label] of [["pipeline", "Pipeline"], ["seasons", "Seasons / Episodes"], ["schedule", "Schedule"]]) {
-      const path = view === "schedule" ? "/podcast/schedule" : base;
+      const path = view === "schedule" ? "/podcast/schedule" : "/podcast";
       const params = view === "seasons" ? { view: "seasons" } : {};
       const tab = element(documentRef, "a", "dk-tab", label);
       tab.href = view === "seasons" ? `${path}?view=seasons` : path;
@@ -384,15 +415,61 @@ export function createPodcastSurface(context) {
     root.append(panel);
   }
 
+  // The open episode's page. It needs only that episode: it is shown at once
+  // when the list already read it, else its own read lands on a record-shaped
+  // loading state.
+  function renderEpisodeRoute(root, id, options) {
+    const episode = state.episodes.find((item) => item.id === id) || null;
+    const view = { documentRef, listHref: listHref() };
+    if (state.unavailable && state.unavailable.id !== id) state.unavailable = null;
+    if (!episode && !state.unavailable) {
+      if (!episodeFlight) refreshEpisode(id);
+      renderEpisodeLoading(root, view);
+      documentList.replaceChildren(root);
+      return;
+    }
+    if (!episode) {
+      renderEpisodeUnavailable(root, {
+        ...view,
+        error: state.unavailable.error || "",
+        onRetry() {
+          state.unavailable = null;
+          renderPodcastSurface();
+        },
+      });
+      documentList.replaceChildren(root);
+      return;
+    }
+    if (state.editingId && state.editingId !== id) state.editingId = "";
+    renderEpisodePage(root, {
+      ...view,
+      episode,
+      editing: state.editingId === id,
+      notice: state.notice?.id === id ? state.notice.text : null,
+      actions,
+      today: today(),
+    });
+    documentList.replaceChildren(root);
+    if (options.focusDetail) {
+      (root.querySelector("[data-dk-autofocus]") || root.querySelector(".dk-record__title"))?.focus?.({ preventScroll: true });
+    }
+  }
+
   function renderPodcastSurface(options = {}) {
     documentList.classList.remove("is-operations-home");
     documentList.classList.remove("is-unified-search");
     documentList.classList.add("is-podcast-surface");
     setRouteTitle("Podcast");
-    if (!state.loaded && !state.error && !inFlight) refreshPodcastEpisodes();
-
     const root = element(documentRef, "div", "podcast-surface dk-fill");
     const schedule = isScheduleRoute();
+    const routeId = schedule ? "" : routeEpisodeId();
+    if (routeId) {
+      renderEpisodeRoute(root, routeId, options);
+      return;
+    }
+    state.editingId = "";
+    if (!state.loaded && !state.error && !inFlight) refreshPodcastEpisodes();
+
     root.append(createPageHeader({ title: "Podcast", className: "podcast-header", actions: [createButton()], documentRef }));
     root.append(renderViewTabs(schedule));
     if (state.error && !state.loaded) {
@@ -414,50 +491,23 @@ export function createPodcastSurface(context) {
       documentList.replaceChildren(root);
       return;
     }
-    if (!state.episodes.length && !routeEpisodeId()) {
+    if (!state.episodes.length) {
       renderEmptyRegister(root);
       documentList.replaceChildren(root);
       return;
     }
     if (state.error) renderUnavailable(root);
 
-    const routeId = routeEpisodeId();
-    const selected = routeId ? state.episodes.find((episode) => episode.id === routeId) || null : null;
-    if (state.editingId && state.editingId !== selected?.id) state.editingId = "";
     const view = currentView();
     const grid = view === "seasons" ? buildSeasonGrid(state.episodes, today()) : null;
+    // The lists keep the kit's list pane and rows; an episode opens as its own page.
     const split = element(documentRef, "div", "dk-split podcast-split");
-    split.classList.add(`podcast-split--${view}`);
-    // Each view keeps its own list width: the overview wants room for cells.
-    split.dataset.dkSplit = view === "seasons" ? "podcast-seasons" : "podcast";
-    split.dataset.view = routeId ? "detail" : "list";
-    // The list takes the page until an episode opens beside it.
-    split.dataset.pane = routeId ? "open" : "closed";
-    const list = renderList(selected?.id || "", view, grid);
-    split.append(list);
-    let detail = null;
-    if (routeId) {
-      detail = element(documentRef, "section", "dk-split__detail podcast-detail-pane");
-      detail.setAttribute("aria-label", "Selected episode");
-      renderEpisodeDetail(detail, {
-        documentRef,
-        episode: selected,
-        editing: Boolean(selected && state.editingId === selected.id),
-        notice: selected ? state.notice : null,
-        missingId: selected ? "" : routeId,
-        actions,
-      });
-      split.append(detail);
-    }
+    split.dataset.view = "list";
+    split.append(renderList(view, grid));
     state.notice = null;
     root.append(split);
     documentList.replaceChildren(root);
 
-    const kit = getSplit();
-    if (options.opened) kit?.show?.(split, "detail");
-    else if (options.focusDetail && detail) {
-      (detail.querySelector("[data-dk-autofocus]") || detail.querySelector(".dk-split__title"))?.focus?.({ preventScroll: true });
-    }
     if (options.focusSearch) {
       const search = root.querySelector(".podcast-search");
       search?.focus?.();

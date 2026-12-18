@@ -109,7 +109,6 @@ function harness({ routeId = "", view = "seasons" } = {}) {
     },
     setRouteTitle: () => {},
     getDialogs: () => undefined,
-    getSplit: () => ({ show: () => {} }),
     today: () => TODAY,
   });
   return { surface, documentList, calls };
@@ -123,7 +122,6 @@ describe("Podcast Seasons / Episodes view", () => {
     const tabs = documentList.querySelector(".podcast-views");
     assert.equal(tabs.querySelector('[data-podcast-view="seasons"]').getAttribute("aria-current"), "page");
     assert.equal(tabs.querySelector('[data-podcast-view="pipeline"]').href, "/podcast");
-    assert.equal(documentList.querySelector(".dk-split").dataset.dkSplit, "podcast-seasons");
     assert.equal(documentList.querySelector(".podcast-status-filter"), null, "the grid has no status filter");
 
     const seasons = documentList.querySelectorAll(".podcast-season").map((row) => row.dataset.season);
@@ -143,30 +141,23 @@ describe("Podcast Seasons / Episodes view", () => {
     assert.equal(documentList.querySelector(".podcast-pipeline"), null, "Pipeline is a separate pane");
     assert.ok(findByText(documentList, "No season", "h3"));
 
-    const split = documentList.querySelector(".dk-split");
-    assert.equal(split.dataset.pane, "closed");
-    assert.equal(documentList.querySelector(".dk-split__detail"), null, "no pane until an episode opens");
+    assert.equal(documentList.querySelector(".dk-split__detail"), null, "an episode opens as its own page, not in a pane");
   });
 
-  test("a cell opens the episode in place; Back and the Pipeline tab keep the view in the URL", async () => {
+  test("a cell opens the episode's page; its way back returns to the season register", async () => {
     const { surface, documentList, calls } = harness();
     surface.renderPodcastSurface();
     await nextTicks(4);
     await documentList.querySelector('.podcast-cell[data-episode-id="s3e4b"]').dispatch("click", { button: 0 });
-    assert.deepEqual(calls.at(-1), ["navigate", "/podcast/s3e4b", { view: "seasons" }, { render: false }]);
-    assert.equal(documentList.querySelector('.podcast-cell[data-episode-id="s3e4b"]').getAttribute("aria-current"), "true");
-    assert.equal(documentList.querySelector(".dk-split").dataset.pane, "open");
-    assert.ok(findByText(documentList.querySelector(".dk-split__detail"), "Synthetic s3e4b", "h2"));
-
-    await documentList.querySelector(".podcast-detail-close").dispatch("click");
-    assert.deepEqual(calls.at(-1), ["navigate", "/podcast", { view: "seasons" }, { restoreFocus: { kind: "split-list" } }]);
-    assert.equal(documentList.querySelector(".dk-split__detail"), null);
-    await documentList.querySelector('.podcast-cell[data-episode-id="s3e4b"]').dispatch("click", { button: 0 });
-
-    await documentList.querySelector('[data-podcast-view="pipeline"]').dispatch("click", { button: 0 });
-    assert.deepEqual(calls.at(-1), ["navigate", "/podcast/s3e4b", {}, {}]);
-    assert.ok(documentList.querySelector(".podcast-status-filter"), "the list keeps its filters");
+    assert.deepEqual(calls.at(-1), ["navigate", "/podcast/s3e4b", { view: "seasons" }, {}]);
+    const record = documentList.querySelector(".podcast-episode");
+    assert.ok(findByText(record, "Synthetic s3e4b", "h1"));
+    assert.equal(documentList.querySelector(".podcast-views"), null, "the episode owns the canvas: no list tabs above it");
     assert.equal(documentList.querySelector(".podcast-season"), null);
+    const back = record.querySelector(".dk-record__back");
+    assert.equal(back.getAttribute("href"), "/podcast?view=seasons");
+    assert.ok(findByText(back, "Podcast"));
+    assert.equal(findByText(record, "Season 3", "a").href, "/podcast?view=seasons");
   });
 
   test("search dims cells that do not match and drops seasons with no match", async () => {

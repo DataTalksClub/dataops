@@ -77,7 +77,7 @@ function openOnClick(link, id, onSelect) {
   });
 }
 
-function renderCell(documentRef, cell, row, { selectedId, query, onSelect }) {
+function renderCell(documentRef, cell, row, { query, onSelect }) {
   const item = element(documentRef, "li");
   const text = cell.number ? `E${cell.number}` : "E?";
   if (cell.kind === "gap") {
@@ -96,7 +96,6 @@ function renderCell(documentRef, cell, row, { selectedId, query, onSelect }) {
   if (cell.duplicate) link.classList.add("podcast-cell--duplicate");
   if (cell.flag) link.dataset.flag = cell.flag.kind;
   if (query && !matchesSearch(episode, query)) link.classList.add("is-dimmed");
-  if (episode.id === selectedId) link.setAttribute("aria-current", "true");
   link.setAttribute("aria-label", cellLabel(cell, row.season));
   openOnClick(link, episode.id, onSelect);
   const duplicateOf = cell.duplicate
@@ -155,8 +154,8 @@ function renderLegend(documentRef) {
  * Fill the list pane's scroller with the overview of `grid`. `renderRow`
  * draws a pipeline row the way the list view draws its rows.
  */
-export function renderSeasonsOverview(scroll, { documentRef, grid, query, selectedId, onSelect, renderRow }) {
-  const options = { selectedId, query, onSelect };
+export function renderSeasonsOverview(scroll, { documentRef, grid, query, onSelect, renderRow }) {
+  const options = { query, onSelect };
   const seasons = grid.seasons.filter(
     (row) => !query || row.cells.some((cell) => cell.kind === "episode" && matchesSearch(cell.episode, query)),
   );
@@ -181,7 +180,7 @@ export function renderSeasonsOverview(scroll, { documentRef, grid, query, select
     label.id = "podcast-group-no-season";
     const list = element(documentRef, "ul", "dk-split__items");
     list.setAttribute("aria-labelledby", label.id);
-    for (const episode of loose) list.append(renderRow(episode, selectedId));
+    for (const episode of loose) list.append(renderRow(episode));
     section.append(label, list);
     scroll.append(section);
   }

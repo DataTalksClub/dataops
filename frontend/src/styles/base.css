@@ -266,3 +266,11 @@ body[data-view="create"] .editor-view {
     padding-inline: 16px;
   }
 }
+
+/* The record-shaped loading state (core/record.js recordSkeletonMarkup):
+   where the title, the state line, the next step and the first lines land. */
+.record-skeleton { gap: var(--dk-space-3); }
+.record-skeleton__title { width: min(var(--dk-size-panel), 70%); height: var(--dk-space-6); }
+.record-skeleton__state { width: min(var(--dk-size-menu), 45%); }
+.record-skeleton__next { height: calc(var(--dk-space-8) * 2); margin-block: var(--dk-space-3); border-radius: var(--dk-radius-md); }
+.record-skeleton__short { width: 60%; }

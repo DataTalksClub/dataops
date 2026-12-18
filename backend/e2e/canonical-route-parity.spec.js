@@ -140,7 +140,7 @@ test.describe('issue 156 canonical route and operator parity', () => {
       ['/newsletter', 'Newsletter'],
       ['/calendar', 'Calendar'],
       ['/podcast', 'Podcast'],
-      [`/podcast/${encodeURIComponent(fixture.episode.id)}`, 'Podcast'],
+      [`/podcast/${encodeURIComponent(fixture.episode.id)}`, RECORD_PAGE],
       ['/processes', 'Process Docs'],
       ['/admin', 'Admin'],
       ['/users', 'Users'],

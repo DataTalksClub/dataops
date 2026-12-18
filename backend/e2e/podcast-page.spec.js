@@ -1,8 +1,9 @@
-// Podcast: the episode register as a dakit list–detail split. /podcast opens
-// on the Pipeline lane (what's in flight); /podcast?view=seasons is the seasons
-// overview. A row or cell opens /podcast/<id> in place, the detail
-// link survives a reload, and Create card makes the episode's Card from the
-// podcast Template and links it. A phone shows one pane with Back.
+// Podcast: /podcast opens on the Pipeline lane (what's in flight);
+// /podcast?view=seasons is the seasons overview. A row or cell opens the
+// episode's own page at /podcast/<id> (a dakit record: the way back, its
+// state, the next step, then publication and details), the link survives a
+// reload, and Create Card makes the episode's Card from the podcast Template
+// and links it. A phone shows the same page in one column.
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect } = require('@playwright/test');
@@ -88,7 +89,7 @@ async function shoot(page, name) {
   await page.evaluate(() => { delete document.documentElement.dataset.theme; });
 }
 
-test('podcast list opens an episode in place, deep-links it, and creates its card', async ({ page }) => {
+test('podcast list opens an episode page, deep-links it, and creates its card', async ({ page }) => {
   await page.setViewportSize(DESKTOP);
   await setupPageWithAuth(page);
   await page.goto(`${server.baseURL}/podcast`);
@@ -118,58 +119,108 @@ test('podcast list opens an episode in place, deep-links it, and creates its car
   await shoot(page, 'list');
 
   await page.goto(`${server.baseURL}/podcast/${episodes.published.id}?view=seasons`);
-  const detail = page.getByRole('region', { name: 'Selected episode' });
-  await expect(detail.locator('.dk-split__title')).toHaveText('From notebook to service');
+  const detail = page.locator('.podcast-episode');
+  await expect(detail.locator('h1.dk-record__title')).toHaveText('From notebook to service');
+  // The episode owns the canvas: no Podcast heading or view tabs above it,
+  // and the way back returns to the list it was opened from.
+  await expect(page.locator('.podcast-header')).toHaveCount(0);
+  await expect(page.locator('.podcast-views')).toHaveCount(0);
+  await expect(detail.locator('.dk-record__back')).toHaveAttribute('href', '/podcast?view=seasons');
+  await expect(detail.locator('.dk-record__state .dk-badge')).toHaveText(['Published']);
   await expect(detail.locator('.podcast-link')).toHaveText(['YouTube', 'Spotify', 'Apple Podcasts', 'Website']);
-  // Published: links and what is missing, no plan rows, no evidence nags, no Create card.
+  // Published: links and what is missing, no plan rows, no evidence nags, nothing due.
   await expect(detail.locator('.podcast-links-missing')).toHaveText('Missing: Anchor');
   await expect(detail.getByText('Intended release')).toHaveCount(0);
   await expect(detail.getByText('Spotify schedule')).toHaveCount(0);
   await expect(detail.getByText('Website release needs evidence')).toHaveCount(0);
-  await expect(detail.getByRole('button', { name: 'Create card' })).toHaveCount(0);
+  await expect(detail.getByRole('button', { name: 'Create Card' })).toHaveCount(0);
+  await expect(detail.locator('.dk-next')).toContainText('Published. Nothing is due.');
+  await expect(detail.locator('.dk-button--primary')).toHaveCount(0);
   await shoot(page, 'detail-links');
+  await detail.locator('.dk-record__back').click();
+  await expect(page).toHaveURL(/\/podcast\?view=seasons$/);
+  await expect(page.locator('.podcast-season').first()).toBeVisible();
 
   await page.goto(`${server.baseURL}/podcast`);
   await page.locator(`[data-episode-id="${episodes.next.id}"]`).click();
   await expect(page).toHaveURL(new RegExp(`/podcast/${episodes.next.id}$`));
   await page.reload();
-  await expect(detail.locator('.dk-split__title')).toHaveText('Shipping models on a budget');
-  await expect(page.locator(`[data-episode-id="${episodes.next.id}"]`)).toHaveAttribute('aria-current', 'true');
+  await expect(detail.locator('h1.dk-record__title')).toHaveText('Shipping models on a budget');
+  // The code is said once, in the head; the list is one step back.
+  await expect(detail.getByText('S25E4')).toHaveCount(1);
+  await expect(page.locator('.podcast-list')).toHaveCount(0);
   await shoot(page, 'detail');
 
-  await detail.getByRole('button', { name: 'Create card' }).click();
-  const chip = detail.locator('.podcast-card-chip');
-  await expect(chip).toContainText('Shipping models on a budget');
-  await expect(chip).toContainText('Preparation');
-  await expect(chip).toContainText('3/3');
+  // The next step carries the one filled button: first the Card, then the Card's work.
+  const next = detail.locator('.dk-next');
+  await expect(next).toContainText('Create the Card that runs this episode');
+  await expect(detail.locator('.dk-button--primary')).toHaveText(['Create Card']);
+  await next.getByRole('button', { name: 'Create Card' }).click();
+  await expect(next).toContainText('Record the episode');
+  await expect(next).toContainText('Card in Preparation, 3 of 3 Tasks open.');
+  const openCard = next.getByRole('link', { name: 'Open Card' });
+  await expect(detail.locator('.dk-button--primary')).toHaveText(['Open Card']);
   await shoot(page, 'detail-card');
   const linked = await api('GET', `/api/podcast-episodes/${episodes.next.id}`);
   expect(linked.card.id).toBeTruthy();
   // The Card opens over the episode; Back closes it there.
-  await chip.click();
+  await openCard.click();
   await expect(page).toHaveURL(new RegExp(`/podcast/${episodes.next.id}\\?card=${linked.card.id}$`));
   await expect(page.locator('#card-panel')).toBeVisible();
   await page.goBack();
   await expect(page.locator('#card-panel')).toBeHidden();
-  await expect(detail.locator('.podcast-card-chip')).toBeVisible();
+  await expect(openCard).toBeVisible();
 
-  // No Mark button: ticking the Card's recording Task moves the episode.
+  // No Mark button in the row: ticking the Card's recording Task moves the
+  // episode, and the More menu only corrects it.
   await expect(detail.getByRole('button', { name: /^Mark / })).toHaveCount(0);
-  await expect(detail.locator('.podcast-status-hint')).toContainText('Moves with the Card');
+  await expect(next).toContainText('The status follows its Tasks.');
   const listed = await api('GET', `/api/tasks?cardId=${encodeURIComponent(linked.card.id)}`);
   const tasks = Array.isArray(listed) ? listed : listed.items || listed.tasks;
   const recording = tasks.find((task) => task.templateTaskRef === 'actual-stream');
   await api('PUT', `/api/tasks/${recording.id}`, { expectedVersion: recording.version, status: 'done' });
   await page.reload();
-  await expect(detail.locator('.podcast-status')).toHaveText('Recorded');
+  await expect(detail.locator('[data-episode-status]')).toHaveText('Recorded');
   expect((await api('GET', `/api/podcast-episodes/${episodes.next.id}`)).status).toBe('recorded');
+});
+
+test('status corrections live in the More menu, and Cancel episode asks first', async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  const spare = await api('POST', '/api/podcast-episodes', {
+    title: 'Synthetic spare interview', guests: [{ name: 'Ira Spare' }], status: 'booked', recordingDate: isoDate(33),
+  });
+  await setupPageWithAuth(page);
+  await page.goto(`${server.baseURL}/podcast/${spare.id}`);
+  const detail = page.locator('.podcast-episode');
+  await expect(detail.locator('[data-episode-status]')).toHaveText('Booked');
+  await expect(detail.locator('.dk-button--danger')).toHaveCount(0);
+  await detail.getByRole('button', { name: 'More actions' }).click();
+  await expect(detail.getByRole('menuitem')).toHaveText(['Mark recorded', 'Mark edited', 'Mark scheduled', 'Mark published', 'Cancel episode…']);
+  await detail.getByRole('menuitem', { name: 'Mark recorded' }).click();
+  await expect(detail.locator('[data-episode-status]')).toHaveText('Recorded');
+  await expect(detail.locator('.podcast-message')).toHaveText('Marked recorded.');
+
+  await detail.getByRole('button', { name: 'More actions' }).click();
+  await detail.getByRole('menuitem', { name: 'Cancel episode…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Cancel this episode?' });
+  await expect(dialog).toContainText('Synthetic spare interview');
+  await dialog.getByRole('button', { name: 'Keep episode' }).click();
+  await expect(dialog).toBeHidden();
+  expect((await api('GET', `/api/podcast-episodes/${spare.id}`)).status).toBe('recorded');
+  await detail.getByRole('button', { name: 'More actions' }).click();
+  await detail.getByRole('menuitem', { name: 'Cancel episode…' }).click();
+  await expect(dialog.locator('.dk-button--danger')).toHaveText('Cancel episode');
+  await dialog.getByRole('button', { name: 'Cancel episode' }).click();
+  await expect(detail.locator('[data-episode-status]')).toHaveText('Cancelled');
+  await expect(detail.locator('.dk-next')).toContainText('Cancelled. Nothing is due.');
+  expect((await api('GET', `/api/podcast-episodes/${spare.id}`)).status).toBe('cancelled');
 });
 
 test('an edit made elsewhere is a conflict that keeps the typed values', async ({ page }) => {
   await page.setViewportSize(DESKTOP);
   await setupPageWithAuth(page);
   await page.goto(`${server.baseURL}/podcast/${episodes.later.id}`);
-  const detail = page.getByRole('region', { name: 'Selected episode' });
+  const detail = page.locator('.podcast-episode');
   await detail.getByRole('button', { name: 'Edit' }).click();
   await detail.getByLabel('Notes').fill('Typed before the conflict');
   const current = await api('GET', `/api/podcast-episodes/${episodes.later.id}`);
@@ -178,7 +229,7 @@ test('an edit made elsewhere is a conflict that keeps the typed values', async (
   await expect(detail.locator('.podcast-message')).toContainText('changed since you opened it');
   await expect(detail.getByLabel('Notes')).toHaveValue('Typed before the conflict');
   await detail.getByRole('button', { name: 'Reload episode' }).click();
-  await expect(detail.locator('.dk-split__title')).toHaveText('Renamed elsewhere');
+  await expect(detail.locator('h1.dk-record__title')).toHaveText('Renamed elsewhere');
 });
 
 test('New episode loads before it opens and lands on the created episode', async ({ page }) => {
@@ -196,17 +247,16 @@ test('New episode loads before it opens and lands on the created episode', async
   await dialog.getByRole('button', { name: 'Create episode' }).click();
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL(/\/podcast\/[^/]+$/);
-  await expect(page.getByRole('region', { name: 'Selected episode' }).locator('.dk-split__title')).toHaveText('Synthetic created episode');
+  await expect(page.locator('.podcast-episode h1.dk-record__title')).toHaveText('Synthetic created episode');
+  await expect(page.locator('.podcast-episode .podcast-message')).toHaveText('Episode created.');
 });
 
-test('a phone shows the list, then the deep-linked episode with Back', async ({ page }) => {
+test('a phone shows the list, then the deep-linked episode page with its way back', async ({ page }) => {
   await page.setViewportSize(MOBILE);
   await setupPageWithAuth(page);
   await page.goto(`${server.baseURL}/podcast`);
-  const list = page.locator('.dk-split__list');
-  const detail = page.locator('.dk-split__detail');
+  const list = page.locator('.podcast-list');
   await expect(list).toBeVisible();
-  await expect(detail).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await shoot(page, 'mobile-list');
   // At 360px the filter row wraps (search drops to its own line) and nothing is cut off.
@@ -217,16 +267,34 @@ test('a phone shows the list, then the deep-linked episode with Back', async ({ 
   await page.setViewportSize(MOBILE);
 
   await page.goto(`${server.baseURL}/podcast/${episodes.edited.id}`);
-  await expect(detail).toBeVisible();
-  await expect(list).toBeHidden();
-  await expect(detail.locator('.dk-split__title')).toHaveText('Data contracts in practice');
+  const detail = page.locator('.podcast-episode');
+  await expect(detail.locator('h1.dk-record__title')).toHaveText('Data contracts in practice');
+  await expect(list).toHaveCount(0);
+  // One column in reading order: head, actions, next step, then the sections.
+  const tops = [];
+  for (const part of ['.dk-record__title', '.dk-record__actions', '.dk-next', '.podcast-publication']) {
+    tops.push((await detail.locator(part).boundingBox()).y);
+  }
+  expect([...tops].sort((a, b) => a - b)).toEqual(tops);
+  for (const width of [390, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  }
+  await page.setViewportSize(MOBILE);
   await shoot(page, 'mobile-detail');
-  const back = page.getByRole('button', { name: 'Back to Episodes' });
-  await expect.poll(async () => (await back.boundingBox())?.height || 0).toBeGreaterThanOrEqual(44);
-  await back.click();
+  for (const control of [detail.locator('.dk-record__back'), detail.getByRole('button', { name: 'Edit' }), detail.getByRole('button', { name: 'More actions' }), detail.locator('.dk-next .dk-button')]) {
+    await expect.poll(async () => (await control.boundingBox())?.height || 0).toBeGreaterThanOrEqual(44);
+  }
+  // The More menu opens inside the page.
+  await detail.getByRole('button', { name: 'More actions' }).click();
+  const menu = await detail.locator('.dk-menu').boundingBox();
+  expect(menu.x).toBeGreaterThanOrEqual(0);
+  expect(menu.x + menu.width).toBeLessThanOrEqual(MOBILE.width);
+  await page.keyboard.press('Escape');
+  await detail.locator('.dk-record__back').click();
   await expect(page).toHaveURL(/\/podcast$/);
   await expect(list).toBeVisible();
-  await expect(detail).toBeHidden();
+  await expect(detail).toHaveCount(0);
 });
 
 test('schedule shows not-recorded without evidence and keeps plan apart from evidence', async ({ page }) => {
@@ -253,7 +321,7 @@ test('schedule shows not-recorded without evidence and keeps plan apart from evi
   await shoot(page, 'schedule');
 
   await row.locator('.podcast-schedule__episode').click();
-  const detail = page.getByRole('region', { name: 'Selected episode' });
+  const detail = page.locator('.podcast-episode');
 
   // Record Spotify scheduling evidence: the intended date stays untouched.
   await detail.getByRole('button', { name: 'Edit' }).click();
@@ -310,8 +378,8 @@ test('seasons overview shows each season as status cells and gaps, and Pipeline 
   const s24 = page.locator('.podcast-season[data-season="24"]');
   await expect(s24.locator('.podcast-season__head')).toHaveText(/^Season 24\s*1 published$/);
   await expect(s24.locator('.podcast-cell--gap')).toHaveCount(8);
-  // Nothing open: no detail pane, the overview takes the whole width.
-  const detail = page.getByRole('region', { name: 'Selected episode' });
+  // The overview takes the whole width: an episode opens as its own page.
+  const detail = page.locator('.podcast-episode');
   await expect(detail).toHaveCount(0);
   const split = page.locator('.podcast-split');
   const listBox = await page.locator('.podcast-split > .dk-split__list').boundingBox();
@@ -328,7 +396,7 @@ test('seasons overview shows each season as status cells and gaps, and Pipeline 
     .toHaveAttribute('title', 'Stuck: recorded 4 months ago, still not edited');
   await page.goto(`${server.baseURL}/podcast?view=seasons`);
 
-  // Hover shows the summary; a click opens the episode in the detail pane.
+  // Hover shows the summary; a click opens the episode's page.
   const cell = s25.locator(`[data-episode-id="${episodes.published.id}"]`);
   await cell.hover();
   const peek = page.locator('.podcast-peek-card');
@@ -339,17 +407,18 @@ test('seasons overview shows each season as status cells and gaps, and Pipeline 
   await page.mouse.move(0, 0);
   await cell.click();
   await expect(page).toHaveURL(new RegExp(`/podcast/${episodes.published.id}\\?view=seasons$`));
-  await expect(detail.locator('.dk-split__title')).toHaveText('From notebook to service');
-  await expect(cell).toHaveAttribute('aria-current', 'true');
-  expect((await page.locator('.podcast-split > .dk-split__list').boundingBox()).width).toBeLessThan(splitBox.width - 200);
+  await expect(detail.locator('h1.dk-record__title')).toHaveText('From notebook to service');
+  await expect(page.locator('.podcast-season')).toHaveCount(0);
   await shoot(page, 'seasons-detail');
 
-  // Close puts the overview back at full width; the episode reopens from its cell.
-  await detail.getByRole('button', { name: 'Close episode' }).click();
+  // The way back, and the season in the context line, return to the overview.
+  await detail.locator('.dk-record__context').getByRole('link', { name: 'Season 25' }).click();
   await expect(page).toHaveURL(/\/podcast\?view=seasons$/);
   await expect(detail).toHaveCount(0);
   await cell.click();
-  await expect(detail.locator('.dk-split__title')).toHaveText('From notebook to service');
+  await expect(detail.locator('h1.dk-record__title')).toHaveText('From notebook to service');
+  await page.goBack();
+  await expect(page.locator('.podcast-season').first()).toBeVisible();
 
   // Keyboard focus opens the same summary.
   await s24.locator(`[data-episode-id="${episodes.older.id}"]`).focus();
@@ -357,9 +426,9 @@ test('seasons overview shows each season as status cells and gaps, and Pipeline 
   await page.keyboard.press('Tab');
   await expect(page.locator('.podcast-peek-card')).toContainText('Fay Dummy: Hiring your first data engineer');
 
-  // The Pipeline is one URL away and keeps the open episode.
+  // The Pipeline is one tab away.
   await page.locator('.podcast-views [data-podcast-view="pipeline"]').click();
-  await expect(page).toHaveURL(new RegExp(`/podcast/${episodes.published.id}$`));
+  await expect(page).toHaveURL(/\/podcast$/);
   await expect(page.locator('.podcast-status-filter')).toBeVisible();
   await page.reload();
   await expect(page.locator('.podcast-views [data-podcast-view="pipeline"]')).toHaveAttribute('aria-current', 'page');
@@ -367,10 +436,9 @@ test('seasons overview shows each season as status cells and gaps, and Pipeline 
   await page.setViewportSize(NARROW);
   await page.goto(`${server.baseURL}/podcast?view=seasons`);
   await expect(page.locator('.podcast-season').first()).toBeVisible();
-  await expect(page.locator('.dk-split__detail')).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await shoot(page, 'seasons-mobile');
   await s25.locator(`[data-episode-id="${episodes.edited.id}"]`).click();
-  await expect(page.locator('.dk-split__detail .dk-split__title')).toHaveText('Data contracts in practice');
-  await expect(page.locator('.podcast-season').first()).toBeHidden();
+  await expect(page.locator('.podcast-episode h1.dk-record__title')).toHaveText('Data contracts in practice');
+  await expect(page.locator('.podcast-season')).toHaveCount(0);
 });

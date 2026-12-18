@@ -1,21 +1,25 @@
-// The selected episode: what it is, where it stands, where it lives, and the
-// Card that executes it. Facts read as a list; Edit turns the same pane into
-// a form in place. Writes carry the episode's version, and a version
-// conflict keeps what the operator typed and offers the latest record.
-import { SPLIT_BACK_ICON } from "../split-back-icon.js";
-import {
-  button, element, emptyState, field, formatDate, icon, input, messageArea, select, statusChip,
-} from "./dom.js";
+// One podcast episode as a record page (dakit docs/record-detail.md): the way
+// back to Podcast, what the episode is and where it stands, the one step it
+// waits for with the control that does it, then its publication, its details
+// and its notes. Nothing here is long enough to hide, so there are no closed rows. Edit turns the page into a form in place. Writes carry the
+// episode's version, and a version conflict keeps what the operator typed and
+// offers the latest record.
+import { canOfferPath } from "../../core/access.js";
+import { namedLink, recordLayout, recordSkeletonMarkup } from "../../core/record.js";
+import { button, element, field, formatDate, input, messageArea, select } from "./dom.js";
 import { buildPublication, samePublication } from "./publication-model.js";
-import { publicationFormFields, publicationSection } from "./publication-section.js";
+import { publicationBody, publicationFormFields } from "./publication-section.js";
 import {
-  cardStageLabel, EPISODE_STATUSES, episodeCode, episodeTitle, guestNames, isUpcoming, LINK_KINDS,
+  EPISODE_STATUSES, episodeCode, episodeKeyDate, episodeNextStep, episodeTitle, guestNames, LINK_KINDS,
   parseGuestNames, releaseAssignmentLabel, releaseAssignmentState, RELEASE_ASSIGNMENT_STATES,
   statusLabel,
 } from "./model.js";
+import { episodeFlag } from "./seasons-model.js";
 
 const NOTES_MAX = 2000;
-const CLOSE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+
+// The lifecycle state reads as a word; the tone separates in-flight from done.
+const STATUS_TONES = Object.freeze({ recorded: "info", edited: "info", scheduled: "warning", published: "success" });
 
 export function conflictMessage(error) {
   return `This episode changed since you opened it: ${error?.message || "version conflict"}. `
@@ -27,92 +31,6 @@ function describeError(error, verb) {
   return `Could not ${verb}: ${error?.message || "request failed"}`;
 }
 
-function detailHead(documentRef, episode, actions, editing) {
-  const head = element(documentRef, "header", "dk-split__head podcast-detail-head");
-  const back = element(documentRef, "button", "dk-split__back");
-  back.type = "button";
-  back.setAttribute("aria-label", "Back to Episodes");
-  back.innerHTML = `${SPLIT_BACK_ICON}Episodes`;
-  back.addEventListener("click", () => actions.back());
-  const title = element(documentRef, "h2", "dk-split__title", episodeTitle(episode));
-  title.tabIndex = -1;
-  head.append(back, title);
-  if (!editing) {
-    const edit = button(documentRef, "Edit", "secondary");
-    edit.dataset.podcastAction = "edit";
-    edit.addEventListener("click", () => actions.edit(episode));
-    head.append(edit);
-  }
-  head.append(closeButton(documentRef, actions));
-  return head;
-}
-
-// Desktop closes the pane with ×; a phone has Back instead.
-function closeButton(documentRef, actions) {
-  const close = element(documentRef, "button", "dk-icon-button dk-icon-button--sm podcast-detail-close");
-  close.type = "button";
-  close.setAttribute("aria-label", "Close episode");
-  close.innerHTML = CLOSE_ICON;
-  close.addEventListener("click", () => actions.back());
-  return close;
-}
-
-function statusSection(documentRef, episode, actions, messages) {
-  const section = element(documentRef, "section", "podcast-section podcast-status-section");
-  section.setAttribute("aria-label", "Status");
-  const docUrl = episode.card?.podcastDocUrl || episode.podcastDocUrl;
-  if (docUrl) {
-    const docRow = element(documentRef, "div", "podcast-guest-doc-top");
-    docRow.dataset.podcastGuestDocLink = "";
-    const docLabel = element(documentRef, "strong", "", "Guest document: ");
-    const docLink = element(documentRef, "a", "dk-link");
-    docLink.href = docUrl;
-    docLink.target = "_blank";
-    docLink.rel = "noopener noreferrer";
-    docLink.textContent = docUrl;
-    docRow.append(docLabel, docLink);
-    section.append(docRow);
-  }
-  const row = element(documentRef, "div", "dk-cluster podcast-status-row");
-  const code = episodeCode(episode);
-  if (code) row.append(element(documentRef, "span", "dk-mono podcast-code", code));
-  row.append(statusChip(documentRef, episode.status));
-  const controls = element(documentRef, "div", "dk-cluster podcast-status-controls");
-  async function move(status, trigger) {
-    trigger.setAttribute("aria-busy", "true");
-    trigger.setAttribute("aria-disabled", "true");
-    messages.clear();
-    try {
-      await actions.update(episode, { status });
-    } catch (error) {
-      trigger.removeAttribute("aria-busy");
-      trigger.removeAttribute("aria-disabled");
-      if (trigger.tagName === "SELECT") trigger.value = episode.status;
-      showFailure(documentRef, messages, error, "change the status", actions, episode);
-    }
-  }
-  const choose = select(
-    documentRef,
-    "status",
-    EPISODE_STATUSES.map((status) => [status, statusLabel(status)]),
-    episode.status,
-  );
-  choose.classList.add("podcast-status-select");
-  choose.setAttribute("aria-label", "Set status");
-  choose.addEventListener("change", () => {
-    if (choose.value === episode.status) return;
-    move(choose.value, choose);
-  });
-  controls.append(choose);
-  row.append(controls);
-  section.append(row);
-  // Ticking a stage's Task on the Card moves the status; the select corrects it.
-  if (episode.cardId) {
-    section.append(element(documentRef, "p", "dk-hint podcast-status-hint", "Moves with the Card: recorded, edited, scheduled and published follow its ticked Tasks."));
-  }
-  return section;
-}
-
 function showFailure(documentRef, messages, error, verb, actions, episode) {
   if (error?.status === 409) {
     const reload = button(documentRef, "Reload episode", "secondary");
@@ -122,139 +40,176 @@ function showFailure(documentRef, messages, error, verb, actions, episode) {
   return messages.show("error", describeError(error, verb));
 }
 
-function cardSection(documentRef, episode, actions, messages) {
-  const section = element(documentRef, "section", "podcast-section podcast-card-section");
-  section.append(element(documentRef, "h3", "podcast-section__title", "Card"));
-  const card = episode.card;
-  if (card) {
-    const link = element(documentRef, "a", "podcast-card-chip");
-    link.href = `/cards?cardId=${encodeURIComponent(card.id)}`;
-    link.dataset.cardId = card.id;
-    link.append(icon("card", { size: 16 }), element(documentRef, "span", "podcast-card-chip__title", card.title || "Untitled card"));
-    const meta = element(documentRef, "span", "podcast-card-chip__meta");
-    const stage = cardStageLabel(card.stage);
-    if (stage) meta.append(element(documentRef, "span", "", stage));
-    const open = Number(card.openTaskCount) || 0;
-    const total = Number(card.taskCount) || 0;
-    const tasks = element(documentRef, "span", "dk-mono", `${open}/${total}`);
-    tasks.title = `${open} of ${total} tasks open`;
-    meta.append(tasks, element(documentRef, "span", "", "open"));
-    link.append(meta);
-    section.append(link);
-    return section;
+/** Run a write from `trigger`, busy while it is out; a failure lands in `messages`. */
+async function attempt(trigger, verb, run, { documentRef, messages, actions, episode }) {
+  if (trigger?.getAttribute?.("aria-busy") === "true") return;
+  trigger?.setAttribute?.("aria-busy", "true");
+  trigger?.setAttribute?.("aria-disabled", "true");
+  messages.clear();
+  try {
+    await run();
+  } catch (error) {
+    trigger?.removeAttribute?.("aria-busy");
+    trigger?.removeAttribute?.("aria-disabled");
+    showFailure(documentRef, messages, error, verb, actions, episode);
   }
-  if (episode.cardId) {
-    section.append(element(documentRef, "p", "dk-hint", `Linked Card ${episode.cardId} could not be loaded.`));
-    return section;
-  }
-  const row = element(documentRef, "div", "dk-cluster");
-  const create = button(documentRef, "Create card", "secondary");
-  create.dataset.podcastAction = "create-card";
-  row.append(create);
-  if (!episode.recordingDate) {
-    create.setAttribute("aria-disabled", "true");
-    create.disabled = true;
-    row.append(element(documentRef, "span", "dk-hint podcast-inline-hint", "Set a recording date first: the Card's tasks count from it."));
-  } else {
-    row.append(element(documentRef, "span", "dk-hint podcast-inline-hint", "From the podcast template, anchored on the recording date."));
-  }
-  create.addEventListener("click", async () => {
-    if (create.disabled || create.getAttribute("aria-busy") === "true") return;
-    create.setAttribute("aria-busy", "true");
-    create.setAttribute("aria-disabled", "true");
-    messages.clear();
-    try {
-      await actions.createCard(episode);
-    } catch (error) {
-      create.removeAttribute("aria-busy");
-      create.removeAttribute("aria-disabled");
-      showFailure(documentRef, messages, error, "create the card", actions, episode);
-    }
-  });
-  section.append(row);
-  return section;
 }
 
-function factsSection(documentRef, episode) {
-  const section = element(documentRef, "section", "podcast-section");
-  section.append(element(documentRef, "h3", "podcast-section__title", "Details"));
-  const list = element(documentRef, "dl", "dk-dl podcast-facts");
-  const facts = [
-    ["Guests", guestNames(episode) || "None yet"],
-    ["Episode", episode.season ? `Season ${episode.season}${episode.episode ? `, episode ${episode.episode}` : ""}` : "Not numbered"],
-    ["Recording", formatDate(episode.recordingDate) || "Not set", Boolean(episode.recordingDate)],
-  ];
-  if (episode.websiteSlug) facts.push(["Website slug", episode.websiteSlug, true]);
-  for (const [label, value, mono] of facts) {
-    list.append(element(documentRef, "dt", "", label), element(documentRef, "dd", mono ? "dk-mono" : "", value));
-  }
-  section.append(list);
-  return section;
+/** "23 Dec 2026, 17:00" for a recording with a known start time. */
+function recordingText(episode) {
+  const date = formatDate(episode.recordingDate);
+  return date && episode.recordingTime ? `${date}, ${episode.recordingTime}` : date;
 }
 
-function releaseAssignmentSection(documentRef, episode, actions, messages) {
-  const section = element(documentRef, "section", "podcast-section podcast-release-assignment-section");
-  section.append(element(documentRef, "h3", "podcast-section__title", "Release assignment"));
-  const state = releaseAssignmentState(episode);
-  const summary = element(documentRef, "p", "podcast-release-assignment__summary");
-  const code = episodeCode(episode) || "No episode number";
-  const date = formatDate(episode.releaseDate) || "No release date";
-  summary.append(
-    element(documentRef, "span", "dk-mono", code),
-    element(documentRef, "span", "", ` · ${date} · `),
-    element(documentRef, `span`, `dk-badge podcast-release-assignment podcast-release-assignment--${state}`, releaseAssignmentLabel(state)),
-  );
-  summary.dataset.assignment = state;
-  section.append(summary);
-  const release = episode.release || { fullyScheduled: false, warnings: [] };
-  const scheduled = element(
+/** The date that decides what to do with the episode, as the head says it. */
+function headDate(episode) {
+  const key = episodeKeyDate(episode);
+  if (!key.value) return null;
+  if (key.kind === "release") {
+    const word = episode.status === "published" ? "Released" : "Release";
+    return { kind: "release", text: `${word} ${formatDate(key.value)}` };
+  }
+  // "Recording", not "Recorded": the status badge beside it already uses that word.
+  const fact = { kind: "recording", text: `Recording ${recordingText(episode)}` };
+  if (episode.recordingTime && episode.recordingTimeZone) fact.title = `${episode.recordingTime} in ${episode.recordingTimeZone}`;
+  return fact;
+}
+
+function contextLine(documentRef, episode, listHref) {
+  if (!episode.season) return ["Episode"];
+  const season = element(documentRef, "a", "", `Season ${episode.season}`);
+  season.href = `${listHref.split("?")[0]}?view=seasons`;
+  return ["Episode · ", season];
+}
+
+// Asks before an episode leaves the pipeline; the confirming button is the
+// destructive one.
+function openCancelDialog(documentRef, { trigger, title, onConfirm }) {
+  const dialog = element(documentRef, "dialog", "dk-dialog podcast-dialog podcast-cancel-dialog");
+  const heading = element(documentRef, "h2", "", "Cancel this episode?");
+  heading.id = "podcast-cancel-title";
+  dialog.setAttribute("aria-labelledby", heading.id);
+  const head = element(documentRef, "div", "dk-dialog__head");
+  head.append(heading);
+  const body = element(documentRef, "div", "dk-dialog__body");
+  body.append(element(
     documentRef,
     "p",
-    "podcast-release-assignment__scheduled",
-    release.fullyScheduled
-      ? "Fully scheduled: final slot with provider schedule proof on the same date."
-      : "Not fully scheduled: a DataOps date alone needs provider schedule proof.",
-  );
-  scheduled.dataset.fullyScheduled = String(Boolean(release.fullyScheduled));
-  section.append(scheduled);
-  if (release.warnings?.length) {
-    const list = element(documentRef, "ul", "podcast-release-warnings");
-    for (const warning of release.warnings) {
-      const item = element(documentRef, "li", "podcast-release-warning", warning.message);
-      item.dataset.code = warning.code;
-      list.append(item);
-    }
-    section.append(list);
-  }
-  if (state === "provisional" && episode.status !== "booked") {
-    const finalize = button(documentRef, "Finalize after recording", "secondary", "");
-    finalize.dataset.podcastAction = "finalize-release-assignment";
-    finalize.addEventListener("click", async () => {
-      finalize.setAttribute("aria-busy", "true");
-      finalize.setAttribute("aria-disabled", "true");
-      messages.clear();
-      try {
-        await actions.update(episode, { releaseAssignmentStatus: "final" });
-      } catch (error) {
-        finalize.removeAttribute("aria-busy");
-        finalize.removeAttribute("aria-disabled");
-        showFailure(documentRef, messages, error, "finalize the release assignment", actions, episode);
-      }
-    });
-    section.append(finalize);
-  }
-  return section;
+    "",
+    `“${title}” leaves the Pipeline and is marked Cancelled. You can give it another status later from the More menu.`,
+  ));
+  const foot = element(documentRef, "div", "dk-dialog__foot");
+  const keep = button(documentRef, "Keep episode", "secondary", "");
+  const confirm = button(documentRef, "Cancel episode", "danger", "");
+  confirm.dataset.podcastAction = "confirm-cancel";
+  keep.addEventListener("click", () => dialog.close());
+  confirm.addEventListener("click", () => {
+    dialog.close();
+    onConfirm();
+  });
+  foot.append(keep, confirm);
+  dialog.append(head, body, foot);
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+  });
+  documentRef.body.append(dialog);
+  dialog.showModal?.();
+  return dialog;
 }
 
-function notesSection(documentRef, episode) {
-  const section = element(documentRef, "section", "podcast-section");
-  section.append(element(documentRef, "h3", "podcast-section__title", "Notes"));
-  section.append(
-    episode.notes
-      ? element(documentRef, "p", "podcast-notes", episode.notes)
-      : element(documentRef, "p", "dk-hint", "No notes."),
-  );
-  return section;
+function episodeHead(documentRef, episode, { editing, actions, listHref, today, messages, step }) {
+  const context = { documentRef, messages, actions, episode };
+  const badges = [{ label: statusLabel(episode.status), tone: STATUS_TONES[episode.status], attrs: { "data-episode-status": episode.status } }];
+  const flag = episodeFlag(episode, today);
+  if (flag) {
+    badges.push({ label: flag.kind === "stale" ? "Stuck" : "Late", tone: "warning", attrs: { "data-episode-flag": flag.kind, title: flag.text } });
+  }
+  const code = episodeCode(episode);
+  const date = headDate(episode);
+  const facts = [];
+  if (code) facts.push({ text: code, data: true, attrs: { "data-episode-code": "" } });
+  if (date) facts.push({ text: date.text, title: date.title, attrs: { "data-episode-date": date.kind } });
+  // An untitled episode is already named after its guests.
+  if (String(episode.title || "").trim() && guestNames(episode)) facts.push(`with ${guestNames(episode)}`);
+  const options = {
+    document: documentRef,
+    back: { label: "Podcast", href: listHref },
+    context: contextLine(documentRef, episode, listHref),
+    title: episodeTitle(episode),
+    titleAttrs: { tabindex: "-1" },
+    status: badges,
+    facts,
+  };
+  if (editing) return recordLayout.head(options);
+  const mark = (status) => (event) => attempt(event?.currentTarget, "change the status", () => actions.update(episode, { status }), context);
+  options.secondary = step.action === "edit" ? [] : [{
+    label: "Edit",
+    attrs: { "data-podcast-action": "edit" },
+    onClick: () => actions.edit(episode),
+  }];
+  // Ticking a stage's Task on the Card moves the status; these correct it.
+  options.more = EPISODE_STATUSES.filter((status) => status !== episode.status && status !== "cancelled").map((status) => ({
+    label: `Mark ${statusLabel(status).toLowerCase()}`,
+    attrs: { "data-podcast-status": status },
+    onClick: mark(status),
+  }));
+  if (episode.status !== "cancelled") {
+    options.more.push({
+      label: "Cancel episode…",
+      danger: true,
+      attrs: { "data-podcast-status": "cancelled" },
+      onClick: (event) => openCancelDialog(documentRef, {
+        trigger: event?.currentTarget?.closest?.(".dk-record__more")?.querySelector?.("[data-dk-record-more]"),
+        title: episodeTitle(episode),
+        onConfirm: () => attempt(null, "cancel the episode", () => actions.update(episode, { status: "cancelled" }), context),
+      }),
+    });
+  }
+  return recordLayout.head(options);
+}
+
+function nextBand(documentRef, episode, step, flag, context) {
+  const { actions } = context;
+  const variant = step.idle ? "secondary" : "primary";
+  let action = null;
+  if (step.action === "open-card") {
+    // A link to the Card's own address: the app opens it over the episode.
+    action = {
+      label: "Open Card",
+      variant,
+      href: `/cards?cardId=${encodeURIComponent(episode.card.id)}`,
+      attrs: { "data-card-id": episode.card.id, "data-podcast-action": "open-card" },
+    };
+  } else if (step.action === "create-card") {
+    action = {
+      label: "Create Card",
+      variant,
+      attrs: { "data-podcast-action": "create-card" },
+      onClick: (event) => attempt(event?.currentTarget, "create the Card", () => actions.createCard(episode), context),
+    };
+  } else if (step.action === "edit") {
+    action = { label: "Edit episode", variant, attrs: { "data-podcast-action": "edit" }, onClick: () => actions.edit(episode) };
+  }
+  // A stuck or late episode says why here, where the step is read.
+  const reason = flag ? `${flag.text.replace(/^Stuck: /, "").replace(/^./, (letter) => letter.toUpperCase())}.` : "";
+  const meta = [reason, step.meta].filter(Boolean).join(" ");
+  return recordLayout.next({ document: documentRef, text: step.text, meta, idle: step.idle, action });
+}
+
+function detailsFacts(documentRef, episode, shownDate) {
+  const rows = [];
+  if (shownDate !== "recording") rows.push(["Recording", recordingText(episode)]);
+  if (episode.websiteSlug) rows.push(["Website slug", element(documentRef, "span", "dk-mono", episode.websiteSlug)]);
+  const docUrl = episode.card?.podcastDocUrl || episode.podcastDocUrl;
+  if (docUrl) {
+    const doc = canOfferPath(docUrl)
+      ? namedLink("Guest document", docUrl)
+      : element(documentRef, "span", "", "Guest document");
+    doc.dataset.podcastGuestDocLink = "";
+    rows.push(["Guest", doc]);
+  }
+  return rows.filter(([, value]) => value);
 }
 
 /**
@@ -411,40 +366,101 @@ function editForm(documentRef, episode, actions, messages) {
   return form;
 }
 
-/** Fill `pane` (a .dk-split__detail) with `episode`, or say why it can't. */
-export function renderEpisodeDetail(pane, { documentRef, episode, editing, notice, missingId, actions }) {
-  if (missingId) {
-    const head = element(documentRef, "header", "dk-split__head");
-    const back = element(documentRef, "button", "dk-split__back");
-    back.type = "button";
-    back.setAttribute("aria-label", "Back to Episodes");
-    back.innerHTML = `${SPLIT_BACK_ICON}Episodes`;
-    back.addEventListener("click", () => actions.back());
-    head.append(back, element(documentRef, "h2", "dk-split__title", "Episode not found"));
-    head.append(closeButton(documentRef, actions));
-    const retry = button(documentRef, "Retry", "secondary");
-    retry.addEventListener("click", () => actions.reload(missingId));
-    const holder = element(documentRef, "div", "dk-split__empty podcast-not-found");
-    holder.append(emptyState(documentRef, "Episode not found", `No episode has the id ${missingId}. It may have been deleted.`, [retry]));
-    pane.append(head, holder);
-    return;
-  }
-  pane.append(detailHead(documentRef, episode, actions, editing));
-  const scroll = element(documentRef, "div", "dk-split__scroll podcast-detail");
+/** The way back alone, for a page that has no episode to show. */
+function backOnlyHead(documentRef, listHref, title = "") {
+  return recordLayout.head({ document: documentRef, back: { label: "Podcast", href: listHref }, title });
+}
+
+/** The episode's page while it loads: the way back, then where the record will land. */
+export function renderEpisodeLoading(root, { documentRef, listHref }) {
+  const holder = element(documentRef, "div", "podcast-episode-loading");
+  const skeleton = element(documentRef, "div");
+  skeleton.innerHTML = recordSkeletonMarkup("Loading episode");
+  holder.append(backOnlyHead(documentRef, listHref), skeleton);
+  root.append(holder);
+}
+
+/** No episode at this address, or it could not be read: say which, offer Retry and the way back. */
+export function renderEpisodeUnavailable(root, { documentRef, listHref, error = "", onRetry }) {
+  const retry = button(documentRef, "Retry", "secondary", "");
+  retry.addEventListener("click", () => onRetry());
+  const text = error
+    ? `The episode could not be loaded: ${error}`
+    : "No episode lives at this address. It may have been deleted.";
+  const message = element(documentRef, "p", "podcast-episode-unavailable", text);
+  message.setAttribute("role", error ? "alert" : "status");
+  const controls = element(documentRef, "div", "dk-cluster");
+  controls.append(retry);
+  root.append(recordLayout.record({
+    document: documentRef,
+    className: "podcast-episode",
+    head: backOnlyHead(documentRef, listHref, error ? "Episode unavailable" : "Episode not found"),
+    main: [message, controls],
+  }));
+}
+
+/** Fill `root` with the episode's page: the record, or its edit form in place. */
+export function renderEpisodePage(root, { documentRef, episode, editing, notice, actions, listHref, today }) {
   const messages = messageArea(documentRef, "podcast-message");
   if (notice) messages.show("status", notice);
+  const step = episodeNextStep(episode);
+  const head = episodeHead(documentRef, episode, { editing, actions, listHref, today, messages, step });
   if (editing) {
-    scroll.append(messages.node, editForm(documentRef, episode, actions, messages));
-  } else {
-    scroll.append(
-      statusSection(documentRef, episode, actions, messages),
-      messages.node,
-      ...(episode.card || episode.cardId || isUpcoming(episode) ? [cardSection(documentRef, episode, actions, messages)] : []),
-      releaseAssignmentSection(documentRef, episode, actions, messages),
-      publicationSection(documentRef, episode),
-      factsSection(documentRef, episode),
-      notesSection(documentRef, episode),
-    );
+    root.append(recordLayout.record({
+      document: documentRef,
+      className: "podcast-episode podcast-episode--editing",
+      head,
+      main: [messages.node, editForm(documentRef, episode, actions, messages)],
+    }));
+    return;
   }
-  pane.append(scroll);
+  const context = { documentRef, messages, actions, episode };
+  const shownDate = headDate(episode)?.kind || "";
+  let finalize = null;
+  if (releaseAssignmentState(episode) === "provisional" && episode.status !== "booked" && episode.status !== "cancelled") {
+    finalize = button(documentRef, "Finalize release slot", "secondary");
+    finalize.dataset.podcastAction = "finalize-release-assignment";
+    finalize.addEventListener("click", () => attempt(
+      finalize,
+      "finalize the release slot",
+      () => actions.update(episode, { releaseAssignmentStatus: "final" }),
+      context,
+    ));
+  }
+  const main = [];
+  const publication = publicationBody(documentRef, episode, { shownDate, finalize });
+  if (publication.length) {
+    main.push(recordLayout.section({
+      document: documentRef,
+      title: "Publication",
+      className: "podcast-publication",
+      body: publication,
+    }));
+  }
+  const notes = String(episode.notes || "").trim();
+  if (notes) {
+    main.push(recordLayout.section({
+      document: documentRef,
+      title: "Notes",
+      body: element(documentRef, "p", "podcast-notes", notes),
+    }));
+  }
+  const facts = detailsFacts(documentRef, episode, shownDate);
+  const band = element(documentRef, "div", "podcast-episode__lead");
+  band.append(messages.node, nextBand(documentRef, episode, step, episodeFlag(episode, today), context));
+  root.append(recordLayout.record({
+    document: documentRef,
+    className: "podcast-episode",
+    attrs: { "data-episode-id": episode.id },
+    head,
+    next: band,
+    aside: facts.length
+      ? [recordLayout.section({
+        document: documentRef,
+        title: "Details",
+        body: recordLayout.facts(facts, { document: documentRef }),
+      })]
+      : [],
+    main,
+  }));
 }

@@ -113,7 +113,6 @@ function harness({ episodes = REGISTER, routeId = "", view = "", handlers = {}, 
   globalThis.document = document;
   let route = { params: new URLSearchParams({ ...(view ? { view } : {}), ...(routeId ? { episodeId: routeId } : {}) }) };
   const calls = [];
-  const shown = [];
   let records = episodes.map((item) => ({ ...item }));
   const surface = createPodcastSurface({
     apiUrl: (path) => new URL(path, "https://dataops.test"),
@@ -154,14 +153,21 @@ function harness({ episodes = REGISTER, routeId = "", view = "", handlers = {}, 
     },
     setRouteTitle: (title) => calls.push(["title", title]),
     getDialogs: () => undefined,
-    getSplit: () => ({ show: (split, pane) => shown.push(pane) }),
     today: () => today,
   });
   return {
-    surface, documentList, document, calls, shown,
+    surface, documentList, document, calls,
     setRecords: (next) => { records = next; },
     get records() { return records; },
   };
+}
+
+/** The text of every element that holds text of its own, to count what the page says. */
+function leaves(root) {
+  return [root, ...root.querySelectorAll("*")]
+    .filter((node) => node.children.every((child) => child.tagName === "#text"))
+    .map((node) => node.textContent.trim())
+    .filter(Boolean);
 }
 
 function rows(root) {
@@ -187,8 +193,7 @@ describe("Podcast surface", () => {
     assert.deepEqual(rows(documentList), ["booked-soon", "scheduled", "booked-late"]);
     assert.ok(findByText(documentList, "Upcoming", "h3"));
     assert.equal(documentList.querySelector(".dk-stat-strip"), null);
-    assert.equal(documentList.querySelector(".dk-split").dataset.pane, "closed");
-    assert.equal(documentList.querySelector(".dk-split__detail"), null, "no placeholder pane");
+    assert.equal(documentList.querySelector(".dk-split__detail"), null, "no detail pane: an episode is its own page");
 
     const tools = documentList.querySelector(".podcast-tools");
     const stage = tools.querySelector("select.podcast-status-filter");
@@ -227,8 +232,8 @@ describe("Podcast surface", () => {
     assert.equal(documentList.querySelector('[data-podcast-view="seasons"]').getAttribute("aria-current"), "page");
   });
 
-  test("rows read code, guest and title, status and date, and open in place", async () => {
-    const { surface, documentList, calls, shown } = harness();
+  test("rows read code, guest and title, status and date, and open the episode's page", async () => {
+    const { surface, documentList, calls } = harness();
     surface.renderPodcastSurface();
     await nextTicks(4);
     const row = documentList.querySelector('[data-episode-id="booked-soon"]');
@@ -239,83 +244,186 @@ describe("Podcast surface", () => {
     assert.equal(row.querySelector("[data-assignment]").textContent, "Unassigned");
     assert.ok(findByText(row, "2 Nov 2026"));
     await row.dispatch("click", { button: 0 });
-    assert.deepEqual(calls.find(([kind]) => kind === "navigate"), ["navigate", "/podcast/booked-soon", {}, { render: false }]);
-    assert.deepEqual(shown, ["detail"]);
-    assert.equal(documentList.querySelector(".dk-split").dataset.view, "detail");
-    assert.equal(documentList.querySelector('[data-episode-id="booked-soon"]').getAttribute("aria-current"), "true");
-    assert.ok(findByText(documentList, "Synthetic booked-soon", "h2"));
-
-    await documentList.querySelector(".dk-split__back").click();
-    assert.deepEqual(calls.filter(([kind]) => kind === "navigate").at(-1), [
-      "navigate", "/podcast", {}, { restoreFocus: { kind: "split-list" } },
-    ]);
+    assert.deepEqual(calls.find(([kind]) => kind === "navigate"), ["navigate", "/podcast/booked-soon", {}, {}]);
+    // The episode owns the canvas: no Podcast heading, tabs or list around it.
+    const record = documentList.querySelector(".podcast-episode");
+    assert.ok(findByText(record, "Synthetic booked-soon", "h1"));
+    assert.equal(documentList.querySelector(".podcast-header"), null);
+    assert.equal(documentList.querySelector(".podcast-views"), null);
+    assert.equal(documentList.querySelector(".podcast-list"), null);
+    const back = record.querySelector(".dk-record__back");
+    assert.equal(back.getAttribute("href"), "/podcast");
+    assert.ok(findByText(back, "Podcast"), "the way back names where it goes");
   });
 
-  test("detail shows the card chip and service links; status moves at the record's version", async () => {
+  test("an episode opened by its address reads that episode alone, on a record-shaped loading state", async () => {
+    const { surface, documentList, calls } = harness({ routeId: "scheduled" });
+    surface.renderPodcastSurface();
+    const loading = documentList.querySelector(".podcast-episode-loading");
+    assert.ok(loading, "the record's place is held while it loads");
+    assert.equal(loading.querySelector(".dk-record__back").getAttribute("href"), "/podcast");
+    assert.match(loading.children[1].innerHTML, /record-skeleton" role="status" aria-label="Loading episode"/);
+    await nextTicks(4);
+    assert.ok(findByText(documentList.querySelector(".podcast-episode"), "Synthetic scheduled", "h1"));
+    const reads = calls.filter(([method]) => method === "GET").map(([, path]) => path);
+    assert.deepEqual(reads, ["/api/podcast-episodes/scheduled"], "the register is not read for one episode");
+    // The route's own hydration reads nothing new and paints nothing again.
+    const painted = documentList.querySelector(".podcast-episode");
+    await surface.refreshPodcastEpisodes({ rerender: true });
+    assert.equal(documentList.querySelector(".podcast-episode"), painted);
+  });
+
+  test("the episode page says its state once, then the next step with the one filled button", async () => {
     const linked = episode("linked", {
       status: "recorded",
+      releaseDate: "2026-11-20",
       cardId: "card-1",
-      card: { id: "card-1", title: "Podcast with Guest linked", stage: "preparation", taskCount: 9, openTaskCount: 7 },
+      card: { id: "card-1", title: "Podcast with Guest linked", stage: "preparation", taskCount: 9, openTaskCount: 7, podcastDocUrl: "/podcast-docs/doc-1" },
       links: { youtube: "https://youtube.example/watch?v=1", website: "https://site.example/ep" },
       notes: "Bring the slides.",
+      websiteSlug: "synthetic-linked",
       version: 3,
     });
     const { surface, documentList, calls } = harness({ episodes: [linked], routeId: "linked" });
     surface.renderPodcastSurface();
     await nextTicks(4);
-    const chip = documentList.querySelector(".podcast-card-chip");
-    assert.equal(chip.href, "/cards?cardId=card-1");
-    assert.ok(findByText(chip, "Podcast with Guest linked"));
-    assert.ok(findByText(chip, "Preparation"));
-    assert.ok(findByText(chip, "7/9"));
-    assert.deepEqual(documentList.querySelectorAll(".podcast-link").map((link) => link.dataset.link), ["youtube", "website"]);
-    assert.ok(findByText(documentList, "Bring the slides."));
-    assert.equal(documentList.querySelector('[data-podcast-action="advance"]'), null, "no Mark button: the Card moves the status");
-    assert.ok(findByText(documentList, "Moves with the Card: recorded, edited, scheduled and published follow its ticked Tasks."));
-    const choose = documentList.querySelector(".podcast-status-select");
-    choose.value = "edited";
-    await choose.dispatch("change");
+    const record = documentList.querySelector(".podcast-episode");
+    const state = record.querySelector(".dk-record__state");
+    assert.deepEqual(state.querySelectorAll(".dk-badge").map((badge) => badge.textContent), ["Recorded"], "one state badge");
+    assert.deepEqual(
+      state.querySelectorAll(".dk-record__fact").map((fact) => fact.textContent),
+      ["S25E1", "Release 20 Nov 2026", "with Guest linked"],
+    );
+    assert.ok(state.querySelector(".dk-record__fact").classList.contains("dk-record__fact--data"), "the code reads as data");
+    assert.equal(record.querySelector(".dk-record__context").textContent, "Episode · Season 25");
+    // Each fact once: the code, the status word, the release date and the guest stay in the head.
+    for (const once of ["S25E1", "Recorded", "Release 20 Nov 2026", "20 Nov 2026", "Guest linked", "with Guest linked"]) {
+      assert.equal(leaves(record).filter((text) => text === once).length <= 1, true, `${once} is said once`);
+    }
+    assert.equal(leaves(record).filter((text) => text.includes("20 Nov 2026")).length, 1);
+    assert.equal(leaves(record).filter((text) => text.includes("S25E1")).length, 1);
+    assert.equal(findByText(record, "Intended release", "dt"), undefined, "the head already gives the release date");
+
+    const next = record.querySelector(".dk-next");
+    assert.ok(findByText(next, "Edit the recording", ".dk-next__text"));
+    assert.ok(findByText(next, "Card in Preparation, 7 of 9 Tasks open. The status follows its Tasks.", ".dk-next__meta"));
+    const open = next.querySelector('[data-podcast-action="open-card"]');
+    assert.equal(open.textContent, "Open Card");
+    // A link to the Card's own address: the app opens it over the episode.
+    assert.equal(open.getAttribute("href"), "/cards?cardId=card-1");
+    assert.deepEqual(record.querySelectorAll(".dk-button--primary"), [open], "one filled button, the next step's");
+
+    const actions = record.querySelector(".dk-record__actions");
+    assert.deepEqual(actions.children.map((child) => child.textContent), ["Edit", "Mark bookedMark editedMark scheduledMark publishedCancel episode…"]);
+    assert.equal(record.querySelector("select"), null, "the status is not also a select");
+    const menu = actions.querySelectorAll(".dk-menu__item");
+    assert.ok(menu.at(-1).classList.contains("dk-menu__item--danger"), "the destructive action is last, in danger text");
+    assert.equal(record.querySelector(".dk-button--danger"), null);
+
+    assert.deepEqual(record.querySelectorAll(".podcast-link").map((link) => link.dataset.link), ["youtube", "website"]);
+    assert.deepEqual(record.querySelectorAll(".dk-record__section-title").map((title) => title.textContent), ["Details", "Publication", "Notes"]);
+    assert.ok(findByText(record, "Bring the slides.", ".podcast-notes"));
+    const details = record.querySelector(".dk-record__aside");
+    assert.deepEqual(details.querySelectorAll("dt").map((term) => term.textContent), ["Recording", "Website slug", "Guest"]);
+    const guestDocument = details.querySelector("[data-podcast-guest-doc-link]");
+    assert.match(guestDocument.textContent, /^Guest document/, "a link by its name, never its route");
+    assert.equal(guestDocument.href, "/podcast-docs/doc-1");
+    assert.equal(leaves(record).some((text) => /podcast-docs|https?:\/\//.test(text)), false, "no raw address on the page");
+
+    await record.querySelector('[data-podcast-status="edited"]').click();
     await nextTicks(2);
     assert.deepEqual(calls.find(([method]) => method === "PUT"), ["PUT", "/api/podcast-episodes/linked", { status: "edited", version: 3 }]);
     assert.ok(findByText(documentList, "Marked edited."));
-    assert.ok(findByText(documentList, "Edited", ".podcast-status"));
-    assert.ok(documentList.querySelector(".podcast-card-chip"), "the card summary survives a save");
-    // A link to the Card's own page: the app opens it over the episode.
-    assert.equal(documentList.querySelector(".podcast-card-chip").href, "/cards?cardId=card-1");
+    assert.equal(documentList.querySelector("[data-episode-status]").textContent, "Edited");
+    assert.ok(documentList.querySelector('[data-podcast-action="open-card"]'), "the Card survives a save");
   });
 
-  test("the release assignment is explicit and can be finalized after recording", async () => {
+  test("Cancel episode asks first and confirms with the danger button", async () => {
+    const { surface, documentList, document, calls } = harness({ episodes: [episode("doomed", { version: 6 })], routeId: "doomed" });
+    surface.renderPodcastSurface();
+    await nextTicks(4);
+    await documentList.querySelector('[data-podcast-status="cancelled"]').click();
+    assert.equal(calls.some(([method]) => method === "PUT"), false, "nothing is written before the confirmation");
+    const dialog = document.body.querySelector(".podcast-cancel-dialog");
+    dialog.close = () => dialog.dispatch("close");
+    assert.ok(findByText(dialog, "Cancel this episode?", "h2"));
+    assert.match(dialog.textContent, /“Synthetic doomed” leaves the Pipeline/);
+    const confirm = dialog.querySelector('[data-podcast-action="confirm-cancel"]');
+    assert.ok(confirm.classList.contains("dk-button--danger"));
+    assert.equal(dialog.querySelector(".dk-button--primary"), null);
+    await confirm.click();
+    await nextTicks(2);
+    assert.deepEqual(calls.find(([method]) => method === "PUT"), ["PUT", "/api/podcast-episodes/doomed", { status: "cancelled", version: 6 }]);
+    const record = documentList.querySelector(".podcast-episode");
+    assert.equal(record.querySelector("[data-episode-status]").textContent, "Cancelled");
+    assert.ok(record.querySelector(".dk-next").classList.contains("dk-next--idle"));
+    assert.ok(findByText(record, "Cancelled. Nothing is due.", ".dk-next__text"));
+    assert.equal(record.querySelector('[data-podcast-status="cancelled"]'), null, "a cancelled episode is not cancelled again");
+    assert.ok(record.querySelector('[data-podcast-status="booked"]'), "another status brings it back");
+  });
+
+  test("the release slot is explicit and can be finalized after recording", async () => {
     const planned = episode("planned", {
       season: 26,
       episode: 1,
       releaseDate: "2026-11-20",
       releaseAssignmentStatus: "provisional",
       status: "recorded",
+      release: { fullyScheduled: false, warnings: [{ code: "slot-not-final", message: "Recorded, but the release slot is still provisional: confirm the final slot" }] },
       version: 4,
     });
-    const { surface, documentList, calls } = harness({ episodes: [planned], routeId: "planned" });
+    const { surface, documentList, calls } = harness({
+      episodes: [planned],
+      routeId: "planned",
+      handlers: {
+        "PUT /api/podcast-episodes/planned": (payload, records) => ({
+          ...records[0], releaseAssignmentStatus: "final", version: 5, release: { fullyScheduled: false, warnings: [] },
+        }),
+      },
+    });
     surface.renderPodcastSurface();
     await nextTicks(4);
-    assert.equal(documentList.querySelector(".podcast-release-assignment__summary").dataset.assignment, "provisional");
-    assert.ok(findByText(documentList, "Provisional", ".podcast-release-assignment"));
-    await documentList.querySelector('[data-podcast-action="finalize-release-assignment"]').click();
+    const slot = documentList.querySelector(".podcast-release-slot");
+    assert.equal(slot.dataset.assignment, "provisional");
+    assert.equal(slot.textContent, "Provisional");
+    const warning = documentList.querySelector(".podcast-release-warning");
+    assert.equal(warning.dataset.code, "slot-not-final");
+    assert.equal(documentList.querySelector(".podcast-release-scheduled"), null, "the warning already says what the release lacks");
+    const finalize = documentList.querySelector('[data-podcast-action="finalize-release-assignment"]');
+    assert.equal(finalize.textContent, "Finalize release slot");
+    assert.equal(finalize.classList.contains("dk-button--primary"), false);
+    await finalize.click();
+    await nextTicks(2);
     assert.deepEqual(calls.find(([method]) => method === "PUT"), [
       "PUT", "/api/podcast-episodes/planned", { releaseAssignmentStatus: "final", version: 4 },
     ]);
-    assert.ok(findByText(documentList, "Final", ".podcast-release-assignment"));
+    assert.equal(documentList.querySelector(".podcast-release-slot").textContent, "Final");
+    assert.equal(documentList.querySelector('[data-podcast-action="finalize-release-assignment"]'), null);
+    assert.equal(documentList.querySelector(".podcast-release-scheduled").dataset.fullyScheduled, "false");
   });
 
-  test("an episode without a Card is set by hand, with no evidence gate", async () => {
+  test("an episode without a Card offers to create it and is still set by hand, with no evidence gate", async () => {
     const bare = episode("bare", { status: "edited", version: 2, releaseDate: "2026-12-01" });
     const first = harness({ episodes: [bare], routeId: "bare" });
     first.surface.renderPodcastSurface();
     await nextTicks(4);
-    assert.equal(first.documentList.querySelector(".podcast-status-hint"), null, "no Card, nothing moves it");
-    const choose = first.documentList.querySelector(".podcast-status-select");
-    choose.value = "published";
-    await choose.dispatch("change");
+    const next = first.documentList.querySelector(".dk-next");
+    assert.ok(findByText(next, "Create the Card that runs this episode", ".dk-next__text"));
+    assert.equal(next.querySelector(".dk-next__meta").textContent, "From the podcast template, anchored on the recording date.");
+    await first.documentList.querySelector('[data-podcast-status="published"]').click();
     await nextTicks(2);
     assert.deepEqual(first.calls.find(([method]) => method === "PUT"), ["PUT", "/api/podcast-episodes/bare", { status: "published", version: 2 }]);
+  });
+
+  test("a stuck episode carries the exception as a second badge and says why beside the step", async () => {
+    const stuck = episode("stuck", { status: "recorded", recordingDate: "2026-06-01", season: null, episode: null });
+    const { surface, documentList } = harness({ episodes: [stuck], routeId: "stuck" });
+    surface.renderPodcastSurface();
+    await nextTicks(4);
+    const record = documentList.querySelector(".podcast-episode");
+    assert.deepEqual(record.querySelector(".dk-record__state").querySelectorAll(".dk-badge").map((badge) => badge.textContent), ["Recorded", "Stuck"]);
+    assert.equal(record.querySelector(".dk-record__context").textContent, "Episode");
+    assert.match(record.querySelector(".dk-next__meta").textContent, /^Recorded 4 months ago, still not edited\. /);
   });
 
   test("a version conflict keeps the form, names the conflict and reloads on request", async () => {
@@ -325,6 +433,11 @@ describe("Podcast surface", () => {
     await documentList.querySelector('[data-podcast-action="edit"]').click();
     const form = documentList.querySelector(".podcast-edit-form");
     assert.ok(form);
+    const editing = documentList.querySelector(".podcast-episode");
+    assert.ok(editing.querySelector(".dk-record__back"), "the way back stays while editing");
+    assert.equal(editing.querySelector(".dk-next"), null);
+    assert.equal(editing.querySelector(".dk-record__actions"), null);
+    assert.deepEqual(editing.querySelectorAll(".dk-button--primary").map((control) => control.textContent), ["Save episode"]);
     setRecords(records.map((item) => (item.id === "booked-soon" ? { ...item, title: "Changed elsewhere", version: 2 } : item)));
     form.querySelector('[name="notes"]').value = "My note";
     await form.dispatch("submit");
@@ -337,7 +450,7 @@ describe("Podcast surface", () => {
     await nextTicks(2);
     assert.ok(calls.some(([method, path]) => method === "GET" && path === "/api/podcast-episodes/booked-soon"));
     assert.equal(documentList.querySelector(".podcast-edit-form"), null);
-    assert.ok(findByText(documentList, "Changed elsewhere", "h2"));
+    assert.ok(findByText(documentList, "Changed elsewhere", "h1"));
 
     await documentList.querySelector('[data-podcast-action="edit"]').click();
     const again = documentList.querySelector(".podcast-edit-form");
@@ -348,47 +461,65 @@ describe("Podcast surface", () => {
     assert.ok(findByText(documentList, "Episode saved."));
   });
 
-  test("a published episode shows its links as chips, names only the missing ones, and asks for no Card", async () => {
+  test("a published episode shows its links by name, names only the missing ones, and has nothing due", async () => {
     const out = episode("out", {
       status: "published",
-      releaseDate: "2026-09-01",
-      websiteSlug: "synthetic-out",
+      releaseDate: "2026-10-02",
+      recordingDate: null,
       links: {
         youtube: "https://youtube.example/watch?v=out",
         spotify: "https://open.spotify.com/episode/out",
         apple: "https://podcasts.apple.example/out",
         website: "https://site.example/out",
       },
-      readiness: { spotify: "not-recorded", transcript: "not-recorded", website: "not-recorded", scheduledLocalDate: null },
+      publication: { transcript: { reviewedAt: "2026-08-30T10:00:00.000Z", proofUrl: "https://review.example/out" } },
+      readiness: { spotify: "not-recorded", transcript: "reviewed", website: "not-recorded", scheduledLocalDate: null },
     });
     const { surface, documentList } = harness({ episodes: [out], routeId: "out" });
     surface.renderPodcastSurface();
     await nextTicks(4);
-    const publication = documentList.querySelector(".podcast-publication");
+    const record = documentList.querySelector(".podcast-episode");
+    assert.equal(record.querySelector("[data-episode-date]").textContent, "Released 2 Oct 2026");
+    const publication = record.querySelector(".podcast-publication");
     assert.deepEqual(publication.querySelectorAll(".podcast-link").map((link) => link.dataset.link), ["youtube", "spotify", "apple", "website"]);
     assert.ok(findByText(publication, "Missing: Anchor"));
-    for (const gone of ["Intended release", "Spotify schedule", "Not recorded", "Website release needs evidence"]) {
+    assert.deepEqual(publication.querySelectorAll("dt").map((term) => term.textContent), ["Evidence"]);
+    assert.equal(publication.querySelector(".podcast-proof").textContent, "Transcript review");
+    for (const gone of ["Intended release", "Release slot", "Spotify schedule", "Not recorded", "Website release needs evidence"]) {
       assert.equal(findByText(publication, gone), undefined, `${gone} is not shown on a published episode`);
     }
-    assert.equal(documentList.querySelector('[data-podcast-action="create-card"]'), null);
-    assert.equal(documentList.querySelector(".podcast-card-section"), null);
+    const next = record.querySelector(".dk-next");
+    assert.ok(next.classList.contains("dk-next--idle"));
+    assert.ok(findByText(next, "Published. Nothing is due.", ".dk-next__text"));
+    assert.ok(!record.querySelector(".dk-button--primary"), "nothing due, nothing filled");
+    assert.equal(record.querySelector('[data-podcast-action="create-card"]'), null);
+    assert.ok(!record.querySelector(".dk-record__aside"), "no facts left over: no empty Details column");
   });
 
-  test("an episode on its way out keeps its plan and Spotify rows and says nothing is missing", async () => {
-    const { surface, documentList } = harness({ episodes: [episode("soon", { releaseDate: "2026-12-01" })], routeId: "soon" });
-    surface.renderPodcastSurface();
+  test("a booked episode shows its release plan; the evidence rows arrive with the recording", async () => {
+    const booked = harness({ episodes: [episode("soon", { releaseDate: "2026-12-01", releaseAssignmentStatus: "provisional" })], routeId: "soon" });
+    booked.surface.renderPodcastSurface();
     await nextTicks(4);
-    const publication = documentList.querySelector(".podcast-publication");
-    assert.ok(findByText(publication, "Intended release", "dt"));
-    assert.ok(findByText(publication, "Spotify schedule", "dt"));
-    assert.equal(publication.querySelector(".podcast-links-missing"), null);
-    assert.ok(findByText(publication, "No links yet. Add them with Edit once the episode is out."));
-    assert.ok(documentList.querySelector('[data-podcast-action="create-card"]'));
+    const plan = booked.documentList.querySelector(".podcast-publication");
+    assert.equal(booked.documentList.querySelector("[data-episode-date]").textContent, "Recording 4 Nov 2026");
+    assert.deepEqual(plan.querySelectorAll("dt").map((term) => term.textContent), ["Intended release", "Release slot"]);
+    assert.equal(plan.querySelector(".podcast-readiness"), null);
+    assert.equal(plan.querySelector(".podcast-links-missing"), null);
+    assert.ok(findByText(plan, "No links yet. Add them with Edit once the episode is out."));
+    assert.ok(booked.documentList.querySelector('[data-podcast-action="create-card"]'));
+
+    const recorded = harness({ episodes: [episode("taped", { status: "recorded", releaseDate: "2026-12-01", releaseAssignmentStatus: "final" })], routeId: "taped" });
+    recorded.surface.renderPodcastSurface();
+    await nextTicks(4);
+    const evidence = recorded.documentList.querySelector(".podcast-publication");
+    assert.deepEqual(evidence.querySelectorAll("dt").map((term) => term.textContent), ["Release slot", "Spotify schedule", "Spotify", "Transcript", "Website"]);
+    assert.deepEqual(evidence.querySelectorAll(".podcast-readiness").map((chip) => chip.dataset.track), ["spotify", "transcript", "website"]);
+    assert.equal(evidence.querySelector(".podcast-release-scheduled").dataset.fullyScheduled, "false");
   });
 
-  test("Create card posts the version and shows the linked card; undated episodes wait", async () => {
+  test("Create Card posts the version and shows the linked Card; an undated episode asks for its date first", async () => {
     const { surface, documentList, calls } = harness({
-      episodes: [episode("dated", { version: 5 }), episode("undated", { recordingDate: null })],
+      episodes: [episode("dated", { version: 5 })],
       routeId: "dated",
       handlers: {
         "POST /api/podcast-episodes/dated/card": (payload, records) => ({
@@ -399,16 +530,29 @@ describe("Podcast surface", () => {
     });
     surface.renderPodcastSurface();
     await nextTicks(4);
-    await documentList.querySelector('[data-podcast-action="create-card"]').click();
+    const create = documentList.querySelector('[data-podcast-action="create-card"]');
+    assert.ok(create.classList.contains("dk-button--primary"));
+    await create.click();
     await nextTicks(2);
     assert.deepEqual(calls.find(([method]) => method === "POST"), ["POST", "/api/podcast-episodes/dated/card", { version: 5 }]);
-    assert.ok(findByText(documentList.querySelector(".podcast-card-chip"), "Synthetic dated"));
     assert.ok(findByText(documentList, "Created Card “Synthetic dated”."));
+    assert.ok(findByText(documentList, "Record the episode", ".dk-next__text"));
+    assert.ok(findByText(documentList, "Card in Preparation, 4 of 4 Tasks open. The status follows its Tasks.", ".dk-next__meta"));
+    assert.equal(documentList.querySelector('[data-podcast-action="open-card"]').getAttribute("href"), "/cards?cardId=card-9");
+    assert.equal(documentList.querySelector('[data-podcast-action="create-card"]'), null);
 
-    await documentList.querySelector('[data-episode-id="undated"]').dispatch("click", { button: 0 });
-    const create = documentList.querySelector('[data-podcast-action="create-card"]');
-    assert.equal(create.disabled, true);
-    assert.ok(findByText(documentList, "Set a recording date first: the Card's tasks count from it."));
+    const undated = harness({ episodes: [episode("undated", { recordingDate: null })], routeId: "undated" });
+    undated.surface.renderPodcastSurface();
+    await nextTicks(4);
+    const record = undated.documentList.querySelector(".podcast-episode");
+    assert.ok(findByText(record, "Set the recording date", ".dk-next__text"));
+    assert.ok(findByText(record, "The Card's Tasks count from it.", ".dk-next__meta"));
+    assert.equal(record.querySelector('[data-podcast-action="create-card"]'), null);
+    const edits = record.querySelectorAll('[data-podcast-action="edit"]');
+    assert.deepEqual(edits.map((control) => control.textContent), ["Edit episode"], "one Edit control, the step's");
+    assert.ok(edits[0].classList.contains("dk-button--primary"));
+    await edits[0].click();
+    assert.ok(undated.documentList.querySelector(".podcast-edit-form"));
   });
 
   test("New episode loads the register before opening and suggests the next number", async () => {
@@ -441,7 +585,7 @@ describe("Podcast surface", () => {
     });
     assert.deepEqual(calls.filter(([kind]) => kind === "navigate").at(-1), ["navigate", "/podcast/new-1", {}, {}]);
     assert.ok(findByText(documentList, "Episode created."));
-    assert.equal(documentList.querySelector('[data-episode-id="new-1"]').getAttribute("aria-current"), "true");
+    assert.equal(documentList.querySelector(".podcast-episode").dataset.episodeId, "new-1", "the new episode's page opens");
   });
 
   test("an empty register offers the first episode; a stale link and an outage are recoverable", async () => {
@@ -456,10 +600,33 @@ describe("Podcast surface", () => {
     const stale = harness({ routeId: "gone" });
     stale.surface.renderPodcastSurface();
     await nextTicks(4);
-    assert.ok(findByText(stale.documentList, "Episode not found", "h2"));
-    await findByText(stale.documentList, "Retry", "button").click();
-    await nextTicks(2);
-    assert.ok(stale.calls.some(([method, path]) => method === "GET" && path === "/api/podcast-episodes/gone"));
+    const missing = stale.documentList.querySelector(".podcast-episode");
+    assert.ok(findByText(missing, "Episode not found", "h1"));
+    assert.ok(findByText(missing, "No episode lives at this address. It may have been deleted."));
+    assert.equal(missing.querySelector(".dk-record__back").getAttribute("href"), "/podcast");
+    assert.equal(missing.textContent.includes("gone"), false, "the id is not shown");
+    await findByText(missing, "Retry", "button").click();
+    await nextTicks(4);
+    assert.equal(stale.calls.filter(([method, path]) => method === "GET" && path === "/api/podcast-episodes/gone").length, 2);
+
+    let down = true;
+    const broken = harness({
+      routeId: "scheduled",
+      handlers: {
+        "GET /api/podcast-episodes/scheduled": (payload, records) => {
+          if (down) throw new Error("Synthetic outage");
+          return records.find((item) => item.id === "scheduled");
+        },
+      },
+    });
+    broken.surface.renderPodcastSurface();
+    await nextTicks(4);
+    assert.ok(findByText(broken.documentList, "Episode unavailable", "h1"));
+    assert.ok(findByText(broken.documentList, "The episode could not be loaded: Synthetic outage"));
+    down = false;
+    await findByText(broken.documentList, "Retry", "button").click();
+    await nextTicks(4);
+    assert.ok(findByText(broken.documentList, "Synthetic scheduled", "h1"));
 
     let fail = true;
     const outage = harness({
