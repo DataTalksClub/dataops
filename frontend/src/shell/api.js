@@ -1,3 +1,4 @@
+import { ADMIN_ONLY_ERROR_CODE, ADMIN_ONLY_MESSAGE } from "../core/access.js";
 import {
   failureMessage,
   reportClientFailure,
@@ -148,7 +149,10 @@ export function createApiClient({
       const fallback = `HTTP ${response.status}${
         response.statusText ? ` ${response.statusText}` : ""
       }`;
-      const error = new Error(payload?.error || fallback);
+      // A closed area answers every account the same calm sentence, whatever
+      // wording the route used.
+      const adminOnly = payload?.code === ADMIN_ONLY_ERROR_CODE;
+      const error = new Error(adminOnly ? `${ADMIN_ONLY_MESSAGE}.` : payload?.error || fallback);
       error.status = response.status;
       error.code = payload?.code;
       error.payload = payload;

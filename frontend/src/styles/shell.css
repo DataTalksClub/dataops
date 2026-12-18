@@ -4,6 +4,14 @@
 .dk-nav-item__icon svg { width: 20px; height: 20px; }
 .dk-sidebar svg, .dk-topbar svg, .dk-account-menu svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .dk-nav-group__label { font-weight: var(--dk-weight-bold); }
+/* Admin-only destinations stay out of the sidebar, rail and drawer unless the
+   access boot script (index.html) or shell/access.js marked this account as
+   an admin. A group whose every item is admin-only carries the mark itself. */
+:root:not([data-access="admin"]) [data-admin-only] { display: none; }
+/* The closed-area state: one centered message in the page canvas. */
+.ops-surface-access { display: grid; place-items: center; min-height: 60vh; }
+.ops-surface-access .dk-empty__title { margin: 0; font-size: var(--dk-text-lg); font-weight: var(--dk-weight-bold); }
+.ops-surface-access .dk-empty__desc { margin: 0; }
 .knowledge-tools { width: 100%; margin: 0; }
 .docs-create-slot { display: contents; }
 body:not([data-workspace-view="docs"]) .knowledge-tools { display: none; }

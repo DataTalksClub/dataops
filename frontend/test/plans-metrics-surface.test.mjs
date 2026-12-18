@@ -36,30 +36,31 @@ function surfaceHarness(request, route, today = "2026-11-25", create = createPla
 }
 
 describe("plans and metrics navigation and routes", () => {
-  test("index.html places Marketing nav group between Operations and Knowledge with Plans, Campaigns, Content queue, Email queue and Metrics", () => {
+  test("index.html places Marketing between Finance and Knowledge with Plans, Campaigns, Content queue and Metrics", () => {
     const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
-    const opsIdx = html.indexOf('<h2 class="dk-nav-group__label">Operations</h2>');
-    const mktIdx = html.indexOf('<h2 class="dk-nav-group__label">Marketing</h2>');
-    const knowIdx = html.indexOf('<h2 class="dk-nav-group__label">Knowledge</h2>');
-    assert.ok(opsIdx > 0 && mktIdx > opsIdx && knowIdx > mktIdx);
+    const label = (name) => html.indexOf(`<h2 class="dk-nav-group__label">${name}</h2>`);
+    const [opsIdx, salesIdx, financeIdx, mktIdx, knowIdx] = ["Operations", "Sales", "Finance", "Marketing", "Knowledge"].map(label);
+    assert.ok(opsIdx > 0 && salesIdx > opsIdx && financeIdx > salesIdx && mktIdx > financeIdx && knowIdx > mktIdx);
+    const navItems = (group) =>
+      [...group.matchAll(/href="([^"]+)" data-workspace-view="([^"]+)">[\s\S]*?<span class="dk-nav-item__label">([^<]+)<\/span>/g)]
+        .map(([, href, view, name]) => [href, view, name]);
     const mktGroup = html.slice(mktIdx, knowIdx);
-    const items = mktGroup.match(/class="dk-nav-item\b/g) || [];
-    assert.equal(items.length, 5);
-    const navItems = [...mktGroup.matchAll(/href="([^"]+)" data-workspace-view="([^"]+)">[\s\S]*?<span class="dk-nav-item__label">([^<]+)<\/span>/g)]
-      .map(([, href, view, label]) => [href, view, label]);
-    assert.deepEqual(navItems, [
+    assert.deepEqual(navItems(mktGroup), [
       ["/plans", "plans", "Plans"],
       ["/campaigns", "campaigns", "Campaigns"],
       ["/content", "promotion", "Content queue"],
-      ["/email-queue", "email-queue", "Email queue"],
       ["/metrics", "metrics", "Metrics"],
     ]);
     assert.match(mktGroup, /id="promotion-nav-count"/);
-    assert.match(mktGroup, /id="email-queue-nav-count"/);
-    // Sales outreach sits with the CRM it works from, not among the marketing campaigns.
-    const salesIdx = html.indexOf('data-workspace-view="sales-campaigns"');
-    assert.ok(opsIdx < salesIdx && salesIdx < mktIdx);
-    assert.match(html, /href="\/sales-campaigns" data-workspace-view="sales-campaigns"/);
+    // Sales outreach and its email queue sit with the CRM they work from, not
+    // among the marketing campaigns.
+    const salesGroup = html.slice(salesIdx, financeIdx);
+    assert.deepEqual(navItems(salesGroup), [
+      ["/sponsors", "sponsors", "CRM"],
+      ["/sales-campaigns", "sales-campaigns", "Sales campaigns"],
+      ["/email-queue", "email-queue", "Email queue"],
+    ]);
+    assert.match(salesGroup, /id="email-queue-nav-count"/);
     assert.doesNotMatch(html, /href="\/(marketing|promotion)"/);
   });
 

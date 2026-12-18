@@ -133,10 +133,24 @@ Device authorization uses a standalone page outside the workspace shell.
 - Use a persistent 240px sidebar, with a working 56px collapsed icon rail and one main page canvas.
 - The sidebar shows the product mark, workspace name, search, and a short
   primary navigation list.
-- Navigation has three visible named groups: Daily work (`Today`, `My Plan`,
-  `Inbox`, `Tasks`), Operations (`Newsletter`, `Calendar`, `Sponsors`,
-  `Bookkeeping`, `Review`), and Knowledge (`Operating Model`,
-  `Process Docs`). Keep every destination visible; do not add a More menu.
+- Navigation has seven named groups, in this order: Tasks (`Queue`, `Cards`,
+  `Templates`, `Recurring`, `Inbox`), Operations (`Newsletter`, `Calendar`,
+  `Podcast`), Sales (`CRM`, `Sales campaigns`, `Email queue`), Finance
+  (`Finance`, `Bookkeeping`, `Inventory`), Marketing (`Plans`, `Campaigns`,
+  `Content queue`, `Metrics`), Knowledge (`Operating Model`, `Process Docs`)
+  and Admin (`Documents`, `Admin`, `Users`). Keep every destination an
+  account can open visible; do not add a More menu. The list lives in
+  `frontend/src/core/access.js` and `frontend/index.html` mirrors it.
+- Accounts are admin or not. Finance, Bookkeeping, Inventory, CRM, Sales
+  campaigns, Documents, Admin and Users are admin-only: every other account
+  does not see them in the sidebar, the rail or the drawer, and a group left
+  with nothing to show (Finance, Admin) is not drawn at all. Mark such an item,
+  and a group made only of such items, with `data-admin-only`. Until the role
+  is known the admin-only destinations stay hidden; the last role the server
+  reported is remembered per browser so an admin's sidebar does not jump on
+  reload. Opening an admin-only address without the role shows the one
+  permission state (`shell/access.js`) and loads nothing; a link into such an
+  area from an open surface is plain text for that account (`canOfferPath`).
 - Global search precedes navigation in both DOM and visual order. Its persistent
   accessible name and scope hint explain that it searches work and process docs.
 - Tasks is an expandable sidebar group for `Queue`, `Cards`, `Templates`,

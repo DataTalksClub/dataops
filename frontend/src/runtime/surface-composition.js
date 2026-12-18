@@ -158,6 +158,9 @@ export function createSurfaceComposition(context) {
     context.settleBackgroundRender();
     syncWorkspaceNav();
     const view = workspaceState.activeWorkspaceView;
+    // An admin-only area the account cannot open paints its closed state and
+    // loads nothing.
+    if (context.renderClosedView?.(view)) return undefined;
     if (view === "operating-model") return getRenderOperatingModel()();
     if (view === "tasks") {
       return getRenderTasksSurface()(

@@ -43,6 +43,7 @@ import { createCampaignsSurface } from "../surfaces/campaigns.js";
 import { createInboxSurface } from "../surfaces/inbox.js";
 import { createDocumentsSurface } from "../surfaces/documents.js";
 import { createOperatingModelSurface } from "../surfaces/operating-model.js";
+import { createAccessShell } from "../shell/access.js";
 import { createApiClient, resolveApiBase } from "../shell/api.js";
 import { createFeedbackShell } from "../shell/feedback.js";
 import { createNavigationShell } from "../shell/navigation.js";
@@ -69,6 +70,7 @@ let inboxSurface;
 let documentsSurface;
 let operatingModelSurface;
 let navigationShell;
+let accessShell;
 
 const surfaceBridge = createSurfaceBridge();
 const {
@@ -198,6 +200,7 @@ const {
   navigateCanonicalWorkspace,
   recurringConfigsFromPayload,
   refreshDocuments,
+  renderClosedView: (view) => accessShell.renderClosedView(view),
   request,
   searchInput,
   setTimeoutImpl: setTimeout,
@@ -281,9 +284,17 @@ const {
   fetchImpl: (...args) => fetch(...args),
   HTMLElementClass: HTMLElement,
   isOperationsWorkspaceVisible,
+  onActorKnown: (actor) => accessShell.learn(actor.role),
+  onSignOut: () => accessShell.forget(),
   refreshDocuments,
   showWorkspaceSurface,
   windowRef: window,
+});
+// Admin-only areas: the state shown in place of a closed destination.
+accessShell = createAccessShell({
+  documentList, documentRef: document, getActiveWorkspaceRoute, isOperationsWorkspaceVisible,
+  navigateCanonicalWorkspace, readLocalPreviewContext, request, setRouteTitle, storage: localStorage,
+  usersFromWorkPayload, workApiUrl,
 });
 
 const {
@@ -852,7 +863,8 @@ navigationShell = createNavigationShell({
   prepareTaskPanel,
   refreshDocuments,
   refreshPodcastEpisodes: (...args) => podcastSurface.refreshPodcastEpisodes(...args),
-  refreshUsersSurface,
+  // A closed Users address loads nothing.
+  refreshUsersSurface: (...args) => (accessShell.isClosed("users") ? undefined : refreshUsersSurface(...args)),
   restoreDocumentFilters,
   renderWorkspaceNav: () => {
     syncWorkspaceNav();
@@ -925,7 +937,8 @@ bindApplicationEvents({
   workspaceState,
 });
 
-
+// Ask for the role before the first route renders its data.
+accessShell.refresh();
 initializeAppShell({
   initialRoute: parseWorkspaceLocation(),
   loadDocuments,

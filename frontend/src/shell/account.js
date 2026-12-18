@@ -27,6 +27,8 @@ export function createAccountShell({
   fetchImpl,
   isOperationsWorkspaceVisible,
   locationRef,
+  onActorKnown = () => {},
+  onSignOut = () => {},
   refreshDocuments,
   shell = globalThis.dakitShell,
 }) {
@@ -241,6 +243,8 @@ export function createAccountShell({
       error: actor ? "" : "Signed-in identity unavailable",
     };
     renderAccountIdentity();
+    // The actor record carries the role that decides the admin-only areas.
+    if (actor) onActorKnown(actor);
   }
 
   settingsSignOutButton.addEventListener("click", async () => {
@@ -248,6 +252,7 @@ export function createAccountShell({
     settingsSignOutButton.disabled = true;
     settingsSignOutButton.querySelector("span").textContent =
       "Ending this browser session…";
+    onSignOut();
     locationRef.assign("/logout");
   });
   settingsButton.addEventListener("click", () => {
