@@ -98,10 +98,11 @@ export async function attachSubjects<T extends Task>(client: DynamoDBDocumentCli
 
 /** Open Tasks (todo or waiting) about sponsor deals, grouped by deal id, earliest date first. */
 export async function listOpenDealTasks(client: DynamoDBDocumentClient): Promise<Map<string, Task[]>> {
-  const open = [
-    ...await listTasksByStatus(client, 'todo'),
-    ...await listTasksByStatus(client, 'waiting'),
-  ];
+  // Two independent status reads: issued together, not one after the other.
+  const open = (await Promise.all([
+    listTasksByStatus(client, 'todo'),
+    listTasksByStatus(client, 'waiting'),
+  ])).flat();
   const byDeal = new Map<string, Task[]>();
   for (const task of open) {
     const dealId = sponsorDealOf(task);

@@ -263,10 +263,11 @@ export async function readActivity(
     const todayParam = query.today === undefined ? berlinToday() : query.today;
     if (!realDate(todayParam)) return { status: 400, body: { error: 'Invalid today date' } };
     const now = Date.now();
-    const open: Task[] = [
-      ...await listTasksByStatus(client, 'todo'),
-      ...await listTasksByStatus(client, 'waiting'),
-    ];
+    // Two independent status reads: issued together, not one after the other.
+    const open: Task[] = (await Promise.all([
+      listTasksByStatus(client, 'todo'),
+      listTasksByStatus(client, 'waiting'),
+    ])).flat();
     const orgId = target === 'contact' ? String(record.organizationId || '') : target === 'organization' ? id : '';
     for (const task of open) {
       const subject = task.subject;
