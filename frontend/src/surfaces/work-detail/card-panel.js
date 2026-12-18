@@ -108,11 +108,14 @@ export function createCardPanel(context) {
 
   async function hydrateCardPanel(cardId, token) {
     try {
-      const [cardResult, tasksResult, artifactsResult] =
+      // Everything the Card dialog shows is keyed by the Card's id, so all of
+      // it is read at once: the dialog fills after one round trip.
+      const [cardResult, tasksResult, artifactsResult, templateUpdateResult] =
         await Promise.allSettled([
           request(workApiUrl(`/api/cards/${encodeURIComponent(cardId)}`)),
           request(workApiUrl(`/api/tasks`, { cardId })),
           loadArtifactsForCard(cardId),
+          request(workApiUrl(`/api/cards/${encodeURIComponent(cardId)}/template-update`)),
         ]);
       if (
         !isWorkspaceRouteFresh(token) ||
@@ -128,13 +131,10 @@ export function createCardPanel(context) {
         : [];
       let templateUpdate = null;
       let templateUpdateError = "";
-      try {
-        const updatePayload = await request(
-          workApiUrl(`/api/cards/${encodeURIComponent(cardId)}/template-update`),
-        );
-        templateUpdate = updatePayload?.preview || updatePayload;
-      } catch (error) {
-        templateUpdateError = error.message || "Template update status is unavailable.";
+      if (templateUpdateResult.status === "fulfilled") {
+        templateUpdate = templateUpdateResult.value?.preview || templateUpdateResult.value;
+      } else {
+        templateUpdateError = templateUpdateResult.reason?.message || "Template update status is unavailable.";
       }
       if (
         isWorkspaceRouteFresh(token) &&

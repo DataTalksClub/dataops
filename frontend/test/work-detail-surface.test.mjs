@@ -3779,6 +3779,37 @@ describe("Work Detail surface boundary", () => {
     });
   });
 
+  test("the Card dialog reads the Card, its Tasks, artifacts and template status in one round", async () => {
+    const card = { id: "card-one-round", version: 1, title: "Workshop", templateId: "tpl", templateVersion: 1, references: [] };
+    const started = [];
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const harness = createHarness({ cards: [card], request: async (url) => {
+      started.push(url);
+      await gate;
+      if (url === `/api/cards/${card.id}`) return { card };
+      if (url === `/api/tasks?cardId=${card.id}`) return { tasks: [] };
+      if (url === `/api/artifacts?cardId=${card.id}`) return { artifacts: [] };
+      if (url === `/api/cards/${card.id}/template-update`) return { preview: { state: "current", counts: {}, cardChanges: [], taskChanges: [] } };
+      throw new Error(`Unexpected request ${url}`);
+    } });
+    harness.api.prepareCardPanel(card.id);
+    const hydrating = harness.api.hydrateCardPanel(card.id, 1);
+    await nextTicks();
+    // Nothing waits for the Card before asking for the rest.
+    assert.deepEqual([...started].sort(), [
+      `/api/artifacts?cardId=${card.id}`,
+      `/api/cards/${card.id}`,
+      `/api/cards/${card.id}/template-update`,
+      `/api/tasks?cardId=${card.id}`,
+    ]);
+    release();
+    await hydrating;
+    for (const url of [`/api/cards/${card.id}`, `/api/cards/${card.id}/template-update`, `/api/tasks?cardId=${card.id}`]) {
+      assert.equal(started.filter((entry) => entry === url).length, 1, `${url} is read once`);
+    }
+  });
+
   test("Sponsored option previews task activation before applying", async () => {
     const card = { id: "card-options", version: 1, title: "Workshop", templateId: "tpl", templateVersion: 1, references: [] };
     const current = { state: "current", sourceTemplateVersion: 1, targetTemplateVersion: 1,
