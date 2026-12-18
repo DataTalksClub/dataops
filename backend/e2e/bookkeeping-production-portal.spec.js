@@ -123,7 +123,7 @@ test.describe("production portal bookkeeping", () => {
     await page.getByRole("menuitem", { name: /Files & statements/ }).click();
     await expect(page).toHaveURL(/view=files/);
     const documents = page.locator(".bookkeeping-documents");
-    await expect(documents).toContainText("Downloads are private and expire after five minutes.");
+    await expect(documents).not.toContainText("expire after five minutes");
     await expect(documents).toContainText("synthetic-upload.pdf");
     await expect(documents).toContainText("Receipt · matched to 1 entry");
     await page.getByRole("button", { name: "Set up business accounts" }).click();

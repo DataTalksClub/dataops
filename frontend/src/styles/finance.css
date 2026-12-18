@@ -253,11 +253,6 @@ body[data-workspace-view="sponsors"] .document-list {
   color: var(--dk-success-text);
 }.preflight-row.is-blocked {
   color: var(--dk-danger-text);
-}.preflight-note {
-  margin: var(--dk-space-2) 0 0;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  line-height: 1.45;
 }.bookkeeping-package-preview {
   margin: 0;
   color: var(--dk-text-muted);
@@ -283,9 +278,6 @@ body[data-workspace-view="sponsors"] .document-list {
   font-size: var(--dk-text-body);
   font-weight: 600;
   border-radius: var(--dk-radius-md);
-}.bookkeeping-package-ready small {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
 }/* hidden labels inside grids keep their grid display unless restated. */.bookkeeping-upload label[hidden],
 .dialog-fields label[hidden] {
   display: none;
@@ -416,12 +408,6 @@ body[data-workspace-view="sponsors"] .document-list {
   color: var(--dk-text-muted);
   font-size: var(--dk-text-sm);
   font-weight: 400;
-}.bookkeeping-download-hint {
-  /* Matches the document-row padding so the note aligns with the actions. */
-  margin: 0;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  padding: var(--dk-space-3) var(--dk-space-5) var(--dk-space-2);
 }.bookkeeping-upload {
   display: grid;
   grid-template-columns: minmax(220px, 1.4fr) repeat(3, minmax(140px, 0.8fr));

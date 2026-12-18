@@ -490,7 +490,6 @@ export function createBookkeepingSurface(context) {
         return;
       }
       documentsHost.innerHTML =
-        `<p class="bookkeeping-download-hint">Downloads are private and expire after five minutes.</p>` +
         documentGroupsMarkup({
           groups: ordered.map((month) => ({
             month: month ? monthLabel(month) : "",

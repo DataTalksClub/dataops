@@ -211,7 +211,6 @@ export function createBookkeepingInventory({
     const nextHtml = awaiting
       ? recordLayout.nextMarkup({
           text: "Mark it received when it arrives",
-          meta: "Paid for and not delivered yet.",
           actionHtml: html`<button type="button" class="dk-button dk-button--primary" data-inv-editor-action="receive"${
             busy ? ' aria-busy="true" aria-disabled="true"' : ""}>Mark received</button>`,
         })

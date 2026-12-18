@@ -60,7 +60,6 @@ export function bookkeepingSurfaceMarkup() {
       ${financeSectionHead({
         id: "bookkeeping-evidence-heading",
         title: "Files & statements",
-        hint: "Private PDFs, grouped by month. Open a transaction to attach a matching invoice or receipt.",
         actions: html`<button class="dk-button dk-button--secondary dk-button--sm" type="button" data-setup-accounts disabled>
           Set up business accounts
         </button>`,
@@ -99,7 +98,6 @@ export function bookkeepingSurfaceMarkup() {
       ${financeSectionHead({
         id: "bookkeeping-package-heading",
         title: "Accountant package",
-        hint: "Pick the month with the navigator above.",
       })}
       <div class="bookkeeping-package-review" data-package-review></div>
       <div class="bookkeeping-private-statements" role="group" aria-labelledby="bookkeeping-private-statements-heading">
@@ -117,7 +115,6 @@ export function bookkeepingSurfaceMarkup() {
       ${financeSectionHead({
         id: "bookkeeping-vat-heading",
         title: "VAT summary",
-        hint: "Tax and health-insurance payments are excluded from the package.",
         actions: html`<label class="finance-inline-field"
             >VAT year
             <select class="dk-select" data-vat-year><option value="">All years</option></select></label

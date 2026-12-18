@@ -155,11 +155,11 @@ test("the statement step has a loading, a failed and an unmatched reading", () =
   const failed = summary({ transaction, invoice, statementError: "gateway <down>" });
   assert.match(failed, /Could not check the bank statement<\/p><p class="dk-next__meta">gateway &lt;down&gt;<\/p>/);
   assert.equal(count(failed, /data-retry-statement-link/g), 1);
-  assert.match(summary({ transaction, invoice }), /Nothing to match yet<\/p><p class="dk-next__meta">No line in the uploaded statements fits this payment\.<\/p>/);
+  assert.match(summary({ transaction, invoice }), /Nothing to match yet<\/p>(?!<p class="dk-next__meta">)/);
   // Without an invoice the same three readings live in the Statement section.
   assert.match(summary({ transaction, statementPending: true }), /data-tx-statement>.*Checking the linked statement line…/s);
   assert.match(summary({ transaction, statementError: "boom" }), /data-tx-statement>.*Could not load statement details: boom.*data-retry-statement-link/s);
-  assert.match(summary({ transaction }), /data-tx-statement>.*Not matched to a statement\./s);
+  assert.match(summary({ transaction }), /data-tx-statement>.*Not matched to a statement<\/p>/s);
 });
 
 test("the matched statement line is a closed row that says which line, with each fact once", () => {

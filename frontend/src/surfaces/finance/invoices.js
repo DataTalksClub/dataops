@@ -16,7 +16,6 @@ export function invoiceReviewShellMarkup() {
   return `<header class="dk-page-header invoice-queue__header">
       <div class="dk-page-header__main">
         <h1 class="dk-page-header__title" id="invoice-review-heading">Forwarded invoices</h1>
-        <p class="dk-page-header__subtitle">Check each invoice against its PDF. Verified invoices publish automatically.</p>
       </div>
     </header>
     <p class="dk-callout invoice-queue__notice" aria-live="polite" data-invoice-status hidden></p>

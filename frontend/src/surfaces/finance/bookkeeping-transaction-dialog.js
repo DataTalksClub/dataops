@@ -142,7 +142,6 @@ function statementState({ statementLink, statementCandidates, statementPending, 
 
 const NOT_MATCHED = "Not matched to a statement";
 const NOTHING_TO_MATCH = "Nothing to match yet";
-const NO_LINE = "No line in the uploaded statements fits this payment.";
 
 // The next step, said once. The invoice comes first; with it attached the
 // step is the statement match, and its control lives in the band.
@@ -172,12 +171,8 @@ function nextMarkup(view, renderers) {
       idle: true, text: "Could not check the bank statement", meta: view.statementError, actionHtml: retryButton,
     });
   }
-  if (statement === "none") return recordLayout.nextMarkup({ idle: true, text: NOTHING_TO_MATCH, meta: NO_LINE });
-  return recordLayout.nextMarkup({
-    idle: true,
-    text: "Nothing left to do",
-    meta: "The invoice is attached and the payment is matched to the statement.",
-  });
+  if (statement === "none") return recordLayout.nextMarkup({ idle: true, text: NOTHING_TO_MATCH });
+  return recordLayout.nextMarkup({ idle: true, text: "Nothing left to do" });
 }
 
 function statementFacts(link, view, { signed }) {
@@ -224,7 +219,7 @@ function statementSectionMarkup(view, renderers) {
   const body = {
     pending: `<p class="bk-tx-note" role="status">Checking the linked statement line…</p>`,
     failed: `<p class="bk-tx-note" role="status">Could not load statement details: ${e(view.statementError)}</p><div>${retryButton}</div>`,
-    none: `<p class="bk-tx-note">${NOT_MATCHED}. ${NO_LINE}</p>`,
+    none: `<p class="bk-tx-note">${NOT_MATCHED}</p>`,
     candidates: `<div class="bk-tx-match">${candidateSelectMarkup(view.statementCandidates, renderers)}${linkLineButton("secondary")}</div>`,
   }[view.statement];
   return recordLayout.sectionMarkup({ title: "Statement", level: "h3", attributes: "data-tx-statement", bodyHtml: body });

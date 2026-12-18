@@ -65,7 +65,6 @@ export function packageReviewMarkup({
           <button class="dk-button dk-button--secondary dk-button--sm" type="button" data-download-archive="${e(ready.id)}">
             Download package
           </button>
-          <small>Link expires after five minutes.</small>
         </div>`
       : ""}`;
 }

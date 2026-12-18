@@ -68,7 +68,6 @@ export function tuitionNextStep(item) {
   if (item.status === "invoiced") {
     return {
       text: "Record the payment when it arrives",
-      meta: "The platform payout goes into the ledger separately, once.",
       label: "Mark settled",
       status: "settled",
     };

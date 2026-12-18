@@ -84,13 +84,6 @@ export function createBookkeepingReports({
           Convert ${unconverted.length === 1 ? "it" : "them"} before preparing the package.
         </p>`,
       );
-    const preflightNote = missingStatements.length
-      ? html`<p class="preflight-note">
-          The accountant package needs each business account's statement
-          for ${escapeHtml(monthLabel(lens))}. Upload them under Files &amp; statements
-          (document type “Bank statement”).
-        </p>`
-      : "";
     const report = getReports().find(
       (item) => item.month === lens && ["ready", "generated"].includes(String(item.status)),
     );
@@ -100,7 +93,6 @@ export function createBookkeepingReports({
     review.innerHTML = packageReviewMarkup({
       title: monthLabel(lens),
       preflightRows,
-      preflightNote,
       preview,
       ready: report
         ? {

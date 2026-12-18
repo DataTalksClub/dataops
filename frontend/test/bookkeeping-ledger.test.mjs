@@ -733,8 +733,9 @@ test("the Kind cell names the tax and its quarter, and shows the reference when 
     { label: "Trade tax / GewSt · Q4 2026", reference: "" });
   assert.deepEqual(mandatoryKind(entry({ taxType: "income-tax", description: "EINK.ST" })), { label: "Income tax / ESt", reference: "" });
   assert.deepEqual(mandatoryKind(entry({ line: "vat", taxType: "vat", taxPeriod: "Q3 2026" })), { label: "VAT / USt · Q3 2026", reference: "" });
-  assert.deepEqual(mandatoryKind(entry({ taxType: "other", taxPurpose: "Tax certificate fee", description: "Bescheinigung in Steuersachen" })),
-    { label: "Tax certificate fee", reference: "" });
+  // A charge on a tax names itself; a certificate fee never reaches this section (the backend books it as an expense).
+  assert.deepEqual(mandatoryKind(entry({ taxType: "other", taxPurpose: "Late-payment surcharge", description: "Synthetic Säumniszuschlag" })),
+    { label: "Late-payment surcharge", reference: "" });
   assert.deepEqual(mandatoryKind(entry({ taxType: "other", description: "Synthetic reference 123" })),
     { label: "Tax office payment", reference: "Synthetic reference 123" });
   assert.deepEqual(mandatoryKind(entry({ taxType: "trade-tax", direction: "in" })), { label: "Trade tax / GewSt refund", reference: "" });

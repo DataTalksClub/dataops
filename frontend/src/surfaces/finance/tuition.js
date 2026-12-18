@@ -32,7 +32,6 @@ export async function mountTuitionAgreements(root, context) {
   root.innerHTML = html`${financeSectionHead({
       id: "tuition-heading",
       title: "Tuition agreements",
-      hint: "Individual course billing. Keep the agreed payment trigger; record the platform payout separately, once.",
       create: globalThis.dakitCollection.createButtonMarkup({ label: "Add agreement", attributes: "data-tuition-add" }),
     })}
     <div class="tuition-list__tools">
