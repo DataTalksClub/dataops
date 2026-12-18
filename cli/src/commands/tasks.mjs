@@ -17,6 +17,7 @@ Usage
   dataops tasks updates --since ISO [filters]  Tasks changed after an instant: the hourly same-day pickup poll
   dataops tasks list [view] [filters] [--batches]
   dataops tasks batches [view] [filters]
+  dataops tasks search <query...> [--limit N]   Global search: id, description or status contains the text (newest due date first)
   dataops tasks show <task-id>               A unique 8+ character id prefix works
   dataops tasks create --description D [--date YYYY-MM-DD|none] [--card ID] [--assignee ID|me]
       [--subject-type sponsor-deal|sponsor-company|sponsor-person|tuition-agreement|plan --subject-id ID]
@@ -848,6 +849,36 @@ export async function updates(args, io) {
   return result;
 }
 
+/**
+ * The web global search over Tasks: GET /api/tasks/search matches the text
+ * against id, description and status, newest due date first. Read-only;
+ * `tasks show <id>` has the whole record.
+ */
+export async function search(args, io) {
+  const query = args._.join(" ").trim();
+  if (!query) throw new UsageError("Usage: dataops tasks search <query...> [--limit N] [--json]");
+  const limit = args.limit !== undefined ? integer(args.limit, "limit") : undefined;
+  if (limit !== undefined && limit > 200) throw new UsageError("--limit must be an integer from 1 to 200.");
+  const result = await apiFor(args).get("/api/tasks/search", {
+    query: { q: query, ...(limit !== undefined ? { limit } : {}) },
+  });
+  if (args.json) return result;
+  const tasks = tasksOf(result);
+  const total = result?.total ?? tasks.length;
+  if (!tasks.length) {
+    io.print(`No Tasks match "${query}".`);
+    return result;
+  }
+  table(io, tasks, [
+    ["ID", (task) => String(task.id).slice(0, 8)],
+    ["STATUS", (task) => task.status],
+    ["DUE", (task) => task.date],
+    ["DESCRIPTION", (task) => task.description],
+  ]);
+  io.print(`${total} ${total === 1 ? "match" : "matches"}${total > tasks.length ? `, first ${tasks.length} shown` : ""}.`);
+  return result;
+}
+
 /** One line per prerequisite: its name and current status. */
 function prerequisiteLines(task) {
   const prerequisites = task.prerequisites || [];
@@ -1428,6 +1459,7 @@ export const commands = {
   ready,
   updates,
   list,
+  search,
   batches,
   show,
   create,
