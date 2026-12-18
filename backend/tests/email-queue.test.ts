@@ -737,7 +737,8 @@ describe('email outbox', () => {
       ].join('\r\n');
       const response = await handler({
         httpMethod: 'POST', path: '/api/files', queryStringParameters: {},
-        headers: { 'x-user-id': ORIN, 'content-type': `multipart/form-data; boundary=${boundary}` }, body, isBase64Encoded: false,
+        // The library is an admin-only area: an admin files the library fixture.
+        headers: { 'x-user-id': area === 'library' ? ALEXEY : ORIN, 'content-type': `multipart/form-data; boundary=${boundary}` }, body, isBase64Encoded: false,
       } as unknown as Parameters<typeof handler>[0], {});
       assert.equal(response.statusCode, 201, response.body);
       const { file } = JSON.parse(response.body) as { file: { id: string } };
