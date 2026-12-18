@@ -187,8 +187,8 @@ export function createSponsorRecord(context) {
    * behind it, no header-then-body sequence, no request waiting on another
    * that it does not depend on. A deal opened by its ID alone (companyId
    * null: a link from Bookkeeping, a cold /sponsors/deals/:id) reads its
-   * company as soon as the deal names it, while the deal's Pipeline row and
-   * its activity are still in flight.
+   * company by the deal's ID, in the same wave as the deal, its Pipeline row
+   * and its activity.
    */
   async function openCompany(companyId, { dealId = null, returnLabel = "Back", isCurrent = null } = {}) {
     const mine = ++token;
@@ -223,11 +223,11 @@ export function createSponsorRecord(context) {
     // /directory/companies/:id): direct lookup + notes, no finance/mail/deal
     // bodies. No snapshot fallback and no legacy single-record enrichment —
     // a missing D route is an honest error, never a silent downgrade.
+    // A deal opened by its ID alone asks for its company by that ID too, so
+    // the company is read beside the deal, not after it.
     const companyRead = companyId
       ? readCompany(companyId)
-      : dealRead.then((result) => (result.value?.organizationId
-        ? readCompany(result.value.organizationId)
-        : { error: result.error || new Error("Deal could not be loaded.") }));
+      : settle(() => api(`/directory/deals/${encodeURIComponent(dealId)}/company`));
     const overview = createActivityLoader(record.dealMode
       ? { api, targetType: "deal", targetId: dealId, limit: 3 }
       // The company's own timeline needs its ID, which a company open has.

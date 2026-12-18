@@ -1211,6 +1211,7 @@ function dealHarness({ routes, context: extra = {} } = {}) {
   return recordHarness({
     routes: {
       "GET /directory/companies/c1": company,
+      "GET /directory/deals/d1/company": company,
       "GET /deals/d1": deal,
       "GET /activity/deal/d1?limit=3": dealActivity,
       "GET /pipeline?view=all&dealId=d1&limit=1": { items: [pipelineRow], nextCursor: null },
@@ -1466,10 +1467,11 @@ test("a deal opens by its ID alone: one wave of reads, one loading state, one pa
   const panels = seedPanels(host);
   const paints = paintLog(host);
   const pending = record.openCompany(null, { dealId: "d1", returnLabel: "Back to Pipeline" });
-  // Everything that only needs the deal's ID is already in flight, before
-  // any response: nothing waits on a read it does not depend on.
+  // Everything the page shows is asked for by the deal's ID and is already in
+  // flight before any response: the company too, so no read waits on another.
   assert.deepEqual(calls.map(({ path }) => path), [
     "/deals/d1",
+    "/directory/deals/d1/company",
     "/activity/deal/d1?limit=3",
     "/pipeline?view=all&dealId=d1&limit=1",
     "owners",
@@ -1481,7 +1483,7 @@ test("a deal opens by its ID alone: one wave of reads, one loading state, one pa
   releaseDeal();
   const opened = await pending;
   const paths = calls.map(({ path }) => path);
-  assert.deepEqual(paths.slice(4), ["/directory/companies/c1"], "the company is read once the deal names it");
+  assert.equal(paths.length, 5, "the deal's answer starts no second wave of reads");
   assert.equal(new Set(paths).size, paths.length, "no record is fetched twice");
   assert.equal(paints.length, 2, "the finished record is the only paint after the loading state");
   assert.match(host.innerHTML, /data-record-title[^>]*>Autumn newsletters, invoice DEMO-48</);
@@ -1493,12 +1495,15 @@ test("a deal opens by its ID alone: one wave of reads, one loading state, one pa
 });
 
 test("a deal that does not exist reports the failure to its opener", async () => {
-  const { host, calls, record } = dealHarness({ routes: { "GET /deals/d1": httpError(404, "Not found") } });
+  const { host, calls, record } = dealHarness({ routes: {
+    "GET /deals/d1": httpError(404, "Not found"),
+    "GET /directory/deals/d1/company": httpError(404, "Not found"),
+  } });
   seedPanels(host);
   const opened = await record.openCompany(null, { dealId: "d1" });
   assert.equal(opened.loadError.status, 404);
   assert.match(host.innerHTML, /Deal not found/);
-  assert.ok(!calls.some(({ path }) => path.startsWith("/directory/companies")), "no company read without a deal to name it");
+  assert.ok(!calls.some(({ path }) => path.startsWith("/directory/companies")), "no company is read by an id nothing named");
 });
 
 test("a company opens with its summary and preview together and paints once", async () => {

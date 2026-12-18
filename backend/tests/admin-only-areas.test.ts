@@ -62,6 +62,7 @@ const ADMIN_ONLY_ROUTES: AreaCase[] = [
   { area: 'crm', method: 'GET', path: '/api/sponsor-crm/deals/some-deal/attachments/some-file/content' },
   // The quick-card saved-guest lookup is CRM data too; it is not exempted.
   { area: 'crm', method: 'GET', path: '/api/sponsor-crm/directory/people?q=x' },
+  { area: 'crm', method: 'GET', path: '/api/sponsor-crm/directory/deals/some-deal/company' },
   { area: 'sales-campaigns', method: 'GET', path: '/api/sales-campaigns' },
   { area: 'sales-campaigns', method: 'POST', path: '/api/sales-campaigns', body: { name: 'x' } },
   { area: 'sales-campaigns', method: 'GET', path: '/api/sales-campaigns/some-campaign' },

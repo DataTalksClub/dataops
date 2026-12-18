@@ -157,6 +157,17 @@ describe('one deal is read by reads scoped to that deal', () => {
     assert.ok(activity.body.items.length > 0);
   });
 
+  it('the deal\'s company is asked for by the deal, so it is read beside the deal', async () => {
+    const { via, whole } = observed();
+    const company = await call(via, 'GET', `/api/sponsor-crm/directory/deals/${dealId}/company`);
+    assert.equal(company.status, 200);
+    assert.deepEqual(whole, []);
+    assert.deepEqual(company.body, (await call(client, 'GET', `/api/sponsor-crm/directory/companies/${orgId}`)).body);
+    assert.equal(company.body.displayName, 'Synthetic Scoped Sponsor');
+    assert.equal((await call(client, 'GET', '/api/sponsor-crm/directory/deals/no-such-deal/company')).status, 404);
+    assert.equal((await call(client, 'POST', `/api/sponsor-crm/directory/deals/${dealId}/company`, {})).status, 405);
+  });
+
   it('a company\'s and a person\'s activity read the Tasks about that company only', async () => {
     const companyTask = (await call(client, 'POST', '/api/tasks', {
       description: 'Call the scoped sponsor', date: '2026-11-19', subject: { type: 'sponsor-company', id: orgId },

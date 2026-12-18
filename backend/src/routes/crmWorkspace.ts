@@ -1,5 +1,6 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { LambdaEvent, LambdaResponse } from '../types';
+import { getCrmRecord } from '../db/sponsorCrm';
 import { resolveDefaultAssigneeId } from '../db/workspaceSettings';
 import { getCompanySummary, getDomainClaim, listCompanies, listPeople, resolveToday } from '../crmWorkspace/directory';
 import { registrableDomain } from '../sponsorCrm/model';
@@ -95,6 +96,20 @@ export async function handleCrmWorkspaceRoutes(
     const domain = registrableDomain(raw);
     if (!domain) return json(400, { error: 'Invalid domain' });
     return json(200, await getDomainClaim(client, domain));
+  }
+
+  // The company a deal belongs to, asked for by the deal. A deal opened by its
+  // id alone reads its company in the same wave as the deal, not after it.
+  const dealCompany = path.match(/^\/api\/sponsor-crm\/directory\/deals\/([^/]+)\/company$/);
+  if (dealCompany) {
+    if (method !== 'GET') return json(405, { error: 'Method not allowed' });
+    const decoded = pathId(dealCompany[1]);
+    if ('error' in decoded) return json(400, { error: decoded.error });
+    const deal = await getCrmRecord(client, 'deal', decoded.id);
+    const organizationId = typeof deal?.organizationId === 'string' ? deal.organizationId : '';
+    if (!organizationId) return json(404, { error: 'Not found' });
+    const result = await getCompanySummary(client, organizationId);
+    return json(result.status, result.body);
   }
 
   const companyDir = path.match(/^\/api\/sponsor-crm\/directory\/companies(?:\/([^/]+))?$/);

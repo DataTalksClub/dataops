@@ -887,7 +887,7 @@ describe("Finance surface boundary", () => {
         if (path.endsWith("/deals")) return { items: [booking] };
         if (path.endsWith("/leads")) return { items: [] };
         if (path.endsWith("/history")) return { items: [] };
-        if (path.endsWith("/directory/companies/org-1"))
+        if (path.endsWith("/directory/companies/org-1") || path.endsWith("/directory/deals/booking-1/company"))
           return { id: "org-1", displayName: "Safe Sponsor", relationship: "talking", notes: "", version: 3 };
         if (path.includes("/activity/deal/booking-1")) return syntheticActivity("deal");
         if (path.includes("/deals/booking-1/communications"))

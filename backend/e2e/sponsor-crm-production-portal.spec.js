@@ -389,7 +389,8 @@ test.describe("production sponsor CRM portal", () => {
         total: 1,
         nextCursor: null,
       } });
-    if (pathname === `/api/sponsor-crm/directory/companies/${organization.id}`)
+    if (pathname === `/api/sponsor-crm/directory/companies/${organization.id}`
+      || pathname === `/api/sponsor-crm/directory/deals/${booking.id}/company`)
       return route.fulfill({ json: {
         id: organization.id,
         displayName: organization.displayName,

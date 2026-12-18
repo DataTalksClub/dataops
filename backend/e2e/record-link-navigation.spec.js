@@ -89,7 +89,7 @@ test('the Bookkeeping "Deal" chip opens the deal in one transition', async ({ pa
 
   await slow([
     `/api/sponsor-crm/deals/${dealId}`,
-    `/api/sponsor-crm/directory/companies/${organizationId}`,
+    `/api/sponsor-crm/directory/deals/${dealId}/company`,
     `/api/sponsor-crm/activity/deal/${dealId}`,
     '/api/sponsor-crm/pipeline',
   ]);
@@ -114,12 +114,13 @@ test('the Bookkeeping "Deal" chip opens the deal in one transition', async ({ pa
   // The record owns the canvas: the CRM heading steps aside for the deal's own.
   expect([...new Set(afterClick)]).toEqual(['Loading deal…', 'One-off / Deal details / Recent activity']);
 
-  // Only what the deal page shows, each read once, none of them a list.
+  // Only what the deal page shows, each read once, none of them a list, and
+  // every one asked for by the deal's id: no read waits for another's answer.
   const crm = requests.filter((request) => request.includes('/api/sponsor-crm/'));
   expect([...crm].sort()).toEqual([
     `GET /api/sponsor-crm/activity/deal/${dealId}?limit=3`,
     `GET /api/sponsor-crm/deals/${dealId}`,
-    `GET /api/sponsor-crm/directory/companies/${organizationId}`,
+    `GET /api/sponsor-crm/directory/deals/${dealId}/company`,
     `GET /api/sponsor-crm/pipeline?view=all&dealId=${dealId}&limit=1`,
   ]);
   expect(new Set(requests).size).toBe(requests.length);
