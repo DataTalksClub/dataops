@@ -1543,15 +1543,9 @@ The summary is a tab and carries the active page's name. */
 .fin-skeleton .dk-skeleton:nth-child(1) { width: 40%; }
 .fin-skeleton .dk-skeleton:nth-child(2) { width: 60%; height: var(--dk-text-xl); }
 .fin-skeleton .dk-skeleton:nth-child(3) { width: 80%; }
-.fin-details > summary {
-  width: fit-content;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  cursor: pointer;
-}
-.fin-details > summary:hover { color: var(--dk-text-primary); }
-.fin-details[open] > summary { margin-bottom: var(--dk-space-2); }
-.fin-details > * + * { margin-top: var(--dk-space-2); }
+/* A disclosure under a block reads as one more of its rows. */
+.fin-disclosures { border-bottom: 0; }
+.fin-disclosures .dk-disclosure__body { padding-left: 0; }
 .fin-list {
   margin: 0;
   padding-left: var(--dk-space-5);
@@ -1577,21 +1571,21 @@ The summary is a tab and carries the active page's name. */
   font-size: var(--dk-text-lg);
   font-weight: var(--dk-weight-regular);
 }
+/* One chart, centred in the page and no wider than the reading measure. */
 .fin-charts {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: auto;
-  gap: var(--dk-space-2) var(--dk-space-6);
+  gap: var(--dk-space-2);
+  width: 100%;
+  max-width: var(--dk-size-measure);
   min-width: 0;
+  margin-inline: auto;
 }
 .fin-chart {
   display: grid;
-  grid-template-rows: subgrid;
-  grid-row: span 2;
+  gap: var(--dk-space-2);
   margin: 0;
   min-width: 0;
 }
-.fin-chart + .fin-chart { margin-top: var(--dk-space-4); }
 .fin-chart [data-fin-chart-plot] {
   min-width: 0;
   overflow: hidden;
@@ -1651,9 +1645,7 @@ The summary is a tab and carries the active page's name. */
 }
 .fin-chart__tick.is-future { fill: var(--dk-text-faint); }
 .fin-chart__in,
-.fin-chart__profit { fill: var(--dk-accent-default); }
 .fin-chart__out,
-.fin-chart__loss { fill: var(--dk-text-faint); }
 .fin-chart__net {
   fill: var(--dk-text-heading);
   stroke: var(--dk-bg-page);
@@ -1661,7 +1653,7 @@ The summary is a tab and carries the active page's name. */
 }
 .fin-chart__hit { fill: transparent; }
 .fin-chart__month:hover .fin-chart__hit { fill: var(--dk-bg-hover); }
-.fin-chart__month.is-in-progress :is(.fin-chart__in, .fin-chart__out, .fin-chart__profit, .fin-chart__loss, .fin-chart__net) { opacity: 0.55; }
+.fin-chart__month.is-in-progress :is(.fin-chart__in, .fin-chart__out, .fin-chart__net) { opacity: 0.55; }
 .fin-tooltip {
   position: absolute;
   z-index: 5;
@@ -1789,8 +1781,6 @@ The summary is a tab and carries the active page's name. */
 @container fin (min-width: 880px) {
   .fin-row--year.is-assessed > :is(.fin-col--profit, .fin-col--vat) { grid-area: auto / span 3; }
   .fin-row--year.is-assessed > .fin-col--taxes { grid-area: auto / span 6; }
-  .fin-charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .fin-chart + .fin-chart { margin-top: 0; }
 }
 @container fin (min-width: 1080px) {
   .fin-table--months { font-size: var(--dk-text-body); }

@@ -7,9 +7,10 @@
 // and comes from GET /api/finance/summary, which also powers
 // `dataops finance summary`. Pure markup helpers are exported for tests.
 import { html } from "./shared.js";
-import { cashChartMarkup, chartSlots, profitChartMarkup } from "./overview-charts.js";
+import { cashChartMarkup, chartSlots } from "./overview-charts.js";
+import { recordLayout } from "../../core/record.js";
 
-export { profitChartMarkup, cashChartMarkup, chartSlots };
+export { cashChartMarkup, chartSlots };
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const YEAR = /^\d{4}$/;
@@ -76,6 +77,13 @@ export function statusLine(summary, today) {
 }
 
 const row = (label, value, attr = "") => html`<div class="fin-reg__row"><dt>${label}</dt><dd${attr ? ` ${attr}` : ""}>${value}</dd></div>`;
+
+const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+/** Secondary material under a block: one closed row that names what is inside and how much. */
+function disclosure(title, meta, attributes, bodyHtml) {
+  return html`<div class="dk-disclosures fin-disclosures">${recordLayout.disclosureMarkup({ title, meta, attributes, bodyHtml })}</div>`;
+}
 
 /**
  * One figure block: a label, the lead figure, and the few rows the figure is
@@ -153,11 +161,9 @@ export function taxesMarkup(summary, e) {
         </tfoot>
       </table></div>
       ${refundsMarkup(summary, e)}
-      <details class="fin-details" data-fin-official-sources>
-        <summary>Documents these figures come from</summary>
-        ${official.notes?.length ? html`<ul class="fin-list">${official.notes.map((note) => html`<li>${e(note)}</li>`).join("")}</ul>` : ""}
-        <ul class="fin-list">${official.sources.map((source) => html`<li>${e(source)}</li>`).join("")}</ul>
-      </details>
+      ${disclosure("Documents these figures come from", plural(official.sources.length, "document"), "data-fin-official-sources",
+        html`${official.notes?.length ? html`<ul class="fin-list">${official.notes.map((note) => html`<li>${e(note)}</li>`).join("")}</ul>` : ""}
+        <ul class="fin-list">${official.sources.map((source) => html`<li>${e(source)}</li>`).join("")}</ul>`)}
     </section>`;
   }
   const lines = [
@@ -203,16 +209,14 @@ export function refundsMarkup(summary, e) {
   const refunds = summary.taxRefunds || [];
   if (!refunds.length) return "";
   const sum = refunds.reduce((total, r) => total + (r.eur || 0), 0);
-  return html`<details class="fin-details" data-fin-refunds>
-      <summary>Refunds for ${e(summary.period.label)}: ${formatEur(sum)} in ${refunds.length} payment${refunds.length === 1 ? "" : "s"}</summary>
+  return disclosure(`Refunds for ${summary.period.label}`, `${formatEur(sum)} · ${plural(refunds.length, "payment")}`, "data-fin-refunds", html`
       <div class="fin-table-wrap"><table class="fin-table">
         ${headRow(["Received", "Amount"])}
         <tbody>${refunds.map((r) => html`<tr>
           <th scope="row">${MONTH.test(r.month) ? html`<a href="${e(bookkeepingMonthUrl(r.month))}">${e(r.date)}</a>` : e(r.date)}
             <span class="fin-muted">${e(r.counterparty)}</span></th>
           <td class="fin-num">${formatEur(r.eur)}</td></tr>`).join("")}</tbody>
-      </table></div>
-    </details>`;
+      </table></div>`);
 }
 
 const skeleton = () => html`<div class="fin-skeleton" aria-hidden="true"><span class="dk-skeleton"></span><span class="dk-skeleton"></span><span class="dk-skeleton"></span></div>`;
@@ -241,13 +245,13 @@ export function taxEstimateMarkup(est, e) {
     : row(html`Account balance${asOf ? html` <span class="fin-reg__state" data-fin-balance-as-of>as of ${e(asOf)}</span>` : ""}`,
       formatEur(balance.totalEur), "data-fin-planning-balance");
   return html`${figure({
-      id: "fin-estimate-heading", size: "sm", label: ahead ? "Tax paid ahead" : "Tax still to pay", basis: "rough estimate",
+      id: "fin-estimate-heading", size: "sm", label: ahead ? "Tax paid ahead" : "Tax still to pay",
       value: formatEur(Math.abs(est.remaining)), attr: "data-fin-est-remaining",
       rows: row(`Expected tax for ${year}`, formatEur(est.totalEstimate), "data-fin-est-total")
         + row("Paid toward it", minus(est.paidTotal), "data-fin-est-paid"),
     })}
     ${figure({
-      id: "fin-safe-heading", size: "sm", label: "Safe to withdraw now", basis: "rough estimate",
+      id: "fin-safe-heading", size: "sm", label: "Safe to withdraw now",
       value: known ? formatEur(est.planning.safeToWithdrawEur) : html`<span class="fin-muted">needs a bank statement</span>`, attr: "data-fin-planning-safe",
       rows: balanceRow + row("Year-end after tax", formatEur(est.planning.projectedAfterTaxEur), "data-fin-planning-after-tax"),
     })}`;
@@ -294,7 +298,7 @@ const swatch = (kind, label, value, attr) =>
   html`<span class="fin-legend"><span class="fin-legend__${kind}"></span>${label} <span class="fin-legend__value" ${attr}>${value}</span></span>`;
 
 /**
- * The two month charts side by side. The cash legend carries the year's cash
+ * The month chart: cash per month. Its legend carries the year's cash
  * figures, so money in, money out and net cash are labelled where they are
  * drawn and said once above the table.
  */
@@ -308,10 +312,6 @@ export function chartsMarkup(summary, e, today, { width } = {}) {
           ${swatch("swatch fin-legend__swatch--out", "Money out", formatEur(t.moneyOut), "data-fin-money-out")}
           ${swatch("dot", "Net cash", formatEur(t.net, { sign: true }), "data-fin-net-cash")}</span></figcaption>
         <div data-fin-chart-plot>${cashChartMarkup(slots, e, { width })}</div>
-      </figure>
-      <figure class="fin-chart" data-fin-chart="profit">
-        <figcaption class="fin-chart__caption"><span class="fin-chart__title">Profit <span class="fin-fig__basis">excl. VAT</span></span></figcaption>
-        <div data-fin-chart-plot>${profitChartMarkup(slots, e, { width })}</div>
       </figure>
     </div>`;
 }
@@ -353,15 +353,13 @@ const TAX_TYPE = { "income-tax": "Income tax + Soli", "trade-tax": "Trade tax", 
  */
 export function upcomingMarkup(u, e) {
   const status = (d) => (d.status === "paid" ? `Paid ${d.matched.date}` : d.status === "not-seen" ? "Not seen yet" : "Scheduled");
-  const schedule = u.debits.length ? html`<details class="fin-details" data-fin-upcoming-schedule>
-        <summary>Schedule: ${u.debits.length} debit${u.debits.length === 1 ? "" : "s"}</summary>
-        <div class="fin-table-wrap"><table class="fin-table fin-table--schedule">
+  const schedule = u.debits.length ? disclosure("Schedule", plural(u.debits.length, "debit"), "data-fin-upcoming-schedule", html`<div class="fin-table-wrap"><table class="fin-table fin-table--schedule">
         <thead><tr><th scope="col">Date</th><th scope="col">Tax</th><th scope="col" class="fin-num">Amount</th></tr></thead>
         <tbody>${u.debits.map((d) => html`<tr class="${d.status === "paid" ? "is-done" : ""}">
           <th scope="row">${e(d.date)}${d.approximate ? " ~" : ""}</th>
           <td>${e(TAX_TYPE[d.taxType] || d.taxType)} <span class="fin-muted">${e(status(d))}</span></td>
           <td class="fin-num">${formatEur(d.amount)}</td></tr>`).join("")}</tbody>
-      </table></div></details>` : html`<p class="fin-muted" data-fin-upcoming-none>No scheduled debits in this window.</p>`;
+      </table></div>`) : html`<p class="fin-muted" data-fin-upcoming-none>No scheduled debits in this window.</p>`;
   return figure({
     id: "fin-upcoming-heading", size: "sm", label: "Tax debits, next 30 days", value: formatEur(u.dueNext30), attr: "data-fin-due30",
     state: u.shortfall ? html`<span class="dk-badge dk-badge--danger" data-fin-shortfall>balance short</span>` : "",
@@ -456,8 +454,8 @@ export function createFinanceOverviewSurface(context) {
     }
     loadUpcoming();
 
-    // Each chart is drawn for the width its column has, so its text keeps a
-    // readable size from a phone to a wide window.
+    // The chart is drawn for the width it has, so its text keeps a readable
+    // size from a phone to a wide window.
     function drawCharts() {
       if (!shown) return;
       const slots = chartSlots(shown, today);
@@ -466,7 +464,7 @@ export function createFinanceOverviewSurface(context) {
         const width = Math.round(plot.clientWidth);
         if (!width || plot.dataset.width === String(width)) continue;
         plot.dataset.width = String(width);
-        plot.innerHTML = (chart.dataset.finChart === "cash" ? cashChartMarkup : profitChartMarkup)(slots, escapeHtml, { width });
+        plot.innerHTML = cashChartMarkup(slots, escapeHtml, { width });
       }
     }
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(drawCharts) : null;

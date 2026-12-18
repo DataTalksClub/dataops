@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import {
   activateFinanceMonthlyRow, bookkeepingMonthUrl, cashChartMarkup, chartSlots, formatEur, isEmptyYear, isFinishedYear,
   monthTableMarkup, overviewMarkup, periodControlsMarkup, periodFromParams,
-  profitChartMarkup, shownMonths, statusLine, taxEstimateMarkup, upcomingMarkup, vatMarkup,
+  chartsMarkup, shownMonths, statusLine, taxEstimateMarkup, upcomingMarkup, vatMarkup,
 } from "../src/surfaces/finance/overview.js";
 import { escapeHtml as e } from "../src/core/html.js";
 const totals = (fields) => ({
@@ -312,7 +312,8 @@ describe("finished years show actuals only", () => {
 
   test("a refund is listed under the tax year it settles, with the bank date it arrived on", () => {
     const markup = overviewMarkup(CLOSED, e, "2026-11-12");
-    assert.match(markup, /data-fin-refunds>\s*<summary>Refunds for 2025: 160\.00 in 1 payment<\/summary>/);
+    assert.match(markup, /<details class="dk-disclosure" data-fin-refunds>/);
+    assert.match(markup, /<span class="dk-disclosure__title">Refunds for 2025<\/span><span class="dk-disclosure__meta">160\.00 · 1 payment<\/span>/);
     assert.match(markup, /<a href="\/bookkeeping\?month=2026-10">2026-10-30<\/a>\s*<span class="fin-muted">Finanzamt &lt;Synthetic&gt;<\/span>/);
   });
 
@@ -327,10 +328,10 @@ describe("finished years show actuals only", () => {
 describe("planning estimate for the running year", () => {
   test("shows the tax still to pay from its operands and what is safe to withdraw from the dated balance", () => {
     const markup = taxEstimateMarkup(ESTIMATE, e);
-    assert.match(markup, /Tax still to pay <span class="fin-fig__basis">rough estimate<\/span><\/h2>\s*<p class="fin-fig__value"><span data-fin-est-remaining>12\.00<\/span>/);
+    assert.match(markup, /Tax still to pay<\/h2>\s*<p class="fin-fig__value"><span data-fin-est-remaining>12\.00<\/span>/);
     assert.match(markup, /<dt>Expected tax for 2026<\/dt><dd data-fin-est-total>412\.00<\/dd>/);
     assert.match(markup, /<dt>Paid toward it<\/dt><dd data-fin-est-paid>−400\.00<\/dd>/);
-    assert.match(markup, /Safe to withdraw now <span class="fin-fig__basis">rough estimate<\/span><\/h2>\s*<p class="fin-fig__value"><span data-fin-planning-safe>950\.00<\/span>/);
+    assert.match(markup, /Safe to withdraw now<\/h2>\s*<p class="fin-fig__value"><span data-fin-planning-safe>950\.00<\/span>/);
     assert.match(markup, /<dt>Account balance <span class="fin-reg__state" data-fin-balance-as-of>as of 2026-10-02<\/span><\/dt><dd data-fin-planning-balance>962\.00<\/dd>/);
     assert.match(markup, /<dt>Year-end after tax<\/dt><dd data-fin-planning-after-tax>1,688\.00<\/dd>/);
     // 412 expected − 400 paid = 12 still to pay; 962 balance − 12 = 950 safe to withdraw.
@@ -340,7 +341,7 @@ describe("planning estimate for the running year", () => {
 
   test("says paid ahead when more was paid than expected, and names a missing statement on the figure", () => {
     const ahead = taxEstimateMarkup({ ...ESTIMATE, remaining: -30, planning: { ...ESTIMATE.planning, safeToWithdrawEur: null, businessBalance: { totalEur: null, accounts: [] } } }, e);
-    assert.match(ahead, /Tax paid ahead <span/);
+    assert.match(ahead, /Tax paid ahead<\/h2>/);
     assert.match(ahead, /<span data-fin-est-remaining>30\.00<\/span>/);
     assert.match(ahead, /<span data-fin-planning-safe><span class="fin-muted">needs a bank statement<\/span><\/span>/);
     assert.doesNotMatch(ahead, /Account balance/);
@@ -364,7 +365,8 @@ describe("upcoming tax debits section", () => {
     const markup = upcomingMarkup(upcoming({}), e);
     assert.match(markup, /Tax debits, next 30 days<\/h2>\s*<p class="fin-fig__value"><span data-fin-due30>500\.00<\/span><\/p>/);
     assert.match(markup, /<dt>Next 60 days<\/dt><dd data-fin-due-window>900\.00<\/dd>/);
-    assert.match(markup, /<details class="fin-details" data-fin-upcoming-schedule>\s*<summary>Schedule: 1 debit<\/summary>/);
+    assert.match(markup, /<details class="dk-disclosure" data-fin-upcoming-schedule>/);
+    assert.match(markup, /<span class="dk-disclosure__title">Schedule<\/span><span class="dk-disclosure__meta">1 debit<\/span>/);
     assert.match(markup, /Trade tax <span class="fin-muted">Not seen yet<\/span>/);
   });
 
@@ -378,40 +380,10 @@ describe("upcoming tax debits section", () => {
 });
 
 describe("month charts", () => {
-  test("the profit axis follows the data: gridlines and EUR labels for the range that has bars", () => {
-    const markup = profitChartMarkup(shownMonths(YEAR, TODAY), e);
-    // September lost 100, October made 2200: the axis runs from −1.3k to 2.5k.
-    assert.equal((markup.match(/<line /g) || []).length, 4);
-    assert.match(markup, /fin-chart__grid fin-chart__base/);
-    assert.match(markup, />2\.5k</);
-    assert.match(markup, />1\.3k</);
-    assert.match(markup, />−1\.3k</);
-    assert.doesNotMatch(markup, />−2\.5k</);
-    assert.equal((markup.match(/fin-chart__profit"/g) || []).length, 1);
-    assert.equal((markup.match(/fin-chart__loss"/g) || []).length, 1);
-    assert.match(markup, /2026-09: profit −100\.00 EUR, excluding VAT/);
-    assert.match(markup, /2026-10: profit \+2,200\.00 EUR, excluding VAT/);
-    assert.match(markup, /aria-label="Profit per month excluding VAT/);
-  });
-
-  test("a year without a loss reserves no space below zero", () => {
-    const markup = profitChartMarkup([month("2026-01", { netProfitExVat: 8000 }), month("2026-02", { netProfitExVat: 5000 })], e);
-    assert.deepEqual([...markup.matchAll(/text-anchor="end">([^<]+)</g)].map((m) => m[1]), ["10k", "5k", "0"]);
-  });
-
-  test("adapts to a losing range with negatives below the baseline", () => {
-    const months = [month("2026-01", { netProfitExVat: -30000 }), month("2026-02", { netProfitExVat: 5000 })];
-    const markup = profitChartMarkup(months, e);
-    assert.deepEqual([...markup.matchAll(/text-anchor="end">([^<]+)</g)].map((m) => m[1]), ["25k", "0", "−25k", "−50k"]);
-    assert.equal((markup.match(/fin-chart__profit"/g) || []).length, 1);
-    assert.equal((markup.match(/fin-chart__loss"/g) || []).length, 1);
-  });
-
-  test("keeps one decimal on small intermediate labels and draws nothing without months", () => {
-    const markup = profitChartMarkup([month("2026-01", { netProfitExVat: 3 }), month("2026-02", { netProfitExVat: -2 })], e);
-    assert.match(markup, />2\.5</);
-    assert.match(markup, />−2\.5</);
-    assert.equal(profitChartMarkup([], e), "");
+  test("there is one month chart, the cash chart, and nothing is drawn without months", () => {
+    const markup = chartsMarkup(YEAR, e, TODAY);
+    assert.deepEqual([...markup.matchAll(/data-fin-chart="([^"]+)"/g)].map((m) => m[1]), ["cash"]);
+    assert.doesNotMatch(markup, /Profit <span/);
     assert.equal(cashChartMarkup([], e), "");
   });
 
@@ -423,12 +395,12 @@ describe("month charts", () => {
     const wide = cashChartMarkup(slots, e, { width: 548 });
     assert.match(wide, /<svg viewBox="0 0 548 220"/);
     assert.match(wide, />Jan<[\s\S]*>Dec</);
-    assert.match(cashChartMarkup(slots, e, { width: 4000 }), /viewBox="0 0 720 220"/);
+    assert.match(cashChartMarkup(slots, e, { width: 4000 }), /viewBox="0 0 896 320"/, "a wide page gets one larger chart, capped at the reading measure");
   });
 
   test("the charts reuse theme tokens and the calm chart hooks", () => {
     const css = readFileSync(new URL("../src/styles/finance.css", import.meta.url), "utf8");
-    for (const hook of [".fin-chart__profit", ".fin-chart__loss", ".fin-chart__in", ".fin-chart__out", ".fin-chart__net", ".fin-legend__swatch--in", ".fin-legend__swatch--out", ".fin-legend__dot"])
+    for (const hook of [".fin-chart__in", ".fin-chart__out", ".fin-chart__net", ".fin-legend__swatch--in", ".fin-legend__swatch--out", ".fin-legend__dot"])
       assert.ok(css.includes(hook), hook);
   });
 });
@@ -452,7 +424,7 @@ describe("month rows open Bookkeeping", () => {
 
   test("the stylesheet styles the calm layout hooks", () => {
     const css = readFileSync(new URL("../src/styles/finance.css", import.meta.url), "utf8");
-    for (const hook of [".fin-row", ".fin-fig", ".fin-reg", ".fin-details", ".fin-charts", ".fin-table--months", ".fin-col-group", ".is-in-progress", "@container fin"])
+    for (const hook of [".fin-row", ".fin-fig", ".fin-reg", ".fin-disclosures", ".fin-charts", ".fin-table--months", ".fin-col-group", ".is-in-progress", "@container fin"])
       assert.ok(css.includes(hook), hook);
     // The overview keeps to the dakit content width and its own 12-column grid.
     assert.match(css, /\.finance-overview-surface \{[^}]*max-width: var\(--dk-size-content-max\)/);

@@ -16,7 +16,9 @@ const shortMonth = (month) =>
   new Date(`${month}-01T00:00:00Z`).toLocaleString("en-US", { month: "short", timeZone: "UTC" });
 
 export const DEFAULT_CHART_WIDTH = 548;
-const HEIGHT = 220;
+// One chart per page: as wide as the reading measure at most, taller once it has the room.
+const MAX_WIDTH = 896;
+const heightFor = (width) => (width >= 640 ? 320 : 220);
 const MARGIN = { left: 52, right: 8, top: 12, bottom: 24 };
 
 /** Every month of the period as a slot; only months that have happened carry a mark. */
@@ -45,9 +47,10 @@ const compact = (value) =>
 
 // The axis runs from `low` to `high` in equal steps; zero is always a gridline.
 function frame(slots, width, low, high, step) {
-  const W = Math.max(280, Math.min(720, Math.round(width) || DEFAULT_CHART_WIDTH));
+  const W = Math.max(280, Math.min(MAX_WIDTH, Math.round(width) || DEFAULT_CHART_WIDTH));
+  const H = heightFor(W);
   const plotW = W - MARGIN.left - MARGIN.right;
-  const plotH = HEIGHT - MARGIN.top - MARGIN.bottom;
+  const plotH = H - MARGIN.top - MARGIN.bottom;
   const y = (v) => MARGIN.top + ((high - v) / (high - low)) * plotH;
   const slot = plotW / slots.length;
   const ticks = [];
@@ -55,12 +58,12 @@ function frame(slots, width, low, high, step) {
   const grid = ticks.map((v) => html`<line class="fin-chart__grid${v === 0 ? " fin-chart__base" : ""}" x1="${MARGIN.left}" x2="${W - MARGIN.right}" y1="${y(v)}" y2="${y(v)}"/>
       <text class="fin-chart__tick" x="${MARGIN.left - 8}" y="${y(v) + 4}" text-anchor="end">${v < 0 ? "−" : ""}${compact(Math.abs(v))}</text>`).join("");
   const name = (month) => (slot >= 32 ? shortMonth(month) : shortMonth(month).slice(0, 1));
-  const tick = (m, cx) => html`<text class="fin-chart__tick${m.shown === false ? " is-future" : ""}" x="${cx}" y="${HEIGHT - 6}" text-anchor="middle">${name(m.month)}</text>`;
-  return { W, plotH, y, slot, grid, tick, barW: Math.max(6, Math.min(28, slot * 0.5)) };
+  const tick = (m, cx) => html`<text class="fin-chart__tick${m.shown === false ? " is-future" : ""}" x="${cx}" y="${H - 6}" text-anchor="middle">${name(m.month)}</text>`;
+  return { W, H, plotH, y, slot, grid, tick, barW: Math.max(6, Math.min(40, slot * 0.5)) };
 }
 
 const svg = (f, label, marks) =>
-  html`<svg viewBox="0 0 ${f.W} ${HEIGHT}" width="${f.W}" height="${HEIGHT}" role="img" aria-label="${label}">${f.grid}${marks}</svg>`;
+  html`<svg viewBox="0 0 ${f.W} ${f.H}" width="${f.W}" height="${f.H}" role="img" aria-label="${label}">${f.grid}${marks}</svg>`;
 
 function monthGroup(m, i, f, label, marks, e) {
   const cx = MARGIN.left + f.slot * i + f.slot / 2;
@@ -88,28 +91,4 @@ export function cashChartMarkup(slots, e, { width } = {}) {
         <path class="fin-chart__out" d="${bar(x, f.barW, f.y(0) + 1, f.y(-m.moneyOut))}"/>
         ${m.moneyIn || m.moneyOut ? html`<circle class="fin-chart__net" cx="${cx}" cy="${f.y(m.net)}" r="4.5"/>` : ""}`, e)).join("");
   return svg(f, "Money in, money out and net cash per month; the table below has the same numbers", marks);
-}
-
-/**
- * Profit per month excluding VAT, one bar per month: profit rises above the
- * baseline, a loss hangs below it, on an axis that follows the data range. Exact figures stay in the month table and
- * the hover text.
- */
-export function profitChartMarkup(slots, e, { width } = {}) {
-  const shown = slots.filter((m) => m.shown !== false);
-  if (!shown.length) return "";
-  const values = shown.map((m) => Number(m.netProfitExVat) || 0);
-  // The axis covers the data only: a year without a loss does not reserve half the plot for one.
-  const step = niceMax(Math.max(...values.map((v) => Math.abs(v)), 1)) / 2;
-  const high = Math.ceil(Math.max(...values, 0) / step) * step;
-  const low = -Math.ceil(Math.max(...values.map((v) => -v), 0) / step) * step;
-  const f = frame(slots, width, low, high || step, step);
-  const marks = slots.map((m, i) => {
-    const value = Number(m.netProfitExVat) || 0;
-    return monthGroup(m, i, f, `${m.month}: profit ${formatEur(value, { sign: true })} EUR, excluding VAT`, (cx, x) => {
-      const d = value >= 0 ? bar(x, f.barW, f.y(0) - 1, f.y(value)) : bar(x, f.barW, f.y(0) + 1, f.y(value));
-      return d ? html`<path class="fin-chart__${value >= 0 ? "profit" : "loss"}" d="${d}"/>` : "";
-    }, e);
-  }).join("");
-  return svg(f, "Profit per month excluding VAT; the table below has the same numbers", marks);
 }
