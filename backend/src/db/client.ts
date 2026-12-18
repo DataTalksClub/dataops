@@ -2,6 +2,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { invalidateCrmReadSnapshot, stampSponsorCrmWrite } from './sponsorCrmTypeIndex';
 import { stampTaskWrite } from './taskOpenQueueIndex';
+import { timed } from '../requestTiming';
 
 const PRODUCTION_MAX_ATTEMPTS = 6;
 
@@ -47,7 +48,7 @@ async function getClient(localPort?: number): Promise<DynamoDBDocumentClient> {
         secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'local',
       },
     });
-    return stampSponsorCrmTypeIndex(failLoudlyOnMissingTable(DynamoDBDocumentClient.from(raw)));
+    return stampSponsorCrmTypeIndex(failLoudlyOnMissingTable(timeDynamoCalls(DynamoDBDocumentClient.from(raw))));
   }
 
   // Otherwise, use default AWS SDK config, with more attempts than the SDK's
@@ -55,7 +56,14 @@ async function getClient(localPort?: number): Promise<DynamoDBDocumentClient> {
   // throughput, and the SDK's backoff between attempts lets it recover
   // instead of surfacing the throttle as a 500.
   const raw = new DynamoDBClient({ maxAttempts: PRODUCTION_MAX_ATTEMPTS });
-  return stampSponsorCrmTypeIndex(failLoudlyOnMissingTable(DynamoDBDocumentClient.from(raw)));
+  return stampSponsorCrmTypeIndex(failLoudlyOnMissingTable(timeDynamoCalls(DynamoDBDocumentClient.from(raw))));
+}
+
+/** Every DynamoDB call's wall time goes to the request's `db` Server-Timing phase. */
+function timeDynamoCalls(client: DynamoDBDocumentClient): DynamoDBDocumentClient {
+  const send = client.send.bind(client) as (...args: unknown[]) => Promise<unknown>;
+  (client as unknown as { send: unknown }).send = (...args: unknown[]) => timed('db', () => send(...args));
+  return client;
 }
 
 /**

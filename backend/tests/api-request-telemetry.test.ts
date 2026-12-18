@@ -197,6 +197,12 @@ function assertEmfRecord(
   }
 }
 
+/** Server-Timing carries each call's own measured duration, so two calls never match on it. */
+function withoutTiming(response: LambdaResponse): LambdaResponse {
+  const { 'Server-Timing': _timing, ...headers } = response.headers || {};
+  return { ...response, headers };
+}
+
 describe('portal API request telemetry', () => {
   before(async () => {
     await useTestDatabase();
@@ -661,7 +667,8 @@ describe('portal API request telemetry', () => {
         },
       }
     );
-    assert.deepStrictEqual(faulty, healthy);
+    assert.match(healthy.headers!['Server-Timing'], /^total;dur=\d+\.\d$/);
+    assert.deepStrictEqual(withoutTiming(faulty), withoutTiming(healthy));
     assert.ok(!healthy.body.includes('private-object-marker-209'));
 
     const failingOperation = async (): Promise<LambdaResponse> => {
@@ -678,7 +685,7 @@ describe('portal API request telemetry', () => {
         emit() { throw new Error('injected telemetry failure'); },
       }
     );
-    assert.deepStrictEqual(failingFaulty, failingHealthy);
+    assert.deepStrictEqual(withoutTiming(failingFaulty), withoutTiming(failingHealthy));
   });
 
   it('contains a failing correlation write without replacing the business response', async () => {
@@ -784,7 +791,7 @@ describe('portal API request telemetry', () => {
     });
     assert.deepStrictEqual(
       Object.keys(replacedLegacyCasing.headers || {}),
-      ['x-dataops-request-id']
+      ['x-dataops-request-id', 'Server-Timing']
     );
     assert.strictEqual(
       replacedLegacyCasing.headers!['x-dataops-request-id'],

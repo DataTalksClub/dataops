@@ -7,6 +7,7 @@ import { renderBannerJob } from './banners/service';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { route } from './router';
 import { getClient } from './db/client';
+import { runWithRequestTiming, serverTimingHeader } from './requestTiming';
 import { withCrmReadSnapshot } from './db/sponsorCrm';
 import { runCron } from './cron/runner';
 import { drainEmailQueue } from './emailQueue/drain';
@@ -197,15 +198,19 @@ async function withApiRequestTelemetry(
   let failure: unknown;
 
   let response: LambdaResponse;
-  const actorScope = runWithRequestActorScope(() => runWithRequestErrorScope(async () => {
-    try {
-      return await operation();
-    } finally {
-      failure = currentRequestError();
-    }
-  }));
+  let actorScope!: ReturnType<typeof runWithRequestActorScope<LambdaResponse>>;
+  const timingScope = runWithRequestTiming(async () => {
+    actorScope = runWithRequestActorScope(() => runWithRequestErrorScope(async () => {
+      try {
+        return await operation();
+      } finally {
+        failure = currentRequestError();
+      }
+    }));
+    return actorScope.result;
+  });
   try {
-    response = await actorScope.result;
+    response = await timingScope.result;
   } catch (error) {
     errorClass = 'unhandled_exception';
     // The escaping failure is reported on the 5xx log line below; its raw
@@ -225,6 +230,7 @@ async function withApiRequestTelemetry(
   let correlatedResponse: LambdaResponse;
   try {
     correlatedResponse = attachCorrelationId(response, requestId);
+    correlatedResponse.headers = { ...correlatedResponse.headers, 'Server-Timing': serverTimingHeader(timingScope.timing) };
   } catch {
     // Correlation must not replace an already privacy-sanitized business
     // response when its response-mutation step itself fails.

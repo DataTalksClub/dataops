@@ -94,6 +94,7 @@ import { handleDocumentReviewRoutes, isAnonymousDocumentReviewRequest } from './
 import { handleNewsletterView, isAnonymousNewsletterViewRequest } from './newsletter/webView';
 import { refuseAdminOnlyArea } from './identity/adminOnlyAreas';
 import { jsonResponse } from './http';
+import { markTiming } from './requestTiming';
 import type { LambdaEvent, LambdaResponse } from './types';
 import { recordRequestError } from './requestErrorLog';
 
@@ -379,6 +380,7 @@ async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient):
     // Admin-only areas: one answer for the browser, the CLI, MCP and API
     // tokens, given before any handler runs.
     const adminOnlyRefusal = await refuseAdminOnlyArea(client, event, method, reqPath);
+    markTiming('auth');
     if (adminOnlyRefusal) return adminOnlyRefusal;
 
     // GET /api/health — health check

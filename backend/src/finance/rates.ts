@@ -5,6 +5,7 @@
  * the summary can show it.
  */
 import type { Rate, RateLookup } from './summary';
+import { timed } from '../requestTiming';
 
 export const ECB_DATA_API = 'https://data-api.ecb.europa.eu/service/data/EXR';
 type Fetch = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
@@ -50,7 +51,7 @@ export async function loadEcbRates(needs: Array<{ currency: string; date: string
     missing.sort();
     const url = `${ECB_DATA_API}/D.${currency}.EUR.SP00.A?startPeriod=${shift(missing[0], -10)}&endPeriod=${missing[missing.length - 1]}&format=csvdata`;
     try {
-      const response = await fetchImpl(url, { signal: AbortSignal.timeout(8_000), headers: { Accept: 'text/csv' } });
+      const response = await timed('ecb', () => fetchImpl(url, { signal: AbortSignal.timeout(8_000), headers: { Accept: 'text/csv' } }));
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       for (const [date, value] of parseEcbCsv(await response.text())) known.set(date, value);
       cache.set(currency, known);
