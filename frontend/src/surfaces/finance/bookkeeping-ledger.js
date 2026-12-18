@@ -1,7 +1,7 @@
 // The transaction table: one dense row per transaction, the same columns
 // as the bookkeeping spreadsheet it replaces (date, counterparty, what,
 // original amount, EUR amount, account, type, category). Pure
-// functions from records to markup and from URL state to filters; the
+// functions from records to markup and from the URL to route state; the
 // surface (bookkeeping.js) owns fetching, events and saving.
 import { sponsorRecordPath } from "../../core/sponsor-routes.js";
 import { html } from "./shared.js";
@@ -11,7 +11,7 @@ import { accountLabel } from "./bookkeeping-statement.js";
 import { countsInLedgerTotals, monthTotalsRowMarkup } from "./bookkeeping-totals.js";
 
 // Query parameters the bookkeeping route keeps in the URL.
-export const LEDGER_PARAMS = ["month", "q", "account", "dir", "category", "tx", "view", "invoice"];
+export const LEDGER_PARAMS = ["month", "tx", "view", "invoice"];
 export const SECONDARY_VIEWS = ["files", "package", "invoices", "tuition"];
 
 // The classification columns: "Type" is stored as `subtype`, "Category" as
@@ -151,10 +151,6 @@ export function vocabulary(entries, field) {
     .sort((a, b) => a.localeCompare(b));
 }
 
-export function accountsOf(entries, statementLinks = new Map()) {
-  return [...new Set(entries.map((entry) => resolveAccountName(entry, statementLinks)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-}
-
 const INVOICE_EVIDENCE_TYPES = new Set([
   "invoice", "receipt", "credit-note", "credit_note", "other-evidence", "proof",
 ]);
@@ -193,18 +189,6 @@ export function invoiceSourceDocuments(entry) {
   }];
 }
 
-// URL state -> filters. Unknown values fall back to "show everything".
-export function filtersFromParams(params) {
-  const get = (name) => String(params?.get?.(name) || "").trim();
-  const dir = get("dir");
-  return {
-    q: get("q"),
-    account: get("account"),
-    dir: ["expense", "income"].includes(dir) ? dir : "",
-    category: get("category"),
-  };
-}
-
 // Is the month lens ("YYYY-MM", "YYYY" or "all") showing this entry?
 export function inLens(entry, lens) {
   if (lens === "all") return true;
@@ -212,10 +196,10 @@ export function inLens(entry, lens) {
   return /^\d{4}$/.test(lens) ? month.startsWith(lens) : month === lens;
 }
 
-// The bookkeeping route as plain state: lens, filters, the open line item
-// (a transaction id, or an invoice draft id while the invoice review is
-// open) and the secondary view. The list context (month + filters) always
-// travels with the item so Back returns to the same transaction list.
+// The bookkeeping route as plain state: lens, the open line item (a
+// transaction id, or an invoice draft id while the invoice review is open)
+// and the secondary view. The month always travels with the item so Back
+// returns to the same transaction list. Any other parameter is ignored.
 export function readBookkeepingRoute(search) {
   const params = new URLSearchParams(search || "");
   const get = (name) => String(params.get(name) || "").trim();
@@ -223,7 +207,6 @@ export function readBookkeepingRoute(search) {
   const view = get("view");
   return {
     lens: /^\d{4}(-\d{2})?$/.test(month) || month === "all" ? month : "",
-    filters: filtersFromParams(params),
     tx: get("tx"),
     view: SECONDARY_VIEWS.includes(view) ? view : "",
     invoice: get("invoice"),
@@ -232,11 +215,10 @@ export function readBookkeepingRoute(search) {
 
 // Plain state -> query string. The default month stays out of the URL; the
 // invoice id only travels while the invoice review is open.
-export function writeBookkeepingRoute({ lens, defaultLens, filters, tx, view, invoice }) {
+export function writeBookkeepingRoute({ lens, defaultLens, tx, view, invoice }) {
   const params = new URLSearchParams();
   const values = {
     month: lens === defaultLens ? "" : lens,
-    ...(filters || {}),
     tx: tx || "",
     view: view || "",
     invoice: view === "invoices" ? invoice || "" : "",
@@ -254,11 +236,10 @@ export function markSelectedLedgerRow(ledger, selectedId) {
   });
 }
 
-// History routing for the bookkeeping surface: the route mirrors the list
-// context (month + filters) and the open item. User navigation (opening a
-// line item, a draft, or a secondary view) pushes a history entry so browser
-// Back returns to the same transaction list; filter keystrokes and
-// re-renders replace in place. The surface owns its mutable state; the
+// History routing for the bookkeeping surface: the route mirrors the month
+// and the open item. User navigation (opening a line item, a draft, or a
+// secondary view) pushes a history entry so browser Back returns to the
+// same transaction list; re-renders replace in place. The surface owns its mutable state; the
 // router reaches it through accessors so the surface module stays small.
 // openDraft("") leaves the forwarded-invoice list on its own, closing a
 // draft left open by an earlier visit.
@@ -287,8 +268,7 @@ export function createBookkeepingRouter({
     && (isLive ? Boolean(isLive()) : true);
   function sync({ push = false } = {}) {
     if (!historyRef?.replaceState || !ownsHistory()) return;
-    const { lens, defaultLens, filters, tx, view, invoice } = getRoute();
-    const query = writeBookkeepingRoute({ lens, defaultLens, filters, tx, view, invoice });
+    const query = writeBookkeepingRoute(getRoute());
     const next = `${BOOKKEEPING_PATH}${query}`;
     if (`${locationRef.pathname}${locationRef.search}` === next) return;
     if (push && historyRef.pushState)
@@ -325,8 +305,7 @@ export function createBookkeepingRouter({
 }
 
 // What a click inside the ledger should do, without touching history or
-// rendering: open a document, clear the filters, open a transaction line
-// item, or open one pending invoice draft for review. Form controls and
+// rendering: open a document, open a transaction line item, or open one pending invoice draft for review. Form controls and
 // sponsor deal links keep their own behavior.
 export function ledgerClickAction(target) {
   if (!target?.closest) return null;
@@ -334,7 +313,6 @@ export function ledgerClickAction(target) {
   if (documentId) return { action: "document", id: documentId };
   const statementId = target.closest("[data-view-bank-statement]")?.dataset.viewBankStatement;
   if (statementId) return { action: "statement", id: statementId };
-  if (target.closest("[data-clear-filters]")) return { action: "clear-filters" };
   // Both the counterparty link and the invoice-count icon open the line
   // item: anchors (allocation children) as well as buttons.
   const opener = target.closest("[data-open-tx]");
@@ -417,26 +395,6 @@ export function bankOnlyEntriesFromMonthViews(views, entries) {
     }
   }
   return [...projections.values()];
-}
-
-export function filterEntries(entries, filters, { accountNameOf = resolveAccountName } = {}) {
-  const query = filters.q.toLowerCase();
-  return entries.filter((entry) => {
-    if (filters.account && accountNameOf(entry) !== filters.account) return false;
-    if (filters.dir && entryDirection(entry) !== filters.dir) return false;
-    if (filters.category && String(entry.category || "").trim() !== filters.category) return false;
-    if (query) {
-      const presentation = bookkeepingVendorPresentation(entry);
-      const haystack = [
-        entry.counterparty, presentation.canonicalCounterparty, rowDescription(entry, presentation),
-        entry.description, entry.statementRef, entry.subtype,
-        entry.category, entry.period, entry.comment, entry.amount, entry.amountEur, entry.statementAmount,
-        entry.missingReceipt ? MISSING_RECEIPT_LABEL : "",
-      ].join(" ").toLowerCase();
-      if (!haystack.includes(query)) return false;
-    }
-    return true;
-  });
 }
 
 const byDateAsc = (a, b) =>
@@ -838,12 +796,7 @@ export function ledgerTableMarkup({
   return html`<table class="bk-table">${ledgerHeadMarkup()}${body}</table>`;
 }
 
-export function emptyLedgerMarkup({ lensTitle, filtered, latest, e }) {
-  if (filtered)
-    return html`<div class="dk-empty dk-empty--compact">
-        <p class="dk-empty__title">No transactions match these filters</p>
-        <p class="dk-empty__desc"><button type="button" class="dk-button dk-button--secondary dk-button--sm" data-clear-filters>Clear filters</button></p>
-      </div>`;
+export function emptyLedgerMarkup({ lensTitle, latest, e }) {
   return html`<div class="dk-empty dk-empty--compact">
       <p class="dk-empty__title">No transactions recorded for ${e(lensTitle)}</p>
       ${latest ? html`<p class="dk-empty__desc">The latest recorded transaction is from ${e(ledgerDate(latest))}.</p>` : ""}

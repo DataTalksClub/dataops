@@ -110,6 +110,14 @@ test.describe("production portal bookkeeping", () => {
     expect(links.items).toHaveLength(1);
     expect(links.items[0].transactionId).toBe(transactionId);
 
+    // The list has no filters; an old address that carried them opens the
+    // whole month and the address drops them.
+    await page.goto("/bookkeeping?month=2026-10&q=nothing-matches&account=Nowhere&dir=income&category=None");
+    await expect(savedRow).toBeVisible();
+    await expect(page.locator('.bookkeeping-surface :is(input[type="search"], [data-filter], [data-shown-count], .bk-filters)')).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Filters" })).toHaveCount(0);
+    await expect(page).not.toHaveURL(/[?&](q|account|dir|category)=/);
+
     // Statements and unmatched files live in a secondary view.
     await page.locator(".bk-more > summary").click();
     await page.getByRole("menuitem", { name: /Files & statements/ }).click();

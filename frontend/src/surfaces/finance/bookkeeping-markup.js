@@ -1,7 +1,7 @@
 import "../../dakit/collection.js";
 // Static shell for the bookkeeping surface. The page is the transaction
-// list: header with the month navigator and actions, one filter row, the
-// table with its detail pane. Files, the accountant package/VAT, tuition
+// list: one header line with the month navigator, Add transaction and the
+// ⋯ menu, then the table. Files, the accountant package/VAT, tuition
 // and forwarded invoices are secondary views (?view=…) reached from the
 // ⋯ menu. Inventory is a separate surface at /inventory.
 import { financeSectionHead, html } from "./shared.js";
@@ -26,49 +26,33 @@ export function bookkeepingSurfaceMarkup() {
           ],
         })}
       </div>
+      <div class="bk-actions" data-bk-actions>
+        ${globalThis.dakitCollection.createButtonMarkup({ label: "Add transaction", attributes: "data-bookkeeping-add" })}
+        <details class="bk-more" data-more>
+          <summary class="dk-icon-button" aria-label="More bookkeeping actions" title="More actions">
+            <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
+              <circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/>
+            </svg>
+          </summary>
+          <div class="dk-menu bk-more__menu" role="menu">
+            <button type="button" class="dk-menu__item" role="menuitem" data-export-report-csv>Export accountant CSV</button>
+            <button type="button" class="dk-menu__item" role="menuitem" data-copy-report>Copy accountant table</button>
+            <button type="button" class="dk-menu__item" role="menuitem" data-export-full-csv>Export all fields (CSV)</button>
+            <hr class="bk-more__rule" />
+            <button type="button" class="dk-menu__item" role="menuitem" data-view-link="files">
+              Files &amp; statements <span class="bk-more__meta" data-files-meta></span>
+            </button>
+            <button type="button" class="dk-menu__item" role="menuitem" data-view-link="package">Accountant package &amp; VAT</button>
+            <button type="button" class="dk-menu__item" role="menuitem" data-view-link="tuition">Tuition agreements &amp; installments</button>
+            <button type="button" class="dk-menu__item" role="menuitem" data-view-link="invoices">
+              Forwarded invoices <span class="bk-more__meta" data-invoices-meta></span>
+            </button>
+          </div>
+        </details>
+      </div>
     </header>
     <p data-bookkeeping-status class="dk-toast bk-status" role="status"></p>
     <div class="bk-main dk-fill" data-bk-main>
-      <div class="bk-filters" role="search" aria-label="Filter transactions" data-filters>
-        <input class="dk-input bk-filters__search" type="search" data-filter="q" placeholder="Search counterparty, what, amount…" aria-label="Search transactions" />
-        <button type="button" class="dk-button dk-button--secondary bk-filters__toggle" data-filters-toggle aria-expanded="false" aria-controls="bk-filters-more">
-          Filters <span class="dk-mono" data-active-filters></span>
-        </button>
-        <div class="bk-filters__more" id="bk-filters-more">
-          <select class="dk-select" data-filter="account" aria-label="Account"><option value="">All accounts</option></select>
-          <select class="dk-select" data-filter="dir" aria-label="Money in or out">
-            <option value="">In &amp; out</option>
-            <option value="expense">Expenses</option>
-            <option value="income">Income</option>
-          </select>
-          <select class="dk-select" data-filter="category" aria-label="Category"><option value="">All categories</option></select>
-        </div>
-        <div class="bk-filters__actions">
-          <span class="bk-filters__count" data-shown-count aria-live="polite"></span>
-          ${globalThis.dakitCollection.createButtonMarkup({ label: "Add transaction", attributes: "data-bookkeeping-add" })}
-          <details class="bk-more" data-more>
-            <summary class="dk-icon-button" aria-label="More bookkeeping actions" title="More actions">
-              <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
-                <circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/>
-              </svg>
-            </summary>
-            <div class="dk-menu bk-more__menu" role="menu">
-              <button type="button" class="dk-menu__item" role="menuitem" data-export-report-csv>Export accountant CSV</button>
-              <button type="button" class="dk-menu__item" role="menuitem" data-copy-report>Copy accountant table</button>
-              <button type="button" class="dk-menu__item" role="menuitem" data-export-full-csv>Export all fields (CSV)</button>
-              <hr class="bk-more__rule" />
-              <button type="button" class="dk-menu__item" role="menuitem" data-view-link="files">
-                Files &amp; statements <span class="bk-more__meta" data-files-meta></span>
-              </button>
-              <button type="button" class="dk-menu__item" role="menuitem" data-view-link="package">Accountant package &amp; VAT</button>
-              <button type="button" class="dk-menu__item" role="menuitem" data-view-link="tuition">Tuition agreements &amp; installments</button>
-              <button type="button" class="dk-menu__item" role="menuitem" data-view-link="invoices">
-                Forwarded invoices <span class="bk-more__meta" data-invoices-meta></span>
-              </button>
-            </div>
-          </details>
-        </div>
-      </div>
       <div class="bookkeeping-ledger" aria-live="polite">Loading transactions…</div>
     </div>
     <section id="bookkeeping-evidence" class="bookkeeping-section bookkeeping-evidence bk-secondary" data-secondary="files" aria-labelledby="bookkeeping-evidence-heading" hidden>

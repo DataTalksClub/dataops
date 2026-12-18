@@ -4,13 +4,10 @@ import { test } from "node:test";
 import {
   accountOf,
   resolveAccountName,
-  accountsOf,
   bankOnlyEntriesFromMonthViews,
   bankOnlyEntryFromMonthRow,
   displayRowCount,
   eurValue,
-  filterEntries,
-  filtersFromParams,
   groupByMonth,
   inLens,
   isSupplierCreditEntry,
@@ -64,7 +61,6 @@ test("amounts split into a signed original-currency value and a signed EUR value
 test("the account is the statement's account part, and rows need a category until Type and Category are set", () => {
   assert.equal(accountOf(rows[2]), "Card");
   assert.equal(accountOf({}), "");
-  assert.deepEqual(accountsOf(rows), ["Card", "Ledgerly", "Northbank"]);
   assert.deepEqual(rows.map(needsCategory), [false, true, true, false]);
 });
 
@@ -73,11 +69,7 @@ test("dropdown vocabularies dedupe spelling variants and keep the common spellin
   assert.deepEqual(vocabulary(entries, "subtype"), ["Services", "Subscription"]);
 });
 
-test("filters come from the URL and compose", () => {
-  const filters = filtersFromParams(new URLSearchParams("q=taxi&account=Card&dir=sideways&needs=category"));
-  assert.deepEqual(filters, { q: "taxi", account: "Card", dir: "", category: "" });
-  assert.deepEqual(filterEntries(rows, filters).map((e) => e.id), ["c"]);
-  assert.deepEqual(filterEntries(rows, { ...filters, q: "", account: "", dir: "income" }).map((e) => e.id), ["b"]);
+test("the lens is a month, a year or every record", () => {
   assert.equal(inLens(rows[2], "2026-08"), true);
   assert.equal(inLens(rows[2], "2026"), true);
   assert.equal(inLens(rows[2], "2026-09"), false);
@@ -95,7 +87,6 @@ test("account names resolve from the linked statement or a short label", () => {
   assert.equal(resolveAccountName({ id: "zzz", statementRef: "Paypal - x.pdf" }, links), "PayPal");
   assert.equal(resolveAccountName({ id: "zzz", statementRef: "" }, links), "");
   assert.equal(resolveAccountName({ id: "zzz", statementRef: "revolut:dtc:USD:stmt-abc:row-def" }, links), "");
-  assert.deepEqual(accountsOf(rows, links), ["Card", "Ledgerly", "Northbank", "Revolut Business"], "linked names win over refs");
 });
 
 test("the account column sits last and links to the uploaded statement", () => {
@@ -418,12 +409,7 @@ test("the normal month ledger shows statement debits and credits with missing re
   const month = "2026-07";
   const scoped = monthlyLedgerEntries([canonical, ...projected].filter((entry) => inLens(entry, month)), month, new Map());
   assert.equal(displayRowCount(scoped), 3);
-  assert.deepEqual(accountsOf(projected), ["Finom EUR", "Revolut Business EUR"]);
-  const query = filtersFromParams(new URLSearchParams("q=missing+receipt&account=Finom+EUR&dir=expense"));
-  assert.deepEqual(filterEntries(scoped, query), [unreceiptedDebit]);
-  assert.deepEqual(filterEntries(scoped, filtersFromParams(new URLSearchParams("q=marketplace+payout&dir=income"))),
-    [unreceiptedCredit]);
-  assert.deepEqual(filterEntries(projected, { ...query, category: "Infrastructure" }), []);
+  assert.deepEqual(projected.map((entry) => resolveAccountName(entry)), ["Finom EUR", "Revolut Business EUR"]);
   const groups = groupByMonth(scoped);
   assert.equal(groups[0].moneyIn, 0);
   assert.equal(groups[0].moneyOut, -86);
@@ -495,10 +481,6 @@ test("ledger rows show stored Company and What instead of normalized vendor labe
   assert.doesNotMatch(markup, /Amazon Web Services|Cloud hosting/);
   assert.match(markup, /Invoice attached/);
   assert.match(markup, /No invoice/);
-  assert.deepEqual(
-    filterEntries(entries, { q: "Amazon Web Services", account: "", dir: "", category: "", needs: "" }).map((entry) => entry.id),
-    ["aws"],
-  );
 });
 
 test("linked active receipt PDFs render direct View actions for every evidence link", () => {
@@ -808,7 +790,7 @@ test("backend-classified ledger rows leave the ordinary ledger on the first rend
   assert.deepEqual(afterSummary, beforeSummary, "loading the finance summary moves no row");
 });
 
-test("the month totals reconcile with the filtered ledger and show net, VAT and cash", () => {
+test("the month totals reconcile with the rows shown and show net, VAT and cash", () => {
   const octoberRows = [
     { id: "in-1", transactionDate: "2026-10-02", counterparty: "Synthetic Sponsor",
       amount: "20.10", currency: "EUR", entryType: "income" },
@@ -820,7 +802,7 @@ test("the month totals reconcile with the filtered ledger and show net, VAT and 
     { id: "out-2", transactionDate: "2026-10-06", counterparty: "Synthetic Vendor",
       amount: "100.00", currency: "EUR", entryType: "expense" },
   ];
-  const shown = filterEntries(octoberRows, { q: "", account: "", dir: "expense", category: "" });
+  const shown = octoberRows.filter((entry) => entry.entryType === "expense");
   const markup = ledgerTableMarkup({
     groups: groupByMonth(shown), vocab: {}, e: escapeHtml, hideGroupHead: true,
     financeEntriesById: new Map([["out-2", { vatEur: "20.00" }]]),
@@ -947,10 +929,6 @@ test("a pending draft without a description says so instead of showing a fallbac
   // Verified rows keep the fallback: their description was reviewed.
   const verified = { id: "tx-1", transactionDate: "2026-11-10", counterparty: "Local Print Shop", description: "", entryType: "expense", amount: "5.00", currency: "EUR" };
   assert.match(ledgerRowMarkup(verified, { vocab: {}, e: escapeHtml }), /Business expense/);
-
-  // The hint is searchable, so drafts that still need a description can be found.
-  assert.deepEqual(filterEntries([draft, verified], { q: "no description" }), [draft]);
-  assert.deepEqual(filterEntries([draft], { q: "opencode" }), [draft]);
 });
 
 test("pending supplier credit shows a positive suspense amount and stays contra-expense", () => {
@@ -1152,15 +1130,6 @@ test("posted refunds stay out of money in/out totals, even when the refund excee
   const groups = groupByMonth([debit, refund, income, pending]);
   assert.equal(groups[0].moneyIn, 200, "only operating income is money in");
   assert.equal(groups[0].moneyOut, -50, "only the debit is money out; the refund reduces expenses elsewhere");
-  assert.deepEqual(
-    filterEntries([refund], { q: "", account: "", dir: "expense", category: "" }).map((entry) => entry.id),
-    ["synthetic-refund-100"],
-    "a refund filters as expense, never income",
-  );
-  assert.deepEqual(
-    filterEntries([refund], { q: "", account: "", dir: "income", category: "" }),
-    [],
-  );
   const markup = ledgerTableMarkup({ groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml });
   assert.match(markup, /title="Net column total in EUR">€280\.00<\/td>/, "the refund counts as displayed in the Net column");
 });

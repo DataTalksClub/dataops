@@ -20,11 +20,14 @@
 }
 .bookkeeping-surface [hidden] { display: none; }
 
-/* ---- header: title, month navigator, actions ---------------------------- */
+/* ---- header: title, month navigator, Add transaction, ⋯ menu ------------ */
 .bk-header.dk-page-header { align-items: center; gap: var(--dk-space-2) var(--dk-space-4); }
 .bk-header .dk-page-header__main { flex: 0 0 auto; }
 .bk-header .dk-page-header__title { margin: 0; }
-.bk-header .bookkeeping-period { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.bk-header .bookkeeping-period { flex: 0 1 auto; min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+/* Add transaction follows the month it creates into; the ⋯ menu ends the line. */
+.bk-actions { display: flex; flex: 1 1 auto; align-items: center; gap: var(--dk-space-2); min-width: 0; }
+.bk-actions .bk-more { margin-left: auto; }
 /* Save confirmations and errors float as a toast instead of pushing the
    table down; the surface clears them after a few seconds. */
 .bookkeeping-surface .bk-status { margin: 0; padding-right: var(--dk-space-4); font-size: var(--dk-text-sm); }
@@ -43,7 +46,8 @@
   list-style: none;
   cursor: pointer;
 }
-.bookkeeping-surface .bk-more > summary::before,
+/* Outranks finance.css's disclosure chevron, which pushed the dots out of the button. */
+.bookkeeping-surface details.bk-more:not(.dk-disclosure) > summary::before,
 .bookkeeping-surface .bk-more > summary::-webkit-details-marker { display: none; }
 .bk-more > summary svg { width: 16px; height: 16px; }
 .bk-more__menu { position: absolute; top: calc(100% + var(--dk-space-1)); right: 0; z-index: 20; min-width: 248px; }
@@ -57,28 +61,7 @@
 .bk-more__meta { margin-left: auto; color: var(--dk-text-muted); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-regular); }
 .bk-more__rule { margin: var(--dk-space-1) 0; border: 0; border-top: 1px solid var(--dk-border-default); }
 
-/* ---- one filter row ---------------------------------------------------- */
 .bk-main { display: flex; flex-direction: column; gap: var(--dk-space-2); flex: 1 1 auto; min-height: 0; min-width: 0; }
-.bk-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-2); min-width: 0; }
-/* On wide screens the filters sit inline; a phone folds them behind "Filters". */
-.bk-filters__more { display: contents; }
-.bookkeeping-surface .bk-filters__toggle { display: none; }
-.bookkeeping-surface .bk-filters .dk-input,
-.bookkeeping-surface .bk-filters .dk-select { min-height: var(--dk-size-control-sm); height: var(--dk-size-control-sm); font-size: var(--dk-text-sm); }
-.bk-filters__search { flex: 1 1 160px; min-width: 120px; max-width: 320px; }
-.bk-filters .dk-select { flex: 0 1 auto; width: auto; min-width: 0; max-width: 160px; }
-@media (min-width: 821px) { .bk-filters { flex-wrap: nowrap; } .bk-filters > *, .bk-filters__more > * { flex-shrink: 0; } .bk-filters .bk-filters__search { flex-shrink: 1; } }
-.bk-filters__count { color: var(--dk-text-muted); font-family: var(--dk-font-mono); font-size: var(--dk-text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.bk-filters__actions { display: inline-flex; align-items: center; gap: var(--dk-space-2); margin-left: auto; flex: none; }
-.bookkeeping-surface .bk-filters__actions [data-bookkeeping-add] {
-  display: inline-flex;
-  align-items: center;
-  height: var(--dk-size-control-sm);
-  min-height: var(--dk-size-control-sm);
-  padding: 0 var(--dk-space-3);
-  font-size: var(--dk-text-sm);
-}
-
 
 /* ---- the table -------------------------------------------------------- */
 .bk-table {
@@ -274,26 +257,12 @@ tr.bk-month__column-totals > th {
   .bookkeeping-surface.bookkeeping-surface { padding-top: var(--dk-space-4); }
   /* One header row: the period navigator names the page on a phone (the
      topbar already says Bookkeeping), the title stays for assistive tech. */
-  .bk-header.dk-page-header { flex-wrap: nowrap; gap: var(--dk-space-2); }
+  .bk-header.dk-page-header { gap: var(--dk-space-2); }
   .bk-header .dk-page-header__main {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
-  .bk-header .bookkeeping-period { flex: 1 1 auto; }
-  .bk-filters { flex-wrap: wrap; }
-  .bk-filters__search { flex: 1 1 0; min-width: 0; max-width: none; }
-  .bookkeeping-surface .bk-filters__toggle { display: inline-flex; gap: var(--dk-space-1); }
-  .bk-filters__toggle .dk-mono:empty { display: none; }
-  .bk-filters__more { display: none; }
-  .bk-filters[data-open] .bk-filters__more { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); order: 3; flex-basis: 100%; }
-  .bk-filters__more .dk-select { flex: 1 1 28%; min-width: 0; max-width: none; }
-  .bk-filters__actions { margin-left: auto; }
-  .bk-filters__count { font-size: var(--dk-text-sm); }
-  /* Add transaction keeps its name for assistive tech but shows only "+". */
-  .bk-filters [data-bookkeeping-add],
-  .bk-filters .bk-more { flex: none; }
-  .bk-filters [data-bookkeeping-add] > span:last-child {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
-  }
+  .bk-header .bookkeeping-period,
+  .bk-actions { flex: 1 1 100%; }
   .bk-table thead { display: none; }
   .bk-month__head th { top: 0; }
   .bk-col-account,
@@ -322,10 +291,6 @@ tr.bk-month__column-totals > th {
 
 /* Touch: every control in the page meets the 44px target. */
 @media (max-width: 820px), (pointer: coarse) {
-  .bookkeeping-surface .bk-filters .dk-input,
-  .bookkeeping-surface .bk-filters .dk-select,
-  .bookkeeping-surface .bk-filters .bk-toggle,
-  .bookkeeping-surface .bk-filters__actions [data-bookkeeping-add],
   .bookkeeping-surface .bk-more > summary { min-height: var(--dk-size-touch); height: var(--dk-size-touch); }
   .bookkeeping-surface .bk-more > summary { width: var(--dk-size-touch); }
   .bk-who { min-height: var(--dk-size-touch); justify-content: center; }

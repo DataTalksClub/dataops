@@ -1,8 +1,7 @@
 // Run from the repository root: node frontend/e2e/bookkeeping-ledger.mjs
 // Real integrated Finance component against a synthetic bookkeeping API (no
 // live data, no live writes). Covers the transaction table: one ~36px line
-// per transaction with split original/EUR amounts, month groups, one filter
-// row with URL-backed state, the "Needs category" / "No receipt" toggles,
+// per transaction with split original/EUR amounts, month groups, the "Needs category" / "No receipt" toggles,
 // inline Type/Category/Period saves, the details pane with the receipt one
 // click away, and the compact phone layout.
 // Screenshots go to .tmp/screenshots (and BOOKKEEPING_SCREENSHOT_DIR if set).
@@ -162,8 +161,8 @@ try {
   assert.match(await page.$eval("[data-period-heading]", (el) => el.textContent), /September 2026/);
   assert.equal(await page.$$eval(".bk-month", (els) => els.length), 1);
   assert.equal(await page.$$eval(".bk-row", (rows) => rows.length), 10);
-  // Nothing but the header, one filter row and the table on the page.
-  for (const gone of ["[data-worklist]", ".bookkeeping-totals", "#bookkeeping-ledger-heading"])
+  // Nothing but the header and the table on the page: no filter controls.
+  for (const gone of ["[data-worklist]", ".bookkeeping-totals", "#bookkeeping-ledger-heading", ".bk-filters", "[data-filter]", "[data-shown-count]"])
     assert.equal(await page.$(gone), null, `${gone} is gone`);
   assert.equal(await page.$eval("#bookkeeping-evidence", (el) => el.hidden), true);
   assert.equal(await page.$eval("#bookkeeping-package", (el) => el.hidden), true);
@@ -205,15 +204,7 @@ try {
   assert.deepEqual(puts.map((c) => c.body), [{ subtype: "Services" }, { category: "Freelance & Contractors" }]);
   assert.equal(await page.$eval('[data-needs-count="category"]', (el) => el.textContent), "4", "counts refresh on the next render");
 
-  // Search + account filter compose; clearing goes back to the month.
   await page.click('[data-needs="category"]');
-  await page.fill('[data-filter="q"]', "workspace seats");
-  assert.equal(await page.$$eval(".bk-row", (rows) => rows.length), 1);
-  await page.fill('[data-filter="q"]', "");
-  await page.selectOption('[data-filter="account"]', "Ledgerly");
-  assert.equal(await page.$$eval(".bk-row", (rows) => rows.length), 2);
-  assert.match(await page.evaluate(() => location.search), /account=Ledgerly/);
-  await page.selectOption('[data-filter="account"]', "");
 
   // Clicking a row opens its details beside the table, URL-backed.
   await page.click('.bk-row[data-tx="tx-21"] .bk-col-date');

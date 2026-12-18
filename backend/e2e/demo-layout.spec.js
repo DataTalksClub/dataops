@@ -83,9 +83,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 1280, height: 800
       // Moved create actions sit on their collection, right after its title,
       // never in the page header's corner.
       if (route === '/bookkeeping') {
-        // Add transaction follows the filters it creates into, like the queue.
-        await expect(header.getByRole('button', { name: 'Add transaction', exact: true })).toHaveCount(0);
-        await expect(page.locator('.bk-filters').getByRole('button', { name: 'Add transaction', exact: true })).toBeVisible();
+        // The header sits directly on the table and holds no filters: Add
+        // transaction follows the month it creates into, not the far corner.
+        const add = await header.getByRole('button', { name: 'Add transaction', exact: true }).boundingBox();
+        const period = await header.locator('[data-period-toolbar]').boundingBox();
+        expect(add.x - (period.x + period.width), `${route}: action follows the month navigator`).toBeLessThan(24);
+        await expect(page.locator('.bookkeeping-surface :is(input[type="search"], [data-filter], .bk-filters)')).toHaveCount(0);
       }
       const collectionAction = { '/users': 'Add user' }[route];
       if (collectionAction) {

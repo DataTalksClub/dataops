@@ -3,11 +3,14 @@ import { test } from "node:test";
 
 import {
   createBookkeepingRouter,
+  emptyLedgerMarkup,
+  LEDGER_PARAMS,
   ledgerClickAction,
   markSelectedLedgerRow,
   readBookkeepingRoute,
   writeBookkeepingRoute,
 } from "../src/surfaces/finance/bookkeeping-ledger.js";
+import { bookkeepingSurfaceMarkup } from "../src/surfaces/finance/bookkeeping-markup.js";
 
 // Minimal DOM stub: tag + dataset + parent chain with a closest() that
 // covers the selectors the ledger delegation uses.
@@ -48,36 +51,46 @@ test("statement evidence opens from a bank row without routing to a ledger trans
   assert.deepEqual(ledgerClickAction(node("svg", {}, button)), { action: "statement", id: "statement-1" });
 });
 
-test("the route keeps the list context next to the open item", () => {
-  const route = readBookkeepingRoute("?month=2026-11&q=veselka&dir=expense&tx=abc&view=&invoice=");
-  assert.equal(route.lens, "2026-11");
-  assert.equal(route.filters.q, "veselka");
-  assert.equal(route.filters.dir, "expense");
-  assert.equal(route.tx, "abc");
-  assert.equal(route.view, "");
-  assert.equal(route.invoice, "");
+test("the route keeps the month next to the open item", () => {
+  const route = readBookkeepingRoute("?month=2026-11&tx=abc&view=&invoice=");
+  assert.deepEqual(route, { lens: "2026-11", tx: "abc", view: "", invoice: "" });
 
-  const query = writeBookkeepingRoute({
-    lens: "2026-11", defaultLens: "2026-11", filters: route.filters, tx: "abc", view: "", invoice: "",
-  });
-  assert.equal(query, "?q=veselka&dir=expense&tx=abc");
+  const query = writeBookkeepingRoute({ lens: "2026-11", defaultLens: "2026-11", tx: "abc", view: "", invoice: "" });
+  assert.equal(query, "?tx=abc");
 
   const invoiceQuery = writeBookkeepingRoute({
-    lens: "2026-11", defaultLens: "2026-10", filters: { q: "", account: "", dir: "", category: "" },
-    tx: "", view: "invoices", invoice: "draft-1",
+    lens: "2026-11", defaultLens: "2026-10", tx: "", view: "invoices", invoice: "draft-1",
   });
   assert.equal(invoiceQuery, "?month=2026-11&view=invoices&invoice=draft-1");
 
   // The invoice id never travels without the invoice review.
   const dropped = writeBookkeepingRoute({
-    lens: "2026-11", defaultLens: "2026-10", filters: { q: "", account: "", dir: "", category: "" },
-    tx: "", view: "", invoice: "draft-1",
+    lens: "2026-11", defaultLens: "2026-10", tx: "", view: "", invoice: "draft-1",
   });
   assert.equal(dropped, "?month=2026-11");
 
   assert.equal(readBookkeepingRoute("?view=bogus").view, "");
   assert.equal(readBookkeepingRoute("?month=all").lens, "all");
   assert.equal(readBookkeepingRoute("?month=november").lens, "");
+});
+
+test("an old address with filter parameters opens the month unfiltered", () => {
+  const route = readBookkeepingRoute("?month=2026-11&q=veselka&account=Card&dir=expense&category=Travel&tx=abc");
+  assert.deepEqual(route, { lens: "2026-11", tx: "abc", view: "", invoice: "" });
+  // The address the surface writes back carries none of them.
+  assert.equal(writeBookkeepingRoute({ ...route, defaultLens: "2026-10" }), "?month=2026-11&tx=abc");
+  assert.deepEqual(LEDGER_PARAMS, ["month", "tx", "view", "invoice"]);
+});
+
+test("the Bookkeeping view renders no filter controls", () => {
+  const markup = bookkeepingSurfaceMarkup();
+  const main = markup.slice(0, markup.indexOf('data-secondary="files"'));
+  assert.doesNotMatch(main, /type="search"|<select|data-filter|bk-filters|data-shown-count|data-active-filters/);
+  assert.doesNotMatch(main, /Search counterparty|All accounts|All categories|In &amp; out|>\s*Filters\b/);
+  // Add transaction and the ⋯ menu share the header line with the month navigator.
+  const header = main.slice(main.indexOf("<header"), main.indexOf("</header>"));
+  assert.match(header, /data-period-toolbar[\s\S]*data-bookkeeping-add[\s\S]*data-more/);
+  assert.equal(emptyLedgerMarkup({ lensTitle: "October 2026", e: (value) => value }).includes("filter"), false);
 });
 
 test("clicking any line item opens that item, never the full invoice list", () => {
@@ -117,9 +130,6 @@ test("form controls, deal links and empty space keep their own behavior", () => 
   assert.equal(ledgerClickAction(node("input", {}, cell)), null);
   assert.equal(ledgerClickAction(node("a", { dealLink: "" }, cell)), null);
 
-  const clearer = node("button", { clearFilters: "" });
-  assert.deepEqual(ledgerClickAction(clearer), { action: "clear-filters" });
-
   assert.equal(ledgerClickAction(node("td", {}, node("tbody", {}, node("table")))), null);
   assert.equal(ledgerClickAction(null), null);
 });
@@ -154,8 +164,7 @@ test("opening an item pushes history; Back restores the list context", () => {
   globalThis.addEventListener = (name, listener) => listeners.set(name, listener);
   const entries = [{ id: "tx-1" }, { id: "tx-2" }];
   let rendered = 0, opened = null, closed = 0, drafted = null;
-  const state = { lens: "2026-11", defaultLens: "2026-11", filters: { q: "", account: "", dir: "", category: "" },
-    tx: "", view: "", invoice: "" };
+  const state = { lens: "2026-11", defaultLens: "2026-11", tx: "", view: "", invoice: "" };
   try {
     const router = createBookkeepingRouter({
       locationRef,
@@ -163,7 +172,6 @@ test("opening an item pushes history; Back restores the list context", () => {
       getRoute: () => ({ ...state }),
       setRoute: (route) => {
         state.lens = route.lens || state.defaultLens;
-        state.filters = route.filters;
         state.view = route.view;
         state.invoice = route.invoice;
         state.tx = route.tx;
@@ -198,11 +206,13 @@ test("opening an item pushes history; Back restores the list context", () => {
     assert.equal(drafted, "draft-9");
     assert.equal(rendered, 2);
 
-    // Filter keystrokes replace in place instead of pushing.
-    state.filters = { q: "veselka", account: "", dir: "", category: "" };
+    // A re-render in another month replaces in place instead of pushing.
+    state.view = "";
+    state.invoice = "";
+    state.lens = "2026-09";
     router.sync();
     assert.deepEqual(pushes, ["/bookkeeping?tx=tx-1"]);
-    assert.ok(replaces.at(-1).includes("q=veselka"));
+    assert.equal(replaces.at(-1), "/bookkeeping?month=2026-09");
   } finally {
     globalThis.addEventListener = originalAddEventListener;
   }
@@ -223,7 +233,7 @@ test("Back to the forwarded-invoice list with no open draft leaves the list on i
     createBookkeepingRouter({
       locationRef,
       historyRef,
-      getRoute: () => ({ lens: "", defaultLens: "", filters: { q: "", account: "", dir: "", category: "" }, tx: "", view: "", invoice: "" }),
+      getRoute: () => ({ lens: "", defaultLens: "", tx: "", view: "", invoice: "" }),
       setRoute: () => {},
       render: () => {},
       findEntry: () => null,
@@ -254,7 +264,7 @@ function routerHarness({ pathname = "/bookkeeping", isLive } = {}) {
     pushState: (state, _title, url) => { writes.push(["push", url, state]); locationRef.search = url.slice(pathname.length); historyRef.state = state; },
     replaceState: (state, _title, url) => { writes.push(["replace", url]); locationRef.search = url.slice(pathname.length); historyRef.state = state; },
   };
-  const route = { lens: "", defaultLens: "", filters: {}, tx: "", view: "", invoice: "" };
+  const route = { lens: "", defaultLens: "", tx: "", view: "", invoice: "" };
   const calls = { set: 0, rendered: 0, opened: 0, closed: 0, drafted: [] };
   const originalAddEventListener = globalThis.addEventListener;
   globalThis.addEventListener = (name, listener, options) => {

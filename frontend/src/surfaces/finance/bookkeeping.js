@@ -8,14 +8,10 @@ import {
 import { createBookkeepingReports } from "./bookkeeping-reporting.js";
 import { createBookkeepingEvidence, openPrivateDownload } from "./bookkeeping-evidence.js";
 import {
-  accountsOf,
   bankOnlyEntriesFromMonthViews,
   CLASSIFICATION_FIELDS,
   createBookkeepingRouter,
-  displayRowCount,
   emptyLedgerMarkup,
-  filterEntries,
-  filtersFromParams,
   groupByMonth,
   inLens,
   invoiceSourceDocuments,
@@ -91,7 +87,6 @@ export function createBookkeepingSurface(context) {
     // The lens is a month ("YYYY-MM"), a year, or "all". Without one in the
     // URL it opens on the latest month that has transactions.
     let lens = initialRoute.lens;
-    let filters = initialRoute.filters;
     let selectedId = initialRoute.tx || "";
     // Secondary views (files, package/VAT, invoices, tuition) ride ?view= on
     // the ledger path; inventory is a separate surface at /inventory.
@@ -157,11 +152,10 @@ export function createBookkeepingSurface(context) {
     const router = createBookkeepingRouter({
       locationRef,
       historyRef,
-      getRoute: () => ({ lens, defaultLens, filters, tx: selectedId, view, invoice: selectedInvoiceId }),
+      getRoute: () => ({ lens, defaultLens, tx: selectedId, view, invoice: selectedInvoiceId }),
       setRoute: (route) => {
         const previousLens = lens;
         lens = route.lens || defaultLens || lens;
-        filters = route.filters;
         view = route.view;
         selectedInvoiceId = route.invoice;
         selectedId = route.tx;
@@ -174,7 +168,6 @@ export function createBookkeepingSurface(context) {
       render: () => {
         navigation.refresh();
         renderView();
-        renderFilterOptions();
         renderLedger();
       },
       findEntry: (id) => entries.find((entry) => entry.id === id) || null,
@@ -229,7 +222,6 @@ export function createBookkeepingSurface(context) {
         if (mine !== statementLinkLoad) return;
         statementLinks = new Map();
       }
-      renderFilterOptions();
       renderLedger();
     }
     function setLens(month) {
@@ -242,7 +234,6 @@ export function createBookkeepingSurface(context) {
     function renderAll() {
       navigation.refresh();
       renderView();
-      renderFilterOptions();
       renderLedger();
       void financeSummary.ensure();
       if (view === "package") renderPackageReview();
@@ -251,6 +242,7 @@ export function createBookkeepingSurface(context) {
     function renderView() {
       surface.dataset.bkView = view || "transactions";
       surface.querySelector("[data-bk-main]").hidden = Boolean(view);
+      surface.querySelector("[data-bk-actions]").hidden = Boolean(view);
       surface.classList.toggle("dk-fill", !view);
       surface.querySelectorAll("[data-secondary]").forEach((section) => {
         section.hidden = section.dataset.secondary !== view;
@@ -291,27 +283,11 @@ export function createBookkeepingSurface(context) {
       syncUrl({ push });
       await openMountedInvoice(selectedInvoiceId);
     }
-    function optionList(select, values, allLabel, current) {
-      select.innerHTML = [
-        html`<option value="">${allLabel}</option>`,
-        ...[...new Set([...values, ...(current ? [current] : [])])].map(
-          (value) => html`<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`,
-        ),
-      ].join("");
-      select.value = current || "";
-    }
-    function renderFilterOptions() {
-      if (!ledgerLoaded) return;
-      const options = [...entries, ...bankOnlyEntries];
-      vocab = Object.fromEntries(CLASSIFICATION_FIELDS.map(({ field }) => [field, vocabulary(options, field)]));
-      optionList(surface.querySelector('[data-filter="account"]'), accountsOf(options, statementLinks), "All accounts", filters.account);
-      optionList(surface.querySelector('[data-filter="category"]'), vocab.category, "All categories", filters.category);
-      surface.querySelector('[data-filter="dir"]').value = filters.dir;
-      const search = surface.querySelector('[data-filter="q"]');
-      if (search.value !== filters.q) search.value = filters.q;
-    }
     function renderLedger() {
       if (!ledgerLoaded) return;
+      // The Type and Category values the rows' inline selects offer.
+      vocab = Object.fromEntries(CLASSIFICATION_FIELDS.map(({ field }) =>
+        [field, vocabulary([...entries, ...bankOnlyEntries], field)]));
       const sourceRows = ledgerEntriesForLens();
       const financeEntriesById = financeSummary.entryMap();
       const scoped = monthlyLedgerEntries(sourceRows, lens, financeEntriesById);
@@ -326,24 +302,17 @@ export function createBookkeepingSurface(context) {
         e: escapeHtml,
       };
       const ownerSection = ownerWithdrawalsMarkup(sourceRows, lens, { ...ledgerOptions, monthView: reconciliationCache.get(lens) });
-      const shown = filterEntries(scoped, filters, { accountNameOf: (entry) => resolveAccountName(entry, statementLinks) });
-      surface.querySelector("[data-shown-count]").textContent =
-        `${displayRowCount(shown)} of ${displayRowCount(scoped)}`;
-      const active = ["account", "dir", "category"].filter((name) => filters[name]).length;
-      surface.querySelector("[data-active-filters]").textContent = active ? String(active) : "";
-      const filtered = Boolean(filters.q || filters.account || filters.dir || filters.category);
-      if (!shown.length) {
+      if (!scoped.length) {
         const latest = [...entries].map((e) => String(e.transactionDate || "")).sort().pop();
         ledger.innerHTML = emptyLedgerMarkup({
           lensTitle: lens === "all" ? "any period" : /^\d{4}$/.test(lens) ? lens : monthLabel(lens),
-          filtered: filtered && scoped.length > 0,
           latest,
           e: escapeHtml,
         }) + financeSummary.markup(escapeHtml) + ownerSection;
         return;
       }
       ledger.innerHTML = ledgerTableMarkup({
-        groups: groupByMonth(shown),
+        groups: groupByMonth(scoped),
         ...ledgerOptions,
         // The period navigator already names a single month at the top of
         // the page; only a year or "all records" needs in-table month heads.
@@ -366,12 +335,10 @@ export function createBookkeepingSurface(context) {
         await entriesLoaded;
         if (generation !== reconciliationGeneration || requestedLens !== lens) return;
         bankOnlyEntries = bankOnlyEntriesFromMonthViews(views, entries);
-        renderFilterOptions();
         renderLedger();
       } catch {
         if (generation !== reconciliationGeneration || requestedLens !== lens) return;
         bankOnlyEntries = [];
-        renderFilterOptions();
         renderLedger();
         status.textContent = "Bank statement lines are temporarily unavailable.";
       }
@@ -618,10 +585,7 @@ export function createBookkeepingSurface(context) {
       refreshEvidence,
       onStatementLinked: refreshReconciliation,
       saveField,
-      onTransactionUpdated: () => {
-        renderFilterOptions();
-        renderLedger();
-      },
+      onTransactionUpdated: () => renderLedger(),
       safeAction,
       setStatus: (text) => {
         status.textContent = text;
@@ -641,22 +605,6 @@ export function createBookkeepingSurface(context) {
     });
 
     // ---- wiring --------------------------------------------------------------
-    surface.querySelector(".bk-filters").addEventListener("input", (event) => {
-      const name = event.target.dataset?.filter;
-      if (!name) return;
-      filters = { ...filters, [name]: String(event.target.value || "").trim() };
-      renderLedger();
-      syncUrl();
-    });
-    surface.querySelector(".bk-filters").addEventListener("click", (event) => {
-      const disclosure = event.target.closest("[data-filters-toggle]");
-      if (disclosure) {
-        const open = disclosure.getAttribute("aria-expanded") !== "true";
-        disclosure.setAttribute("aria-expanded", String(open));
-        surface.querySelector("[data-filters]").toggleAttribute("data-open", open);
-        return;
-      }
-    });
     ledger.addEventListener("click", (event) => {
       const action = ledgerClickAction(event.target);
       if (!action) return;
@@ -668,13 +616,6 @@ export function createBookkeepingSurface(context) {
       if (action.action === "document") {
         event.preventDefault();
         safeAction(() => viewDocument(action.id), "Could not open the file");
-        return;
-      }
-      if (action.action === "clear-filters") {
-        filters = filtersFromParams(new URLSearchParams());
-        renderFilterOptions();
-        renderLedger();
-        syncUrl();
         return;
       }
       // Every line item opens in place: a posted transaction opens its
