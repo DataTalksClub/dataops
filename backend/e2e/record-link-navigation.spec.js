@@ -12,6 +12,7 @@ const { setupPageWithAuth } = require('./helpers/auth');
 const { createDocsCacheRoot } = require('./helpers/docs-content-root');
 const { seedOperationsData } = require('./helpers/seed-operations-data');
 const { startOwnedTestServer, stopOwnedTestServer } = require('./helpers/isolated-capability-server');
+const { recordStates, statesOf, watchApi } = require('./helpers/navigation-recording');
 
 let server;
 let organizationId;
@@ -34,42 +35,6 @@ async function slow(paths, delayMs = 250) {
   await send('POST', '/__e2e__/route-faults', {
     faults: paths.map((path) => ({ method: 'GET', path, delayMs, remaining: 20 })),
   });
-}
-
-// Records, inside the page, every distinct thing the content area shows: its
-// headings plus any loading message. The recorder living through the click is
-// itself the proof that the application was not reloaded.
-async function recordStates(page) {
-  await page.evaluate(() => {
-    const main = document.querySelector('#document-list');
-    const snapshot = () => {
-      const visible = (element) => element.offsetParent !== null;
-      const headings = [...main.querySelectorAll('h1,h2')].filter(visible).map((element) => element.textContent.trim());
-      const loading = [...new Set((main.innerText || '').match(/Loading[^\n.…]*/g) || [])];
-      return JSON.stringify({ headings, loading });
-    };
-    window.__recordLinkStates = [snapshot()];
-    new MutationObserver(() => {
-      const next = snapshot();
-      const states = window.__recordLinkStates;
-      if (states[states.length - 1] !== next) states.push(next);
-    }).observe(main, { childList: true, subtree: true, characterData: true, attributes: true });
-  });
-}
-
-const statesOf = (page) => page.evaluate(() => window.__recordLinkStates.map((state) => JSON.parse(state)));
-
-function watchApi(page) {
-  const requests = [];
-  const documents = [];
-  page.on('request', (request) => {
-    const url = new URL(request.url());
-    if (request.resourceType() === 'document') documents.push(url.pathname);
-    if (url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/telemetry')) {
-      requests.push(`${request.method()} ${url.pathname}${url.search}`);
-    }
-  });
-  return { requests, documents };
 }
 
 test.beforeAll(async () => {

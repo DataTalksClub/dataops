@@ -1,0 +1,259 @@
+// A link to a record deep inside a surface opens it in one wave of reads.
+//
+// The email queue, a sales campaign and Bookkeeping used to read the record's
+// surroundings first and only then ask for what the link named: the queue's
+// list before the linked email, the campaign before its email drafts, the
+// ledger before its evidence and before the month's summary and statement
+// lines. Each step was a round trip and usually another loading message.
+// These tests pin the target: reads that do not depend on each other start
+// together, each is made once, and the page shows one loading state shaped
+// like the destination. A link to a Card opens the Card dialog over the page
+// it is on, the same way a link to a Task does. Synthetic data only.
+const { test, expect } = require('@playwright/test');
+const { setupPageWithAuth } = require('./helpers/auth');
+const { createDocsCacheRoot } = require('./helpers/docs-content-root');
+const { seedOperationsData } = require('./helpers/seed-operations-data');
+const { startOwnedTestServer, stopOwnedTestServer } = require('./helpers/isolated-capability-server');
+const { addLink, chainedReads, recordStates, statesOf, watchApi } = require('./helpers/navigation-recording');
+
+const PLAN_ID = 'synthetic-link-plan';
+
+let server;
+let transactionId;
+let waitingEmailId;
+let rejectedEmailId;
+let salesCampaignId;
+let card;
+
+async function send(method, path, body) {
+  const response = await fetch(`${server.baseURL}${path}`, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  expect(response.ok, `${method} ${path} ${response.status}`).toBeTruthy();
+  return response.json();
+}
+
+// Slows reads at the server, so reads made one after another are told apart
+// from reads made together, and every state the page passes through stays on
+// screen long enough to be recorded.
+async function slow(paths, delayMs = 250) {
+  await send('POST', '/__e2e__/route-faults', {
+    faults: paths.map((path) => ({ method: 'GET', path, delayMs, remaining: 20 })),
+  });
+}
+
+const queueEmail = (key, subject) => send('POST', '/api/email-queue/items', {
+  idempotencyKey: key,
+  basis: 'custom',
+  content: {
+    recipients: [{ email: `${key}@example.invalid`, name: 'Synthetic Lead' }],
+    subject,
+    text: 'A synthetic note.\n\nSecond paragraph.',
+  },
+});
+
+// Every API read has answered and no new one follows. The email preview keeps
+// the network busy, so the queue cannot wait for the page to go idle.
+async function settled(page, timeline) {
+  await expect.poll(() => timeline.length > 0 && timeline.every((entry) => entry.finishedAt !== null)).toBe(true);
+  await page.waitForTimeout(400);
+  expect(timeline.every((entry) => entry.finishedAt !== null)).toBe(true);
+}
+
+// Opens a light page to click from, with everything it loads settled.
+async function openOrigin(page, path = '/plans') {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setupPageWithAuth(page);
+  await page.goto(`${server.baseURL}${path}`);
+  await expect(page.locator('#document-list h1').first()).toBeVisible();
+  await page.waitForLoadState('networkidle');
+}
+
+test.beforeAll(async () => {
+  server = await startOwnedTestServer({
+    environment: { DTC_CACHE_ROOT: createDocsCacheRoot('deep-link-navigation') },
+  });
+  await seedOperationsData(server.baseURL);
+  const created = await send('POST', '/api/bookkeeping/transactions', {
+    description: 'Synthetic sponsor payment', transactionDate: '2026-11-12', counterparty: 'Synthetic Link Sponsor',
+    amount: '1500.00', currency: 'EUR', entryType: 'income',
+  });
+  transactionId = (created.item || created.transaction || created).id;
+
+  waitingEmailId = (await queueEmail('deep-link-waiting', 'Synthetic waiting hello')).item.id;
+  const rejected = (await queueEmail('deep-link-rejected', 'Synthetic rejected hello')).item;
+  rejectedEmailId = rejected.id;
+  await send('POST', `/api/email-queue/items/${rejectedEmailId}/reject`, { revision: rejected.revision, reason: 'synthetic' });
+
+  const campaign = await send('POST', '/api/sales-campaigns', {
+    kind: 'dated', title: 'Synthetic sponsor push', milestoneDate: '2027-03-31', nextAction: 'Start outreach',
+  });
+  salesCampaignId = campaign.campaign.id;
+
+  await send('POST', '/api/plans', {
+    id: PLAN_ID, title: 'Synthetic link plan', status: 'active', ownerId: '00000000-0000-0000-0000-000000000001',
+  });
+  card = (await send('GET', '/api/cards')).cards.items[0];
+});
+
+test.afterAll(async () => stopOwnedTestServer(server));
+
+test.afterEach(async () => {
+  await fetch(`${server.baseURL}/__e2e__/route-faults`, { method: 'DELETE' });
+});
+
+test('a link to an email outside the open tab reads it together with the queue', async ({ page }) => {
+  await openOrigin(page);
+  await slow(['/api/email-queue', `/api/email-queue/items/${rejectedEmailId}`]);
+  const link = await addLink(page, `/email-queue?item=${rejectedEmailId}`);
+  await recordStates(page);
+  const { requests, documents, timeline } = watchApi(page);
+  await link.click();
+
+  await expect(page.locator('.eq-title')).toHaveText('Synthetic rejected hello');
+  await settled(page, timeline);
+  expect(documents).toEqual([]);
+  // The rejected email is not in the "To review" tab: its own read does not wait for the list.
+  expect([...requests].sort()).toEqual([
+    `GET /api/email-queue/items/${rejectedEmailId}`,
+    'GET /api/email-queue?status=review',
+  ]);
+  expect(chainedReads(timeline)).toEqual([]);
+  // The email pane goes from loading to the email, never through "not in the queue".
+  const headings = new Set((await statesOf(page)).slice(1).flatMap((state) => state.headings));
+  expect([...headings].sort()).toEqual(['Email', 'Email queue', 'Emails', 'Synthetic rejected hello']);
+  await expect(page.getByText('This email is not in the queue')).toHaveCount(0);
+});
+
+test('a link to an email waiting for review asks only for its exact copy after it', async ({ page }) => {
+  await openOrigin(page);
+  await slow(['/api/email-queue', `/api/email-queue/items/${waitingEmailId}`]);
+  const link = await addLink(page, `/email-queue?item=${waitingEmailId}`);
+  const { requests, timeline } = watchApi(page);
+  await link.click();
+
+  await expect(page.locator('.eq-title')).toHaveText('Synthetic waiting hello');
+  await expect(page.locator('.eq-queue')).not.toContainText('Loading');
+  await settled(page, timeline);
+  expect(new Set(requests).size).toBe(requests.length);
+  // The exact copy is presented only for an email that can be approved, so it follows the email itself.
+  expect(chainedReads(timeline)).toEqual([`GET /api/email-queue/items/${waitingEmailId}/review`]);
+});
+
+test('a sales campaign opens with its email drafts in one wave and one paint', async ({ page }) => {
+  await openOrigin(page);
+  await slow([`/api/sales-campaigns/${salesCampaignId}`, '/api/email-queue']);
+  const link = await addLink(page, `/sales-campaigns/${salesCampaignId}`);
+  await recordStates(page);
+  const { requests, documents, timeline } = watchApi(page);
+  await link.click();
+
+  await expect(page.getByRole('heading', { name: 'Synthetic sponsor push' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Email drafts' })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(documents).toEqual([]);
+  expect([...requests].sort()).toEqual([
+    `GET /api/email-queue?campaignId=${salesCampaignId}`,
+    `GET /api/sales-campaigns/${salesCampaignId}`,
+  ]);
+  expect(chainedReads(timeline)).toEqual([]);
+
+  // One loading state, then the whole campaign: never the campaign without its drafts section.
+  const states = (await statesOf(page)).slice(1);
+  expect([...new Set(states.flatMap((state) => state.loading))]).toEqual(['Loading campaign']);
+  const painted = states.filter((state) => state.headings.includes('Synthetic sponsor push'));
+  expect(painted.length).toBeGreaterThan(0);
+  expect(painted.every((state) => state.headings.includes('Email drafts'))).toBe(true);
+});
+
+test('a Bookkeeping month opens from Finance with every read in one wave', async ({ page }) => {
+  await openOrigin(page, '/finance');
+  const link = page.locator('a[href^="/bookkeeping?month="]').first();
+  await expect(link).toBeVisible();
+  const month = new URL(await link.getAttribute('href'), server.baseURL).searchParams.get('month');
+  const [year, monthNumber] = month.split('-').map(Number);
+  const shifted = (delta) => {
+    const index = year * 12 + (monthNumber - 1) + delta;
+    return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
+  };
+  const reads = [
+    '/api/bookkeeping/transactions', '/api/bookkeeping/invoices',
+    '/api/bookkeeping/documents', '/api/bookkeeping/links', '/api/bookkeeping/accounts', '/api/bookkeeping/reports',
+    '/api/finance/summary',
+    `/api/reconcile/months/${shifted(-1)}`, `/api/reconcile/months/${month}`, `/api/reconcile/months/${shifted(1)}`,
+  ];
+  await slow(reads);
+  await recordStates(page);
+  const { requests, documents, timeline } = watchApi(page);
+  await link.click();
+
+  await expect(page).toHaveURL(new RegExp(`/bookkeeping\\?month=${month}`));
+  await expect(page.locator('.bookkeeping-ledger')).not.toContainText('Loading transactions');
+  await page.waitForLoadState('networkidle');
+  expect(documents).toEqual([]);
+  // The address names the month, so nothing waits for the ledger to work it out.
+  expect([...requests].sort()).toEqual(reads.map((path) => (
+    path === '/api/finance/summary' ? `GET ${path}?year=${year}` : `GET ${path}`
+  )).sort());
+  expect(chainedReads(timeline)).toEqual([]);
+
+  // Finance, then one loading state, then the month with its sections filled.
+  const loading = [...new Set((await statesOf(page)).flatMap((state) => state.loading))];
+  expect(loading).toEqual(['Loading transactions']);
+});
+
+test('a link to a Bookkeeping line item reads the ledger and its evidence together', async ({ page }) => {
+  await openOrigin(page);
+  const ledgerReads = [
+    '/api/bookkeeping/transactions', '/api/bookkeeping/invoices',
+    '/api/bookkeeping/documents', '/api/bookkeeping/links', '/api/bookkeeping/accounts', '/api/bookkeeping/reports',
+  ];
+  await slow(ledgerReads);
+  const link = await addLink(page, `/bookkeeping?tx=${transactionId}`);
+  const { requests, documents, timeline } = watchApi(page);
+  await link.click();
+
+  await expect(page.locator('#bookkeeping-transaction-dialog')).toBeVisible();
+  await expect(page.locator('#bookkeeping-transaction-dialog')).toContainText('Synthetic Link Sponsor');
+  await page.waitForLoadState('networkidle');
+  expect(documents).toEqual([]);
+  expect(new Set(requests).size).toBe(requests.length);
+  expect(requests).toEqual(expect.arrayContaining(ledgerReads.map((path) => `GET ${path}`)));
+  // Only what depends on the line item's month waits for the ledger: the
+  // year's summary, that month's statement lines and the item's suggestions.
+  const chained = chainedReads(timeline);
+  expect(chained.filter((request) => ledgerReads.some((path) => request === `GET ${path}`))).toEqual([]);
+  expect(chained.every((request) => /\/api\/(finance\/summary|reconcile\/months\/|bookkeeping\/transactions\/[^/]+\/suggestions)/.test(request))).toBe(true);
+});
+
+test('a Card link on a plan opens the Card dialog over the plan', async ({ page }) => {
+  // No API links a Card to a plan yet, so the plan's real work response is
+  // given one Card that exists. Nothing else on the page is intercepted.
+  await page.route(`**/api/plans/${PLAN_ID}/work`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.cards = [{ id: card.id, title: card.title, anchorDate: card.anchorDate, stage: card.stage }];
+    return route.fulfill({ response, json: body });
+  });
+  await openOrigin(page, `/plans/${PLAN_ID}`);
+  const link = page.locator(`a[href="/cards?cardId=${card.id}"]`);
+  await expect(link).toBeVisible();
+  const { requests, documents } = watchApi(page);
+  await link.click();
+
+  await expect(page.locator('#card-panel')).toBeVisible();
+  await expect(page.locator('#card-panel')).toContainText(card.title);
+  await expect(page).toHaveURL(new RegExp(`/plans/${PLAN_ID}\\?card=${card.id}$`));
+  await page.waitForLoadState('networkidle');
+  expect(documents).toEqual([]);
+  // The Cards board is not loaded just to carry the dialog, and the plan stays under it.
+  expect(requests.filter((request) => /^GET \/api\/(cards(\?|$)|tasks\?status|recurring|templates(\?|$))/.test(request))).toEqual([]);
+  expect(requests.filter((request) => request.startsWith(`GET /api/plans/${PLAN_ID}`))).toEqual([]);
+  await expect(page.getByRole('heading', { name: 'Synthetic link plan' })).toBeVisible();
+
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/plans/${PLAN_ID}$`));
+  await expect(page.locator('#card-panel')).toBeHidden();
+});
