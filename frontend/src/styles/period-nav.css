@@ -34,10 +34,12 @@
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
+@media (hover: hover) {
 .period-nav__today:hover {
   border-color: var(--dk-border-default);
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
+}
 }
 .period-nav__arrows {
   display: inline-flex;
@@ -58,9 +60,11 @@
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
+@media (hover: hover) {
 .period-nav__arrow:hover:not(:disabled) {
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
+}
 }
 .period-nav__arrow:disabled {
   cursor: default;
@@ -94,9 +98,11 @@
   user-select: none;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
+@media (hover: hover) {
 .period-nav__title-btn:hover {
   border-color: var(--dk-border-default);
   background: var(--dk-bg-hover);
+}
 }
 .period-nav__title {
   color: var(--dk-text-heading);
@@ -111,9 +117,14 @@
   color: var(--dk-text-muted);
   transition: transform 150ms ease, color 150ms ease;
 }
-.period-nav__title-btn:hover .period-nav__chevron,
+
 .period-nav__title-btn[aria-expanded="true"] .period-nav__chevron {
   color: var(--dk-text-heading);
+}
+@media (hover: hover) {
+.period-nav__title-btn:hover .period-nav__chevron {
+  color: var(--dk-text-heading);
+}
 }
 .period-nav__title-btn[aria-expanded="true"] .period-nav__chevron {
   transform: rotate(180deg);
@@ -177,10 +188,12 @@
   line-height: 1;
   cursor: pointer;
 }
+@media (hover: hover) {
 .period-nav__year-btn:hover {
   border-color: var(--dk-border-strong);
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
+}
 }
 .period-nav__months {
   display: grid;
@@ -200,10 +213,12 @@
   font-weight: var(--dk-weight-bold);
   cursor: pointer;
 }
+@media (hover: hover) {
 .period-nav__month:hover {
   border-color: var(--dk-border-default);
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
+}
 }
 .period-nav__month.is-selected {
   border-color: transparent;
@@ -235,10 +250,12 @@
   white-space: nowrap;
   cursor: pointer;
 }
+@media (hover: hover) {
 .period-nav__shortcut:hover {
   border-color: var(--dk-border-strong);
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
+}
 }
 
 /* On phones the toolbar is a plain row, not a card: nothing crowds an edge

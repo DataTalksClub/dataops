@@ -41,10 +41,16 @@
   border-top: 0;
 }.ops-admin-card::after {
   content: none;
-}.ops-admin-card:hover,
+}
 .ops-admin-card:focus-visible {
   border-color: var(--dk-border-default);
   background: var(--dk-bg-hover);
+}
+@media (hover: hover) {
+.ops-admin-card:hover {
+  border-color: var(--dk-border-default);
+  background: var(--dk-bg-hover);
+}
 }.ops-admin-card strong {
   color: var(--dk-text-heading);
   font-size: 13px;
@@ -135,8 +141,10 @@
   text-transform: uppercase;
 }.ops-users-table tbody tr:last-child td {
   border-bottom: 0;
-}.ops-users-table tbody tr:hover td {
+}@media (hover: hover) {
+.ops-users-table tbody tr:hover td {
   background: var(--dk-bg-hover);
+}
 }.ops-user-avatar {
   margin-right: var(--dk-space-2);
   vertical-align: middle;
@@ -282,9 +290,14 @@
   text-align: left;
 }.ops-quality-row:last-child {
   border-bottom: 0;
-}.ops-quality-row:hover,
+}
 .ops-quality-row:focus-visible {
   background: var(--dk-bg-hover);
+}
+@media (hover: hover) {
+.ops-quality-row:hover {
+  background: var(--dk-bg-hover);
+}
 }.ops-quality-row-head {
   display: flex;
   align-items: center;
@@ -363,9 +376,14 @@
   text-align: left;
 }.ops-lane-item:last-child {
   border-bottom: 0;
-}.ops-lane-item:hover,
+}
 .ops-lane-item:focus-visible {
   background: var(--dk-bg-hover);
+}
+@media (hover: hover) {
+.ops-lane-item:hover {
+  background: var(--dk-bg-hover);
+}
 }.ops-lane-item strong {
   color: var(--dk-text-heading);
   font-size: 14px;
@@ -389,8 +407,10 @@
   text-decoration: none;
 }.ops-reference-link:last-child {
   border-bottom: 0;
-}.ops-reference-link:hover {
+}@media (hover: hover) {
+.ops-reference-link:hover {
   background: var(--dk-bg-hover);
+}
 }.ops-reference-link strong {
   color: var(--dk-text-link);
   font-size: 13px;
@@ -612,10 +632,11 @@ body[data-workspace-view="calendar"] .document-list {
 .ops-lane-item,
 .ops-quality-row {
     transition: none;
-  }.calendar-activity:hover,
-.calendar-overlay:hover {
+  }@media (hover: hover) {
+.calendar-activity:hover,.calendar-overlay:hover {
     transform: none;
   }
+}
 }/* Task workspace visual system ------------------------------------------------
    Queue, Cards, Templates, Recurring, and Artifacts share the same
    operator rhythm: a quiet page header, raised work panels, compact metadata,

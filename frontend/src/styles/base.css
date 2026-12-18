@@ -107,11 +107,12 @@ textarea:not([class*="dk-"]):focus-visible {
   border: 1px solid var(--dk-border-default);
   background: var(--dk-bg-muted);
   color: var(--dk-text-primary);
-}.quiet-button:hover,
-.icon-button:hover {
+}@media (hover: hover) {
+.quiet-button:hover,.icon-button:hover {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-bg-hover);
   color: var(--dk-text-primary);
+}
 }.icon-button {
   width: 36px;
   padding: 5px;
@@ -124,8 +125,10 @@ textarea:not([class*="dk-"]):focus-visible {
   border: 1px solid transparent;
   background: var(--dk-accent-default);
   color: var(--dk-text-on-accent);
-}.primary-button:hover {
+}@media (hover: hover) {
+.primary-button:hover {
   background: var(--dk-accent-hover);
+}
 }.view {
   min-height: 0;
   overflow: auto;

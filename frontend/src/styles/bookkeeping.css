@@ -57,7 +57,9 @@
   background: transparent;
   font-weight: var(--dk-weight-regular);
 }
+@media (hover: hover) {
 .bookkeeping-surface .bk-more__menu .dk-menu__item:hover { background: var(--dk-bg-hover); }
+}
 .bk-more__meta { margin-left: auto; color: var(--dk-text-muted); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-regular); }
 .bk-more__rule { margin: var(--dk-space-1) 0; border: 0; border-top: 1px solid var(--dk-border-default); }
 
@@ -98,7 +100,9 @@
 .bk-month { --dk-focus-ring: var(--dk-text-muted); }
 .bk-row { cursor: pointer; }
 .bk-row--pending-draft td { background: var(--dk-bg-muted); }
+@media (hover: hover) {
 .bk-row:hover td { background: var(--dk-bg-hover); }
+}
 
 .bk-month__head th {
   position: sticky;
@@ -169,7 +173,9 @@ tr.bk-month__column-totals > th {
   text-decoration: none;
   white-space: nowrap;
 }
+@media (hover: hover) {
 .bk-who__deal:hover { background: var(--dk-bg-surface); text-decoration: underline; }
+}
 .bk-who__deal:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 1px; }
 /* Groups a phone row lays out as lines; a wide table reads them in place. */
 .bk-who__tags,
@@ -192,7 +198,9 @@ tr.bk-month__column-totals > th {
 }
 .bookkeeping-surface .bk-table .bk-review-glyph--reviewed { color: var(--dk-text-muted); }
 :is(.bk-review-mark, .bk-review-glyph) svg { width: 16px; height: 16px; }
+@media (hover: hover) {
 .bookkeeping-surface .bk-table .bk-review-mark:hover { background: var(--dk-bg-surface); }
+}
 .bk-review-mark:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 1px; }
 .bk-review-mark:disabled { opacity: 0.6; }
 .bk-review-mark__tick { opacity: 0; }
@@ -246,8 +254,9 @@ tr.bk-month__column-totals > th {
    (filename, account, statement period) live in the tooltip. */
 .bk-col-flag .dk-icon-button,
 .bk-col-account .dk-icon-button { color: var(--dk-text-muted); vertical-align: middle; }
-.bk-col-flag .dk-icon-button:hover,
-.bk-col-account .dk-icon-button:hover { color: var(--dk-text-primary); }
+@media (hover: hover) {
+.bk-col-flag .dk-icon-button:hover,.bk-col-account .dk-icon-button:hover { color: var(--dk-text-primary); }
+}
 .bk-col-class { padding-left: var(--dk-space-1); padding-right: var(--dk-space-1); overflow: hidden; }
 /* Inline selects add their own --dk-space-1 left padding; set the cell's
    left padding to --dk-space-1 so cell + select = --dk-space-2, aligning
@@ -283,7 +292,9 @@ tr.bk-month__column-totals > th {
 .bk-withdrawals :is(.bk-withdrawals__from, th:nth-child(4), .bk-withdrawals__to) { width: 9em; white-space: nowrap; }
 .bk-withdrawals__what { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bk-withdrawals__note { color: inherit; text-decoration: none; }
+@media (hover: hover) {
 .bk-withdrawals__note:hover { text-decoration: underline; }
+}
 .bk-withdrawals__note:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 2px; border-radius: var(--dk-radius-sm); }
 /* The select's own inset stands in for half the cell padding, so its text sits under the "To" heading. */
 .bk-withdrawals td.bk-withdrawals__to { padding-left: var(--dk-space-1); }
@@ -309,8 +320,11 @@ tr.bk-month__column-totals > th {
   appearance: none;
   cursor: pointer;
 }
-.bookkeeping-surface .bk-inline-select:hover,
+
 .bookkeeping-surface .bk-inline-select:focus-visible { box-shadow: inset 0 0 0 1px var(--dk-border-control-hover); background: var(--dk-bg-surface); }
+@media (hover: hover) {
+.bookkeeping-surface .bk-inline-select:hover { box-shadow: inset 0 0 0 1px var(--dk-border-control-hover); background: var(--dk-bg-surface); }
+}
 .bookkeeping-surface .bk-inline-select:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 0; }
 .bookkeeping-surface .bk-inline-select:disabled { opacity: 0.6; }
 
@@ -332,7 +346,9 @@ tr.bk-month__column-totals > th {
 .bk-unpaid__row:first-child { border-top: 0; }
 .bk-unpaid__date { color: var(--dk-text-body); white-space: nowrap; }
 .bk-unpaid__who { white-space: nowrap; }
+@media (hover: hover) {
 .bk-unpaid__who:hover .bk-who__name { text-decoration: underline; }
+}
 .bk-unpaid__amount { text-align: right; white-space: nowrap; }
 .bk-unpaid .bk-amount--positive { color: var(--dk-success-text); }
 .bk-unpaid .bk-amount--negative { color: var(--dk-danger-hover); }
@@ -379,8 +395,12 @@ tr.bk-month__column-totals > th {
   }
   .bk-table tr > :is(.bk-col-date, .bk-col-money, th) { display: block; width: auto; min-width: 0; max-width: none; height: auto; padding: 0; border: 0; background: none; }
   .bk-table .bk-row--pending-draft { background: var(--dk-bg-muted); }
-  .bk-table .bk-row:hover { background: var(--dk-bg-hover); }
-  .bk-table .bk-row:hover td { background: none; }
+  @media (hover: hover) {
+.bk-table .bk-row:hover { background: var(--dk-bg-hover); }
+}
+  @media (hover: hover) {
+.bk-table .bk-row:hover td { background: none; }
+}
   .bookkeeping-ledger[data-review-focus] .bk-row:not(.is-pending-review, .is-uncategorised) { opacity: 0.45; }
   .bookkeeping-ledger[data-review-focus] .bk-row:not(.is-pending-review, .is-uncategorised) td { opacity: 1; }
   /* The row's link spans both lines and shares the row's columns, so the
@@ -642,7 +662,9 @@ tr.bk-month__column-totals > th {
   white-space: nowrap;
   cursor: pointer;
 }
+@media (hover: hover) {
 .bookkeeping-surface .bk-inv-row .bk-inv-link:hover { color: var(--dk-accent-hover); text-decoration: underline; }
+}
 .bk-inv-error p { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 820px) {
   .bookkeeping-surface .bk-inv-row .bk-inv-link { min-height: var(--dk-size-touch); align-items: center; padding-inline: var(--dk-space-1); }
@@ -681,7 +703,9 @@ tr.bk-month__column-totals > th {
   padding: var(--dk-space-2); border: 0; border-bottom: 1px solid var(--dk-border-default); border-radius: 0; background: none;
   font-size: var(--dk-text-body); font-weight: var(--dk-weight-regular); text-align: left; cursor: pointer; }
 .bookkeeping-surface button.bk-add-option:last-child { border-bottom: 0; }
+@media (hover: hover) {
 .bookkeeping-surface button.bk-add-option:hover { background: var(--dk-bg-hover); }
+}
 .bk-add-date { color: var(--dk-text-muted); font-variant-numeric: tabular-nums; }
 .bk-add-what { color: var(--dk-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bk-add-vendor { color: var(--dk-text-muted); }
@@ -727,7 +751,9 @@ tr.bk-month__column-totals > th {
 .bk-cell-icon svg { width: 16px; height: 16px; flex: none; }
 button.bk-cell-icon,
 a.bk-cell-icon { cursor: pointer; }
+@media (hover: hover) {
 .bookkeeping-surface .bk-table :is(button, a).bk-cell-icon:hover { background: var(--dk-bg-surface); color: var(--dk-text-primary); }
+}
 button.bk-cell-icon:focus-visible,
 a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 1px; }
 .bk-cell-icon__count {
@@ -761,7 +787,9 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+@media (hover: hover) {
 .bk-text-link:hover { color: var(--dk-text-link-hover); text-decoration: underline; }
+}
 /* Rows inside a record section: a name with one muted line under or beside
    it, and at most one control at the end. */
 .bk-tx-rows { display: grid; gap: var(--dk-space-3); margin: 0; padding: 0; list-style: none; }
@@ -831,7 +859,9 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
   color: inherit;
   text-decoration: none;
 }
+@media (hover: hover) {
 .tuition-list__row:hover { background: var(--dk-bg-hover); }
+}
 .tuition-list__row:focus-visible { outline: 3px solid var(--dk-focus-ring); outline-offset: -3px; }
 .tuition-list__main { flex: 1 1 240px; display: grid; gap: var(--dk-space-1); min-width: 0; overflow-wrap: anywhere; }
 .tuition-list__name { color: var(--dk-text-heading); }
@@ -876,7 +906,9 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
   color: inherit;
   text-decoration: none;
 }
+@media (hover: hover) {
 .invoice-list__row:hover { background: var(--dk-bg-hover); }
+}
 .invoice-list__row:focus-visible { outline: 3px solid var(--dk-focus-ring); outline-offset: -3px; }
 .invoice-list__main { flex: 1 1 240px; display: grid; gap: var(--dk-space-1); min-width: 0; overflow-wrap: anywhere; }
 .invoice-list__name { color: var(--dk-text-heading); }

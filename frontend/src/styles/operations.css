@@ -146,9 +146,11 @@
   font-size: var(--dk-text-body);
   font-weight: 600;
   cursor: pointer;
-}.automation-setting-edit:hover {
+}@media (hover: hover) {
+.automation-setting-edit:hover {
   color: var(--dk-text-link-hover);
   text-decoration: underline;
+}
 }.automation-group {
   border-top: 1px solid var(--dk-border-default);
 }.automation-group:first-child {

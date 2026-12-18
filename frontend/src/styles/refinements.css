@@ -80,8 +80,10 @@ body[data-workspace-view="sponsors"] .document-list {
   background-color: var(--dk-bg-surface);
 }.bookkeeping-table-wrap tbody tr {
   transition: background-color 120ms ease;
-}.bookkeeping-table-wrap tbody tr:hover td {
+}@media (hover: hover) {
+.bookkeeping-table-wrap tbody tr:hover td {
   background: var(--dk-bg-hover);
+}
 }.bookkeeping-table-wrap th:first-child,
 .bookkeeping-table-wrap td:first-child {
   padding-left: 18px;
@@ -118,10 +120,10 @@ body[data-workspace-view="sponsors"] .document-list {
 .booking-detail-section .crm-card {
   padding: 14px 18px;
   transition: background-color 120ms ease;
-}.bookkeeping-document-row:hover,
-.crm-directory-row:hover,
-.booking-detail-section .crm-card:hover {
+}@media (hover: hover) {
+.bookkeeping-document-row:hover,.crm-directory-row:hover,.booking-detail-section .crm-card:hover {
   background: var(--dk-bg-hover);
+}
 }.bookkeeping-document-row > div:first-child,
 .crm-directory-row > div:first-child {
   min-width: 0;
@@ -302,9 +304,11 @@ body[data-workspace-view="sponsors"] .document-list {
 }.calendar-period-actions button {
   border-color: transparent;
   background: transparent;
-}.calendar-period-actions button:hover {
+}@media (hover: hover) {
+.calendar-period-actions button:hover {
   border-color: var(--dk-border-default);
   background: var(--dk-bg-hover);
+}
 }.calendar-layers {
   border: 0;
   padding: 0;
@@ -332,9 +336,10 @@ body[data-workspace-view="sponsors"] .document-list {
   min-height: 22px;
   border-radius: var(--dk-radius-sm);
   padding: 2.5px 6px;
-}.calendar-activity:hover,
-.calendar-overlay:hover {
+}@media (hover: hover) {
+.calendar-activity:hover,.calendar-overlay:hover {
   transform: translateY(-1px);
+}
 }.calendar-content-header {
   margin-bottom: 12px;
 }.calendar-content-header h3:not([class*="dk-"]) {
@@ -353,8 +358,10 @@ body[data-workspace-view="sponsors"] .document-list {
   min-height: 82px;
   padding: 16px;
   transition: background-color 120ms ease;
-}.newsletter-slot-row:hover {
+}@media (hover: hover) {
+.newsletter-slot-row:hover {
   background: var(--dk-bg-hover);
+}
 }.newsletter-slot-date time {
   font-variant-numeric: tabular-nums;
 }.newsletter-slot-title h4:not([class*="dk-"]) {

@@ -438,8 +438,10 @@
   cursor: pointer;
 }
 
+@media (hover: hover) {
 .contract-sign__link-button:hover {
   color: var(--dk-text-primary);
+}
 }
 
 .contract-sign__link-button:focus-visible {

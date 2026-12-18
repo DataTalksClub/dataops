@@ -64,8 +64,10 @@
   pointer-events: none;
 }
 
+@media (hover: hover) {
 .promo-phone__screen:hover .promo-phone__play {
   opacity: 0;
+}
 }
 
 .promo-phone__play .promo-phone__icon {

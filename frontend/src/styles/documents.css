@@ -77,9 +77,11 @@ body[data-workspace-view="documents"] .document-list {
   text-align: left;
 }
 
+@media (hover: hover) {
 .documents-action:hover {
   color: var(--dk-text-link-hover);
   text-decoration: underline;
+}
 }
 
 .documents-mode {

@@ -72,12 +72,11 @@
   color: var(--dk-text-primary);
   padding: 5px 10px;
   font-weight: 600;
-}.calendar-period-actions button:hover,
-.newsletter-slot-actions button:hover,
-.planner-alert button:hover,
-.dk-dialog__foot > button:not(.primary-button):not(.dk-button):hover {
+}@media (hover: hover) {
+.calendar-period-actions button:hover,.newsletter-slot-actions button:hover,.planner-alert button:hover,.dk-dialog__foot > button:not(.primary-button):not(.dk-button):hover {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-bg-hover);
+}
 }.planner-filter-fields {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -126,8 +125,10 @@
 }
 .calendar-select-label select[data-type] {
   min-width: 135px;
-}.calendar-select-label select:hover {
+}@media (hover: hover) {
+.calendar-select-label select:hover {
   border-color: var(--dk-border-strong);
+}
 }.calendar-header-actions {
   display: inline-flex;
   align-items: center;
@@ -173,9 +174,11 @@
   cursor: pointer;
   user-select: none;
   transition: all 120ms ease;
-}.calendar-layer-chip:hover {
+}@media (hover: hover) {
+.calendar-layer-chip:hover {
   border-color: var(--dk-border-strong);
   background: var(--dk-bg-hover);
+}
 }.calendar-layer-chip input {
   position: absolute;
   inset: 0;
@@ -380,9 +383,10 @@
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-}.calendar-activity:hover,
-.calendar-overlay:hover {
+}@media (hover: hover) {
+.calendar-activity:hover,.calendar-overlay:hover {
   border-color: var(--dk-border-strong);
+}
 }.calendar-activity small,
 .calendar-overlay small,
 .calendar-holiday small {
@@ -417,7 +421,9 @@
 .calendar-overlay { background: var(--dk-info-bg); color: var(--dk-info-text); }
 /* Alexey's own calendar is the neutral layer beside the four toned ones. */
 .calendar-overlay.is-owner-calendar { background: var(--dk-bg-muted); color: var(--dk-text-heading); }
+@media (hover: hover) {
 .calendar-overlay:hover { border-color: var(--dk-border-strong); }
+}
 .calendar-tile-head {
   display: flex;
   width: 100%;
@@ -481,13 +487,17 @@
   line-height: 20px;
   cursor: pointer;
 }
+@media (hover: hover) {
 .calendar-weekend-note:hover { border-style: solid; color: var(--dk-text-heading); }
+}
 .calendar-overlay.is-available-slot {
   cursor: pointer;
   border-style: dashed;
 }
 .calendar-overlay.is-available-slot small { font-weight: 700; }
+@media (hover: hover) {
 .calendar-overlay.is-available-slot:hover { border-style: solid; }
+}
 /* An open slot on a blocking holiday is not really free: show it struck through
    with a danger tag instead of the success tone. School holidays block open
    event slots only; a newsletter slot is blocked by a public holiday alone. */
@@ -547,10 +557,12 @@
   transition: all 120ms ease;
   line-height: 1;
 }
+@media (hover: hover) {
 .calendar-layer-settings-btn:hover {
   border-color: var(--dk-border-strong);
   background: var(--dk-bg-hover);
   color: var(--dk-text-primary);
+}
 }
 .calendar-settings-dialog {
   max-width: 520px;
@@ -633,9 +645,11 @@
   text-align: left;
   transition: all 120ms ease;
 }
+@media (hover: hover) {
 .calendar-day-date-btn:hover {
   background: var(--dk-bg-hover);
   border-color: var(--dk-border-default);
+}
 }
 
 .calendar-day-dialog {
@@ -674,9 +688,11 @@
   transition: all 120ms ease;
   flex-shrink: 0;
 }
+@media (hover: hover) {
 .calendar-day-close-btn:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
+}
 }
 .calendar-day-dialog-body {
   padding: var(--dk-space-4) var(--dk-space-5);
@@ -730,9 +746,11 @@
   font-weight: 500;
   color: var(--dk-text-muted);
 }
+@media (hover: hover) {
 a.calendar-day-timeline-title:hover {
   text-decoration: underline;
   color: var(--dk-accent-default);
+}
 }
 .calendar-day-row-meta {
   display: flex;
@@ -771,11 +789,12 @@ a.calendar-day-timeline-title:hover {
   background: transparent;
   color: var(--dk-text-muted);
 }
-.calendar-day-propose-btn:hover,
-.calendar-day-action-quiet:hover {
+@media (hover: hover) {
+.calendar-day-propose-btn:hover,.calendar-day-action-quiet:hover {
   border-color: var(--dk-border-strong);
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
+}
 }
 .calendar-day-action-primary {
   display: inline-flex;
@@ -848,8 +867,10 @@ a.calendar-day-timeline-title:hover {
   padding: var(--dk-space-1) 0;
   user-select: none;
 }
+@media (hover: hover) {
 .calendar-day-other-events > summary:hover {
   color: var(--dk-text-heading);
+}
 }
 
 /* --- Newsletter Issue Dialog Workspace --- */
@@ -905,7 +926,9 @@ a.calendar-day-timeline-title:hover {
   cursor: pointer;
   white-space: nowrap;
 }
+@media (hover: hover) {
 .newsletter-card-create:hover { border-color: var(--dk-border-strong); }
+}
 /* The calendar's newsletter item: when its Card comes. */
 .calendar-overlay .calendar-overlay-card-due {
   background: none;
@@ -928,8 +951,10 @@ a.calendar-day-timeline-title:hover {
   font-size: var(--dk-text-sm);
   text-decoration: none;
 }
+@media (hover: hover) {
 .newsletter-card-chip:hover {
   border-color: var(--dk-border-strong);
+}
 }
 .newsletter-card-chip__label {
   flex: 0 0 auto;
@@ -991,8 +1016,11 @@ a.calendar-day-timeline-title:hover {
   border-style: dashed;
   color: var(--dk-text-muted);
 }
-.newsletter-slot__book:hover,
+
 .newsletter-slot__book:focus-visible { border-color: var(--dk-border-control-hover); }
+@media (hover: hover) {
+.newsletter-slot__book:hover { border-color: var(--dk-border-control-hover); }
+}
 .newsletter-slot__remove {
   display: inline-grid;
   place-items: center;
@@ -1006,8 +1034,11 @@ a.calendar-day-timeline-title:hover {
   font: inherit;
   cursor: pointer;
 }
-.newsletter-slot__remove:hover,
+
 .newsletter-slot__remove:focus-visible { color: var(--dk-danger-text, var(--dk-text-heading)); }
+@media (hover: hover) {
+.newsletter-slot__remove:hover { color: var(--dk-danger-text, var(--dk-text-heading)); }
+}
 .newsletter-slot__picker {
   min-width: min(260px, 100%);
 }
@@ -1100,10 +1131,11 @@ a.calendar-day-timeline-title:hover {
     content: "";
   }
 }
-.newsletter-issue-edit:hover,
-.newsletter-issue-link:hover {
+@media (hover: hover) {
+.newsletter-issue-edit:hover,.newsletter-issue-link:hover {
   color: var(--dk-primary);
   text-decoration: underline;
+}
 }
 
 /* The per-issue page: one issue's facts under the planner header. */

@@ -174,9 +174,11 @@
   transition:
     border-color 0.15s ease,
     background 0.15s ease;
-}.ops-workflow-card.workflow-board-card:hover {
+}@media (hover: hover) {
+.ops-workflow-card.workflow-board-card:hover {
   border-color: var(--dk-border-strong);
   background: var(--dk-bg-surface);
+}
 }/* Template, date and task count share one line. The lead (Template badge,
    date) takes whatever the count leaves, and the Template name truncates to
    make room. The lead's basis is zero and its floor is the badge icon plus
@@ -296,9 +298,11 @@
   .workflow-card-template-label {
     display: none;
   }
-}.workflow-card-template:hover {
+}@media (hover: hover) {
+.workflow-card-template:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
+}
 }.workflow-card-anchor.is-today {
   border-color: transparent;
   background: var(--dk-info-bg);
@@ -408,9 +412,11 @@
   font-size: 26px;
   font-weight: 400;
   line-height: 1;
-}.workflow-modal-close:hover {
+}@media (hover: hover) {
+.workflow-modal-close:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-primary);
+}
 }.workflow-modal-panel .task-panel-body {
   overflow-y: auto;
   align-content: start;
@@ -473,8 +479,10 @@
   font-size: 12px;
   font-weight: 650;
   cursor: pointer;
-}.workflow-description-toggle:hover {
+}@media (hover: hover) {
+.workflow-description-toggle:hover {
   text-decoration: underline;
+}
 }.workflow-detail-section {
   display: flex;
   flex-direction: column;
@@ -541,8 +549,10 @@
   background: transparent;
   padding: 4px 8px;
   transition: background 0.12s ease;
-}.workflow-references-section .task-history-event:hover {
+}@media (hover: hover) {
+.workflow-references-section .task-history-event:hover {
   background: var(--dk-bg-hover);
+}
 }.workflow-references-section .task-follow-up-row,
 .workflow-references-section .task-history .task-follow-up-row {
   display: grid;
@@ -620,8 +630,10 @@
 .link-row:first-child {
   border-top: 0;
 }
+@media (hover: hover) {
 .link-row:hover {
   background: var(--dk-bg-hover);
+}
 }
 .link-row__label {
   min-width: 0;
@@ -648,11 +660,15 @@
   color: var(--dk-text-link);
   text-decoration: none;
 }
+@media (hover: hover) {
 .link-row__link:hover {
   color: var(--dk-text-link-hover);
 }
+}
+@media (hover: hover) {
 .link-row__link:hover .link-row__address {
   text-decoration: underline;
+}
 }
 .link-row__icon {
   flex: none;
@@ -685,9 +701,11 @@
   padding: 0;
   cursor: pointer;
 }
+@media (hover: hover) {
 .link-row__button:hover:not(:disabled) {
   background: var(--dk-bg-muted);
   color: var(--dk-text-heading);
+}
 }
 .link-row__copy[data-copied] {
   color: var(--dk-success-text);
@@ -704,9 +722,11 @@
 .link-row__add::before {
   content: "+ ";
 }
+@media (hover: hover) {
 .link-row__add:hover:not(:disabled) {
   color: var(--dk-text-link);
   text-decoration: underline;
+}
 }
 .link-row.is-missing .link-row__label {
   color: var(--dk-text-faint);
@@ -724,8 +744,10 @@
   min-width: 0;
   min-height: var(--dk-size-control-sm);
 }
+@media (hover: hover) {
 .link-row.is-editing:hover {
   background: transparent;
+}
 }
 
 /* Phones: the label above its value, the actions at the side, and every
@@ -790,8 +812,10 @@
   border-radius: var(--dk-radius-md);
   padding: var(--dk-space-1) var(--dk-space-2);
 }
+@media (hover: hover) {
 .card-checklist-item:hover {
   background: var(--dk-bg-hover);
+}
 }
 .card-checklist-item > input[type="checkbox"],
 .card-checklist-skip {
@@ -814,9 +838,11 @@
 .card-checklist-item > input[type="checkbox"] {
   cursor: pointer;
 }
+@media (hover: hover) {
 .card-checklist-item > input[type="checkbox"]:hover:not(:disabled) {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-bg-hover);
+}
 }
 .card-checklist-item > input[type="checkbox"]:checked {
   border-color: var(--dk-border-control-hover);
@@ -860,9 +886,11 @@
   line-height: 20px;
   cursor: pointer;
 }
+@media (hover: hover) {
 .card-checklist-label:hover {
   color: var(--dk-text-link-hover);
   text-decoration: underline;
+}
 }
 .card-checklist-label.is-done {
   color: var(--dk-text-muted);
@@ -896,9 +924,11 @@
   line-height: 16px;
   cursor: pointer;
 }
+@media (hover: hover) {
 .card-checklist-link-trigger:hover:not(:disabled) {
   color: var(--dk-text-link-hover);
   text-decoration: underline;
+}
 }
 .card-checklist-link-editor {
   display: flex;
@@ -1013,10 +1043,16 @@
   text-decoration-color: var(--dk-border-strong);
   text-underline-offset: 2px;
 }
-.card-checklist-after-link:hover,
+
 .card-checklist-after-link:focus-visible {
   color: var(--dk-text-link);
   text-decoration-color: currentColor;
+}
+@media (hover: hover) {
+.card-checklist-after-link:hover {
+  color: var(--dk-text-link);
+  text-decoration-color: currentColor;
+}
 }
 
 /* Card event time: title with a status pill, a responsive field grid, and two
@@ -1170,10 +1206,11 @@
   line-height: 1.4;
   cursor: pointer;
 }
-.workflow-links-toggle:hover,
-.card-checklist-completed-toggle:hover {
+@media (hover: hover) {
+.workflow-links-toggle:hover,.card-checklist-completed-toggle:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
+}
 }
 
 /* Process references expander: a long template reference list paints its
@@ -1193,9 +1230,11 @@
   line-height: 1.4;
   cursor: pointer;
 }
+@media (hover: hover) {
 .workflow-references-toggle:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
+}
 }
 .workflow-references-section .task-history-event.is-done a {
   color: var(--dk-text-muted);
@@ -1367,9 +1406,11 @@
   font: inherit;
   cursor: pointer;
 }
+@media (hover: hover) {
 .card-record-head .card-template-link:hover {
   color: var(--dk-text-link-hover);
   text-decoration: underline;
+}
 }
 .card-record-head [data-anchor-tone="overdue"],
 .card-record-head [data-anchor-tone="today"] {

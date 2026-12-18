@@ -256,9 +256,11 @@ body[data-workspace-view="sales-campaigns"] .document-list {
   border-bottom: 0;
 }
 
+@media (hover: hover) {
 .sc-row:hover {
   background: var(--dk-bg-hover);
   text-decoration: none;
+}
 }
 
 .sc-row:focus-visible {
@@ -386,12 +388,16 @@ body[data-workspace-view="sales-campaigns"] .document-list {
   text-decoration: none;
 }
 
+@media (hover: hover) {
 .sc-draft:hover {
   text-decoration: none;
 }
+}
 
+@media (hover: hover) {
 .sc-draft:hover .sc-draft__subject {
   color: var(--dk-text-link);
+}
 }
 
 .sc-draft__subject {

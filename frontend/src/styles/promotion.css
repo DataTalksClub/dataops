@@ -374,9 +374,11 @@ body[data-workspace-view="promotion"] .document-list {
   cursor: default;
 }
 
+@media (hover: hover) {
 .promo-desk__plat:hover:not(:disabled) {
   border-color: var(--dk-border-control-hover);
   opacity: 1;
+}
 }
 
 .promo-desk__related {
@@ -406,10 +408,11 @@ body[data-workspace-view="promotion"] .document-list {
   cursor: pointer;
 }
 
-.promo-vrail__n:hover,
-.promo-vrail__diff:hover:not(:disabled) {
+@media (hover: hover) {
+.promo-vrail__n:hover,.promo-vrail__diff:hover:not(:disabled) {
   background: var(--dk-bg-hover);
   color: var(--dk-text-primary);
+}
 }
 
 .promo-vrail__n[aria-current="true"] {
@@ -471,8 +474,10 @@ body[data-workspace-view="promotion"] .document-list {
   cursor: pointer;
 }
 
+@media (hover: hover) {
 .promo-desk__restore:hover {
   text-decoration: underline;
+}
 }
 
 .promo-desk__notes {
@@ -535,8 +540,10 @@ body[data-workspace-view="promotion"] .document-list {
   cursor: pointer;
 }
 
+@media (hover: hover) {
 .promo-desk__phrase:hover {
   color: var(--dk-text-link);
+}
 }
 
 .promo-desk__askrow {
@@ -610,8 +617,10 @@ body[data-workspace-view="promotion"] .document-list {
   cursor: pointer;
 }
 
+@media (hover: hover) {
 .promo-desk__qremove:hover {
   color: var(--dk-text-primary);
+}
 }
 
 .promo-desk__qnote.dk-input {
@@ -649,9 +658,11 @@ body[data-workspace-view="promotion"] .document-list {
   color: var(--dk-text-muted);
 }
 
+@media (hover: hover) {
 .dk-button.promo-desk__reject:hover {
   background: var(--dk-danger-bg);
   color: var(--dk-danger-text);
+}
 }
 
 .promo-desk__spacer {
@@ -1206,9 +1217,14 @@ body[data-workspace-view="promotion"] .document-list {
   cursor: pointer;
 }
 
-.promo-tfs-option:hover,
+
 .promo-tfs-option[aria-selected="true"] {
   background: var(--dk-accent-soft);
+}
+@media (hover: hover) {
+.promo-tfs-option:hover {
+  background: var(--dk-accent-soft);
+}
 }
 
 .promo-tfs-option__text {

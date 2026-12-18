@@ -19,9 +19,10 @@ body[data-workspace-view="tasks"] .ops-automations-section {
   padding: var(--dk-space-2) var(--dk-space-4);
 }body[data-workspace-view="tasks"] .automation-group-parts .automation-item {
   padding-left: var(--dk-space-7);
-}body[data-workspace-view="tasks"] .ops-recurring-item:hover,
-body[data-workspace-view="tasks"] .automation-item:hover {
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .ops-recurring-item:hover,body[data-workspace-view="tasks"] .automation-item:hover {
   background: var(--dk-bg-hover);
+}
 }body[data-workspace-view="tasks"] .recurring-row-actions .task-action-btn {
   min-height: 36px;
 }body[data-workspace-view="tasks"] .ops-inline-error,
@@ -53,8 +54,10 @@ body[data-workspace-view="tasks"] .recurring-delete-guidance {
   padding: 14px 16px;
 }body[data-workspace-view="tasks"] .ops-state-list > .ops-data-row:first-child {
   border-top: 0;
-}body[data-workspace-view="tasks"] .ops-data-row:hover {
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .ops-data-row:hover {
   background: var(--dk-bg-hover);
+}
 }body[data-workspace-view="tasks"] .ops-data-row strong,
 body[data-workspace-view="tasks"] .ops-data-row span {
   min-width: 0;
@@ -75,9 +78,11 @@ body[data-workspace-view="tasks"] .ops-data-row span {
   font-weight: 650;
   text-decoration: none;
   white-space: nowrap;
-}body[data-workspace-view="tasks"] .ops-data-row a:hover {
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .ops-data-row a:hover {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-accent-soft);
+}
 }/* Task and Card detail ------------------------------------------------------ */body[data-workspace-view="tasks"] .task-modal-panel,
 body[data-workspace-view="tasks"] .workflow-modal-panel {
   border-color: var(--dk-border-strong);
@@ -214,16 +219,20 @@ body[data-workspace-view="tasks"] .task-follow-up-row {
   padding: 7px 12px;
   font-size: 12px;
   font-weight: 650;
-}body[data-workspace-view="tasks"] .task-action-btn:hover{
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .task-action-btn:hover {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-bg-hover);
+}
 }body[data-workspace-view="tasks"] .task-action-btn.is-primary{
   border-color: var(--dk-border-control-hover);
   background: var(--dk-accent-default);
   color: var(--dk-text-on-accent);
-}body[data-workspace-view="tasks"] .task-action-btn.is-primary:hover{
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .task-action-btn.is-primary:hover {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-accent-hover);
+}
 }body[data-workspace-view="tasks"] .task-follow-up-row {
   align-items: end;
   min-width: 0;
@@ -352,9 +361,11 @@ body[data-workspace-view="tasks"] .task-quality-notice {
   position: relative;
   z-index: 1;
 }
+@media (hover: hover) {
 .artifact-row-label:hover {
   color: var(--dk-text-link-hover);
   text-decoration: underline;
+}
 }
 .artifact-row-detail {
   color: var(--dk-text-faint);
@@ -389,8 +400,10 @@ body[data-workspace-view="tasks"] .task-history-event code {
   color: var(--dk-text-primary);
   padding: 9px 10px;
   text-align: left;
-}body[data-workspace-view="tasks"] .task-quality-row:hover {
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .task-quality-row:hover {
   background: var(--dk-bg-hover);
+}
 }body[data-workspace-view="tasks"] .task-quality-row strong {
   color: var(--dk-text-heading);
   font-size: 12px;
@@ -490,9 +503,11 @@ body[data-workspace-view="tasks"] .entity-route-mismatch h3:not([class*="dk-"]) 
   padding: 7px 12px;
   font-size: 12px;
   font-weight: 650;
-}body[data-workspace-view="tasks"] .entity-route-actions button:hover {
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .entity-route-actions button:hover {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-bg-hover);
+}
 }body[data-workspace-view="tasks"] .workflow-modal-panel {
   width: min(820px, calc(100vw - 32px));
   height: auto;
@@ -535,9 +550,11 @@ body[data-workspace-view="tasks"] .entity-route-mismatch h3:not([class*="dk-"]) 
   cursor: pointer;
   transition: all 0.15s ease;
   flex-shrink: 0;
-}body[data-workspace-view="tasks"] .workflow-modal-close:hover {
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .workflow-modal-close:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-primary);
+}
 }body[data-workspace-view="tasks"] .workflow-modal-panel .task-panel-body {
   padding: 16px 20px 24px;
   overflow-y: auto;
@@ -626,8 +643,10 @@ body[data-workspace-view="tasks"] .entity-route-mismatch h3:not([class*="dk-"]) 
   text-decoration: underline;
   text-underline-offset: 2px;
   word-break: break-word;
-}body[data-workspace-view="tasks"] .card-inline-link:hover {
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .card-inline-link:hover {
   color: var(--dk-accent-hover);
+}
 }body[data-workspace-view="tasks"] .workflow-description-toggle {
   align-self: flex-start;
   margin-top: 4px;
@@ -638,8 +657,10 @@ body[data-workspace-view="tasks"] .entity-route-mismatch h3:not([class*="dk-"]) 
   font-weight: 600;
   padding: 2px 0;
   cursor: pointer;
-}body[data-workspace-view="tasks"] .workflow-description-toggle:hover {
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .workflow-description-toggle:hover {
   text-decoration: underline;
+}
 }body[data-workspace-view="tasks"] .workflow-detail-section > .task-history-label{
   display: flex;
   align-items: center;
@@ -678,8 +699,10 @@ body[data-workspace-view="tasks"] .entity-route-mismatch h3:not([class*="dk-"]) 
   border-radius: var(--dk-radius-md);
   background: transparent;
   padding: 6px 10px;
-}body[data-workspace-view="tasks"] .workflow-references-section .task-history-event:hover {
+}@media (hover: hover) {
+body[data-workspace-view="tasks"] .workflow-references-section .task-history-event:hover {
   background: var(--dk-bg-hover);
+}
 }body[data-workspace-view="tasks"] .quick-form-panel {
   width: min(640px, calc(100vw - 40px));
   max-height: min(820px, calc(100vh - 32px));
@@ -900,7 +923,9 @@ body[data-workspace-view="tasks"] #task-panel-close::before {
   font-size: 24px;
   line-height: 1;
 }
+@media (hover: hover) {
 body[data-workspace-view="tasks"] #task-panel-close:hover { background: var(--dk-bg-hover); }
+}
 
 /* The dialog owns its header; padding belongs to the form body. */
 body[data-workspace-view="tasks"] .quick-form-panel { padding: 0; }
@@ -1015,9 +1040,11 @@ body[data-workspace-view="tasks"] .work-dialog-lead {
   font-size: var(--dk-text-sm);
   cursor: pointer;
 }
+@media (hover: hover) {
 .task-requires-edit:hover {
   color: var(--dk-text-link-hover);
   text-decoration: underline;
+}
 }
 .task-requires-edit:disabled {
   color: var(--dk-text-muted);
@@ -1090,9 +1117,11 @@ body[data-workspace-view="tasks"] .work-dialog-lead {
   font-size: var(--dk-text-sm);
   cursor: pointer;
 }
+@media (hover: hover) {
 .task-browser-edit:hover {
   color: var(--dk-text-link-hover);
   text-decoration: underline;
+}
 }
 .task-browser-edit:disabled {
   color: var(--dk-text-muted);
@@ -1172,10 +1201,16 @@ body[data-workspace-view="tasks"] .task-dependency-name {
 body[data-workspace-view="tasks"] button.task-dependency-name {
   cursor: pointer;
 }
-body[data-workspace-view="tasks"] button.task-dependency-name:hover,
+
 body[data-workspace-view="tasks"] button.task-dependency-name:focus-visible {
   color: var(--dk-text-link);
   text-decoration: underline;
+}
+@media (hover: hover) {
+body[data-workspace-view="tasks"] button.task-dependency-name:hover {
+  color: var(--dk-text-link);
+  text-decoration: underline;
+}
 }
 body[data-workspace-view="tasks"] .task-dependency-row[data-status="done"] .task-dependency-name,
 body[data-workspace-view="tasks"] .task-dependency-row[data-status="skipped"] .task-dependency-name {
@@ -1200,9 +1235,11 @@ body[data-workspace-view="tasks"] .task-prerequisite-editor.is-inline > summary 
 body[data-workspace-view="tasks"] .task-prerequisite-editor.is-inline > summary::-webkit-details-marker {
   display: none;
 }
+@media (hover: hover) {
 body[data-workspace-view="tasks"] .task-prerequisite-editor > summary:hover {
   color: var(--dk-text-link);
   text-decoration: underline;
+}
 }
 body[data-workspace-view="tasks"] .task-prerequisite-editor > summary {
   color: var(--dk-text-muted);

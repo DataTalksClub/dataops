@@ -42,19 +42,19 @@ body[data-workspace-view="sponsors"] .document-list {
   color: var(--dk-text-primary);
   padding: var(--dk-space-1) var(--dk-space-3);
   font-weight: 600;
-}.bookkeeping-surface button:not(.dk-button, .dk-icon-button, .bk-text-link, .primary-button,
+}@media (hover: hover) {
+.bookkeeping-surface button:not(.dk-button, .dk-icon-button, .bk-text-link, .primary-button,
 .quiet-button,
 .danger-button,
 .danger-text-button,
-[class*="period-nav__"]):hover,
-.sponsor-crm-surface button:not(.dk-button, .dk-icon-button, .dk-tab, .dk-split__item, .dk-split__back, .dk-record__back, .dk-menu__item, .primary-button,
+[class*="period-nav__"]):hover,.sponsor-crm-surface button:not(.dk-button, .dk-icon-button, .dk-tab, .dk-split__item, .dk-split__back, .dk-record__back, .dk-menu__item, .primary-button,
 .quiet-button,
 .danger-button,
-.danger-text-button):hover,
-.surface-dialog button:not(.primary-button,
+.danger-text-button):hover,.surface-dialog button:not(.primary-button,
 .danger-button):hover {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-bg-hover);
+}
 }.danger-button {
   min-height: var(--dk-size-control-md);
   border: 1px solid transparent;
@@ -74,8 +74,10 @@ body[data-workspace-view="sponsors"] .document-list {
   color: var(--dk-danger-text);
   padding: var(--dk-space-1) var(--dk-space-2);
   font-weight: 600;
-}.danger-text-button:hover {
+}@media (hover: hover) {
+.danger-text-button:hover {
   background: var(--dk-danger-bg);
+}
 }.visually-hidden {
   position: absolute;
   width: 1px;
@@ -378,8 +380,10 @@ body[data-workspace-view="sponsors"] .document-list {
   white-space: nowrap;
 }.bookkeeping-table-wrap tbody tr {
   transition: background 120ms ease;
-}.bookkeeping-table-wrap tbody tr:hover td {
+}@media (hover: hover) {
+.bookkeeping-table-wrap tbody tr:hover td {
   background: var(--dk-bg-hover);
+}
 }.bookkeeping-table-wrap tbody tr:last-child td {
   border-bottom: 0;
 }.bookkeeping-table-wrap td strong {
@@ -429,8 +433,10 @@ body[data-workspace-view="sponsors"] .document-list {
   background: var(--dk-bg-surface);
   padding: 12px 20px;
   transition: background 120ms ease;
-}.bookkeeping-document-row:hover {
+}@media (hover: hover) {
+.bookkeeping-document-row:hover {
   background: var(--dk-bg-hover);
+}
 }.bookkeeping-document-row:last-child,
 .crm-directory-row:last-child {
   border-bottom: 0;
@@ -484,10 +490,12 @@ body[data-workspace-view="sponsors"] .document-list {
   cursor: pointer;
   transition: all 140ms ease;
   user-select: none;
-}.crm-pipeline button:hover {
+}@media (hover: hover) {
+.crm-pipeline button:hover {
   border-color: var(--dk-border-strong);
   background: var(--dk-bg-hover);
   color: var(--dk-text-primary);
+}
 }.crm-pipeline button strong {
   display: inline-flex;
   align-items: center;
@@ -565,9 +573,11 @@ body[data-workspace-view="sponsors"] .document-list {
   background: var(--dk-bg-surface);
   padding: var(--dk-space-4) var(--dk-space-4);
   transition: background-color 140ms ease, border-color 140ms ease;
-}.crm-lead-row:hover {
+}@media (hover: hover) {
+.crm-lead-row:hover {
   background: var(--dk-bg-muted);
   border-color: var(--dk-border-strong);
+}
 }.crm-lead-body {
   display: flex;
   flex-direction: column;
@@ -589,8 +599,10 @@ body[data-workspace-view="sponsors"] .document-list {
 }.crm-lead-source a {
   color: var(--dk-text-link);
   text-decoration: none;
-}.crm-lead-source a:hover {
+}@media (hover: hover) {
+.crm-lead-source a:hover {
   text-decoration: underline;
+}
 }.crm-lead-blurb {
   margin: 4px 0 0;
   font-size: var(--dk-text-body);
@@ -619,9 +631,11 @@ body[data-workspace-view="sponsors"] .document-list {
   font-weight: 600;
   cursor: pointer;
   transition: all 120ms ease;
-}.crm-lead-triage:hover {
+}@media (hover: hover) {
+.crm-lead-triage:hover {
   border-color: var(--dk-border-strong);
   background: var(--dk-bg-hover);
+}
 }
 /* Newsletters: a row links to the newsletter's issues and their sponsors. */
 .crm-newsletters-toolbar {
@@ -632,8 +646,10 @@ body[data-workspace-view="sponsors"] .document-list {
 .crm-newsletter-link {
   text-decoration: none;
 }
+@media (hover: hover) {
 .crm-newsletter-link:hover {
   text-decoration: underline;
+}
 }
 .crm-newsletter-issues {
   margin: 0;
@@ -770,9 +786,11 @@ body[data-workspace-view="sponsors"] .document-list {
   font-weight: 500;
   cursor: pointer;
   transition: all 120ms ease;
-}.booking-section-nav button:hover:not(.is-active) {
+}@media (hover: hover) {
+.booking-section-nav button:hover:not(.is-active) {
   background: var(--dk-bg-hover) !important;
   color: var(--dk-text-primary) !important;
+}
 }.booking-section-nav button.is-active,
 .booking-section-nav button[aria-pressed="true"] {
   border-color: var(--dk-border-default) !important;
@@ -797,9 +815,11 @@ body[data-workspace-view="sponsors"] .document-list {
   padding: var(--dk-space-3) var(--dk-space-4);
   margin-bottom: 8px;
   transition: background-color 140ms ease, border-color 140ms ease;
-}.booking-detail-section .crm-card:hover {
+}@media (hover: hover) {
+.booking-detail-section .crm-card:hover {
   background: var(--dk-bg-muted);
   border-color: var(--dk-border-strong);
+}
 }.booking-detail-section .crm-card[aria-current="true"] {
   border-color: var(--dk-border-default);
   background: var(--dk-accent-soft);
@@ -1174,7 +1194,10 @@ body[data-workspace-view="sponsors"] .document-list {
 .crm-funnel-table td:nth-child(3) { min-width: 180px; }
 .crm-funnel-table td:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .crm-row-link { text-align: left; padding: 0; color: var(--dk-accent-default); font-weight: 600; background: transparent; border: 0; text-decoration: none; cursor: pointer; }
-.crm-row-link:hover, .crm-row-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+ .crm-row-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+@media (hover: hover) {
+.crm-row-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
 .crm-funnel-table td:first-child .crm-row-link { color: var(--dk-text-heading); }
 .crm-contact-person { padding: var(--dk-space-3) 0; border-bottom: 1px solid var(--dk-border-default); overflow-wrap: anywhere; }
 .crm-contact-person p { margin: var(--dk-space-1) 0; }
@@ -1340,7 +1363,9 @@ body[data-workspace-view="sponsors"] .document-list {
    .crm-directory-row; identity is a real link, context and meta wrap so
    narrow screens never clip actions (there are no per-row buttons). */
 .crm-dir-row { flex-wrap: wrap; row-gap: var(--dk-space-2); }
+@media (hover: hover) {
 .crm-dir-row:hover { background: var(--dk-bg-hover); }
+}
 .crm-dir-identity { flex: 1 1 220px; min-width: 180px; }
 .crm-dir-identity a { color: var(--dk-text-heading); font-weight: 600; overflow-wrap: anywhere; }
 .crm-dir-domain { display: block; color: var(--dk-text-muted); font-size: var(--dk-text-sm); overflow-wrap: anywhere; }
@@ -1654,7 +1679,9 @@ The summary is a tab and carries the active page's name. */
   stroke-width: 2;
 }
 .fin-chart__hit { fill: transparent; }
+@media (hover: hover) {
 .fin-chart__month:hover .fin-chart__hit { fill: var(--dk-bg-hover); }
+}
 .fin-chart__month.is-in-progress :is(.fin-chart__in, .fin-chart__out, .fin-chart__net) { opacity: 0.55; }
 .fin-tooltip {
   position: absolute;
@@ -1733,7 +1760,9 @@ The summary is a tab and carries the active page's name. */
 }
 .fin-table--months tr.is-in-progress td { color: var(--dk-text-muted); }
 .fin-table--months tr[data-fin-bookkeeping-row] { cursor: pointer; }
+@media (hover: hover) {
 .fin-table--months tr[data-fin-bookkeeping-row]:hover { background: var(--dk-bg-hover); }
+}
 .fin-table__month-link {
   color: inherit;
   text-decoration-color: var(--dk-border-strong);
@@ -1804,9 +1833,11 @@ The summary is a tab and carries the active page's name. */
   background-color: var(--dk-accent-deep);
   color: var(--dk-text-on-deep);
 }
+@media (hover: hover) {
 .bookkeeping-surface [data-vat-year] option:hover:not(:disabled) {
   background-color: var(--dk-bg-hover);
   color: var(--dk-text-primary);
+}
 }
 .bookkeeping-surface [data-vat-year] option:focus-visible {
   outline: 2px solid var(--dk-focus-ring);
@@ -1929,9 +1960,11 @@ The summary is a tab and carries the active page's name. */
   color: var(--dk-text-link);
   font: inherit;
 }
+@media (hover: hover) {
 .crm-record .dk-record__context .crm-row-link:hover {
   color: var(--dk-text-link-hover);
   text-decoration: underline;
+}
 }
 .crm-record [data-record-panel],
 .crm-record [data-person-panel] {
@@ -1992,8 +2025,10 @@ The summary is a tab and carries the active page's name. */
   font-weight: var(--dk-weight-regular);
   text-align: left;
 }
+@media (hover: hover) {
 .crm-record .crm-activity-related button:hover {
   background: var(--dk-bg-hover);
+}
 }
 .crm-record .crm-activity-related button strong {
   font-weight: var(--dk-weight-regular);

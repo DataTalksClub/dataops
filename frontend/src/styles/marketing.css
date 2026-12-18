@@ -42,8 +42,10 @@
   text-decoration: none;
 }
 
+@media (hover: hover) {
 .mkt-link:hover {
   text-decoration: underline;
+}
 }
 
 .mkt-empty {
@@ -182,8 +184,10 @@
   fill: transparent;
 }
 
+@media (hover: hover) {
 .mkt-chart__point-group:hover .mkt-chart__hit {
   fill: var(--dk-bg-hover);
+}
 }
 
 .mkt-tooltip {

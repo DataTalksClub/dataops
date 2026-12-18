@@ -169,8 +169,10 @@ textarea.inline-editor {
   padding: 6px 9px;
   text-align: left;
   font-size: 13px;
-}.doc-menu-item:hover {
+}@media (hover: hover) {
+.doc-menu-item:hover {
   background: var(--dk-bg-hover);
+}
 }.doc-menu-item.is-danger {
   color: var(--dk-danger-text);
 }.changes-section {
@@ -235,8 +237,10 @@ textarea.inline-editor {
   color: var(--dk-text-primary);
   padding: 7px 6px;
   text-align: left;
-}.changes-row:hover {
+}@media (hover: hover) {
+.changes-row:hover {
   background: var(--dk-bg-hover);
+}
 }.changes-row-label,
 .changes-row-path,
 .changes-row-diff {
@@ -424,11 +428,17 @@ textarea.inline-editor {
   color: var(--dk-text-primary);
   padding: 9px 10px;
   text-align: left;
-}.quick-nav-row:hover,
+}
 .quick-nav-row:focus-visible,
 .quick-nav-row.is-active {
   border-color: var(--dk-border-default);
   background: var(--dk-bg-hover);
+}
+@media (hover: hover) {
+.quick-nav-row:hover {
+  border-color: var(--dk-border-default);
+  background: var(--dk-bg-hover);
+}
 }.quick-nav-title,
 .quick-nav-path {
   min-width: 0;
@@ -501,9 +511,11 @@ textarea.inline-editor {
   font: inherit;
   font-weight: 600;
   cursor: pointer;
-}.bookkeeping-upload .bookkeeping-file input[type="file"]::file-selector-button:hover {
+}@media (hover: hover) {
+.bookkeeping-upload .bookkeeping-file input[type="file"]::file-selector-button:hover {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-bg-hover);
+}
 }.editor-view:is([data-mode="rendered"], [data-mode="code"]) > .document-title {
   display: none;
 }.calendar-mobile-hint {
@@ -537,8 +549,10 @@ textarea.inline-editor {
   transition: background 0.12s ease;
   min-height: 28px;
 }
+@media (hover: hover) {
 .notion-block:hover {
   background: var(--dk-bg-hover);
+}
 }
 
 /* The drop position is a 1px neutral line on the edge the block lands on. */
@@ -629,9 +643,11 @@ textarea.inline-editor {
   cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
+@media (hover: hover) {
 .notion-add-row-btn:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-muted);
+}
 }
 
 /* Slash menu */
@@ -684,9 +700,14 @@ textarea.inline-editor {
   cursor: pointer;
   transition: background 0.1s ease;
 }
-.slash-menu-item:hover,
+
 .slash-menu-item.is-active {
   background: var(--dk-bg-hover);
+}
+@media (hover: hover) {
+.slash-menu-item:hover {
+  background: var(--dk-bg-hover);
+}
 }
 .slash-menu-icon {
   display: inline-flex;
@@ -706,9 +727,14 @@ textarea.inline-editor {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.slash-menu-item:hover .slash-menu-icon,
+
 .slash-menu-item.is-active .slash-menu-icon {
   color: var(--dk-primary);
+}
+@media (hover: hover) {
+.slash-menu-item:hover .slash-menu-icon {
+  color: var(--dk-primary);
+}
 }
 .slash-menu-info {
   display: grid;
@@ -791,8 +817,10 @@ blockquote p,
   padding: 1px 4px;
 }
 
+@media (hover: hover) {
 .notion-list-item-text:hover:not(.editing) {
   background: var(--dk-bg-hover);
+}
 }
 
 .notion-list-item-text.editing {
@@ -863,9 +891,11 @@ blockquote p,
   padding: 0 var(--dk-space-2);
 }
 
+@media (hover: hover) {
 .editor-doc-tools .quiet-button:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-primary);
+}
 }
 
 .rendered-view {
@@ -925,9 +955,11 @@ blockquote p,
   flex-shrink: 0;
 }
 
+@media (hover: hover) {
 .doc-trail-link:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-primary);
+}
 }
 
 .doc-trail-current {
@@ -986,8 +1018,10 @@ blockquote p,
   padding: var(--dk-space-1) var(--dk-space-2);
 }
 
+@media (hover: hover) {
 .doc-property dd:hover {
   background: var(--dk-bg-hover);
+}
 }
 
 .doc-properties .doc-property-select {
@@ -1037,8 +1071,10 @@ blockquote p,
   cursor: pointer;
 }
 
+@media (hover: hover) {
 .doc-chip-remove:hover {
   color: var(--dk-text-primary);
+}
 }
 
 .doc-properties .doc-chip-input {
@@ -1108,8 +1144,10 @@ blockquote p,
   color: var(--dk-text-link);
 }
 
+@media (hover: hover) {
 .rendered-view a:hover {
   color: var(--dk-text-link-hover);
+}
 }
 
 .rendered-view .md img {
@@ -1333,9 +1371,14 @@ blockquote p,
   cursor: pointer;
 }
 
-.block-todo-item:hover .block-todo-delete,
+
 .block-todo-item:focus-within .block-todo-delete {
   opacity: 1;
+}
+@media (hover: hover) {
+.block-todo-item:hover .block-todo-delete {
+  opacity: 1;
+}
 }
 
 /* Screenshots: the image itself, tools on hover, a muted caption. */
@@ -1372,9 +1415,14 @@ blockquote p,
   transition: opacity 120ms ease;
 }
 
-.block-screenshot:hover .block-screenshot-tools,
+
 .block-screenshot:focus-within .block-screenshot-tools {
   opacity: 1;
+}
+@media (hover: hover) {
+.block-screenshot:hover .block-screenshot-tools {
+  opacity: 1;
+}
 }
 
 .block-screenshot-tool {
@@ -1388,9 +1436,11 @@ blockquote p,
   cursor: pointer;
 }
 
+@media (hover: hover) {
 .block-screenshot-tool:hover {
   border-color: var(--dk-border-control-hover);
   background: var(--dk-bg-hover);
+}
 }
 
 .block-screenshot-caption {
@@ -1453,9 +1503,11 @@ blockquote p,
   cursor: pointer;
 }
 
+@media (hover: hover) {
 .doc-add-row:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-muted);
+}
 }
 
 /* Page footer matter: related docs, backlinks, recordings, sub-pages. */
@@ -1514,10 +1566,10 @@ blockquote p,
   cursor: pointer;
 }
 
-.block-related-row:hover,
-.block-backlinks-row:hover,
-.doc-subpage-item:hover {
+@media (hover: hover) {
+.block-related-row:hover,.block-backlinks-row:hover,.doc-subpage-item:hover {
   background: var(--dk-bg-hover);
+}
 }
 
 .block-loom-play {
@@ -1576,8 +1628,10 @@ blockquote p,
   min-width: 0;
 }
 
+@media (hover: hover) {
 .rendered-view .notion-block:hover {
   background: transparent;
+}
 }
 
 .rendered-view .notion-block-content {
@@ -1903,10 +1957,14 @@ blockquote p,
   top: 0;
 }
 
-.doc-block:hover > .block-gutter,
-.notion-block:hover > .block-gutter,
+
 .block-gutter:focus-within {
   opacity: 1;
+}
+@media (hover: hover) {
+.doc-block:hover > .block-gutter,.notion-block:hover > .block-gutter {
+  opacity: 1;
+}
 }
 
 .block-gutter-button {
@@ -1922,10 +1980,16 @@ blockquote p,
   cursor: pointer;
 }
 
-.block-gutter-button:hover,
+
 .block-gutter-button[aria-expanded="true"] {
   background: var(--dk-bg-hover);
   color: var(--dk-text-muted);
+}
+@media (hover: hover) {
+.block-gutter-button:hover {
+  background: var(--dk-bg-hover);
+  color: var(--dk-text-muted);
+}
 }
 
 .block-gutter-handle {
@@ -2019,10 +2083,16 @@ blockquote p,
   cursor: pointer;
 }
 
-.block-menu-item:hover,
+
 .block-menu-item:focus-visible {
   background: var(--dk-bg-hover);
   outline: none;
+}
+@media (hover: hover) {
+.block-menu-item:hover {
+  background: var(--dk-bg-hover);
+  outline: none;
+}
 }
 
 .block-menu-item.is-danger {
@@ -2091,8 +2161,10 @@ blockquote p,
   cursor: pointer;
 }
 
+@media (hover: hover) {
 .selection-toolbar-button:hover {
   background: var(--dk-bg-hover);
+}
 }
 
 .selection-toolbar-button[aria-pressed="true"] {
@@ -2217,16 +2289,27 @@ blockquote p,
   fill: currentColor;
 }
 
-.notion-table:hover .notion-table-grip,
+
 .notion-table:focus-within .notion-table-grip,
 .notion-table-grip[aria-expanded="true"] {
   opacity: 1;
 }
+@media (hover: hover) {
+.notion-table:hover .notion-table-grip {
+  opacity: 1;
+}
+}
 
-.notion-table-grip:hover,
+
 .notion-table-grip[aria-expanded="true"] {
   background: var(--dk-bg-hover);
   color: var(--dk-text-muted);
+}
+@media (hover: hover) {
+.notion-table-grip:hover {
+  background: var(--dk-bg-hover);
+  color: var(--dk-text-muted);
+}
 }
 
 .notion-table-row-grip {
@@ -2284,14 +2367,21 @@ blockquote p,
   height: var(--dk-space-5);
 }
 
-.notion-table:hover .notion-table-add,
+
 .notion-table:focus-within .notion-table-add {
   opacity: 1;
 }
+@media (hover: hover) {
+.notion-table:hover .notion-table-add {
+  opacity: 1;
+}
+}
 
+@media (hover: hover) {
 .notion-table-add:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-muted);
+}
 }
 
 @media (hover: none) {
