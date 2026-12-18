@@ -175,3 +175,40 @@ test('admin shared-issuer JWT uses the same authenticated route as invoice edit;
   const response = await invoke(token); assert.equal(response.statusCode, 200, response.body);
   assert.equal(JSON.parse(response.body).audit.at(-1).actor, 'test-orin');
 });
+
+test('a document handed in by upload is stored, read and staged once as a pending draft', async () => {
+  const creditNote = pdf(['TEST Supplier GmbH', 'Credit note number: TEST-CN-7', 'Date: 2026-11-02', 'Credited total: EUR -45.00']);
+  const body = { filename: 'TEST-credit-note.pdf', contentType: 'application/pdf', contentBase64: creditNote.toString('base64') };
+  const upload = (value: Record<string, unknown>) =>
+    handleInvoiceRoutes('/api/bookkeeping/invoices/upload', 'POST', { body: JSON.stringify(value), headers: { 'x-user-id': 'test-orin' } } as never, client, true);
+  const storedBefore = objects.size;
+
+  assert.equal((await upload({ ...body, contentType: 'image/png' })).statusCode, 400);
+  assert.equal((await upload({ ...body, contentBase64: Buffer.from('not a pdf').toString('base64') })).statusCode, 400);
+  assert.equal(objects.size, storedBefore);
+
+  const first = await upload(body);
+  assert.equal(first.statusCode, 201);
+  const staged = JSON.parse(first.body);
+  assert.equal(staged.created, true);
+  assert.equal(staged.status, 'pending');
+  assert.equal(staged.revision, 1);
+  assert.equal(staged.extraction.documentType, 'credit_note');
+  const checksum = `sha256:${createHash('sha256').update(creditNote).digest('hex')}`;
+  // The same id a forwarded copy of this file would get, so the two ways never duplicate.
+  assert.equal(staged.id, createHash('sha256').update(`invoice-document\n${checksum}`).digest('hex'));
+  const record = (await getInvoice(client, staged.id))!;
+  assert.deepEqual(record.source.intakeItemIds, []);
+  assert.equal(record.source.checksum, checksum);
+  assert.deepEqual(record.audit.map(entry => [entry.action, entry.actor]), [['staged', 'test-orin']]);
+  const artifact = (await getArtifact(client, record.source.artifactId))!;
+  assert.equal(artifact.dataClass, 'sensitive');
+  assert.equal(artifact.metadata?.documentKind, 'invoice-upload');
+  assert.equal(objects.size, storedBefore + 1);
+
+  const again = await upload(body);
+  assert.equal(again.statusCode, 200);
+  assert.equal(JSON.parse(again.body).created, false);
+  assert.equal(JSON.parse(again.body).id, staged.id);
+  assert.equal(objects.size, storedBefore + 1);
+});

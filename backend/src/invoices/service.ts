@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'crypto';
-import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getIntakeItem, updateIntakeItem } from '../db/intake';
-import { getArtifact } from '../db/artifacts';
+import { createArtifactIfAbsent, getArtifact } from '../db/artifacts';
+import { InvoiceDocumentError, decodeInvoiceDocument } from './replaceDocument';
 import { listTransactions, putBookkeepingItem, updateBookkeepingTransaction } from '../db/bookkeeping';
 import { BlankConversionError, pdfTextSource, type InvoiceHints, type PdfTextReader } from './extract';
 import { extractFinancePdf } from './financeExtraction';
@@ -173,6 +174,31 @@ export async function confirmInvoice(client:DynamoDBDocumentClient,record:Invoic
   return publishInvoice(client,record,actor);
 }
 function rowEqual(actual:string[],expected:string[],headers:string[]) {return expected.every((cell,index)=>['Price, $','Price, EUR','Count'].includes(headers[index]) && cell ? actual[index] !== '' && Number(actual[index])===Number(cell) : String(actual[index] || '')===cell) && actual.slice(expected.length).every(x=>!x);}
+/**
+ * A document handed in directly (CLI upload) instead of forwarded by email.
+ * It is stored beside the forwarded ones and staged through the same reader
+ * as a pending draft; the same file sent twice, by either way, is one draft.
+ */
+export async function stageUploadedInvoice(client:DynamoDBDocumentClient,body:Record<string,unknown>,actor:string):Promise<{record:Invoice;created:boolean}> {
+  const bytes=decodeInvoiceDocument(body);
+  const checksum=`sha256:${sha(bytes)}`;const id=sha(`invoice-document\n${checksum}`);
+  const existing=await getInvoice(client,id);
+  if(existing) return {record:existing,created:false};
+  const bucket=process.env.EMAIL_DOCUMENTS_BUCKET;
+  if(!bucket) throw new InvoiceDocumentError('EMAIL_DOCUMENTS_BUCKET is not configured',503);
+  const prefix=(process.env.EMAIL_DOCUMENT_DESTINATION_PREFIX || 'artifacts/').replace(/^\/+|\/+$/g,'');
+  const artifactId=randomUUID();const filename=String(body.filename);
+  const key=`${prefix}/invoices/${id}/${artifactId}/${filename.replace(/[^a-zA-Z0-9._-]/g,'_')}`;
+  await s3.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:bytes,ContentType:'application/pdf',IfNoneMatch:'*',ServerSideEncryption:'aws:kms',SSEKMSKeyId:process.env.EMAIL_DOCUMENTS_KMS_KEY,Metadata:{sha256:checksum.slice(7)}}));
+  const reservation=await createArtifactIfAbsent(client,{id:artifactId,type:'invoice',title:filename,filename,status:'needs-review',storageProvider:'s3',storageUri:`s3://${bucket}/${key}`,contentType:'application/pdf',checksum,sizeBytes:bytes.length,visibility:'sensitive',dataClass:'sensitive',sourceType:'system',tags:['invoice-document'],metadata:{importState:'complete',documentKind:'invoice-upload',invoiceId:id}});
+  if(!reservation.created) throw new Error('document-artifact-conflict');
+  let parsed:Pick<Invoice,'fields'|'extraction'>;
+  try {parsed=await financeExtractor(bytes,{textReader:textExtractor,hints:{}});}
+  catch(error) {parsed={fields:{archiveRequired:true,quantity:1},extraction:extractionFailure(error)};}
+  const now=new Date().toISOString();
+  const record:Invoice={id,revision:1,status:'pending',...parsed,source:{intakeItemIds:[],artifactId,checksum},destinations:{dropbox:{state:'pending',operationId:`dropbox-${id}`},sheets:{state:'pending',operationId:`sheets-${id}`}},audit:[{action:'staged',actor,at:now,revision:1}],createdAt:now,updatedAt:now};
+  return {record:await createInvoice(client,record),created:true};
+}
 export async function publishInvoice(client:DynamoDBDocumentClient,record:Invoice,actor:string):Promise<Invoice> {
   if(record.status!=='confirmed' || record.confirmedRevision!==record.revision || missingEvidence(record.fields).length) throw new Error('current-review-confirmation-required');
   const owner=randomUUID();record=await claimInvoice(client,record,owner);

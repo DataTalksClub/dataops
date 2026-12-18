@@ -27,6 +27,10 @@ Usage
     Replace a pending draft PDF (up to 4 MiB); retain the old document in audit.
     Fields stay unchanged unless --reextract is supplied (includes VAT-ID).
   dataops invoices process --intake-item-id ID
+  dataops invoices add --file <pdf>
+    Hand in an invoice, receipt or credit note PDF (up to 4 MiB) that was not
+    forwarded by email. It is read like a forwarded one and lands as a pending
+    draft for review; a file that is already a draft comes back unchanged.
 
 \`document\` returns a short-lived private PDF URL; treat it as sensitive.
 `;
@@ -87,21 +91,30 @@ export const reject = (args, io) => action("reject", args, io);
 export const retry = (args, io) => action("retry", args, io);
 export const reextract = (args, io) => action("reextract", args, io);
 
-export async function replaceDocument(args, io) {
-  const invoiceId = id(args);
-  const reviewedRevision = revision(args);
+async function pdfUpload(args) {
   if (typeof args.file !== "string" || !args.file) throw new Error("--file must name a PDF.");
-  if (args.reextract !== undefined && ![true, "true", "false"].includes(args.reextract))
-    throw new Error("--reextract must be true or false.");
   const bytes = await readFile(args.file);
   if (bytes.length > 4 * 1024 * 1024) throw new Error("PDF exceeds the 4 MiB upload limit.");
   if (path.extname(args.file).toLowerCase() !== ".pdf" || bytes.subarray(0, 5).toString() !== "%PDF-")
     throw new Error("--file must contain a PDF.");
+  return { filename: path.basename(args.file), contentType: "application/pdf", contentBase64: bytes.toString("base64") };
+}
+
+export async function add(args, io) {
+  const result = await client(args).post(`${base}/upload`, await pdfUpload(args));
+  if (!args.json) io.print(`${result.created ? "Staged" : "Already a draft"}: ${result.id}  revision ${result.revision}  ${result.status}  ${result.extraction?.documentType || "document"}`);
+  return result;
+}
+
+export async function replaceDocument(args, io) {
+  const invoiceId = id(args);
+  const reviewedRevision = revision(args);
+  if (args.reextract !== undefined && ![true, "true", "false"].includes(args.reextract))
+    throw new Error("--reextract must be true or false.");
+  const upload = await pdfUpload(args);
   return show(await client(args).post(`${base}/${invoiceId}/replace-document`, {
     revision: reviewedRevision,
-    filename: path.basename(args.file),
-    contentType: "application/pdf",
-    contentBase64: bytes.toString("base64"),
+    ...upload,
     reextract: args.reextract === true || args.reextract === "true",
   }), args, io);
 }

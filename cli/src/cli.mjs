@@ -174,6 +174,7 @@ export const FAMILIES = {
     help: invoices.help,
     commands: {
       list: invoices.list,
+      add: invoices.add,
       detail: invoices.detail,
       document: invoices.document,
       readiness: invoices.readiness,

@@ -2,7 +2,7 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { LambdaEvent, LambdaResponse } from '../types';
 import { duplicateInvoiceIds, publicInvoice, validateFields, missingEvidence, type Invoice } from '../invoices/model';
 import { getInvoice, listInvoices, saveInvoice } from '../invoices/store';
-import { confirmInvoice, documentUrl, processInvoiceIntake, publishInvoice, readiness, reextractInvoice, verifyInvoice } from '../invoices/service';
+import { confirmInvoice, documentUrl, processInvoiceIntake, publishInvoice, readiness, reextractInvoice, stageUploadedInvoice, verifyInvoice } from '../invoices/service';
 import { withConsistentEurComponents } from '../invoices/eurComponents';
 import { InvoiceDocumentError, replaceInvoiceDocument } from '../invoices/replaceDocument';
 import { noStoreJson as json } from '../http';
@@ -25,6 +25,10 @@ export async function handleInvoiceRoutes(path:string,method:string,event:Lambda
       if(typeof body.intakeItemId!=='string' || body.intakeItemId.length>160)return json(400,{error:'intakeItemId required'});
       const result=await processInvoiceIntake(client,body.intakeItemId);const records=await listInvoices(client);
       return json(200,{items:result.items.map(record=>publicInvoice(record,duplicateInvoiceIds(record,records))),issues:result.issues});
+    }
+    if(path==='/api/bookkeeping/invoices/upload' && method==='POST') {
+      const staged=await stageUploadedInvoice(client,body,event.headers?.['x-user-id'] || 'authenticated-operator');
+      return json(staged.created?201:200,{...await publicInvoiceResponse(client,staged.record),created:staged.created});
     }
     const match=/^\/api\/bookkeeping\/invoices\/([a-f0-9]{64})(?:\/(confirm|verify|reject|retry|reextract|replace-document|document))?$/.exec(path);
     if(!match)return json(404,{error:'Not found'});

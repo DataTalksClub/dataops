@@ -115,3 +115,41 @@ test("replace-document sends PDF and revision, supports re-extraction, reports c
     await rm(directory, { recursive: true });
   }
 });
+
+test("invoices add hands in a PDF and reports the staged draft", async () => {
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "invoice-add-"));
+  const pdf = join(dir, "credit-note.pdf");
+  writeFileSync(pdf, "%PDF-1.4 synthetic");
+  const notPdf = join(dir, "note.pdf");
+  writeFileSync(notPdf, "plain text");
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  const oldToken = process.env.DATAOPS_TOKEN;
+  const oldUrl = process.env.DATAOPS_URL;
+  process.env.DATAOPS_TOKEN = "sanitized-test-token";
+  process.env.DATAOPS_URL = "https://portal.example.test";
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+    return new Response(JSON.stringify({ id: "c".repeat(64), revision: 1, status: "pending", created: true, extraction: { documentType: "credit_note" } }), { status: 201, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const lines = [];
+    const io = { print: (line) => lines.push(String(line)), log: (line) => lines.push(String(line)), error: (line) => lines.push(String(line)) };
+    assert.equal(await run(["invoices", "add", "--file", pdf], io), 0);
+    const upload = calls.find((call) => call.url.endsWith("/api/bookkeeping/invoices/upload"));
+    assert.equal(upload.method, "POST");
+    assert.equal(upload.body.filename, "credit-note.pdf");
+    assert.equal(upload.body.contentType, "application/pdf");
+    assert.equal(Buffer.from(upload.body.contentBase64, "base64").toString(), "%PDF-1.4 synthetic");
+    assert.match(lines.join("\n"), /Staged: c{64} +revision 1 +pending +credit_note/);
+    assert.notEqual(await run(["invoices", "add", "--file", notPdf], io), 0);
+    assert.notEqual(await run(["invoices", "add"], io), 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (oldToken === undefined) delete process.env.DATAOPS_TOKEN; else process.env.DATAOPS_TOKEN = oldToken;
+    if (oldUrl === undefined) delete process.env.DATAOPS_URL; else process.env.DATAOPS_URL = oldUrl;
+  }
+});
