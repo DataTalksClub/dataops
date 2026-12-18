@@ -195,4 +195,58 @@ body[data-workspace-view="documents"] .document-list {
   .documents-hide-phone {
     display: none;
   }
+
+  /* The library register folds on a phone: the document's name on its own
+     line, then the day, the lifecycle and the file actions on one line.
+     Four columns squeezed into the screen cut every name mid-word. */
+  .documents-library-table,
+  .documents-library-table tbody {
+    display: block;
+  }
+
+  .documents-library-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .documents-library-table tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--dk-space-3);
+    padding-top: var(--dk-space-2);
+    border-top: 1px solid var(--dk-border-default);
+  }
+
+  .documents-library-table tbody tr:first-child {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .documents-library-table tbody td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+
+  .documents-library-table tbody td:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .documents-library-table tbody td:nth-child(1),
+  .documents-library-table tbody td:nth-child(4) {
+    grid-row: 2;
+    color: var(--dk-text-muted);
+    font-size: var(--dk-text-sm);
+  }
+
+  .documents-library-table tbody td:nth-child(6) {
+    grid-row: 2;
+    grid-column: 3;
+    white-space: nowrap;
+  }
 }

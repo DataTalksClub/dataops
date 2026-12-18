@@ -213,7 +213,7 @@ export function createNewsletterPlanner(context) {
             <div class="newsletter-slot-title">
               <h4><a class="newsletter-issue-link" href="${issueHref}"
                 title="Open issue page"><span>${escapeHtml(item.label)}</span></a>
-                <button type="button" class="newsletter-issue-edit" data-edit="${issueId}"
+                <button type="button" class="newsletter-issue-edit dk-hit" data-edit="${issueId}"
                   title="Edit issue details">Edit</button></h4>
               <span class="planner-status ${plannerStatusClass(item.status)}">
                 ${escapeHtml(plannerLabel(item.status))}

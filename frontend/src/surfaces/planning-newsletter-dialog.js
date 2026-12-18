@@ -14,7 +14,7 @@ export function renderNewsletterDialogMarkup() {
     .map((value) => `<option value="${value}">${plannerLabel(value)}</option>`)
     .join("");
   return `
-    <dialog class="dk-dialog" style="--dk-dialog-width: 760px; max-width: 95vw;">
+    <dialog class="dk-dialog" style="--dk-dialog-width: 760px">
       <form method="dialog">
         <div class="dk-dialog__head">
           <div class="newsletter-dialog-head-title">

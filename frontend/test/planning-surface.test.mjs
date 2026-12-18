@@ -1241,7 +1241,7 @@ describe("Planning surface production behavior", () => {
     const html = dom.slots.innerHTML;
     assert.match(
       html,
-      /<h4><a class="newsletter-issue-link" href="\/newsletter\/issue-1"\s*title="Open issue page"><span>Weekly #42<\/span><\/a>\s*<button type="button" class="newsletter-issue-edit" data-edit="issue-1"\s*title="Edit issue details">Edit<\/button><\/h4>/,
+      /<h4><a class="newsletter-issue-link" href="\/newsletter\/issue-1"\s*title="Open issue page"><span>Weekly #42<\/span><\/a>\s*<button type="button" class="newsletter-issue-edit dk-hit" data-edit="issue-1"\s*title="Edit issue details">Edit<\/button><\/h4>/,
     );
     // Every row's date column: the date, then kind and distance from today.
     assert.equal(html.match(/class="newsletter-relative-badge"/g).length, 3);
@@ -1788,7 +1788,7 @@ describe("Planning surface production behavior", () => {
     });
     await harness.surface.renderNewsletterSurface();
     assert.doesNotMatch(dom.slots.innerHTML, /data-compose|Compose|data-preview|data-schedule|newsletter-overflow|More actions/);
-    assert.match(dom.slots.innerHTML, /<button type="button" class="newsletter-issue-edit" data-edit="issue-edit"\s+title="Edit issue details">Edit<\/button>/);
+    assert.match(dom.slots.innerHTML, /<button type="button" class="newsletter-issue-edit dk-hit" data-edit="issue-edit"\s+title="Edit issue details">Edit<\/button>/);
 
     dom.slots.onclick({
       target: {

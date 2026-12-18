@@ -327,7 +327,7 @@ export function createEmailQueueSurface(context) {
     li.dataset.itemId = item.id;
     // Only an email whose revision the queue numbered can be ticked: a tick is that revision.
     if (canApprove(item) && canDecide(item)) {
-      const box = h("input", "eq-check");
+      const box = h("input", "eq-check dk-hit");
       box.type = "checkbox";
       box.checked = selection.has(item.id);
       box.setAttribute("aria-label", `Select ${item.subject || "this email"} to approve with others`);

@@ -625,6 +625,18 @@
   font-family: inherit;
   box-sizing: border-box;
 }
+/* A long connection name must not widen the dialog past the screen. */
+.calendar-settings-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--dk-size-control-md);
+  border: 1px solid var(--dk-border-default);
+  border-radius: var(--dk-radius-sm);
+  background-color: var(--dk-bg-surface);
+  color: var(--dk-text-primary);
+  padding-left: var(--dk-space-3);
+  text-overflow: ellipsis;
+}
 .calendar-settings-field input:focus-visible,
 .calendar-settings-field textarea:focus-visible {
   outline: none;
@@ -1119,17 +1131,12 @@ a.calendar-day-timeline-title:hover {
   position: relative;
 }
 @media (max-width: 820px), (pointer: coarse) {
-  #main-content .newsletter-slot-row .newsletter-slot-title button.newsletter-issue-edit,
-  #main-content .newsletter-slot-row .newsletter-slot-title a.newsletter-issue-link {
+  #main-content .newsletter-slot-row .newsletter-slot-title button.newsletter-issue-edit {
     min-width: 0;
     min-height: 0;
   }
-  .newsletter-issue-edit::before,
-  .newsletter-issue-link::before {
-    position: absolute;
-    inset: -12px 0;
-    content: "";
-  }
+  /* The name and "Edit" keep their text size. The name is as wide as its
+     text; the short "Edit" carries dakit's 44px hit area (.dk-hit). */
 }
 @media (hover: hover) {
 .newsletter-issue-edit:hover,.newsletter-issue-link:hover {

@@ -220,12 +220,6 @@
   width: auto;
 }
 
-.mkt-dialog-form {
-  display: grid;
-  gap: var(--dk-space-3);
-  min-width: min(460px, 90vw);
-}
-
 .mkt-field {
   display: grid;
   gap: var(--dk-space-1);
@@ -236,12 +230,6 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: var(--dk-space-3);
-}
-
-.mkt-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--dk-space-2);
 }
 
 .mkt-plan-filters {

@@ -389,18 +389,24 @@ export function planDetailMarkup(
 }
 
 function newPlanDialogMarkup() {
-  return html`<dialog class="surface-dialog" data-mkt-new-plan-dialog aria-label="New plan">
-    <form method="dialog" class="mkt-dialog-form" data-mkt-new-plan-form>
-      <h2>New plan</h2>
-      <label class="mkt-field">Slug ID <input class="dk-input" name="id" required pattern="[a-z0-9-]{3,48}" placeholder="academy-visibility"></label>
-      <label class="mkt-field">Title <input class="dk-input" name="title" required placeholder="Academy Visibility"></label>
-      <label class="mkt-field">Objective <textarea class="dk-input" name="objective" rows="3" maxlength="500" placeholder="What success looks like"></textarea></label>
-      <div class="mkt-field-row">
-        <label class="mkt-field">Start date <input class="dk-input" type="date" name="startDate"></label>
-        <label class="mkt-field">End date <input class="dk-input" type="date" name="endDate"></label>
+  // A dakit dialog: on a phone it is a full screen sheet with the actions pinned.
+  return html`<dialog class="dk-dialog" data-mkt-new-plan-dialog aria-labelledby="mkt-new-plan-title">
+    <form method="dialog" data-mkt-new-plan-form>
+      <div class="dk-dialog__head"><h2 id="mkt-new-plan-title">New plan</h2></div>
+      <div class="dk-dialog__body dk-stack">
+        <label class="mkt-field">Slug ID
+          <input class="dk-input" name="id" required pattern="[a-z0-9-]{3,48}" placeholder="academy-visibility"
+            autocapitalize="none" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="mkt-field">Title <input class="dk-input" name="title" required placeholder="Academy Visibility"></label>
+        <label class="mkt-field">Objective <textarea class="dk-textarea" name="objective" rows="3" maxlength="500" placeholder="What success looks like"></textarea></label>
+        <div class="mkt-field-row">
+          <label class="mkt-field">Start date <input class="dk-input" type="date" name="startDate"></label>
+          <label class="mkt-field">End date <input class="dk-input" type="date" name="endDate"></label>
+        </div>
+        <label class="mkt-field">Tags (comma-separated) <input class="dk-input" name="tags" placeholder="academy, seo" autocapitalize="none"></label>
       </div>
-      <label class="mkt-field">Tags (comma-separated) <input class="dk-input" name="tags" placeholder="academy, seo"></label>
-      <div class="mkt-dialog-actions">
+      <div class="dk-dialog__foot">
         <button type="button" class="dk-button dk-button--secondary" data-mkt-close-dialog>Cancel</button>
         <button type="submit" class="dk-button dk-button--primary">Create plan</button>
       </div>

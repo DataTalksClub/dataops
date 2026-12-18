@@ -323,7 +323,7 @@ export function createDocumentsSurface(context) {
       const section = el(documentRef, "section", "documents-group");
       section.append(el(documentRef, "h2", "documents-group__title", dossier));
       const card = el(documentRef, "div", "dk-card");
-      const table = el(documentRef, "table", "dk-table");
+      const table = el(documentRef, "table", "dk-table documents-library-table");
       const head = el(documentRef, "thead");
       const headRow = el(documentRef, "tr");
       for (const [label, hide] of [["Date", ""], ["Name", ""], ["Type", "documents-hide-phone"], ["Lifecycle", ""], ["Size", "documents-hide-phone"], ["File", ""]]) {
