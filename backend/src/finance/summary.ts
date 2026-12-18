@@ -1,5 +1,5 @@
 import { DEFAULT_TOLERANCES } from '../reconcile/month';
-import { classifyMandatoryPayment, taxTypeOf, type MandatoryPaymentKind, type TaxType } from './mandatoryPayments';
+import { classifyMandatoryPayment, taxPaymentDetail, taxTypeOf, type MandatoryPaymentKind, type TaxType } from './mandatoryPayments';
 import { isOwnerPayRow, ownerPayTypeOf, type OwnerPayType } from './ownerPay';
 import type { BusinessAccountStatementRequirement } from './businessAccounts';
 
@@ -44,6 +44,10 @@ export type Entry = {
   mandatoryKind: MandatoryPaymentKind | 'tax_refund' | null;
   /** Tax a vat/taxes/health-insurance entry belongs to. */
   taxType: TaxType | null;
+  /** What a tax payment of type "other" says it is for, when its text names it. */
+  taxPurpose: string | null;
+  /** Quarter named in a tax payment's reference, e.g. "Q4 2026". */
+  taxPeriod: string | null;
   /** Set on owner-pay entries. */
   ownerPayType: OwnerPayType | null;
   amount: string;
@@ -406,6 +410,8 @@ export function toEntry(row: LedgerRow, rates: RateLookup): Entry | null {
   const vat = vatAmounts(row, conversion, rates);
   const line = isOwnerPayRow(row) ? 'owner-pay' : mandatory?.line || lineOf(row);
   const taxYear = str(row.taxYear);
+  const taxType = line === 'vat' || line === 'taxes' || line === 'health-insurance' ? taxTypeOf(row, line) : null;
+  const taxDetail = taxType ? taxPaymentDetail(row, taxType) : { purpose: null, period: null };
   return {
     id: row.id,
     date,
@@ -420,7 +426,9 @@ export function toEntry(row: LedgerRow, rates: RateLookup): Entry | null {
     subtype: str(row.subtype),
     sourceType: str(row.sourceType),
     mandatoryKind: line === 'owner-pay' ? null : mandatoryKindOf(mandatory?.kind, entryType),
-    taxType: line === 'vat' || line === 'taxes' || line === 'health-insurance' ? taxTypeOf(row, line) : null,
+    taxType,
+    taxPurpose: taxDetail.purpose,
+    taxPeriod: taxDetail.period,
     ownerPayType: line === 'owner-pay' ? ownerPayTypeOf(row.ownerPayType) : null,
     amount: str(row.amount),
     currency: str(row.currency) || 'EUR',

@@ -78,3 +78,34 @@ export function taxTypeOf(value: unknown, line: MandatoryPaymentLine): TaxType {
   if (INCOME_TAX_TEXT.test(description)) return 'income-tax';
   return 'other';
 }
+
+export type TaxPaymentDetail = {
+  /** What a tax-office payment of no decisive tax type says it is for. */
+  purpose: string | null;
+  /** The assessment period named in the payment reference, e.g. "Q4 2026". */
+  period: string | null;
+};
+
+// Purposes a Finanzamt reference names literally. They are charges, not a
+// tax of their own, so the tax type stays "other" and the totals unchanged.
+const TAX_PURPOSES: Array<[RegExp, string]> = [
+  [/bescheinigung\s+in\s+steuersachen/i, 'Tax certificate fee'],
+  [/s(?:ä|ae)umniszuschl|\bs(?:ä|ae)umn\.?\s?z\b/i, 'Late-payment surcharge'],
+  [/versp(?:ä|ae)tungszuschl|\bversp\.?\s?z\b/i, 'Late-filing surcharge'],
+  [/\bzinsen\b|nachzahlungszins/i, 'Interest'],
+];
+const QUARTER_TEXT = /\b([1-4])\.?\s?VJ\.?\s?(\d{2}|\d{4})\b/i;
+
+/**
+ * What the booking text itself says about a tax payment: the purpose of a
+ * payment that is no tax type of its own, and the quarter it settles
+ * ("GEW.ST 4VJ.26"). Nothing is guessed: text that names neither gives nulls.
+ */
+export function taxPaymentDetail(value: unknown, taxType: TaxType | null): TaxPaymentDetail {
+  const input = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const description = [input.counterparty, input.description, input.reference].map(text).join(' ');
+  const purpose = taxType === 'other' ? TAX_PURPOSES.find(([pattern]) => pattern.test(description))?.[1] || null : null;
+  const quarter = taxType === 'health-insurance' ? null : description.match(QUARTER_TEXT);
+  const period = quarter ? `Q${quarter[1]} ${quarter[2].length === 2 ? `20${quarter[2]}` : quarter[2]}` : null;
+  return { purpose, period };
+}

@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyMandatoryPayment } from '../src/finance/mandatoryPayments';
+import { classifyMandatoryPayment, taxPaymentDetail, taxTypeOf } from '../src/finance/mandatoryPayments';
 
 describe('mandatory payment classifier', () => {
   it('classifies TK from the counterparty and bank reference', () => {
@@ -29,5 +29,30 @@ describe('mandatory payment classifier', () => {
     assert.equal(classifyMandatoryPayment({ category: 'VAT' })?.line, 'vat');
     assert.equal(classifyMandatoryPayment({ category: 'Health Insurance' })?.kind, 'tk_debit');
     assert.equal(classifyMandatoryPayment({ counterparty: 'Synthetic Vendor', reference: 'monthly service' }), null);
+  });
+});
+
+describe('tax payment detail', () => {
+  it('reads the quarter a Finanzamt reference names', () => {
+    const tradeTax = { counterparty: 'Finanzamt Synthetic', reference: 'STEUERNR 00/000/00000 GEW.ST 4VJ.26 100,00EUR' };
+    assert.equal(taxTypeOf(tradeTax, 'taxes'), 'trade-tax');
+    assert.deepEqual(taxPaymentDetail(tradeTax, 'trade-tax'), { purpose: null, period: 'Q4 2026' });
+    assert.deepEqual(taxPaymentDetail({ reference: 'UMS.ST 3VJ.26' }, 'vat'), { purpose: null, period: 'Q3 2026' });
+    assert.deepEqual(taxPaymentDetail({ description: 'EINK.ST 1. VJ 2027' }, 'income-tax'), { purpose: null, period: 'Q1 2027' });
+  });
+
+  it('names the purpose of a payment that is no tax type of its own', () => {
+    const certificate = { counterparty: 'Synthetic Finanzamter', description: '00/000/00000 Bescheinigung in Steuersachen' };
+    assert.equal(taxTypeOf(certificate, 'taxes'), 'other');
+    assert.deepEqual(taxPaymentDetail(certificate, 'other'), { purpose: 'Tax certificate fee', period: null });
+    assert.equal(taxPaymentDetail({ reference: 'Säumniszuschlag 2026' }, 'other').purpose, 'Late-payment surcharge');
+    assert.equal(taxPaymentDetail({ reference: 'VERSP.Z EINK.ST' }, 'other').purpose, 'Late-filing surcharge');
+    assert.equal(taxPaymentDetail({ reference: 'Zinsen zur Gewerbesteuer' }, 'other').purpose, 'Interest');
+  });
+
+  it('guesses nothing when the text names neither a purpose nor a quarter', () => {
+    assert.deepEqual(taxPaymentDetail({ counterparty: 'Finanzamt Synthetic', reference: 'STEUERNR 00/000/00000' }, 'other'), { purpose: null, period: null });
+    assert.deepEqual(taxPaymentDetail({ reference: 'Bescheinigung in Steuersachen' }, 'trade-tax'), { purpose: null, period: null });
+    assert.deepEqual(taxPaymentDetail({ reference: 'TK-BuchNr 0 Monat 03/26 4VJ.26' }, 'health-insurance'), { purpose: null, period: null });
   });
 });

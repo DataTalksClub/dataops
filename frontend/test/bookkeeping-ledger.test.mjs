@@ -31,6 +31,7 @@ import {
 } from "../src/surfaces/finance/bookkeeping-ledger.js";
 import {
   createBookkeepingFinance,
+  mandatoryKind,
   mandatoryPaymentsMarkup,
   monthlyLedgerEntries,
   ownerWithdrawalEntries,
@@ -553,7 +554,7 @@ test("an invoice-intake row shows its source PDF although no bookkeeping link ex
   assert.match(markup, /aria-label="View Invoice SOP.1"/);
 });
 
-test("the month tax section lists debits and refunds with a money-out total", () => {
+test("the month tax section lists debits and refunds without a hint line or a total", () => {
   const markup = mandatoryPaymentsMarkup([
     { id: "synthetic-vat-april", month: "2026-04", date: "2026-04-14", direction: "out", line: "vat", mandatoryKind: "tax_debit", counterparty: "Synthetic Tax Office", description: "Synthetic VAT debit", amount: "120.00", currency: "EUR", eur: 120 },
     { id: "synthetic-tk-april", month: "2026-04", date: "2026-04-16", direction: "out", line: "health-insurance", mandatoryKind: "tk_debit", counterparty: "Synthetic Health Fund", description: "Synthetic health-insurance debit", amount: "40.00", currency: "EUR", eur: 40 },
@@ -569,10 +570,9 @@ test("the month tax section lists debits and refunds with a money-out total", ()
   assert.match(markup, /VAT \/ USt/);
   assert.match(markup, /Synthetic Health Fund/);
   assert.match(markup, /Health insurance \/ TK/);
-  assert.match(markup, /Other taxes refund/);
+  assert.match(markup, /Tax office refund <span class="bk-mandatory-payments__reference">Synthetic tax credit<\/span>/);
   assert.match(markup, /€15\.00/);
-  assert.match(markup, /Money out total/);
-  assert.match(markup, /-€160\.00/, "refunds are listed but never offset the month's outflow");
+  assert.doesNotMatch(markup, /Money out total|Other taxes|Shown separately|bk-mandatory-payments__hint/);
   assert.doesNotMatch(markup, /Synthetic other-tax debit/);
   assert.equal((markup.match(/<tr>/g) || []).length, 4, "three current-month rows plus the table header");
   assert.equal(mandatoryPaymentsMarkup([], "2026", escapeHtml), "", "the section is specific to a selected month");
@@ -690,11 +690,11 @@ test("monthly tax partition keeps consulting fees and allocation totals in the o
   assert.equal((taxMarkup.match(/<tr>/g) || []).length, 4, "one row per classified exception plus the table header");
   for (const counterparty of ["Synthetic Tax Office", "Synthetic Refund Office", "Synthetic Health Fund"])
     assert.equal((taxMarkup.match(new RegExp(counterparty, "g")) || []).length, 1, `${counterparty} appears once`);
-  assert.match(taxMarkup, /Other taxes refund/);
+  assert.match(taxMarkup, /Tax office refund/);
   assert.match(taxMarkup, /-€120\.00/);
   assert.match(taxMarkup, /€25\.00/);
   assert.match(taxMarkup, /-€10\.00/);
-  assert.match(taxMarkup, /-€130\.00/, "the money-out total counts only the debits, not the refund");
+  assert.doesNotMatch(taxMarkup, /Money out total/, "the section lists its rows without a total line");
   assert.doesNotMatch(taxMarkup, /Synthetic Compliance Advisor|Synthetic Combined Settlement/);
 
   const withdrawals = ownerWithdrawalEntries(rows, month);
@@ -754,7 +754,7 @@ test("unmatched mandatory statement row appears only in the mandatory section", 
   assert.deepEqual(monthlyLedgerEntries([row], "2026", finance.entryMap()), [row]);
 });
 
-test("an expense-encoded tax refund moves to the separate section and never offsets the money-out total", () => {
+test("an expense-encoded tax refund moves to the separate section and is labelled a refund", () => {
   const debit = { id: "synthetic-debit", month: "2026-04", date: "2026-04-16",
     direction: "out", line: "vat", mandatoryKind: "tax_debit", refund: false,
     counterparty: "Synthetic authority", amount: "100.00", currency: "EUR", eur: 100 };
@@ -767,10 +767,31 @@ test("an expense-encoded tax refund moves to the separate section and never offs
   assert.match(markup, /Synthetic authority/);
   assert.match(markup, /Synthetic refund/);
   assert.match(markup, /VAT \/ USt refund/);
-  const subtotal = markup.match(/bk-mandatory-payments__subtotal[\s\S]*?<strong>(.*?)<\/strong>/)?.[1];
-  assert.ok(subtotal);
-  assert.match(markup, /Money out total/);
-  assert.match(subtotal, /-€100\.00/, "the refund is listed but the total counts only the debit");
+  assert.match(markup, /-€100\.00/);
+  assert.match(markup, /<td class="bk-mandatory-payments__amount">€20\.00<\/td>/, "the refund is listed as money back");
+});
+
+test("the Kind cell names the tax and its quarter, and shows the reference when no tax is named", () => {
+  const entry = (extra) => ({ month: "2026-04", date: "2026-04-10", direction: "out", line: "taxes", mandatoryKind: "tax_debit",
+    counterparty: "Synthetic Tax Office", amount: "10.00", currency: "EUR", eur: 10, ...extra });
+  assert.deepEqual(mandatoryKind(entry({ taxType: "trade-tax", taxPeriod: "Q4 2026", description: "STEUERNR 00/000/00000 GEW.ST 4VJ.26" })),
+    { label: "Trade tax / GewSt · Q4 2026", reference: "" });
+  assert.deepEqual(mandatoryKind(entry({ taxType: "income-tax", description: "EINK.ST" })), { label: "Income tax / ESt", reference: "" });
+  assert.deepEqual(mandatoryKind(entry({ line: "vat", taxType: "vat", taxPeriod: "Q3 2026" })), { label: "VAT / USt · Q3 2026", reference: "" });
+  assert.deepEqual(mandatoryKind(entry({ taxType: "other", taxPurpose: "Tax certificate fee", description: "Bescheinigung in Steuersachen" })),
+    { label: "Tax certificate fee", reference: "" });
+  assert.deepEqual(mandatoryKind(entry({ taxType: "other", description: "Synthetic reference 123" })),
+    { label: "Tax office payment", reference: "Synthetic reference 123" });
+  assert.deepEqual(mandatoryKind(entry({ taxType: "trade-tax", direction: "in" })), { label: "Trade tax / GewSt refund", reference: "" });
+  assert.deepEqual(mandatoryKind(entry({ line: "health-insurance" })), { label: "Health insurance / TK", reference: "" });
+
+  const markup = mandatoryPaymentsMarkup([
+    entry({ id: "a", taxType: "trade-tax", taxPeriod: "Q4 2026", description: "STEUERNR 00/000/00000 GEW.ST 4VJ.26" }),
+    entry({ id: "b", taxType: "other", description: "Synthetic reference 123" }),
+  ], "2026-04", escapeHtml);
+  assert.match(markup, /<td title="STEUERNR 00\/000\/00000 GEW\.ST 4VJ\.26">Trade tax \/ GewSt · Q4 2026<\/td>/);
+  assert.match(markup, /Tax office payment <span class="bk-mandatory-payments__reference">Synthetic reference 123<\/span>/);
+  assert.doesNotMatch(markup, /Other taxes/);
 });
 
 test("the backend line alone classifies; a kind without one is not moved", () => {

@@ -2,11 +2,16 @@ import { html } from "./shared.js";
 import { formatAmount, isOwnerWithdrawalReportExempt, ledgerDate, monthLabel, monthOf } from "./bookkeeping-format.js";
 import { groupByMonth, ledgerTableMarkup } from "./bookkeeping-ledger.js";
 
-const MANDATORY_LABELS = {
+// The backend names the tax (`taxType`) from the payment reference; `line`
+// is the coarser fallback for entries that carry no tax type.
+const TAX_TYPE_LABELS = {
   vat: "VAT / USt",
-  taxes: "Other taxes",
+  "income-tax": "Income tax / ESt",
+  "trade-tax": "Trade tax / GewSt",
   "health-insurance": "Health insurance / TK",
 };
+const LINE_TAX_TYPES = { vat: "vat", "health-insurance": "health-insurance" };
+const UNNAMED_TAX_PAYMENT = "Tax office payment";
 const TAX_HEALTH_LINES = new Set(["vat", "taxes", "health-insurance"]);
 
 // Classification is the backend `line` on both ledger transactions and
@@ -37,9 +42,27 @@ function mandatoryAmount(entry) {
     : "–";
 }
 
-function mandatoryLabel(entry) {
-  const label = MANDATORY_LABELS[entry.line] || "Mandatory payment";
-  return isRefund(entry) ? `${label} refund` : label;
+/**
+ * The Kind cell: the tax and the quarter it settles. A tax-office payment
+ * whose reference names no tax shows that reference instead of a catch-all.
+ */
+export function mandatoryKind(entry) {
+  const taxType = String(entry?.taxType || LINE_TAX_TYPES[entry?.line] || "");
+  const named = TAX_TYPE_LABELS[taxType] || String(entry?.taxPurpose || "").trim();
+  const refund = isRefund(entry);
+  const label = named ? `${named}${refund ? " refund" : ""}` : refund ? "Tax office refund" : UNNAMED_TAX_PAYMENT;
+  const period = String(entry?.taxPeriod || "").trim();
+  return {
+    label: `${label}${period ? ` · ${period}` : ""}`,
+    reference: named ? "" : String(entry?.description || "").trim(),
+  };
+}
+
+function mandatoryKindMarkup(entry, escapeHtml) {
+  const { label, reference } = mandatoryKind(entry);
+  const description = String(entry?.description || "").trim();
+  return html`<td${description ? ` title="${escapeHtml(description)}"` : ""}>${escapeHtml(label)}${reference
+    ? html` <span class="bk-mandatory-payments__reference">${escapeHtml(reference)}</span>` : ""}</td>`;
 }
 
 // The backend classifies ledger transactions (`line`), so tax and
@@ -94,40 +117,22 @@ export function mandatoryPaymentsMarkup(entries, lens, escapeHtml, state = "read
     .filter((entry) => entry.month === lens && isTaxHealthEntry(entry))
     .sort((a, b) => String(a.date || "").localeCompare(String(b.date || ""))
       || String(a.id || "").localeCompare(String(b.id || "")));
-  // Money out only: a refund settles an earlier assessed year, so it is listed
-  // but never offsets this month's tax and health-insurance payments.
-  const outflow = exceptions.reduce((sum, entry) => {
-    if (isRefund(entry)) return sum;
-    const value = Number(entry.eur);
-    return entry.eur !== null && entry.eur !== undefined && Number.isFinite(value)
-      ? sum + Math.abs(value)
-      : sum;
-  }, 0);
-  const unconvertedCount = exceptions.filter((entry) => entry.eur === null
-    || entry.eur === undefined || !Number.isFinite(Number(entry.eur))).length;
   const rows = exceptions.length
     ? exceptions.map((entry) => html`<tr>
         <td><time datetime="${escapeHtml(entry.date || "")}">${escapeHtml(ledgerDate(entry.date || ""))}</time></td>
         <td>${escapeHtml(entry.counterparty || entry.description || "Unlabelled payment")}</td>
-        <td>${escapeHtml(mandatoryLabel(entry))}</td>
+        ${mandatoryKindMarkup(entry, escapeHtml)}
         <td class="bk-mandatory-payments__amount">${escapeHtml(mandatoryAmount(entry))}</td>
       </tr>`).join("")
     : html`<tr><td colspan="4">No tax or health-insurance entries recorded for this month.</td></tr>`;
 
   return html`<section class="bk-mandatory-payments" aria-labelledby="bk-mandatory-payments-heading" data-mandatory-payments>
     <h2 id="bk-mandatory-payments-heading">${escapeHtml(sectionTitle)}</h2>
-    <p class="bk-mandatory-payments__hint">Shown separately for your review and excluded from the accountant report and package.</p>
     <div class="bk-mandatory-payments__table-wrap" tabindex="0" role="region" aria-label="Scrollable tax and health-insurance entries">
       <table aria-label="Taxes and health insurance for ${escapeHtml(periodLabel)}">
       <thead><tr><th>Date</th><th>Counterparty</th><th>Kind</th><th>Amount</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-    <p class="bk-mandatory-payments__subtotal">
-      <span>Money out total</span><strong>${escapeHtml(formatAmount(-outflow, "EUR"))}</strong>
-      ${unconvertedCount ? html`<span class="bk-mandatory-payments__unconverted">
-        ${unconvertedCount} amount${unconvertedCount === 1 ? "" : "s"} without an EUR conversion
-      </span>` : ""}
-    </p>
   </section>`;
 }
 
