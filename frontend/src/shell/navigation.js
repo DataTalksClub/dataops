@@ -77,11 +77,15 @@ export function createNavigationShell(context) {
     return token === activeRouteToken;
   }
 
+  // A document is opened from its address, from the library or from a link on
+  // any page; wherever from, the sidebar shows the documents destination.
   function beginDocumentNavigation() {
     activeRouteToken += 1;
     activeRoute = null;
     resetTaskPanel();
     resetCardPanel();
+    setActiveWorkspaceView("docs");
+    renderWorkspaceNav();
   }
 
   function replaceWithWorkQueue() {
@@ -275,11 +279,6 @@ export function createNavigationShell(context) {
       });
     }
     return Promise.allSettled(jobs);
-  }
-
-  function activateDocumentWorkspace() {
-    setActiveWorkspaceView("docs");
-    renderWorkspaceNav();
   }
 
   // The page a route shows, without the dialogs open over it.
@@ -504,7 +503,6 @@ export function createNavigationShell(context) {
     if (docPath) {
       // The document endpoint owns not-found and outage feedback. A stale or
       // missing catalog entry must not turn a bookmarked link into a dead end.
-      activateDocumentWorkspace();
       await openDocument(docPath, {
         updateUrl: false,
       });
@@ -539,7 +537,6 @@ export function createNavigationShell(context) {
     }
     const docPath = context.docPathFromLocation();
     if (docPath) {
-      activateDocumentWorkspace();
       openDocument(docPath, { updateUrl: false });
       return;
     }

@@ -300,6 +300,9 @@ test('a link to a template document opens the document in the application', asyn
   await expect(page).toHaveURL(`${server.baseURL}${TEMPLATE_ADDRESS}`);
   // The template, not the Work Queue, and without loading the application again.
   expect(documents).toEqual([]);
+  // The sidebar follows: the document sits under Process Docs, not under the page the link was on.
+  await expect(page.locator('#docs-nav-button')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('.workspace-nav-button[data-workspace-view="plans"]')).not.toHaveAttribute('aria-current', 'page');
 
   await page.goBack();
   await expect(page).toHaveURL(/\/plans$/);
