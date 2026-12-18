@@ -635,7 +635,9 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + '<div class="contract-sign__sign-head">'
       + '<h2 id="contract-sign-sign-title" tabindex="-1" class="contract-sign__sign-title">' + (ownerApproval ? 'Approve and sign' : 'Sign this agreement') + '</h2>'
       + '<p class="contract-sign__sign-sub dk-muted">'
-      + (ownerApproval ? 'Approve this version of the agreement with your saved signature.' : recipient ? 'Confirm your name and agree to the terms to sign.' : 'Type your full legal name and confirm below to sign.')
+      + (ownerApproval ? 'Approve this version of the agreement with your saved signature.'
+        : recipient ? 'Confirm your name and agree to the terms to sign.'
+          : 'Type your full legal name and confirm below to sign.')
       + '</p>'
       + '</div>'
       + '<form id="contract-sign-form" class="contract-sign__form" novalidate>'
@@ -784,7 +786,11 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     announce(action === 'sign' ? 'Signing' + ELLIPSIS : 'Declining' + ELLIPSIS);
     try {
       const payload = action === 'sign'
-        ? { token: token(), typedName: form.typedName.trim(), consent: true, ...review(), ...(ownerApproval ? { signatureRevision: signatureProfile.rev } : {}), ...(inkHash ? { usePhone: true, inkHash } : {}) }
+        ? {
+          token: token(), typedName: form.typedName.trim(), consent: true, ...review(),
+          ...(ownerApproval ? { signatureRevision: signatureProfile.rev } : {}),
+          ...(inkHash ? { usePhone: true, inkHash } : {}),
+        }
         : { token: token() };
       await request(apiBase() + '/' + (ownerApproval && action === 'sign' ? 'approve' : action), { method: 'POST', body: JSON.stringify(payload) });
       declining = false;
