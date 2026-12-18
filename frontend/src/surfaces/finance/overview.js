@@ -353,7 +353,8 @@ const TAX_TYPE = { "income-tax": "Income tax + Soli", "trade-tax": "Trade tax", 
  */
 export function upcomingMarkup(u, e) {
   const status = (d) => (d.status === "paid" ? `Paid ${d.matched.date}` : d.status === "not-seen" ? "Not seen yet" : "Scheduled");
-  const schedule = u.debits.length ? disclosure("Schedule", plural(u.debits.length, "debit"), "data-fin-upcoming-schedule", html`<div class="fin-table-wrap"><table class="fin-table fin-table--schedule">
+  const schedule = u.debits.length ? disclosure("Schedule", plural(u.debits.length, "debit"), "data-fin-upcoming-schedule",
+    html`<div class="fin-table-wrap"><table class="fin-table fin-table--schedule">
         <thead><tr><th scope="col">Date</th><th scope="col">Tax</th><th scope="col" class="fin-num">Amount</th></tr></thead>
         <tbody>${u.debits.map((d) => html`<tr class="${d.status === "paid" ? "is-done" : ""}">
           <th scope="row">${e(d.date)}${d.approximate ? " ~" : ""}</th>
