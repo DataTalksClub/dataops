@@ -91,6 +91,8 @@ describe('esign request', () => {
     assert.equal(request.emailDelivery.state, 'sent');
     assert.equal(request.emailDelivery.to, TEST_SIGNER);
     assert.equal(sentMail.length, 1, 'only one email: the external signer');
+    assert.doesNotMatch(JSON.stringify(sentMail[0]), /already signed by/i);
+    assert.deepEqual(request.contract.document.alreadySignedBy, []);
     assert.ok(request.link.includes('/contracts/' + request.id + '?token='));
     assert.equal(request.contract.signers.length, 1);
     assert.equal(request.contract.signers[0].role, 'external');
@@ -528,6 +530,98 @@ describe('esign request', () => {
     assert.equal(signed.statusCode, 200, signed.body);
     assert.equal(data(signed).contract.status, 'signed');
     assert.deepEqual((await getContract(client, created.id))!.signers[0].ink, ink);
+  });
+
+
+  it('fills recipient details, rejects a stale review, and stamps the final PDF', async () => {
+    const pdf = await PDFDocument.load(await samplePdf());
+    const fields = pdf.getForm();
+    const [page] = pdf.getPages();
+    for (const [index, key] of ['name', 'address', 'signature', 'date'].entries()) {
+      fields.createTextField('signer_' + key).addToPage(page, { x: 50, y: 600 - 40 * index, width: 410, height: 24 });
+    }
+    const created = await invoke('POST', '/api/contracts/esign', {
+      filename: 'recipient-fields.pdf', pdfBase64: Buffer.from(await pdf.save()).toString('base64'),
+      signers: [{ name: 'Test Recipient', email: TEST_SIGNER }], linkOnly: true,
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    const request = data(created);
+    const token = new URL(request.link).searchParams.get('token');
+    const base = '/api/contracts/' + request.id;
+    const view = await invoke('GET', base + '/signing?token=' + token);
+    assert.deepEqual(data(view).recipientDetails.details, { name: '', address: '' });
+    const details = { name: 'Test Recipient', address: '24 Example Lane, Berlin' };
+    const saved = await invoke('POST', base + '/recipient-details', { token, details });
+    assert.equal(saved.statusCode, 200, saved.body);
+    const reviewHash = data(saved).sha256;
+    const reviewed = await invoke('GET', base + '/signing?pdf=1&token=' + token);
+    assert.equal(sha256Hex(Buffer.from(reviewed.body, 'base64')), reviewHash);
+    const signature = { token, typedName: details.name, consent: true };
+    assert.equal((await invoke('POST', base + '/sign', { ...signature, reviewHash: 'old' })).statusCode, 409);
+    assert.equal((await invoke('POST', base + '/sign', { ...signature, reviewHash, typedName: 'Different Person' })).statusCode, 400);
+    const signed = await invoke('POST', base + '/sign', { ...signature, reviewHash });
+    assert.equal(signed.statusCode, 200, signed.body);
+    const final = await invoke('GET', base + '/signing?pdf=1&token=' + token);
+    assert.equal(final.statusCode, 200);
+    const finalPdf = await PDFDocument.load(Buffer.from(final.body, 'base64'));
+    assert.equal(finalPdf.getPageCount(), 2);
+    assert.equal(finalPdf.getForm().getFields().length, 0);
+  });
+
+
+  it('lets the recipient sign first and requires the approver’s browser account and saved signature', async () => {
+    const pdf = await PDFDocument.load(await samplePdf());
+    const form = pdf.getForm();
+    const [page] = pdf.getPages();
+    const keys = ['signer_name', 'signer_address', 'signer_signature', 'signer_date', 'owner_signature', 'owner_date'];
+    for (const [index, key] of keys.entries()) {
+      form.createTextField(key).addToPage(page, { x: 50, y: 600 - 40 * index, width: 410, height: 24 });
+    }
+    const created = await invoke('POST', '/api/contracts/esign', {
+      filename: 'owner-approval.pdf', pdfBase64: Buffer.from(await pdf.save()).toString('base64'),
+      signers: [{ name: 'Test Recipient', email: TEST_SIGNER }, { name: 'Test Client', email: 'staff@example.test' }],
+      ownerSigns: true, send: true,
+    });
+    assert.equal(created.statusCode, 201, created.body);
+    const request = data(created);
+    assert.deepEqual(request.contract.document.alreadySignedBy, []);
+    assert.doesNotMatch(JSON.stringify(sentMail.slice(-2)), /already signed by/i);
+    const [recipientToken, ownerToken] = request.links.map((item: any) => new URL(item.link).searchParams.get('token'));
+    const base = '/api/contracts/' + request.id;
+    assert.equal((await invoke('POST', base + '/sign', { token: ownerToken, typedName: 'Test Client', consent: true })).statusCode, 409);
+    const details = { name: 'Test Recipient', address: '24 Example Lane, Berlin' };
+    const saved = await invoke('POST', base + '/recipient-details', { token: recipientToken, details });
+    assert.equal(saved.statusCode, 200, saved.body);
+    const reviewHash = data(saved).sha256;
+    const recipient = await invoke('POST', base + '/sign', { token: recipientToken, typedName: details.name, consent: true, reviewHash });
+    assert.equal(recipient.statusCode, 200, recipient.body);
+    assert.equal(data(recipient).awaitingRole, 'external-2');
+
+    const approval = { token: ownerToken, typedName: 'Test Client', consent: true, reviewHash };
+    assert.equal((await invoke('POST', base + '/sign', approval)).statusCode, 403);
+    assert.equal((await invoke('POST', base + '/approve', approval)).statusCode, 401);
+    const previous = process.env.E2E_TEMPLATE_ACTOR_ID;
+    process.env.E2E_TEMPLATE_ACTOR_ID = USER_ID;
+    try {
+      const signaturePath = '/api/contracts/signature-profile';
+      const profile = await invoke('PUT', signaturePath, { ink: [[[18, 60], [42, 4], [85, 68], [120, 25]]] });
+      assert.equal(profile.statusCode, 200, profile.body);
+      const signatureRevision = data(profile).revision;
+      assert.equal(data(await invoke('GET', signaturePath)).signature.revision, signatureRevision);
+      assert.equal((await invoke('POST', base + '/approve', { ...approval, signatureRevision: 'stale' })).statusCode, 409);
+      const signed = await invoke('POST', base + '/approve', { ...approval, signatureRevision });
+      assert.equal(signed.statusCode, 200, signed.body);
+      assert.equal(data(signed).contract.status, 'signed');
+      const final = await invoke('GET', base + '/signing?pdf=1&token=' + ownerToken);
+      assert.equal(final.statusCode, 200);
+      const finalPdf = await PDFDocument.load(Buffer.from(final.body, 'base64'));
+      assert.equal(finalPdf.getForm().getFields().length, 0);
+      assert.equal((await invoke('DELETE', signaturePath)).statusCode, 200);
+      assert.equal(data(await invoke('GET', signaturePath)).signature, null);
+    } finally {
+      if (previous === undefined) delete process.env.E2E_TEMPLATE_ACTOR_ID;
+      else process.env.E2E_TEMPLATE_ACTOR_ID = previous;
+    }
   });
 
 });

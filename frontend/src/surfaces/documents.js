@@ -826,7 +826,7 @@ export function createDocumentsSurface(context) {
       const status = el(documentRef, "p", "dk-muted", "Dry run first: nothing is created and no email is sent.");
       const preview = el(documentRef, "div", "documents-dryrun");
       bodyEl.append(
-        field("PDF (already signed by DataTalks.Club)", fileInput),
+        field("Agreement PDF", fileInput),
         field("Title", title),
         field("Signer email", signerEmail),
         field("Signer name", signerName),

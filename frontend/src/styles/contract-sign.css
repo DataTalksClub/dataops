@@ -614,3 +614,28 @@
   box-sizing: border-box;
   width: 100%;
 }
+
+.contract-sign__input[name="address"][rows] {
+  height: auto;
+  resize: vertical;
+}
+
+.contract-sign__downloads {
+  justify-self: start;
+  color: var(--dk-text-muted);
+}
+
+.contract-sign__downloads summary {
+  cursor: pointer;
+}
+
+.contract-sign__download-links {
+  display: grid;
+  justify-items: start;
+  gap: var(--dk-space-2);
+  margin: var(--dk-space-2) 0 0 var(--dk-space-4);
+}
+
+.contract-sign__download-links button {
+  padding: 0;
+}

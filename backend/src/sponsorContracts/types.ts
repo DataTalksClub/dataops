@@ -59,8 +59,7 @@ export interface StoredPdf {
 
 export interface SignedPdf extends StoredPdf { sha256: string }
 
-/** A standalone PDF sent for signature (dataops esign): already signed by
- * DataTalks.Club inside the PDF, with one external signer. */
+/** A standalone PDF sent for signature through DataOps. */
 export interface EsignDocument {
   title: string;
   filename: string;
@@ -68,6 +67,7 @@ export interface EsignDocument {
   sizeBytes: number;
   alreadySignedBy: string[];
   source: StoredPdf;
+  ownerSigns?: boolean;
   /** Generated from the lightweight SoW template: its signed copy becomes the deal's SoW document. */
   sow?: boolean;
 }

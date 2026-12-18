@@ -171,13 +171,15 @@ export async function renderSignedDocumentPdf(source: Uint8Array, context: Signe
     }
     y -= 3;
   }
-  line('ELECTRONIC SIGNATURE CERTIFICATE', true);
+  line('Electronic signing record', true);
   line('Document: ' + context.title);
-  line('Signing request: ' + context.contractId);
-  line('SHA-256 of the document before this certificate: ' + context.sourceSha256);
-  line('Already signed in the document', true);
-  for (const name of context.alreadySignedBy) line(name);
-  line('Electronic signatures', true);
+  line('Signing request ID: ' + context.contractId);
+  line('SHA-256 of the reviewed agreement: ' + context.sourceSha256);
+  if (context.alreadySignedBy.length) {
+    line('Prior signatures on the source PDF', true);
+    for (const name of context.alreadySignedBy) line(name);
+  }
+  line('Signers', true);
   line('Signed under EU regulation 910/2014 (eIDAS) as a Simple Electronic Signature (SES).');
   for (const signer of context.signers) {
     line(signer.name + ' (' + signer.email + ')');
@@ -188,7 +190,7 @@ export async function renderSignedDocumentPdf(source: Uint8Array, context: Signe
     }
     line(signer.signedAt ? 'Signed electronically at ' + signer.signedAt + (signer.ip ? ' from IP ' + signer.ip : '') : 'Not signed');
   }
-  line('Audit trail (UTC)', true);
+  line('Signing history (UTC)', true);
   for (const event of context.auditEvents) {
     line('- ' + event.at + '  ' + event.action + (event.role ? ' (' + event.role + ')' : '') + (event.detail ? ' - ' + event.detail : ''));
     if (event.ip) line('  IP: ' + event.ip + (event.userAgent ? '  User-Agent: ' + text(event.userAgent, 200) : ''));

@@ -26,8 +26,8 @@ export function validInk(input: unknown): input is Ink {
   return length > 15;
 }
 
-export function drawInk(page: PDFPage, ink: Ink, x: number, y: number) {
-  const position = ([a, b]: [number, number]) => ({ x: x + a / 4, y: y - b / 4 });
+export function drawInk(page: PDFPage, ink: Ink, x: number, y: number, scale = 1 / 4) {
+  const position = ([a, b]: [number, number]) => ({ x: x + a * scale, y: y - b * scale });
   for (const stroke of ink) for (let i = 1; i < stroke.length; i++) {
     page.drawLine({ start: position(stroke[i - 1]), end: position(stroke[i]), thickness: 0.9 });
   }

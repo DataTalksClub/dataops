@@ -27,8 +27,11 @@ import {
   updateContract,
   validContractEmail,
 } from '../db/sponsorContracts';
+import { getUser } from '../db/users';
+import { deleteSignature, savedSignature, saveSignature } from '../sponsorContracts/signatureProfile';
 import { makeTransfer, validInk } from '../sponsorContracts/phoneSignature';
 import { filledStudentPdf, studentBlocks, studentFields, studentTemplate } from '../sponsorContracts/studentDetails';
+import { filledRecipientPdf, recipientDefaults, recipientFields, signedRecipientPdf } from '../sponsorContracts/recipientDetails';
 import { expiredRecipient, reserveRecovery } from '../sponsorContracts/linkRecovery';
 import { PDFDocument } from 'pdf-lib';
 import { renderContractPdf, renderSignedDocumentPdf, renderTextPdf, sha256Hex, type AuditEvent } from '../sponsorContracts/pdf';
@@ -95,7 +98,7 @@ function findSignerByToken(contract: Record<string, any>, token: string, now = n
 /** Anonymous external requests: token-gated signing page reads and actions. */
 export function isAnonymousSponsorContractRequest(method: string, path: string): boolean {
   const m = method.toUpperCase();
-  if (m === 'POST' && /^\/api\/contracts\/[^/]+\/(request-link|student-details|phone-link|phone-upload|phone-status)$/.test(path)) return true;
+  if (m === 'POST' && /^\/api\/contracts\/[^/]+\/(request-link|student-details|recipient-details|phone-link|phone-upload|phone-status)$/.test(path)) return true;
   return /^(GET|POST)$/.test(m) && /^\x2Fapi\x2Fcontracts\x2F[^\x2F]+\x2F(signing|sign|decline)\x2F?$/.test(path);
 }
 
@@ -158,19 +161,26 @@ const SPONSOR_EMAIL_SUBJECT = 'DataTalks.Club sponsorship agreement - signature 
 /** Signing-link email for one signer; esign documents get their own wording. */
 function signingEmail(contract: Record<string, any>, signer: ContractSigner, url: string, expiresAt: string): { subject: string; body: string } {
   const newline = String.fromCharCode(10);
+  const ownerApproval = contract.document?.ownerSigns && signer.order !== 0;
   const footer = [
     '',
-    'Open the link to review the agreement and complete any required details. To draw an optional signature on your phone, scan the QR code on the signing page. Confirm and sign on the original page.',
-    'The link is valid until ' + expiresAt + ' (UTC) and is meant for ' + signer.email + ' only.',
+    ownerApproval
+      ? 'Sign in to DataOps to review and sign. You can draw a signature or use one you’ve already saved.'
+      : 'Open the link to check your details, read the agreement and sign.',
+    'Your private link expires on ' + new Intl.DateTimeFormat('en-GB', {
+      dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC',
+    }).format(new Date(expiresAt)) + ' UTC.',
     'Signing happens electronically under EU regulation 910/2014 (eIDAS) as a Simple Electronic Signature.',
   ];
   if (contract.document) {
+    const sequence = ownerApproval ? ' Use this link after the freelancer has signed.'
+      : contract.document.ownerSigns ? ' The client will sign after you.' : '';
     return {
       subject: 'DataTalks.Club - signature requested: ' + contract.document.title,
       body: [
         'Hello ' + (signer.name || signer.email) + ',',
         '',
-        'Please review and sign "' + contract.document.title + '". It is already signed by ' + (contract.document.alreadySignedBy || []).join(', ') + ':',
+        'Please review and sign "' + contract.document.title + '".' + sequence,
         url,
         ...footer,
       ].join(newline),
@@ -228,7 +238,7 @@ async function requestSigningLink(client: DynamoDBDocumentClient, event: LambdaE
   return accepted;
 }
 
-export async function handleSponsorContractRoutes(reqPath: string, method: string, event: LambdaEvent, client: DynamoDBDocumentClient, opts: { skipAuth?: boolean } = {}): Promise<LambdaResponse> {
+export async function handleSponsorContractRoutes(reqPath: string, method: string, event: LambdaEvent, client: DynamoDBDocumentClient, opts: { skipAuth?: boolean; browserUserId?: string } = {}): Promise<LambdaResponse> {
   const m = method.toUpperCase();
   const body = parse(event);
   const query = event.queryStringParameters || {};
@@ -238,10 +248,29 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   const today = realDate(rawToday) && String(rawToday) > wallToday ? String(rawToday) : wallToday;
   const contractMatch = reqPath.match(/^\x2Fapi\x2Fcontracts\x2F([^\x2F]+)(\x2F.+)?$/);
   const contractId = contractMatch ? decodeURIComponent(contractMatch[1]) : '';
+  if (reqPath === '/api/contracts/signature-profile') {
+    const user = opts.browserUserId && await getUser(client, opts.browserUserId);
+    if (!user || user.disabled) return json(401, { error: 'Sign in to manage your signature.' });
+    if (m === 'GET') return json(200, { signature: await savedSignature(client, user.id) || null });
+    if (headerValue(event.headers, 'sec-fetch-site') === 'cross-site') return json(403, { error: 'Open the signing page in DataOps.' });
+    if (m === 'DELETE') {
+      await deleteSignature(client, user.id);
+      return json(200, { deleted: true });
+    }
+    if (m !== 'PUT') return json(405, { error: 'Method not allowed' });
+    if (!validInk(body?.ink)) return json(400, { error: 'Draw your signature before saving it.' });
+    return json(200, await saveSignature(client, user.id, body.ink));
+  }
+  if (contractId && contractMatch?.[2] === '/approve' && m === 'POST') {
+    if (!opts.browserUserId || headerValue(event.headers, 'sec-fetch-site') === 'cross-site') {
+      return json(401, { error: 'Sign in to approve this agreement.' });
+    }
+    return handleSigningRequest(reqPath, m, event, client, contractId, body, today, nowDate, opts.browserUserId);
+  }
   if (contractId && contractMatch?.[2] === '/request-link' && m === 'POST') {
     return requestSigningLink(client, event, contractId, body?.token, nowDate);
   }
-  if (contractId && m === 'POST' && ['/student-details', '/phone-link', '/phone-upload', '/phone-status'].includes(contractMatch?.[2] || '')) {
+  if (contractId && m === 'POST' && ['/student-details', '/recipient-details', '/phone-link', '/phone-upload', '/phone-status'].includes(contractMatch?.[2] || '')) {
     return handleSigningRequest(reqPath, m, event, client, contractId, body, today, nowDate);
   }
   // Anonymous token-gated signing endpoints never require a session.
@@ -250,8 +279,7 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   }
   if (!actor(event) && !opts.skipAuth) return json(401, { error: 'Unauthorized' });
 
-  // Staff: esign request for an uploaded PDF (already signed by DataTalks.Club)
-  // and one external signer. Dry run unless body.send is true.
+  // Staff: e-signature request for an uploaded PDF. Dry run unless explicitly requested.
   if (reqPath === '/api/contracts/esign' && m === 'POST') {
     if (!body) return json(400, { error: 'Invalid JSON' });
     return await handleEsignRequest(body, event, client);
@@ -527,7 +555,7 @@ function parseEsignSigners(body: Record<string, unknown>): EsignSigner[] | strin
 
 const signerRole = (index: number) => (index === 0 ? 'external' : 'external-' + (index + 1)) as ContractSigner['role'];
 
-interface EsignPdf { bytes: Buffer; filename: string; title: string; keyTerms: Record<string, string>; alreadySignedBy: string[]; sow?: boolean }
+interface EsignPdf { bytes: Buffer; filename: string; title: string; keyTerms: Record<string, string>; alreadySignedBy: string[]; sow?: boolean; ownerSigns?: boolean }
 
 /** Resolves --record: a deal, organization, contact or tuition agreement. */
 async function resolveEsignRecord(client: DynamoDBDocumentClient, raw: unknown): Promise<{ recordId: string; recordKind: string; tuitionTitle: string } | LambdaResponse | null> {
@@ -573,7 +601,7 @@ async function createEsignRequest(
   const staffActor = actor(event) || 'test-staff';
   const created = await createContract(client, {
     kind: 'document', status: 'draft', ...(recordId ? { recordId, recordKind } : {}), ...(linkOnly ? { linkOnly: true } : {}),
-    document: { title, filename, sha256, sizeBytes: pdf.bytes.length, pages: pageCount, alreadySignedBy, ...(Object.keys(keyTerms).length ? { keyTerms } : {}), ...(pdf.sow ? { sow: true } : {}) },
+    document: { title, filename, sha256, sizeBytes: pdf.bytes.length, pages: pageCount, alreadySignedBy, ...(Object.keys(keyTerms).length ? { keyTerms } : {}), ...(pdf.sow ? { sow: true } : {}), ...(pdf.ownerSigns ? { ownerSigns: true } : {}) },
     signers: signers.map((signer, index) => ({ role: signerRole(index), name: signer.name, email: signer.email, order: index })),
   }, staffActor);
   const stored = await saveFile(created.id, 'document-source.pdf', pdf.bytes, 'application/pdf');
@@ -600,9 +628,14 @@ async function handleEsignRequest(body: Record<string, unknown>, event: LambdaEv
   if (pdfBytes.subarray(0, 5).toString('latin1') !== '%PDF-') return json(400, { error: 'The file is not a PDF', code: 'not_a_pdf' });
   const keyTerms = parseKeyTerms(body.keyTerms);
   if (typeof keyTerms === 'string') return json(400, { error: keyTerms });
-  const alreadySignedBy = Array.isArray(body.alreadySignedBy) && body.alreadySignedBy.length
+  const ownerTemplate = await recipientDefaults(pdfBytes, true);
+  const ownerSigns = body.ownerSigns === true || Boolean(ownerTemplate);
+  if (ownerSigns && (signers.length !== 2 || body.alreadySignedBy !== undefined || !ownerTemplate)) {
+    return json(400, { error: 'Provide the two-party PDF template and list the recipient first and the approver second.' });
+  }
+  const alreadySignedBy = ownerSigns ? [] : Array.isArray(body.alreadySignedBy) && body.alreadySignedBy.length
     ? body.alreadySignedBy.filter((name) => typeof name === 'string' && name.trim()).map((name) => String(name).trim().slice(0, 200)).slice(0, 5)
-    : [DEFAULT_PRESIGNER];
+    : [];
   const record = await resolveEsignRecord(client, body.recordId);
   if (record && 'statusCode' in record) return record;
   // The signer sees this title as the page heading: never the raw file name.
@@ -612,7 +645,7 @@ async function handleEsignRequest(body: Record<string, unknown>, event: LambdaEv
   if (!Number.isInteger(expiresDays) || expiresDays < 1 || expiresDays > 60) return json(400, { error: 'expiresDays must be a whole number from 1 to 60' });
   if (body.send === true && body.linkOnly === true) return json(400, { error: 'Choose send or linkOnly, not both' });
   const mode = body.linkOnly === true ? 'link' : body.send === true ? 'send' : 'dry-run';
-  return await createEsignRequest(event, client, { bytes: pdfBytes, filename, title, keyTerms, alreadySignedBy }, signers, { mode, expiresDays, record });
+  return await createEsignRequest(event, client, { bytes: pdfBytes, filename, title, keyTerms, alreadySignedBy, ownerSigns }, signers, { mode, expiresDays, record });
 }
 
 async function handleSowRequest(body: Record<string, unknown>, event: LambdaEvent, client: DynamoDBDocumentClient, today: string): Promise<LambdaResponse> {
@@ -717,6 +750,7 @@ async function handleSigningRequest(
   body: Record<string, unknown> | null,
   today = berlinDate(),
   nowDate = new Date(Date.now()),
+  browserUserId?: string,
 ): Promise<LambdaResponse> {
   const ip = requestIp(event);
   const hashedIp = ipHash(ip);
@@ -748,6 +782,10 @@ async function handleSigningRequest(
     await recordContractFailedAttempt(client, contractId, hashedIp, nowDate);
     return json(403, { error: 'This signing link is invalid or expired', code: 'invalid_signing_token' });
   }
+  const ownerSigns = contract.document?.ownerSigns === true;
+  const ownerApproval = ownerSigns && signer.role === signers.at(-1)?.role;
+  const isApproval = reqPath.endsWith('/approve');
+  const isSign = isApproval || reqPath.endsWith('/sign');
   const userAgent = headerValue(event.headers, 'user-agent').slice(0, 300);
   const now = nowDate.toISOString();
   const isView = reqPath.endsWith('/signing');
@@ -783,6 +821,8 @@ async function handleSigningRequest(
     }
     const agreementBlocks = await readAgreementBlocks(current);
     const template = current.document && studentTemplate(agreementBlocks, current.document.keyTerms?.option);
+    const defaults = !template && current.document && (ownerSigns || signers.length === 1)
+      ? await recipientDefaults(await readFile(current.document.source), ownerSigns) : undefined;
     const pending = pendingSigner(current);
     return json(200, {
       contract: publicContract(current),
@@ -790,6 +830,10 @@ async function handleSigningRequest(
       ...(template && { student: {
         supported: template.supported, choices: template.choices.map(([option, tuition]: string[]) => ({ option, tuition })),
         details: current.document.review?.details, hash: current.document.review?.sha256,
+      } }),
+      ...(ownerSigns && { ownerSigns, ownerApproval }),
+      ...(defaults && { recipientDetails: {
+        details: current.document.review?.details || defaults, hash: current.document.review?.sha256,
       } }),
       phoneAttached: Boolean(signer.phone?.ink && signer.phone.credential === signer.tokenHash && signer.phone.documentHash === activeHash),
       phoneAvailable: !current.linkOnly && signer.emailDeliveryState === 'sent',
@@ -805,45 +849,73 @@ async function handleSigningRequest(
   }
   const isDecline = reqPath.endsWith('/decline');
   const typedName = typeof body?.typedName === 'string' ? body.typedName.trim().slice(0, 200) : '';
-  if (reqPath.endsWith('/sign') && (!typedName || body?.consent !== true)) {
+  if (isSign && (!typedName || body?.consent !== true)) {
     return json(400, { error: 'Type your full name and confirm you have read and agree to the agreement', code: 'signature_consent_required' });
   }
   const pending = pendingSigner(contract);
   if (!pending || pending.role !== signer.role) {
     return json(409, { error: 'Signing order: it is not this signer\x27s turn (next: ' + (pending ? pending.role : 'none') + ')', code: 'signer_out_of_order' });
   }
+  let ownerSignature: Awaited<ReturnType<typeof savedSignature>>;
+  if (isSign && (ownerApproval || isApproval)) {
+    const user = browserUserId && await getUser(client, browserUserId);
+    if (!ownerApproval || !isApproval || !user || user.disabled || user.email.trim().toLowerCase() !== signer.email) {
+      return json(403, { error: 'Sign in with the approver’s account to sign.' });
+    }
+    ownerSignature = await savedSignature(client, user.id);
+    if (!ownerSignature || ownerSignature.revision !== body?.signatureRevision) {
+      return json(409, { error: 'Save or reload your signature before approving.' });
+    }
+  }
   const phone = signer.phone;
   const uploaded = phone?.credential === signer.tokenHash && phone?.documentHash === activeHash ? phone?.ink : undefined;
   if (reqPath.endsWith('/phone-status')) {
     return json(200, { ink: uploaded || null, inkHash: uploaded ? contractTokenHash(JSON.stringify(uploaded)) : null, expired: !phone || phone.expires <= nowDate.getTime() });
   }
+  const isStudentDetails = reqPath.endsWith('/student-details');
+  const isRecipientDetails = reqPath.endsWith('/recipient-details');
+  let recipientReview: ReturnType<typeof recipientFields>;
   if (!isDecline && contract.document) {
-    const blocks = await extractPdfAgreementBlocks(await readFile(contract.document.source));
+    const source = await readFile(contract.document.source);
+    const blocks = await extractPdfAgreementBlocks(source);
     const template = studentTemplate(blocks, contract.document.keyTerms?.option);
+    const defaults = !template && (ownerSigns || signers.length === 1) ? await recipientDefaults(source, ownerSigns) : undefined;
     if (template && !template.supported) return json(409, { error: 'This student agreement needs a corrected document. Contact the sender.' });
-    if (reqPath.endsWith('/student-details')) {
-      if (!template || signers.some(s => s.signedAt)) return json(409, { error: 'Details cannot be changed.' });
-      const details = studentFields(body?.details, signer.email, template.choices);
-      if (!details) return json(400, { error: 'Check the required details, offer date and email address.' });
+    if (isStudentDetails || isRecipientDetails) {
+      if ((isStudentDetails ? !template : !defaults) || signers.some(s => s.signedAt)) {
+        return json(409, { error: 'Details cannot be changed.' });
+      }
+      const student = template && studentFields(body?.details, signer.email, template.choices);
+      const recipient = defaults && recipientFields(body?.details);
+      const details = student || recipient;
+      if (!details) return json(400, { error: 'Check the required agreement details.' });
       let bytes: Buffer;
       try {
-        bytes = await filledStudentPdf(await readFile(contract.document.source), details, template.options);
+        bytes = student && template ? await filledStudentPdf(source, student, template.options)
+          : await filledRecipientPdf(source, recipient!, ownerSigns);
       } catch {
         return json(422, { error: 'The details do not fit this PDF. Shorten long entries or contact the sender.' });
       }
-      const stored = await saveFile(contract.id, 'agreement-review.pdf', bytes, 'application/pdf');
-      const review = { ...stored, details, sha256: sha256Hex(bytes) };
+      const sha256 = sha256Hex(bytes);
+      const stored = await saveFile(contract.id, 'agreement-review-' + sha256 + '.pdf', bytes, 'application/pdf');
+      const review = { ...stored, details, sha256 };
       await updateContract(client, contract, {
         document: { ...contract.document, review },
         signers: signers.map(({ phone: _phone, ...item }) => item),
       }, { actorId: 'signer:' + signer.role, action: 'details-filled', role: signer.role, detail: 'Review SHA-256 ' + review.sha256 });
-      return json(200, { sha256: review.sha256 });
+      return json(200, { sha256 });
     }
-    if (template && (!contract.document.review || body?.reviewHash !== activeHash)) {
+    if ((template || defaults) && (!contract.document.review || body?.reviewHash !== activeHash)) {
       return json(409, { error: 'Please complete your details and review the current PDF before signing.' });
     }
+    if (defaults && isSign) {
+      recipientReview = recipientFields(contract.document.review?.details);
+      if (!recipientReview || (!ownerApproval && typedName !== recipientReview.name)) {
+        return json(400, { error: 'Use the full name entered in your agreement details.' });
+      }
+    }
   }
-  if (reqPath.endsWith('/student-details')) return json(409, { error: 'No student form for this document.' });
+  if (isStudentDetails || isRecipientDetails) return json(409, { error: 'No editable fields for this document.' });
   if (reqPath.endsWith('/phone-link')) {
     const email = body?.emailLink === true;
     if (email && (contract.linkOnly || signer.emailDeliveryState !== 'sent')) return json(403, { error: 'Use the QR code instead.' });
@@ -864,7 +936,7 @@ async function handleSigningRequest(
   if (!isDecline && body?.usePhone && (!uploaded || contractTokenHash(JSON.stringify(uploaded)) !== body.inkHash)) {
     return json(409, { error: 'Review your uploaded signature again.' });
   }
-  const ink = !isDecline && body?.usePhone ? uploaded : undefined;
+  const ink = ownerSignature?.ink || (!isDecline && body?.usePhone ? uploaded : undefined);
   const withStamp = (item: ContractSigner) => item.role === signer.role
     ? Object.assign({}, item, reqPath.endsWith('/decline')
       ? { declinedAt: now, tokenUsedAt: now, ip, userAgent }
@@ -893,7 +965,7 @@ async function handleSigningRequest(
     return json(409, { error: leadTimeError, code: 'contract_lead_time_expired' });
   }
   const allSigned = nextSigners.every((item: any) => item.signedAt);
-  const signDetail = 'Signed by ' + signer.name + ' (' + (signer.emailSentTo || signer.email) + '), typed name "' + typedName + '", confirmed having read and agreed to the document';
+  const signDetail = (ownerApproval ? 'Approved using a saved signature. ' : '') + 'Signed by ' + signer.name + ' (' + (signer.emailSentTo || signer.email) + '), typed name "' + typedName + '", confirmed having read and agreed to the document';
   if (!allSigned) {
     const nextStatus = contract.status === 'sent' ? 'viewed' : contract.status;
     const updated = await updateContract(
@@ -923,8 +995,13 @@ async function handleSigningRequest(
   const reviewed = contract.document?.review;
   const sourceBytes = contract.document ? await readFile(reviewed || contract.document.source) : undefined;
   if (reviewed && sha256Hex(sourceBytes!) !== reviewed.sha256) return json(409, { error: 'Review document changed.' });
+  const firstSignatureDate = nextSigners[0].signedAt || now;
+  const prepared = recipientReview && sourceBytes
+    ? await signedRecipientPdf(sourceBytes, recipientReview, berlinDate(new Date(firstSignatureDate)),
+      ownerSignature && { date: berlinDate(nowDate), ink: ownerSignature.ink }, nextSigners[0].ink)
+    : sourceBytes;
   const bytes = contract.document
-    ? await renderSignedDocumentPdf(sourceBytes!, { contractId, title: contract.document.title, sourceSha256: reviewed?.sha256 || contract.document.sha256, alreadySignedBy: contract.document.alreadySignedBy || [], signers: nextSigners, auditEvents })
+    ? await renderSignedDocumentPdf(prepared!, { contractId, title: contract.document.title, sourceSha256: reviewed?.sha256 || contract.document.sha256, alreadySignedBy: contract.document.alreadySignedBy || [], signers: nextSigners, auditEvents })
     : await renderContractPdf(contract.terms, { contractId, signers: nextSigners, auditEvents });
   const stored = await saveFile(contractId, 'contract-signed.pdf', Buffer.from(bytes), 'application/pdf');
   const signedPdf = { storageProvider: stored.storageProvider, storagePath: stored.storagePath, storageUri: stored.storageUri, sha256: sha256Hex(bytes) };

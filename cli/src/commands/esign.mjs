@@ -6,14 +6,15 @@ import { apiFor } from "../session.mjs";
 
 export const summary = "E-sign a PDF: send an already-signed PDF to external signers and keep the signed copy";
 
-export const help = `dataops esign - electronic signature for one PDF and one external signer
+export const help = `dataops esign - electronic signatures for a PDF
 
 Usage
   dataops esign request <pdf> --signer EMAIL[,EMAIL...] [--name NAME[,NAME...]] [--title TEXT] [--record RECORD-ID]
-                              [--signed-by "Alexey Grigorev (DataTalks.Club)"] [--expires-days N]
+                              [--owner-signs | --signed-by "Alexey Grigorev (DataTalks.Club)"] [--expires-days N]
                               [--option TEXT] [--course-dates TEXT] [--condition TEXT]
                               [--summary-url URL] [--next-steps TEXT] [--send | --link]
-      The PDF is expected to be signed by DataTalks.Club already (inside the PDF);
+      Use --owner-signs with the two-party template and list the recipient first.
+      For a PDF that was signed outside DataOps, --signed-by records that signer;
       each external signer adds a Simple Electronic Signature (eIDAS) on a
       tokenized web page. Up to five signers sign one after another in the order
       listed, each with their own link. DRY RUN by default: validates the PDF and
@@ -143,6 +144,10 @@ export async function request(args, io) {
   };
   if (optionalString(args, "title")) body.title = optionalString(args, "title");
   if (optionalString(args, "record")) body.recordId = optionalString(args, "record");
+  if (args.ownerSigns === true) {
+    if (signers.length !== 2 || optionalString(args, "signedBy")) throw new UsageError("--owner-signs requires the recipient first and the approver second.");
+    body.ownerSigns = true;
+  }
   if (optionalString(args, "signedBy")) body.alreadySignedBy = [optionalString(args, "signedBy")];
   const keyTerms = {};
   for (const field of ["option", "courseDates", "condition", "summaryUrl", "nextSteps"]) {
@@ -161,7 +166,7 @@ export async function request(args, io) {
       fields(io, [
         ["document", doc.title + " (" + doc.pages + " pages, " + doc.sizeBytes + " bytes)"],
         ["sha256", doc.sha256],
-        ["already signed by", doc.alreadySignedBy.join(", ")],
+        ["Prior signatures on source PDF", doc.alreadySignedBy.join(", ")],
         ["signers", doc.signers.map((item) => item.name + " <" + item.email + ">").join(" -> ")],
         ["record", doc.recordId ? doc.recordKind + " " + doc.recordId : undefined],
         ...Object.entries(doc.keyTerms || {}).map(([field, value]) => [field, value]),

@@ -193,9 +193,8 @@ describe("signing page light document design & agreement rendering", () => {
 
     // Large document title, plain intro (who sent it, what signing means, deadline), key terms
     assert.match(html, /<h1 class="contract-sign__title">Product Shipping with AI: Student Agreement<\/h1>/);
-    assert.match(html, /Hi Test Student, DataTalks\.Club sent you this agreement to review and sign\./);
-    assert.match(html, /It is already signed by Alexey Grigorev \(DataTalks\.Club\)\./);
-    assert.match(html, /Signing at the end confirms you agree to these terms\./);
+    assert.match(html, /Hi Test Student, please review and sign the agreement from DataTalks\.Club\./);
+    assert.doesNotMatch(html, /already signed by/i);
     assert.match(html, /Please sign by 26 December 2026\./);
     assert.match(html, /<dt>Option<\/dt><dd>Option 2: reduced upfront \+ conditional equity<\/dd>/);
     assert.match(html, /Read the plain-language summary<\/a>/);
@@ -356,7 +355,7 @@ test("phone fragment bypasses document loading and only posts a drawing", async 
   await pad.dispatch("lostpointercapture");
   await page.root.querySelector("#upload-ink").click();
   assert.deepEqual(page.calls, ["POST /api/contracts/c1/phone-upload"]);
-  assert.match(page.root.innerHTML, /has not been signed yet/);
+  assert.match(page.root.innerHTML, /Return to the agreement to review and submit your signature/);
 });
 
 test("student form precedes QR and signing controls", async () => {
