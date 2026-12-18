@@ -39,6 +39,8 @@ export function createEmailQueueSurface(context) {
   let loadedFor = "";
   // The open email when its tab's list did not bring it: kept apart from the list.
   let extra = null;
+  // The id of the email being read on its own, while that read is in flight.
+  let itemRead = "";
   let loading = false;
   let loadError = "";
   // { id, error }: the email in the URL that the queue could not produce.
@@ -193,14 +195,17 @@ export function createEmailQueueSurface(context) {
 
   // A link can open an email the tab's list did not bring.
   async function ensureItem(id, mine) {
+    itemRead = id;
     try {
       const result = await request(workApiUrl(itemUrl(id)));
-      if (mine !== generation || !result?.item) return;
-      extra = normalizeItem(result.item);
+      if (mine !== generation) return;
+      if (result?.item && !queue.items.some((i) => i.id === id)) extra = normalizeItem(result.item);
     } catch (caught) {
       if (mine === generation) missing = { id, error: apiFailure(caught, "It may have been removed.").message };
     }
-    if (mine === generation) paint();
+    if (mine !== generation) return;
+    itemRead = "";
+    paint();
   }
 
   /** A review belongs to a row when it is of the same content: by hash when both carry one, else by revision. */
@@ -703,7 +708,7 @@ export function createEmailQueueSurface(context) {
     const item = current();
     const head = h("header", "dk-split__head", back, h("h2", "dk-split__title eq-title", item ? presented(item).subject || "(no subject)" : "Email"));
     if (!item) {
-      const waiting = loading && !missing;
+      const waiting = (loading || itemRead === state.item) && !missing;
       pane.append(head, blank(waiting ? "Loading…" : "This email is not in the queue", waiting ? "" : missing?.error || "It may have been removed.",
         waiting ? null : button("secondary", "Back to the queue", () => go({ item: "" }))));
       return pane;
@@ -794,20 +799,24 @@ export function createEmailQueueSurface(context) {
     };
 
     if (next.item !== state.item) { form = ""; actionError = ""; missing = null; extra = null; }
+    itemRead = "";
     // How the last action ended is news for a moment, not for the next visit: it goes with the copy it was made on.
     if (loadedAt && Date.now() - loadedAt > STALE_MS) notice = null;
     // Ticks belong to the list they were made in: a bar counting emails the desk cannot see is a trap.
     if (["status", "tag", "q", "campaign"].some((key) => next[key] !== state[key])) selection = new Map();
     state = next;
     setRouteTitle(state.item ? "Email" : "Email queue");
-    paint();
     // Fetch on the first visit, for a tab that was not loaded, after a failed one, when asked, or when the copy is old.
-    if (loadedFor !== tabKey() || !loadedAt || loadError || options.refetch || Date.now() - loadedAt > STALE_MS) {
-      await load(mine);
-      if (mine !== generation) return;
-      paint();
-    }
-    if (state.item && !current() && !loading) await ensureItem(state.item, mine);
+    const refetch = loadedFor !== tabKey() || !loadedAt || loadError || options.refetch || Date.now() - loadedAt > STALE_MS;
+    // A link names one email, and the tab's list may not bring it: it is read
+    // with the list, not after it, so the email shows as soon as it answers.
+    const linked = state.item && !current() ? ensureItem(state.item, mine) : null;
+    const listed = refetch ? load(mine).then(() => { if (mine === generation) paint(); }) : null;
+    paint();
+    await Promise.all([linked, listed]);
+    if (mine !== generation) return;
+    // The reloaded tab no longer brings an email it had.
+    if (state.item && !current() && !linked) await ensureItem(state.item, mine);
     if (mine !== generation) return;
     const item = current();
     // Approving needs the exact copy; everything else shows what the row carries.
