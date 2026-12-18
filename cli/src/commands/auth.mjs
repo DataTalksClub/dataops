@@ -6,12 +6,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { ApiError, createClient } from "../api.mjs";
 import { AuthError, UsageError } from "../errors.mjs";
+import { isHumanLogin } from "../adminAreas.mjs";
 import {
   deleteProfile,
   resolveProfile,
   resolveProfileFromDir,
   saveProfile,
   saveProfileToDir,
+  saveProfileUser,
   credentialsPath,
   hubSharedConfigDir,
   hostOperatorConfigDir,
@@ -441,6 +443,26 @@ export async function logout(args, io) {
   return { status: "signed-out" };
 }
 
+/**
+ * Keep the role cached on a person's stored login current with what
+ * `/api/me` just answered. Help and dispatch read that cache to hide the
+ * admin-only areas (src/adminAreas.mjs) without a network call. Only a device
+ * login is cached: tokens, service and environment credentials are left alone.
+ * Best effort: a failed write never fails the command that asked.
+ */
+export async function rememberIdentity(profile, identity) {
+  const user = identity?.user;
+  if (!isHumanLogin(profile) || profile.configDir || !user?.role) return;
+  const cached = profile.user || {};
+  if (["id", "email", "name", "role"].every((key) => cached[key] === user[key])) return;
+  try {
+    // Under the refresh lock, so a token rotation in another process is not overwritten.
+    await withCredentialsLock(credentialsPath(), async () => saveProfileUser(profile.url, user));
+  } catch {
+    // The cache stays as it was; the server still decides.
+  }
+}
+
 export async function whoami(args, io) {
   const profile = resolveProfile(args);
   if (!profile.token && !profile.accessToken && !profile.clientId) {
@@ -448,6 +470,7 @@ export async function whoami(args, io) {
   }
   const client = createClient({ url: profile.url, credential: sessionCredential(profile) });
   const result = await client.get("/api/me");
+  await rememberIdentity(profile, result);
   if (args.json) return { ...result, portal: profile.url, credential: profile.source === "environment" ? "DATAOPS_TOKEN" : credentialsPath() };
   const user = result.user || {};
   io.print(result.service ? `${result.service.id} (${(result.service.scopes || []).join(", ")})` : `${user.name || "unknown"} <${user.email || "unknown"}>`);

@@ -149,6 +149,20 @@ export function saveProfile(url, profile) {
   writeStore(store);
 }
 
+/**
+ * Refresh the identity cached on a stored login (name, email, role) without
+ * touching its tokens or the default portal. Returns false when no login is
+ * stored for that portal.
+ */
+export function saveProfileUser(url, user) {
+  const store = readStore();
+  const profile = (store.profiles || {})[normalizeUrl(url)];
+  if (!profile) return false;
+  profile.user = user;
+  writeStore(store);
+  return true;
+}
+
 export function deleteProfile(url) {
   const store = readStore();
   const key = normalizeUrl(url);

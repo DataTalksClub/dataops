@@ -3,7 +3,7 @@ import { UsageError } from "../errors.mjs";
 import { apiFor } from "../session.mjs";
 
 export const teamSummary = "The team directory: ids to use for --assignee and --owner";
-export const usersSummary = "User accounts (admin)";
+export const usersSummary = "User accounts";
 
 export const teamHelp = `dataops team - who is on the team, with the ids work commands take
 
@@ -29,11 +29,11 @@ and sponsor organizations and live deals they own. Disabling or deleting also
 revokes every session and API token the person holds.
 `;
 
-export const usersHelp = `dataops users - user accounts (admin only; operators get 403)
+export const usersHelp = `dataops users - user accounts
 
 Usage
-  dataops users list
-  dataops users show <user-id>
+  dataops users list              Everyone; a non-admin sees id, name, role and disabled only
+  dataops users show <user-id>    One account in full (admin)
 
 Add accounts with \`dataops team add-user\` or the web Users page; editing
 accounts stays in the web Users page.

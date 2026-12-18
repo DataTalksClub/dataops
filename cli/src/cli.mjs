@@ -51,6 +51,14 @@ import * as tasks from "./commands/tasks.mjs";
 import * as templates from "./commands/templates.mjs";
 import * as textTemplates from "./commands/textTemplates.mjs";
 import { EXIT, UsageError, errorPayload, exitCodeFor, hintFor } from "./errors.mjs";
+import {
+  adminOnlySubcommands,
+  cachedViewer,
+  groupIsAdminOnly,
+  helpWithout,
+  refusalFor,
+  refusalFromResponse,
+} from "./adminAreas.mjs";
 
 const GUIDE_PATH = fileURLToPath(new URL("../skill/SKILL.md", import.meta.url));
 
@@ -202,7 +210,26 @@ export const FAMILIES = {
   },
 };
 
-export function usage() {
+/** A group's help as this viewer sees it: without its admin-only subcommands for everyone else. */
+function helpFor(name, viewer) {
+  const family = FAMILIES[name];
+  return viewer?.restricted ? helpWithout(family.help, name, adminOnlySubcommands(name)) : family.help;
+}
+
+/** `--url` picks the stored login, so help and dispatch read the same one the command will use. */
+function viewerFor(argv) {
+  const at = argv.indexOf("--url");
+  const inline = argv.find((token) => token.startsWith("--url="));
+  const url = inline ? inline.slice("--url=".length) : at >= 0 ? argv[at + 1] : undefined;
+  return cachedViewer(url && !url.startsWith("--") ? { url } : {});
+}
+
+/**
+ * Top-level help. A signed-in account whose cached role is not admin does not
+ * see the admin-only groups (src/adminAreas.mjs); an unknown role sees all.
+ */
+export function usage(viewer) {
+  const hidden = (name) => Boolean(viewer?.restricted) && groupIsAdminOnly(name);
   const lines = [
     "dataops - command line client for the DataOps portal (the same API as the web app)",
     "",
@@ -214,6 +241,7 @@ export function usage() {
   const width = Math.max(...Object.keys(FAMILIES).map((name) => name.length));
   let group = "";
   for (const [name, family] of Object.entries(FAMILIES)) {
+    if (hidden(name)) continue;
     if (family.group !== group) {
       group = family.group;
       lines.push(group);
@@ -236,8 +264,10 @@ export function usage() {
     "  6 rejected input   7 server or network unavailable",
     "",
     "Agents: start with `dataops agent-guide`.",
-    "Need an API key, token or login for a service (ElevenLabs, OpenAI, ...)? `dataops secrets list <filter>`, e.g. `dataops secrets list eleven`.",
   );
+  if (!hidden("secrets")) {
+    lines.push("Need an API key, token or login for a service (ElevenLabs, OpenAI, ...)? `dataops secrets list <filter>`, e.g. `dataops secrets list eleven`.");
+  }
   return lines.join("\n");
 }
 
@@ -288,14 +318,24 @@ export async function run(argv, io = console) {
   const output = { print };
   const [commandName, ...rest] = argv;
   const wantsJson = argv.includes("--json");
+  const viewer = viewerFor(argv);
+  const refuse = (error) => {
+    io.error(wantsJson ? JSON.stringify(errorPayload(error)) : error.message);
+    return exitCodeFor(error);
+  };
 
   if (!commandName || commandName === "--help" || commandName === "-h") {
-    print(usage());
+    print(usage(viewer));
     return EXIT.ok;
   }
   if (commandName === "help") {
-    const family = FAMILIES[rest[0]];
-    print(family ? family.help : usage());
+    if (!FAMILIES[rest[0]]) {
+      print(usage(viewer));
+      return EXIT.ok;
+    }
+    const refusal = groupIsAdminOnly(rest[0]) && refusalFor(viewer, rest[0]);
+    if (refusal) return refuse(refusal);
+    print(helpFor(rest[0], viewer));
     return EXIT.ok;
   }
 
@@ -305,18 +345,25 @@ export async function run(argv, io = console) {
     return EXIT.usage;
   }
 
+  // Admin-only areas: refused here, before any help or API call, for an
+  // account whose cached role is not admin.
+  const refusal = refusalFor(viewer, commandName, family.commands ? rest[0] : undefined);
+  if (refusal) return refuse(refusal);
+
   let handler = family.run;
   let commandArgs = rest;
   if (family.commands) {
     const [subcommandName, ...subRest] = rest;
     if (!subcommandName || subcommandName === "--help" || subcommandName === "-h") {
-      print(family.help);
+      print(helpFor(commandName, viewer));
       return subcommandName ? EXIT.ok : EXIT.usage;
     }
     handler = family.commands[subcommandName];
     commandArgs = subRest;
     if (!handler) {
-      io.error(`Unknown subcommand: ${commandName} ${subcommandName}. One of: ${Object.keys(family.commands).join(", ")}.`);
+      const hiddenSubcommands = viewer.restricted ? adminOnlySubcommands(commandName) : [];
+      const offered = Object.keys(family.commands).filter((name) => !hiddenSubcommands.includes(name));
+      io.error(`Unknown subcommand: ${commandName} ${subcommandName}. One of: ${offered.join(", ")}.`);
       return EXIT.usage;
     }
   }
@@ -347,7 +394,7 @@ export async function run(argv, io = console) {
       print(sponsorDocs.podcastDocHelp);
       return EXIT.ok;
     }
-    print(family.help);
+    print(helpFor(commandName, viewer));
     return EXIT.ok;
   }
 
@@ -361,6 +408,10 @@ export async function run(argv, io = console) {
     if ((commandName === "privacy" || commandName === "erasure") && result?.status === "partial") return EXIT.unavailable;
     return EXIT.ok;
   } catch (error) {
+    // The server's refusal of an admin-only area reads the same as the local
+    // one; this is what a stale or unknown cached role falls back to.
+    const refused = refusalFromResponse(error, viewer);
+    if (refused) return refuse(refused);
     if (wantsJson) {
       io.error(JSON.stringify(errorPayload(error)));
     } else {

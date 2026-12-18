@@ -89,7 +89,7 @@ subcommands, flags, and examples.
 | `invoices` | bookkeeping invoice drafts |
 | `bookkeeping` | `show <transaction-id> [--json]` reads all stored fields, void state, audit entries, and document/evidence links using portal authentication (GET only; unknown IDs exit 4, unauthorized exits 3), `set <transaction-id>` updates category, subtype, and/or booked EUR amount (dry run unless `--apply`; every update records before/after values and actor in the row audit), `sync` transactions from the bookkeeping sheet (dry run unless `--apply`), `classify` missing Type/Category/Period from a provider's history, `add-income` records a bank-less income row — a platform payout by default, or `--type refund` for a vendor refund/credit note (a contra-expense row credited to the vendor's balance, keyed `credit-note:<number>`, never a platform payout; `--evidence`/`--document` link the credit-note PDF), `facts` reads unattached invoice PDFs for match suggestions |
 | `company` | company/vendor details for sponsor onboarding (admin): `show` (`--section bank|tax|address`), `set` (`--data`), `set-bank`/`delete-bank`, `import --from-file` (dry run unless `--apply`); bank values encrypted in the secrets store, every bank read audited |
-| `team`, `users` | the team directory (ids for `--assignee`/`--owner`) and the workspace default assignee; adding a person: `add-user` (admin; only added people can sign in); a person leaving: `handover`, `reassign`, `disable-user`, `enable-user`, `delete-user` (admin); accounts (admin) |
+| `team`, `users` | the team directory (ids for `--assignee`/`--owner`) and the workspace default assignee; adding a person: `add-user` (admin; only added people can sign in); a person leaving: `handover`, `reassign`, `disable-user`, `enable-user`, `delete-user` (admin); accounts: `users list` (a non-admin sees id, name, role and disabled only), `users show` (admin) |
 | `api` | any other route: `dataops api GET /api/<route>` |
 | `secrets` | API keys, tokens and shared service logins (admin): `list [filter]` (names + field names, never values), `get` (`--field`, `--out`), `set` (`--field KEY=VALUE`, bare `--field KEY` reads stdin, `--from-file`), `delete`; values encrypted at rest, every access audited |
 | `login`, `logout`, `whoami` | credentials |
@@ -361,6 +361,30 @@ On failure, the message goes to stderr — as `{"error": {"message", "exitCode",
 | 5 | conflict (409): the operation conflicts with current state; the API message explains the conflict |
 | 6 | the API rejected the input (400/422); the message names the problem |
 | 7 | server error or network failure; retry later |
+
+### Admin-only areas
+
+Accounts are `admin` or not. Finance (`finance`, `reconcile`, `tuition`,
+`vies`), bookkeeping (`bookkeeping`, `inventory`, `invoices`), the CRM (`crm`,
+`sponsors`, `newsletter sync`), `sales-campaigns`, Documents (`library`,
+`esign`), user administration (`users show` and the `team` commands that add,
+hand over, disable, enable or delete an account), `tokens`, `secrets` and
+`company` are for admin accounts only. The portal enforces this: a non-admin
+gets `403` with `code: admin_only_area` and the `area`. For a signed-in person
+whose role is not admin the CLI also leaves those commands out of `--help` and
+refuses them before sending anything, exit 3:
+
+```
+Bookkeeping is available to admin accounts only (signed in as val@datatalks.club, role operator). If your role changed, run `dataops whoami`.
+```
+
+Under `--json` the error carries `code: "admin_only_area"` and `area` (plus
+`status: 403` when the portal refused). The role is cached on the stored login
+by `dataops login` and refreshed by `dataops whoami`; help never calls the
+portal. With no cached role (API tokens, service credentials, `DATAOPS_TOKEN`)
+everything is listed and the portal decides. The table is
+`src/adminAreas.mjs`; a test fails when a command calls a closed API without
+being listed there.
 
 Writes read the record's current version first and send it, so a write never
 overwrites a change it did not see.

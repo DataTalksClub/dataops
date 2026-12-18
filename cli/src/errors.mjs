@@ -38,9 +38,20 @@ export class AuthError extends Error {
   }
 }
 
+/** The command belongs to an area only admin accounts use (src/adminAreas.mjs). */
+export class AdminOnlyError extends Error {
+  constructor(message, { area = "", status } = {}) {
+    super(message);
+    this.name = "AdminOnlyError";
+    this.code = "admin_only_area";
+    this.area = area;
+    this.status = status; // 403 when the server refused; unset when nothing was sent
+  }
+}
+
 export function exitCodeFor(error) {
   if (error instanceof UsageError) return EXIT.usage;
-  if (error instanceof AuthError) return EXIT.auth;
+  if (error instanceof AuthError || error instanceof AdminOnlyError) return EXIT.auth;
   if (error instanceof ConflictError) return EXIT.conflict;
   if (error instanceof NetworkError) return EXIT.unavailable;
   if (error instanceof ApiError) {
@@ -99,6 +110,11 @@ export function errorPayload(error) {
     if (details) payload.details = details;
   }
   if (error instanceof ConflictError && error.details) payload.details = error.details;
+  if (error instanceof AdminOnlyError) {
+    if (error.status) payload.status = error.status;
+    payload.code = error.code;
+    if (error.area) payload.area = error.area;
+  }
   return { error: payload };
 }
 

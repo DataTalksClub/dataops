@@ -54,6 +54,13 @@ dataops login --label "<agent>@<host>"   # prints a code; a human approves it in
 dataops whoami                           # confirm identity and role before writing
 ```
 
+Finance, bookkeeping, inventory, invoices, the CRM and sponsors, sales
+campaigns, the document library and e-signing, user administration, tokens,
+secrets and company settings are for `admin` accounts only. A signed-in
+non-admin does not see those commands in `--help`, and running one exits 3 with
+`<Area> is available to admin accounts only` (`code: admin_only_area` under
+`--json`). After a role change run `dataops whoami` to refresh the cached role.
+
 - `dataops tokens create` uses the host operator's DataOps credential directory
   as the admin identity. Set `--admin-config-dir` when the admin profile is in
   another directory. The agent credential goes to the Hub shared directory by
