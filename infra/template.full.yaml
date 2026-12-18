@@ -1169,7 +1169,10 @@ Resources:
       Runtime: nodejs24.x
       Handler: dist/handler.handler
       Timeout: 120
-      MemorySize: 1024
+      # A request here is mostly single-threaded computation (reading the books, pairing statement
+      # lines, building month views). Lambda gives CPU in proportion to memory: 1024 MB is about
+      # 0.58 of a core, 2048 MB a full one.
+      MemorySize: 2048
       # Knowledge revisions share immutable cached payloads; additional space
       # gives publication bursts room while stale revision links are pruned.
       EphemeralStorage: {Size: 2048}
