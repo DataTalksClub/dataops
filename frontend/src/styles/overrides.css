@@ -94,6 +94,97 @@ body[data-workspace-view="calendar"] .calendar-day:nth-last-child(-n + 5) {
   }
 }
 
+/* Phone: the calendar is an agenda, not a strip of columns to drag
+   sideways. A week is one bordered group: a band that names it, then its
+   five days as rows, the date at the start and the day's entries beside
+   it. An empty day is one 44px row; its date opens the day's schedule. */
+@media (max-width: 620px) {
+  body[data-workspace-view="calendar"] .calendar-weeks {
+    gap: var(--dk-space-3);
+    padding: 0;
+  }
+  body[data-workspace-view="calendar"] .calendar-week {
+    display: block;
+    overflow: hidden;
+    border: 1px solid var(--dk-border-default);
+    border-radius: var(--dk-radius-md);
+    scroll-snap-type: none;
+  }
+  body[data-workspace-view="calendar"] .calendar-week-number {
+    position: static;
+    justify-content: flex-start;
+    border-right: 0;
+    border-bottom: 1px solid var(--dk-border-default);
+    padding: var(--dk-space-1) var(--dk-space-3);
+  }
+  body[data-workspace-view="calendar"] .calendar-week-number .iso-week {
+    margin: 0;
+    font-size: var(--dk-text-sm);
+  }
+  body[data-workspace-view="calendar"] .calendar-week-number .iso-week::before {
+    content: "Week ";
+  }
+  body[data-workspace-view="calendar"] .calendar-day,
+  body[data-workspace-view="calendar"] .calendar-day:nth-of-type(5n),
+  body[data-workspace-view="calendar"] .calendar-day:nth-last-child(-n + 5) {
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+    align-items: start;
+    column-gap: var(--dk-space-3);
+    width: auto;
+    min-width: 0;
+    min-height: var(--dk-size-touch);
+    border-right: 0;
+    border-bottom: 1px solid var(--dk-border-default);
+    padding: 0 var(--dk-space-3) 0 var(--dk-space-2);
+    scroll-snap-align: none;
+  }
+  body[data-workspace-view="calendar"] .calendar-day:last-child {
+    border-bottom: 0;
+  }
+  /* The date is the row's own target: 44px tall, weekday beside the day. */
+  body[data-workspace-view="calendar"] .calendar-day-date-btn {
+    width: 100%;
+    padding-inline: var(--dk-space-1);
+  }
+  body[data-workspace-view="calendar"] .calendar-day-heading time {
+    display: flex;
+    align-items: baseline;
+    gap: var(--dk-space-1);
+    font-size: var(--dk-text-sm);
+  }
+  body[data-workspace-view="calendar"] .calendar-mobile-weekday {
+    min-width: 2rem;
+    font-size: var(--dk-text-sm);
+  }
+  body[data-workspace-view="calendar"] .calendar-day-date {
+    white-space: nowrap;
+  }
+  /* Layers and view: the four selects wrap two to a row instead of running
+     off the screen; each takes half the row. */
+  body[data-workspace-view="calendar"] .calendar-filter-section {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  body[data-workspace-view="calendar"] .calendar-select-label select {
+    width: 100%;
+    min-width: 0;
+  }
+  /* The day's schedule: a time range needs 96px even at phone type sizes. */
+  body[data-workspace-view="calendar"] .calendar-day-row,
+  body[data-workspace-view="calendar"] .calendar-day-row.is-other-event {
+    grid-template-columns: 6rem minmax(0, 1fr);
+  }
+  body[data-workspace-view="calendar"] .calendar-day-items {
+    align-content: center;
+    min-height: var(--dk-size-touch);
+    padding-block: var(--dk-space-2);
+  }
+  body[data-workspace-view="calendar"] .calendar-day-items:empty {
+    padding-block: 0;
+  }
+}
+
 /* Slice 1 controls must remain operable at phone widths without enlarging
    desktop density or unrelated surfaces. Keep this override after the denser
    Tasks-view rules so equal-specificity mobile declarations cannot lose. */
@@ -106,14 +197,15 @@ body[data-workspace-view="tasks"] .quick-form-overlay .quiet-button,
 body[data-workspace-view="tasks"] .quick-form-label input:not([type="checkbox"]),
 body[data-workspace-view="tasks"] .quick-form-label select,
 body[data-workspace-view="tasks"] .quick-form > .task-action-btn,
-body[data-workspace-view="tasks"] .recurring-form-footer button,
-body[data-workspace-view="tasks"] .quick-form-label.quick-form-checkbox input {
+body[data-workspace-view="tasks"] .recurring-form-footer button {
     box-sizing: border-box;
-    width: 44px;
-    height: 44px;
     min-width: 44px;
     min-height: 44px;
-    margin: 0;
+  }/* A minimum, never a size: a fixed 44px width here once squeezed every
+     field and button of these forms into a 44px square. A checkbox stays a
+     checkbox, and its label is the 44px target. */
+  body[data-workspace-view="tasks"] .quick-form-label.quick-form-checkbox {
+    min-height: 44px;
   }
 
 }

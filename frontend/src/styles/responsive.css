@@ -30,7 +30,7 @@
 .calendar-overlay,
 .calendar-holiday { padding: 6px 8px; }.calendar-activity span,
 .calendar-overlay span,
-.calendar-holiday > span { font-size: 12px; white-space: normal; }.newsletter-slot-row { grid-template-columns: 128px minmax(0, 1fr); align-items: start; gap: 10px 14px; }.newsletter-slot-actions { grid-column: 2; flex-wrap: wrap; }.newsletter-slot-actions a { display: inline-flex; min-height: 44px; align-items: center; }body[data-workspace-view="tasks"] .library-view {
+.calendar-holiday > span { font-size: 12px; white-space: normal; }.newsletter-slot-row { grid-template-columns: 128px minmax(0, 1fr); align-items: start; gap: 10px 14px; }.newsletter-slot-actions { grid-column: 2; flex-wrap: wrap; }body[data-workspace-view="tasks"] .library-view {
     overflow-x: hidden;
   }.workflow-board-header h1:not([class*="dk-"]) {
     font-size: 22px;
@@ -289,6 +289,12 @@ body[data-workspace-view="sponsors"] .library-view {
     min-height: var(--dk-size-touch);
     padding-top: 4px !important;
     padding-bottom: 4px !important;
+  }
+  /* Buttons keep the compact label; selects are fields and stay at the
+     phone's 16px (shell.css), so focusing one does not zoom the page. */
+  .workflow-board-filters > button,
+  .crm-pipeline button,
+  .planner-header > .primary-button {
     font-size: 13px !important;
   }
 
@@ -378,7 +384,9 @@ body[data-workspace-view="sponsors"] .library-view {
   .sponsor-crm-surface.dk-fill > :not(.dk-split) {
     flex: none;
   }
-  .sponsor-crm-surface > .crm-layout {
+  /* Every view's content comes after the tab bar. (Only some views were
+     listed here, so Money and Follow-ups drew their tabs under the page.) */
+  .sponsor-crm-surface > :not(.crm-header):not(.surface-status):not(.crm-views) {
     order: 3;
   }
 
@@ -386,6 +394,25 @@ body[data-workspace-view="sponsors"] .library-view {
     order: 1;
     max-width: 100%;
     margin: 0 !important;
+  }
+  /* Four segments share the row. The More menu needs the bar's overflow
+     visible, so the bar cannot scroll inside itself: its segments shrink
+     and a long view name ("Potential leads") truncates instead of running
+     the bar past the screen. */
+  .crm-views > .dk-tab,
+  .crm-views > .crm-more,
+  .crm-views > .crm-more > summary {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .crm-views .dk-tab {
+    display: block;
+    overflow: hidden;
+    padding-inline: var(--dk-space-2);
+    line-height: var(--dk-size-touch);
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .sponsor-crm-surface > .crm-pipeline-summary {
     flex: 0 0 auto;
@@ -436,9 +463,6 @@ body[data-workspace-view="sponsors"] .library-view {
   .calendar-header-actions {
     display: flex;
     gap: 4px;
-  }
-  .period-nav__title {
-    font-size: 15px !important;
   }
   .calendar-surface .calendar-controls-toggle {
     display: inline-flex;
@@ -499,8 +523,9 @@ body[data-workspace-view="sponsors"] .library-view {
   .newsletter-slot-actions {
     gap: 6px;
   }
-  .newsletter-slot-row .newsletter-slot-actions button,
-  .newsletter-slot-row .newsletter-slot-actions a {
+  /* Buttons are boxes and take the touch floor. A link in the row (the Card
+     chip) keeps its line and gets main's hit area instead. */
+  .newsletter-slot-row .newsletter-slot-actions button {
     min-height: var(--dk-size-touch);
   }
 

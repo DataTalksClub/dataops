@@ -60,18 +60,28 @@ body:not([data-workspace-view="docs"]) .knowledge-tools { display: none; }
 }
 
 
-/* App controls follow the kit touch metric; page content scrolls on main. */
+/* App controls follow the kit touch metric; page content scrolls on main.
+   A control that is a box (button, select, input, disclosure row) is 44px
+   tall. A link is not a box: it keeps its shape and the line keeps its
+   height. main's .dk-hit-links (dakit hit area) grows a 44px target around
+   every classless link; a link with a class is a designed control, and its
+   surface gives it .dk-hit when it is small. Never give a link a min-height
+   or block padding here: that is what turned row links into tall bordered
+   boxes. */
 @media (max-width: 820px), (pointer: coarse) {
-  #main-content :is(button, select, input:not([type="checkbox"]):not([type="radio"]), summary) {
+  /* :where keeps this floor at one id of specificity, so a surface that has
+     designed a compact control can say so with an ordinary selector. */
+  #main-content :where(button, select, input:not([type="checkbox"]):not([type="radio"]), summary) {
     min-height: var(--dk-size-touch);
     max-height: none;
   }
   #main-content button { min-width: var(--dk-size-touch); }
   #main-content summary { align-content: center; }
-  /* Inline text links grow a 44px hit area without moving the line; app
-     row and card links (block boxes) get the metric as a min-height. */
-  #main-content a:not([class]) { padding-block: var(--dk-space-4); }
-  #main-content a[class]:not([class*="dk-"]) { min-height: var(--dk-size-touch); }
+  /* Typed text is 16px on a phone, so focusing a field never zooms the page.
+     No surface has a reason to go under it, so this one is meant to win. */
+  :is(#main-content, dialog, [role="dialog"]) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select, textarea) {
+    font-size: var(--dk-text-lg);
+  }
 }
 
 .ops-queue-total .dk-mono, .ops-queue-due,

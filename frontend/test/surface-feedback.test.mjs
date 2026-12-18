@@ -277,8 +277,9 @@ describe("owning-surface feedback primitives", () => {
 const SLICE1_MOBILE_MEDIA_QUERY = "@media (max-width: 768px)";
 const SLICE1_MOBILE_BLOCK_START =
   'body[data-workspace-view="tasks"] .recurring-row-actions .task-action-btn';
+// A checkbox keeps its own size; the label around it is the 44px target.
 const SLICE1_MOBILE_CHECKBOX_SELECTOR =
-  'body[data-workspace-view="tasks"] .quick-form-label.quick-form-checkbox input';
+  'body[data-workspace-view="tasks"] .quick-form-label.quick-form-checkbox';
 const SLICE1_MOBILE_ORDINARY_SELECTORS = [
   SLICE1_MOBILE_BLOCK_START,
   ".ops-surface-users .primary-button",
@@ -397,13 +398,12 @@ describe("slice 1 mobile control CSS contract", () => {
 
     for (const rule of rules) {
       const size = computedContract(rule.declarations);
+      // The target is a minimum, never a fixed size: a fixed 44px width
+      // squeezed every field and button of these forms into a square.
+      assert.equal(size.width, null, `${rule.selector} must not fix its width`);
+      assert.equal(size.height, null, `${rule.selector} must not fix its height`);
       if (rule.selector === SLICE1_MOBILE_CHECKBOX_SELECTOR) {
-        assert.deepEqual(size, {
-          width: "44px",
-          height: "44px",
-          "min-width": "44px",
-          "min-height": "44px",
-        });
+        assert.equal(size["min-height"], "44px");
         continue;
       }
       assert.deepEqual(

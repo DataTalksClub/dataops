@@ -463,10 +463,7 @@ tr.bk-month__column-totals > th {
   .bk-who__tags .dk-badge { min-height: 0; padding-block: 0; border: 0; line-height: var(--dk-space-4); }
   .bk-who__tags .bk-review-label { background: var(--dk-bg-hover); }
   /* The Deal link is text at the end of line two; its touch area is wider
-     than the word and as tall as the line with the row's padding. It keeps
-     that height instead of the shell's 44px link floor (#main-content a),
-     which would give the row a third line. */
-  #main-content .bookkeeping-surface .bk-row .bk-who__deal { min-height: 0; }
+     than the word and as tall as the line with the row's padding. */
   .bk-row .bk-who__tags:has(.bk-who__deal) { align-self: stretch; padding-bottom: 0; }
   .bk-row .bk-who__deal {
     align-self: stretch;

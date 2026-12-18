@@ -737,13 +737,8 @@ body[data-workspace-view="tasks"] .recurring-form-footer button {
 .recurring-form-footer button {
     min-width: 44px;
     min-height: 44px;
-  }.quick-form-label.quick-form-checkbox input {
-    box-sizing: border-box;
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
+  }.quick-form-label.quick-form-checkbox {
     min-height: 44px;
-    margin: 0;
   }
 }
 
@@ -786,8 +781,12 @@ body[data-workspace-view="tasks"] .quick-form-panel {
     margin: 0;
     border: 0;
     border-radius: 0;
-  }body[data-workspace-view="tasks"] .task-panel-header,
+  }/* The head is as tall as its title: a long name wraps to two or three
+     lines and the body starts under it. (As a shrinking flex item with a
+     fixed minimum it used to let the title run over the first rows.) */
+  body[data-workspace-view="tasks"] .task-panel-header,
 body[data-workspace-view="tasks"] .workflow-modal-panel > .task-panel-header {
+    flex: none;
     min-height: 64px;
     padding: 12px 14px;
   }body[data-workspace-view="tasks"] .task-panel-body,

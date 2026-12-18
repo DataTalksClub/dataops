@@ -231,6 +231,54 @@ Device authorization uses a standalone page outside the workspace shell.
   a narrow viewport.
 - Hide global chrome while a full-screen editor or entity detail owns the
   interaction.
+- The account avatar in the top bar names the signed-in person on every
+  route. The Tasks views learn it from the work model; any other route asks
+  once at startup (`ensureAccountIdentity` in `shell/account.js`), so a cold
+  link to Calendar or the CRM never shows `?` and "Loading signed-in
+  identity".
+
+### Touch
+
+The rule is dakit's (`dakit/docs/guidelines.md`, Touch): **the target is 44px,
+the shape is whatever the design made it.**
+
+- A control that is a box (button, select, input, disclosure row) is 44px
+  tall. `shell.css` sets that floor for everything in `main` with `:where()`,
+  so a surface that has designed a compact row control opts out with an
+  ordinary selector.
+- A link is never grown: no `min-height`, no block padding. `main` carries
+  `.dk-hit-links`, which gives every classless link a centred, invisible
+  44px hit area. A link with a class is a designed control: its surface sizes
+  it, and a small one (as a small icon button, a bare checkbox or a
+  text-like button in a row) carries `.dk-hit` for the same area. A `Deal`
+  or `Card` link that turns into a tall bordered box is this rule broken.
+- The row is the 44px unit. A list row gets its height from its padding (a
+  one-line Card checklist row is 20px of text plus 24px of padding); its
+  title button stays as tall as its text, so a one-line row has no empty
+  band and rows keep one rhythm.
+- Two targets stacked in one row cannot both be 44px tall. The wide one is a
+  line; the small one's area is shifted off its neighbour with `--dk-hit-y`
+  (the Queue's card line above the task title).
+- A size in such a rule is a minimum (`min-width`, `min-height`), never
+  `width: 44px`: that squeezes a field or a labelled button into a square.
+- Fields are typed at 16px (`--dk-text-lg`) on touch, in `main`, in dialogs
+  and in the drawer search, so focusing one never zooms the page on iOS.
+
+### Phone forms of the dense screens
+
+- **Queue toolbar:** two rows. Whose work and the create actions first; the
+  two "needs" filters share the second row.
+- **Queue row:** the card line with the due date, then the title (three
+  lines at most, then an ellipsis) with its materials and owner.
+- **Card and Task:** full screen sheets. The head grows with a long title;
+  the body is the only scroller.
+- **Calendar:** an agenda below 620px. A week is one bordered group: a band
+  that names the week, then its five days as rows, the date at the start and
+  the entries beside it. Nothing scrolls sideways; the date opens the day.
+- **Documents library:** the register folds: the name on its own line, then
+  the day, the lifecycle and the file actions.
+- **CRM tab bar:** four segments share the row and truncate; every view's
+  content comes after the bar.
 
 ## Page composition
 
@@ -297,8 +345,9 @@ system.
 - Content-width is the default. Use wrapping action rows instead of stretching
   controls full width.
 - Default desktop control height is 32–36px (`--dk-size-control-md`, 34px, is
-  the shared default); interactive mobile controls are at least 44px
-  (`--dk-size-touch`).
+  the shared default); on touch a control that is a box is at least 44px
+  (`--dk-size-touch`) and a link keeps its shape inside a 44px hit area (see
+  Touch).
 - Put the primary action first. Destructive actions must be explicitly labelled
   and visually separated from routine actions.
 - Icon-only buttons need a stable icon plus `aria-label` and `title` where
@@ -667,7 +716,8 @@ page. Whether verified invoices can publish is a closed row under the list.
 - Keyboard behavior must match pointer behavior, including row actions,
   disclosures, drawers, and overlays.
 - Modal interactions trap focus and restore it to the originating control.
-- Touch targets are at least 44px on mobile.
+- Touch targets are at least 44px on mobile: the target, not necessarily
+  the visible shape (see Touch).
 - Do not clip zoomed text or require horizontal page scrolling at supported
   viewports.
 - Keep semantic machine values, such as `datetime`, when rendering human copy.
@@ -711,6 +761,10 @@ reintroduces one is a defect even when the surface works.
 - Hide lower-priority metadata before truncating the primary label.
 - Avoid fixed widths that cause page overflow. Use `minmax(0, 1fr)`, readable
   maximum widths, and wrapping action rows.
+- The page scrolls inside `main`, so a sideways scroll can hide there while
+  the document is exactly as wide as the screen. Check `main.scrollWidth`
+  as well as the document's; `backend/e2e/phone-layout.spec.js` does, on a
+  Pixel 7a (412×915 at 2.625x) and at 360×800.
 
 ## Migration rules
 

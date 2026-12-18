@@ -19,6 +19,8 @@
   gap: var(--dk-space-3);
 }
 .period-nav__today {
+  /* dakit type: regular weight everywhere in the navigator. Hierarchy is the
+     title's size; the selected month is the selection fill, not bold. */
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -29,7 +31,7 @@
   background: var(--dk-bg-surface);
   color: var(--dk-text-primary);
   font-size: var(--dk-text-body);
-  font-weight: var(--dk-weight-bold);
+  font-weight: var(--dk-weight-regular);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
@@ -107,7 +109,7 @@
 .period-nav__title {
   color: var(--dk-text-heading);
   font-size: var(--dk-text-xl);
-  font-weight: var(--dk-weight-bold);
+  font-weight: var(--dk-weight-regular);
   letter-spacing: -0.015em;
   line-height: var(--dk-leading-tight);
   white-space: nowrap;
@@ -171,7 +173,7 @@
 .period-nav__year-label {
   color: var(--dk-text-heading);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-bold);
+  font-weight: var(--dk-weight-regular);
 }
 .period-nav__year-btn {
   display: inline-flex;
@@ -184,7 +186,7 @@
   background: var(--dk-bg-muted);
   color: var(--dk-text-primary);
   font-size: var(--dk-text-lg);
-  font-weight: var(--dk-weight-bold);
+  font-weight: var(--dk-weight-regular);
   line-height: 1;
   cursor: pointer;
 }
@@ -210,7 +212,7 @@
   padding: var(--dk-space-2) var(--dk-space-1);
   color: var(--dk-text-primary);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-bold);
+  font-weight: var(--dk-weight-regular);
   cursor: pointer;
 }
 @media (hover: hover) {
@@ -224,7 +226,7 @@
   border-color: transparent;
   background: var(--dk-accent-default);
   color: var(--dk-text-on-accent);
-  font-weight: var(--dk-weight-bold);
+  font-weight: var(--dk-weight-regular);
 }
 .period-nav__month.is-current:not(.is-selected) {
   border-color: var(--dk-border-strong);
@@ -246,7 +248,7 @@
   padding: var(--dk-space-2) var(--dk-space-1);
   color: var(--dk-text-primary);
   font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-bold);
+  font-weight: var(--dk-weight-regular);
   white-space: nowrap;
   cursor: pointer;
 }
