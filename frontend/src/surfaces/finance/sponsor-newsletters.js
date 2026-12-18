@@ -69,6 +69,9 @@ export function createSponsorNewsletters(context) {
     }
   };
 
+  let listLoaded = false;
+  let listRead = null;
+
   function shown() {
     return filterNewsletters(newsletters, healthFilter);
   }
@@ -193,11 +196,15 @@ export function createSponsorNewsletters(context) {
     </article>`;
   }
 
+  /** Resolves once the list is on screen; null when it already is. */
   function showList() {
     openId = null;
     surface.querySelector("[data-crm-newsletter-detail]").hidden = true;
     surface.querySelector("[data-crm-newsletters]").hidden = false;
     surface.querySelector("[data-crm-newsletters-toolbar]").hidden = false;
+    // A newsletter opened by its address never read the list behind it:
+    // the list is read when the operator goes back to it.
+    return listLoaded ? null : fail(loadNewsletters, "Could not load newsletters");
   }
 
   /** Open one newsletter's issues; resolves false when it does not exist. */
@@ -264,10 +271,18 @@ export function createSponsorNewsletters(context) {
     };
   }
 
-  async function loadNewsletters() {
+  // One list read at a time: a tab click that both shows the list and
+  // refreshes the view asks once.
+  function loadNewsletters() {
+    listRead ||= readNewsletters().finally(() => { listRead = null; });
+    return listRead;
+  }
+
+  async function readNewsletters() {
     const container = surface.querySelector("[data-crm-newsletters]");
     try {
       const result = await api("/newsletters?limit=100");
+      listLoaded = true;
       newsletters = result.items || [];
       drawNewsletters();
     } catch (error) {
@@ -293,10 +308,15 @@ export function createSponsorNewsletters(context) {
     surface.querySelector("[data-crm-newsletter-detail]").addEventListener("click", (event) => {
       if (event.target.closest("[data-close-newsletter]")) {
         const previous = openId;
-        showList();
+        const listed = showList();
         navigate(listPath(), { render: false });
-        const rows = [...surface.querySelectorAll("[data-open-newsletter]")];
-        (rows.find((row) => row.dataset.openNewsletter === previous) || rows[0])?.focus();
+        const focusRow = () => {
+          if (openId) return;
+          const rows = [...surface.querySelectorAll("[data-open-newsletter]")];
+          (rows.find((row) => row.dataset.openNewsletter === previous) || rows[0])?.focus();
+        };
+        if (listed) listed.then(focusRow);
+        else focusRow();
         return;
       }
       const route = event.target.closest("a[data-open-route]");

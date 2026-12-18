@@ -4,6 +4,7 @@ import {
   createCrmRecord,
   getCrmRecord,
   listCrmRecords,
+  listNewsletterIssueCandidates,
   updateCrmRecord,
   type CrmRecord,
 } from '../db/sponsorCrm';
@@ -59,14 +60,24 @@ async function decoratedNewsletters(client: DynamoDBDocumentClient, today: strin
   }));
 }
 
+/**
+ * One newsletter's issues and the leads they name. The issues are read scoped
+ * to the newsletter; the newsletter list stays, because an issue that names no
+ * newsletter is attributed by comparing its sender with every newsletter's.
+ */
+async function newsletterIssues(client: DynamoDBDocumentClient, newsletter: CrmRecord) {
+  const [newsletters, candidates, leads] = await Promise.all([
+    listCrmRecords(client, 'newsletter'),
+    listNewsletterIssueCandidates(client, newsletter.id),
+    listCrmRecords(client, 'lead'),
+  ]);
+  return { issues: issuesOf(newsletter, newsletters, candidates), leads };
+}
+
 async function handleIssues(client: DynamoDBDocumentClient, method: string, newsletter: CrmRecord, body: Record<string, unknown> | null) {
   if (method === 'GET') {
-    const [newsletters, issues, leads] = await Promise.all([
-      listCrmRecords(client, 'newsletter'),
-      listCrmRecords(client, NEWSLETTER_ISSUE_KIND),
-      listCrmRecords(client, 'lead'),
-    ]);
-    const items = issuesOf(newsletter, newsletters, issues)
+    const { issues, leads } = await newsletterIssues(client, newsletter);
+    const items = issues
       .sort((left, right) => String(right.publishedAt).localeCompare(String(left.publishedAt)))
       .map((issue) => ({
         id: issue.id,
@@ -134,8 +145,10 @@ export async function handleSponsorNewsletterRoutes(
   const id = match[1];
   if (id && !ID.test(id)) return json(400, { error: 'Invalid ID' });
   if (method === 'GET' && id) {
-    const record = (await decoratedNewsletters(client, today)).find((item) => item.id === id);
-    return record ? json(200, record) : json(404, { error: 'Not found' });
+    const newsletter = await getCrmRecord(client, 'newsletter', id);
+    if (!newsletter) return json(404, { error: 'Not found' });
+    const { issues, leads } = await newsletterIssues(client, newsletter);
+    return json(200, { ...publicNewsletter(newsletter, today), issues: newsletterIssueStats(issues, leads) });
   }
   if (method === 'GET') {
     const listError = validateList(event);

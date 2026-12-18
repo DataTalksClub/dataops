@@ -189,6 +189,21 @@ export function listOrganizationContacts(client: DynamoDBDocumentClient, organiz
   return listCrmRecordsOf(client, 'contact', 'organizationId', organizationId);
 }
 
+/**
+ * The issues that may belong to one newsletter: those that name it, and those
+ * that name no newsletter and are matched by sender. Issues of every other
+ * newsletter are dropped in storage.
+ */
+export async function listNewsletterIssueCandidates(client: DynamoDBDocumentClient, newsletterId: string) {
+  const rows = await queryCrmType(client, 'NEWSLETTER-ISSUE', { filter: {
+    expression: 'newsletterId = :newsletterId OR attribute_not_exists(newsletterId) OR newsletterId = :none',
+    values: { ':newsletterId': newsletterId, ':none': '' },
+  } });
+  return rows.map(item => clean(item)!).sort((a, b) =>
+    String(b.updatedAt).localeCompare(String(a.updatedAt)) ||
+    a.id.localeCompare(b.id));
+}
+
 /** Deliverables of one deal. */
 export function listDealDeliverables(client: DynamoDBDocumentClient, dealId: string) {
   return listCrmRecordsOf(client, 'deliverable', 'dealId', dealId);

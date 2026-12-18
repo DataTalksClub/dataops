@@ -199,3 +199,61 @@ test('a link to a Task opens its dialog over the page it was on', async ({ page 
   expect(requests.filter((request) => /^GET \/api\/(cards|tasks\?|recurring|templates)/.test(request))).toEqual([]);
   await expect(page.locator('.crm-followups')).toBeVisible();
 });
+
+// One sponsor newsletter with one issue that names a sponsor, which files a lead.
+async function seedSponsorNewsletter() {
+  const newsletter = await send('POST', '/api/sponsor-crm/newsletters', {
+    name: 'Synthetic Link Weekly', url: 'https://link-weekly.example.invalid',
+    senders: ['weekly@link-weekly.example.invalid'], expectedIntervalDays: 7, subscriptionStatus: 'subscribed',
+  });
+  const issue = await send('POST', `/api/sponsor-crm/newsletters/${newsletter.id}/issues`, {
+    issueKey: 'link-weekly/1', title: 'Synthetic issue one', publishedAt: '2026-11-03', source: 'public-archive',
+    sponsors: [{ name: 'Synthetic Issue Sponsor', url: 'https://issue-sponsor.example.invalid', blurb: 'Synthetic' }],
+  });
+  return { newsletterId: newsletter.id, leadId: issue.leads[0].id };
+}
+
+test('a cold sponsor newsletter address reads that newsletter, not the newsletter list', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setupPageWithAuth(page);
+  const { newsletterId } = await seedSponsorNewsletter();
+  const { requests } = watchApi(page);
+  await page.goto(`${server.baseURL}/sponsors/newsletters/${newsletterId}`);
+  await expect(page.locator('[data-crm-newsletter-detail]')).toContainText('Synthetic issue one');
+  await page.waitForLoadState('networkidle');
+  const crm = requests.filter((request) => request.includes('/api/sponsor-crm/'));
+  // The newsletter and its issues, each once; the list is not read behind it.
+  expect([...crm].sort()).toEqual([
+    `GET /api/sponsor-crm/newsletters/${newsletterId}`,
+    `GET /api/sponsor-crm/newsletters/${newsletterId}/issues`,
+  ]);
+  await expect(page.locator('[data-crm-newsletters]')).toBeHidden();
+
+  // Going back reads the list then, once.
+  await page.locator('[data-close-newsletter]').click();
+  await expect(page.locator('[data-crm-newsletters] [data-open-newsletter]').first()).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(requests.filter((request) => request.startsWith('GET /api/sponsor-crm/newsletters?'))).toHaveLength(1);
+});
+
+test('a cold lead address asks for the lead beside its list, not after it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setupPageWithAuth(page);
+  const { leadId } = await seedSponsorNewsletter();
+  // The list answers late: a lead read that waited for it would start after the delay.
+  await slow(['/api/sponsor-crm/leads'], 600);
+  const started = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/sponsor-crm/leads')) started.push({ path: url.pathname + url.search, at: Date.now() });
+  });
+  await page.goto(`${server.baseURL}/sponsors/leads/${leadId}`);
+  await expect(page.locator(`[data-lead-row="${leadId}"]`)).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  const list = started.find((request) => request.path.startsWith('/api/sponsor-crm/leads?'));
+  const lead = started.find((request) => request.path === `/api/sponsor-crm/leads/${leadId}`);
+  expect(list, 'the list is read').toBeTruthy();
+  expect(lead, 'the lead is read').toBeTruthy();
+  expect(Math.abs(lead.at - list.at)).toBeLessThan(300);
+  expect(started.filter((request) => request.path === `/api/sponsor-crm/leads/${leadId}`)).toHaveLength(1);
+});

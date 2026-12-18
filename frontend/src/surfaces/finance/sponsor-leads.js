@@ -309,15 +309,25 @@ export function createSponsorLeads(context) {
     reload();
   }
 
+  /**
+   * The one lead an address names, asked for beside the list instead of
+   * after it. A failure surfaces when focusLead awaits the read.
+   */
+  function readLead(id) {
+    const read = api(`/leads/${encodeURIComponent(id)}`);
+    read.catch(() => {});
+    return read;
+  }
+
   /** Show one lead (from a newsletter issue link) highlighted in the list. */
-  async function focusLead(id) {
+  async function focusLead(id, read = null) {
     focusedLeadId = id;
     if (view !== "sightings") {
       view = "sightings";
       drawControls();
     }
     if (!leads.some((item) => item.id === id)) {
-      const lead = await api(`/leads/${encodeURIComponent(id)}`);
+      const lead = await (read || readLead(id));
       leads = [lead, ...leads];
     }
     drawLeads();
@@ -495,5 +505,5 @@ export function createSponsorLeads(context) {
     });
   }
 
-  return { focusLead, loadLeads, wireLeadControls };
+  return { focusLead, loadLeads, readLead, wireLeadControls };
 }

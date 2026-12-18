@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 
 import { handler } from '../src/handler';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
+import { QueryCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
+import { route } from '../src/router';
 const GRACE_USER_ID = '00000000-0000-0000-0000-000000000001';
 
 const IMPORT_FIXTURE = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/sponsor-crm-import.json'), 'utf8'));
@@ -25,9 +27,11 @@ const invoke = (method: string, path: string, body?: unknown, headers: Record<st
 const data = (response: any) => JSON.parse(response.body);
 
 describe('sponsor CRM newsletters', () => {
+  let client: DynamoDBDocumentClient;
   before(async () => {
     const port = await startLocal();
-    await createTables(await getClient(port));
+    client = await getClient(port);
+    await createTables(client);
   });
   after(stopLocal);
 
@@ -139,5 +143,47 @@ describe('sponsor CRM newsletters', () => {
     assert.deepEqual(listed.issues.sponsors, [{ name: 'Acme Data', count: 1 }]);
     assert.equal(data(await invoke('GET', `/api/sponsor-crm/newsletters/${newsletter.id}`)).issues.issueCount, 2);
     assert.equal((await invoke('GET', '/api/sponsor-crm/newsletters/missing-id/issues')).statusCode, 404);
+  });
+
+  it('opens one newsletter from its own issues, with the facts the list gives it', async () => {
+    const create = async (name: string, sender: string) => data(await invoke('POST', '/api/sponsor-crm/newsletters', {
+      name, url: `https://${name.toLowerCase().replace(/\s+/g, '-')}.example.invalid`, senders: [sender],
+      expectedIntervalDays: 7, subscriptionStatus: 'subscribed',
+    }));
+    const mine = await create('Scoped Weekly', 'weekly@scoped.example.invalid');
+    const other = await create('Neighbour Digest', 'digest@neighbour.example.invalid');
+    for (const [newsletter, key, sponsor] of [[mine, 'scoped/1', 'Scoped Sponsor'], [mine, 'scoped/2', ''], [other, 'neighbour/1', 'Neighbour Sponsor']] as const) {
+      const posted = await invoke('POST', `/api/sponsor-crm/newsletters/${newsletter.id}/issues`, {
+        issueKey: key, title: `Issue ${key}`, publishedAt: '2026-10-06', source: 'public-archive',
+        sponsors: sponsor ? [{ name: sponsor, url: 'https://sponsor.example.invalid', blurb: 'Synthetic' }] : [],
+      });
+      assert.equal(posted.statusCode, 201, posted.body);
+    }
+
+    // Every issue read names this newsletter or no newsletter: no other newsletter's issues leave storage.
+    const issueReads: Array<Record<string, any>> = [];
+    const observed = { send: async (command: any) => {
+      if (command instanceof QueryCommand && command.input.ExpressionAttributeValues?.[':type'] === 'NEWSLETTER-ISSUE') issueReads.push(command.input);
+      return client.send(command);
+    } } as unknown as DynamoDBDocumentClient;
+    const read = async (path: string) => {
+      const url = new URL(path, 'http://sponsor-crm.test');
+      const response = await route({ httpMethod: 'GET', path: url.pathname, headers: grace, queryStringParameters: Object.fromEntries(url.searchParams), body: null }, observed);
+      assert.equal(response.statusCode, 200, response.body);
+      return JSON.parse(response.body);
+    };
+    const one = await read(`/api/sponsor-crm/newsletters/${mine.id}?today=2026-10-10`);
+    const issues = (await read(`/api/sponsor-crm/newsletters/${mine.id}/issues`)).items;
+    assert.equal(issueReads.length, 2);
+    for (const input of issueReads) {
+      assert.match(input.FilterExpression, /^newsletterId = :newsletterId OR attribute_not_exists\(newsletterId\)/);
+      assert.equal(input.ExpressionAttributeValues[':newsletterId'], mine.id);
+    }
+    assert.deepEqual(issues.map((issue: any) => issue.issueKey).sort(), ['scoped/1', 'scoped/2']);
+    assert.deepEqual(issues.flatMap((issue: any) => issue.sponsors.map((sponsor: any) => sponsor.name)), ['Scoped Sponsor']);
+    const listed = data(await invoke('GET', '/api/sponsor-crm/newsletters?limit=100&today=2026-10-10')).items.find((item: any) => item.id === mine.id);
+    assert.deepEqual(one, listed);
+    assert.equal(one.issues.issueCount, 2);
+    assert.equal((await invoke('GET', '/api/sponsor-crm/newsletters/missing-id')).statusCode, 404);
   });
 });

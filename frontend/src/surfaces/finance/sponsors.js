@@ -466,7 +466,7 @@ export function createSponsorCrmSurface(context) {
       organizations = orgs.items; contacts = people.items; directoryLoaded = true; orgOptions();
     }
 
-    async function refresh({ coldRecord = false } = {}) {
+    async function refresh({ coldRecord = false, coldNewsletter = false } = {}) {
       const isRefreshCurrent = directoryPages.capturePageCurrent();
       directoryLoaded = false;
       message.textContent = "Loading sponsor CRM…";
@@ -474,7 +474,8 @@ export function createSponsorCrmSurface(context) {
       // Cold deep links open the record directly: the tab list behind it
       // stays unloaded until Back or tab navigation asks for it. In-place
       // opens reuse the already-loaded list.
-      if (coldRecord && (currentView === "pipeline" || currentView === "companies" || currentView === "people")) {
+      if ((coldRecord && (currentView === "pipeline" || currentView === "companies" || currentView === "people"))
+        || (coldNewsletter && currentView === "newsletters")) {
         message.textContent = "";
         message.hidden = true;
         return;
@@ -901,13 +902,19 @@ export function createSponsorCrmSurface(context) {
       [requestedPersonId, "person"],
     ].find(([id]) => id);
     if (coldRecord) directoryPages.openRecord(coldRecord[1], coldRecord[0]);
+    // A newsletter named by the address opens the same way: its own reads
+    // start now and its list is read when the operator goes back to it. It
+    // paints its own load failure. A lead is shown in its list, so the lead
+    // is asked for beside the list, not after it.
+    const newsletterOpen = requestedNewsletterId ? sponsorNewsletters.showNewsletter(requestedNewsletterId) : null;
+    const leadRead = requestedLeadId ? sponsorLeads.readLead(requestedLeadId) : null;
     try {
-      await refresh({ coldRecord: Boolean(coldRecord) });
+      await refresh({ coldRecord: Boolean(coldRecord), coldNewsletter: Boolean(newsletterOpen) });
       if (stale()) return;
-      if (requestedNewsletterId) await sponsorNewsletters.showNewsletter(requestedNewsletterId);
+      await newsletterOpen;
       if (requestedLeadId) {
         try {
-          await sponsorLeads.focusLead(requestedLeadId);
+          await sponsorLeads.focusLead(requestedLeadId, leadRead);
         } catch (error) {
           if (stale()) return;
           renderEntityLoadState(surface.querySelector("[data-crm-leads]"), {
