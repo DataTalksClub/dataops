@@ -814,20 +814,22 @@ test.describe('canonical frontend capability behavior', () => {
     } });
     expect(conflict.status()).toBe(409);
 
-    const operatorOrganization = await json(await operator.request.post('/api/sponsor-crm/organizations', { data: {
+    // The CRM is an admin-only area: an operator can neither write to it nor
+    // read it, and the refusal names the area instead of a route.
+    const operatorCreate = await operator.request.post('/api/sponsor-crm/organizations', { data: {
       displayName: `Synthetic Operator Sponsor ${id}`, notes: 'Operator-private synthetic note', sourceKey: `${id}-operator-org`,
-    } }));
-    const operatorBooking = await json(await operator.request.post('/api/sponsor-crm/deals', { data: {
-      organizationId: operatorOrganization.id, status: 'open',
-      sourceKey: `${id}-operator-booking`,
-    } }));
-    const operatorProjection = await operator.request.get(`/api/sponsor-crm/deals/${operatorBooking.id}/finance`);
-    expect(operatorProjection.status()).toBe(200);
-    expect(await json(operatorProjection)).toMatchObject({ role: 'operator', classified: false });
-    const operatorMutation = await operator.request.put(`/api/sponsor-crm/deals/${operatorBooking.id}/finance`, { data: {
-      dealVersion: operatorBooking.version, invoiceRequirement: 'required', amountDue: '99', currency: 'EUR', taxMode: 'included', taxAmount: '0',
+    } });
+    expect(operatorCreate.status()).toBe(403);
+    expect(await operatorCreate.json()).toMatchObject({ code: 'admin_only_area', area: 'crm' });
+    const operatorProjection = await operator.request.get(`/api/sponsor-crm/deals/${updatedBooking.id}/finance`);
+    expect(operatorProjection.status()).toBe(403);
+    const operatorMutation = await operator.request.put(`/api/sponsor-crm/deals/${updatedBooking.id}/finance`, { data: {
+      dealVersion: updatedBooking.version, invoiceRequirement: 'required', amountDue: '99', currency: 'EUR', taxMode: 'included', taxAmount: '0',
     }, headers: { 'idempotency-key': `${id}-operator-denied` } });
     expect(operatorMutation.status()).toBe(403);
+    const companiesAfterDenied = await admin.request.get('/api/sponsor-crm/directory/companies?search=Synthetic%20Operator');
+    expect(companiesAfterDenied.status()).toBe(200);
+    expect(await companiesAfterDenied.text()).not.toContain(`Synthetic Operator Sponsor ${id}`);
 
     await page.goto(`/sponsors/deals/${updatedBooking.id}`);
     // The exact deal link is that deal's page: the deal is the title (its
@@ -873,13 +875,26 @@ test.describe('canonical frontend capability behavior', () => {
     await expect(page.locator('[data-crm-message]')).toBeHidden();
     await page.locator('[data-crm-nav-tab="companies"]').click();
     await expect(page.locator('[data-dir-company]').filter({ hasText: `Synthetic Sponsor ${id}` })).toBeVisible();
+    // In the browser the operator is not offered the CRM, and its address
+    // shows the one closed state without loading the record.
     const operatorPage = await operator.newPage();
-    await operatorPage.goto(`/sponsors/deals/${operatorBooking.id}`);
-    await expect(operatorPage.locator('[data-crm-detail]')).toContainText(`Synthetic Operator Sponsor ${id}`);
-    await operatorPage.locator('[data-record-tab="finance"]').click();
-    await expect(operatorPage.locator('[data-finance-panel]')).toContainText('This deal has not been classified');
-    await expect(operatorPage.locator('[data-finance-panel] [data-finance-classify]')).toHaveCount(0);
-    await expect(operatorPage.locator('[data-crm-detail] [aria-label="Company summary"]')).toContainText('Operator-private synthetic note');
+    const operatorCrmRequests = [];
+    operatorPage.on('request', (request) => {
+      if (new URL(request.url()).pathname.startsWith('/api/sponsor-crm')) operatorCrmRequests.push(request.url());
+    });
+    await operatorPage.goto(`/sponsors/deals/${updatedBooking.id}`);
+    const closed = operatorPage.locator('[data-access-state="admin-only"]');
+    await expect(closed.getByRole('heading', { level: 1 })).toHaveText('This area is available to admin accounts only');
+    await expect(operatorPage.locator('[data-crm-detail]')).toHaveCount(0);
+    for (const view of ['sponsors', 'sales-campaigns', 'finance', 'bookkeeping', 'inventory', 'documents', 'admin', 'users']) {
+      await expect(operatorPage.locator(`.workspace-nav-button[data-workspace-view="${view}"]`)).toBeHidden();
+    }
+    await expect(operatorPage.locator('.workspace-nav-button[data-workspace-view="email-queue"]')).toBeVisible();
+    await expect(page.locator('.workspace-nav-button[data-workspace-view="sponsors"]')).toBeVisible();
+    await closed.getByRole('link', { name: 'Back to Queue' }).click();
+    await expect(operatorPage).toHaveURL(/\/tasks$/);
+    await expect(operatorPage.locator('.ops-work-queue')).toBeVisible();
+    expect(operatorCrmRequests).toEqual([]);
     await admin.close();
     await operator.close();
     recordCapabilityEvidence(testInfo, [
@@ -1473,6 +1488,10 @@ test.describe('canonical frontend capability behavior', () => {
 
     const operatorPage = await operator.newPage();
     await operatorPage.goto('/users');
+    // Users is an admin-only area: the operator gets the closed state, not a
+    // read-only table. The member list itself stays readable for work views.
+    await expect(operatorPage.locator('[data-access-state="admin-only"]')).toBeVisible();
+    await expect(operatorPage.locator('.ops-users-table')).toHaveCount(0);
     await expect(operatorPage.getByRole('button', { name: 'Add user' })).toHaveCount(0);
     const before = await json(await operator.request.get('/api/users'));
     const denied = await operator.request.post('/api/users', {

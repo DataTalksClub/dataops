@@ -692,7 +692,7 @@
           "roleIds": [
             "operator"
           ],
-          "description": "An operator sees only the safe projection and evaluation controls.",
+          "description": "An operator is not offered the CRM: its address shows the admin-only state and loads no record.",
           "coverage": {
             "status": "runtime"
           }
@@ -1054,7 +1054,7 @@
           "roleIds": [
             "operator"
           ],
-          "description": "An operator sees a read-only projection with no mutation controls.",
+          "description": "An operator opening Users sees the admin-only state, with no table and no mutation controls.",
           "coverage": {
             "status": "runtime"
           }
