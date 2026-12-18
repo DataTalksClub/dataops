@@ -32,6 +32,7 @@ import { isAnonymousSponsorContractAsset, isAnonymousSponsorContractRequest } fr
 import { isAnonymousNewsletterViewRequest } from '../newsletter/webView';
 import { handleDocsRoutes, isDocsRoute } from './contentApi';
 import { DEPLOYED_FRONTEND_FILES } from './frontendAssets';
+import { frontendFileResponse, stampFrontendPage } from './frontendVersions';
 import {
   ContentRootUnavailableError,
   contentRootUnavailableMessage,
@@ -152,7 +153,10 @@ function serveIndex(entry = 'index.html'): LambdaResponse {
       body: JSON.stringify({ error: 'Canonical frontend artifact is missing' }),
     };
   }
-  return fileResponse(readFileSync(index), 'text/html; charset=utf-8');
+  // The page is never stored, so each load names the current file hashes.
+  // The secret viewer's policy allows no inline script, hence no import map.
+  const page = stampFrontendPage(readFileSync(index, 'utf-8'), frontendRoot(), { modules: entry === 'index.html' });
+  return { statusCode: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, body: page };
 }
 
 /**
@@ -193,7 +197,7 @@ function serveFrontend(event: LambdaEvent, method: string, path: string): Lambda
   // The deployed static namespace is the exact validated manifest allowlist.
   if (path.startsWith('/src/')) {
     const target = resolveFrontendFile(frontendRoot(), path);
-    if (target) return fileResponse(readFileSync(target), guessType(target));
+    if (target) return frontendFileResponse(event, readFileSync(target), guessType(target));
     return null;
   }
 
