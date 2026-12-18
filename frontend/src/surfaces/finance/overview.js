@@ -356,7 +356,7 @@ export function upcomingMarkup(u, e) {
   const schedule = u.debits.length ? html`<details class="fin-details" data-fin-upcoming-schedule>
         <summary>Schedule: ${u.debits.length} debit${u.debits.length === 1 ? "" : "s"}</summary>
         <div class="fin-table-wrap"><table class="fin-table fin-table--schedule">
-        ${headRow(["Date", "Tax", "Amount"])}
+        <thead><tr><th scope="col">Date</th><th scope="col">Tax</th><th scope="col" class="fin-num">Amount</th></tr></thead>
         <tbody>${u.debits.map((d) => html`<tr class="${d.status === "paid" ? "is-done" : ""}">
           <th scope="row">${e(d.date)}${d.approximate ? " ~" : ""}</th>
           <td>${e(TAX_TYPE[d.taxType] || d.taxType)} <span class="fin-muted">${e(status(d))}</span></td>
