@@ -936,7 +936,11 @@ async function handleSigningRequest(
   if (!isDecline && body?.usePhone && (!uploaded || contractTokenHash(JSON.stringify(uploaded)) !== body.inkHash)) {
     return json(409, { error: 'Review your uploaded signature again.' });
   }
-  const ink = ownerSignature?.ink || (!isDecline && body?.usePhone ? uploaded : undefined);
+  const drawnInk = isSign && ownerSigns && !ownerApproval ? body?.drawnInk : undefined;
+  if (isSign && ownerSigns && !ownerApproval && !validInk(drawnInk)) {
+    return json(400, { error: 'Draw your signature before signing.', code: 'drawn_signature_required' });
+  }
+  const ink = ownerSignature?.ink || (validInk(drawnInk) ? drawnInk : !isDecline && body?.usePhone ? uploaded : undefined);
   const withStamp = (item: ContractSigner) => item.role === signer.role
     ? Object.assign({}, item, reqPath.endsWith('/decline')
       ? { declinedAt: now, tokenUsedAt: now, ip, userAgent }

@@ -197,6 +197,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   let editing = false;
   let phoneAvailable = false, phoneAttached = false;
   let inkHash = '';
+  const recipientInk = [];
+  let recipientInkReady = false;
   let timer;
   const post = (action, payload) => request(apiBase() + '/' + action, { method: 'POST', body: JSON.stringify(payload) });
   const detailsState = () => student || recipient;
@@ -265,6 +267,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     root.querySelector('#edit-details')?.addEventListener('click', () => {
       editing = true;
       inkHash = '';
+      recipientInk.length = 0;
+      recipientInkReady = false;
       form.consent = false;
       render();
     });
@@ -308,9 +312,15 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     }
   };
 
-  const bindDrawing = (pad, clear, upload) => {
-    const strokes = [];
+  const bindDrawing = (pad, clear, onChange, strokes = []) => {
     let pointer = null, count = 0, inkLength = 0;
+    for (const stroke of strokes) {
+      count += stroke.length;
+      for (let i = 1; i < stroke.length; i++) {
+        inkLength += Math.hypot(stroke[i][0] - stroke[i - 1][0], stroke[i][1] - stroke[i - 1][1]);
+      }
+    }
+    if (count) draw(pad, strokes);
     const add = e => {
       if (pointer !== e.pointerId || count >= 1600) return;
       const rect = pad.getBoundingClientRect();
@@ -323,7 +333,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       count++;
       draw(pad, strokes);
       // Match the server's 15-unit minimum drawn length.
-      upload.disabled = inkLength <= 15;
+      onChange(inkLength > 15);
     };
     pad.addEventListener('pointerdown', e => {
       if (pointer !== null || strokes.length >= 64 || count >= 1600) return;
@@ -336,7 +346,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     pad.addEventListener('lostpointercapture', () => { pointer = null; });
     clear.addEventListener('click', () => {
       strokes.length = 0; count = 0; inkLength = 0; pointer = null;
-      draw(pad, strokes); upload.disabled = true;
+      draw(pad, strokes);
+      onChange(false);
     });
     return strokes;
   };
@@ -350,7 +361,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + '<button class="dk-button dk-button--primary" id="upload-ink" disabled>Attach signature</button></div><p role="status"></p>';
     const pad = root.querySelector('#signature-pad');
     const upload = root.querySelector('#upload-ink');
-    const strokes = bindDrawing(pad, root.querySelector('#clear-ink'), upload);
+    const strokes = bindDrawing(pad, root.querySelector('#clear-ink'), ready => { upload.disabled = !ready; });
     upload.addEventListener('click', async () => {
       upload.disabled = true;
       try {
@@ -448,7 +459,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       }
     };
     if (save) {
-      const strokes = bindDrawing(canvas, section.querySelector('#clear-profile'), save);
+      const strokes = bindDrawing(canvas, section.querySelector('#clear-profile'), ready => { save.disabled = !ready; });
       save.addEventListener('click', () => update(save, 'PUT', { ink: strokes }));
     } else {
       draw(canvas, signatureProfile.ink);
@@ -463,7 +474,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   };
 
   const readyToSign = () => form.typedName.trim() && form.consent
-    && (!ownerApproval || (signatureProfile && !drawingSignature));
+    && (!ownerApproval || (signatureProfile && !drawingSignature))
+    && (!ownerSigns || ownerApproval || recipientInkReady);
 
   const mySigner = () => (
     viewer ? (contract.signers || []).find((item) => item.role === viewer.role) : null
@@ -646,7 +658,12 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + '<input id="contract-sign-name" class="dk-input contract-sign__input" name="typedName"'
       + ' autocomplete="name" placeholder="Full name" required maxlength="200" value="'
       + escapeHtml(form.typedName) + '"' + (recipient && !ownerApproval ? ' readonly' : '') + '></div>'
-      + (ownerApproval ? approvalProfile() : recipient ? '' : phoneControls())
+      + (ownerApproval ? approvalProfile() : ownerSigns
+        ? '<div class="contract-sign__field"><strong>Draw your signature</strong>'
+          + '<p>Sign below with your finger, stylus or mouse.</p>'
+          + '<canvas id="recipient-signature-pad" class="contract-ink" width="600" height="200" aria-label="Draw your signature"></canvas>'
+          + '<button type="button" class="dk-button dk-button--secondary" id="clear-recipient-signature">Clear signature</button></div>'
+        : recipient ? '' : phoneControls())
       + '<label class="dk-check contract-sign__consent">'
       + '<input id="contract-sign-consent" type="checkbox" name="consent"' + (form.consent ? ' checked' : '') + '>'
       + '<span>I have read the agreement and I agree to its terms</span></label>'
@@ -655,7 +672,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + ' class="dk-button dk-button--primary dk-button--lg contract-sign__primary"'
       + (ready ? '' : ' disabled') + '>' + (ownerApproval ? 'Approve and sign' : 'Sign agreement') + '</button>'
       + '</form>'
-      + (recipient && !ownerApproval ? '<details><summary>Draw a signature (optional)</summary>' + phoneControls() + '</details>' : '')
+      + (recipient && !ownerSigns ? '<details><summary>Draw a signature (optional)</summary>' + phoneControls() + '</details>' : '')
       + (declining
         ? '<div class="contract-sign__decline-confirm" role="group" aria-label="Confirm decline">'
           + '<p>Decline this agreement? DataTalks.Club will be notified that you declined.</p>'
@@ -751,6 +768,13 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         form = { typedName: nameEl.value, consent: consentEl.checked };
         submit.disabled = !readyToSign();
       };
+      const pad = root.querySelector('#recipient-signature-pad');
+      if (pad) {
+        bindDrawing(pad, root.querySelector('#clear-recipient-signature'), ready => {
+          recipientInkReady = ready;
+          sync();
+        }, recipientInk);
+      }
       nameEl.addEventListener('input', sync);
       consentEl.addEventListener('change', sync);
       formEl.addEventListener('submit', (event) => {
@@ -789,6 +813,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         ? {
           token: token(), typedName: form.typedName.trim(), consent: true, ...review(),
           ...(ownerApproval ? { signatureRevision: signatureProfile.rev } : {}),
+          ...(ownerSigns && !ownerApproval ? { drawnInk: recipientInk } : {}),
           ...(inkHash ? { usePhone: true, inkHash } : {}),
         }
         : { token: token() };

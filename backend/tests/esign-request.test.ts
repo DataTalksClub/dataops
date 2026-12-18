@@ -593,8 +593,16 @@ describe('esign request', () => {
     const saved = await invoke('POST', base + '/recipient-details', { token: recipientToken, details });
     assert.equal(saved.statusCode, 200, saved.body);
     const reviewHash = data(saved).sha256;
-    const recipient = await invoke('POST', base + '/sign', { token: recipientToken, typedName: details.name, consent: true, reviewHash });
+    const recipientConsent = { token: recipientToken, typedName: details.name, consent: true, reviewHash };
+    const withoutInk = await invoke('POST', base + '/sign', recipientConsent);
+    assert.equal(withoutInk.statusCode, 400, withoutInk.body);
+    assert.equal(data(withoutInk).code, 'drawn_signature_required');
+    const invalidInk = await invoke('POST', base + '/sign', { ...recipientConsent, drawnInk: [[[20, 40]]] });
+    assert.equal(invalidInk.statusCode, 400);
+    const recipientInk = [[[18, 60], [42, 4], [85, 68], [120, 25]]];
+    const recipient = await invoke('POST', base + '/sign', { ...recipientConsent, drawnInk: recipientInk });
     assert.equal(recipient.statusCode, 200, recipient.body);
+    assert.deepEqual((await getContract(client, request.id))?.signers[0].ink, recipientInk);
     assert.equal(data(recipient).awaitingRole, 'external-2');
 
     const approval = { token: ownerToken, typedName: 'Test Client', consent: true, reviewHash };
