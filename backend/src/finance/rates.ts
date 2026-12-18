@@ -22,9 +22,17 @@ type RateOptions = { fetchImpl?: EcbFetch; now?: Date };
 
 /** A missing rate is looked for this many days back: the longest run of days without a publication is far shorter. */
 const LOOKBACK_DAYS = 10;
-/** A request waits this long for the ECB when a date lies outside the stored range. */
+/**
+ * A request waits this long for the ECB when a date lies outside the stored
+ * range. The ECB data API answers a query it has not served lately in 2 to
+ * 10 seconds whatever its size (measured 2026-12-18), so this often runs out:
+ * the scheduled refresh, which waits much longer, is what fills the store.
+ */
 const REQUEST_FETCH_TIMEOUT_MS = 4_000;
 const REFRESH_FETCH_TIMEOUT_MS = 20_000;
+/** After a failed request-time fetch this instance does not ask the ECB again for the currency for this long. */
+const REQUEST_RETRY_AFTER_MS = 5 * 60_000;
+const failedAt = new Map<string, number>();
 /** The refresh reads this many days again, so a rate published late still arrives. */
 const REFRESH_OVERLAP_DAYS = 14;
 /** The ECB publishes a day's rates around 16:00 CET, which is 14:00 or 15:00 UTC. */
@@ -161,9 +169,16 @@ export async function loadEcbRates(client: DynamoDBDocumentClient, needs: Array<
   await Promise.all([...byCurrency].map(async ([currency, dates]) => {
     const stored = await readStored(client, currency);
     loaded.set(currency, stored);
+    const failed = failedAt.get(currency);
+    if (failed !== undefined && now.getTime() - failed < REQUEST_RETRY_AFTER_MS && [...dates].some((date) => !answers(stored, date))) {
+      errors.push(`ECB ${currency}: rates are not stored yet`);
+      return;
+    }
     try {
       loaded.set(currency, await extend(client, currency, stored, [...dates], fetchImpl, REQUEST_FETCH_TIMEOUT_MS, now));
+      failedAt.delete(currency);
     } catch (error) {
+      failedAt.set(currency, now.getTime());
       errors.push(`ECB ${currency}: ${(error as Error).message}`);
     }
   }));
@@ -194,15 +209,17 @@ function lookup(rates: Record<string, number> | undefined, currency: string, dat
 }
 
 /**
- * The scheduled refresh: every stored currency is read again from a few days
+ * The scheduled refresh. Every stored currency is read again from a few days
  * before its covered range ends up to the latest day the ECB can have
- * published, so requests find each new day's rate already stored.
+ * published, so requests find each new day's rate already stored; and every
+ * (currency, date) in `needs`, the dates the books use, is fetched when the
+ * store does not answer it yet, with a wait no request could afford.
  */
-export async function refreshEcbRates(client: DynamoDBDocumentClient, options: RateOptions = {}): Promise<{ currencies: string[]; added: number; errors: string[] }> {
+export async function refreshEcbRates(client: DynamoDBDocumentClient, options: RateOptions & { needs?: Array<{ currency: string; date: string }> } = {}): Promise<{ currencies: string[]; added: number; errors: string[] }> {
   const fetchImpl = options.fetchImpl || (globalThis.fetch as unknown as EcbFetch);
   const now = options.now || new Date();
   const through = latestPublishableDate(now);
-  const stored: StoredRates[] = [];
+  const stored = new Map<string, StoredRates | null>();
   let ExclusiveStartKey: Record<string, unknown> | undefined;
   do {
     const page = await client.send(new ScanCommand({
@@ -211,20 +228,36 @@ export async function refreshEcbRates(client: DynamoDBDocumentClient, options: R
       ExpressionAttributeValues: { ':prefix': 'ECB_RATES#' },
       ExclusiveStartKey,
     }));
-    for (const { PK: _pk, SK: _sk, ...item } of page.Items || []) stored.push(item as StoredRates);
+    for (const { PK: _pk, SK: _sk, ...item } of page.Items || []) stored.set(String(item.currency), item as StoredRates);
     ExclusiveStartKey = page.LastEvaluatedKey;
   } while (ExclusiveStartKey);
+  const wanted = new Map<string, string[]>();
+  for (const { currency, date } of options.needs || []) {
+    if (currency === 'EUR' || !/^[A-Z]{3}$/.test(currency) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    wanted.set(currency, [...(wanted.get(currency) || []), earlier(date, through)]);
+    if (!stored.has(currency)) stored.set(currency, null);
+  }
   const errors: string[] = [];
   let added = 0;
-  await Promise.all(stored.map(async (record) => {
+  const count = (record: StoredRates | null) => Object.keys(record?.rates || {}).length;
+  await Promise.all([...stored].map(async ([currency, record]) => {
     try {
-      const from = shift(earlier(record.coveredThrough, through), -REFRESH_OVERLAP_DAYS);
-      const fetched = await fetchRates(record.currency, from, through, fetchImpl, REFRESH_FETCH_TIMEOUT_MS);
-      added += [...fetched.keys()].filter((date) => !record.rates[date]).length;
-      await storeRates(client, record.currency, fetched, from, through, now);
+      // Earlier dates the books use first (a new currency: everything), then
+      // the last days again, always: a rate published late still arrives.
+      const dates = (wanted.get(currency) || []).filter((date) => !record || date <= record.coveredThrough);
+      const backfilled = await extend(client, currency, record, dates, fetchImpl, REFRESH_FETCH_TIMEOUT_MS, now);
+      const from = shift(earlier(backfilled ? backfilled.coveredThrough : through, through), -REFRESH_OVERLAP_DAYS);
+      const filled = await storeRates(client, currency, await fetchRates(currency, from, through, fetchImpl, REFRESH_FETCH_TIMEOUT_MS), from, through, now);
+      added += count(filled) - count(record);
+      failedAt.delete(currency);
     } catch (error) {
-      errors.push(`ECB ${record.currency}: ${(error as Error).message}`);
+      errors.push(`ECB ${currency}: ${(error as Error).message}`);
     }
   }));
-  return { currencies: stored.map((record) => record.currency).sort(), added, errors: errors.sort() };
+  return { currencies: [...stored.keys()].sort(), added, errors: errors.sort() };
+}
+
+/** Forget which request-time fetches failed, for tests. */
+export function resetEcbRetryForTests() {
+  failedAt.clear();
 }

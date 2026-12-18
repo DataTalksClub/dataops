@@ -4,7 +4,9 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { GetCommand } from '@aws-sdk/lib-dynamodb';
 
 import { TABLE_BOOKKEEPING } from '../src/db/tableNames';
-import { fetchEcbRate, latestPublishableDate, loadEcbRates, parseEcbCsv, refreshEcbRates } from '../src/finance/rates';
+import { fetchEcbRate, latestPublishableDate, loadEcbRates, parseEcbCsv, refreshEcbRates, resetEcbRetryForTests } from '../src/finance/rates';
+import { getAutomationRuns } from '../src/automations/runs';
+import { handler } from '../src/handler';
 import { truncateTestTables, useTestDatabase } from './helpers/db';
 
 const DAY = 86_400_000;
@@ -56,7 +58,7 @@ describe('stored ECB rates', () => {
   let client: DynamoDBDocumentClient;
   const now = new Date('2026-11-20T18:00:00Z');
   before(async () => { ({ client } = await useTestDatabase()); });
-  beforeEach(async () => { await truncateTestTables(client); });
+  beforeEach(async () => { await truncateTestTables(client); resetEcbRetryForTests(); });
 
   it('parses the csvdata format', () => {
     const csv = 'KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE,OBS_STATUS\nEXR.D.USD.EUR.SP00.A,D,USD,EUR,SP00,A,2026-10-22,1.1201,A\nEXR.D.USD.EUR.SP00.A,D,USD,EUR,SP00,A,2026-10-23,1.1188,A\n';
@@ -128,9 +130,34 @@ describe('stored ECB rates', () => {
     assert.deepEqual(errors, ['ECB GBP: HTTP 503', 'ECB USD: HTTP 503']);
     assert.equal(lookup('USD', '2026-10-25'), null);
     assert.equal(await stored(client, 'USD'), undefined);
+    // A slow ECB is not waited for on every request: this instance pauses before asking again.
     const ecb = syntheticEcb({ from: '2026-01-01', through: '2026-11-20' });
-    const recovered = await loadEcbRates(client, [{ currency: 'USD', date: '2026-10-25' }], { fetchImpl: ecb.fetchImpl, now });
+    const paused = await loadEcbRates(client, [{ currency: 'USD', date: '2026-10-25' }], { fetchImpl: ecb.fetchImpl, now: new Date(now.getTime() + 60_000) });
+    assert.deepEqual(paused.errors, ['ECB USD: rates are not stored yet']);
+    assert.equal(ecb.urls.length, 0);
+    const recovered = await loadEcbRates(client, [{ currency: 'USD', date: '2026-10-25' }], { fetchImpl: ecb.fetchImpl, now: new Date(now.getTime() + 6 * 60_000) });
+    assert.deepEqual(recovered.errors, []);
     assert.deepEqual(recovered.lookup('USD', '2026-10-25'), ecb.reference('USD', '2026-10-25'));
+  });
+
+  it('the scheduled refresh stores what the books need before any request asks, so a request never waits for the ECB', async () => {
+    const ecb = syntheticEcb({ from: '2025-01-01', through: '2026-11-20' });
+    const needs = [{ currency: 'USD', date: '2025-03-14' }, { currency: 'USD', date: '2026-11-18' }, { currency: 'GBP', date: '2026-02-02' }, { currency: 'EUR', date: '2026-02-02' }];
+    const run = await refreshEcbRates(client, { needs, fetchImpl: ecb.fetchImpl, now });
+    assert.deepEqual(run.currencies, ['GBP', 'USD']);
+    assert.deepEqual(run.errors, []);
+    assert.ok(run.added > 400);
+    const failing = async () => { throw new Error('the refresh already stored every date the books use'); };
+    const { lookup, errors } = await loadEcbRates(client, [...needs, { currency: 'USD', date: '2026-11-20' }, { currency: 'GBP', date: '2026-11-20' }], { fetchImpl: failing, now });
+    assert.deepEqual(errors, []);
+    for (const { currency, date } of needs.filter((need) => need.currency !== 'EUR')) assert.deepEqual(lookup(currency, date), ecb.reference(currency, date), `${currency} ${date}`);
+    assert.deepEqual(lookup('GBP', '2026-11-20'), ecb.reference('GBP', '2026-11-20'));
+
+    // A later run with a wider need fills the earlier year too; a down ECB is reported per currency.
+    const wider = await refreshEcbRates(client, { needs: [{ currency: 'USD', date: '2025-01-15' }], fetchImpl: ecb.fetchImpl, now });
+    assert.deepEqual(wider.errors, []);
+    const down = await refreshEcbRates(client, { fetchImpl: async () => ({ ok: false, status: 503, text: async () => '' }), now });
+    assert.deepEqual(down.errors, ['ECB GBP: HTTP 503', 'ECB USD: HTTP 503']);
   });
 
   it('remembers a currency the ECB does not publish, so it is asked once', async () => {
@@ -162,6 +189,16 @@ describe('stored ECB rates', () => {
     assert.deepEqual(errors, []);
     assert.deepEqual(lookup('USD', '2026-11-20'), ecb.reference('USD', '2026-11-20'));
     assert.deepEqual(await refreshEcbRates(client, { fetchImpl: ecb.fetchImpl, now }), { currencies: ['USD'], added: 0, errors: [] });
+  });
+
+  it('the scheduled ecb-rates-refresh event runs the refresh and records the run', async () => {
+    const response = await handler({ source: 'aws.events', 'detail-type': 'Scheduled Event', detail: { dataopsAction: 'ecb-rates-refresh' } }, {});
+    assert.equal(response.statusCode, 200);
+    // No foreign-currency rows and no stored currency in this database: nothing to fetch.
+    assert.deepEqual(JSON.parse(response.body), { currencies: [], added: 0, errors: [] });
+    const runs = await getAutomationRuns(client, ['ecb-rates-refresh']);
+    assert.equal(runs.get('ecb-rates-refresh')!.ok, true);
+    assert.match(runs.get('ecb-rates-refresh')!.summary, /no currencies yet/);
   });
 
   it('extraction reads one date straight from the ECB without a store', async () => {

@@ -151,6 +151,20 @@ async function summaryFromBooks(client: DynamoDBDocumentClient, query: { year: s
   return { ...summary, rateErrors: errors, taxReturn };
 }
 
+/**
+ * Every (currency, date) the books could need a rate for: each foreign ledger
+ * row and statement line. The scheduled rate refresh stores these ahead of
+ * the requests that convert them.
+ */
+export async function bookRateNeeds(client: DynamoDBDocumentClient): Promise<Array<{ currency: string; date: string }>> {
+  const [rows, statements] = await Promise.all([listTransactions(client), listStatements(client)]);
+  const foreign = (currency: unknown) => Boolean(currency) && String(currency).toUpperCase() !== 'EUR';
+  return [
+    ...(rows as LedgerRow[]).filter((row) => foreign(row.currency)).map((row) => ({ currency: String(row.currency).toUpperCase(), date: bookingDate(row) })),
+    ...financeStatementLines(statements).filter((line) => foreign(line.currency)).map((line) => ({ currency: String(line.currency).toUpperCase(), date: line.date })),
+  ];
+}
+
 export async function financeTaxes(client: DynamoDBDocumentClient, query: { year: string }, today = berlinToday()) {
   return taxesReport(await financeSummary(client, query, today), today);
 }

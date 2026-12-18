@@ -8,6 +8,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { route } from './router';
 import { getClient } from './db/client';
 import { refreshEcbRates } from './finance/rates';
+import { bookRateNeeds } from './finance/service';
 import { runWithRequestTiming, serverTimingHeader } from './requestTiming';
 import { withCrmReadSnapshot } from './db/sponsorCrm';
 import { runCron } from './cron/runner';
@@ -346,11 +347,14 @@ async function handleInvocation(
       ? (event as Record<string, unknown>).detail as Record<string, unknown> | undefined
       : undefined;
     if (detail?.dataopsAction === 'ecb-rates-refresh') {
-      const result = await recordedRun('ecb-rates-refresh', async () => {
-        const run = await refreshEcbRates(client!);
-        if (run.errors.length) throw new Error(run.errors.join('; '));
-        return run;
-      }, ({ currencies, added }) => `${added} new rate(s) for ${currencies.join(', ') || 'no currencies yet'}`);
+      // A slow ECB is an expected outcome: it is recorded on the run and the next run tries again.
+      const result = await refreshEcbRates(client!, { needs: await bookRateNeeds(client!) });
+      await recordAutomationRun(client!, 'ecb-rates-refresh', {
+        ok: result.errors.length === 0,
+        summary: result.errors.length
+          ? `Failed: ${result.errors.join('; ')}`
+          : `${result.added} new rate(s) for ${result.currencies.join(', ') || 'no currencies yet'}`,
+      });
       return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(result) };
     }
     if (detail?.dataopsAction === 'purge-signing-trash') {
