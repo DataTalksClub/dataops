@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -317,6 +318,31 @@ describe('deterministic canonical frontend artifact verifier', () => {
   });
 });
 
+// The handler serves the app shell with every frontend file addressed by the
+// hash of its packaged bytes: `?v=<hash>` on its own tags and an import map for
+// module imports (backend/src/docs/frontendVersions.ts). Check each hash
+// against the packaged file and return the page with the addressing removed,
+// which must be index.html byte for byte.
+function withoutHashedAddresses(body, frontendRoot, label) {
+  const hashOf = (asset) => createHash('sha256').update(readFileSync(join(frontendRoot, asset))).digest('hex').slice(0, 16);
+  const maps = [...body.matchAll(/<script type="importmap">([^<]*)<\/script>\n/g)];
+  assert.equal(maps.length, 1, `${label}: the app shell carries exactly one import map`);
+  const modules = readFrontendAssetManifest().files.filter((asset) => asset.endsWith('.js'));
+  assert.deepEqual(
+    JSON.parse(maps[0][1]),
+    { imports: Object.fromEntries(modules.map((asset) => [`/${asset}`, `/${asset}?v=${hashOf(asset)}`])) },
+    `${label}: the import map must name every packaged module by its hash`,
+  );
+  let stamped = 0;
+  const plain = body.replace(maps[0][0], '').replace(/(\s(?:href|src)="\/)(src\/[^"?]+)\?v=([0-9a-f]{16})"/g, (match, attribute, asset, version) => {
+    assert.equal(version, hashOf(asset), `${label}: /${asset} is addressed by a hash that is not its packaged bytes`);
+    stamped += 1;
+    return `${attribute}${asset}"`;
+  });
+  assert.ok(stamped > 20, `${label}: the app shell addresses its stylesheets and entry module by hash`);
+  return plain;
+}
+
 describe('isolated SAM handler frontend runtime', () => {
   before(() => mkdirSync(generatedRoot, { recursive: true }));
   after(() => rmSync(generatedRoot, { recursive: true, force: true }));
@@ -340,6 +366,8 @@ describe('isolated SAM handler frontend runtime', () => {
         return collectChild(child, phase);
       };
       const manifestAssets = readFrontendAssetManifest().files.map((asset) => `/${asset}`);
+      const packagedFrontend = join(isolated, 'dist/frontend');
+      const packagedIndex = readFileSync(join(packagedFrontend, 'index.html'), 'utf8');
       const positive = await probe(isolated, ['/', '/workspace/deep-link', ...manifestAssets, '/src/../package.json', '/src/missing.js', '/public/app.js', '/public/extensionless', '/unknown.js', '/api/not-a-route'], 'Packaged frontend positive-route probe');
       assert.equal(positive.status, 0, positive.stderr);
       const result = parseProbeResult(positive.stdout);
@@ -355,7 +383,7 @@ describe('isolated SAM handler frontend runtime', () => {
         assert.equal(response.statusCode, 200, `${path}: unexpected HTML route status`);
         assert.match(response.contentType, /^text\/html/, `${path}: unexpected HTML route content type`);
         assert.equal(response.isBase64Encoded, false, `${path}: HTML route must not be base64 encoded`);
-        assert.equal(response.body, readFileSync(join(isolated, 'dist/frontend/index.html'), 'utf8'), `${path}: packaged HTML differs from index.html`);
+        assert.equal(withoutHashedAddresses(response.body, packagedFrontend, path), packagedIndex, `${path}: packaged HTML differs from index.html`);
       }
       for (const asset of readFrontendAssetManifest().files) {
         const requestPath = `/${asset}`;
@@ -374,6 +402,10 @@ describe('isolated SAM handler frontend runtime', () => {
         }
         assert.match(response.contentType, asset.endsWith('.css') ? /text\/css/ : asset.endsWith('.html') ? /text\/html/ : /javascript/, `${requestPath}: unexpected asset content type`);
         assert.equal(response.isBase64Encoded, false, `${requestPath}: asset must not be base64 encoded`);
+        if (asset === 'index.html') {
+          assert.equal(withoutHashedAddresses(response.body, packagedFrontend, requestPath), packagedIndex, `${requestPath}: packaged HTML differs from index.html`);
+          continue;
+        }
         assert.equal(response.body, readFileSync(join(isolated, 'dist/frontend', asset), 'utf8'), `${requestPath}: packaged asset bytes differ from source`);
       }
       for (const path of ['/src/../package.json', '/src/missing.js', '/public/app.js', '/public/extensionless', '/unknown.js']) {
