@@ -46,6 +46,7 @@ import { createOperatingModelSurface } from "../surfaces/operating-model.js";
 import { createAccessShell } from "../shell/access.js";
 import { createApiClient, resolveApiBase } from "../shell/api.js";
 import { createFeedbackShell } from "../shell/feedback.js";
+import { bindInAppLinks } from "../shell/link-navigation.js";
 import { createNavigationShell } from "../shell/navigation.js";
 import { createStartupOrchestration } from "../shell/startup-orchestration.js";
 import { cardLinkTarget } from "../core/links.js";
@@ -935,6 +936,16 @@ bindApplicationEvents({
   surfaceBridge,
   windowRef: window,
   workspaceState,
+});
+// After every surface and shell listener: a click a surface already handled
+// in place stays handled, every other in-app link becomes a route change.
+bindInAppLinks({
+  canLeaveCurrentDocument,
+  documentRef: document,
+  getActiveWorkspaceRoute,
+  locationRef: window.location,
+  navigateCanonicalWorkspace,
+  parseWorkspaceLocation,
 });
 
 // Ask for the role before the first route renders its data.

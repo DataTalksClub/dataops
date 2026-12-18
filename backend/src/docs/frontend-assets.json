@@ -59,6 +59,7 @@
     "src/shell/bootstrap.js",
     "src/shell/dom-bindings.js",
     "src/shell/feedback.js",
+    "src/shell/link-navigation.js",
     "src/shell/navigation.js",
     "src/shell/preferences.js",
     "src/shell/startup-orchestration.js",
