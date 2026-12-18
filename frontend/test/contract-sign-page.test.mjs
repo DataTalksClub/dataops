@@ -125,6 +125,7 @@ function harness({
       assert.deepEqual(JSON.parse(options.body), {token: "t0k3n", emailLink: false});
       return {qr: "data:image/png;base64,TEST"};
     }
+    if (url.endsWith("/phone-status")) return new Promise(() => {});
     if (url.endsWith("/phone-upload")) {
       assert.deepEqual(JSON.parse(options.body), {token: "phone-test", ink: [[[10, 10], [100, 110]]]});
       return {uploaded: true};
@@ -331,7 +332,9 @@ test("desktop generates the QR on request and keeps signing optional", async () 
   assert.equal(page.calls.length, 1);
   await page.root.querySelector("#show-qr").click();
   assert.match(page.root.querySelector("#phone-transfer").innerHTML, /data:image\/png;base64,TEST/);
-  assert.equal(page.calls.at(-1), "POST /api/contracts/c1/phone-link");
+  assert.deepEqual(page.calls.slice(-2), [
+    "POST /api/contracts/c1/phone-link", "POST /api/contracts/c1/phone-status",
+  ]);
 });
 
 test("phone fragment bypasses document loading and only posts a drawing", async () => {

@@ -199,7 +199,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   let inkHash = '';
   const recipientInk = [];
   let recipientInkReady = false;
-  let timer;
+  let stopPhonePolling = () => {};
   const post = (action, payload) => request(apiBase() + '/' + action, { method: 'POST', body: JSON.stringify(payload) });
   const detailsState = () => student || recipient;
   const review = () => detailsState()?.hash ? { reviewHash: detailsState().hash } : {};
@@ -384,12 +384,22 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   const bindPhone = (sync) => {
     const transfer = root.querySelector('#phone-transfer');
     if (!transfer) return;
+    let timer, pending = false, inFlight = false, generation = 0, startedAt = 0;
+    const stop = () => {
+      pending = false;
+      generation++;
+      clearTimeout(timer);
+    };
     const poll = async () => {
-      if (!transfer.isConnected) return;
+      clearTimeout(timer);
+      if (!pending || inFlight || !transfer.isConnected) return;
+      inFlight = true;
+      const attempt = generation;
       try {
         const response = await post('phone-status', { token: token() });
-        if (!transfer.isConnected) return;
+        if (attempt !== generation || !transfer.isConnected) return;
         if (response.ink) {
+          stop();
           inkHash = response.inkHash;
           transfer.innerHTML = '<canvas width="600" height="200" class="contract-ink" aria-label="Attached signature"></canvas>'
             + '<p>Signature attached. Check it before signing.</p><button type="button" class="contract-sign__link-button">'
@@ -404,12 +414,40 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
           sync();
           return;
         }
-        if (response.expired) { transfer.textContent = 'This code expired. Request a new one.'; return; }
-      } catch { transfer.textContent = 'Could not check the signature. Request a new code.'; return; }
-      timer = setTimeout(poll, 3500);
+        if (response.expired) {
+          stop();
+          transfer.textContent = 'This code expired. Request a new one.';
+        }
+      } catch {
+        if (pending && Date.now() - startedAt >= 600_000) {
+          stop();
+          transfer.textContent = 'Could not check the signature. Request a new code.';
+        }
+      } finally {
+        inFlight = false;
+        if (pending && transfer.isConnected) {
+          const interval = Date.now() - startedAt < 60_000 ? 1000 : 3000;
+          timer = setTimeout(poll, interval);
+        }
+      }
+    };
+    const checkNow = () => {
+      if (!documentRef.hidden) poll();
+    };
+    documentRef.addEventListener?.('visibilitychange', checkNow);
+    documentRef.defaultView?.addEventListener('focus', checkNow);
+    stopPhonePolling = () => {
+      stop();
+      documentRef.removeEventListener?.('visibilitychange', checkNow);
+      documentRef.defaultView?.removeEventListener('focus', checkNow);
+    };
+    const start = () => {
+      startedAt = Date.now();
+      pending = true;
+      poll();
     };
     const begin = async emailLink => {
-      clearTimeout(timer);
+      stop();
       inkHash = '';
       sync();
       const buttons = root.querySelectorAll('#phone-controls button');
@@ -417,17 +455,18 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       transfer.textContent = 'Creating your private link…';
       try {
         const result = await post('phone-link', { token: token(), emailLink, ...review() });
+        if (!transfer.isConnected) return;
         transfer.innerHTML = '<img width="220" height="220" alt="Scan to open the signature pad" src="' + escapeHtml(result.qr) + '">'
           + '<p>' + (result.mailed ? 'Check your email or scan this code. '
             : emailLink ? 'The email could not be sent. Scan this code instead. ' : 'Scan this code with your phone camera. ')
           + 'The link works once for 10 minutes.</p>';
-        timer = setTimeout(poll, 2500);
+        start();
       } catch (error) { transfer.textContent = error.message || 'Could not create a phone link.'; }
       finally { buttons.forEach(b => { b.disabled = false; }); }
     };
     root.querySelector('#show-qr')?.addEventListener('click', () => begin(false));
     root.querySelector('#email-phone')?.addEventListener('click', () => begin(true));
-    if (inkHash || phoneAttached) poll();
+    if (inkHash || phoneAttached) start();
   };
 
   const profileRequest = (method, body) => request('/api/contracts/signature-profile', {
@@ -751,7 +790,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   };
 
   const bind = () => {
-    clearTimeout(timer);
+    stopPhonePolling();
     if (detailsState()) bindDetails();
     root.querySelector('#contract-sign-markdown')?.addEventListener('click', () => {
       const blocks = agreementBlocks.map(markdownBlock).filter(Boolean);
