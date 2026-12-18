@@ -68,6 +68,16 @@ was converted:
 
 Rates are quoted as units of the currency per 1 EUR, the ECB convention.
 
+ECB rates are stored, not fetched per request: one `ECB_RATES#<currency>` item
+in the bookkeeping table holds every rate fetched so far and the date range it
+covers. The scheduled `ecb-rates-refresh` run (15:30 and 19:30 UTC) stores each
+day's publication and every date the ledger and the statements use. A request
+reads the stored item; it asks the ECB itself only for a date outside the stored
+range, waits at most 4 seconds, and stores the answer. The ECB data API takes 2
+to 10 seconds for a query it has not served lately, so a request that had to
+wait for it is reported in `rateErrors` and its rows stay unconverted until the
+next refresh.
+
 ## Lines and the two headline numbers
 
 | Category | Line |

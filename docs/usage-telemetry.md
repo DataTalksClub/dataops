@@ -43,6 +43,25 @@ shape of both values (a lowercase view id, and literal segments plus `:param`
 placeholders), then writes one `view_opened` EMF line with `View`, `Route` and
 `Actor`. Nothing is stored in DynamoDB.
 
+## Server time of one request
+
+Every API response carries a `Server-Timing` header, visible in the browser's
+network panel (Timing tab) and with `curl -i`:
+
+```
+server-timing: total;dur=1249.5, db;dur=2430.4;desc="28 calls", auth;dur=11.9,
+  db-bookkeeping;dur=1290.4;desc="5 calls", read;dur=754.7, pair;dur=221.7, view;dur=138.3
+```
+
+`total` is the handler's time; the rest of what the client waited is transport.
+`db` sums every DynamoDB call and `db-<table>` those of one table; calls made in
+parallel add up, so `db` can exceed `total`. `auth` is the time until the
+request was authenticated and authorized. A route adds its own phases with
+`timed` / `timedSync` from `backend/src/requestTiming.ts` (the reconciliation
+snapshot reports `read`, `intake`, `derive`, `pair`, `view`; the finance summary
+`rates` and `summarize`; an ECB fetch `ecb`). The header holds durations and
+call counts only.
+
 ## Where it lands
 
 - Log group: `/dataops/dataops-v1/conversational/backend` (the backend
