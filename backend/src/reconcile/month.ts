@@ -17,6 +17,7 @@
 import { createHash } from "crypto";
 import { normalizedAutoMatchVendor } from "../bookkeepingAutoMatch";
 import { isOwnerWithdrawalReportExempt } from "../finance/ownerPay";
+import { isTaxOfficeFee } from "../finance/taxOfficeFees";
 import { resolveWithdrawalDestination, type WithdrawalDestination } from "./withdrawalDestination";
 
 const DAY = 86_400_000;
@@ -593,6 +594,8 @@ export function classify(bank: BankTx, rules: ClassificationRule[]): MonthRow["c
     if (rule.bankType && !rule.bankType.map((type) => type.toUpperCase()).includes(String(bank.bankType || "").toUpperCase())) continue;
     if (rule.counterparty && !new RegExp(rule.counterparty, "i").test(bank.counterparty)) continue;
     if (rule.reference && !new RegExp(rule.reference, "i").test(bank.reference || "")) continue;
+    // A certificate fee paid to a tax office is an ordinary expense, not a tax.
+    if (rule.kind === "tax_debit" && isTaxOfficeFee(bank)) continue;
     return {
       kind: rule.kind, ruleId: rule.id, ...(rule.vendor ? { vendor: rule.vendor } : {}), ...(rule.category ? { category: rule.category } : {}),
       ...(rule.kind === "owner_withdrawal" && rule.destination ? { destination: rule.destination } : {}),

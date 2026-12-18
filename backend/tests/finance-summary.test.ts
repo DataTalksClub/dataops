@@ -373,6 +373,88 @@ describe('finance summary', () => {
     assert.equal(legacy.netProfitExVat, 1587.85);
   });
 
+  it('counts a tax-office certificate fee as an ordinary expense without VAT, never as a tax', () => {
+    const fee = { counterparty: 'Finanzamt Synthetic', reference: '00/000/00000 Bescheinigung in Steuersachen' };
+    const base = [
+      row('in', { entryType: 'income', amount: '1190', vatAmount: '190', paidDate: '2026-11-03' }),
+      row('late', { entryType: 'expense', amount: '12.50', paidDate: '2026-11-10', category: 'Taxes', counterparty: 'Finanzamt Synthetic', description: 'Säumniszuschlag 2026' }),
+      row('plain', { entryType: 'expense', amount: '30', paidDate: '2026-11-11', category: 'Taxes', counterparty: 'Finanzamt Synthetic', description: 'STEUERNR 00/000/00000' }),
+    ];
+    // Only the bank line exists: it is counted directly, as an operating expense.
+    const bankOnly = summarize({
+      today: '2026-11-30', query: { month: '2026-11' }, rates: noRates, rows: base,
+      statementLines: [{ id: 'bank:fee', bankKey: 'bank-fee', accountId: 'finom', date: '2026-11-12', amount: '-17.90', currency: 'EUR', kind: 'tax_debit', ...fee }],
+      statementPairs: new Map(),
+    });
+    // A ledger row filed under the compliance category, paired with the same bank line.
+    const booked = summarize({
+      today: '2026-11-30', query: { month: '2026-11' }, rates: noRates,
+      rows: [...base, row('fee', { entryType: 'expense', amount: '17.90', paidDate: '2026-11-12', category: 'Compliance & Taxes', counterparty: 'Finanzamt Synthetic', description: 'Bescheinigung in Steuersachen' })],
+      statementLines: [{ id: 'bank:fee', bankKey: 'bank-fee', accountId: 'finom', date: '2026-11-12', amount: '-17.90', currency: 'EUR', kind: 'tax_debit', ...fee }],
+      statementPairs: new Map([['bank-fee', 'fee']]),
+    });
+    for (const s of [bankOnly, booked]) {
+      const entry = s.entries.find((e) => /Bescheinigung/.test(e.description))!;
+      assert.deepEqual([entry.line, entry.category, entry.mandatoryKind, entry.taxType, entry.vatEur], ['operating', 'Compliance & Taxes', null, null, 0]);
+      assert.equal(s.totals.otherTaxes, 42.5);
+      assert.equal(s.totals.taxesTotal, 42.5);
+      assert.equal(s.totals.expensesNetOfVat, 17.9);
+      assert.equal(s.totals.netProfitExVat, 982.1);
+      assert.equal(s.totals.moneyOut, 60.4);
+      assert.equal(s.totals.net, 1129.6);
+      assert.equal(s.gaps.some((gap) => gap.kind === 'bank-line-without-ledger-row'), false);
+      // What is left under "other" is named by its purpose; the unnamed rest has none.
+      assert.deepEqual(s.otherTaxPayments, [{ purpose: 'Late-payment surcharge', eur: 12.5 }, { purpose: null, eur: 30 }]);
+    }
+    // A fee row still filed under Taxes follows its text, not the category.
+    const misfiled = summarize({ today: '2026-11-30', query: { month: '2026-11' }, rates: noRates,
+      rows: [row('fee', { entryType: 'expense', amount: '17.90', paidDate: '2026-11-12', category: 'Taxes', ...fee })] });
+    assert.equal(misfiled.totals.taxesTotal, 0);
+    assert.equal(misfiled.totals.expensesNetOfVat, 17.9);
+  });
+
+  it('keeps every row identity in each month and the year: income - expenses = profit, money in - money out = net cash, VAT position', () => {
+    const s = summarize({
+      today: '2026-12-31', query: { year: '2026' }, rates: usdAt(1.25, '2026-02-10'),
+      rows: [
+        row('jan-in', { entryType: 'income', amount: '2380', vatAmount: '380', paidDate: '2026-01-10' }),
+        row('jan-out', { entryType: 'expense', amount: '595', vatAmount: '95', paidDate: '2026-01-12' }),
+        row('jan-vat', { entryType: 'expense', amount: '200', paidDate: '2026-01-20', category: 'VAT', counterparty: 'Finanzamt Synthetic', description: 'UMS.ST 4VJ.25' }),
+        row('feb-usd', { entryType: 'income', amount: '1000', currency: 'USD', paidDate: '2026-02-10' }),
+        row('feb-tax', { entryType: 'expense', amount: '300', paidDate: '2026-02-15', category: 'Taxes', counterparty: 'Finanzamt Synthetic', description: 'EINK.ST 1VJ.26' }),
+        row('feb-tk', { entryType: 'expense', amount: '110.40', paidDate: '2026-02-16', category: 'Health Insurance', counterparty: 'Techniker Krankenkasse' }),
+        row('feb-owner', { entryType: 'expense', amount: '500', paidDate: '2026-02-20', category: 'Owner pay', counterparty: 'Synthetic Owner', description: 'Privatentnahme' }),
+        row('mar-refund', { entryType: 'income', amount: '75', paidDate: '2026-03-05', category: 'Taxes', counterparty: 'Finanzamt Synthetic', description: 'Erstattung EINK.ST' }),
+        row('mar-vat-back', { entryType: 'income', amount: '40', paidDate: '2026-03-06', category: 'VAT', counterparty: 'Finanzamt Synthetic', description: 'UMS.ST Erstattung' }),
+        row('mar-credit', { entryType: 'income', amount: '119', vatAmount: '19', paidDate: '2026-03-07', subtype: 'Refund' }),
+        row('mar-out', { entryType: 'expense', amount: '238', vatAmount: '38', paidDate: '2026-03-08' }),
+      ],
+    });
+    const cents = (value: number) => Math.round(value * 100);
+    for (const t of [s.totals, ...s.months]) {
+      assert.equal(cents(t.incomeNetOfVat) - cents(t.expensesNetOfVat), cents(t.netProfitExVat));
+      assert.equal(cents(t.moneyIn) - cents(t.moneyOut), cents(t.net));
+      assert.equal(cents(t.incomeTax) + cents(t.tradeTax) + cents(t.otherTaxes) + cents(t.healthInsurance), cents(t.taxesTotal));
+      assert.equal(cents(t.outputVat) - cents(t.inputVat) - cents(t.vatPaid) + cents(t.vatRefunded), cents(t.vatOutstanding));
+    }
+    for (const key of ['incomeNetOfVat', 'expensesNetOfVat', 'netProfitExVat', 'moneyIn', 'moneyOut', 'net', 'taxesTotal', 'ownerPay', 'vatOutstanding'] as const) {
+      assert.equal(s.months.reduce((sum, m) => sum + cents(m[key]), 0), cents(s.totals[key]), key);
+    }
+    // Taxes, TK, owner pay and VAT payments are money out but never expenses.
+    assert.equal(s.totals.incomeNetOfVat, 2800);
+    assert.equal(s.totals.expensesNetOfVat, 600);
+    assert.equal(s.totals.netProfitExVat, 2200);
+    assert.equal(s.totals.moneyIn, 3180);
+    assert.equal(s.totals.moneyOut, 1943.4);
+    assert.equal(s.totals.net, 1236.6);
+    assert.equal(s.totals.taxesTotal, 410.4);
+    assert.equal(s.totals.ownerPay, 500);
+    // VAT: 380 charged - (95 + 38 - 19) deductible = 266 for the year; 200 paid, 40 refunded.
+    assert.equal(s.totals.projectedVat, 266);
+    assert.equal(s.totals.vatOutstanding, 106);
+    assert.equal(s.months[0].vatOutstanding, 85);
+  });
+
   it('splits a year into twelve months and marks the future ones', () => {
     const rows = [row('a', { entryType: 'income', amount: '1', paidDate: '2026-01-15' }), row('b', { entryType: 'income', amount: '2', paidDate: '2026-11-01' })];
     const year = summarize({ today: '2026-10-31', query: { year: '2026' }, rates: noRates, rows });

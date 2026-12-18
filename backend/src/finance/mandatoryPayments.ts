@@ -1,4 +1,5 @@
 import { EXCEPTION_KINDS, type ExceptionKind } from '../reconcile/month';
+import { isTaxOfficeFee } from './taxOfficeFees';
 
 export type MandatoryPaymentKind = Extract<ExceptionKind, 'tax_debit' | 'tk_debit'>;
 export type MandatoryPaymentLine = 'vat' | 'taxes' | 'health-insurance';
@@ -29,6 +30,9 @@ const VAT_PURPOSE_TEXT = /umsatzsteuer|\bums\.?\s*st\b|\bust(?:va)?(?:\b|[.-])|\
 /**
  * Classify the mandatory bank debits also recognized by month reconciliation.
  * Category remains a fallback for ledger rows recorded before bank matching.
+ * A tax-office fee that is no tax (a certificate fee) is never mandatory:
+ * it is an ordinary expense, whatever kind or category was supplied, unless
+ * the row stores a tax type of its own.
  */
 export function classifyMandatoryPayment(value: unknown): MandatoryPaymentClassification | null {
   const input = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -38,10 +42,12 @@ export function classifyMandatoryPayment(value: unknown): MandatoryPaymentClassi
     ? input.kind as MandatoryPaymentKind
     : null;
 
+  const storedType = text(input.taxType).trim().toLowerCase();
+  if (!storedType && isTaxOfficeFee(input)) return null;
+
   let kind: MandatoryPaymentKind | null = suppliedKind;
   if (!kind && (category === 'health insurance' || TK_TEXT.test(description))) kind = 'tk_debit';
   if (!kind && (category === 'vat' || category === 'taxes' || TAX_AUTHORITY_TEXT.test(description))) kind = 'tax_debit';
-  const storedType = text(input.taxType).trim().toLowerCase();
   if (!kind && storedType && storedType !== 'health-insurance') kind = 'tax_debit';
   if (!kind) return null;
 
@@ -86,10 +92,10 @@ export type TaxPaymentDetail = {
   period: string | null;
 };
 
-// Purposes a Finanzamt reference names literally. They are charges, not a
-// tax of their own, so the tax type stays "other" and the totals unchanged.
+// Purposes a Finanzamt reference names literally. They are charges on a tax,
+// not a tax of their own, so the tax type stays "other" and they count with
+// taxes. A certificate fee is no tax at all: see taxOfficeFees.ts.
 const TAX_PURPOSES: Array<[RegExp, string]> = [
-  [/bescheinigung\s+in\s+steuersachen/i, 'Tax certificate fee'],
   [/s(?:ä|ae)umniszuschl|\bs(?:ä|ae)umn\.?\s?z\b/i, 'Late-payment surcharge'],
   [/versp(?:ä|ae)tungszuschl|\bversp\.?\s?z\b/i, 'Late-filing surcharge'],
   [/\bzinsen\b|nachzahlungszins/i, 'Interest'],

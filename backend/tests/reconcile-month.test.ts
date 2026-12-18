@@ -179,6 +179,9 @@ describe('month reconciliation', () => {
 
   it('classifies taxes and health insurance separately without blocking month close', () => {
     assert.equal(classify(bank('x', { counterparty: 'Techniker Krankenkasse' }), RULES)?.kind, 'tk_debit');
+    assert.equal(classify(bank('x', { counterparty: 'Finanzamt Synthetic', reference: 'GEW.ST 4VJ.26' }), RULES)?.kind, 'tax_debit');
+    // A certificate fee paid to a tax office is an ordinary expense, not a tax debit.
+    assert.equal(classify(bank('x', { counterparty: 'Finanzamt Synthetic', reference: 'Bescheinigung in Steuersachen' }), RULES), undefined);
     assert.equal(classify(bank('x', { counterparty: 'Techniker Krankenkasse', amount: '5.00' }), RULES), undefined);
     assert.deepEqual(classify(bank('refund', { counterparty: 'Finanzamt Example', amount: '1234.56' }), []), {
       kind: 'tax_refund', ruleId: 'tax-refund', category: 'Taxes',

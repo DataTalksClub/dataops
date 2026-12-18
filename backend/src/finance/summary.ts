@@ -1,5 +1,6 @@
 import { DEFAULT_TOLERANCES } from '../reconcile/month';
 import { classifyMandatoryPayment, taxPaymentDetail, taxTypeOf, type MandatoryPaymentKind, type TaxType } from './mandatoryPayments';
+import { isTaxOfficeFee, TAX_OFFICE_FEE_CATEGORY } from './taxOfficeFees';
 import { isOwnerPayRow, ownerPayTypeOf, type OwnerPayType } from './ownerPay';
 import type { BusinessAccountStatementRequirement } from './businessAccounts';
 
@@ -84,11 +85,16 @@ export type Totals = {
   projectedVat: number;
   vatPaid: number;
   vatRefunded: number;
+  /**
+   * VAT position: projectedVat - (vatPaid - vatRefunded). Positive is still
+   * owed to the tax office, negative is paid beyond the period's own VAT.
+   */
+  vatOutstanding: number;
   /** Einkommensteuer, Körperschaftsteuer and Soli paid. Payments only. */
   incomeTax: number;
   /** Gewerbesteuer paid. Payments only. */
   tradeTax: number;
-  /** Finanzamt taxes of no decisive type paid. Payments only. */
+  /** Finanzamt taxes of no decisive type paid, surcharges and interest included. Payments only. */
   otherTaxes: number;
   /** TK health insurance paid. Payments only. */
   healthInsurance: number;
@@ -123,13 +129,15 @@ export type FinanceSummary = {
   byCurrency: Array<{ currency: string; moneyIn: string; moneyOut: string; moneyInEur: number; moneyOutEur: number }>;
   entries: Entry[];
   taxRefunds: TaxRefund[];
+  /** totals.otherTaxes by what each payment says it is for; null when the text names nothing. */
+  otherTaxPayments: Array<{ purpose: string | null; eur: number }>;
   duplicates: Duplicate[];
   gaps: Gap[];
   rules: string[];
 };
 
 export const SOURCE_RULES = [
-  'Confirmed ledger rows count, along with unmatched bank statement rows classified as TK or Finanzamt mandatory debits. Pending and rejected invoice drafts never count; they are listed as gaps.',
+  'Confirmed ledger rows count, along with unmatched bank statement rows classified as TK or Finanzamt mandatory debits. A fee paid to a tax office for a certificate (Bescheinigung in Steuersachen) is not a tax: it is an ordinary operating expense without VAT, counted from its ledger row or, until one is recorded, from the bank line. Pending and rejected invoice drafts never count; they are listed as gaps.',
   'A row is booked in the month it was paid (paidDate), or its transactionDate when it has no paid date. entryType income is money in, expense is money out; Finanzamt, TK and owner-pay refunds coming back in are the one exception and stay out of money in.',
   'Issued outgoing invoices count only once paid, through the payment row. An unpaid invoice is not income.',
   'Bank statement lines paired by reconciliation to a retained ledger row are counted through that row, respecting manual choices. Overlapping statement copies are counted once. Unmatched TK and Finanzamt debit lines are counted directly; other unmatched statement lines are listed as gaps.',
@@ -142,7 +150,7 @@ export const SOURCE_RULES = [
   'Owner pay: ledger rows with category Owner pay (ownerPayType salary, draw, reimbursement or unknown, decided from the booking text and counterparty) are money paid to the owner personally. They are money out, never operating expenses, and appear on their own line below net profit; net after owner pay = net after taxes and TK - owner pay.',
   'Tax types: a mandatory payment carries a taxType (vat, income-tax, trade-tax, health-insurance, other), the stored row value first, otherwise derived from the booking text (Gewerbesteuer = trade-tax; Einkommensteuer, Körperschaftsteuer, Soli = income-tax). Category VAT without a decisive text stays vat. dataops finance taxes shows them per period.',
   'Net profit excluding VAT = (operating income - output VAT) - (operating expenses - input VAT); supplier refunds reduce the expense side. Net after taxes = net profit excluding VAT - taxes and TK paid; tax refunds and VAT payments and refunds are not profit or loss.',
-  'Projected VAT position = output VAT - input VAT: positive is owed to the Finanzamt, negative is a refund. Missing VAT fields contribute zero and do not create a warning.',
+  'Projected VAT position = output VAT - input VAT: positive is owed to the Finanzamt, negative is a refund. VAT outstanding = projected VAT - (VAT paid - VAT refunded) for payments booked in the period. Missing VAT fields contribute zero and do not create a warning.',
 ];
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -192,6 +200,8 @@ export function lineOf(row: LedgerRow): Line {
   if (isOwnerPayRow(row)) return 'owner-pay';
   const mandatory = classifyMandatoryPayment(row);
   if (mandatory) return mandatory.line;
+  // A certificate fee is an ordinary expense even on a row filed under Taxes.
+  if (!str(row.taxType) && isTaxOfficeFee(row)) return 'operating';
   const category = str(row.category);
   if (category === 'VAT') return 'vat';
   if (category === 'Taxes') return 'taxes';
@@ -322,7 +332,7 @@ export function dedupe(rows: LedgerRow[]): { kept: LedgerRow[]; duplicates: Dupl
 function emptyTotals(): Totals {
   return {
     moneyIn: 0, moneyOut: 0, net: 0, operatingIncome: 0, operatingExpenses: 0, outputVat: 0, inputVat: 0,
-    incomeNetOfVat: 0, expensesNetOfVat: 0, netProfitExVat: 0, projectedVat: 0, vatPaid: 0, vatRefunded: 0,
+    incomeNetOfVat: 0, expensesNetOfVat: 0, netProfitExVat: 0, projectedVat: 0, vatPaid: 0, vatRefunded: 0, vatOutstanding: 0,
     incomeTax: 0, tradeTax: 0, otherTaxes: 0, healthInsurance: 0, taxesTotal: 0, taxRefunds: 0, netAfterTaxes: 0, ownerPay: 0, netAfterOwnerPay: 0, entryCount: 0, unconvertedCount: 0,
   };
 }
@@ -332,6 +342,23 @@ const SUMMED: Array<keyof Totals> = ['moneyIn', 'moneyOut', 'operatingIncome', '
 const TAX_TOTAL: Partial<Record<TaxType, 'incomeTax' | 'tradeTax' | 'otherTaxes'>> = {
   'income-tax': 'incomeTax', 'trade-tax': 'tradeTax', other: 'otherTaxes',
 };
+
+/** A payment the totals count under otherTaxes: a tax-office debit of no decisive tax type. */
+function isOtherTaxPayment(entry: Entry): boolean {
+  return entry.eur !== null && entry.line === 'taxes' && entry.direction === 'out'
+    && entry.taxType !== 'health-insurance' && (TAX_TOTAL[entry.taxType || 'other'] || 'otherTaxes') === 'otherTaxes';
+}
+
+/** otherTaxes split by the purpose each payment names, named purposes first. */
+function otherTaxPayments(entries: Entry[]): FinanceSummary['otherTaxPayments'] {
+  const byPurpose = new Map<string | null, number>();
+  for (const entry of entries.filter(isOtherTaxPayment)) {
+    byPurpose.set(entry.taxPurpose, (byPurpose.get(entry.taxPurpose) || 0) + cents(entry.eur as number));
+  }
+  return [...byPurpose.entries()]
+    .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : a.localeCompare(b)))
+    .map(([purpose, value]) => ({ purpose, eur: fromCents(value) }));
+}
 
 /** Totals in integer cents, then derived figures, then back to EUR. */
 function total(entries: Entry[]): Totals {
@@ -388,6 +415,7 @@ function total(entries: Entry[]): Totals {
     expensesNetOfVat: fromCents(expensesNetOfVat),
     netProfitExVat: fromCents(netProfitExVat),
     projectedVat: fromCents(c.outputVat - c.inputVat),
+    vatOutstanding: fromCents(c.outputVat - c.inputVat - (c.vatPaid - c.vatRefunded)),
     taxesTotal: fromCents(taxesTotal),
     netAfterTaxes: fromCents(netProfitExVat - taxesTotal),
     netAfterOwnerPay: fromCents(netProfitExVat - taxesTotal - c.ownerPay),
@@ -469,7 +497,8 @@ function toClassifiedStatementEntry(line: StatementLine, index: number, rates: R
     return entry && line.bankKey ? { ...entry, bankKey: line.bankKey } : entry;
   }
   const mandatory = classifyMandatoryPayment(line);
-  if (!mandatory) return null;
+  const fee = !mandatory && Number(line.amount) < 0 && isTaxOfficeFee(line);
+  if (!mandatory && !fee) return null;
   const row: LedgerRow = {
     id: line.id || `statement:${line.accountId}:${line.date}:${index}`,
     transactionDate: line.date,
@@ -479,7 +508,7 @@ function toClassifiedStatementEntry(line: StatementLine, index: number, rates: R
     currency: line.currency || 'EUR',
     counterparty: line.counterparty || '',
     description: line.reference || '',
-    category: mandatory.line === 'vat' ? 'VAT' : mandatory.line === 'taxes' ? 'Taxes' : 'Health Insurance',
+    category: !mandatory ? TAX_OFFICE_FEE_CATEGORY : mandatory.line === 'vat' ? 'VAT' : mandatory.line === 'taxes' ? 'Taxes' : 'Health Insurance',
     sourceType: 'statement',
   };
   const entry = toEntry(row, rates);
@@ -569,7 +598,7 @@ export function summarize(input: SummaryInput): FinanceSummary {
   const pending = (input.pendingInvoices || []).filter((invoice) => inPeriod(invoice.date));
   if (pending.length) gaps.push({ kind: 'pending-invoices', message: 'Incoming invoice drafts not yet verified; not counted until confirmed and published', count: pending.length, ids: pending.map((p) => p.id) });
 
-  const unclassified = unmatched.filter((line) => !classifyMandatoryPayment(line) && line.kind !== 'owner_withdrawal');
+  const unclassified = unmatched.filter((line) => !classifyMandatoryPayment(line) && !isTaxOfficeFee(line) && line.kind !== 'owner_withdrawal');
   if (unclassified.length) gaps.push({ kind: 'bank-line-without-ledger-row', message: 'Unclassified statement lines with no ledger row; not counted until a row is recorded', count: unclassified.length });
 
   const today = input.today.slice(0, 7);
@@ -601,6 +630,7 @@ export function summarize(input: SummaryInput): FinanceSummary {
       .map(({ id, bankKey, date, month, taxYear, eur, taxType, counterparty, description }) => ({
         id, ...(bankKey ? { bankKey } : {}), date, month, ...(taxYear ? { taxYear } : {}), eur, taxType, counterparty, description,
       })),
+    otherTaxPayments: otherTaxPayments(entries),
     duplicates: periodDuplicates,
     gaps,
     rules: SOURCE_RULES,
