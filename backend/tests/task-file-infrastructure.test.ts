@@ -27,7 +27,14 @@ it('deploys durable private task storage and grants only the backend object acce
   assert.equal(backend.Environment.Variables.DATAOPS_FILE_STORAGE_PROVIDER, 's3');
   const permission = backend.Policies.find((entry: any) => entry.Statement?.Resource?.Sub === '${TaskFilesBucket.Arn}/tasks/*');
   assert.ok(permission, 'Backend must have object access scoped to the task prefix');
-  assert.deepEqual(permission.Statement.Action, ['s3:GetObject', 's3:PutObject', 's3:DeleteObject']);
+  assert.deepEqual(permission.Statement.Action, ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:DeleteObjectVersion']);
+  const listVersions = backend.Policies.find((entry: any) => entry.Statement?.Action === 's3:ListBucketVersions');
+  assert.deepEqual(listVersions?.Statement, {
+    Effect: 'Allow',
+    Action: 's3:ListBucketVersions',
+    Resource: { GetAtt: 'TaskFilesBucket.Arn' },
+    Condition: { StringLike: { 's3:prefix': 'tasks/*/' } },
+  });
   const dealPermission = backend.Policies.find((entry: any) => entry.Statement?.Resource?.Sub === '${TaskFilesBucket.Arn}/crm-deals/*');
   assert.ok(dealPermission, 'Backend must have object access scoped to the crm-deals prefix');
   assert.deepEqual(dealPermission.Statement.Action, ['s3:GetObject', 's3:PutObject', 's3:DeleteObject']);
