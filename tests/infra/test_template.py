@@ -817,8 +817,10 @@ def test_browser_e2e_is_visible_but_cannot_block_or_queue_deployment():
     assert "cancel-in-progress: true" not in e2e_workflow
     assert "Tested commit:" in e2e_workflow
     assert "timeout-minutes: 75" in e2e_workflow
-    # Three shards at once overload the self-hosted host; they run one at a time.
-    assert "max-parallel: 1" in e2e_workflow
+    # Three shards at once overload the self-hosted host; there they run one at
+    # a time. GitHub-hosted shards each get a VM and run at once, so shards 2
+    # and 3 do not queue behind shard 1.
+    assert "max-parallel: ${{ vars.CI_RUNNER_MODE == 'contabo' && 1 || 3 }}" in e2e_workflow
     # Self-hosted Contabo runner: no sudo, so apt cannot run. The OS libraries are
     # installed on the host once; a GitHub-hosted runner installs them in the job.
     assert """runs-on: ${{ fromJSON(vars.CI_RUNNER_MODE == 'contabo' && '["self-hosted","contabo"]' || '["ubuntu-24.04"]') }}""" in e2e_workflow
