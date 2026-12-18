@@ -111,7 +111,14 @@ test("loads the inventory and renders items with the on-balance total", async ()
   // One total; the disposed headset has left it.
   assert.match(host.innerHTML, /1 item · €1,813\.58/);
   assert.doesNotMatch(host.innerHTML, /on balance|awaiting delivery|data-inv-pending/i);
-  assert.match(host.innerHTML, /is-disposed/);
+  // What is not held is listed once, in the closed section under the list.
+  const [held, out] = host.innerHTML.split("<details");
+  assert.match(held, /data-inv="inv-laptop"/);
+  assert.doesNotMatch(held, /data-inv="inv-headset"/);
+  assert.match(out, /^ class="dk-disclosure bk-inv-out" data-inv-out><summary>/);
+  assert.match(out, /dk-disclosure__title">Not in inventory<\/span><span class="dk-disclosure__meta">1 disposed<\/span>/);
+  assert.match(out, /data-inv-list="out"><li class="bk-inv-row" data-inv="inv-headset">/);
+  assert.doesNotMatch(host.innerHTML, /is-disposed|line-through/);
 });
 
 test("a refresh behind a rendered list keeps it in place until the new one arrives", async () => {
@@ -137,7 +144,9 @@ test("no row, in any state, has Details, Edit or a form control", async () => {
     disposals: [{ id: "d-2", kind: "returned", date: "2026-09-01" }] };
   const { view, host } = mount({ inventoryPages: [[laptop, headset, pendingMac, returned]] });
   await view.renderInventory();
-  assert.doesNotMatch(host.innerHTML, /<details|<summary|Details|\bEdit\b|data-inv-(edit|details|field|dispose|remove|image|disposal|done)|<select|<textarea|<input|Payment</);
+  assert.doesNotMatch(host.innerHTML, /Details|\bEdit\b|data-inv-(edit|details|field|dispose|remove|image|disposal|done)|<select|<textarea|<input|Payment</);
+  // The one disclosure is the section of items that are not held.
+  assert.equal(host.innerHTML.match(/<details/g).length, 1);
   // Stored notes, pictures and exit history stay in the data; the list is not their reader.
   assert.doesNotMatch(host.innerHTML, /Back to the vendor|a\.png|Exit records/);
 });
@@ -160,12 +169,12 @@ test("only exceptions carry a state; both exits have a tinted chip", async () =>
   // In use is the resting state and says nothing.
   assert.doesNotMatch(row("inv-laptop"), /In use|bk-inv-chip/);
   assert.match(row("inv-laptop"), /<span class="bk-inv-date">2026-03-19<\/span>/);
-  assert.match(row(headset.id), /dk-badge dk-badge--danger bk-inv-chip">Disposed · 2026-09-01<\/span>/);
+  assert.match(row(headset.id), /dk-badge dk-badge--danger bk-inv-chip" data-inv-chip="disposed">Disposed · 2026-09-01<\/span>/);
   assert.doesNotMatch(host.innerHTML, /bk-inv-chip">(returned|disposed|sold)/);
   const returned = { ...laptop, status: "returned", returnedDate: "2026-09-01" };
   const again = mount({ inventoryPages: [[returned]] });
   await again.view.renderInventory();
-  assert.match(again.host.innerHTML, /dk-badge dk-badge--danger bk-inv-chip">Returned · 2026-09-01<\/span>/);
+  assert.match(again.host.innerHTML, /dk-badge dk-badge--danger bk-inv-chip" data-inv-chip="returned">Returned · 2026-09-01<\/span>/);
   const idle = mount({ inventoryPages: [[{ ...laptop, usage: "idle" }]] });
   await idle.view.renderInventory();
   assert.match(idle.host.innerHTML, /<span class="bk-inv-state">Idle<\/span>/);
@@ -202,7 +211,8 @@ test("items sharing one payment each open their own allocated invoice", async ()
   const { view, host, opened, documents, click } = mount({ inventoryPages: [sharedPayment] });
   await view.renderInventory();
   for (const [index, key] of ["a", "b", "c"].entries()) {
-    assert.match(host.innerHTML, new RegExp(`data-inv-document="doc-${key}"[^>]*>Invoice <span class="bk-inv-link__no">SYN-00${index + 1}</span></button>`));
+    // Every row's link is the one word; the number is the PDF's, said in its title.
+    assert.match(host.innerHTML, new RegExp(`data-inv-document="doc-${key}"\\s+title="Open the invoice PDF SYN-00${index + 1}"[^>]*>Invoice</button>`));
     click({ "[data-inv-document]": { dataset: { invDocument: `doc-${key}` } } });
   }
   assert.deepEqual(documents, ["doc-a", "doc-b", "doc-c"]);
@@ -244,7 +254,9 @@ test("one tap on the item opens its sheet, never the payment", async () => {
   assert.match(editor.innerHTML, /<dt>Bought with<\/dt><dd><button type="button" class="bk-text-link" data-inv-source="tx-1">Payment to Amazon<\/button><\/dd>/);
   // Read-only: nothing to type into, no receipt on an item in use, none of
   // the old management controls.
-  assert.doesNotMatch(editor.innerHTML, /<input|<select|<textarea|<form|Save|Mark received|Notes|Return|Dispose|Delete|Edit|Picture|Photo|dk-button--primary|dk-record__more/);
+  assert.doesNotMatch(editor.innerHTML, /<select|<textarea|<form|Save|Mark received|Notes|Return|Dispose|Delete|Edit|dk-button--primary|dk-record__more/);
+  // Its one control is the photo: a file picker, never a text field.
+  assert.deepEqual(editor.innerHTML.match(/<input[^>]*>/g).map((tag) => /type="file" hidden/.test(tag)), [true]);
 });
 
 test("the item's invoice opens from the record: its own PDF beside it, or the payment in its place", async () => {
@@ -332,12 +344,14 @@ test("a pending item's sheet has Mark received as its one action", async () => {
   assert.match(editor.innerHTML, /<span class="dk-badge dk-badge--warning" data-inv-chip="awaiting-delivery">Pending<\/span>/);
   assert.match(editor.innerHTML, /<span class="dk-record__fact">Paid 2026-11-20<\/span>/);
   assert.equal(editor.innerHTML.match(/Pending/g).length, 1);
-  assert.equal(editor.innerHTML.match(/class="dk-button /g).length, 1);
+  assert.equal(editor.innerHTML.match(/dk-button--primary/g).length, 1);
   // The receipt is the record's next step, said once, with the one filled button.
   assert.match(editor.innerHTML, /<p class="dk-next__text">Mark it received when it arrives<\/p>/);
   assert.match(editor.innerHTML, /<div class="dk-next__actions"><button type="button" class="dk-button dk-button--primary" data-inv-editor-action="receive">Mark received<\/button>/);
   assert.doesNotMatch(editor.innerHTML, /dk-dialog__foot/);
-  assert.doesNotMatch(editor.innerHTML, /<input|Save/);
+  assert.doesNotMatch(editor.innerHTML, /Save/);
+  // That the order was cancelled is the other thing that can happen to it: in More, not a second button.
+  assert.match(editor.innerHTML, /<div class="dk-menu" role="menu" hidden><button type="button" class="dk-menu__item" role="menuitem" data-inv-editor-action="ask-cancel">Order cancelled<\/button><\/div>/);
 });
 
 test("Mark received in the sheet moves the item to in use, closes the sheet and keeps the total", async () => {

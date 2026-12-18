@@ -140,10 +140,15 @@ test.describe("Inventory: tap an item to open its sheet; Mark received lives the
       // The list: no Mark received, Details or Edit, and no stored notes,
       // pictures or exit history. Each row has its item trigger and its invoice.
       await expect(list.getByText(/Mark received|Details|Edit|Payment/)).toHaveCount(0);
-      await expect(list.locator("details, summary, input, select, textarea, img, .dk-button")).toHaveCount(0);
+      await expect(list.locator("input, select, textarea, img, .dk-button")).toHaveCount(0);
+      // The one disclosure is the closed section of items that are not held.
+      await expect(list.locator("details")).toHaveCount(1);
+      await expect(list.locator("details[data-inv-out]:not([open]) .dk-disclosure__meta")).toHaveText("2 · 1 returned, 1 disposed");
       await expect(list.getByText(DELIVERY_NOTE)).toHaveCount(0);
       await expect(list.getByText(/Shared by the events team|Front view|armrest arrived cracked|to a colleague/)).toHaveCount(0);
-      await expect(list.getByRole("button", { name: /^Open the invoice for / })).toHaveCount(5);
+      // The three held items show their invoice; the two that are not held keep theirs inside the closed section.
+      await expect(list.getByRole("button", { name: /^Open the invoice for / })).toHaveCount(3);
+      await expect(list.locator("[data-inv-out] .bk-inv-link")).toHaveCount(2);
       for (const id of ["inv-pending", "inv-laptop", "inv-pending-2", "inv-returned", "inv-sold"])
         await expect(page.locator(`[data-inv="${id}"] button`)).toHaveCount(2);
       // Compact: a pending row is as tall as an in-use one (the badge may round half a pixel).
@@ -168,7 +173,7 @@ test.describe("Inventory: tap an item to open its sheet; Mark received lives the
       await page.keyboard.press("Enter");
       await expect(page.getByRole("dialog", { name: "Synthetic Laptop 14" })).toBeVisible();
       // Nothing to type into, so no phone keyboard; focus lands on the close control.
-      await expect(editor.locator("input, select, textarea, img, form")).toHaveCount(0);
+      await expect(editor.locator("input:not([type=file]), select, textarea, img, form")).toHaveCount(0);
       await expect(editor.getByRole("button", { name: "Close" })).toBeFocused();
       await expect(editor.getByRole("button", { name: "Mark received" })).toHaveCount(0);
       await expect(editor.getByText("In use")).toBeVisible();

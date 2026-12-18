@@ -148,6 +148,7 @@
     "src/surfaces/finance/bookkeeping-withdrawals.js",
     "src/surfaces/finance/bookkeeping.js",
     "src/surfaces/finance/index.js",
+    "src/surfaces/finance/inventory-photo.js",
     "src/surfaces/finance/inventory.js",
     "src/surfaces/finance/invoice-record.js",
     "src/surfaces/finance/invoices.js",

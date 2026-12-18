@@ -5,7 +5,8 @@
 // the bookkeeping surface), and tapping an item opens it as a record in a
 // dialog. The open item (?item=) or payment (?tx=) rides the address, so a
 // link reopens it. "Add" records an item by hand for a picked invoice: one
-// invoice can yield several items that share it.
+// invoice can yield several items that share it, and a purchase of several
+// units of one thing records one item per unit.
 import { createBookkeepingInventory, INVENTORY_TYPES } from "./bookkeeping-inventory.js";
 import { createBookkeepingTransactionModal } from "./bookkeeping-transaction-modal.js";
 import {
@@ -234,6 +235,10 @@ export function createInventorySurface(context) {
           <input class="dk-input" data-add-field="name" value="${escapeHtml(addState.name || "")}"
             placeholder="Make and model, e.g. Sennheiser HD 450BT" aria-label="Item name" />
         </label>
+        <label>Units
+          <input class="dk-input" type="number" inputmode="numeric" min="1" max="50" step="1" data-add-field="quantity"
+            value="${escapeHtml(String(addState.quantity || "1"))}" aria-label="Number of units" />
+        </label>
         <label>Type
           <select class="dk-input" data-add-field="type" aria-label="Item type">
             <option value="">Auto</option>
@@ -257,19 +262,29 @@ export function createInventorySurface(context) {
       const name = String(addState.name || "").trim();
       const type = String(addState.type || "");
       const notes = String(addState.notes || "").trim();
+      const quantity = Number(addState.quantity || 1);
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) throw new Error("units must be a whole number from 1 to 50");
       // No name means the backend names the item from the invoice description.
-      await api("/inventory/items", {
+      // Units are sent once the field was used: several units become one item
+      // each at the unit price, and 1 confirms a count that is part of a name.
+      const result = await api("/inventory/items", {
         method: "POST",
         body: JSON.stringify({
           transactionId: tx.id,
           ...(name ? { name } : {}),
+          ...(quantity > 1 || addState.quantityTouched ? { quantity } : {}),
           ...(type ? { type } : {}),
           ...(notes ? { notes } : {}),
         }),
       });
-      setStatus(`Added ${name || tx.description || "the item"} to the inventory.`);
+      const added = result?.items || [];
+      setStatus(added.length > 1
+        ? `Added ${added.length} items to the inventory.`
+        : `Added ${added[0]?.name || name || tx.description || "the item"} to the inventory.`);
       addState.name = "";
       addState.notes = "";
+      addState.quantity = "1";
+      addState.quantityTouched = false;
       renderAddPicker();
       await inventory.renderInventory();
     }
@@ -303,7 +318,10 @@ export function createInventorySurface(context) {
         return;
       }
       const field = event.target.closest("[data-add-field]");
-      if (field && addState) addState[field.dataset.addField] = field.value;
+      if (field && addState) {
+        addState[field.dataset.addField] = field.value;
+        if (field.dataset.addField === "quantity") addState.quantityTouched = true;
+      }
     });
 
     surface.querySelector("[data-inventory-add]").addEventListener("click", () => {
