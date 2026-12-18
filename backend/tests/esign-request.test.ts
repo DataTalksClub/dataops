@@ -669,4 +669,77 @@ describe('esign request', () => {
     });
   }
 
+  it('creates an independent editable copy and sends its frozen agreement in order', async () => {
+    const endpoint = '/api/contracts/templates/student-agreement-test';
+    const template = {
+      title: 'Test Student Agreement',
+      text: 'Student Details\n\nName: {{name}}\nAddress: {{address}}\nEmail: {{email}}\nProject: {{project}}\nOption: {{option}}\nTuition: {{tuition}}\nPayment deadline: {{deadline}}\nCompany: {{company}}\n\n1. Scope\n\nTest agreement.',
+      countersigner: { name: 'Esign Tester', email: 'staff@example.test' },
+      tuitionByOption: { '1': 'US$15', '2': 'US$10', '3': 'US$5' },
+    };
+    assert.equal((await invoke('PUT', endpoint, { ...template, text: '{{name}}' })).statusCode, 400);
+    const created = await invoke('PUT', endpoint, template);
+    assert.equal(created.statusCode, 201, created.body);
+    assert.equal(data(created).state, 'ready');
+    assert.equal((await invoke('PUT', endpoint, template)).statusCode, 409);
+    const count = sentMail.length;
+    const copy = await invoke('POST', endpoint + '/copy');
+    assert.equal(copy.statusCode, 201, copy.body);
+    assert.equal(data(copy).status, 'draft');
+    const base = '/api/contracts/' + data(copy).id;
+    assert.equal((await invoke('POST', base + '/send')).statusCode, 409);
+    const details = {
+      name: 'Éva Test', address: 'Example Straße 1, Berlin', email: TEST_SIGNER, project: 'Demo project',
+      option: '2', deadline: '2027-01-05', company: 'none',
+    };
+    assert.equal((await invoke('PATCH', base + '/draft', { ...details, tuition: 'US$5' })).statusCode, 400);
+    const filled = await invoke('PATCH', base + '/draft', details);
+    assert.equal(filled.statusCode, 200, filled.body);
+    assert.equal(data(filled).studentDetails.tuition, 'US$10');
+    assert.equal((await invoke('GET', base + '/pdf?which=draft')).statusCode, 200);
+    const edited = await invoke('PATCH', base + '/draft', { ...details, project: 'Updated project' });
+    assert.equal(edited.statusCode, 200, edited.body);
+    assert.deepEqual(data(await invoke('POST', endpoint + '/copy')).signers, []);
+    assert.equal(data(await invoke('GET', endpoint)).text, template.text);
+    assert.equal(sentMail.length, count);
+
+    const sent = await invoke('POST', base + '/send');
+    assert.equal(sent.statusCode, 200, sent.body);
+    const { contract, signingUrls } = data(sent);
+    assert.equal(contract.status, 'sent');
+    assert.deepEqual(Object.keys(signingUrls), ['external']);
+    assert.equal(sentMail.length, count + 2, 'student invitation and countersigner status notice');
+    assert.equal((await invoke('PATCH', base + '/draft', details)).statusCode, 409);
+    const token = new URL(signingUrls.external).searchParams.get('token');
+    const page = await invoke('GET', base + '/signing?token=' + token);
+    assert.equal(page.statusCode, 200, page.body);
+    const review = data(page);
+    assert.equal(review.pendingRole, 'external');
+    assert.equal(review.student, undefined);
+    assert.equal(review.recipientDetails, undefined);
+    assert.match(JSON.stringify(review.agreementBlocks), /Updated project/);
+    const bytes = Buffer.from((await invoke('GET', base + '/signing?pdf=1&token=' + token)).body, 'base64');
+    assert.equal(sha256Hex(bytes), contract.document.sha256);
+
+    const ink = [[[18, 60], [42, 4], [85, 68], [120, 25]]];
+    const accepted = await invoke('POST', base + '/sign', { token, typedName: details.name, consent: true, drawnInk: ink });
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    assert.equal(data(accepted).awaitingRole, 'external-2');
+    assert.equal(sentMail.length, count + 3);
+    const ownerMail = decodeMimeBody(Buffer.from(sentMail.at(-1).raw, 'base64url').toString());
+    const ownerToken = ownerMail.match(/[?&]token=([\w-]+)/)?.[1];
+    assert.ok(ownerToken);
+    const before = process.env.E2E_TEMPLATE_ACTOR_ID;
+    process.env.E2E_TEMPLATE_ACTOR_ID = USER_ID;
+    try {
+      const completed = await invoke('POST', base + '/approve', { token: ownerToken, typedName: 'Esign Tester', consent: true, drawnInk: ink });
+      assert.equal(completed.statusCode, 200, completed.body);
+      assert.equal(data(completed).contract.status, 'signed');
+      assert.equal(data(await invoke('POST', base + '/verify')).intact, true);
+    } finally {
+      if (before === undefined) delete process.env.E2E_TEMPLATE_ACTOR_ID;
+      else process.env.E2E_TEMPLATE_ACTOR_ID = before;
+    }
+  });
+
 });

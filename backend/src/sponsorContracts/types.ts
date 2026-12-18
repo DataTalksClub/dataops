@@ -177,7 +177,7 @@ export function validateContractSigningLeadTime(
 }
 
 export function publicContract(contract: Record<string, any>) {
-  const { signers, document, purgeClaimedAt, ...rest } = contract;
+  const { signers, document, purgeClaimedAt, studentDetails, sendInProgressUntil, ...rest } = contract;
   return {
     ...rest,
     ...(document ? { document: { title: document.title, filename: document.filename, sha256: document.sha256, sizeBytes: document.sizeBytes, pages: document.pages, alreadySignedBy: document.alreadySignedBy, ...(document.keyTerms ? { keyTerms: document.keyTerms } : {}) } } : {}),

@@ -565,7 +565,10 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
           : 'You can sign after ' + firstSigner.name + ' signs.');
       } else {
         parts.push((greeting ? greeting + 'please' : 'Please') + ' review and sign the agreement from DataTalks.Club.');
-        if (ownerSigns) parts.push('The client will sign after you.');
+        if (ownerSigns) {
+          const countersigner = contract.templateId && contract.signers.find(item => item.order === 1);
+          parts.push(countersigner ? countersigner.name + ' will sign after you.' : 'The client will sign after you.');
+        }
       }
     } else {
       const company = contract.terms && contract.terms.company;

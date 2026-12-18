@@ -4,11 +4,29 @@ import { UsageError } from "../errors.mjs";
 import { enc, fields, optionalString, positional, required, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
 
-export const summary = "E-sign a PDF: send an already-signed PDF to external signers and keep the signed copy";
+export const summary = "Create agreement drafts from templates or send PDFs for ordered electronic signatures";
 
 export const help = `dataops esign - electronic signatures for a PDF
 
 Usage
+  dataops esign template-create <template-id> <template.json>
+      Create a reusable student agreement. JSON keys: title, text (plain text
+      with {{name}}, {{address}}, {{email}}, {{project}}, {{option}}, {{tuition}},
+      {{deadline}}, {{company}}), countersigner {name,email}, tuitionByOption
+      {"1":"…","2":"…","3":"…"}. An existing template ID is immutable.
+  dataops esign template-show <template-id>
+      Show the template state. Use --json to include its text and options.
+  dataops esign copy <template-id> [--record RECORD-ID]
+      Create a blank draft. The template is reusable and keeps its countersigner.
+  dataops esign fill <draft-id> <details.json>
+      Fill or replace the draft fields: name, address, email, project, option
+      ("1", "2" or "3"), deadline (YYYY-MM-DD), company (name and country or
+      "none"). Tuition comes from the template. An optional tuition value must
+      match the selected option. Use pdf --original to preview before sending.
+  dataops esign send <draft-id> --send | --link
+      Freeze the filled PDF and start signing. --send emails the student first
+      and emails the countersigner their link after the student signs.
+      --link starts a link-only request and sends no email.
   dataops esign request <pdf> --signer EMAIL[,EMAIL...] [--name NAME[,NAME...]] [--title TEXT] [--record RECORD-ID]
                               [--owner-signs | --signed-by "Alexey Grigorev (DataTalks.Club)"] [--expires-days N]
                               [--option TEXT] [--course-dates TEXT] [--condition TEXT]
@@ -255,4 +273,73 @@ export async function restore(args, io) {
   return result;
 }
 
-export const commands = { request, status, resend, pdf, verify, list, trash, restore };
+async function readJsonFile(file) {
+  try {
+    const value = JSON.parse(await readFile(file, "utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("expected a JSON object");
+    return value;
+  } catch (error) {
+    throw new UsageError("Cannot read " + file + ": " + error.message);
+  }
+}
+
+const templatePath = (id) => PATH + "/templates/" + enc(id);
+
+function printTemplate(io, result) {
+  fields(io, [["id", result.id], ["state", result.state], ["title", result.title], ["countersigner", result.countersigner.email]]);
+}
+
+export async function templateCreate(args, io) {
+  const usage = "dataops esign template-create <template-id> <template.json>";
+  const id = positional(args, 0, usage);
+  const template = await readJsonFile(positional(args, 1, usage));
+  const result = await apiFor(args).put(templatePath(id), template);
+  if (!args.json) printTemplate(io, result);
+  return result;
+}
+
+export async function templateShow(args, io) {
+  const id = positional(args, 0, "dataops esign template-show <template-id>");
+  const result = await apiFor(args).get(templatePath(id));
+  if (!args.json) printTemplate(io, result);
+  return result;
+}
+
+export async function copy(args, io) {
+  const id = positional(args, 0, "dataops esign copy <template-id> [--record RECORD-ID]");
+  const recordId = optionalString(args, "record");
+  const result = await apiFor(args).post(templatePath(id) + "/copy", recordId ? { recordId } : {});
+  if (!args.json) printStatus(io, result);
+  return result;
+}
+
+export async function fill(args, io) {
+  const usage = "dataops esign fill <draft-id> <details.json>";
+  const id = positional(args, 0, usage);
+  const details = await readJsonFile(positional(args, 1, usage));
+  const result = await apiFor(args).patch(PATH + "/" + enc(id) + "/draft", details);
+  if (!args.json) printStatus(io, result);
+  return result;
+}
+
+export async function send(args, io) {
+  const email = takeSend(args);
+  const linkOnly = takeLink(args);
+  const id = positional(args, 0, "dataops esign send <draft-id> --send | --link");
+  if (email === linkOnly) throw new UsageError("Choose exactly one of --send or --link.");
+  const result = await apiFor(args).post(PATH + "/" + enc(id) + "/send", { linkOnly });
+  if (!args.json) {
+    printStatus(io, result.contract);
+    if (!result.contract.linkOnly) io.print("Email delivery: " + (result.emailDelivery?.state || "unknown"));
+    const first = result.contract.signers?.[0];
+    if (result.contract.linkOnly) {
+      for (const [role, url] of Object.entries(result.signingUrls || {})) io.print("Signing link (" + role + "): " + url);
+    } else if (first?.emailDeliveryState === "sent") {
+      io.print("DataOps emails the countersigner their signing link after the student signs.");
+    }
+  }
+  return result;
+}
+
+export const commands = { request, status, resend, pdf, verify, list, trash, restore,
+  "template-create": templateCreate, "template-show": templateShow, copy, fill, send };

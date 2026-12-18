@@ -1,6 +1,9 @@
 import { drawInk } from './phoneSignature';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { createHash } from 'crypto';
+import fontkit from '@pdf-lib/fontkit';
+import { liberationSerifRegular } from '../documents/fonts/liberationSerifRegular';
+import { liberationSerifBold } from '../documents/fonts/liberationSerifBold';
 import { vatRuleFor, type ContractSigner, type ContractTerms } from './types';
 
 export interface AuditEvent {
@@ -208,23 +211,41 @@ function winAnsi(value: string): string {
 }
 
 /** Renders plain agreement text (headings are lines that start a numbered section) as a flat A4 PDF. */
-export async function renderTextPdf(title: string, body: string): Promise<Uint8Array> {
+export class UnsupportedAgreementText extends Error {}
+
+export async function renderTextPdf(title: string, body: string, format: 'sow' | 'agreement' = 'sow'): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
-  const font = pdf.embedStandardFont(StandardFonts.Helvetica);
-  const bold = pdf.embedStandardFont(StandardFonts.HelveticaBold);
+  const agreement = format === 'agreement';
+  if (agreement) pdf.registerFontkit(fontkit);
+  const font = agreement
+    ? await pdf.embedFont(Buffer.from(liberationSerifRegular, 'base64'), { subset: true })
+    : pdf.embedStandardFont(StandardFonts.Helvetica);
+  const bold = agreement
+    ? await pdf.embedFont(Buffer.from(liberationSerifBold, 'base64'), { subset: true })
+    : pdf.embedStandardFont(StandardFonts.HelveticaBold);
+  if (agreement) {
+    const regular = new Set(font.getCharacterSet());
+    const headings = new Set(bold.getCharacterSet());
+    if ([...title + body.replaceAll('\n', '')].some(char => !regular.has(char.codePointAt(0)!) || !headings.has(char.codePointAt(0)!))) {
+      throw new UnsupportedAgreementText('The agreement uses characters the PDF font cannot render.');
+    }
+  } else {
+    title = winAnsi(title);
+    body = winAnsi(body);
+  }
   let page = pdf.addPage([595.28, 841.89]);
   let y = 790;
-  pdf.setTitle(winAnsi(title));
-  pdf.setSubject('DataTalks.Club statement of work (electronic signature)');
+  pdf.setTitle(title);
+  pdf.setSubject(agreement ? 'Electronic signing agreement' : 'DataTalks.Club statement of work (electronic signature)');
   const ensureSpace = (height: number) => {
     if (y - height < 60) { page = pdf.addPage([595.28, 841.89]); y = 790; }
   };
   const write = (value: string, face: typeof font, size: number, indent = 0) => {
     wrap((row) => { ensureSpace(size + 5); page.drawText(row, { x: 50 + indent, y, font: face, size }); y -= size + 4; }, value, face, size, 495 - indent);
   };
-  write(winAnsi(title), bold, 14);
+  write(title, bold, 14);
   y -= 6;
-  for (const raw of winAnsi(body).split('\n')) {
+  for (const raw of body.split('\n')) {
     const lineText = raw.trimEnd();
     if (!lineText.trim()) { y -= 6; continue; }
     const heading = /^\d+\.\s+\S/.test(lineText) && lineText.length < 70;

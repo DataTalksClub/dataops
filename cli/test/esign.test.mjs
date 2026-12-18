@@ -139,3 +139,21 @@ test("esign trash lists recoverable documents and restores them without a delete
   await assert.rejects(() => esign.list({ _: [] }, io), /list --trash/);
   assert.equal(calls.length, 3);
 });
+
+test("template copies can be filled before starting signature collection", async () => {
+  const detailsFile = join(dir, "student.json");
+  const details = { name: "Test Student", email: "student@example.test", option: "2" };
+  writeFileSync(detailsFile, JSON.stringify(details));
+  const calls = fakePortal({
+    "POST /api/contracts/templates/course/copy": { status: 201, body: { id: "draft-1", status: "draft" } },
+    "PATCH /api/contracts/draft-1/draft": { id: "draft-1", status: "draft", studentDetails: { ...details, tuition: "US$799" } },
+    "POST /api/contracts/draft-1/send": { contract: { id: "draft-1", status: "sent", linkOnly: true } },
+  });
+  const draft = await esign.copy({ _: ["course"], record: "tuition-1", json: true }, io);
+  const filled = await esign.fill({ _: [draft.id, detailsFile], json: true }, io);
+  assert.equal(filled.studentDetails.tuition, "US$799");
+  await assert.rejects(() => esign.send({ _: [draft.id], json: true }, io), /--send or --link/);
+  const result = await esign.send({ _: [draft.id], link: true, json: true }, io);
+  assert.equal(result.contract.status, "sent");
+  assert.deepEqual(calls.map(call => call.body), [{ recordId: "tuition-1" }, details, { linkOnly: true }]);
+});
