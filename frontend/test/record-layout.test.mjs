@@ -1236,3 +1236,42 @@ test("a library document and a signing request are sibling records in their dial
 function findLink(root, text) {
   return root.querySelectorAll("a").find((link) => link.textContent === text);
 }
+
+test("the bookkeeping transaction dialog is a record: one state, the amount once, one filled button, closed rows with meta", async () => {
+  const { bookkeepingTransactionDialogMarkup, bookkeepingTransactionSummaryMarkup } =
+    await import("../src/surfaces/finance/bookkeeping-transaction-dialog.js");
+  const count = (markup, pattern) => (markup.match(pattern) || []).length;
+  const transaction = {
+    id: "tx-1", entryType: "expense", counterparty: "Example Hosting", description: "Managed database", amount: "18.50",
+    currency: "EUR", transactionDate: "2024-08-12", category: "Software",
+  };
+  const suggestions = { documents: [{ id: "doc-2", documentType: "receipt", reasons: ["same amount"] }, { id: "doc-3", documentType: "invoice" }] };
+  const options = { transaction, suggestions, accountName: "Finom", editableWhat: true, escape: escapeHtml, formatAmount: (value) => `€${Number(value).toFixed(2)}` };
+  const statementLink = { accountLabel: "Finom", statementPeriod: "2024-08", line: { date: "2024-08-12", amount: "-18.50", currency: "EUR" } };
+
+  // Done: nothing filled, the statement line and further suggestions closed and named.
+  const done = bookkeepingTransactionSummaryMarkup({ ...options, invoices: [{ id: "doc-1", originalFilename: "hosting.pdf" }], statementLink });
+  assert.equal(count(done, /class="dk-badge/g), 1);
+  assert.equal(count(done, /class="dk-record__fact/g), 3);
+  assert.equal(count(done, /dk-button--primary/g), 0);
+  assert.equal(count(done, /class="dk-next[ "]/g), 1);
+  assert.equal(count(done, /<details class="dk-disclosure"/g), 2);
+  assert.equal(count(done, /<details[^>]* open/g), 0);
+  assert.equal(count(done, /class="dk-disclosure__meta"/g), 2);
+  assert.ok(done.indexOf("data-tx-invoices") < done.indexOf("Details") && done.indexOf("Details") < done.indexOf("dk-disclosures"),
+    "what the record contains comes before its facts, and closed rows last");
+  assert.doesNotMatch(done, /Reject|Delete|Void|dk-record__more/, "the dialog has no destructive action to place");
+
+  // To do: the one filled button is the first suggestion's Attach; the statement match stays secondary.
+  const todo = bookkeepingTransactionSummaryMarkup({
+    ...options, invoices: [],
+    statementCandidates: [{ bankKey: "k1", line: { date: "2024-08-12", amount: "-18.50", currency: "EUR" } }],
+  });
+  assert.equal(count(todo, /dk-button--primary/g), 1);
+  assert.equal(count(todo, /18\.50/g), 2, "the transaction's amount once, and the candidate line's own");
+  assert.equal(count(todo, /data-tx-amount/g), 1);
+
+  // The dialog head carries the title; the record has none.
+  const dialog = bookkeepingTransactionDialogMarkup({ title: "Example Hosting", content: done, escape: escapeHtml });
+  assert.equal(count(dialog, /Example Hosting/g), 1);
+});

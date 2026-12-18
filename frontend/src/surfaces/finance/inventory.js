@@ -2,15 +2,17 @@
 // separate from the bookkeeping ledger surface. Items derive from bookkeeping
 // invoices (2022+), each row keeps its provenance link (the payment dialog
 // fetches the original invoice transaction directly instead of reaching into
-// the bookkeeping surface), and tapping an item opens its small editor. "Add" records an item by hand for a picked
-// invoice — one invoice can yield several items that share it.
+// the bookkeeping surface), and tapping an item opens it as a record in a
+// dialog. The open item (?item=) or payment (?tx=) rides the address, so a
+// link reopens it. "Add" records an item by hand for a picked invoice: one
+// invoice can yield several items that share it.
 import { createBookkeepingInventory, INVENTORY_TYPES } from "./bookkeeping-inventory.js";
 import { createBookkeepingTransactionModal } from "./bookkeeping-transaction-modal.js";
 import {
   INVOICE_SOURCE_PREFIX,
   linkedEvidenceDocuments,
+  resolveAccountName,
   suggestionLoader,
-  suggestionsMarkup,
 } from "./bookkeeping-ledger.js";
 import { formatAmount } from "./bookkeeping-format.js";
 import { html } from "./shared.js";
@@ -26,8 +28,8 @@ export function inventorySurfaceMarkup() {
     <p data-inventory-status class="dk-toast bk-status" role="status"></p>
     <div class="bookkeeping-inventory" data-inventory aria-live="polite">Loading inventory…</div>
     <!-- At the surface root: a dialog inside a hidden ancestor cannot be shown. -->
-    <dialog class="dk-dialog inv-editor" data-inventory-editor aria-labelledby="inventory-editor-title"></dialog>
-    <dialog class="surface-dialog bk-transaction-dialog" data-inventory-transaction-dialog aria-labelledby="inventory-transaction-dialog-title"></dialog>
+    <dialog class="dk-dialog" data-inventory-editor aria-labelledby="inventory-editor-title"></dialog>
+    <dialog class="dk-dialog bk-transaction-dialog" data-inventory-transaction-dialog aria-labelledby="inventory-transaction-dialog-title"></dialog>
     <dialog class="surface-dialog bk-add-dialog" data-inventory-add-dialog aria-labelledby="inventory-add-dialog-title">
       <header>
         <h3 id="inventory-add-dialog-title">Add to inventory</h3>
@@ -47,6 +49,8 @@ export function createInventorySurface(context) {
     todayIsoDate,
     workApiUrl,
   } = context;
+  const locationRef = context.locationRef || globalThis.location;
+  const historyRef = context.historyRef || globalThis.history;
 
   async function renderInventorySurface() {
     documentList.replaceChildren();
@@ -99,6 +103,21 @@ export function createInventorySurface(context) {
     const records = new Map();
     let evidence = null;
     let selectedId = "";
+    let openItemId = "";
+    // The open record rides the address, replaced in place: Back leaves the
+    // inventory, as it did before records had an address. A surface the
+    // shell has replaced no longer writes it.
+    const linked = new URLSearchParams(locationRef?.search || "");
+    function syncUrl() {
+      if (!historyRef?.replaceState || !surface.isConnected) return;
+      if (String(locationRef?.pathname || "").replace(/\/+$/, "") !== "/inventory") return;
+      const params = new URLSearchParams();
+      if (openItemId) params.set("item", openItemId);
+      else if (selectedId) params.set("tx", selectedId);
+      const query = params.toString();
+      const next = `/inventory${query ? `?${query}` : ""}`;
+      if (`${locationRef.pathname}${locationRef.search}` !== next) historyRef.replaceState(historyRef.state, "", next);
+    }
     async function loadRecord(id) {
       if (!evidence) {
         const [docResult, linkResult] = await Promise.all([api("/documents"), api("/links")]);
@@ -109,11 +128,7 @@ export function createInventorySurface(context) {
       return record;
     }
 
-    const suggestions = suggestionLoader({
-      load: (id) => api(`/transactions/${encodeURIComponent(id)}/suggestions`),
-      holder: (id) => (selectedId === id ? dialog.querySelector("[data-suggestions]") : null),
-      render: (result) => suggestionsMarkup({ suggestions: result, humanize: humanizeOptionLabel, e: escapeHtml }),
-    });
+    const suggestions = suggestionLoader({ load: (id) => api(`/transactions/${encodeURIComponent(id)}/suggestions`) });
 
     const transactionModal = createBookkeepingTransactionModal({
       dialog,
@@ -122,7 +137,9 @@ export function createInventorySurface(context) {
       api,
       escapeHtml,
       formatAmount,
+      humanize: humanizeOptionLabel,
       suggestions,
+      getAccountName: (entry) => resolveAccountName(entry),
       getSelectedId: () => selectedId,
       getEntry: (id) => records.get(id) || null,
       getAttached: (id) => {
@@ -140,6 +157,7 @@ export function createInventorySurface(context) {
       setStatus,
       onClose: () => {
         selectedId = "";
+        syncUrl();
       },
     });
 
@@ -148,6 +166,7 @@ export function createInventorySurface(context) {
         const record = await loadRecord(id);
         selectedId = id;
         transactionModal.render(record);
+        syncUrl();
       } catch (error) {
         setStatus(`Could not open the invoice: ${error.message}`);
       }
@@ -161,6 +180,10 @@ export function createInventorySurface(context) {
       todayIsoDate,
       openTransaction,
       openDocument,
+      onItemChange: (id) => {
+        openItemId = id;
+        syncUrl();
+      },
     });
 
     // The Add picker: pick an invoice from the ledger list, then describe the
@@ -299,6 +322,9 @@ export function createInventorySurface(context) {
     });
 
     await inventory.renderInventory();
+    // A link to an item or to its payment reopens that record over the list.
+    if (linked.get("item")) inventory.openItem(linked.get("item"));
+    else if (linked.get("tx")) await openTransaction(linked.get("tx"));
   }
 
   return { renderInventorySurface };

@@ -62,6 +62,14 @@ test.describe("production portal bookkeeping", () => {
     await expect(detail).toBeVisible();
     await expect(detail).toContainText("Synthetic Portal Vendor");
     await expect(detail.locator("[name=description]")).toHaveValue("Synthetic browser evidence");
+    // The transaction is a record in its dialog: the counterparty is the
+    // dialog title, then one state, the amount once and the one next step.
+    await expect(detail.getByRole("heading", { level: 2 })).toHaveText("Synthetic Portal Vendor");
+    await expect(detail.locator(".dk-record__context")).toHaveText("Expense");
+    await expect(detail.locator(".dk-badge")).toHaveText("No invoice");
+    await expect(detail.getByText("€20.00")).toHaveCount(1);
+    await expect(detail.locator(".dk-next__text")).toHaveText("Attach the invoice");
+    await expect(detail.locator(".dk-button--primary")).toHaveCount(0);
     await page.keyboard.press("Escape");
     const updated = await context.request.put(`/api/bookkeeping/transactions/${transactionId}`, {
       data: { category: "synthetic-testing", counterparty: "Saved Portal Vendor", description: "Saved operator description" },
@@ -80,8 +88,16 @@ test.describe("production portal bookkeeping", () => {
     await savedRow.locator(".bk-col-date").click();
     await expect(detail).toContainText("Saved Portal Vendor");
     await expect(detail.locator("[name=description]")).toHaveValue("Saved operator description");
-    await expect(detail.getByRole("button", { name: /Open invoice/ })).toHaveCount(1);
+    await expect(detail.getByRole("button", { name: /Open invoice/ })).toHaveText("synthetic-upload.pdf");
+    await expect(detail.locator(".dk-badge")).toHaveText("Invoice attached");
+    await expect(detail.locator(".dk-next__text")).not.toHaveText("Attach the invoice");
     await page.keyboard.press("Escape");
+    // A link to a transaction the ledger does not have says so in the record's place.
+    await page.goto("/bookkeeping?month=2026-10&tx=00000000-0000-4000-8000-00000000dead");
+    await expect(detail).toContainText("This transaction is not in the ledger");
+    await detail.getByRole("button", { name: "Back to the transactions" }).click();
+    await expect(detail).toBeHidden();
+    await expect(page).not.toHaveURL(/tx=/);
     const linksResponse = await context.request.get(
       `${server.baseURL}/api/bookkeeping/links`,
     );

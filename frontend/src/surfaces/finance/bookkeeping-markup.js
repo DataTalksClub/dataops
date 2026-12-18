@@ -154,7 +154,7 @@ export function bookkeepingSurfaceMarkup() {
     <!-- Lives at the surface root, outside the ledger pane: the pane is hidden
          while a secondary view (files, VAT) is open, and a dialog
          inside a hidden ancestor cannot be shown. -->
-    <dialog class="surface-dialog bk-transaction-dialog" id="bookkeeping-transaction-dialog" aria-labelledby="bookkeeping-transaction-dialog-title"></dialog>
+    <dialog class="dk-dialog bk-transaction-dialog" id="bookkeeping-transaction-dialog" aria-labelledby="bookkeeping-transaction-dialog-title"></dialog>
     <dialog class="surface-dialog bookkeeping-entry-dialog">
       <form method="dialog" novalidate>
         <header>

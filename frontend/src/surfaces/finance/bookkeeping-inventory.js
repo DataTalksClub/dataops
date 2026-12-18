@@ -4,8 +4,10 @@
 // (one column at every width); new physical purchases land automatically, and
 // "Add" records an item for a picked invoice. Every item links back to the
 // invoice it came from: an item on its own allocation row opens exactly that
-// row's PDF. Tapping an item opens its small sheet: its state, and on a
-// pending item "Mark received". Rows carry no other action.
+// row's PDF. Tapping an item opens it as a record in a dialog (dakit record
+// detail): its state, what it cost, the invoice it came from, and on a
+// pending item the one step, "Mark received". Rows carry no other action.
+import { recordLayout } from "../../core/record.js";
 import { html } from "./shared.js";
 import { formatAmount } from "./bookkeeping-format.js";
 
@@ -17,7 +19,11 @@ const CLOSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stro
 
 const GROUPED = new Intl.NumberFormat("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export function createBookkeepingInventory({ surface, api, escapeHtml, setStatus, todayIsoDate, openTransaction, openDocument }) {
+const TYPE_LABELS = { computer: "Computer", phone: "Phone", audio: "Audio", furniture: "Furniture", accessory: "Accessory", other: "Other" };
+
+export function createBookkeepingInventory({
+  surface, api, escapeHtml, setStatus, todayIsoDate, openTransaction, openDocument, onItemChange,
+}) {
   const host = surface.querySelector("[data-inventory]");
   const editor = surface.querySelector("[data-inventory-editor]");
   let items = [];
@@ -162,38 +168,85 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, setStatus
       <ul class="bk-inv-list">${list.map((item) => rowMarkup(item)).join("")}</ul>`;
   }
 
-  // ---- The item sheet: a small dk-dialog, a full sheet on a phone ----
+  // ---- The item record: a dk-dialog, a full-screen sheet on a phone ----
   const editedItem = () => (editing ? items.find((item) => item.id === editing.id) || null : null);
 
-  // Deliberately small and read-only apart from the one write the list used
-  // to carry: the item's name as the title, its state and date, and on a
-  // pending item "Mark received". Notes, type, exits, pictures and the invoice
-  // stay out (the invoice is on the row). No input, so a phone keyboard
-  // never opens with the sheet.
+  // One state, in the tone the list gives it. In use is the resting state.
+  function itemStatus(item) {
+    if (item.status === "awaiting-delivery") return { label: "Pending", tone: "warning", attributes: 'data-inv-chip="awaiting-delivery"' };
+    if (item.status === "disposed") return { label: "Disposed", tone: "danger" };
+    if (item.status === "returned") return { label: "Returned", tone: "danger" };
+    return { label: (item.usage || "active") === "idle" ? "Idle" : "In use" };
+  }
+
+  // The invoice the item came from, by name: its own PDF, or the payment
+  // that lists it.
+  function invoiceFact(item) {
+    const source = item.source;
+    if (!source) return "";
+    if (source.documentId) {
+      return { html: html`<button type="button" class="bk-text-link" data-inv-document="${escapeHtml(source.documentId)}">Invoice${
+        source.invoiceNumber ? html` <span class="dk-mono">${escapeHtml(source.invoiceNumber)}</span>` : ""}</button>` };
+    }
+    const from = source.counterparty || item.vendor;
+    return { html: html`<button type="button" class="bk-text-link" data-inv-source="${escapeHtml(source.transactionId)}">Payment${
+      from ? ` to ${escapeHtml(from)}` : ""}</button>` };
+  }
+
+  // Read-only apart from the one write: on a pending item "Mark received".
+  // Notes, exits and pictures stay out. No input, so a phone keyboard never
+  // opens with the sheet.
   function editorMarkup(item) {
     const awaiting = item.status === "awaiting-delivery";
     const busy = writing.has(item.id);
-    const subtitle = [item.vendor ? escapeHtml(item.vendor) : "", amountText(item)].filter(Boolean).join(" · ");
-    const date = item.acquisitionDate ? escapeHtml(item.acquisitionDate) : "";
-    const state = chipMarkup(item) || html`<span class="bk-inv-state">In use</span>`;
+    const date = item.acquisitionDate ? String(item.acquisitionDate) : "";
+    const headHtml = recordLayout.headMarkup({
+      context: [TYPE_LABELS[item.type] || "", item.vendor || ""].filter(Boolean).join(" · "),
+      status: itemStatus(item),
+      facts: [
+        { text: amountText(item), data: true, attributes: "data-inv-amount" },
+        date ? `${awaiting ? "Paid" : "Bought"} ${date}` : null,
+      ].filter(Boolean),
+    });
+    const nextHtml = awaiting
+      ? recordLayout.nextMarkup({
+          text: "Mark it received when it arrives",
+          meta: "Paid for and not delivered yet.",
+          actionHtml: html`<button type="button" class="dk-button dk-button--primary" data-inv-editor-action="receive"${
+            busy ? ' aria-busy="true" aria-disabled="true"' : ""}>Mark received</button>`,
+        })
+      : "";
+    const facts = recordLayout.factsMarkup([
+      ["Received", !awaiting ? item.receivedDate : ""],
+      ["Returned", item.status === "returned" ? item.returnedDate : ""],
+      ["Disposed", item.status === "disposed" ? item.disposedDate : ""],
+      ["Bought with", invoiceFact(item)],
+    ]);
+    const error = editing.error
+      ? html`<p class="dk-field-error" data-inv-editor-error role="alert">${escapeHtml(editing.error)}</p>` : "";
     return html`<div class="dk-dialog__head">
-        <div>
-          <h2 id="inventory-editor-title">${escapeHtml(item.name)}</h2>
-          ${subtitle ? html`<p>${subtitle}</p>` : ""}
-        </div>
-        <button type="button" class="dk-icon-button inv-editor__close" data-inv-editor-action="close" aria-label="Close">${CLOSE_ICON}</button>
+        <h2 id="inventory-editor-title">${escapeHtml(item.name)}</h2>
+        <button type="button" class="dk-icon-button" data-inv-editor-action="close" aria-label="Close">${CLOSE_ICON}</button>
       </div>
-      <div class="dk-dialog__body inv-editor__body">
-        <dl class="dk-dl inv-editor__facts">
-          <dt>Status</dt><dd>${state}</dd>
-          ${date ? html`<dt>${awaiting ? "Paid" : "Bought"}</dt><dd class="bk-inv-date">${date}</dd>` : ""}
-          ${!awaiting && item.receivedDate ? html`<dt>Received</dt><dd class="bk-inv-date">${escapeHtml(item.receivedDate)}</dd>` : ""}
-        </dl>
-        ${editing.error ? html`<p class="dk-field-error" data-inv-editor-error role="alert">${escapeHtml(editing.error)}</p>` : ""}
+      <div class="dk-dialog__body">${recordLayout.markup({
+        className: "inv-record",
+        attributes: `data-inv-record="${escapeHtml(item.id)}"`,
+        headHtml,
+        nextHtml: nextHtml + error,
+        mainHtml: facts,
+      })}</div>`;
+  }
+
+  // The address names an item the inventory does not have.
+  function missingMarkup() {
+    return html`<div class="dk-dialog__head">
+        <h2 id="inventory-editor-title">Item not found</h2>
+        <button type="button" class="dk-icon-button" data-inv-editor-action="close" aria-label="Close">${CLOSE_ICON}</button>
       </div>
-      ${awaiting ? html`<div class="dk-dialog__foot">
-        <button type="button" class="dk-button dk-button--primary" data-inv-editor-action="receive"${busy ? ' aria-busy="true" aria-disabled="true"' : ""}>Mark received</button>
-      </div>` : ""}`;
+      <div class="dk-dialog__body"><div class="dk-empty dk-empty--compact" data-inv-missing>
+        <p class="dk-empty__title">This item is not in the inventory</p>
+        <p class="dk-empty__desc">It may have been removed, or the link is incomplete.</p>
+      </div></div>`;
   }
 
   // Re-rendering replaces the controls; the one that had focus gets it back.
@@ -202,7 +255,8 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, setStatus
     if (!editor || !editing) return;
     const item = editedItem();
     if (!item) {
-      closeEditor();
+      if (editing.missing) editor.innerHTML = missingMarkup();
+      else closeEditor();
       return;
     }
     const focused = globalThis.document?.activeElement;
@@ -211,12 +265,14 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, setStatus
     if (action) editor.querySelector?.(`[data-inv-editor-action="${action}"]`)?.focus();
   }
 
-  function openEditor(id) {
+  // `linked` is an open from the address: an unknown id says so in the dialog.
+  function openEditor(id, { linked = false } = {}) {
     const item = items.find((candidate) => candidate.id === id);
-    if (!item || !editor) return;
-    editing = { id, error: "" };
+    if (!editor || loadError || (!item && !linked)) return;
+    editing = { id, error: "", missing: !item };
     renderEditor();
     if (!editor.open) editor.showModal();
+    onItemChange?.(id);
   }
 
   function closeEditor() {
@@ -265,6 +321,16 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, setStatus
 
   if (editor) {
     editor.addEventListener("click", (event) => {
+      // The invoice the item came from: its PDF opens beside the record; the
+      // payment is a record of its own, so this one closes first.
+      const invoice = event.target.closest("[data-inv-document]");
+      if (invoice) return void openDocument?.(invoice.dataset.invDocument);
+      const source = event.target.closest("[data-inv-source]");
+      if (source) {
+        const transactionId = source.dataset.invSource;
+        closeEditor();
+        return void openTransaction?.(transactionId);
+      }
       const button = event.target.closest("[data-inv-editor-action]");
       if (!button || button.getAttribute?.("aria-disabled") === "true") return;
       if (button.dataset.invEditorAction === "close") closeEditor();
@@ -275,6 +341,7 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, setStatus
       const id = editing?.id;
       editing = null;
       editor.innerHTML = "";
+      onItemChange?.("");
       if (id) restoreFocus(id);
     });
   }
@@ -317,5 +384,5 @@ export function createBookkeepingInventory({ surface, api, escapeHtml, setStatus
     renderEditor();
   }
 
-  return { renderInventory: load };
+  return { renderInventory: load, openItem: (id) => openEditor(id, { linked: true }) };
 }

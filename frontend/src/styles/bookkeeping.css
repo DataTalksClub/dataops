@@ -461,40 +461,9 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   .bk-inv-row.is-disposed .bk-inv-date,
   .bk-inv-row.is-disposed .bk-inv-vendor { display: none; }
 }
-/* The item sheet: a small dakit dialog (a full sheet at <=820px). The item's
-   name as the title, a short divided list of facts, and on a pending item one
-   primary. Nothing editable. */
-.inv-editor { --dk-dialog-width: 420px; }
-.inv-editor__body { display: flex; flex-direction: column; gap: var(--dk-gap-block); }
-/* The close control is dakit's ghost icon button; the surface's plain-button
-   rule would otherwise box it. */
-.bookkeeping-surface .inv-editor .inv-editor__close { padding: 0; border-color: transparent; background: transparent; color: var(--dk-text-muted); }
-.bookkeeping-surface .inv-editor .inv-editor__close:hover { background: var(--dk-bg-hover); color: var(--dk-text-primary); }
-.inv-editor__facts dd .bk-inv-chip { font-size: var(--dk-text-body); }
-/* At phone and tablet widths the sheet is a compact bottom sheet over the
-   existing backdrop, not dakit's full-screen dialog: it is only as tall as its
-   content (title, facts, then the receipt footer directly under them), sits
-   on the bottom edge, and scrolls its body inside a max-height on a short
-   viewport. Safe-area padding keeps the footer clear of the home indicator. */
-@media (max-width: 820px) {
-  .dk-dialog.inv-editor {
-    width: 100vw;
-    max-width: 100vw;
-    height: fit-content;
-    max-height: calc(100dvh - var(--dk-space-7));
-    margin: auto 0 0;
-    border: 1px solid var(--dk-border-default);
-    border-bottom: 0;
-    border-radius: var(--dk-radius-lg) var(--dk-radius-lg) 0 0;
-    box-shadow: var(--dk-shadow-overlay);
-  }
-  .inv-editor .dk-dialog__head { min-height: 0; }
-  .inv-editor .dk-dialog__body { flex: 0 1 auto; }
-  .inv-editor:not(:has(.dk-dialog__foot)) .dk-dialog__body { padding-bottom: calc(var(--dk-space-4) + env(safe-area-inset-bottom, 0px)); }
-  .bookkeeping-surface .inv-editor .inv-editor__close { min-width: var(--dk-size-touch); min-height: var(--dk-size-touch); }
-  .inv-editor .dk-dialog__foot .dk-button { flex: 1 1 auto; min-height: var(--dk-size-touch); }
-}
-.inv-editor .dk-field-error { margin: 0; overflow-wrap: anywhere; }
+/* The item record: a dakit dialog (a full-screen sheet at <=820px) around a
+   dk-record. The item's name is the dialog title; nothing is editable. */
+.inv-record .dk-field-error { margin: 0; overflow-wrap: anywhere; }
 /* Add-to-inventory picker inside its own dialog. The dialog is not a form,
    so it carries the padding the shared form-dialog rules would have given
    it: a titled header over the picker. On a phone it is a full sheet, like
@@ -573,46 +542,47 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
   text-align: center;
 }
 
-/* ---- Transaction detail dialog ---- */
-.bk-transaction-dialog { width: min(40rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 1px solid var(--dk-border-default); border-radius: var(--dk-radius-lg); background: var(--dk-bg-surface); color: var(--dk-text-body); }
-.bk-transaction-dialog::backdrop { background: var(--dk-bg-backdrop); }
-.bk-transaction-dialog__header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--dk-space-3); padding: var(--dk-space-3) var(--dk-space-4); border-bottom: 1px solid var(--dk-border-default); background: var(--dk-bg-surface); }
-.bk-transaction-dialog__header h2 { margin: 0; overflow: hidden; color: var(--dk-text-heading); font-size: var(--dk-text-base); font-weight: var(--dk-weight-bold); text-overflow: ellipsis; white-space: nowrap; }
-.bk-transaction-dialog__close { flex: none; padding: var(--dk-space-1) var(--dk-space-3); border: 1px solid var(--dk-border-default); border-radius: var(--dk-radius-sm); background: transparent; color: var(--dk-text-body); font: inherit; font-size: var(--dk-text-sm); cursor: pointer; }
-.bk-transaction-dialog__close:hover { background: var(--dk-bg-hover); }
-.bk-transaction-dialog__content { display: flex; flex-direction: column; gap: var(--dk-space-3); padding: var(--dk-space-4); }
-.bk-transaction-dialog__content > section { padding: var(--dk-space-3) var(--dk-space-4); border: 1px solid var(--dk-border-default); border-radius: var(--dk-radius-md); }
-.bk-transaction-dialog__content h3 { margin: 0 0 var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-sm); font-weight: var(--dk-weight-bold); letter-spacing: 0.04em; text-transform: uppercase; }
-.bk-transaction-invoices__list { display: flex; flex-direction: column; gap: var(--dk-space-2); margin: 0; padding: 0; list-style: none; }
-.bk-transaction-invoice { display: flex; align-items: center; justify-content: space-between; gap: var(--dk-space-3); }
-.bk-transaction-invoice__name { min-width: 0; overflow: hidden; color: var(--dk-text-heading); font-weight: var(--dk-weight-regular); text-overflow: ellipsis; white-space: nowrap; }
-.bk-transaction-invoice__open { flex: none; }
-.bk-transaction-invoices--missing { border-style: dashed; background: var(--dk-warning-bg); }
-.bk-transaction-invoices__none { margin: 0; color: var(--dk-warning-text); font-weight: var(--dk-weight-bold); }
-.bk-transaction-invoices__hint { margin: var(--dk-space-1) 0 0; color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
-.bk-transaction-summary__vendor { margin: 0; color: var(--dk-text-heading); font-size: var(--dk-text-lg); font-weight: var(--dk-weight-bold); }
-.bk-transaction-summary__amount { margin: var(--dk-space-1) 0 0; color: var(--dk-text-heading); font-size: 1.5rem; font-weight: var(--dk-weight-bold); font-variant-numeric: tabular-nums; }
-.bk-transaction-summary__what { margin: var(--dk-space-1) 0 var(--dk-space-3); color: var(--dk-text-muted); }
-.bk-transaction-summary__what span,
-.bk-transaction-what-label span { color: var(--dk-text-faint); font-size: var(--dk-text-sm); text-transform: uppercase; letter-spacing: 0.04em; margin-right: var(--dk-space-1); }
-.bk-transaction-what-form { display: flex; align-items: center; gap: var(--dk-space-2); margin: var(--dk-space-2) 0 var(--dk-space-3); }
-.bk-transaction-what-label { display: flex; flex: 1 1 auto; align-items: center; gap: var(--dk-space-2); min-width: 0; }
-.bk-transaction-what-label .dk-input { flex: 1 1 auto; min-width: 0; }
-.bk-transaction-deal-link { color: var(--dk-text-link); font-weight: var(--dk-weight-regular); text-decoration: none; }
-.bk-transaction-deal-link:hover { color: var(--dk-text-link-hover); text-decoration: underline; }
-.bk-transaction-summary__facts,
-.bk-transaction-statement__facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--dk-space-3) var(--dk-space-4); margin: 0; }
-.bk-transaction-field { min-width: 0; }
-.bk-transaction-field dt,
-.bk-transaction-statement__facts dt { color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
-.bk-transaction-field dd,
-.bk-transaction-statement__facts dd { margin: var(--dk-space-1) 0 0; overflow-wrap: anywhere; color: var(--dk-text-heading); font-variant-numeric: tabular-nums; }
-.bk-transaction-statement__record { display: flex; flex-direction: column; gap: var(--dk-space-1); width: 100%; margin-bottom: var(--dk-space-3); padding: var(--dk-space-2) var(--dk-space-3); border: 1px solid var(--dk-border-default); border-radius: var(--dk-radius-sm); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.bk-transaction-statement__record:hover { background: var(--dk-bg-hover); }
-.bk-transaction-statement__none { margin: 0 0 var(--dk-space-2); color: var(--dk-text-muted); }
-.bk-transaction-statement__candidate-label { display: flex; flex-direction: column; gap: var(--dk-space-1); margin-bottom: var(--dk-space-2); color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
-.bk-transaction-statement__candidate-label select { padding: var(--dk-space-2); border: 1px solid var(--dk-border-default); border-radius: var(--dk-radius-sm); color: var(--dk-text-body); font: inherit; }
-@media (max-width: 640px) {
-  .bk-transaction-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
-  .bk-transaction-dialog__content { padding: var(--dk-space-3); }
+/* ---- Transaction record: a dk-record inside a dk-dialog ---- */
+.bk-transaction-dialog { --dk-dialog-width: calc(2 * var(--dk-size-split-list)); }
+/* A control that reads as a link: a file opened by its name, an invoice by
+   its number. Kept out of the surface's boxed-button rule. */
+.bk-text-link {
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--dk-radius-sm);
+  background: none;
+  color: var(--dk-text-link);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.bk-text-link:hover { color: var(--dk-text-link-hover); text-decoration: underline; }
+/* Rows inside a record section: a name with one muted line under or beside
+   it, and at most one control at the end. */
+.bk-tx-rows { display: grid; gap: var(--dk-space-3); margin: 0; padding: 0; list-style: none; }
+.bk-tx-row { display: flex; align-items: center; gap: var(--dk-space-2) var(--dk-gap-control); min-width: 0; }
+.bk-tx-row__text { flex: 1 1 0; display: grid; gap: var(--dk-space-1); min-width: 0; }
+.bk-tx-row__name { min-width: 0; color: var(--dk-text-primary); overflow-wrap: anywhere; }
+.bk-text-link.bk-tx-row__name { color: var(--dk-text-link); }
+.bk-tx-row__meta { color: var(--dk-text-muted); font-size: var(--dk-text-sm); overflow-wrap: anywhere; }
+.bk-tx-row__amount { flex: none; margin-left: auto; color: var(--dk-text-heading); }
+.bk-tx-row > .dk-button { flex: none; margin-left: auto; }
+.bk-tx-note { margin: 0; color: var(--dk-text-muted); }
+.bk-tx-what { display: grid; min-width: 0; }
+.bk-tx-what__row,
+.bk-tx-match { display: flex; align-items: center; gap: var(--dk-space-2); min-width: 0; }
+.bk-tx-what__row .dk-input,
+.bk-tx-match .dk-select { flex: 1 1 0; min-width: 0; }
+.bk-tx-what__row .dk-button,
+.bk-tx-match .dk-button { flex: none; }
+.bk-tx-record .dk-next .bk-tx-candidates { margin-top: var(--dk-space-1); }
+@media (max-width: 820px) {
+  .bk-text-link { display: inline-flex; align-items: center; min-height: var(--dk-size-touch); }
+  /* A row is already a 44px target: a small gap between rows is enough. */
+  .bk-tx-rows { gap: var(--dk-space-2); }
+  .bk-tx-row { min-height: var(--dk-size-touch); }
+  .bk-tx-match { flex-wrap: wrap; }
+  .bk-tx-match .dk-select { flex-basis: 100%; }
 }

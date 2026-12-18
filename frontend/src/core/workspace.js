@@ -72,8 +72,8 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
     tasksSection: "queue",
     params: ["month", "q", "account", "dir", "category", "needs", "tx", "view", "agreement", "invoice"],
   },
-  // Inventory is its own top-level surface; its address is the path.
-  "/inventory": { view: "inventory", tasksSection: "queue", params: [] },
+  // Inventory is its own top-level surface; `item` is the open item, `tx` the open payment.
+  "/inventory": { view: "inventory", tasksSection: "queue", params: ["item", "tx"] },
   // /invertory is a bookmarked misspelling; it lands on /inventory.
   "/invertory": { view: "inventory", tasksSection: "queue", params: [], canonicalPath: "/inventory" },
   // Bare /sponsors opens the default tab; every tab and record is a path.

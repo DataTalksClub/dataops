@@ -25,7 +25,6 @@ import {
   originalValue,
   pendingInvoiceEntry,
   readableTransactionDescription,
-  suggestionsMarkup,
   vatPresentation,
   vocabulary,
 } from "../src/surfaces/finance/bookkeeping-ledger.js";
@@ -601,31 +600,6 @@ test("finance summary ensure shares and awaits an in-flight year load", async ()
   assert.equal(finance.entries().length, 1);
   assert.equal(refreshes.length, 2, "one refresh starts the load and one publishes its result");
 });
-
-test("suggested matches offer attaching a file or opening the sponsor deal", () => {
-  assert.match(suggestionsMarkup({ suggestions: null, e: escapeHtml }), /Looking for matches/);
-  assert.match(suggestionsMarkup({ suggestions: { documents: [], sponsor: { deals: [] } }, e: escapeHtml }), /No matching invoice or sponsor deal/);
-  const markup = suggestionsMarkup({
-    suggestions: {
-      documents: [{ id: "doc-9", documentType: "invoice", facts: { counterparty: "Cloudbase <Inc>", amount: "86.00", currency: "EUR", transactionDate: "2026-09-02" }, reasons: ["same amount", "1 day apart"] }],
-      sponsor: { deals: [{ dealId: "deal 1", organizationName: "Example Sponsor", outstanding: "2000", currency: "EUR", reasons: ["sponsor name matches"] }] },
-    },
-    e: escapeHtml,
-  });
-  assert.match(markup, /data-attach-suggestion="doc-9"/);
-  assert.match(markup, /data-view-document="doc-9"/);
-  assert.match(markup, /Cloudbase &lt;Inc&gt;/);
-  assert.match(markup, /Same amount, 1 day apart/);
-  assert.match(markup, /href="\/sponsors\/deals\/deal%201"/);
-  assert.match(markup, /€2,000\.00 outstanding/);
-  const confirming = suggestionsMarkup({
-    suggestions: { documents: [], sponsor: { deals: [{ dealId: "deal-2", organizationName: "Example Sponsor", outstanding: "0", currency: "EUR", reasons: ["confirms the payment recorded on 2026-09-04"], replacesPaymentId: "a".repeat(32) }] } },
-    e: escapeHtml,
-  });
-  assert.match(confirming, /Confirms the payment recorded on 2026-09-04/);
-  assert.doesNotMatch(confirming, /outstanding/, "a paid deal shows no zero balance");
-});
-
 
 test("monthly tax partition keeps consulting fees and allocation totals in the ordinary ledger", () => {
   const month = "2026-04";

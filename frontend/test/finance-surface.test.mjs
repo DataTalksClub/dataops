@@ -719,6 +719,43 @@ describe("Finance surface boundary", () => {
     );
   });
 
+  test("the open inventory item rides the address, and a link to it reopens it", async () => {
+    const item = {
+      id: "inv-laptop", transactionId: "tx-1", name: "Laptop", type: "computer", vendor: "Synthetic Shop",
+      acquisitionDate: "2026-03-19", amount: "1813.58", currency: "EUR", amountEur: "1813.58", status: "in-use",
+    };
+    const locationRef = { pathname: "/inventory", search: "?item=inv-laptop" };
+    const written = [];
+    const historyRef = {
+      state: null,
+      replaceState(_state, _title, url) {
+        written.push(url);
+        locationRef.search = url.includes("?") ? url.slice(url.indexOf("?")) : "";
+      },
+    };
+    const { document: doc, finance } = createHarness({
+      locationRef, historyRef,
+      request: async (url) => {
+        if (requestPath(url) === "/api/bookkeeping/inventory") return { items: [item] };
+        throw new Error(`Unexpected request: ${url}`);
+      },
+    });
+
+    await finance.renderInventorySurface();
+    await settle();
+    const editor = doc.surface.querySelector("[data-inventory-editor]");
+    assert.equal(editor.open, true, "the linked item opens over the list");
+    assert.match(editor.innerHTML, /<h2 id="inventory-editor-title">Laptop<\/h2>/);
+    assert.deepEqual(written, [], "the address already names it");
+    editor.close();
+    await editor.dispatch("close");
+    assert.deepEqual(written, ["/inventory"]);
+    await doc.surface.querySelector("[data-inventory]").dispatch("click", {
+      target: { closest: (selector) => (selector === "[data-inv]" ? { dataset: { inv: "inv-laptop" } } : null) },
+    });
+    assert.deepEqual(written, ["/inventory", "/inventory?item=inv-laptop"]);
+  });
+
   test("lists potential leads independently and transitions status for review", async () => {
     let leadsOnline = false;
     const lead = {

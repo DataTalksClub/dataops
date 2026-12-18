@@ -527,6 +527,25 @@ record loads before the dialog opens; opened by its address the dialog shows
 the record skeleton once, then the record, or says that it does not exist or
 did not load.
 
+A bookkeeping transaction (`/bookkeeping?tx=<id>`, and `/inventory?tx=<id>`
+for an item's payment) is a dialog record over its month table. The dialog
+head carries the counterparty; the record starts at `Expense` or `Income`,
+with the sponsor deal as a link, then one badge that says whether the invoice
+is attached and three facts: the EUR amount once in mono, the day the money
+moved and the account. The Next band is the invoice first (`Attach the
+invoice`, with the best suggestion's `Attach` as the one filled button), then
+the statement match (the candidate line and `Link line` in the band), then
+idle. Attached files are listed by name and open from it; `What for` is edited
+in place; Details holds only what the head does not say. The matched statement
+line and suggestions beyond an attached invoice are closed rows. The dialog
+has no destructive action, so it has no More menu.
+
+An inventory item (`/inventory?item=<id>`) is the same dialog record, read
+only: the name as the dialog title, kind and vendor as context, one state
+badge with the amount and the purchase date, and the invoice it was bought
+with as a named link (its own PDF, or the payment's record). Only a pending
+item has a next step, `Mark received`, the one filled button.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before

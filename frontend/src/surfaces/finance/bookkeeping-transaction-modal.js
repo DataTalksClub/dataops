@@ -1,8 +1,42 @@
-import { bookkeepingTransactionSummaryMarkup } from "./bookkeeping-transaction-dialog.js";
+import { createDisclosureMemory } from "../../core/record.js";
+import {
+  bookkeepingTransactionDialogMarkup,
+  bookkeepingTransactionMissingMarkup,
+  bookkeepingTransactionSummaryMarkup,
+} from "./bookkeeping-transaction-dialog.js";
 import {
   loadTransactionStatementContext,
   pairTransactionWithStatementRow,
 } from "./bookkeeping-statement.js";
+
+// What a person typed or chose in the dialog, kept across a rerender (the
+// statement and the suggestions arrive after the dialog opens).
+function heldInput(dialog) {
+  const what = dialog.querySelector?.('[data-what-form] [name="description"]');
+  const candidate = dialog.querySelector?.("[data-statement-candidate]");
+  const active = globalThis.document?.activeElement;
+  return {
+    what: what && what.value !== what.defaultValue ? what.value : null,
+    whatFocused: Boolean(what) && active === what,
+    caret: what && active === what ? [what.selectionStart, what.selectionEnd] : null,
+    candidate: candidate?.value || "",
+    scrollTop: dialog.querySelector?.(".dk-dialog__body")?.scrollTop || 0,
+  };
+}
+
+function restoreInput(dialog, held) {
+  const what = dialog.querySelector?.('[data-what-form] [name="description"]');
+  if (what && held.what !== null) what.value = held.what;
+  if (what && held.whatFocused) {
+    what.focus();
+    if (held.caret) what.setSelectionRange?.(held.caret[0], held.caret[1]);
+  }
+  const candidate = dialog.querySelector?.("[data-statement-candidate]");
+  if (candidate && held.candidate && [...(candidate.options || [])].some((option) => option.value === held.candidate))
+    candidate.value = held.candidate;
+  const body = dialog.querySelector?.(".dk-dialog__body");
+  if (body && held.scrollTop) body.scrollTop = held.scrollTop;
+}
 
 export function createBookkeepingTransactionModal({
   dialog,
@@ -11,11 +45,13 @@ export function createBookkeepingTransactionModal({
   api,
   escapeHtml,
   formatAmount,
+  humanize,
   suggestions,
   getSelectedId,
   getEntry,
   getFinanceEntry = () => null,
   getAttached,
+  getAccountName = () => "",
   openDocument,
   refreshEvidence,
   onStatementLinked,
@@ -26,53 +62,84 @@ export function createBookkeepingTransactionModal({
   onClose,
 }) {
   const statementContexts = new Map();
+  const statementReads = new Set();
+  const suggestionReads = new Set();
+  const disclosures = createDisclosureMemory();
+  const titleId = dialog.getAttribute?.("aria-labelledby") || "bookkeeping-transaction-dialog-title";
+  let renderedId = "";
+
+  function paint(title, content) {
+    dialog.innerHTML = bookkeepingTransactionDialogMarkup({ title, content, titleId, escape: escapeHtml });
+    if (!dialog.open) dialog.showModal?.();
+  }
 
   function render(entry) {
     if (!entry) {
       dialog.close?.();
       dialog.innerHTML = "";
+      renderedId = "";
       return;
     }
     const attached = getAttached(entry.id);
     const finance = getFinanceEntry(entry.id);
     const statement = statementContexts.get(entry.id);
-    const summary = bookkeepingTransactionSummaryMarkup({
+    const held = renderedId === entry.id && dialog.open ? heldInput(dialog) : null;
+    const record = bookkeepingTransactionSummaryMarkup({
       transaction: { ...entry, vatEur: finance?.vatEur ?? entry.vatEur },
       invoices: attached,
       statementLink: statement?.statementLink || null,
       statementCandidates: statement?.statementCandidates || [],
       statementPending: !statement,
       statementError: statement?.error || "",
+      suggestions: suggestions.get?.(entry.id) || null,
+      accountName: getAccountName(entry),
       editableWhat: typeof saveField === "function",
+      humanize,
+      isOpen: (key) => disclosures.isOpen(entry.id, key, false),
       escape: escapeHtml,
       formatAmount,
     });
-    const title = escapeHtml(`${entry.counterparty || "Unknown"} · ${entry.transactionDate || "Transaction"}`);
-    dialog.innerHTML = `<header class="bk-transaction-dialog__header">
-        <h2 id="bookkeeping-transaction-dialog-title">${title}</h2>
-        <button type="button" class="bk-transaction-dialog__close" data-close-transaction-dialog aria-label="Close transaction details">Close</button>
-      </header>
-      <div class="bk-transaction-dialog__content">${summary}
-        <section class="bk-transaction-suggestions"><h3>Suggested matches</h3><div data-suggestions></div></section>
-      </div>`;
-    if (!dialog.open) dialog.showModal?.();
-    suggestions.show(entry.id);
-    if (!statement) {
+    paint(entry.counterparty || "Unknown", record);
+    renderedId = entry.id;
+    if (held) restoreInput(dialog, held);
+    const again = () => {
+      if (getSelectedId() === entry.id && dialog.open) render(getEntry(entry.id) || entry);
+    };
+    // Each read is asked for once per open record; its answer repaints the record.
+    if (suggestions.get && !suggestions.get(entry.id) && !suggestionReads.has(entry.id)) {
+      suggestionReads.add(entry.id);
+      suggestions.ensure(entry.id).then(() => {
+        suggestionReads.delete(entry.id);
+        again();
+      });
+    }
+    if (!statement && !statementReads.has(entry.id)) {
+      statementReads.add(entry.id);
       loadTransactionStatementContext(entry, { request, workApiUrl })
-        .then((context) => {
-          if (getSelectedId() !== entry.id) return;
-          statementContexts.set(entry.id, context);
-          render(getEntry(entry.id));
-        })
-        .catch((error) => {
-          if (getSelectedId() !== entry.id) return;
-          statementContexts.set(entry.id, { error: error.message || "request failed", statementCandidates: [] });
-          render(getEntry(entry.id));
+        .then((context) => statementContexts.set(entry.id, context))
+        .catch((error) => statementContexts.set(entry.id, { error: error.message || "request failed", statementCandidates: [] }))
+        .then(() => {
+          statementReads.delete(entry.id);
+          again();
         });
     }
   }
 
-  dialog.addEventListener("close", onClose);
+  /** The address names a transaction the ledger does not have. */
+  function renderMissing() {
+    renderedId = "";
+    paint("Transaction not found", bookkeepingTransactionMissingMarkup());
+  }
+
+  dialog.addEventListener("close", (...args) => {
+    renderedId = "";
+    onClose?.(...args);
+  });
+  // A row a person opened stays open when the record repaints.
+  dialog.addEventListener("toggle", (event) => {
+    const key = event.target?.dataset?.txDisclosure;
+    if (key && renderedId) disclosures.set(renderedId, key, Boolean(event.target.open));
+  }, true);
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog || event.target.closest("[data-close-transaction-dialog]")) {
       dialog.close();
@@ -86,6 +153,7 @@ export function createBookkeepingTransactionModal({
         method: "POST",
         body: JSON.stringify({ documentId: suggested.dataset.attachSuggestion, transactionId: getSelectedId(), coverageType: "evidence" }),
       });
+      suggestions.clear?.();
       await refreshEvidence();
       render(getEntry(getSelectedId()));
       setStatus("Attached the invoice.");
@@ -128,6 +196,7 @@ export function createBookkeepingTransactionModal({
         }
         const saved = result?.saved || getEntry(id);
         onTransactionUpdated?.(saved);
+        renderedId = "";
         render(saved);
         setStatus("Saved What.");
       } finally {
@@ -136,5 +205,5 @@ export function createBookkeepingTransactionModal({
     }, "Could not save What");
   });
 
-  return { render };
+  return { render, renderMissing };
 }

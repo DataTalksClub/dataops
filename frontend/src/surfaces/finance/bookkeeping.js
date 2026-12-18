@@ -28,7 +28,6 @@ import {
   readBookkeepingRoute,
   resolveAccountName,
   suggestionLoader,
-  suggestionsMarkup,
   vocabulary,
 } from "./bookkeeping-ledger.js";
 import { mountInvoiceReview } from "./invoices.js";
@@ -111,9 +110,7 @@ export function createBookkeepingSurface(context) {
     const entriesLoaded = new Promise((resolve) => { markEntriesLoaded = resolve; });
     const loadTuition = createTuitionLoader(surface.querySelector("[data-tuition]"), context, new URLSearchParams(locationRef?.search || "").get("agreement"));
     let vocab = {};
-    const suggestions = suggestionLoader({ load: (id) => api(`/transactions/${encodeURIComponent(id)}/suggestions`),
-      holder: (id) => (selectedId === id ? transactionDialog.querySelector("[data-suggestions]") : null),
-      render: (result) => suggestionsMarkup({ suggestions: result, humanize: humanizeOptionLabel, e: escapeHtml }) });
+    const suggestions = suggestionLoader({ load: (id) => api(`/transactions/${encodeURIComponent(id)}/suggestions`) });
 
     const ledger = surface.querySelector(".bookkeeping-ledger"),
       transactionDialog = surface.querySelector("#bookkeeping-transaction-dialog"),
@@ -609,7 +606,9 @@ export function createBookkeepingSurface(context) {
       api,
       escapeHtml,
       formatAmount,
+      humanize: humanizeOptionLabel,
       suggestions,
+      getAccountName: (entry) => resolveAccountName(entry, statementLinks),
       getSelectedId: () => selectedId,
       getEntry: (id) => entries.find((entry) => entry.id === id) || null,
       getFinanceEntry: (id) => financeSummary.entryMap().get(id) || null,
@@ -981,7 +980,9 @@ export function createBookkeepingSurface(context) {
         selectedId = "";
         await openInvoiceReview(draftId, { push: false });
       } else {
-        if (selectedId) openTransaction(selectedId, { push: false });
+        // A linked transaction the ledger does not have says so in the record's place.
+        if (selectedId && !selectedEntry() && !/^(bank-only|invoice-draft):/.test(selectedId)) transactionModal.renderMissing();
+        else if (selectedId) openTransaction(selectedId, { push: false });
         if (view === "invoices" && selectedInvoiceId) await openMountedInvoice(selectedInvoiceId);
       }
       if (view === "package") await renderVat();

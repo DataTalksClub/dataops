@@ -851,74 +851,26 @@ export function emptyLedgerMarkup({ lensTitle, filtered, latest, e }) {
     </div>`;
 }
 
-const capitalize = (text) => String(text || "").replace(/^./, (letter) => letter.toUpperCase());
-
 /**
- * Suggested matches for the open transaction: unattached invoices or receipts
- * whose date, amount or provider fit, and sponsor deals still waiting for this
- * money or holding a payment recorded before this row existed. Each is a suggestion the operator confirms.
+ * Suggestions per transaction, read once when its dialog opens and dropped
+ * whenever attachments change. `get(id)` is the loaded result, `{ failed }`
+ * after a failed read, or undefined before one; `ensure(id)` settles when
+ * the read is in.
  */
-export function suggestionsMarkup({ suggestions, humanize, e }) {
-  if (!suggestions) return html`<p class="bk-suggest__none">Looking for matches…</p>`;
-  const documents = suggestions.documents || [];
-  const deals = suggestions.sponsor?.deals || [];
-  if (!documents.length && !deals.length)
-    return html`<p class="bk-suggest__none">No matching invoice or sponsor deal found.</p>`;
-  const why = (reasons) => e(capitalize((reasons || []).join(", ")));
-  const documentItems = documents.map((item) => {
-    const facts = item.facts || {};
-    const type = humanize ? humanize(item.documentType || "document") : String(item.documentType || "document");
-    const parts = [facts.counterparty, facts.amount ? formatAmount(facts.amount, facts.currency) : "", facts.transactionDate ? ledgerDate(facts.transactionDate) : ""]
-      .filter(Boolean)
-      .map((part) => e(part));
-    return html`<li class="bk-suggest">
-        <div class="bk-suggest__text">
-          <span class="bk-suggest__name">${e(type)}${parts.length ? html` · ${parts.join(" · ")}` : ""}</span>
-          <span class="bk-suggest__why">${why(item.reasons)}</span>
-        </div>
-        <div class="bk-suggest__actions">
-          <button type="button" class="dk-button dk-button--secondary dk-button--sm" data-view-document="${e(item.id)}">View</button>
-          <button type="button" class="dk-button dk-button--primary dk-button--sm" data-attach-suggestion="${e(item.id)}">Attach</button>
-        </div>
-      </li>`;
-  });
-  const dealItems = deals.map((deal) => html`<li class="bk-suggest">
-      <div class="bk-suggest__text">
-        <span class="bk-suggest__name">Sponsor deal · ${e(deal.organizationName || "Sponsor")}${deal.dealTitle ? html` · ${e(deal.dealTitle)}` : ""}${
-          Number(deal.outstanding) > 0 ? html` · ${e(formatAmount(deal.outstanding, deal.currency))} outstanding` : ""}</span>
-        <span class="bk-suggest__why">${why(deal.reasons)}. Link the payment in the deal.</span>
-      </div>
-      <div class="bk-suggest__actions">
-        <a class="dk-button dk-button--secondary dk-button--sm" href="${e(sponsorRecordPath("deal", deal.dealId))}">Open deal</a>
-      </div>
-    </li>`);
-  return html`<ul class="bk-suggests">${[...documentItems, ...dealItems].join("")}</ul>`;
-}
-
-/**
- * Suggestions per transaction, fetched when its details open and dropped
- * whenever attachments change. `holder(id)` is the element to fill, or null
- * once another transaction is open.
- */
-export function suggestionLoader({ load, holder, render }) {
+export function suggestionLoader({ load }) {
   const cache = new Map();
-  const fill = (id) => {
-    const target = holder(id);
-    if (target) target.innerHTML = render(cache.get(id) || null);
-  };
+  const reads = new Map();
   return {
     clear: () => cache.clear(),
-    show(id) {
-      if (cache.has(id)) return fill(id);
-      load(id)
-        .then((result) => {
-          cache.set(id, result);
-          fill(id);
-        })
-        .catch(() => {
-          const target = holder(id);
-          if (target) target.textContent = "Suggestions are unavailable right now.";
-        });
+    get: (id) => cache.get(id),
+    ensure(id) {
+      if (cache.has(id)) return Promise.resolve();
+      if (!reads.has(id)) {
+        reads.set(id, Promise.resolve().then(() => load(id))
+          .then((result) => cache.set(id, result || {}), () => cache.set(id, { failed: true }))
+          .then(() => { reads.delete(id); }));
+      }
+      return reads.get(id);
     },
   };
 }

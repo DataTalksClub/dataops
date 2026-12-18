@@ -54,6 +54,7 @@ function mount({ inventoryPages, putResponses = [], putFails = 0, putGate = null
   const calls = [];
   const opened = [];
   const documents = [];
+  const addressed = [];
   let page = 0;
   let failures = loadFailures;
   const api = async (path, options = {}) => {
@@ -83,19 +84,21 @@ function mount({ inventoryPages, putResponses = [], putFails = 0, putGate = null
     todayIsoDate: () => "2037-03-15",
     openTransaction: (id) => opened.push(id),
     openDocument: (id) => documents.push(id),
+    onItemChange: (id) => addressed.push(id),
   });
   // A target whose closest() answers every probed selector from one map.
   const dispatch = (name, probes, extra = {}) =>
     host.listeners.get(name)({ target: { closest: (probe) => probes[probe] ?? null, ...extra } });
   const click = (probes) => dispatch("click", probes);
   // Editor events: a tap on one of its buttons, or typing into the name.
+  const pressOn = (probes) => editor.listeners.get("click")({ target: { closest: (probe) => probes[probe] ?? null } });
   const press = (action) => editor.listeners.get("click")({
     target: { closest: (probe) => (probe === "[data-inv-editor-action]"
       ? { dataset: { invEditorAction: action }, getAttribute: (name) => (name === "aria-disabled" && new RegExp(`data-inv-editor-action="${action}"[^>]*aria-disabled="true"`).test(editor.innerHTML) ? "true" : null) }
       : null) },
   });
   const openItem = (id) => click({ "[data-inv]": { dataset: { inv: id } } });
-  return { view, host, editor, calls, status, opened, documents, click, press, openItem };
+  return { view, host, editor, calls, status, opened, documents, addressed, click, press, pressOn, openItem };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -225,21 +228,61 @@ test("one tap on the item opens its sheet, never the payment", async () => {
   assert.deepEqual(documents, []);
   // The title is the item itself, with a close control.
   assert.match(editor.innerHTML, /<h2 id="inventory-editor-title">Laptop<\/h2>/);
-  assert.match(editor.innerHTML, /<p>Amazon · €1,813\.58<\/p>/);
-  assert.match(editor.innerHTML, /data-inv-editor-action="close" aria-label="Close"><svg[^>]*aria-hidden="true"/);
-  assert.match(editor.innerHTML, /<dt>Status<\/dt><dd><span class="bk-inv-state">In use<\/span><\/dd>/);
-  assert.match(editor.innerHTML, /<dt>Bought<\/dt><dd class="bk-inv-date">2026-03-19<\/dd>/);
-  assert.doesNotMatch(editor.innerHTML, /Received/);
-  // Sparse and read-only: nothing to type into, no receipt on an item in use,
-  // none of the old management controls, no invoice (that is on the row).
-  assert.doesNotMatch(editor.innerHTML, /<input|<select|<textarea|<form|Save|Mark received|Notes|Return|Dispose|Picture|Photo|Invoice|Payment|dk-button--primary/);
+  assert.match(editor.innerHTML, /class="dk-icon-button" data-inv-editor-action="close" aria-label="Close"><svg[^>]*aria-hidden="true"/);
+  // The record starts at its context line: kind and where it was bought.
+  assert.match(editor.innerHTML, /<article class="dk-record inv-record" data-inv-record="inv-laptop">/);
+  assert.match(editor.innerHTML, /<p class="dk-record__context">Computer · Amazon<\/p>/);
+  assert.doesNotMatch(editor.innerHTML, /dk-record__title/);
+  // One state, then the amount once in mono and the purchase date.
+  assert.match(editor.innerHTML, /<p class="dk-record__state"><span class="dk-badge">In use<\/span><span class="dk-record__fact dk-record__fact--data" data-inv-amount>€1,813\.58<\/span><span class="dk-record__fact">Bought 2026-03-19<\/span><\/p>/);
+  assert.equal(editor.innerHTML.match(/class="dk-badge/g).length, 1);
+  assert.equal(editor.innerHTML.match(/1,813\.58/g).length, 1);
+  assert.equal(editor.innerHTML.match(/2026-03-19/g).length, 1);
+  assert.equal(editor.innerHTML.match(/Amazon/g).length, 2, "the vendor in the context line and in the payment's name");
+  assert.doesNotMatch(editor.innerHTML, /Received|dk-next/);
+  // The invoice it came from, as a named link to the payment.
+  assert.match(editor.innerHTML, /<dt>Bought with<\/dt><dd><button type="button" class="bk-text-link" data-inv-source="tx-1">Payment to Amazon<\/button><\/dd>/);
+  // Read-only: nothing to type into, no receipt on an item in use, none of
+  // the old management controls.
+  assert.doesNotMatch(editor.innerHTML, /<input|<select|<textarea|<form|Save|Mark received|Notes|Return|Dispose|Delete|Edit|Picture|Photo|dk-button--primary|dk-record__more/);
+});
+
+test("the item's invoice opens from the record: its own PDF beside it, or the payment in its place", async () => {
+  const own = { ...laptop, id: "inv-own", source: { ...laptop.source, documentId: "doc-9", invoiceNumber: "SYN-0917" } };
+  const { view, editor, opened, documents, addressed, openItem, pressOn } = mount({ inventoryPages: [[laptop, own]] });
+  await view.renderInventory();
+  openItem(own.id);
+  assert.match(editor.innerHTML, /<button type="button" class="bk-text-link" data-inv-document="doc-9">Invoice <span class="dk-mono">SYN-0917<\/span><\/button>/);
+  pressOn({ "[data-inv-document]": { dataset: { invDocument: "doc-9" } } });
+  assert.deepEqual(documents, ["doc-9"]);
+  assert.equal(editor.open, true, "the PDF opens in a tab; the record stays");
+  editor.close();
+  openItem(laptop.id);
+  pressOn({ "[data-inv-source]": { dataset: { invSource: "tx-1" } } });
+  assert.equal(editor.open, false, "the payment is a record of its own");
+  assert.deepEqual(opened, ["tx-1"]);
+  // The open item is reported for the address, and cleared when it closes.
+  assert.deepEqual(addressed, ["inv-own", "", "inv-laptop", ""]);
+});
+
+test("a link to an item opens it; an unknown item says so in the dialog", async () => {
+  const { view, editor, addressed } = mount({ inventoryPages: [[laptop]] });
+  await view.renderInventory();
+  view.openItem(laptop.id);
+  assert.match(editor.innerHTML, /<h2 id="inventory-editor-title">Laptop<\/h2>/);
+  editor.close();
+  view.openItem("inv-gone");
+  assert.equal(editor.open, true);
+  assert.match(editor.innerHTML, /<h2 id="inventory-editor-title">Item not found<\/h2>/);
+  assert.match(editor.innerHTML, /This item is not in the inventory/);
+  assert.deepEqual(addressed, ["inv-laptop", "", "inv-gone"]);
 });
 
 test("a received item's sheet says when it arrived", async () => {
   const { view, editor, openItem } = mount({ inventoryPages: [[{ ...laptop, receivedDate: "2026-03-25" }]] });
   await view.renderInventory();
   openItem(laptop.id);
-  assert.match(editor.innerHTML, /<dt>Received<\/dt><dd class="bk-inv-date">2026-03-25<\/dd>/);
+  assert.match(editor.innerHTML, /<dt>Received<\/dt><dd>2026-03-25<\/dd>/);
 });
 
 test("an item without an invoice source still opens its sheet and has no Invoice link", async () => {
@@ -286,10 +329,14 @@ test("a pending item's sheet has Mark received as its one action", async () => {
   await view.renderInventory();
   openItem(pendingMac.id);
   assert.match(editor.innerHTML, /<h2 id="inventory-editor-title">Synthetic Notebook<\/h2>/);
-  assert.match(editor.innerHTML, /<dt>Status<\/dt><dd><span class="dk-badge dk-badge--warning bk-inv-chip" data-inv-chip="awaiting-delivery">Pending<\/span><\/dd>/);
-  assert.match(editor.innerHTML, /<dt>Paid<\/dt><dd class="bk-inv-date">2026-11-20<\/dd>/);
+  assert.match(editor.innerHTML, /<span class="dk-badge dk-badge--warning" data-inv-chip="awaiting-delivery">Pending<\/span>/);
+  assert.match(editor.innerHTML, /<span class="dk-record__fact">Paid 2026-11-20<\/span>/);
+  assert.equal(editor.innerHTML.match(/Pending/g).length, 1);
   assert.equal(editor.innerHTML.match(/class="dk-button /g).length, 1);
-  assert.match(editor.innerHTML, /<div class="dk-dialog__foot">\s*<button type="button" class="dk-button dk-button--primary" data-inv-editor-action="receive">Mark received<\/button>/);
+  // The receipt is the record's next step, said once, with the one filled button.
+  assert.match(editor.innerHTML, /<p class="dk-next__text">Mark it received when it arrives<\/p>/);
+  assert.match(editor.innerHTML, /<div class="dk-next__actions"><button type="button" class="dk-button dk-button--primary" data-inv-editor-action="receive">Mark received<\/button>/);
+  assert.doesNotMatch(editor.innerHTML, /dk-dialog__foot/);
   assert.doesNotMatch(editor.innerHTML, /<input|Save/);
 });
 

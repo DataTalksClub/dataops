@@ -172,6 +172,14 @@ test.describe("Inventory: tap an item to open its sheet; Mark received lives the
       await expect(editor.getByRole("button", { name: "Close" })).toBeFocused();
       await expect(editor.getByRole("button", { name: "Mark received" })).toHaveCount(0);
       await expect(editor.getByText("In use")).toBeVisible();
+      // The item is a record with an address: one state, the amount once, and
+      // the invoice it came from as a named link. Nothing to decide, so no filled button.
+      await expect(page).toHaveURL(/\/inventory\?item=inv-laptop$/);
+      await expect(editor.locator(".dk-record__context")).toHaveText("Computer · Synthetic Shop");
+      await expect(editor.locator(".dk-badge")).toHaveCount(1);
+      await expect(editor.getByText("€1,813.58")).toHaveCount(1);
+      await expect(editor.getByRole("button", { name: "Invoice SYN-0917" })).toBeVisible();
+      await expect(editor.locator(".dk-button--primary, .dk-next")).toHaveCount(0);
       for (const dark of [false, true]) {
         await setTheme(page, dark);
         await page.screenshot({ path: path.join(SCREENSHOTS, `${viewport.name}-${dark ? "dark" : "light"}-sheet-in-use.png`) });
@@ -179,6 +187,7 @@ test.describe("Inventory: tap an item to open its sheet; Mark received lives the
       await setTheme(page, false);
       await page.keyboard.press("Escape");
       await expect(editor).toBeHidden();
+      await expect(page).toHaveURL(/\/inventory$/);
       await expect(page.locator('[data-inv-open="inv-laptop"]')).toBeFocused();
 
       // One tap on the pending row (not on its name) opens its editor.
@@ -188,6 +197,14 @@ test.describe("Inventory: tap an item to open its sheet; Mark received lives the
       await pending.locator(".bk-inv-vendor").click();
       await expect(page.getByRole("dialog", { name: "Synthetic Studio Desktop" })).toBeVisible();
       await expect(editor.getByText("Pending")).toBeVisible();
+      // The receipt is the record's one step and its one filled button.
+      await expect(editor.locator(".dk-next__text")).toHaveText("Mark it received when it arrives");
+      await expect(editor.locator(".dk-button--primary")).toHaveCount(1);
+      if (viewport.width <= 820) {
+        const sheet = await editor.boundingBox();
+        expect(Math.round(sheet.width)).toBe(viewport.width);
+        expect(Math.round(sheet.height)).toBe(viewport.height);
+      }
       for (const dark of [false, true]) {
         await setTheme(page, dark);
         await page.screenshot({ path: path.join(SCREENSHOTS, `${viewport.name}-${dark ? "dark" : "light"}-editor.png`) });
@@ -220,6 +237,14 @@ test.describe("Inventory: tap an item to open its sheet; Mark received lives the
       await expect(list.getByText("Pending")).toHaveCount(0);
       expect((await page.locator("[data-inv-total]").innerText()).replace(/\s+/g, " ").trim()).toBe(total);
       await expectNoPageOverflow(page, viewport.width);
+
+      // A link to an item reopens it over the list; an unknown one says so.
+      await page.goto("/inventory?item=inv-returned");
+      await expect(page.getByRole("dialog", { name: "Synthetic Desk Chair" })).toBeVisible();
+      await expect(editor.locator(".dk-badge")).toHaveText("Returned");
+      await expectNoPageOverflow(page, viewport.width);
+      await page.goto("/inventory?item=inv-gone");
+      await expect(page.getByRole("dialog", { name: "Item not found" })).toContainText("This item is not in the inventory");
       await context.close();
     });
   }
