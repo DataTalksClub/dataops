@@ -39,6 +39,9 @@ test.describe('skip a Task and delete a Card', () => {
     await page.goto(`/cards?cardId=${card.id}&taskId=${gated.id}`);
     const panel = page.locator('#task-panel');
     await expect(page.locator('#task-panel-title')).toContainText(`Synthetic gated step ${unique}`);
+    // The dialog repaints once more when the Card under it arrives, which
+    // closes an open menu: let the page settle before opening More.
+    await page.waitForLoadState('networkidle');
     await panel.locator('[data-dk-record-more]').click();
     await panel.getByRole('menuitem', { name: 'Skip…' }).click();
 

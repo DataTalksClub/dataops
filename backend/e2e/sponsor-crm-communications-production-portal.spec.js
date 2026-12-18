@@ -164,7 +164,10 @@ test.describe('production sponsor CRM communications portal', () => {
             },
           });
         }
-        if (pathname === '/api/sponsor-crm/directory/companies/org-1') {
+        // A deal opened by its ID reads its company through the deal's own
+        // company route; it answers with the same summary.
+        if (pathname === '/api/sponsor-crm/directory/companies/org-1'
+          || pathname === '/api/sponsor-crm/directory/deals/booking-1/company') {
           return route.fulfill({
             json: {
               id: organization.id,
