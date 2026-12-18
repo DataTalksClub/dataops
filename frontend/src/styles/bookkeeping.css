@@ -722,8 +722,6 @@ body[data-view="library"] .library-view #document-list:has(> .invoice-surface) {
 .invoice-record__form { display: grid; gap: var(--dk-gap-section); min-width: 0; }
 .invoice-record__quiet { margin: 0; color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 .invoice-record__save { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dk-space-2) var(--dk-space-3); }
-.invoice-record__notes :is(p, ul) { margin: 0; }
-.invoice-record__notes ul,
 .invoice-record__list { display: grid; gap: var(--dk-space-2); margin: 0; padding: 0; list-style: none; }
 .invoice-record__error { margin: var(--dk-space-1) 0 0; color: var(--dk-danger-text); }
 .invoice-record__event { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--dk-space-1) var(--dk-space-4); }

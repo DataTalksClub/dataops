@@ -573,11 +573,15 @@ Classification and archive, Publication, What was read from the PDF and
 History are closed rows, and a row holding a missing or doubtful value opens.
 A missing value says `needed` in its label; a value the reader doubted
 carries one line under it in words ("Two readings of the PDF disagree on this
-value."); no reader code (`missing:vatRate`) reaches the screen, and no box
-above the form repeats the fields. The Next band counts what is missing ("3
-values still needed") with a secondary button that focuses the first one;
-when nothing is missing it carries the one filled button, `Verify and
-publish`, which saves edited values first. A failed publication offers `Retry
+value."); no reader code (`missing:vatRate`) reaches the screen. There is no
+box of notes above the form and no explanatory sentence under a section or
+the step: a state is a badge or a mark at its field, and what the reader said
+about the reading as a whole is listed inside What was read from the PDF. A
+possible duplicate is the badge, and the other draft opens from the More menu
+by name. The Next band counts what is missing ("3 values still needed") with
+a secondary button that focuses the first one; when nothing is missing it
+carries the one filled button, `Verify and publish` (`Save, verify and
+publish` while edits are unsaved). A failed publication offers `Retry
 publication`; a finished invoice opened later offers `Next invoice` as a
 link. `Re-read values from the PDF` and `Reject invoice…` are More menu
 items, and Reject asks first. A verified invoice shows facts, not disabled

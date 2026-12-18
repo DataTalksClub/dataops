@@ -90,9 +90,10 @@ test("a complete pending invoice has its one filled button, and verifying says w
   const ready = { ...draft, missingEvidence: [] };
   const next = invoiceNextMarkup(ready);
   assert.match(next, /Check the values against the PDF, then verify[\s\S]*dk-button--primary" data-invoice-verify>Verify and publish/);
-  // Nothing under the step restates it; only what verifying does to unsaved edits is added.
+  // No sentence under the step; with unsaved edits the button itself says it saves first.
   assert.ok(!next.includes("dk-next__meta"));
-  assert.match(invoiceNextMarkup(ready, { dirty: true }), /<p class="dk-next__meta">Verifying saves your changes first\.<\/p>/);
+  const dirty = invoiceNextMarkup(ready, { dirty: true });
+  assert.ok(dirty.includes("data-invoice-verify>Save, verify and publish<") && !dirty.includes("dk-next__meta"));
   assert.equal(count(invoiceRecordMarkup(ready, escape), "dk-button--primary"), 1);
 });
 
@@ -117,8 +118,8 @@ test("every code the reader reports becomes a sentence at its field or about the
     "some-new:code",
   ];
   const record = withIssues(codes, { missingEvidence: invoiceMissingFields(draft.fields) });
-  const { fields, notes, care } = invoiceWarnings(record);
-  const sentences = [...Object.values(fields).flat().map((item) => item.text), ...notes, care];
+  const { fields, notes } = invoiceWarnings(record);
+  const sentences = [...Object.values(fields).flat().map((item) => item.text), ...notes];
   for (const sentence of sentences) {
     assert.match(sentence, /^[A-Z].*\.$/, sentence);
     assert.doesNotMatch(sentence, /[a-z]:[a-zA-Z+]|ENOENT|retry-extraction|vatRate|net\+vat/, sentence);
@@ -133,23 +134,29 @@ test("every code the reader reports becomes a sentence at its field or about the
   ]);
   assert.ok(fields.amount.some((item) => item.text === "The credit note shows different refunded amounts (10.00, 12.00). Enter the one that was refunded."));
   assert.deepEqual(fields.counterparty.map((item) => item.text), ["Not found in the PDF.", "Taken from the email, not from the PDF."]);
-  assert.equal(care, "The reader had low confidence in these values.");
-  assert.deepEqual(notes, [
-    "This does not look like an invoice, a receipt or a credit note. Reject it if it is none of these.",
+  assert.deepEqual(fields.grossAmountEur.map((item) => item.text), ["No exchange rate was available."]);
+  const remarks = [
+    "Not recognised as an invoice, a receipt or a credit note.",
+    "Low confidence in the values.",
     "The reader was not sure about payment channel.",
-    "The PDF did not make clear whether this is income or an expense. It is treated as an expense.",
-    "The reader was unavailable, so only labelled values were picked up. Re-read the values from the More menu, or enter them by hand.",
-    "No exchange rate was available, so the EUR estimate is empty.",
-    "The text of the PDF could not be read, so the values come from its page images. Check each one.",
-    "The layout of this PDF was not recognised. Enter the values from it by hand.",
+    "Income or expense was unclear: treated as an expense.",
+    "The reader was unavailable: only labelled values were picked up.",
+    "The text of the PDF could not be read: the values come from its page images.",
+    "The layout of this PDF was not recognised.",
     "The reader flagged some new code.",
-  ]);
+  ];
+  assert.deepEqual(notes, remarks);
   const markup = invoiceRecordMarkup(record, escape);
   assert.doesNotMatch(markup, /(missing|invalid|uncertain|disagreement|inconsistent|confidence|unexpected|contradiction|unsupported|some-new):[a-zA-Z]/);
   assert.doesNotMatch(markup, /retry-extraction|ENOENT/);
   // A value in doubt opens its closed row; the band says how many there are once nothing is missing.
   assert.match(markup, /<details class="dk-disclosure" open data-invoice-section="tax">/);
-  assert.match(invoiceNextMarkup({ ...record, missingEvidence: [] }), /<p class="dk-next__meta">The reader had low confidence in these values\. \d+ values are marked to check\.<\/p>/);
+  assert.match(invoiceNextMarkup({ ...record, missingEvidence: [] }), /<p class="dk-next__meta">\d+ values marked to check<\/p>/);
+  // What the reader said about the reading as a whole is listed in its own closed row, not in a box above the form.
+  assert.ok(!markup.includes("dk-callout") && !markup.includes("data-invoice-check"));
+  assert.ok(markup.includes(`<span class="dk-disclosure__meta">Read by the provider&#39;s layout · 1 value found · ${remarks.length} remarks</span>`));
+  assert.equal(count(markup.slice(markup.indexOf("data-invoice-remarks")), "<li>"), remarks.length);
+  assert.ok(markup.indexOf("data-invoice-remarks") > markup.indexOf('data-invoice-section="source"'));
 });
 
 test("what a field still needs is said once: a needed value is not also 'not found', and an absent optional one says so while empty", () => {
@@ -162,8 +169,8 @@ test("what a field still needs is said once: a needed value is not also 'not fou
   assert.match(markup, /<span class="dk-hint dk-hint--warning" data-invoice-not-found="vatRate">Not found in the PDF\.<\/span>/);
   assert.match(markup, /<details class="dk-disclosure" data-invoice-section="tax">/);
   assert.match(markup, /name="amount"[^>]*\/><span class="dk-hint dk-hint--warning" data-invoice-doubt="amount">Two readings of the PDF disagree on this value\.<\/span>/);
-  // No summary box repeats the fields, and a reader that was confident adds no note.
-  assert.ok(!markup.includes("data-invoice-check"));
+  // No box above the form repeats the fields.
+  assert.ok(!markup.includes("dk-callout"));
 });
 
 test("partial publication is the exception badge and the step; the destinations say which one failed", () => {
@@ -176,6 +183,7 @@ test("partial publication is the exception badge and the step; the destinations 
   const markup = invoiceRecordMarkup(record, escape, { people: { "user-1": "Grace" } });
   assert.deepEqual(invoiceStateBadges(record), [{ label: "Verified", tone: "success" }, { label: "Not published", tone: "danger" }]);
   assert.match(markup, /Publication did not finish[\s\S]*Header mapping incompatible[\s\S]*dk-button--primary" data-invoice-action="retry">Retry publication/);
+  assert.ok(!invoiceNextMarkup({ ...record, destinations: {} }).includes("dk-next__meta"), "no filler sentence when no error was reported");
   assert.equal(count(markup, "dk-button--primary"), 1);
   assert.ok(markup.includes('<span class="dk-disclosure__meta">Expense sheet: blocked · Archive: published</span>'));
   assert.match(markup, /<dt>Values verified by<\/dt><dd>Grace, 4 Oct 2026, 09:30<\/dd>/);
@@ -209,7 +217,7 @@ test("untouched drafts offer re-reading the PDF; corrected or re-read drafts do 
   }
 });
 
-test("a blank conversion and a possible duplicate are one exception badge and a note that names the other draft", () => {
+test("a blank conversion and a possible duplicate are one exception badge each, with no sentence; the other draft opens from the menu by name", () => {
   const other = "b".repeat(64);
   const record = {
     ...draft,
@@ -219,12 +227,12 @@ test("a blank conversion and a possible duplicate are one exception badge and a 
   assert.deepEqual(invoiceStateBadges(record).map((badge) => badge.label), ["To review", "Original needed"]);
   assert.deepEqual(invoiceStateBadges({ ...draft, duplicateInvoiceIds: [other] }).map((badge) => badge.label), ["To review", "Possible duplicate"]);
   const markup = invoiceRecordMarkup(record, escape, { siblings: { [other]: "Example, 12.00 USD, 1 Oct 2026" } });
-  const note = markup.slice(markup.indexOf("data-invoice-check"), markup.indexOf("data-invoice-group"));
-  assert.equal(count(note, "<li>"), 2);
-  assert.match(note, /The PDF came through blank\. Ask the sender for the original/);
-  assert.match(note, new RegExp(`Same provider and invoice number as <a href="/bookkeeping/invoices/${other}" data-invoice-open="${other}">Example, 12\\.00 USD, 1 Oct 2026</a>`));
+  assert.doesNotMatch(markup, /dk-callout|came through blank|Same provider|original needed/);
+  const menu = menuOf(markup);
+  assert.match(menu, new RegExp(`^[^]*?<a class="dk-menu__item" role="menuitem" href="/bookkeeping/invoices/${other}" data-invoice-open="${other}">Open Example, 12\\.00 USD, 1 Oct 2026</a>`));
+  assert.ok(menu.indexOf("data-invoice-open") < menu.indexOf("data-invoice-reject"));
   // The other draft is named, never shown as an id.
-  assert.ok(!note.replaceAll(`invoices/${other}`, "").replaceAll(`open="${other}"`, "").includes(other.slice(0, 8)));
+  assert.ok(!markup.replaceAll(`invoices/${other}`, "").replaceAll(`open="${other}"`, "").includes(other.slice(0, 8)));
 });
 
 test("the PDF takes a column beside the record when the page passes one", () => {
@@ -270,4 +278,17 @@ test("publication readiness is a closed row under the list", () => {
   assert.match(blocked, /Source storage: ready<\/li><li>Publication settings: needs attention<span class="invoice-readiness__why">Settings missing/);
   assert.match(invoiceReadinessMarkup({ ready: true, checks: [] }, escape), /Publication is ready/);
   assert.match(invoiceReadinessMarkup({ error: "offline" }, escape), /Publication could not be checked/);
+});
+
+test("an invoice that prints no VAT rate can still be verified: the empty rate is marked at its field and blocks nothing", () => {
+  // The server does not require a VAT rate; the reader only reports that it found none.
+  const record = withIssues(["missing:vatRate", "missing:net", "missing:vat"], { fields: { ...complete }, missingEvidence: [] });
+  assert.deepEqual(invoiceMissingFields(record.fields), []);
+  const markup = invoiceRecordMarkup(record, escape);
+  assert.match(markup, /dk-button--primary" data-invoice-verify>Verify and publish</);
+  assert.ok(!markup.includes("disabled data-invoice-verify") && !markup.includes("dk-next__meta"));
+  assert.match(markup, /name="vatRate"[^>]*value="" \/><span class="dk-hint dk-hint--warning" data-invoice-not-found="vatRate">Not found in the PDF\.<\/span>/);
+  // Entering 0 (no VAT on this invoice) is a value like any other, and the mark goes.
+  const zero = invoiceRecordMarkup({ ...record, fields: { ...record.fields, vatRate: "0" } }, escape);
+  assert.match(zero, /data-invoice-not-found="vatRate" hidden>/);
 });

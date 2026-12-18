@@ -149,14 +149,13 @@ const SAID_AT_THE_FIELDS = /^(Confirm payment evidence|Payment requires bank evi
 
 /**
  * What to check before verifying: `fields` holds the sentences for a value
- * ({ text, whenEmpty } per field name), `notes` what concerns the whole
- * invoice, `care` how far the reading as a whole can be trusted (said in
- * the Next band). Nothing the reader reports is shown as a code.
+ * ({ text, whenEmpty } per field name), `notes` what the reader said about
+ * the reading as a whole (listed in "What was read from the PDF"). Nothing
+ * the reader reports is shown as a code.
  */
 export function invoiceWarnings(record) {
   const fields = {};
   const notes = [];
-  let care = "";
   const at = (name, text, whenEmpty = false) => {
     const list = (fields[name] ||= []);
     if (!list.some((item) => item.text === text)) list.push({ text, whenEmpty });
@@ -170,9 +169,9 @@ export function invoiceWarnings(record) {
       const credit = /^Credit note with conflicting refunded amounts \(([^)]*)\)/.exec(text);
       if (credit) at("amount", `The credit note shows different refunded amounts (${credit[1]}). Enter the one that was refunded.`);
       else if (/^Provider identified from the email/i.test(text)) at("counterparty", "Taken from the email, not from the PDF.");
-      else if (/^PDF text extraction failed/i.test(text)) note("The text of the PDF could not be read, so the values come from its page images. Check each one.");
-      else if (/^PDF extraction failed/i.test(text)) note("The PDF could not be read. Enter the values from it by hand.");
-      else if (/^Unsupported or ambiguous layout/i.test(text)) note("The layout of this PDF was not recognised. Enter the values from it by hand.");
+      else if (/^PDF text extraction failed/i.test(text)) note("The text of the PDF could not be read: the values come from its page images.");
+      else if (/^PDF extraction failed/i.test(text)) note("The PDF could not be read.");
+      else if (/^Unsupported or ambiguous layout/i.test(text)) note("The layout of this PDF was not recognised.");
       else note(text);
       continue;
     }
@@ -184,18 +183,17 @@ export function invoiceWarnings(record) {
     else if (text === "inconsistent:vatRate") at("vatRate", "The rate does not match the net and VAT amounts.");
     else if (text === "unexpected:period") at("transactionDate", "The date is outside the expected period.");
     else if (text === "contradiction:description") at("description", "The email names another provider than the PDF does.");
-    else if (text === "disagreement:direction") note("The PDF did not make clear whether this is income or an expense. It is treated as an expense.");
-    else if (text === "unsupported:document-type") note("This does not look like an invoice, a receipt or a credit note. Reject it if it is none of these.");
+    else if (text === "disagreement:direction") note("Income or expense was unclear: treated as an expense.");
+    else if (text === "unsupported:document-type") note("Not recognised as an invoice, a receipt or a credit note.");
     else if (kind === "confidence") {
-      care = `The reader ${subject === "low" ? "had low confidence" : "was not fully confident"} in these values.`;
+      note(`${subject === "low" ? "Low" : "Medium"} confidence in the values.`);
     } else if (kind === "reader-unavailable") {
-      note(`The reader was unavailable, so only labelled values were picked up.${
-        invoiceReextractEligible(record) ? " Re-read the values from the More menu, or enter them by hand." : " Check each one against the PDF."}`);
-    } else if (kind === "conversion-unavailable") note("No exchange rate was available, so the EUR estimate is empty.");
+      note("The reader was unavailable: only labelled values were picked up.");
+    } else if (kind === "conversion-unavailable") at("grossAmountEur", "No exchange rate was available.", true);
     else if (FIELD_DOUBTS[kind]) note(`The reader was not sure about ${spoken(subject)}.`);
     else note(`The reader flagged ${spoken(`${kind} ${subject}`)}.`);
   }
-  return { fields, notes, care };
+  return { fields, notes };
 }
 
 /** Fields whose value is in doubt (not merely absent), in form order. */
@@ -249,13 +247,11 @@ const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 export function invoiceNextMarkup(record, { missing = record.missingEvidence || [], dirty = false, nextId = "", more = 0 } = {}) {
   const base = { attributes: "data-invoice-next" };
   if (record.status === "pending") {
-    const { care } = invoiceWarnings(record);
     const left = inFormOrder(missing);
     if (left.length) {
       return recordLayout.nextMarkup({
         ...base,
         text: `${plural(left.length, "value", "values")} still needed`,
-        meta: care,
         action: { label: `Go to ${fieldLabel(left[0])}`, attributes: `data-invoice-go="${left[0]}"` },
       });
     }
@@ -263,12 +259,8 @@ export function invoiceNextMarkup(record, { missing = record.missingEvidence || 
     return recordLayout.nextMarkup({
       ...base,
       text: "Check the values against the PDF, then verify",
-      meta: [
-        care,
-        doubts ? `${plural(doubts, "value is", "values are")} marked to check.` : "",
-        dirty ? "Verifying saves your changes first." : "",
-      ].filter(Boolean).join(" "),
-      action: { label: "Verify and publish", variant: "primary", attributes: "data-invoice-verify" },
+      meta: doubts ? `${plural(doubts, "value", "values")} marked to check` : "",
+      action: { label: dirty ? "Save, verify and publish" : "Verify and publish", variant: "primary", attributes: "data-invoice-verify" },
     });
   }
   if (record.status === "confirmed" && record.publicationStatus !== "complete") {
@@ -276,7 +268,7 @@ export function invoiceNextMarkup(record, { missing = record.missingEvidence || 
     return recordLayout.nextMarkup({
       ...base,
       text: "Publication did not finish",
-      meta: failed?.error || record.publicationError || "Open Publication below to see what is left.",
+      meta: failed?.error || record.publicationError || "",
       action: { label: "Retry publication", variant: "primary", attributes: 'data-invoice-action="retry"' },
     });
   }
@@ -363,26 +355,6 @@ function groupBody(group, record, editable, warnings, e) {
   return facts + extra;
 }
 
-// What concerns the whole invoice and has no field to sit at.
-function notesMarkup(record, warnings, { siblings = {} } = {}, e) {
-  if (record.status !== "pending") return "";
-  const notes = [];
-  if (record.extraction?.blankConversion === true) {
-    notes.push("The PDF came through blank. Ask the sender for the original before completing this invoice.");
-  }
-  const duplicates = record.duplicateInvoiceIds || [];
-  if (duplicates.length) {
-    const links = duplicates.map((id, index) =>
-      `<a href="${e(invoicePath(id))}" data-invoice-open="${e(id)}">${e(siblings[id] || `draft ${index + 2}`)}</a>`);
-    notes.push({ html: `Same provider and invoice number as ${links.join(", ")}. Both wait for review until one is rejected.` });
-  }
-  notes.push(...warnings.notes);
-  if (!notes.length) return "";
-  const line = (item) => (typeof item === "string" ? e(item) : item.html);
-  return `<div class="dk-callout dk-callout--warning invoice-record__notes" role="note" data-invoice-check>${
-    notes.length === 1 ? `<p>${line(notes[0])}</p>` : `<ul>${notes.map((item) => `<li>${line(item)}</li>`).join("")}</ul>`}</div>`;
-}
-
 function publicationDisclosure(record, people, e, open) {
   const rows = Object.entries(record.destinations || {})
     .sort(([a], [b]) => (a === "sheets" ? -1 : b === "sheets" ? 1 : 0))
@@ -420,16 +392,20 @@ function extractionMethod(method) {
 function sourceDisclosure(record, e, open) {
   // "finance:<method>" repeats how the values were read, as a code.
   const evidence = (record.extraction?.evidence || []).filter((line) => !/^finance:/.test(line));
+  const remarks = record.status === "pending" ? invoiceWarnings(record).notes : [];
   const method = extractionMethod(record.extraction?.method);
-  const found = evidence.length
-    ? `<ul class="invoice-record__list">${evidence.map((line) => `<li>${e(line)}</li>`).join("")}</ul>`
-    : '<p class="invoice-record__quiet">Nothing was read from the PDF.</p>';
+  const list = (lines) => `<ul class="invoice-record__list">${lines.map((line) => `<li>${e(line)}</li>`).join("")}</ul>`;
+  const found = evidence.length ? list(evidence) : '<p class="invoice-record__quiet">Nothing was read from the PDF.</p>';
   return recordLayout.disclosureMarkup({
     title: "What was read from the PDF",
-    meta: `${method}${evidence.length ? ` · ${evidence.length} ${evidence.length === 1 ? "value" : "values"} found` : ""}`,
+    meta: [
+      method,
+      evidence.length ? `${evidence.length} ${evidence.length === 1 ? "value" : "values"} found` : "",
+      remarks.length ? `${remarks.length} ${remarks.length === 1 ? "remark" : "remarks"}` : "",
+    ].filter(Boolean).join(" · "),
     open,
     attributes: 'data-invoice-section="source"',
-    bodyHtml: `${found}${record.source?.checksum
+    bodyHtml: `${found}${remarks.length ? `<div data-invoice-remarks>${list(remarks)}</div>` : ""}${record.source?.checksum
       ? '<div><button type="button" class="dk-button dk-button--secondary dk-button--sm" data-invoice-copy-checksum>Copy PDF checksum</button></div>'
       : ""}`,
   });
@@ -464,12 +440,18 @@ export const INVOICE_DEFAULT_ORIGIN = Object.freeze({ label: "Bookkeeping", href
  */
 export function invoiceRecordMarkup(record, escapeHtml, options = {}) {
   const e = (value) => escapeHtml(String(value ?? ""));
-  const { people = {}, isOpen = (key, fallback) => fallback, origin = INVOICE_DEFAULT_ORIGIN, documentHtml = "" } = options;
+  const { people = {}, isOpen = (key, fallback) => fallback, origin = INVOICE_DEFAULT_ORIGIN, documentHtml = "", siblings = {} } = options;
   const fields = record.fields || {};
   const editable = record.status === "pending";
   const kind = DOCUMENT_KINDS[record.extraction?.documentType] || "Invoice";
   const missing = record.missingEvidence || [];
-  const warnings = editable ? invoiceWarnings(record) : { fields: {}, notes: [], care: "" };
+  const warnings = editable ? invoiceWarnings(record) : { fields: {}, notes: [] };
+  // The Possible duplicate badge says it; the other draft is one step away, by name.
+  const duplicates = editable
+    ? (record.duplicateInvoiceIds || []).map((id, index) => ({
+      label: `Open ${siblings[id] || `draft ${index + 2}`}`, href: invoicePath(id), attributes: `data-invoice-open="${e(id)}"`,
+    }))
+    : [];
   const doubtful = editable ? invoiceDoubtfulFields(record) : [];
   const sections = FIELD_GROUPS.filter((group) => !group.closed)
     .map((group) => ({ group, body: groupBody(group, record, editable, warnings, e) }))
@@ -513,11 +495,12 @@ export function invoiceRecordMarkup(record, escapeHtml, options = {}) {
       ],
       secondary: [{ label: "Open PDF", attributes: "data-invoice-document" }],
       more: [
+        ...duplicates,
         invoiceReextractEligible(record) ? { label: "Re-read values from the PDF", attributes: 'data-invoice-action="reextract"' } : null,
         editable ? { label: "Reject invoice…", danger: true, attributes: "data-invoice-reject" } : null,
       ],
     }),
-    nextHtml: invoiceNextMarkup(record, options) + notesMarkup(record, warnings, options, e),
+    nextHtml: invoiceNextMarkup(record, options),
     mainHtml: editable ? `<form class="invoice-record__form" data-invoice-fields novalidate>${main}</form>` : main,
   });
 }

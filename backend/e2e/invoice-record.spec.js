@@ -79,8 +79,7 @@ test('the address of an invoice opens it directly: one record-shaped load, the r
   await expect(record(page).locator('.dk-next__text')).toHaveText('Check the values against the PDF, then verify');
   await expect(record(page).locator('.dk-next__meta')).toHaveCount(0);
   await expect(record(page).locator('.dk-button--primary')).toHaveText(['Verify and publish']);
-  await expect(record(page).locator('[data-invoice-needed]:visible, .dk-hint--warning:visible')).toHaveCount(0);
-  await expect(record(page).locator('[data-invoice-check]')).toHaveCount(0);
+  await expect(record(page).locator('[data-invoice-needed]:visible, .dk-hint--warning:visible, .dk-callout')).toHaveCount(0);
   // The PDF sits beside the values and stays while they scroll.
   const frame = record(page).locator('.dk-record__document iframe');
   await expect(frame).toHaveAttribute('src', /\/synthetic-invoice\.pdf#/);
@@ -124,14 +123,14 @@ test('missing values are marked once at their fields; the band counts them, reac
   // A foreign-currency receipt: what the bank took in EUR is still to enter.
   await expect(record(page).locator('.dk-record__fact')).toHaveText(['468.00 USD']);
   await expect(record(page).locator('.dk-next__text')).toHaveText('4 values still needed');
-  await expect(record(page).locator('.dk-next__meta')).toHaveText('The reader was not fully confident in these values.');
+  await expect(record(page).locator('.dk-next__meta, .dk-callout')).toHaveCount(0);
   await expect(record(page).locator('.dk-button--primary')).toHaveCount(0);
   await expect(record(page).getByRole('button', { name: 'Verify and publish' })).toHaveCount(0);
   await expect(record(page).locator('[data-invoice-needed]:visible')).toHaveCount(4);
   // What the reader reported is said in words at the field, never as a code and never in a box above the form.
   await expect(record(page).locator('[data-invoice-doubt="amount"]')).toHaveText('Two readings of the PDF disagree on this value.');
-  await expect(record(page).locator('[data-invoice-check]')).toHaveCount(0);
   expect(await record(page).innerText()).not.toMatch(/missing:|disagreement:|confidence:|vatRate/);
+  await expect(record(page).locator('[data-invoice-section="source"] .dk-disclosure__meta')).toHaveText('Read by the model · 1 value found · 1 remark');
   await expect(record(page).getByRole('button', { name: 'Save changes' })).toBeDisabled();
 
   await record(page).getByRole('button', { name: 'Go to Date paid' }).click();
@@ -156,9 +155,10 @@ test('missing values are marked once at their fields; the band counts them, reac
   await record(page).getByRole('button', { name: 'Go to Merchant account' }).click();
   await page.keyboard.type('Business card');
   await expect(record(page).locator('.dk-next__text')).toHaveText('Check the values against the PDF, then verify');
-  await expect(record(page).locator('.dk-next__meta')).toHaveText('The reader was not fully confident in these values. 1 value is marked to check. Verifying saves your changes first.');
-  await expect(record(page).locator('.dk-button--primary')).toHaveText(['Verify and publish']);
-  await record(page).getByRole('button', { name: 'Verify and publish' }).click();
+  await expect(record(page).locator('.dk-next__meta')).toHaveText('1 value marked to check');
+  // Unsaved edits: the one filled button says it saves first.
+  await expect(record(page).locator('.dk-button--primary')).toHaveText(['Save, verify and publish']);
+  await record(page).getByRole('button', { name: 'Save, verify and publish' }).click();
   // Finished: back where it was opened from, not in a queue; the ledger says what happened and the draft row is gone.
   await expect(page).toHaveURL(/\/bookkeeping\?month=2026-11$/);
   expect(calls.at(-1)).toMatchObject({ method: 'PUT', body: { revision: 2, verified: true, fields: { accountContext: 'Business card' } } });
@@ -174,10 +174,12 @@ test('Reject asks first with a danger button and returns to where the invoice wa
   await page.locator(`[data-review-invoice="${id('c')}"]`).click();
   await expect(page).toHaveURL(invoiceUrl('c'));
   await expect(record(page).locator('.dk-record__state .dk-badge')).toHaveText(['To review', 'Possible duplicate']);
-  const note = record(page).locator('[data-invoice-check]');
-  await expect(note).toHaveText('Same provider and invoice number as Example Print Shop, 84.50 EUR, 9 Dec 2026. Both wait for review until one is rejected.');
+  // The badge says it; no sentence repeats it. The other draft opens from the menu, by name.
+  await expect(record(page).locator('.dk-callout')).toHaveCount(0);
+  await record(page).getByRole('button', { name: 'More actions' }).click();
+  await expect(record(page).getByRole('menuitem')).toHaveText(['Open Example Print Shop, 84.50 EUR, 9 Dec 2026', 'Re-read values from the PDF', 'Reject invoice…']);
   // The other draft takes this page's place; the way back still leads to the list.
-  await note.getByRole('link').click();
+  await record(page).getByRole('menuitem', { name: /^Open Example Print Shop/ }).click();
   await expect(page).toHaveURL(invoiceUrl('e'));
   await expect(record(page).locator('[name="description"]')).toHaveValue('Stickers, second copy');
   await expect(record(page).getByRole('link', { name: 'Forwarded invoices' })).toHaveAttribute('href', '/bookkeeping?view=invoices');
@@ -242,6 +244,7 @@ test('a failed publication stays on the record and is retried from the Next band
   await expect(record(page).locator('.dk-record__state .dk-badge')).toHaveText(['Verified', 'Not published']);
   await expect(record(page).locator('.dk-next__text')).toHaveText('Publication did not finish');
   await expect(record(page).locator('.dk-next__meta')).toHaveText('The sheet did not confirm the row');
+  await expect(record(page).locator('.dk-callout')).toHaveCount(0);
   await record(page).getByRole('button', { name: 'Retry publication' }).click();
   await expect(record(page).locator('.dk-record__state .dk-badge')).toHaveText(['Published']);
   expect(calls.at(-1)).toMatchObject({ method: 'POST', action: 'retry', id: id('d') });
