@@ -8,7 +8,8 @@
 // These tests pin the target: reads that do not depend on each other start
 // together, each is made once, and the page shows one loading state shaped
 // like the destination. A link to a Card opens the Card dialog over the page
-// it is on, the same way a link to a Task does. Synthetic data only.
+// it is on, the same way a link to a Task does; a link to a document or to a
+// person opens that record. Synthetic data only.
 const { test, expect } = require('@playwright/test');
 const { setupPageWithAuth } = require('./helpers/auth');
 const { createDocsCacheRoot } = require('./helpers/docs-content-root');
@@ -17,6 +18,22 @@ const { startOwnedTestServer, stopOwnedTestServer } = require('./helpers/isolate
 const { addLink, chainedReads, recordStates, statesOf, watchApi } = require('./helpers/navigation-recording');
 
 const PLAN_ID = 'synthetic-link-plan';
+// Where the sponsor thank-you template lives; the deal's finance panel links to it.
+const TEMPLATE_ADDRESS = '/06-finance-and-compliance/create-and-collect-invoices/templates/email-to-sponsor-when-payment-has-been-received.md';
+const TEMPLATE_DOC = [
+  '---',
+  'id: template.finance.bookkeeping.email-to-sponsor-when-payment-has-been-received',
+  'title: Synthetic payment received email',
+  'summary: Synthetic thank-you template.',
+  'doc_type: template',
+  'domain: finance',
+  '---',
+  '',
+  '# Synthetic payment received email',
+  '',
+  'Thank you for <WHAT_WAS_PAID>.',
+  '',
+].join('\n');
 
 let server;
 let transactionId;
@@ -24,6 +41,7 @@ let waitingEmailId;
 let rejectedEmailId;
 let salesCampaignId;
 let card;
+let personTask;
 
 async function send(method, path, body) {
   const response = await fetch(`${server.baseURL}${path}`, {
@@ -73,7 +91,9 @@ async function openOrigin(page, path = '/plans') {
 
 test.beforeAll(async () => {
   server = await startOwnedTestServer({
-    environment: { DTC_CACHE_ROOT: createDocsCacheRoot('deep-link-navigation') },
+    environment: {
+      DTC_CACHE_ROOT: createDocsCacheRoot('deep-link-navigation', { [`content${TEMPLATE_ADDRESS}`]: TEMPLATE_DOC }),
+    },
   });
   await seedOperationsData(server.baseURL);
   const created = await send('POST', '/api/bookkeeping/transactions', {
@@ -96,6 +116,17 @@ test.beforeAll(async () => {
     id: PLAN_ID, title: 'Synthetic link plan', status: 'active', ownerId: '00000000-0000-0000-0000-000000000001',
   });
   card = (await send('GET', '/api/cards')).cards.items[0];
+
+  const organization = await send('POST', '/api/sponsor-crm/organizations', {
+    displayName: 'Synthetic Link Sponsor', domain: 'link-sponsor.example',
+  });
+  const person = await send('POST', '/api/sponsor-crm/contacts', {
+    organizationId: organization.id, name: 'Synthetic Link Person', emails: ['person@link-sponsor.example'],
+  });
+  const task = await send('POST', '/api/tasks', {
+    description: 'Synthetic follow-up with a person', date: '2026-11-20', subject: { type: 'sponsor-person', id: person.id },
+  });
+  personTask = await send('GET', `/api/tasks/${task.id}`);
 });
 
 test.afterAll(async () => stopOwnedTestServer(server));
@@ -256,4 +287,35 @@ test('a Card link on a plan opens the Card dialog over the plan', async ({ page 
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`/plans/${PLAN_ID}$`));
   await expect(page.locator('#card-panel')).toBeHidden();
+});
+
+test('a link to a template document opens the document in the application', async ({ page }) => {
+  await openOrigin(page);
+  const link = await addLink(page, TEMPLATE_ADDRESS);
+  const { documents } = watchApi(page);
+  await link.click();
+
+  await expect(page.locator('#document-title')).toHaveValue('Synthetic payment received email');
+  await expect(page.locator('#document-path')).toHaveText(`content${TEMPLATE_ADDRESS}`);
+  await expect(page).toHaveURL(`${server.baseURL}${TEMPLATE_ADDRESS}`);
+  // The template, not the Work Queue, and without loading the application again.
+  expect(documents).toEqual([]);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/plans$/);
+});
+
+test('the subject link of a Task about a person opens that person', async ({ page }) => {
+  const { subject } = personTask;
+  expect(subject.href).toBe(`/sponsors/people/${subject.id}`);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await setupPageWithAuth(page);
+  const { requests } = watchApi(page);
+  await page.goto(`${server.baseURL}${subject.href}`);
+
+  await expect(page.locator('[data-person-title]')).toHaveText('Synthetic Link Person');
+  await expect(page).toHaveURL(`${server.baseURL}/sponsors/people/${subject.id}`);
+  // The person's record on its own: the People list is neither shown nor searched.
+  await expect(page.locator('[data-open-person]')).toHaveCount(0);
+  expect(requests.filter((request) => /^GET \/api\/sponsor-crm\/directory\/people(\?|$)/.test(request))).toEqual([]);
 });
