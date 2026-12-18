@@ -535,10 +535,14 @@ export function createTaskEvidence(context) {
   function renderArtifactList(options) {
     const section = document.createElement("div");
     section.className = "task-history";
-    const label = document.createElement("div");
-    label.className = "task-history-label";
-    label.textContent = options.required ? "Artifact proof" : "Artifacts";
-    section.append(label);
+    // A container that already names the list (the Card's Artifacts
+    // disclosure) passes `label: false`.
+    if (options.label !== false) {
+      const label = document.createElement("div");
+      label.className = "task-history-label";
+      label.textContent = options.required ? "Artifact proof" : "Artifacts";
+      section.append(label);
+    }
 
     const artifacts = options.artifacts || [];
     let list;

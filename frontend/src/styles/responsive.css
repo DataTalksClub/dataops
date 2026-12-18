@@ -54,14 +54,6 @@
   }.workflow-modal-layout {
     grid-template-columns: 1fr;
     gap: 18px;
-  }.workflow-modal-sidebar {
-    position: static;
-    grid-row: 1;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }.workflow-sidebar-heading {
-    grid-column: 1 / -1;
-  }.workflow-detail-summary {
-    grid-template-columns: 1fr;
   }.workflow-references-section .task-follow-up-row,
 .workflow-references-section .task-history .task-follow-up-row {
     grid-template-columns: 1fr;

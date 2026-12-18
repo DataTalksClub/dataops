@@ -306,7 +306,7 @@ test("Card sponsor docs section and linkService render status and last-edited in
   });
   assert.ok(section);
   assert.match(section.textContent, /Submitted \/ Ready/);
-  assert.match(section.textContent, /Last edited 2026-10-17 20:30 by sponsor/);
+  assert.match(section.textContent, /Last edited 17 Oct 2026, 22:30 CEST \(Europe\/Berlin\) by sponsor/);
   assert.match(section.textContent, /Markdown export/);
 
   const guestSection = renderCardSponsorDocsSection({
@@ -328,7 +328,8 @@ test("Card sponsor docs section and linkService render status and last-edited in
   const guestLink = guestSection.querySelector("a");
   assert.ok(guestLink.href.startsWith("/podcast-docs/"), `podcast doc links under /podcast-docs/: ${guestLink.href}`);
   const guestMeta = [...guestSection.querySelectorAll("small")].map((node) => node.textContent).join(" ");
-  assert.match(guestMeta, /podcast · Last edited 2026-10-17 20:30 by guest/);
+  // The line says when and who; the template id is not operator language.
+  assert.match(guestMeta, /^Last edited 17 Oct 2026, 22:30 CEST \(Europe\/Berlin\) by guest$/);
 });
 
 test("keeps structured Main Body Opening, Bulleted List, and Closing fields and updates live preview on typing and visual upload", async () => {
@@ -933,11 +934,11 @@ test("guest photo upload states the 800 px rule, asks the server to enforce it, 
   }
 });
 
-test("podcast cards hide legacy prep templates, never show Sponsorship documents, and expose top link + live questions + sponsored flag", async () => {
+test("podcast cards hide legacy prep templates, never show Sponsorship documents, and keep the run flow free of duplicate controls", async () => {
   const prevDoc = globalThis.document;
   globalThis.document = new FakeDocument();
   try {
-  const { renderCardEventQuickBar } = await import("../src/surfaces/work-detail/card-documents.js");
+  const { renderCardRunFlow } = await import("../src/surfaces/work-detail/card-documents.js");
   const card = {
     id: "card-pod-1",
     version: 3,
@@ -958,7 +959,7 @@ test("podcast cards hide legacy prep templates, never show Sponsorship documents
   assert.ok(section.querySelector('[data-sponsor-doc-id="sdoc-pod"]'));
 
   const calls = [];
-  const bar = renderCardEventQuickBar({
+  const bar = renderCardRunFlow({
     card,
     workApiUrl: (p) => p,
     reload: async () => {},
@@ -973,8 +974,13 @@ test("podcast cards hide legacy prep templates, never show Sponsorship documents
       return {};
     },
   });
-  assert.ok(bar.querySelector('[data-card-podcast-doc-top-link]').href.includes("/podcast-docs/sdoc-pod"));
-  assert.equal(bar.querySelector('[data-card-sponsored-toggle]').checked, true);
+  // The guest document is linked once, by name, in the materials list above;
+  // the sponsored mark has one control, in the Card's More menu.
+  assert.ok(section.querySelector("a").href.includes("/podcast-docs/sdoc-pod"));
+  assert.equal(bar.querySelector("a"), null);
+  assert.equal(bar.querySelector('input[type="checkbox"]'), null);
+  assert.doesNotMatch(bar.textContent, /podcast-docs/);
+  assert.match(bar.querySelector('[data-card-live-questions-trigger]').className, /dk-button--secondary/);
 
   await bar.querySelector('[data-card-live-questions-trigger]').click();
   await nextTicks();
@@ -986,7 +992,7 @@ test("podcast cards hide legacy prep templates, never show Sponsorship documents
   assert.match(panel.textContent, /How do you test agents\?/);
 
   const nativeCalls = [];
-  const nativeBar = renderCardEventQuickBar({
+  const nativeBar = renderCardRunFlow({
     card: {
       ...card,
       id: "card-pod-native",

@@ -448,8 +448,7 @@ textarea.inline-editor {
 }.workflow-modal-panel,
 .workflow-modal-panel .task-panel-body,
 .workflow-modal-layout,
-.workflow-modal-main,
-.workflow-modal-sidebar {
+.workflow-modal-main {
   min-width: 0;
   max-width: 100%;
 }.workflow-modal-panel .task-panel-body {

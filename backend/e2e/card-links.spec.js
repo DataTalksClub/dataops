@@ -1,5 +1,6 @@
 // Card links render as a dense list: a readable link per row, the text input
 // only while editing, and a mailto: address counted as present.
+const { openCardSection } = require('./helpers/card-sections');
 const { test, expect } = require('@playwright/test');
 const { emptyTemplateId } = require('./helpers/card-template');
 
@@ -30,10 +31,13 @@ test.describe('Card links', () => {
   test('show filled links first, count mailto as present, and edit one row at a time', async ({ page, request }) => {
     const card = await createLinkedCard(request);
     await page.goto(`/cards?cardId=${card.id}`);
+    // Links is a named disclosure; the closed row says how many are added.
+    const disclosure = await openCardSection(page, 'links');
+    await expect(disclosure.locator('.dk-disclosure__meta')).toHaveText('2 of 3 added');
     const section = page.locator('#card-panel .workflow-links-section');
     await expect(section).toBeVisible();
     await expect(section.locator('.link-row__label')).toHaveText(['Guest email', 'Podcast document', 'Meetup']);
-    await expect(section.locator('.workflow-links-missing')).toHaveText('1 missing');
+    await expect(section.locator('.workflow-links-missing')).toHaveCount(0);
     await expect(section.locator('input')).toHaveCount(0);
 
     const email = section.locator('.link-row', { hasText: 'Guest email' });
@@ -69,7 +73,7 @@ test.describe('Card links', () => {
     expect((await saved).status()).toBe(200);
     const meetupLink = section.locator('.link-row', { hasText: 'Meetup' }).locator('.link-row__link');
     await expect(meetupLink).toContainText('meetup.com/…/314993406');
-    await expect(section.locator('.workflow-links-missing')).toHaveCount(0);
+    await expect(page.locator('#card-panel [data-card-section="links"] .dk-disclosure__meta')).toHaveText('3 links');
     const stored = (await json(await request.get(`/api/cards/${card.id}`))).card;
     expect(stored.cardLinks.find((link) => link.name === 'Meetup').url)
       .toBe('https://www.meetup.com/synthetic/events/314993406/');

@@ -32,7 +32,7 @@ test('Create card requires a Template and opens the Card linked to it', async ({
   expect(tasks.map((task) => task.templateTaskRef)).toEqual(['prepare-output']);
 
   const panel = page.locator('#card-panel');
-  await expect(panel).toContainText('Template: Synthetic Git-authored workflow');
+  await expect(panel.locator('.dk-record__context .card-template-link')).toHaveText('Synthetic Git-authored workflow');
   await expect(panel).not.toContainText('not created from a Template');
   await expect(panel.getByRole('button', { name: 'Reload template status' })).toHaveCount(0);
 });

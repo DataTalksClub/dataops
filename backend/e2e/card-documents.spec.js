@@ -1,3 +1,4 @@
+const { openCardSection } = require('./helpers/card-sections');
 const { test, expect } = require('@playwright/test');
 async function cardFor(request, type) {
   const template = await request.post('/__e2e__/template-fixtures', { data: {
@@ -15,6 +16,7 @@ for (const type of ['webinar', 'workshop', 'q-and-a']) {
   test(`${type} card has an editable staff-only document workspace`, async ({ page, request }) => {
     const card = await cardFor(request, type);
     await page.goto(`/cards?cardId=${card.id}`);
+    await openCardSection(page, 'materials');
     const workspace = page.getByRole('region', { name: 'Staff-only card documents', exact: true });
     await expect(workspace).toBeVisible();
     await expect(workspace.getByText('Only signed-in staff can open these documents. Guest codes do not grant access.', { exact: true })).toBeVisible();
@@ -27,6 +29,7 @@ for (const type of ['webinar', 'workshop', 'q-and-a']) {
     await expect(workspace.getByText('Saved.', { exact: true })).toBeVisible();
     expect(await page.evaluate(() => window.privateDocumentExecuted)).toBeUndefined();
     await page.reload();
+    await openCardSection(page, 'materials');
     await workspace.getByText('Private host plan · note', { exact: true }).click();
     await expect(workspace.getByRole('textbox', { name: 'Document content', exact: true })).toHaveValue(content);
     await expect(workspace.getByText('Guest review and comments', { exact: true })).toHaveCount(0);
@@ -45,6 +48,7 @@ test('newer edits survive refresh while an earlier card document save is pending
   const created = await request.post('/api/card-documents', { data: { cardId: card.id, kind: 'note', title: 'Private plan', content: 'Original' } });
   const doc = (await created.json()).document;
   await page.goto(`/cards?cardId=${card.id}`);
+  await openCardSection(page, 'materials');
   const workspace = page.getByRole('region', { name: 'Staff-only card documents', exact: true });
   await workspace.getByText('Private plan · note', { exact: true }).click();
   const text = workspace.getByRole('textbox', { name: 'Document content', exact: true });

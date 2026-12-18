@@ -606,7 +606,7 @@ test.describe('canonical Tasks and Workflows browser behavior', () => {
     for (const taskTitle of [missingArtifactTitle, proofTitle, completedTitle]) {
       await expect(page.locator('#card-panel .card-checklist-label', { hasText: taskTitle })).toBeVisible();
     }
-    await expect(page.locator('#card-panel .card-checklist-percent')).toHaveText('67%');
+    await expect(page.locator('#card-panel .workflow-checklist-section [role="progressbar"]')).toHaveAttribute('aria-valuenow', '67');
     await expect(page.locator('#card-panel .card-stage-select')).toHaveValue('preparation');
     const stageChanged = page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -644,14 +644,12 @@ test.describe('canonical Tasks and Workflows browser behavior', () => {
     await expect.poll(async () => (await json(await context.request.get(`/api/tasks/${missingArtifactTask.id}`))).status).toBe('done');
     await page.reload();
     await expect(page.locator('#card-panel [role="progressbar"]')).toHaveAttribute('aria-valuenow', '100');
-    await expect(page.locator('#card-panel')).toContainText('3/3 tasks');
-    await expect(page.locator('#card-panel .card-stage-static')).toHaveText('Completed');
-    await expect(page.locator('#card-panel .card-completion-meta')).toContainText('from Announced');
-    await expect(page.locator('#card-panel .card-checklist-percent')).toHaveText('100%');
+    await expect(page.locator('#card-panel')).toContainText('3 of 3 done');
+    await expect(page.locator('#card-panel [data-card-status="completed"]')).toHaveText('Completed');
+    await expect(page.locator('#card-panel [data-card-completion]')).toContainText('from Announced');
     await page.reload();
-    await expect(page.locator('#card-panel .card-stage-static')).toHaveText('Completed');
-    await expect(page.locator('#card-panel .card-completion-meta')).toContainText('from Announced');
-    await expect(page.locator('#card-panel .card-checklist-percent')).toHaveText('100%');
+    await expect(page.locator('#card-panel [data-card-status="completed"]')).toHaveText('Completed');
+    await expect(page.locator('#card-panel [data-card-completion]')).toContainText('from Announced');
     await expect(page.locator('#card-panel [role="progressbar"]')).toHaveAttribute('aria-valuenow', '100');
 
     recordCapabilityEvidence(testInfo, [

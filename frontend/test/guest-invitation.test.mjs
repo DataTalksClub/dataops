@@ -4,6 +4,8 @@ import { FakeDocument, findByText } from './support/fake-dom.mjs';
 import { renderCardGuestInvitation } from '../src/surfaces/work-detail/card-summary.js';
 const originalDocument = globalThis.document;
 afterEach(() => { globalThis.document = originalDocument; });
+// The receipt's state is said once: on the closed disclosure row, fed from this label.
+const state = (section) => section.dataset.invitationStatus;
 const render = (intake, context = {}) => {
   globalThis.document = new FakeDocument();
   return renderCardGuestInvitation({ request: async () => { throw new Error('No request expected'); }, workApiUrl: path => path, ...context }, { id: 'synthetic-card', guestIntake: intake });
@@ -11,13 +13,13 @@ const render = (intake, context = {}) => {
 test('receipt requires provider message evidence before displaying sent', () => {
   for (const status of ['queued', 'preparing', 'sent']) {
     const section = render({ status, recipient: 'guest@example.test' });
-    assert.match(section.textContent, /Invitation preparing/);
-    assert.doesNotMatch(section.textContent, /Invitation sent/);
+    assert.equal(state(section), 'Preparing');
     assert.equal(section.querySelector('button'), null);
   }
   const section = render({ status: 'sent', messageId: 'synthetic-message', sentAt: '2030-11-01T09:15:00Z', recipient: 'guest@example.test', startIso: '2030-12-02T12:00:00Z' });
-  assert.match(section.textContent, /Invitation sent/);
-  assert.match(section.textContent, /Proposed time:/);
+  assert.equal(state(section), 'Sent');
+  assert.deepEqual(section.querySelectorAll('dt').map((term) => term.textContent), ['Guest', 'Proposed time', 'Sent', 'Email']);
+  assert.match(section.querySelector('a').textContent, /^Sent invitation/);
   assert.match(section.querySelector('[data-invitation-sent-at]').textContent, /1 Nov 2030.*10:15/);
   assert.match(section.querySelector('a').href, /synthetic-message$/);
 });
@@ -40,8 +42,7 @@ test('only a skipped first invitation exposes send action; clicking queues once'
   assert.equal(calls[0][0], '/api/cards/synthetic-card/guest-intake/send');
   assert.equal(calls[0][1].method, 'POST');
   assert.equal(reloads, 1);
-  assert.match(section.textContent, /Invitation preparing/);
-  assert.doesNotMatch(section.textContent, /Invitation sent/);
+  assert.equal(state(section), 'Preparing');
 });
 test('preparing receipt refreshes to sent or failed and stops after terminal evidence', async () => {
   for (const status of ['sent', 'failed']) {
@@ -55,7 +56,7 @@ test('preparing receipt refreshes to sent or failed and stops after terminal evi
     await scheduled[0]();
     assert.equal(requests, 1);
     assert.equal(scheduled.length, 1);
-    assert.match(section.textContent, status === 'sent' ? /Invitation sent/ : /Invitation could not be sent/);
+    assert.equal(state(section), status === 'sent' ? 'Sent' : 'Could not be sent');
   }
 });
 test('closing the Card stops pending invitation checks without another request', async () => {
@@ -71,8 +72,7 @@ test('paused and cancelled receipts show honest states without background pollin
   for (const status of ['paused', 'cancelled']) {
     const scheduled = [];
     const section = render({ status }, { schedule: callback => { scheduled.push(callback); return 1; } });
-    assert.match(section.textContent, new RegExp(`Invitation ${status}`));
-    assert.doesNotMatch(section.textContent, /Invitation preparing/);
+    assert.equal(state(section), status === 'paused' ? 'Paused' : 'Cancelled');
     assert.equal(scheduled.length, 0);
   }
   globalThis.document = new FakeDocument();

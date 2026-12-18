@@ -1702,7 +1702,11 @@ describe("Work Detail surface boundary", () => {
     assert.equal(rows()[1].querySelector('input[type="checkbox"]').checked, true);
     assert.equal(rows()[1].querySelector(".card-checklist-label").classList.contains("is-done"), true);
     // Skipped counts as resolved in the progress, as Card completion does.
-    assert.equal(harness.cardPanelBody.querySelector(".card-checklist-percent").textContent, "67%");
+    // The count is said once, in the Tasks heading; the bar draws it.
+    assert.equal(harness.cardPanelBody.querySelector(".card-checklist-percent"), null);
+    const tasksSection = harness.cardPanelBody.querySelector(".workflow-checklist-section");
+    assert.match(tasksSection.querySelector(".dk-record__section-meta").textContent, /^2 of 3 done/);
+    assert.equal(tasksSection.querySelector(".ops-progress").getAttribute("aria-valuenow"), "67");
   });
 
   test("strips legacy Overview docs and Links TODO boilerplate while rendering real description anchors", async () => {
@@ -1907,7 +1911,7 @@ describe("Work Detail surface boundary", () => {
     assert.deepEqual(harness.errors, []);
   });
 
-  test("lists Card artifacts above the Tasks checklist", async () => {
+  test("leads the Card with its Tasks and keeps artifacts in a named disclosure", async () => {
     const card = {
       id: "card-artifacts-first",
       version: 1,
@@ -1950,17 +1954,20 @@ describe("Work Detail surface boundary", () => {
 
     harness.api.prepareCardPanel(card.id);
     await harness.api.hydrateCardPanel(card.id, 1);
-    const main = harness.cardPanelBody.querySelector(".workflow-modal-main");
+    // Tasks lead the record's main column; artifacts follow in a named,
+    // closed disclosure that says how many there are.
+    const main = harness.cardPanelBody.querySelector(".dk-record__main");
     const order = main.children.map((child) => child.className);
-    const artifactsIndex = order.findIndex((names) =>
-      names.includes("workflow-artifacts-section"),
-    );
     const tasksIndex = order.findIndex((names) =>
       names.includes("workflow-checklist-section"),
     );
-    assert.ok(artifactsIndex !== -1);
+    const afterIndex = order.findIndex((names) => names.includes("card-record-after"));
     assert.ok(tasksIndex !== -1);
-    assert.ok(artifactsIndex < tasksIndex);
+    assert.ok(afterIndex > tasksIndex);
+    const artifacts = main.querySelector('[data-card-section="artifacts"]');
+    assert.ok(artifacts.querySelector(".workflow-artifacts-section"));
+    assert.ok(!artifacts.open, "closed until someone opens it");
+    assert.match(artifacts.querySelector(".dk-disclosure__meta").textContent, /^\d+ artifacts?$/);
     assert.match(main.textContent, /Sponsor proof document/);
     const refs = harness.cardPanelBody.querySelector(
       ".workflow-references-section",
@@ -3501,7 +3508,7 @@ describe("Work Detail surface boundary", () => {
     harness.api.prepareCardPanel(card.id);
     await harness.api.hydrateCardPanel(card.id, 1);
     assert.equal(harness.cardPanelTitle.textContent, "August newsletter");
-    assert.ok(findByText(harness.cardPanelBody, "Tasks", "div"));
+    assert.ok(findByText(harness.cardPanelBody, "Tasks", "h2"));
 
     const stage = harness.cardPanelBody.querySelector("select");
     stage.value = "announced";
@@ -3633,7 +3640,11 @@ describe("Work Detail surface boundary", () => {
     const labels = () => [...harness.cardPanelBody.querySelectorAll(".link-row__label")]
       .map((label) => label.textContent);
     assert.deepEqual(labels(), ["Guest email", "Podcast document", "Luma", "Meetup"]);
-    assert.equal(harness.cardPanelBody.querySelector(".workflow-links-missing").textContent, "1 missing");
+    // Said once: the closed Links row carries the count.
+    assert.equal(harness.cardPanelBody.querySelector(".workflow-links-missing"), null);
+    const linksMeta = () => harness.cardPanelBody
+      .querySelector('[data-card-section="links"] .dk-disclosure__meta').textContent;
+    assert.equal(linksMeta(), "3 of 4 added");
     // No text input until someone edits.
     assert.equal(harness.cardPanelBody.querySelector(".link-row__input"), null);
 
@@ -3683,7 +3694,7 @@ describe("Work Detail surface boundary", () => {
     const saved = [...harness.cardPanelBody.querySelectorAll(".link-row")]
       .find((row) => row.dataset.linkName === "Meetup");
     assert.equal(saved.querySelector(".link-row__address").textContent, "meetup.com/…/1");
-    assert.equal(harness.cardPanelBody.querySelector(".workflow-links-missing"), null);
+    assert.equal(linksMeta(), "4 links");
     assert.deepEqual(harness.errors, []);
   });
 
@@ -4340,7 +4351,7 @@ describe("Work Detail surface boundary", () => {
       new FakeElement("body"),
     );
     const navigations = [];
-    const row = renderCardTemplateLink(
+    const link = renderCardTemplateLink(
       {
         navigateCanonicalWorkspace: (path, params) => {
           navigations.push({ path, params });
@@ -4353,12 +4364,12 @@ describe("Work Detail surface boundary", () => {
       },
       "tpl-news",
     );
-    assert.equal(row.className, "card-template-link-row");
-    const [link] = row.children;
-    assert.equal(link.textContent, "Template · View template");
+    // The template's name is the link; no "Template: … · View template" chip.
+    assert.equal(link.className, "card-template-link");
+    assert.equal(link.textContent, "Template");
+    link.isConnected = true;
     await nextTicks();
-    assert.equal(link.textContent, "Template: Newsletter · View template");
-    assert.equal(link.querySelector("svg").dataset.icon, "newspaper");
+    assert.equal(link.textContent, "Newsletter");
     await link.dispatch("click");
     assert.deepEqual(navigations, [
       { path: "/templates", params: { templateId: "tpl-news" } },
@@ -4406,8 +4417,10 @@ describe("Work Detail surface boundary", () => {
 
     harness.api.prepareCardPanel(active.id);
     await harness.api.hydrateCardPanel(active.id, 1);
-    const parkButton = findByText(harness.cardPanelBody, "Park", "button");
+    // Park is one item in the More menu, not a button beside the state.
+    const parkButton = findByText(harness.cardPanelBody, "Park card", "button");
     assert.ok(parkButton);
+    assert.equal(parkButton.getAttribute("role"), "menuitem");
     await parkButton.click();
     assert.deepEqual(writes, [
       { url: `/api/cards/${active.id}/park`, body: { expectedVersion: 1 } },
@@ -4430,44 +4443,82 @@ describe("Work Detail surface boundary", () => {
     });
   });
 
-  test("shows people, sponsor bylines, and issue chips in the Card detail", async () => {
-    const { createCardSummary } = await import(
+  test("the Card head says each thing once: context, one state line, Stage, and a More menu", async () => {
+    const { createCardHead, createCardNext } = await import(
       "../src/surfaces/work-detail/card-summary.js"
     );
     globalThis.document = new FakeDocument(
       new FakeElement("main"),
       new FakeElement("body"),
     );
+    const calls = [];
     const base = {
       cardAnchorTone: () => "upcoming",
       detail: {},
       formatCardAnchorLabel: (value) => value,
       isArchivedWorkCard: () => false,
+      isParkedWorkCard: () => false,
       labelizeWorkValue: (value) => value,
+      navigateCanonicalWorkspace: () => {},
+      request: async () => ({}),
+      workApiUrl: (path) => path,
       progress: { total: 1, done: 0, overdue: 0, waiting: 0, missingProof: 0, nextDueTask: null },
-      state: { workSnapshot: { usersById: new Map() } },
+      state: { workSnapshot: { usersById: new Map([["u1", { name: "Grace" }]]) } },
       today: "2026-08-12",
       updateCardStage: () => {},
+      updateCardSponsored: (id, value) => calls.push(["sponsored", id, value]),
+      parkCardPanel: (id) => calls.push(["park", id]),
+      openTaskPanel: (id) => calls.push(["task", id]),
       workCardIssueNumber: (card) => card.issueNumber || "",
       workCardSubtitle: (card) => (card.people || []).join(", ") || card.sponsor || "",
       workTaskTitle: (task) => task.description,
     };
-    const people = createCardSummary({
+    const people = createCardHead({
       ...base,
-      card: { id: "pod", title: "Playbook", people: ["Tony Zeljkovic", "Juan Manuel Perafan"] },
+      card: { id: "pod", title: "Playbook", templateId: "t", people: ["Tony Zeljkovic", "Juan Manuel Perafan"] },
     });
-    assert.match(people.textContent, /PeopleTony Zeljkovic, Juan Manuel Perafan/);
-    const sponsor = createCardSummary({
+    assert.match(people.querySelector(".dk-record__context").textContent, /Tony Zeljkovic, Juan Manuel Perafan/);
+    // No title in the head: the dialog head carries it.
+    assert.equal(people.querySelector(".dk-record__title"), null);
+    const sponsor = createCardHead({
       ...base,
-      card: { id: "news", title: "Weekly email", sponsor: "Astronomer", issueNumber: "298" },
+      progress: { ...base.progress, overdue: 2 },
+      card: { id: "news", title: "Weekly email", templateId: "t", sponsor: "Astronomer", issueNumber: "298", sponsored: true },
     });
-    assert.match(sponsor.textContent, /SponsorAstronomer/);
-    assert.match(sponsor.textContent, /#298/);
-    const plain = createCardSummary({
+    assert.match(sponsor.querySelector(".dk-record__context").textContent, /Astronomer/);
+    const state = sponsor.querySelector(".dk-record__state");
+    assert.match(state.textContent, /#298/);
+    assert.deepEqual(state.querySelectorAll(".dk-badge").map((badge) => badge.textContent), ["2 overdue"]);
+    // Sponsored: one fact and one control (a menu item), never a chip, a toggle and a checkbox.
+    assert.equal(state.querySelectorAll("[data-card-sponsored-flag]").length, 1);
+    assert.equal(sponsor.querySelectorAll('input[type="checkbox"]').length, 0);
+    const actions = sponsor.querySelector(".dk-record__actions");
+    assert.equal(actions.children[0].querySelector("select").className, "dk-select card-stage-select");
+    assert.equal(actions.querySelectorAll(".dk-button--primary").length, 0);
+    assert.equal(actions.querySelectorAll(".dk-button--danger").length, 0);
+    const items = sponsor.querySelectorAll(".dk-menu__item");
+    assert.deepEqual(items.map((item) => item.textContent), ["Remove sponsored mark", "Park card"]);
+    await items[0].click();
+    await items[1].click();
+    assert.deepEqual(calls, [["sponsored", "news", false], ["park", "news"]]);
+
+    // The next step is said once, with the one filled button of the first screen.
+    const task = { id: "task-9", description: "Record the interview", date: "2026-08-10", assigneeId: "u1" };
+    const next = createCardNext({
       ...base,
-      card: { id: "plain", title: "Untitled" },
+      card: { id: "pod" },
+      progress: { ...base.progress, nextDueTask: task },
     });
-    assert.doesNotMatch(plain.textContent, /People|Sponsor/);
+    assert.equal(next.querySelector(".dk-next__text").textContent, "Record the interview");
+    assert.equal(next.querySelector(".dk-next__meta").textContent, "Was due 2026-08-10 · Grace");
+    const open = next.querySelectorAll("button");
+    assert.equal(open.length, 1);
+    assert.match(open[0].className, /dk-button--primary/);
+    await open[0].click();
+    assert.deepEqual(calls.at(-1), ["task", "task-9"]);
+    const idle = createCardNext({ ...base, card: { id: "pod" } });
+    assert.equal(idle.querySelector(".dk-next__text").textContent, "No open tasks");
+    assert.equal(idle.querySelector("button"), null);
   });
 
   // Kit dialogs are mounted on document.body and opened with showModal; the
@@ -4652,11 +4703,15 @@ describe("Work Detail surface boundary", () => {
     try {
       harness.api.prepareCardPanel(card.id);
       await harness.api.hydrateCardPanel(card.id, 1);
-      const more = harness.cardPanelBody.querySelector(".card-overflow-trigger");
+      // Delete lives in the More menu, last, in danger text: never a button
+      // beside the Card's routine actions.
+      const more = harness.cardPanelBody.querySelector(".dk-record__more-trigger");
       assert.equal(more.getAttribute("aria-haspopup"), "menu");
-      await more.click();
-      assert.equal(more.getAttribute("aria-expanded"), "true");
-      await findByText(harness.cardPanelBody, "Delete card…", "button").click();
+      const remove = findByText(harness.cardPanelBody, "Delete card…", "button");
+      assert.match(remove.className, /dk-menu__item--danger/);
+      assert.equal(remove.parentElement.children.at(-1), remove);
+      assert.equal(harness.cardPanelBody.querySelectorAll(".dk-record__actions > .dk-button--danger").length, 0);
+      await remove.click();
       await waitFor(() => dialogs.dialog("delete-card")?.open, "delete confirm opens after the card loads");
       const dialog = dialogs.dialog("delete-card");
       assert.match(dialog.textContent, /Synthetic duplicate issue/);

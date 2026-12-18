@@ -213,13 +213,6 @@ export function renderCardLinksSection(options) {
   const section = document.createElement("div");
   section.className =
     "task-history workflow-detail-section workflow-links-section";
-  const header = document.createElement("div");
-  header.className = "workflow-links-header";
-  const heading = document.createElement("div");
-  heading.className = "task-history-label";
-  heading.textContent = "Links";
-  header.append(heading);
-  section.append(header);
   const filled = [];
   const missing = [];
   let missingEditorOpen = false;
@@ -264,12 +257,6 @@ export function renderCardLinksSection(options) {
       onSave: (value) => onSaveLink(linkName, value),
     });
     (linkUrl ? filled : missing).push(row);
-  }
-  if (missing.length) {
-    const count = document.createElement("span");
-    count.className = "workflow-links-missing";
-    count.textContent = `${missing.length} missing`;
-    header.append(count);
   }
   section.append(renderLinkList(filled, "Card links"));
   if (missing.length > 0) {

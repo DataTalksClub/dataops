@@ -133,8 +133,6 @@ body[data-workspace-view="tasks"] .workflow-references-section input {
 .workflow-references-section input {
     min-width: 44px;
     min-height: 44px;
-  }body[data-workspace-view="tasks"] .workflow-summary-top .card-stage-select {
-    min-height: 44px;
   }body[data-workspace-view="tasks"] .task-mutation-feedback-controls,
 body[data-workspace-view="tasks"] .card-mutation-feedback-controls {
     align-items: stretch;

@@ -24,10 +24,17 @@ test("a Card with a room shows its link and loads questions on one click", async
     request: async (url) => { calls.push(url); return { questions: [{ text: "Why?", authorName: null, score: 3, status: "visible" }] }; },
     workApiUrl: (p) => p,
   }, card);
-  assert.ok(section.textContent.includes("https://qna.dtcdev.click/r/x"));
+  // Rooms are links by name; the address is printed only inside the
+  // announcement, which is text meant to be copied.
+  const links = section.querySelectorAll("a");
+  assert.deepEqual(links.map((link) => [link.textContent, link.href]), [
+    ["Audience room (opens in new tab)", "https://qna.dtcdev.click/r/x"],
+    ["Presenter view (opens in new tab)", "https://qna.dtcdev.click/admin/rooms/1/present"],
+  ]);
+  assert.equal(section.querySelector(".card-qna__room").textContent.includes("https://"), false);
   assert.ok(section.textContent.includes("Register here: https://luma.com/abc"));
   assert.ok(section.textContent.includes("Ask questions live: https://qna.dtcdev.click/r/x"));
-  await section.querySelector("button").click();
+  await section.querySelector("[data-card-qna-questions]").click();
   assert.deepEqual(calls, ["/api/cards/c1/qna/questions"]);
   assert.ok(section.textContent.includes("Why? by Anonymous (+3)"));
 });
@@ -49,10 +56,10 @@ test("a native datatalks.club Q&A room renders the link and announcement without
     request: async (url) => { calls.push(url); return { questions: [] }; },
     workApiUrl: (p) => p,
   }, card);
-  assert.ok(section.textContent.includes("https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web/qna/"));
+  assert.equal(section.querySelector("a").href, "https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web/qna/");
   assert.ok(section.textContent.includes("Register here: https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web"));
   assert.ok(section.textContent.includes("Ask questions live: https://datatalks.club/events/469/giving-ai-agents-reliable-access-to-the-web/qna/"));
   assert.equal(section.querySelector("[data-card-qna-questions]"), null);
-  assert.equal(section.querySelector("button").textContent, "Copy announcement");
+  assert.deepEqual(section.querySelectorAll("button").map((button) => button.textContent), ["Copy audience link", "Copy announcement"]);
   assert.deepEqual(calls, []);
 });

@@ -57,7 +57,7 @@ export function renderCardDocuments({ card, request, workApiUrl }) {
   const actions = document.createElement('div');
   actions.className = 'card-docs__actions';
   const create = document.createElement('button'); create.type = 'submit';
-  create.className = 'dk-button dk-button--primary card-docs__create'; create.textContent = 'Create document';
+  create.className = 'dk-button dk-button--secondary card-docs__create'; create.textContent = 'Create document';
   const refresh = document.createElement('button'); refresh.type = 'button';
   refresh.className = 'dk-button dk-button--secondary card-docs__refresh';
   refresh.textContent = '↻ Refresh documents'; refresh.setAttribute('aria-label', 'Refresh documents');
@@ -180,46 +180,33 @@ export function renderCardDocuments({ card, request, workApiUrl }) {
 }
 
 /**
- * Top-of-card quick bar for event cards:
- * - Podcast: immediate `/podcast-docs/` link (AC12) + one-click live questions preview (AC19)
- * - All event cards (podcast, webinar, workshop): optional "Sponsored" flag toggle (AC18)
+ * The run flow of an event Card: the prepared questions from the guest
+ * document and the audience's questions, loaded on request. It sits with the
+ * Card's materials; the guest document itself is linked once, by name, in
+ * the materials list.
  */
-export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
+export function renderCardRunFlow({ card, request, workApiUrl }) {
   if (!isEventCard(card)) return null;
   const docs = visibleCardDocs(card);
   const podcastDoc = docs.find((d) => String(d.template || '') === 'podcast');
-  const podcastLinkFromCard = (card.cardLinks || []).find((l) => /\/podcast-docs\/[^/?#]+/.test(String(l.url || '')));
-  const podcastDocUrl = podcastDoc
-    ? `/podcast-docs/${encodeURIComponent(podcastDoc.id)}`
-    : (podcastLinkFromCard?.url || '');
+  const effectiveQna = card.sharedQna ?? card.qna;
+  if (!podcastDoc && !effectiveQna?.url) return null;
 
   const bar = document.createElement('section');
-  bar.className = 'workflow-detail-section card-event-quick-bar';
-  bar.dataset.cardEventQuickBar = '';
-
+  bar.className = 'card-run-flow';
+  bar.dataset.cardRunFlow = '';
   const row = document.createElement('div');
-  row.className = 'card-newsletter-slot__row';
-
-  if (podcastDocUrl) {
-    const docLink = document.createElement('a');
-    docLink.href = podcastDocUrl;
-    docLink.className = 'dk-button dk-button--secondary dk-button--sm';
-    docLink.dataset.cardPodcastDocTopLink = '';
-    docLink.textContent = 'Open Guest Document (/podcast-docs/)';
-    opensInNewTab(docLink);
-    row.append(docLink);
-  }
+  row.className = 'card-run-flow__row';
 
   let previewPanel = null;
   // Course streams show the shared parent course room (`sharedQna` from GET
   // /api/cards/:id); legacy per-child rooms stay in storage but are not shown.
-  const effectiveQna = card.sharedQna ?? card.qna;
-  if (podcastDoc || effectiveQna?.url) {
+  {
     const qBtn = document.createElement('button');
     qBtn.type = 'button';
-    qBtn.className = 'dk-button dk-button--primary dk-button--sm';
+    qBtn.className = 'dk-button dk-button--secondary dk-button--sm';
     qBtn.dataset.cardLiveQuestionsTrigger = '';
-    qBtn.textContent = 'Live questions preview';
+    qBtn.textContent = 'Show questions and run flow';
     row.append(qBtn);
 
     previewPanel = document.createElement('div');
@@ -230,7 +217,7 @@ export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
     qBtn.addEventListener('click', async () => {
       if (!previewPanel.hidden) {
         previewPanel.hidden = true;
-        qBtn.textContent = 'Live questions preview';
+        qBtn.textContent = 'Show questions and run flow';
         return;
       }
       qBtn.disabled = true;
@@ -294,48 +281,25 @@ export function renderCardEventQuickBar({ card, request, workApiUrl, reload }) {
           const emptyQna = document.createElement('p');
           emptyQna.className = 'dk-hint';
           emptyQna.textContent = isNativeWebsiteRoom && !effectiveQna?.questionsSavedAt
-            ? `Audience Q&A runs on datatalks.club (${effectiveQna.presentUrl || effectiveQna.url}).`
+            ? 'Audience Q&A runs on datatalks.club; open it from Audience Q&A.'
             : (effectiveQna?.url ? 'No audience questions yet.' : 'No Q&A room linked to this card.');
           previewPanel.append(emptyQna);
         }
 
         previewPanel.hidden = false;
-        qBtn.textContent = 'Hide live questions';
+        qBtn.textContent = 'Hide questions and run flow';
       } catch (err) {
         const errP = document.createElement('p');
         errP.className = 'dk-hint';
         errP.textContent = `Could not load questions: ${err?.message || 'request failed'}`;
         previewPanel.append(errP);
         previewPanel.hidden = false;
-        qBtn.textContent = 'Hide live questions';
+        qBtn.textContent = 'Hide questions and run flow';
       } finally {
         qBtn.disabled = false;
       }
     });
   }
-
-  const sponsoredLabel = document.createElement('label');
-  sponsoredLabel.className = 'card-sponsored-toggle';
-  const sponsoredCheck = document.createElement('input');
-  sponsoredCheck.type = 'checkbox';
-  sponsoredCheck.checked = card.sponsored === true;
-  sponsoredCheck.dataset.cardSponsoredToggle = '';
-  sponsoredCheck.addEventListener('change', async () => {
-    sponsoredCheck.disabled = true;
-    try {
-      await request(workApiUrl(`/api/cards/${encodeURIComponent(card.id)}`), {
-        method: 'PUT',
-        body: JSON.stringify({ expectedVersion: card.version, sponsored: sponsoredCheck.checked }),
-      });
-      await reload?.();
-    } catch {
-      sponsoredCheck.checked = card.sponsored === true;
-    } finally {
-      sponsoredCheck.disabled = false;
-    }
-  });
-  sponsoredLabel.append(sponsoredCheck, document.createTextNode(' Sponsored'));
-  row.append(sponsoredLabel);
 
   bar.append(row);
   if (previewPanel) bar.append(previewPanel);

@@ -92,7 +92,7 @@ test.describe('reviewed Card Template updates', () => {
     await expect(panel.locator('.card-ref-name')).toHaveCount(0);
     await expect(panel.locator('.card-ref-url')).toHaveCount(0);
     const linksSection = panel.locator('.workflow-links-section');
-    await expect(linksSection).toContainText('1 missing');
+    await expect(panel.locator('[data-card-section="links"] .dk-disclosure__meta')).toHaveText('0 of 1 added');
     await linksSection.getByRole('button', { name: 'Add Synthetic output' }).click();
     const draftLink = linksSection.locator('.link-row__input');
     await draftLink.fill('https://example.test/public-safe-output');
@@ -116,7 +116,7 @@ test.describe('reviewed Card Template updates', () => {
     await panel.getByRole('button', { name: 'Apply reviewed update' }).click();
     await expect(panel).not.toContainText('Update available:');
     await expect(panel).not.toContainText('Template definition');
-    await expect(panel.locator('.workflow-links-section')).toContainText('1 missing');
+    await expect(panel.locator('[data-card-section="links"] .dk-disclosure__meta')).toHaveText('0 of 1 added');
 
     const appliedTasks = (await json(await request.get(`/api/tasks?cardId=${card.id}`))).tasks;
     expect(appliedTasks.find(({ id }) => id === completed.id)).toMatchObject({

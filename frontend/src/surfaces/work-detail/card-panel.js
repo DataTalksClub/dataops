@@ -1,4 +1,6 @@
-import { renderCardDocumentSections, renderCardEventQuickBar } from './card-documents.js';
+import { renderCardDocumentSections, renderCardRunFlow } from './card-documents.js';
+import { createDisclosureMemory, recordLayout } from "../../core/record.js";
+import { composeCardRecord, tasksSummary } from "./card-layout.js";
 import { afterText, blockedReason, blockingPrerequisites, prerequisiteStatusLabel } from "../../core/task-dependencies.js";
 import { taskTitleParts } from "../../core/task-display.js";
 import {
@@ -19,10 +21,14 @@ import { ownerAvatar, resolveChecklistOwner } from "./card-display.js";
 import { renderCardLinkedFrom, renderChecklistLinkedCard } from "./task-linked-card.js";
 import {
   appendBreakableText,
-  createCardSummary,
+  cardDocLabel,
+  createCardAbout,
+  createCardHead,
+  createCardNext,
+  guestInvitationLabel,
   renderCardNewsletterIssue,
   renderCardGuestInvitation,
-  renderCardTemplateLink,
+  visibleCardDocs,
 } from "./card-summary.js";
 import { renderCardQna } from "./card-qna.js";
 import { renderCardEventTime, renderCardInvitesSection } from "./card-invites.js";
@@ -85,6 +91,7 @@ export function createCardPanel(context) {
   const linksMissingVisibility = new Map();
   const completedVisibility = new Map();
   const referencesVisibility = new Map();
+  const disclosureMemory = createDisclosureMemory();
 
   // A Card opens as a dialog over the page showing (`?card=`), which stays
   // as it was underneath. On the Cards pages, and outside any workspace page,
@@ -383,9 +390,9 @@ export function createCardPanel(context) {
       feedbackClaimedFocus = true;
     }
 
-    // Stage, flags, progress, next-up, and description (shared with
-    // card-summary.js to keep this module under the size contract).
-    const meta = createCardSummary({
+    // The record's parts, in reading order (card-layout.js): head, next
+    // step, Tasks, and the details as named disclosures.
+    const headContext = {
       ...context,
       card,
       deleteCardPanel,
@@ -395,58 +402,70 @@ export function createCardPanel(context) {
       today,
       updateCardSponsored,
       updateCardStage,
-    });
-    // The board badge replaces the legacy `[Tag]` title prefix; the detail
-    // panel carries the same Template link as a real button, above the
-    // stage/date summary.
-    main.append(
-      renderCardTemplateLink(
-        { navigateCanonicalWorkspace, request, workApiUrl },
-        card.templateId,
-      ),
-    );
-    main.append(meta);
-    const eventQuickBar = renderCardEventQuickBar({ card, request, workApiUrl, reload: reloadCardIntent });
-    if (eventQuickBar) main.append(eventQuickBar);
-    const invitation = renderCardGuestInvitation({ request, workApiUrl, reload: reloadCardIntent }, card);
-    if (invitation) main.append(invitation);
-    const qnaSection = renderCardQna({ request, workApiUrl }, card);
-    if (qnaSection) main.append(qnaSection);
-    main.append(renderCardNewsletterIssue({ request, workApiUrl, reload: reloadCardIntent }, card));
-    const materialsAction = renderWebinarMaterialsAction({ request, workApiUrl, reload: reloadCardIntent }, card, state.workSnapshot.templates);
-    if (materialsAction) main.append(materialsAction);
-    main.append(...renderCardDocumentSections({ card, request, workApiUrl }));
-    const templateUpdate = renderCardTemplateUpdate(card, data, {
-      detail,
-      reloadCardTemplateUpdate,
-      applyCardTemplateUpdate,
-      renderCardPanel,
-    });
-    if (templateUpdate) main.append(templateUpdate);
-
-    main.append(...renderCardLinkedFrom(card));
-    const publicEvent = renderPublicEventSection({ request, workApiUrl, reload: reloadCardIntent }, card, state.workSnapshot.templates);
-    if (publicEvent) main.append(publicEvent);
-    // The livestream opt-in sits with the public listing it streams for.
-    if (isPublicEventCard(card, state.workSnapshot.templates) || card.livestream) {
-      main.append(renderCardLivestream({ request, workApiUrl, reload: reloadCardIntent }, card));
-    }
-    if (Array.isArray(card.cardLinks) && card.cardLinks.length > 0) main.append(renderCardLinks(card));
-    if (card.templateDefinitionSnapshot?.eventPolicy || card.eventTime || card.calendarInvites?.length || tasks.some(taskRequiresCalendarInvite)) {
-      main.append(renderCardEventTime({ request, workApiUrl, reload: reloadCardIntent }, card));
-    }
-    if (Array.isArray(card.calendarInvites) && card.calendarInvites.length > 0) main.append(renderCardInvitesSection(card, { request, workApiUrl, reload: reloadCardIntent }));
+    };
+    const sectionContext = { request, workApiUrl, reload: reloadCardIntent };
+    const templates = state.workSnapshot.templates;
+    const invitationMeta = { label: guestInvitationLabel(card.guestIntake) };
+    const parts = {
+      head: createCardHead(headContext),
+      next: createCardNext(headContext),
+      about: createCardAbout(card),
+      invitation: invitationMeta,
+      issue: renderCardNewsletterIssue(sectionContext, card),
+      notices: [renderCardTemplateUpdate(card, data, {
+        detail,
+        reloadCardTemplateUpdate,
+        applyCardTemplateUpdate,
+        renderCardPanel,
+      })],
+    };
+    invitationMeta.node = renderCardGuestInvitation({
+      ...sectionContext,
+      onChange: (label) => {
+        const meta = cardPanelBody.querySelector('[data-card-section="invitation"] .dk-disclosure__meta');
+        if (meta) meta.textContent = label;
+      },
+    }, card);
+    parts.materials = {
+      docs: visibleCardDocs(card).map((doc) => ({ ...doc, title: cardDocLabel(doc) })),
+      nodes: [
+        renderWebinarMaterialsAction(sectionContext, card, templates),
+        ...renderCardDocumentSections({ card, request, workApiUrl }),
+        renderCardRunFlow({ card, request, workApiUrl }),
+      ],
+    };
+    parts.links = {
+      nodes: [
+        Array.isArray(card.cardLinks) && card.cardLinks.length > 0 ? renderCardLinks(card) : null,
+        ...renderCardLinkedFrom(card),
+      ],
+    };
+    const publicEvent = renderPublicEventSection(sectionContext, card, templates);
+    const hasSchedule = card.templateDefinitionSnapshot?.eventPolicy || card.eventTime
+      || card.calendarInvites?.length || tasks.some(taskRequiresCalendarInvite);
+    parts.event = {
+      label: publicEvent ? (card.publicSite ? "Published" : "Not published") : "",
+      nodes: [
+        hasSchedule ? renderCardEventTime(sectionContext, card) : null,
+        Array.isArray(card.calendarInvites) && card.calendarInvites.length > 0
+          ? renderCardInvitesSection(card, sectionContext) : null,
+        publicEvent,
+        // The livestream opt-in sits with the public listing it streams for.
+        isPublicEventCard(card, templates) || card.livestream ? renderCardLivestream(sectionContext, card) : null,
+        renderCardQna({ request, workApiUrl }, card),
+      ],
+    };
 
     {
       const artifactsSection = document.createElement("div");
-      artifactsSection.className =
-        "task-history workflow-detail-section workflow-artifacts-section";
+      artifactsSection.className = "workflow-artifacts-section";
       artifactsSection.append(
         renderArtifactList({
           ownerType: "card",
           ownerId: card.id,
           artifacts,
           required: false,
+          label: false,
           onRefresh: async () => {
             const token = getActiveWorkspaceRouteToken();
             if (!routeIsFresh(token) || detail.activeCardPanelId !== card.id) {
@@ -465,28 +484,16 @@ export function createCardPanel(context) {
           },
         }),
       );
-      main.append(artifactsSection);
+      parts.artifacts = { node: artifactsSection, count: artifacts.length };
     }
 
     if (tasks.length > 0) {
-      const checklistSection = document.createElement("div");
-      checklistSection.className =
-        "task-history workflow-detail-section workflow-checklist-section";
-      const checklistHeader = document.createElement("div");
-      checklistHeader.className = "card-checklist-header";
-      const checklistLabel = document.createElement("div");
-      checklistLabel.className = "task-history-label";
-      checklistLabel.textContent = "Tasks";
-      checklistHeader.append(checklistLabel);
-      if (progress.total > 0 && progress.percent > 0) {
-        const percent = document.createElement("span");
-        percent.className = "card-checklist-percent";
-        percent.textContent = `${progress.percent}%`;
-        percent.title = "Done and skipped Tasks count as resolved";
-        checklistHeader.append(percent);
-      }
-      checklistSection.append(checklistHeader);
-
+      // Progress is said once: "n of m done" in the heading, drawn by the bar.
+      const checklistSection = recordLayout.section({
+        title: "Tasks",
+        meta: tasksSummary(progress),
+        className: "workflow-checklist-section",
+      });
       if (progress.total > 0 && progress.percent > 0) {
         const bar = document.createElement("div");
         bar.className = `ops-progress${progress.percent >= 100 ? " is-complete" : ""}`;
@@ -563,7 +570,7 @@ export function createCardPanel(context) {
           list.append(renderCardChecklistItem(task, card.id, today));
       }
       checklistSection.append(list);
-      main.append(checklistSection);
+      parts.tasks = checklistSection;
     }
 
     // Process references: the card-wide union from the template, folded
@@ -584,7 +591,8 @@ export function createCardPanel(context) {
       card,
       tasks,
     );
-    if (refsSection) main.append(refsSection);
+    parts.references = refsSection;
+    main.append(composeCardRecord(disclosureMemory, card, parts));
     if (preserveDrafts) restoreCardPanelDrafts(capturedDrafts);
     if (feedbackClaimedFocus && detail.activeCardPanelFeedback?.focusSelector) {
       const focusTarget = main.querySelector(

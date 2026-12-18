@@ -1,4 +1,4 @@
-import { opensInNewTab } from "../../core/links.js";
+import { copyButton, namedLink } from "../../core/record.js";
 
 // The audience Q&A of an event Card (podcast, webinar, workshop,
 // office-hours): the public room link, the presenter view, and the audience
@@ -7,14 +7,12 @@ import { opensInNewTab } from "../../core/links.js";
 // Q&A, launch and office-hours streams) display the shared parent course
 // room from GET /api/cards/:id (`sharedQna`), never their own stale
 // per-child room. Cards without a room render nothing.
-function linkRow(label, href) {
+// A room is shown by its name; the address is one Copy away, never printed.
+function roomRow(label, href, copyLabel) {
   const row = document.createElement("p");
-  row.append(`${label}: `);
-  const link = document.createElement("a");
-  link.href = href;
-  link.textContent = href;
-  opensInNewTab(link);
-  row.append(link);
+  row.className = "card-qna__room";
+  row.append(namedLink(label, href));
+  if (copyLabel) row.append(copyButton(copyLabel, href));
   return row;
 }
 
@@ -40,18 +38,19 @@ export function renderCardQna({ request, workApiUrl }, card) {
   const qna = effectiveCardQna(card);
   if (!qna?.url) return null;
   const section = document.createElement("section");
-  section.className = "workflow-detail-section card-qna";
+  section.className = "card-qna";
   section.dataset.cardQna = "";
-  const heading = document.createElement("strong");
+  const heading = document.createElement("h4");
+  heading.className = "card-subsection-title";
   heading.textContent = qna.questionsSavedAt ? "Audience Q&A (closed, questions saved)" : "Audience Q&A";
-  section.append(heading, linkRow("Audience link", qna.url));
-  if (qna.presentUrl && !qna.questionsSavedAt) section.append(linkRow("Presenter view", qna.presentUrl));
+  section.append(heading, roomRow("Audience room", qna.url, "Copy audience link"));
+  if (qna.presentUrl && !qna.questionsSavedAt) section.append(roomRow("Presenter view", qna.presentUrl));
 
   const isNativeWebsiteRoom = /^https:\/\/datatalks\.club\//i.test(String(qna.url || "").trim());
   if (!isNativeWebsiteRoom || qna.questionsSavedAt) {
     const toggle = document.createElement("button");
     toggle.type = "button";
-    toggle.className = "btn btn-secondary";
+    toggle.className = "dk-button dk-button--secondary dk-button--sm";
     toggle.dataset.cardQnaQuestions = "";
     const label = qna.questionsSavedAt && qna.questions ? `Show saved questions (${qna.questions.length})` : "Show audience questions";
     toggle.textContent = label;
@@ -100,7 +99,7 @@ export function renderCardQna({ request, workApiUrl }, card) {
     pre.textContent = announcementText;
     const copy = document.createElement("button");
     copy.type = "button";
-    copy.className = "btn btn-secondary";
+    copy.className = "dk-button dk-button--secondary dk-button--sm";
     copy.textContent = "Copy announcement";
     copy.addEventListener("click", async () => {
       try {

@@ -60,6 +60,8 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 1440, height: 900
     const openBox = await open.boundingBox();
     expect(openBox.height).toBeLessThanOrEqual(viewport.width < 640 ? 52 : 40);
     await expect(panel.locator('.card-checklist-owner')).toHaveCount(3);
-    await expect(panel.locator('.card-checklist-percent')).toHaveText('67%');
+    // Progress is said once: the count in the Tasks heading, drawn by the bar.
+    await expect(panel.locator('.workflow-checklist-section .dk-record__section-meta')).toContainText('2 of 3 done');
+    await expect(panel.locator('.workflow-checklist-section [role="progressbar"]')).toHaveAttribute('aria-valuenow', '67');
   });
 }

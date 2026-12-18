@@ -288,10 +288,7 @@
 }/* The template's icon leads the badge in the accent, so a board of cards
    sorts itself by kind at a glance. */
 .workflow-card-template > svg,
-.card-template-link > svg {
-  flex: none;
-  color: var(--dk-accent-default);
-}.workflow-card-template-label {
+.workflow-card-template-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -302,30 +299,6 @@
 }.workflow-card-template:hover {
   background: var(--dk-bg-hover);
   color: var(--dk-text-heading);
-}.card-template-link-row {
-  display: flex;
-  justify-content: flex-start;
-}.card-template-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-full);
-  background: var(--dk-bg-muted);
-  color: var(--dk-text-primary);
-  padding: 3px 12px;
-  font-size: 12px;
-  font-weight: var(--dk-weight-regular);
-  line-height: 1.4;
-  cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
-}.card-template-link:hover {
-  border-color: var(--dk-border-strong);
-  background: var(--dk-bg-hover);
-  color: var(--dk-text-heading);
-}.card-template-link:focus-visible {
-  outline: 2px solid var(--dk-focus-ring);
-  outline-offset: 1px;
 }.workflow-card-anchor.is-today {
   border-color: transparent;
   background: var(--dk-info-bg);
@@ -378,13 +351,6 @@
   border-color: transparent;
   background: var(--dk-success-bg);
   color: var(--dk-success-text);
-  font-weight: 550;
-}.card-sponsored-toggle {
-  cursor: pointer;
-}.card-sponsored-toggle:disabled {
-  cursor: default;
-  opacity: 0.6;
-}.workflow-card-flag.card-sponsored-toggle {
   font-weight: 550;
 }.ops-workflow-card small {
   color: var(--dk-text-muted);
@@ -459,42 +425,6 @@
   display: grid;
   min-width: 0;
   gap: 16px;
-}.workflow-modal-sidebar {
-  display: grid;
-  position: sticky;
-  top: 0;
-  gap: 8px;
-}.workflow-sidebar-heading {
-  margin-bottom: 2px;
-  color: var(--dk-text-muted);
-  font-size: 12px;
-  font-weight: 600;
-}.workflow-detail-summary {
-  display: grid;
-  grid-template-columns: 1fr;
-  align-items: stretch;
-  gap: 8px;
-  border-top: 0;
-  padding-top: 0;
-}.workflow-stage-field {
-  display: grid;
-  gap: 5px;
-  color: var(--dk-text-muted);
-  font-size: 12px;
-  font-weight: 600;
-}.card-stage-select,
-.card-stage-static {
-  width: 100%;
-  min-height: 34px;
-  border-color: transparent;
-  background: var(--dk-bg-hover);
-  font-weight: 600;
-}.card-stage-static {
-  display: flex;
-  align-items: center;
-  border-radius: var(--dk-radius-md);
-  color: var(--dk-success-text);
-  padding: 7px 10px;
 }.workflow-sidebar-meta {
   display: grid;
   gap: 3px;
@@ -506,54 +436,6 @@
 }.workflow-sidebar-meta time {
   color: var(--dk-text-primary);
   font-weight: 600;
-}.workflow-summary-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}.workflow-summary-top .workflow-stage-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}.workflow-summary-top .card-stage-select,
-.workflow-summary-top .card-stage-static {
-  width: auto;
-  min-width: 150px;
-}.workflow-detail-summary .ops-progress {
-  height: 4px;
-  margin: 2px 0;
-  background: var(--dk-border-default);
-}.workflow-detail-summary .ops-progress i {
-  background: var(--dk-accent-default);
-}.workflow-detail-summary .ops-progress.is-complete i {
-  background: var(--dk-success-text);
-}.workflow-detail-summary .workflow-card-flags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}.workflow-next-task {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin: 0;
-  color: var(--dk-text-muted);
-  font-size: 12px;
-}.workflow-next-task > span {
-  white-space: nowrap;
-}.workflow-next-task strong {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  color: var(--dk-text-primary);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}.workflow-detail-summary .ops-card-chips {
-  display: flex;
-  grid-column: 1 / -1;
-  flex-wrap: wrap;
-  gap: 6px;
 }.ops-card-chip {
   border: 1px solid var(--dk-border-default);
   border-radius: var(--dk-radius-full);
@@ -596,9 +478,7 @@
 }.workflow-detail-section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  border-top: 1px solid var(--dk-border-default);
-  padding-top: 18px;
+  gap: var(--dk-space-3);
 }.workflow-detail-section > .task-history-label {
   color: var(--dk-text-heading);
   font-size: 14px;
@@ -810,16 +690,8 @@
 /* Named links (Card links): one dense row per link. The label sits in a
    fixed column, the value reads as a link (host plus a shortened path), and
    the input appears only while a row is being edited. */
-.workflow-links-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--dk-space-2);
-}
-.workflow-links-missing {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
+
+
 .link-rows {
   display: grid;
   margin: 0;
@@ -1546,5 +1418,119 @@
     display: flex;
     align-items: center;
     min-height: var(--dk-size-touch);
+  }
+}
+
+/* Card record (dakit record detail, docs/record-detail.md) --------------------
+   The head and the next step first, then the Card's Tasks beside its details
+   when the window has room, below them otherwise. Details are disclosures. */
+@media (min-width: 821px) {
+  #card-panel .task-modal-panel {
+    width: min(760px, calc(100vw - 40px));
+    height: auto;
+    max-height: min(860px, calc(100vh - 32px));
+  }
+}
+@media (min-width: 1140px) {
+  #card-panel .task-modal-panel:has(.dk-record--aside) {
+    width: min(1200px, calc(100vw - 40px));
+  }
+}
+.card-record {
+  --dk-record-aside: var(--dk-size-panel);
+  max-width: none;
+  gap: var(--dk-gap-block);
+}
+.card-record .dk-record__body {
+  gap: var(--dk-gap-block) var(--dk-gap-section);
+}
+.card-record .dk-record__main,
+.card-record .dk-record__aside {
+  gap: var(--dk-gap-block);
+}
+.card-record-head .card-template-link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--dk-text-link);
+  font: inherit;
+  cursor: pointer;
+}
+.card-record-head .card-template-link:hover {
+  color: var(--dk-text-link-hover);
+  text-decoration: underline;
+}
+.card-record-head [data-anchor-tone="overdue"],
+.card-record-head [data-anchor-tone="today"] {
+  color: var(--dk-text-heading);
+}
+.card-stage-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dk-space-2);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+.card-stage-field .card-stage-select {
+  width: auto;
+  min-width: 10rem;
+}
+/* Headings inside a disclosure are one step below the disclosure's title. */
+.card-record .dk-disclosure__body .task-history-label,
+.card-record .dk-disclosure__body > section > strong,
+.card-record .dk-disclosure__body .card-event-time__title,
+.card-record .dk-disclosure__body .card-docs__title,
+.card-record .card-subsection-title {
+  letter-spacing: 0;
+  margin: 0;
+  color: var(--dk-text-heading);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-regular);
+}
+.card-record .dk-disclosure__body > * + * {
+  margin-top: var(--dk-space-2);
+}
+.card-record .workflow-description-section {
+  display: grid;
+  gap: var(--dk-space-2);
+}
+.card-qna,
+.card-run-flow,
+.card-guest-invitation {
+  display: grid;
+  gap: var(--dk-space-2);
+  justify-items: start;
+}
+.card-qna__room {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-gap-control);
+  margin: 0;
+}
+.card-guest-invitation p {
+  margin: 0;
+}
+/* Sections laid out for a wide dialog fold to one column inside a narrow
+   disclosure, measured on the disclosure, not the window. */
+.card-record .dk-disclosure__body {
+  container: card-section / inline-size;
+}
+.card-record .dk-disclosure__body > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.card-record .dk-disclosure__body pre {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@container card-section (max-width: 559px) {
+  .card-event-time__grid,
+  .card-livestream__grid,
+  .card-docs__fields {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

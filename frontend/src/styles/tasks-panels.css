@@ -112,7 +112,7 @@ body[data-workspace-view="tasks"] .workflow-modal-panel .task-panel-body {
 }body[data-workspace-view="tasks"] .task-panel-body > *,
 body[data-workspace-view="tasks"] .workflow-modal-main > * {
   min-width: 0;
-}body[data-workspace-view="tasks"] .task-detail-meta:not(.workflow-detail-summary),
+}
 body[data-workspace-view="tasks"] .task-panel-route-context,
 body[data-workspace-view="tasks"] .task-delegation-notice,
 body[data-workspace-view="tasks"] .task-quality-notice {
@@ -120,18 +120,6 @@ body[data-workspace-view="tasks"] .task-quality-notice {
   border-radius: var(--dk-radius-md);
   background: var(--dk-bg-muted);
   padding: 12px 14px;
-}body[data-workspace-view="tasks"] .task-detail-meta:not(.workflow-detail-summary) {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px 16px;
-  border-top: 0;
-  color: var(--dk-text-muted);
-  font-size: 12px;
-}body[data-workspace-view="tasks"] .task-detail-meta:not(.workflow-detail-summary) > div {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}body[data-workspace-view="tasks"] .task-detail-meta:not(.workflow-detail-summary) strong {
-  color: var(--dk-text-primary);
 }body[data-workspace-view="tasks"] .task-status-badge {
   display: inline-flex;
   width: fit-content;
@@ -577,19 +565,6 @@ body[data-workspace-view="tasks"] .entity-route-mismatch h3:not([class*="dk-"]) 
   display: flex;
   flex-direction: column;
   gap: 12px;
-}body[data-workspace-view="tasks"] .workflow-detail-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  padding: 0;
-}body[data-workspace-view="tasks"] .workflow-summary-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 14px;
 }body[data-workspace-view="tasks"] .workflow-card-anchor {
   display: inline-flex;
   align-items: center;
@@ -634,77 +609,6 @@ body[data-workspace-view="tasks"] .entity-route-mismatch h3:not([class*="dk-"]) 
   background: var(--dk-info-bg);
   color: var(--dk-info-text);
   border-color: var(--dk-border-default);
-}body[data-workspace-view="tasks"] .workflow-summary-top .workflow-stage-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--dk-text-muted);
-}body[data-workspace-view="tasks"] .workflow-summary-top .card-stage-select {
-  appearance: none;
-  -webkit-appearance: none;
-  min-height: 28px;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%238b949e' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E") no-repeat right 9px center;
-  padding: 3px 26px 3px 10px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--dk-text-heading);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}body[data-workspace-view="tasks"] .workflow-summary-top .card-stage-select:hover {
-  border-color: var(--dk-border-strong);
-  background-color: var(--dk-bg-hover);
-}body[data-workspace-view="tasks"] .workflow-summary-top .card-stage-static {
-  min-height: 28px;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 3px 10px;
-  color: var(--dk-success-text);
-}body[data-workspace-view="tasks"] .workflow-next-task {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  align-items: baseline;
-  gap: 10px;
-  padding: 10px 14px;
-  margin: 0;
-  width: 100%;
-  box-sizing: border-box;
-  border: none;
-  border-radius: var(--dk-radius-sm);
-  background: var(--dk-bg-muted);
-  font-size: 13px;
-  line-height: 1.4;
-  text-align: left;
-}body[data-workspace-view="tasks"] .workflow-next-task > span:first-child {
-  display: inline-flex;
-  align-items: center;
-  font-size: 10.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--dk-text-muted);
-  padding: 2px 6px;
-  border-radius: var(--dk-radius-sm);
-  background: transparent;
-  border: none;
-  flex-shrink: 0;
-  margin-top: 1px;
-}body[data-workspace-view="tasks"] .workflow-next-task strong {
-  color: var(--dk-text-primary);
-  font-weight: 500;
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  white-space: normal;
-  word-break: break-word;
-  line-height: 1.45;
 }body[data-workspace-view="tasks"] .workflow-description {
   margin: 0;
   padding: 0;
@@ -754,18 +658,7 @@ body[data-workspace-view="tasks"] .entity-route-mismatch h3:not([class*="dk-"]) 
   cursor: pointer;
 }body[data-workspace-view="tasks"] .workflow-description-toggle:hover {
   text-decoration: underline;
-}body[data-workspace-view="tasks"] .workflow-detail-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  padding: 0;
-  border-top: 1px solid var(--dk-border-default);
-  padding-top: 12px;
-}body[data-workspace-view="tasks"] .workflow-detail-section > .task-history-label,
-body[data-workspace-view="tasks"] .card-checklist-header > .task-history-label {
+}body[data-workspace-view="tasks"] .workflow-detail-section > .task-history-label{
   display: flex;
   align-items: center;
   gap: 8px;
@@ -773,17 +666,6 @@ body[data-workspace-view="tasks"] .card-checklist-header > .task-history-label {
   font-weight: 650;
   color: var(--dk-text-heading);
   letter-spacing: -0.01em;
-}body[data-workspace-view="tasks"] .card-checklist-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}body[data-workspace-view="tasks"] .card-checklist-percent {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--dk-text-muted);
-  font-variant-numeric: tabular-nums;
-  font-family: var(--dk-font-sans);
 }body[data-workspace-view="tasks"] .workflow-checklist-section .ops-progress {
   height: 6px;
   border-radius: 3px;
@@ -906,15 +788,6 @@ body[data-workspace-view="tasks"] .workflow-modal-panel > .task-panel-header {
   }body[data-workspace-view="tasks"] .task-panel-body,
 body[data-workspace-view="tasks"] .workflow-modal-panel .task-panel-body {
     padding: 14px 14px 24px;
-  }body[data-workspace-view="tasks"] .task-detail-meta:not(.workflow-detail-summary) {
-    grid-template-columns: 1fr;
-  }body[data-workspace-view="tasks"] .workflow-summary-top .workflow-stage-field {
-    width: 100%;
-    margin-left: 0;
-  }body[data-workspace-view="tasks"] .workflow-summary-top .card-stage-select,
-body[data-workspace-view="tasks"] .workflow-summary-top .card-stage-static {
-    flex: 1 1 auto;
-    min-width: 0;
   }body[data-workspace-view="tasks"] .workflow-references-section .task-follow-up-row,
 body[data-workspace-view="tasks"] .workflow-references-section .task-history .task-follow-up-row {
     grid-template-columns: 1fr;
@@ -1108,16 +981,8 @@ body[data-workspace-view="tasks"] .task-skip-note p {
    trigger always ends the summary row, even when the row wraps onto a second
    line, so the end-aligned menu stays inside the Card panel instead of
    hanging past its start edge where the modal backdrop takes its clicks. */
-body[data-workspace-view="tasks"] .card-overflow {
-  position: relative;
-  margin-inline-start: auto;
-}
-body[data-workspace-view="tasks"] .card-overflow-menu {
-  position: absolute;
-  top: calc(100% + var(--dk-space-1));
-  right: 0;
-  z-index: 20;
-}
+
+
 body[data-workspace-view="tasks"] .work-dialog-field {
   display: grid;
   gap: var(--dk-space-1);

@@ -85,6 +85,9 @@ async function open(context, state, { width, height, theme }) {
   }, { theme });
   await page.setViewportSize({ width, height });
   await page.goto(`http://127.0.0.1:${server.address().port}/cards?cardId=${CARD.id}`);
+  // The Card keeps its details in named disclosures; Event holds the public listing.
+  await page.waitForSelector("[data-card-public-event]", { timeout: 15000, state: "attached" });
+  await page.evaluate(() => { document.querySelector('[data-card-section="event"]').open = true; });
   await page.waitForSelector("[data-card-public-event]", { timeout: 15000 });
   return { page, synthetic };
 }
