@@ -48,6 +48,7 @@ import {
   type ReceivedInvoiceDocumentCandidate,
   type ReconcileTolerances,
 } from "./month";
+import { normalizeDestination } from "./withdrawalDestination";
 import { listStatements, rowKeys, type StatementRecord } from "./service";
 import { listCrmRecords, listCrmItems } from "../db/sponsorCrm";
 import { getIntakeItem } from "../db/intake";
@@ -95,7 +96,12 @@ export type MonthRecord = {
   updatedAt: string;
 };
 
-export type ReconcileConfig = { rules: ClassificationRule[]; tolerances: ReconcileTolerances };
+export type ReconcileConfig = {
+  rules: ClassificationRule[];
+  tolerances: ReconcileTolerances;
+  /** Owner-withdrawal destinations a person set, keyed by bank row key. Not month-locked: an annotation, no reconciliation decision. */
+  withdrawalDestinations?: Record<string, string>;
+};
 
 /**
  * Rules shipped with the code name only public institutions and bank
@@ -122,6 +128,7 @@ export class MonthGateError extends Error {
   statusCode = 409;
   constructor(message: string, readonly blockers: unknown[], readonly reportPeriod?: string) { super(message); }
 }
+const BANK_ROW_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const badRequest = (message: string) => Object.assign(new Error(message), { statusCode: 400 });
 const notFound = (message: string) => Object.assign(new Error(message), { statusCode: 404 });
 
@@ -228,6 +235,8 @@ export async function getConfig(client: DynamoDBDocumentClient): Promise<Reconci
   return {
     rules: Array.isArray(stored?.rules) ? (stored!.rules as ClassificationRule[]) : DEFAULT_RULES,
     tolerances: { ...DEFAULT_TOLERANCES, ...((stored?.tolerances as Partial<ReconcileTolerances>) || {}) },
+    ...(stored?.withdrawalDestinations && typeof stored.withdrawalDestinations === "object"
+      ? { withdrawalDestinations: stored.withdrawalDestinations as Record<string, string> } : {}),
   };
 }
 
@@ -244,7 +253,15 @@ export function validateConfig(input: unknown): string[] {
         try { new RegExp(String(rule[field]), "i"); } catch { problems.push(`rule ${index} ${field} is not a valid pattern`); }
       }
       if (rule?.direction !== undefined && !["in", "out"].includes(String(rule.direction))) problems.push(`rule ${index} direction`);
+      if (rule?.destination !== undefined && !normalizeDestination(rule.destination)) problems.push(`rule ${index} destination must be a short account code such as n26`);
     });
+  }
+  if (value.withdrawalDestinations !== undefined) {
+    const destinations = value.withdrawalDestinations;
+    if (!destinations || typeof destinations !== "object" || Array.isArray(destinations)) problems.push("withdrawalDestinations must be an object of bank row key to account code");
+    else for (const [key, code] of Object.entries(destinations as Record<string, unknown>)) {
+      if (!BANK_ROW_KEY.test(key) || !normalizeDestination(code)) problems.push(`withdrawalDestinations.${key.slice(0, 40)}`);
+    }
   }
   if (value.tolerances !== undefined) {
     const tolerances = value.tolerances as Record<string, unknown>;
@@ -259,12 +276,29 @@ export async function saveConfig(client: DynamoDBDocumentClient, input: Partial<
   const problems = validateConfig(input);
   if (problems.length) throw badRequest(`invalid reconcile config: ${problems.join(", ")}`);
   const current = await getConfig(client);
-  const next = { rules: input.rules ?? current.rules, tolerances: { ...current.tolerances, ...(input.tolerances || {}) } };
+  const withdrawalDestinations = input.withdrawalDestinations ?? current.withdrawalDestinations;
+  const next = {
+    rules: input.rules ?? current.rules, tolerances: { ...current.tolerances, ...(input.tolerances || {}) },
+    ...(withdrawalDestinations ? { withdrawalDestinations } : {}),
+  };
   await client.send(new PutCommand({
     TableName: TABLE_BOOKKEEPING,
     Item: { PK: "RECONCILE-CONFIG#default", SK: "RECONCILE-CONFIG#default", id: "default", ...next, updatedBy: by, updatedAt: new Date().toISOString() },
   }));
   return next;
+}
+
+/** Set, or with no code clear, the account one owner withdrawal went to. Allowed in a closed month: it changes no reconciliation result. */
+export async function setWithdrawalDestination(client: DynamoDBDocumentClient, bankKey: string, destination: unknown, by: string): Promise<ReconcileConfig> {
+  if (!BANK_ROW_KEY.test(bankKey)) throw badRequest("bankKey is required");
+  const cleared = destination === null || destination === undefined || String(destination).trim() === "";
+  const code = cleared ? null : normalizeDestination(destination);
+  if (!cleared && !code) throw badRequest("destination must be a short account code such as n26, revolut or sparkasse");
+  const current = await getConfig(client);
+  const withdrawalDestinations = { ...(current.withdrawalDestinations || {}) };
+  if (code) withdrawalDestinations[bankKey] = code;
+  else delete withdrawalDestinations[bankKey];
+  return saveConfig(client, { withdrawalDestinations }, by);
 }
 
 /** Every stored bank row, rows repeated by an overlapping statement of the same account kept once (earliest upload wins). */
@@ -643,6 +677,7 @@ function viewFor(period: string, data: Snapshot, pairing: ReturnType<typeof pair
     rules: data.config.rules,
     tolerances: data.config.tolerances,
     pairing,
+    withdrawalDestinations: data.config.withdrawalDestinations,
   });
   const digest = exceptionDigest(table);
   return {

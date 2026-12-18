@@ -265,6 +265,21 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
 .bk-mandatory-payments td { padding: var(--dk-space-2); border-bottom: 1px solid var(--dk-border-default); color: var(--dk-text-body); }
 .bk-mandatory-payments__amount { font-family: var(--dk-font-mono); text-align: right; white-space: nowrap; }
 .bk-mandatory-payments th:last-child { text-align: right; }
+.bk-mandatory-payments tfoot :is(th, td) { padding: var(--dk-space-2); border-bottom: 0; color: var(--dk-text-heading); font-weight: var(--dk-weight-bold); text-align: left; }
+.bk-mandatory-payments td:first-child { white-space: nowrap; }
+.bk-mandatory-payments tfoot .bk-mandatory-payments__amount { text-align: right; }
+.bk-withdrawals th:nth-child(1) { width: 6.5em; }
+.bk-withdrawals :is(.bk-withdrawals__from, th:nth-child(4), .bk-withdrawals__to) { width: 9em; white-space: nowrap; }
+.bk-withdrawals__what { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bk-withdrawals__note { color: inherit; text-decoration: none; }
+.bk-withdrawals__note:hover { text-decoration: underline; }
+.bk-withdrawals__note:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 2px; border-radius: var(--dk-radius-sm); }
+/* The select's own inset stands in for half the cell padding, so its text sits under the "To" heading. */
+.bk-withdrawals td.bk-withdrawals__to { padding-left: var(--dk-space-1); }
+.bookkeeping-surface .bk-withdrawals__destination { width: 8em; }
+.bookkeeping-surface .bk-withdrawals__destination.is-unknown,
+.bk-withdrawals__unknown { color: var(--dk-text-muted); }
+.bk-withdrawals__unconverted { margin-left: var(--dk-space-2); color: var(--dk-text-muted); font-weight: var(--dk-weight-regular); }
 .bk-mandatory-payments__reference { margin-left: var(--dk-space-2); color: var(--dk-text-muted); }
 
 
@@ -334,8 +349,18 @@ tr.bk-month__totals-row > .bk-month__totals-cash {
   .bk-month__totals-spacer { display: none; }
   .bk-month__totals-line { flex-direction: column; gap: 0; }
   .bk-month__totals-figures { justify-content: flex-start; }
+  .bk-month__totals-note { flex-basis: 100%; }
+  .bk-month__totals-note + .bk-month__totals-note::before { content: none; }
   /* The tax and health-insurance review table wraps instead of scrolling. */
   .bk-mandatory-payments table { min-width: 0; }
+  /* Narrow screens keep what answers the question: where the money went, and which tax was paid. */
+  .bk-withdrawals .bk-withdrawals__from,
+  .bk-mandatory-payments .bk-mandatory-payments__who { display: none; }
+  .bk-withdrawals th:nth-child(1) { width: auto; }
+  .bk-withdrawals :is(th:nth-child(4), .bk-withdrawals__to) { width: 7em; }
+  .bookkeeping-surface .bk-withdrawals__destination { width: 6.5em; }
+  .bk-withdrawals__what { max-width: none; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+  .bk-mandatory-payments__reference { display: block; margin-left: 0; overflow-wrap: anywhere; }
 }
 
 /* Touch: every control in the page meets the 44px target. */

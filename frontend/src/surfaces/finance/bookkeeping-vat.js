@@ -1,6 +1,6 @@
 import { html } from "./shared.js";
 import { formatAmount, isOwnerWithdrawalReportExempt, ledgerDate, monthLabel, monthOf } from "./bookkeeping-format.js";
-import { groupByMonth, ledgerTableMarkup } from "./bookkeeping-ledger.js";
+import { withdrawalsTableMarkup } from "./bookkeeping-withdrawals.js";
 
 // The backend names the tax (`taxType`) from the payment reference; `line`
 // is the coarser fallback for entries that carry no tax type.
@@ -85,15 +85,14 @@ export function ownerWithdrawalEntries(entries, lens) {
   return (entries || []).filter((entry) => !entry.pendingInvoiceDraft && monthOf(entry) === lens && isOwnerWithdrawalEntry(entry));
 }
 
-export function ownerWithdrawalsMarkup(entries, lens, ledgerOptions) {
+export function ownerWithdrawalsMarkup(entries, lens, options) {
   if (!/^\d{4}-\d{2}$/.test(lens)) return "";
   const withdrawals = ownerWithdrawalEntries(entries, lens);
   const rows = withdrawals.length
-    ? ledgerTableMarkup({ ...ledgerOptions, groups: groupByMonth(withdrawals), hideGroupHead: true })
+    ? withdrawalsTableMarkup(withdrawals, options)
     : html`<p class="bk-mandatory-payments__state">No owner withdrawals recorded for this month.</p>`;
   return html`<section class="bk-mandatory-payments bk-owner-withdrawals" aria-labelledby="bk-owner-withdrawals-heading" data-owner-withdrawals>
     <h2 id="bk-owner-withdrawals-heading">Owner withdrawals</h2>
-    <p class="bk-mandatory-payments__hint">Shown separately for internal review; source and reconciliation rows remain visible.</p>
     ${rows}
   </section>`;
 }
@@ -120,7 +119,7 @@ export function mandatoryPaymentsMarkup(entries, lens, escapeHtml, state = "read
   const rows = exceptions.length
     ? exceptions.map((entry) => html`<tr>
         <td><time datetime="${escapeHtml(entry.date || "")}">${escapeHtml(ledgerDate(entry.date || ""))}</time></td>
-        <td>${escapeHtml(entry.counterparty || entry.description || "Unlabelled payment")}</td>
+        <td class="bk-mandatory-payments__who">${escapeHtml(entry.counterparty || entry.description || "Unlabelled payment")}</td>
         ${mandatoryKindMarkup(entry, escapeHtml)}
         <td class="bk-mandatory-payments__amount">${escapeHtml(mandatoryAmount(entry))}</td>
       </tr>`).join("")
@@ -130,7 +129,7 @@ export function mandatoryPaymentsMarkup(entries, lens, escapeHtml, state = "read
     <h2 id="bk-mandatory-payments-heading">${escapeHtml(sectionTitle)}</h2>
     <div class="bk-mandatory-payments__table-wrap" tabindex="0" role="region" aria-label="Scrollable tax and health-insurance entries">
       <table aria-label="Taxes and health insurance for ${escapeHtml(periodLabel)}">
-      <thead><tr><th>Date</th><th>Counterparty</th><th>Kind</th><th>Amount</th></tr></thead>
+      <thead><tr><th>Date</th><th class="bk-mandatory-payments__who">Counterparty</th><th>Kind</th><th>Amount</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
   </section>`;

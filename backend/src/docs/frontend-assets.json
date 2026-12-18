@@ -138,6 +138,7 @@
     "src/surfaces/finance/bookkeeping-vat.js",
     "src/surfaces/finance/bookkeeping-vendors.js",
     "src/surfaces/finance/bookkeeping-views.js",
+    "src/surfaces/finance/bookkeeping-withdrawals.js",
     "src/surfaces/finance/bookkeeping.js",
     "src/surfaces/finance/index.js",
     "src/surfaces/finance/inventory.js",

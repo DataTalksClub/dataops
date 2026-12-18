@@ -41,6 +41,7 @@ import {
   monthlyLedgerEntries,
   ownerWithdrawalsMarkup,
 } from "./bookkeeping-vat.js";
+import { saveWithdrawalDestination } from "./bookkeeping-withdrawals.js";
 import { html } from "./shared.js";
 import {
   FIELD_LABELS,
@@ -324,7 +325,7 @@ export function createBookkeepingSurface(context) {
         statementLinks,
         e: escapeHtml,
       };
-      const ownerSection = ownerWithdrawalsMarkup(sourceRows, lens, ledgerOptions);
+      const ownerSection = ownerWithdrawalsMarkup(sourceRows, lens, { ...ledgerOptions, monthView: reconciliationCache.get(lens) });
       const shown = filterEntries(scoped, filters, { accountNameOf: (entry) => resolveAccountName(entry, statementLinks) });
       surface.querySelector("[data-shown-count]").textContent =
         `${displayRowCount(shown)} of ${displayRowCount(scoped)}`;
@@ -686,6 +687,8 @@ export function createBookkeepingSurface(context) {
       else openTransaction(action.id);
     });
     ledger.addEventListener("change", (event) => {
+      const to = event.target.closest("[data-withdrawal-destination]");
+      if (to) return void safeAction(() => saveWithdrawalDestination(to, { request, workApiUrl, status, done: refreshReconciliation }), "Could not save");
       const select = event.target.closest("[data-inline-field]");
       if (!select) return;
       const { id, inlineField } = select.dataset;

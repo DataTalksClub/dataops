@@ -389,6 +389,8 @@ export function bankOnlyEntryFromMonthRow(row) {
     period: date.slice(0, 7),
     reconciliationOnly: true,
     bankKey: String(bank.key),
+    sourceAccountId: String(bank.accountId || ""),
+    ...(row.withdrawalDestination ? { withdrawalDestination: row.withdrawalDestination } : {}),
     ...(missingReceipt ? {
       missingReceipt,
       statementId: bank.statementId,

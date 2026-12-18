@@ -17,6 +17,7 @@
 import { createHash } from "crypto";
 import { normalizedAutoMatchVendor } from "../bookkeepingAutoMatch";
 import { isOwnerWithdrawalReportExempt } from "../finance/ownerPay";
+import { resolveWithdrawalDestination, type WithdrawalDestination } from "./withdrawalDestination";
 
 const DAY = 86_400_000;
 
@@ -57,6 +58,8 @@ export type ClassificationRule = {
   counterparty?: string;
   reference?: string;
   bankType?: string[];
+  /** owner_withdrawal rules: the code of the owner's account a matching row goes to. */
+  destination?: string;
 };
 
 export type ReconcileTolerances = {
@@ -250,7 +253,9 @@ export type MonthRow = {
   autoMatched?: boolean;
   confidence?: "exact" | "strong" | "proposed";
   amountDifference?: string;
-  classification?: { kind: ExceptionPolicy["kind"] | "known_vendor"; ruleId?: string; vendor?: string; category?: string };
+  classification?: { kind: ExceptionPolicy["kind"] | "known_vendor"; ruleId?: string; vendor?: string; category?: string; destination?: string };
+  /** Owner withdrawals: the owner's account the money went to; absent while unknown. */
+  withdrawalDestination?: WithdrawalDestination;
   exception?: { kind: ExceptionKind; proof: ExceptionProof; satisfied: boolean; evidence?: string; recorded?: RowException };
   /** Tax and health-insurance rows are shown separately and never block close. */
   tax?: boolean;
@@ -588,7 +593,10 @@ export function classify(bank: BankTx, rules: ClassificationRule[]): MonthRow["c
     if (rule.bankType && !rule.bankType.map((type) => type.toUpperCase()).includes(String(bank.bankType || "").toUpperCase())) continue;
     if (rule.counterparty && !new RegExp(rule.counterparty, "i").test(bank.counterparty)) continue;
     if (rule.reference && !new RegExp(rule.reference, "i").test(bank.reference || "")) continue;
-    return { kind: rule.kind, ruleId: rule.id, ...(rule.vendor ? { vendor: rule.vendor } : {}), ...(rule.category ? { category: rule.category } : {}) };
+    return {
+      kind: rule.kind, ruleId: rule.id, ...(rule.vendor ? { vendor: rule.vendor } : {}), ...(rule.category ? { category: rule.category } : {}),
+      ...(rule.kind === "owner_withdrawal" && rule.destination ? { destination: rule.destination } : {}),
+    };
   }
   if (direction === "in" && /finanzamt|bundeskasse|steuerverwaltung/i.test(bank.counterparty)) {
     return { kind: "tax_refund", ruleId: "tax-refund", category: "Taxes" };
@@ -665,6 +673,8 @@ export type MonthInput = {
   fx?: FxLookup;
   /** Pairing computed once over all months, reused per month. */
   pairing?: PairingResult;
+  /** Destinations a person set for owner withdrawals, keyed by bank row key. */
+  withdrawalDestinations?: Record<string, string>;
 };
 
 export function buildMonthTable(input: MonthInput): MonthTable {
@@ -722,6 +732,14 @@ export function buildMonthTable(input: MonthInput): MonthTable {
         ...(counter ? { evidence: `counter-row ${counter} (${bankByKey.get(counter)?.accountId}${bankByKey.get(counter)?.wallet ? ` ${bankByKey.get(counter)?.wallet}` : ""})` } : {}),
         ...(recorded ? { recorded } : {}),
       };
+    }
+    if (kind === "owner_withdrawal" || (pair && isOwnerWithdrawalReportExempt(pair.ledger))) {
+      const destination = resolveWithdrawalDestination({
+        set: input.withdrawalDestinations?.[bankRow.key],
+        rule: classification?.kind === "owner_withdrawal" ? classification.destination : undefined,
+        counterparty: bankRow.counterparty,
+      });
+      if (destination) row.withdrawalDestination = destination;
     }
     const ambiguous = pairing.ambiguous.get(bankRow.key);
     if (ambiguous) {

@@ -567,7 +567,9 @@ describe("Finance surface boundary", () => {
     await settle();
     const ledger = document.surface.querySelector(".bookkeeping-ledger");
     assert.match(ledger.innerHTML, /data-bank-only="synthetic-bank-owner-row"/);
-    assert.match(ledger.innerHTML, /Synthetic Owner Transfer[\s\S]*Owner withdrawal · confirmed/);
+    assert.match(ledger.innerHTML, /title="Synthetic Owner Transfer">Synthetic private withdrawal<\/td>/);
+    assert.match(ledger.innerHTML, /data-withdrawal-destination="synthetic-bank-owner-row"/);
+    assert.doesNotMatch(ledger.innerHTML, /Owner withdrawal · confirmed/);
     assert.doesNotMatch(ledger.innerHTML, /data-tx="synthetic-owner-row"|data-inline-field=/);
     assert.ok(requests.some(({ url }) => requestPath(url) === "/api/reconcile/months/2026-08"));
   });

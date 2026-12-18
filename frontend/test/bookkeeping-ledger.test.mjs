@@ -714,13 +714,14 @@ test("monthly tax partition keeps consulting fees and allocation totals in the o
   assert.match(ownerMarkup, /data-owner-withdrawals/);
   assert.match(ownerMarkup, /<h2 id="bk-owner-withdrawals-heading">Owner withdrawals<\/h2>/,
     "the section heading carries no month; the period navigator names it once at the top");
-  assert.doesNotMatch(ownerMarkup, /bk-month__head/,
-    "a single-month section has no in-table month group head row");
   assert.equal((ownerMarkup.match(/data-bank-only=/g) || []).length, 1,
     "the classified bank-only owner projection stays visible in the owner section");
   assert.equal((ownerMarkup.match(/data-tx="synthetic-owner-draw"/g) || []).length, 1,
     "the owner-pay draw stays visible in the owner section");
-  assert.match(ownerMarkup, /Synthetic private withdrawal[\s\S]*Owner withdrawal · confirmed/);
+  assert.match(ownerMarkup, /Synthetic private withdrawal/);
+  assert.doesNotMatch(ownerMarkup, /Owner withdrawal · confirmed|Shown separately|Cash incl\. VAT|Money in|bk-col-vat/,
+    "the section carries no ledger-only columns, hint line or cash footer");
+  assert.match(ownerMarkup, /<th scope="row" colspan="2">Total<\/th>[\s\S]*−€18\.00/);
   assert.doesNotMatch(ownerMarkup, /Synthetic Tax Office|Synthetic Refund Office|Synthetic Health Fund|Synthetic Compliance Advisor/);
 
   const fullCsv = formatFullCsv(rows.filter((entry) => !entry.reconciliationOnly));

@@ -41,6 +41,7 @@ import {
   saveConfig,
   setException,
   setInvoiceDisposition,
+  setWithdrawalDestination,
   unpairRows,
   voidLedgerRow,
 } from "../reconcile/monthService";
@@ -84,6 +85,12 @@ export async function handleReconcileRoutes(
       const body = parse(event.body || null);
       if (!body) return json(400, { error: "Invalid JSON" });
       return json(200, { config: await saveConfig(client, body as never, actor.id) });
+    }
+    if (path === "/api/reconcile/withdrawal-destination" && method === "PUT") {
+      const body = parse(event.body || null);
+      if (!body) return json(400, { error: "Invalid JSON" });
+      const config = await setWithdrawalDestination(client, String(body.bankKey || ""), body.destination, actor.id);
+      return json(200, { withdrawalDestinations: config.withdrawalDestinations || {} });
     }
     const route = path.match(/^\/api\/reconcile(\/[^/]+(?:\/[^/]+)?)?$/);
     const action = route?.[1] || "";
