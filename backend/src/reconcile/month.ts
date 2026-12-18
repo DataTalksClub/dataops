@@ -14,6 +14,7 @@
  * transfer, tax or health-insurance debit, platform payout, owner
  * withdrawal) need that kind's proof instead of a document.
  */
+import { timedSync } from "../requestTiming";
 import { createHash } from "crypto";
 import { normalizedAutoMatchVendor } from "../bookkeepingAutoMatch";
 import { isOwnerWithdrawalReportExempt } from "../finance/ownerPay";
@@ -509,7 +510,11 @@ export function withInvoiceCandidates(ledger: LedgerRow[], candidates: InvoiceCa
  * first. A bank row (or ledger row) whose two best open candidates tie is
  * not paired automatically.
  */
-export function pairAll(
+export function pairAll(...args: Parameters<typeof pairRows>): PairingResult {
+  return timedSync("pair", () => pairRows(...args));
+}
+
+function pairRows(
   bank: BankTx[],
   ledgerInput: LedgerRow[],
   decisions: ManualDecisions,

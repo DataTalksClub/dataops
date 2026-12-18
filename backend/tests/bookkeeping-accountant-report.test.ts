@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { ScanCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import { TABLE_BOOKKEEPING } from "../src/db/tableNames";
 import { handleBookkeepingRoutes } from "../src/routes/bookkeeping";
 import { formatAccountantCsv, formatAccountantHtml, selectAccountantReportRows } from "../src/finance/accountantReport";
 import { monthPackage } from "../src/reconcile/monthService";
@@ -98,6 +99,10 @@ function verifiedClient(rows: Array<Record<string, any>>): DynamoDBDocumentClien
     const input = command.input;
     if (input.Key) return { Item: [...documents, ...months].find((row) => row.PK === input.Key.PK) };
     const values = input.ExpressionAttributeValues || {};
+    // The one read of the whole table a report makes: everything, from the first segment.
+    if (command instanceof ScanCommand && input.TableName === TABLE_BOOKKEEPING && !input.FilterExpression) {
+      return { Items: input.Segment ? [] : [...rows.map((row) => ({ PK: `BOOKKEEPING#${row.id}`, SK: `BOOKKEEPING#${row.id}`, ...row })), ...documents, ...months, ...links] };
+    }
     if (values[":transaction"]) return { Items: rows };
     const prefix = values[":prefix"];
     return { Items: [...documents, ...months, ...links].filter((row) => prefix && row.PK.startsWith(prefix)) };
@@ -239,7 +244,11 @@ describe("native accountant report API", () => {
 
   it("applies the same payment readiness and currency gates to HTML", async () => {
     const row = { id: "invented-pending", transactionDate: "2033-10-01", amount: "5.00", currency: "EUR", entryType: "expense", category: "Consulting", ...REVIEWED };
-    const unverified = { send: async (command: any) => ({ Items: command.input.ExpressionAttributeValues?.[":transaction"] ? [row] : [] }) } as unknown as DynamoDBDocumentClient;
+    const stored = { PK: `BOOKKEEPING#${row.id}`, SK: `BOOKKEEPING#${row.id}`, ...row };
+    const unverified = { send: async (command: any) => ({
+      Items: command.input.ExpressionAttributeValues?.[":transaction"]
+        || (command instanceof ScanCommand && command.input.TableName === TABLE_BOOKKEEPING && !command.input.FilterExpression && !command.input.Segment) ? [stored] : [],
+    }) } as unknown as DynamoDBDocumentClient;
     for (const format of ["csv", "tsv", "html"]) {
       const response = await handleBookkeepingRoutes("/api/bookkeeping/reports/accountant", "GET", {
         httpMethod: "GET", path: "/api/bookkeeping/reports/accountant", headers: {},

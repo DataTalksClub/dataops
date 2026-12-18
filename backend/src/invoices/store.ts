@@ -1,5 +1,6 @@
 import { GetCommand, PutCommand, ScanCommand, UpdateCommand, TransactWriteCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { TABLE_BOOKKEEPING } from '../db/tableNames';
+import { scanBookkeepingRows } from '../db/bookkeepingTableRead';
 import type { Invoice } from './model';
 export const invoiceKey = (id: string) => ({ PK: `INVOICE#${id}`, SK: `INVOICE#${id}` });
 export async function getInvoice(client: DynamoDBDocumentClient, id: string): Promise<Invoice | null> {
@@ -9,12 +10,8 @@ export async function getInvoice(client: DynamoDBDocumentClient, id: string): Pr
   return record as Invoice;
 }
 export async function listInvoices(client: DynamoDBDocumentClient): Promise<Invoice[]> {
-  const items: Invoice[] = []; let cursor: Record<string, unknown> | undefined;
-  do {
-    const result = await client.send(new ScanCommand({ TableName: TABLE_BOOKKEEPING, FilterExpression: 'begins_with(PK, :prefix)', ExpressionAttributeValues: { ':prefix': 'INVOICE#' }, ExclusiveStartKey: cursor, ConsistentRead: true }));
-    for (const { PK: _pk, SK: _sk, ...item } of result.Items || []) items.push(item as Invoice);
-    cursor = result.LastEvaluatedKey;
-  } while (cursor);
+  const items: Invoice[] = [];
+  for (const { PK: _pk, SK: _sk, ...item } of await scanBookkeepingRows(client, { ':prefix': 'INVOICE#' }, true)) items.push(item as unknown as Invoice);
   return items.sort((a,b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 export async function createInvoice(client: DynamoDBDocumentClient, record: Invoice): Promise<Invoice> {

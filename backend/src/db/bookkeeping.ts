@@ -12,6 +12,7 @@ import {
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { cleanItem } from "./cleanItem";
 import { TABLE_BOOKKEEPING } from "./tableNames";
+import { scanBookkeepingRows } from "./bookkeepingTableRead";
 import { classifyMandatoryPayment } from "../finance/mandatoryPayments";
 import { isOwnerWithdrawalReportExempt } from "../finance/ownerPay";
 import { deriveInventoryItems, dismissedInventorySeedId, inventoryItemId, inventoryItemSeed, inventoryUnitId, type PhysicalItemCandidate } from "../finance/inventory";
@@ -581,34 +582,22 @@ export async function listBookkeepingItems(
   const items: BookkeepingItem[] = [];
   const auditRows = new Map<string, BookkeepingAuditRow[]>();
   const transactionItems = kind.toLowerCase() === "bookkeeping";
-  let ExclusiveStartKey: Record<string, unknown> | undefined;
-  do {
-    const result = await client.send(
-      new ScanCommand({
-        TableName: TABLE_BOOKKEEPING,
-        ...(consistentRead ? { ConsistentRead: true } : {}),
-        FilterExpression: transactionItems
-          ? "begins_with(PK, :prefix) OR begins_with(PK, :audit)"
-          : "begins_with(PK, :prefix)",
-        ExpressionAttributeValues: transactionItems
-          ? { ":prefix": "BOOKKEEPING#", ":audit": BOOKKEEPING_AUDIT_PARTITION_PREFIX }
-          : { ":prefix": `${kind.toUpperCase()}#` },
-        ExclusiveStartKey,
-      }),
-    );
-    for (const item of result.Items || []) {
-      const pk = String(item.PK);
-      if (transactionItems && pk.startsWith(BOOKKEEPING_AUDIT_PARTITION_PREFIX)) {
-        const transactionId = pk.slice(BOOKKEEPING_AUDIT_PARTITION_PREFIX.length);
-        const rows = auditRows.get(transactionId) || [];
-        rows.push(item as BookkeepingAuditRow);
-        auditRows.set(transactionId, rows);
-      } else if (!transactionItems || String(item.PK) === String(item.SK)) {
-        items.push(clean(item as Record<string, unknown>)!);
-      }
+  const rows = await scanBookkeepingRows(
+    client,
+    transactionItems ? { ":prefix": "BOOKKEEPING#", ":audit": BOOKKEEPING_AUDIT_PARTITION_PREFIX } : { ":prefix": `${kind.toUpperCase()}#` },
+    consistentRead,
+  );
+  for (const item of rows) {
+    const pk = String(item.PK);
+    if (transactionItems && pk.startsWith(BOOKKEEPING_AUDIT_PARTITION_PREFIX)) {
+      const transactionId = pk.slice(BOOKKEEPING_AUDIT_PARTITION_PREFIX.length);
+      const rows = auditRows.get(transactionId) || [];
+      rows.push(item as BookkeepingAuditRow);
+      auditRows.set(transactionId, rows);
+    } else if (!transactionItems || String(item.PK) === String(item.SK)) {
+      items.push(clean(item as Record<string, unknown>)!);
     }
-    ExclusiveStartKey = result.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
+  }
 
   const readItems = transactionItems
     ? await Promise.all(items.map(async (item) => {
@@ -645,36 +634,24 @@ export async function listTransactions(
   const transactions: BookkeepingItem[] = [];
   const claims = new Map<string, string>();
   const auditRows = new Map<string, BookkeepingAuditRow[]>();
-  let ExclusiveStartKey: Record<string, unknown> | undefined;
-  do {
-    const result = await client.send(
-      new ScanCommand({
-        TableName: TABLE_BOOKKEEPING,
-        ...(consistentRead ? { ConsistentRead: true } : {}),
-        FilterExpression: "begins_with(PK, :transaction) OR begins_with(PK, :claim) OR begins_with(PK, :audit)",
-        ExpressionAttributeValues: {
-          ":transaction": "BOOKKEEPING#",
-          ":claim": "SPONSOR_FINANCE_CLAIM#transaction#",
-          ":audit": BOOKKEEPING_AUDIT_PARTITION_PREFIX,
-        },
-        ExclusiveStartKey,
-      }),
-    );
-    for (const item of result.Items || []) {
-      const pk = String(item.PK);
-      if (pk.startsWith("SPONSOR_FINANCE_CLAIM#")) {
-        claims.set(String(item.sourceId), String(item.dealId));
-      } else if (pk.startsWith(BOOKKEEPING_AUDIT_PARTITION_PREFIX)) {
-        const transactionId = pk.slice(BOOKKEEPING_AUDIT_PARTITION_PREFIX.length);
-        const rows = auditRows.get(transactionId) || [];
-        rows.push(item as BookkeepingAuditRow);
-        auditRows.set(transactionId, rows);
-      } else if (String(item.PK) === String(item.SK)) {
-        transactions.push(clean(item as Record<string, unknown>)!);
-      }
+  const rows = await scanBookkeepingRows(
+    client,
+    { ":transaction": "BOOKKEEPING#", ":claim": "SPONSOR_FINANCE_CLAIM#transaction#", ":audit": BOOKKEEPING_AUDIT_PARTITION_PREFIX },
+    consistentRead,
+  );
+  for (const item of rows) {
+    const pk = String(item.PK);
+    if (pk.startsWith("SPONSOR_FINANCE_CLAIM#")) {
+      claims.set(String(item.sourceId), String(item.dealId));
+    } else if (pk.startsWith(BOOKKEEPING_AUDIT_PARTITION_PREFIX)) {
+      const transactionId = pk.slice(BOOKKEEPING_AUDIT_PARTITION_PREFIX.length);
+      const rows = auditRows.get(transactionId) || [];
+      rows.push(item as BookkeepingAuditRow);
+      auditRows.set(transactionId, rows);
+    } else if (String(item.PK) === String(item.SK)) {
+      transactions.push(clean(item as Record<string, unknown>)!);
     }
-    ExclusiveStartKey = result.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
+  }
   const withAudit = await Promise.all(transactions.map(async (item) => {
     if (item.auditStorageVersion === undefined) {
       if (!auditRows.has(item.id)) return item;

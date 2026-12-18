@@ -3,6 +3,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { invalidateCrmReadSnapshot, stampSponsorCrmWrite } from './sponsorCrmTypeIndex';
 import { stampTaskWrite } from './taskOpenQueueIndex';
 import { timed } from '../requestTiming';
+import { invalidateBookkeepingReadSnapshot, writesBookkeepingTable } from './bookkeepingTableRead';
 
 const PRODUCTION_MAX_ATTEMPTS = 6;
 
@@ -48,7 +49,7 @@ async function getClient(localPort?: number): Promise<DynamoDBDocumentClient> {
         secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'local',
       },
     });
-    return stampSponsorCrmTypeIndex(failLoudlyOnMissingTable(timeDynamoCalls(DynamoDBDocumentClient.from(raw))));
+    return stampSponsorCrmTypeIndex(dropBookkeepingReadsOnWrite(failLoudlyOnMissingTable(timeDynamoCalls(DynamoDBDocumentClient.from(raw)))));
   }
 
   // Otherwise, use default AWS SDK config, with more attempts than the SDK's
@@ -56,7 +57,26 @@ async function getClient(localPort?: number): Promise<DynamoDBDocumentClient> {
   // throughput, and the SDK's backoff between attempts lets it recover
   // instead of surfacing the throttle as a 500.
   const raw = new DynamoDBClient({ maxAttempts: PRODUCTION_MAX_ATTEMPTS });
-  return stampSponsorCrmTypeIndex(failLoudlyOnMissingTable(timeDynamoCalls(DynamoDBDocumentClient.from(raw))));
+  return stampSponsorCrmTypeIndex(dropBookkeepingReadsOnWrite(failLoudlyOnMissingTable(timeDynamoCalls(DynamoDBDocumentClient.from(raw)))));
+}
+
+/**
+ * A write to the bookkeeping table drops the invocation's preloaded read of it
+ * (see bookkeepingTableRead.ts), before and after the write, so no read in
+ * this invocation is served rows from before it.
+ */
+function dropBookkeepingReadsOnWrite(client: DynamoDBDocumentClient): DynamoDBDocumentClient {
+  const send = client.send.bind(client) as (...args: unknown[]) => Promise<unknown>;
+  (client as unknown as { send: unknown }).send = async (...args: unknown[]) => {
+    if (!writesBookkeepingTable(args[0] as Parameters<typeof writesBookkeepingTable>[0])) return send(...args);
+    invalidateBookkeepingReadSnapshot();
+    try {
+      return await send(...args);
+    } finally {
+      invalidateBookkeepingReadSnapshot();
+    }
+  };
+  return client;
 }
 
 /** Every DynamoDB call's wall time goes to the request's `db` Server-Timing phase. */

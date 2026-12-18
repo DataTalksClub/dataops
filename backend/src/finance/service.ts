@@ -5,6 +5,8 @@ import { latestBalances, listStatements, rowKeys, type StatementRecord } from '.
 import { bankKeyFor, ownerWithdrawalBankKeys, pairAll } from '../reconcile/month';
 import { mergedDecisions, snapshot, type Snapshot } from '../reconcile/monthService';
 import { loadEcbRates } from './rates';
+import { preloadBookkeepingTable, withBookkeepingReadSnapshot } from '../db/bookkeepingTableRead';
+import { timed, timedSync } from '../requestTiming';
 import { bookingDate, dedupe, enrichLedgerFromStatement, isRefundRow, matchFinanceStatements, summarize, type FinanceSummary, type LedgerRow, type StatementLine } from './summary';
 import { classifyMandatoryPayment, taxTypeOf } from './mandatoryPayments';
 import { taxesReport } from './taxes';
@@ -83,15 +85,21 @@ export function financePairings(data: Snapshot): Map<string, string> {
   return new Map([...pairing.pairs].map(([key, pair]) => [key, pair.ledger.id]));
 }
 
-export async function financeSummary(client: DynamoDBDocumentClient, query: { year: string }, today = berlinToday()): Promise<FinanceSummary & { rateErrors: string[]; taxReturn: TaxReturnRecord | null }> {
-  const [rows, invoices, statements, accounts, documents, links] = await Promise.all([
+export function financeSummary(client: DynamoDBDocumentClient, query: { year: string }, today = berlinToday()): Promise<FinanceSummary & { rateErrors: string[]; taxReturn: TaxReturnRecord | null }> {
+  return withBookkeepingReadSnapshot(() => summaryFromBooks(client, query, today));
+}
+
+async function summaryFromBooks(client: DynamoDBDocumentClient, query: { year: string }, today: string): Promise<FinanceSummary & { rateErrors: string[]; taxReturn: TaxReturnRecord | null }> {
+  // Every list below lives in the bookkeeping table: one read of it serves them all.
+  preloadBookkeepingTable(client);
+  const [rows, invoices, statements, accounts, documents, links] = await timed('read', () => Promise.all([
     listTransactions(client),
     listInvoices(client),
     listStatements(client),
     listBookkeepingItems(client, 'account'),
     listBookkeepingItems(client, 'document'),
     listBookkeepingItems(client, 'link'),
-  ]);
+  ]));
   const reconciliation = await snapshot(client, {
     preloaded: { statements, transactions: rows, links, documents, invoices },
     includePendingEmailInvoices: false,
@@ -119,8 +127,8 @@ export async function financeSummary(client: DynamoDBDocumentClient, query: { ye
       .filter((line) => line.currency && line.currency !== 'EUR' && (line.kind === 'owner_withdrawal' || classifyMandatoryPayment(line) !== null))
       .map((line) => ({ currency: String(line.currency), date: line.date })),
   ];
-  const { lookup, errors } = await loadEcbRates(client, needs);
-  const summary = summarize({
+  const { lookup, errors } = await timed('rates', () => loadEcbRates(client, needs));
+  const summary = timedSync('summarize', () => summarize({
     rows: ledger,
     query,
     today,
@@ -136,7 +144,7 @@ export async function financeSummary(client: DynamoDBDocumentClient, query: { ye
     statementCoverage: documents
       .filter((document) => document.documentType === 'bank-statement' && document.status === 'active')
       .map((document) => ({ accountId: String(document.accountId), month: String(document.statementMonth) })),
-  });
+  }));
   // A stored Bescheid record closes the year: the summary carries the official
   // figures next to the ledger-based payment buckets.
   const taxReturn = await getTaxReturn(client, Number(query.year));
@@ -236,6 +244,7 @@ export async function finomBalance(client: DynamoDBDocumentClient): Promise<Bala
 }
 
 export async function financeUpcoming(client: DynamoDBDocumentClient, days: number, today = berlinToday(), loadBalance: () => Promise<Balance | null> = () => finomBalance(client)) {
+  preloadBookkeepingTable(client);
   const [schedule, rows, statements, balance] = await Promise.all([
     listTaxSchedule(client), listTransactions(client), listStatements(client), loadBalance(),
   ]);

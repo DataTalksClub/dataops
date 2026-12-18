@@ -42,6 +42,16 @@ export async function timed<T>(name: string, operation: () => Promise<T> | T): P
   }
 }
 
+/** Run a synchronous `operation` and add its time to a named phase. */
+export function timedSync<T>(name: string, operation: () => T): T {
+  const startedAt = performance.now();
+  try {
+    return operation();
+  } finally {
+    recordTiming(name, performance.now() - startedAt);
+  }
+}
+
 /**
  * `total;dur=812.4, auth;dur=31.0, db;dur=1404.2;desc="9 calls"`. A phase
  * that ran in parallel calls sums their durations, so it can exceed `total`.

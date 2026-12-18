@@ -72,6 +72,7 @@ import { EventLinkUnsupportedError } from './calendar/eventLinks';
 import { TaskDependencyError } from './db/taskDependencies';
 import { CardNotFoundError, getCardConsistent } from './db/cards';
 import { withCrmReadSnapshot } from './db/sponsorCrm';
+import { withBookkeepingReadSnapshot } from './db/bookkeepingTableRead';
 import { handleInvoiceReader } from './auth/invoiceReader';
 import { handleKnowledgePublisher } from './auth/knowledgePublisher';
 import { isScopedTokenRequestAllowed } from './auth/tokenScopes';
@@ -202,7 +203,7 @@ function decodeBase64Body(event: LambdaEvent): void {
  * written type), whichever route family reads it.
  */
 function route(event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
-  return withCrmReadSnapshot(() => routeRequest(event, client));
+  return withCrmReadSnapshot(() => withBookkeepingReadSnapshot(() => routeRequest(event, client)));
 }
 
 async function routeRequest(event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {

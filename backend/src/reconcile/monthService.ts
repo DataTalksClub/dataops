@@ -71,6 +71,8 @@ import {
 
 import { accountantPaymentBlockers, paymentRowDigest, validUnpaidDisposition, type InvoiceDisposition } from "../finance/accountantReadiness";
 import { assertMonthReady, monthReviewState, type MonthReviewState } from "../finance/monthReview";
+import { timed, timedSync } from "../requestTiming";
+import { preloadBookkeepingTable, withBookkeepingReadSnapshot } from "../db/bookkeepingTableRead";
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const LOG_LIMIT = 2000;
@@ -622,8 +624,18 @@ export async function snapshot(
   client: DynamoDBDocumentClient,
   options: { preloaded?: SnapshotPreload; includePendingEmailInvoices?: boolean } = {},
 ): Promise<Snapshot> {
+  return withBookkeepingReadSnapshot(() => readSnapshot(client, options));
+}
+
+async function readSnapshot(
+  client: DynamoDBDocumentClient,
+  options: { preloaded?: SnapshotPreload; includePendingEmailInvoices?: boolean },
+): Promise<Snapshot> {
   const preloaded = options.preloaded || {};
-  const [statements, transactions, links, documents, invoices, deals, organizations, financeRaw, months, config] = await Promise.all([
+  // Statements, transactions, links, documents, invoices and months all live
+  // in the bookkeeping table: one read of it serves every list below.
+  preloadBookkeepingTable(client);
+  const [statements, transactions, links, documents, invoices, deals, organizations, financeRaw, months, config] = await timed("read", () => Promise.all([
     preloaded.statements ?? listStatements(client),
     preloaded.transactions ?? listTransactions(client),
     preloaded.links ?? listBookkeepingItems(client, "link"),
@@ -634,23 +646,25 @@ export async function snapshot(
     listCrmItems(client, "SPONSOR_FINANCE#"),
     listMonths(client),
     getConfig(client),
-  ]);
-  const pendingEmailInvoices = options.includePendingEmailInvoices === false ? [] : await listPendingEmailInvoices(client, invoices);
-  const baseLedger = ledgerRowsFrom(transactions, links);
-  const issuedInvoices = issuedInvoicesFrom(financeRaw, deals, organizations, transactions);
-  const receivedInvoiceDocuments = receivedInvoiceDocumentsFrom(documents, invoices, transactions, links);
-  return {
-    bank: bankRowsFrom(statements),
-    ledger: withInvoiceCandidates(baseLedger, { issuedInvoices, receivedInvoiceDocuments, tolerances: config.tolerances }),
-    issuedInvoices,
-    receivedInvoiceDocuments,
-    statements,
-    months: new Map(months.map((month) => [month.period, { ...month, decisions: withDefaults(month.decisions) }])),
-    config,
-    pendingEmailInvoices,
-    transactions,
-    invoices,
-  };
+  ]));
+  const pendingEmailInvoices = options.includePendingEmailInvoices === false ? [] : await timed("intake", () => listPendingEmailInvoices(client, invoices));
+  return timedSync("derive", () => {
+    const baseLedger = ledgerRowsFrom(transactions, links);
+    const issuedInvoices = issuedInvoicesFrom(financeRaw, deals, organizations, transactions);
+    const receivedInvoiceDocuments = receivedInvoiceDocumentsFrom(documents, invoices, transactions, links);
+    return {
+      bank: bankRowsFrom(statements),
+      ledger: withInvoiceCandidates(baseLedger, { issuedInvoices, receivedInvoiceDocuments, tolerances: config.tolerances }),
+      issuedInvoices,
+      receivedInvoiceDocuments,
+      statements,
+      months: new Map(months.map((month) => [month.period, { ...month, decisions: withDefaults(month.decisions) }])),
+      config,
+      pendingEmailInvoices,
+      transactions,
+      invoices,
+    };
+  });
 }
 
 /** All months' decisions merged: pairs are global, so every month's manual pairs and unmatches apply everywhere. */
@@ -712,7 +726,7 @@ export async function buildMonths(client: DynamoDBDocumentClient, periods: strin
     issuedInvoices: data.issuedInvoices,
     receivedInvoiceDocuments: data.receivedInvoiceDocuments,
   });
-  return periods.map((period) => viewFor(period, data, pairing, decisions));
+  return timedSync("view", () => periods.map((period) => viewFor(period, data, pairing, decisions)));
 }
 
 export async function buildMonth(client: DynamoDBDocumentClient, period: string): Promise<MonthView> {
@@ -746,7 +760,7 @@ export async function loadMonthReviews(client: DynamoDBDocumentClient, periods: 
     issuedInvoices: data.issuedInvoices,
     receivedInvoiceDocuments: data.receivedInvoiceDocuments,
   });
-  return periods.map((period) => reviewStateFor(viewFor(period, data, pairing, decisions), data));
+  return timedSync("view", () => periods.map((period) => reviewStateFor(viewFor(period, data, pairing, decisions), data)));
 }
 
 async function unavailableReportEvidence(client: DynamoDBDocumentClient, row: MonthRow, bookedIds: Set<string>) {

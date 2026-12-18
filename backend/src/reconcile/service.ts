@@ -11,6 +11,7 @@ import { createHash } from "crypto";
 import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { TABLE_BOOKKEEPING } from "../db/tableNames";
+import { loadedBookkeepingRows } from "../db/bookkeepingTableRead";
 import {
   deleteBookkeepingItem,
   getBookkeepingItem,
@@ -179,13 +180,22 @@ export async function listStatementHistory(client: DynamoDBDocumentClient): Prom
 export async function listStatements(client: DynamoDBDocumentClient): Promise<StatementRecord[]> {
   const records = await listStatementHistory(client);
   const { defaultStatementSelection, selectedStatementRecords } = await import("./statementSelection");
-  const active: StatementRecord[] = [];
-  for (const period of new Set(records.map((record) => record.period))) {
+  const periods = [...new Set(records.map((record) => record.period))];
+  // Each month's own record says which of its statements are selected: read
+  // from the invocation's preloaded table when there is one, otherwise every
+  // month at once.
+  const loaded = loadedBookkeepingRows();
+  const monthKey = (period: string) => `RECONCILE-MONTH#${period}`;
+  const months = loaded
+    ? new Map((await loaded).map((row) => [String(row.PK), row]))
+    : new Map(await Promise.all(periods.map(async (period) => {
+      const result = await client.send(new GetCommand({ TableName: TABLE_BOOKKEEPING, Key: { PK: monthKey(period), SK: monthKey(period) }, ConsistentRead: true }));
+      return [monthKey(period), result.Item] as const;
+    })));
+  return periods.flatMap((period) => {
     const own = records.filter((record) => record.period === period);
-    const result = await client.send(new GetCommand({ TableName: TABLE_BOOKKEEPING, Key: { PK: `RECONCILE-MONTH#${period}`, SK: `RECONCILE-MONTH#${period}` }, ConsistentRead: true }));
-    active.push(...selectedStatementRecords(own, result.Item?.statementSelection || defaultStatementSelection(own)));
-  }
-  return active;
+    return selectedStatementRecords(own, months.get(monthKey(period))?.statementSelection || defaultStatementSelection(own));
+  });
 }
 
 /**
