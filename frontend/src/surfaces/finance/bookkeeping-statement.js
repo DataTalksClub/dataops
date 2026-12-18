@@ -1,3 +1,5 @@
+import { monthOf } from "./bookkeeping-format.js";
+
 const DAY_MS = 86_400_000;
 const MATCH_WINDOW_DAYS = 10;
 
@@ -276,6 +278,36 @@ export async function pairTransactionWithStatementRow(
  * Returns a Map keyed by transaction id. Months that fail to load are
  * skipped; statements that fail to load keep the account name but no link.
  */
+const MONTH = /^\d{4}-\d{2}$/;
+
+function shiftMonth(period, delta) {
+  const [year, month] = period.split("-").map(Number);
+  const index = year * 12 + (month - 1) + delta;
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
+}
+
+// The months whose statement lines can link the transactions a lens shows: a
+// month with its neighbours (a payment and its bank line may straddle a month
+// end), else the latest months that have transactions.
+export function statementLinkPeriods(lens, entries) {
+  if (MONTH.test(lens)) return [shiftMonth(lens, -1), lens, shiftMonth(lens, 1)];
+  return [...new Set(entries.map((entry) => monthOf(entry)).filter((month) => MONTH.test(month)))].sort().slice(-13);
+}
+
+// The months reconciled for a lens: the month itself, the twelve months of a
+// year, else every month with a transaction or a bank statement, and today's.
+export function reconciliationPeriodsFor(lens, { entries, documents, today }) {
+  if (MONTH.test(lens)) return [lens];
+  if (/^\d{4}$/.test(lens)) return Array.from({ length: 12 }, (_, index) => `${lens}-${String(index + 1).padStart(2, "0")}`);
+  const periods = new Set([
+    ...entries.map((entry) => monthOf(entry)).filter((period) => MONTH.test(period)),
+    ...documents.filter((document) => document.documentType === "bank-statement")
+      .map((document) => String(document.statementMonth || "")).filter((period) => MONTH.test(period)),
+    today.slice(0, 7),
+  ]);
+  return [...periods].sort();
+}
+
 export async function loadStatementLinkIndex(periods, { request, workApiUrl } = {}) {
   if (typeof request !== "function" || typeof workApiUrl !== "function")
     throw new TypeError("request and workApiUrl are required");

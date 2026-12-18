@@ -5,7 +5,9 @@ import {
   loadStatementLinkIndex,
   loadTransactionStatementContext,
   pairTransactionWithStatementRow,
+  reconciliationPeriodsFor,
   statementLinkForTransaction,
+  statementLinkPeriods,
   statementPeriodsForTransaction,
   unmatchedStatementCandidates,
 } from "../src/surfaces/finance/bookkeeping-statement.js";
@@ -264,4 +266,17 @@ test("statement link index maps paired transactions to account names and documen
   });
   assert.equal(index.get("tx-2").accountName, "Finom EUR");
   assert.equal(index.get("tx-2").statementDocumentId, "", "a statement without a stored record keeps the name but no link");
+});
+
+test("a lens names the months to reconcile and the months whose statement lines may link", () => {
+  const entries = [{ transactionDate: "2026-03-04" }, { transactionDate: "2026-01-20" }];
+  const documents = [{ documentType: "bank-statement", statementMonth: "2025-12" }, { documentType: "invoice", statementMonth: "2025-06" }];
+  const context = { entries, documents, today: "2026-04-02" };
+  assert.deepEqual(reconciliationPeriodsFor("2026-01", context), ["2026-01"]);
+  assert.equal(reconciliationPeriodsFor("2026", context).length, 12);
+  assert.deepEqual(reconciliationPeriodsFor("all", context), ["2025-12", "2026-01", "2026-03", "2026-04"]);
+  // A payment and its bank line may straddle a month end, a year end included.
+  assert.deepEqual(statementLinkPeriods("2026-01", entries), ["2025-12", "2026-01", "2026-02"]);
+  assert.deepEqual(statementLinkPeriods("2026-12", entries), ["2026-11", "2026-12", "2027-01"]);
+  assert.deepEqual(statementLinkPeriods("all", entries), ["2026-01", "2026-03"]);
 });

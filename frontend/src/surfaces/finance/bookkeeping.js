@@ -34,7 +34,7 @@ import {
 import { mountInvoiceReview } from "./invoices.js";
 import { createBookkeepingTransactionModal } from "./bookkeeping-transaction-modal.js";
 import { importStatementWithReview, confirmStatementReplacement } from "./bookkeeping-statement-import.js";
-import { loadStatementLinkIndex } from "./bookkeeping-statement.js";
+import { loadStatementLinkIndex, reconciliationPeriodsFor, statementLinkPeriods } from "./bookkeeping-statement.js";
 import { openBookkeepingDialog } from "./bookkeeping-dialogs.js";
 import {
   createBookkeepingFinance,
@@ -221,18 +221,10 @@ export function createBookkeepingSurface(context) {
       ...bankOnlyEntries.filter((entry) => inLens(entry, lens)),
     ];
     let statementLinkLoad = 0;
-    function shiftMonth(period, delta) {
-      const [year, month] = period.split("-").map(Number);
-      const index = year * 12 + (month - 1) + delta;
-      return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
-    }
     async function loadStatementLinks() {
       const mine = ++statementLinkLoad;
-      const periods = /^\d{4}-\d{2}$/.test(lens)
-        ? [shiftMonth(lens, -1), lens, shiftMonth(lens, 1)]
-        : [...new Set(entries.map((e) => monthOf(e)).filter((m) => /^\d{4}-\d{2}$/.test(m)))].sort().slice(-13);
       try {
-        const next = await loadStatementLinkIndex(periods, { request, workApiUrl });
+        const next = await loadStatementLinkIndex(statementLinkPeriods(lens, entries), { request, workApiUrl });
         await entriesLoaded;
         if (mine !== statementLinkLoad) return;
         statementLinks = next;
@@ -360,17 +352,9 @@ export function createBookkeepingSurface(context) {
         hideGroupHead: /^\d{4}-\d{2}$/.test(lens),
       }) + financeSummary.markup(escapeHtml) + ownerSection;
     }
-    function reconciliationPeriods() {
-      if (/^\d{4}-\d{2}$/.test(lens)) return [lens];
-      if (/^\d{4}$/.test(lens)) return Array.from({ length: 12 }, (_, index) => `${lens}-${String(index + 1).padStart(2, "0")}`);
-      const periods = new Set([
-        ...entries.map((entry) => monthOf(entry)).filter((period) => /^\d{4}-\d{2}$/.test(period)),
-        ...documents.filter((document) => document.documentType === "bank-statement")
-          .map((document) => String(document.statementMonth || "")).filter((period) => /^\d{4}-\d{2}$/.test(period)),
-        String(todayIsoDate?.() || new Date().toISOString()).slice(0, 7),
-      ]);
-      return [...periods].sort();
-    }
+    const reconciliationPeriods = () => reconciliationPeriodsFor(lens, {
+      entries, documents, today: String(todayIsoDate?.() || new Date().toISOString()),
+    });
     async function refreshBankOnlyRows() {
       const requestedLens = lens;
       const generation = ++reconciliationGeneration;
