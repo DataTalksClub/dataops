@@ -1543,6 +1543,14 @@ describe('sponsor finance production DynamoDB transactions', () => {
       await put(client, TABLE_BOOKKEEPING, { ...key('DOCUMENT', id), id, documentType: 'bank-statement', status: 'active',
         accountId, statementMonth: '2099-12', s3Key: `documents/${id}`, byteSize: 30, linkRefCount: 0, reportRefCount: 0 });
     }
+    // The receipt is a payment the deal holds: marking it reviewed must not disturb the deal's claim on it.
+    const { reviewMonth } = await import('./helpers/review');
+    const { getBookkeepingItem } = await import('../src/db/bookkeeping');
+    const beforeReview = await getBookkeepingItem(client, 'bookkeeping', cash.id);
+    assert.equal((await reviewMonth(client, '2099-12')).ready, true);
+    const afterReview = await getBookkeepingItem(client, 'bookkeeping', cash.id);
+    assert.equal(afterReview?.reviewedBy, 'synthetic-reviewer');
+    assert.equal(afterReview?.updatedAt, beforeReview?.updatedAt);
     const snapshot = await handleBookkeepingReportRoutes('/api/bookkeeping/reports/snapshot', 'POST', { body: JSON.stringify({ month: '2099-12', privateDocumentIds: [paymentProof.id] }) }, client);
     assert.equal(snapshot!.statusCode, 201, snapshot!.body);
     const report = JSON.parse(snapshot!.body).report;

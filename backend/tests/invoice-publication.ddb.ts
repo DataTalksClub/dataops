@@ -60,6 +60,8 @@ test('complete but unverified drafts stay pending, explicit verification automat
   const importedAgain=await processInvoiceIntake(client,intakeId);const current=importedAgain.items[0];assert.equal(current.status,'pending');assert.equal(writes,count);assert.equal((await getIntakeItem(client,intakeId))?.status,'archived');
   const response=await handleInvoiceRoutes(`/api/bookkeeping/invoices/${record.id}/verify`,'POST',{headers:{'x-user-id':'verified-operator'},body:JSON.stringify({revision:current.revision})},client,true);
   assert.equal(response.statusCode,200,response.body);const result=JSON.parse(response.body);assert.equal(result.publicationPolicy,'automatic-when-verified');assert.equal(result.publicationStatus,'complete');assert.equal(result.verifiedRevision,current.revision);assert.equal(result.verification.actor,'verified-operator');assert.ok(result.audit.some((event:{action:string})=>event.action==='automatically-confirmed'));
+  // Verify and publish is the review of a forwarded invoice: its ledger row starts reviewed, by the verifier.
+  const booked=(await getBookkeepingItem(client,'bookkeeping',record.id))!;assert.equal(booked.reviewedBy,'verified-operator');assert.equal(booked.reviewedAt,result.verification.at);
   const repeated=await handleInvoiceRoutes(`/api/bookkeeping/invoices/${record.id}/verify`,'POST',{headers:{'x-user-id':'verified-operator'},body:JSON.stringify({revision:current.revision})},client,true);assert.equal(repeated.statusCode,200);assert.equal(writes,count+2);
 });
 test('verified edit publishes the resulting revision; ordinary corrections never attest verification',async()=>{
