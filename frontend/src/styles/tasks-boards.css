@@ -806,9 +806,18 @@ body[data-workspace-view="tasks"] .ops-queue-title-row {
     grid-column: 2;
     grid-row: 2;
     padding-block: var(--dk-space-1);
-  }body[data-workspace-view="tasks"] .ops-queue-main {
+  }/* The title is the row's main target and as wide as the row, so it stays
+     as tall as its text: the shell's 44px floor for buttons would leave a
+     one-line title with an empty band under it and make rows uneven. */
+  body[data-workspace-view="tasks"] #main-content .ops-queue-main {
     align-content: start;
     min-height: var(--dk-space-6);
+  }/* A long task name reads in full in the Task; the row shows three lines. */
+  body[data-workspace-view="tasks"] .ops-queue-row .ops-queue-main strong {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
   }body[data-workspace-view="tasks"] .ops-queue-title-row {
     flex-wrap: wrap;
     row-gap: var(--dk-space-1);
@@ -860,14 +869,19 @@ body[data-workspace-view="tasks"] .ops-queue-title-row {
     grid-row: 1;
     align-self: center;
   }/* One text line tall: the shell's 44px touch minimum would make the card
-     line taller than the title (24px still clears the minimum target size). */
-  body[data-workspace-view="tasks"] #main-content .ops-queue-origin .ops-queue-origin-link,
+     line taller than the title. The card's name is as wide as the line; the
+     info button keeps its 24px shape and its hit area (dakit .dk-hit) grows
+     upwards, away from the title under it. */
   body[data-workspace-view="tasks"] #main-content .ops-queue-origin .ops-queue-origin-info {
     min-width: 0;
     min-height: 0;
-  }body[data-workspace-view="tasks"] #main-content .ops-queue-origin .ops-queue-origin-info {
+    --dk-hit-y: calc(-1.5 * var(--dk-space-1));
     width: var(--dk-space-6);
     height: var(--dk-space-6);
+  }/* The clip margin is what keeps that area off the rows above and below:
+     it ends 8px outside the card line, short of both titles. */
+  body[data-workspace-view="tasks"] .ops-queue-origin {
+    overflow-clip-margin: var(--dk-space-2);
   }body[data-workspace-view="tasks"] .ops-queue-more {
     min-height: 44px;
   }body[data-workspace-view="tasks"] .ops-queue-history summary {
@@ -1262,26 +1276,31 @@ body[data-workspace-view="tasks"] .ops-queue-filters {
   align-items: center;
   gap: var(--dk-space-3) var(--dk-space-4);
 }
-/* Phones: the filters share a row and the create actions wrap under them;
-   tighter row gaps keep the queue rows inside the first third of the screen. */
+/* Phones: two rows. Whose work and the create actions come first, because
+   they are what a person reaches for; the two "needs" filters share the row
+   under them. The selects keep the phone's 16px text (no zoom on focus), so
+   three of them no longer fit one row with readable labels. */
 @media (max-width: 820px) {
   body[data-workspace-view="tasks"] .ops-queue-filters { gap: var(--dk-space-2); }
   body[data-workspace-view="tasks"] .ops-work-queue { gap: var(--dk-space-2); }
-  /* Use proportional widths so long option labels cannot wrap a filter
-     onto its own row. Give the execution filter room for its longer labels. */
   body[data-workspace-view="tasks"] .ops-queue-filters > label {
-    flex: 1 1 25%;
+    flex: 1 1 0;
     min-width: 0;
   }
-  body[data-workspace-view="tasks"] .ops-queue-filters > .ops-queue-browser-filter {
-    flex-basis: 34%;
-  }
+  body[data-workspace-view="tasks"] .ops-queue-filters > .ops-queue-assignee-filter { order: 1; flex-basis: 6rem; }
+  body[data-workspace-view="tasks"] .ops-queue-filters > button { order: 2; flex: none; }
+  body[data-workspace-view="tasks"] .ops-queue-filters > .ops-queue-resource-filter { order: 3; flex-basis: 40%; }
+  body[data-workspace-view="tasks"] .ops-queue-filters > .ops-queue-browser-filter { order: 4; flex-basis: 50%; }
   body[data-workspace-view="tasks"] .ops-queue-filters > label > .dk-select {
     width: 100%;
     min-width: 0;
-    padding-inline: var(--dk-space-2) var(--dk-space-5);
-    font-size: var(--dk-text-sm);
-    background-position: right var(--dk-space-2) center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* At 360px the three controls of the first row fit once the create
+     buttons drop their plus glyph; the labels stay. */
+  @media (max-width: 380px) {
+    body[data-workspace-view="tasks"] .ops-queue-filters .dk-collection-create__icon { display: none; }
   }
   body[data-workspace-view="tasks"] .ops-queue-filters > label > span {
     position: absolute;

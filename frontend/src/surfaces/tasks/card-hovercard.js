@@ -190,7 +190,7 @@ export function createCardHovercards(context) {
     link.href = cardHref(card);
     link.setAttribute("aria-label", `Open card ${origin.title}`);
     link.append(icon, text);
-    const info = el("button", "dk-icon-button dk-icon-button--sm ops-queue-origin-info");
+    const info = el("button", "dk-icon-button dk-icon-button--sm dk-hit ops-queue-origin-info");
     info.type = "button";
     info.setAttribute("aria-label", `Card summary: ${origin.label}`);
     info.append(renderIcon("info", { size: 16 }));

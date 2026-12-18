@@ -15,6 +15,7 @@ export function renderTaskChecklist(task, { resolveDocReference = () => null, to
 
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
+    checkbox.className = "dk-hit";
     checkbox.checked = Boolean(item.checked);
     checkbox.disabled = busy || !toggleTaskChecklistItem || task.status === "done" || task.status === "skipped";
     checkbox.setAttribute("aria-label", `${item.checked ? "Uncheck" : "Check"}: ${item.text}`);

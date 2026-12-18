@@ -528,7 +528,7 @@ export function createCardPanel(context) {
         : doneMain.length === mainTasks.length;
       const toggle = document.createElement("button");
       toggle.type = "button";
-      toggle.className = "quiet-button card-checklist-completed-toggle";
+      toggle.className = "quiet-button card-checklist-completed-toggle dk-hit";
       toggle.setAttribute("aria-expanded", String(completedOpen));
       toggle.setAttribute(
         "aria-label",
@@ -704,7 +704,7 @@ export function createCardPanel(context) {
       control.title = "Skipped: unskip it from the task";
     } else {
       const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
+      checkbox.type = "checkbox"; checkbox.className = "dk-hit";
       checkbox.setAttribute(
         "aria-label",
         `${isDone ? "Reopen" : "Complete"} ${cleanTitle}`,
@@ -737,7 +737,7 @@ export function createCardPanel(context) {
     body.className = "card-checklist-body";
     const label = document.createElement("button");
     label.type = "button";
-    label.className = `card-checklist-label${isSkipped ? " is-skipped" : isDone ? " is-done" : ""}`;
+    label.className = `card-checklist-label dk-hit${isSkipped ? " is-skipped" : isDone ? " is-done" : ""}`;
     label.dataset.taskId = task.id;
     appendBreakableText(label, cleanTitle);
     label.addEventListener("click", () => openTaskPanel(task.id));
@@ -853,7 +853,7 @@ export function createCardPanel(context) {
       } else if (task.requiredLinkName !== "Completion proof") {
         const trigger = document.createElement("button");
         trigger.type = "button";
-        trigger.className = "card-checklist-link-trigger";
+        trigger.className = "card-checklist-link-trigger dk-hit";
         trigger.disabled = mutationBusy;
         trigger.textContent = `+ Provide ${task.requiredLinkName}`;
         trigger.addEventListener("click", () => {

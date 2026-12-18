@@ -161,7 +161,7 @@ export function renderLinkRow(options) {
       edit.addEventListener("click", () => setEditing(true));
       actions.append(edit);
     } else {
-      const add = el("button", "link-row__add", "Add");
+      const add = el("button", "link-row__add dk-hit", "Add");
       add.type = "button";
       add.disabled = disabled;
       add.setAttribute("aria-label", `Add ${label}`);
@@ -264,7 +264,7 @@ export function renderCardLinksSection(options) {
       (missingExpanded === undefined ? missing.length <= 5 : missingExpanded);
     const toggle = document.createElement("button");
     toggle.type = "button";
-    toggle.className = "quiet-button workflow-links-toggle";
+    toggle.className = "quiet-button workflow-links-toggle dk-hit";
     toggle.setAttribute("aria-expanded", String(expanded));
     toggle.setAttribute(
       "aria-label",

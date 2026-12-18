@@ -298,6 +298,10 @@
   .workflow-card-template-label {
     display: none;
   }
+  /* A Template without an icon would be left as an empty pill. */
+  .workflow-card-template:not(:has(svg)) {
+    display: none;
+  }
 }@media (hover: hover) {
 .workflow-card-template:hover {
   background: var(--dk-bg-hover);
@@ -983,18 +987,49 @@
   font-size: var(--dk-text-sm);
 }
 
-/* Phones keep the same columns (the date is short). The title button already
-   carries the 44px touch floor, so the row padding shrinks. */
-@media (max-width: 640px) {
+/* Touch: the row is the 44px unit, not the controls in it. The row's
+   padding makes a one-line Task 44px tall and a two-line Task that much
+   taller; the box, the title and "+ Provide" keep their own size and take
+   the hit area around them (dakit .dk-hit), so every row has the same
+   rhythm and nothing floats in a band of empty space. */
+@media (max-width: 820px), (pointer: coarse) {
   .card-checklist-item {
     column-gap: var(--dk-space-2);
-    padding-block: var(--dk-space-1);
+    padding-block: var(--dk-space-3);
   }
   .card-checklist-item > input[type="checkbox"],
   .card-checklist-skip {
     width: 18px;
     height: 18px;
     margin-top: 0;
+  }
+  #main-content .card-checklist-item :is(.card-checklist-label, .card-checklist-link-trigger) {
+    min-width: 0;
+    min-height: 0;
+  }
+  /* The link under a title is a second target in the same row: its area
+     grows downwards, off the title. */
+  #main-content .card-checklist-item .card-checklist-link-trigger {
+    --dk-hit-y: var(--dk-space-2);
+    margin-top: var(--dk-space-2);
+  }
+  /* A Card with no assigned Task gives the avatar column back to the
+     titles; one assignee keeps the column on every row, so dates line up. */
+  .workflow-checklist-section:not(:has(.card-task-owner)) .card-checklist-item {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+  }
+  .workflow-checklist-section:not(:has(.card-task-owner)) .card-checklist-owner {
+    display: none;
+  }
+  .workflow-checklist-section .task-history-list {
+    gap: 0;
+  }
+  /* The expanders are rows of the same list: left on the row's edge, as
+     tall as their text, with the 44px area around them. */
+  #main-content :is(.card-checklist-completed-toggle, .workflow-links-toggle) {
+    justify-self: start;
+    min-height: 0;
+    margin-block: var(--dk-space-2);
   }
 }
 
