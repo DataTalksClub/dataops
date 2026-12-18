@@ -9,6 +9,7 @@ import { sponsorRecordPath } from "../../core/sponsor-routes.js";
 import { cashDate, ledgerDate, monthLabel } from "./bookkeeping-format.js";
 import { eurValue, originalValue, readableTransactionDescription } from "./bookkeeping-ledger.js";
 import { bookkeepingVendorPresentation } from "./bookkeeping-vendors.js";
+import { reviewFact } from "./bookkeeping-review.js";
 
 const text = (value) => String(value ?? "").trim();
 const filled = (value) => text(value) !== "";
@@ -143,6 +144,12 @@ function statementState({ statementLink, statementCandidates, statementPending, 
 const NOT_MATCHED = "Not matched to a statement";
 const NOTHING_TO_MATCH = "Nothing to match yet";
 
+const MARK_REVIEWED = { label: "Mark reviewed", attributes: "data-mark-reviewed" };
+const awaitsReview = (view) => !view.voided && view.review?.kind === "transaction" && view.review.review === "pending";
+// With nothing else left, marking the row reviewed is the next step and the
+// band carries its control; while another step is open it waits in the head.
+const bandOffersReview = (view) => awaitsReview(view) && !view.needsInvoice && view.statement === "matched";
+
 // The next step, said once. The invoice comes first; with it attached the
 // step is the statement match, and its control lives in the band.
 function nextMarkup(view, renderers) {
@@ -172,6 +179,9 @@ function nextMarkup(view, renderers) {
     });
   }
   if (statement === "none") return recordLayout.nextMarkup({ idle: true, text: NOTHING_TO_MATCH });
+  if (bandOffersReview(view)) {
+    return recordLayout.nextMarkup({ text: "Mark it reviewed", action: { ...MARK_REVIEWED, variant: "primary" } });
+  }
   return recordLayout.nextMarkup({ idle: true, text: "Nothing left to do" });
 }
 
@@ -282,6 +292,7 @@ function detailFacts(transaction, view, { e, amount, signed }) {
     ["VAT", [vat, reverseCharge ? "Reverse charge" : ""].filter(Boolean).join(" · ")],
     ["Category", text(transaction.category) || "Uncategorized"],
     ["Type", transaction.subtype],
+    ["Review", view.voided ? "" : reviewFact(view.review)],
     ["Name at the bank", rawName && rawName !== view.title ? rawName : ""],
   ].map(([term, value]) => [term, typeof value === "string" ? text(value) : value]).filter(([, value]) => value !== "" && value != null)
     .map(([term, value]) => [term, typeof value === "string" ? { html: e(value) } : value]);
@@ -304,6 +315,8 @@ export function bookkeepingTransactionSummaryMarkup({
   statementError = "",
   suggestions = null,
   accountName = "",
+  // The row's entry in the month's review state: pending, reviewed or exempt.
+  review = null,
   editableWhat = false,
   humanize,
   isOpen = () => false,
@@ -332,6 +345,7 @@ export function bookkeepingTransactionSummaryMarkup({
     statement: statementState({ statementLink, statementCandidates: candidates, statementPending, statementError }),
     counts: suggestionCounts(suggestions),
     account: text(accountName),
+    review,
     date: cashDate(transaction),
     editableWhat,
     isOpen,
@@ -350,6 +364,9 @@ export function bookkeepingTransactionSummaryMarkup({
       view.date ? ledgerDate(view.date) : null,
       view.account || null,
     ].filter(Boolean),
+    secondary: awaitsReview(view) && !bandOffersReview(view) ? [MARK_REVIEWED] : [],
+    more: !voided && review?.kind === "transaction" && review.review === "reviewed"
+      ? [{ label: "Set back to pending review", attributes: "data-unmark-reviewed" }] : [],
   });
 
   const suggestionList = suggestionsMarkup({ suggestions, humanize, formatAmount: renderers.amount, e, lead: view.needsInvoice });

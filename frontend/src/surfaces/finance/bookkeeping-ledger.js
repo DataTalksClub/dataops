@@ -9,6 +9,7 @@ import { cashDate, entryDirection, formatAmount, ledgerDate, monthLabel, monthOf
 import { bookkeepingVendorPresentation } from "./bookkeeping-vendors.js";
 import { accountLabel } from "./bookkeeping-statement.js";
 import { countsInLedgerTotals, monthTotalsRowMarkup } from "./bookkeeping-totals.js";
+import { reviewChipMarkup, reviewRowClass, reviewRowId } from "./bookkeeping-review.js";
 
 // Query parameters the bookkeeping route keeps in the URL.
 export const LEDGER_PARAMS = ["month", "tx", "view", "invoice"];
@@ -128,11 +129,6 @@ export function netValue(entry, financeEntry) {
 
 const filled = (value) => String(value ?? "").trim() !== "";
 const cents = (value) => Math.sign(value) * Math.round(Math.abs(value) * 100 + 1e-8);
-
-// A row still needs classifying while the sheet's Type or Category is blank.
-export function needsCategory(entry) {
-  return !filled(entry.subtype) || !filled(entry.category);
-}
 
 // The value list a classification dropdown offers: every distinct value in
 // use, the most common spelling winning among case/space variants.
@@ -541,11 +537,11 @@ function dateCell(entry, e) {
   return html`<time datetime="${e(date)}"${entry.useReceivedDate ? ' title="Invoice received date"' : ""}>${e(ledgerDate(date))}</time>`;
 }
 
-function selectMarkup({ id, field, label, value, options, e }) {
+function selectMarkup({ id, field, label, value, options, missing = false, e }) {
   const current = String(value ?? "").trim();
   const list = current && !options.some((o) => o === current) ? [...options, current] : options;
-  return html`<select class="bk-inline-select" data-inline-field="${field}" data-id="${e(id)}" aria-label="${e(label)}">
-      <option value=""${current ? "" : " selected"}>–</option>
+  return html`<select class="bk-inline-select${missing ? " bk-inline-select--missing" : ""}" data-inline-field="${field}" data-id="${e(id)}" aria-label="${e(label)}">
+      <option value=""${current ? "" : " selected"}>${missing ? "Set category" : "–"}</option>
       ${list.map((option) => html`<option value="${e(option)}"${option === current ? " selected" : ""}>${e(option)}</option>`).join("")}
     </select>`;
 }
@@ -564,9 +560,6 @@ const icon = {
   missing: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4">'
     + '<path d="M4 1.5h5.5L13 5v9.5H4z" stroke-linejoin="round" stroke-dasharray="2 1.6"/>'
     + '<path d="M6.5 9.5h3" stroke-linecap="round"/></svg>',
-  pending: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4">'
-    + '<circle cx="8" cy="8" r="6"/>'
-    + '<path d="M8 4.8V8l2.2 1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
 // Invoice cell: always one control on the same axis. Attached -> one PDF icon
@@ -610,10 +603,15 @@ function sponsorDealLink(entry, counterparty, e) {
     aria-label="Open sponsor deal for ${e(counterparty)}" title="Open sponsor deal">Deal</a>`;
 }
 
-export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, vocab, selectedId, financeEntry, statementLinks = new Map(), e }) {
+// A draft is pending by nature; the month's review state says when a
+// recorded unpaid or deferred decision already covers it.
+const UNREVIEWED_DRAFT = Object.freeze({ kind: "invoice-draft", review: "pending", classified: true });
+
+export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, vocab, selectedId, financeEntry, statementLinks = new Map(), reviewOf = () => null, e }) {
   const isDraft = Boolean(entry.pendingInvoiceDraft);
   const net = netValue(entry, financeEntry);
-  const flagged = !isDraft && needsCategory(entry);
+  const review = reviewOf(reviewRowId(entry)) || (isDraft ? UNREVIEWED_DRAFT : null);
+  const unclassified = review?.classified === false;
   const presentation = bookkeepingVendorPresentation(entry);
   const counterparty = String(entry.counterparty || "").trim() || presentation.canonicalCounterparty;
   const description = rowDescription(entry, presentation);
@@ -625,10 +623,7 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
   const account = resolveAccountName(entry, statementLinks);
   const accountDoc = statementLinks instanceof Map ? statementLinks.get(String(entry.id || "")) : null;
   const dealLink = sponsorDealLink(entry, counterparty, e);
-  const draftStatus = isDraft
-    ? html`<span class="dk-badge bk-draft-status"
-        title="Unverified invoice draft: click to open invoice review">${icon.pending}<span>Pending review</span></span>`
-    : "";
+  const reviewStatus = reviewChipMarkup(review, { ...entry, counterparty }, e);
   const whoAnchor = isDraft
     ? html`<a class="bk-who" href="?view=invoices" data-open-invoice-review="${e(entry.invoiceDraftId)}"
         aria-label="Review pending invoice draft from ${e(counterparty)}"><span class="bk-who__name">${e(counterparty)}</span
@@ -636,10 +631,10 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
     : html`<a class="bk-who" href="?tx=${encodeURIComponent(entry.id)}" data-open-tx="${e(entry.id)}"
         ><span class="bk-who__name">${e(counterparty)}</span
         >${showDescription ? html`<span class="bk-who__what" title="${e(description)}">${e(description)}</span>` : ""}</a>`;
-  const whoCell = dealLink || draftStatus
-    ? html`<div class="bk-who-cell">${whoAnchor}${draftStatus}${dealLink}</div>`
+  const whoCell = dealLink || reviewStatus
+    ? html`<div class="bk-who-cell">${whoAnchor}${reviewStatus}${dealLink}</div>`
     : whoAnchor;
-  return html`<tr class="bk-row${isDraft ? " bk-row--pending-draft" : ""}${flagged ? " is-uncategorised" : ""}"
+  return html`<tr class="bk-row${isDraft ? " bk-row--pending-draft" : ""}${reviewRowClass(review)}"
       ${isDraft ? `data-pending-invoice="${e(entry.invoiceDraftId)}"` : `data-tx="${e(entry.id)}"`}${!isDraft && entry.id === selectedId ? ' aria-selected="true"' : ""}>
       <td class="bk-col-date">${dateCell(entry, e)}</td>
       <td class="bk-col-who">${whoCell}</td>
@@ -649,14 +644,14 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
         ? html`<td class="bk-col-class bk-col-${field}">${e(entry[field] || "–")}</td>`
         : html`<td class="bk-col-class bk-col-${field}">${selectMarkup({
             id: entry.id, field, label: `${label} for ${entry.counterparty || "transaction"}`,
-            value: entry[field], options: vocab[field] || [], e,
+            value: entry[field], options: vocab[field] || [], missing: unclassified && field === "category", e,
           })}</td>`).join("")}
       <td class="bk-col-flag">${invoiceCellMarkup(invoiceDocuments, hasInvoiceAttached, e, entry.id)}</td>
       <td class="bk-col-account">${accountCellMarkup(account, accountDoc, e)}</td>
     </tr>`;
 }
 
-function bankOnlyRowMarkup(entry, e) {
+function bankOnlyRowMarkup(entry, e, reviewOf = () => null) {
   const eur = eurValue(entry);
   const original = originalValue(entry);
   const originalText = signedAmount(original, entry.currency);
@@ -674,7 +669,7 @@ function bankOnlyRowMarkup(entry, e) {
   // columns; the generated middle caption is redundant. Proof-needed hints stay
   // actionable, as do other confirmed statement kinds.
   const hideStatus = entry.reconciliationLabel === "Bank fee" && entry.reconciliationState === "confirmed";
-  return html`<tr class="bk-row bk-row--statement-only" data-bank-only="${e(entry.bankKey)}">
+  return html`<tr class="bk-row bk-row--statement-only${reviewRowClass(reviewOf(reviewRowId(entry)))}" data-bank-only="${e(entry.bankKey)}">
       <td class="bk-col-date">${dateCell(entry, e)}</td>
       <td class="bk-col-who">
         <span class="bk-who">
@@ -715,8 +710,14 @@ export function allocationLedgerEntry(entry, allocation) {
   };
 }
 
-function allocationChildMarkup(entry, allocation, { getAllocationDocument = () => null, statementLinks = new Map(), e }) {
+function allocationChildMarkup(entry, allocation, { getAllocationDocument = () => null, statementLinks = new Map(), reviewOf = () => null, first = false, e }) {
   const child = allocationLedgerEntry(entry, allocation);
+  // The payment is one ledger row: its review shows on its first invoice row,
+  // and a missing category on each invoice row that resolves to none.
+  const review = reviewOf(reviewRowId(entry));
+  const unclassified = review?.classified === false && !String(allocation.category || entry.category || "").trim();
+  const shown = review ? { ...review, classified: !unclassified, review: first ? review.review : "reviewed" } : null;
+  const reviewStatus = reviewChipMarkup(shown, { ...entry, counterparty: allocation.counterparty || entry.counterparty }, e);
   const net = netValue(child, child);
   const vat = vatPresentation(child);
   const document = getAllocationDocument(entry, allocation);
@@ -730,12 +731,14 @@ function allocationChildMarkup(entry, allocation, { getAllocationDocument = () =
           <span class="bk-who__name">${e(counterparty)}</span>
           <span class="bk-who__what" title="${e(allocation.description || "")}">${e(allocation.description || "")}</span>
         </a>`;
-  return html`<tr class="bk-row bk-row--allocation-child" data-allocation-parent="${e(entry.id)}" data-allocation-document="${e(allocation.documentId || "")}">
+  return html`<tr class="bk-row bk-row--allocation-child${reviewRowClass(shown)}"
+      data-allocation-parent="${e(entry.id)}" data-allocation-document="${e(allocation.documentId || "")}">
       <td class="bk-col-date">${dateCell(child, e)}</td>
-      <td class="bk-col-who">${dealLink ? html`<div class="bk-who-cell">${paymentLink}${dealLink}</div>` : paymentLink}</td>
+      <td class="bk-col-who">${dealLink || reviewStatus ? html`<div class="bk-who-cell">${paymentLink}${reviewStatus}${dealLink}</div>` : paymentLink}</td>
       ${ledgerAmountCellMarkup(child, net, "No EUR value recorded for this invoice allocation", e)}
       <td class="bk-col-vat"${vat ? ` title="${e(vatTitle(child, vat))}"` : ""}>${e(vat || "–")}</td>
-      ${CLASSIFICATION_FIELDS.map(({ field }) => html`<td class="bk-col-class bk-col-${field}">${e(allocation[field] || "")}</td>`).join("")}
+      ${CLASSIFICATION_FIELDS.map(({ field }) => html`<td class="bk-col-class bk-col-${field}">${unclassified && field === "category"
+        ? '<span class="bk-class-missing">No category</span>' : e(allocation[field] || "")}</td>`).join("")}
       <td class="bk-col-flag">${pdfAction}</td>
       <td class="bk-col-account">${accountCellMarkup(accountName, statementLink, e)}</td>
     </tr>`;
@@ -769,6 +772,9 @@ export function ledgerTableMarkup({
   // the in-table month group head would repeat it in every section.
   hideGroupHead = false,
   statementLinks = new Map(),
+  // The month's review state by row id: which rows are pending review and
+  // which expenses have no category. Without it no row is marked.
+  reviewOf = () => null,
   e,
 }) {
   const body = groups.map((group) => {
@@ -781,14 +787,14 @@ export function ledgerTableMarkup({
           </th>
         </tr>`}
         ${group.entries.map((entry) => {
-          if (entry.reconciliationOnly) return bankOnlyRowMarkup(entry, e);
+          if (entry.reconciliationOnly) return bankOnlyRowMarkup(entry, e, reviewOf);
           const allocations = Array.isArray(entry.allocations) ? entry.allocations : [];
           if (allocations.length) {
             return allocations
-              .map((allocation) => allocationChildMarkup(entry, allocation, { getAllocationDocument, statementLinks, e }))
+              .map((allocation, index) => allocationChildMarkup(entry, allocation, { getAllocationDocument, statementLinks, reviewOf, first: index === 0, e }))
               .join("");
           }
-          return ledgerRowMarkup(entry, { hasEvidence, hasInvoice, vocab, selectedId, financeEntry: financeEntriesById.get(entry.id), statementLinks, e });
+          return ledgerRowMarkup(entry, { hasEvidence, hasInvoice, vocab, selectedId, financeEntry: financeEntriesById.get(entry.id), statementLinks, reviewOf, e });
         }).join("")}
         ${monthTotalsRowMarkup(group, financeEntriesById, e)}
       </tbody>`;

@@ -748,6 +748,12 @@ test.describe('canonical frontend capability behavior', () => {
       filename: 'synthetic-evidence.pdf', contentType: 'application/pdf', byteSize: 34, documentType: 'receipt',
     } });
     expect(retired.status()).toBe(404);
+    // The package is refused until every row of the month is marked reviewed.
+    const reviewed = await context.request.post('/api/bookkeeping/review/mark', { data: {
+      period: '2026-08', ids: [transaction.id, toolsTransaction.id],
+    } });
+    expect(reviewed.status(), await reviewed.text()).toBe(200);
+    expect((await json(reviewed)).state).toMatchObject({ pending: 0, unclassified: 0, ready: true });
     await page.goto('/bookkeeping?view=package&month=2026-08');
     // Create the package only once the page has loaded accounts and files;
     // a load still in flight would otherwise repaint the review afterwards.

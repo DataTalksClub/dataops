@@ -17,7 +17,6 @@ import {
   ledgerHeadMarkup,
   ledgerRowMarkup,
   ledgerTableMarkup,
-  needsCategory,
   netValue,
   originalValue,
   pendingInvoiceEntry,
@@ -58,10 +57,9 @@ test("amounts split into a signed original-currency value and a signed EUR value
   assert.equal(eurValue(rows[3]), null, "a foreign amount without a conversion has no EUR value");
 });
 
-test("the account is the statement's account part, and rows need a category until Type and Category are set", () => {
+test("the account is the statement's account part", () => {
   assert.equal(accountOf(rows[2]), "Card");
   assert.equal(accountOf({}), "");
-  assert.deepEqual(rows.map(needsCategory), [false, true, true, false]);
 });
 
 test("dropdown vocabularies dedupe spelling variants and keep the common spelling", () => {
@@ -172,7 +170,8 @@ test("the table renders one compact row per transaction without changing stored 
   assert.match(markup, />−\$15\.00<\/span>/, "a row without EUR shows its original value highlighted");
   assert.match(markup, /<time datetime="2026-09-07">/, "the cash date is primary when transaction and paid dates differ");
   assert.equal((markup.match(/class="bk-date__paid"/g) || []).length, 0);
-  assert.match(markup, /class="bk-row is-uncategorised"\s+data-tx="b" aria-selected="true"/);
+  assert.match(markup, /class="bk-row"\s+data-tx="b" aria-selected="true"/);
+  assert.doesNotMatch(markup, /is-uncategorised|is-pending-review|Pending review/, "without a review state no row is marked");
   assert.match(markup, /<option value="Infrastructure" selected>/);
   assert.match(markup, /No invoice/);
   assert.match(markup, /Invoice<\/th>/);

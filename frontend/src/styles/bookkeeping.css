@@ -172,6 +172,39 @@ tr.bk-month__column-totals > th {
 .bk-who__deal:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 1px; }
 .bk-draft-status { flex: none; border-color: var(--dk-border-default); color: var(--dk-text-muted); }
 .bk-draft-status svg { width: 12px; height: 12px; flex: none; }
+/* Review: a pending row carries its chip and, when nothing else is needed,
+   the control that marks it. A month that cannot be exported says what is
+   left above its rows. */
+.bk-review-mark { flex: none; color: var(--dk-text-muted); }
+.bk-review-mark svg { width: 14px; height: 14px; }
+.bk-review-mark__label { display: none; }
+.bk-review-chip--category { display: none; flex: none; }
+.bookkeeping-surface .bk-inline-select.bk-inline-select--missing,
+.bk-class-missing { color: var(--dk-warning-text); }
+.bk-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dk-space-2) var(--dk-space-3);
+  padding: var(--dk-space-2) var(--dk-space-3);
+  border-bottom: 1px solid var(--dk-border-default);
+  background: var(--dk-bg-muted);
+}
+.bk-review__text { margin: 0; color: var(--dk-text-primary); font-size: var(--dk-text-sm); }
+.bk-review__text strong { margin-right: var(--dk-space-2); color: var(--dk-text-heading); font-weight: var(--dk-weight-bold); }
+.bk-review__actions { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); }
+.bk-status__action {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dk-text-link);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+/* "Show rows": the rows that keep the month back stand apart from the rest. */
+.bookkeeping-ledger[data-review-focus] .bk-row:not(.is-pending-review, .is-uncategorised) td { opacity: 0.45; }
 .bk-col-money { width: 7.5em; overflow: hidden; font-variant-numeric: tabular-nums; text-align: right; }
 .bk-table th.bk-col-money { text-align: right; }
 /* VAT can squeeze: the amount keeps an ellipsis instead of forcing the table
@@ -271,6 +304,26 @@ tr.bk-month__column-totals > th {
   .bk-col-vat,
   .bk-col-class,
   .bk-col-flag { display: none; }
+  /* The Category column is hidden here, so the row itself says it has none. */
+  .bk-review-chip--category { display: inline-flex; }
+  /* A row that waits for something keeps its name and what on their own
+     lines and puts its review chips and mark on the line below. */
+  .bk-who-cell:has([data-review-chip], .bk-review-mark) { flex-wrap: wrap; row-gap: 0; padding-bottom: var(--dk-space-1); }
+  .bk-who-cell:has([data-review-chip], .bk-review-mark) .bk-who { flex: 1 1 100%; align-items: stretch; }
+  /* On a phone the control that marks the row says what it does, and stands
+     for the state: a row that offers it is pending. */
+  .bk-draft-status:has(+ .bk-review-mark) { display: none; }
+  .bk-review-mark__label { display: inline; }
+  .bookkeeping-surface .bk-review-mark {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    width: auto;
+    gap: var(--dk-space-1);
+    padding: 0 var(--dk-space-2) 0 0;
+    font-size: var(--dk-text-sm);
+    white-space: nowrap;
+  }
   .bk-table td { height: 44px; }
   .bk-col-date { width: 4.5em; font-size: var(--dk-text-sm); }
   .bk-date__paid { display: none; }
@@ -297,6 +350,9 @@ tr.bk-month__column-totals > th {
   .bookkeeping-surface .bk-more > summary { width: var(--dk-size-touch); }
   .bk-who { min-height: var(--dk-size-touch); justify-content: center; }
   .bookkeeping-surface .bk-inline-select { height: var(--dk-size-touch); }
+  .bookkeeping-surface .bk-review-mark { min-width: var(--dk-size-touch); height: var(--dk-size-touch); }
+  .bk-review .dk-button { min-height: var(--dk-size-touch); }
+  .bk-status__action { min-height: var(--dk-size-touch); }
 }
 
 /* Inventory: physical purchases derived from the ledger. One list of item

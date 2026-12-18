@@ -3,6 +3,7 @@ import { formatAmount, monthLabel } from "./bookkeeping-format.js";
 import { eurValue } from "./bookkeeping-ledger.js";
 import { packageReviewMarkup } from "./bookkeeping-views.js";
 import { html } from "./shared.js";
+import { notReadyReasons } from "./bookkeeping-review.js";
 
 export function createBookkeepingReports({
   api,
@@ -12,6 +13,7 @@ export function createBookkeepingReports({
   getLens,
   getLinks,
   getReports,
+  getReviewState = () => null,
   isReportExemptEntry,
   lensEntries,
   safeAction,
@@ -82,6 +84,16 @@ export function createBookkeepingReports({
         html`<p class="preflight-row is-blocked">
           ✗ ${unconverted.length} transaction${unconverted.length === 1 ? "" : "s"} without a EUR value.
           Convert ${unconverted.length === 1 ? "it" : "them"} before preparing the package.
+        </p>`,
+      );
+    // The server refuses the package while a row is pending review or an
+    // expense has no category; the checklist says so before the click.
+    const reviewState = getReviewState();
+    if (reviewState && !reviewState.ready)
+      preflightRows.push(
+        html`<p class="preflight-row is-blocked" data-preflight-review>
+          ✗ ${escapeHtml(notReadyReasons(reviewState))}.
+          <button type="button" class="bk-status__action" data-review-show>Show them</button>
         </p>`,
       );
     const report = getReports().find(

@@ -248,6 +248,13 @@ test.describe("production portal bookkeeping", () => {
     await expect(ledger).toContainText("January Export Vendor");
     await expect(ledger).toContainText('December, "Export" Vendor');
     await expect(ledger).not.toContainText("Next Year Export Vendor");
+    // The year shows each month's review state: every posted row is pending
+    // until someone marks it, and an expense without a category says so.
+    await expect(ledger.locator(".bk-row.is-pending-review")).toHaveCount(2);
+    const unclassified = ledger.locator(".bk-row.is-uncategorised");
+    await expect(unclassified).toHaveCount(1);
+    await expect(unclassified).toContainText("January Export Vendor");
+    await expect(unclassified.getByLabel("Category for January Export Vendor")).toContainText("Set category");
     const more = page.locator(".bk-more > summary");
     await more.click();
     await page.getByRole("menuitem", { name: "Accountant package & VAT" }).click();
@@ -261,6 +268,40 @@ test.describe("production portal bookkeeping", () => {
     await period.locator("[data-picker-toggle]").click();
     await period.locator('[data-picker-month="11"]').click();
     await expect(period.locator("[data-period-heading]")).toHaveText("December 2024");
+
+    // A month with a row pending review refuses every export and points at
+    // the row; the tax payment needs no review and does not count.
+    const status = page.locator("[data-bookkeeping-status]");
+    const refusal = "December 2024 cannot be exported yet: 1 row pending review.";
+    const reviewBar = page.locator("[data-review-bar]");
+    await expect(reviewBar).toContainText("Not ready to export");
+    await expect(reviewBar).toContainText("1 row pending review");
+    const pendingRow = ledger.locator(".bk-row.is-pending-review");
+    await expect(pendingRow).toHaveCount(1);
+    await expect(pendingRow).toContainText('December, "Export" Vendor');
+    await expect(pendingRow.locator('[data-review-chip="pending"]')).toHaveText("Pending review");
+    for (const item of ["Export accountant CSV", "Copy accountant table", "Export all fields (CSV)"]) {
+      await more.click();
+      const control = page.getByRole("menuitem", { name: item, exact: true });
+      await expect(control).toBeEnabled();
+      await control.click();
+      await expect(status).toContainText(refusal);
+    }
+    await status.getByRole("button", { name: "Show them" }).click();
+    await expect(ledger).toHaveAttribute("data-review-focus", "");
+    await more.click();
+    await page.getByRole("menuitem", { name: "Accountant package & VAT" }).click();
+    const preflight = page.locator("[data-preflight-review]");
+    await expect(preflight).toContainText("1 row pending review");
+    await preflight.getByRole("button", { name: "Show them" }).click();
+    await expect(page).not.toHaveURL(/view=package/);
+
+    // Marking the last pending row reviewed opens the exports.
+    await pendingRow.getByRole("button", { name: 'Mark December, "Export" Vendor reviewed' }).click();
+    await expect(status).toContainText("Marked reviewed.");
+    await expect(reviewBar).toHaveCount(0);
+    await expect(ledger.locator(".bk-row.is-pending-review")).toHaveCount(0);
+    await expect(ledger.locator('[data-review-chip]')).toHaveCount(0);
     const reportDownload = page.waitForEvent("download");
     await more.click();
     await page.getByRole("menuitem", { name: "Export accountant CSV", exact: true }).click();

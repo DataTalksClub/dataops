@@ -1,6 +1,7 @@
-// Asks before a destructive step on a finance record. The confirming button
-// is the destructive one (dakit record detail, rule 10).
-export function askToConfirm({ documentRef = globalThis.document, title, message, confirmLabel, cancelLabel = "Cancel" }) {
+// Asks before a step on a finance record that should not happen by a stray
+// click. A destructive step confirms with the danger button (dakit record
+// detail, rule 10); `confirmVariant: "primary"` is for a step that is not.
+export function askToConfirm({ documentRef = globalThis.document, title, message, confirmLabel, cancelLabel = "Cancel", confirmVariant = "danger" }) {
   const dialog = documentRef.createElement("dialog");
   if (typeof dialog.showModal !== "function") return Promise.resolve(Boolean(globalThis.confirm?.(message)));
   dialog.className = "dk-dialog record-confirm";
@@ -22,7 +23,7 @@ export function askToConfirm({ documentRef = globalThis.document, title, message
   cancel.textContent = cancelLabel;
   const confirm = documentRef.createElement("button");
   confirm.type = "button";
-  confirm.className = "dk-button dk-button--danger";
+  confirm.className = `dk-button dk-button--${confirmVariant === "primary" ? "primary" : "danger"}`;
   confirm.textContent = confirmLabel;
   confirm.dataset.confirmOk = "";
   foot.append(cancel, confirm);

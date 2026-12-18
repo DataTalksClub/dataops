@@ -5,10 +5,14 @@ import {
   shiftMonth,
 } from "./bookkeeping-format.js";
 import { mountPeriodNav } from "../period-nav.js";
+import { notReadyMessage } from "./bookkeeping-review.js";
 
 export function mountBookkeepingNavigation({
   surface, status, setLens, lensEntries, todayIsoDate, prepareExemptions = async () => {},
   getEntries, getLens, loadAccountantReport,
+  // The selected month's review state, the way to read it again, and the
+  // refusal an export answers with while a row is pending or unclassified.
+  getReviewState = () => null, refreshReview = () => {}, refuseExport = (message) => { status.textContent = message; },
 }) {
   let lens = getLens();
   let entries = getEntries();
@@ -62,7 +66,12 @@ export function mountBookkeepingNavigation({
     downloadCsv(report.content, filename);
     status.textContent = `Exported report CSV (${filename}) with ${report.count} transactions.`;
   };
+  // The full export is drawn here from the loaded ledger. For one month it
+  // is that month's output and follows the same rule as the accountant CSV;
+  // a year or all records is the working ledger and is not held back.
   const exportFull = () => {
+    const state = getReviewState();
+    if (state && !state.ready) return void refuseExport(notReadyMessage(state));
     const period = lens === "all" ? "all-records" : lens;
     const filename = `datatalksclub-${period}-full.csv`;
     const shown = lensEntries();
@@ -86,6 +95,11 @@ export function mountBookkeepingNavigation({
     }
   };
   function reportFailed(error) {
+    if (error?.payload?.code === "month_not_ready") {
+      refuseExport(error.message);
+      void refreshReview();
+      return;
+    }
     const message = typeof error?.message === "string" ? error.message : "Could not prepare accountant report.";
     const blockers = Array.isArray(error?.payload?.blockers) ? error.payload.blockers : [];
     const rows = blockers.map((row) => [row?.rowId, row?.date, row?.counterparty, row?.amount, row?.currency, row?.reason]

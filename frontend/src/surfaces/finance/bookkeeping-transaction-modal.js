@@ -57,6 +57,9 @@ export function createBookkeepingTransactionModal({
   onStatementLinked,
   saveField,
   onTransactionUpdated,
+  getReview = () => null,
+  markReviewed,
+  unmarkReviewed,
   safeAction,
   setStatus,
   onClose,
@@ -93,6 +96,7 @@ export function createBookkeepingTransactionModal({
       statementError: statement?.error || "",
       suggestions: suggestions.get?.(entry.id) || null,
       accountName: getAccountName(entry),
+      review: getReview(entry.id),
       editableWhat: typeof saveField === "function",
       humanize,
       isOpen: (key) => disclosures.isOpen(entry.id, key, false),
@@ -145,6 +149,8 @@ export function createBookkeepingTransactionModal({
       dialog.close();
       return;
     }
+    if (event.target.closest("[data-mark-reviewed]")) safeAction(() => markReviewed(getSelectedId()), "Could not mark the row reviewed");
+    if (event.target.closest("[data-unmark-reviewed]")) safeAction(() => unmarkReviewed(getSelectedId()), "Could not set the row back to pending");
     const documentId = event.target.closest("[data-view-document]")?.dataset.viewDocument;
     if (documentId) safeAction(() => openDocument(documentId), "Could not open the file");
     const suggested = event.target.closest("[data-attach-suggestion]");

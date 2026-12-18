@@ -19,7 +19,6 @@ import {
   linkedEvidenceDocuments,
   ledgerTableMarkup,
   markSelectedLedgerRow,
-  needsCategory,
   pendingInvoiceEntry,
   readBookkeepingRoute,
   resolveAccountName,
@@ -37,6 +36,7 @@ import {
   ownerWithdrawalsMarkup,
 } from "./bookkeeping-vat.js";
 import { saveWithdrawalDestination } from "./bookkeeping-withdrawals.js";
+import { createBookkeepingReview, mountBookkeepingReviewActions, reviewBarMarkup } from "./bookkeeping-review.js";
 import { html } from "./shared.js";
 import {
   FIELD_LABELS,
@@ -132,6 +132,20 @@ export function createBookkeepingSurface(context) {
         if (view === "package") renderPackageReview();
       },
     });
+    // Which rows are pending review and which expenses have no category:
+    // the server's answer for the months on screen.
+    const review = createBookkeepingReview({
+      request, workApiUrl, getLens: () => lens,
+      onChange: () => {
+        if (!ledgerLoaded) return;
+        renderLedger();
+        if (view === "package") renderPackageReview();
+        if (selectedId && transactionDialog.open) {
+          const entry = entries.find((candidate) => candidate.id === selectedId);
+          if (entry) transactionModal.render(entry);
+        }
+      },
+    });
     const isReportExemptEntry = (entry) => isReportExempt(entry) || financeSummary.hasMandatoryEntry(entry.id);
     let setupAccountsReady = false;
     // Clear transient confirmations after six seconds.
@@ -161,8 +175,10 @@ export function createBookkeepingSurface(context) {
         selectedId = route.tx;
         if (lens !== previousLens) {
           bankOnlyEntries = [];
+          delete ledger.dataset.reviewFocus;
           void refreshBankOnlyRows();
           void loadStatementLinks();
+          void review.refresh();
         }
       },
       render: () => {
@@ -227,9 +243,11 @@ export function createBookkeepingSurface(context) {
     function setLens(month) {
       lens = month;
       bankOnlyEntries = [];
+      delete ledger.dataset.reviewFocus;
       renderAll();
       void refreshBankOnlyRows();
       void loadStatementLinks();
+      void review.refresh();
     }
     function renderAll() {
       navigation.refresh();
@@ -299,19 +317,22 @@ export function createBookkeepingSurface(context) {
         selectedId,
         financeEntriesById,
         statementLinks,
+        reviewOf: review.rowOf,
         e: escapeHtml,
       };
+      // A month that cannot be exported yet says so above its rows.
+      const reviewBar = reviewBarMarkup(review.stateFor(lens), escapeHtml);
       const ownerSection = ownerWithdrawalsMarkup(sourceRows, lens, { ...ledgerOptions, monthView: reconciliationCache.get(lens) });
       if (!scoped.length) {
         const latest = [...entries].map((e) => String(e.transactionDate || "")).sort().pop();
-        ledger.innerHTML = emptyLedgerMarkup({
+        ledger.innerHTML = reviewBar + emptyLedgerMarkup({
           lensTitle: lens === "all" ? "any period" : /^\d{4}$/.test(lens) ? lens : monthLabel(lens),
           latest,
           e: escapeHtml,
         }) + financeSummary.markup(escapeHtml) + ownerSection;
         return;
       }
-      ledger.innerHTML = ledgerTableMarkup({
+      ledger.innerHTML = reviewBar + ledgerTableMarkup({
         groups: groupByMonth(scoped),
         ...ledgerOptions,
         // The period navigator already names a single month at the top of
@@ -347,6 +368,7 @@ export function createBookkeepingSurface(context) {
       reconciliationCache.clear();
       void refreshBankOnlyRows();
       void loadStatementLinks();
+      void review.refresh();
     }
     function selectedEntry() {
       return entries.find((entry) => entry.id === selectedId) || null;
@@ -398,11 +420,15 @@ export function createBookkeepingSurface(context) {
       const before = entries.find((entry) => entry.id === id);
       if (before && (before[name] ?? null) === value) return { unchanged: true };
       try {
-        const saved = await api(`/transactions/${id}`, {
+        // Type and Category have their own route: it also takes a payment a
+        // sponsor deal holds, which every other change is refused on.
+        const classification = CLASSIFICATION_FIELDS.some(({ field }) => field === name);
+        const saved = await api(`/transactions/${id}${classification ? "/classification" : ""}`, {
           method: "PUT",
           body: JSON.stringify({ [name]: value }),
         });
         replaceEntry(saved);
+        void review.refresh();
         return { saved };
       } catch (error) {
         const rejected = error?.payload?.fields;
@@ -515,6 +541,7 @@ export function createBookkeepingSurface(context) {
       getLens: () => lens,
       getLinks: () => links,
       getReports: () => reports,
+      getReviewState: () => review.stateFor(lens),
       isReportExemptEntry,
       lensEntries,
       safeAction,
@@ -585,6 +612,9 @@ export function createBookkeepingSurface(context) {
       onStatementLinked: refreshReconciliation,
       saveField,
       onTransactionUpdated: () => renderLedger(),
+      getReview: (id) => review.rowOf(id),
+      markReviewed: (id) => reviewActions.markReviewed([id]),
+      unmarkReviewed: (id) => reviewActions.unmarkReviewed(id),
       safeAction,
       setStatus: (text) => {
         status.textContent = text;
@@ -601,10 +631,24 @@ export function createBookkeepingSurface(context) {
       prepareExemptions: () => financeSummary.ensure(),
       loadAccountantReport: (reportPeriod, format) => api(`/reports/accountant?period=${encodeURIComponent(reportPeriod)}&format=${encodeURIComponent(format)}`),
       getEntries: () => entries, getLens: () => lens,
+      getReviewState: () => review.stateFor(lens), refreshReview: review.refresh,
+      refuseExport: (message) => reviewActions.refuseExport(message),
+    });
+    const reviewActions = mountBookkeepingReviewActions({
+      surface, ledger, status, review, getLens: () => lens, escapeHtml, safeAction,
+      // The rows live in the transaction list: a secondary view steps back to it.
+      showLedger: () => {
+        if (!view) return;
+        view = "";
+        selectedInvoiceId = "";
+        renderView();
+        syncUrl({ push: true });
+      },
     });
 
     // ---- wiring --------------------------------------------------------------
     ledger.addEventListener("click", (event) => {
+      if (event.target.closest("[data-mark-reviewed], [data-review-mark-all], [data-review-show]")) return;
       const action = ledgerClickAction(event.target);
       if (!action) return;
       if (action.action === "statement") {
@@ -638,8 +682,6 @@ export function createBookkeepingSurface(context) {
           return;
         }
         const entry = entries.find((e) => e.id === id);
-        const row = select.closest("[data-tx]");
-        row?.classList.toggle("is-uncategorised", needsCategory(entry));
         status.textContent = `Saved ${entry.counterparty}.`;
       }, "Could not save");
     });
@@ -756,6 +798,7 @@ export function createBookkeepingSurface(context) {
         if (month && lens !== "all" && !inLens(saved, lens)) lens = month;
         selectedId = saved.id;
         renderAll();
+        void review.refresh();
         status.textContent = "Transaction added.";
         transactionModal.render(saved);
       }, "Could not add the transaction");
@@ -916,6 +959,7 @@ export function createBookkeepingSurface(context) {
       applyEvidence(evidence);
       renderAll();
       if (lens !== addressedLens) { void refreshBankOnlyRows(); void loadStatementLinks(); }
+      void review.refresh();
       if (draftLinked) {
         const draftId = String(selectedId).slice("invoice-draft:".length);
         selectedId = "";
