@@ -2,7 +2,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { invalidateCrmReadSnapshot, stampSponsorCrmWrite } from './sponsorCrmTypeIndex';
 import { stampTaskWrite } from './taskOpenQueueIndex';
-import { timed } from '../requestTiming';
+import { recordTiming } from '../requestTiming';
 import { invalidateBookkeepingReadSnapshot, writesBookkeepingTable } from './bookkeepingTableRead';
 
 const PRODUCTION_MAX_ATTEMPTS = 6;
@@ -79,10 +79,24 @@ function dropBookkeepingReadsOnWrite(client: DynamoDBDocumentClient): DynamoDBDo
   return client;
 }
 
-/** Every DynamoDB call's wall time goes to the request's `db` Server-Timing phase. */
+/**
+ * Every DynamoDB call's wall time goes to the request's `db` Server-Timing
+ * phase, and to `db-<table>` for a call that names one table.
+ */
 function timeDynamoCalls(client: DynamoDBDocumentClient): DynamoDBDocumentClient {
   const send = client.send.bind(client) as (...args: unknown[]) => Promise<unknown>;
-  (client as unknown as { send: unknown }).send = (...args: unknown[]) => timed('db', () => send(...args));
+  const prefix = `${process.env.DATAOPS_TABLE_PREFIX || 'dataops-v1'}-`;
+  (client as unknown as { send: unknown }).send = async (...args: unknown[]) => {
+    const startedAt = performance.now();
+    try {
+      return await send(...args);
+    } finally {
+      const elapsed = performance.now() - startedAt;
+      recordTiming('db', elapsed);
+      const table = String((args[0] as { input?: { TableName?: unknown } })?.input?.TableName || '');
+      if (table.startsWith(prefix)) recordTiming(`db-${table.slice(prefix.length)}`, elapsed);
+    }
+  };
   return client;
 }
 
