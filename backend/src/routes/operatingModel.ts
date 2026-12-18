@@ -3,7 +3,9 @@ import { resolveInteractiveActor } from '../identity/actor';
 import { loadOperatingModelSnapshot } from '../operatingModel/loader';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { LambdaEvent, LambdaResponse } from '../types';
-import { recordRequestError } from '../requestErrorLog';
+import { describeError, recordRequestError } from '../requestErrorLog';
+
+export const OPERATING_MODEL_STALE_EVENT = 'operating_model_stale_snapshot_served';
 
 const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' };
 let cached: Awaited<ReturnType<typeof loadOperatingModelSnapshot>> | null = null;
@@ -16,7 +18,12 @@ async function snapshot(store:KnowledgeStore) {
     if(!store.offline && cached && cachedPublication===store.revision)return cached;
     const loaded=await loadOperatingModelSnapshot(store);
     cached=loaded;cachedPublication=store.revision;return loaded;
-  } catch(error) {if(cached)return {...cached,freshness:'stale' as const};throw error;}
+  } catch(error) {
+    if(!cached) throw error;
+    // The page keeps the last good definitions; the reason they could not be refreshed is logged, never sent.
+    console.warn(JSON.stringify({event:OPERATING_MODEL_STALE_EVENT,level:'WARN',servedRevision:cached.revision,error:describeError(error)}));
+    return {...cached,freshness:'stale' as const};
+  }
 }
 
 export async function handleOperatingModelRoutes(

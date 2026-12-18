@@ -64,23 +64,25 @@ function weekDocumentId(id: string, date: string): string {
   return `reference.start-here.roadmap.q4-2026.week-${id.slice(1).padStart(2, '0')}-${date}`;
 }
 
+/** Read one definition file; a failure names the file, so the request error log says which one is missing. */
+async function readDefinition(store: KnowledgeStore, path: string): Promise<string> {
+  try {
+    return await store.readFile(path);
+  } catch (error) {
+    throw new Error(`Operating model definition is unreadable: ${path}`, { cause: error });
+  }
+}
+
 export async function loadOperatingModelSnapshot(
   store = new KnowledgeStore(knowledgeStoreConfigFromEnv()),
 ): Promise<OperatingModelSnapshot> {
   await store.sync();
-  const content = await Promise.all(Object.values(FILES).map((path) => store.readFile(path)));
+  // The week schedule is a document schedule: each session links its week
+  // document. Nothing here reads workflow-templates/.
+  const content = await Promise.all(Object.values(FILES).map((path) => readDefinition(store, path)));
   const roadmapRows = parseCsv(content[4]);
-  const templatePaths = roadmapRows
-    .filter((row) => row.work_status === 'systems-day')
-    .map((row) => row.template_type || `operating-model-${row.week.toLowerCase()}`)
-    .map((templateType) => {
-      if (!/^operating-model-w\d{2}$/.test(templateType)) throw new Error('Invalid roadmap template type');
-      return `workflow-templates/${templateType}.yaml`;
-    });
-  const templateContent = await Promise.all(templatePaths.map((path) => store.readFile(path)));
-  const templateDocuments = templateContent.map((source) => (yaml.load(source) || {}) as Dict);
   const revision = createHash('sha256')
-    .update([...content, ...templateContent].join('\n--- operating-model-definition ---\n'))
+    .update(content.join('\n--- operating-model-definition ---\n'))
     .digest('hex');
   const unitsYaml = (yaml.load(content[0]) || {}) as Dict;
   const functionsYaml = (yaml.load(content[1]) || {}) as Dict;
@@ -113,16 +115,11 @@ export async function loadOperatingModelSnapshot(
   }));
   const sessions: RoadmapSessionDefinition[] = roadmapRows
     .filter((row) => row.work_status === 'systems-day')
-    .map((row, index) => ({
+    .map((row) => ({
       id: row.week, title: row.title, proposedDate: row.date, goal: row.goal, deliverables: row.outputs,
       decisionsNeeded: row.human_decisions, agentWork: row.agent_work, definitionOfDone: row.definition_of_done,
       documentId: row.document_id || weekDocumentId(row.week, row.date),
-      templateType: row.template_type || `operating-model-${row.week.toLowerCase()}`,
       targetPaths: row.target_paths,
-      checklist: values(templateDocuments[index].tasks).map((task) => ({
-        id: text(task.id), title: text(task.name), phase: text(task.phase_id),
-        proof: text((task.proof as Dict | undefined)?.label),
-      })),
     }))
     .sort((left, right) => left.proposedDate.localeCompare(right.proposedDate) || left.id.localeCompare(right.id));
   const assets: AssetDefinition[] = parseCsv(content[5]).map((row) => ({
@@ -138,9 +135,10 @@ export async function loadOperatingModelSnapshot(
   const lifecycles = registry.documents
     .filter((doc) => doc.path.includes('/operating-model/reference/lifecycles/') && doc.path.endsWith('.md') && !doc.path.endsWith('/index.md'))
     .map((doc) => ({ id: doc.id, title: doc.title, path: doc.path }));
-  if (!businessUnits.length || !functions.length || !systems.length || !gaps.length || !sessions.length) {
-    throw new Error('Operating model snapshot is incomplete');
-  }
+  const empty = Object.entries({ businessUnits, functions, systems, gaps, sessions })
+    .filter(([, rows]) => !rows.length)
+    .map(([name]) => name);
+  if (empty.length) throw new Error(`Operating model snapshot is incomplete: no ${empty.join(', ')}`);
   return {
     revision, loadedAt: new Date().toISOString(), freshness: 'current',
     overviewDocumentId: 'system.start-here.operating-model',

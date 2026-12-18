@@ -14,7 +14,6 @@ const session = {
   agentWork: "Prepare options",
   definitionOfDone: "Decision recorded",
   documentId: "reference.session.w01",
-  checklist: [{ id: "decide", title: "Record the decision", phase: "decide", proof: "Decision note" }],
 };
 
 function model() {

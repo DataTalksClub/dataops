@@ -55,14 +55,7 @@ export interface RoadmapSessionDefinition {
   agentWork: string;
   definitionOfDone: string;
   documentId: string;
-  templateType: string;
   targetPaths: string;
-  checklist: Array<{
-    id: string;
-    title: string;
-    phase: string;
-    proof: string;
-  }>;
 }
 
 export interface AssetDefinition {
