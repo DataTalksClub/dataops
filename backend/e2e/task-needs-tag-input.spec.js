@@ -25,6 +25,8 @@ async function taskNeeding(request, requires) {
 async function openNeeds(page, { card, task, unique }) {
   await page.goto(`/cards?cardId=${card.id}&taskId=${task.id}`);
   await expect(page.locator('#task-panel-title')).toContainText(`Synthetic needs step ${unique}`);
+  // What a Task needs sits in the Setup row of the Task record.
+  await page.locator('#task-panel .task-setup > summary').click();
   return page.locator('#task-panel section.task-requires');
 }
 
