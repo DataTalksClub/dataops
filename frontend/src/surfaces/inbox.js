@@ -1,3 +1,4 @@
+import { recordLayout, recordSkeletonMarkup } from "../core/record.js";
 import { createPageHeader } from "./operations-overview.js";
 
 function el(documentRef, tag, className, text = "") {
@@ -8,6 +9,42 @@ function el(documentRef, tag, className, text = "") {
 }
 
 const UNPROCESSED = new Set(["new", "triaged", "blocked"]);
+const STATUS_LABELS = {
+  new: "New",
+  triaged: "Triaged",
+  blocked: "Blocked",
+  archived: "Processed",
+  ignored: "Ignored",
+  attached: "Attached",
+  converted: "Converted",
+  duplicate: "Duplicate",
+};
+const BACK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+
+/** One state badge; Blocked is the exception worth a second one. */
+export function inboxStatusBadges(status) {
+  if (status === "blocked") return [{ label: "Unprocessed", tone: "info" }, { label: "Blocked", tone: "warning" }];
+  if (UNPROCESSED.has(status)) return [{ label: "Unprocessed", tone: "info" }];
+  return [{ label: STATUS_LABELS[status] || "Processed", tone: status === "archived" ? "success" : undefined }];
+}
+
+/** "2026-11-11T…" as "11 Nov 2026". */
+export function inboxDate(value) {
+  const parsed = new Date(`${String(value || "").slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(parsed);
+}
+
+/** Where a material came from, as label and value pairs a person can read. */
+export function provenanceFacts(provenance) {
+  if (!provenance || typeof provenance !== "object") return [];
+  return Object.entries(provenance)
+    .filter(([, value]) => value !== null && value !== undefined && value !== "")
+    .map(([key, value]) => [
+      key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").toLowerCase().replace(/^./, (first) => first.toUpperCase()),
+      typeof value === "object" ? JSON.stringify(value) : String(value),
+    ]);
+}
 
 export function createInboxSurface(context) {
   const { documentList, documentRef = document, getActiveWorkspaceRoute, navigateCanonicalWorkspace, request, setRouteTitle, workApiUrl } = context;
@@ -188,29 +225,43 @@ export function createInboxSurface(context) {
     }));
   }
 
+  // Which materials the list shows: a view switch, not an action.
   function filterBar(root) {
-    const bar = el(documentRef, "div", "inbox-filters");
-    bar.setAttribute("role", "group");
+    const bar = el(documentRef, "div", "dk-tabs inbox-filters");
+    bar.setAttribute("role", "radiogroup");
     bar.setAttribute("aria-label", "Inbox filter");
     for (const [value, label] of [["all", "All"], ["unprocessed", "Unprocessed"], ["processed", "Processed"]]) {
-      const button = el(documentRef, "button", `dk-button dk-button--sm${currentStatus() === value ? " dk-button--primary" : " dk-button--secondary"}`, label);
+      const button = el(documentRef, "button", "dk-tab", label);
       button.type = "button";
-      if (currentStatus() === value) button.setAttribute("aria-current", "true");
+      button.setAttribute("role", "radio");
+      button.setAttribute("aria-checked", String(currentStatus() === value));
       button.addEventListener("click", () => navigateCanonicalWorkspace("/inbox", { status: value === "all" ? "" : value }));
       bar.append(button);
     }
     root.append(bar);
   }
 
-  function statusPill(status) {
-    const pill = el(documentRef, "span", `dk-pill inbox-status inbox-status--${status}`, UNPROCESSED.has(status) ? `Unprocessed · ${status}` : `Processed · ${status}`);
-    return pill;
+  const listParams = (extra = {}) => ({ status: currentStatus() === "all" ? "" : currentStatus(), ...extra });
+  function itemHref(id) {
+    const search = new URLSearchParams();
+    if (currentStatus() !== "all") search.set("status", currentStatus());
+    search.set("item", id);
+    return `/inbox?${search}`;
   }
+  const plainClick = (event) => !(event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 
-  function renderList(root) {
+  // The list pane: every saved material, newest first, one row each.
+  function listPane() {
+    const pane = el(documentRef, "section", "dk-split__list inbox-list-pane");
+    pane.setAttribute("aria-label", "Saved materials");
+    const head = el(documentRef, "header", "dk-split__head");
+    head.append(el(documentRef, "h2", "dk-split__title", "Materials"));
+    if (!loading && !error) head.append(el(documentRef, "span", "dk-split__count", String(items.length)));
+    const scroll = el(documentRef, "div", "dk-split__scroll");
+    pane.append(head, scroll);
     if (loading) {
-      root.append(el(documentRef, "p", "status-text", "Loading inbox…"));
-      return;
+      scroll.append(el(documentRef, "p", "status-text", "Loading inbox…"));
+      return pane;
     }
     if (error) {
       const callout = el(documentRef, "div", "dk-callout dk-callout--danger", error);
@@ -218,80 +269,127 @@ export function createInboxSurface(context) {
       const retry = el(documentRef, "button", "dk-button dk-button--secondary", "Retry");
       retry.type = "button";
       retry.addEventListener("click", () => load(currentStatus()));
-      root.append(callout, retry);
-      return;
+      scroll.append(callout, retry);
+      return pane;
     }
     if (items.length === 0) {
-      root.append(el(documentRef, "p", "status-text", "Inbox is empty. Save materials here so they are not lost."));
-      return;
+      scroll.append(el(documentRef, "p", "status-text", "Inbox is empty. Save materials here so they are not lost."));
+      return pane;
     }
-    const list = el(documentRef, "div", "inbox-list");
+    const list = el(documentRef, "ul", "dk-split__items inbox-list");
     for (const item of items) {
-      const row = el(documentRef, "article", "inbox-row");
-      const title = el(documentRef, "button", "inbox-row__title", item.title || "Untitled");
-      title.type = "button";
-      title.addEventListener("click", () => navigateCanonicalWorkspace("/inbox", {
-        status: currentStatus() === "all" ? "" : currentStatus(),
-        item: item.id,
-      }));
-      const meta = el(documentRef, "p", "inbox-row__meta", `${String(item.sourceReceivedAt || item.createdAt || "").slice(0, 10)} · ${item.summary || ""}`.trim());
-      row.append(title, meta, statusPill(item.status));
-      if (currentItem() === item.id) row.classList.add("is-active");
-      list.append(row);
+      const row = el(documentRef, "a", "dk-split__item inbox-row");
+      row.href = itemHref(item.id);
+      row.dataset.inboxItem = item.id;
+      if (currentItem() === item.id) row.setAttribute("aria-current", "true");
+      row.addEventListener("click", (event) => {
+        if (!plainClick(event)) return;
+        event.preventDefault();
+        navigateCanonicalWorkspace("/inbox", listParams({ item: item.id }));
+      });
+      const meta = el(documentRef, "span", "dk-split__meta");
+      if (UNPROCESSED.has(item.status)) {
+        meta.append(el(documentRef, "span", `dk-badge dk-badge--${item.status === "blocked" ? "warning" : "info"}`, STATUS_LABELS[item.status]));
+      } else {
+        meta.append(el(documentRef, "span", "", STATUS_LABELS[item.status] || "Processed"));
+      }
+      const date = inboxDate(item.sourceReceivedAt || item.createdAt);
+      if (date) meta.append(el(documentRef, "span", "dk-mono", date));
+      row.append(el(documentRef, "span", "dk-split__name", item.title || "Untitled"), meta);
+      if (item.summary) row.append(el(documentRef, "span", "inbox-row__summary", item.summary));
+      const entry = el(documentRef, "li");
+      entry.append(row);
+      list.append(entry);
     }
-    root.append(list);
+    scroll.append(list);
+    return pane;
   }
 
-  function renderDetail(root) {
+  // The material as a record (dakit record detail) in the detail pane: the
+  // pane head carries the way back and the title, the record its state and
+  // the one decision, then what was saved.
+  function itemRecord(item) {
+    const processed = !UNPROCESSED.has(item.status);
+    const tags = (item.tags || []).filter((tag) => tag !== "materials-inbox");
+    const head = recordLayout.head({
+      document: documentRef,
+      context: ["Saved material"],
+      status: inboxStatusBadges(item.status),
+      facts: [
+        inboxDate(item.sourceReceivedAt || item.createdAt) ? `Saved ${inboxDate(item.sourceReceivedAt || item.createdAt)}` : "",
+        item.sourceActor?.name ? `From ${item.sourceActor.name}` : "",
+        tags.join(", "),
+      ],
+      primary: processed ? null : { label: "Mark processed", onClick: () => setStatus(item.id, "archived") },
+      secondary: processed ? [{ label: "Reopen", onClick: () => setStatus(item.id, "new") }] : [],
+    });
+    const main = [];
+    if (item.summary) main.push(el(documentRef, "p", "inbox-detail__summary", item.summary));
+    if (item.bodyRef) {
+      const body = el(documentRef, "div", "inbox-detail__body");
+      body.textContent = item.bodyRef;
+      main.push(recordLayout.section({ document: documentRef, title: "Content", body }));
+    }
+    const provenance = provenanceFacts(item.metadata?.provenance);
+    if (provenance.length) {
+      const rows = el(documentRef, "div", "dk-disclosures");
+      rows.append(recordLayout.disclosure({
+        document: documentRef,
+        title: "Provenance",
+        meta: provenance[0][1],
+        body: recordLayout.facts(provenance, { document: documentRef }),
+        attrs: { "data-inbox-section": "provenance" },
+      }));
+      main.push(rows);
+    }
+    return recordLayout.record({ document: documentRef, className: "inbox-record", head, main });
+  }
+
+  function detailPane() {
     const id = currentItem();
-    if (!id) return;
-    const pane = el(documentRef, "section", "inbox-detail");
+    const pane = el(documentRef, "section", "dk-split__detail inbox-detail");
     pane.setAttribute("aria-label", "Inbox item detail");
-    const back = el(documentRef, "button", "quiet-button", "Back to list");
-    back.type = "button";
-    back.addEventListener("click", () => navigateCanonicalWorkspace("/inbox", { status: currentStatus() === "all" ? "" : currentStatus() }));
-    pane.append(back);
+    const head = el(documentRef, "header", "dk-split__head");
+    const back = el(documentRef, "a", "dk-split__back");
+    back.href = currentStatus() === "all" ? "/inbox" : `/inbox?status=${encodeURIComponent(currentStatus())}`;
+    back.innerHTML = BACK_ICON;
+    back.append("Inbox");
+    back.addEventListener("click", (event) => {
+      if (!plainClick(event)) return;
+      event.preventDefault();
+      navigateCanonicalWorkspace("/inbox", listParams());
+    });
+    pane.append(head);
+    if (!id) {
+      head.append(el(documentRef, "h2", "dk-split__title", "Material"));
+      const empty = el(documentRef, "div", "dk-split__empty");
+      const message = el(documentRef, "div", "dk-empty");
+      message.append(el(documentRef, "p", "dk-empty__title", "Select a material to read it"));
+      empty.append(message);
+      pane.append(empty);
+      return pane;
+    }
+    const scroll = el(documentRef, "div", "dk-split__scroll");
+    pane.append(scroll);
     if (detailError) {
+      head.append(back, el(documentRef, "h2", "dk-split__title", "Material unavailable"));
       const callout = el(documentRef, "div", "dk-callout dk-callout--danger", detailError);
       callout.setAttribute("role", "alert");
-      pane.append(callout);
-      root.append(pane);
-      return;
+      const retry = el(documentRef, "button", "dk-button dk-button--secondary", "Retry");
+      retry.type = "button";
+      retry.addEventListener("click", () => { detailError = ""; loadDetail(id); renderInbox(); });
+      scroll.append(callout, retry);
+      return pane;
     }
     if (!detail || detail.id !== id) {
-      pane.append(el(documentRef, "p", "status-text", "Loading item…"));
-      root.append(pane);
+      head.append(back, el(documentRef, "h2", "dk-split__title", "Loading…"));
+      scroll.innerHTML = recordSkeletonMarkup("Loading material");
       loadDetail(id);
-      return;
+      return pane;
     }
-    pane.append(el(documentRef, "h2", "", detail.title || "Untitled"));
-    pane.append(statusPill(detail.status));
-    if (detail.summary) pane.append(el(documentRef, "p", "inbox-detail__summary", detail.summary));
-    if (detail.metadata?.provenance) {
-      const provenance = el(documentRef, "details", "inbox-detail__provenance");
-      const summary = el(documentRef, "summary", "", "Provenance");
-      const pre = el(documentRef, "pre", "inbox-detail__body");
-      pre.textContent = JSON.stringify(detail.metadata.provenance, null, 2);
-      provenance.append(summary, pre);
-      pane.append(provenance);
-    }
-    const body = el(documentRef, "pre", "inbox-detail__body");
-    body.textContent = detail.bodyRef || "";
-    pane.append(body);
-    const actions = el(documentRef, "div", "inbox-detail__actions");
-    if (UNPROCESSED.has(detail.status)) {
-      const done = el(documentRef, "button", "dk-button dk-button--primary dk-button--sm", "Mark processed");
-      done.type = "button";
-      done.addEventListener("click", () => setStatus(detail.id, "archived"));
-      actions.append(done);
-    } else {
-      const reopen = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Reopen");
-      reopen.type = "button";
-      reopen.addEventListener("click", () => setStatus(detail.id, "new"));
-      actions.append(reopen);
-    }
-    pane.append(actions);
-    root.append(pane);
+    head.append(back, el(documentRef, "h2", "dk-split__title", detail.title || "Untitled"));
+    scroll.append(itemRecord(detail));
+    return pane;
   }
 
   function renderInbox() {
@@ -303,16 +401,14 @@ export function createInboxSurface(context) {
       load(status);
       loadQueue();
     }
-    const root = el(documentRef, "div", "inbox-surface");
+    const root = el(documentRef, "div", "inbox-surface dk-fill");
     header(root);
     renderQueue(root);
     filterBar(root);
-    const columns = el(documentRef, "div", "inbox-columns");
-    const listWrap = el(documentRef, "div", "inbox-list-wrap");
-    renderList(listWrap);
-    columns.append(listWrap);
-    root.append(columns);
-    renderDetail(root);
+    const split = el(documentRef, "div", "dk-split inbox-split");
+    split.setAttribute("data-view", currentItem() ? "detail" : "list");
+    split.append(listPane(), detailPane());
+    root.append(split);
     documentList.replaceChildren(root);
     syncInboxBadge();
     const id = currentItem();

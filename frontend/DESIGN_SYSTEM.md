@@ -406,6 +406,13 @@ the way back to Newsletters, one delivery-health badge with cadence and last
 issue, `Edit` as its one action, the issues register, and the counts and
 subscription facts in the details column. It has no next step, so no band.
 
+The Inbox is the reference for a record in a split detail pane: the list is
+`.dk-split__items` with links that carry `?item=`, the pane head holds the way
+back (phones) and the title, and the record below starts at its context line:
+one state badge, the saved date, `Mark processed` as the one filled button (a
+processed material offers `Reopen`), the content, then Provenance as a closed
+row of label/value facts. The pane scrolls; nothing inside it does.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before
