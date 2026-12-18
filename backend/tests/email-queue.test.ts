@@ -47,6 +47,11 @@ async function call(method: string, path: string, body?: unknown, actorId: strin
   return { status: response.statusCode, ...(JSON.parse(response.body) as Record<string, any>) };
 }
 
+/** The CRM is an admin-only area: CRM fixtures and readbacks run as the admin. */
+function crm(method: string, path: string, body?: unknown) {
+  return call(method, path, body, ALEXEY);
+}
+
 /** Now, but never before today's Berlin send hour, so "due today" is stable around the clock. */
 function dueNow() {
   return new Date(Math.max(Date.now(), Date.parse(sendMoment(berlinDay()))));
@@ -168,10 +173,10 @@ describe('email outbox', () => {
   }
 
   async function asyncCrm() {
-    const org = await call('POST', '/api/sponsor-crm/organizations', {
+    const org = await crm('POST', '/api/sponsor-crm/organizations', {
       displayName: `Outbox Co ${randomUUID().slice(0, 8)}`, domain: `outbox-${randomUUID().slice(0, 8)}.example.invalid`, sourceKey: `outbox-org-${randomUUID()}`,
     });
-    const contact = await call('POST', '/api/sponsor-crm/contacts', {
+    const contact = await crm('POST', '/api/sponsor-crm/contacts', {
       organizationId: org.id, name: 'Sam Sponsor', emails: [`sam-${org.id.slice(0, 8)}@example.invalid`], sourceKey: `outbox-contact-${randomUUID()}`,
     });
     return { org, contact, email: `sam-${org.id.slice(0, 8)}@example.invalid` };
@@ -576,11 +581,11 @@ describe('email outbox', () => {
       content: { recipients: [{ email, name: 'Sam Sponsor' }], subject: 'DE Zoomcamp 2027 sponsorship', text: 'Sharing the sponsorship options.' },
     }));
     assert.equal(created.status, 201, JSON.stringify(created));
-    assert.equal((await call('GET', `/api/sponsor-crm/organizations/${org.id}`)).lastOutboundAt, undefined);
+    assert.equal((await crm('GET', `/api/sponsor-crm/organizations/${org.id}`)).lastOutboundAt, undefined);
     assert.equal((await approveAsAlexey(created.item.id, 1)).status, 200);
     // Queue and approval touched no CRM record.
-    assert.equal((await call('GET', `/api/sponsor-crm/organizations/${org.id}`)).lastOutboundAt, undefined);
-    assert.equal((await call('GET', `/api/sponsor-crm/organizations/${org.id}/messages`)).items.length, 0);
+    assert.equal((await crm('GET', `/api/sponsor-crm/organizations/${org.id}`)).lastOutboundAt, undefined);
+    assert.equal((await crm('GET', `/api/sponsor-crm/organizations/${org.id}/messages`)).items.length, 0);
 
     gmail.mode = 'ok';
     const now = sendDay();
@@ -589,12 +594,12 @@ describe('email outbox', () => {
     const item = (await call('GET', `/api/email-queue/items/${created.item.id}`)).item;
     assert.equal(item.status, 'sent');
     assert.ok(item.crmSyncedAt, JSON.stringify(item));
-    const messages = (await call('GET', `/api/sponsor-crm/organizations/${org.id}/messages`)).items;
+    const messages = (await crm('GET', `/api/sponsor-crm/organizations/${org.id}/messages`)).items;
     assert.equal(messages.length, 1);
     assert.equal(messages[0].direction, 'outbound');
     assert.equal(messages[0].personEmail, email);
     assert.equal(messages[0].threadId, item.receipt.threadId, 'the CRM message is on the Gmail thread that was sent');
-    assert.ok((await call('GET', `/api/sponsor-crm/organizations/${org.id}`)).lastOutboundAt);
+    assert.ok((await crm('GET', `/api/sponsor-crm/organizations/${org.id}`)).lastOutboundAt);
     const followUps = () => listTasksByStatus(client, 'todo').then((tasks) => tasks.filter((task) => task.source === 'sponsor-outreach-followup' && task.subject?.id === org.id));
     assert.equal((await followUps()).length, 1, 'one follow-up Task for the thread');
     // The canonical mechanism dates and assigns the follow-up: the person who sent it follows up.
@@ -603,7 +608,7 @@ describe('email outbox', () => {
     // Later passes add no message and no Task.
     await drainEmailQueue(client, { now: new Date(now.getTime() + 60_000) });
     await drainEmailQueue(client, { now: new Date(now.getTime() + 120_000) });
-    assert.equal((await call('GET', `/api/sponsor-crm/organizations/${org.id}/messages`)).items.length, 1);
+    assert.equal((await crm('GET', `/api/sponsor-crm/organizations/${org.id}/messages`)).items.length, 1);
     assert.equal((await followUps()).length, 1);
   });
 
@@ -615,7 +620,7 @@ describe('email outbox', () => {
     }));
     assert.equal((await approveAsAlexey(created.item.id, 1)).status, 200);
     // The reply arrives after approval.
-    assert.equal((await call('POST', '/api/sponsor-crm/messages', {
+    assert.equal((await crm('POST', '/api/sponsor-crm/messages', {
       personEmail: email, direction: 'inbound', threadId: 'thread-stop-1', messageId: 'msg-stop-1', subject: 'Re: Following up',
       snippet: 'Please stop emailing me, thanks.', sentAt: new Date().toISOString(),
     })).status, 201);
@@ -634,7 +639,7 @@ describe('email outbox', () => {
     const { org: dncOrg, email: dncEmail } = await asyncCrm();
     const dnc = await call('POST', '/api/email-queue/items', governedBody('dnc-1', { organizationId: dncOrg.id, content: { recipients: [{ email: dncEmail }] } }));
     assert.equal(dnc.status, 201, JSON.stringify(dnc));
-    const marked = await call('PUT', `/api/sponsor-crm/organizations/${dncOrg.id}`, { doNotContact: true, version: (await call('GET', `/api/sponsor-crm/organizations/${dncOrg.id}`)).version });
+    const marked = await crm('PUT', `/api/sponsor-crm/organizations/${dncOrg.id}`, { doNotContact: true, version: (await crm('GET', `/api/sponsor-crm/organizations/${dncOrg.id}`)).version });
     assert.equal(marked.status, 200, JSON.stringify(marked));
     assert.equal((await call('POST', '/api/email-queue/items', customBody('blocked-1', { content: { recipients: [{ email: 'grace@datatalks.club' }], subject: 'x', text: 'x' } }))).status, 400, 'a blocked address is refused at queue time');
     const dncRun = await drainEmailQueue(client, { now: new Date(now.getTime() + 60_000) });

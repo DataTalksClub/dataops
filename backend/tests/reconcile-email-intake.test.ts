@@ -55,7 +55,7 @@ describe('bank statements sent to the invoice intake address', () => {
     const port = await startLocal();
     const client = await getClient(port);
     await createTables(client);
-    await createUserWithId(client, OPERATOR, { name: 'Operator', email: 'operator@datatalks.club', role: 'operator' });
+    await createUserWithId(client, OPERATOR, { name: 'Operator', email: 'operator@datatalks.club', role: 'admin' });
     process.env.IS_LOCAL = 'true';
     process.env.EMAIL_DOCUMENT_INTAKE_SECRET = SECRET;
     process.env.EMAIL_DOCUMENTS_BUCKET = 'email-documents-test';

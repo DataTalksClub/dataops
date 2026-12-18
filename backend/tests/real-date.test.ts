@@ -7,7 +7,7 @@ import { realDate } from '../src/sponsorCrm/model';
 import { isCalendarDate, resolveTaskDate } from '../src/relativeDates';
 
 const dummyClient = {
-  send: async () => ({ Item: { id: 'op-1', email: 'op@datatalks.club', name: 'Op', role: 'operator' } }),
+  send: async () => ({ Item: { id: 'op-1', email: 'op@datatalks.club', name: 'Op', role: 'admin' } }),
 } as unknown as DynamoDBDocumentClient;
 
 function invoke(path: string, method = 'GET', query: Record<string, string> = {}, body?: unknown) {

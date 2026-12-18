@@ -12,6 +12,7 @@ import type { LambdaEvent, LambdaResponse, UserRole } from '../types';
 import { recordRequestError } from '../requestErrorLog';
 import { JSON_HEADERS, parseJsonBody as parseBody } from '../http';
 import { headerValue } from '../httpHeaders';
+import { teamUserListing } from '../identity/adminOnlyAreas';
 
 const VALID_ROLES = new Set<UserRole>(['admin', 'operator']);
 
@@ -160,11 +161,12 @@ async function handleCollection(
   if (method === 'GET') {
     // Former users are deleted accounts: only their id and name remain, so
     // the work history that cites them still shows who it was.
-    const [users, formerUsers] = await Promise.all([listUsers(client), listFormerUsers(client)]);
+    // A non-admin reader gets names for work views, not account details.
+    const [users, formerUsers, reader] = await Promise.all([listUsers(client), listFormerUsers(client), resolveActor(event)]);
     return {
       statusCode: 200,
       headers: JSON_HEADERS,
-      body: JSON.stringify({ users, formerUsers }),
+      body: JSON.stringify({ users: teamUserListing(users, reader), formerUsers }),
     };
   }
 

@@ -63,7 +63,7 @@ before(async () => {
   } } as unknown as S3Client;
   setInvoiceDocumentForTests({ s3 });
   setInvoiceServiceForTests({ s3 });
-  await createUserWithId(client, 'test-orin', { name: 'Test Orin', email: 'orin@example.test', role: 'operator' });
+  await createUserWithId(client, 'test-orin', { name: 'Test Orin', email: 'orin@example.test', role: 'admin' });
   token = mintJwt(humanClaims(issuerUrl, { aud: 'https://ops.dtcdev.click', email: 'orin@example.test' }), { privateKey: signingKey.privateKey, kid: KID });
 });
 after(async () => {
@@ -164,7 +164,7 @@ test('storage failure leaves original invoice and history unchanged', async () =
   finally { failUpload = false; }
   assert.deepEqual(await getInvoice(client, record.id), record);
 });
-test('operator shared-issuer JWT uses the same authenticated route as invoice edit; anonymous and invoice-reader service credentials are refused', async () => {
+test('admin shared-issuer JWT uses the same authenticated route as invoice edit; anonymous and invoice-reader service credentials are refused', async () => {
   process.env.SKIP_AUTH = 'false'; process.env.WORK_ENGINE_AUTH_MODE = 'standalone';
   resetSharedIssuerCaches();
   const record = await draft();

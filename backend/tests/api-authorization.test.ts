@@ -96,11 +96,12 @@ const EXEMPT_ROUTES: RouteCase[] = [
   { method: 'GET', path: '/api/files/some-file/content' },
 ];
 
-/** Mutations an operator must not be able to perform. */
+/**
+ * Mutations an operator must not be able to perform in the areas an operator
+ * may open. Whole admin-only areas, account management among them, are
+ * covered in `admin-only-areas.test.ts`.
+ */
 const ADMIN_ONLY_MUTATIONS: RouteCase[] = [
-  { method: 'POST', path: '/api/users', body: { name: 'New', email: 'new@example.test' } },
-  { method: 'PATCH', path: `/api/users/${OPERATOR_ID}`, body: { role: 'admin' } },
-  { method: 'PUT', path: `/api/users/${OPERATOR_ID}`, body: { role: 'admin' } },
   { method: 'POST', path: '/api/recurring', body: { description: 'x', cronExpression: '0 9 * * 1' } },
   { method: 'PUT', path: '/api/recurring/some-config', body: { description: 'x' } },
   { method: 'DELETE', path: '/api/recurring/some-config' },

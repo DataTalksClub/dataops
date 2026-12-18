@@ -186,7 +186,7 @@ describe('API — Users', () => {
         email: 'should-fail@datatalks.club',
       }, operatorHeaders);
       assert.strictEqual(res.statusCode, 403);
-      assert.strictEqual(JSON.parse(res.body).error, 'Admin access required');
+      assert.strictEqual(JSON.parse(res.body).code, 'admin_only_area');
     });
 
     it('rejects create with 403 when no actor header is present', async () => {

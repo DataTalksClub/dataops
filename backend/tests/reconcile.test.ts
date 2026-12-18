@@ -37,7 +37,8 @@ async function seedStatement(body: Record<string, any>) {
 const OPERATOR = 'reconcile-operator';
 const APPROVER = 'reconcile-approver';
 const as = (user: string) => (method: string, path: string, body?: unknown) => handleReconcileRoutes(path, method, { httpMethod: method, path, headers: { 'x-user-id': user }, body: body === undefined ? null : JSON.stringify(body), queryStringParameters: null }, client);
-const AUTH = { 'x-user-id': OPERATOR };
+// Finance is an admin-only area, so requests through the router run as the admin.
+const AUTH = { 'x-user-id': APPROVER };
 const row = (overrides: Record<string, unknown> = {}) => ({
   date: '2026-10-05', amount: '10.00', currency: 'EUR', counterparty: 'Synthetic counterparty', ...overrides,
 });
@@ -67,11 +68,14 @@ describe('reconcile API', () => {
   });
   after(stopLocal);
 
-  it('requires a finance operator', async () => {
+  it('requires an admin account', async () => {
     const anonymous = await invoke('GET', '/api/reconcile/report');
     assert.equal(anonymous.statusCode, 401);
     const forbidden = await invoke('GET', '/api/reconcile/report', undefined, { 'x-user-id': OPERATOR }, { period: '2026-10' });
-    assert.equal(forbidden.statusCode, 200);
+    assert.equal(forbidden.statusCode, 403);
+    assert.equal(JSON.parse(forbidden.body).code, 'admin_only_area');
+    const allowed = await invoke('GET', '/api/reconcile/report', undefined, { 'x-user-id': APPROVER }, { period: '2026-10' });
+    assert.equal(allowed.statusCode, 200);
   });
 
   it('refuses the unvalidated caller-row statement endpoint', async () => {

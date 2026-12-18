@@ -202,9 +202,9 @@ never fall back to `system`, `portal-admin`, a requested owner, or an assignee.
 - `GET /api/me` returns the signed-in identity (`disabled` always explicit, no
   password or session material).
 - `GET /api/team-members` is the safe work directory: id, display name,
-  supported role, and availability only. `GET /api/users` stays the
-  account-management surface for the Admin/Users screen and is not used by
-  routine work views.
+  supported role, and availability only. `GET /api/users` is the
+  account-management list; a non-admin reader gets id, name, role, disabled
+  and picture for other accounts and only their own record in full.
 - `GET /api/tasks` and `GET /api/cards` accept
   `owner=me|team|unassigned|<user-id>`, alone or combined with one existing
   filter. `me` comes from the verified actor, `team` means active members, and
@@ -220,6 +220,30 @@ never fall back to `system`, `portal-admin`, a requested owner, or an assignee.
   administration are admin-only or owner-only and answer `403` with
   `work_admin_forbidden`; unsupported-role team reads answer `403` with
   `team_read_forbidden`.
+
+### Admin-only areas
+
+There are two account categories: `admin` opens everything, every other
+account (`operator`) is refused the areas listed in
+`src/identity/adminOnlyAreas.ts`. The router asks that module once, right after
+it has established the caller, so the browser, the CLI, MCP and API tokens get
+the same answer: `403` with
+`{ "error": "<Area> is available to admin accounts only", "code": "admin_only_area", "area": "<area>" }`.
+
+| Area | Path prefixes |
+| --- | --- |
+| `finance` | `/api/finance`, `/api/reconcile`, `/api/tuition`, `/api/vies` |
+| `bookkeeping` | `/api/bookkeeping` (inventory and invoices included) |
+| `crm` | `/api/sponsor-crm` |
+| `sales-campaigns` | `/api/sales-campaigns` |
+| `documents` | `/api/document-library`, `/api/contracts` |
+| `users` | `/api/users` |
+
+Two requests under those prefixes stay open: `GET /api/users` (reduced as
+described above), and the signing page's own contract requests when they carry
+a signing token, which the contract routes authorize by that token. Requests
+with no workspace user attached (anonymous signer and intake flows, service
+credentials) keep the authorization of their own routes.
 
 ## Docs
 

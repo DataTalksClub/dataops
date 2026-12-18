@@ -442,7 +442,7 @@ describe('sponsor CRM', () => {
     const slot = data(await invoke('POST', '/api/sponsor-crm/deliverables', { dealId: deal.id, channel: 'standalone', notes: 'private booking note', artifactUrls: ['https://example.invalid/private.pdf'], sourceKey: 'contract-slot' }));
     process.env.SKIP_AUTH = 'false';
     assert.equal((await invoke('GET', `/api/sponsor-crm/integrations/newsletter/deliverables/${slot.id}`)).statusCode, 401);
-    await createUserWithId(client, 'newsletter-scheduler', { name: 'Newsletter scheduler', email: 'newsletter-scheduler@example.test', role: 'operator' });
+    await createUserWithId(client, 'newsletter-scheduler', { name: 'Newsletter scheduler', email: 'newsletter-scheduler@example.test', role: 'admin' });
     const auth = { authorization: `Bearer ${await humanBearer(client, 'newsletter-scheduler')}` };
     const lookup = await invoke('GET', `/api/sponsor-crm/integrations/newsletter/deliverables/${slot.id}`, undefined, auth);
     assert.equal(lookup.statusCode, 200);
