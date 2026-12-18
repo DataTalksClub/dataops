@@ -100,7 +100,7 @@ export function renderCardNewsletterIssue(
       const row = document.createElement("p");
       row.className = "card-newsletter-slot__row";
       const link = document.createElement("a");
-      link.href = `/newsletter?issueId=${encodeURIComponent(issue.id)}`;
+      link.href = `/newsletter/${encodeURIComponent(issue.id)}`;
       link.textContent = `${issue.label || "Newsletter issue"} · ${formatIssueDate(issue.publicationDate || "", { weekday: "short" })}`;
       opensInNewTab(link);
       const status = document.createElement("span");

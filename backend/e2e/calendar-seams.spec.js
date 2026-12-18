@@ -444,7 +444,7 @@ test("open event slots show only from today and a past week never waits on the o
         await pastOverlay;
         return route.fulfill({ json: { items: [
           { id: "past-issue", provider: "newsletter-issues-readonly", startDate: "2026-09-08", endDate: "2026-09-08",
-            label: "Weekly #290 · Sponsor", status: "sent", isAvailableSlot: false, href: "/newsletter?issueId=past-issue" },
+            label: "Weekly #290 · Sponsor", status: "sent", isAvailableSlot: false, href: "/newsletter/past-issue" },
         ], sources: { "newsletter-issues-readonly": { state: "connected" } } } });
       }
       return route.fulfill({ json: {
@@ -636,7 +636,7 @@ test("newsletter Card tile, proposed event tile without hold tiles, and unified 
             date: "2026-11-24",
             status: "booked",
             entity: { type: "podcast-episode", id: "622b0b8b-817d-4bf8-be94-1be467406810" },
-            href: "/podcast?episodeId=622b0b8b-817d-4bf8-be94-1be467406810",
+            href: "/podcast/622b0b8b-817d-4bf8-be94-1be467406810",
             startsAt: "2026-11-24T16:00:00.000Z",
             endsAt: "2026-11-24T17:00:00.000Z",
             timeStatus: "confirmed",
@@ -650,7 +650,7 @@ test("newsletter Card tile, proposed event tile without hold tiles, and unified 
             date: "2026-11-30",
             status: "booked",
             entity: { type: "podcast-episode", id: "bfdd04c8-ced4-4b55-b770-8b3eb4b5a05f" },
-            href: "/podcast?episodeId=bfdd04c8-ced4-4b55-b770-8b3eb4b5a05f",
+            href: "/podcast/bfdd04c8-ced4-4b55-b770-8b3eb4b5a05f",
             startsAt: "2026-11-30T11:30:00.000Z",
             endsAt: "2026-11-30T12:30:00.000Z",
             timeStatus: "confirmed",

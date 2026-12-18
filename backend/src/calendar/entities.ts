@@ -103,7 +103,7 @@ export function podcastCalendarEntries(episode: PodcastEpisode, linkedCard?: Car
     date,
     status: episode.status,
     entity: { type: 'podcast-episode', id: episode.id },
-    href: `/podcast?episodeId=${encodeURIComponent(episode.id)}`,
+    href: `/podcast/${encodeURIComponent(episode.id)}`,
     ...(kind === 'podcast-recording' && recordingHoldId
       ? { linkedHoldId: recordingHoldId }
       : {}),

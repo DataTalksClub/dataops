@@ -145,12 +145,12 @@ describe("operations calendar", () => {
       {
         id: `podcast-recording:${episode.id}`, kind: "podcast-recording", kindLabel: "Podcast recording",
         title: "Synthetic Episode · Grace Sample", date: "2030-05-11", status: "booked",
-        entity: { type: "podcast-episode", id: episode.id }, href: `/podcast?episodeId=${episode.id}`,
+        entity: { type: "podcast-episode", id: episode.id }, href: `/podcast/${episode.id}`,
       },
       {
         id: `podcast-release:${episode.id}`, kind: "podcast-release", kindLabel: "Podcast release",
         title: "Synthetic Episode · Grace Sample", date: "2030-05-25", status: "booked",
-        entity: { type: "podcast-episode", id: episode.id }, href: `/podcast?episodeId=${episode.id}`,
+        entity: { type: "podcast-episode", id: episode.id }, href: `/podcast/${episode.id}`,
       },
       {
         id: `card:${event.id}`, kind: "webinar", kindLabel: "Webinar", title: "Synthetic GraphRAG talk · Ada Example",
@@ -365,7 +365,7 @@ describe("operations calendar", () => {
     assert.equal(booked.isAvailableSlot, false);
     const open = newsletterOverlayItem({ ...issue, cardId: undefined, slots: { primary: {}, secondary: {} } });
     assert.equal(open.label, "Weekly #402 · open");
-    assert.equal(open.href, `/newsletter?issueId=${encodeURIComponent(issue.id)}`);
+    assert.equal(open.href, `/newsletter/${encodeURIComponent(issue.id)}`);
     assert.equal(open.isAvailableSlot, true);
     assert.deepEqual(issue.slots, { primary: { sponsor: "Synthetic Alpha" }, secondary: {} }, "projection leaves stored slot records unchanged");
   });

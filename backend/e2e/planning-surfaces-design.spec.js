@@ -15,7 +15,7 @@ let server;
 const calendarPayload = {
   items: [
     { id: "card:card-webinar", kind: "webinar", kindLabel: "Webinar", title: "Community webinar · Ada Example", date: "2026-08-12", status: "announced", entity: { type: "card", id: "card-webinar" }, href: "/cards?cardId=card-webinar" },
-    { id: "podcast-release:episode-1", kind: "podcast-release", kindLabel: "Podcast release", title: "Podcast release · Grace Sample", date: "2026-08-14", status: "scheduled", entity: { type: "podcast-episode", id: "episode-1" }, href: "/podcast?episodeId=episode-1" },
+    { id: "podcast-release:episode-1", kind: "podcast-release", kindLabel: "Podcast release", title: "Podcast release · Grace Sample", date: "2026-08-14", status: "scheduled", entity: { type: "podcast-episode", id: "episode-1" }, href: "/podcast/episode-1" },
     { id: "card:card-workshop", kind: "workshop", kindLabel: "Workshop", title: "Data workshop", date: "2026-08-17", status: "preparation", entity: { type: "card", id: "card-workshop" }, href: "/cards?cardId=card-workshop" },
   ],
   holidays: [

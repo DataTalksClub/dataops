@@ -305,7 +305,7 @@ export function createDocumentRenderer(context, services) {
     root.textContent = "Process Docs";
     root.addEventListener("click", () => {
       if (context.navigateCanonicalWorkspace) {
-        context.navigateCanonicalWorkspace("/docs");
+        context.navigateCanonicalWorkspace("/processes");
       }
     });
 

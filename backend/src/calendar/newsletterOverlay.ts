@@ -39,7 +39,7 @@ export function newsletterOverlayItem(issue: NewsletterIssue, card: { cardDueDat
     status: issue.status,
     href: cardId
       ? `/cards?cardId=${encodeURIComponent(cardId)}`
-      : `/newsletter?issueId=${encodeURIComponent(issue.id)}`,
+      : `/newsletter/${encodeURIComponent(issue.id)}`,
     // The green free-slot state describes a wholly open issue. A partially
     // booked issue shows its booked sponsor and never looks free.
     isAvailableSlot: canBook && summary.booked === 0,

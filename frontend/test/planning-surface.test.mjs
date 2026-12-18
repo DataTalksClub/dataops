@@ -480,7 +480,7 @@ describe("Planning surface production behavior", () => {
             {
               id: "podcast-recording:episode-1", kind: "podcast-recording", kindLabel: "Podcast recording",
               title: "Community podcast · Ada Example", date: "2026-08-13", status: "booked",
-              entity: { type: "podcast-episode", id: "episode-1" }, href: "/podcast?episodeId=episode-1",
+              entity: { type: "podcast-episode", id: "episode-1" }, href: "/podcast/episode-1",
             },
           ],
         };
@@ -496,7 +496,7 @@ describe("Planning surface production behavior", () => {
     assert.match(dom.status.textContent, /Holiday information may be out of date/);
     assert.match(dom.status.textContent, /outside the verified holiday window/);
     // An event is its entity: the chip links to the episode it comes from.
-    assert.match(dom.grid.innerHTML, /<a\s+class="calendar-activity "\s+href="\/podcast\?episodeId=episode-1"\s+title="Community podcast · Ada Example \(Podcast recording\)"/);
+    assert.match(dom.grid.innerHTML, /<a\s+class="calendar-activity "\s+href="\/podcast\/episode-1"\s+title="Community podcast · Ada Example \(Podcast recording\)"/);
     assert.match(dom.grid.innerHTML, /<small>Podcast recording<\/small>/);
     assert.doesNotMatch(dom.grid.innerHTML, /data-edit/);
     assert.match(dom.grid.innerHTML, /Example Holiday/);
@@ -729,7 +729,7 @@ describe("Planning surface production behavior", () => {
     assert.equal(dom.grid.getAttribute("aria-busy"), "false");
     finishOverlay({ items: [
       { provider: "newsletter-issues-readonly", id: "past-issue", startDate: "2026-09-08", endDate: "2026-09-08",
-        label: "Weekly #290 · Sponsor", status: "sent", isAvailableSlot: false, href: "/newsletter?issueId=past-issue" },
+        label: "Weekly #290 · Sponsor", status: "sent", isAvailableSlot: false, href: "/newsletter/past-issue" },
     ], sources: { "newsletter-issues-readonly": { state: "connected" } } });
     await pastLoad;
     await nextTicks();
@@ -1385,6 +1385,10 @@ describe("Planning surface production behavior", () => {
       newsletter: dom,
       route: { params: new URLSearchParams({ issueId: "22510fb3-4c75" }) },
       request: async (url) => {
+        // The email draft is read beside the issue; this issue has none yet.
+        if (/\/api\/newsletter-issues\/22510fb3-4c75\/draft$/.test(String(url))) {
+          throw Object.assign(new Error("No draft"), { code: "draft_missing" });
+        }
         assert.match(String(url), /\/api\/newsletter-issues\/22510fb3-4c75$/);
         return issue;
       },
@@ -1421,9 +1425,11 @@ describe("Planning surface production behavior", () => {
     const harness = createPlanningHarness({
       newsletter: dom,
       route: { params: new URLSearchParams({ issueId: "22510fb3-4c75" }) },
-      request: () => new Promise((resolve) => {
-        resolveIssue = resolve;
-      }),
+      request: (url) => (String(url).endsWith("/draft")
+        ? Promise.reject(Object.assign(new Error("No draft"), { code: "draft_missing" }))
+        : new Promise((resolve) => {
+          resolveIssue = resolve;
+        })),
     });
     const rendering = harness.surface.renderNewsletterSurface();
     assert.match(
@@ -1432,8 +1438,11 @@ describe("Planning surface production behavior", () => {
       "the shell names the load in progress",
     );
     assert.equal(dom.issueBody.innerHTML, "", "no issue content before the data arrives");
-    assert.equal(harness.requests.length, 1);
-    assert.match(harness.requests[0].url, /\/api\/newsletter-issues\/22510fb3-4c75$/);
+    // The issue and its email draft are read together: one loading state.
+    assert.deepEqual(
+      harness.requests.map((entry) => String(entry.url).replace(/^.*\/api\//, "/api/")).sort(),
+      ["/api/newsletter-issues/22510fb3-4c75", "/api/newsletter-issues/22510fb3-4c75/draft"],
+    );
     resolveIssue({
       id: "22510fb3-4c75",
       kind: "weekly",

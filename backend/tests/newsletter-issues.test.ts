@@ -464,7 +464,7 @@ describe("newsletter issues", () => {
     assert.equal(partial.isAvailableSlot, false);
     const open = newsletterOverlayItem({ ...base, status: "planned", slots: { primary: {}, secondary: {} } });
     assert.equal(open.label, "Weekly #297 · open");
-    assert.equal(open.href, "/newsletter?issueId=i1");
+    assert.equal(open.href, "/newsletter/i1");
     assert.equal(open.isAvailableSlot, true);
   });
 
