@@ -238,7 +238,15 @@ test("detail shows cards, coverage, the playbook checklist and posts linking to 
   assert.match(text, /Webinar · Wed 9 Dec · in 6 days/);
   assert.match(text, /Cards/);
   assert.equal(m.root.all("cg-cards")[0].children[0].textContent, "Card: Example webinar with a guest");
-  assert.equal(m.root.all("cg-cards")[0].children[0].href, "/cards?cardId=webinar-1");
+  const cardLink = m.root.all("cg-cards")[0].children[0];
+  assert.equal(cardLink.href, "/cards?cardId=webinar-1");
+  // The Card is a dialog over this campaign, opened by the application's link
+  // handler: the surface does not take the click and leave for the Cards board.
+  const before = m.navigations.length;
+  let prevented = false;
+  cardLink.click({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+  assert.equal(m.navigations.length, before);
   assert.match(text, /3 posts over 7 days, LinkedIn \+ X, Slack, newsletter · Starts 5 days before, plan is 10\+/);
   assert.match(text, /Plan · Course-related event · 2 of 4 planned/);
   const steps = m.root.all("cg-step");

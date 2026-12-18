@@ -225,11 +225,14 @@ function campaignsMarkup(campaigns, today) {
   return html`<ul class="mkt-work-list">${rows}</ul>`;
 }
 
+// A Card or Task link names a dialog. It carries no data-mkt-nav: the
+// application's link handler opens the dialog over this plan, where the page
+// frame's own navigation would leave for the board or the queue.
 function cardsMarkup(cards, today) {
   const rows = cards
     .map((card) => html`<li class="mkt-work-row">
       <span class="mkt-work-row__date mkt-nowrap">${escapeHtml(shortDate(card.anchorDate, today) || "no date")}</span>
-      <a class="mkt-link mkt-work-row__title" href="/cards?cardId=${encodeURIComponent(card.id)}" data-mkt-nav>${escapeHtml(card.title || card.id)}</a>
+      <a class="mkt-link mkt-work-row__title" href="/cards?cardId=${encodeURIComponent(card.id)}">${escapeHtml(card.title || card.id)}</a>
       <span class="mkt-muted">${escapeHtml(card.stage || "no open task")}</span>
     </li>`)
     .join("");
@@ -241,7 +244,7 @@ function taskRow(task, ownerNames, today) {
   const overdue = !done && task.date && task.date < today;
   return html`<li class="mkt-work-row${done ? " is-done" : ""}">
     <span class="mkt-work-row__mark" aria-hidden="true">${done ? "☑" : "☐"}</span>
-    <a class="mkt-link mkt-work-row__title" href="/tasks?taskId=${encodeURIComponent(task.id)}" data-mkt-nav>${escapeHtml(task.description || task.id)}</a>
+    <a class="mkt-link mkt-work-row__title" href="/tasks?taskId=${encodeURIComponent(task.id)}">${escapeHtml(task.description || task.id)}</a>
     <span class="mkt-muted">${task.assigneeId ? ownerNameMarkup(task.assigneeId, ownerNames) : "Unassigned"}</span>
     <span class="mkt-nowrap ${overdue ? "mkt-overdue" : "mkt-muted"}">${done ? escapeHtml(task.status) : `due ${escapeHtml(shortDate(task.date, today) || "–")}`}</span>
   </li>`;

@@ -36,21 +36,22 @@ export function workspaceRouteForClick(event, { locationRef, parseWorkspaceLocat
   return route && !route.invalid ? route : null;
 }
 
-// A link to a Task (`/tasks?taskId=…`, `/?taskId=…`) or to a Task inside its
-// Card (`/cards?cardId=…&taskId=…`) names a dialog, not a page: the Work Queue
-// or the Cards board in the address is only where the dialog would sit on a
-// cold load. Opened from another page, the dialog belongs over that page, so
-// the operator keeps their place and the queue is never loaded just to carry
-// a dialog. Returns the dialogs to open, or null for a link to a page.
+// A link to a Task (`/tasks?taskId=…`, `/?taskId=…`), to a Card
+// (`/cards?cardId=…`) or to a Task inside its Card
+// (`/cards?cardId=…&taskId=…`) names a dialog, not a page: the Work Queue or
+// the Cards board in the address is only where the dialog would sit on a cold
+// load. Opened from another page, the dialog belongs over that page, so the
+// operator keeps their place and the queue or the board is never loaded just
+// to carry a dialog. Returns the dialogs to open, or null for a link to a page.
 const DIALOG_HOST_PATHS = Object.freeze({ task: ["/", "/tasks"], card: ["/cards", "/cards/archive"] });
 
 export function dialogLinkTarget(route) {
-  if (!route?.modalTaskId) return null;
+  if (!route?.modalTaskId && !route?.modalCardId) return null;
   const named = [...route.params.keys()].filter((name) => name !== route.cardParam && name !== "taskId");
   if (named.length) return null;
   if (!route.modalCardId && DIALOG_HOST_PATHS.task.includes(route.path)) return { taskId: route.modalTaskId };
   if (route.modalCardId && DIALOG_HOST_PATHS.card.includes(route.path)) {
-    return { cardId: route.modalCardId, taskId: route.modalTaskId };
+    return route.modalTaskId ? { cardId: route.modalCardId, taskId: route.modalTaskId } : { cardId: route.modalCardId };
   }
   return null;
 }
@@ -72,8 +73,12 @@ export function bindInAppLinks({
     if (page && !page.invalid) {
       // Dialogs only: the page stays, so there is nothing to leave.
       const params = new URLSearchParams(page.params);
+      // The link names every dialog it opens: a Task left open by the page
+      // does not ride along under another Card.
+      params.delete(page.cardParam);
+      params.delete("taskId");
       if (dialogs.cardId) params.set(page.cardParam, dialogs.cardId);
-      params.set("taskId", dialogs.taskId);
+      if (dialogs.taskId) params.set("taskId", dialogs.taskId);
       navigateCanonicalWorkspace(page.path, params);
       return;
     }

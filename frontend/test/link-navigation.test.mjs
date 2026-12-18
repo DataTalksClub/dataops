@@ -105,6 +105,10 @@ test("a link to a Task names a dialog, a link with its own page stays a page", (
   assert.deepEqual(dialogLinkTarget(parse("/tasks?taskId=t1")), { taskId: "t1" });
   assert.deepEqual(dialogLinkTarget(parse("/?taskId=t1")), { taskId: "t1" });
   assert.deepEqual(dialogLinkTarget(parse("/cards?cardId=c1&taskId=t1")), { cardId: "c1", taskId: "t1" });
+  assert.deepEqual(dialogLinkTarget(parse("/cards?cardId=c1")), { cardId: "c1" }, "a Card is a dialog too");
+  assert.deepEqual(dialogLinkTarget(parse("/cards/archive?cardId=c1")), { cardId: "c1" });
+  assert.equal(dialogLinkTarget(parse("/cards")), null, "the board itself is a page");
+  assert.equal(dialogLinkTarget(parse("/newsletter?card=c1")), null, "a Card over a named page opens that page");
   assert.equal(dialogLinkTarget(parse("/tasks")), null, "the queue itself is a page");
   assert.equal(dialogLinkTarget(parse("/sponsors/deals/deal-1")), null);
   assert.equal(dialogLinkTarget(parse("/sponsors/pipeline?taskId=t1")), null, "a Task over a named page opens that page");
@@ -125,4 +129,22 @@ test("a Task link opens its dialog over the page the operator is on", async () =
   assert.equal(overCard.navigations[0].path, "/newsletter");
   assert.equal(overCard.navigations[0].params.get("card"), "c1", "the Card opens under its Task, over this page");
   assert.equal(overCard.navigations[0].params.get("taskId"), "t2");
+});
+
+test("a Card link opens the Card dialog over the page the operator is on", () => {
+  const { dispatch, navigations } = boundDocument({ active: parse("/plans/plan-1"), canLeave: false });
+  const event = click(anchor("/cards?cardId=c1"));
+  dispatch(event);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(navigations.length, 1, "no leave guard: the plan under the dialog does not change");
+  assert.equal(navigations[0].path, "/plans/plan-1", "the Cards board is not opened to carry the dialog");
+  assert.equal(navigations[0].params.get("card"), "c1");
+  assert.equal(navigations[0].params.has("taskId"), false);
+
+  // A Task dialog the page already shows belongs to another record: it closes.
+  const overTask = boundDocument({ active: parse("/campaigns/card%3Ac0?taskId=t9") });
+  overTask.dispatch(click(anchor("/cards?cardId=c1")));
+  assert.equal(overTask.navigations[0].path, "/campaigns/card%3Ac0");
+  assert.equal(overTask.navigations[0].params.get("card"), "c1");
+  assert.equal(overTask.navigations[0].params.has("taskId"), false);
 });

@@ -83,6 +83,10 @@ export function createCampaignsSurface(context) {
     return anchor;
   }
 
+  // A link to a Card names a dialog: the application's link handler opens it
+  // over this campaign, so the click is not taken here.
+  const dialogLink = (href, ...children) => Object.assign(h("a", "", ...children), { href });
+
   const dot = (tone) => h("span", `dk-dot dk-dot--${tone}`);
   const badge = (status) => {
     const node = h("span", `dk-badge${status.tone ? ` dk-badge--${status.tone}` : ""}`, status.label);
@@ -275,7 +279,7 @@ export function createCampaignsSurface(context) {
     dl.append(
       h("dt", "", "Cards"),
       h("dd", "", cards.length
-        ? h("div", "cg-cards", ...cards.map((card) => link("", card.href, `Card: ${card.title}`)))
+        ? h("div", "cg-cards", ...cards.map((card) => dialogLink(card.href, `Card: ${card.title}`)))
         : h("span", "cg-dim", "No Card")),
       h("dt", "", "Coverage"),
       h("dd", "", coverageLine(row), row.leadHint && row.quiet !== row.leadHint ? h("span", "cg-dim", ` · ${row.leadHint}`) : null),

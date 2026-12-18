@@ -247,6 +247,9 @@ describe("plans and metrics API contract and rendering", () => {
     assert.match(markup, /12 posts · 2 draft/);
     assert.match(markup, /<h2 id="mkt-tasks-heading"[^>]*>Tasks<\/h2>/);
     assert.match(markup, /href="\/tasks\?taskId=task-1"/);
+    // Dialog links are left to the application's link handler, which opens
+    // them over the plan; the frame's own navigation would leave the page.
+    assert.doesNotMatch(markup, /href="\/tasks\?taskId=[^"]*" data-mkt-nav/);
     assert.ok(markup.indexOf("Refresh the free courses page") < markup.indexOf("Done earlier"), "open work first");
     assert.match(markup, /1 closed task/);
     assert.match(markup, /data-mkt-add-task-form/);
@@ -265,7 +268,7 @@ describe("plans and metrics API contract and rendering", () => {
     assert.doesNotMatch(empty, /mkt-cards-heading/);
     assert.match(planDetailMarkup(plan, {}, new Map(), new Map(), "Work unavailable"), /Work unavailable/);
     const withCards = planDetailMarkup(plan, { ...planWork, cards: [{ id: "c1", title: "Teaching kit", templateId: "t", anchorDate: "2027-01-12", stage: "Draft" }] }, new Map(), new Map(), "", "2026-12-02");
-    assert.match(withCards, /href="\/cards\?cardId=c1"[^>]*>Teaching kit/);
+    assert.match(withCards, /href="\/cards\?cardId=c1">Teaching kit/);
   });
 
   test("reads /api/plans, the plan's linked work and goal series from /api/metrics", async () => {
