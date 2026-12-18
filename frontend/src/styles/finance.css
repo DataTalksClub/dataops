@@ -1035,6 +1035,8 @@ body[data-workspace-view="sponsors"] .document-list {
 }.dialog-fields {
   display: grid;
   flex: 1 1 auto;
+  /* A full-screen sheet is taller than its fields: they keep their height at the top. */
+  align-content: start;
   min-height: 0;
   gap: 12px;
   overflow: auto;
