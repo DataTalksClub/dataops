@@ -167,6 +167,17 @@ export const AUTOMATIONS: readonly AutomationDefinition[] = Object.freeze([
     settings: [],
   },
   {
+    id: 'ecb-rates-refresh',
+    name: 'ECB exchange rates',
+    description: 'Stores each day\'s ECB euro reference rates for the currencies the books use, so Finance and Bookkeeping convert amounts without waiting for the ECB.',
+    runsIn: 'Backend Lambda',
+    system: true,
+    infraSchedule: 'BackendFunctionEcbRatesRefresh',
+    schedule: { kind: 'cron', expression: 'cron(30 15,19 * * ? *)' },
+    runSource: 'recorded',
+    settings: [],
+  },
+  {
     id: 'purge-signing-trash',
     name: 'Signing document trash retention',
     description: 'Removes standalone signing documents and their stored files after 60 days in trash.',

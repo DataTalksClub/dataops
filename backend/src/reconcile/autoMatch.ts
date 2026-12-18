@@ -34,7 +34,7 @@ export async function autoMatchMonths(client: DynamoDBDocumentClient, periods: s
       ...data.ledger.filter((row) => near.has(row.date.slice(0, 7)) && row.currency !== "EUR" && !row.amountEur).map((row) => ({ currency: row.currency, date: row.date })),
     ];
     if (needs.length) {
-      const rates = await loadEcbRates(needs);
+      const rates = await loadEcbRates(client, needs);
       fx = (currency, date) => rates.lookup(currency, date)?.rate ?? null;
     }
   }

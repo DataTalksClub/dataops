@@ -119,7 +119,7 @@ export async function financeSummary(client: DynamoDBDocumentClient, query: { ye
       .filter((line) => line.currency && line.currency !== 'EUR' && (line.kind === 'owner_withdrawal' || classifyMandatoryPayment(line) !== null))
       .map((line) => ({ currency: String(line.currency), date: line.date })),
   ];
-  const { lookup, errors } = await loadEcbRates(needs);
+  const { lookup, errors } = await loadEcbRates(client, needs);
   const summary = summarize({
     rows: ledger,
     query,

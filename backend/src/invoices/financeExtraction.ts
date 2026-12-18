@@ -2,7 +2,7 @@ import { BlankConversionError, catalogProvider, extractInvoiceText, finomCustome
 import { cleanDescription, groundedInDocument, lineItemDescription, serviceOverviewDescription } from './description';
 import { extractWithLlm, needsPdfInput, type LlmExtraction, type LlmResult } from './llm';
 import { date, validCurrency, type Invoice, type InvoiceFields } from './model';
-import { loadEcbRates } from '../finance/rates';
+import { fetchEcbRate } from '../finance/rates';
 
 type Facts = LlmExtraction;
 const decimal = '(\\d[\\d.,]*[.,]\\d{2})';
@@ -230,7 +230,7 @@ export async function extractFinanceText(raw:string, options:{pdf?:Buffer; ocrTe
 export async function convertExtractedFinance(result:FinanceExtraction):Promise<FinanceExtraction> {
   const f=result.fields;
   if(!f.currency || !f.transactionDate || !f.amount) return result;
-  const rate=f.currency==='EUR'?{rate:1,date:f.transactionDate}: (await loadEcbRates([{currency:f.currency,date:f.transactionDate}])).lookup(f.currency,f.transactionDate);
+  const rate=f.currency==='EUR'?{rate:1,date:f.transactionDate}: await fetchEcbRate(f.currency,f.transactionDate);
   if(!rate) {result.extraction.issues.push('conversion-unavailable:retry-extraction');result.extraction.needsReview=true;return result;}
   f.exchangeRate=String(rate.rate);f.exchangeRateDate=rate.date;f.exchangeRateSource=f.currency==='EUR'?'eur':'ecb';
   f.grossAmountEur=(Number(f.amount)/rate.rate).toFixed(2);

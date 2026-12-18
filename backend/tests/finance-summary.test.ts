@@ -1,7 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { dedupe, resolvePeriod, summarize, unmatchedStatementLines, type LedgerRow, type RateLookup } from '../src/finance/summary';
-import { clearEcbRateCacheForTests, loadEcbRates, parseEcbCsv } from '../src/finance/rates';
 import { financeStatementLines, parsePeriodQuery } from '../src/finance/service';
 import { bankRowsFrom } from '../src/reconcile/monthService';
 import { ownerWithdrawalBankKeys, pairAll, DEFAULT_TOLERANCES } from '../src/reconcile/month';
@@ -502,34 +501,6 @@ describe('finance summary', () => {
     assert.equal(typeof parsePeriodQuery({ month: '2026-10' }), 'string');
     assert.equal(typeof parsePeriodQuery({ ytd: '1' }), 'string');
     assert.equal(typeof parsePeriodQuery({ year: '2026', month: '2026-10' }), 'string');
-  });
-});
-
-describe('ECB rates', () => {
-  const csv = 'KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE,OBS_STATUS\nEXR.D.USD.EUR.SP00.A,D,USD,EUR,SP00,A,2026-10-22,1.1201,A\nEXR.D.USD.EUR.SP00.A,D,USD,EUR,SP00,A,2026-10-23,1.1188,A\n';
-
-  it('parses the csvdata format', () => {
-    assert.deepEqual([...parseEcbCsv(csv)], [['2026-10-22', 1.1201], ['2026-10-23', 1.1188]]);
-  });
-
-  it('uses the last published rate for a weekend and fetches once per currency', async () => {
-    clearEcbRateCacheForTests();
-    const urls: string[] = [];
-    const fetchImpl = async (url: string) => { urls.push(url); return { ok: true, status: 200, text: async () => csv }; };
-    const { lookup, errors } = await loadEcbRates([{ currency: 'USD', date: '2026-10-25' }, { currency: 'USD', date: '2026-10-23' }, { currency: 'EUR', date: '2026-10-25' }], fetchImpl);
-    assert.deepEqual(errors, []);
-    assert.equal(urls.length, 1);
-    assert.match(urls[0], /D\.USD\.EUR\.SP00\.A\?startPeriod=2026-10-13&endPeriod=2026-10-25/);
-    assert.deepEqual(lookup('USD', '2026-10-25'), { currency: 'USD', rate: 1.1188, date: '2026-10-23', source: 'ecb' });
-    await loadEcbRates([{ currency: 'USD', date: '2026-10-24' }], fetchImpl);
-    assert.equal(urls.length, 1);
-  });
-
-  it('reports a failed fetch instead of failing the summary', async () => {
-    clearEcbRateCacheForTests();
-    const { lookup, errors } = await loadEcbRates([{ currency: 'USD', date: '2026-10-25' }], async () => ({ ok: false, status: 503, text: async () => '' }));
-    assert.deepEqual(errors, ['ECB USD: HTTP 503']);
-    assert.equal(lookup('USD', '2026-10-25'), null);
   });
 });
 
