@@ -171,7 +171,10 @@ async function routeSponsors(page) {
       total: 1,
       nextCursor: null,
     } });
-    if (pathname === `/api/sponsor-crm/directory/companies/${organization.id}`) return route.fulfill({ json: {
+    // A deal opened by its ID reads its company beside the deal, through the
+    // deal's own company route; it answers with the same summary.
+    if (pathname === `/api/sponsor-crm/directory/companies/${organization.id}`
+      || pathname === `/api/sponsor-crm/directory/deals/${booking.id}/company`) return route.fulfill({ json: {
       id: organization.id,
       displayName: organization.displayName,
       active: true,

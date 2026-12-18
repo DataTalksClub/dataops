@@ -129,9 +129,10 @@ test.describe('card dialog over the current page', () => {
     await expect(cardDialog).toBeVisible();
     await expect(cardDialog.locator('.card-checklist-label', { hasText: second.description })).toBeFocused();
 
-    // The Task dialog's Card row returns to the Card it was opened from.
+    // The Task dialog names its Card as the context link; it returns to the
+    // Card the Task was opened from.
     await cardDialog.locator('.card-checklist-label', { hasText: second.description }).click();
-    await page.locator('#task-panel').getByRole('button', { name: /Open card/ }).click();
+    await page.locator('#task-panel .dk-record__context').getByRole('link', { name: card.title }).click();
     await expect(page.locator('#task-panel')).toBeHidden();
     await expect(cardDialog).toBeVisible();
 
