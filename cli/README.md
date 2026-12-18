@@ -87,7 +87,7 @@ subcommands, flags, and examples.
 | `files`, `artifacts` | Task files and artifacts |
 | `sponsors` | CRM records, messages, deal history and finance |
 | `invoices` | bookkeeping invoice drafts |
-| `bookkeeping` | `show <transaction-id> [--json]` reads all stored fields, void state, audit entries, and document/evidence links using portal authentication (GET only; unknown IDs exit 4, unauthorized exits 3), `set <transaction-id>` updates category, subtype, and/or booked EUR amount (dry run unless `--apply`; every update records before/after values and actor in the row audit), `sync` transactions from the bookkeeping sheet (dry run unless `--apply`), `classify` missing Type/Category/Period from a provider's history, `add-income` records a bank-less income row — a platform payout by default, or `--type refund` for a vendor refund/credit note (a contra-expense row credited to the vendor's balance, keyed `credit-note:<number>`, never a platform payout; `--evidence`/`--document` link the credit-note PDF), `facts` reads unattached invoice PDFs for match suggestions |
+| `bookkeeping` | `show <transaction-id> [--json]` reads all stored fields, void state, audit entries, and document/evidence links using portal authentication (GET only; unknown IDs exit 4, unauthorized exits 3), `set <transaction-id>` updates category, subtype, and/or booked EUR amount (dry run unless `--apply`; every update records before/after values and actor in the row audit; `--category` and `--subtype` also work on a payment a sponsor deal holds), `review <YYYY-MM>` lists what keeps the month's accountant outputs back (rows pending review, expenses without a category), `mark-reviewed <YYYY-MM> (<row-id>... \| --all)` and `unmark-reviewed <YYYY-MM> <row-id>...` set and undo the review mark (dry run unless `--apply`), `sync` transactions from the bookkeeping sheet (dry run unless `--apply`), `classify` missing Type/Category/Period from a provider's history, `add-income` records a bank-less income row — a platform payout by default, or `--type refund` for a vendor refund/credit note (a contra-expense row credited to the vendor's balance, keyed `credit-note:<number>`, never a platform payout; `--evidence`/`--document` link the credit-note PDF), `facts` reads unattached invoice PDFs for match suggestions |
 | `company` | company/vendor details for sponsor onboarding (admin): `show` (`--section bank|tax|address`), `set` (`--data`), `set-bank`/`delete-bank`, `import --from-file` (dry run unless `--apply`); bank values encrypted in the secrets store, every bank read audited |
 | `team`, `users` | the team directory (ids for `--assignee`/`--owner`) and the workspace default assignee; adding a person: `add-user` (admin; only added people can sign in); a person leaving: `handover`, `reassign`, `disable-user`, `enable-user`, `delete-user` (admin); accounts: `users list` (a non-admin sees id, name, role and disabled only), `users show` (admin) |
 | `api` | any other route: `dataops api GET /api/<route>` |
@@ -534,6 +534,20 @@ exit code 5 and HTTP status 409. `error.details` retains only the documented
 `reportPeriod` and `blockers` fields (including row identities and reasons).
 Native draft packages and direct accountant CSV/TSV API calls use the same error
 contract and write no report content or package files when blocked.
+
+Before those payment and evidence checks, every accountant output of a month
+(CSV, TSV, HTML, snapshot, archive, package) is refused while a row of the
+month is pending review or an expense has no category. The refusal is HTTP 409
+with `code: "month_not_ready"`, the plain message (for example `November 2031
+cannot be exported yet: 3 rows pending review, 5 rows without a category.`),
+`reasons` (`pending_review` and `unclassified`, each with `count` and `rowIds`)
+and the blocking `rows`. The CLI prints the message and `Show the rows: dataops
+bookkeeping review YYYY-MM`; under `--json`, `error.details` keeps
+`reportPeriod`, `reasons` and `rows`. A posted row is reviewed with `dataops
+bookkeeping mark-reviewed`, a forwarded invoice with `dataops invoices verify`.
+An unpaid or deferred decision recorded for an invoice draft counts as its
+review for that month. Tax, health-insurance and owner-withdrawal rows are
+exempt. Income needs no category and Type never blocks.
 
 The accountant report also accepts `format=html` through the same read-only API:
 
