@@ -537,8 +537,21 @@ invoice`, with the best suggestion's `Attach` as the one filled button), then
 the statement match (the candidate line and `Link line` in the band), then
 idle. Attached files are listed by name and open from it; `What for` is edited
 in place; Details holds only what the head does not say. The matched statement
-line and suggestions beyond an attached invoice are closed rows. The dialog
-has no destructive action, so it has no More menu.
+line and suggestions beyond an attached invoice are closed rows. A row
+pending review offers `Mark reviewed`: a secondary button in the head while
+another step is open, and the band's one filled button (`Mark it reviewed`)
+once the invoice is attached and the statement matched. Details says `Review`
+once: `Pending` or `Reviewed <day>`. A reviewed row keeps `Set back to pending
+review` as the one item of its More menu; a row that needs no review (taxes,
+health insurance, owner withdrawals) shows none of this.
+
+In the month table a row says something about review only while it waits: the
+`Pending review` badge with the icon button that marks a posted row, `Set
+category` in the Category select of an expense that has none (a `No category`
+badge on a phone, where that column is hidden), and nothing once the row is
+reviewed. A month that cannot be exported yet states what is left in one line
+above its rows, with `Show rows` and one confirmed `Mark N rows reviewed`; a
+month that is ready shows no such line.
 
 An inventory item (`/inventory?item=<id>`) is the same dialog record, read
 only: the name as the dialog title, kind and vendor as context, one state
