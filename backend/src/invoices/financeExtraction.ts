@@ -1,4 +1,4 @@
-import { BlankConversionError, catalogProvider, extractInvoiceText, finomCustomer, normalizePdfText, normalizeSubject, pdfText, type InvoiceHints } from './extract';
+import { BlankConversionError, catalogProvider, extractInvoiceText, finomCustomer, normalizePdfText, normalizeSubject, pdfTextSource, type InvoiceHints, type PdfTextReader } from './extract';
 import { cleanDescription, groundedInDocument, lineItemDescription, serviceOverviewDescription } from './description';
 import { extractWithLlm, needsPdfInput, type LlmExtraction, type LlmResult } from './llm';
 import { date, validCurrency, type Invoice, type InvoiceFields } from './model';
@@ -140,7 +140,12 @@ function resolveDescription(facts:Facts,text:string,raw:string,base:ReturnType<t
   return description??null;
 }
 export type FinanceExtraction = { fields:InvoiceFields; extraction:Invoice['extraction']; facts:Facts; usage?:LlmResult['usage']; model?:string };
-export async function extractFinanceText(raw:string, options:{pdf?:Buffer; hints?:InvoiceHints; expectedPeriod?:string; llm?:(input:{text:string;pdf?:Buffer;forcePdf?:boolean;hints?:InvoiceHints})=>Promise<LlmResult>} = {}):Promise<FinanceExtraction> {
+/**
+ * `ocrText` says `raw` was recognized from page images (a scan or a photo):
+ * a known layout may still match it, but the reader is given the PDF itself,
+ * since OCR misreads digits and names on creased or photographed paper.
+ */
+export async function extractFinanceText(raw:string, options:{pdf?:Buffer; ocrText?:boolean; hints?:InvoiceHints; expectedPeriod?:string; llm?:(input:{text:string;pdf?:Buffer;forcePdf?:boolean;hints?:InvoiceHints})=>Promise<LlmResult>} = {}):Promise<FinanceExtraction> {
   const text=normalizePdfText(raw);
   const base=extractInvoiceText(raw,options.hints);
   const regex=regexFinanceFacts(raw);
@@ -157,7 +162,7 @@ export async function extractFinanceText(raw:string, options:{pdf?:Buffer; hints
   }
   if(!facts) {
     try {
-      result=await (options.llm||((input)=>extractWithLlm(input,{timeoutMs:15_000})))({text:raw,pdf:options.pdf,forcePdf:needsPdfInput(raw),hints:options.hints});
+      result=await (options.llm||((input)=>extractWithLlm(input,{timeoutMs:15_000})))({text:raw,pdf:options.pdf,forcePdf:Boolean(options.ocrText) || needsPdfInput(raw),hints:options.hints});
       facts=result.fields;
       if(facts.invoiceNumber) {
         facts.invoiceNumber=facts.invoiceNumber.replace(/[\u0000\u2010-\u2014\u2212]/g,'-').replace(/\s*-\s*/g,'-');
@@ -205,7 +210,9 @@ export async function extractFinanceText(raw:string, options:{pdf?:Buffer; hints
   if(facts.docType==='credit_note') facts.direction=customerCreditNote?'income':'expense';
   issues.push(...validateFinanceFacts(facts,options.expectedPeriod));
   if(facts.invoiceNumber) facts.invoiceNumber=facts.invoiceNumber.replace(/[\u0000\u2010-\u2014\u2212]/g,'-').replace(/\s*-\s*/g,'-');
-  facts.description=resolveDescription(facts,text,raw,base,options.hints,issues);
+  // What the reader took from the PDF itself cannot be checked against OCR
+  // text: a misread word there would discard the description actually printed.
+  facts.description=resolveDescription(facts,result && options.ocrText && options.pdf?'':text,raw,base,options.hints,issues);
   if(facts.description===null && facts.docType!=='other') issues.push('missing:description');
   const fields:InvoiceFields={...base.fields};
   const mapping={counterparty:'counterparty',invoiceNumber:'invoiceNumber',date:'transactionDate',currency:'currency',net:'netAmount',vat:'vatAmount',gross:'amount',vatRate:'vatRate',description:'description'} as const;
@@ -233,16 +240,19 @@ export async function convertExtractedFinance(result:FinanceExtraction):Promise<
 }
 
 /** OCR failure must still allow the document reader to inspect a scanned PDF. */
-export async function extractFinancePdf(bytes:Buffer,options:{hints?:InvoiceHints;textReader?:typeof pdfText;llm?:(input:{text:string;pdf?:Buffer;forcePdf?:boolean;hints?:InvoiceHints})=>Promise<LlmResult>}={}):Promise<FinanceExtraction> {
+export async function extractFinancePdf(bytes:Buffer,options:{hints?:InvoiceHints;textReader?:PdfTextReader;llm?:(input:{text:string;pdf?:Buffer;forcePdf?:boolean;hints?:InvoiceHints})=>Promise<LlmResult>}={}):Promise<FinanceExtraction> {
   if(bytes.length>25*1024*1024 || !/^%PDF-[12]\.[0-9]/.test(bytes.subarray(0,8).toString())) throw new Error('invalid-pdf');
   let text='';
+  let ocrText=false;
   let textReaderError: string | undefined;
-  try {text=await (options.textReader||pdfText)(bytes);} catch(error) {
+  try {
+    ({text,ocr:ocrText}=await (options.textReader||pdfTextSource)(bytes));
+  } catch(error) {
     if(error instanceof BlankConversionError) throw error;
     // The reader accepts PDF images when OCR is unavailable.
     textReaderError = error instanceof Error ? error.message : String(error);
   }
-  const result=await extractFinanceText(text,{pdf:bytes,hints:options.hints,llm:options.llm});
+  const result=await extractFinanceText(text,{pdf:bytes,ocrText,hints:options.hints,llm:options.llm});
   if(textReaderError) {
     result.extraction.issues.push(`PDF text extraction failed: ${textReaderError.slice(0,500)}`);
     result.extraction.needsReview=true;

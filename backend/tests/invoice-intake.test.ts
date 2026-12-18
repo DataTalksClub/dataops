@@ -10,6 +10,8 @@ import { createIntakeItemIfAbsent } from '../src/db/intake';
 import { createInvoice, getInvoice } from '../src/invoices/store';
 import type { Invoice } from '../src/invoices/model';
 import { processInvoiceIntake, setInvoiceServiceForTests } from '../src/invoices/service';
+import { extractFinancePdf } from '../src/invoices/financeExtraction';
+import { readFileSync } from 'node:fs';
 import { handleInvoiceRoutes } from '../src/routes/invoices';
 
 let client: DynamoDBDocumentClient;
@@ -109,6 +111,44 @@ test('invoice intake persists the actual extraction exception on its draft', asy
   assert.equal(result.items[0].extraction.needsReview, true);
   const stored = await getInvoice(client, result.items[0].id);
   assert.deepEqual(stored?.extraction.issues, ['PDF extraction failed: synthetic-pdf-reader-failure']);
+});
+
+// The forwarded-scan path end to end: the intake's own PDF reading (real OCR,
+// no text layer to speak of) feeds the finance extraction, and only the remote
+// reader is recorded. The draft must hold what the reader saw on the page.
+test('a forwarded scan becomes a draft from the reader looking at the PDF, not at its OCR text', async () => {
+  const saved = process.env.PDF_OCR_TIMEOUT_MS;
+  process.env.PDF_OCR_TIMEOUT_MS = '180000';
+  try {
+    const bytes = readFileSync(new URL('./fixtures/contabo/outline-invoice.pdf', import.meta.url));
+    const { item, s3 } = await intakeWithPdf(bytes);
+    const seen: Array<{ pdf?: Buffer; forcePdf?: boolean }> = [];
+    setInvoiceServiceForTests({
+      s3,
+      financeExtract: (document, options) => extractFinancePdf(document, {
+        ...options,
+        llm: async (input) => {
+          seen.push(input);
+          return {
+            fields: { docType: 'invoice', direction: 'expense', counterparty: 'Example Scans OHG', invoiceNumber: 'SCAN-7001', date: '2026-12-16', currency: 'EUR', net: null, vat: null, gross: '70.44', vatRate: null, reverseCharge: false, paymentChannel: null, description: 'Portable drive - 1x', confidence: 'high', uncertainFields: [] },
+            model: 'synthetic-reader', latencyMs: 1, usage: { inputTokens: 0, outputTokens: 0 },
+          };
+        },
+      }),
+    });
+
+    const result = await processInvoiceIntake(client, item.id);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].forcePdf, true);
+    assert.ok(seen[0].pdf?.equals(bytes));
+    const stored = await getInvoice(client, result.items[0].id);
+    assert.equal(stored?.status, 'pending');
+    assert.equal(stored?.fields.transactionDate, '2026-12-16');
+    assert.equal(stored?.fields.counterparty, 'Example Scans OHG');
+    assert.equal(stored?.fields.description, 'Portable drive - 1x');
+  } finally {
+    if (saved === undefined) delete process.env.PDF_OCR_TIMEOUT_MS; else process.env.PDF_OCR_TIMEOUT_MS = saved;
+  }
 });
 
 test('blank conversion is stored and returned as a visible review flag', async () => {

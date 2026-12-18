@@ -1,4 +1,5 @@
 import { BLANK_CONVERSION_ISSUE, type InvoiceFields } from './model';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 export interface InvoiceHints { subject?: string; sender?: string }
 export const MIN_BLANK_PDF_BYTES = 1024;
@@ -376,14 +377,33 @@ export function extractInvoiceText(rawText: string, hints: InvoiceHints = {}): {
   return { fields, extraction: { method, evidence, issues, documentType: credit ? 'credit_note' : 'invoice', direction: customer ? 'income' : 'expense',
     ...(channel ? { paymentChannel: channel } : {}), ...(needsReview ? { needsReview, candidates } : {}) } };
 }
-export async function pdfText(bytes: Buffer): Promise<string> {
+/**
+ * `ocr` is true when part of the text was recognized from page images because
+ * the PDF prints (almost) no text layer there: it is a reading of the pixels,
+ * good enough to match a known layout but not the document's own words.
+ */
+export type PdfTextSource = { text: string; ocr: boolean };
+export type PdfTextReader = (bytes: Buffer) => Promise<PdfTextSource>;
+export async function pdfText(bytes: Buffer): Promise<string> { return (await pdfTextSource(bytes)).text; }
+// One forwarded PDF is read twice in a request: as a possible bank statement,
+// then as an invoice. Recognizing a scan costs most of the request's time, so
+// the last successful reading is kept for the same bytes.
+let lastPdfText: { checksum: string; source: PdfTextSource } | undefined;
+export async function pdfTextSource(bytes: Buffer): Promise<PdfTextSource> {
   if (bytes.length > 25*1024*1024 || bytes.subarray(0,5).toString() !== '%PDF-') throw new Error('invalid-pdf');
+  const checksum = createHash('sha256').update(bytes).digest('hex');
+  if (lastPdfText?.checksum === checksum) return lastPdfText.source;
+  const source = await readPdfText(bytes);
+  lastPdfText = { checksum, source };
+  return source;
+}
+async function readPdfText(bytes: Buffer): Promise<PdfTextSource> {
   // Keep native ESM import through the CommonJS build.
   const load = new Function('return import("pdfjs-dist/legacy/build/pdf.mjs")') as () => Promise<typeof import('pdfjs-dist')>;
   const pdfjs = await load();
   const task = pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, useSystemFonts: false, verbosity: 0,
     standardFontDataUrl: join(dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts') + '/' });
-  let text = '', hasRenderableContent = false;
+  let text = '', hasRenderableContent = false, ocr = false;
   try {
     const doc = await task.promise;
     if (doc.numPages > 40) throw new Error('pdf-page-limit');
@@ -411,10 +431,14 @@ export async function pdfText(bytes: Buffer): Promise<string> {
     // over OCR (notably the customer VAT-ID on outline-only Contabo invoices).
     if (sparsePages.length) {
       const fields = extractInvoiceText(text).fields;
-      if (!fields.amount && !fields.transactionDate && !fields.invoiceNumber) text += await ocrPages(doc, sparsePages);
+      if (!fields.amount && !fields.transactionDate && !fields.invoiceNumber) {
+        const recognized = await ocrPages(doc, sparsePages);
+        text += recognized;
+        ocr = recognized.trim().length > 0;
+      }
     }
     if (text.length > 200000) throw new Error('pdf-text-limit');
-    return text;
+    return { text, ocr };
   } catch(error) {
     if(bytes.length<MIN_BLANK_PDF_BYTES && !text.replace(/\s/g, '').length && !hasRenderableContent && !(error instanceof BlankConversionError)) throw new BlankConversionError();
     throw error;

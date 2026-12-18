@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { BlankConversionError, extractInvoiceText, MIN_BLANK_PDF_BYTES, normalizePdfText, normalizeSubject, pdfText } from '../src/invoices/extract';
+import { BlankConversionError, extractInvoiceText, MIN_BLANK_PDF_BYTES, normalizePdfText, normalizeSubject, pdfText, pdfTextSource } from '../src/invoices/extract';
 import { extractFinancePdf, extractFinanceText, regexFinanceFacts } from '../src/invoices/financeExtraction';
 import type { LlmExtraction } from '../src/invoices/llm';
 import { missingEvidence, validateFields } from '../src/invoices/model';
@@ -268,3 +268,47 @@ test('small renderable PDF under 1 KB preserves its real extraction error instea
   const finance=await extractFinancePdf(smallRenderable,{llm:emptyReader});
   assert.ok(finance.extraction.issues.includes('PDF text extraction failed: pdf-ocr-page-limit'));
 });
+
+// A photographed or scanned invoice has no text layer; OCR of creased paper
+// misreads digits and names. The words below stand for such a reading: the
+// date's dots are lost and the product name is garbled.
+const garbledScan='Exarnple Tradlng Eloklronlc\nNewer Struts-e 849 50737 Koh\nRechnungsnr.7001                 Datum 181122026\nPas. Anzahl Artlkel Motto\n1 1 Exarnple X82000 ATE Drlve 549.006\n2 1 Versand 6.19 6\nSummo Nam 555.19 C';
+const scanFacts:LlmExtraction={...emptyReaderFacts,counterparty:'Example Trading Electronic OHG',invoiceNumber:'7001',date:'2026-12-16',currency:'EUR',net:'555.19',gross:'555.19',description:'Portable SSD 4TB - 1x',confidence:'high'};
+test('a scan recognized by OCR is given to the reader as the PDF itself, and its values stand',async()=>{
+  const bytes=pdf('Synthetic scan');
+  const seen:Array<{text:string;pdf?:Buffer;forcePdf?:boolean}>=[];
+  const result=await extractFinancePdf(bytes,{
+    hints:{subject:'Example'},
+    textReader:async()=>({text:garbledScan,ocr:true}),
+    llm:async(input)=>{seen.push(input);return {fields:{...scanFacts,uncertainFields:[]},model:'synthetic-reader',latencyMs:1,usage:{inputTokens:0,outputTokens:0}};},
+  });
+  assert.equal(seen.length,1);
+  assert.equal(seen[0].forcePdf,true,'the reader must look at the page, not at the OCR text');
+  assert.equal(seen[0].pdf,bytes);
+  // The OCR text alone would date this invoice 18 Nov: the printed date is 16 Dec.
+  assert.equal(result.fields.transactionDate,'2026-12-16');
+  assert.equal(result.fields.counterparty,'Example Trading Electronic OHG');
+  // The OCR text never prints "Portable SSD": it cannot veto what the page shows.
+  assert.equal(result.fields.description,'Portable SSD 4TB - 1x');
+  assert.ok(!result.extraction.issues.includes('uncertain:description'));
+});
+
+test('a printed text layer still goes to the reader as text',async()=>{
+  const bytes=pdf('Synthetic text');
+  const seen:Array<{forcePdf?:boolean}>=[];
+  await extractFinancePdf(bytes,{textReader:async()=>({text:garbledScan,ocr:false}),llm:async(input)=>{seen.push(input);return emptyReader();}});
+  assert.equal(seen[0].forcePdf,false);
+});
+
+test('reading a PDF reports whether OCR supplied the text, and the same bytes are recognized once',async()=>{
+  const printed=await pdfTextSource(pdf('Synthetic invoice\nInvoice number SYNTHETIC-7\nInvoice date 2026-10-01\nTotal EUR 10.00\n'+'Line item '.repeat(12)));
+  assert.equal(printed.ocr,false);
+  const outline=readFileSync(new URL('./fixtures/contabo/outline-invoice.pdf', import.meta.url));
+  const first=await pdfTextSource(outline);
+  assert.equal(first.ocr,true);
+  assert.equal(await pdfText(outline),first.text);
+  // The intake reads one attachment as a possible statement and then as an
+  // invoice: the second reading must not run OCR again.
+  assert.equal(await pdfTextSource(Buffer.from(outline)),first);
+});
+

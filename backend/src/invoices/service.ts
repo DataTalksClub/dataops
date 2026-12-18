@@ -5,7 +5,7 @@ import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getIntakeItem, updateIntakeItem } from '../db/intake';
 import { getArtifact } from '../db/artifacts';
 import { listTransactions, putBookkeepingItem, updateBookkeepingTransaction } from '../db/bookkeeping';
-import { BlankConversionError, pdfText, type InvoiceHints } from './extract';
+import { BlankConversionError, pdfTextSource, type InvoiceHints, type PdfTextReader } from './extract';
 import { extractFinancePdf } from './financeExtraction';
 import { isInvoiceIntakeRoute } from './intakeRoute';
 import { withConsistentEurComponents } from './eurComponents';
@@ -15,9 +15,9 @@ import { officialProviders, publicationConfig, marker, sheetValues, type Provide
 import type { IntakeHistoryEvent, IntakeItem } from '../types';
 let s3 = new S3Client({});
 let providerFactory: (()=>Promise<Providers>) | undefined;
-let textExtractor = pdfText;
+let textExtractor: PdfTextReader = pdfTextSource;
 let financeExtractor = extractFinancePdf;
-export function setInvoiceServiceForTests(value:{s3?:S3Client; providers?:()=>Promise<Providers>; extract?:typeof pdfText; financeExtract?:typeof extractFinancePdf}) {s3=value.s3 || new S3Client({});providerFactory=value.providers;textExtractor=value.extract || pdfText;financeExtractor=value.financeExtract || extractFinancePdf;}
+export function setInvoiceServiceForTests(value:{s3?:S3Client; providers?:()=>Promise<Providers>; extract?:PdfTextReader; financeExtract?:typeof extractFinancePdf}) {s3=value.s3 || new S3Client({});providerFactory=value.providers;textExtractor=value.extract || pdfTextSource;financeExtractor=value.financeExtract || extractFinancePdf;}
 const sha = (bytes:Buffer|string) => createHash('sha256').update(bytes).digest('hex');
 function extractionFailure(error:unknown):Invoice['extraction'] {
   if(error instanceof BlankConversionError) return {method:'manual',evidence:[],issues:[BLANK_CONVERSION_ISSUE],needsReview:true,blankConversion:true};

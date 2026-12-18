@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'crypto';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { createArtifactIfAbsent } from '../db/artifacts';
-import { extractInvoiceText, pdfText } from './extract';
+import { extractInvoiceText, pdfTextSource, type PdfTextReader } from './extract';
 import { extractFinanceText, convertExtractedFinance } from './financeExtraction';
 import type { Invoice, InvoiceFields } from './model';
 import { saveInvoice } from './store';
@@ -13,10 +13,10 @@ export class InvoiceDocumentError extends Error {
   constructor(message: string, readonly statusCode: number) { super(message); }
 }
 let s3 = new S3Client({});
-let extractText = pdfText;
-export function setInvoiceDocumentForTests(value: { s3?: S3Client; extract?: typeof pdfText } = {}) {
+let extractText: PdfTextReader = pdfTextSource;
+export function setInvoiceDocumentForTests(value: { s3?: S3Client; extract?: PdfTextReader } = {}) {
   s3 = value.s3 || new S3Client({});
-  extractText = value.extract || pdfText;
+  extractText = value.extract || pdfTextSource;
 }
 
 export function decodeInvoiceDocument(body: Record<string, unknown>): Buffer {
@@ -48,7 +48,8 @@ export async function replaceInvoiceDocument(
     throw new InvoiceDocumentError('Only pending drafts can replace their document', 409);
   const bytes = decodeInvoiceDocument(body);
   let text: string;
-  try { text = await extractText(bytes); }
+  let ocrText = false;
+  try { ({ text, ocr: ocrText } = await extractText(bytes)); }
   catch { throw new InvoiceDocumentError('Document must be a readable PDF', 400); }
   const bucket = process.env.EMAIL_DOCUMENTS_BUCKET;
   if (!bucket) throw new InvoiceDocumentError('EMAIL_DOCUMENTS_BUCKET is not configured', 503);
@@ -79,7 +80,7 @@ export async function replaceInvoiceDocument(
     // New document evidence replaces old document evidence. Actual bank EUR
     // amounts, payment evidence and other operator ledger fields stay owned
     // by the operator. Old email hints must not identify the replacement.
-    const parsed = await convertExtractedFinance(await extractFinanceText(text,{pdf:bytes}));
+    const parsed = await convertExtractedFinance(await extractFinanceText(text,{pdf:bytes,ocrText}));
     const documentFields: Array<keyof InvoiceFields> = [
       'netAmount','vatAmount','vatCurrency','vatRate','reverseCharge','grossAmountEur','netAmountEur','vatAmountEur','exchangeRate','exchangeRateDate','exchangeRateSource',
       'counterparty', 'description', 'amount', 'currency', 'transactionDate', 'paidDate', 'invoiceNumber', 'vatId',

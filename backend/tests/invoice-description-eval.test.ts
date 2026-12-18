@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {PDFDocument,StandardFonts} from 'pdf-lib';
 import {extractFinanceText,extractFinancePdf} from '../src/invoices/financeExtraction';
-import {pdfText} from '../src/invoices/extract';
+import {pdfTextSource} from '../src/invoices/extract';
 import {cleanDescription} from '../src/invoices/description';
 import type {LlmExtraction} from '../src/invoices/llm';
 
@@ -45,7 +45,7 @@ test('description eval: a real PDF goes through pdfText and the same production 
   lines.forEach((line,i)=>page.drawText(line,{x:40,y:750-i*22,size:12,font}));
   const bytes=Buffer.from(await pdf.save());
   const fields={...blank,counterparty:'Example Hosting GmbH',invoiceNumber:'INV-88',date:'2026-10-03',currency:'EUR',net:'40.00',vat:'0.00',gross:'40.00',vatRate:'0'};
-  const r=await extractFinancePdf(bytes,{textReader:pdfText,llm:async()=>({fields,model:'recorded',latencyMs:1,usage:{inputTokens:0,outputTokens:0}})});
+  const r=await extractFinancePdf(bytes,{textReader:pdfTextSource,llm:async()=>({fields,model:'recorded',latencyMs:1,usage:{inputTokens:0,outputTokens:0}})});
   assert.equal(r.fields.description,'Dedicated Server EX44, October 2026');
 });
 

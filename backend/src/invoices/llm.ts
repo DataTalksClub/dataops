@@ -3,8 +3,8 @@
  * Responses API with a strict JSON schema. The API key is the DataOps secret
  * named by DATAOPS_OPENAI_SECRET (default openai-invoice-extraction, field
  * api_key) and the model is DATAOPS_EXTRACTION_MODEL; neither is in code.
- * Only the document text (and, for a scanned PDF without text, the PDF
- * itself) is sent.
+ * Only the document text is sent, or the PDF itself for a scan: one with no
+ * text layer, whether or not local OCR produced a reading of it.
  */
 import { createSecretReader } from '../secrets/reader';
 

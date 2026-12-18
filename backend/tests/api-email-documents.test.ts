@@ -159,7 +159,7 @@ describe('POST /api/v1/intake/email-documents', () => {
     s3.sources.set('transfer/invoice-preview.pdf', { size: pdf.length, type: 'application/pdf', checksum });
     setInvoiceServiceForTests({
       s3: { send: async () => ({ Body: (async function* () { yield new Uint8Array(pdf); })() }) } as unknown as S3Client,
-      extract: async () => text,
+      extract: async () => ({ text, ocr: false }),
     });
     try {
       const document = { kind: 'attachment', storageUri: 's3://email-documents-test/transfer/invoice-preview.pdf', filename: 'invoice-preview.pdf', contentType: 'application/pdf', sizeBytes: pdf.length, checksum };
