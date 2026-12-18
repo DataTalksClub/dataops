@@ -211,6 +211,8 @@ tr.bk-month__column-totals > th {
 .bk-mandatory-payments th:last-child { text-align: right; }
 .bk-mandatory-payments tfoot :is(th, td) { padding: var(--dk-space-2); border-bottom: 0; color: var(--dk-text-heading); font-weight: var(--dk-weight-bold); text-align: left; }
 .bk-mandatory-payments td:first-child { white-space: nowrap; }
+/* The VAT section is a short label and amount list: keep the amount near its label. */
+.bk-vat table { min-width: 0; max-width: 440px; }
 .bk-mandatory-payments tfoot .bk-mandatory-payments__amount { text-align: right; }
 .bk-withdrawals th:nth-child(1) { width: 6.5em; }
 .bk-withdrawals :is(.bk-withdrawals__from, th:nth-child(4), .bk-withdrawals__to) { width: 9em; white-space: nowrap; }

@@ -1150,13 +1150,19 @@ test("single-month view names the month once: VAT/tax/owner headings carry no mo
   const single = financeFor("2026-10");
   await single.ensure();
   const singleMarkup = single.markup(escapeHtml);
-  assert.doesNotMatch(singleMarkup, /VAT totals|bk-period-vat/, "the page carries no VAT totals block");
+  assert.match(singleMarkup, /<h2 id="bk-vat-heading">VAT<\/h2>/,
+    "single-month VAT heading carries no month; the period navigator names it once");
   assert.match(singleMarkup, /<h2 id="bk-mandatory-payments-heading">Taxes &amp; health insurance<\/h2>/);
+  assert.ok(singleMarkup.indexOf("bk-mandatory-payments-heading") < singleMarkup.indexOf("bk-vat-heading"),
+    "VAT is its own section after taxes and health insurance");
+  const vatText = singleMarkup.slice(singleMarkup.indexOf("data-vat-section")).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+  assert.match(vatText, /Output VAT €1\.00 Input VAT €2\.00 VAT paid €3\.00 VAT refunded €4\.00 VAT position -€1\.00/);
+  assert.doesNotMatch(singleMarkup, /VAT totals|bk-period-vat/);
 
   const year = financeFor("2026");
   await year.ensure();
-  assert.doesNotMatch(year.markup(escapeHtml), /VAT totals|bk-period-vat/);
+  assert.match(year.markup(escapeHtml), /<h2 id="bk-vat-heading">VAT · 2026<\/h2>/, "year view keeps its boundary in the VAT heading");
   const all = financeFor("all");
   await all.ensure();
-  assert.doesNotMatch(all.markup(escapeHtml), /VAT totals|bk-period-vat/);
+  assert.match(all.markup(escapeHtml), /<h2 id="bk-vat-heading">VAT · All records<\/h2>/);
 });

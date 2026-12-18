@@ -135,6 +135,33 @@ export function mandatoryPaymentsMarkup(entries, lens, escapeHtml, state = "read
   </section>`;
 }
 
+// The period's VAT as Finance counts it: what was charged, what was paid on
+// purchases, what went to and came back from the tax office, and the balance.
+const VAT_ROWS = [
+  ["outputVat", "Output VAT"],
+  ["inputVat", "Input VAT"],
+  ["vatPaid", "VAT paid"],
+  ["vatRefunded", "VAT refunded"],
+  ["projectedVat", "VAT position"],
+];
+
+export function vatSectionMarkup(totals, lens, escapeHtml) {
+  if (!totals) return "";
+  const isSingleMonth = /^\d{4}-\d{2}$/.test(lens);
+  const periodLabel = isSingleMonth ? monthLabel(lens) : lens === "all" ? "All records" : lens;
+  const row = ([field, label], tag) => html`<tr>
+        <${tag === "th" ? 'th scope="row"' : "td"}>${escapeHtml(label)}</${tag}>
+        <td class="bk-mandatory-payments__amount">${escapeHtml(formatAmount(totals[field], "EUR"))}</td>
+      </tr>`;
+  return html`<section class="bk-mandatory-payments bk-vat" aria-labelledby="bk-vat-heading" data-vat-section>
+    <h2 id="bk-vat-heading">VAT${isSingleMonth ? "" : ` · ${escapeHtml(periodLabel)}`}</h2>
+    <table aria-label="VAT for ${escapeHtml(periodLabel)}">
+      <tbody>${VAT_ROWS.slice(0, -1).map((entry) => row(entry, "td")).join("")}</tbody>
+      <tfoot>${row(VAT_ROWS.at(-1), "th")}</tfoot>
+    </table>
+  </section>`;
+}
+
 export function createBookkeepingFinance({ loadYear, getLens, getEntries, getTodayIsoDate, refresh }) {
   let summaries = new Map();
   let entryIndex = new Map();
@@ -209,10 +236,25 @@ export function createBookkeepingFinance({ loadYear, getLens, getEntries, getTod
     return pendingPromise;
   }
 
+  function selectedTotals() {
+    const lens = getLens();
+    if (/^\d{4}-\d{2}$/.test(lens)) {
+      return summaries.get(lens.slice(0, 4))?.months?.find((month) => month.month === lens) || null;
+    }
+    if (/^\d{4}$/.test(lens)) return summaries.get(lens)?.totals || null;
+    const yearsOfSummary = [...summaries.values()];
+    if (!yearsOfSummary.length) return null;
+    return yearsOfSummary.reduce((totals, summary) => {
+      for (const key of VAT_ROWS.map(([field]) => field)) totals[key] += Number(summary.totals?.[key] || 0);
+      return totals;
+    }, Object.fromEntries(VAT_ROWS.map(([field]) => [field, 0])));
+  }
+
   function markup(escapeHtml) {
     const lens = getLens();
     const mandatoryState = summaries.has(lens.slice(0, 4)) ? "ready" : error ? "error" : "loading";
-    return mandatoryPaymentsMarkup(entries(), lens, escapeHtml, mandatoryState);
+    return mandatoryPaymentsMarkup(entries(), lens, escapeHtml, mandatoryState)
+      + vatSectionMarkup(selectedTotals(), lens, escapeHtml);
   }
 
   function hasMandatoryEntry(id) {
