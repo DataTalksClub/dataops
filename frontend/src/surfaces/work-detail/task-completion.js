@@ -1,10 +1,10 @@
-// The completion section of an open Task: the proof fields the Task's
-// proofRequirement demands (only those — a comment box never appears unless
-// a comment is the proof), the Mark done gate that reads them live, the
-// named unlock condition when prerequisites block it, and the
-// required-vs-optional line from the Template config.
+// Completing an open Task: the proof fields the Task's proofRequirement
+// demands (only those — a comment box never appears unless a comment is the
+// proof), the Mark done gate that reads them live and names what is still
+// missing, and the required-vs-optional line from the Template config.
 
-import { blockedReason, blockingPrerequisites, prerequisiteStatusLabel } from "../../core/task-dependencies.js";
+import { blockedReason, blockingPrerequisites } from "../../core/task-dependencies.js";
+import { completionStepText } from "./task-layout.js";
 import {
   cardLinkUrlForTask,
   describeMissingProof,
@@ -32,18 +32,12 @@ function proofNeeds(task) {
 
 export function renderTaskCompletion(context) {
   const {
-    actions,
-    createTaskActionButton,
     evidence,
     closeTaskPanel,
     hasApprovedArtifactEvidence,
-    markTaskWaiting,
-    openTaskPanel,
     busy,
     parentCard,
-    renderSkipButton,
     siblingTasks,
-    stateSection,
     task,
     taskRequiresApprovedArtifact,
     updateTaskStatus,
@@ -51,6 +45,8 @@ export function renderTaskCompletion(context) {
 
   const needs = proofNeeds(task);
   const proofInputs = {};
+  const fields = [];
+  let bound = null;
   const readProofPayload = () => {
     const payload = {};
     for (const key of ["link", "comment", "externalStatus"]) {
@@ -129,7 +125,7 @@ export function renderTaskCompletion(context) {
       wrap.append(note);
     }
     proofInputs[key] = input;
-    stateSection.append(wrap);
+    fields.push(wrap);
   };
 
   if (needs.link || needs.comment || needs.externalStatus) {
@@ -167,12 +163,10 @@ export function renderTaskCompletion(context) {
   }
 
   // Done finishes the Task: back to where it was opened from.
-  const complete = createTaskActionButton("Mark done", async () => {
+  const finish = async () => {
     const proofPayload = readProofPayload();
     if (await updateTaskStatus(task.id, "done", task.version, proofPayload)) await closeTaskPanel();
-  });
-  // A blocked task's Mark done is not the next action, so it is not primary.
-  if (blockingPrerequisites(task, siblingTasks).length === 0) complete.classList.add("is-primary");
+  };
 
   // Name the invite requirement where the operator acts on it: the invite
   // lives on the Card (created from its event time or by confirm-hold), not on this Task.
@@ -181,10 +175,13 @@ export function renderTaskCompletion(context) {
     hint.className = "task-proof-hint";
     hint.textContent =
       `Set the Card event time first: dataops cards time ${parentCard?.id || "<card-id>"} --at "YYYY-MM-DD HH:MM"`;
-    stateSection.append(hint);
+    fields.push(hint);
   }
 
-  const syncCompletion = () => {
+  // What still stands between the Task and Mark done, in the order to do it.
+  // A blocked step stays inactive until its prerequisites are completed or
+  // skipped; the Waiting on section lists them as links.
+  const missingReasons = () => {
     const {
       missingLink,
       missingFile,
@@ -192,13 +189,7 @@ export function renderTaskCompletion(context) {
       missingArtifact,
       missingProof,
       blockedBy,
-      canComplete,
     } = completionProofState();
-    complete.disabled = busy || !canComplete;
-    if (canComplete) {
-      complete.title = "";
-      return;
-    }
     const reasons = [];
     if (blockedBy) reasons.push(blockedBy);
     if (missingLink) reasons.push(`Fill in ${task.requiredLinkName}`);
@@ -206,65 +197,37 @@ export function renderTaskCompletion(context) {
     if (missingInvite) reasons.push("Set the event time on the card");
     if (missingArtifact) reasons.push("Approve an attached artifact");
     for (const entry of missingProof) reasons.push(describeMissingProof(entry));
-    complete.title = reasons.join("; ");
+    return reasons;
   };
-  syncCompletion();
 
-  // Why Mark done is off, named beside it instead of only in a tooltip:
-  // each blocking prerequisite opens, so the unlock condition is an
-  // action. A blocked step stays inactive until its prerequisites are
-  // completed or skipped; the full Waiting-on section above stays the
-  // reference, this line is the short path from the button.
-  const blockers = blockingPrerequisites(task, siblingTasks);
-  if (blockers.length > 0) {
-    const why = document.createElement("span");
-    why.className = "task-actions-why";
-    why.dataset.blocked = "true";
-    why.append(document.createTextNode("Blocked: complete or skip "));
-    blockers.forEach((entry, index) => {
-      if (index > 0) {
-        why.append(document.createTextNode(
-          index === blockers.length - 1 ? " and " : ", ",
-        ));
-      }
-      if (entry.status === "missing") {
-        const missing = document.createElement("span");
-        missing.textContent = entry.description;
-        missing.title = "This prerequisite is missing from the card. Remove the dependency to unblock";
-        why.append(missing);
-      } else {
-        const open = document.createElement("button");
-        open.type = "button";
-        open.className = "task-dependency-name";
-        open.textContent = entry.description;
-        open.title = `Open “${entry.description}” (${prerequisiteStatusLabel(entry.status)}) to complete or skip it`;
-        open.addEventListener("click", () => openTaskPanel(entry.id));
-        why.append(open);
-      }
-    });
-    why.append(document.createTextNode(" first"));
-    actions.append(why);
-  }
-  actions.append(complete);
+  const syncCompletion = () => {
+    if (!bound) return;
+    const reasons = missingReasons();
+    bound.button.disabled = busy || reasons.length > 0;
+    bound.button.title = reasons.join("; ");
+    if (bound.text) bound.text.textContent = completionStepText(reasons);
+  };
 
   // Required-vs-optional reads the Template config: an optional step names
-  // its N/A path beside the actions, a conditionally required one names why
-  // it is required this week.
+  // its N/A path beside the step, a conditionally required one names why it
+  // is required this week.
   const optionality = taskOptionality(task);
-  if (optionality) {
-    const note = document.createElement("p");
-    note.className = "task-optional-note";
-    note.textContent = optionality.text;
-    note.title = optionality.title;
-    stateSection.append(note);
-  }
 
-  const markWaiting = createTaskActionButton("Mark waiting", () =>
-    markTaskWaiting(task.id),
-  );
-  actions.append(markWaiting, renderSkipButton());
-
-  return { complete, readProofPayload, syncCompletion };
+  return {
+    // A blocked Task's Mark done is not the next action, so it is not primary.
+    blocked: blockingPrerequisites(task, siblingTasks).length > 0,
+    // The Mark done button and the step's text follow the live proof state.
+    bind(button, text) {
+      bound = { button, text };
+      syncCompletion();
+    },
+    fields,
+    finish,
+    optionality,
+    readProofPayload,
+    stepText: () => completionStepText(missingReasons()),
+    syncCompletion,
+  };
 }
 
 // The checklist row's quiet optionality line: the same Template config in

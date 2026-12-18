@@ -6,6 +6,7 @@ import {
   taskDependents,
   taskPrerequisites,
 } from "../../core/task-dependencies.js";
+import { recordLayout } from "../../core/record.js";
 
 // The task dialog's dependency sections. "Waiting on" lists what this task
 // waits on and "Unblocks" what finishing it releases; each appears only when
@@ -71,14 +72,6 @@ export function renderAddPrerequisite(task, { busy = false, loadCardTasks, onSav
 }
 
 function dependencySection(title, className, entries, { byId, openTask }) {
-  const section = document.createElement("section");
-  section.className = `task-dependency-section ${className}`;
-  section.setAttribute("aria-label", title);
-  const label = document.createElement("div");
-  label.className = "task-history-label";
-  label.textContent = title;
-  section.append(label);
-
   const list = document.createElement("ul");
   list.className = "task-dependency-rows";
   for (const entry of entries) {
@@ -112,8 +105,7 @@ function dependencySection(title, className, entries, { byId, openTask }) {
     row.append(dot, name, meta);
     list.append(row);
   }
-  section.append(list);
-  return section;
+  return recordLayout.section({ title, className: `task-dependency-section ${className}`, body: list });
 }
 
 function shortDate(iso) {

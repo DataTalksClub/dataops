@@ -43,13 +43,17 @@ function statusText(linked) {
   return [status, whenText(linked), invites && `invites ${invites}`].filter(Boolean).join(" · ");
 }
 
-export function renderTaskLinkedCard(task, { busy, onSave, createTaskActionButton }) {
+// `heading: false` when the container already names the section (its disclosure row).
+export function renderTaskLinkedCard(task, { busy, onSave, createTaskActionButton, heading: withHeading = true }) {
   const section = document.createElement("section");
-  section.className = "task-linked-card";
+  section.className = "dk-record__section task-linked-card";
   section.setAttribute("aria-label", "Linked Card");
-  const heading = document.createElement("strong");
-  heading.textContent = "Linked Card";
-  section.append(heading);
+  if (withHeading) {
+    const heading = document.createElement("h2");
+    heading.className = "dk-record__section-title";
+    heading.textContent = "Linked Card";
+    section.append(heading);
+  }
 
   if (task.linkedCardId) {
     const row = document.createElement("p");

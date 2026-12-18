@@ -174,7 +174,7 @@ test.describe('issue 204 slice 3 Task/Card action recovery', () => {
     await expect(page.getByText('Task marked done.')).toBeVisible();
     await clearFaults(context.request);
     await page.goto(`/tasks?taskId=${pendingTask.id}`);
-    await expect(page.locator('#task-panel .task-status-badge')).toHaveText('done');
+    await expect(page.locator('#task-panel [data-task-status]')).toHaveAttribute('data-task-status', 'done');
 
     const failedTask = await createTask(
       context.request,
@@ -209,7 +209,7 @@ test.describe('issue 204 slice 3 Task/Card action recovery', () => {
     await failure.getByRole('button', { name: 'Retry change' }).click();
     await expect(page.locator('#task-panel [data-task-mutation-feedback="success"]'))
       .toBeVisible();
-    await expect(page.locator('#task-panel .task-status-badge')).toHaveText('done');
+    await expect(page.locator('#task-panel [data-task-status]')).toHaveAttribute('data-task-status', 'done');
 
     const conflictTask = await createTask(
       context.request,
@@ -236,7 +236,7 @@ test.describe('issue 204 slice 3 Task/Card action recovery', () => {
     await expectNoSeriousA11y(page, '#task-panel');
     await capture(page, 'task-conflict-desktop-1440x900', conflict);
     await conflict.getByRole('button', { name: 'Retry my change' }).click();
-    await expect(page.locator('#task-panel .task-status-badge')).toHaveText('done');
+    await expect(page.locator('#task-panel [data-task-status]')).toHaveAttribute('data-task-status', 'done');
     await expect(page.locator('#task-panel [data-task-mutation-feedback="success"]'))
       .toBeVisible();
     await capture(
@@ -245,7 +245,7 @@ test.describe('issue 204 slice 3 Task/Card action recovery', () => {
       page.locator('#task-panel [data-task-mutation-feedback="success"]'),
     );
     await page.reload();
-    await expect(page.locator('#task-panel .task-status-badge')).toHaveText('done');
+    await expect(page.locator('#task-panel [data-task-status]')).toHaveAttribute('data-task-status', 'done');
   });
 
   test('Card panel keeps stage recovery local and operable on a 390px viewport', async ({ browser }) => {

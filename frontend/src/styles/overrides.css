@@ -119,7 +119,6 @@ body[data-workspace-view="tasks"] .quick-form-label.quick-form-checkbox input {
 }
 
 @media (max-width: 768px) {body[data-workspace-view="tasks"] .task-action-btn,
-body[data-workspace-view="tasks"] .task-action-group button,
 body[data-workspace-view="tasks"] .task-conflict-controls button,
 body[data-workspace-view="tasks"] .task-mutation-feedback-controls button,
 body[data-workspace-view="tasks"] .card-mutation-feedback-controls button,

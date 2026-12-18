@@ -86,21 +86,24 @@ test('task dialog: Waiting on and Unblocks only when there are edges', async ({ 
   await expect(page.locator('#task-panel-title')).toContainText(SECOND, { timeout: 20000 });
   await expect(panel.locator('.task-prerequisites .task-dependency-name')).toHaveText([FIRST]);
   await expect(panel.locator('.task-dependents .task-dependency-name')).toHaveText([THIRD]);
-  // The unlock condition is named beside Mark done, and each blocker opens:
-  // the button carries the blocking prerequisite's name and status.
-  const why = panel.locator('[data-blocked="true"]');
-  await expect(why).toContainText(`Blocked: complete or skip ${FIRST} first`);
-  await expect(why.getByRole('button', { name: FIRST })).toBeVisible();
+  // The unlock condition is the step, named; the blocker opens from its
+  // Waiting on row.
+  await expect(panel.locator('.dk-record__state .dk-badge')).toHaveText(['To do', 'Blocked']);
+  await expect(panel.locator('.dk-next .dk-next__text')).toHaveText(`Complete or skip "${FIRST}" first`);
   await expect(panel.getByRole('button', { name: 'Mark done' })).toBeDisabled();
-  await why.getByRole('button', { name: FIRST }).click();
+  await expect(panel.locator('.dk-button--primary')).toHaveCount(0);
+  await panel.locator('.task-prerequisites').getByRole('button', { name: FIRST }).click();
   await expect(page).toHaveURL(new RegExp(`taskId=${ids.first}`));
 
   await page.goto(`${server.baseURL}/cards?cardId=${card.id}&taskId=${ids.plain}`);
   await expect(page.locator('#task-panel-title')).toContainText(PLAIN, { timeout: 20000 });
   await expect(panel.locator('.task-dependency-section')).toHaveCount(0);
   await expect(panel).not.toContainText('Prerequisites');
-  await panel.locator('.task-panel-more > summary').click();
-  await expect(panel.locator('.task-panel-more .task-prerequisite-editor > summary')).toHaveText('Add a prerequisite');
+  await expect(panel.locator('[data-task-section="prerequisites"]')).toHaveCount(0);
+  await panel.locator('[data-dk-record-more]').click();
+  await panel.getByRole('menuitem', { name: 'Add a prerequisite' }).click();
+  await expect(panel.locator('[data-task-section="prerequisites"]')).toHaveAttribute('open', '');
+  await expect(panel.locator('[data-task-section="prerequisites"] .task-prerequisite-options')).toBeVisible();
 });
 
 // Last: it completes prerequisites, which the checklist and dialog tests

@@ -1,23 +1,11 @@
 import { documentHref, opensInNewTab } from "../../core/links.js";
+import { recordLayout } from "../../core/record.js";
 
 export function renderTaskChecklist(task, { resolveDocReference = () => null, toggleTaskChecklistItem, busy = false } = {}) {
   const items = Array.isArray(task?.checklistItems) ? task.checklistItems : [];
   if (!items.length) return null;
 
-  const section = document.createElement("section");
-  section.className = "task-checklist-section";
-  section.setAttribute("aria-label", "Task checklist");
-
-  const heading = document.createElement("div");
-  heading.className = "task-checklist-heading";
-  const title = document.createElement("h3");
-  title.textContent = "Checklist";
-  const progress = document.createElement("span");
-  progress.className = "task-checklist-progress";
   const checked = items.filter((item) => item.checked).length;
-  progress.textContent = `${checked}/${items.length} complete`;
-  heading.append(title, progress);
-
   const list = document.createElement("ol");
   list.className = "task-checklist-items";
   for (const item of items) {
@@ -77,6 +65,11 @@ export function renderTaskChecklist(task, { resolveDocReference = () => null, to
     list.append(row);
   }
 
-  section.append(heading, list);
-  return section;
+  return recordLayout.section({
+    title: "Checklist",
+    meta: `${checked} of ${items.length} done`,
+    className: "task-checklist-section",
+    label: "Task checklist",
+    body: list,
+  });
 }

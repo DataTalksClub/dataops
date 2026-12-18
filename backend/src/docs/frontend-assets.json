@@ -303,6 +303,7 @@
     "src/surfaces/work-detail/task-completion.js",
     "src/surfaces/work-detail/task-documents.js",
     "src/surfaces/work-detail/task-evidence.js",
+    "src/surfaces/work-detail/task-layout.js",
     "src/surfaces/work-detail/task-linked-card.js",
     "src/surfaces/work-detail/task-overview.js",
     "src/surfaces/work-detail/task-panel.js",

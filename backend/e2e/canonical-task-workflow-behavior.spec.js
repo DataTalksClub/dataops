@@ -285,7 +285,7 @@ test.describe('canonical Tasks and Workflows browser behavior', () => {
     });
     await page.locator('#task-panel').getByRole('button', { name: 'Mark waiting' }).click();
     await waitingResponse;
-    await expect(page.locator('#task-panel .task-status-badge')).toHaveText('waiting');
+    await expect(page.locator('#task-panel [data-task-status]')).toHaveAttribute('data-task-status', 'waiting');
     await expect(page.locator('#task-panel')).toContainText('Synthetic upstream response');
     const recoveredResponse = page.waitForResponse((response) => {
       const url = new URL(response.url());
@@ -297,8 +297,8 @@ test.describe('canonical Tasks and Workflows browser behavior', () => {
     const recoveredTask = await json(await recoveredResponse);
     expect(recoveredTask.status).toBe('todo');
     expect(recoveredTask.version).toBeGreaterThan(1);
-    await expect(page.locator('#task-panel .task-status-badge')).toHaveText('todo');
-    await page.locator('#task-panel .task-panel-more > summary').click();
+    await expect(page.locator('#task-panel [data-task-status]')).toHaveAttribute('data-task-status', 'todo');
+    await page.locator('#task-panel [data-task-section="history"] > summary').click();
     await expect(page.locator('#task-panel .task-history-event', { hasText: 'Response received' })).toBeVisible();
     await page.locator('#task-panel-close').click();
     await expect(page.locator('#task-panel')).toBeHidden();
@@ -419,7 +419,7 @@ test.describe('canonical Tasks and Workflows browser behavior', () => {
     const savedTask = await json(savedLinkResponse);
     expect(savedTask.version).toBe(proofTask.version + 1);
     await expect(requiredLink).toHaveValue(proofUrl);
-    await expect(page.locator('#task-panel .task-context')).not.toContainText('Version');
+    await expect(page.locator('#task-panel .dk-record__head')).not.toContainText('Version');
     await expect(page.locator('#task-panel [data-task-mutation-feedback="success"]'))
       .toHaveText('Task link is saved in the refreshed Task.');
     await expect(fileInput).toBeEnabled();
@@ -502,7 +502,7 @@ test.describe('canonical Tasks and Workflows browser behavior', () => {
     const taskMutationFailure = page.locator('#task-panel [data-task-mutation-feedback="error"]');
     await expect(taskMutationFailure).toContainText('Could not update task: Synthetic route failure (409)');
     await expect(taskMutationFailure).toBeFocused();
-    await expect(page.locator('#task-panel .task-status-badge')).toHaveText('todo');
+    await expect(page.locator('#task-panel [data-task-status]')).toHaveAttribute('data-task-status', 'todo');
     await expect(requiredLink).toHaveValue(proofUrl);
     await expect(page.locator('#task-panel .task-file-item')).toContainText('synthetic-proof.txt');
     await clearFaults(context.request);
@@ -521,13 +521,13 @@ test.describe('canonical Tasks and Workflows browser behavior', () => {
       status: 'done',
     });
     expect(completedTask.version).toBe(savedTask.version + 1);
-    await expect(page.locator('#task-panel .task-status-badge')).toHaveText('done');
+    await expect(page.locator('#task-panel [data-task-status]')).toHaveAttribute('data-task-status', 'done');
     await expect(page.locator('#task-panel')).toContainText(completedTask.taskHistory.at(-1)?.note || '');
 
     await page.waitForLoadState('networkidle');
     const reloadErrorStart = browserErrors.length;
     await openProofTask(page, proofTask.id, card.id, proofTitle, { reload: true });
-    await expect(page.locator('#task-panel .task-status-badge')).toHaveText('done');
+    await expect(page.locator('#task-panel [data-task-status]')).toHaveAttribute('data-task-status', 'done');
     await expect(page.locator('#task-panel .task-required-link input[type="url"]')).toHaveValue(proofUrl);
     await expect(page.locator('#task-panel .task-file-item')).toContainText('synthetic-proof.txt');
     expectNoUnexpectedBrowserErrors(browserErrors, proofTask.id, card.id, {

@@ -12,8 +12,6 @@ export function renderTaskDocuments({ task, request, workApiUrl }) {
   if (cached.size > 20) cached.delete(cached.keys().next().value);
   section.className = 'task-documents';
   section.setAttribute('aria-label', 'Task documents');
-  const heading = document.createElement('h3');
-  heading.textContent = 'Documents';
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   const list = document.createElement('div');
@@ -99,11 +97,14 @@ export function renderTaskDocuments({ task, request, workApiUrl }) {
       const result = await request(workApiUrl(`/api/documents?taskId=${encodeURIComponent(task.id)}`));
       list.replaceChildren(...result.documents.map(doc => editor(doc, doc.id === openId)));
       status.textContent = result.documents.length ? '' : 'No documents yet. Create a transcript, timecodes, summary, or note for this task.';
+      // The row around this section says how many there are and opens when any exist.
+      section.dataset.documentCount = String(result.documents.length);
+      section.onDocumentsLoaded?.(result.documents.length);
     } catch (error) { status.textContent = error.message || 'Could not load documents.'; }
   }
   const refresh = document.createElement('button'); refresh.type = 'button'; refresh.textContent = 'Refresh documents';
   refresh.addEventListener('click', () => { void load(); });
-  section.append(heading, form, refresh, status, list);
+  section.append(form, refresh, status, list);
   void load();
   return section;
 }

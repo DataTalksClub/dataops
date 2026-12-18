@@ -2,7 +2,9 @@ import { renderTaskDocuments } from './task-documents.js';
 import { documentHref, opensInNewTab } from "../../core/links.js";
 import { cardLinkUrlForTask, isCanonicalWorkTask, isTaskOverdue } from "../../core/workspace.js";
 import { skipClosureStatuses } from "../../core/task-proof.js";
+import { createDisclosureMemory, recordLayout } from "../../core/record.js";
 import { renderTaskCompletion } from "./task-completion.js";
+import { composeTaskRecord, historySummary, taskStatusBadges } from "./task-layout.js";
 import { displayCardDescription } from "./card-summary.js";
 import { renderTaskContext, renderTaskInstructions, taskDisplayParts } from "./task-overview.js";
 import { openSkipTaskDialog } from "./work-dialogs.js";
@@ -81,6 +83,8 @@ export function createTaskPanel(context) {
 
   const overviewDeps = {
     formatDate: (value) => formatTaskDateMeta(value, todayIsoDate()) || String(value || "").slice(0, 10),
+    // The same date inside a sentence: "Completed today", "Follow up 22 Dec".
+    formatDateInline: (value) => overviewDeps.formatDate(value).replace(/^(Today|Tomorrow|Yesterday)$/, (word) => word.toLowerCase()),
     // A task still waiting on a prerequisite is not late yet; its prerequisite is.
     isOverdue: (task) => isTaskOverdue(task, todayIsoDate()) && blockingPrerequisites(task).length === 0,
     navigateTaskToWorkflow: (task) => navigateTaskToWorkflow(task),
@@ -101,7 +105,7 @@ export function createTaskPanel(context) {
     workTaskTitle,
   };
 
-  const taskPanelMoreOpen = new Set();
+  const disclosureMemory = createDisclosureMemory();
 
   // A Task opens as a dialog over the page showing (`?taskId=`), above the
   // Card it was opened from; outside any workspace page, over the queue.
@@ -324,13 +328,14 @@ export function createTaskPanel(context) {
     taskPanelTitle.textContent = task
       ? taskDisplayParts(task, overviewDeps).parts.title
       : "Task";
-    // The disclosure's toggle event fires a task after the click, so a
-    // rebuild landing in between would read a stale open state: take it from
-    // the disclosure being replaced instead.
-    const previousMore = taskPanelBody.querySelector?.(".task-panel-more");
-    if (task && previousMore?.dataset.taskId === String(task.id)) {
-      if (previousMore.open) taskPanelMoreOpen.add(task.id);
-      else taskPanelMoreOpen.delete(task.id);
+    // A disclosure's toggle event fires a task after the click, so a rebuild
+    // landing in between would read a stale open state: take it from the
+    // rows being replaced instead.
+    const previousRecord = taskPanelBody.querySelector?.(".task-record");
+    if (task && previousRecord?.dataset.taskRecord === String(task.id)) {
+      for (const row of previousRecord.querySelectorAll("[data-task-section]")) {
+        disclosureMemory.set(task.id, row.dataset.taskSection, Boolean(row.open));
+      }
     }
     taskPanelRebuilding = true;
     try {
@@ -346,7 +351,6 @@ export function createTaskPanel(context) {
       throw new Error("Task payload is not in the canonical versioned shape");
     }
     const status = task.status;
-    const today = todayIsoDate();
     const panelMutationBusy = detail.activeTaskMutationBusy ||
       detail.activeCardMutationBusy ||
       detail.activeCardTemplateBusy;
@@ -417,46 +421,20 @@ export function createTaskPanel(context) {
         ? `Return to ${detail.taskRouteContext.contextCard?.title || detail.taskRouteContext.contextCardId}`
         : "",
     ].filter(Boolean);
+    let routeContext = null;
     if (routeContextParts.length > 0) {
-      const routeContext = document.createElement("section");
+      routeContext = document.createElement("p");
       routeContext.className = "task-panel-route-context";
       routeContext.setAttribute("aria-label", "Queue context");
-      const heading = document.createElement("strong");
-      heading.textContent = "Queue context";
-      const description = document.createElement("p");
-      description.textContent = routeContextParts.join(" · ");
-      routeContext.append(heading, description);
-      taskPanelBody.append(routeContext);
+      routeContext.textContent = routeContextParts.join(" · ");
     }
 
     const view = taskDisplayParts(task, overviewDeps);
-    taskPanelBody.append(renderTaskContext(task, view, overviewDeps));
-    const checklist = renderTaskChecklist(task, {
-      resolveDocReference,
-      toggleTaskChecklistItem,
-      busy: panelMutationBusy,
-    });
-    if (checklist) taskPanelBody.append(checklist);
-    // The stream-link Task reads the Card's livestream back; it is changed on the Card.
-    if (task.cardId && task.instructionDocId === STREAM_LINK_SOP) {
-      taskPanelBody.append(renderTaskLivestream({ request, workApiUrl }, task.cardId));
-    }
-
     const actor = getCurrentOperator();
     const assignee = task.assigneeId
       ? state.workSnapshot.usersById?.get(task.assigneeId)
       : null;
-    if (actor && assignee && String(actor.id) !== String(assignee.id)) {
-      const delegation = document.createElement("section");
-      delegation.className = "task-delegation-notice";
-      const heading = document.createElement("strong");
-      heading.textContent = `Assigned to ${assignee.name || "a teammate"}.`;
-      const description = document.createElement("p");
-      description.textContent = `You’re acting as ${actor.name || "yourself"}.`;
-      delegation.append(heading, description);
-      taskPanelBody.append(delegation);
-    }
-
+    const parentCard = task.cardId ? resolveCard(task.cardId) : null;
     const cardTasksAtHand = detail.activeCardPanelId === task.cardId
       ? detail.activeCardPanelData?.tasks || []
       : [];
@@ -474,31 +452,10 @@ export function createTaskPanel(context) {
       },
       onSave: (dependsOn) => saveTaskDependencies(task.id, dependsOn, task.version),
     };
-    if (task.cardId || task.dependsOn?.length) {
-      taskPanelBody.append(renderTaskDependencies(task, dependencyOptions).element);
-    }
-    // A linked Card, or a numbered repeated Task (Workshop 2) whose Card is
-    // still to be linked, shows in the open; any other Task offers the link
-    // under the disclosure below.
-    const linkedCard = task.cardId
-      ? renderTaskLinkedCard(task, {
-          busy: panelMutationBusy,
-          createTaskActionButton,
-          onSave: (cardId) => saveTaskLinkedCard(task.id, cardId, task.version),
-        })
-      : null;
-    const linkedCardInOpen = Boolean(task.linkedCardId || /#\d+$/.test(task.templateTaskRef || ""));
-    if (linkedCard && linkedCardInOpen) taskPanelBody.append(linkedCard);
-    const parentCard = task.cardId ? resolveCard(task.cardId) : null;
-    const proofSlot = document.createElement("div");
-    proofSlot.className = "task-proof";
 
-    const stateSection = document.createElement("section");
-    stateSection.className = "task-state-section";
-    stateSection.setAttribute("aria-label", "Current state and actions");
-
-    // Required link field sits right above the completion actions so the
-    // operator can paste the link and mark the task done in one place.
+    // What finishes the Task: its proof fields, then the one step.
+    const proof = [];
+    // The required link is pasted here and the Task marked done just above.
     if (task.requiredLinkName) {
       const wrap = document.createElement("div");
       wrap.className = "task-required-link";
@@ -536,88 +493,51 @@ export function createTaskPanel(context) {
       });
       label.append(input);
       wrap.append(label);
-      stateSection.append(wrap);
+      proof.push(wrap);
     }
 
-    // Waiting/follow-up info
-    if (status === "waiting") {
-      const waiting = document.createElement("div");
-      waiting.className = "task-detail-meta task-waiting-summary";
-      if (task.waitingFor) {
-        const row = document.createElement("div");
-        row.append(
-          document.createTextNode("Waiting for "),
-          formatMetaText(task.waitingFor),
-        );
-        waiting.append(row);
-      }
-      if (task.followUpAt) {
-        const row = document.createElement("div");
-        row.append(
-          document.createTextNode("Follow up "),
-          formatMetaDate(task.followUpAt, today),
-        );
-        waiting.append(row);
-      }
-      stateSection.append(waiting);
-    }
-
-    // Actions
-    const actions = document.createElement("div");
-    actions.className = "task-action-group";
-    let syncCompletionForFiles = () => {};
     // Skip is offered on every open Task: it is the honest way to close work
     // that does not apply, and it needs a reason instead of proof.
-    const skipButton = () => {
-      const skip = createTaskActionButton("Skip…", () =>
+    const skipAction = {
+      label: "Skip…",
+      attrs: { "data-task-action": "skip" },
+      onClick: () =>
         openSkipTaskDialog({
           taskTitle: workTaskTitle(task),
-          trigger: skip,
+          // The menu item is gone once chosen; focus returns to the menu's trigger.
+          trigger: taskPanelBody.querySelector("[data-dk-record-more]"),
           suggestions: skipClosureStatuses(task),
           onSkip: (reason) => skipTask(task.id, reason, task.version),
           // A skipped Task is finished: back to where it was opened from.
           onSkipped: () => closeTaskPanel(),
         }),
-      );
-      skip.dataset.taskAction = "skip";
-      return skip;
     };
+    const headActions = { secondary: [], more: [] };
+    let next;
+    let followUp = null;
+    let syncCompletionForFiles = () => {};
     if (status === "done") {
-      const reopen = createTaskActionButton("Reopen", () =>
-        updateTaskStatus(task.id, "todo", task.version),
-      );
-      reopen.classList.add("is-primary");
-      actions.append(reopen);
+      const completed = task.taskHistory.findLast?.((event) => event.action === "completed");
+      next = recordLayout.next({
+        idle: true,
+        text: "Nothing left to do",
+        meta: completed?.createdAt ? `Completed ${overviewDeps.formatDateInline(completed.createdAt)}` : "",
+        action: { label: "Reopen", attrs: { "data-task-action": "reopen" }, onClick: () => updateTaskStatus(task.id, "todo", task.version) },
+      });
     } else if (status === "skipped") {
-      const skipped = document.createElement("div");
-      skipped.className = "task-skip-note";
-      const heading = document.createElement("strong");
-      heading.textContent = "Skipped: not applicable";
-      const reason = document.createElement("p");
-      reason.textContent = task.skipReason || "No reason recorded";
-      skipped.append(heading, reason);
-      if (task.skippedAt) {
-        const when = document.createElement("small");
-        when.textContent = `Skipped ${String(task.skippedAt).slice(0, 10)}`;
-        skipped.append(when);
-      }
-      const unskip = createTaskActionButton("Unskip", () =>
-        unskipTask(task.id, task.version),
-      );
-      unskip.dataset.taskAction = "unskip";
-      actions.append(skipped, unskip);
+      next = recordLayout.next({
+        idle: true,
+        text: `Not applicable: ${task.skipReason || "no reason recorded"}`,
+        meta: task.skippedAt ? `Skipped ${overviewDeps.formatDateInline(task.skippedAt)}` : "",
+        action: { label: "Unskip", attrs: { "data-task-action": "unskip" }, onClick: () => unskipTask(task.id, task.version) },
+      });
     } else if (status === "waiting") {
-      const response = createTaskActionButton("Response received", () =>
-        recordTaskResponseReceived(task.id),
-      );
-      response.classList.add("is-primary");
-      actions.append(response);
-
-      const followDetails = document.createElement("details");
-      followDetails.className = "task-follow-up-disclosure";
-      const followSummary = document.createElement("summary");
-      followSummary.textContent = "Record a follow-up";
-      followDetails.append(followSummary);
+      next = recordLayout.next({
+        text: `Waiting for ${task.waitingFor || "a response"}`,
+        meta: task.followUpAt ? `Follow up ${overviewDeps.formatDateInline(task.followUpAt)}` : "",
+        action: { label: "Response received", variant: "primary", onClick: () => recordTaskResponseReceived(task.id) },
+      });
+      next.classList.add("task-waiting-summary");
       const followRow = document.createElement("div");
       followRow.className = "task-follow-up-row";
       const nextLabel = document.createElement("label");
@@ -631,94 +551,146 @@ export function createTaskPanel(context) {
           : defaultNextFollowUpDate();
       nextInput.disabled = panelMutationBusy;
       nextLabel.append(nextInput);
-      followRow.append(nextLabel);
-      const followUp = createTaskActionButton("Follow-up sent", () =>
+      const followUpSent = createTaskActionButton("Follow-up sent", () =>
         recordTaskFollowUpSent(task.id, nextInput.value),
       );
-      followRow.append(followUp);
-      followDetails.append(followRow);
-      actions.append(followDetails, skipButton());
+      followUpSent.disabled = panelMutationBusy;
+      followRow.append(nextLabel, followUpSent);
+      followUp = { nodes: [followRow] };
+      headActions.more.push(skipAction);
     } else if (status === "todo") {
-      const { syncCompletion } = renderTaskCompletion({
-        actions,
+      const completion = renderTaskCompletion({
         busy: panelMutationBusy,
         closeTaskPanel,
-        createTaskActionButton,
         evidence: {
           hasFiles: () => Boolean(detail.activeTaskPanelTask?._hasFiles),
           artifacts: () => detail.activeTaskPanelArtifacts,
         },
         hasApprovedArtifactEvidence,
-        markTaskWaiting,
-        openTaskPanel,
         parentCard,
-        renderSkipButton: skipButton,
         siblingTasks: cardTasksAtHand,
-        stateSection,
         task,
         taskRequiresApprovedArtifact,
         updateTaskStatus,
       });
-      syncCompletionForFiles = syncCompletion;
+      proof.push(...completion.fields);
+      next = recordLayout.next({
+        text: completion.stepText(),
+        meta: completion.optionality?.text || "",
+        action: {
+          label: "Mark done",
+          variant: completion.blocked ? "secondary" : "primary",
+          attrs: { "data-task-action": "done" },
+          onClick: completion.finish,
+        },
+      });
+      if (completion.optionality) next.querySelector(".dk-next__meta").title = completion.optionality.title;
+      completion.bind(next.querySelector(".dk-next__actions button"), next.querySelector(".dk-next__text"));
+      syncCompletionForFiles = completion.syncCompletion;
+      headActions.secondary.push({ label: "Mark waiting", attrs: { "data-task-action": "wait" }, onClick: () => markTaskWaiting(task.id) });
+      headActions.more.push(skipAction);
     }
-    for (const button of actions.querySelectorAll("button")) {
+    next.dataset.taskNext = status;
+
+    const contents = [];
+    const checklist = renderTaskChecklist(task, {
+      resolveDocReference,
+      toggleTaskChecklistItem,
+      busy: panelMutationBusy,
+    });
+    if (checklist) contents.push(checklist);
+    // The stream-link Task reads the Card's livestream back; it is changed on the Card.
+    if (task.cardId && task.instructionDocId === STREAM_LINK_SOP) {
+      contents.push(renderTaskLivestream({ request, workApiUrl }, task.cardId));
+    }
+    const instructions = renderTaskInstructions(task, view, overviewDeps);
+    if (instructions) contents.push(instructions);
+    if (task.cardId || task.dependsOn?.length) {
+      contents.push(renderTaskDependencies(task, dependencyOptions).element);
+    }
+    // A linked Card, or a numbered repeated Task (Workshop 2) whose Card is
+    // still to be linked, shows in the open; any other Task offers the link
+    // under its own disclosure below.
+    const linkedCardInOpen = Boolean(task.linkedCardId || /#\d+$/.test(task.templateTaskRef || ""));
+    const linkedCard = task.cardId
+      ? renderTaskLinkedCard(task, {
+          heading: linkedCardInOpen,
+          busy: panelMutationBusy,
+          createTaskActionButton,
+          onSave: (cardId) => saveTaskLinkedCard(task.id, cardId, task.version),
+        })
+      : null;
+    if (linkedCard && linkedCardInOpen) contents.push(linkedCard);
+
+    // Rarely used editors are offered from the More menu; choosing one adds
+    // its row, open, and closing the row puts it away again.
+    const addPrerequisite = renderAddPrerequisite(task, dependencyOptions);
+    const reveal = (key) => () => {
+      disclosureMemory.set(task.id, key, true);
+      renderTaskPanel({ preserveDrafts: true });
+      taskPanelBody.querySelector(`[data-task-section="${key}"] > summary`)?.focus();
+    };
+    const revealed = (key) => disclosureMemory.isOpen(task.id, key, false);
+    if (addPrerequisite && !revealed("prerequisites")) {
+      headActions.more.unshift({ label: "Add a prerequisite", attrs: { "data-task-action": "add-prerequisite" }, onClick: reveal("prerequisites") });
+    }
+    if (linkedCard && !linkedCardInOpen && !revealed("linked-card")) {
+      headActions.more.unshift({ label: "Link a Card", attrs: { "data-task-action": "link-card" }, onClick: reveal("linked-card") });
+    }
+    const overdue = overviewDeps.isOverdue(task);
+    const delegated = Boolean(actor && assignee && String(actor.id) !== String(assignee.id));
+    const head = recordLayout.head({
+      context: renderTaskContext(task, view, overviewDeps),
+      status: taskStatusBadges(task, { overdue, blocked: blockingPrerequisites(task, cardTasksAtHand).length > 0 }),
+      facts: [
+        task.date && status !== "waiting" ? { text: `Due ${overviewDeps.formatDateInline(task.date)}`, attrs: { "data-task-due": "" } } : null,
+        // Someone else's Task says so; the operator acts on it as themselves.
+        delegated
+          ? { text: `Assigned to ${assignee.name || "a teammate"}`, title: `You’re acting as ${actor.name || "yourself"}.`, attrs: { "data-task-delegation": "" } }
+          : { text: task.assigneeId ? resolveAssigneeLabel(task.assigneeId) : "Unassigned" },
+        view.parts.tag ? { text: view.parts.tag } : null,
+      ],
+      ...headActions,
+    });
+    for (const button of [...head.querySelectorAll("button"), ...next.querySelectorAll("button")]) {
       if (panelMutationBusy) button.disabled = true;
     }
-    stateSection.append(actions);
-    taskPanelBody.append(stateSection);
-    const setup = document.createElement("section");
-    setup.className = "task-setup";
-    setup.setAttribute("aria-label", "Task setup");
-    setup.append(renderTaskRequires(task, panelMutationBusy), renderTaskBrowser(task, panelMutationBusy));
-    taskPanelBody.append(setup);
-    taskPanelBody.append(renderTaskDocuments({ task, request, workApiUrl }));
-    const instructions = renderTaskInstructions(task, view, overviewDeps);
-    if (instructions) taskPanelBody.append(instructions);
 
-    // Proof the task asks for sits in the open; optional attachments,
-    // process notes and history fold into one disclosure below.
-    const more = document.createElement("details");
-    more.className = "task-panel-more";
-    more.dataset.taskId = String(task.id);
-    // Rerenders after a mutation keep the disclosure as the operator left it.
-    more.open = taskPanelMoreOpen.has(task.id);
-    more.addEventListener("toggle", () => {
-      if (more.open) taskPanelMoreOpen.add(task.id);
-      else taskPanelMoreOpen.delete(task.id);
-    });
-    const moreSummary = document.createElement("summary");
-    moreSummary.textContent = "Attachments, notes and history";
-    more.append(moreSummary);
-    const addPrerequisite = renderAddPrerequisite(task, dependencyOptions);
-    if (addPrerequisite) more.append(addPrerequisite);
-    if (linkedCard && !linkedCardInOpen) more.append(linkedCard);
+
+    // Proof the Task asks for sits in the open under the step; optional
+    // attachments fold into their disclosure.
+    const proofSlot = document.createElement("div");
+    proofSlot.className = "task-proof";
+    const attachments = document.createElement("div");
+    attachments.className = "task-attachments";
     renderTaskFileSection(task, {
       onFilesSettled: syncCompletionForFiles,
-      container: task.requiresFile ? proofSlot : more,
+      container: task.requiresFile ? proofSlot : attachments,
     });
     renderTaskArtifactSection(task, {
-      container: taskRequiresApprovedArtifact(task) ? proofSlot : more,
+      container: taskRequiresApprovedArtifact(task) ? proofSlot : attachments,
     });
-    if (proofSlot.children.length > 0) taskPanelBody.append(proofSlot);
+    if (proofSlot.children.length > 0) proof.push(proofSlot);
+    // The Card's own artifacts stay on the Card; only this Task's count here.
+    const optionalArtifacts = taskRequiresApprovedArtifact(task)
+      ? 0
+      : (detail.activeTaskPanelArtifacts || []).filter(
+          (artifact) => !(task.cardId && artifact?.cardId === task.cardId && artifact?.taskId !== task.id),
+        ).length;
 
     // Import provenance rides in some comments; like the card description,
     // it stays stored but is not operator content.
     const commentText = displayCardDescription(task.comment);
+    let comment = null;
     if (commentText) {
-      const comment = document.createElement("div");
-      comment.className = "task-history";
-      const commentLabel = document.createElement("div");
-      commentLabel.className = "task-history-label";
-      commentLabel.textContent = "Comment";
-      const commentBody = document.createElement("div");
+      const commentBody = document.createElement("p");
       commentBody.className = "task-history-event";
       commentBody.textContent = commentText;
-      comment.append(commentLabel, commentBody);
-      more.append(comment);
+      comment = { nodes: [commentBody], meta: commentText };
     }
 
     // Canonical Tasks always return structured transition history.
-    const historyLines = task.taskHistory.map((event) => {
+    const historyLabel = (event) => {
       const labels = {
         "waiting-started": `Marked waiting for ${event.waitingFor || "a response"}${event.followUpAt ? `; follow up ${String(event.followUpAt).slice(0, 10)}` : ""}`,
         "follow-up-sent": `Follow-up sent${event.followUpAt ? `; next follow-up ${String(event.followUpAt).slice(0, 10)}` : ""}`,
@@ -740,37 +712,104 @@ export function createTaskPanel(context) {
       const checklistItem = event.checklistItemId
         ? task.checklistItems?.find((item) => item.id === event.checklistItemId)
         : null;
-      const label = checklistItem
-        ? `${baseLabel}: ${checklistItem.text}`
-        : baseLabel;
-      const detail =
-        event.note && event.note !== label ? `: ${event.note}` : "";
-      return `[${event.createdAt || task.updatedAt || new Date().toISOString()}] ${label}${detail}`;
-    });
-    if (historyLines.length) {
-      const history = document.createElement("div");
-      history.className = "task-history";
-      const historyLabel = document.createElement("div");
-      historyLabel.className = "task-history-label";
-      historyLabel.textContent = "History";
-      history.append(historyLabel);
+      return checklistItem ? `${baseLabel}: ${checklistItem.text}` : baseLabel;
+    };
+    let history = null;
+    if (task.taskHistory.length) {
       const list = document.createElement("div");
       list.className = "task-history-list";
-      for (const line of historyLines) {
-        const event = document.createElement("div");
-        event.className = "task-history-event";
-        event.append(...formatHistoryLine(line));
-        list.append(event);
+      for (const event of task.taskHistory) {
+        const label = historyLabel(event);
+        const note = event.note && event.note !== label ? `: ${event.note}` : "";
+        const row = document.createElement("div");
+        row.className = "task-history-event";
+        const stamp = document.createElement("code");
+        stamp.textContent = String(event.createdAt || task.updatedAt || new Date().toISOString()).slice(0, 19).replace("T", " ");
+        row.append(stamp, document.createTextNode(` ${label}${note}`));
+        list.append(row);
       }
-      history.append(list);
-      more.append(history);
+      const short = {
+        completed: "Completed",
+        skipped: "Skipped",
+        reopened: "Reopened",
+        unskipped: "Unskipped",
+        "waiting-started": "Marked waiting",
+        "follow-up-sent": "Follow-up sent",
+      };
+      history = {
+        nodes: [list],
+        meta: historySummary(task.taskHistory, {
+          label: (event) => short[event.action] || historyLabel(event).split(";")[0],
+          formatDate: overviewDeps.formatDateInline,
+        }),
+      };
     }
 
     // The process doc's phase, step and validation detail.
-    if (task.instructionDocId) more.append(renderTaskInstructionDoc(task));
+    const processNodes = [];
+    if (task.instructionDocId) processNodes.push(renderTaskInstructionDoc(task));
     const taskQuality = taskProcessQualityFindings(task);
-    if (taskQuality.length > 0) more.append(renderTaskQualityNotice(taskQuality));
-    taskPanelBody.append(more);
+    if (taskQuality.length > 0) processNodes.push(renderTaskQualityNotice(taskQuality));
+    const processDoc = task.instructionDocId ? resolveDocReference(String(task.instructionDocId)) : null;
+
+    const requires = renderTaskRequires(task, panelMutationBusy);
+    const browser = renderTaskBrowser(task, panelMutationBusy);
+    const documents = renderTaskDocuments({ task, request, workApiUrl });
+    const documentsMeta = (count) =>
+      Number.isNaN(count) ? "" : count ? `${count} ${count === 1 ? "document" : "documents"}` : "None yet";
+    const documentsChosen = disclosureMemory.isOpen(task.id, "documents", true) === disclosureMemory.isOpen(task.id, "documents", false);
+    const record = composeTaskRecord(disclosureMemory, task, {
+      head,
+      next,
+      proof,
+      contents,
+      followUp,
+      setup: {
+        nodes: [requires, browser],
+        meta: [
+          (task.requires || []).length ? `Needs ${(task.requires || []).length === 1 ? "1 account" : `${task.requires.length} accounts`}` : "Nothing outside DataOps",
+          browser.querySelector(".task-browser-value")?.textContent || "",
+        ].filter(Boolean).join(" · "),
+      },
+      documents: { nodes: [documents], meta: documentsMeta(Number(documents.dataset.documentCount)) },
+      attachments: {
+        nodes: attachments.children.length ? [attachments] : [],
+        meta: optionalArtifacts ? `${optionalArtifacts} ${optionalArtifacts === 1 ? "artifact" : "artifacts"}` : "Files and artifacts",
+      },
+      prerequisites: { nodes: [revealed("prerequisites") ? addPrerequisite : null] },
+      linkedCard: { nodes: [linkedCard && !linkedCardInOpen && revealed("linked-card") ? linkedCard : null] },
+      comment,
+      history,
+      process: {
+        nodes: processNodes,
+        meta: processDoc?.title || (taskQuality.length ? `${taskQuality.length} ${taskQuality.length === 1 ? "note" : "notes"}` : ""),
+      },
+      routeContext,
+    });
+    // The prerequisite editor loads the Card's Tasks when it opens: the row
+    // above it is its only summary.
+    const row = record.querySelector('[data-task-section="prerequisites"]');
+    if (row) {
+      const openEditor = () => { addPrerequisite.open = row.open; };
+      row.addEventListener("toggle", openEditor);
+      openEditor();
+    }
+    // Documents load after the dialog paints: the row then says how many
+    // there are, and opens when the Task has any unless the operator chose.
+    const documentsRow = record.querySelector('[data-task-section="documents"]');
+    const showDocuments = (count) => {
+      let meta = documentsRow.querySelector(".dk-disclosure__meta");
+      if (!meta) {
+        meta = document.createElement("span");
+        meta.className = "dk-disclosure__meta";
+        documentsRow.querySelector("summary").append(meta);
+      }
+      meta.textContent = documentsMeta(count);
+      if (count > 0 && !documentsChosen) documentsRow.open = true;
+    };
+    documents.onDocumentsLoaded = showDocuments;
+    if (documents.dataset.documentCount !== undefined) showDocuments(Number(documents.dataset.documentCount));
+    taskPanelBody.append(record);
 
     if (feedbackClaimedFocus && detail.activeTaskPanelFeedback?.focusSelector) {
       const focusTarget = taskPanelBody.querySelector(
@@ -791,68 +830,29 @@ export function createTaskPanel(context) {
     }
   }
 
+  // The process doc by its title, with the phase, step and validation the
+  // Task was generated from.
   function renderTaskInstructionDoc(task) {
-    const instruction = document.createElement("div");
-    instruction.className = "task-instruction-doc";
     const docId = String(task.instructionDocId || "");
     const doc = resolveDocReference(docId);
-
-    const label = document.createElement("div");
-    label.className = "task-history-label";
-    label.textContent = "Process doc";
-    instruction.append(label);
-
+    let title;
     if (doc) {
-      const title = document.createElement("a");
+      title = document.createElement("a");
       title.className = "task-instruction-doc-link";
       title.href = documentHref(doc.path);
-      title.textContent = doc.title || doc.id || doc.path;
+      title.textContent = doc.title || doc.id;
       opensInNewTab(title);
-      instruction.append(title);
-
-      const meta = document.createElement("div");
-      meta.className = "task-detail-meta";
-      const docMeta = [doc.doc_type, doc.path].filter(Boolean).join(" - ");
-      if (docMeta) meta.append(document.createTextNode(docMeta));
-      if (doc.summary) {
-        const summary = document.createElement("span");
-        summary.textContent = doc.summary;
-        meta.append(summary);
-      }
-      instruction.append(meta);
     } else {
-      const missing = document.createElement("div");
-      missing.className = "task-detail-meta";
-      missing.textContent = `Document unavailable: ${docId}`;
-      instruction.append(missing);
+      title = document.createElement("span");
+      title.textContent = `Unavailable (${docId})`;
     }
-
-    if (task.phase || task.instructionStepId) {
-      const context = document.createElement("div");
-      context.className = "task-detail-meta";
-      if (task.phase) {
-        const phase = document.createElement("span");
-        phase.textContent = `Phase: ${task.phase}`;
-        context.append(phase);
-      }
-      if (task.instructionStepId) {
-        const step = document.createElement("span");
-        step.textContent = `Step: ${task.instructionStepId}`;
-        context.append(step);
-      }
-      instruction.append(context);
-    }
-
-    if (task.validation) {
-      const validation = document.createElement("div");
-      validation.className = "task-detail-meta";
-      validation.append(
-        document.createTextNode("Validation "),
-        formatValidationInstruction(task.validation),
-      );
-      instruction.append(validation);
-    }
-
+    const instruction = recordLayout.facts([
+      ["Process doc", title],
+      ["Summary", doc?.summary || ""],
+      ["Phase", task.phase ? labelizeWorkValue(task.phase) : ""],
+      ["Step", task.instructionStepId ? String(task.instructionStepId) : ""],
+      ["Validation", validationText(task.validation)],
+    ], { className: "task-instruction-doc" });
     return instruction;
   }
 
@@ -882,29 +882,13 @@ export function createTaskPanel(context) {
     return notice;
   }
 
-  function formatValidationInstruction(validation) {
-    if (typeof validation === "string") return formatMetaText(validation);
-    if (!validation || typeof validation !== "object")
-      return formatMetaText("");
+  function validationText(validation) {
+    if (typeof validation === "string") return validation;
+    if (!validation || typeof validation !== "object") return "";
     const parts = [];
-    if (validation.requiredEvidence)
-      parts.push(`Required evidence: ${validation.requiredEvidence}`);
+    if (validation.requiredEvidence) parts.push(`Required evidence: ${validation.requiredEvidence}`);
     if (validation.acceptance) parts.push(String(validation.acceptance));
-    if (parts.length === 0) parts.push(JSON.stringify(validation));
-    return formatMetaText(parts.join(" - "));
-  }
-
-  function formatMetaDate(value, today) {
-    const strong = document.createElement("strong");
-    strong.textContent =
-      formatTaskDateMeta(value, today) || String(value || "").slice(0, 10);
-    return strong;
-  }
-
-  function formatMetaText(value) {
-    const strong = document.createElement("strong");
-    strong.textContent = String(value || "");
-    return strong;
+    return parts.join(". ");
   }
 
   // Resolve card/user ids to human-readable labels for the task detail meta
@@ -941,15 +925,6 @@ export function createTaskPanel(context) {
     const user = state.workSnapshot.usersById?.get(assigneeId);
     if (user && user.name) return user.name;
     return "Unassigned";
-  }
-
-  function formatHistoryLine(line) {
-    // Lines are "[timestamp] event text"; render the stamp as code, rest as text.
-    const match = String(line).match(/^\[([^\]]+)\]\s*(.*)$/);
-    if (!match) return [document.createTextNode(line)];
-    const stamp = document.createElement("code");
-    stamp.textContent = match[1].slice(0, 19).replace("T", " ");
-    return [stamp, document.createTextNode(` ${match[2]}`)];
   }
 
   return {

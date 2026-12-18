@@ -385,6 +385,18 @@ and the details (About, Guest invitation, Materials, Event, Links, Artifacts)
 as disclosures that say what is inside while closed. The deal page is the
 reference for a page record.
 
+The Task dialog is the same record one level down: the Card (or sponsor
+record) as the context link, one state badge (a second only for Blocked or
+Overdue) with due date and assignee, `Mark waiting` as the one secondary
+button, and `Skip…` and the rarely used editors (`Add a prerequisite`, `Link a
+Card`) in the More menu. The Next band says what still stands between the Task
+and done ("Fill in Recording, then upload required file") and carries the one
+filled button, `Mark done`; a waiting Task's band says who it waits for with
+`Response received`; a done or skipped Task's band is idle with `Reopen` or
+`Unskip`. Proof fields sit directly under the band, then the checklist and How
+to do it; Setup, Documents, Attachments, Comment, History and Process are
+closed rows.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before

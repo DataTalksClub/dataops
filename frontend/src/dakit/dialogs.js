@@ -1,4 +1,4 @@
-/* dakit 0.2.0 ea9e222 */
+/* dakit 0.2.0 d9f0415 */
 // Dakit dialogs: backdrop dismissal, and load-before-open (openWhenReady).
 //
 // Load once per page — either form works:

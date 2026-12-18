@@ -25,7 +25,7 @@ test("Task checklist renders progress, SOP links, evidence, and tick actions", a
     });
 
     root.append(section);
-    assert.match(section.textContent, /1\/2 complete/);
+    assert.match(section.textContent, /1 of 2 done/);
     assert.equal(section.querySelector(".task-checklist-instruction")?.href, "/sops/event-listing.md");
     assert.equal(section.querySelector(".task-checklist-evidence a")?.href, "https://example.test/listing");
 

@@ -39,7 +39,8 @@ test.describe('skip a Task and delete a Card', () => {
     await page.goto(`/cards?cardId=${card.id}&taskId=${gated.id}`);
     const panel = page.locator('#task-panel');
     await expect(page.locator('#task-panel-title')).toContainText(`Synthetic gated step ${unique}`);
-    await panel.getByRole('button', { name: 'Skip…' }).click();
+    await panel.locator('[data-dk-record-more]').click();
+    await panel.getByRole('menuitem', { name: 'Skip…' }).click();
 
     const dialog = page.locator('dialog[data-work-dialog="skip-task"]');
     await expect(dialog).toBeVisible();
@@ -66,9 +67,10 @@ test.describe('skip a Task and delete a Card', () => {
     expect(completed).toMatchObject({ status: 'archived', stage: 'done', openTaskCount: 0 });
 
     await gatedLabel.click();
-    await expect(panel).toContainText('Skipped: not applicable');
+    await expect(panel.locator('.dk-next')).toContainText('Not applicable: Self-hosted event, no recording');
     await panel.getByRole('button', { name: 'Unskip' }).click();
-    await expect(panel.getByRole('button', { name: 'Skip…' })).toBeVisible();
+    await panel.locator('[data-dk-record-more]').click();
+    await expect(panel.getByRole('menuitem', { name: 'Skip…' })).toBeVisible();
     const reopened = await json(await request.get(`/api/tasks/${gated.id}`));
     expect(reopened.status).toBe('todo');
     expect(reopened.skipReason).toBeUndefined();

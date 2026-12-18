@@ -5,6 +5,7 @@ test('task document editing, exports and scoped guest review work together', asy
   expect(taskResponse.status()).toBe(201);
   const task = await taskResponse.json();
   await page.goto(`/tasks?taskId=${task.id}`);
+  await page.locator('#task-panel [data-task-section="documents"] > summary').click();
   const workspace = page.getByRole('region', { name: 'Task documents', exact: true });
   await workspace.getByRole('textbox', { name: 'New document title' }).fill('Transcript for guest review');
   await workspace.getByRole('button', { name: 'Create document', exact: true }).click();

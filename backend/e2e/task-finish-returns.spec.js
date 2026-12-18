@@ -66,7 +66,8 @@ test.describe('a finished Task returns to where it was opened', () => {
 
     await row.locator('.ops-queue-main').click();
     await expect(page).toHaveURL(at(`/tasks?taskId=${first.id}&assignee=all`));
-    await page.locator('#task-panel').getByRole('button', { name: 'Skip…' }).click();
+    await page.locator('#task-panel').locator('[data-dk-record-more]').click();
+    await page.locator('#task-panel').getByRole('menuitem', { name: 'Skip…' }).click();
     const dialog = page.locator('dialog[data-work-dialog="skip-task"]');
     await dialog.getByLabel('Why are you skipping this?').fill('Synthetic: does not apply');
     // Hold the list reads the refresh makes: the queue changes from the skip
@@ -122,7 +123,8 @@ test.describe('a finished Task returns to where it was opened', () => {
     await expect(cardDialog).toBeVisible();
 
     await cardDialog.locator('.card-checklist-label', { hasText: first.description }).click();
-    await page.locator('#task-panel').getByRole('button', { name: 'Skip…' }).click();
+    await page.locator('#task-panel').locator('[data-dk-record-more]').click();
+    await page.locator('#task-panel').getByRole('menuitem', { name: 'Skip…' }).click();
     const dialog = page.locator('dialog[data-work-dialog="skip-task"]');
     await dialog.getByLabel('Why are you skipping this?').fill('Synthetic: not this time');
     await dialog.getByRole('button', { name: 'Skip task' }).click();

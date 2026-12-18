@@ -44,26 +44,16 @@
   gap: 16px;
   padding: 16px;
 }.task-panel-body section,
-.task-action-group,
 .task-history,
 .task-file-list {
   display: grid;
   gap: 8px;
 }.task-detail-meta,
 .task-panel-route-context,
-.task-delegation-notice,
 .task-history-event,
 .task-file-item {
   border-top: 1px solid var(--dk-border-default);
   padding-top: 10px;
-}.task-delegation-notice {
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-info-bg);
-  color: var(--dk-info-text);
-  padding: 12px;
-}.task-delegation-notice p {
-  margin: 2px 0 0;
 }.task-version-conflict {
   border: 1px solid var(--dk-border-default);
   border-radius: var(--dk-radius-md);

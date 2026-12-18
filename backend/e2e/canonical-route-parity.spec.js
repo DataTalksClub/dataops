@@ -97,7 +97,15 @@ const VISIBLE_ROUTE_HEADINGS = {
   Sponsors: 'CRM',
 };
 
+// A record page owns the canvas: its heading is the record's own title, not
+// the parent surface's.
+const RECORD_PAGE = 'record page';
+
 async function expectVisibleRouteHeading(page, routeTitle) {
+  if (routeTitle === RECORD_PAGE) {
+    await expect(page.locator('.dk-record h1.dk-record__title')).toBeVisible();
+    return;
+  }
   const heading = VISIBLE_ROUTE_HEADINGS[routeTitle] || routeTitle;
   await expect(page.getByRole('heading', { name: heading, exact: true }).first()).toBeVisible();
 }
@@ -128,7 +136,7 @@ test.describe('issue 156 canonical route and operator parity', () => {
       [`/templates?templateId=${encodeURIComponent(fixture.template.id)}`, 'Templates'],
       ['/recurring', 'Recurring'],
       ['/bookkeeping', 'Bookkeeping'],
-      [`/sponsors/deals/${encodeURIComponent(fixture.booking.id)}`, 'Sponsors'],
+      [`/sponsors/deals/${encodeURIComponent(fixture.booking.id)}`, RECORD_PAGE],
       ['/newsletter', 'Newsletter'],
       ['/calendar', 'Calendar'],
       ['/podcast', 'Podcast'],
@@ -335,7 +343,7 @@ test.describe('issue 156 canonical route and operator parity', () => {
       await page.goto(route);
       await expect(page.locator('#task-panel-title')).toHaveText(fixture.task.description);
       await expect(page.locator('.task-panel-route-context')).toContainText(fixture.card.title);
-      const workflowLink = page.locator('#task-panel .task-context-card strong');
+      const workflowLink = page.locator('#task-panel .task-context-card');
       await expect(workflowLink).toHaveText(fixture.card.title);
       await expect(workflowLink).not.toHaveText('—');
       expect(largerSnapshotResolved).toBe(false);

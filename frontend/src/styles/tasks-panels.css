@@ -114,7 +114,6 @@ body[data-workspace-view="tasks"] .workflow-modal-main > * {
   min-width: 0;
 }
 body[data-workspace-view="tasks"] .task-panel-route-context,
-body[data-workspace-view="tasks"] .task-delegation-notice,
 body[data-workspace-view="tasks"] .task-quality-notice {
   border: 1px solid var(--dk-border-default);
   border-radius: var(--dk-radius-md);
@@ -156,8 +155,7 @@ body[data-workspace-view="tasks"] .task-status-badge.skipped {
 }body[data-workspace-view="tasks"] .task-panel-route-context strong {
   color: var(--dk-text-heading);
   font-size: 12px;
-}body[data-workspace-view="tasks"] .task-panel-route-context p,
-body[data-workspace-view="tasks"] .task-delegation-notice p {
+}body[data-workspace-view="tasks"] .task-panel-route-context p{
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
@@ -202,25 +200,12 @@ body[data-workspace-view="tasks"] .task-instruction-doc {
   overflow-wrap: anywhere;
   color: var(--dk-text-primary);
   font-size: 12px;
-}body[data-workspace-view="tasks"] .task-action-group,
-body[data-workspace-view="tasks"] .task-conflict-controls,
+}body[data-workspace-view="tasks"] .task-conflict-controls,
 body[data-workspace-view="tasks"] .task-follow-up-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}body[data-workspace-view="tasks"] .task-action-group {
-  align-items: center;
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted);
-  padding: 12px 14px;
-}body[data-workspace-view="tasks"] .task-action-group > p {
-  flex: 1 1 100%;
-  margin: 0;
-  color: var(--dk-text-muted);
-  font-size: 12px;
-}body[data-workspace-view="tasks"] .task-action-btn,
-body[data-workspace-view="tasks"] .task-action-group button {
+}body[data-workspace-view="tasks"] .task-action-btn{
   min-height: 40px;
   border: 1px solid var(--dk-border-default);
   border-radius: var(--dk-radius-md);
@@ -229,17 +214,14 @@ body[data-workspace-view="tasks"] .task-action-group button {
   padding: 7px 12px;
   font-size: 12px;
   font-weight: 650;
-}body[data-workspace-view="tasks"] .task-action-btn:hover,
-body[data-workspace-view="tasks"] .task-action-group button:hover {
+}body[data-workspace-view="tasks"] .task-action-btn:hover{
   border-color: var(--dk-border-control-hover);
   background: var(--dk-bg-hover);
-}body[data-workspace-view="tasks"] .task-action-btn.is-primary,
-body[data-workspace-view="tasks"] .task-action-group button.is-primary {
+}body[data-workspace-view="tasks"] .task-action-btn.is-primary{
   border-color: var(--dk-border-control-hover);
   background: var(--dk-accent-default);
   color: var(--dk-text-on-accent);
-}body[data-workspace-view="tasks"] .task-action-btn.is-primary:hover,
-body[data-workspace-view="tasks"] .task-action-group button.is-primary:hover {
+}body[data-workspace-view="tasks"] .task-action-btn.is-primary:hover{
   border-color: var(--dk-border-control-hover);
   background: var(--dk-accent-hover);
 }body[data-workspace-view="tasks"] .task-follow-up-row {
@@ -961,22 +943,6 @@ body[data-workspace-view="tasks"] .quick-form-panel .quick-form > .task-action-b
   font-size: var(--dk-text-sm);
   text-transform: capitalize;
 }
-body[data-workspace-view="tasks"] .task-skip-note {
-  display: grid;
-  gap: var(--dk-space-1);
-  width: 100%;
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted);
-  color: var(--dk-text-muted);
-  padding: var(--dk-space-2) var(--dk-space-3);
-}
-body[data-workspace-view="tasks"] .task-skip-note strong {
-  color: var(--dk-text-primary);
-}
-body[data-workspace-view="tasks"] .task-skip-note p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
 /* The Card overflow menu drops under its trigger, aligned to its end. The
    trigger always ends the summary row, even when the row wraps onto a second
    line, so the end-aligned menu stays inside the Card panel instead of
@@ -995,89 +961,9 @@ body[data-workspace-view="tasks"] .work-dialog-lead {
    then status, due date and owner), the actions, "How to do it",
    any proof the task requires, and one disclosure for attachments, process
    notes and history. */
-.task-context {
-  display: grid;
-  gap: var(--dk-space-3);
-  min-width: 0;
-}
-.task-context-card {
-  display: flex;
-  align-items: center;
-  gap: var(--dk-space-3);
-  width: 100%;
-  min-width: 0;
-  min-height: var(--dk-size-touch);
-  border: 1px solid var(--dk-border-default);
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-bg-muted);
-  color: var(--dk-text-primary);
-  padding: var(--dk-space-2) var(--dk-space-3);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.task-context-card:hover {
-  border-color: var(--dk-border-control-hover);
-  background: var(--dk-bg-hover);
-}
+
 /* A record the account cannot open is named, not offered. */
-div.task-context-card { cursor: default; }
-div.task-context-card:hover { border-color: var(--dk-border-default); background: var(--dk-bg-muted); }
-.task-context-card-icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--dk-radius-md);
-  background: var(--dk-accent-soft);
-  color: var(--dk-accent-default);
-}
-.task-context-card-text {
-  display: grid;
-  flex: 1 1 auto;
-  min-width: 0;
-  line-height: 1.3;
-}
-.task-context-card-text strong {
-  overflow: hidden;
-  color: var(--dk-text-heading);
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-bold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.task-context-card-text span {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
-.task-context-card-open {
-  flex: none;
-  color: var(--dk-text-link);
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-regular);
-}
-.task-context-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--dk-space-2);
-}
-.task-context-chip {
-  display: inline-flex;
-  align-items: center;
-  border-radius: var(--dk-radius-full);
-  background: var(--dk-bg-muted);
-  color: var(--dk-text-muted);
-  padding: 0 var(--dk-space-2);
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-regular);
-  line-height: 22px;
-}
-.task-context-chip.is-overdue {
-  background: var(--dk-danger-bg);
-  color: var(--dk-danger-text);
-}
+
 .task-instructions,
 .task-proof {
   display: grid;
@@ -1088,28 +974,6 @@ div.task-context-card:hover { border-color: var(--dk-border-default); background
   margin: 0;
   color: var(--dk-text-faint);
   font-size: var(--dk-text-sm);
-}
-.task-panel-more {
-  display: grid;
-  gap: var(--dk-space-3);
-  min-width: 0;
-  border-top: 1px solid var(--dk-border-default);
-  padding-top: var(--dk-space-3);
-}
-.task-panel-more > summary {
-  display: flex;
-  align-items: center;
-  min-height: var(--dk-size-control-md);
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-bold);
-  cursor: pointer;
-}
-.task-panel-more > summary:hover {
-  color: var(--dk-text-heading);
-}
-.task-panel-more[open] > summary {
-  margin-bottom: var(--dk-space-2);
 }
 
 /* The task panel names every required resource next to its glyph. */
@@ -1334,10 +1198,6 @@ body[data-workspace-view="tasks"] .task-dependency-meta {
   font-size: var(--dk-text-sm);
   white-space: nowrap;
 }
-body[data-workspace-view="tasks"] .task-actions-why {
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
 /* The editor's "Edit" sits on the section heading's line, at its right. */
 body[data-workspace-view="tasks"] .task-prerequisite-editor.is-inline > summary {
   position: absolute;
@@ -1404,94 +1264,8 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
   gap: var(--dk-space-6);
   padding: var(--dk-space-6);
 }
-#task-panel .task-context { gap: var(--dk-space-3); }
-#task-panel .task-context-card {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  padding: 0;
-}
-#task-panel .task-context-card-icon {
-  background: transparent;
-  color: var(--dk-text-muted);
-}
-#task-panel .task-context-card-text strong { white-space: normal; }
-#task-panel .task-context-card:hover .task-context-card-text strong {
-  color: var(--dk-text-link);
-  text-decoration: underline;
-}
-#task-panel .task-context-chip,
-#task-panel .task-context .task-status-badge {
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  font-size: var(--dk-text-sm);
-  font-weight: var(--dk-weight-regular);
-  line-height: 1.5;
-}
-#task-panel .task-context-chips { gap: var(--dk-space-2) var(--dk-space-4); }
-#task-panel .task-delegation-notice {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--dk-space-1);
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
-#task-panel .task-delegation-notice strong { font-weight: var(--dk-weight-regular); }
-#task-panel .task-state-section {
-  display: grid;
-  gap: var(--dk-space-4);
-  border-block: 1px solid var(--dk-border-default);
-  padding-block: var(--dk-space-5);
-}
-#task-panel .task-waiting-summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--dk-space-3);
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  font-size: var(--dk-text-sm);
-  line-height: 1.5;
-}
-#task-panel .task-action-group {
-  gap: var(--dk-space-3);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-#task-panel .task-follow-up-disclosure { min-width: 0; }
-#task-panel .task-follow-up-disclosure > summary {
-  display: list-item;
-  padding: var(--dk-space-2) 0;
-  color: var(--dk-text-link);
-  font-size: var(--dk-text-sm);
-  cursor: pointer;
-}
-#task-panel .task-follow-up-disclosure[open] {
-  flex-basis: 100%;
-  order: 1;
-}
-#task-panel .task-follow-up-disclosure .task-follow-up-row {
-  display: flex;
-  gap: var(--dk-space-3);
-  padding-top: var(--dk-space-2);
-}
 #task-panel .task-follow-up-row > label { flex: 0 1 auto; }
-#task-panel .task-setup {
-  display: grid;
-  gap: var(--dk-space-3);
-}
-#task-panel .task-setup > section,
-#task-panel .task-setup > div {
+#task-panel .task-setup .dk-disclosure__body > section {
   grid-template-columns: 72px minmax(0, 1fr);
   align-items: center;
   gap: var(--dk-space-3);
@@ -1522,11 +1296,6 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
   font-size: var(--dk-text-sm);
   color: var(--dk-text-muted);
 }
-#task-panel .task-optional-note {
-  margin: var(--dk-space-2) 0 0;
-  font-size: var(--dk-text-sm);
-  color: var(--dk-text-muted);
-}
 .work-dialog-suggestions {
   display: flex;
   flex-wrap: wrap;
@@ -1546,7 +1315,6 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
   font-size: var(--dk-text-sm);
 }
 #task-panel .task-file-drop-zone input { min-width: 0; max-width: 100%; }
-#task-panel .task-panel-more > summary { display: list-item; }
 #task-panel .task-history-event {
   border: 0;
   border-top: 1px solid var(--dk-border-default);
@@ -1557,27 +1325,16 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
 @media (max-width: 820px) {
   #task-panel .task-panel-header,
   #task-panel .task-panel-body { padding: var(--dk-space-4); }
-  #task-panel .task-waiting-summary { grid-template-columns: 1fr; }
-  #task-panel .task-context-card { gap: var(--dk-space-2); }
-  #task-panel .task-context-card-open { font-size: var(--dk-text-sm); }
-  #task-panel .task-follow-up-disclosure > summary { min-height: var(--dk-size-touch); }
 }
 
-#task-panel .task-context-card-text strong,
 #task-panel .task-browser-value,
 #task-panel .task-setup .task-history-label,
 #task-panel .task-history-label,
 #task-panel .task-instructions-empty,
-#task-panel .task-instruction-rows .artifact-row-label,
-#task-panel .task-waiting-summary,
-#task-panel .task-action-group button,
-#task-panel .task-follow-up-disclosure > summary {
+#task-panel .task-instruction-rows .artifact-row-label{
   font-size: var(--dk-text-body);
   line-height: var(--dk-leading-normal);
 }
-#task-panel .task-context-chip,
-#task-panel .task-context-card-text > span,
-#task-panel .task-context .task-status-badge { font-size: var(--dk-text-sm); }
 #task-panel #task-panel-close {
   flex: none;
   align-self: start;
@@ -1634,29 +1391,6 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
   color: var(--dk-text-muted);
   font-size: 0.9rem;
 }
-.task-checklist-section {
-  border: 1px solid var(--dk-border-default);
-  border-radius: 12px;
-  margin: 16px 0;
-  padding: 16px;
-}
-
-.task-checklist-heading {
-  align-items: baseline;
-  display: flex;
-  gap: 12px;
-  justify-content: space-between;
-}
-
-.task-checklist-heading h3 {
-  font-size: 0.95rem;
-  margin: 0;
-}
-
-.task-checklist-progress {
-  color: var(--dk-text-muted);
-  font-size: 0.82rem;
-}
 
 .task-checklist-items {
   display: grid;
@@ -1704,4 +1438,41 @@ body[data-workspace-view="tasks"] .task-prerequisite-status {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* Task record (task-layout.js): which Card and where the Task stands, the
+   one step that finishes it, its proof and how to do it; setup, documents,
+   attachments and history are disclosures. */
+#task-panel .task-panel-body {
+  padding: var(--dk-space-5) var(--dk-space-6) var(--dk-space-6);
+}
+.task-record .task-panel-route-context {
+  margin: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
+/* Headings inside a disclosure are one step below the disclosure's title. */
+.task-record .dk-disclosure__body .task-history-label {
+  margin: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-body);
+  font-weight: var(--dk-weight-regular);
+  letter-spacing: 0;
+}
+.task-record .dk-disclosure__body > * {
+  min-width: 0;
+  max-width: 100%;
+}
+/* The Prerequisites row is the editor's summary. */
+.task-record [data-task-section="prerequisites"] .task-prerequisite-editor > summary {
+  display: none;
+}
+.task-record .task-follow-up-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--dk-space-3);
+}
+@media (max-width: 820px) {
+  #task-panel .task-panel-body { padding: var(--dk-space-4); }
 }

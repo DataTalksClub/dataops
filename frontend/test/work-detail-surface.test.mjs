@@ -623,7 +623,10 @@ describe("Work Detail surface boundary", () => {
       findByText(harness.taskPanelBody, "Reopen", "button"),
       undefined,
     );
-    assert.ok(findByText(harness.taskPanelBody, "Removed from the Card Template", "p"));
+    assert.equal(
+      harness.taskPanelBody.querySelector(".dk-next--idle .dk-next__text").textContent,
+      "Not applicable: Removed from the Card Template",
+    );
     assert.equal(findByText(harness.taskPanelBody, "Skip…", "button"), undefined);
     const unskip = findByText(harness.taskPanelBody, "Unskip", "button");
     assert.ok(unskip);
@@ -899,7 +902,7 @@ describe("Work Detail surface boundary", () => {
     );
 
     await findByText(alert, "Review latest", "button").click();
-    assert.match(harness.taskPanelBody.querySelector(".task-status-badge").textContent, /waiting/i);
+    assert.match(harness.taskPanelBody.querySelector("[data-task-status]").textContent, /waiting/i);
     assert.equal(
       harness.taskPanelBody
         .querySelectorAll("input")
@@ -931,7 +934,7 @@ describe("Work Detail surface boundary", () => {
       findByText(harness.taskPanelBody, "Retry my change", "button"),
       undefined,
     );
-    assert.match(harness.taskPanelBody.querySelector(".task-status-badge").textContent, /todo/i);
+    assert.match(harness.taskPanelBody.querySelector("[data-task-status]").textContent, /to do/i);
     assert.equal(
       harness.taskPanelBody
         .querySelectorAll("input")
@@ -2139,10 +2142,11 @@ describe("Work Detail surface boundary", () => {
     });
 
     await hydrateTask(harness, task);
-    const row = harness.taskPanelBody.querySelector(".task-context-card");
-    assert.match(row.textContent, /Synthetic Sponsor Co/);
-    assert.match(row.textContent, /Open deal/);
-    await row.click();
+    const context = harness.taskPanelBody.querySelector(".dk-record__context");
+    assert.equal(context.textContent, "Sponsor deal · Synthetic Sponsor Co");
+    const row = context.querySelector("a.task-context-subject");
+    assert.equal(row.href, "/sponsors/deals/deal-1");
+    await row.dispatch("click", { button: 0 });
     assert.equal(harness.navigations.at(-1).path, "/sponsors/deals/deal-1");
 
     // An account that cannot open the CRM reads the name without a way in.
@@ -2152,10 +2156,10 @@ describe("Work Detail surface boundary", () => {
     } finally {
       setAccessRole("admin");
     }
-    const named = harness.taskPanelBody.querySelector(".task-context-card");
-    assert.equal(named.tagName, "DIV");
-    assert.match(named.textContent, /Synthetic Sponsor Co/);
-    assert.doesNotMatch(named.textContent, /Open deal/);
+    const named = harness.taskPanelBody.querySelector(".task-context-subject");
+    assert.equal(named.tagName, "SPAN");
+    assert.equal(named.textContent, "Synthetic Sponsor Co");
+    assert.equal(harness.taskPanelBody.querySelector(".dk-record__context a"), null);
   });
 
   test("opens a task with its card context first and folds attachments and history", async () => {
@@ -2189,16 +2193,28 @@ describe("Work Detail surface boundary", () => {
     await hydrateTask(harness, task);
     const body = harness.taskPanelBody;
     assert.equal(harness.taskPanelTitle.textContent, "Announce in Slack");
-    const context = body.querySelector(".task-context");
-    assert.ok(context);
-    assert.equal(body.children[0], context);
-    const cardButton = context.querySelector(".task-context-card");
-    assert.match(cardButton.textContent, /LLM evals in practice/);
-    assert.match(cardButton.textContent, /Webinar card/);
-    assert.equal(cardButton.querySelector("svg").dataset.icon, "video");
-    const chips = findAllByClass(context, "task-context-chip").map((chip) => chip.textContent);
-    assert.match(chips[0], /^Due /);
-    assert.deepEqual(chips.slice(1), ["Unassigned", "Emails"]);
+    // The record: head (which Card, state, facts), the step, then the rest.
+    const record = body.children[0];
+    assert.match(record.className, /dk-record task-record/);
+    assert.deepEqual(record.children.map((child) => child.className.split(" ")[0]), ["dk-record__head", "dk-next", "dk-record__body"]);
+    const context = record.querySelector(".dk-record__context");
+    assert.equal(context.textContent, "Webinar card · LLM evals in practice");
+    assert.equal(context.querySelector("a.task-context-card").href, "/cards?cardId=card-ctx");
+    assert.deepEqual(record.querySelectorAll(".dk-record__state .dk-badge").map((badge) => badge.textContent), ["To do"]);
+    const facts = record.querySelectorAll(".dk-record__fact").map((fact) => fact.textContent);
+    assert.match(facts[0], /^Due /);
+    assert.deepEqual(facts.slice(1), ["Unassigned", "Emails"]);
+    // One filled button: the step's. Mark waiting is secondary, Skip is in More.
+    assert.deepEqual(record.querySelectorAll(".dk-button--primary").map((button) => button.textContent), ["Mark done"]);
+    assert.equal(record.querySelector(".dk-next .dk-next__text").textContent, "Ready to mark done");
+    assert.deepEqual(
+      record.querySelectorAll(".dk-record__actions .dk-button--secondary").map((button) => button.textContent).filter(Boolean),
+      ["Mark waiting"],
+    );
+    assert.deepEqual(
+      record.querySelectorAll(".dk-record__more .dk-menu__item").map((item) => item.textContent),
+      ["Link a Card", "Add a prerequisite", "Skip…"],
+    );
     const instructions = body.querySelector(".task-instructions");
     assert.deepEqual(
       findAllByClass(instructions, "artifact-row-label").map((link) => [link.textContent, link.href]),
@@ -2208,13 +2224,18 @@ describe("Work Detail surface boundary", () => {
       ],
     );
     for (const link of findAllByClass(instructions, "artifact-row-label")) assert.equal(link.target, "_blank");
-    // The card's own links stay on the card; history and the optional
-    // attachment controls fold into one disclosure.
+    // The card's own links stay on the card; setup, documents, the optional
+    // attachment controls and history are closed rows that name their content.
     assert.ok(!body.textContent.includes("luma"));
-    const more = body.querySelector(".task-panel-more");
-    assert.equal(more.tagName, "DETAILS");
-    assert.ok(findByText(more, "History"));
-    assert.ok(more.querySelector('[data-panel-field="artifact-url"]'));
+    const rows = record.querySelectorAll(".dk-disclosures .dk-disclosure");
+    assert.deepEqual(rows.map((row) => row.dataset.taskSection), ["setup", "documents", "attachments", "history"]);
+    assert.equal(rows.some((row) => row.open), false);
+    assert.deepEqual(
+      rows.map((row) => row.querySelector(".dk-disclosure__meta")?.textContent || ""),
+      // Documents says how many there are once they have loaded.
+      ["Nothing outside DataOps · Browser need not classified", "", "Files and artifacts", "Last: Reopened, 1 Aug"],
+    );
+    assert.ok(record.querySelector('[data-task-section="attachments"] [data-panel-field="artifact-url"]'));
   });
 
   test("a rebuild before the disclosure's toggle event keeps it open", async () => {
@@ -2237,10 +2258,11 @@ describe("Work Detail surface boundary", () => {
     await hydrateTask(harness, task);
     // The click opens the disclosure; its toggle event has not fired yet when
     // a refreshed Task rebuilds the panel.
-    harness.taskPanelBody.querySelector(".task-panel-more").open = true;
+    harness.taskPanelBody.querySelector('[data-task-section="history"]').open = true;
     await harness.api.hydrateTaskPanel(task.id, 1);
     await nextTicks();
-    assert.equal(harness.taskPanelBody.querySelector(".task-panel-more").open, true);
+    assert.equal(harness.taskPanelBody.querySelector('[data-task-section="history"]').open, true);
+    assert.equal(Boolean(harness.taskPanelBody.querySelector('[data-task-section="setup"]').open), false);
   });
 
   test("keeps evidence registration failures in the Task panel and recovers with retained fields", async () => {
@@ -2786,7 +2808,7 @@ describe("Work Detail surface boundary", () => {
     await hydrateTask(harness, task);
     const section = harness.taskPanelBody.querySelector(".task-prerequisites");
     assert.ok(section, "the Waiting on section renders");
-    assert.match(section.textContent, /^Waiting on/);
+    assert.equal(section.querySelector(".dk-record__section-title").textContent, "Waiting on");
     assert.match(section.textContent, /Verify Spotify episode/);
     assert.match(section.textContent, /Review transcript/);
     const rows = section.querySelectorAll(".task-dependency-row");
@@ -2794,15 +2816,17 @@ describe("Work Detail surface boundary", () => {
     assert.match(rows[2].textContent, /Skipped/);
     // Nothing waits on this task, so there is no Unblocks section.
     assert.equal(harness.taskPanelBody.querySelector(".task-dependents"), null);
-    const why = harness.taskPanelBody.querySelector('[data-blocked="true"]');
-    // The unlock condition is named beside the button, not counted: the one
-    // open prerequisite opens, resolved ones stay out.
-    assert.match(why.textContent, /Blocked: complete or skip /);
-    assert.match(why.textContent, /Review transcript/);
-    assert.doesNotMatch(why.textContent, /Verify Spotify episode/);
-    const openBlocker = why.querySelector("button.task-dependency-name");
+    // The unlock condition is the step, named, not counted: the one open
+    // prerequisite, resolved ones stay out. Its Waiting on row opens it.
+    assert.deepEqual(
+      harness.taskPanelBody.querySelectorAll(".dk-record__state .dk-badge").map((badge) => badge.textContent),
+      ["To do", "Blocked"],
+    );
+    const step = harness.taskPanelBody.querySelector(".dk-next .dk-next__text");
+    assert.equal(step.textContent, 'Complete or skip "Review transcript" first');
+    assert.equal(harness.taskPanelBody.querySelector(".dk-button--primary"), null, "a blocked step has no filled button");
+    const openBlocker = rows[1].querySelector("button.task-dependency-name");
     assert.equal(openBlocker.textContent, "Review transcript");
-    assert.match(openBlocker.title, /To do/);
     await openBlocker.dispatch("click");
     assert.equal(harness.navigations.at(-1).path, "/tasks");
     assert.equal(harness.navigations.at(-1).params.get("taskId"), "transcript");
@@ -2911,12 +2935,17 @@ describe("Work Detail surface boundary", () => {
     });
     await hydrateTask(harness, subject);
     await nextTicks(3);
-    // No prerequisites: no Waiting on section, but the task can still gain
-    // one from the dialog's secondary disclosure.
+    // No prerequisites: no Waiting on section and no empty row, but the task
+    // can still gain one from the More menu, which adds the editor's row open.
     assert.equal(harness.taskPanelBody.querySelector(".task-prerequisites"), null);
-    const editor = harness.taskPanelBody.querySelector(".task-panel-more .task-prerequisite-editor");
+    assert.equal(harness.taskPanelBody.querySelector('[data-task-section="prerequisites"]'), null);
+    await harness.taskPanelBody.querySelector('[data-task-action="add-prerequisite"]').click();
+    await nextTicks(3);
+    const row = harness.taskPanelBody.querySelector('[data-task-section="prerequisites"]');
+    assert.equal(row.open, true);
+    assert.equal(harness.taskPanelBody.querySelector('[data-task-action="add-prerequisite"]'), null, "offered once");
+    const editor = row.querySelector(".task-prerequisite-editor");
     assert.ok(editor, "an unblocked task with a card can still gain prerequisites");
-    assert.equal(editor.querySelector("summary").textContent, "Add a prerequisite");
     // Promote episode waits on this task, so the dialog says what it unblocks.
     const unblocks = harness.taskPanelBody.querySelector(".task-dependents");
     assert.ok(unblocks, "Unblocks lists the card's tasks that wait on this one");
@@ -4820,7 +4849,7 @@ describe("Work Detail optional sections surface load failures", () => {
       "card load failure",
     );
     assert.equal(failure.getAttribute("role"), "alert");
-    assert.equal(failure.textContent, "Could not load the card: Synthetic card outage");
+    assert.equal(failure.textContent.trim(), "Could not load the card: Synthetic card outage");
   });
 
   test("removing a Task file sends the DELETE through the injected fetchResource", async () => {

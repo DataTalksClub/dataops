@@ -79,7 +79,8 @@ test.describe('background refresh while the operator is mid-interaction', () => 
     await expect(board.locator(`.workflow-board-card[data-card-id="${card.id}"]`)).toHaveCount(1);
     await mark(board.locator(`.workflow-board-card[data-card-id="${card.id}"]`));
 
-    await panel.getByRole('button', { name: 'Skip…' }).click();
+    await panel.locator('[data-dk-record-more]').click();
+    await panel.getByRole('menuitem', { name: 'Skip…' }).click();
     const dialog = page.locator('dialog[data-work-dialog="skip-task"]');
     const reason = dialog.getByLabel('Why are you skipping this?');
     await reason.fill('Self-hosted event, no rec');

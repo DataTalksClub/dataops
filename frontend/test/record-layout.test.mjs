@@ -3,6 +3,7 @@ import { afterEach, test } from "node:test";
 
 import { createDisclosureMemory, hasRoomForAside, namedLink, recordLayout, recordSkeletonMarkup } from "../src/core/record.js";
 import { composeCardRecord, linksSummary, materialsSummary, tasksSummary } from "../src/surfaces/work-detail/card-layout.js";
+import { completionStepText, composeTaskRecord, historySummary, taskStatusBadges } from "../src/surfaces/work-detail/task-layout.js";
 import { FakeDocument, FakeElement } from "./support/fake-dom.mjs";
 
 const savedDocument = globalThis.document;
@@ -144,4 +145,81 @@ test("the Card record leads with its state, next step and Tasks; details are nam
   assert.doesNotMatch(plain.className, /dk-record--aside/);
   assert.equal(plain.querySelector(".dk-record__aside"), null);
   assert.ok(plain.querySelector('.dk-record__main [data-card-section="links"]'));
+});
+
+test("a Task says its state in one badge, with a second only for Blocked or Overdue", () => {
+  const labels = (task, flags) => taskStatusBadges(task, flags).map((badge) => [badge.label, badge.tone || ""]);
+  assert.deepEqual(labels({ status: "todo" }), [["To do", "info"]]);
+  assert.deepEqual(labels({ status: "todo" }, { overdue: true }), [["To do", "info"], ["Overdue", "danger"]]);
+  assert.deepEqual(labels({ status: "todo" }, { overdue: true, blocked: true }), [["To do", "info"], ["Blocked", "warning"]]);
+  assert.deepEqual(labels({ status: "waiting" }, { overdue: true }), [["Waiting", "warning"]]);
+  assert.deepEqual(labels({ status: "done" }, { blocked: true }), [["Done", "success"]]);
+  assert.deepEqual(labels({ status: "skipped" }), [["Skipped", ""]]);
+  assert.equal(completionStepText([]), "Ready to mark done");
+  assert.equal(completionStepText(["Fill in Recording"]), "Fill in Recording");
+  assert.equal(completionStepText(["Fill in Recording", "Upload required file"]), "Fill in Recording, then upload required file");
+  const summary = { label: (event) => event.action, formatDate: (value) => value.slice(0, 10) };
+  assert.equal(historySummary([], summary), "");
+  assert.equal(historySummary([{ action: "Reopened" }, { action: "Completed", createdAt: "2026-08-01T10:00:00Z" }], summary), "Last: Completed, 2026-08-01");
+});
+
+test("the Task record leads with its state and step, then proof and contents; details are named and closed", () => {
+  globalThis.document = new FakeDocument(new FakeElement("main"));
+  const memory = createDisclosureMemory();
+  const task = { id: "task-1", status: "todo" };
+  const parts = {
+    head: recordLayout.head({
+      context: ["Podcast card · ", namedLink("Synthetic episode", "/cards?cardId=card-1", { newTab: false })],
+      status: taskStatusBadges(task),
+      facts: ["Due 21 Dec", "Grace"],
+      secondary: [{ label: "Mark waiting" }],
+      more: [{ label: "Skip…" }],
+    }),
+    next: recordLayout.next({ text: "Fill in Recording", action: { label: "Mark done", variant: "primary" } }),
+    proof: [block("required-link")],
+    contents: [block("checklist"), block("instructions")],
+    followUp: null,
+    setup: { nodes: [block("requires"), block("browser")], meta: "Nothing outside DataOps" },
+    documents: { nodes: [block("documents")], meta: "None yet" },
+    attachments: { nodes: [block("attachments")], meta: "Files and artifacts" },
+    prerequisites: { nodes: [null] },
+    linkedCard: { nodes: [null] },
+    comment: null,
+    history: { nodes: [block("history")], meta: "Last: Reopened, 1 Aug" },
+    process: { nodes: [] },
+    routeContext: null,
+  };
+  const record = composeTaskRecord(memory, task, parts);
+  assert.match(record.className, /^dk-record task-record$/);
+  assert.equal(record.dataset.taskRecord, "task-1");
+  assert.deepEqual(record.children.map((child) => child.className.split(" ")[0]), ["dk-record__head", "dk-next", "dk-record__body"]);
+  // One filled button, the step's; one other button and the More menu in the head.
+  assert.deepEqual(record.querySelectorAll(".dk-button--primary").map((button) => button.textContent), ["Mark done"]);
+  assert.deepEqual(record.querySelectorAll(".dk-menu__item").map((item) => item.textContent), ["Skip…"]);
+  const main = record.querySelector(".dk-record__main");
+  assert.deepEqual(
+    main.children.map((child) => child.className.split(" ").at(-1)),
+    ["task-record-proof", "checklist", "instructions", "task-record-details"],
+  );
+  assert.equal(main.children[0].querySelector(".dk-record__section-title").textContent, "Proof");
+  const rows = record.querySelectorAll(".dk-disclosure");
+  assert.deepEqual(rows.map((row) => row.dataset.taskSection), ["setup", "documents", "attachments", "history"]);
+  assert.deepEqual(
+    rows.map((row) => row.querySelector(".dk-disclosure__meta").textContent),
+    ["Nothing outside DataOps", "None yet", "Files and artifacts", "Last: Reopened, 1 Aug"],
+  );
+  assert.equal(rows.some((row) => row.open), false);
+
+  // A person's choice survives the next render; an editor asked for from the
+  // menu gets its own row.
+  memory.set("task-1", "history", true);
+  const again = composeTaskRecord(memory, task, {
+    ...parts, head: null, next: null, proof: [], prerequisites: { nodes: [block("editor")] },
+    followUp: { nodes: [block("follow-up")] }, comment: { nodes: [block("comment")], meta: "Asked in the thread" },
+  });
+  assert.equal(again.querySelector(".task-record-proof"), null, "no proof asked for, no Proof section");
+  assert.deepEqual(
+    again.querySelectorAll(".dk-disclosure").map((row) => [row.dataset.taskSection, Boolean(row.open)]),
+    [["follow-up", false], ["setup", false], ["documents", false], ["attachments", false], ["prerequisites", false], ["comment", false], ["history", true]],
+  );
 });

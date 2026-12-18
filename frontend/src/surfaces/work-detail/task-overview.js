@@ -2,11 +2,11 @@ import { canOfferPath } from "../../core/access.js";
 import { cardKind } from "../../core/card-kind.js";
 import { renderIcon } from "../../core/icons.js";
 import { opensInNewTab } from "../../core/links.js";
+import { recordLayout } from "../../core/record.js";
 import { taskMaterials, taskTitleParts } from "../../core/task-display.js";
 
-// The top of the task dialog answers, in order: which card (or sponsor) is this for,
-// when is it due and whose is it, and how do I do it. Everything else
-// (attachments, history, process notes) folds below.
+// The Task record's own parts: which Card (or sponsor record) the Task is for,
+// and how to do it. The layout is task-layout.js.
 
 export function taskDisplayParts(task, deps) {
   const card = task?.cardId ? deps.resolveCard(task.cardId) : null;
@@ -15,122 +15,79 @@ export function taskDisplayParts(task, deps) {
   return { card, kind, parts };
 }
 
-function chip(text, className = "") {
-  const element = document.createElement("span");
-  element.className = ["task-context-chip", className].filter(Boolean).join(" ");
-  element.textContent = text;
-  return element;
-}
+const SUBJECT_KIND = {
+  plan: "Plan",
+  "tuition-agreement": "Tuition agreement",
+  "sponsor-company": "Sponsor",
+  "sponsor-person": "Person",
+};
 
+// The record head's context line: the kind of Card (or sponsor record, plan,
+// agreement) the Task belongs to, and that record by its name as the link.
 export function renderTaskContext(task, view, deps) {
-  const { card, kind, parts } = view;
-  const context = document.createElement("section");
-  context.className = "task-context";
-  context.setAttribute("aria-label", "Task context");
+  const { card, kind } = view;
+  const line = [];
+  const add = (label, node) => {
+    if (line.length) line.push(" · ");
+    line.push(`${label} · `, node);
+  };
 
   if (task.cardId) {
-    const cardRow = document.createElement("button");
-    cardRow.type = "button";
-    cardRow.className = "task-context-card";
-    cardRow.title = "Open the card";
-    const icon = document.createElement("span");
-    icon.className = "task-context-card-icon";
-    icon.append(renderIcon(kind?.icon || "card", { size: 16 }));
-    const text = document.createElement("span");
-    text.className = "task-context-card-text";
-    const name = document.createElement("strong");
-    name.textContent = card?.title ? deps.workCardTitle(card) : deps.resolveCardLabel(task.cardId);
+    const link = document.createElement("a");
+    link.className = "task-context-card";
+    link.href = `/cards?cardId=${encodeURIComponent(task.cardId)}`;
+    link.textContent = card?.title ? deps.workCardTitle(card) : deps.resolveCardLabel(task.cardId);
+    // Back to the Card the Task was opened from, or the Card in place of the Task.
+    link.addEventListener("click", (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      deps.navigateTaskToWorkflow(task);
+    });
+    add(kind ? `${kind.name} card` : "Card", link);
     // A deep link can open the task before the work snapshot knows its card;
     // the card is fetched once and the name filled in when it arrives.
     if (!card?.title) {
       deps.fetchCard(task.cardId).then(
         (fetched) => {
-          if (fetched?.title && name.isConnected) name.textContent = deps.workCardTitle(fetched);
+          if (fetched?.title && link.isConnected) link.textContent = deps.workCardTitle(fetched);
         },
         (error) => {
           const failed = document.createElement("span");
           failed.className = "task-context-card-error";
           failed.setAttribute("role", "alert");
-          failed.textContent = `Could not load the card: ${error?.message || "request failed"}`;
-          text.append(failed);
+          failed.textContent = ` Could not load the card: ${error?.message || "request failed"}`;
+          link.after(failed);
         },
       );
     }
-    const meta = document.createElement("span");
-    meta.textContent = kind ? `${kind.name} card` : "Card";
-    text.append(name, meta);
-    const open = document.createElement("span");
-    open.className = "task-context-card-open";
-    open.textContent = "Open card";
-    cardRow.append(icon, text, open);
-    cardRow.addEventListener("click", () => deps.navigateTaskToWorkflow(task));
-    context.append(cardRow);
   }
 
   // Work outside a Card names its sponsor relationship, tuition agreement or plan.
   if (task.subject?.href) {
-    const type = task.subject.type === "plan" ? "Plan"
-      : task.subject.type === "tuition-agreement" ? "Tuition agreement"
-      : task.subject.type === "sponsor-company" ? "Sponsor"
-      : task.subject.type === "sponsor-person" ? "Person"
-      : "Sponsor deal";
+    const type = SUBJECT_KIND[task.subject.type] || "Sponsor deal";
     // A sponsor or tuition record sits in an admin-only area: other accounts
     // read its name here without a way in.
     const canOpen = canOfferPath(task.subject.href);
-    const subjectRow = document.createElement(canOpen ? "button" : "div");
-    subjectRow.className = "task-context-card";
+    const subject = document.createElement(canOpen ? "a" : "span");
+    subject.className = "task-context-subject";
+    subject.textContent = task.subject.label || type;
     if (canOpen) {
-      subjectRow.type = "button";
-      subjectRow.title = `Open the ${type.toLowerCase()}`;
+      subject.href = task.subject.href;
+      subject.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        deps.openSubject(task.subject);
+      });
     }
-    const icon = document.createElement("span");
-    icon.className = "task-context-card-icon";
-    icon.append(renderIcon(task.subject.type === "tuition-agreement" ? "receipt" : "megaphone", { size: 16 }));
-    const text = document.createElement("span");
-    text.className = "task-context-card-text";
-    const name = document.createElement("strong");
-    name.textContent = task.subject.label || type;
-    const meta = document.createElement("span");
-    meta.textContent = type;
-    text.append(name, meta);
-    const open = document.createElement("span");
-    open.className = "task-context-card-open";
-    open.textContent = task.subject.type === "tuition-agreement" ? "Open agreement"
-      : task.subject.type === "sponsor-company" ? "Open company"
-      : task.subject.type === "sponsor-person" ? "Open person"
-      : "Open deal";
-    subjectRow.append(icon, text);
-    if (canOpen) {
-      subjectRow.append(open);
-      subjectRow.addEventListener("click", () => deps.openSubject(task.subject));
-    }
-    context.append(subjectRow);
+    add(type, subject);
   }
-
-  const chips = document.createElement("div");
-  chips.className = "task-context-chips";
-  const status = document.createElement("span");
-  status.className = `task-status-badge ${task.status}`;
-  // The raw status word; the badge style capitalizes it.
-  status.textContent = task.status;
-  chips.append(status);
-  if (task.date && task.status !== "waiting") chips.append(chip(`Due ${deps.formatDate(task.date)}`, deps.isOverdue(task) ? "is-overdue" : ""));
-  chips.append(chip(task.assigneeId ? deps.resolveAssigneeLabel(task.assigneeId) : "Unassigned"));
-  if (parts.tag) chips.append(chip(parts.tag, "is-tag"));
-  context.append(chips);
-  return context;
+  return line.length ? line : ["Task"];
 }
 
 // "How to do it": every supporting material as a row with its icon. Process
 // docs and links both open in a new tab so the task stays open; a process
 // doc the catalog cannot resolve is named without a link.
 export function renderTaskInstructions(task, view, deps) {
-  const section = document.createElement("section");
-  section.className = "task-instructions";
-  const label = document.createElement("div");
-  label.className = "task-history-label";
-  label.textContent = "How to do it";
-  section.append(label);
   const materials = taskMaterials(task, { resolveDoc: deps.resolveDocReference });
   if (materials.length === 0) return null;
   const list = document.createElement("ul");
@@ -158,6 +115,5 @@ export function renderTaskInstructions(task, view, deps) {
     row.append(icon, text);
     list.append(row);
   }
-  section.append(list);
-  return section;
+  return recordLayout.section({ title: "How to do it", className: "task-instructions", body: list });
 }
