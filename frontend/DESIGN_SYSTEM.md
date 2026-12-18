@@ -585,9 +585,17 @@ is reviewed, an empty cell on a row that needs no review. Words are kept for
 the state that has to be read: `Draft` on a forwarded invoice still to verify.
 `Set category` sits in the Category select of an expense that has none. The
 `Deal` link has one width, and a table with sponsor payments keeps that room
-on every row. On a phone the row is date, name, amount and the ring or check
-as a 44px target at its end; `Draft`, `No category` and `Deal` go on a line
-under the name. A month that cannot be exported yet states what is left in one
+on every row. On a phone the table is a list of two-line rows of one height:
+the name and the net amount on the first line, the date and what it was for
+on the second, with `Draft`, `No category` or the `Deal` link at that line's
+end under the amount. `Deal` is a word there with a 44px wide touch area, not
+a boxed button, so it adds no line. A text that does not fit ends in an
+ellipsis. The review column is 44px wide and as tall as the row on every row:
+the ring, the check, or a dash where no review is needed; a draft shows the
+ring with `Draft` in words on its second line. The whole row opens the
+record, which holds the type, category, VAT, invoice and account the phone
+row leaves out. The Total row says `Total net` with the VAT total under the
+amount, since the column heads are not shown. A month that cannot be exported yet states what is left in one
 line above its rows, with `Show rows` and one confirmed `Mark N rows
 reviewed`; a month that is ready shows no such line.
 

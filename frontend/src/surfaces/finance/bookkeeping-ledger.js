@@ -581,6 +581,9 @@ function sponsorDealLink(entry, counterparty, e) {
     aria-label="Open sponsor deal for ${e(counterparty)}" title="Open sponsor deal">Deal</a>`;
 }
 
+// The row's link, with what follows it on the row: the phone chips and the Deal link.
+const whoCellMarkup = (link, tags) => (tags ? html`<div class="bk-who-cell">${link}<span class="bk-who__tags">${tags}</span></div>` : link);
+
 // A draft is pending by nature; the month's review state says when a
 // recorded unpaid or deferred decision already covers it.
 const UNREVIEWED_DRAFT = Object.freeze({ kind: "invoice-draft", review: "pending", classified: true });
@@ -609,9 +612,7 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
     : html`<a class="bk-who" href="${e(transactionPath(entry.id))}" data-record-link data-open-tx="${e(entry.id)}"
         ><span class="bk-who__name">${e(counterparty)}</span
         >${showDescription ? html`<span class="bk-who__what" title="${e(description)}">${e(description)}</span>` : ""}</a>`;
-  const whoCell = dealLink || phoneChips
-    ? html`<div class="bk-who-cell">${whoAnchor}${phoneChips}${dealLink}</div>`
-    : whoAnchor;
+  const whoCell = whoCellMarkup(whoAnchor, `${phoneChips}${dealLink}`);
   return html`<tr class="bk-row${isDraft ? " bk-row--pending-draft" : ""}${reviewRowClass(review)}"
       ${isDraft ? `data-pending-invoice="${e(entry.invoiceDraftId)}"` : `data-tx="${e(entry.id)}"`}>
       <td class="bk-col-date">${dateCell(entry, e)}</td>
@@ -654,8 +655,8 @@ function bankOnlyRowMarkup(entry, e, reviewOf = () => null) {
       <td class="bk-col-who">
         <a class="bk-who" href="${e(statementLinePath(entry.period, entry.bankKey))}" data-record-link>
           <span class="bk-who__name">${e(entry.counterparty)}</span>
-          ${description ? html`<span class="bk-who__what" title="${e(description)}">${e(description)}</span>` : ""}
-          ${hideStatus ? "" : html`<span class="bk-who__what bk-statement-status">${e(status)}</span>`}
+          <span class="bk-who__rest">${description ? html`<span class="bk-who__what" title="${e(description)}">${e(description)}</span>` : ""}
+          ${hideStatus ? "" : html`<span class="bk-who__what bk-statement-status">${e(status)}</span>`}</span>
         </a>
       </td>
       <td class="bk-col-money bk-col-eur${amountClass(eur ?? statementValue ?? original)}"${moneyTitle ? ` title="${e(moneyTitle)}"` : ""}>${eur === null
@@ -715,7 +716,7 @@ function allocationChildMarkup(entry, allocation, { getAllocationDocument = () =
   return html`<tr class="bk-row bk-row--allocation-child${reviewRowClass(shown)}"
       data-allocation-parent="${e(entry.id)}" data-allocation-document="${e(allocation.documentId || "")}">
       <td class="bk-col-date">${dateCell(child, e)}</td>
-      <td class="bk-col-who">${dealLink || phoneChips ? html`<div class="bk-who-cell">${paymentLink}${phoneChips}${dealLink}</div>` : paymentLink}</td>
+      <td class="bk-col-who">${whoCellMarkup(paymentLink, `${phoneChips}${dealLink}`)}</td>
       ${ledgerAmountCellMarkup(child, net, "No EUR value recorded for this invoice allocation", e)}
       <td class="bk-col-vat"${vat ? ` title="${e(vatTitle(child, vat))}"` : ""}>${e(vat || "–")}</td>
       ${CLASSIFICATION_FIELDS.map(({ field }) => html`<td class="bk-col-class bk-col-${field}">${unclassified && field === "category"

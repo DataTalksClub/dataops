@@ -70,13 +70,13 @@ test("a row's booked EUR amount gives the rate for other rows in its currency", 
 test("the footer is one Total row: no cash line, no derivation, no list of excluded rows", () => {
   const markup = monthTotalsRowMarkup(group(), finance, escapeHtml);
   assert.equal((markup.match(/<tr/g) || []).length, 1);
-  assert.equal(text(markup), "Total 3 rows without a EUR rate €1,145.50 €247.00");
+  assert.equal(text(markup), "Total net 3 rows without a EUR rate €1,145.50 VAT €247.00");
   assert.doesNotMatch(markup, /Cash incl|Money in|Money out|Grand total|Net to cash|Not counted|of 10 rows/);
 });
 
 test("a month in which every row converts shows only the two totals", () => {
   const plain = groupByMonth([income("a", "100.00"), expense("b", "30.00")])[0];
-  assert.equal(text(monthTotalsRowMarkup(plain, new Map(), escapeHtml)), "Total €70.00 €0.00");
+  assert.equal(text(monthTotalsRowMarkup(plain, new Map(), escapeHtml)), "Total net €70.00 VAT €0.00");
 });
 
 test("a pending invoice shows and counts its net amount, VAT apart", () => {

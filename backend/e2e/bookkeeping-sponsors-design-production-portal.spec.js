@@ -414,6 +414,81 @@ test.describe("Bookkeeping and Sponsors design prototype", () => {
     await context.close();
   });
 
+  // A phone reads the month as a list: every row is two lines of one height,
+  // whatever it carries (a Deal link, Draft, No category, a statement line's
+  // status), with the amounts on one right edge and one review column.
+  for (const viewport of [{ width: 412, height: 915 }, { width: 360, height: 800 }]) {
+    test(`Bookkeeping month is a two-line list on a ${viewport.width}px phone`, async ({ browser }) => {
+      const context = await browser.newContext({ baseURL: server.baseURL, viewport, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+      const page = await context.newPage();
+      await routeReviewMonth(page);
+      await page.goto(`/bookkeeping?month=${REVIEW_MONTH}`);
+      const ledger = page.locator(".bookkeeping-ledger");
+      const row = (name) => ledger.locator(".bk-table .bk-row").filter({ hasText: name });
+      await expect(row("Example Corner Shop").locator('[data-review-state="pending"]')).toBeVisible();
+      await expect(ledger.locator("[data-unpaid-invoices]")).toBeVisible();
+      await expectNoPageOverflow(page, viewport.width);
+
+      const list = await ledger.locator(".bk-table").evaluate((table) => {
+        const box = (node) => node.getBoundingClientRect();
+        const round = (value) => Math.round(value * 2) / 2;
+        const rows = [...table.querySelectorAll(".bk-row")];
+        const clipped = (node) => node.scrollWidth > node.clientWidth;
+        const texts = [...table.querySelectorAll(".bk-row .bk-who__name, .bk-row .bk-who__what")];
+        return {
+          heights: [...new Set(rows.map((node) => round(box(node).height)))],
+          nameTops: [...new Set(rows.map((node) => round(box(node.querySelector(".bk-who__name")).top - box(node).top)))],
+          amountTops: [...new Set(rows.map((node) => round(box(node.querySelector(".bk-col-money")).top - box(node).top)))],
+          dateTops: [...new Set(rows.map((node) => round(box(node.querySelector(".bk-col-date")).top - box(node).top)))],
+          nameLefts: [...new Set(rows.map((node) => round(box(node.querySelector(".bk-who__name")).left)))],
+          amountRights: [...new Set([...table.querySelectorAll(".bk-row .bk-col-money, .bk-month__column-totals .bk-col-money")].map((node) => round(box(node).right)))],
+          reviewLefts: [...new Set(rows.map((node) => round(box(node.querySelector(".bk-col-review")).left)))],
+          // Every row ends in a mark: the ring, the check, or the dash of a row that needs no review.
+          unmarked: rows.filter((node) => {
+            const cell = node.querySelector(".bk-col-review");
+            const shown = [...cell.children].some((child) => box(child).width > 0);
+            return !shown && getComputedStyle(cell, "::after").content === "none";
+          }).length,
+          marks: [...table.querySelectorAll(".bk-row [data-mark-reviewed]")].map((node) => [box(node).width, box(node).height]),
+          deals: [...table.querySelectorAll(".bk-row [data-deal-link]")].map((node) => [box(node).width, box(node).height]),
+          // A text that does not fit ends in an ellipsis, and none runs under the amount or the review mark.
+          clipped: texts.filter(clipped).length,
+          clippedWithoutEllipsis: texts.filter((node) => clipped(node) && getComputedStyle(node).textOverflow !== "ellipsis").length,
+          overlapping: rows.filter((node) => box(node.querySelector(".bk-who__name")).right > box(node.querySelector(".bk-col-money")).left
+            || [...node.querySelectorAll(".bk-who__name, .bk-who__what, .bk-who__tags, .bk-col-money")].some((part) => box(part).right > box(node.querySelector(".bk-col-review")).left)).length,
+          hiddenColumns: [...table.querySelectorAll(".bk-row :is(.bk-col-vat, .bk-col-class, .bk-col-flag, .bk-col-account)")].filter((node) => box(node).width > 0).length,
+        };
+      });
+      expect(list.heights).toHaveLength(1);
+      expect(list.heights[0]).toBeGreaterThanOrEqual(44);
+      expect(list.heights[0]).toBeLessThanOrEqual(56);
+      for (const edge of ["nameTops", "amountTops", "dateTops", "nameLefts", "amountRights", "reviewLefts"]) expect(list[edge], edge).toHaveLength(1);
+      expect(list.unmarked).toBe(0);
+      expect(list.marks.length).toBeGreaterThan(0);
+      for (const [width, height] of list.marks) { expect(width).toBeGreaterThanOrEqual(44); expect(height).toBeGreaterThanOrEqual(44); }
+      // The Deal link is a word on line two with a 44px wide touch area; it adds no line.
+      expect(list.deals).toHaveLength(2);
+      for (const [width, height] of list.deals) { expect(width).toBeGreaterThanOrEqual(44); expect(height).toBeGreaterThanOrEqual(24); }
+      expect(list.clipped).toBeGreaterThan(0);
+      expect(list.clippedWithoutEllipsis).toBe(0);
+      expect(list.overlapping).toBe(0);
+      expect(list.hiddenColumns).toBe(0);
+      await expect(row("Example Print Shop").locator('[data-review-chip="draft"]')).toBeVisible();
+      await expect(row("Blank Category Vendor").locator('[data-review-chip="unclassified"]')).toBeVisible();
+      await expect(ledger.locator(".bk-month__column-totals")).toContainText("Total net");
+      await expect(ledger.locator(".bk-month__column-totals .bk-col-vat")).toContainText("VAT");
+
+      // The ring marks its row and opens nothing; a tap anywhere else on the row opens its record.
+      const here = page.url();
+      await row("Northwind Hosting").locator("[data-mark-reviewed]").tap();
+      await expect(page.locator("[data-bookkeeping-status]")).toContainText("Marked reviewed.");
+      expect(page.url()).toBe(here);
+      await row("Example Analytics").locator(".bk-col-money").tap();
+      await expect(page).toHaveURL(/\/bookkeeping\/transactions\/row-reviewed$/);
+      await context.close();
+    });
+  }
+
   test("Sponsors uses booking master/detail sections and preserves exact review safety", async ({ browser }) => {
     test.setTimeout(60_000);
     const context = await browser.newContext({ baseURL: server.baseURL, viewport: { width: 1440, height: 900 } });

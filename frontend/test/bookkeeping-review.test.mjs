@@ -91,7 +91,7 @@ test("an invoice draft says Draft in the Review column and has no mark", () => {
   const row = (id) => markup.match(new RegExp(`<tr class="[^"]*"\\s+data-pending-invoice="${id}"[\\s\\S]*?</tr>`))[0];
   for (const id of ["d-open", "d-unknown"]) {
     assert.match(row(id), /is-pending-review/, "a draft the state does not cover is pending by nature");
-    assert.match(reviewCell(row(id)), /^<span class="dk-badge bk-review-label" data-review-state="draft"[^>]*>Draft<\/span>$/, id);
+    assert.match(reviewCell(row(id)), /^<span class="dk-badge bk-review-label" data-review-state="draft"[^>]*>Draft<\/span><span class="bk-review-glyph bk-review-glyph--draft" aria-hidden="true"><svg[\s\S]*<\/svg><\/span>$/, id);
     assert.match(row(id), /class="dk-badge bk-review-label bk-review-chip" data-review-chip="draft">Draft</, "a phone row says it under the name");
   }
   assert.doesNotMatch(markup, /data-mark-reviewed/, "a draft is reviewed by verifying it, never from the table");

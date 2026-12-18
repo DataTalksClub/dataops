@@ -52,6 +52,9 @@ const icon = {
   reviewed: svg('<path d="M3.5 8.5 6.5 11.5 12.5 4.5" stroke-linecap="round" stroke-linejoin="round"/>', "1.6"),
 };
 
+// On a phone the word Draft sits under the name and the Review cell keeps the ring every waiting row has.
+const DRAFT_RING = `<span class="bk-review-glyph bk-review-glyph--draft" aria-hidden="true">${icon.pending}</span>`;
+
 // An invoice draft is reviewed by verifying it, so its state is said in a
 // word. A draft recorded as not paid in its month is not in the table at all
 // (bookkeeping-unpaid-invoices.js).
@@ -67,7 +70,7 @@ export function reviewCellMarkup(row, entry, e) {
   const cell = (content = "") => html`<td class="bk-col-review">${content}</td>`;
   if (!row) return cell();
   if (isOpenDraft(row))
-    return cell('<span class="dk-badge bk-review-label" data-review-state="draft" title="Unverified invoice draft: open it to review">Draft</span>');
+    return cell(`<span class="dk-badge bk-review-label" data-review-state="draft" title="Unverified invoice draft: open it to review">Draft</span>${DRAFT_RING}`);
   if (row.review === "pending" && row.kind === "transaction")
     return cell(html`<button type="button" class="dk-icon-button dk-icon-button--sm bk-review-mark" data-review-state="pending" data-mark-reviewed="${e(row.id)}"
         aria-label="Mark ${e(entry?.counterparty || "this row")} reviewed" title="Mark reviewed">${icon.mark}</button>`);

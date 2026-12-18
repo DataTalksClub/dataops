@@ -119,10 +119,10 @@ export function monthTotalsRowMarkup(group, financeEntriesById, e) {
     : "";
   return html`<tr class="bk-month__column-totals">
       <th colspan="2" scope="row" data-month-total="${e(group.month)}">
-        <span class="bk-month__totals-label">Total</span>${missing}
+        <span class="bk-month__totals-label">Total<span class="bk-month__totals-unit"> net</span></span>${missing}
       </th>
-      <td class="bk-col-money bk-col-eur${amountClass(t.net)}" title="Net column total in EUR">${e(formatAmount(t.net, "EUR"))}</td>
-      <td class="bk-col-vat" title="VAT column total in EUR">${e(formatAmount(t.vat, "EUR"))}</td>
+      <td class="bk-col-money bk-col-eur${amountClass(t.net)}" title="Net column total in EUR">${e(formatAmount(t.net, "EUR").replace(/^-/, "−"))}</td>
+      <td class="bk-col-vat" title="VAT column total in EUR"><span class="bk-month__totals-unit">VAT </span>${e(formatAmount(t.vat, "EUR"))}</td>
       <td colspan="${COLUMN_COUNT - 5}" class="bk-month__totals-spacer"></td>
       <td class="bk-col-review"></td>
     </tr>`;
