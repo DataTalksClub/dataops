@@ -213,6 +213,69 @@ export const FAMILIES = {
   },
 };
 
+function editDistance(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const next = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = next;
+    }
+  }
+  return row[b.length];
+}
+
+/**
+ * Families a free-text term points at: the name, the summary, a subcommand
+ * name or the family's own help text mentions it. This is what makes
+ * `dataops help expenses` land on bookkeeping instead of nowhere: a wrong
+ * or partial name still finds the family that owns the topic.
+ */
+function searchFamilies(term, viewer) {
+  const needle = String(term || "").trim().toLowerCase();
+  if (!needle) return [];
+  const found = [];
+  for (const [name, family] of Object.entries(FAMILIES)) {
+    if (viewer?.restricted && groupIsAdminOnly(name)) continue;
+    const subcommands = family.commands ? Object.keys(family.commands) : [];
+    const inName = name.toLowerCase().includes(needle);
+    const inSummary = family.summary.toLowerCase().includes(needle);
+    const inSubcommand = subcommands.filter((sub) => sub.toLowerCase().includes(needle));
+    const inHelp = !inName && !inSummary && !inSubcommand.length && family.help.toLowerCase().includes(needle);
+    if (inName || inSummary || inSubcommand.length || inHelp) found.push({ name, family, subcommands, inSubcommand });
+  }
+  return found;
+}
+
+function searchHelpText(term, viewer) {
+  const found = searchFamilies(term, viewer);
+  if (!found.length) return `No command matches "${term}". Run \`dataops --help\` for the full list.`;
+  const lines = [`Commands matching "${term}":`, ""];
+  const width = Math.max(...found.map(({ name }) => name.length));
+  for (const { name, family, subcommands, inSubcommand } of found) {
+    lines.push(`  ${name.padEnd(width)}  ${family.summary}`);
+    const subs = inSubcommand.length ? inSubcommand : subcommands;
+    if (subs.length) lines.push(`  ${"".padEnd(width)}  subcommands: ${subs.join(", ")}`);
+  }
+  lines.push("", "Full help for one command: `dataops help <command>`.");
+  return lines.join("\n");
+}
+
+/** Close names for a mistyped command: near-identical names first, then topic matches. */
+function suggestCommands(term, viewer) {
+  const needle = String(term || "").trim().toLowerCase();
+  if (!needle) return [];
+  const near = Object.keys(FAMILIES).filter((name) => {
+    if (viewer?.restricted && groupIsAdminOnly(name)) return false;
+    const lower = name.toLowerCase();
+    return lower.includes(needle) || needle.includes(lower) || editDistance(lower, needle) <= 2;
+  });
+  const byTopic = searchFamilies(needle, viewer).map(({ name }) => name);
+  return [...new Set([...near, ...byTopic])].slice(0, 3);
+}
+
 /** A group's help as this viewer sees it: without its admin-only subcommands for everyone else. */
 function helpFor(name, viewer) {
   const family = FAMILIES[name];
@@ -239,6 +302,7 @@ export function usage(viewer) {
     "Usage",
     "  dataops <command> [subcommand] [arguments] [--json]",
     "  dataops <command> --help         Flags and examples for one command",
+    "  dataops help <topic>             Find the command for a topic (e.g. `dataops help expenses`)",
     "",
   ];
   const width = Math.max(...Object.keys(FAMILIES).map((name) => name.length));
@@ -327,24 +391,30 @@ export async function run(argv, io = console) {
     return exitCodeFor(error);
   };
 
-  if (!commandName || commandName === "--help" || commandName === "-h") {
+  if (!commandName) {
     print(usage(viewer));
     return EXIT.ok;
   }
-  if (commandName === "help") {
-    if (!FAMILIES[rest[0]]) {
+  if (commandName === "--help" || commandName === "-h" || commandName === "help") {
+    const topic = rest.find((token) => !token.startsWith("-"));
+    if (!topic) {
       print(usage(viewer));
       return EXIT.ok;
     }
-    const refusal = groupIsAdminOnly(rest[0]) && refusalFor(viewer, rest[0]);
-    if (refusal) return refuse(refusal);
-    print(helpFor(rest[0], viewer));
+    if (FAMILIES[topic]) {
+      const refusal = groupIsAdminOnly(topic) && refusalFor(viewer, topic);
+      if (refusal) return refuse(refusal);
+      print(helpFor(topic, viewer));
+      return EXIT.ok;
+    }
+    print(searchHelpText(topic, viewer));
     return EXIT.ok;
   }
 
   const family = FAMILIES[commandName];
   if (!family) {
-    io.error(`Unknown command: ${commandName}. Run \`dataops --help\`.`);
+    const suggestions = suggestCommands(commandName, viewer);
+    io.error(`Unknown command: ${commandName}.${suggestions.length ? ` Did you mean: ${suggestions.join(", ")}?` : ""} Run \`dataops --help\`, or find the command by topic: \`dataops help ${commandName}\`.`);
     return EXIT.usage;
   }
 

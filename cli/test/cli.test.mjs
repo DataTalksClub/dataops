@@ -673,6 +673,26 @@ describe("command dispatch", () => {
     assert.match(io.errors.join("\n"), /Unknown command: nope/);
   });
 
+  test("help finds a command by topic when the name is wrong", async () => {
+    const io = captureIo();
+    assert.equal(await run(["help", "expenses"], io), 0);
+    assert.match(io.text(), /bookkeeping/);
+    assert.doesNotMatch(io.text(), /dataops <command>/);
+  });
+
+  test("an unknown command suggests the family that owns the topic", async () => {
+    const io = captureIo();
+    assert.equal(await run(["expenses"], io), 2);
+    assert.match(io.errors.join("\n"), /Unknown command: expenses/);
+    assert.match(io.errors.join("\n"), /bookkeeping/);
+  });
+
+  test("a mistyped command name suggests the real one", async () => {
+    const io = captureIo();
+    assert.equal(await run(["bokkeeping"], io), 2);
+    assert.match(io.errors.join("\n"), /Did you mean: bookkeeping/);
+  });
+
   test("reports a missing subcommand", async () => {
     const io = captureIo();
     assert.equal(await run(["recurring"], io), 2);
