@@ -43,42 +43,53 @@ export function reviewRowId(entry) {
   return String(entry?.id || "");
 }
 
+const RING = '<circle cx="8" cy="8" r="5.5"/>';
+const svg = (paths, width = "1.4") => `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="${width}">${paths}</svg>`;
 const icon = {
-  pending: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4">'
-    + '<circle cx="8" cy="8" r="6"/>'
-    + '<path d="M8 4.8V8l2.2 1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  check: '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">'
-    + '<path d="M3.5 8.5 6.5 11.5 12.5 4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  pending: svg(RING),
+  // The ring of a row that can be marked shows its tick on hover and focus.
+  mark: svg(`${RING}<path class="bk-review-mark__tick" d="M5.6 8.2 7.3 9.9 10.4 6.3" stroke-linecap="round" stroke-linejoin="round"/>`),
+  reviewed: svg('<path d="M3.5 8.5 6.5 11.5 12.5 4.5" stroke-linecap="round" stroke-linejoin="round"/>', "1.6"),
 };
 
-const DISPOSITION_LABELS = {
-  "verified-unpaid": ["Unpaid this month", "Reviewed in reconciliation: not paid in this month"],
-  deferred: ["Deferred", "Reviewed in reconciliation: payment deferred to a later month"],
-};
+// An invoice draft is reviewed by verifying it, so its state is said in a
+// word. A draft recorded as not paid in its month is not in the table at all
+// (bookkeeping-unpaid-invoices.js).
+const isOpenDraft = (row) => row?.review === "pending" && row.kind === "invoice-draft";
 
 /**
- * What a row shows about its review: nothing once it is reviewed or exempt,
- * "Pending review" while it waits, with the control that marks a posted row.
- * A draft is reviewed by verifying it, so its chip only names the state.
+ * The Review cell, one form per state on every kind of row: a ring while the
+ * row waits (the button that marks a posted row), a check once it is
+ * reviewed, a label where the state has to be read, nothing for a row that
+ * needs no review.
  */
-export function reviewChipMarkup(row, entry, e) {
-  if (!row) return "";
-  if (row.disposition) {
-    const [label, title] = DISPOSITION_LABELS[row.disposition] || ["Unpaid this month", "Reviewed in reconciliation"];
-    return html`<span class="dk-badge bk-draft-status" data-review-chip="disposition" title="${e(title)}">${e(label)}</span>`;
+export function reviewCellMarkup(row, entry, e) {
+  const cell = (content = "") => html`<td class="bk-col-review">${content}</td>`;
+  if (!row) return cell();
+  if (isOpenDraft(row))
+    return cell('<span class="dk-badge bk-review-label" data-review-state="draft" title="Unverified invoice draft: open it to review">Draft</span>');
+  if (row.review === "pending" && row.kind === "transaction")
+    return cell(html`<button type="button" class="dk-icon-button dk-icon-button--sm bk-review-mark" data-review-state="pending" data-mark-reviewed="${e(row.id)}"
+        aria-label="Mark ${e(entry?.counterparty || "this row")} reviewed" title="Mark reviewed">${icon.mark}</button>`);
+  if (row.review === "pending") {
+    const needs = row.needs || "Nobody has marked this row reviewed yet";
+    return cell(html`<span class="bk-review-glyph" data-review-state="pending" role="img"
+        aria-label="Pending review: ${e(needs)}" title="${e(needs)}">${icon.pending}</span>`);
   }
-  const blank = row.classified === false
-    ? html`<span class="dk-badge dk-badge--warning bk-review-chip bk-review-chip--category" data-review-chip="unclassified">No category</span>`
-    : "";
-  if (row.review !== "pending") return blank;
-  const title = row.kind === "invoice-draft" ? "Unverified invoice draft: click to open invoice review" : row.needs || "Nobody has marked this row reviewed yet";
-  const chip = html`<span class="dk-badge bk-draft-status" data-review-chip="pending"
-      title="${e(title)}">${icon.pending}<span>Pending review</span></span>`;
-  const mark = row.kind === "transaction"
-    ? html`<button type="button" class="dk-icon-button dk-icon-button--sm bk-review-mark" data-mark-reviewed="${e(row.id)}"
-        aria-label="Mark ${e(entry?.counterparty || "this row")} reviewed" title="Mark reviewed">${icon.check}<span class="bk-review-mark__label">Mark reviewed</span></button>`
-    : "";
-  return `${chip}${mark}${blank}`;
+  if (row.review !== "reviewed") return cell();
+  const day = String(row.reviewedAt || "").slice(0, 10);
+  return cell(html`<span class="bk-review-glyph bk-review-glyph--reviewed" data-review-state="reviewed" role="img"
+      aria-label="Reviewed" title="${e(day ? `Reviewed ${ledgerDate(day)}` : "Reviewed")}">${icon.reviewed}</span>`);
+}
+
+/**
+ * What the row itself says on a phone, where the Review cell holds only the
+ * ring or the check and the Category column is hidden.
+ */
+export function reviewPhoneChips(row) {
+  if (!row) return "";
+  return `${isOpenDraft(row) ? '<span class="dk-badge bk-review-label bk-review-chip" data-review-chip="draft">Draft</span>' : ""}${row.classified === false
+    ? '<span class="dk-badge dk-badge--warning bk-review-chip" data-review-chip="unclassified">No category</span>' : ""}`;
 }
 
 /** The row classes the table and "Show rows" use. */
@@ -116,7 +127,7 @@ export function reviewFact(row) {
  * Holds the review state of the lens' months and performs the review
  * actions. `onChange` runs whenever the state on screen is replaced.
  */
-export function createBookkeepingReview({ request, workApiUrl, getLens, onChange }) {
+export function createBookkeepingReview({ request, workApiUrl, getLens, onChange, getEarlierPeriods = () => [] }) {
   let states = new Map();
   let generation = 0;
   const url = (path) => workApiUrl(`/api/bookkeeping/review${path}`);
@@ -140,6 +151,18 @@ export function createBookkeepingReview({ request, workApiUrl, getLens, onChange
       states = new Map();
     }
     onChange();
+    // A month also carries the open invoices of earlier months: their state
+    // is read after the month's own, which the page shows first.
+    const earlier = periods.length === 1 ? getEarlierPeriods().filter((period) => !states.has(period)) : [];
+    if (!earlier.length) return;
+    try {
+      const result = await request(url(`?periods=${encodeURIComponent(earlier.join(","))}`));
+      if (mine !== generation) return;
+      states = new Map([...states, ...(result.items || []).map((state) => [state.period, state])]);
+      onChange();
+    } catch {
+      // Without them the month shows its own rows only.
+    }
   }
 
   async function change(action, period, ids) {

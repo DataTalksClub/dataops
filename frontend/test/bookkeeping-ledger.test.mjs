@@ -171,7 +171,7 @@ test("the table renders one compact row per transaction without changing stored 
   assert.match(markup, /<time datetime="2026-09-07">/, "the cash date is primary when transaction and paid dates differ");
   assert.equal((markup.match(/class="bk-date__paid"/g) || []).length, 0);
   assert.match(markup, /class="bk-row"\s+data-tx="b" aria-selected="true"/);
-  assert.doesNotMatch(markup, /is-uncategorised|is-pending-review|Pending review/, "without a review state no row is marked");
+  assert.doesNotMatch(markup, /is-uncategorised|is-pending-review|data-review-state/, "without a review state no row is marked");
   assert.match(markup, /<option value="Infrastructure" selected>/);
   assert.match(markup, /No invoice/);
   assert.match(markup, /Invoice<\/th>/);
@@ -270,7 +270,7 @@ test("allocated invoices replace the aggregate row while totals and payment dril
     .map((match) => match[1]);
   assert.equal(childRows.length, 3);
   for (const row of childRows) {
-    assert.equal((row.match(/<td class="bk-col-/g) || []).length, 8);
+    assert.equal((row.match(/<td class="bk-col-/g) || []).length, 9);
     assert.match(row, /bk-col-eur bk-amount--negative">−€/);
     assert.ok(row.indexOf("bk-col-account") > row.indexOf("bk-col-flag"), "Account is the last allocation cell");
   }
@@ -345,7 +345,7 @@ test("classified owner, fee, and TK statement rows stay visible without becoming
   const markup = ledgerTableMarkup({ groups, hasEvidence: () => true, vocab: {}, selectedId: "", e: escapeHtml });
   assert.equal((markup.match(/data-bank-only=/g) || []).length, 4);
   const bankRow = markup.match(/<tr class="bk-row bk-row--statement-only[^>]*>([\s\S]*?)<\/tr>/)?.[1] || "";
-  assert.equal((bankRow.match(/<td class="bk-col-/g) || []).length, 8);
+  assert.equal((bankRow.match(/<td class="bk-col-/g) || []).length, 9);
   assert.ok(bankRow.indexOf("bk-col-account") > bankRow.indexOf("bk-col-flag"), "Account is the last bank-only cell");
   assert.match(markup, /Synthetic Owner Transfer[\s\S]*Owner withdrawal · confirmed/);
   assert.match(markup, /Synthetic health insurance debit[\s\S]*TK health insurance debit · confirmed/);
@@ -852,7 +852,7 @@ test("sponsor-linked rows show a separate clickable deal link and readable What 
   assert.match(customHtml, />Data Engineering Zoomcamp 2026 Module Sponsorship<\/span>/);
 });
 
-test("pending invoice drafts render in their month with Pending review status and never alter totals", () => {
+test("pending invoice drafts render in their month as a Draft in the Review column and never alter totals", () => {
   const draft = pendingInvoiceEntry({
     id: "inv-pending-1",
     status: "pending",
@@ -887,7 +887,8 @@ test("pending invoice drafts render in their month with Pending review status an
   const markup = ledgerTableMarkup({ groups, hasEvidence: () => false, vocab: {}, selectedId: "", e: escapeHtml });
   assert.match(markup, /data-pending-invoice="inv-pending-1"/);
   assert.match(markup, /data-open-invoice-review="inv-pending-1"/);
-  assert.match(markup, /Pending review/);
+  assert.match(markup, /<td class="bk-col-review"><span class="dk-badge bk-review-label" data-review-state="draft"[^>]*>Draft<\/span><\/td>/);
+  assert.match(markup, /<th scope="col" class="bk-col-review">Review<\/th>/);
   assert.match(markup, /bk-col-eur bk-amount--negative">−€8\.57<\/td>/);
   assert.doesNotMatch(markup, /dk-badge--warning/);
   assert.match(markup, /Contabo GmbH/);

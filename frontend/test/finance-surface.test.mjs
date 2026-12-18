@@ -630,7 +630,7 @@ describe("Finance surface boundary", () => {
     assert.match(ledgerHtml, /href="\/sponsors\/deals\/deal-rasa" data-deal-link/);
     assert.match(ledgerHtml, />Sponsor payment<\/span>/);
     assert.match(ledgerHtml, /data-pending-invoice="draft-nov-1"/);
-    assert.match(ledgerHtml, /Pending review/);
+    assert.match(ledgerHtml, /data-review-state="draft"[^>]*>Draft</);
     assert.match(ledgerHtml, /Contabo GmbH/);
   });
 

@@ -38,6 +38,7 @@ import {
 } from "./bookkeeping-vat.js";
 import { saveWithdrawalDestination } from "./bookkeeping-withdrawals.js";
 import { createBookkeepingReview, mountBookkeepingReviewActions, reviewBarMarkup } from "./bookkeeping-review.js";
+import { createOpenInvoices } from "./bookkeeping-unpaid-invoices.js";
 import { html } from "./shared.js";
 import {
   FIELD_LABELS,
@@ -133,7 +134,7 @@ export function createBookkeepingSurface(context) {
     // Which rows are pending review and which expenses have no category:
     // the server's answer for the months on screen.
     const review = createBookkeepingReview({
-      request, workApiUrl, getLens: () => lens,
+      request, workApiUrl, getLens: () => lens, getEarlierPeriods: () => openInvoices.periods(),
       onChange: () => {
         if (!ledgerLoaded) return;
         renderLedger();
@@ -176,6 +177,7 @@ export function createBookkeepingSurface(context) {
           void refreshBankOnlyRows();
           void loadStatementLinks();
           void review.refresh();
+          void openInvoices.refresh();
         }
       },
       render: () => {
@@ -244,6 +246,7 @@ export function createBookkeepingSurface(context) {
       void refreshBankOnlyRows();
       void loadStatementLinks();
       void review.refresh();
+      void openInvoices.refresh();
     }
     function renderAll() {
       navigation.refresh();
@@ -291,7 +294,10 @@ export function createBookkeepingSurface(context) {
       // The Type and Category values the rows' inline selects offer.
       vocab = Object.fromEntries(CLASSIFICATION_FIELDS.map(({ field }) =>
         [field, vocabulary([...entries, ...bankOnlyEntries], field)]));
-      const sourceRows = ledgerEntriesForLens();
+      // An invoice recorded as not paid in its month is not one of the
+      // month's transactions: it is listed in its own section under the page.
+      const sourceRows = openInvoices.tableRows(ledgerEntriesForLens());
+      const unpaidSection = openInvoices.markup();
       const financeEntriesById = financeSummary.entryMap();
       const scoped = monthlyLedgerEntries(sourceRows, lens, financeEntriesById);
       const ledgerOptions = {
@@ -314,7 +320,7 @@ export function createBookkeepingSurface(context) {
           lensTitle: lens === "all" ? "any period" : /^\d{4}$/.test(lens) ? lens : monthLabel(lens),
           latest,
           e: escapeHtml,
-        }) + financeSummary.markup(escapeHtml, ownerSection);
+        }) + financeSummary.markup(escapeHtml, ownerSection) + unpaidSection;
         return;
       }
       ledger.innerHTML = reviewBar + ledgerTableMarkup({
@@ -323,7 +329,7 @@ export function createBookkeepingSurface(context) {
         // The period navigator already names a single month at the top of
         // the page; only a year or "all records" needs in-table month heads.
         hideGroupHead: /^\d{4}-\d{2}$/.test(lens),
-      }) + financeSummary.markup(escapeHtml, ownerSection);
+      }) + financeSummary.markup(escapeHtml, ownerSection) + unpaidSection;
     }
     const reconciliationPeriods = () => reconciliationPeriodsFor(lens, {
       entries, documents, today: String(todayIsoDate?.() || new Date().toISOString()),
@@ -354,7 +360,15 @@ export function createBookkeepingSurface(context) {
       void refreshBankOnlyRows();
       void loadStatementLinks();
       void review.refresh();
+      void openInvoices.refresh();
     }
+    // Invoices recorded as not paid in their month: out of the table, listed
+    // once under the month being worked on until they are paid.
+    const openInvoices = createOpenInvoices({
+      ledger, request, workApiUrl, cache: reconciliationCache, getLens: () => lens,
+      getDrafts: () => activePendingDraftEntries(), reviewOf: review.rowOf, render: renderLedger, e: escapeHtml,
+      getWorkingMonth: () => String(todayIsoDate?.() || new Date().toISOString()).slice(0, 7),
+    });
     function selectedEntry() {
       return entries.find((entry) => entry.id === selectedId) || null;
     }
@@ -931,7 +945,10 @@ export function createBookkeepingSurface(context) {
       ledgerLoaded = true;
       applyEvidence(evidence);
       renderAll();
+      // The invoices decide which earlier months the month carries, so those are read once they are in.
       if (lens !== addressedLens) { void refreshBankOnlyRows(); void loadStatementLinks(); void review.refresh(); }
+      else if (openInvoices.periods().length) void review.refresh();
+      void openInvoices.refresh();
       ledgerScroll.restore();
       const notice = takeInvoiceNotice();
       if (notice) status.textContent = notice;

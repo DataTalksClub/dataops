@@ -3,6 +3,7 @@ const AxeBuilder = require("@axe-core/playwright").default;
 const fs = require("fs");
 const path = require("path");
 const { createDocsCacheRoot } = require("./helpers/docs-content-root");
+const { REVIEW_MONTH, routeReviewMonth } = require("./helpers/bookkeeping-review-rows");
 const {
   assertOwnedServerResponse,
   startOwnedTestServer,
@@ -317,6 +318,94 @@ test.describe("Bookkeeping and Sponsors design prototype", () => {
 
     const accessibility = await new AxeBuilder({ page }).include(".bookkeeping-surface").analyze();
     expect(accessibility.violations.filter((item) => ["critical", "serious"].includes(item.impact))).toEqual([]);
+    await context.close();
+  });
+
+  test("Bookkeeping keeps review in one column on every kind of row and lists unpaid invoices apart", async ({ browser }) => {
+    const context = await browser.newContext({ baseURL: server.baseURL, viewport: { width: 1440, height: 1000 } });
+    const page = await context.newPage();
+    await routeReviewMonth(page);
+    await page.goto(`/bookkeeping?month=${REVIEW_MONTH}`);
+    const ledger = page.locator(".bookkeeping-ledger");
+    const row = (name) => ledger.locator(".bk-table .bk-row").filter({ hasText: name });
+    await expect(row("Example Corner Shop").locator('[data-review-state="pending"]')).toBeVisible();
+    await expect(ledger.locator("[data-unpaid-invoices]")).toBeVisible();
+
+    // One state, one form: a ring while a row waits, a check once reviewed,
+    // a word only on the draft; rows that need no review say nothing.
+    const state = (name) => row(name).locator(".bk-col-review [data-review-state]");
+    await expect(state("Northwind Hosting")).toHaveAttribute("data-review-state", "pending");
+    await expect(state("Northwind Hosting")).toHaveAccessibleName("Mark Northwind Hosting reviewed");
+    await expect(state("Example Analytics")).toHaveAttribute("data-review-state", "reviewed");
+    await expect(state("Example Print Shop")).toHaveText("Draft");
+    await expect(state("Example Corner Shop")).toHaveAttribute("title", "Attach its receipt");
+    await expect(state("Example Tax Office")).toHaveCount(0);
+    await expect(ledger.locator(".bk-table")).not.toContainText("Pending review");
+    await expect(ledger.locator(".bk-table thead .bk-col-review")).toHaveText("Review");
+
+    // The review controls of every kind of row start on one line, the Deal
+    // links on another, and every description ends at the same place.
+    const edges = await ledger.locator(".bk-table").evaluate((table) => {
+      const round = (value) => Math.round(value * 2) / 2;
+      const lefts = (selector) => [...new Set([...table.querySelectorAll(selector)].map((node) => round(node.getBoundingClientRect().left)))];
+      const rights = (selector) => [...new Set([...table.querySelectorAll(selector)].map((node) => round(node.getBoundingClientRect().right)))];
+      return {
+        rows: table.querySelectorAll(".bk-row").length,
+        states: table.querySelectorAll(".bk-row [data-review-state]").length,
+        review: lefts(".bk-row [data-review-state]"),
+        deal: lefts(".bk-row [data-deal-link]"),
+        who: rights(".bk-row .bk-who"),
+        cells: rights(".bk-row td.bk-col-who"),
+        total: rights(".bk-month__column-totals .bk-col-eur").concat(rights(".bk-row .bk-col-eur")),
+        table: table.getBoundingClientRect().width,
+        container: table.parentElement.clientWidth,
+      };
+    });
+    expect(edges.rows).toBe(12);
+    expect(edges.states).toBe(9);
+    expect(edges.review).toHaveLength(1);
+    expect(edges.deal).toHaveLength(1);
+    expect(edges.who).toHaveLength(1);
+    expect(edges.cells).toHaveLength(1);
+    expect(new Set(edges.total).size).toBe(1);
+    expect(edges.table).toBeLessThanOrEqual(edges.container);
+
+    // Invoices recorded as not paid are no rows of the table or its Total:
+    // they wait in one closed section, each with the recorded decision. A
+    // charge and its full refund are in neither.
+    for (const name of ["Example Cloud", "Example Telecom", "Example Plans"]) await expect(row(name)).toHaveCount(0);
+    await expect(ledger.locator("[data-month-total] + .bk-col-eur")).toHaveText("€8,629.19");
+    const unpaid = ledger.locator("[data-unpaid-invoices]");
+    await expect(unpaid).not.toHaveAttribute("open", "");
+    await expect(unpaid.locator(".dk-disclosure__title")).toHaveText("Invoices not paid yet");
+    await expect(unpaid.locator(".dk-disclosure__meta")).toHaveText("2 invoices");
+    await unpaid.locator("summary").click();
+    await expect(unpaid.locator(".bk-unpaid__row")).toHaveCount(2);
+    await expect(unpaid.locator(".bk-unpaid__row").first()).toContainText("Example Telecom");
+    await expect(unpaid.locator(".bk-unpaid__row").first().locator(".bk-unpaid__state")).toHaveText("Deferred to March 2044");
+    await expect(unpaid.locator(".bk-unpaid__row").nth(1).locator(".bk-unpaid__state")).toHaveText("Not paid in March 2044");
+    await expect(unpaid.locator(".bk-unpaid__row").nth(1).locator(".bk-unpaid__reason")).toHaveText("Charged to the card in the following month, as every year");
+    await expect(unpaid).not.toContainText("Example Plans");
+
+    // The ring marks its row: the row then carries the check, and the section stays open.
+    await state("Northwind Hosting").click();
+    await expect(page.locator("[data-bookkeeping-status]")).toContainText("Marked reviewed.");
+    await expect(state("Northwind Hosting")).toHaveAttribute("data-review-state", "reviewed");
+    await expect(page.locator("[data-review-summary]")).toContainText("6 rows pending review");
+    await expect(unpaid).toHaveAttribute("open", "");
+    await page.locator("[data-review-show]").first().click();
+    await expect(ledger).toHaveAttribute("data-review-focus", "");
+
+    // A phone keeps the ring at the end of the row as a full touch target.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expectNoPageOverflow(page, 390);
+    const phone = await ledger.locator(".bk-table").evaluate((table) => {
+      const boxes = [...table.querySelectorAll(".bk-row [data-mark-reviewed]")].map((node) => node.getBoundingClientRect());
+      return { lefts: [...new Set(boxes.map((box) => Math.round(box.left)))], smallest: Math.min(...boxes.flatMap((box) => [box.width, box.height])) };
+    });
+    expect(phone.lefts).toHaveLength(1);
+    expect(phone.smallest).toBeGreaterThanOrEqual(44);
+    await expect(row("Example Print Shop").locator('[data-review-chip="draft"]')).toBeVisible();
     await context.close();
   });
 

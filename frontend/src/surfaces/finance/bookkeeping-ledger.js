@@ -10,7 +10,7 @@ import { cashDate, entryDirection, formatAmount, ledgerDate, monthLabel, monthOf
 import { bookkeepingVendorPresentation } from "./bookkeeping-vendors.js";
 import { accountLabel } from "./bookkeeping-statement.js";
 import { countsInLedgerTotals, monthTotalsRowMarkup } from "./bookkeeping-totals.js";
-import { reviewChipMarkup, reviewRowClass, reviewRowId } from "./bookkeeping-review.js";
+import { reviewCellMarkup, reviewPhoneChips, reviewRowClass, reviewRowId } from "./bookkeeping-review.js";
 
 // Query parameters the bookkeeping route keeps in the URL.
 export const LEDGER_PARAMS = ["month", "tx", "view"];
@@ -618,7 +618,7 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
   const account = resolveAccountName(entry, statementLinks);
   const accountDoc = statementLinks instanceof Map ? statementLinks.get(String(entry.id || "")) : null;
   const dealLink = sponsorDealLink(entry, counterparty, e);
-  const reviewStatus = reviewChipMarkup(review, { ...entry, counterparty }, e);
+  const phoneChips = reviewPhoneChips(review);
   const whoAnchor = isDraft
     ? html`<a class="bk-who" href="${e(invoicePath(entry.invoiceDraftId))}" data-open-invoice-review="${e(entry.invoiceDraftId)}"
         aria-label="Review pending invoice draft from ${e(counterparty)}"><span class="bk-who__name">${e(counterparty)}</span
@@ -626,8 +626,8 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
     : html`<a class="bk-who" href="?tx=${encodeURIComponent(entry.id)}" data-open-tx="${e(entry.id)}"
         ><span class="bk-who__name">${e(counterparty)}</span
         >${showDescription ? html`<span class="bk-who__what" title="${e(description)}">${e(description)}</span>` : ""}</a>`;
-  const whoCell = dealLink || reviewStatus
-    ? html`<div class="bk-who-cell">${whoAnchor}${reviewStatus}${dealLink}</div>`
+  const whoCell = dealLink || phoneChips
+    ? html`<div class="bk-who-cell">${whoAnchor}${phoneChips}${dealLink}</div>`
     : whoAnchor;
   return html`<tr class="bk-row${isDraft ? " bk-row--pending-draft" : ""}${reviewRowClass(review)}"
       ${isDraft ? `data-pending-invoice="${e(entry.invoiceDraftId)}"` : `data-tx="${e(entry.id)}"`}${!isDraft && entry.id === selectedId ? ' aria-selected="true"' : ""}>
@@ -643,6 +643,7 @@ export function ledgerRowMarkup(entry, { hasEvidence, hasInvoice = () => false, 
           })}</td>`).join("")}
       <td class="bk-col-flag">${invoiceCellMarkup(invoiceDocuments, hasInvoiceAttached, e, entry.id)}</td>
       <td class="bk-col-account">${accountCellMarkup(account, accountDoc, e)}</td>
+      ${reviewCellMarkup(review, { ...entry, counterparty }, e)}
     </tr>`;
 }
 
@@ -664,7 +665,8 @@ function bankOnlyRowMarkup(entry, e, reviewOf = () => null) {
   // columns; the generated middle caption is redundant. Proof-needed hints stay
   // actionable, as do other confirmed statement kinds.
   const hideStatus = entry.reconciliationLabel === "Bank fee" && entry.reconciliationState === "confirmed";
-  return html`<tr class="bk-row bk-row--statement-only${reviewRowClass(reviewOf(reviewRowId(entry)))}" data-bank-only="${e(entry.bankKey)}">
+  const review = reviewOf(reviewRowId(entry));
+  return html`<tr class="bk-row bk-row--statement-only${reviewRowClass(review)}" data-bank-only="${e(entry.bankKey)}">
       <td class="bk-col-date">${dateCell(entry, e)}</td>
       <td class="bk-col-who">
         <span class="bk-who">
@@ -683,6 +685,7 @@ function bankOnlyRowMarkup(entry, e, reviewOf = () => null) {
         : html`<span class="bk-cell-icon bk-cell-icon--quiet"
           title="Bank statement line, no invoice needed" aria-label="Bank statement line">${icon.bank}</span>`}</td>
       <td class="bk-col-account">${accountCellMarkup(entry.missingReceipt ? resolveAccountName(entry) : accountOf(entry), null, e, entry.statementId)}</td>
+      ${reviewCellMarkup(review, entry, e)}
     </tr>`;
 }
 
@@ -712,7 +715,7 @@ function allocationChildMarkup(entry, allocation, { getAllocationDocument = () =
   const review = reviewOf(reviewRowId(entry));
   const unclassified = review?.classified === false && !String(allocation.category || entry.category || "").trim();
   const shown = review ? { ...review, classified: !unclassified, review: first ? review.review : "reviewed" } : null;
-  const reviewStatus = reviewChipMarkup(shown, { ...entry, counterparty: allocation.counterparty || entry.counterparty }, e);
+  const phoneChips = reviewPhoneChips(shown);
   const net = netValue(child, child);
   const vat = vatPresentation(child);
   const document = getAllocationDocument(entry, allocation);
@@ -729,13 +732,14 @@ function allocationChildMarkup(entry, allocation, { getAllocationDocument = () =
   return html`<tr class="bk-row bk-row--allocation-child${reviewRowClass(shown)}"
       data-allocation-parent="${e(entry.id)}" data-allocation-document="${e(allocation.documentId || "")}">
       <td class="bk-col-date">${dateCell(child, e)}</td>
-      <td class="bk-col-who">${dealLink || reviewStatus ? html`<div class="bk-who-cell">${paymentLink}${reviewStatus}${dealLink}</div>` : paymentLink}</td>
+      <td class="bk-col-who">${dealLink || phoneChips ? html`<div class="bk-who-cell">${paymentLink}${phoneChips}${dealLink}</div>` : paymentLink}</td>
       ${ledgerAmountCellMarkup(child, net, "No EUR value recorded for this invoice allocation", e)}
       <td class="bk-col-vat"${vat ? ` title="${e(vatTitle(child, vat))}"` : ""}>${e(vat || "–")}</td>
       ${CLASSIFICATION_FIELDS.map(({ field }) => html`<td class="bk-col-class bk-col-${field}">${unclassified && field === "category"
         ? '<span class="bk-class-missing">No category</span>' : e(allocation[field] || "")}</td>`).join("")}
       <td class="bk-col-flag">${pdfAction}</td>
       <td class="bk-col-account">${accountCellMarkup(accountName, statementLink, e)}</td>
+      ${reviewCellMarkup(first ? review : null, { ...entry, counterparty }, e)}
     </tr>`;
 }
 
@@ -749,11 +753,12 @@ export function ledgerHeadMarkup() {
         ${CLASSIFICATION_FIELDS.map(({ field, label }) => html`<th scope="col" class="bk-col-class bk-col-${field}">${label}</th>`).join("")}
         <th scope="col" class="bk-col-flag">Invoice</th>
         <th scope="col" class="bk-col-account">Account</th>
+        <th scope="col" class="bk-col-review">Review</th>
       </tr>
     </thead>`;
 }
 
-const COLUMN_COUNT = 8;
+const COLUMN_COUNT = 9;
 
 export function ledgerTableMarkup({
   groups,
@@ -794,7 +799,10 @@ export function ledgerTableMarkup({
         ${monthTotalsRowMarkup(group, financeEntriesById, e)}
       </tbody>`;
   }).join("");
-  return html`<table class="bk-table">${ledgerHeadMarkup()}${body}</table>`;
+  // A table with a sponsor payment keeps room for the Deal link on every
+  // row, so the descriptions of all rows end on one line.
+  const deals = groups.some((group) => group.entries.some((entry) => entry.sponsorDealId));
+  return html`<table class="bk-table${deals ? " bk-table--deals" : ""}">${ledgerHeadMarkup()}${body}</table>`;
 }
 
 export function emptyLedgerMarkup({ lensTitle, latest, e }) {

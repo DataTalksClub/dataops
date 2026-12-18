@@ -545,13 +545,29 @@ once: `Pending` or `Reviewed <day>`. A reviewed row keeps `Set back to pending
 review` as the one item of its More menu; a row that needs no review (taxes,
 health insurance, owner withdrawals) shows none of this.
 
-In the month table a row says something about review only while it waits: the
-`Pending review` badge with the icon button that marks a posted row, `Set
-category` in the Category select of an expense that has none (a `No category`
-badge on a phone, where that column is hidden), and nothing once the row is
-reviewed. A month that cannot be exported yet states what is left in one line
-above its rows, with `Show rows` and one confirmed `Mark N rows reviewed`; a
-month that is ready shows no such line.
+In the month table review has its own last column, `Review`, the same on
+every kind of row, so its marks form one vertical line and every description
+ends at the same place. Most rows are pending or reviewed, so neither state is
+a badge: a ring while the row waits (on a posted row the ring is the button
+that marks it reviewed, its tick showing on hover and focus), a check once it
+is reviewed, an empty cell on a row that needs no review. Words are kept for
+the state that has to be read: `Draft` on a forwarded invoice still to verify.
+`Set category` sits in the Category select of an expense that has none. The
+`Deal` link has one width, and a table with sponsor payments keeps that room
+on every row. On a phone the row is date, name, amount and the ring or check
+as a 44px target at its end; `Draft`, `No category` and `Deal` go on a line
+under the name. A month that cannot be exported yet states what is left in one
+line above its rows, with `Show rows` and one confirmed `Mark N rows
+reviewed`; a month that is ready shows no such line.
+
+An invoice belongs to the month it is paid in. A forwarded invoice that
+reconciliation recorded as not paid in its month is not in that month's table
+or Total. Until it is paid it is listed once, in the closed disclosure
+`Invoices not paid yet` at the end of the month being worked on (the current
+month, or the month a deferral names while that month is ahead): date,
+counterparty, what, the signed amount, the decision (`Not paid in <month>`,
+`Deferred to <month>`) and the reviewer's recorded reason on the line below.
+A charge and its full refund that both moved no money are listed in neither.
 
 An inventory item (`/inventory?item=<id>`) is the same dialog record, read
 only: the name as the dialog title, kind and vendor as context, one state

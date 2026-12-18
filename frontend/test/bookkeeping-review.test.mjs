@@ -33,7 +33,9 @@ const table = (entries, rows) => ledgerTableMarkup({
 });
 const rowOf = (markup, id) => markup.match(new RegExp(`<tr class="[^"]*"\\s+data-tx="${id}"[\\s\\S]*?</tr>`))?.[0] || "";
 
-test("a pending posted row shows the chip and its mark; a reviewed row shows nothing", () => {
+const reviewCell = (row) => row.match(/<td class="bk-col-review">([\s\S]*?)<\/td>/)?.[1];
+
+test("the Review column: a ring that marks a pending posted row, a check on a reviewed one, nothing on an exempt one", () => {
   const markup = table([tx("waiting"), tx("done"), tx("tax", { category: "Taxes" })], [
     reviewRow("waiting"),
     reviewRow("done", { review: "reviewed", reviewedAt: "2044-04-01T08:00:00.000Z", reviewedBy: "invented-admin" }),
@@ -41,13 +43,25 @@ test("a pending posted row shows the chip and its mark; a reviewed row shows not
   ]);
   const waiting = rowOf(markup, "waiting");
   assert.match(waiting, /class="bk-row is-pending-review"/);
-  assert.match(waiting, /data-review-chip="pending"[\s\S]*Pending review/);
-  assert.match(waiting, /<button type="button" class="dk-icon-button dk-icon-button--sm bk-review-mark" data-mark-reviewed="waiting"\s+aria-label="Mark Invented waiting reviewed" title="Mark reviewed">/);
-  for (const id of ["done", "tax"]) {
-    const row = rowOf(markup, id);
-    assert.match(row, /class="bk-row"/);
-    assert.doesNotMatch(row, /Pending review|data-mark-reviewed|data-review-chip|Reviewed/, id);
-  }
+  assert.match(reviewCell(waiting), /^<button type="button" class="dk-icon-button dk-icon-button--sm bk-review-mark" data-review-state="pending" data-mark-reviewed="waiting"\s+aria-label="Mark Invented waiting reviewed" title="Mark reviewed"><svg/);
+  assert.doesNotMatch(waiting, /Pending review|dk-badge/, "the default state is a ring, never a chip");
+  const done = rowOf(markup, "done");
+  assert.match(done, /class="bk-row"/);
+  assert.match(reviewCell(done), /^<span class="bk-review-glyph bk-review-glyph--reviewed" data-review-state="reviewed" role="img"\s+aria-label="Reviewed" title="Reviewed 1 Apr 2044"><svg/);
+  assert.doesNotMatch(done, /data-mark-reviewed|<circle/, "a reviewed row has a check and no ring");
+  const tax = rowOf(markup, "tax");
+  assert.match(tax, /class="bk-row"/);
+  assert.equal(reviewCell(tax), "", "a row that needs no review says nothing");
+  // Every row has the cell in the same place, the last one, and the head names it.
+  for (const id of ["waiting", "done", "tax"]) assert.match(rowOf(markup, id), /<td class="bk-col-review">[\s\S]*?<\/td>\s*<\/tr>$/, id);
+  assert.match(markup, /<th scope="col" class="bk-col-review">Review<\/th>\s*<\/tr>/);
+  assert.match(markup, /<td colspan="4" class="bk-month__totals-spacer"><\/td>\s*<td class="bk-col-review"><\/td>\s*<\/tr>/, "the Total row keeps the column");
+});
+
+test("a table with a sponsor payment keeps room for the Deal link on every row", () => {
+  const deal = tx("deal", { entryType: "income", sponsorDealId: "deal-invented" });
+  assert.match(table([tx("plain"), deal], []), /<table class="bk-table bk-table--deals">/);
+  assert.match(table([tx("plain")], []), /<table class="bk-table">/);
 });
 
 test("an expense without a category is the only row marked unclassified: a blank Type alone is not", () => {
@@ -68,21 +82,19 @@ test("an expense without a category is the only row marked unclassified: a blank
   }
 });
 
-test("an invoice draft keeps its chip without a mark, and a recorded unpaid or deferred decision replaces it", () => {
+test("an invoice draft says Draft in the Review column and has no mark", () => {
   const draft = (id, date) => pendingInvoiceEntry({ id, status: "pending", createdAt: `${date}T09:00:00.000Z`,
     fields: { counterparty: `Invented Host ${id}`, transactionDate: date, amount: "8.00", currency: "EUR" } });
-  const entries = [draft("d-open", `${period}-10`), draft("d-unpaid", `${period}-11`), draft("d-deferred", `${period}-12`), draft("d-unknown", `${period}-13`)];
+  const entries = [draft("d-open", `${period}-10`), draft("d-unknown", `${period}-13`)];
   const markup = table(entries, [
     reviewRow("invoice-draft:d-open", { kind: "invoice-draft", needs: "Verify and publish the invoice; it still lacks paid date" }),
-    reviewRow("invoice-draft:d-unpaid", { kind: "invoice-draft", review: "reviewed", disposition: "verified-unpaid" }),
-    reviewRow("invoice-draft:d-deferred", { kind: "invoice-draft", review: "reviewed", disposition: "deferred" }),
   ]);
   const row = (id) => markup.match(new RegExp(`<tr class="[^"]*"\\s+data-pending-invoice="${id}"[\\s\\S]*?</tr>`))[0];
-  assert.match(row("d-open"), /is-pending-review[\s\S]*Pending review/);
-  assert.match(row("d-unknown"), /Pending review/, "a draft the state does not cover is pending by nature");
-  assert.match(row("d-unpaid"), /data-review-chip="disposition"[^>]*>Unpaid this month</);
-  assert.match(row("d-deferred"), /data-review-chip="disposition"[^>]*>Deferred</);
-  for (const id of ["d-unpaid", "d-deferred"]) assert.doesNotMatch(row(id), /Pending review|is-pending-review/, id);
+  for (const id of ["d-open", "d-unknown"]) {
+    assert.match(row(id), /is-pending-review/, "a draft the state does not cover is pending by nature");
+    assert.match(reviewCell(row(id)), /^<span class="dk-badge bk-review-label" data-review-state="draft"[^>]*>Draft<\/span>$/, id);
+    assert.match(row(id), /class="dk-badge bk-review-label bk-review-chip" data-review-chip="draft">Draft</, "a phone row says it under the name");
+  }
   assert.doesNotMatch(markup, /data-mark-reviewed/, "a draft is reviewed by verifying it, never from the table");
 });
 
@@ -95,20 +107,22 @@ test("a split payment shows its review once and marks only the invoice rows that
   const rows = markup.match(/<tr class="bk-row bk-row--allocation-child[\s\S]*?<\/tr>/g);
   assert.equal(rows.length, 2);
   assert.match(rows[0], /is-pending-review"/);
-  assert.match(rows[0], /data-mark-reviewed="split"/);
+  assert.match(reviewCell(rows[0]), /data-mark-reviewed="split"/);
+  assert.equal(reviewCell(rows[1]), "", "the payment's review is said once, on its first invoice row");
   assert.doesNotMatch(rows[0], /No category|is-uncategorised/);
   assert.match(rows[1], /bk-row--allocation-child is-uncategorised"/);
   assert.match(rows[1], /<span class="bk-class-missing">No category<\/span>/);
-  assert.doesNotMatch(rows[1], /data-mark-reviewed|Pending review/);
+  assert.doesNotMatch(rows[1], /data-mark-reviewed|data-review-state/);
 });
 
-test("a statement line awaiting its receipt counts as pending without a second chip", () => {
+test("a statement line awaiting its receipt shows the pending ring without a mark", () => {
   const line = { transactionDate: `${period}-09`, amount: "12", currency: "EUR", entryType: "expense", counterparty: "Invented Shop",
     description: "Card payment", reconciliationOnly: true, missingReceipt: true, bankKey: "bank-9", statementRef: "Invented Bank" };
   const markup = table([line], [reviewRow("statement:bank-9", { kind: "statement-line", needs: "Attach its receipt" })]);
   assert.match(markup, /class="bk-row bk-row--statement-only is-pending-review" data-bank-only="bank-9"/);
   assert.match(markup, /Missing receipt or invoice/);
-  assert.doesNotMatch(markup, /Pending review|data-mark-reviewed/);
+  assert.match(markup, /<td class="bk-col-review"><span class="bk-review-glyph" data-review-state="pending" role="img"\s+aria-label="Pending review: Attach its receipt" title="Attach its receipt"><svg/);
+  assert.doesNotMatch(markup, /data-mark-reviewed|dk-badge/);
 });
 
 test("the month line says what is left, offers the rows and one explicit bulk step, and disappears when the month is ready", () => {

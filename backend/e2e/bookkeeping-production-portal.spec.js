@@ -279,7 +279,7 @@ test.describe("production portal bookkeeping", () => {
     const pendingRow = ledger.locator(".bk-row.is-pending-review");
     await expect(pendingRow).toHaveCount(1);
     await expect(pendingRow).toContainText('December, "Export" Vendor');
-    await expect(pendingRow.locator('[data-review-chip="pending"]')).toHaveText("Pending review");
+    await expect(pendingRow.locator('.bk-col-review [data-review-state="pending"]')).toHaveAttribute("title", "Mark reviewed");
     for (const item of ["Export accountant CSV", "Copy accountant table", "Export all fields (CSV)"]) {
       await more.click();
       const control = page.getByRole("menuitem", { name: item, exact: true });
@@ -301,7 +301,8 @@ test.describe("production portal bookkeeping", () => {
     await expect(status).toContainText("Marked reviewed.");
     await expect(reviewBar).toHaveCount(0);
     await expect(ledger.locator(".bk-row.is-pending-review")).toHaveCount(0);
-    await expect(ledger.locator('[data-review-chip]')).toHaveCount(0);
+    await expect(ledger.locator('[data-review-state="pending"]')).toHaveCount(0);
+    await expect(ledger.locator('.bk-row[data-tx] [data-review-state="reviewed"]')).toHaveCount(1);
     const reportDownload = page.waitForEvent("download");
     await more.click();
     await page.getByRole("menuitem", { name: "Export accountant CSV", exact: true }).click();

@@ -128,6 +128,16 @@ describe("month review state", () => {
     assert.equal(result.ready, true);
     const changed = state([], { invoices, monthRows: [{ ...monthRow, amount: "-82.30" }], dispositions: { [monthRow.id]: disposition } });
     assert.equal(changed.rows[0].review, "pending");
+    // The open invoice is carried on the page only: it is no row of the next
+    // month's review, so it cannot hold that month's export back.
+    const next = monthReviewState({ period: "2041-04", transactions: [], invoices, monthRows: [], dispositions: {} });
+    assert.deepEqual([next.rows, next.ready], [[], true]);
+    // Paid and published, it is a row of the month it was paid in and of no other.
+    const paid = { id: "paid", invoiceId: id, transactionDate: `${period}-30`, paidDate: "2041-04-03", counterparty: "Invented Host",
+      amount: "81.30", currency: "EUR", entryType: "expense", category: "Consulting", reviewedAt: "2041-04-04T08:00:00.000Z" };
+    assert.deepEqual(state([paid], { invoices, monthRows: [monthRow], dispositions: { [monthRow.id]: disposition } }).rows, []);
+    assert.deepEqual(monthReviewState({ period: "2041-04", transactions: [paid], invoices, monthRows: [], dispositions: {} }).rows.map((row) => [row.id, row.review]),
+      [["paid", "reviewed"]]);
   });
 
   it("keeps a statement line awaiting its receipt pending and leaves recorded statement lines out", () => {

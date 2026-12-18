@@ -11,7 +11,7 @@ import {
   originalValue,
 } from "./bookkeeping-ledger.js";
 
-const COLUMN_COUNT = 8;
+const COLUMN_COUNT = 9;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const cents = (value) => Math.sign(value) * Math.round(Math.abs(value) * 100 + 1e-8);
@@ -123,6 +123,7 @@ export function monthTotalsRowMarkup(group, financeEntriesById, e) {
       </th>
       <td class="bk-col-money bk-col-eur${amountClass(t.net)}" title="Net column total in EUR">${e(formatAmount(t.net, "EUR"))}</td>
       <td class="bk-col-vat" title="VAT column total in EUR">${e(formatAmount(t.vat, "EUR"))}</td>
-      <td colspan="${COLUMN_COUNT - 4}" class="bk-month__totals-spacer"></td>
+      <td colspan="${COLUMN_COUNT - 5}" class="bk-month__totals-spacer"></td>
+      <td class="bk-col-review"></td>
     </tr>`;
 }
