@@ -110,10 +110,11 @@ identical in meaning.
 ### Type, spacing, and shape
 
 - Use the system sans-serif stack with Inter when available.
-- Page titles are 32–36px desktop and 22px mobile, semibold, with tight leading
-  (`--dk-text-page` / `--dk-text-xl`).
-- Section headings are 16px semibold.
-- Body and row titles are 14px; metadata is 12–13px.
+- Type follows dakit's four sizes and regular weight by default
+  (`dakit/docs/guidelines.md`, Typography): page and record titles are 22px
+  (`--dk-text-xl`), section headings 16px (`--dk-text-lg`), body and row
+  titles 14px, metadata 12px. Hierarchy comes from size, spacing and ink, not
+  from semibold.
 - Use a 4px base rhythm. Normal component gaps are 8, 12, 16, or 24px.
 - The shared component radius is 6px (`--dk-radius-md`); floating overlay
   panels use `--dk-radius-lg` (10px). A larger radius is reserved for avatars,
@@ -355,6 +356,35 @@ operator's decision. Do not add a pill to every row by default.
 - Do not mix native dialogs, custom overlays, and inline replacement forms for
   the same interaction family.
 
+## Record detail
+
+A screen that shows one record (a deal, a company, a person, a Card) follows
+dakit's record detail pattern (`dakit/docs/record-detail.md`) and is built
+through `frontend/src/core/record.js`, never with a hand-rolled header.
+
+- **Order:** the way back named after its destination, the record's name, one
+  state badge with up to three plain facts, the actions, the next step said
+  once with its control, the facts, the sections, then closed disclosures.
+- **Container:** a destination with parts of its own is a page (deal, company,
+  person); a record opened from a list to be worked and closed is a dialog
+  (Card, Task); moving through many in a row is a split pane (queues). An open
+  record page owns the canvas: the parent surface's heading and tab bar step
+  aside, the page scrolls, and no boxed inner scroller remains.
+- **Actions:** one filled button on the first screen. On a record with a next
+  step that button is the next step's (`Open task`); Edit is secondary; Delete,
+  Archive, Park and similar are More menu items, the destructive one last, and
+  the confirming button is `--danger`.
+- **Once:** a fact, a count, the next step and a control each appear in one
+  place. A new section does not repeat what the head already says.
+- **Named links:** no URL or route path as a label.
+- **Width:** the reading column stops at the measure; facts take a second
+  column only when the record itself is wide enough.
+
+The Card dialog is the reference for a dialog record: head, next step, Tasks,
+and the details (About, Guest invitation, Materials, Event, Links, Artifacts)
+as disclosures that say what is inside while closed. The deal page is the
+reference for a page record.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before
@@ -382,8 +412,8 @@ reintroduces one is a defect even when the surface works.
 - No uppercase absence pill ("EMPTY") over a sentence that already says it.
 - No page-level eyebrow kicker above a page title; the sidebar already names
   the destination. Drawer group labels keep the iOS convention.
-- One page-title scale: 32px desktop, 22px mobile, on every surface. Two
-  competing title scales in one shell is a bug.
+- One page-title scale (22px, `--dk-text-xl`) on every surface. Two competing
+  title scales in one shell is a bug.
 - Reference lists, entry rows, and diagnostics render as one bordered
   container with divided rows — not a grid of identical cards, and no
   decorative arrow glyphs. Cards are for repeated items, never for four
