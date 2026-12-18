@@ -48,6 +48,19 @@ test('a far-future issue shows when its card comes and creates it on request', a
     const saved = await (await request.get(`/api/newsletter-issues/${issue.id}`)).json();
     expect(saved.cardId).toBeTruthy();
 
+    // On the issue's own page the Card is a fact, and creating it early is a More menu item.
+    const second = await (await request.post('/api/newsletter-issues', { data: {
+      kind: 'weekly', publicationDate: addDays(67), issueNumber: 951, slots: { primary: {}, secondary: {} },
+    } })).json();
+    await page.goto(`/newsletter/${second.id}`);
+    await expect(page.locator('[data-issue-facts] [data-no-card]')).toHaveText(/Not created yet\. The daily run creates it in 4[56] days\./);
+    await expect(page.locator('[data-issue-create-card]')).toBeHidden();
+    await page.locator('[data-dk-record-more]').click();
+    await page.getByRole('menuitem', { name: 'Create card now' }).click();
+    await expect(page.locator('[data-issue-card-link]')).toHaveText('Open card');
+    await expect(page.locator('[data-issue-facts]')).toContainText('Preparation, 1 of 1 task open');
+    await expect(page.locator('[data-dk-record-more]')).toHaveCount(0);
+
     // The calendar overlay is fail-closed on the owner's calendar, which this server
     // does not have; the issue API carries the same card fields.
     expect(saved.cardDueDate).toBeNull();

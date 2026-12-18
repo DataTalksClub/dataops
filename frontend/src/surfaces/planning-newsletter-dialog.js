@@ -1,7 +1,18 @@
-import { createIssueSlotForm, issueSlotFieldsetsMarkup, issueSlotFormMarkup, SLOT_FORM_FIELD } from "./planning-newsletter-slots.js";
+import {
+  createIssueSlotForm,
+  issueSlotFieldsetsMarkup,
+  issueSlotFormMarkup,
+  plannerLabel,
+  SLOT_FORM_FIELD,
+} from "./planning-newsletter-slots.js";
+
+export const NEWSLETTER_STATUSES = ["planned", "drafting", "review", "scheduled", "sent", "cancelled"];
 
 /** The issue edit dialog: date, kind, slots, status, campaign link and note. */
-export function renderNewsletterDialogMarkup(newsletterStatusOptions) {
+export function renderNewsletterDialogMarkup() {
+  const newsletterStatusOptions = NEWSLETTER_STATUSES
+    .map((value) => `<option value="${value}">${plannerLabel(value)}</option>`)
+    .join("");
   return `
     <dialog class="dk-dialog" style="--dk-dialog-width: 760px; max-width: 95vw;">
       <form method="dialog">
@@ -38,8 +49,12 @@ export function renderNewsletterDialogMarkup(newsletterStatusOptions) {
   `;
 }
 
+/**
+ * Wires the issue dialog. `editorLink` is false on the issue page itself,
+ * where "Edit the email" would only point at the page already open.
+ */
 export function setupNewsletterDialog(options) {
-  const { surface, dialog, form, api, load } = options;
+  const { surface, dialog, form, api, load, editorLink: showEditorLink = true } = options;
 
   let currentEditingItem = null;
   const slotForm = createIssueSlotForm({ dialog, form, currentItem: () => currentEditingItem });
@@ -67,7 +82,7 @@ export function setupNewsletterDialog(options) {
     }
     const editorLink = dialog.querySelector("[data-email-editor-link]");
     if (editorLink) {
-      editorLink.hidden = !item?.id;
+      editorLink.hidden = !item?.id || !showEditorLink;
       if (item?.id) editorLink.href = `/newsletter/${encodeURIComponent(item.id)}`;
       else editorLink.removeAttribute?.("href");
     }

@@ -179,9 +179,13 @@ const optionValue = (option) => (option.dealId ? `deal:${option.dealId}` : `org:
  * Wire the slot controls inside `container`: a booking button opens a
  * type-to-search sponsor picker in place; × asks, then frees the slot.
  * `findIssue(id)` returns the issue a control belongs to; `onChanged(issue)`
- * runs after a booking or removal is saved.
+ * runs after a booking or removal is saved. `confirmFn(question, { title,
+ * confirmLabel })` answers true or false, now or later; the browser's own
+ * prompt asks when the surface brings none.
  */
-export function attachSlotControls(container, { findIssue, request, workApiUrl, onChanged, onError }) {
+export function attachSlotControls(container, { findIssue, request, workApiUrl, onChanged, onError, confirmFn }) {
+  const confirmUser = confirmFn || ((question) => globalThis.confirm?.(question));
+  const removal = { title: "Remove sponsor", confirmLabel: "Remove sponsor" };
   const slotUrl = (issue, position) =>
     workApiUrl(`/api/newsletter-issues/${encodeURIComponent(issue.id)}/slots/${position}`);
 
@@ -196,7 +200,7 @@ export function attachSlotControls(container, { findIssue, request, workApiUrl, 
     const where = `the ${slotName(issue, position).toLowerCase()} slot of ${issue.label || "this issue"}`;
     const question = `Remove ${sponsor} from ${where}? `
       + "The booking is marked withdrawn and the slot's open tasks leave the card.";
-    if (!globalThis.confirm?.(question)) return;
+    if (!(await confirmUser(question, removal))) return;
     button.disabled = true;
     const body = { version: issue.version };
     try {
@@ -204,7 +208,7 @@ export function attachSlotControls(container, { findIssue, request, workApiUrl, 
       try {
         saved = await request(slotUrl(issue, position), { method: "DELETE", body: JSON.stringify(body) });
       } catch (error) {
-        if (error?.code !== "slot-has-completed-tasks" || !globalThis.confirm?.(error.message)) throw error;
+        if (error?.code !== "slot-has-completed-tasks" || !(await confirmUser(error.message, removal))) throw error;
         saved = await request(slotUrl(issue, position), {
           method: "DELETE",
           body: JSON.stringify({ ...body, confirmSlotRemoval: true }),
@@ -290,7 +294,7 @@ export function attachSlotControls(container, { findIssue, request, workApiUrl, 
     if (!issue) return;
     event.preventDefault();
     if (releaseButton) release(issue, releaseButton.dataset.slotRelease, releaseButton);
-    else openPicker(issue, bookButton.dataset.slotBook, bookButton.closest(".newsletter-slot"));
+    else openPicker(issue, bookButton.dataset.slotBook, bookButton.closest("[data-slot-position]"));
   });
 }
 

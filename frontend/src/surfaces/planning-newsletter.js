@@ -118,19 +118,6 @@ export function createNewsletterPlanner(context) {
     // /newsletter/<issueId> shows one issue's details; /newsletter the planner.
     if (await renderNewsletterIssuePage()) return;
     documentList.replaceChildren();
-    const newsletterStatuses = [
-      "planned",
-      "drafting",
-      "review",
-      "scheduled",
-      "sent",
-      "cancelled",
-    ];
-    const newsletterStatusOptions = newsletterStatuses
-      .map((value) => `
-        <option value="${value}">${plannerLabel(value)}</option>
-      `)
-      .join("");
     const surface = document.createElement("section");
     surface.className = "newsletter-surface";
     surface.setAttribute("aria-labelledby", "newsletter-surface-title");
@@ -152,7 +139,7 @@ export function createNewsletterPlanner(context) {
       <p class="planner-load-state" role="status">Loading newsletter issues…</p>
       <div class="planner-alerts" data-alerts></div>
       <div class="newsletter-schedule" data-slots>Loading issues…</div>
-      ${renderNewsletterDialogMarkup(newsletterStatusOptions)}`;
+      ${renderNewsletterDialogMarkup()}`;
     documentList.append(surface);
     setRouteTitle("Newsletter");
     const status = surface.querySelector('[role="status"]'),

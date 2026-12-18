@@ -470,3 +470,73 @@ test("a queued email keeps opened rows open, and an account without the admin-on
     setAccessRole("admin");
   }
 });
+
+test("the newsletter issue page leads with its state and one step; slots and the email come before closed rows", async () => {
+  const { historySummary, issueNextStep, issueRecordMarkup, technicalRows } = await import("../src/surfaces/planning-newsletter-issue-layout.js");
+  const issue = {
+    id: "issue-1", kind: "weekly", label: "Weekly #42", issueNumber: 42, status: "drafting", publicationDate: "2027-03-05", publicationTime: "14:00",
+    slots: { primary: { sponsor: "Synthetic Sponsor", documentUrl: "https://docs.example.test/placement" }, secondary: {} },
+    links: [{ name: "Planning doc", url: "https://docs.example.test/plan" }],
+    planningNote: "Lead with the workshop recap.",
+    card: { id: "card-1", title: "Weekly #42", stage: "preparation", taskCount: 5, openTaskCount: 3, anchorDate: "2027-03-05" },
+  };
+  const draft = (overrides = {}) => ({ version: 7, problems: [], approval: { state: "none" }, delivery: null, canApprove: true, blocks: [], ...overrides });
+  const html = issueRecordMarkup(issue, { draft: draft() }, { today: "2027-03-01" });
+
+  // Order: back, name, state, next step, facts, slots, email, closed rows.
+  const order = ["dk-record__back", "dk-record__title", "dk-record__state", "dk-next", "data-issue-facts", "data-issue-slots", "data-issue-email-section", "dk-disclosures"]
+    .map((mark) => html.indexOf(mark));
+  assert.ok(order.every((at, index) => at > -1 && (index === 0 || at > order[index - 1])), `order ${order}`);
+  // One state badge, one filled button (the next step's), one secondary in the head, nothing destructive in a row.
+  assert.equal(html.match(/class="dk-badge/g).length, 1);
+  assert.equal(html.match(/dk-button--primary/g).length, 1);
+  assert.match(html, /class="dk-button dk-button--primary" href="\/newsletter-issues\/issue-1\/preview" data-full-email-link[^>]*>Review email<\/a>/);
+  assert.equal(html.match(/<header[\s\S]*<\/header>/)[0].match(/dk-button--secondary/g).length, 1);
+  assert.doesNotMatch(html, /dk-button--danger/);
+  // Each fact once: kind and number live in the heading, the date in the state line.
+  const seen = html.replace(/aria-label="[^"]*"/g, "");
+  assert.equal(seen.match(/#42/g).length, 1);
+  assert.equal(seen.match(/5 Mar 2027/g).length, 1);
+  assert.doesNotMatch(html, /<dt>(Kind|Number|Date|Status)<\/dt>/);
+  assert.equal(html.match(/data-full-email-link/g).length, 1, "one control opens the full email");
+  assert.equal(html.match(/Review and approve the email/g).length, 1, "the next step is said once");
+  // Links are named; no address is shown as text.
+  assert.doesNotMatch(html.replace(/<[^>]*>/g, " "), /https?:\/\/|\/cards\?|issue-1/);
+  assert.match(html, /<dt>Card<\/dt><dd><a href="\/cards\?cardId=card-1" data-issue-card-link>Open card<\/a><span class="dk-dl__note">Preparation, 3 of 5 tasks open<\/span><\/dd>/);
+  assert.match(html, /<dt>Note<\/dt><dd>Lead with the workshop recap\.<\/dd>/);
+  // An open slot is booked from its row; a held one is changed or freed there.
+  assert.match(html, /data-slot-book="primary"[^>]*>Change<\/button>/);
+  assert.match(html, /data-slot-release="primary"[^>]*>Remove<\/button>/);
+  assert.match(html, /data-slot-book="secondary"[^>]*>Book a sponsor<\/button>/);
+
+  // The step follows the issue and its email.
+  const step = (item, state) => issueNextStep({ ...issue, ...item }, state);
+  assert.equal(step({}, { missing: true }).action.attributes, "data-start-draft");
+  assert.equal(step({}, { missing: true }).action.variant, "primary");
+  assert.deepEqual(
+    [step({}, { draft: draft({ problems: [{ message: "a" }, { message: "b" }] }) })].map((next) => [next.text, next.action.variant]),
+    [["Finish the email: 2 things left before it can be approved", "secondary"]],
+  );
+  assert.equal(step({}, { draft: draft({ canApprove: false }) }).text, "The email is ready for the owner's approval");
+  assert.equal(step({}, { draft: draft({ canApprove: false }) }).action.variant, "secondary", "nobody but the owner gets a filled review button");
+  assert.match(step({}, { draft: draft({ approval: { state: "stale" } }) }).text, /approve it again/);
+  const approved = { state: "current", approvedByName: "Grace", approvedAt: "2027-03-02T10:00:00.000Z", draftVersion: 7 };
+  assert.equal(step({}, { draft: draft({ approval: approved }) }).text, "Send yourself a test of the approved email");
+  assert.equal(step({}, { draft: draft({ approval: approved, testReceipt: { state: "current" } }) }).text, "Schedule the approved email");
+  const scheduled = step({}, { draft: draft({ approval: approved, locked: true, delivery: { state: "scheduled", scheduledAt: "2027-03-05T13:00:00.000Z" } }) });
+  assert.equal(scheduled.idle, true);
+  assert.equal(scheduled.text, "Scheduled to send Fri 5 Mar, 14:00 Berlin.");
+  for (const status of ["sent", "cancelled"]) {
+    const done = step({ status }, { missing: true });
+    assert.equal(done.idle, true);
+    assert.ok(!done.action, `a ${status} issue offers no draft to start`);
+  }
+  assert.equal(step({}, { error: new Error("down") }).idle, true);
+
+  // Closed rows say what is inside; the technical record keeps machine values out of the page.
+  assert.equal(historySummary(draft({ blocks: [{ updatedAt: "2027-03-01T09:05:00.000Z" }, { updatedAt: "2027-03-02T11:30:00.000Z" }] })), "Last change 2027-03-02 11:30");
+  const rows = technicalRows(draft({ approval: approved, payloadHash: "f".repeat(64), delivery: { state: "scheduled", scheduledAt: "2027-03-05T13:00:00.000Z", campaignKey: "k-1" } }));
+  assert.deepEqual(rows.map(([label]) => label), ["Approved", "Relay", "Relay campaign", "Payload fingerprint"]);
+  assert.equal(rows[0][1], "Grace · 2027-03-02 10:00 · version 7");
+  assert.equal(rows[1][1], "Scheduled · 2027-03-05 13:00");
+});

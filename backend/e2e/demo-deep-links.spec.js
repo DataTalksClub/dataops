@@ -48,7 +48,7 @@ test('a cold load of /newsletter/<issueId> opens the issue details, and unknown 
   await expect(page).toHaveURL(`${server.baseURL}/newsletter/${issue.id}`);
   await expect(page.locator('#newsletter-issue-title')).toHaveText('Weekly #990');
   await expect(page.locator('[data-issue-details]')).toBeVisible();
-  await expect(page.locator('.newsletter-issue-sponsors')).toContainText('Deep Link Sponsor');
+  await expect(page.locator('[data-issue-sponsors]')).toContainText('Deep Link Sponsor');
   // A refresh resolves the same issue page again.
   await page.reload();
   await expect(page.locator('[data-issue-details]')).toBeVisible();

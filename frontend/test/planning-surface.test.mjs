@@ -252,8 +252,6 @@ function createNewsletterDom() {
   const status = surface.setQuery('[role="status"]', new TestElement("p"));
   const alerts = surface.setQuery("[data-alerts]", new TestElement("div"));
   const slots = surface.setQuery("[data-slots]", new TestElement("div"));
-  const issueBody = surface.setQuery("[data-issue-body]", new TestElement("div"));
-  const issueTitle = surface.setQuery("#newsletter-issue-title", new TestElement("h1"));
   const dialog = surface.setQuery("dialog", new TestElement("dialog"));
   const form = dialog.setQuery("form", new TestElement("form"));
   form.setQuery('[role="alert"]', new TestElement("p"));
@@ -274,8 +272,6 @@ function createNewsletterDom() {
     alerts,
     dialog,
     form,
-    issueBody,
-    issueTitle,
     slots,
     status,
     surface,
@@ -1395,31 +1391,31 @@ describe("Planning surface production behavior", () => {
     });
     await harness.surface.renderNewsletterSurface();
     assert.deepEqual(harness.routeTitles, ["Newsletter"]);
-    assert.equal(dom.issueTitle.textContent, "Weekly #42");
-    assert.equal(dom.status.textContent, "");
-    const html = dom.issueBody.innerHTML;
-    assert.match(html, /data-issue-details/);
-    assert.match(
-      dom.surface.innerHTML,
-      /class="newsletter-issue-toolbar" aria-label="Newsletter"><a href="\/newsletter">All issues<\/a><\/nav>/,
-      "the page links back to the planner",
-    );
-    assert.match(html, /<time datetime="2026-08-21">Friday, 21 Aug 2026<\/time>/);
-    assert.match(html, /Time: 14:00 Europe\/Berlin/);
-    assert.match(html, /data-issue-number><strong class="dk-mono">#42<\/strong><\/dd>/);
-    assert.match(html, /href="\/sponsors\/companies\/org-1">Primary Sponsor<\/a>/);
-    assert.match(html, /<strong>Primary:<\/strong> <a href="\/sponsors\/companies\/org-1">Primary Sponsor<\/a> <a class="newsletter-issue-doc" href="https:\/\/docs.example.invalid\/placement" target="_blank" rel="noreferrer">document<\/a>/);
-    assert.match(html, /<strong>Secondary:<\/strong> Plain Sponsor<\/li>/, "a sponsor without a company stays plain text");
-    assert.match(html, /data-issue-campaign-link href="https:\/\/example.invalid\/campaign\/42"[^>]*>Open campaign<\/a>/);
-    assert.match(html, /data-issue-doc-links><div class="newsletter-issue-docs"><a class="newsletter-issue-doc" data-issue-campaign-link /);
-    assert.match(html, /rel="noreferrer">Planning doc<\/a>/);
-    assert.match(html, /data-issue-stats><div class="newsletter-stats-line" data-issue-mailchimp-stats><strong>Mailchimp:<\/strong> 1,000 sent · 500 opens \(50%\)<\/div>/);
-    assert.match(html, /data-issue-card-link href="\/cards\?cardId=card-1"/);
-    assert.match(html, /Done ·\s*<span class="dk-mono">0\/6<\/span> open/);
+    const html = dom.surface.innerHTML;
+    assert.match(html, /<article class="dk-record" data-issue-details>/);
+    assert.match(html, /<a class="dk-record__back" href="\/newsletter">.*<span>Newsletter<\/span><\/a>/, "the way back names the planner");
+    assert.match(html, /<p class="dk-record__context">Weekly issue<\/p><h1 class="dk-record__title" id="newsletter-issue-title"[^>]*>Weekly #42<\/h1>/);
+    // One state badge, then the send day and time as plain facts.
+    assert.equal(html.match(/class="dk-badge/g).length, 1);
+    assert.match(html, /<span class="dk-badge dk-badge--success" data-issue-status>Sent<\/span>/);
+    assert.match(html, /data-issue-date>Fri, 21 Aug 2026<\/span><span class="dk-record__fact">14:00 Berlin<\/span>/);
+    // The heading already says the kind and the number: no fact repeats them.
+    assert.doesNotMatch(html, /<dt>(Number|Kind|Date)<\/dt>/);
+    assert.equal(html.match(/#42/g).length, 1, "the issue number is said once");
+    assert.match(html, /<span class="newsletter-issue-slot__name">Primary<\/span>\s*<span class="newsletter-issue-slot__who"><span class="newsletter-issue-slot__sponsor"><a href="\/sponsors\/companies\/org-1">Primary Sponsor<\/a><\/span><a class="newsletter-issue-slot__doc" href="https:\/\/docs.example.invalid\/placement" target="_blank" rel="noreferrer">Sponsor document<\/a>/);
+    assert.match(html, /<span class="newsletter-issue-slot__sponsor">Plain Sponsor<\/span>/, "a sponsor without a company stays plain text");
+    assert.doesNotMatch(html, /data-slot-book|data-slot-release/, "a sent issue's slots are read-only");
+    assert.match(html, /<dt>Links<\/dt><dd><span class="newsletter-issue-links" data-issue-links><a href="https:\/\/example.invalid\/campaign\/42" data-issue-campaign-link target="_blank" rel="noreferrer">Sent campaign<\/a><a href="[^"]+" target="_blank" rel="noreferrer">Planning doc<\/a>/);
+    assert.match(html, /<h2 class="dk-record__section-title">Performance<\/h2><dl class="dk-dl" data-issue-stats><dt>Sent<\/dt><dd>1,000<\/dd><dt>Opens<\/dt><dd>500 \(50%\)<\/dd><\/dl>/);
+    assert.match(html, /<dt>Card<\/dt><dd><a href="\/cards\?cardId=card-1" data-issue-card-link>Open card<\/a><span class="dk-dl__note">Done, all 6 tasks done<\/span><\/dd>/);
+    // A sent issue has no step left and offers no draft to start.
+    assert.match(html, /class="dk-next dk-next--idle"[^>]*>.*Sent\. Nothing is due on this issue\./);
+    assert.doesNotMatch(html, /data-start-draft|dk-button--primary/);
+    assert.match(html, /data-issue-edit>Edit issue<\/button>/);
     assert.doesNotMatch(html, /Markdown/, "the retired Markdown preview link is gone");
   });
 
-  test("the issue page shows a loading state until the issue arrives and then clears it", async () => {
+  test("the issue page loads in the record's shape, reads the issue and its draft together, then shows the issue", async () => {
     const dom = createNewsletterDom();
     let resolveIssue;
     const harness = createPlanningHarness({
@@ -1432,12 +1428,10 @@ describe("Planning surface production behavior", () => {
         })),
     });
     const rendering = harness.surface.renderNewsletterSurface();
-    assert.match(
-      dom.surface.innerHTML,
-      /class="planner-load-state" role="status">Loading newsletter issue…</,
-      "the shell names the load in progress",
-    );
-    assert.equal(dom.issueBody.innerHTML, "", "no issue content before the data arrives");
+    assert.match(dom.surface.innerHTML, /data-issue-loading/);
+    assert.match(dom.surface.innerHTML, /<a class="dk-record__back" href="\/newsletter">/, "the way back is there while it loads");
+    assert.match(dom.surface.innerHTML, /Loading newsletter issue…<\/h1>/, "the loading state names the record");
+    assert.doesNotMatch(dom.surface.innerHTML, /data-issue-details/, "no issue content before the data arrives");
     // The issue and its email draft are read together: one loading state.
     assert.deepEqual(
       harness.requests.map((entry) => String(entry.url).replace(/^.*\/api\//, "/api/")).sort(),
@@ -1448,15 +1442,21 @@ describe("Planning surface production behavior", () => {
       kind: "weekly",
       label: "Weekly #42",
       publicationDate: "2026-08-21",
-      status: "sent",
+      status: "drafting",
       slots: {},
     });
     await rendering;
-    assert.equal(dom.status.textContent, "", "the loading state is cleared once the issue arrives");
-    assert.match(dom.issueBody.innerHTML, /data-issue-details/);
+    const html = dom.surface.innerHTML;
+    assert.doesNotMatch(html, /data-issue-loading|Loading newsletter issue/, "the loading state is gone once the issue arrives");
+    assert.match(html, /data-issue-details/);
+    // No draft yet: the next step starts it, with the page's one filled button.
+    assert.match(html, /<p class="dk-next__text">Start the email draft<\/p>/);
+    assert.equal(html.match(/dk-button--primary/g).length, 1);
+    assert.match(html, /class="dk-button dk-button--primary" data-start-draft>Start the draft<\/button>/);
+    assert.match(html, /<span class="dk-record__fact">in 8 days<\/span>/, "the head says how far the send day is");
   });
 
-  test("the issue page shows honest empty states without stats, docs, number, or card", async () => {
+  test("the issue page drops empty facts and offers to book an open slot", async () => {
     const dom = createNewsletterDom();
     const issue = {
       id: "issue-solo",
@@ -1464,6 +1464,7 @@ describe("Planning surface production behavior", () => {
       label: "Stand-alone newsletter",
       publicationDate: "2026-08-26",
       status: "planned",
+      cardDueDate: "2026-08-14",
       slots: { primary: {} },
     };
     const harness = createPlanningHarness({
@@ -1472,15 +1473,18 @@ describe("Planning surface production behavior", () => {
       request: async () => issue,
     });
     await harness.surface.renderNewsletterSurface();
-    const html = dom.issueBody.innerHTML;
-    assert.match(html, /data-issue-stats-empty>No performance stats recorded\.<\/p>/);
-    assert.doesNotMatch(html, /data-issue-number|data-issue-doc-links|data-issue-stats>/);
-    assert.match(html, /<strong>Sponsor:<\/strong> open<\/li>/);
-    assert.match(html, /data-no-card>No card yet<\/span>/);
+    const html = dom.surface.innerHTML;
+    assert.match(html, /<p class="dk-record__context">Stand-alone email<\/p>/);
+    assert.doesNotMatch(html, /Performance<|data-issue-stats>|data-issue-links|<dt>Links|<dt>Note/, "no empty rows or sections");
+    assert.match(html, /<h2 class="dk-record__section-title">Sponsor<\/h2>/);
+    assert.match(html, /<span class="newsletter-issue-slot__name">Slot<\/span>\s*<span class="newsletter-issue-slot__who"><span class="newsletter-issue-slot__open">Open<\/span>/);
+    assert.match(html, /data-slot-book="primary" data-issue-id="issue-solo" aria-label="Book a sponsor for the sponsor slot of Stand-alone newsletter">Book a sponsor<\/button>/);
+    assert.match(html, /<dt>Card<\/dt><dd><span data-no-card>Not created yet\. The daily run creates it tomorrow\.<\/span><\/dd>/);
+    assert.match(html, /role="menuitem" data-issue-create-card>Create card now<\/button>/, "creating the card early is a More menu item");
     assert.doesNotMatch(html, /data-issue-card-link/);
   });
 
-  test("an unknown issue id shows a friendly not-found state with a way back", async () => {
+  test("an unknown issue id says which record is missing and offers the way back", async () => {
     const dom = createNewsletterDom();
     const harness = createPlanningHarness({
       newsletter: dom,
@@ -1490,26 +1494,36 @@ describe("Planning surface production behavior", () => {
       },
     });
     await harness.surface.renderNewsletterSurface();
-    const html = dom.issueBody.innerHTML;
-    assert.match(html, /data-issue-notfound>\s*<strong>Newsletter issue not found<\/strong>/);
-    assert.match(html, /href="\/newsletter"/);
-    assert.doesNotMatch(html, /data-issue-details|"error"/, "no raw error reaches the page");
+    const html = dom.surface.innerHTML;
+    assert.match(html, /data-issue-notfound>[\s\S]*<a class="dk-record__back" href="\/newsletter">[\s\S]*>Newsletter issue not found<\/h1>/);
+    assert.doesNotMatch(html, /data-issue-details|"error"|data-issue-retry/, "no raw error reaches the page");
   });
 
-  test("a failed issue load says so and links back instead of showing raw JSON", async () => {
+  test("a failed issue load says so and offers Retry and the way back instead of raw JSON", async () => {
     const dom = createNewsletterDom();
+    let attempts = 0;
     const harness = createPlanningHarness({
       newsletter: dom,
       route: { params: new URLSearchParams({ issueId: "issue-x" }) },
-      request: async () => {
-        throw new Error("Storage unavailable");
+      request: async (url) => {
+        if (String(url).endsWith("/draft")) throw Object.assign(new Error("No draft"), { code: "draft_missing" });
+        attempts += 1;
+        if (attempts === 1) throw new Error("Storage unavailable");
+        return { id: "issue-x", kind: "weekly", label: "Weekly #7", publicationDate: "2026-08-21", status: "planned", slots: {} };
       },
     });
     await harness.surface.renderNewsletterSurface();
-    const html = dom.issueBody.innerHTML;
-    assert.match(html, /<strong>Newsletter issue unavailable<\/strong>/);
+    const html = dom.surface.innerHTML;
+    assert.match(html, />Newsletter issue unavailable<\/h1>/);
     assert.match(html, /Storage unavailable/);
-    assert.match(html, /href="\/newsletter"/);
+    assert.match(html, /<a class="dk-record__back" href="\/newsletter">/);
+    assert.match(html, /data-issue-retry>Retry<\/button>/);
+    // Retry reads the issue again in place.
+    const retry = new TestElement("button");
+    retry.closest = (selector) => (selector === "[data-issue-retry]" ? retry : null);
+    for (const listener of dom.surface.listeners.get("click")) listener({ target: retry });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.match(dom.surface.innerHTML, /data-issue-details[\s\S]*Weekly #7/);
   });
 
   test("removes a slot's sponsor from the row after confirming, and again when done tasks would stay", async () => {

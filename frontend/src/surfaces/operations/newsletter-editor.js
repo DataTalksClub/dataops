@@ -1,23 +1,22 @@
-// The newsletter email editor on the issue page (/newsletter/<issueId>).
+// The newsletter email editor: the body of the Email section on the issue
+// page (/newsletter/<issueId>).
 //
 // Two panes, like a newsletter builder: on the left the email's subject and
 // inbox preview, the ordered list of blocks (each opens into its own form) and
 // "Add block" with a block-type picker; on the right a live preview of the
 // whole email, re-rendered by DataOps from the unsaved form state as you type.
-// "View full email" opens the review page with the exact rendered email and
-// the owner's approval. Everything is stored in DataOps only; nothing is
-// imported from or written to Relay here. Ids, history and delete sit in
-// collapsed "More" / "Details" disclosures, away from the primary surface.
+// Everything is stored in DataOps only; nothing is imported from or written to
+// Relay here.
+//
+// The issue page owns what surrounds the editor: the next step with its one
+// control (start the draft, open the full email for review), and the email's
+// history and technical details. The editor tells the page about every draft
+// it reads or saves through `onDraft`, and hands it `startDraft` and
+// `loadHistory`.
 
-import { collectFields, createDom, failureText, fieldControl, formatWhen } from "./newsletter-editor-dom.js";
+import { collectFields, createDom, failureText, fieldControl, formatWhen, historyLine } from "./newsletter-editor-dom.js";
 
 const enc = encodeURIComponent;
-const APPROVAL_TEXT = {
-  current: "Approved",
-  stale: "Approval out of date",
-  none: "Not approved",
-};
-
 /** One-line summary of a block for its collapsed row. */
 function blockSummary(block) {
   const data = block.data || {};
@@ -36,6 +35,7 @@ export function createNewsletterEditor({
 }) {
   const dom = createDom(documentRef);
   const { el, button } = dom;
+  // `confirmFn(message, { title, confirmLabel })` answers true or false, now or later.
   const confirmUser = confirmFn || ((message) => globalThis.confirm(message));
 
   // The draft read on its own, so a page can start it beside its other reads
@@ -52,29 +52,18 @@ export function createNewsletterEditor({
 
   // `draftRead` is a readDraft() result already in flight: the page that
   // started it beside the issue itself shows one loading state for both.
-  async function mount(container, issueId, { draftRead = null } = {}) {
+  // `onDraft` hears `{ draft }`, `{ missing: true }` or `{ error }` after the
+  // first read and after every save. `canStart` is false for an issue that no
+  // longer takes a draft (sent or cancelled).
+  async function mount(container, issueId, { draftRead = null, onDraft = null, canStart = true } = {}) {
     const base = workApiUrl(`/api/newsletter-issues/${enc(issueId)}/draft`);
-    const section = el("section", "newsletter-editor");
+    const section = el("div", "newsletter-editor");
     section.dataset.newsletterEditor = "";
-    section.setAttribute("aria-labelledby", "newsletter-editor-title");
-    const head = el("div", "newsletter-editor__head");
-    const heading = el("h2", "newsletter-editor__title", "Email");
-    heading.id = "newsletter-editor-title";
-    const badge = el("span", "dk-badge");
-    badge.dataset.approvalState = "";
-    badge.hidden = true;
-    const fullLink = el("a", "dk-button dk-button--sm dk-button--secondary", "View full email");
-    fullLink.href = `/newsletter-issues/${enc(issueId)}/preview`;
-    fullLink.target = "_blank";
-    fullLink.rel = "noreferrer";
-    fullLink.dataset.fullEmailLink = "";
-    fullLink.hidden = true;
-    head.append(heading, badge, fullLink);
     const status = el("p", "newsletter-editor__status");
     status.setAttribute("role", "status");
     status.dataset.editorStatus = "";
     const body = el("div", "newsletter-editor__body");
-    section.append(head, status, body);
+    section.append(status, body);
     container.append(section);
 
     let draft = null;
@@ -97,6 +86,7 @@ export function createNewsletterEditor({
       const wasScheduled = Boolean(draft?.locked);
       draft = next;
       render();
+      onDraft?.({ draft });
       if (message) {
         const unscheduled = wasScheduled && !draft.locked ? " The Relay schedule was cancelled first (confirmed by Relay)." : "";
         const withdrawn = hadApproval && draft.approval?.state !== "current" ? " The owner's approval was withdrawn; review again before sending." : "";
@@ -152,29 +142,30 @@ export function createNewsletterEditor({
 
     // ------------------------------------------------------------ pieces
 
-    function renderStart() {
-      body.replaceChildren();
-      const panel = el("div", "dk-card newsletter-editor__start");
-      panel.dataset.startPanel = "";
-      panel.append(
-        el("p", "", "This issue has no email draft yet. Start it here and build it block by block; nothing is imported from anywhere."),
-      );
-      const start = button("Start the draft", "primary", "start-draft");
-      start.dataset.startDraft = "";
-      start.addEventListener("click", async () => {
-        start.disabled = true;
-        say("Starting the draft…");
-        try {
-          const result = await request(base, { method: "POST", body: "{}" });
-          const staged = (result.sponsorStaging || []).filter((item) => item.status === "ok").length;
-          setDraft(result.draft, staged ? `Draft started; the sponsor document was added.` : "Draft started. Add blocks on the left.");
-        } catch (error) {
-          start.disabled = false;
-          say(`Could not start the draft: ${error.message}`, "danger");
-        }
-      });
-      panel.append(start);
-      body.append(panel);
+    // No draft: the section says so. The page's next step starts one.
+    function renderEmpty() {
+      const empty = el("p", "dk-hint", canStart ? "No email draft yet." : "No email was built in DataOps for this issue.");
+      empty.dataset.editorEmpty = "";
+      body.replaceChildren(empty);
+    }
+
+    let starting = false;
+    /** Starts an empty draft. Resolves true when the draft exists. */
+    async function startDraft() {
+      if (draft || starting) return Boolean(draft);
+      starting = true;
+      say("Starting the draft…");
+      try {
+        const result = await request(base, { method: "POST", body: "{}" });
+        const staged = (result.sponsorStaging || []).filter((item) => item.status === "ok").length;
+        setDraft(result.draft, staged ? `Draft started; the sponsor document was added.` : "Draft started. Add blocks on the left.");
+        return true;
+      } catch (error) {
+        say(`Could not start the draft: ${error.message}`, "danger");
+        return false;
+      } finally {
+        starting = false;
+      }
     }
 
     function renderEnvelope() {
@@ -210,12 +201,7 @@ export function createNewsletterEditor({
         target.replaceChildren();
         const list = el("ol", "newsletter-editor__history");
         list.dataset.history = "";
-        for (const rev of [...result.revisions].reverse()) {
-          const fields = (rev.changes || []).map((change) => change.field).join(", ");
-          const who = rev.origin.startsWith("relay") || rev.origin === "import" ? `Relay (${rev.relayActor || "archived"})` : rev.actorName || "?";
-          const parts = [formatWhen(rev.createdAt), rev.origin, rev.label || "", who, fields, rev.detail || ""].filter(Boolean);
-          list.append(el("li", "", parts.join(" · ")));
-        }
+        for (const rev of [...result.revisions].reverse()) list.append(el("li", "", historyLine(rev)));
         target.append(result.revisions.length ? list : el("p", "dk-hint", "No history yet."));
       } catch (error) {
         target.replaceChildren(el("p", "dk-field-error", `History unavailable: ${error.message}`));
@@ -273,6 +259,7 @@ export function createNewsletterEditor({
         for (const problem of block.problems) problems.append(el("li", "", problem));
         form.append(problems);
       }
+      let save = null;
       if (block.readOnly) {
         const values = el("dl", "newsletter-editor__values");
         values.dataset.blockReadonly = "";
@@ -295,9 +282,8 @@ export function createNewsletterEditor({
           control.querySelector("[data-block-field]").addEventListener("input", () => schedulePreview());
           form.append(control);
         }
-        const save = button("Save block", "primary", "save");
+        save = button("Save block", "primary", "save");
         save.type = "submit";
-        form.append(save);
         form.addEventListener("submit", async (event) => {
           event.preventDefault();
           save.disabled = true;
@@ -310,27 +296,28 @@ export function createNewsletterEditor({
           }
         });
       }
-      const more = el("details", "newsletter-editor__more");
-      more.dataset.blockMore = "";
-      more.append(el("summary", "", "More"));
-      const changed = block.updatedByName ? ` · last change ${block.updatedByName}, ${formatWhen(block.updatedAt)}` : "";
-      more.append(el("p", "dk-hint dk-mono", `${block.type} · ${block.id} · v${block.version}${changed}`));
-      const history = el("div", "");
+      // The block's own actions: Save leads, History and Delete follow it.
+      const actions = el("div", "newsletter-editor__block-actions");
+      if (save) actions.append(save);
+      const history = el("div", "newsletter-editor__block-history");
       const historyButton = button("History", "secondary", "history");
       historyButton.addEventListener("click", () => loadHistory(history, block.id));
-      more.append(historyButton);
+      actions.append(historyButton);
       if (block.canDelete) {
-        const remove = button("Delete block", "danger", "delete");
+        const remove = button("Delete block", "secondary", "delete");
+        remove.classList.add("newsletter-editor__delete");
         remove.addEventListener("click", () => guarded(async () => {
-          if (!confirmUser(`Delete "${block.label}" from this draft?`)) return;
+          const sure = await confirmUser(`Delete "${block.label}" from this draft? Its content goes with it.`, { title: "Delete block", confirmLabel: "Delete block" });
+          if (!sure) return;
           const result = await request(`${base}/blocks/${enc(block.id)}`, { method: "DELETE" });
           if (openId === block.id) openId = "";
           setDraft(result.draft, `Deleted ${block.label}.`);
         }));
-        more.append(remove);
+        actions.append(remove);
       }
-      more.append(history);
-      form.append(more);
+      form.append(actions);
+      if (block.updatedByName) form.append(el("p", "dk-hint", `Last change: ${block.updatedByName}, ${formatWhen(block.updatedAt)}`));
+      form.append(history);
       item.append(form);
       return item;
     }
@@ -364,52 +351,19 @@ export function createNewsletterEditor({
       target.append(grid);
     }
 
-    function renderDetails() {
-      const details = el("details", "newsletter-editor__details");
-      details.dataset.editorDetails = "";
-      details.append(el("summary", "", "Details and history"));
-      const facts = el("dl", "newsletter-editor__facts");
-      const fact = (label, value) => facts.append(el("dt", "", label), el("dd", "dk-mono", value));
-      fact("Issue", draft.issueId);
-      fact("Draft version", String(draft.version));
-      fact("Payload sha256", draft.payloadHash);
-      fact("Browser view", draft.webViewUrl);
-      const approval = draft.approval || {};
-      if (approval.approvedAt) {
-        fact("Approved", [approval.approvedByName || approval.approvedBy, formatWhen(approval.approvedAt), `v${approval.draftVersion}`].join(" · "));
-      }
-      const delivery = draft.delivery;
-      if (delivery) {
-        const relayDetail = delivery.relayStatus && delivery.relayStatus !== delivery.state ? delivery.relayStatus : null;
-        fact("Relay", [delivery.state, delivery.campaignKey, formatWhen(delivery.scheduledAt), relayDetail].filter(Boolean).join(" · "));
-      }
-      const history = el("div", "");
-      const historyButton = button("Load history", "secondary", "draft-history");
-      historyButton.addEventListener("click", () => loadHistory(history));
-      details.append(facts, historyButton, history);
-      return details;
-    }
-
     function render() {
       body.replaceChildren();
-      badge.hidden = false;
-      const state = draft.approval?.state || "none";
-      badge.textContent = APPROVAL_TEXT[state] || state;
-      badge.className = `dk-badge ${state === "current" ? "dk-badge--success" : state === "stale" ? "dk-badge--warning" : ""}`.trim();
-      badge.dataset.approvalState = state;
-      fullLink.hidden = false;
-
       const panes = el("div", "newsletter-editor__panes");
       const left = el("div", "newsletter-editor__left");
       left.dataset.editorLeft = "";
       if (draft.locked) {
-        const when = formatWhen(draft.delivery?.scheduledAt);
+        // The page's next step says when it sends; this says what an edit does.
         const deliveryState = draft.delivery?.state;
         const lockMessage = deliveryState === "sending"
-          ? `Sending in Relay (${when}). Edits are locked while Relay is sending.`
+          ? "Edits are locked while Relay is sending."
           : deliveryState === "sent"
-            ? `Sent via Relay (${when}). This email has already been sent.`
-            : `Scheduled in Relay for ${when}. Saving any change first cancels that schedule (checked with Relay); then the email needs a new approval, test and schedule.`;
+            ? "This email has already been sent; it can no longer be edited."
+            : "Saving any change first cancels the Relay schedule (checked with Relay); then the email needs a new approval, test and schedule.";
         const lock = el("p", "newsletter-editor__locked", lockMessage);
         lock.dataset.draftLocked = "";
         left.append(lock);
@@ -421,13 +375,22 @@ export function createNewsletterEditor({
           left.append(failed);
         }
       }
+      // What stands between the draft and approval, apart from the blocks
+      // marked "Needs content" below: the subject and the sponsor slots.
+      const general = (draft.problems || []).filter((problem) => !problem.blockId);
+      if (general.length) {
+        const list = el("ul", "newsletter-editor__problems");
+        list.dataset.draftProblems = "";
+        for (const problem of general) list.append(el("li", "", problem.message));
+        left.append(list);
+      }
       left.append(renderEnvelope());
       const list = el("ol", "newsletter-editor__blocks");
       list.dataset.blockList = "";
       draft.blocks.forEach((block, index) => list.append(renderBlock(block, index)));
       left.append(list);
       {
-        const add = button(pickerOpen ? "Close block types" : "Add block", "primary", "add");
+        const add = button(pickerOpen ? "Close block types" : "Add block", "secondary", "add");
         add.dataset.addBlock = "";
         const pickerBox = el("div", "newsletter-editor__add");
         add.addEventListener("click", () => {
@@ -452,15 +415,9 @@ export function createNewsletterEditor({
       frame.setAttribute("sandbox", "");
       frame.dataset.livePreview = "";
       frame.dataset.previewState = "loading";
-      if (draft.problems?.length) {
-        const things = `${draft.problems.length} thing${draft.problems.length === 1 ? "" : "s"}`;
-        const count = el("p", "dk-hint", `${things} to finish before the owner can approve: ${draft.problems.map((p) => p.message).join(" ")}`);
-        count.dataset.draftProblems = "";
-        right.append(count);
-      }
       right.append(el("h3", "newsletter-editor__pane-title", "Live preview"), envelope, frame);
       panes.append(left, right);
-      body.append(panes, renderDetails());
+      body.append(panes);
       // Opening or closing a block rebuilds the panes: keep showing the last preview.
       showPreview();
     }
@@ -472,16 +429,19 @@ export function createNewsletterEditor({
       draft = read.value.draft;
       say("");
       render();
+      onDraft?.({ draft });
       schedulePreview(0);
     } catch (error) {
       if (error.code === "draft_missing") {
         say("");
-        renderStart();
+        renderEmpty();
+        onDraft?.({ missing: true });
       } else {
         say(`Email draft unavailable: ${error.message}`, "danger");
+        onDraft?.({ error });
       }
     }
-    return section;
+    return { section, startDraft, loadHistory, draft: () => draft };
   }
 
   return { mount, readDraft };

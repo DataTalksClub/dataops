@@ -1107,54 +1107,84 @@ a.calendar-day-timeline-title:hover {
 }
 
 /* The per-issue page: one issue's facts under the planner header. */
-.newsletter-issue-page .newsletter-issue-details {
-  max-width: 720px;
-}
-.newsletter-issue-page .newsletter-issue-details .newsletter-slot-title {
-  margin: var(--dk-space-2) 0 var(--dk-space-3);
-}
-.newsletter-issue-facts {
+/* Issue page (/newsletter/<id>): a record page (dakit record detail). */
+.newsletter-issue-skeleton {
   display: grid;
+  gap: var(--dk-gap-control);
+}
+.newsletter-issue-skeleton .dk-skeleton:nth-child(2) { width: 72%; }
+.newsletter-issue-skeleton .dk-skeleton:nth-child(3) { width: 48%; }
+.newsletter-issue-unavailable {
   margin: 0;
-  gap: var(--dk-space-3);
-}
-.newsletter-issue-facts > div {
-  display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
-  gap: var(--dk-space-3);
-  align-items: baseline;
-}
-.newsletter-issue-facts dt {
   color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-  font-weight: 600;
 }
-.newsletter-issue-facts dd {
-  display: flex;
-  flex-wrap: wrap;
-  min-width: 0;
-  margin: 0;
-  gap: var(--dk-space-2);
-  align-items: baseline;
+.newsletter-issue-error[hidden] {
+  display: none;
 }
-.newsletter-issue-sponsors {
-  display: flex;
+.newsletter-issue-links {
+  display: inline-flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-1) var(--dk-space-4);
+}
+/* Sponsor slots: one row each, name, who holds it, then its controls. */
+.newsletter-issue-slots {
+  display: grid;
   margin: 0;
   padding: 0;
-  gap: var(--dk-space-2) var(--dk-space-4);
   list-style: none;
 }
-.newsletter-issue-docs,
-.newsletter-issue-docs .newsletter-issue-doc {
-  display: inline-flex;
+.newsletter-issue-slot {
+  display: grid;
+  grid-template-columns: minmax(112px, max-content) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--dk-space-2) var(--dk-space-4);
+  min-height: var(--dk-size-control-lg);
+  padding: var(--dk-space-2) 0;
+  border-top: 1px solid var(--dk-border-default);
 }
-.newsletter-issue-actions {
+.newsletter-issue-slot:last-child {
+  border-bottom: 1px solid var(--dk-border-default);
+}
+.newsletter-issue-slot > .newsletter-slot__picker {
+  grid-column: 1 / -1;
+}
+.newsletter-issue-slot__name,
+.newsletter-issue-slot__open {
+  color: var(--dk-text-muted);
+}
+.newsletter-issue-slot__name {
+  font-size: var(--dk-text-sm);
+}
+.newsletter-issue-slot__who {
   display: flex;
-  margin-top: var(--dk-space-4);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-1) var(--dk-space-4);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.newsletter-issue-toolbar {
-  margin-bottom: var(--dk-space-2);
+.newsletter-issue-slot__doc {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--dk-text-sm);
+}
+.newsletter-issue-slot__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--dk-space-2);
+}
+.newsletter-issue-channel {
+  display: block;
+}
+@media (max-width: 560px) {
+  .newsletter-issue-slot {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .newsletter-issue-slot__name {
+    grid-column: 1 / -1;
+  }
 }
 
 .newsletter-campaign-field {
@@ -1193,18 +1223,11 @@ a.calendar-day-timeline-title:hover {
 /* Issue page: the two-pane email editor (operations/newsletter-editor.js). */
 .newsletter-editor {
   display: grid;
-  margin-top: var(--dk-space-6);
   gap: var(--dk-space-3);
+  min-width: 0;
 }
-.newsletter-editor__head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--dk-space-3);
-  align-items: center;
-}
-.newsletter-editor__title {
+.newsletter-editor__status {
   margin: 0;
-  font-size: var(--dk-text-lg);
 }
 .newsletter-editor__status:empty {
   display: none;
@@ -1217,7 +1240,7 @@ a.calendar-day-timeline-title:hover {
 }
 .newsletter-editor__panes {
   display: grid;
-  grid-template-columns: minmax(320px, 5fr) minmax(360px, 7fr);
+  grid-template-columns: minmax(300px, 5fr) minmax(340px, 7fr);
   gap: var(--dk-space-5);
   align-items: start;
 }
@@ -1226,8 +1249,7 @@ a.calendar-day-timeline-title:hover {
 .newsletter-editor__blocks,
 .newsletter-editor__block-form,
 .newsletter-editor__envelope,
-.newsletter-editor__add,
-.newsletter-editor__start {
+.newsletter-editor__add {
   display: grid;
   gap: var(--dk-space-3);
 }
@@ -1244,9 +1266,23 @@ a.calendar-day-timeline-title:hover {
   position: sticky;
   top: var(--dk-space-4);
 }
-.newsletter-editor__envelope,
-.newsletter-editor__start {
+.newsletter-editor__envelope {
   padding: var(--dk-space-4);
+}
+/* A form's own button keeps its width; it does not stretch across the pane. */
+.newsletter-editor__envelope > .dk-button,
+.newsletter-editor__left > .dk-button {
+  justify-self: start;
+}
+.newsletter-editor__block-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dk-space-2);
+}
+.newsletter-editor__delete {
+  margin-left: auto;
+  color: var(--dk-danger-text);
 }
 .newsletter-editor__blocks {
   margin: 0;
@@ -1312,17 +1348,6 @@ a.calendar-day-timeline-title:hover {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.newsletter-editor__more,
-.newsletter-editor__details {
-  display: grid;
-  gap: var(--dk-space-2);
-  color: var(--dk-text-muted);
-  font-size: var(--dk-text-sm);
-}
-.newsletter-editor__more summary,
-.newsletter-editor__details summary {
-  cursor: pointer;
-}
 .newsletter-editor__picker {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -1332,16 +1357,14 @@ a.calendar-day-timeline-title:hover {
   margin: 0;
   font-size: var(--dk-text-body);
 }
-.newsletter-editor__envelope-preview,
-.newsletter-editor__facts {
+.newsletter-editor__envelope-preview {
   display: grid;
   grid-template-columns: max-content 1fr;
   gap: var(--dk-space-1) var(--dk-space-3);
   margin: 0;
   font-size: var(--dk-text-sm);
 }
-.newsletter-editor__envelope-preview dd,
-.newsletter-editor__facts dd {
+.newsletter-editor__envelope-preview dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -1360,10 +1383,14 @@ a.calendar-day-timeline-title:hover {
   color: var(--dk-info-text);
 }
 .newsletter-editor__history {
+  display: grid;
+  gap: var(--dk-space-1);
   margin: 0;
   padding-left: var(--dk-space-5);
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
 }
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .newsletter-editor__panes {
     grid-template-columns: 1fr;
   }

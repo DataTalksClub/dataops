@@ -85,6 +85,33 @@ test('books, changes and removes a slot sponsor from the issue row', async ({ br
     await page.setViewportSize({ width: 375, height: 800 });
     await expect(row).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+    // The same slot controls on the issue's own page: one row per slot.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`/newsletter/${issue.id}`);
+    const slot = page.locator('[data-issue-sponsors] [data-slot-position="secondary"]');
+    await expect(slot).toContainText('Open');
+    await slot.getByRole('button', { name: 'Book a sponsor for the secondary slot of Weekly #901' }).click();
+    await slot.getByRole('combobox').fill('Alpha');
+    await slot.getByRole('option', { name: /Synthetic Slot Alpha/ }).click();
+    await expect(slot.locator('.newsletter-issue-slot__sponsor a')).toHaveText('Synthetic Slot Alpha');
+    await expect(slot.locator('.newsletter-issue-slot__sponsor a')).toHaveAttribute('href', `/sponsors/companies/${first.id}`);
+    // Removing asks in a dialog whose confirming button is the destructive one; Cancel keeps the sponsor.
+    const confirm = page.locator('dialog[data-issue-confirm]');
+    await slot.getByRole('button', { name: 'Remove Synthetic Slot Alpha from the secondary slot of Weekly #901' }).click();
+    await expect(confirm).toContainText('Remove Synthetic Slot Alpha from the secondary slot of Weekly #901?');
+    await expect(confirm.locator('.dk-button--danger')).toHaveText('Remove sponsor');
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(slot.locator('.newsletter-issue-slot__sponsor')).toHaveText('Synthetic Slot Alpha');
+    await slot.getByRole('button', { name: /^Remove Synthetic Slot Alpha/ }).click();
+    await confirm.locator('.dk-button--danger').click();
+    await expect(slot.getByRole('button', { name: 'Book a sponsor for the secondary slot of Weekly #901' })).toBeVisible();
+    saved = await (await request.get(`/api/newsletter-issues/${issue.id}`)).json();
+    expect(saved.slots.secondary).toEqual({});
+    // Phone: one column, nothing runs off the side.
+    await page.setViewportSize({ width: 360, height: 800 });
+    await expect(slot).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   } finally {
     await context.close();
   }

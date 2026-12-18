@@ -7,6 +7,33 @@ export function formatWhen(iso) {
   return String(iso).slice(0, 16).replace("T", " ");
 }
 
+const HISTORY_FIELDS = { previewText: "inbox preview text" };
+const fieldName = (field) => HISTORY_FIELDS[field] || String(field).replaceAll("_", " ");
+
+/** One line of the email's history in plain words: when, who, what. */
+export function historyLine(revision) {
+  const label = revision.label || "block";
+  const fields = (revision.changes || []).map((change) => fieldName(change.field)).join(", ");
+  const relay = String(revision.origin || "").startsWith("relay") || revision.origin === "import";
+  const who = relay ? "Relay" : revision.actorName || "Someone";
+  const what = {
+    create: "started the draft",
+    add: `added ${label}`,
+    edit: `edited ${label}${fields ? `: ${fields}` : ""}`,
+    details: `changed the ${fields || "subject"}`,
+    delete: `deleted ${label}`,
+    move: `moved ${label}`,
+    approve: "approved the email",
+    "test-send": "sent a test",
+    "test-receipt": "confirmed the test arrived",
+    "sponsor-test": "sent a sponsor test copy",
+    "sponsor-doc": `updated ${label} from the sponsor document`,
+    schedule: "scheduled the send",
+    cancel: "cancelled the schedule",
+  }[revision.origin] || `${String(revision.origin || "changed").replaceAll("-", " ")} ${revision.label || ""}`.trim();
+  return [formatWhen(revision.createdAt), who, what].filter(Boolean).join(" · ");
+}
+
 export function createDom(documentRef) {
   const el = (tag, className, text) => {
     const node = (documentRef || globalThis.document).createElement(tag);

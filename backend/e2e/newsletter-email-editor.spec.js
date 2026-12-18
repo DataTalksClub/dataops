@@ -36,7 +36,14 @@ test('builds an issue email in DataOps with a live preview, and approval stays w
     const issue = await created.json();
 
     await page.goto(`/newsletter/${issue.id}`);
+    // The issue is a record page: the way back, one state, and the next step with the page's one filled button.
+    await expect(page.locator('.dk-record__back')).toHaveText('Newsletter');
+    await expect(page.locator('.dk-record__title')).toHaveText('Weekly #977');
+    await expect(page.locator('.dk-record__state .dk-badge')).toHaveText(['Drafting']);
+    await expect(page.locator('[data-issue-next-step]')).toContainText('Start the email draft');
     await expect(page.locator('[data-start-draft]')).toBeVisible();
+    await expect(page.locator('.dk-button--primary:visible')).toHaveText(['Start the draft']);
+    await expect(page.locator('[data-issue-disclosures]')).toBeHidden();
     await expect(page.locator('body')).not.toContainText('Import blocks from Relay');
     await page.locator('[data-start-draft]').click();
     await expect(page.locator('[data-block-id]')).toHaveCount(1);
@@ -54,7 +61,23 @@ test('builds an issue email in DataOps with a live preview, and approval stays w
     await envelope.locator('input[name="subject"]').fill('E2E subject | DataTalks.Club Weekly');
     await envelope.locator('[data-action="save-envelope"]').click();
     await expect(page.locator('[data-editor-status]')).toContainText('Subject saved');
-    await expect(page.locator('[data-approval-state]')).toHaveText('Not approved');
+    // The next step follows the draft; the full email opens from it, and nowhere else.
+    await expect(page.locator('[data-issue-next-step]')).toContainText('Finish the email');
+    await expect(page.locator('[data-full-email-link]')).toHaveCount(1);
+    await expect(page.locator('[data-full-email-link]')).toHaveAttribute('href', `/newsletter-issues/${issue.id}/preview`);
+    await expect(page.locator('.dk-button--primary:visible')).toHaveText(['Save block']);
+    // History and the technical record are closed rows that say what is inside.
+    await expect(page.locator('[data-issue-history] .dk-disclosure__meta')).toContainText('Last change');
+    await page.locator('[data-issue-history] summary').click();
+    await expect(page.locator('[data-issue-history] [data-history] li').first()).toContainText('changed the subject');
+    await expect(page.locator('[data-issue-technical]')).not.toHaveAttribute('open', '');
+    // The issue is edited from its own page, and an open slot is booked from its row.
+    await expect(page.locator('[data-issue-sponsors] [data-slot-book]')).toHaveText(['Book a sponsor', 'Book a sponsor']);
+    await page.locator('[data-issue-edit]').click();
+    await expect(page.locator('dialog[open] [data-dialog-title]')).toHaveText('Weekly #977');
+    await page.locator('dialog[open] textarea[name="planningNote"]').fill('Synthetic planning note');
+    await page.locator('dialog[open] [data-save]').click();
+    await expect(page.locator('[data-issue-facts]')).toContainText('Synthetic planning note');
     for (const retired of ['Sync with Relay', 'Check Relay', 'Edit Markdown', 'Markdown &']) {
       await expect(page.locator('body')).not.toContainText(retired);
     }

@@ -62,43 +62,63 @@ function setup(routes, options = {}) {
 
 const preview = (html = "<html>email</html>") => () => ({ preview: { subject: "Zoomcamp is back", previewText: "Free course", html } });
 
-test("without a draft it offers to start one, and starting calls only DataOps", async () => {
+test("without a draft it says so, tells the page, and the page's step starts one through DataOps only", async () => {
   let started = false;
+  const heard = [];
   const { editor, calls, flush, container } = setup({
     [`GET ${BASE}`]: () => { throw Object.assign(new Error("no draft"), { status: 404, code: "draft_missing" }); },
     [`POST ${BASE}`]: () => { started = true; return { draft: draftOf({ blocks: [draftOf().blocks[0]] }), sponsorStaging: [] }; },
     [`POST ${BASE}/preview`]: preview(),
   });
-  await editor.mount(container, "iss");
-  const start = container.querySelector("[data-start-draft]");
-  assert.ok(start, "a start button");
+  const controller = await editor.mount(container, "iss", { onDraft: (state) => heard.push(state) });
+  assert.equal(container.querySelector("[data-editor-empty]").textContent, "No email draft yet.");
+  assert.ok(!container.querySelector("[data-start-draft]"), "the start control is the page's next step, not a second button here");
+  assert.ok(!container.querySelector(".dk-button--primary"), "no filled button of its own");
   assert.ok(!findByText(container, "Import blocks from Relay"), "no Relay import anywhere");
-  await start.dispatch("click");
+  assert.deepEqual(heard, [{ missing: true }]);
+  assert.equal(await controller.startDraft(), true);
   await flush();
   assert.equal(started, true);
+  assert.equal(heard.at(-1).draft.issueId, "iss", "the page hears the new draft");
+  assert.ok(container.querySelector("[data-block-id]"));
   assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), [`GET ${BASE}`, `POST ${BASE}`, `POST ${BASE}/preview`]);
   assert.ok(calls.every((c) => c.url.startsWith("/api/newsletter-issues/")), "the editor never talks to Relay");
 });
 
-test("shows the envelope, the ordered blocks, the live preview and the full-email link", async () => {
+test("shows the envelope, the ordered blocks and the live preview; the page gets the draft and its history", async () => {
+  const heard = [];
   const { editor, flush, container, calls } = setup({
     [`GET ${BASE}`]: () => ({ draft: draftOf() }),
     [`POST ${BASE}/preview`]: preview("<html>live</html>"),
+    [`GET ${BASE}/revisions`]: () => ({ revisions: [
+      { origin: "create", createdAt: "2027-03-01T09:00:00.000Z", actorName: "Grace", changes: [] },
+      { origin: "edit", label: "Recording", createdAt: "2027-03-01T09:05:00.000Z", actorName: "Grace", changes: [{ field: "cta_url" }] },
+    ] }),
   });
-  await editor.mount(container, "iss");
+  const controller = await editor.mount(container, "iss", { onDraft: (state) => heard.push(state) });
   await flush();
   assert.deepEqual(container.querySelectorAll("[data-block-id]").map((item) => item.dataset.blockId), ["nb-intro", "nb-rec"]);
   assert.equal(container.querySelector("[data-envelope-form]").querySelector('[name="subject"]').value, "Zoomcamp is back");
   const frame = container.querySelector("[data-live-preview]");
   assert.equal(frame.srcdoc, "<html>live</html>");
   assert.equal(frame.getAttribute("sandbox"), "", "the preview runs sandboxed");
-  assert.equal(container.querySelector("[data-full-email-link]").href, "/newsletter-issues/iss/preview");
-  assert.equal(container.querySelector("[data-approval-state]").textContent, "Not approved");
+  // The page owns the heading, the approval state and the full-email link.
+  assert.ok(!container.querySelector("h2") && !container.querySelector("[data-full-email-link]") && !container.querySelector("[data-approval-state]"));
+  assert.equal(heard.length, 1);
+  assert.equal(heard[0].draft.version, 4);
+  assert.equal(controller.draft().version, 4);
   const sent = calls.find((c) => c.url === `${BASE}/preview`).body;
   assert.deepEqual(sent.blocks.map((b) => b.type), ["intro", "recording"]);
-  // Ids, history and delete are collapsed away from the primary surface.
-  assert.ok(!container.querySelector('[data-action="delete"]'), "delete hides until a block is opened and More is expanded");
-  assert.ok(container.querySelector("[data-editor-details]"));
+  assert.ok(!container.querySelector('[data-action="delete"]'), "delete stays out of sight until a block is opened");
+  assert.ok(!container.querySelector(".dk-button--primary"), "nothing here is filled until a block is opened");
+  assert.ok(!findByText(container, "nb-intro") && !findByText(container, "h".repeat(64)), "no ids or hashes on the surface");
+  // The history reads in plain words, newest first.
+  const target = new FakeElement("div");
+  await controller.loadHistory(target);
+  assert.deepEqual(target.querySelectorAll("li").map((item) => item.textContent), [
+    "2027-03-01 09:05 · Grace · edited Recording: cta url",
+    "2027-03-01 09:00 · Grace · started the draft",
+  ]);
 });
 
 test("opening a block shows its form; typing re-renders the preview from unsaved values; saving sends the version", async () => {
@@ -147,22 +167,27 @@ test("Add block opens a type picker; picking adds that type and opens it", async
   assert.ok(container.querySelector('[data-block-id="nb-new"]').dataset.incomplete !== undefined);
 });
 
-test("deleting sits under More and asks first; moving uses the arrows", async () => {
+test("deleting sits in the opened block and asks first; moving uses the arrows", async () => {
   let confirmed = "";
+  let asked = null;
   const { editor, flush, container, calls } = setup({
     [`GET ${BASE}`]: () => ({ draft: draftOf() }),
     [`POST ${BASE}/preview`]: preview(),
     [`DELETE ${BASE}/blocks/nb-rec`]: () => ({ draft: draftOf({ blocks: [draftOf().blocks[0]] }) }),
     [`POST ${BASE}/blocks/nb-rec/move`]: () => ({ draft: draftOf() }),
-  }, { confirmFn: (message) => { confirmed = message; return true; } });
+  }, { confirmFn: async (message, options) => { confirmed = message; asked = options; return true; } });
   await editor.mount(container, "iss");
   await flush();
   const row = container.querySelector('[data-block-id="nb-rec"]');
   await row.querySelector('[data-action="up"]').dispatch("click");
   assert.deepEqual(calls.find((c) => c.url.endsWith("/move")).body, { direction: "up" });
   await container.querySelector('[data-block-toggle="nb-rec"]').dispatch("click");
-  await container.querySelector('[data-block-id="nb-rec"]').querySelector('[data-action="delete"]').dispatch("click");
+  const remove = container.querySelector('[data-block-id="nb-rec"]').querySelector('[data-action="delete"]');
+  assert.doesNotMatch(remove.className, /dk-button--(primary|danger)/, "the destructive button is never the filled one");
+  await remove.dispatch("click");
+  await flush();
   assert.match(confirmed, /Delete "Recording"/);
+  assert.deepEqual(asked, { title: "Delete block", confirmLabel: "Delete block" });
   assert.deepEqual(container.querySelectorAll("[data-block-id]").map((item) => item.dataset.blockId), ["nb-intro"]);
 });
 
@@ -189,11 +214,12 @@ test("saving after approval says the approval was withdrawn; a scheduled draft s
     [`POST ${BASE}/preview`]: preview(),
     [`PUT ${BASE}`]: () => ({ changed: true, draft: draftOf({ subject: "New" }) }),
   });
-  await editor.mount(container, "iss");
+  const heard = [];
+  await editor.mount(container, "iss", { onDraft: (state) => heard.push(state.draft.approval.state) });
   await flush();
-  assert.equal(container.querySelector("[data-approval-state]").dataset.approvalState, "current");
   await container.querySelector("[data-envelope-form]").dispatch("submit");
   assert.match(container.querySelector("[data-editor-status]").textContent, /approval was withdrawn/);
+  assert.deepEqual(heard, ["current", "none"], "the page hears the draft after the save, so its next step follows");
 
   const locked = setup({
     [`GET ${BASE}`]: () => ({ draft: draftOf({ locked: true, delivery: { state: "scheduled", scheduledAt: "2027-03-04T08:00:00.000Z", campaignKey: "k" } }) }),
@@ -201,7 +227,7 @@ test("saving after approval says the approval was withdrawn; a scheduled draft s
   });
   await locked.editor.mount(locked.container, "iss");
   await locked.flush();
-  assert.match(locked.container.querySelector("[data-draft-locked]").textContent, /Saving any change first cancels that schedule/);
+  assert.match(locked.container.querySelector("[data-draft-locked]").textContent, /^Saving any change first cancels the Relay schedule/);
   assert.ok(locked.container.querySelector("[data-add-block]"), "blocks can still be added; the save unschedules first");
   assert.equal(locked.container.querySelector('[data-envelope-form] [data-action="save-envelope"]')?.disabled ?? false, false);
 });

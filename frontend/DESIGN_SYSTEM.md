@@ -424,6 +424,20 @@ Request changes form take the band's place. The message with its envelope is
 the content; `Details` and `History` are closed rows. The message frame is as
 tall as its text, so the pane stays the only scroller.
 
+The newsletter issue (`/newsletter/<id>`) is a page record that holds an
+editor. The head names the planner as the way back, the kind as context, one
+state badge and the send day, time and distance; `Edit issue` is its one
+secondary button and `Create card now` a More item. The Next band follows the
+email: `Start the draft` (the page's one filled button), "Finish the email: N
+things left", `Review email` for the owner, then idle once scheduled, sent or
+cancelled. The full email opens from the band and nowhere else. Card, links
+and note are a short fact list; each sponsor slot is a row with its own
+`Book a sponsor`, `Change` and `Remove`; a sent issue's numbers are a
+Performance fact list; the email editor is the Email section and has no filled
+button until a block is opened (`Save block`). History and Technical details
+are closed rows. Removals ask in a dialog whose confirming button is
+`--danger`.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before
