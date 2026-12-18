@@ -306,7 +306,8 @@ function fieldControl(name, record, warnings, e) {
       <option value="false"${value === false ? " selected" : ""}>Reviewed exception</option></select>${hints}</label>`;
   }
   return `<label class="dk-field${WIDE_FIELDS.has(name) ? " dk-field--wide" : ""}">${head}<input class="dk-input${
-    type === "number" ? " dk-mono" : ""}" name="${name}" type="${type}"${type === "number" ? ' step="any"' : ""} value="${e(value)}" />${hints}</label>`;
+    type === "number" ? " dk-mono" : ""}" name="${name}" type="${type}"${type === "number" ? ' step="any" inputmode="decimal"' : ""}${
+    name === "currency" ? ' autocapitalize="characters" autocomplete="off" spellcheck="false"' : ""} value="${e(value)}" />${hints}</label>`;
 }
 
 function factValue(name, record) {

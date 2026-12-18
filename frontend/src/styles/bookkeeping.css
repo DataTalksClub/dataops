@@ -215,15 +215,21 @@ tr.bk-month__column-totals > th {
 .bk-review__text { margin: 0; color: var(--dk-text-primary); font-size: var(--dk-text-sm); }
 .bk-review__text strong { margin-right: var(--dk-space-2); color: var(--dk-text-heading); font-weight: var(--dk-weight-bold); }
 .bk-review__actions { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); }
-.bk-status__action {
+/* A link inside a sentence: it outranks the surface's boxed-button rule
+   (.bookkeeping-surface button), which drew a box around it. */
+.bookkeeping-surface button.bk-status__action {
+  flex: none;
+  min-width: 0;
   padding: 0;
   border: 0;
   background: none;
   color: var(--dk-text-link);
   font: inherit;
   text-decoration: underline;
+  white-space: nowrap;
   cursor: pointer;
 }
+.bookkeeping-surface .preflight-row { flex-wrap: wrap; }
 /* "Show rows": the rows that keep the month back stand apart from the rest. */
 .bookkeeping-ledger[data-review-focus] .bk-row:not(.is-pending-review, .is-uncategorised) td { opacity: 0.45; }
 .bk-col-money { width: 7.5em; overflow: hidden; font-variant-numeric: tabular-nums; text-align: right; }
@@ -511,7 +517,7 @@ tr.bk-month__column-totals > th {
   .bookkeeping-surface .bk-withdrawals__destination { border: 1px solid var(--dk-border-default); padding: 0 var(--dk-space-2); }
   .bookkeeping-surface .bk-table :is(.bk-review-mark, .bk-review-glyph) { width: var(--dk-size-touch); height: 100%; min-height: var(--dk-size-touch); }
   .bk-review .dk-button { min-height: var(--dk-size-touch); }
-  .bk-status__action { min-height: var(--dk-size-touch); }
+  .bookkeeping-surface button.bk-status__action { min-height: var(--dk-size-touch); }
 }
 
 /* Inventory: physical purchases derived from the ledger. One list of item
@@ -662,21 +668,20 @@ tr.bk-month__column-totals > th {
 .inv-photo__frame > svg { width: var(--dk-space-7); height: var(--dk-space-7); }
 .inv-photo__frame > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .inv-photo__actions { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); }
-/* Add-to-inventory picker inside its own dialog. The dialog is not a form,
-   so it carries the padding the shared form-dialog rules would have given
-   it: a titled header over the picker. On a phone it is a full sheet, like
-   every other surface dialog. */
-.bk-add-dialog { max-width: 640px; width: calc(100vw - 2 * var(--dk-space-4)); }
-.bk-add-dialog > header { padding: var(--dk-space-4); border-bottom: 1px solid var(--dk-border-default); background: var(--dk-bg-muted); }
-.bk-add-dialog > header h3 { margin: 0 0 var(--dk-space-1); color: var(--dk-text-heading); font-size: var(--dk-text-lg); }
-.bk-add-dialog > header p { margin: 0; color: var(--dk-text-muted); }
-.bk-add-picker { display: flex; flex-direction: column; gap: var(--dk-space-2); padding: var(--dk-space-4); }
+/* Add to inventory: a dakit dialog (a full-screen sheet on a phone, with
+   Close in its head). Its body is the picker: the invoice list, then the
+   form for the item the chosen invoice bought. */
+.bk-add-dialog { --dk-dialog-width: 640px; }
+.bk-add-picker { gap: var(--dk-space-3); }
 .bk-add-search { width: 100%; }
 .bk-add-options { display: flex; flex-direction: column; max-height: 50vh; overflow-y: auto; }
-.bk-add-option { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) auto 5.5rem; gap: var(--dk-space-2); align-items: baseline;
-  padding: var(--dk-space-2); border: none; background: none; text-align: left; cursor: pointer;
-  border-radius: var(--dk-radius-sm); font-size: var(--dk-text-body); }
-.bk-add-option:hover { background: var(--dk-bg-hover); }
+/* An invoice to pick is a divided row, not a boxed button: the surface's
+   plain-button rule (.bookkeeping-surface button) is undone here. */
+.bookkeeping-surface button.bk-add-option { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) auto 5.5rem; gap: var(--dk-space-2); align-items: baseline;
+  padding: var(--dk-space-2); border: 0; border-bottom: 1px solid var(--dk-border-default); border-radius: 0; background: none;
+  font-size: var(--dk-text-body); font-weight: var(--dk-weight-regular); text-align: left; cursor: pointer; }
+.bookkeeping-surface button.bk-add-option:last-child { border-bottom: 0; }
+.bookkeeping-surface button.bk-add-option:hover { background: var(--dk-bg-hover); }
 .bk-add-date { color: var(--dk-text-muted); font-variant-numeric: tabular-nums; }
 .bk-add-what { color: var(--dk-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bk-add-vendor { color: var(--dk-text-muted); }
@@ -686,10 +691,11 @@ tr.bk-month__column-totals > th {
 .bk-add-actions { display: flex; flex-wrap: wrap; gap: var(--dk-space-2); }
 .bk-add-loading { margin: 0; color: var(--dk-text-muted); font-size: var(--dk-text-body); }
 @media (max-width: 820px) {
-  .bk-add-dialog { width: 100%; max-width: none; }
+  /* The sheet's body is the one scroller. */
+  .bk-add-options { max-height: none; overflow: visible; }
   /* One invoice per row does not fit beside a phone: the purchase reads on
      its own line, under the date, with the amount at the right. */
-  .bk-add-option { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "date amount" "what what" "vendor vendor"; row-gap: var(--dk-space-1); align-items: baseline; }
+  .bookkeeping-surface button.bk-add-option { padding-inline: 0; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "date amount" "what what" "vendor vendor"; row-gap: var(--dk-space-1); align-items: baseline; }
   .bk-add-date { grid-area: date; }
   .bk-add-amount { grid-area: amount; }
   .bk-add-what { grid-area: what; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
@@ -772,7 +778,7 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
 .bk-tx-match .dk-button { flex: none; }
 .bk-tx-record .dk-next .bk-tx-candidates { margin-top: var(--dk-space-1); }
 @media (max-width: 820px) {
-  .bk-text-link { display: inline-flex; align-items: center; min-height: var(--dk-size-touch); }
+  .bk-text-link { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: var(--dk-space-1); min-height: var(--dk-size-touch); }
   /* A row is already a 44px target: a small gap between rows is enough. */
   .bk-tx-rows { gap: var(--dk-space-2); }
   .bk-tx-row { min-height: var(--dk-size-touch); }
@@ -808,6 +814,7 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
 .tuition-list__tools,
 .tuition-list__status,
 .tuition-list__retry { margin: 0 var(--dk-space-4); }
+.tuition-list__tools { margin-block: var(--dk-space-3); }
 .tuition-list__tools .dk-input { width: min(var(--dk-size-panel), 100%); }
 .tuition-list__status { color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 .tuition-list__status:empty { display: none; }
@@ -848,8 +855,8 @@ a.bk-cell-icon:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-
    The list is a secondary view of Bookkeeping; one invoice is a page of its
    own, checked beside its PDF (dakit .dk-record--document). */
 /* The month navigator does not filter invoices: it steps aside for the list. */
-.bookkeeping-surface[data-bk-view="invoices"] > .bk-header { display: none; }
-.invoice-review-section > .bk-back { margin: var(--dk-space-3) var(--dk-space-4) 0; }
+.bookkeeping-surface:is([data-bk-view="invoices"], [data-bk-view="tuition"]) > .bk-header { display: none; }
+.bk-secondary > .bk-back { margin: var(--dk-space-3) var(--dk-space-4) 0; }
 .invoice-list__count { margin: 0; color: var(--dk-text-muted); font-size: var(--dk-text-sm); }
 .invoice-list__count:empty { display: none; }
 .invoice-list { display: grid; margin: 0; padding: 0; list-style: none; }

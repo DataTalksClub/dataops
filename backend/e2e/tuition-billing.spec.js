@@ -43,6 +43,8 @@ test('a tuition agreement opens as its own page and reads only its record and Ta
   await record.getByRole('link', { name: 'Tuition agreements' }).click();
   await expect(page).toHaveURL(/\/bookkeeping\?view=tuition$/);
   await expect(page.getByRole('heading', { name: 'Tuition agreements', exact: true })).toBeVisible();
+  // The month navigator does not filter agreements: it is not shown over their list.
+  await expect(page.locator('[data-period-toolbar]')).toBeHidden();
   await page.locator(`[data-tuition-open="${agreement.id}"]`).click();
   await expect(page).toHaveURL(new RegExp(`/bookkeeping/tuition/${agreement.id}$`));
   await expect(page.locator('.tuition-record h1')).toHaveText('Deferred installment');

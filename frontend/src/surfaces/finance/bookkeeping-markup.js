@@ -168,7 +168,7 @@ export function bookkeepingSurfaceMarkup() {
           ><label
             ><span class="label-text">Currency
             <span class="required-mark" aria-hidden="true">*</span></span>
-            <input name="currency" maxlength="3" value="EUR" /></label
+            <input name="currency" maxlength="3" value="EUR" autocapitalize="characters" autocomplete="off" spellcheck="false" /></label
           ><label class="bookkeeping-eur-only" hidden
             ><span class="label-text">EUR value</span>
             <input name="amountEur" inputmode="decimal" /></label

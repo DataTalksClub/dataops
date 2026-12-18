@@ -1756,6 +1756,8 @@ The summary is a tab and carries the active page's name. */
 @media (max-width: 640px) {
   .finance-overview-surface .dk-page-header__actions { flex: 1 1 100%; }
   .fin-table--months .fin-col-group { padding-left: var(--dk-space-4); }
+  /* A month's row opens its Bookkeeping month: the row is the 44px target. */
+  .fin-table--months tbody :is(th, td) { height: var(--dk-size-touch); }
 }
 @container fin (min-width: 560px) {
   .fin-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }

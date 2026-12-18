@@ -16,7 +16,7 @@ function rowMarkup(item, today, e) {
       <span class="tuition-list__title">${e(item.title)}</span>
     </span>
     <span class="tuition-list__meta">
-      <span class="dk-badge${state.tone ? ` dk-badge--${state.tone}` : ""}">${e(state.label)}</span>
+      ${state.tone ? html`<span class="dk-badge dk-badge--${state.tone}">${e(state.label)}</span>` : html`<span>${e(state.label)}</span>`}
       ${overdue ? '<span class="dk-badge dk-badge--danger">Overdue</span>' : ""}
       ${item.dueOn ? html`<span>Due ${e(tuitionDate(item.dueOn))}</span>` : ""}
       ${item.amount ? html`<span class="dk-mono">${e(tuitionMoney(item.amount, item.currency))}</span>` : ""}

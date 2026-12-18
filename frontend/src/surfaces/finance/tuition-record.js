@@ -235,7 +235,7 @@ export function tuitionFormDialogMarkup() {
           ${field("Agreement or instalment", '<input class="dk-input" name="title" required />')}
           ${field("Payment trigger", '<input class="dk-input" name="trigger" required placeholder="The condition that was agreed" />', "tuition-form__wide")}
           ${field("Amount", '<input class="dk-input" name="amount" inputmode="decimal" />')}
-          ${field("Currency", '<input class="dk-input" name="currency" maxlength="3" placeholder="EUR" />')}
+          ${field("Currency", '<input class="dk-input" name="currency" maxlength="3" placeholder="EUR" autocapitalize="characters" autocomplete="off" spellcheck="false" />')}
           ${field("Due date, if one was agreed", '<input class="dk-input" name="dueOn" type="date" />')}
           ${field("Status", `<select class="dk-select" name="status">${statuses}</select>`, "tuition-form__status")}
           ${field("Notes", '<textarea class="dk-textarea" name="notes" rows="3"></textarea>', "tuition-form__wide")}
