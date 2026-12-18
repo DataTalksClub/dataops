@@ -134,9 +134,11 @@ export const WORKSPACE_ROUTE_DEFINITIONS = Object.freeze({
   "/documents": {
     view: "documents",
     tasksSection: "queue",
-    params: ["q", "dossier", "type", "lifecycle"],
+    // `document` is the library record open in its dialog.
+    params: ["q", "dossier", "type", "lifecycle", "document"],
   },
-  "/documents/signing": { view: "documents", tasksSection: "queue", params: [] },
+  // `request` is the signing request open in its dialog.
+  "/documents/signing": { view: "documents", tasksSection: "queue", params: ["request"] },
   "/processes": {
     view: "docs",
     tasksSection: "queue",

@@ -15,6 +15,7 @@ import {
   type LibraryDocumentPatch,
 } from '../db/documentLibrary';
 import { getContract } from '../db/sponsorContracts';
+import { getTask } from '../db/tasks';
 import { CollectionCursorError, encodeCollectionCursor } from '../db/collectionPagination';
 import {
   MAX_TASK_FILE_BYTES,
@@ -291,6 +292,21 @@ async function handleFileFromContract(body: Record<string, unknown>, client: Dyn
   }
 }
 
+/** Where a library record was filed from, by name: the Task or the signing request. */
+async function librarySource(client: DynamoDBDocumentClient, filed: Record<string, unknown>): Promise<{ kind: string; id: string; name: string } | null> {
+  if (filed.sourceContractId) {
+    const id = String(filed.sourceContractId);
+    const contract = await getContract(client, id);
+    return contract ? { kind: 'signing-request', id, name: String(contract.document?.title || contract.terms?.company || '').trim() || 'Signing request' } : null;
+  }
+  if (filed.sourceTaskId) {
+    const id = String(filed.sourceTaskId);
+    const task = await getTask(client, id);
+    return task ? { kind: 'task', id, name: String(task.description || '').trim() || 'Task' } : null;
+  }
+  return null;
+}
+
 /**
  * Handle all /api/document-library routes: the operations document library
  * (important documents kept independently of any Task) with a PF-style
@@ -359,7 +375,9 @@ export async function handleDocumentLibraryRoutes(
 
     if (!action && method === 'GET') {
       const filed = await getLibraryDocument(client, id);
-      return filed ? json(200, { document: filed }) : json(404, { error: 'Document not found' });
+      if (!filed) return json(404, { error: 'Document not found' });
+      const source = await librarySource(client, filed);
+      return json(200, { document: filed, ...(source ? { source } : {}) });
     }
     if (!action && (method === 'PATCH' || method === 'PUT')) {
       const body = parse(event);

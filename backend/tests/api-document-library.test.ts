@@ -203,6 +203,9 @@ describe('API - Document library', () => {
     assert.equal(filedBody.document.sourceFileId, fileId);
     assert.equal(filedBody.document.lifecycle, 'task-only');
     assert.ok(filedBody.document.storagePath.startsWith('library/'));
+    // One record read by id names the Task it was filed from.
+    const read = data(await invoke('GET', `/api/document-library/${filedBody.document.id}`));
+    assert.deepEqual(read.source, { kind: 'task', id: task.id, name: task.description });
 
     // The original task file still serves.
     const original = data(await invoke('GET', `/api/files/${fileId}`));

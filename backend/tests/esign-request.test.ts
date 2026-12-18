@@ -98,6 +98,10 @@ describe('esign request', () => {
     assert.equal(request.contract.signers[0].role, 'external');
     assert.equal(request.contract.signers[0].tokenHash, undefined);
     assert.equal(request.contract.document.source, undefined);
+    // One request read by id names the record it belongs to, so a screen can link to it.
+    const read = data(await invoke('GET', '/api/contracts/' + request.id));
+    assert.deepEqual(read.parent, { kind: 'deal', id: deal.id, name: 'Davy Test' });
+    assert.equal(read.id, request.id);
 
     const token = new URL(request.link).searchParams.get('token');
     process.env.SKIP_AUTH = 'false';

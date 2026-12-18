@@ -1,3 +1,8 @@
+import { createDocumentRecordDialogs } from "./documents-record-dialog.js";
+import {
+  DOC_TYPES, LIFECYCLES, docTypeLabel, formatBytes, formatDay, libraryRecordPath, lifecycleLabel, libraryTitle, orderedSigners, signerName,
+  signerProgress, signingRecordPath, signingStateBadge, signingTitle,
+} from "./documents-record.js";
 import { createPageHeader } from "./operations-overview.js";
 
 function el(documentRef, tag, className, text = "") {
@@ -6,43 +11,6 @@ function el(documentRef, tag, className, text = "") {
   if (text) node.textContent = text;
   return node;
 }
-
-const DOC_TYPES = [
-  ["certificate", "Certificate"],
-  ["contract", "Contract"],
-  ["filing", "Filing"],
-  ["policy", "Policy"],
-  ["report", "Report"],
-  ["evidence", "Evidence"],
-  ["other", "Other"],
-];
-
-const LIFECYCLES = [
-  ["long-lived", "Long-lived"],
-  ["task-only", "Task-only"],
-];
-
-const STATUS_LABEL = {
-  draft: "Draft",
-  sent: "Sent",
-  viewed: "Viewed",
-  partially_signed: "Partially signed",
-  signed: "Signed",
-  declined: "Declined",
-  expired: "Expired",
-  voided: "Voided",
-};
-
-const STATUS_BADGE = {
-  signed: "dk-badge--success",
-  declined: "dk-badge--danger",
-  expired: "dk-badge--danger",
-  voided: "dk-badge--danger",
-  sent: "dk-badge--info",
-  viewed: "dk-badge--info",
-  partially_signed: "dk-badge--info",
-  draft: "dk-badge--warning",
-};
 
 export function createDocumentsSurface(context) {
   const { documentList, documentRef = document, getActiveWorkspaceRoute, navigateCanonicalWorkspace, request, setRouteTitle, workApiUrl } = context;
@@ -73,6 +41,22 @@ export function createDocumentsSurface(context) {
   let contractsFailed = false;
   let actionError = "";
   let actionNotice = "";
+  const surfaceRoot = el(documentRef, "div", "documents-surface");
+  const records = createDocumentRecordDialogs({
+    api,
+    contractsApi,
+    documentList,
+    documentRef,
+    getActiveWorkspaceRoute,
+    navigateCanonicalWorkspace,
+    openEdit: (item, onSaved) => openLibraryEdit(item, onSaved),
+    // A record changed: its list is read again the next time it shows.
+    onChanged: (list) => {
+      if (list === "signing") contractsLoaded = false;
+      else libraryLoadedKey = "";
+      renderDocumentsSurface();
+    },
+  });
 
   function currentTab() {
     return getActiveWorkspaceRoute()?.path === "/documents/signing" ? "signing" : "library";
@@ -94,8 +78,23 @@ export function createDocumentsSurface(context) {
 
   function openUrl(url) {
     const origin = documentRef.defaultView?.location?.origin || "https://dataops.local";
-    const target = new URL(url, origin).toString();
-    documentRef.defaultView?.open?.(target, "_blank", "noopener");
+    documentRef.defaultView?.open?.(new URL(url, origin).toString(), "_blank", "noopener");
+  }
+
+  /**
+   * A record's name in its list: a real link to the record's address, so it
+   * can be copied or opened in a new tab; a plain click opens the dialog here.
+   */
+  function recordLink(kind, id, label, href) {
+    const link = el(documentRef, "a", "documents-name", label);
+    link.href = href;
+    link.dataset.recordLink = `${kind}:${id}`;
+    link.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button > 0) return;
+      event.preventDefault();
+      records.open(kind, id, link);
+    });
+    return link;
   }
 
   async function loadLibrary() {
@@ -246,26 +245,6 @@ export function createDocumentsSurface(context) {
     root.append(tabsNav(tab));
   }
 
-  function formatDate(value) {
-    return String(value || "").slice(0, 10) || "n/a";
-  }
-
-  function formatBytes(value) {
-    const size = Number(value);
-    if (!Number.isFinite(size) || size < 0) return "";
-    if (size < 1024) return `${size} B`;
-    if (size < 1048576) return `${Math.round(size / 102.4) / 10} KB`;
-    return `${Math.round(size / 104857.6) / 10} MB`;
-  }
-
-  function docTypeLabel(value) {
-    return DOC_TYPES.find(([id]) => id === value)?.[1] || value || "Other";
-  }
-
-  function lifecycleLabel(value) {
-    return LIFECYCLES.find(([id]) => id === value)?.[1] || value;
-  }
-
   function renderLibraryFilters(root) {
     const filters = currentFilters();
     const form = el(documentRef, "form", "documents-toolbar");
@@ -356,13 +335,9 @@ export function createDocumentsSurface(context) {
       const bodyEl = el(documentRef, "tbody");
       for (const item of groups.get(dossier)) {
         const row = el(documentRef, "tr");
-        row.append(el(documentRef, "td", "", formatDate(item.createdAt)));
+        row.append(el(documentRef, "td", "", formatDay(item.createdAt)));
         const nameCell = el(documentRef, "td");
-        const name = el(documentRef, "button", "documents-name", String(item.title || item.filename || "Untitled"));
-        name.type = "button";
-        name.addEventListener("click", () => openLibraryDetail(item));
-        nameCell.append(name);
-        if (item.archivedAt) nameCell.append(el(documentRef, "span", "dk-muted", " · archived"));
+        nameCell.append(recordLink("document", item.id, libraryTitle(item), libraryRecordPath(item.id)));
         row.append(nameCell);
         row.append(el(documentRef, "td", "documents-hide-phone", docTypeLabel(item.docType)));
         row.append(el(documentRef, "td", "", lifecycleLabel(item.lifecycle)));
@@ -385,92 +360,7 @@ export function createDocumentsSurface(context) {
     }
   }
 
-  function describeLibraryItem(item) {
-    const rows = [
-      ["Title", String(item.title || "")],
-      ["File", String(item.filename || "")],
-      ["Dossier", String(item.dossier || "")],
-      ["Type", docTypeLabel(item.docType)],
-      ["Lifecycle", lifecycleLabel(item.lifecycle)],
-      ["Size", `${formatBytes(item.sizeBytes)} · sha256 ${String(item.sha256 || "").slice(0, 12)}…`],
-      ["Stored", formatDate(item.createdAt)],
-    ];
-    if (item.sourceTaskId) rows.push(["Filed from", `task file ${item.sourceFileId} on task ${item.sourceTaskId}`]);
-    if (item.sourceContractId) rows.push(["Signed as", `contract ${item.sourceContractId}`]);
-    if (item.archivedAt) rows.push(["Archived", `${formatDate(item.archivedAt)}${item.archivedReason ? ` (${item.archivedReason})` : ""}`]);
-    return rows;
-  }
-
-  function openLibraryDetail(item) {
-    const detail = (bodyEl, footEl, dialog) => {
-      const list = el(documentRef, "dl", "dk-dl dk-dl--divided");
-      for (const [term, value] of describeLibraryItem(item)) {
-        list.append(el(documentRef, "dt", "", term), el(documentRef, "dd", "", value));
-      }
-      bodyEl.append(list);
-      const status = el(documentRef, "p", "dk-muted", "");
-      bodyEl.append(status);
-      const preview = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Preview");
-      preview.type = "button";
-      preview.addEventListener("click", async () => {
-        status.textContent = "Preparing preview…";
-        try {
-          const payload = await api(`/${encodeURIComponent(item.id)}/preview`);
-          status.textContent = "";
-          if (payload?.previewUrl) openUrl(payload.previewUrl);
-        } catch (caught) { status.textContent = caught?.message || "Preview is unavailable"; }
-      });
-      const download = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Download");
-      download.type = "button";
-      download.addEventListener("click", () => downloadLibraryDocument(item, status));
-      const verify = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Verify");
-      verify.type = "button";
-      verify.addEventListener("click", async () => {
-        status.textContent = "Verifying stored bytes…";
-        try {
-          const payload = await api(`/${encodeURIComponent(item.id)}/verify`, { method: "POST" });
-          status.textContent = payload?.intact
-            ? `Intact: stored bytes match sha256 ${String(payload.expected || "").slice(0, 12)}…`
-            : `Mismatch: expected ${payload?.expected}, stored ${payload?.actual}`;
-        } catch (caught) { status.textContent = caught?.message || "Verification failed"; }
-      });
-      const edit = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Edit");
-      edit.type = "button";
-      edit.addEventListener("click", () => { dialog.close(); openLibraryEdit(item); });
-      footEl.append(preview, download, verify, edit);
-      if (!item.archivedAt) {
-        const archive = el(documentRef, "button", "dk-button dk-button--sm", "Archive");
-        archive.type = "button";
-        archive.addEventListener("click", async () => {
-          status.textContent = "Archiving…";
-          try {
-            await api(`/${encodeURIComponent(item.id)}/archive`, { method: "POST", body: JSON.stringify({}) });
-            status.textContent = "";
-            dialog.close();
-            actionNotice = "Archived. The file, its links and backups are kept.";
-            loadLibrary();
-          } catch (caught) { status.textContent = caught?.message || "Archive failed"; }
-        });
-        footEl.append(archive);
-      } else {
-        const restore = el(documentRef, "button", "dk-button dk-button--primary dk-button--sm", "Restore");
-        restore.type = "button";
-        restore.addEventListener("click", async () => {
-          status.textContent = "Restoring…";
-          try {
-            await api(`/${encodeURIComponent(item.id)}/restore`, { method: "POST", body: JSON.stringify({}) });
-            dialog.close();
-            actionNotice = "Restored to the library.";
-            loadLibrary();
-          } catch (caught) { status.textContent = caught?.message || "Restore failed"; }
-        });
-        footEl.append(restore);
-      }
-    };
-    dial(String(library.find((entry) => entry.id === item.id)?.title || item.title || "Document"), detail);
-  }
-
-  function openLibraryEdit(item) {
+  function openLibraryEdit(item, onSaved) {
     const edit = (bodyEl, footEl, dialog) => {
       const title = textInput(String(item.title || ""));
       const dossier = textInput(String(item.dossier || ""), "e.g. azav");
@@ -488,7 +378,7 @@ export function createDocumentsSurface(context) {
         }
         status.textContent = "Saving…";
         try {
-          await api(`/${encodeURIComponent(item.id)}`, {
+          const payload = await api(`/${encodeURIComponent(item.id)}`, {
             method: "PATCH",
             body: JSON.stringify({
               title: title.value.trim(),
@@ -499,7 +389,7 @@ export function createDocumentsSurface(context) {
             }),
           });
           dialog.close();
-          loadLibrary();
+          onSaved(payload?.document);
         } catch (caught) { status.textContent = caught?.message || "Save failed"; }
       });
       footEl.append(save);
@@ -507,13 +397,12 @@ export function createDocumentsSurface(context) {
     dial(`Edit ${item.title || "document"}`, edit);
   }
 
-  async function downloadLibraryDocument(item, status) {
+  async function downloadLibraryDocument(item) {
     try {
       const payload = await api(`/${encodeURIComponent(item.id)}/download`);
       if (payload?.downloadUrl) openUrl(payload.downloadUrl);
     } catch (caught) {
-      if (status) status.textContent = caught?.message || "Download failed";
-      else actionError = caught?.message || "Download failed";
+      actionError = caught?.message || "Download failed";
       renderDocumentsSurface();
     }
   }
@@ -636,17 +525,11 @@ export function createDocumentsSurface(context) {
     dial("Save to library", build);
   }
 
-  function contractStatusBadge(status) {
-    return el(documentRef, "span", `dk-badge ${STATUS_BADGE[status] || ""}`, STATUS_LABEL[status] || status || "n/a");
-  }
-
   function signerSummary(contract) {
-    const signers = Array.isArray(contract.signers) ? contract.signers : [];
-    if (signers.length === 0) return "n/a";
-    return signers.map((signer) => {
-      const state = signer.signedAt ? " · signed" : signer.emailDeliveryState ? ` · ${signer.emailDeliveryState}` : "";
-      return `${signer.name || signer.email}${state}`;
-    }).join("; ");
+    const signers = orderedSigners(contract);
+    if (signers.length === 0) return "No signer";
+    // The same words the record's Signers register uses, never a delivery code.
+    return signers.map((signer) => `${signerName(signer)} · ${signerProgress(signer, contract).text.toLowerCase()}`).join("; ");
   }
 
   function renderSigning(root) {
@@ -675,7 +558,7 @@ export function createDocumentsSurface(context) {
     const table = el(documentRef, "table", "dk-table");
     const head = el(documentRef, "thead");
     const headRow = el(documentRef, "tr");
-    for (const [label, hide] of [["Document", ""], ["Signer", "documents-hide-phone"], ["Status", ""], ["Updated", "documents-hide-phone"], ["", ""]]) {
+    for (const [label, hide] of [["Document", ""], ["Signer", "documents-hide-phone"], ["Status", ""], ["Updated", "documents-hide-phone"]]) {
       headRow.append(el(documentRef, "th", hide, label));
     }
     head.append(headRow);
@@ -684,133 +567,20 @@ export function createDocumentsSurface(context) {
     const ordered = [...contracts].sort((left, right) => String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")));
     for (const contract of ordered) {
       const row = el(documentRef, "tr");
-      const title = String(contract.document?.title || contract.terms?.company || contract.id);
-      row.append(el(documentRef, "td", "", title));
+      const titleCell = el(documentRef, "td");
+      titleCell.append(recordLink("request", contract.id, signingTitle(contract), signingRecordPath(contract.id)));
+      row.append(titleCell);
       row.append(el(documentRef, "td", "documents-hide-phone", signerSummary(contract)));
       const statusCell = el(documentRef, "td");
-      statusCell.append(contractStatusBadge(contract.status));
+      const state = signingStateBadge(contract);
+      statusCell.append(el(documentRef, "span", `dk-badge${state.tone ? ` dk-badge--${state.tone}` : ""}`, state.label));
       row.append(statusCell);
-      row.append(el(documentRef, "td", "documents-hide-phone", formatDate(contract.updatedAt)));
-      const actions = el(documentRef, "td");
-      const details = el(documentRef, "button", "documents-action", "Details");
-      details.type = "button";
-      details.addEventListener("click", () => openContractDetail(contract.id));
-      actions.append(details);
-      row.append(actions);
+      row.append(el(documentRef, "td", "documents-hide-phone", formatDay(contract.updatedAt)));
       bodyEl.append(row);
     }
     table.append(bodyEl);
     card.append(table);
     root.append(card);
-  }
-
-  async function refreshContract(id) {
-    const payload = await contractsApi(`/${encodeURIComponent(id)}`);
-    const next = payload?.contract;
-    if (!next) return null;
-    const index = contracts.findIndex((entry) => entry.id === id);
-    if (index >= 0) contracts[index] = next;
-    else contracts.push(next);
-    return next;
-  }
-
-  function openContractDetail(id) {
-    const build = (bodyEl, footEl, dialog) => {
-      const status = el(documentRef, "p", "dk-muted", "Loading…");
-      bodyEl.append(status);
-      const actions = el(documentRef, "div", "dk-stack");
-      bodyEl.append(actions);
-      const paint = async () => {
-        let contract = contracts.find((entry) => entry.id === id);
-        try {
-          contract = (await refreshContract(id)) || contract;
-        } catch (caught) {
-          status.textContent = caught?.message || "Signing request is unavailable";
-          return;
-        }
-        if (!contract) {
-          status.textContent = "Signing request not found.";
-          return;
-        }
-        status.textContent = "";
-        actions.replaceChildren();
-        const list = el(documentRef, "dl", "dk-dl dk-dl--divided");
-        const rows = [
-          ["Document", String(contract.document?.title || contract.terms?.company || contract.id)],
-          ["Status", STATUS_LABEL[contract.status] || contract.status || "n/a"],
-          ["Signer", signerSummary(contract)],
-          ["Signed PDF", contract.signedPdf ? `sha256 ${String(contract.signedPdf.sha256 || "").slice(0, 12)}…` : "Not signed yet"],
-        ];
-        if (contract.recordId) rows.push(["Filed on", `${contract.recordKind || "record"} ${contract.recordId}`]);
-        for (const [term, value] of rows) list.append(el(documentRef, "dt", "", term), el(documentRef, "dd", "", value));
-        actions.append(list);
-        const auditWrap = el(documentRef, "details", "documents-audit");
-        const auditSummary = el(documentRef, "summary", "", "Audit trail");
-        const auditList = el(documentRef, "ul", "documents-audit__list");
-        const loadAudit = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Load audit trail");
-        loadAudit.type = "button";
-        loadAudit.addEventListener("click", async () => {
-          loadAudit.disabled = true;
-          try {
-            const payload = await contractsApi(`/${encodeURIComponent(id)}/audit`);
-            auditList.replaceChildren();
-            for (const event of payload?.items || []) {
-              auditList.append(el(documentRef, "li", "", `${String(event.createdAt || "").slice(0, 16)} · ${event.action || ""}${event.detail ? `: ${event.detail}` : ""}`));
-            }
-            if (auditList.children.length === 0) auditList.append(el(documentRef, "li", "", "No audit events yet."));
-          } catch (caught) { auditList.append(el(documentRef, "li", "", caught?.message || "Audit is unavailable")); }
-          finally { loadAudit.disabled = false; }
-        });
-        auditWrap.append(auditSummary, auditList, loadAudit);
-        actions.append(auditWrap);
-
-        const row = el(documentRef, "div", "documents-actions");
-        const detailStatus = el(documentRef, "p", "dk-muted", "");
-        if (contract.signedPdf) {
-          const download = el(documentRef, "a", "dk-button dk-button--secondary dk-button--sm", "Download PDF");
-          download.href = `/api/contracts/${encodeURIComponent(id)}/pdf?which=signed`;
-          download.target = "_blank";
-          download.rel = "noopener";
-          const verify = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Verify");
-          verify.type = "button";
-          verify.addEventListener("click", async () => {
-            detailStatus.textContent = "Verifying…";
-            try {
-              const payload = await contractsApi(`/${encodeURIComponent(id)}/verify`, { method: "POST", body: JSON.stringify({}) });
-              detailStatus.textContent = payload?.intact ? "Intact: the stored PDF matches its recorded hash." : "Mismatch: the stored PDF changed.";
-            } catch (caught) { detailStatus.textContent = caught?.message || "Verification failed"; }
-          });
-          const file = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Save to library");
-          file.type = "button";
-          file.addEventListener("click", async () => {
-            detailStatus.textContent = "Filing…";
-            try {
-              const payload = await api("/file-from-contract", { method: "POST", body: JSON.stringify({ contractId: id }) });
-              detailStatus.textContent = payload?.reused ? "Already in the library." : "Filed in the library.";
-            } catch (caught) { detailStatus.textContent = caught?.message || "Filing failed"; }
-          });
-          row.append(download, verify, file);
-        }
-        if (contract.status !== "signed" && contract.status !== "declined") {
-          const resend = el(documentRef, "button", "dk-button dk-button--secondary dk-button--sm", "Resend link");
-          resend.type = "button";
-          resend.addEventListener("click", async () => {
-            detailStatus.textContent = "Resending…";
-            try {
-              await contractsApi(`/${encodeURIComponent(id)}/resend`, { method: "POST", body: JSON.stringify({}) });
-              await refreshContract(id);
-              detailStatus.textContent = "A fresh link was emailed to the signer.";
-              renderDocumentsSurface();
-              dialog.close();
-            } catch (caught) { detailStatus.textContent = caught?.message || "Resend failed"; }
-          });
-          row.append(resend);
-        }
-        actions.append(row, detailStatus);
-      };
-      paint();
-    };
-    dial("Signing request", build);
   }
 
   function openSigningRequestDialog() {
@@ -821,7 +591,7 @@ export function createDocumentsSurface(context) {
       const title = textInput("", "Defaults to the file name");
       const signerEmail = textInput("", "signer@example.org");
       signerEmail.type = "email";
-      const signerName = textInput("", "Optional display name");
+      const signerNameInput = textInput("", "Optional display name");
       const recordId = textInput("", "Optional CRM deal, organization or contact id");
       const status = el(documentRef, "p", "dk-muted", "Dry run first: nothing is created and no email is sent.");
       const preview = el(documentRef, "div", "documents-dryrun");
@@ -829,7 +599,7 @@ export function createDocumentsSurface(context) {
         field("Agreement PDF", fileInput),
         field("Title", title),
         field("Signer email", signerEmail),
-        field("Signer name", signerName),
+        field("Signer name", signerNameInput),
         field("Record id", recordId),
         status,
         preview,
@@ -866,7 +636,7 @@ export function createDocumentsSurface(context) {
               filename: file.name,
               pdfBase64: base64,
               ...(title.value.trim() ? { title: title.value.trim() } : {}),
-              signer: { email: signerEmail.value.trim(), ...(signerName.value.trim() ? { name: signerName.value.trim() } : {}) },
+              signers: [{ email: signerEmail.value.trim(), ...(signerNameInput.value.trim() ? { name: signerNameInput.value.trim() } : {}) }],
               ...(recordId.value.trim() ? { recordId: recordId.value.trim() } : {}),
             }),
           });
@@ -898,7 +668,7 @@ export function createDocumentsSurface(context) {
               filename: file.name,
               pdfBase64: draft.base64,
               ...(title.value.trim() ? { title: title.value.trim() } : {}),
-              signer: { email: signerEmail.value.trim(), ...(signerName.value.trim() ? { name: signerName.value.trim() } : {}) },
+              signers: [{ email: signerEmail.value.trim(), ...(signerNameInput.value.trim() ? { name: signerNameInput.value.trim() } : {}) }],
               ...(recordId.value.trim() ? { recordId: recordId.value.trim() } : {}),
               send: true,
             }),
@@ -928,7 +698,10 @@ export function createDocumentsSurface(context) {
       const key = filtersKey(currentFilters());
       if (!libraryLoading && libraryLoadedKey !== key && libraryFailedKey !== key) loadLibrary();
     }
-    const root = el(documentRef, "div", "documents-surface");
+    // The surface keeps one root, so a repaint of the list leaves an open
+    // record dialog (mounted beside it) alone.
+    const root = surfaceRoot;
+    root.replaceChildren();
     if (actionError) {
       root.append(callout(actionError));
       actionError = "";
@@ -946,7 +719,8 @@ export function createDocumentsSurface(context) {
       renderLibraryFilters(root);
       renderLibraryGroups(root);
     }
-    documentList.replaceChildren(root);
+    if (root.parentElement !== documentList) documentList.replaceChildren(root);
+    records.sync();
   }
 
   return { renderDocumentsSurface, reloadDocuments: renderDocumentsSurface };

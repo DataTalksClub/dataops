@@ -506,6 +506,27 @@ score`, `Add a correction note`). The pane's foot exists only while a form is
 open (the Request changes composer, the editor's Save), and the record's own
 actions step aside for it. There is no Skip: the Next arrow is that control.
 
+The Documents area holds two sibling dialog records, each opened from its list
+and named by a parameter on that list's address: a library document
+(`/documents?document=<id>`) and a signing request
+(`/documents/signing?request=<id>`). The dialog head carries the document's
+name; the record starts at its context (`Certificate · Azav dossier`,
+`Signing request · <company>` with the deal, company, person or tuition
+agreement as a link). A library document shows `Filed` or `Archived` with the
+stored day, lifecycle and size; `Download` is its one filled button, `Preview`
+and `Edit` are secondary, `Verify file` and `Archive…` are More items, and an
+archived document's Next band carries `Restore`. A signing request shows one
+state (`Draft`, `Awaiting signature`, `Link expired`, `Signed`, `Declined`)
+with the day and the signed count. Its Next band says who it waits for with
+`Send reminder` (`Create new link` for a link handed over outside DataOps), or
+offers `Save to library` once signed, when `Download signed copy` is the head's
+filled button. Signers are a register (name, role, state, day in mono) before
+Details; History is the one closed row and loads when opened. A signing link is
+never printed: it comes with a `Copy link` control. Opened from the list the
+record loads before the dialog opens; opened by its address the dialog shows
+the record skeleton once, then the record, or says that it does not exist or
+did not load.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before

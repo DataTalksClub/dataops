@@ -12,6 +12,7 @@ import { setAccessRole } from "../src/core/access.js";
 
 import { renderEpisodePage } from "../src/surfaces/podcast/detail.js";
 import { episodeNextStep } from "../src/surfaces/podcast/model.js";
+import { composeLibraryRecord, composeSigningRecord, historyLabel, signingState } from "../src/surfaces/documents-record.js";
 import { FakeDocument, FakeElement, nextTicks } from "./support/fake-dom.mjs";
 import { createUnitDetail } from "../src/surfaces/promotion-unit-card.js";
 import { postStep } from "../src/surfaces/promotion-record.js";
@@ -1097,3 +1098,141 @@ test("the Template record in the detail pane: one filled button, the cards to up
   assert.equal(templateStatus({ status: "active" }), null);
   assert.deepEqual(templateStatus({ status: "review-due" }), { label: "Review due", tone: "warning" });
 });
+
+test("a library document and a signing request are sibling records in their dialogs", () => {
+  const doc = new FakeDocument(new FakeElement("main"));
+  const offered = () => true;
+  const item = {
+    id: "d1", title: "Synthetic certificate", filename: "certificate.pdf", contentType: "application/pdf", dossier: "azav", docType: "certificate",
+    lifecycle: "long-lived", sizeBytes: 2048, sha256: "a".repeat(64), createdAt: "2026-11-01T10:00:00.000Z", tags: ["audit"],
+    storagePath: "library/x/certificate.pdf", sourceTaskId: "task-1",
+  };
+  const library = composeLibraryRecord(item, { documentRef: doc, canOffer: offered, source: { kind: "task", id: "task-1", name: "File the certificate" } });
+  // The dialog head carries the name: the record starts at its context line.
+  assert.equal(library.querySelector(".dk-record__title"), null);
+  assert.equal(library.querySelector(".dk-record__back"), null);
+  assert.equal(library.querySelector(".dk-record__context").textContent, "Certificate · Azav dossier");
+  assert.equal(library.querySelector(".dk-record__context").querySelector("a").href, "/documents?dossier=azav");
+  assert.deepEqual(library.querySelectorAll(".dk-badge").map((badge) => [badge.className, badge.textContent]), [["dk-badge dk-badge--success", "Filed"]]);
+  assert.deepEqual(library.querySelectorAll(".dk-record__fact").map((fact) => fact.textContent), ["Stored 1 Nov 2026", "Long-lived", "2 KB"]);
+  // One filled button, two secondary, the rest in More with the destructive one last.
+  assert.deepEqual(library.querySelectorAll(".dk-button--primary").map((control) => control.textContent), ["Download"]);
+  const libraryActions = library.querySelector(".dk-record__actions");
+  assert.deepEqual(libraryActions.querySelectorAll(".dk-button--secondary").map((control) => control.textContent || control.getAttribute("aria-label")), ["Preview", "Edit", "More actions"]);
+  assert.deepEqual(library.querySelectorAll(".dk-menu__item").map((entry) => entry.textContent), ["Verify file", "Archive…"]);
+  assert.deepEqual(library.querySelectorAll(".dk-menu__item--danger").map((entry) => entry.textContent), ["Archive…"]);
+  assert.equal(library.querySelectorAll(".dk-button--danger").length, 0);
+  assert.equal(library.querySelector(".dk-next"), null, "a filed document has no next step");
+  assert.deepEqual(library.querySelectorAll("dt").map((term) => term.textContent), ["File", "Tags", "Filed from", "Fingerprint"]);
+  assert.equal(findLink(library, "File the certificate").href, "/tasks?taskId=task-1");
+  // The fingerprint is shortened, with a Copy control; no storage key, id or enum value shows.
+  assert.equal(library.querySelector(".documents-copy").querySelector(".dk-mono").textContent, "aaaaaaaaaaaa…");
+  assert.equal(library.querySelector(".documents-copy").querySelector("button").textContent, "Copy");
+  assert.doesNotMatch(library.textContent, /library\/x|task-1|long-lived|sha256|d1/);
+  for (const once of ["Certificate", "1 Nov 2026", "Long-lived", "2 KB", "certificate.pdf", "Download", "Preview"]) {
+    assert.equal(library.textContent.split(once).length - 1, 1, `${once} appears once`);
+  }
+
+  // An archived document: Restore is the step and the one filled button.
+  const archived = composeLibraryRecord({ ...item, archivedAt: "2026-11-05T10:00:00.000Z", archivedReason: "Replaced" }, { documentRef: doc, canOffer: offered });
+  assert.deepEqual(archived.querySelectorAll(".dk-badge").map((badge) => [badge.className, badge.textContent]), [["dk-badge", "Archived"]]);
+  assert.deepEqual(archived.querySelectorAll(".dk-button--primary").map((control) => control.textContent), ["Restore"]);
+  assert.ok(archived.querySelector(".dk-button--primary").closest(".dk-next"));
+  assert.equal(archived.querySelector(".dk-next__meta").textContent, "Taken out 5 Nov 2026 · Replaced");
+  assert.deepEqual(archived.querySelectorAll(".dk-menu__item").map((entry) => entry.textContent), ["Edit", "Verify file"]);
+  assert.equal(archived.textContent.split("Archived").length - 1, 1);
+
+  // A signing request waiting on its second signer.
+  const now = Date.parse("2026-11-10T00:00:00.000Z");
+  const contract = {
+    id: "c1", status: "viewed", sentAt: "2026-11-02T09:00:00.000Z", viewedAt: "2026-11-03T09:00:00.000Z", createdAt: "2026-11-02T08:00:00.000Z",
+    parent: { kind: "organization", id: "org-1", name: "Northwind Labs" },
+    document: { title: "Synthetic release form", filename: "release.pdf", pages: 2, sizeBytes: 4096, sha256: "b".repeat(64) },
+    signers: [
+      { role: "external-2", name: "Tomas Example", email: "tomas@example.test", order: 1, tokenExpiresAt: "2026-11-16T09:00:00.000Z", emailDeliveryState: "sent", emailSentAt: "2026-11-03T10:00:00.000Z" },
+      { role: "external", name: "Priya Example", email: "priya@example.test", order: 0, signedAt: "2026-11-03T09:30:00.000Z" },
+    ],
+  };
+  const historyBody = doc.createElement("div");
+  const waiting = composeSigningRecord(contract, { documentRef: doc, canOffer: offered, now, history: { body: historyBody } });
+  assert.equal(waiting.querySelector(".dk-record__context").textContent, "Signing request · Northwind Labs");
+  assert.equal(waiting.querySelector(".dk-record__context").querySelector("a").href, "/sponsors/companies/org-1");
+  assert.deepEqual(waiting.querySelectorAll(".dk-badge").map((badge) => [badge.className, badge.textContent]), [["dk-badge dk-badge--info", "Awaiting signature"]]);
+  assert.deepEqual(waiting.querySelectorAll(".dk-record__fact").map((fact) => fact.textContent), ["Sent 2 Nov 2026", "1 of 2 signed"]);
+  // The step is said once, with the screen's one filled button.
+  assert.equal(waiting.querySelector(".dk-next__text").textContent, "Waiting for Tomas Example to sign");
+  assert.equal(waiting.querySelector(".dk-next__meta").textContent, "Link expires 16 Nov 2026");
+  assert.deepEqual(waiting.querySelectorAll(".dk-button--primary").map((control) => control.textContent), ["Send reminder"]);
+  assert.ok(waiting.querySelector(".dk-button--primary").closest(".dk-next"));
+  assert.deepEqual(waiting.querySelector(".dk-record__actions").querySelectorAll(".dk-button").map((control) => control.textContent), ["Open PDF"]);
+  assert.equal(waiting.textContent.split("Waiting for").length - 1, 1);
+  assert.equal(waiting.textContent.split("1 of 2 signed").length - 1, 1);
+  // Signers in signing order, before the reference material: name, role, state, day in mono.
+  assert.deepEqual(waiting.querySelectorAll(".documents-signers__row").map((row) => row.children.map((cell) => cell.textContent)), [
+    ["Priya Examplepriya@example.test", "Signer 1", "Signed", "3 Nov 2026"],
+    ["Tomas Exampletomas@example.test", "Signer 2", "Link emailed", "3 Nov 2026"],
+  ]);
+  assert.ok(waiting.querySelectorAll(".documents-signers__date").every((cell) => cell.classList.contains("dk-mono")));
+  assert.deepEqual(waiting.querySelectorAll(".dk-record__section-title").map((title) => title.textContent), ["Signers", "Details"]);
+  assert.deepEqual(waiting.querySelectorAll("dt").map((term) => term.textContent), ["File"]);
+  assert.equal(waiting.querySelector("dd").textContent, "release.pdf · 2 pages · 4 KB");
+  // History is the one closed row and says what is inside.
+  const rows = waiting.querySelectorAll(".dk-disclosure");
+  assert.equal(rows.length, 1);
+  assert.ok(!rows[0].open);
+  assert.equal(rows[0].querySelector(".dk-disclosure__title").textContent, "History");
+  assert.equal(rows[0].querySelector(".dk-disclosure__meta").textContent, "Last: opened, 3 Nov 2026");
+  assert.doesNotMatch(waiting.textContent, /external|org-1|c1\b|viewed|sha256|bbbb/);
+
+  // The same request once its link ran out, and before it was sent.
+  assert.equal(signingState(contract, Date.parse("2026-12-01T00:00:00.000Z")), "expired");
+  const expired = composeSigningRecord(contract, { documentRef: doc, canOffer: offered, now: Date.parse("2026-12-01T00:00:00.000Z"), history: { body: doc.createElement("div") } });
+  assert.equal(expired.querySelector(".dk-badge").textContent, "Link expired");
+  assert.equal(expired.querySelector(".dk-next__text").textContent, "Tomas Example’s signing link expired");
+  assert.deepEqual(expired.querySelectorAll(".dk-button--primary").map((control) => control.textContent), ["Send a new link"]);
+  const draft = composeSigningRecord({ ...contract, status: "draft", sentAt: undefined, signers: contract.signers.map((signer) => ({ ...signer, signedAt: undefined })) }, { documentRef: doc, canOffer: offered, now, history: { body: doc.createElement("div") } });
+  assert.equal(draft.querySelector(".dk-badge").textContent, "Draft");
+  assert.deepEqual(draft.querySelectorAll(".dk-button--primary").map((control) => control.textContent), ["Send for signature"]);
+
+  // Signed: the signed copy is the one filled button; filing it is the step, a secondary control.
+  const signedContract = { ...contract, status: "signed", signedAt: "2026-11-04T09:00:00.000Z", signedPdf: { sha256: "c".repeat(64) }, signers: contract.signers.map((signer) => ({ ...signer, signedAt: "2026-11-04T09:00:00.000Z" })) };
+  const signed = composeSigningRecord(signedContract, { documentRef: doc, canOffer: offered, now, history: { body: doc.createElement("div") } });
+  assert.deepEqual(signed.querySelectorAll(".dk-badge").map((badge) => [badge.className, badge.textContent]), [["dk-badge dk-badge--success", "Signed"]]);
+  assert.deepEqual(signed.querySelectorAll(".dk-record__fact").map((fact) => fact.textContent), ["4 Nov 2026"]);
+  const download = signed.querySelectorAll(".dk-button--primary");
+  assert.deepEqual(download.map((control) => control.textContent), ["Download signed copy"]);
+  assert.equal(download[0].getAttribute("href"), "/api/contracts/c1/pdf?which=signed");
+  assert.equal(download[0].getAttribute("target"), "_blank");
+  assert.deepEqual(signed.querySelector(".dk-next").querySelectorAll(".dk-button").map((control) => control.className), ["dk-button dk-button--secondary"]);
+  assert.equal(signed.querySelector(".dk-next").querySelector(".dk-button").textContent, "Save to library");
+  assert.deepEqual(signed.querySelectorAll(".dk-menu__item").map((entry) => entry.textContent), ["Verify signed copy", "Open the original PDF"]);
+  assert.deepEqual(signed.querySelectorAll("dt").map((term) => term.textContent), ["File", "Signed copy fingerprint"]);
+  // Once filed, the band is idle and names the library record as a link.
+  const filed = composeSigningRecord(signedContract, { documentRef: doc, canOffer: offered, now, filed: { id: "d9" }, history: { body: doc.createElement("div") } });
+  assert.ok(filed.querySelector(".dk-next").classList.contains("dk-next--idle"));
+  assert.equal(filed.querySelector(".dk-next").querySelector("a").getAttribute("href"), "/documents?document=d9");
+  assert.equal(filed.querySelector(".dk-next").querySelector("a").textContent, "Open library record");
+
+  // Declined: nothing is due, and the record says so in the same place.
+  const declined = composeSigningRecord({ ...contract, status: "declined", declinedAt: "2026-11-05T09:00:00.000Z", signers: [{ ...contract.signers[1], signedAt: undefined, declinedAt: "2026-11-05T09:00:00.000Z" }] }, { documentRef: doc, canOffer: offered, now, history: { body: doc.createElement("div") } });
+  assert.deepEqual(declined.querySelectorAll(".dk-badge").map((badge) => [badge.className, badge.textContent]), [["dk-badge dk-badge--danger", "Declined"]]);
+  assert.ok(declined.querySelector(".dk-next").classList.contains("dk-next--idle"));
+  assert.equal(declined.querySelector(".dk-next__text").textContent, "Nothing is due: this request is closed");
+  assert.deepEqual(declined.querySelectorAll(".documents-signers__row").map((row) => row.children[2].textContent), ["Declined"]);
+  assert.equal(declined.querySelectorAll(".dk-button--primary").length, 0);
+
+  // An account that cannot open the parent's area reads its name as plain text.
+  const closed = composeSigningRecord(contract, { documentRef: doc, canOffer: () => false, now, history: { body: doc.createElement("div") } });
+  assert.equal(closed.querySelector(".dk-record__context").textContent, "Signing request · Northwind Labs");
+  assert.equal(closed.querySelector(".dk-record__context").querySelector("a"), null);
+
+  // History speaks in plain words, never in action names.
+  assert.equal(historyLabel({ action: "link-reminted", role: "external-2" }, contract), "New signing link created for Tomas Example");
+  assert.equal(historyLabel({ action: "signed", recipient: "priya@example.test" }, contract), "Signed by Priya Example");
+  assert.equal(historyLabel({ action: "tamper-detected" }, contract), "Signed copy checked: it no longer matches");
+  assert.equal(historyLabel({ action: "some_new-step" }, contract), "Some new step");
+});
+
+function findLink(root, text) {
+  return root.querySelectorAll("a").find((link) => link.textContent === text);
+}

@@ -254,6 +254,22 @@ async function requestSigningLink(client: DynamoDBDocumentClient, event: LambdaE
   return accepted;
 }
 
+/** The record a signing request belongs to, by name: its deal, company, person or tuition agreement. */
+async function contractParent(client: DynamoDBDocumentClient, contract: Record<string, any>): Promise<{ kind: string; id: string; name: string } | null> {
+  const kind = String(contract.recordKind || (contract.dealId ? 'deal' : ''));
+  const id = String(contract.recordId || contract.dealId || '');
+  if (!kind || !id) return null;
+  if (kind === 'tuition-agreement') {
+    const agreement = await getTuitionAgreement(client, id);
+    return agreement ? { kind, id, name: String(agreement.title || '').trim() || 'Tuition agreement' } : null;
+  }
+  const record = await getCrmRecord(client, kind, id);
+  if (!record) return null;
+  if (kind !== 'deal') return { kind, id, name: String(record.displayName || record.name || '').trim() || (kind === 'organization' ? 'Company' : 'Person') };
+  const organization = record.organizationId ? await getCrmRecord(client, 'organization', String(record.organizationId)) : null;
+  return { kind, id, name: String(record.title || organization?.displayName || contract.terms?.company || '').trim() || 'Deal' };
+}
+
 export async function handleSponsorContractRoutes(reqPath: string, method: string, event: LambdaEvent, client: DynamoDBDocumentClient, opts: { skipAuth?: boolean; browserUserId?: string } = {}): Promise<LambdaResponse> {
   const m = method.toUpperCase();
   const body = parse(event);
@@ -363,7 +379,8 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   if (contractId && m === 'GET' && !reqPath.endsWith('/pdf') && !reqPath.endsWith('/audit')) {
     const contract = await getContract(client, contractId);
     if (!contract) return json(404, { error: 'Contract not found', code: 'contract_not_found' });
-    return json(200, publicContract(contract));
+    const parent = await contractParent(client, contract);
+    return json(200, { ...publicContract(contract), ...(parent ? { parent } : {}) });
   }
 
   // Staff: download draft or signed PDF

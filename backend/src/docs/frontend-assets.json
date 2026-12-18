@@ -122,6 +122,8 @@
     "src/surfaces/document-editor/table-block.js",
     "src/surfaces/document-editor/table-model.js",
     "src/surfaces/document-reviews.js",
+    "src/surfaces/documents-record-dialog.js",
+    "src/surfaces/documents-record.js",
     "src/surfaces/documents.js",
     "src/surfaces/email-queue-model.js",
     "src/surfaces/email-queue-record.js",
