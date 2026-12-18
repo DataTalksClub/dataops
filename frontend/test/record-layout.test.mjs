@@ -4,6 +4,7 @@ import { afterEach, test } from "node:test";
 import { createDisclosureMemory, hasRoomForAside, namedLink, recordLayout, recordSkeletonMarkup } from "../src/core/record.js";
 import { composeCardRecord, linksSummary, materialsSummary, tasksSummary } from "../src/surfaces/work-detail/card-layout.js";
 import { completionStepText, composeTaskRecord, historySummary, taskStatusBadges } from "../src/surfaces/work-detail/task-layout.js";
+import { createSponsorNewsletters } from "../src/surfaces/finance/sponsor-newsletters.js";
 import { FakeDocument, FakeElement } from "./support/fake-dom.mjs";
 
 const savedDocument = globalThis.document;
@@ -222,4 +223,67 @@ test("the Task record leads with its state and step, then proof and contents; de
     again.querySelectorAll(".dk-disclosure").map((row) => [row.dataset.taskSection, Boolean(row.open)]),
     [["follow-up", false], ["setup", false], ["documents", false], ["attachments", false], ["prerequisites", false], ["comment", false], ["history", true]],
   );
+});
+
+test("the sponsor newsletter record owns the canvas: one health badge, Edit, facts once and named links", async () => {
+  globalThis.document = new FakeDocument(new FakeElement("main"));
+  const part = (selector) => {
+    const node = new FakeElement("div");
+    node.matchSelector = selector;
+    return node;
+  };
+  const parts = {
+    "[data-crm-newsletter-detail]": part("detail"),
+    "[data-crm-newsletters]": part("list"),
+    "[data-crm-newsletters-toolbar]": part("toolbar"),
+  };
+  const classes = new Set();
+  const surface = {
+    classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) },
+    querySelector: (selector) => parts[selector] || null,
+  };
+  const newsletter = {
+    id: "nl-1", version: 3, name: "Synthetic <Weekly>", health: "overdue", cadence: "Weekly", expectedIntervalDays: 7,
+    url: "https://weekly.example.test/archive", senders: ["hello@weekly.example.test"], subscriptionStatus: "subscribed",
+    issues: { issueCount: 2, issuesWithoutSponsors: 1, sponsorSightings: 1, lastIssueAt: "2026-10-05" },
+  };
+  const issues = [
+    { id: "i-2", title: "Synthetic Weekly #2", publishedAt: "2026-10-05", url: "https://weekly.example.test/p/2", source: "public-archive",
+      sponsors: [{ name: "Example Orchestrator", leadId: "lead-1", organizationId: "org-1", status: "new" }] },
+    { id: "i-1", title: "Synthetic Weekly #1", publishedAt: "2026-09-28", url: "", source: "inbox", sponsors: [] },
+  ];
+  const view = createSponsorNewsletters({
+    api: async (path) => (path.endsWith("/issues") ? { items: issues } : newsletter),
+    escapeHtml: (value) => String(value).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])),
+    humanizeOptionLabel: (value) => String(value || "").replace(/^./, (c) => c.toUpperCase()),
+    message: {}, surface, openDialog() {}, navigate() {}, renderEntityLoadState() {},
+    newsletterPath: (id) => `/sponsors/newsletters/${id}`,
+    recordPath: (kind, id) => `/sponsors/${kind}/${id}`,
+    listPath: () => "/sponsors/newsletters",
+  });
+  assert.equal(await view.showNewsletter("nl-1"), true);
+  assert.ok(classes.has("has-newsletter-record"), "the CRM heading and tabs step aside");
+  const markup = parts["[data-crm-newsletter-detail]"].innerHTML;
+  assert.match(markup, /^<article class="dk-record dk-record--aside crm-newsletter-detail"/);
+  assert.ok(markup.indexOf("dk-record__back") < markup.indexOf("dk-record__title"));
+  assert.match(markup, /<a class="dk-record__back" href="\/sponsors\/newsletters" data-close-newsletter>/);
+  assert.match(markup, /<h1 class="dk-record__title" tabindex="-1">Synthetic &lt;Weekly&gt;<\/h1>/);
+  assert.equal(markup.match(/class="dk-badge/g).length, 1, "one state badge");
+  assert.match(markup, /dk-badge dk-badge--danger" data-health="overdue">Overdue</);
+  // No filled button and nothing destructive; Edit is the one action. No next step band.
+  assert.doesNotMatch(markup, /dk-button--primary|dk-button--danger|dk-next/);
+  assert.equal(markup.match(/<button/g).length, 1);
+  assert.match(markup, /dk-button--secondary" data-edit-open-newsletter>Edit</);
+  // Each fact once: the last issue date is on the state line only, the counts in the facts only.
+  assert.equal(markup.match(/5 Oct 2026/g).length, 2, "state line and the issue's own row");
+  assert.equal(markup.match(/<dt>Issues<\/dt>/g).length, 1);
+  assert.doesNotMatch(markup, /<dt>Last issue<\/dt>|<dt>Notes<\/dt>/, "a repeated or empty fact is dropped");
+  // The website is a named link; no address is shown as text.
+  assert.match(markup, /<a href="https:\/\/weekly.example.test\/archive" target="_blank" rel="noopener">Newsletter website<\/a>/);
+  assert.doesNotMatch(markup.replace(/href="[^"]*"/g, ""), /https?:\/\//);
+  assert.match(markup, /<a href="\/sponsors\/lead\/lead-1" data-open-route>Example Orchestrator<\/a>/);
+  assert.match(markup, /No sponsor found/);
+
+  view.showList();
+  assert.equal(classes.has("has-newsletter-record"), false);
 });

@@ -654,99 +654,78 @@ body[data-workspace-view="sponsors"] .document-list {
   font-size: var(--dk-text-sm);
   color: var(--dk-text-primary);
 }
-[data-crm-newsletter-detail] {
-  padding: var(--dk-space-4);
+/* Newsletter record (dakit record detail): an open newsletter owns the
+   canvas like a deal does; its issues are a register of date, title with the
+   sponsors found in it, and where the issue came from. */
+.sponsor-crm-surface.has-newsletter-record > .crm-header,
+.sponsor-crm-surface.has-newsletter-record > .crm-views,
+.sponsor-crm-surface.has-newsletter-record > .crm-newsletters > .section-header {
+  display: none;
 }
-.crm-newsletter-detail {
-  display: grid;
-  gap: var(--dk-space-4);
-}
-.crm-newsletter-detail-head {
-  display: grid;
-  justify-items: start;
-  gap: var(--dk-space-2);
-}
-.crm-newsletter-back {
+.sponsor-crm-surface.has-newsletter-record > .crm-newsletters {
+  overflow: visible;
   border: 0;
-  background: none;
-  padding: 0;
-  color: var(--dk-text-link);
-  font: inherit;
-  font-size: var(--dk-text-sm);
-  cursor: pointer;
-}
-.crm-newsletter-back:hover {
-  text-decoration: underline;
-}
-.crm-newsletter-detail-title {
-  margin: 0;
-  font-size: var(--dk-text-lg);
-  color: var(--dk-text-heading);
-}
-.crm-newsletter-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: var(--dk-space-3);
-  margin: 0;
-}
-.crm-newsletter-stats dt {
-  font-size: var(--dk-text-sm);
-  color: var(--dk-text-muted);
-}
-.crm-newsletter-stats dd {
-  margin: 0;
-  font-family: var(--dk-font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--dk-text-heading);
+  border-radius: 0;
+  background: transparent;
 }
 .crm-issue-list {
   display: grid;
-  gap: var(--dk-space-2);
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  column-gap: var(--dk-gap-block);
   margin: 0;
   padding: 0;
+  border-bottom: 1px solid var(--dk-border-default);
   list-style: none;
 }
 .crm-issue-row {
   display: grid;
-  gap: var(--dk-space-1);
-  border-top: 1px solid var(--dk-border-default);
-  padding-top: var(--dk-space-2);
-}
-.crm-issue-head {
-  display: flex;
-  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: baseline;
-  gap: var(--dk-space-2);
-  min-width: 0;
+  row-gap: var(--dk-space-1);
+  border-top: 1px solid var(--dk-border-default);
+  padding-block: var(--dk-space-3);
 }
 .crm-issue-date {
-  flex: 0 0 auto;
   font-family: var(--dk-font-mono);
   font-size: var(--dk-text-sm);
+  font-variant-numeric: tabular-nums;
   color: var(--dk-text-muted);
 }
+.crm-issue-body {
+  display: grid;
+  gap: var(--dk-space-1);
+  min-width: 0;
+}
 .crm-issue-title {
-  flex: 1 1 16rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.crm-issue-source,
+.crm-issue-none,
+.crm-issue-sponsor-status {
+  margin: 0;
+  color: var(--dk-text-muted);
+  font-size: var(--dk-text-sm);
+}
 .crm-issue-sponsors {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--dk-space-2);
+  display: grid;
+  gap: var(--dk-space-1);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .crm-issue-sponsor {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--dk-space-1);
   font-size: var(--dk-text-sm);
 }
-.crm-issue-none {
-  margin: 0;
-  font-size: var(--dk-text-sm);
+@media (max-width: 560px) {
+  .crm-issue-list {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+  .crm-issue-body {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 .crm-lead-row[aria-current="true"] {
   border-color: var(--dk-border-strong);

@@ -1,14 +1,20 @@
+import { recordLayout, recordSkeletonMarkup } from "../../core/record.js";
 import { html } from "./shared.js";
 
 const HEALTH_LABELS = {
   overdue: "Overdue",
-  missing: "No issues yet",
+  missing: "None received yet",
   pending: "Signup pending",
   waiting: "Waiting for first issue",
   current: "Current",
   paused: "Paused",
   unsubscribed: "Unsubscribed",
 };
+
+// Health in the status tone it means: late is a problem, not yet set up
+// needs attention, arriving on time is fine.
+const HEALTH_TONES = { overdue: "danger", missing: "warning", pending: "warning", current: "success" };
+const SUBSCRIPTION_LABELS = { subscribed: "Subscribed", pending: "Signup pending", paused: "Paused", unsubscribed: "Unsubscribed" };
 
 export function filterNewsletters(items, healthFilter) {
   if (!healthFilter) return items;
@@ -59,6 +65,7 @@ export function createSponsorNewsletters(context) {
   let newsletters = [];
   let healthFilter = "";
   let openId = null;
+  let openItem = null;
 
   const fail = async (action, label) => {
     try {
@@ -133,15 +140,14 @@ export function createSponsorNewsletters(context) {
   }
 
   function sponsorChip(sponsor) {
-    const status = html`<span class="status-label" data-status="${escapeHtml(sponsor.status || "")}"
-      >${escapeHtml(humanizeOptionLabel(sponsor.status || "new"))}</span
-    >`;
     const company = sponsor.organizationId
-      ? html` <a href="${escapeHtml(recordPath("company", sponsor.organizationId))}" data-open-route>Company</a>`
+      ? html` · <a href="${escapeHtml(recordPath("company", sponsor.organizationId))}" data-open-route>Company</a>`
       : "";
     return html`<li class="crm-issue-sponsor">
       <a href="${escapeHtml(recordPath("lead", sponsor.leadId))}" data-open-route>${escapeHtml(sponsor.name || "Unnamed sponsor")}</a>
-      ${status}${company}
+      <span class="crm-issue-sponsor-status" data-status="${escapeHtml(sponsor.status || "")}"
+        > · ${escapeHtml(humanizeOptionLabel(sponsor.status || "new"))}${company}</span
+      >
     </li>`;
   }
 
@@ -151,54 +157,80 @@ export function createSponsorNewsletters(context) {
       : escapeHtml(issue.title);
     const sponsors = issue.sponsors.length
       ? html`<ul class="crm-issue-sponsors">${issue.sponsors.map(sponsorChip).join("")}</ul>`
-      : html`<p class="crm-issue-none muted">No sponsor found</p>`;
+      : html`<p class="crm-issue-none">No sponsor found</p>`;
     return html`<li class="crm-issue-row" data-issue-id="${escapeHtml(issue.id)}">
-      <div class="crm-issue-head">
-        <span class="crm-issue-date">${escapeHtml(shortDate(issue.publishedAt))}</span>
+      <span class="crm-issue-date">${escapeHtml(shortDate(issue.publishedAt))}</span>
+      <div class="crm-issue-body">
         <span class="crm-issue-title">${title}</span>
-        <span class="status-label" data-source="${escapeHtml(issue.source)}"
-          >${escapeHtml(ISSUE_SOURCES[issue.source] || issue.source)}</span
-        >
+        ${sponsors}
       </div>
-      ${sponsors}
+      <span class="crm-issue-source" data-source="${escapeHtml(issue.source)}"
+        >${escapeHtml(ISSUE_SOURCES[issue.source] || issue.source)}</span
+      >
     </li>`;
   }
 
+  // The newsletter record (dakit record detail): its delivery health and
+  // cadence in the head, the issues with the sponsors they carried, and the
+  // counts and subscription facts beside them, each said once.
   function detailMarkup(item, issues) {
     const stats = item.issues || {};
     const withSponsors = (stats.issueCount || 0) - (stats.issuesWithoutSponsors || 0);
-    const link = item.url
-      ? html`<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener">${escapeHtml(item.url)}</a>`
-      : "";
-    return html`<article class="crm-newsletter-detail">
-      <header class="crm-newsletter-detail-head">
-        <button type="button" class="crm-newsletter-back" data-close-newsletter>← Newsletters</button>
-        <div>
-          <h4 class="crm-newsletter-detail-title" tabindex="-1">${escapeHtml(item.name || "Untitled")}</h4>
-          <p class="crm-lead-source">
-            ${escapeHtml(HEALTH_LABELS[item.health] || humanizeOptionLabel(item.health))}
-            · ${escapeHtml(item.cadence || "")}${link ? html` · ${link}` : ""}
-          </p>
-        </div>
-      </header>
-      <dl class="crm-newsletter-stats">
-        <div><dt>Issues</dt><dd>${escapeHtml(String(stats.issueCount || 0))}</dd></div>
-        <div><dt>With sponsors</dt><dd>${escapeHtml(String(withSponsors))}</dd></div>
-        <div><dt>Sponsor sightings</dt><dd>${escapeHtml(String(stats.sponsorSightings || 0))}</dd></div>
-        <div><dt>Last issue</dt><dd>${escapeHtml(stats.lastIssueAt ? shortDate(stats.lastIssueAt) : "None yet")}</dd></div>
-      </dl>
-      ${issues.length
-        ? html`<ol class="crm-issue-list" aria-label="Issues">${issues.map(issueRow).join("")}</ol>`
-        : html`<div class="honest-state">
-            <strong>No issues recorded yet</strong>
-            <p>Issues appear here when they arrive at ${escapeHtml(item.mailbox || "the newsletter inbox")} or are imported from the archive.</p>
-          </div>`}
-    </article>`;
+    const senders = Array.isArray(item.senders) ? item.senders.join(", ") : "";
+    const health = HEALTH_LABELS[item.health] || humanizeOptionLabel(item.health);
+    const subscription = SUBSCRIPTION_LABELS[item.subscriptionStatus] || humanizeOptionLabel(item.subscriptionStatus || "");
+    const facts = recordLayout.factsMarkup([
+      ["Issues", stats.issueCount ? { text: String(stats.issueCount), data: true } : ""],
+      ["With sponsors", stats.issueCount ? { text: String(withSponsors), data: true } : ""],
+      ["Sponsor sightings", stats.sponsorSightings ? { text: String(stats.sponsorSightings), data: true } : ""],
+      // The badge already says a pending, paused or cancelled subscription.
+      ["Subscription", subscription === health ? "" : subscription],
+      ["Expected every", item.expectedIntervalDays ? `${item.expectedIntervalDays} ${Number(item.expectedIntervalDays) === 1 ? "day" : "days"}` : ""],
+      ["Senders", senders],
+      ["Website", item.url ? { html: html`<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener">Newsletter website</a>` } : ""],
+      ["Notes", item.notes || ""],
+    ]);
+    const issueList = issues.length
+      ? html`<ol class="crm-issue-list">${issues.map(issueRow).join("")}</ol>`
+      : html`<div class="honest-state">
+          <strong>No issues recorded yet</strong>
+          <p>Issues appear here when they arrive at ${escapeHtml(item.mailbox || "the newsletter inbox")} or are imported from the archive.</p>
+        </div>`;
+    return recordLayout.markup({
+      className: "crm-newsletter-detail",
+      attributes: `data-newsletter-record="${escapeHtml(item.id)}"`,
+      headHtml: recordLayout.headMarkup({
+        back: { label: "Newsletters", href: listPath(), attributes: "data-close-newsletter" },
+        context: "Newsletter",
+        title: item.name || "Untitled",
+        titleAttributes: 'tabindex="-1"',
+        status: [{
+          label: health,
+          tone: HEALTH_TONES[item.health],
+          attributes: `data-health="${escapeHtml(item.health || "")}"`,
+        }],
+        facts: [
+          item.cadence || "",
+          stats.lastIssueAt ? `Last issue ${shortDate(stats.lastIssueAt)}` : "",
+        ],
+        secondary: [{ label: "Edit", attributes: "data-edit-open-newsletter" }],
+      }),
+      asideHtml: facts ? recordLayout.sectionMarkup({ title: "Details", bodyHtml: facts }) : "",
+      mainHtml: recordLayout.sectionMarkup({ title: "Issues", bodyHtml: issueList }),
+    });
+  }
+
+  // An open newsletter owns the canvas: the CRM heading and its tab bar step
+  // aside (finance.css, .has-newsletter-record).
+  function setRecordMode(open) {
+    surface.classList.toggle("has-newsletter-record", open);
   }
 
   /** Resolves once the list is on screen; null when it already is. */
   function showList() {
     openId = null;
+    openItem = null;
+    setRecordMode(false);
     surface.querySelector("[data-crm-newsletter-detail]").hidden = true;
     surface.querySelector("[data-crm-newsletters]").hidden = false;
     surface.querySelector("[data-crm-newsletters-toolbar]").hidden = false;
@@ -208,21 +240,26 @@ export function createSponsorNewsletters(context) {
   }
 
   /** Open one newsletter's issues; resolves false when it does not exist. */
-  async function showNewsletter(id) {
+  async function showNewsletter(id, { repaint = false } = {}) {
     openId = id;
     const detail = surface.querySelector("[data-crm-newsletter-detail]");
     surface.querySelector("[data-crm-newsletters]").hidden = true;
     surface.querySelector("[data-crm-newsletters-toolbar]").hidden = true;
     detail.hidden = false;
-    detail.innerHTML = html`<p class="surface-status" role="status">Loading issues…</p>`;
+    setRecordMode(true);
+    // One destination-shaped loading state, unless this newsletter is being repainted.
+    if (!detail.querySelector(`[data-newsletter-record="${globalThis.CSS?.escape ? CSS.escape(id) : id}"]`)) {
+      detail.innerHTML = recordSkeletonMarkup("Loading newsletter");
+    }
     try {
       const [item, result] = await Promise.all([
         api(`/newsletters/${encodeURIComponent(id)}`),
         api(`/newsletters/${encodeURIComponent(id)}/issues`),
       ]);
       if (openId !== id) return true;
+      openItem = item;
       detail.innerHTML = detailMarkup(item, result.items || []);
-      detail.querySelector(".crm-newsletter-detail-title")?.focus();
+      if (!repaint) detail.querySelector(".dk-record__title")?.focus();
       return true;
     } catch (error) {
       if (openId !== id) return true;
@@ -306,7 +343,14 @@ export function createSponsorNewsletters(context) {
       openDialog(surface.querySelector("[data-newsletter-dialog]"));
     });
     surface.querySelector("[data-crm-newsletter-detail]").addEventListener("click", (event) => {
-      if (event.target.closest("[data-close-newsletter]")) {
+      if (event.target.closest("[data-edit-open-newsletter]") && openItem) {
+        fillForm(openItem);
+        openDialog(surface.querySelector("[data-newsletter-dialog]"));
+        return;
+      }
+      const close = event.target.closest("[data-close-newsletter]");
+      if (close && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+        event.preventDefault();
         const previous = openId;
         const listed = showList();
         navigate(listPath(), { render: false });
@@ -363,7 +407,12 @@ export function createSponsorNewsletters(context) {
             await api("/newsletters", { method: "POST", body: JSON.stringify(body) });
           }
           surface.querySelector("[data-newsletter-dialog]").close();
-          await loadNewsletters();
+          // Saved from the open newsletter: repaint the record; its list is
+          // read again when the operator goes back to it.
+          if (openId) {
+            listLoaded = false;
+            await showNewsletter(openId, { repaint: true });
+          } else await loadNewsletters();
         } catch (error) {
           alert.textContent = error.message;
           throw error;

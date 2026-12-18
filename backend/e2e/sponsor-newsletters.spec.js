@@ -100,7 +100,7 @@ test.describe("sponsor newsletter catalog", () => {
     const weekly = page.locator(".crm-newsletter-row").filter({ hasText: "Data Engineering Weekly" });
     const pending = page.locator(".crm-newsletter-row").filter({ hasText: "Import AI" });
     await expect(weekly).toBeVisible();
-    await expect(weekly.locator("[data-health='missing']")).toHaveText("No issues yet");
+    await expect(weekly.locator("[data-health='missing']")).toHaveText("None received yet");
     await expect(pending.locator("[data-health='pending']")).toHaveText("Signup pending");
 
     await page.locator("[data-crm-newsletter-health]").selectOption("attention");
@@ -195,6 +195,24 @@ test.describe("sponsor newsletter catalog", () => {
     await expect(page).toHaveURL(new RegExp(`/sponsors/newsletters/${weekly.id}$`));
     const detail = page.locator(".crm-newsletter-detail");
     await expect(detail.locator(".crm-issue-row")).toHaveCount(2);
+    // The newsletter is a record page that owns the canvas: the CRM heading
+    // and its tab bar step aside, and the head carries the way back, the
+    // name, one health badge and Edit.
+    await expect(page.getByRole("heading", { name: "CRM", exact: true })).toBeHidden();
+    await expect(page.locator("[data-crm-nav-tab='newsletters']")).toBeHidden();
+    await expect(detail.locator("h1.dk-record__title")).toHaveText("Data Engineering Weekly");
+    await expect(detail.locator(".dk-record__back")).toHaveText("Newsletters");
+    await expect(detail.locator(".dk-record__state .dk-badge")).toHaveCount(1);
+    await expect(detail.locator(".dk-record__aside .dk-dl")).toContainText("Issues");
+    await expect(detail.locator(".dk-record__aside a", { hasText: "Newsletter website" })).toHaveAttribute("href", "https://www.dataengineeringweekly.com/archive");
+    await expect(detail).not.toContainText("https://");
+    await detail.getByRole("button", { name: "Edit", exact: true }).click();
+    const editDialog = page.locator("[data-newsletter-dialog]");
+    await expect(editDialog.locator("[name='name']")).toHaveValue("Data Engineering Weekly");
+    await editDialog.locator("[name='notes']").fill("Synthetic note");
+    await editDialog.locator("[data-newsletter-save]").click();
+    await expect(editDialog).toBeHidden();
+    await expect(detail.locator(".dk-record__aside .dk-dl")).toContainText("Synthetic note");
     await expect(detail.locator(".crm-issue-row").filter({ hasText: "#290" })).toContainText("No sponsor found");
     const sponsored = detail.locator(".crm-issue-row").filter({ hasText: "#289" });
     await expect(sponsored.locator(".crm-issue-sponsor")).toContainText("Example Orchestrator");
@@ -205,6 +223,7 @@ test.describe("sponsor newsletter catalog", () => {
     await page.locator("[data-close-newsletter]").click();
     await expect(page).toHaveURL(/\/sponsors\/newsletters$/);
     await expect(page.locator("[data-crm-newsletters]")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "CRM", exact: true })).toBeVisible();
 
     // A sponsor links to its lead.
     await page.goto(`${server.baseURL}/sponsors/newsletters/${weekly.id}`);

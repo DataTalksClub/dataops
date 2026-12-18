@@ -397,6 +397,11 @@ filled button, `Mark done`; a waiting Task's band says who it waits for with
 to do it; Setup, Documents, Attachments, Comment, History and Process are
 closed rows.
 
+A CRM newsletter (`/sponsors/newsletters/:id`) is a page record like the deal:
+the way back to Newsletters, one delivery-health badge with cadence and last
+issue, `Edit` as its one action, the issues register, and the counts and
+subscription facts in the details column. It has no next step, so no band.
+
 ## Accessibility
 
 - Use native headings, lists, buttons, links, forms, tables, and `<time>` before
