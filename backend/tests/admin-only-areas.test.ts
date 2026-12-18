@@ -73,6 +73,12 @@ const ADMIN_ONLY_ROUTES: AreaCase[] = [
   { area: 'bookkeeping', method: 'POST', path: '/api/bookkeeping/review/migrate', body: {} },
   { area: 'bookkeeping', method: 'GET', path: '/api/bookkeeping/reports/accountant?period=2026-01&format=csv' },
   { area: 'finance', method: 'GET', path: '/api/reconcile/months/2026-01/package' },
+  // An item's photo is inventory data: fetched, stored and removed by admins only.
+  { area: 'bookkeeping', method: 'GET', path: '/api/bookkeeping/inventory/some-item/photo' },
+  { area: 'bookkeeping', method: 'PUT', path: '/api/bookkeeping/inventory/some-item/photo', body: {} },
+  { area: 'bookkeeping', method: 'DELETE', path: '/api/bookkeeping/inventory/some-item/photo' },
+  { area: 'bookkeeping', method: 'GET', path: '/api/bookkeeping/inventory/credit-note-matches' },
+  { area: 'bookkeeping', method: 'POST', path: '/api/bookkeeping/invoices/upload', body: {} },
   { area: 'crm', method: 'GET', path: '/api/sponsor-crm/sponsors' },
   { area: 'crm', method: 'POST', path: '/api/sponsor-crm/sponsors', body: {} },
   { area: 'crm', method: 'GET', path: '/api/sponsor-crm/leads' },

@@ -1,31 +1,58 @@
+import { readFile } from "node:fs/promises";
 import { UsageError } from "../errors.mjs";
 import { apiFor } from "../session.mjs";
 
-export const summary = "Inventory: list, add, edit, receive, dispose and remove items";
+export const summary = "Inventory: list, add, edit, receive, cancel, credit, photograph, dispose and remove items";
 
 export const help = `dataops inventory - the company's physical property
 
 Usage
-  dataops inventory list [--status awaiting-delivery|in-use|disposed|returned] [--json]
-      List items (id, status, acquired date, amount, name). No writes.
+  dataops inventory list [--status awaiting-delivery|in-use|disposed|returned|cancelled] [--json]
+      List items (id, status, acquired date, amount, name), then the count and
+      total of what is in the inventory: in use or on its way. Disposed,
+      returned and cancelled items are listed and not counted. No writes.
   dataops inventory show <item-id> [--json]
       One item with its source invoice, pictures and exit records. No writes.
   dataops inventory add --transaction <transaction-id> [--allocation <row-id>]
-      [--name NAME] [--type TYPE] [--usage active|idle] [--notes TEXT]
+      [--name NAME] [--quantity N] [--type TYPE] [--usage active|idle] [--notes TEXT]
       [--awaiting-delivery] [--apply]
-      Record an item for a ledger payment. Use --awaiting-delivery for something
-      already paid that has not arrived. Dry-run by default; --apply writes.
+      Record an item for a ledger payment. An item is one physical thing: for a
+      purchase of several units pass --quantity N, which records N items at the
+      unit price (a total that does not divide evenly gives its spare cents to
+      the first units, so the items always sum to the payment). A name that
+      starts with a count ("2 x ...") is refused without --quantity. Use
+      --awaiting-delivery for something already paid that has not arrived.
+      Dry-run by default; --apply writes.
   dataops inventory set <item-id> [--name NAME] [--type TYPE] [--usage active|idle]
       [--notes TEXT | --clear-notes] [--awaiting-delivery | --received [--received-date YYYY-MM-DD]]
       [--apply]
       Edit an item. --awaiting-delivery marks it paid but not received; --received
       moves it to in-use (received date defaults to today). Dry-run by default.
+  dataops inventory cancel <item-id>... [--date YYYY-MM-DD] [--notes TEXT] [--apply]
+      The order was cancelled before delivery: the items leave the inventory
+      and wait for the seller's credit note. Only for items not yet received;
+      the date defaults to today.
+  dataops inventory credit-matches [--json]
+      Credit notes no item is linked to yet, each with the returned or cancelled
+      items it would settle (same seller, same amount). No writes.
+  dataops inventory credit <item-id>... --credit-note <ledger-row-or-invoice-draft-id> [--apply]
+  dataops inventory credit <item-id>... --clear [--apply]
+      Link returned or cancelled items to the seller's credit note, or unlink
+      them. A draft still in review can be linked; the items show as credited
+      once it is in the ledger.
+  dataops inventory photo <item-id> --file <jpg|png|webp> [--apply]
+  dataops inventory photo <item-id> --remove [--apply]
+      Store, replace or remove the item's one photo (JPEG, PNG or WebP up to
+      4 MiB; HEIC is refused).
   dataops inventory dispose <item-id> --kind sold|decommissioned|returned --date YYYY-MM-DD
       [--proceeds AMOUNT] [--notes TEXT] [--apply]
   dataops inventory remove-disposal <item-id> <disposal-id> [--apply]
   dataops inventory remove <item-id> [--apply]
       Delete an item and keep it from being re-derived (a tombstone). Use it to
       collapse duplicate or mislabelled records.
+  dataops inventory split-units [--apply]
+      One-off: items recorded as several units under one name ("2 x ...")
+      become one item per unit at the unit price. Prints the counts only.
 
 Types: computer, phone, audio, furniture, accessory, other.
 Sync new physical purchases from the ledger with: dataops bookkeeping inventory-sync
@@ -33,7 +60,9 @@ Writes print a dry run unless --apply is given.
 `;
 
 const TYPES = ["computer", "phone", "audio", "furniture", "accessory", "other"];
-const STATUSES = ["awaiting-delivery", "in-use", "disposed", "returned"];
+const STATUSES = ["awaiting-delivery", "in-use", "disposed", "returned", "cancelled"];
+const IN_INVENTORY = ["awaiting-delivery", "in-use"];
+const PHOTO_TYPES = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };
 const KINDS = ["sold", "decommissioned", "returned"];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -56,7 +85,20 @@ const itemId = (args, usage) => {
   return id;
 };
 const row = (item) =>
-  `${String(item.id).slice(0, 12)}  ${String(item.status || "").padEnd(17)} ${String(item.acquisitionDate || "").padEnd(10)} ${String(item.amountEur || item.amount || "").padStart(9)} ${item.currency && !item.amountEur ? item.currency : "EUR"}  ${item.name}${item.manual ? " (hand-recorded)" : ""}`;
+  `${String(item.id).slice(0, 12)}  ${String(item.status || "").padEnd(17)} ${String(item.acquisitionDate || "").padEnd(10)} ${String(item.amountEur || item.amount || "").padStart(9)} ${item.currency && !item.amountEur ? item.currency : "EUR"}  ${item.name}${item.units ? ` (${item.unit} of ${item.units})` : ""}${item.manual ? " (hand-recorded)" : ""}${creditLabel(item)}`;
+const creditLabel = (item) =>
+  item.credit ? (item.credit.state === "booked" ? " [credited]" : " [credit note in review]")
+    : ["returned", "cancelled"].includes(item.status) ? " [awaiting credit note]" : "";
+
+/** Count and EUR total of what is in the inventory, as the Inventory page heads its list. */
+function inventoryTotal(found) {
+  const held = found.filter((item) => IN_INVENTORY.includes(item.status));
+  const cents = held.reduce((total, item) => {
+    const amount = item.amountEur || (String(item.currency || "").toUpperCase() === "EUR" ? item.amount : "");
+    return total + (amount ? Math.round(Number(amount) * 100) : 0);
+  }, 0);
+  return { count: held.length, totalEur: (cents / 100).toFixed(2) };
+}
 
 async function items(api) {
   const result = await api.get("/api/bookkeeping/inventory");
@@ -77,8 +119,12 @@ export async function list(args, io) {
   const found = (await items(api))
     .filter((item) => !status || item.status === status)
     .sort((a, b) => String(b.acquisitionDate || "").localeCompare(String(a.acquisitionDate || "")));
-  if (!args.json) for (const item of found) io.print(row(item));
-  return { items: found };
+  const total = inventoryTotal(found);
+  if (!args.json) {
+    for (const item of found) io.print(row(item));
+    io.print(`In inventory: ${total.count} ${total.count === 1 ? "item" : "items"}, ${total.totalEur} EUR`);
+  }
+  return { items: found, inInventory: total };
 }
 
 export async function show(args, io) {
@@ -99,11 +145,18 @@ const api = (args) => apiFor(args);
 
 export async function add(args, io) {
   const transactionId = text(args, "transaction");
-  if (!transactionId) throw new UsageError("Usage: dataops inventory add --transaction <transaction-id> [--allocation ROW] [--name NAME] [--type TYPE] [--awaiting-delivery] [--apply]");
+  if (!transactionId) throw new UsageError("Usage: dataops inventory add --transaction <transaction-id> [--allocation ROW] [--name NAME] [--quantity N] [--type TYPE] [--awaiting-delivery] [--apply]");
+  let quantity;
+  if (args.quantity !== undefined) {
+    quantity = typeof args.quantity === "string" ? Number(args.quantity) : NaN;
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 50)
+      throw new UsageError("--quantity must be a whole number from 1 to 50.");
+  }
   const body = {
     transactionId,
     allocationId: text(args, "allocation"),
     name: text(args, "name"),
+    quantity,
     type: oneOf(args, "type", TYPES),
     usage: oneOf(args, "usage", ["active", "idle"]),
     notes: text(args, "notes", 2000),
@@ -160,4 +213,80 @@ export async function remove(args, io) {
   return write(args, io, { method: "DELETE", path: `/api/bookkeeping/inventory/${encodeURIComponent(id)}`, label: `remove item ${id.slice(0, 12)}`, id });
 }
 
-export const commands = { list, show, add, set, dispose, "remove-disposal": removeDisposal, remove };
+/** Every positional argument is an item id (or a unique prefix). */
+async function resolveIds(args, usage) {
+  const given = args._.map((value) => String(value).trim()).filter(Boolean);
+  if (!given.length) throw new UsageError(usage);
+  const ids = [];
+  for (const id of given) ids.push(await resolveId(api(args), id));
+  return ids;
+}
+
+async function writeEach(args, io, ids, body, label) {
+  const results = [];
+  for (const id of ids)
+    results.push(await write(args, io, { method: "PUT", path: `/api/bookkeeping/inventory/${encodeURIComponent(id)}`, body, label: `${label} ${id.slice(0, 12)}`, id }));
+  return { mode: args.apply ? "apply" : "dry-run", results };
+}
+
+export async function cancel(args, io) {
+  const usage = "Usage: dataops inventory cancel <item-id>... [--date YYYY-MM-DD] [--notes TEXT] [--apply]";
+  const ids = await resolveIds(args, usage);
+  const date = args.date === undefined ? new Date().toISOString().slice(0, 10) : String(args.date);
+  if (!DATE.test(date)) throw new UsageError("--date must be YYYY-MM-DD.");
+  const disposal = { kind: "cancelled", date, notes: text(args, "notes", 500) };
+  if (disposal.notes === undefined) delete disposal.notes;
+  return writeEach(args, io, ids, { disposal }, "cancel");
+}
+
+export async function credit(args, io) {
+  const usage = "Usage: dataops inventory credit <item-id>... --credit-note <ledger-row-or-invoice-draft-id> | --clear [--apply]";
+  const ids = await resolveIds(args, usage);
+  const ref = text(args, "creditNote", 200);
+  if (Boolean(ref) === Boolean(args.clear)) throw new UsageError(usage);
+  return writeEach(args, io, ids, { creditNote: ref || null }, ref ? "link credit note to" : "unlink credit note from");
+}
+
+export async function creditMatches(args, io) {
+  const result = await api(args).get("/api/bookkeeping/inventory/credit-note-matches");
+  const matches = Array.isArray(result?.matches) ? result.matches : [];
+  if (!args.json) {
+    for (const match of matches)
+      io.print(`${match.creditNote.ref}  ${match.creditNote.state.padEnd(9)} ${String(match.creditNote.date || "").padEnd(10)} ${String(match.creditNote.amountEur || "").padStart(9)} EUR  ${match.creditNote.counterparty}  ->  ${match.itemIds.map((id) => id.slice(0, 12)).join(" ")}`);
+    if (!matches.length) io.print("No unlinked credit note matches a waiting item.");
+  }
+  return { matches };
+}
+
+export async function photo(args, io) {
+  const usage = "Usage: dataops inventory photo <item-id> --file <jpg|png|webp> | --remove [--apply]";
+  const id = await resolveId(api(args), itemId(args, usage));
+  const path = `/api/bookkeeping/inventory/${encodeURIComponent(id)}/photo`;
+  if (Boolean(args.file) === Boolean(args.remove) || args.file === true) throw new UsageError(usage);
+  if (args.remove) {
+    const result = { mode: args.apply ? "apply" : "dry-run", itemId: id, request: { method: "DELETE", path } };
+    if (args.apply) result.item = await api(args).delete(path);
+    if (!args.json) io.print(`${result.mode}: ${args.apply ? "" : "would "}remove the photo of ${id.slice(0, 12)}`);
+    return result;
+  }
+  const file = String(args.file);
+  const contentType = PHOTO_TYPES[file.toLowerCase().match(/\.[a-z0-9]+$/)?.[0] || ""];
+  if (!contentType) throw new UsageError("--file must be a JPEG, PNG or WebP image (.jpg, .jpeg, .png, .webp).");
+  const bytes = await readFile(file);
+  if (bytes.length > 4 * 1024 * 1024) throw new UsageError("Photo exceeds the 4 MiB limit.");
+  const result = { mode: args.apply ? "apply" : "dry-run", itemId: id, request: { method: "PUT", path, contentType, sizeBytes: bytes.length } };
+  if (args.apply) result.item = await api(args).put(path, { contentType, contentBase64: bytes.toString("base64") });
+  if (!args.json) io.print(`${result.mode}: ${args.apply ? "" : "would "}store a ${contentType} photo (${bytes.length} bytes) for ${id.slice(0, 12)}`);
+  return result;
+}
+
+export async function splitUnits(args, io) {
+  const result = await api(args).post("/api/bookkeeping/inventory/split-units", { apply: Boolean(args.apply) });
+  if (!args.json) io.print(`${args.apply ? "apply" : "dry-run"}: ${args.apply ? "split" : "would split"} ${result.items} ${result.items === 1 ? "item" : "items"} into ${result.units} units`);
+  return result;
+}
+
+export const commands = {
+  list, show, add, set, cancel, credit, "credit-matches": creditMatches, photo,
+  dispose, "remove-disposal": removeDisposal, remove, "split-units": splitUnits,
+};

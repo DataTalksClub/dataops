@@ -14,7 +14,7 @@ import { cleanItem } from "./cleanItem";
 import { TABLE_BOOKKEEPING } from "./tableNames";
 import { classifyMandatoryPayment } from "../finance/mandatoryPayments";
 import { isOwnerWithdrawalReportExempt } from "../finance/ownerPay";
-import { deriveInventoryItems, dismissedInventorySeedId, inventoryItemId, inventoryItemSeed } from "../finance/inventory";
+import { deriveInventoryItems, dismissedInventorySeedId, inventoryItemId, inventoryItemSeed, inventoryUnitId, type PhysicalItemCandidate } from "../finance/inventory";
 import {
   BOOKKEEPING_AUDIT_PARTITION_PREFIX,
   BOOKKEEPING_AUDIT_STORAGE_VERSION,
@@ -365,11 +365,45 @@ export async function syncInventoryForTransactions(
   client: DynamoDBDocumentClient,
   transactions: readonly Record<string, unknown>[],
 ) {
-  for (const candidate of deriveInventoryItems(transactions)) {
-    const seed = inventoryItemSeed(candidate.transactionId, candidate.allocationId);
-    if (await getBookkeepingItem(client, "inventoryDismissed", dismissedInventorySeedId(seed))) continue;
+  const candidates = deriveInventoryItems(transactions);
+  if (!candidates.length) return;
+  const known = await knownInventorySeeds(client);
+  await createInventoryEntries(client, candidates.filter((candidate) => !known.has(candidateSeed(candidate))));
+}
+
+const candidateSeed = (candidate: PhysicalItemCandidate) =>
+  inventoryItemSeed(candidate.transactionId, candidate.allocationId);
+
+/**
+ * Purchase lines that already have an item or were dismissed. A line is
+ * known as a whole: once any of its units exists, later quantity edits on
+ * the ledger never add or duplicate units behind the operator's back.
+ */
+async function knownInventorySeeds(client: DynamoDBDocumentClient): Promise<Set<string>> {
+  const [existing, dismissed] = await Promise.all([
+    listBookkeepingItems(client, "inventory"),
+    listBookkeepingItems(client, "inventoryDismissed"),
+  ]);
+  return new Set<string>([
+    ...dismissed.map((item) => String(item.seed || "")),
+    ...existing.map((item) =>
+      inventoryItemSeed(String(item.transactionId || ""), typeof item.allocationId === "string" ? item.allocationId : undefined),
+    ),
+  ]);
+}
+
+/** One inventory entry per candidate; a line of several units gets one entry per unit. */
+async function createInventoryEntries(
+  client: DynamoDBDocumentClient,
+  candidates: readonly PhysicalItemCandidate[],
+): Promise<Record<string, unknown>[]> {
+  const created: Record<string, unknown>[] = [];
+  for (const candidate of candidates) {
+    const id = candidate.unit
+      ? inventoryUnitId(candidate.transactionId, candidate.allocationId, candidate.unit)
+      : inventoryItemId(candidate.transactionId, candidate.allocationId);
     const entry: Record<string, unknown> = {
-      id: inventoryItemId(candidate.transactionId, candidate.allocationId),
+      id,
       transactionId: candidate.transactionId,
       allocationId: candidate.allocationId,
       name: candidate.name,
@@ -379,16 +413,20 @@ export async function syncInventoryForTransactions(
       amount: candidate.amount,
       currency: candidate.currency,
       amountEur: candidate.amountEur,
+      unit: candidate.unit,
+      units: candidate.units,
       status: "in-use",
       usage: "active",
     };
-    await putBookkeepingItem(
+    const { item, duplicate } = await putBookkeepingItem(
       client,
       "inventory",
       Object.fromEntries(Object.entries(entry).filter(([, child]) => child !== undefined)),
-      seed,
+      `inventory-item:${id}`,
     );
+    if (!duplicate) created.push(item);
   }
+  return created;
 }
 
 /**
@@ -400,46 +438,9 @@ export async function syncInventoryForTransactions(
 export async function sweepInventory(
   client: DynamoDBDocumentClient,
 ): Promise<{ matched: number; created: Record<string, unknown>[] }> {
-  const [transactions, existing, dismissed] = await Promise.all([
-    listTransactions(client),
-    listBookkeepingItems(client, "inventory"),
-    listBookkeepingItems(client, "inventoryDismissed"),
-  ]);
-  const known = new Set<string>([
-    ...dismissed.map((item) => String(item.seed || "")),
-    ...existing.map((item) =>
-      inventoryItemSeed(String(item.transactionId || ""), typeof item.allocationId === "string" ? item.allocationId : undefined),
-    ),
-  ]);
-  const candidates = deriveInventoryItems(transactions).filter(
-    (candidate) => !known.has(inventoryItemSeed(candidate.transactionId, candidate.allocationId)),
-  );
-  const created: Record<string, unknown>[] = [];
-  for (const candidate of candidates) {
-    const seed = inventoryItemSeed(candidate.transactionId, candidate.allocationId);
-    const entry: Record<string, unknown> = {
-      id: inventoryItemId(candidate.transactionId, candidate.allocationId),
-      transactionId: candidate.transactionId,
-      allocationId: candidate.allocationId,
-      name: candidate.name,
-      type: candidate.type,
-      vendor: candidate.vendor,
-      acquisitionDate: candidate.acquisitionDate,
-      amount: candidate.amount,
-      currency: candidate.currency,
-      amountEur: candidate.amountEur,
-      status: "in-use",
-      usage: "active",
-    };
-    const { item, duplicate } = await putBookkeepingItem(
-      client,
-      "inventory",
-      Object.fromEntries(Object.entries(entry).filter(([, child]) => child !== undefined)),
-      seed,
-    );
-    if (!duplicate) created.push(item);
-  }
-  return { matched: candidates.length, created };
+  const [transactions, known] = await Promise.all([listTransactions(client), knownInventorySeeds(client)]);
+  const candidates = deriveInventoryItems(transactions).filter((candidate) => !known.has(candidateSeed(candidate)));
+  return { matched: candidates.length, created: await createInventoryEntries(client, candidates) };
 }
 
 /** Record that a (transaction, allocation) seed must not be re-derived. */

@@ -285,32 +285,6 @@ describe('inventory API', () => {
     assert.equal(active.usage, 'active');
   });
 
-  it('keeps pictures on an item', async () => {
-    const items = JSON.parse((await invoke('GET', '/api/bookkeeping/inventory')).body).items;
-    const item = items.find((candidate: any) => candidate.name === 'Laptop');
-    const bad = await invoke('PUT', `/api/bookkeeping/inventory/${item.id}`, { addImage: { url: 'not-a-url' } });
-    assert.equal(bad.statusCode, 400);
-    assert.deepEqual(JSON.parse(bad.body).fields, ['addImage.url']);
-
-    const first = JSON.parse((await invoke('PUT', `/api/bookkeeping/inventory/${item.id}`, {
-      addImage: { url: 'https://m.media-amazon.com/images/front.jpg', caption: 'front' },
-    })).body);
-    assert.equal(first.images.length, 1);
-    assert.equal(first.images[0].url, 'https://m.media-amazon.com/images/front.jpg');
-    assert.equal(first.images[0].caption, 'front');
-
-    const second = JSON.parse((await invoke('PUT', `/api/bookkeeping/inventory/${item.id}`, {
-      addImage: { url: 'https://example.com/back.jpg' },
-    })).body);
-    assert.equal(second.images.length, 2);
-
-    const removed = JSON.parse((await invoke('PUT', `/api/bookkeeping/inventory/${item.id}`, {
-      removeImageUrl: 'https://m.media-amazon.com/images/front.jpg',
-    })).body);
-    assert.equal(removed.images.length, 1);
-    assert.equal(removed.images[0].url, 'https://example.com/back.jpg');
-  });
-
   it('records items by hand from an invoice and splits one payment into several', async () => {
     await putBookkeepingTransactionWithItems(
       client,
@@ -334,7 +308,7 @@ describe('inventory API', () => {
 
     const one = JSON.parse((await invoke('POST', '/api/bookkeeping/inventory/items', {
       transactionId: 'inv-tx-duo', name: 'Sennheiser HD 450BT', type: 'audio',
-    })).body);
+    })).body).items[0];
     assert.equal(one.manual, true);
     assert.equal(one.status, 'in-use');
     assert.equal(one.usage, 'active');
@@ -343,7 +317,7 @@ describe('inventory API', () => {
     assert.equal(one.amount, '150.00');
     const two = JSON.parse((await invoke('POST', '/api/bookkeeping/inventory/items', {
       transactionId: 'inv-tx-duo', name: 'Logitech C920', type: 'accessory', notes: 'studio camera',
-    })).body);
+    })).body).items[0];
     assert.equal(two.notes, 'studio camera');
     assert.notEqual(one.id, two.id);
 
@@ -417,7 +391,7 @@ describe('inventory API', () => {
     assert.equal(bad.statusCode, 400);
     const created = JSON.parse((await invoke('POST', '/api/bookkeeping/inventory/items', {
       transactionId: 'inv-tx-pending', name: 'Synthetic laptop', type: 'computer', awaitingDelivery: true,
-    })).body);
+    })).body).items[0];
     assert.equal(created.status, 'awaiting-delivery');
     assert.equal(created.amount, '2000.00');
 

@@ -85,7 +85,9 @@ Usage
       Catch the inventory up with the ledger: add items for physical purchases
       (computers, phones, audio, furniture, accessories) that have none yet. One
       payment that bought several things adds one item per invoice allocation
-      row. Idempotent; items you removed or recorded by hand are never
+      row, and a payment whose recorded quantity is N adds N items at the unit
+      price. A count that only appears in the description is never split;
+      record those with: dataops inventory add --quantity N. Idempotent; items you removed or recorded by hand are never
       re-added. The monthly report pack runs the same sweep automatically.
 
   To void or restore a duplicate ledger row during month reconciliation (admin only):

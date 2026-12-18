@@ -16,8 +16,19 @@ export type InventoryType = (typeof INVENTORY_TYPES)[number];
 
 // "awaiting-delivery": paid for, not received yet. The purchase is recorded
 // but the item is not owned or used; "received" moves it to in-use.
-export const INVENTORY_STATUSES = ["awaiting-delivery", "in-use", "disposed", "returned"] as const;
+// "cancelled": ordered and paid, never delivered, the order was cancelled.
+export const INVENTORY_STATUSES = ["awaiting-delivery", "in-use", "disposed", "returned", "cancelled"] as const;
 export type InventoryStatus = (typeof INVENTORY_STATUSES)[number];
+
+// What counts as inventory: things held or on their way. Disposed, returned
+// and cancelled items stay on record and leave the count and the total.
+export const IN_INVENTORY_STATUSES: readonly InventoryStatus[] = ["awaiting-delivery", "in-use"];
+export const isInInventory = (item: { status?: unknown }) =>
+  IN_INVENTORY_STATUSES.includes(String(item.status || "") as InventoryStatus);
+
+// One purchase line is split into at most this many unit items; a larger
+// quantity is bulk stock, not things tracked one by one.
+export const MAX_INVENTORY_UNITS = 50;
 
 // Whether the item is actively used day to day or sits idle: still owned,
 // still on the balance, just not in daily use.
@@ -29,7 +40,7 @@ export type InventoryUsage = (typeof INVENTORY_USAGES)[number];
 export const INVENTORY_DELIVERIES = ["awaiting", "received"] as const;
 export type InventoryDelivery = (typeof INVENTORY_DELIVERIES)[number];
 
-export const INVENTORY_DISPOSAL_KINDS = ["sold", "decommissioned", "returned"] as const;
+export const INVENTORY_DISPOSAL_KINDS = ["sold", "decommissioned", "returned", "cancelled"] as const;
 export type InventoryDisposalKind = (typeof INVENTORY_DISPOSAL_KINDS)[number];
 
 export type InventoryDisposal = {
@@ -74,6 +85,9 @@ export type PhysicalItemCandidate = {
   amount?: string;
   currency?: string;
   amountEur?: string;
+  /** Position among the units of one purchase line; set only when the line bought several. */
+  unit?: number;
+  units?: number;
 };
 
 /** Classify a purchase description into an inventory type, or null when it names no physical item. */
@@ -94,7 +108,71 @@ export function inventoryItemId(transactionId: string, allocationId?: string) {
   return createHash("sha256").update(inventoryItemSeed(transactionId, allocationId)).digest("hex");
 }
 
-export type InventoryImage = { url: string; caption?: string };
+/**
+ * Id of one unit of a purchase line that bought several. A single-unit line
+ * keeps inventoryItemId, so the unit count never changes existing ids.
+ */
+export function inventoryUnitId(transactionId: string, allocationId: string | undefined, unit: number) {
+  return createHash("sha256").update(`${inventoryItemSeed(transactionId, allocationId)}:unit:${unit}`).digest("hex");
+}
+
+/**
+ * Split a money amount into `count` unit amounts that sum to it exactly.
+ * Every unit gets the floor of the even share in the amount's smallest
+ * step; the remaining steps go one each to the first units.
+ */
+export function splitAmount(amount: string, count: number): string[] {
+  const [whole, fraction = ""] = amount.split(".");
+  const decimals = Math.max(2, fraction.length);
+  const total = BigInt(whole + fraction.padEnd(decimals, "0"));
+  const share = total / BigInt(count);
+  const extra = Number(total % BigInt(count));
+  const scale = 10n ** BigInt(decimals);
+  return Array.from({ length: count }, (_, index) => {
+    const value = share + (index < extra ? 1n : 0n);
+    return `${value / scale}.${String(value % scale).padStart(decimals, "0")}`;
+  });
+}
+
+/** The structured quantity of a purchase line as a unit count; anything else is one unit. */
+export function unitCount(quantity: unknown): number {
+  return Number.isSafeInteger(quantity) && Number(quantity) >= 2 && Number(quantity) <= MAX_INVENTORY_UNITS
+    ? Number(quantity)
+    : 1;
+}
+
+/**
+ * One entry per physical unit: `count` copies of the line with the unit
+ * price, numbered 1..count. A single unit comes back unchanged.
+ */
+export function splitIntoUnits<T extends { amount?: string; amountEur?: string }>(
+  line: T,
+  count: number,
+): (T & { unit?: number; units?: number })[] {
+  if (count < 2) return [line];
+  const amounts = line.amount !== undefined ? splitAmount(line.amount, count) : [];
+  const amountsEur = line.amountEur !== undefined ? splitAmount(line.amountEur, count) : [];
+  return Array.from({ length: count }, (_, index) => ({
+    ...line,
+    ...(amounts.length ? { amount: amounts[index] } : {}),
+    ...(amountsEur.length ? { amountEur: amountsEur[index] } : {}),
+    unit: index + 1,
+    units: count,
+  }));
+}
+
+/**
+ * A count written in front of a name ("2 x Desk lamp"). Text after the
+ * count that starts with a digit is a measure of one thing ("2 x 16 GB RAM
+ * kit") and is never read as a count.
+ */
+export function leadingCount(name: string): { count: number; rest: string } | null {
+  const match = /^\s*(\d{1,3})\s*[x×]\s+(\D.*)$/i.exec(name);
+  if (!match) return null;
+  const count = Number(match[1]);
+  const rest = match[2].trim();
+  return count >= 2 && count <= MAX_INVENTORY_UNITS && rest ? { count, rest } : null;
+}
 
 /** Id of the tombstone that keeps a dismissed (transaction, allocation) seed out of future derivations. */
 export function dismissedInventorySeedId(seed: string) {
@@ -113,6 +191,7 @@ type TransactionLike = {
   amount?: unknown;
   currency?: unknown;
   amountEur?: unknown;
+  quantity?: unknown;
   allocations?: unknown;
 };
 
@@ -128,7 +207,10 @@ const money = (value: unknown) => (isValidMoney(value) ? value : undefined);
  * Physical purchases among expense transactions from `fromYear` on. A payment
  * with invoice allocations yields one candidate per physical allocation row
  * and no transaction-level candidate; without allocations the payment itself
- * is the item when its description (or comment) names a physical thing.
+ * is the purchase line when its description (or comment) names a physical
+ * thing, and its recorded quantity is the number of units: quantity N yields
+ * N candidates at the unit price. A count that appears only in the text is
+ * never split.
  */
 export function deriveInventoryItems(
   transactions: readonly TransactionLike[],
@@ -174,7 +256,7 @@ export function deriveInventoryItems(
     const name = text(transaction.description);
     const type = classifyPhysicalItem(`${name} ${text(transaction.comment)}`);
     if (!type) continue;
-    candidates.push({
+    candidates.push(...splitIntoUnits({
       transactionId: String(transaction.id || ""),
       name,
       type,
@@ -183,7 +265,7 @@ export function deriveInventoryItems(
       amount,
       currency,
       amountEur,
-    });
+    }, unitCount(transaction.quantity)));
   }
   return candidates.filter((candidate) => candidate.transactionId && candidate.name && candidate.acquisitionDate);
 }
@@ -262,17 +344,37 @@ export function inventorySourceRecord(
 export function deriveInventoryDisposalState(
   disposals: readonly InventoryDisposal[],
   awaitingDelivery = false,
-): { disposals: InventoryDisposal[]; status: InventoryStatus; disposedDate?: string; returnedDate?: string } {
+): {
+  disposals: InventoryDisposal[];
+  status: InventoryStatus;
+  disposedDate?: string;
+  returnedDate?: string;
+  cancelledDate?: string;
+} {
   const records = [...disposals];
+  const dates = { disposedDate: undefined, returnedDate: undefined, cancelledDate: undefined };
   if (!records.length)
-    return {
-      disposals: records,
-      status: awaitingDelivery ? "awaiting-delivery" : "in-use",
-      disposedDate: undefined,
-      returnedDate: undefined,
-    };
+    return { disposals: records, status: awaitingDelivery ? "awaiting-delivery" : "in-use", ...dates };
   const latest = records.reduce((a, b) => (b.date > a.date ? b : a), records[0]);
   if (latest.kind === "returned")
-    return { disposals: records, status: "returned", returnedDate: latest.date, disposedDate: undefined };
-  return { disposals: records, status: "disposed", disposedDate: latest.date, returnedDate: undefined };
+    return { disposals: records, status: "returned", ...dates, returnedDate: latest.date };
+  if (latest.kind === "cancelled")
+    return { disposals: records, status: "cancelled", ...dates, cancelledDate: latest.date };
+  return { disposals: records, status: "disposed", ...dates, disposedDate: latest.date };
 }
+
+/** The seller owes a credit note for an item that went back or never came. */
+export const awaitsCreditNote = (item: { status?: unknown; creditNote?: unknown }) =>
+  (item.status === "returned" || item.status === "cancelled") && !item.creditNote;
+
+export type InventoryCreditRecord = {
+  /** The credit note's ledger row, or its invoice draft while that is in review. */
+  ref: string;
+  /** "booked": the contra-expense row is in the ledger; "in-review": the draft is not published yet. */
+  state: "booked" | "in-review";
+  transactionId?: string;
+  invoiceId?: string;
+  invoiceNumber?: string;
+  date?: string;
+  amountEur?: string;
+};
