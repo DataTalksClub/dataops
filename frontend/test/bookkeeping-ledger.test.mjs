@@ -1165,4 +1165,8 @@ test("single-month view names the month once: VAT/tax/owner headings carry no mo
   const all = financeFor("all");
   await all.ensure();
   assert.match(all.markup(escapeHtml), /<h2 id="bk-vat-heading">VAT · All records<\/h2>/);
+  const paired = single.markup(escapeHtml, '<section data-beside></section>');
+  assert.match(paired, /<div class="bk-section-pair" data-section-pair><section class="bk-mandatory-payments bk-vat"[\s\S]*<section data-beside><\/section><\/div>/,
+    "owner withdrawals sit beside VAT in one row");
+  assert.doesNotMatch(single.markup(escapeHtml), /bk-section-pair/, "VAT alone needs no pair wrapper");
 });

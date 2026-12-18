@@ -250,11 +250,14 @@ export function createBookkeepingFinance({ loadYear, getLens, getEntries, getTod
     }, Object.fromEntries(VAT_ROWS.map(([field]) => [field, 0])));
   }
 
-  function markup(escapeHtml) {
+  // `beside` is a section that sits next to VAT on a wide page (owner
+  // withdrawals), so the short VAT list does not leave half the row empty.
+  function markup(escapeHtml, beside = "") {
     const lens = getLens();
     const mandatoryState = summaries.has(lens.slice(0, 4)) ? "ready" : error ? "error" : "loading";
+    const vat = vatSectionMarkup(selectedTotals(), lens, escapeHtml);
     return mandatoryPaymentsMarkup(entries(), lens, escapeHtml, mandatoryState)
-      + vatSectionMarkup(selectedTotals(), lens, escapeHtml);
+      + (vat && beside ? html`<div class="bk-section-pair" data-section-pair>${vat}${beside}</div>` : vat + beside);
   }
 
   function hasMandatoryEntry(id) {

@@ -314,7 +314,7 @@ export function createBookkeepingSurface(context) {
           lensTitle: lens === "all" ? "any period" : /^\d{4}$/.test(lens) ? lens : monthLabel(lens),
           latest,
           e: escapeHtml,
-        }) + financeSummary.markup(escapeHtml) + ownerSection;
+        }) + financeSummary.markup(escapeHtml, ownerSection);
         return;
       }
       ledger.innerHTML = reviewBar + ledgerTableMarkup({
@@ -323,7 +323,7 @@ export function createBookkeepingSurface(context) {
         // The period navigator already names a single month at the top of
         // the page; only a year or "all records" needs in-table month heads.
         hideGroupHead: /^\d{4}-\d{2}$/.test(lens),
-      }) + financeSummary.markup(escapeHtml) + ownerSection;
+      }) + financeSummary.markup(escapeHtml, ownerSection);
     }
     const reconciliationPeriods = () => reconciliationPeriodsFor(lens, {
       entries, documents, today: String(todayIsoDate?.() || new Date().toISOString()),
