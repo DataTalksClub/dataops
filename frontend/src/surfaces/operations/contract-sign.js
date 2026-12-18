@@ -683,7 +683,9 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         : pendingRole === 'sponsor' ? 'The sponsor signs' : 'The other party signs';
       return '<section class="dk-card dk-card--muted contract-sign__state" role="status">'
         + '<h2 class="contract-sign__card-title">Not ready for your signature yet</h2>'
-        + '<p>' + escapeHtml(first) + ' first. Use this same link when it’s your turn.</p></section>';
+        + '<p>' + escapeHtml(first) + ' first. ' + (ownerSigns && !contract.linkOnly
+          ? 'We’ll email you when it’s your turn.'
+          : 'Use this same link when it’s your turn.') + '</p></section>';
     }
     return '';
   };

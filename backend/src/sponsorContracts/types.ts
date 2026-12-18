@@ -68,6 +68,7 @@ export interface EsignDocument {
   alreadySignedBy: string[];
   source: StoredPdf;
   ownerSigns?: boolean;
+  signingLinkDays?: number;
   /** Generated from the lightweight SoW template: its signed copy becomes the deal's SoW document. */
   sow?: boolean;
 }

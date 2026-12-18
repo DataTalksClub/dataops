@@ -173,14 +173,17 @@ function signingEmail(contract: Record<string, any>, signer: ContractSigner, url
     'Signing happens electronically under EU regulation 910/2014 (eIDAS) as a Simple Electronic Signature.',
   ];
   if (contract.document) {
-    const sequence = ownerApproval ? ' Use this link after the freelancer has signed.'
-      : contract.document.ownerSigns ? ' The client will sign after you.' : '';
+    const first = contract.signers[0];
+    const request = ownerApproval
+      ? first.name + ' signed "' + contract.document.title + '". It’s your turn to review and sign.'
+      : 'Please review and sign "' + contract.document.title + '".'
+        + (contract.document.ownerSigns ? ' The client will sign after you.' : '');
     return {
-      subject: 'DataTalks.Club - signature requested: ' + contract.document.title,
+      subject: (ownerApproval ? 'Ready for your signature: ' : 'DataTalks.Club - signature requested: ') + contract.document.title,
       body: [
         'Hello ' + (signer.name || signer.email) + ',',
         '',
-        'Please review and sign "' + contract.document.title + '".' + sequence,
+        request,
         url,
         ...footer,
       ].join(newline),
@@ -190,6 +193,19 @@ function signingEmail(contract: Record<string, any>, signer: ContractSigner, url
   return {
     subject: SPONSOR_EMAIL_SUBJECT,
     body: ['Hello ' + (signer.name || signer.email) + ',', '', 'Please review and ' + actionVerb + ' the sponsorship agreement for ' + contract.terms.company + ':', url, ...footer].join(newline),
+  };
+}
+
+function initialSigningNotice(contract: Record<string, any>, signer: ContractSigner, owner: ContractSigner) {
+  return {
+    to: owner.email,
+    subject: 'Sent to ' + signer.name + ' for signature: ' + contract.document.title,
+    body: [
+      'Hello ' + owner.name + ',',
+      '',
+      'We sent "' + contract.document.title + '" to ' + signer.name + ' (' + signer.email + ') for signature.',
+      'It’s their turn to sign. We’ll email you your signing link once they’ve signed.',
+    ].join('\n'),
   };
 }
 
@@ -403,6 +419,8 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
     const existingSigners: ContractSigner[] = [...(contract.signers || [])].sort((a, b) => a.order - b.order);
     const unsignedSigners = existingSigners.filter((signer) => !signer.signedAt);
     if (unsignedSigners.length === 0) return json(409, { error: 'No unsigned signer to send to', code: 'contract_no_pending_signer' });
+    const sequentialDelivery = contract.document?.ownerSigns && !contract.linkOnly;
+    const eligibleSigners = sequentialDelivery ? unsignedSigners.slice(0, 1) : unsignedSigners;
     const resend = reqPath.endsWith('/resend');
     const now = new Date();
     const nowIso = now.toISOString();
@@ -411,8 +429,8 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
       signer.emailDeliveryState === 'sent'
       && Boolean(signer.emailSentTo && signer.tokenHash && signer.tokenExpiresAt && Date.parse(signer.tokenExpiresAt) > now.getTime());
     const needsRetryOnly = !resend
-      && unsignedSigners.some((signer) => !hasActiveSentLink(signer))
-      && unsignedSigners.some((signer) => hasActiveSentLink(signer));
+      && eligibleSigners.some((signer) => !hasActiveSentLink(signer))
+      && eligibleSigners.some((signer) => hasActiveSentLink(signer));
     const urls: Record<string, string> = {};
     const emailDeliveries: Record<string, ContractEmailDelivery> = {};
     const signers: ContractSigner[] = [];
@@ -420,7 +438,7 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
     const staffActor = actor(event) || 'test-staff';
 
     for (const signer of existingSigners) {
-      if (signer.signedAt) {
+      if (!eligibleSigners.includes(signer)) {
         signers.push(signer);
         continue;
       }
@@ -455,7 +473,8 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
       const token = newSigningToken();
       const url = signingUrl(event, contractId, token);
       const mail = signingEmail(contract, signer, url, expiresAt);
-      const delivery = await deliverContractEmail({ to: signer.email, subject: mail.subject, body: mail.body });
+      const deliver = sequentialDelivery ? deliverContractEmailWithRetry : deliverContractEmail;
+      const delivery = await deliver({ to: signer.email, subject: mail.subject, body: mail.body });
       emailDeliveries[signer.role] = delivery;
       const recipient = delivery.to || signer.email;
       if (delivery.state === 'sent') {
@@ -504,16 +523,17 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
       }
     }
 
-    const allUnsignedEmailed = signers.every((signer) => Boolean(signer.signedAt || (contract.linkOnly ? signer.tokenHash : (signer.emailDeliveryState === 'sent' && signer.emailSentTo))));
+    const allEligibleEmailed = signers.filter(signer => eligibleSigners.some(item => item.role === signer.role))
+      .every(signer => Boolean(contract.linkOnly ? signer.tokenHash : signer.emailDeliveryState === 'sent' && signer.emailSentTo));
     const failedDelivery = Object.values(emailDeliveries).find((d) => d.state !== 'sent');
     const primaryDelivery = failedDelivery
       || emailDeliveries.sponsor
       || emailDeliveries.counter
       || Object.values(emailDeliveries)[0];
-    const nextStatus: ContractStatus = allUnsignedEmailed
+    const nextStatus: ContractStatus = allEligibleEmailed
       ? (contract.status === 'draft' ? 'sent' : contract.status)
       : contract.status;
-    const nextSentAt = allUnsignedEmailed
+    const nextSentAt = allEligibleEmailed
       ? (contract.sentAt && resend ? contract.sentAt : (contract.sentAt || nowIso))
       : contract.sentAt;
     const updated = await updateContract(client, contract, {
@@ -522,9 +542,19 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
       signers,
       emailState: primaryDelivery?.state,
       emailReason: failedDelivery?.reason,
+      ...(sequentialDelivery ? { document: { ...contract.document, signingLinkDays: expiresDays } } : {}),
     }, auditEntries[0]);
     for (const extraAudit of auditEntries.slice(1)) {
       await appendContractAudit(client, contractId, extraAudit);
+    }
+    if (sequentialDelivery && !contract.sentAt && allEligibleEmailed && eligibleSigners[0].order === 0) {
+      const owner = existingSigners[1];
+      const notice = await deliverContractEmailWithRetry(initialSigningNotice(contract, eligibleSigners[0], owner));
+      await appendContractAudit(client, contractId, {
+        actorId: staffActor, action: 'signing-status-notice', role: owner.role, recipient: owner.email,
+        deliveryState: notice.state, ...(notice.messageId ? { messageId: notice.messageId } : {}),
+        detail: 'First signer’s invitation sent. Status notice: ' + notice.state,
+      });
     }
     return json(200, {
       contract: publicContract(updated),
@@ -613,7 +643,11 @@ async function createEsignRequest(
   const sent = await handleSponsorContractRoutes('/api/contracts/' + encodeURIComponent(withPdf.id) + '/send', 'POST', sendEvent, client, { skipAuth: true });
   const result = JSON.parse(sent.body);
   if (sent.statusCode !== 200) return sent;
-  const links = signers.map((signer, index) => ({ email: signer.email, name: signer.name, role: signerRole(index), link: result.signingUrls?.[signerRole(index)] || null }));
+  const links = signers.map((signer, index) => ({
+    email: signer.email, name: signer.name, role: signerRole(index),
+    link: result.signingUrls?.[signerRole(index)] || null,
+    ...(pdf.ownerSigns && !linkOnly && index > 0 ? { waitingForTurn: true } : {}),
+  }));
   return json(201, { id: withPdf.id, status: result.contract.status, link: links[0].link, links, ...(linkOnly ? { linkOnly: true } : {}), emailDelivery: result.emailDelivery, contract: result.contract });
 }
 
@@ -819,7 +853,10 @@ async function handleSigningRequest(
         current = await emailSignedCopy(client, current, Buffer.from(await readFile(current.signedPdf)), current.signedPdf.sha256, now, signer.role);
       } catch { /* the page still offers the download */ }
     }
-    const agreementBlocks = await readAgreementBlocks(current);
+    const extracted = await readAgreementBlocks(current);
+    const agreementBlocks = ownerSigns ? extracted.filter(block => block.type !== 'dl'
+      || !block.rows.some(([label, value]) => label === 'Signature' && value === 'Signature')
+      || !block.rows.some(([label, value]) => label === 'Date' && value === 'Date')) : extracted;
     const template = current.document && studentTemplate(agreementBlocks, current.document.keyTerms?.option);
     const defaults = !template && current.document && (ownerSigns || signers.length === 1)
       ? await recipientDefaults(await readFile(current.document.source), ownerSigns) : undefined;
@@ -979,6 +1016,15 @@ async function handleSigningRequest(
       { actorId: 'signer:' + signer.role, action: 'signed', role: signer.role, recipient: signer.emailSentTo || signer.email, detail: signDetail, ip, userAgent },
     );
     const stillPending = pendingSigner(updated as unknown as ContractRecord);
+    if (ownerSigns && stillPending && !contract.linkOnly) {
+      try {
+        await handleSponsorContractRoutes('/api/contracts/' + encodeURIComponent(contractId) + '/send', 'POST', {
+          ...event, headers: {}, body: JSON.stringify({ expiresDays: contract.document?.signingLinkDays || DEFAULT_TOKEN_TTL_DAYS }),
+        }, client, { skipAuth: true });
+      } catch (error) {
+        console.error('Unable to deliver the next signing invitation', { contractId, error });
+      }
+    }
     return json(200, { contract: publicContract(updated), awaitingRole: stillPending ? stillPending.role : null });
   }
   // Final signature: render the flattened signed PDF with the audit page,

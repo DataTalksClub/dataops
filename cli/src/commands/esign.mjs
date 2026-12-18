@@ -17,9 +17,10 @@ Usage
       For a PDF that was signed outside DataOps, --signed-by records that signer;
       each external signer adds a Simple Electronic Signature (eIDAS) on a
       tokenized web page. Up to five signers sign one after another in the order
-      listed, each with their own link. DRY RUN by default: validates the PDF and
+      listed, each with their own link. With --owner-signs, DataOps emails the
+      approver a status notice first, then the signing link after the recipient signs. DRY RUN by default: validates the PDF and
       signers and shows what would happen; nothing is created and no email goes out.
-      --send creates the signing request, emails every signer their unique link
+      --send creates the signing request, emails signing links and records delivery
       from orin@datatalks.club and prints the links and status.
       --link creates the request and prints the signing links WITHOUT sending any
       email (neither the links nor the signed copies): you pass the links on
@@ -122,6 +123,7 @@ export function printCreated(io, result, label = "signing request") {
   const links = result.links || [];
   for (const [index, item] of links.entries()) {
     if (item.link) io.print("Signing link " + (index + 1) + " (" + item.email + "): " + item.link);
+    else if (item.waitingForTurn) io.print("DataOps will email " + item.email + " when it is their turn.");
     else io.print("No link for " + item.email + ". Retry with: dataops esign resend " + result.id + " --send");
   }
   io.print("Signers sign in the order listed. Check progress: dataops esign status " + result.id);

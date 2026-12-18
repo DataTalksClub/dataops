@@ -586,9 +586,15 @@ describe('esign request', () => {
     const request = data(created);
     assert.deepEqual(request.contract.document.alreadySignedBy, []);
     assert.doesNotMatch(JSON.stringify(sentMail.slice(-2)), /already signed by/i);
-    const [recipientToken, ownerToken] = request.links.map((item: any) => new URL(item.link).searchParams.get('token'));
+    const recipientToken = new URL(request.links[0].link).searchParams.get('token');
+    assert.equal(request.links[1].link, null);
+    assert.equal(request.links[1].waitingForTurn, true);
+    assert.equal(request.contract.signers[1].emailDeliveryState, undefined);
+    const noticeRaw = Buffer.from(sentMail.at(-1).raw, 'base64url').toString();
+    const notice = decodeMimeBody(noticeRaw);
+    assert.match(notice, /We sent "owner approval" to Test Recipient/i);
+    assert.doesNotMatch(notice, /[?&]token=/i);
     const base = '/api/contracts/' + request.id;
-    assert.equal((await invoke('POST', base + '/sign', { token: ownerToken, typedName: 'Test Client', consent: true })).statusCode, 409);
     const details = { name: 'Test Recipient', address: '24 Example Lane, Berlin' };
     const saved = await invoke('POST', base + '/recipient-details', { token: recipientToken, details });
     assert.equal(saved.statusCode, 200, saved.body);
@@ -613,6 +619,12 @@ describe('esign request', () => {
     assert.deepEqual((await getContract(client, request.id))?.signers[0].ink, recipientInk);
     assert.equal(data(recipient).awaitingRole, 'external-2');
 
+    const readyRaw = Buffer.from(sentMail.at(-1).raw, 'base64url').toString();
+    const ready = decodeMimeBody(readyRaw);
+    assert.match(ready, /Test Recipient signed/);
+    const ownerToken = ready.match(/[?&]token=([\w-]+)/)?.[1];
+    assert.ok(ownerToken);
+    assert.equal((await getContract(client, request.id))?.signers[1].emailDeliveryState, 'sent');
     const approval = { token: ownerToken, typedName: 'Test Client', consent: true, reviewHash };
     assert.equal((await invoke('POST', base + '/sign', approval)).statusCode, 403);
     assert.equal((await invoke('POST', base + '/approve', approval)).statusCode, 401);
