@@ -1,5 +1,6 @@
 import { recordLayout, recordSkeletonMarkup } from "../core/record.js";
 import { createPageHeader } from "./operations-overview.js";
+import { SPLIT_BACK_ICON } from "./split-back-icon.js";
 
 function el(documentRef, tag, className, text = "") {
   const node = documentRef.createElement(tag);
@@ -19,7 +20,6 @@ const STATUS_LABELS = {
   converted: "Converted",
   duplicate: "Duplicate",
 };
-const BACK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
 
 /** One state badge; Blocked is the exception worth a second one. */
 export function inboxStatusBadges(status) {
@@ -352,7 +352,7 @@ export function createInboxSurface(context) {
     const head = el(documentRef, "header", "dk-split__head");
     const back = el(documentRef, "a", "dk-split__back");
     back.href = currentStatus() === "all" ? "/inbox" : `/inbox?status=${encodeURIComponent(currentStatus())}`;
-    back.innerHTML = BACK_ICON;
+    back.innerHTML = SPLIT_BACK_ICON;
     back.append("Inbox");
     back.addEventListener("click", (event) => {
       if (!plainClick(event)) return;
