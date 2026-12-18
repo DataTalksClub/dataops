@@ -92,6 +92,9 @@ test.describe("production portal bookkeeping", () => {
     await expect(detail.locator(".dk-badge")).toHaveText("Invoice attached");
     await expect(detail.locator(".dk-next__text")).not.toHaveText("Attach the invoice");
     await page.keyboard.press("Escape");
+    // Closing returns through history; let that settle before the next address.
+    await expect(detail).toBeHidden();
+    await expect(page).not.toHaveURL(/tx=/);
     // A link to a transaction the ledger does not have says so in the record's place.
     await page.goto("/bookkeeping?month=2026-10&tx=00000000-0000-4000-8000-00000000dead");
     await expect(detail).toContainText("This transaction is not in the ledger");
