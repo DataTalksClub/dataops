@@ -245,6 +245,15 @@ a signing token, which the contract routes authorize by that token. Requests
 with no workspace user attached (anonymous signer and intake flows, service
 credentials) keep the authorization of their own routes.
 
+`/api/files` and `/api/artifacts` stay open because Tasks and Cards keep their
+proofs there, so they are closed per record by the same module:
+`adminOnlyAreaForFile` puts document-library files in `documents` and
+`adminOnlyAreasForArtifacts` puts documents imported from email (invoices,
+receipts, statements, replacement invoice documents) in `bookkeeping`, unless
+the document came through an email route that is not an invoice route. A
+non-admin account never sees these records in a listing and gets the same
+`403 admin_only_area` for reading, downloading, changing or attaching one.
+
 ## Docs
 
 - [Imported source product specification](docs/specs.md)

@@ -10,6 +10,13 @@ import { getFile } from '../db/files';
 import { getTask, updateTaskAdditive, TaskVersionConflictError } from '../db/tasks';
 import { isLocalFilesystemStorageAllowed } from '../storage';
 import { resolveInteractiveActor } from '../identity/actor';
+import {
+  adminOnlyAreaForArtifact,
+  adminOnlyAreaForbidden,
+  adminOnlyAreaForFile,
+  adminOnlyAreasForArtifacts,
+  isHeldToAdminOnlyAreas,
+} from '../identity/adminOnlyAreas';
 import type { ArtifactRecord, ArtifactRef, LambdaEvent, LambdaResponse } from '../types';
 import { recordRequestError } from '../requestErrorLog';
 import { jsonResponse, parseJsonEvent as parseBody } from '../http';
@@ -207,7 +214,26 @@ async function validateRelationships(client: DynamoDBDocumentClient, fields: Rec
   return null;
 }
 
-async function handleCreate(event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
+/**
+ * The refusal for a non-admin account whose artifact, as it is or as the
+ * request would leave it, is a bookkeeping document or hangs on a
+ * document-library file; null when the artifact is open to that account.
+ */
+async function adminOnlyRefusal(
+  client: DynamoDBDocumentClient,
+  artifact: Record<string, unknown>,
+): Promise<LambdaResponse | null> {
+  const area = await adminOnlyAreaForArtifact(client, artifact as unknown as ArtifactRecord);
+  if (area) return adminOnlyAreaForbidden(area);
+  if (isNonEmptyString(artifact.fileId)) {
+    const file = await getFile(client, artifact.fileId);
+    const fileArea = file ? adminOnlyAreaForFile(file) : null;
+    if (fileArea) return adminOnlyAreaForbidden(fileArea);
+  }
+  return null;
+}
+
+async function handleCreate(event: LambdaEvent, client: DynamoDBDocumentClient, held: boolean): Promise<LambdaResponse> {
   const body = parseBody(event);
   if (!body) return jsonResponse(400, { error: 'Request body is required' });
 
@@ -244,6 +270,8 @@ async function handleCreate(event: LambdaEvent, client: DynamoDBDocumentClient):
   if (linkError) return jsonResponse(400, { error: linkError });
   const validationError = validateArtifactFields(artifactData, true);
   if (validationError) return jsonResponse(400, { error: validationError });
+  const refusal = held ? await adminOnlyRefusal(client, artifactData) : null;
+  if (refusal) return refusal;
   const relationshipError = await validateRelationships(client, artifactData);
   if (relationshipError) return jsonResponse(404, { error: relationshipError });
   const duplicate = await findDuplicateLink(client, artifactData);
@@ -255,7 +283,7 @@ async function handleCreate(event: LambdaEvent, client: DynamoDBDocumentClient):
   return jsonResponse(201, { artifact: publicArtifact(artifact) });
 }
 
-async function handleList(event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
+async function handleList(event: LambdaEvent, client: DynamoDBDocumentClient, held: boolean): Promise<LambdaResponse> {
   const params = event.queryStringParameters || {};
   const artifacts = await listArtifacts(client, {
     taskId: params.taskId,
@@ -264,10 +292,12 @@ async function handleList(event: LambdaEvent, client: DynamoDBDocumentClient): P
     status: params.status,
     type: params.type,
   });
-  return jsonResponse(200, { artifacts: artifacts.map(publicArtifact) });
+  if (!held) return jsonResponse(200, { artifacts: artifacts.map(publicArtifact) });
+  const areas = await adminOnlyAreasForArtifacts(client, artifacts);
+  return jsonResponse(200, { artifacts: artifacts.filter((_, index) => !areas[index]).map(publicArtifact) });
 }
 
-async function handleUpdate(id: string, event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
+async function handleUpdate(id: string, event: LambdaEvent, client: DynamoDBDocumentClient, held: boolean): Promise<LambdaResponse> {
   const existing = await getArtifact(client, id);
   if (!existing) return jsonResponse(404, { error: 'Artifact not found' });
   const body = parseBody(event);
@@ -294,6 +324,8 @@ async function handleUpdate(id: string, event: LambdaEvent, client: DynamoDBDocu
   if (linkError) return jsonResponse(400, { error: linkError });
   const validationError = validateArtifactFields({ ...existing, ...updates }, false);
   if (validationError) return jsonResponse(400, { error: validationError });
+  const refusal = held ? await adminOnlyRefusal(client, { ...existing, ...updates }) : null;
+  if (refusal) return refusal;
   const relationshipError = await validateRelationships(client, updates);
   if (relationshipError) return jsonResponse(404, { error: relationshipError });
   if (updates.storageUri !== undefined || updates.cardId !== undefined || updates.taskId !== undefined) {
@@ -388,9 +420,21 @@ async function handleArtifactRoutes(event: LambdaEvent): Promise<LambdaResponse 
   const viewer = await resolveInteractiveActor(client, event, method === 'GET' ? 'work-read' : 'work-write');
   if (!viewer.ok) return viewer.response;
 
+  const held = isHeldToAdminOnlyAreas(viewer.actor);
+
   try {
-    if ((suffix === '' || suffix === '/') && method === 'POST') return await handleCreate(event, client);
-    if ((suffix === '' || suffix === '/') && method === 'GET') return await handleList(event, client);
+    if ((suffix === '' || suffix === '/') && method === 'POST') return await handleCreate(event, client, held);
+    if ((suffix === '' || suffix === '/') && method === 'GET') return await handleList(event, client, held);
+
+    // Every route below names one stored artifact. A non-admin account gets
+    // the admin-only refusal for a bookkeeping document here, before any
+    // handler reads, changes, attaches or signs a link for it.
+    const recordMatch = held ? suffix.match(/^\/([^/]+)(?:\/[^/]+)?\/?$/) : null;
+    if (recordMatch) {
+      const record = await getArtifact(client, recordMatch[1]);
+      const area = record ? await adminOnlyAreaForArtifact(client, record) : null;
+      if (area) return adminOnlyAreaForbidden(area);
+    }
 
     const attachMatch = suffix.match(/^\/([^/]+)\/attach\/?$/);
     if (attachMatch && (method === 'PUT' || method === 'POST')) return await handleAttach(attachMatch[1], event, client);
@@ -407,7 +451,7 @@ async function handleArtifactRoutes(event: LambdaEvent): Promise<LambdaResponse 
       if (!artifact) return jsonResponse(404, { error: 'Artifact not found' });
       return jsonResponse(200, { artifact: publicArtifact(artifact) });
     }
-    if (idMatch && method === 'PUT') return await handleUpdate(idMatch[1], event, client);
+    if (idMatch && method === 'PUT') return await handleUpdate(idMatch[1], event, client, held);
 
     return jsonResponse(404, { error: 'Not found' });
   } catch (err: unknown) {

@@ -1,4 +1,5 @@
 import {
+  BatchGetCommand,
   GetCommand,
   PutCommand,
   ScanCommand,
@@ -115,6 +116,30 @@ async function getIntakeItem(client: DynamoDBDocumentClient, id: string): Promis
   return result.Item ? cleanItem(result.Item as Record<string, unknown>) : null;
 }
 
+const BATCH_GET_MAX_KEYS = 100;
+const BATCH_GET_MAX_ATTEMPTS = 8;
+
+/** Intake items by id, keyed by id; ids with no stored item are left out. */
+async function getIntakeItems(client: DynamoDBDocumentClient, ids: string[]): Promise<Map<string, IntakeItem>> {
+  const items = new Map<string, IntakeItem>();
+  const unique = [...new Set(ids)];
+  for (let start = 0; start < unique.length; start += BATCH_GET_MAX_KEYS) {
+    let keys: Record<string, unknown>[] = unique.slice(start, start + BATCH_GET_MAX_KEYS)
+      .map((id) => ({ PK: `INTAKE#${id}`, SK: `INTAKE#${id}` }));
+    for (let attempt = 0; keys.length > 0; attempt += 1) {
+      if (attempt >= BATCH_GET_MAX_ATTEMPTS) throw new Error('Intake BatchGet left keys unprocessed');
+      const result = await client.send(new BatchGetCommand({ RequestItems: { [TABLE_INTAKE]: { Keys: keys } } }));
+      for (const raw of result.Responses?.[TABLE_INTAKE] || []) {
+        const item = cleanItem(raw as Record<string, unknown>);
+        if (item) items.set(item.id, item);
+      }
+      keys = (result.UnprocessedKeys?.[TABLE_INTAKE]?.Keys || []) as Record<string, unknown>[];
+      if (keys.length > 0) await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt));
+    }
+  }
+  return items;
+}
+
 async function updateIntakeItem(
   client: DynamoDBDocumentClient,
   id: string,
@@ -191,6 +216,7 @@ async function listMaterialsInboxItems(client: DynamoDBDocumentClient): Promise<
 export {
   createIntakeItemIfAbsent,
   getIntakeItem,
+  getIntakeItems,
   listMaterialsInboxItems,
   updateIntakeItem,
 };

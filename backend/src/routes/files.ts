@@ -3,13 +3,12 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../db/client';
 import { getTask } from '../db/tasks';
 import {
+  LIBRARY_TASK_ID,
   createFile,
   getFile,
   deleteFile,
   listFilesByTaskPage,
   listFilesPage,
-  listFilesByTask,
-  listFiles,
 } from '../db/files';
 import { CollectionCursorError, encodeCollectionCursor } from '../db/collectionPagination';
 import {
@@ -24,21 +23,15 @@ import {
   getMimeType,
 } from '../storage';
 import { resolveInteractiveActor } from '../identity/actor';
+import { adminOnlyAreaForbidden, adminOnlyAreaForFile, isHeldToAdminOnlyAreas } from '../identity/adminOnlyAreas';
 import { jsonResponse, JSON_HEADERS } from '../http';
-import type { LambdaEvent, LambdaResponse } from '../types';
+import type { FileRecord, LambdaEvent, LambdaResponse } from '../types';
 import { recordRequestError } from '../requestErrorLog';
 
 function paginationFailure(error: unknown): LambdaResponse | null {
   if (!(error instanceof CollectionCursorError)) return null;
   return jsonResponse(400, { error: 'Invalid pagination input', code: 'invalid_pagination_input' });
 }
-
-/**
- * The document library is not attached to any Task: uploads filed under the
- * reserved task id `library` skip the task lookup and land under
- * `tasks/library/…`, so listing, download, content and delete work unchanged.
- */
-export const LIBRARY_TASK_ID = 'library';
 
 export const LIBRARY_DOC_TYPES = Object.freeze([
   'contract',
@@ -175,16 +168,29 @@ async function handleFileRoutes(event: LambdaEvent): Promise<LambdaResponse | nu
     : await resolveInteractiveActor(client, event, method === 'GET' ? 'work-read' : 'work-write');
   if (viewer && !viewer.ok) return viewer.response;
   const actorId = viewer && viewer.ok ? viewer.actor.id : '';
+  // Document-library records live in the same table. A non-admin account
+  // works with Task files only.
+  const held = Boolean(viewer && viewer.ok && isHeldToAdminOnlyAreas(viewer.actor));
 
   try {
     // Route: POST /api/files (upload)
     if (method === 'POST' && (suffix === '' || suffix === '/')) {
-      return await handleUpload(event, client);
+      return await handleUpload(event, client, held);
     }
 
     // Route: GET /api/files (list with query params)
     if (method === 'GET' && (suffix === '' || suffix === '/')) {
-      return await handleList(actorId, event, client);
+      return await handleList(actorId, event, client, held);
+    }
+
+    // Every session-authorized route below names one stored file. A non-admin
+    // account gets the admin-only refusal for a library file here, before any
+    // handler reads it, signs a link for it or deletes it.
+    const recordMatch = held ? suffix.match(/^\/([^/]+)(?:\/[^/]+)?\/?$/) : null;
+    if (recordMatch) {
+      const record = await getFile(client, recordMatch[1]);
+      const area = record ? adminOnlyAreaForFile(record) : null;
+      if (area) return adminOnlyAreaForbidden(area);
     }
 
     // Route: GET /api/files/:id/download — mint a short-lived download link
@@ -226,7 +232,7 @@ async function handleFileRoutes(event: LambdaEvent): Promise<LambdaResponse | nu
 /**
  * Handle POST /api/files - upload a file.
  */
-async function handleUpload(event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
+async function handleUpload(event: LambdaEvent, client: DynamoDBDocumentClient, held: boolean): Promise<LambdaResponse> {
   const contentType = event.headers?.['content-type'] || event.headers?.['Content-Type'] || '';
 
   if (!contentType.includes('multipart/form-data')) {
@@ -251,6 +257,8 @@ async function handleUpload(event: LambdaEvent, client: DynamoDBDocumentClient):
   validateFilename(parsed.file.filename);
 
   const isLibrary = taskId === LIBRARY_TASK_ID;
+  const uploadArea = held ? adminOnlyAreaForFile({ taskId }) : null;
+  if (uploadArea) return adminOnlyAreaForbidden(uploadArea);
   let cardId: string | undefined;
   if (isLibrary) {
     // The document library files under the reserved id and needs no Task.
@@ -327,7 +335,7 @@ async function handleUpload(event: LambdaEvent, client: DynamoDBDocumentClient):
 /**
  * Handle GET /api/files - list files with query params.
  */
-async function handleList(actorId: string, event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
+async function handleList(actorId: string, event: LambdaEvent, client: DynamoDBDocumentClient, held: boolean): Promise<LambdaResponse> {
   try {
     const params = event.queryStringParameters || {};
     const taskId = typeof params.taskId === 'string' ? params.taskId.trim() : '';
@@ -340,9 +348,10 @@ async function handleList(actorId: string, event: LambdaEvent, client: DynamoDBD
       filters: { taskId: taskId || null, category: filters.category || null, tag: filters.tag || null },
       principal: fileViewer(actorId),
     };
+    const visible = held ? (file: FileRecord) => adminOnlyAreaForFile(file) === null : undefined;
     const page = taskId
-      ? await listFilesByTaskPage(client, taskId, binding, params)
-      : await listFilesPage(client, filters, binding, params);
+      ? await listFilesByTaskPage(client, taskId, binding, params, visible)
+      : await listFilesPage(client, filters, binding, params, visible);
     const items = [...page.items].sort((left, right) => (
       right.createdAt.localeCompare(left.createdAt)
       || left.id.localeCompare(right.id)

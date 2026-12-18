@@ -15,6 +15,15 @@ import { readCollectionPage } from './collectionPage';
 const cleanItem = cleanDbItem<FileRecord>;
 
 /**
+ * The document library is not attached to any Task: uploads filed under this
+ * reserved task id skip the task lookup and land under `tasks/library/…`.
+ */
+const LIBRARY_TASK_ID = 'library';
+
+/** Decides, per record, whether a listing may include it. */
+type FileVisibility = (file: FileRecord) => boolean;
+
+/**
  * Create a new file metadata record. Generates a UUID, sets createdAt.
  */
 async function createFile(client: DynamoDBDocumentClient, data: Record<string, unknown>): Promise<FileRecord> {
@@ -88,11 +97,13 @@ function listFilesByTaskPage(
   taskId: string,
   binding: FilePaginationBinding,
   pagination: { limit?: unknown; cursor?: unknown },
+  visible?: FileVisibility,
 ) {
   return readCollectionPage<FileRecord>({
     client,
     tableName: TABLE_FILES,
     kind: 'query',
+    matches: visible,
     command: {
       IndexName: 'GSI-Task',
       KeyConditionExpression: 'taskId = :tid',
@@ -148,6 +159,7 @@ function listFilesPage(
   filters: { category?: string; tag?: string },
   binding: FilePaginationBinding,
   pagination: { limit?: unknown; cursor?: unknown },
+  visible?: FileVisibility,
 ) {
   const filterExpressions: string[] = ['begins_with(PK, :prefix)'];
   const expressionAttrValues: Record<string, unknown> = { ':prefix': 'FILE#' };
@@ -170,6 +182,7 @@ function listFilesPage(
       client,
       tableName: TABLE_FILES,
       kind: 'scan',
+    matches: visible,
       command: { ...command, ExpressionAttributeNames: expressionAttrNames },
       binding,
       input: pagination,
@@ -181,6 +194,7 @@ function listFilesPage(
     client,
     tableName: TABLE_FILES,
     kind: 'scan',
+    matches: visible,
     command,
     binding,
     input: pagination,
@@ -190,6 +204,7 @@ function listFilesPage(
 }
 
 export {
+  LIBRARY_TASK_ID,
   createFile,
   getFile,
   deleteFile,

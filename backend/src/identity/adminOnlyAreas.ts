@@ -10,14 +10,24 @@
  * and before any handler runs, so the browser, the CLI, the MCP server and API
  * tokens all get the same answer. The sidebar and the CLI only mirror this
  * list to keep the closed areas out of sight; this is the enforcement.
+ *
+ * Two open route families, `/api/files` and `/api/artifacts`, store closed
+ * records next to ordinary Task and Card material. Those are closed per
+ * record: `adminOnlyAreaForFile` and `adminOnlyAreaForArtifact` say which
+ * area a stored record belongs to, and the routes ask them for every record a
+ * non-admin account touches.
  */
 
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
+import { LIBRARY_TASK_ID } from '../db/files';
+import { getIntakeItems } from '../db/intake';
 import { getUser } from '../db/users';
 import { json } from '../http';
 import { headerValue } from '../httpHeaders';
-import type { LambdaEvent, LambdaResponse, User } from '../types';
+import { isInvoiceRouteIntake } from '../invoices/intakeRoute';
+import type { ArtifactRecord, FileRecord, LambdaEvent, LambdaResponse, User } from '../types';
+import type { VerifiedActor } from './actor';
 
 export type AdminOnlyArea =
   | 'finance'
@@ -144,6 +154,97 @@ export async function refuseAdminOnlyArea(
   const user = await getUser(client, actorId);
   if (!user || user.role === 'admin') return null;
   return adminOnlyAreaForbidden(area);
+}
+
+/**
+ * True when this actor is held to the admin-only areas: a signed-in workspace
+ * account that is not an admin. Service identities and requests with no
+ * workspace user attached are not, matching `refuseAdminOnlyArea`.
+ */
+export function isHeldToAdminOnlyAreas(actor: VerifiedActor): boolean {
+  return actor.user !== null && actor.role !== 'admin';
+}
+
+/**
+ * The admin-only area a stored file belongs to, or null for Task and Card
+ * files. Document-library records share the file table: the library writes
+ * them with `library: true`, and uploads filed under the reserved `library`
+ * task id are stored under `tasks/library/`.
+ */
+export function adminOnlyAreaForFile(
+  file: Partial<Pick<FileRecord, 'taskId' | 'storagePath'>> & { library?: unknown },
+): AdminOnlyArea | null {
+  if (file.library === true) return 'documents';
+  if (file.taskId === LIBRARY_TASK_ID) return 'documents';
+  if (typeof file.storagePath === 'string' && file.storagePath.startsWith(`tasks/${LIBRARY_TASK_ID}/`)) return 'documents';
+  return null;
+}
+
+/** Tags the bookkeeping writers put on the documents they store. */
+const EMAIL_DOCUMENT_TAGS = ['email-document', 'invoice-document'];
+
+/**
+ * The object key of an artifact stored in the private email-documents bucket,
+ * without the destination prefix; null when the artifact lives elsewhere.
+ * Email intake stores `<intake id>/<artifact id>/<file>` there and invoice
+ * document replacement stores `invoices/<invoice id>/<artifact id>/<file>`.
+ */
+function emailDocumentKey(artifact: Pick<ArtifactRecord, 'storageUri'>): string | null {
+  const bucket = process.env.EMAIL_DOCUMENTS_BUCKET;
+  if (!bucket) return null;
+  const match = /^s3:\/\/([^/]+)\/(.*)$/.exec(String(artifact.storageUri || '').trim());
+  if (!match || match[1].toLowerCase() !== bucket.toLowerCase()) return null;
+  const prefix = (process.env.EMAIL_DOCUMENT_DESTINATION_PREFIX || 'artifacts/').replace(/^\/+|\/+$/g, '');
+  return match[2].startsWith(`${prefix}/`) ? match[2].slice(prefix.length + 1) : match[2];
+}
+
+type ArtifactAreaInput = Pick<ArtifactRecord, 'storageUri' | 'tags' | 'metadata'>;
+
+function isEmailDocument(artifact: ArtifactAreaInput): boolean {
+  if (emailDocumentKey(artifact) !== null) return true;
+  return Array.isArray(artifact.tags) && artifact.tags.some((tag) => EMAIL_DOCUMENT_TAGS.includes(tag));
+}
+
+function emailIntakeId(artifact: ArtifactAreaInput): string {
+  const id = artifact.metadata?.intakeItemId;
+  return typeof id === 'string' ? id : '';
+}
+
+/**
+ * The admin-only area each artifact belongs to, in the order given; null for
+ * ordinary Task and Card artifacts.
+ *
+ * Documents imported from email are bookkeeping material: invoices, receipts
+ * and bank statements arrive through the invoice addresses, and replacement
+ * invoice documents are stored beside them. Such a document is open only when
+ * it provably came through an email route that is not an invoice route: its
+ * intake record exists, names such a route, and the stored object sits in that
+ * intake's own folder. Anything else in that storage is closed, whatever its
+ * type, tags or links say, so relabelling a record cannot open it.
+ */
+export async function adminOnlyAreasForArtifacts(
+  client: DynamoDBDocumentClient,
+  artifacts: ArtifactAreaInput[],
+): Promise<Array<AdminOnlyArea | null>> {
+  const candidates = artifacts.map((artifact) => isEmailDocument(artifact));
+  const intakeIds = artifacts.filter((_, index) => candidates[index]).map(emailIntakeId).filter(Boolean);
+  const intakes = intakeIds.length ? await getIntakeItems(client, intakeIds) : new Map();
+  return artifacts.map((artifact, index) => {
+    if (!candidates[index]) return null;
+    const intakeId = emailIntakeId(artifact);
+    const intake = intakeId ? intakes.get(intakeId) : undefined;
+    if (!intake || intake.source !== 'email' || isInvoiceRouteIntake(intake)) return 'bookkeeping';
+    const key = emailDocumentKey(artifact);
+    if (key !== null && !key.startsWith(`${intakeId}/`)) return 'bookkeeping';
+    return null;
+  });
+}
+
+export async function adminOnlyAreaForArtifact(
+  client: DynamoDBDocumentClient,
+  artifact: ArtifactAreaInput,
+): Promise<AdminOnlyArea | null> {
+  return (await adminOnlyAreasForArtifacts(client, [artifact]))[0];
 }
 
 /**
