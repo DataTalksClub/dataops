@@ -26,6 +26,12 @@ Usage
       other taxes by type (income tax + Soli, trade tax, other) and TK health
       insurance, per month and for the year. Table by default.
 
+  dataops finance tax-estimate --year 2026 | --current-year [--json]
+      Rough ESt/Soli/GewSt estimate for the profit earned so far in that year
+      (Grundtarif, Berlin, § 35 relief), next to the taxes already paid, what
+      remains, and the planning numbers: projected money after tax and the
+      balance safe to withdraw now. An estimate, not a tax return.
+
   dataops finance upcoming [--days 60] [--json]
       Tax and TK auto-debits due in the next N days (default 60): date (moved past
       weekends and Berlin holidays), amount, tax type and source (Bescheid, USt-VA,
@@ -181,6 +187,45 @@ export async function taxesCommand(args, io) {
   printTaxes(io, result);
 }
 
+export function printTaxEstimate(io, e) {
+  io.print(`Tax estimate ${e.year} (EUR, profit earned so far)`);
+  io.print("");
+  io.print(`Profit excluding VAT:  ${money(e.profitEur)}`);
+  io.print(`Total tax estimate:    ${money(e.totalEstimate)}`);
+  io.print(`Already paid:          ${money(e.paidTotal)}`);
+  io.print(`Remaining:             ${money(e.remaining)}${e.remaining < 0 ? " (paid ahead)" : ""}`);
+  io.print("");
+  grid(io, [
+    ["Einkommensteuer (tariff)", e.incomeTax.tariflich],
+    ["§ 35 relief", -e.incomeTax.section35Relief],
+    ["Einkommensteuer", e.incomeTax.einkommensteuer],
+    ["Solidaritätszuschlag", e.soli],
+    ["Gewerbesteuer (Berlin)", e.tradeTax.steuer],
+    ["Total estimate", e.totalEstimate],
+    ["Income tax + Soli paid", -e.paid.incomeTax],
+    ["Trade tax paid", -e.paid.tradeTax],
+    ["Remaining", e.remaining],
+  ], [["Line", (r) => r[0]], ["EUR", (r) => money(r[1]), "right"]]);
+  if (e.assessment) io.print("\nPaid figures come from the stored Bescheid for this year.");
+  const p = e.planning;
+  io.print("");
+  io.print(`Projected money after tax:  ${money(p.projectedAfterTaxEur)}`);
+  io.print(p.businessBalance.totalEur === null
+    ? "Business balance: unknown (no statements uploaded yet)"
+    : `Business balance:  ${money(p.businessBalance.totalEur)} EUR (${p.businessBalance.accounts.map((a) => `${a.accountId}${a.wallet ? `/${a.wallet}` : ""} as of ${a.asOf}`).join(", ")})`);
+  io.print(`Safe to withdraw now:  ${p.safeToWithdrawEur === null ? "unknown until a statement is uploaded" : `${money(p.safeToWithdrawEur)} EUR`}`);
+  io.print(`Owner pay already taken:  ${money(p.ownerPayEur)}`);
+  io.print("");
+  for (const line of [...e.formula, ...p.formula]) io.print(`  - ${line}`);
+  io.print(e.disclaimer);
+}
+
+export async function taxEstimateCommand(args, io) {
+  const result = await apiFor(args).get("/api/finance/tax-estimate", { query: periodArgs(args) });
+  if (args.json) return result;
+  printTaxEstimate(io, result);
+}
+
 const TAX_TYPE = { "income-tax": "Income tax + Soli", "trade-tax": "Trade tax", vat: "VAT", "health-insurance": "Health insurance", other: "Other" };
 
 export function printUpcoming(io, u) {
@@ -248,4 +293,4 @@ export async function scheduleCommand(args, io) {
   ]);
 }
 
-export const commands = { summary: summaryCommand, taxes: taxesCommand, upcoming: upcomingCommand, schedule: scheduleCommand };
+export const commands = { summary: summaryCommand, taxes: taxesCommand, "tax-estimate": taxEstimateCommand, upcoming: upcomingCommand, schedule: scheduleCommand };

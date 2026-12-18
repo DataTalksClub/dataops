@@ -189,3 +189,47 @@ describe("dataops finance taxes", () => {
     assert.match(io.text(), /Net after owner pay\s+20,960\.49/);
   });
 });
+
+describe("dataops finance tax-estimate", () => {
+  const ESTIMATE = {
+    year: 2043, basis: "grundtarif-berlin", profitEur: 100000, zvEEur: 100000,
+    incomeTax: { tariflich: 30000, section35Relief: 4000, einkommensteuer: 26000 },
+    soli: 500, tradeTax: { messbetrag: 2642.5, steuer: 10834.25 }, totalEstimate: 37334.25,
+    paid: { incomeTax: 20000, tradeTax: 10000 }, paidTotal: 30000, remaining: 7334.25,
+    assessment: null,
+    planning: {
+      ownerPayEur: 12000,
+      businessBalance: { totalEur: 50000, accounts: [{ accountId: "finom", wallet: "", amountEur: 50000, asOf: "2043-06-01" }] },
+      projectedAfterTaxEur: 62665.75, safeToWithdrawEur: 42665.75,
+      formula: ["Safe to withdraw now = balance minus remaining tax."],
+    },
+    inputs: ["Profit earned so far in 2043: 100000 EUR"],
+    formula: ["Einkommensteuer: tariff minus relief."],
+    sources: ["§ 32a EStG"],
+    disclaimer: "Rough estimate, not a tax return.",
+  };
+
+  test("prints the estimate, what is paid and remaining, and the planning numbers", async () => {
+    const calls = fakePortal({ "GET /api/finance/tax-estimate": ESTIMATE });
+    const io = captureIo();
+    assert.equal(await run(["finance", "tax-estimate", "--year", "2043"], io), 0);
+    assert.deepEqual(calls[0].query, { year: "2043" });
+    const text = io.text();
+    assert.match(text, /Tax estimate 2043 \(EUR, profit earned so far\)/);
+    assert.match(text, /Total tax estimate:\s+37,334\.25/);
+    assert.match(text, /Remaining:\s+7,334\.25/);
+    assert.match(text, /Einkommensteuer\s+26,000\.00/);
+    assert.match(text, /Gewerbesteuer \(Berlin\)\s+10,834\.25/);
+    assert.match(text, /Projected money after tax:\s+62,665\.75/);
+    assert.match(text, /Safe to withdraw now:\s+42,665\.75 EUR/);
+    assert.match(text, /Rough estimate, not a tax return\./);
+  });
+
+  test("--json returns the portal payload and a period is required", async () => {
+    fakePortal({ "GET /api/finance/tax-estimate": ESTIMATE });
+    const io = captureIo();
+    assert.equal(await run(["finance", "tax-estimate", "--current-year", "--json"], io), 0);
+    assert.deepEqual(io.json(), ESTIMATE);
+    assert.notEqual(await run(["finance", "tax-estimate"], captureIo()), 0);
+  });
+});
