@@ -185,7 +185,8 @@ export function createDocumentRenderer(context, services) {
     blocks.push(renderFrontmatterBlock());
     blocks.push(renderWarningsBlock());
     if (documentState.currentDoc?.docType === "template") {
-      const notes = readFrontmatterScalar(editor.value || "", "operator_notes");
+      const header = stripFrontmatter(editor.value || "").split(/^#{2,6}\s/m, 1)[0];
+      const notes = /^> \[!IMPORTANT\]\r?\n> Operator note: ([^\r\n]+)$/m.exec(header)?.[1].trim();
       if (notes) {
         const warning = document.createElement("p");
         warning.className = "template-view-warning";

@@ -324,8 +324,11 @@ function recordFromMetadata(
   const explicitId = asString(metadata.id);
   const docType = asString(metadata.doc_type) || inferDocType(repoPath);
   const docId = explicitId || generatedId(repoPath, docType);
-  const operatorNotes = docType === 'template' && typeof metadata.operator_notes === 'string'
-    ? metadata.operator_notes.trim() : '';
+  // A designated callout in the template header is editable Markdown and
+  // projects as structured operator notes without entering the message body.
+  const operatorNotes = docType === 'template'
+    ? /^> \[!IMPORTANT\]\r?\n> Operator note: ([^\r\n]+)$/m.exec(body.split(/^#{2,6}\s/m, 1)[0])?.[1].trim()
+    : undefined;
   const stem = basename(repoPath).replace(/\.md$/, '');
   const explicitParent = stripQuotes(asString(metadata.parent));
   return {

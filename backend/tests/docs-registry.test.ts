@@ -71,7 +71,7 @@ describe('docRegistry - build + resolve (port of doc_registry.py)', () => {
 
   it('publishes the operator note from a template as structured metadata', () => {
     writeDoc(contentRoot, 'templates/sample.md',
-      '---\nid: template.sample\ndoc_type: template\noperator_notes: >-\n  Confirm all channels\n  before sending.\n---\n\n# Sample\n');
+      '---\nid: template.sample\ndoc_type: template\n---\n\n# Sample\n\n> [!IMPORTANT]\n> Operator note: Confirm all channels before sending.\n\n## Template\n\nReport text.');
     const record = resolveReference(buildRegistry(contentRoot), 'template.sample');
     assert.equal(recordToDict(record).operator_notes, 'Confirm all channels before sending.');
   });
