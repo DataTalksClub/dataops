@@ -10,23 +10,31 @@ export const help = `dataops esign - electronic signatures for a PDF
 
 Usage
   dataops esign template-create <template-id> <template.json>
-      Create a reusable student agreement. JSON keys: title, text (plain text
-      with {{name}}, {{address}}, {{email}}, {{project}}, {{option}}, {{tuition}},
-      {{deadline}}, {{company}}), countersigner {name,email}, tuitionByOption
-      {"1":"…","2":"…","3":"…"}. An existing template ID is immutable.
+      Create a reusable student agreement. JSON keys: title, text (Markdown
+      with bracketed UI markers written inline where each element belongs:
+      [field:name], [field:address], [field:email], [field:project],
+      [field:tuition], [field:deadline], [field:company], [dropdown:option],
+      [signature:student], [signature:instructor], [date:student],
+      [date:instructor]; every marker is required at least once),
+      countersigner {name,email}, tuitionByOption {"1":"…","2":"…","3":"…"}.
+      An existing template ID is immutable.
   dataops esign template-show <template-id>
       Show the template state. Use --json to include its text and options.
+  dataops esign template-delete <template-id>
+      Delete a template (for retiring a superseded format). Copies already
+      created from it are unaffected.
   dataops esign copy <template-id> [--record RECORD-ID]
       Create a blank draft. The template is reusable and keeps its countersigner.
   dataops esign fill <draft-id> <details.json>
-      Fill or replace the draft fields: name, address, email, project, option
+      Fill or replace the draft fields: name, address (may be left empty; the
+      student completes it on the signing page), email, project, option
       ("1", "2" or "3"), deadline (YYYY-MM-DD), company (name and country or
       "none"). Tuition comes from the template. An optional tuition value must
       match the selected option. Use pdf --original to preview before sending.
   dataops esign send <draft-id> --send | --link
-      Freeze the filled PDF and start signing. --send emails the student first
-      and emails the countersigner their link after the student signs.
-      --link starts a link-only request and sends no email.
+      Snapshot the Markdown source with the prefill and start signing. --send
+      emails the student first and emails the countersigner their link after
+      the student signs. --link starts a link-only request and sends no email.
   dataops esign request <pdf> --signer EMAIL[,EMAIL...] [--name NAME[,NAME...]] [--title TEXT] [--record RECORD-ID]
                               [--owner-signs | --signed-by "Alexey Grigorev (DataTalks.Club)"] [--expires-days N]
                               [--option TEXT] [--course-dates TEXT] [--condition TEXT]
@@ -305,6 +313,13 @@ export async function templateShow(args, io) {
   return result;
 }
 
+export async function templateDelete(args, io) {
+  const id = positional(args, 0, "dataops esign template-delete <template-id>");
+  const result = await apiFor(args).delete(templatePath(id));
+  if (!args.json) io.print("Deleted template " + id);
+  return result;
+}
+
 export async function copy(args, io) {
   const id = positional(args, 0, "dataops esign copy <template-id> [--record RECORD-ID]");
   const recordId = optionalString(args, "record");
@@ -342,4 +357,4 @@ export async function send(args, io) {
 }
 
 export const commands = { request, status, resend, pdf, verify, list, trash, restore,
-  "template-create": templateCreate, "template-show": templateShow, copy, fill, send };
+  "template-create": templateCreate, "template-show": templateShow, "template-delete": templateDelete, copy, fill, send };
