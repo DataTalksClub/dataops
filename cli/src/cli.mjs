@@ -27,6 +27,7 @@ import * as kb from "./commands/kb.mjs";
 import * as newsletter from "./commands/newsletter.mjs";
 import * as queue from "./commands/queue.mjs";
 import * as inbox from "./commands/inbox.mjs";
+import * as operatingModel from "./commands/operatingModel.mjs";
 import * as people from "./commands/people.mjs";
 import * as privacy from "./commands/privacy.mjs";
 import * as erasure from "./commands/erasure.mjs";
@@ -120,6 +121,7 @@ export const FAMILIES = {
   files: { group: "Work", summary: files.filesSummary, help: files.filesHelp, commands: files.filesCommands },
   artifacts: { group: "Work", summary: files.artifactsSummary, help: files.artifactsHelp, commands: files.artifactsCommands },
   kb: { group: "Knowledge", summary: kb.summary, help: kb.help, commands: kb.commands },
+  "operating-model": { group: "Knowledge", summary: operatingModel.summary, help: operatingModel.help, commands: operatingModel.commands },
   library: { group: "Knowledge", summary: library.librarySummary, help: library.libraryHelp, commands: library.libraryCommands },
   campaigns: { group: "Planning", summary: campaigns.summary, help: campaigns.help, commands: campaigns.commands },
   promotion: { group: "Planning", summary: promotion.summary, help: promotion.help, commands: promotion.commands },
