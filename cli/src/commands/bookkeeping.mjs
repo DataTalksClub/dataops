@@ -30,6 +30,11 @@ Usage
       What still keeps the month's accountant outputs back: rows pending
       review and expenses without a category. The CSV, the copied table, the
       snapshot, the archive and the package are refused until both are zero.
+  dataops bookkeeping accountant-report YYYY-MM [--format csv|tsv|html] [--json]
+      The month's accountant report exactly as the web view copies/downloads
+      it (CSV by default, printed bare so it can be piped to a file).
+      Refused while the month still has rows pending review or without a
+      category; dataops bookkeeping review YYYY-MM lists them. Read-only.
   dataops bookkeeping mark-reviewed YYYY-MM (<row-id>... | --all) [--apply]
       Mark posted rows of the month reviewed, under your account. --all takes
       every row the review lists as ready to mark. An invoice draft is
@@ -592,6 +597,18 @@ export async function review(args, io) {
   return state;
 }
 
+export async function accountantReport(args, io) {
+  const period = String(args._[0] || "");
+  const format = args.format === undefined ? "csv" : String(args.format);
+  if (args._.length !== 1 || !MONTH_ARG.test(period) || !["csv", "tsv", "html"].includes(format))
+    throw new UsageError("Usage: dataops bookkeeping accountant-report YYYY-MM [--format csv|tsv|html] [--json]");
+  const result = await apiFor(args).get("/api/bookkeeping/reports/accountant", { query: { period, format } });
+  if (args.json) return result;
+  // Bare content, no header: the report is meant to be piped to a file.
+  io.print(String(result.content ?? "").replace(/\n$/, ""));
+  return result;
+}
+
 async function changeReview(args, io, action) {
   const undo = action === "undo";
   const usage = undo
@@ -625,4 +642,4 @@ async function changeReview(args, io, action) {
 export const markReviewed = (args, io) => changeReview(args, io, "mark");
 export const unmarkReviewed = (args, io) => changeReview(args, io, "undo");
 
-export const commands = { list, show, set, review, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
+export const commands = { list, show, set, review, "accountant-report": accountantReport, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };

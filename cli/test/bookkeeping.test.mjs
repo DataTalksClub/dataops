@@ -748,3 +748,27 @@ test("an invoiceId source link reuses the ledger and voided references stay unre
   assert.equal(voided.conflicts.length, 1);
   assert.equal(voided.creates.length, 0);
 });
+
+test("accountant-report prints the bare report content and passes period and format", async () => {
+  const content = "Date,Counterparty,Amount\n2043-02-01,Example Vendor,-12.00\n";
+  const calls = fakePortal({
+    "GET /api/bookkeeping/reports/accountant": { reportPeriod: "2043-02", format: "csv", count: 1, excludedCount: 0, content },
+  });
+  const io = captureIo();
+  assert.equal(await run(["bookkeeping", "accountant-report", "2043-02"], io), 0);
+  assert.deepEqual(calls[0].query, { period: "2043-02", format: "csv" });
+  assert.equal(io.text(), content.replace(/\n$/, ""));
+
+  const jsonIo = captureIo();
+  assert.equal(await run(["bookkeeping", "accountant-report", "2043-02", "--format", "tsv", "--json"], jsonIo), 0);
+  assert.deepEqual(calls[1].query, { period: "2043-02", format: "tsv" });
+  assert.equal(jsonIo.json().count, 1);
+});
+
+test("accountant-report refuses a bad period or format before calling the portal", async () => {
+  const calls = fakePortal({ "GET /api/bookkeeping/reports/accountant": {} });
+  assert.equal(await run(["bookkeeping", "accountant-report"], captureIo()), 2);
+  assert.equal(await run(["bookkeeping", "accountant-report", "2043-13"], captureIo()), 2);
+  assert.equal(await run(["bookkeeping", "accountant-report", "2043-02", "--format", "pdf"], captureIo()), 2);
+  assert.equal(calls.length, 0);
+});
