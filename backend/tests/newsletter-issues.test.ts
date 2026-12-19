@@ -106,6 +106,10 @@ describe("newsletter issues", () => {
     const issue = await createWithCard(weekly({ sourceKey: "issue-340" }));
     assert.equal(issue.label, "Weekly #340");
     assert.ok(issue.cardId);
+    const socialCollect = (await listTasksByCard(client, issue.cardId))
+      .filter(task => ["collect-x-stats", "collect-linkedin-stats"].includes(task.templateTaskRef || ""));
+    assert.equal(socialCollect.length, 2);
+    assert.ok(socialCollect.every(task => task.browserRequirement === "required"));
     assert.equal(issue.card.id, issue.cardId);
     const card = (await getCard(client, issue.cardId))!;
     assert.equal(card.title, "1 Mar · #340 · Sponsor A");

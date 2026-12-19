@@ -182,6 +182,11 @@ export function templateTaskDefinitionSnapshot(
     ...((definition as { tags?: string[] }).tags || []),
     ...(leadingTag ? [leadingTag[1].trim()] : []),
   ];
+  // These analytics are only available in the authenticated platform UIs.
+  // Enforce the requirement even when the Card uses a pinned definition.
+  const requiresNewsletterAnalyticsBrowser =
+    (template.type === 'newsletter' || template.type === 'newsletter-standalone')
+    && (definition.refId === 'collect-x-stats' || definition.refId === 'collect-linkedin-stats');
   return withoutUndefined({
     description: cleanDescription,
     date: dateFromTemplateOffset(resolvedAnchorDate, offsetDays),
@@ -196,7 +201,7 @@ export function templateTaskDefinitionSnapshot(
     instructionStepId: definition.instructionStepId,
     phase: definition.phase,
     requires: definition.requires ? copy(definition.requires) : undefined,
-    browserRequirement: definition.browserRequirement,
+    browserRequirement: requiresNewsletterAnalyticsBrowser ? 'required' : definition.browserRequirement,
     dependsOnRefs: definition.dependsOn?.length ? [...definition.dependsOn] : undefined,
     validation: definition.validation ? copy(definition.validation) : undefined,
     requiredLinkName: definition.requiredLinkName,
