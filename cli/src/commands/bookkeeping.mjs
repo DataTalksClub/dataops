@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { UsageError } from "../errors.mjs";
-import { table } from "../format.mjs";
+import { positional, table } from "../format.mjs";
 import { fetchSheet, readSheetDir, planClassification, planSync, dataOpsReferences } from "../bookkeepingSheet.mjs";
 import { linkEvidence, storeDocument } from "../documentUpload.mjs";
 import { apiFor } from "../session.mjs";
@@ -83,6 +83,13 @@ Usage
       platform payout. --category defaults to Refund. --document links an already
       stored document as the row's evidence; --evidence uploads a PDF first. Both
       flags repeat, and relinking an already linked document does nothing.
+
+  dataops bookkeeping pending-documents [--source-ref REF] [--json]
+      List pending and cleanup-required uploads, including their document IDs and
+      upload lease expiry. For a sponsor deal, use --source-ref sponsor-deal:<full-deal-id>.
+  dataops bookkeeping cancel-document <document-id> [--apply]
+      Clear an incomplete upload by its document ID once its upload lease expires.
+      Dry-run by default.
 
   dataops bookkeeping facts [--retry] [--apply]
       Read each unattached invoice or receipt PDF that has not been read yet and keep
@@ -246,6 +253,31 @@ export async function classify(args, io) {
     if (result.applied) io.print(`applied: updated ${result.applied.updated}, failed ${result.failures.length}`);
   }
   if (result.failures?.length) throw new Error(`${result.failures.length} transactions could not be classified; rerun to retry.`);
+  return result;
+}
+
+export async function pendingDocuments(args, io) {
+  if (args.sourceRef !== undefined && typeof args.sourceRef !== "string")
+    throw new UsageError("--source-ref must specify a source reference");
+  const result = await apiFor(args).get("/api/bookkeeping/documents/pending", { query: { sourceRef: args.sourceRef } });
+  if (!args.json) {
+    table(io, result.items, [
+      ["Document ID", (item) => item.id], ["Status", (item) => item.status], ["Type", (item) => item.documentType],
+      ["Source reference", (item) => item.sourceRef], ["Upload lease expires", (item) => item.uploadAuthorizationExpiresAt],
+      ["Can cancel", (item) => item.canCancel ? "yes" : "no"],
+    ], "No pending or cleanup-required documents.");
+  }
+  return result;
+}
+
+export async function cancelDocument(args, io) {
+  const id = positional(args, 0, "dataops bookkeeping cancel-document <document-id> [--apply]");
+  const result = { id, mode: args.apply ? "apply" : "dry-run" };
+  if (args.apply) {
+    const response = await apiFor(args).post(`/api/bookkeeping/documents/${encodeURIComponent(id)}/cancel`, {});
+    result.outcome = response.outcome;
+  }
+  if (!args.json) io.print(args.apply ? `${id}: ${result.outcome}` : `Would cancel document ${id}. Use --apply to submit.`);
   return result;
 }
 
@@ -690,4 +722,4 @@ async function changeReview(args, io, action) {
 export const markReviewed = (args, io) => changeReview(args, io, "mark");
 export const unmarkReviewed = (args, io) => changeReview(args, io, "undo");
 
-export const commands = { list, show, set, review, "accountant-report": accountantReport, "vat-report": vatReport, reports, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
+export const commands = { list, show, set, review, "accountant-report": accountantReport, "vat-report": vatReport, reports, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, "pending-documents": pendingDocuments, "cancel-document": cancelDocument, facts, "add-income": addIncome, "inventory-sync": inventorySync };

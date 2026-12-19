@@ -576,6 +576,35 @@ test("agent-guide documents dataops bookkeeping add-income", async () => {
   assert.match(io.text(), /--type refund/);
 });
 
+test("pending-document commands show the source and only cancel with --apply", async () => {
+  const item = {
+    id: "doc-interrupted", status: "cleanup-required", documentType: "invoice",
+    sourceRef: "sponsor-deal:synthetic", uploadAuthorizationExpiresAt: "2026-10-01T10:00:00Z",
+    canCancel: true,
+  };
+  const path = "/api/bookkeeping/documents";
+  const calls = fakePortal({
+    [`GET ${path}/pending`]: { items: [item] },
+    [`POST ${path}/doc-interrupted/cancel`]: { outcome: "cancelled" },
+  });
+  const list = ["bookkeeping", "pending-documents", "--source-ref", item.sourceRef];
+  const listing = captureIo();
+  assert.equal(await run(list, listing), 0);
+  assert.match(listing.text(), /doc-interrupted.*cleanup-required.*sponsor-deal:synthetic.*yes/);
+  assert.deepEqual(calls[0].query, { sourceRef: item.sourceRef });
+  const json = captureIo();
+  assert.equal(await run([...list, "--json"], json), 0);
+  assert.deepEqual(json.json().items, [item]);
+
+  const cancel = ["bookkeeping", "cancel-document", item.id];
+  assert.equal(await run(cancel, captureIo()), 0);
+  assert.equal(calls.length, 2);
+  const applied = captureIo();
+  assert.equal(await run([...cancel, "--apply", "--json"], applied), 0);
+  assert.equal(applied.json().outcome, "cancelled");
+  assert.deepEqual(calls[2].body, {});
+});
+
 test("facts reads only unattached invoices and receipts that were not read yet", async () => {
   const calls = fakePortal({
     "GET /api/bookkeeping/documents": {

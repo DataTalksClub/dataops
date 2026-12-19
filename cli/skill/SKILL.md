@@ -161,6 +161,14 @@ Never record `sentOn` before actual sending evidence. You can also attach the or
 separately with `attach-invoice` (supplying `--issued-on` and `--due-on` if not yet recorded).
 Missing dates fail before upload. A retry reuses checksum-addressed storage.
 
+If an interrupted upload needs operator cleanup, find its document ID and confirm that
+the upload lease has expired before cancelling it. Then retry the original attachment.
+
+```bash
+dataops bookkeeping pending-documents --source-ref sponsor-deal:<full-deal-id>
+dataops bookkeeping cancel-document <document-id> --apply
+```
+
 `correct-invoice` is the path for fixing an issued sponsor invoice. The
 corrected invoice itself must first be issued in Finom's UI (DataOps has no
 Finom API; same manual step as marking an invoice paid there). Record the
