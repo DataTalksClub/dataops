@@ -18,7 +18,7 @@ const OPERATING_MODEL_DOWNLOAD_RE = /^_docs\/operating-model\/[a-z0-9][a-z0-9-]*
 export class KnowledgeError extends Error {}
 export class KnowledgeVersionNotFound extends KnowledgeError {}
 export class RevisionConflict extends Error {
-  constructor() { super('Knowledge changed since you opened it. Your draft is preserved. Reload before saving.'); }
+  constructor(message = 'Knowledge changed since you opened it. Your draft is preserved. Reload before saving.') { super(message); }
 }
 export class ContentRootUnavailableError extends Error {
   constructor(readonly contentRoot: string) { super(`Docs content root is unavailable: ${contentRoot}`); }
@@ -36,6 +36,13 @@ export interface KnowledgeConfig {
   bucket?: string; cacheDir?: string; offline?: boolean; signer?: typeof getSignedUrl; client?: Pick<S3Client, 'send'>;
   validate?: typeof requireKnowledgeValidation;
 }
+interface PublicationPointer {
+  revision: string;
+  validation?: { id: string; expiresAt: number };
+}
+// An abandoned draft must release the publication even if GitHub never reports.
+const VALIDATION_HOLD_MS = 10 * 60_000;
+
 export interface Mutation { path: string; bytes?: Uint8Array|string; sourcePath?: string; restoreRevision?: string; absent?: boolean; }
 /** Normalize a repo-relative path; reject traversal and absolute paths. */
 export function normalizeRepoPath(path: string): string {
@@ -156,6 +163,7 @@ export class KnowledgeStore {
   private readonly cacheBase:string;
   private publication: Publication|null=null;
   private pointerEtag:string|undefined;
+  private validationHold:PublicationPointer['validation'];
   private hydrated=false;
   private localOffline:boolean|undefined;
   private signer:typeof getSignedUrl;
@@ -185,12 +193,53 @@ export class KnowledgeStore {
   }
   async pin():Promise<Publication> {
     if(this.publication) return this.publication;
-    const pointer=await this.json<{revision:string}>('active.json');
+    const pointer=await this.json<PublicationPointer>('active.json');
     this.pointerEtag=pointer.etag;
+    this.validationHold=pointer.value.validation;
     this.publication=(await this.json<Publication>(`publications/${pointer.value.revision}.json`)).value;
     if(this.publication.revision!==pointer.value.revision) throw new KnowledgeError('Invalid knowledge publication');
     return this.publication;
   }
+  async holdForValidation(id?: string, reserve = false): Promise<void> {
+    const publication = await this.pin();
+    const hold = this.validationHold;
+    if (hold && hold.expiresAt > Date.now()) {
+      if (hold.id !== id) {
+        throw new RevisionConflict('A new knowledge document is awaiting validation or its save retry. Your draft is preserved. Retry shortly.');
+      }
+      return;
+    }
+    if (!id || !reserve) return;
+    const validation = { id, expiresAt: Date.now() + VALIDATION_HOLD_MS };
+    await this.replacePointer({ revision: publication.revision, validation });
+  }
+
+  async releaseValidationHold(id: string): Promise<void> {
+    const publication = await this.pin();
+    if (this.validationHold?.id !== id) return;
+    try {
+      await this.replacePointer({ revision: publication.revision });
+    } catch (error) {
+      if (!(error instanceof RevisionConflict)) throw error;
+      // A newer pointer superseded this hold.
+    }
+  }
+
+  private async replacePointer(pointer: PublicationPointer): Promise<void> {
+    if (!this.pointerEtag) throw new KnowledgeError('Active knowledge pointer has no concurrency token');
+    try {
+      const out = await this.client.send(new PutObjectCommand({
+        Bucket: this.bucket, Key: 'active.json', Body: JSON.stringify(pointer),
+        IfMatch: this.pointerEtag, ContentType: 'application/json',
+      }));
+      this.pointerEtag = out.ETag;
+      this.validationHold = pointer.validation;
+    } catch (error) {
+      if (['PreconditionFailed', 'ConditionalRequestConflict'].includes((error as Error).name)) throw new RevisionConflict();
+      throw error;
+    }
+  }
+
   async refreshTree():Promise<void> { this.reset(); }
   async tree():Promise<Record<string,KnowledgeEntry>> { return (await this.pin()).entries; }
   async blobBytes(sha:string):Promise<Buffer> {
@@ -389,8 +438,7 @@ export class KnowledgeStore {
     }
     const publication:Publication={schemaVersion:1,revision:randomUUID(),parent:previous.revision,createdAt:new Date().toISOString(),actor,message,entries,changes};
     await this.client.send(new PutObjectCommand({Bucket:this.bucket,Key:`publications/${publication.revision}.json`,Body:JSON.stringify(publication),IfNoneMatch:'*',ContentType:'application/json'}));
-    try {const out=await this.client.send(new PutObjectCommand({Bucket:this.bucket,Key:'active.json',Body:JSON.stringify({revision:publication.revision}),IfMatch:this.pointerEtag,ContentType:'application/json'}));this.pointerEtag=out.ETag;}
-    catch(err) {if(['PreconditionFailed','ConditionalRequestConflict'].includes((err as {name?:string}).name||'')) throw new RevisionConflict();throw err;}
+    await this.replacePointer({ revision: publication.revision });
     this.publication=publication;this.hydrated=false;
     return publication;
   }

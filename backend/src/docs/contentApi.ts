@@ -30,6 +30,7 @@ import type { LambdaEvent, LambdaResponse } from '../types';
 import {
   KnowledgeStore,
   ContentRootUnavailableError,
+  checksum,
   createKnowledgeStore,
   contentRootUnavailableMessage,
   knowledgeStoreConfigFromEnv,
@@ -796,10 +797,20 @@ async function saveDoc(
   validateDocPath(repoPath);
   await rt.ensureSynced();
 
+  const current = await rt.store.pin();
+  const expectedRevision = String(body.expectedRevision || '');
+  // The CLI issues a PUT with the same bytes after a successful create.
+  // An unchanged save has nothing to validate or publish.
+  if (current.revision === expectedRevision && current.entries[repoPath]?.sha === checksum(Buffer.from(content))) {
+    return jsonResponse(200, {
+      path: repoPath, updated: rt.store.updatedAt(repoPath), warnings: [], revision: current.revision, regenerated: [],
+    });
+  }
+
   const filePath = localPath(rt, repoPath);
   mkdirSync(dirname(filePath), { recursive: true });
   const publication = await publishKnowledgeWithDerivedDocuments(
-    rt, [{path:repoPath, bytes:content}], String(body.expectedRevision || ''), actor, `Update ${repoPath}`, templates,
+    rt, [{path:repoPath, bytes:content}], expectedRevision, actor, `Update ${repoPath}`, templates,
   );
   await rt.ensureSynced();
 

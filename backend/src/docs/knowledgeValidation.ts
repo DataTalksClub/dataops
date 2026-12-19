@@ -45,6 +45,7 @@ export async function recordValidation(store: KnowledgeStore, id: string, receip
     throw new Error('Invalid validation receipt');
   }
   await store.client.send(new PutObjectCommand({ Bucket: store.bucket, Key: `${prefix(id)}/result.json`, Body: JSON.stringify(receipt), ContentType: 'application/json' }));
+  if (receipt.status === 'failed') await store.releaseValidationHold(id);
 }
 export async function dispatchValidation(id: string, readSecret = readRuntimeSecret, fetcher: typeof fetch = fetch): Promise<void> {
   const token = await readSecret('dataops-v1.knowledge.github-token');
@@ -59,7 +60,10 @@ export async function requireKnowledgeValidation(
   store: KnowledgeStore, previous: Publication, mutations: Mutation[], actor: string,
   dispatch: (id: string) => Promise<void> = dispatchValidation,
 ): Promise<void> {
-  if (publisher.getStore()) return;
+  if (publisher.getStore()) {
+    await store.holdForValidation();
+    return;
+  }
   // Resolve operations in their actual publication order, then canonicalize
   // the final writes. A rename can copy a source edited earlier in the batch.
   const effective = new Map<string, string | undefined>();
@@ -92,15 +96,22 @@ export async function requireKnowledgeValidation(
   const payload = { baseRevision: previous.revision, actor, entries: previous.entries, mutations: resolved };
   const id = hash(JSON.stringify(payload));
   const receipt = await optionalJson<ValidationReceipt>(store, `${prefix(id)}/result.json`);
-  if (receipt?.status === 'passed') return;
   if (receipt?.status === 'failed') throw new KnowledgeValidationError(id, 'failed', receipt.runUrl);
+  const queued = receipt ? undefined : await optionalJson<{ dispatched: boolean }>(store, `${prefix(id)}/dispatch.json`);
+  // A new document must keep its validated base available until the save retry.
+  // Reserve the same conditional pointer every publisher must advance, so
+  // an already-validated concurrent edit cannot invalidate the candidate.
+  const source = mutations[0];
+  const createsDocument = source?.absent === true && !source.sourcePath && source.path.endsWith('.md');
+  await store.holdForValidation(id, createsDocument && !receipt && !queued?.dispatched);
+  if (receipt?.status === 'passed') return;
   const runUrl = `https://github.com/DataTalksClub/dataops-knowledge/actions?query=${encodeURIComponent(id)}`;
-  const queued = await optionalJson<{ dispatched: boolean }>(store, `${prefix(id)}/dispatch.json`);
   if (!queued?.dispatched) {
     await store.client.send(new PutObjectCommand({ Bucket: store.bucket, Key: `${prefix(id)}/request.json`, Body: JSON.stringify({ id, ...payload }), ContentType: 'application/json' }));
     try { await dispatch(id); }
     catch (error) {
       console.error('Knowledge validation dispatch failed', error instanceof Error ? error.message : 'Unknown provider failure');
+      await store.releaseValidationHold(id);
       throw new KnowledgeValidationError(id, 'unavailable', runUrl);
     }
     await store.client.send(new PutObjectCommand({ Bucket: store.bucket, Key: `${prefix(id)}/dispatch.json`, Body: JSON.stringify({ dispatched: true }), ContentType: 'application/json' }));

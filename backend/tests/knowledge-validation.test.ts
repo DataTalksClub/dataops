@@ -147,3 +147,84 @@ test('section-less drafts fail fast without dispatching a candidate', async () =
   await assert.rejects(() => requireKnowledgeValidation(store, publication, [{ path: 'content/sop.md', bytes: complete + '\nTweak.\n' }], 'editor', dispatch), KnowledgeValidationError);
   assert.equal(dispatched, 1);
 });
+
+test('creating a document keeps its base available until the validated save is retried', async () => {
+  const { configureDocsRuntime, resetDocsRuntime, handleDocsRoutes } = await import('../src/docs/contentApi');
+  const { s3, publication } = syntheticKnowledge({ 'other.bin': 'Original' });
+  const dispatched: string[] = [];
+  const makeStore = () => new KnowledgeStore({
+    bucket: 'test-knowledge', client: s3, cacheDir: knowledgeCacheRoot(), offline: false,
+    validate: (store, prior, mutations, actor) =>
+      requireKnowledgeValidation(store, prior, mutations, actor, async id => { dispatched.push(id); }),
+  });
+  const path = 'content/example.md';
+  const content = '---\nid: reference.example\ndoc_type: reference\nstatus: proposed\nconfidentiality: internal\n---\n# Example\n\n## References\n- Service documentation\n';
+  const event = { httpMethod: 'POST', path: '/docs', headers: {}, body: JSON.stringify({ path, content, absent: true, expectedRevision: publication.revision }) };
+  const otherEdit = [{ path: 'other.bin', bytes: 'Changed independently' }];
+  const other = makeStore();
+  await assert.rejects(() => other.publish(otherEdit, publication.revision, 'other-editor', 'Edit'), KnowledgeValidationError);
+  const [otherId] = dispatched;
+  await recordValidation(makeStore(), otherId, { status: 'passed', runUrl: url });
+
+  const withFreshRuntime = async (request: Parameters<typeof handleDocsRoutes>[0]) => {
+    configureDocsRuntime(makeStore());
+    try { return await handleDocsRoutes(request, 'editor'); }
+    finally { resetDocsRuntime(); }
+  };
+  const initial = await withFreshRuntime(event);
+  assert.equal(initial?.statusCode, 422, initial?.body);
+  const { id } = JSON.parse(initial!.body).validation;
+  // The competing request already pinned this same base and has a passing receipt.
+  await assert.rejects(() => other.publish(otherEdit, publication.revision, 'other-editor', 'Edit'), /Knowledge changed/);
+  const competing = await withFreshRuntime({
+    httpMethod: 'POST', path: '/knowledge/publish', headers: {},
+    body: JSON.stringify({ expectedRevision: publication.revision, mutations: [{ path: 'content/other.md', content }] }),
+  });
+  assert.equal(competing?.statusCode, 409, competing?.body);
+  const resolve = { httpMethod: 'GET', path: '/docs/resolve', headers: {}, queryStringParameters: { ref: 'reference.example' } };
+  assert.equal((await withFreshRuntime(resolve))?.statusCode, 404);
+
+  await recordValidation(makeStore(), id, { status: 'passed', runUrl: url });
+  const accepted = await withFreshRuntime(event);
+  assert.equal(accepted?.statusCode, 201, accepted?.body);
+  const { revision } = JSON.parse(accepted!.body);
+  const unchanged = await withFreshRuntime({
+    httpMethod: 'PUT', path: '/docs', headers: {}, queryStringParameters: { path },
+    body: JSON.stringify({ content, expectedRevision: revision }),
+  });
+  assert.equal(unchanged?.statusCode, 200, unchanged?.body);
+  assert.equal(JSON.parse(unchanged!.body).revision, revision);
+  const resolved = await withFreshRuntime(resolve);
+  assert.equal(resolved?.statusCode, 200, resolved?.body);
+  assert.equal(JSON.parse(resolved!.body).document.path, path);
+  assert.equal(await makeStore().readFile(path), content);
+  assert.deepEqual(dispatched, [otherId, id]);
+});
+
+test('failed and abandoned creates release the publication for other saves', async (t) => {
+  const { s3, publication } = syntheticKnowledge({ 'other.bin': 'Original' });
+  const dispatched: string[] = [];
+  const makeStore = () => new KnowledgeStore({
+    bucket: 'test-knowledge', client: s3, cacheDir: knowledgeCacheRoot(), offline: false,
+    validate: (store, prior, mutations, actor) =>
+      requireKnowledgeValidation(store, prior, mutations, actor, async id => { dispatched.push(id); }),
+  });
+  const create = [{ path: 'content/example.md', bytes: 'New document', absent: true }];
+  const otherEdit = [{ path: 'other.bin', bytes: 'Other bytes' }];
+  const startCreate = (actor: string) => makeStore().publish(create, publication.revision, actor, 'Create');
+  const saveOther = () => makeStore().publish(otherEdit, publication.revision, 'other-editor', 'Edit');
+
+  await assert.rejects(() => startCreate('editor'), KnowledgeValidationError);
+  await assert.rejects(saveOther, /awaiting validation or its save retry/);
+  await recordValidation(makeStore(), dispatched[0], { status: 'failed', runUrl: url });
+  await assert.rejects(saveOther, KnowledgeValidationError);
+  await recordValidation(makeStore(), dispatched[1], { status: 'passed', runUrl: url });
+
+  await assert.rejects(() => startCreate('another-editor'), KnowledgeValidationError);
+  await assert.rejects(saveOther, /awaiting validation or its save retry/);
+  t.mock.method(Date, 'now', () => Date.parse('2099-01-01T00:00:00Z'));
+  await assert.rejects(() => startCreate('another-editor'), KnowledgeValidationError);
+  const saved = await saveOther();
+  assert.notEqual(saved.revision, publication.revision);
+  assert.equal(dispatched.length, 3);
+});
