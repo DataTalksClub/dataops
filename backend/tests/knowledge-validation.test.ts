@@ -228,3 +228,36 @@ test('failed and abandoned creates release the publication for other saves', asy
   assert.notEqual(saved.revision, publication.revision);
   assert.equal(dispatched.length, 3);
 });
+
+test('a create hold outlives a slow validation run and still releases an abandoned draft', async (t) => {
+  const { s3, publication } = syntheticKnowledge({ 'other.bin': 'Original' });
+  const dispatched: string[] = [];
+  const makeStore = () => new KnowledgeStore({
+    bucket: 'test-knowledge', client: s3, cacheDir: knowledgeCacheRoot(), offline: false,
+    validate: (store, prior, mutations, actor) =>
+      requireKnowledgeValidation(store, prior, mutations, actor, async id => { dispatched.push(id); }),
+  });
+  const create = [{ path: 'content/example.md', bytes: 'New document', absent: true }];
+  const otherEdit = [{ path: 'other.bin', bytes: 'Other bytes' }];
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+
+  // The other edit validates first, so only the create's hold can block it.
+  await assert.rejects(() => makeStore().publish(otherEdit, publication.revision, 'other-editor', 'Edit'), KnowledgeValidationError);
+  await recordValidation(makeStore(), dispatched[0], { status: 'passed', runUrl: url });
+  await assert.rejects(() => makeStore().publish(create, publication.revision, 'editor', 'Create'), KnowledgeValidationError);
+  assert.equal(dispatched.length, 2);
+
+  // A real validation round trip takes ~13 minutes on the knowledge runners.
+  // The hold must still freeze the base then, or the create's passed receipt
+  // lands on a moved base and can never be consumed.
+  now = start + 11 * 60_000;
+  await assert.rejects(() => makeStore().publish(otherEdit, publication.revision, 'other-editor', 'Edit'), /awaiting validation or its save retry/);
+
+  // An abandoned create still releases the publication once the hold lapses.
+  now = start + 31 * 60_000;
+  const saved = await makeStore().publish(otherEdit, publication.revision, 'other-editor', 'Edit');
+  assert.notEqual(saved.revision, publication.revision);
+  assert.equal(dispatched.length, 2);
+});

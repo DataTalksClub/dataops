@@ -41,7 +41,12 @@ interface PublicationPointer {
   validation?: { id: string; expiresAt: number };
 }
 // An abandoned draft must release the publication even if GitHub never reports.
-const VALIDATION_HOLD_MS = 10 * 60_000;
+// The hold freezes the base so a create's passed receipt stays consumable by the
+// save retry, so it must outlive a full validation round trip: the observed
+// fetch + gates + report run takes ~13 minutes on the knowledge runners, and a
+// 10-minute hold lapsed first, letting another publish move the base and orphan
+// the validated candidate for good.
+const VALIDATION_HOLD_MS = 30 * 60_000;
 
 export interface Mutation { path: string; bytes?: Uint8Array|string; sourcePath?: string; restoreRevision?: string; absent?: boolean; }
 /** Normalize a repo-relative path; reject traversal and absolute paths. */
