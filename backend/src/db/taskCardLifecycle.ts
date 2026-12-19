@@ -31,7 +31,7 @@ type TaskCardMutation =
       kind: 'create';
       afterTask: Task;
       guards?: TaskGuard[];
-      dependency?: Pick<TaskDependencyPlan, 'cardPins' | 'touchCardId'>;
+      dependency?: Omit<TaskDependencyPlan, 'guards'>;
       actorId?: string;
       triggerKind?: string;
     }
@@ -43,7 +43,7 @@ type TaskCardMutation =
       patch: Dict;
       historyEvents: Task['taskHistory'];
       guards?: TaskGuard[];
-      dependency?: Pick<TaskDependencyPlan, 'cardPins' | 'touchCardId'>;
+      dependency?: Omit<TaskDependencyPlan, 'guards'>;
       actorId?: string;
       triggerKind?: string;
     }
@@ -52,7 +52,7 @@ type TaskCardMutation =
       beforeTask: Task;
       expectedVersion: number;
       guards?: TaskGuard[];
-      dependency?: Pick<TaskDependencyPlan, 'cardPins' | 'touchCardId'>;
+      dependency?: Omit<TaskDependencyPlan, 'guards'>;
       actorId?: string;
       triggerKind?: string;
     };
