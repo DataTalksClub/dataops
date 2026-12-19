@@ -1137,14 +1137,17 @@ export async function markDocumentCleanupRequired(
   client: DynamoDBDocumentClient,
   id: string,
   idempotencyKey: string,
+  expectedUploadExpiry?: string,
 ) {
   await transact(client, { TransactItems: [{ Update: {
       TableName: TABLE_BOOKKEEPING,
       Key: { PK: documentKey(id), SK: documentKey(id) },
       UpdateExpression: "SET #status = :cleanup, updatedAt = :now",
-      ConditionExpression: "creatorIdempotencyKey = :owner AND #status = :pending",
+      ConditionExpression: "creatorIdempotencyKey = :owner AND #status = :pending" +
+        (expectedUploadExpiry ? " AND uploadAuthorizationExpiresAt = :expectedUploadExpiry" : ""),
       ExpressionAttributeNames: { "#status": "status" },
-      ExpressionAttributeValues: { ":cleanup": "cleanup-required", ":pending": "pending", ":owner": idempotencyKey, ":now": new Date().toISOString() },
+      ExpressionAttributeValues: { ":cleanup": "cleanup-required", ":pending": "pending", ":owner": idempotencyKey, ":now": new Date().toISOString(),
+        ...(expectedUploadExpiry ? { ":expectedUploadExpiry": expectedUploadExpiry } : {}) },
     } }] });
 }
 

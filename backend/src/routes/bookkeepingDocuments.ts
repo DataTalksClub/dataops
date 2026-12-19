@@ -9,6 +9,7 @@ import {
   activateDocument,
   getBookkeepingItem,
   getRawDocument,
+  listBookkeepingItems,
   markDocumentCleanupRequired,
   prepareDocument,
   removePendingDocumentClaim,
@@ -45,6 +46,41 @@ const DOCUMENT_TYPES = new Set([
 ]);
 /** Bank statements may be PDFs or tabular CSV exports; every other document type stays PDF-only. */
 const STATEMENT_CONTENT_TYPES = new Set(["application/pdf", "text/csv"]);
+
+function cleanupCandidate(document: Record<string, unknown>) {
+  return document.status === "pending" || document.status === "cleanup-required";
+}
+
+function uploadLeaseExpired(document: Record<string, unknown>, now: number) {
+  return Date.parse(String(document.uploadAuthorizationExpiresAt)) < now;
+}
+
+async function cleanUpExpiredDocument(
+  client: DynamoDBDocumentClient,
+  bucket: string,
+  document: Record<string, unknown>,
+) {
+  const id = String(document.id);
+  const owner = String(document.creatorIdempotencyKey);
+  let step = "markDocumentCleanupRequired";
+  try {
+    if (document.status === "pending") {
+      // Check the lease again in the write in case prepare renewed it concurrently.
+      await markDocumentCleanupRequired(client, id, owner, String(document.uploadAuthorizationExpiresAt));
+    }
+    step = "headDocumentObject";
+    const head = await headDocumentObject(bucket, String(document.s3Key));
+    if (head) {
+      step = "deleteExactDocumentObject";
+      await deleteExactDocumentObject(bucket, document, head.VersionId);
+    }
+    step = "removePendingDocumentClaim";
+    await removePendingDocumentClaim(client, id, String(document.declaredSha256), owner);
+  } catch (error) {
+    console.error("Bookkeeping document cleanup failed", { documentId: id, step }, error);
+    throw error;
+  }
+}
 
 export async function handleBookkeepingDocumentRoutes(
   path: string,
@@ -95,7 +131,7 @@ export async function handleBookkeepingDocumentRoutes(
     const uploadAuthorizationExpiresAt = new Date(
       Date.now() + uploadSeconds * 1000,
     ).toISOString();
-    let prepared = await prepareDocument(client, {
+    const input = {
       sha256,
       byteSize,
       documentType,
@@ -107,88 +143,28 @@ export async function handleBookkeepingDocumentRoutes(
       s3Key: "documents/{id}",
       expiresAt: new Date(Date.now() + Math.max(900, Number(process.env.BOOKKEEPING_PREPARE_TTL_SECONDS || 900)) * 1000).toISOString(),
       uploadAuthorizationExpiresAt,
-    });
-    if (
-      ["pending", "retry"].includes(prepared.outcome) &&
-      Date.parse(String(prepared.document?.prepareExpiresAt || "")) < Date.now()
-    ) {
-      const stale = prepared.document!;
-      try {
-        await markDocumentCleanupRequired(
-          client,
-          String(stale.id),
-          String(stale.creatorIdempotencyKey),
-        );
-        const head = await headDocumentObject(bucket, String(stale.s3Key));
-        if (head) await deleteExactDocumentObject(bucket, stale, head.VersionId);
-        await removePendingDocumentClaim(client, String(stale.id), sha256, String(stale.creatorIdempotencyKey));
-        prepared = await prepareDocument(client, {
-          sha256,
-          byteSize,
-          documentType,
-          contentType: statement && body.contentType ? String(body.contentType) : "application/pdf",
-          ...(statement ? { accountId: String(body.accountId), statementMonth: String(body.statementMonth) } : {}),
-          ...(originalFilename ? { originalFilename } : {}),
-          idempotencyKey: String(body.idempotencyKey),
-              sourceRef: String(body.sourceRef),
-          s3Key: "documents/{id}",
-          expiresAt: new Date(Date.now() + Math.max(900, Number(process.env.BOOKKEEPING_PREPARE_TTL_SECONDS || 900)) * 1000).toISOString(),
-          uploadAuthorizationExpiresAt,
-        });
-      } catch {
+    };
+    let prepared = await prepareDocument(client, input);
+    const previous = prepared.document;
+    const now = Date.now();
+    const stale = ["pending", "retry"].includes(prepared.outcome) &&
+      Date.parse(String(previous?.prepareExpiresAt)) < now;
+    if (stale || prepared.outcome === "cleanup-required") {
+      if (!previous || !cleanupCandidate(previous) ||
+          (!stale && previous.creatorIdempotencyKey !== input.idempotencyKey))
         return json(409, { error: "Pending cleanup required" });
-      }
-    }
-    if (prepared.outcome === "cleanup-required") {
-      const cleanup = prepared.document;
-      if (
-        !cleanup ||
-        cleanup.creatorIdempotencyKey !== body.idempotencyKey
-      )
-        return json(409, { error: "Pending cleanup required" });
-      if (
-        Date.parse(String(cleanup.uploadAuthorizationExpiresAt || "")) >=
-        Date.now()
-      )
+      if (!uploadLeaseExpired(previous, now))
         return json(409, { error: "Cleanup deferred" });
       try {
-        const head = await headDocumentObject(bucket, String(cleanup.s3Key));
-        if (head)
-          await deleteExactDocumentObject(bucket, cleanup, head.VersionId);
-        await removePendingDocumentClaim(
-          client,
-          String(cleanup.id),
-          sha256,
-          String(cleanup.creatorIdempotencyKey),
-        );
-        prepared = await prepareDocument(client, {
-          sha256,
-          byteSize,
-          documentType,
-          contentType: statement && body.contentType ? String(body.contentType) : "application/pdf",
-          ...(statement
-            ? {
-                accountId: String(body.accountId),
-                statementMonth: String(body.statementMonth),
-              }
-            : {}),
-          ...(originalFilename ? { originalFilename } : {}),
-          idempotencyKey: String(body.idempotencyKey),
-              sourceRef: String(body.sourceRef),
-          s3Key: "documents/{id}",
-          expiresAt: new Date(
-            Date.now() +
-              Math.max(
-                900,
-                Number(process.env.BOOKKEEPING_PREPARE_TTL_SECONDS || 900),
-              ) *
-                1000,
-          ).toISOString(),
-          uploadAuthorizationExpiresAt,
-        });
+        await cleanUpExpiredDocument(client, bucket, previous);
       } catch {
-        return json(503, { error: "Cleanup required" });
+        return stale
+          ? json(409, { error: "Pending cleanup required" })
+          : json(503, { error: "Cleanup required" });
       }
+      prepared = await prepareDocument(client, input);
+      if (prepared.outcome === "cleanup-required")
+        return json(409, { error: "Pending cleanup required" });
     }
     if (prepared.outcome === "existing")
       return json(200, { outcome: "existing", document: publicDocument(prepared.document!) });
@@ -249,36 +225,41 @@ export async function handleBookkeepingDocumentRoutes(
       },
     });
   }
+  if (path === "/api/bookkeeping/documents/pending" && method === "GET") {
+    const sourceRef = event.queryStringParameters?.sourceRef;
+    if (sourceRef !== undefined && !OPAQUE.test(sourceRef))
+      return json(400, { error: "Invalid source reference" });
+    const documents = await listBookkeepingItems(client, "document", true);
+    const now = Date.now();
+    const items = documents
+      .filter((document) => cleanupCandidate(document) &&
+        (sourceRef === undefined || document.sourceRef === sourceRef))
+      .map((document) => ({
+        id: document.id,
+        status: document.status,
+        documentType: document.documentType,
+        sourceRef: document.sourceRef,
+        createdAt: document.createdAt,
+        prepareExpiresAt: document.prepareExpiresAt,
+        uploadAuthorizationExpiresAt: document.uploadAuthorizationExpiresAt,
+        canCancel: uploadLeaseExpired(document, now),
+      }));
+    return json(200, { items });
+  }
+
   const cancel = path.match(/^\/api\/bookkeeping\/documents\/([^/]+)\/cancel$/);
   if (cancel && method === "POST") {
-    const body = parse(event.body || null);
-    if (!body || !OPAQUE.test(String(body.idempotencyKey || "")))
-      return json(400, { error: "Invalid request" });
     const document = await getRawDocument(client, cancel[1]);
     if (!document) return json(200, { outcome: "absent" });
-    if (
-      document.creatorIdempotencyKey !== body.idempotencyKey ||
-      !["pending", "cleanup-required"].includes(String(document.status))
-    )
+    if (!cleanupCandidate(document))
       return json(409, { error: "Cleanup refused" });
-    if (
-      Date.parse(String(document.uploadAuthorizationExpiresAt || "")) >= Date.now()
-    )
+    const now = Date.now();
+    if (!uploadLeaseExpired(document, now))
       return json(409, { error: "Upload lease active" });
-    const bucket = bookkeepingDocumentsBucket();
     try {
-      if (document.status === "pending")
-        await markDocumentCleanupRequired(
-          client,
-          cancel[1],
-          String(body.idempotencyKey),
-        );
-      const head = await headDocumentObject(bucket, String(document.s3Key));
-      if (head) await deleteExactDocumentObject(bucket, document, head.VersionId);
-      await removePendingDocumentClaim(client, cancel[1], String(document.declaredSha256), String(body.idempotencyKey));
+      await cleanUpExpiredDocument(client, bookkeepingDocumentsBucket(), document);
       return json(200, { outcome: "cancelled" });
     } catch {
-      await markDocumentCleanupRequired(client, cancel[1], String(body.idempotencyKey)).catch(() => undefined);
       return json(503, { error: "Cleanup required" });
     }
   }

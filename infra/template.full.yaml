@@ -1328,8 +1328,13 @@ Resources:
               - !Sub ${DataOpsExportArchiveBucket.Arn}/${DynamoBackupPrefix}/*
         - Statement:
             Effect: Allow
-            Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:DeleteObject, s3:DeleteObjectVersion, s3:HeadObject]
+            Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject, s3:DeleteObject, s3:DeleteObjectVersion]
             Resource: !Sub ${BookkeepingDocumentsBucket.Arn}/*
+        - Statement:
+            Effect: Allow
+            # HeadObject needs bucket-level ListBucket to report a missing upload as 404.
+            Action: s3:ListBucket
+            Resource: !GetAtt BookkeepingDocumentsBucket.Arn
         - Statement:
             Effect: Allow
             Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:DeleteObjectVersion]

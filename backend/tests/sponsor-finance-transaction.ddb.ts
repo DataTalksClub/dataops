@@ -1,6 +1,11 @@
 // Run only through scripts/test-sponsor-finance-transaction.sh against DynamoDB Local.
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { S3Client } from '@aws-sdk/client-s3';
+import { handleBookkeepingDocumentRoutes } from '../src/routes/bookkeepingDocuments';
+import { s3, signUrl, setBookkeepingStorageForTests } from '../src/routes/bookkeepingShared';
 import {
   BatchWriteCommand,
   DeleteCommand,
@@ -128,6 +133,76 @@ describe('sponsor finance production DynamoDB transactions', () => {
 
   after(() => {
     delete process.env.SPONSOR_FINANCE_ENABLED;
+  });
+
+  it('attaches an issued invoice after its first upload was interrupted', async (t) => {
+    const dealId = 'interrupted-invoice-deal';
+    await put(client, TABLE_SPONSOR_CRM, { ...key('DEAL', dealId), id: dealId, version: 1, status: 'agreed', active: true });
+    const mutation = { actorId: adminId, dealId, dealVersion: 1 };
+    const classified = await classifyFinance(client, {
+      ...mutation, idempotencyKey: idem('interrupted-classify'),
+      body: { invoiceRequirement: 'required', amountDue: '100', currency: 'EUR', taxMode: 'included' },
+    });
+    const issued = await issueInvoice(client, {
+      ...mutation, expectedVersion: classified.financeVersion, idempotencyKey: idem('interrupted-issue'),
+      invoiceNumber: 'SYNTH-01', issuedOn: '2026-10-01', dueOn: '2026-10-31',
+    });
+
+    const previousEnv = { ...process.env };
+    const originalStorage = { s3, signUrl };
+    t.after(() => {
+      for (const name of ['BOOKKEEPING_DOCUMENTS_BUCKET', 'BOOKKEEPING_DOCUMENTS_KMS_KEY', 'BOOKKEEPING_UPLOAD_URL_SECONDS']) {
+        if (previousEnv[name] === undefined) delete process.env[name];
+        else process.env[name] = previousEnv[name];
+      }
+      setBookkeepingStorageForTests(originalStorage.s3, originalStorage.signUrl);
+    });
+    Object.assign(process.env, {
+      BOOKKEEPING_DOCUMENTS_BUCKET: 'synthetic-bookkeeping',
+      BOOKKEEPING_DOCUMENTS_KMS_KEY: 'synthetic-key',
+      BOOKKEEPING_UPLOAD_URL_SECONDS: '300',
+    });
+    const pdf = Buffer.from('%PDF-interrupted-invoice-retry');
+    const digest = createHash('sha256').update(pdf).digest('hex');
+    const ownership = { idempotencyKey: `sponsor-invoice-${digest}` };
+    let uploadedKey: string | undefined;
+    setBookkeepingStorageForTests({
+      send: async (command: { constructor: { name: string }; input: { Key: string } }) => {
+        if (command.constructor.name === 'HeadObjectCommand' && command.input.Key !== uploadedKey)
+          throw Object.assign(new Error('missing object'), { $metadata: { httpStatusCode: 404 } });
+        assert.equal(command.constructor.name, 'GetObjectCommand');
+        assert.equal(command.input.Key, uploadedKey);
+        return { Body: Readable.from(pdf), VersionId: 'retry-version' };
+      },
+    } as unknown as S3Client, async () => 'https://upload.invalid/signed');
+
+    const request = async (suffix: string, body: unknown) =>
+      (await handleBookkeepingDocumentRoutes(`/api/bookkeeping/documents/${suffix}`, 'POST', { body: JSON.stringify(body) }, client))!;
+    const prepareBody = {
+      ...ownership, sha256: digest, byteSize: pdf.length, documentType: 'invoice', sourceRef: `sponsor-deal:${dealId}`,
+    };
+    let clock = Date.now();
+    t.mock.method(Date, 'now', () => clock);
+    const interrupted = await request('prepare', prepareBody);
+    assert.equal(interrupted.statusCode, 201, interrupted.body);
+    clock += 24 * 60 * 60 * 1000;
+
+    const retry = await request('prepare', prepareBody);
+    assert.equal(retry.statusCode, 201, retry.body);
+    const sourceId = JSON.parse(retry.body).document.id;
+    assert.notEqual(sourceId, JSON.parse(interrupted.body).document.id);
+    uploadedKey = `documents/${sourceId}`;
+    const completed = await request(`${sourceId}/complete`, ownership);
+    assert.equal(completed.statusCode, 200, completed.body);
+    const candidates = await listFinanceCandidates(client, { kind: 'document', limit: 50 });
+    const candidate = candidates.items.find((item) => item.id === sourceId);
+    assert.ok(candidate);
+    await linkInvoice(client, {
+      ...mutation, expectedVersion: issued.financeVersion, idempotencyKey: idem('interrupted-link'),
+      sourceId, identityToken: candidate.identityToken,
+    });
+    const projection = await projectFinance(client, dealId, 'admin', { today: '2026-10-02', dealStatus: 'agreed' });
+    assert.equal(projection.invoice?.id, sourceId);
   });
 
   it('removes only an unaccepted quote from receivables and preserves correction evidence and Tasks', async () => {

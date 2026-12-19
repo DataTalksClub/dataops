@@ -5,6 +5,7 @@ import { Readable } from "stream";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { UpdateCommand, type DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import type { LambdaEvent } from "../src/types";
 import { handler } from "../src/handler";
 import { getClient } from "../src/db/client";
 import { startLocal, stopLocal } from '../scripts/local-dynamodb';
@@ -13,8 +14,8 @@ import { TABLE_BOOKKEEPING } from "../scripts/local-dynamodb";
 import { setBookkeepingArchiveUploaderForTests, setBookkeepingStorageForTests } from "../src/routes/bookkeepingShared";
 import { putBookkeepingItem } from "../src/db/bookkeeping";
 
-const invoke = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
-  handler({ httpMethod: method, path, headers, body: body === undefined ? null : JSON.stringify(body) }, {});
+const invoke = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}, queryStringParameters?: LambdaEvent["queryStringParameters"]) =>
+  handler({ httpMethod: method, path, headers, queryStringParameters, body: body === undefined ? null : JSON.stringify(body) }, {});
 const pdf = Buffer.from("%PDF-atomic-api-synthetic");
 const sha256 = createHash("sha256").update(pdf).digest("hex");
 
@@ -25,6 +26,7 @@ describe("atomic bookkeeping document API", () => {
   const signingOptions: Parameters<typeof getSignedUrl>[2][] = [];
   let verifiedDocumentId = "";
   let objectBytes = pdf;
+  const headFailures = new Map<string, Error>();
   before(async () => {
     const port = await startLocal();
     client = await getClient(port);
@@ -40,7 +42,11 @@ describe("atomic bookkeeping document API", () => {
         send: async (command: any) => {
           const name = command.constructor.name;
           if (name === "GetObjectCommand") return { Body: Readable.from(objectBytes), VersionId: "version-1" };
-          if (name === "HeadObjectCommand") return { ContentLength: objectBytes.length, ContentType: "application/pdf", VersionId: "version-1" };
+          if (name === "HeadObjectCommand") {
+            const error = headFailures.get(command.input.Key);
+            if (error) throw error;
+            return { ContentLength: objectBytes.length, ContentType: "application/pdf", VersionId: "version-1" };
+          }
           if (name === "DeleteObjectCommand") {
             deletedVersions.push(command.input.VersionId);
             return {};
@@ -221,7 +227,7 @@ describe("atomic bookkeeping document API", () => {
     });
     assert.equal(retry.statusCode, 201);
     const retryDocument = JSON.parse(retry.body).document;
-    assert.equal((await invoke("POST", `/api/bookkeeping/documents/${retryDocument.id}/cancel`, ownership)).statusCode, 200);
+    assert.equal((await invoke("POST", `/api/bookkeeping/documents/${retryDocument.id}/cancel`)).statusCode, 200);
     objectBytes = pdf;
   });
 
@@ -248,6 +254,77 @@ describe("atomic bookkeeping document API", () => {
     assert.equal(recovered.statusCode, 201);
   });
 
+  for (const recovery of ["automatic retry", "operator cancellation"]) {
+    it(`allows an interrupted sponsor invoice upload to be retried after ${recovery}`, async (t) => {
+      const bytes = Buffer.from(`%PDF-interrupted-${recovery}`);
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      const sourceRef = `sponsor-deal:synthetic-${recovery.replaceAll(" ", "-")}`;
+      const ownership = { idempotencyKey: `sponsor-invoice-${hash}` };
+      const body = { sha256: hash, byteSize: bytes.length, documentType: "invoice", sourceRef, ...ownership };
+      const documents = "/api/bookkeeping/documents";
+      const prepare = () => invoke("POST", `${documents}/prepare`, body);
+      const list = async () => JSON.parse((await invoke("GET", `${documents}/pending`, undefined, {}, { sourceRef })).body).items;
+      process.env.BOOKKEEPING_UPLOAD_URL_SECONDS = "60";
+      t.after(() => {
+        process.env.BOOKKEEPING_UPLOAD_URL_SECONDS = "-1";
+        objectBytes = pdf;
+      });
+      const first = await prepare();
+      assert.equal(first.statusCode, 201, first.body);
+      const { id } = JSON.parse(first.body).document;
+      const key = `documents/${id}`;
+      const cancel = () => invoke("POST", `${documents}/${id}/cancel`);
+      const [pending] = await list();
+      assert.equal(pending.id, id);
+      assert.equal(pending.status, "pending");
+      assert.equal(pending.canCancel, false);
+      assert.equal(pending.creatorIdempotencyKey, undefined);
+      assert.equal(pending.s3Key, undefined);
+      assert.equal((await cancel()).statusCode, 409);
+
+      // No PUT took place. Advance both leases in DynamoDB without sleeping.
+      await client.send(new UpdateCommand({
+        TableName: TABLE_BOOKKEEPING,
+        Key: { PK: `DOCUMENT#${id}`, SK: `DOCUMENT#${id}` },
+        UpdateExpression: "SET uploadAuthorizationExpiresAt = :past, prepareExpiresAt = :past",
+        ExpressionAttributeValues: { ":past": new Date(Date.now() - 1000).toISOString() },
+      }));
+      const versionDeletes = deletedVersions.length;
+      t.after(() => headFailures.delete(key));
+      if (recovery === "operator cancellation") {
+        const denied = Object.assign(new Error("synthetic S3 access denied"), { $metadata: { httpStatusCode: 403 } });
+        headFailures.set(key, denied);
+        const log = t.mock.method(console, "error", () => {});
+        assert.equal((await prepare()).statusCode, 409);
+        assert.equal((await prepare()).statusCode, 503);
+        assert.ok(log.mock.calls.some(({ arguments: args }) =>
+          args[1]?.documentId === id && args[1]?.step === "headDocumentObject" && args[2] === denied));
+        assert.deepEqual((await list()).map((item: any) => [item.id, item.status, item.canCancel]),
+          [[id, "cleanup-required", true]]);
+        log.mock.restore();
+      }
+
+      headFailures.set(key, Object.assign(new Error("synthetic missing object"), { $metadata: { httpStatusCode: 404 } }));
+      if (recovery === "operator cancellation") {
+        assert.deepEqual(JSON.parse((await cancel()).body), { outcome: "cancelled" });
+        assert.deepEqual(JSON.parse((await cancel()).body), { outcome: "absent" });
+      }
+      const retry = await prepare();
+      assert.equal(retry.statusCode, 201, retry.body);
+      const replacementId = JSON.parse(retry.body).document.id;
+      assert.notEqual(replacementId, id);
+      assert.equal(deletedVersions.length, versionDeletes, "an interrupted upload has no object version to delete");
+
+      // Simulate the new PUT succeeding and complete the invoice through the normal route.
+      objectBytes = bytes;
+      const complete = await invoke("POST", `${documents}/${replacementId}/complete`, ownership);
+      assert.equal(complete.statusCode, 200, complete.body);
+      assert.equal(JSON.parse(complete.body).document.status, "active");
+      assert.deepEqual(await list(), []);
+      assert.equal((await invoke("POST", `${documents}/${replacementId}/cancel`)).statusCode, 409);
+    });
+  }
+
   it("rejects all unauthorized probes with the same generic response", async () => {
     process.env.SKIP_AUTH = "false";
     try {
@@ -256,6 +333,7 @@ describe("atomic bookkeeping document API", () => {
         ["POST", "/api/bookkeeping/documents/nonexistent/complete", {}],
         ["POST", "/api/bookkeeping/documents/nonexistent/cancel", {}],
         ["GET", "/api/bookkeeping/documents"],
+        ["GET", "/api/bookkeeping/documents/pending"],
       ];
       const credentialHeaders = [
         {},
