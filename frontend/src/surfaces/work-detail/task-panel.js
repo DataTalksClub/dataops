@@ -99,6 +99,8 @@ export function createTaskPanel(context) {
     resolveAssigneeLabel: (id) => resolveAssigneeLabel(id),
     resolveCard: (cardId) => resolveCard(cardId),
     resolveCardLabel: (cardId) => resolveCardLabel(cardId),
+    fetchInstructionDoc: (ref) => request(workApiUrl("/docs/resolve", { ref }))
+      .then(({ document }) => document),
     resolveDocReference,
     templates: () => state.workSnapshot.templates || [],
     workCardTitle: (card) => workCardTitle(card),

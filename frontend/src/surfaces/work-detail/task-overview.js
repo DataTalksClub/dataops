@@ -116,7 +116,8 @@ export function renderTaskInstructions(task, view, deps) {
     list.append(row);
   }
   const body = [];
-  const notes = task.instructionDocId && deps.resolveDocReference(task.instructionDocId)?.operator_notes;
+  const instructionDoc = task.instructionDocId && deps.resolveDocReference(task.instructionDocId);
+  const notes = instructionDoc?.operator_notes;
   if (notes) {
     const warning = document.createElement("p");
     warning.className = "template-view-warning";
@@ -126,5 +127,16 @@ export function renderTaskInstructions(task, view, deps) {
     body.push(warning);
   }
   body.push(list);
-  return recordLayout.section({ title: "How to do it", className: "task-instructions", body });
+  const section = recordLayout.section({ title: "How to do it", className: "task-instructions", body });
+  if (task.instructionDocId && !instructionDoc && deps.fetchInstructionDoc) {
+    // A Task opened by deep link can render before the KB catalog arrives.
+    deps.fetchInstructionDoc(task.instructionDocId).then(doc => {
+      if (!doc || !section.isConnected) return;
+      section.replaceWith(renderTaskInstructions(task, view, {
+        ...deps,
+        resolveDocReference: ref => ref === task.instructionDocId ? doc : deps.resolveDocReference(ref),
+      }));
+    }).catch(() => { /* Keep the instruction reference visible during a KB outage. */ });
+  }
+  return section;
 }
