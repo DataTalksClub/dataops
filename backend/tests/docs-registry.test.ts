@@ -69,6 +69,13 @@ describe('docRegistry - build + resolve (port of doc_registry.py)', () => {
     assert.strictEqual(recordToDict(record!).stable_id, true);
   });
 
+  it('publishes the operator note from a template as structured metadata', () => {
+    writeDoc(contentRoot, 'templates/sample.md',
+      '---\nid: template.sample\ndoc_type: template\noperator_notes: >-\n  Confirm all channels\n  before sending.\n---\n\n# Sample\n');
+    const record = resolveReference(buildRegistry(contentRoot), 'template.sample');
+    assert.equal(recordToDict(record).operator_notes, 'Confirm all channels before sending.');
+  });
+
   it('resolves doc:, wiki, alias, and path references to the same record', () => {
     writeDoc(
       contentRoot,

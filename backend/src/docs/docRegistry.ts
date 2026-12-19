@@ -46,6 +46,7 @@ export interface DocumentRecord {
   title: string;
   doc_type: string;
   summary: string;
+  operator_notes?: string;
   tags: string[];
   systems: string[];
   tools: string[];
@@ -92,6 +93,7 @@ export function recordToDict(record: DocumentRecord): DocumentRecordDict {
     title: record.title,
     doc_type: record.doc_type,
     summary: record.summary,
+    ...(record.operator_notes ? { operator_notes: record.operator_notes } : {}),
     tags: record.tags,
     systems: record.systems,
     tools: record.tools,
@@ -322,6 +324,8 @@ function recordFromMetadata(
   const explicitId = asString(metadata.id);
   const docType = asString(metadata.doc_type) || inferDocType(repoPath);
   const docId = explicitId || generatedId(repoPath, docType);
+  const operatorNotes = docType === 'template' && typeof metadata.operator_notes === 'string'
+    ? metadata.operator_notes.trim() : '';
   const stem = basename(repoPath).replace(/\.md$/, '');
   const explicitParent = stripQuotes(asString(metadata.parent));
   return {
@@ -331,6 +335,7 @@ function recordFromMetadata(
     title: asString(metadata.title) || firstHeading(body) || titleCase(stem.replace(/-/g, ' ')),
     doc_type: docType,
     summary: asString(metadata.summary),
+    ...(operatorNotes ? { operator_notes: operatorNotes } : {}),
     tags: asStrings(metadata.tags),
     systems: asStrings(metadata.systems),
     tools: asStrings(metadata.tools),

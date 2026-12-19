@@ -115,5 +115,16 @@ export function renderTaskInstructions(task, view, deps) {
     row.append(icon, text);
     list.append(row);
   }
-  return recordLayout.section({ title: "How to do it", className: "task-instructions", body: list });
+  const body = [];
+  const notes = task.instructionDocId && deps.resolveDocReference(task.instructionDocId)?.operator_notes;
+  if (notes) {
+    const warning = document.createElement("p");
+    warning.className = "template-view-warning";
+    const label = document.createElement("strong");
+    label.textContent = "Operator note ";
+    warning.append(label, notes);
+    body.push(warning);
+  }
+  body.push(list);
+  return recordLayout.section({ title: "How to do it", className: "task-instructions", body });
 }

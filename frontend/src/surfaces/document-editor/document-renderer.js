@@ -184,6 +184,17 @@ export function createDocumentRenderer(context, services) {
     blocks.push(renderTitleBlock());
     blocks.push(renderFrontmatterBlock());
     blocks.push(renderWarningsBlock());
+    if (documentState.currentDoc?.docType === "template") {
+      const notes = readFrontmatterScalar(editor.value || "", "operator_notes");
+      if (notes) {
+        const warning = document.createElement("p");
+        warning.className = "template-view-warning";
+        const label = document.createElement("strong");
+        label.textContent = "Operator note ";
+        warning.append(label, notes);
+        blocks.push(warning);
+      }
+    }
     const headerLength = blocks.length;
     const keepDocumentOpen = renderedView.querySelector(".template-document")?.open ||
       options.focusBlockIndex >= 0 || !!options.focus;

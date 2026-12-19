@@ -22,6 +22,26 @@ describe("newsletter report routing", () => {
     assert.match(io.text(), /threadRef: thread-1/);
   });
 
+  test("operator note precedes generated content and is printed even when the report is blocked", async () => {
+    fakePortal({
+      "GET /docs/resolve": ({ query }) => {
+        assert.equal(query.ref, "template.newsletter.newsletter-performance");
+        return { document: { operator_notes: "Confirm all channels before sending." } };
+      },
+      "GET /api/newsletter-issues/issue-1/report": { reports: [report()] },
+      "GET /api/newsletter-issues/blocked/report": { status: 409, body: { error: "Sponsor report blocked: missing X." } },
+    });
+    const ready = captureIo();
+    assert.equal(await run(["newsletter", "report", "issue-1"], ready), 0);
+    assert.match(ready.text(), /^Operator note — Confirm all channels before sending\./);
+    assert.match(ready.text(), /Hi <NAME>/);
+    const blocked = captureIo();
+    assert.equal(await run(["newsletter", "report", "blocked"], blocked), 5);
+    assert.match(blocked.text(), /^Operator note — Confirm all channels before sending\./);
+    assert.match(blocked.errors.join("\n"), /Sponsor report blocked: missing X\./);
+    assert.doesNotMatch(blocked.text(), /Hi <NAME>/);
+  });
+
   test("report says plainly when no route is recorded", async () => {
     fakePortal({ "GET /api/newsletter-issues/issue-1/report": () => ({ reports: [report({ route: null })] }) });
     const io = captureIo();
@@ -45,7 +65,7 @@ describe("newsletter report routing", () => {
 
     const io = captureIo();
     assert.equal(await run(["newsletter", "report", "issue-1", "primary", "--send", "--contact", "Sam"], io), 0);
-    assert.deepEqual(calls[0].body, { slot: "primary", contactName: "Sam" });
+    assert.deepEqual(calls.find(call => call.method === "POST").body, { slot: "primary", contactName: "Sam" });
     assert.match(io.text(), /Replied in thread thread-1 .*Gmail message gmail-9/);
     assert.match(io.text(), /Closed task task-1/);
   });

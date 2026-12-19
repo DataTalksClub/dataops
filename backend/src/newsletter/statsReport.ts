@@ -4,7 +4,6 @@ import type {
   NewsletterIssueKind,
   NewsletterSlotPosition,
 } from '../db/newsletterIssues';
-import type { assessSponsorReport } from './reportReadiness';
 import { issueLabel, SLOT_POSITIONS } from './issueCard';
 
 export interface SponsorStatsReport {
@@ -92,12 +91,12 @@ export function formatSponsorStatsMessage(
 export function buildSponsorStatsReport(
   issue: NewsletterIssue,
   position: NewsletterSlotPosition = 'primary',
-  options: { contactName?: string; skippedChannels?: ReturnType<typeof assessSponsorReport>['skippedChannels'] } = {},
+  options: { contactName?: string } = {},
 ): SponsorStatsReport {
   const slot = issue.slots?.[position] || {};
   const issueStats = issue.stats;
   const slotStats = slot.stats;
-  const newsletter = options.skippedChannels?.includes('newsletter') ? {} : {
+  const newsletter = {
     ...(issueStats?.sent !== undefined ? { sent: issueStats.sent } : {}),
     ...(issueStats?.opens !== undefined ? { views: issueStats.opens } : {}),
     ...((slotStats?.clicks ?? issueStats?.clicks) !== undefined
@@ -111,14 +110,14 @@ export function buildSponsorStatsReport(
       ? { clickRate: slotStats?.clickRate ?? issueStats?.clickRate }
       : {}),
   };
-  const linkedin = options.skippedChannels?.includes('linkedin') ? {} : {
+  const linkedin = {
     ...(slotStats?.linkedinImpressions !== undefined ? { views: slotStats.linkedinImpressions } : {}),
     ...(slotStats?.linkedinClicks !== undefined ? { clicks: slotStats.linkedinClicks } : {}),
     ...(slotStats?.linkedinReactions !== undefined ? { reactions: slotStats.linkedinReactions } : {}),
     ...(slotStats?.linkedinCtr !== undefined ? { ctr: slotStats.linkedinCtr } : {}),
     ...(slotStats?.linkedinPostUrl ? { postUrl: slotStats.linkedinPostUrl } : {}),
   };
-  const x = options.skippedChannels?.includes('x') ? {} : {
+  const x = {
     ...(slotStats?.xImpressions !== undefined ? { views: slotStats.xImpressions } : {}),
     ...(slotStats?.xClicks !== undefined ? { clicks: slotStats.xClicks } : {}),
     ...(slotStats?.xReactions !== undefined ? { reactions: slotStats.xReactions } : {}),

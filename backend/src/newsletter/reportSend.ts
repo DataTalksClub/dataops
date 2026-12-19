@@ -35,10 +35,10 @@ export async function prepareIssueReport(
   if (readiness.error || !task) {
     throw new ReportSendError(409, readiness.error || 'Sponsor report send Task is missing', 'sponsor_report_incomplete');
   }
-  if (readiness.skippedChannels.length === 3) {
-    throw new ReportSendError(409, `Sponsor report blocked for Card ${issue.cardId}, send Task ${task.id}: all channels were skipped and there are no complete metrics to report.`, 'sponsor_report_incomplete');
+  if (readiness.skippedWithoutMetrics.length) {
+    throw new ReportSendError(409, `Sponsor report blocked for Card ${issue.cardId}, send Task ${task.id}: missing metrics for ${readiness.skippedWithoutMetrics.join(', ')} (collection skipped).`, 'sponsor_report_incomplete');
   }
-  const report = buildSponsorStatsReport(issue, position, { contactName, skippedChannels: readiness.skippedChannels });
+  const report = buildSponsorStatsReport(issue, position, { contactName });
   return { task, report };
 }
 

@@ -1,3 +1,4 @@
+import { operatorNotesForDocument, printOperatorNotes } from "./kb.mjs";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -890,6 +891,9 @@ export async function show(args, io) {
   const id = await resolveTaskId(api, positional(args, 0, "dataops tasks show <task-id>"));
   const task = await getTask(api, id);
   if (args.json) return task;
+  if (task.instructionDocId) {
+    printOperatorNotes(io, await operatorNotesForDocument(api, task.instructionDocId));
+  }
   fields(io, [
     ["id", task.id],
     ["description", task.description],

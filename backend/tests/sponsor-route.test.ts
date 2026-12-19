@@ -120,11 +120,11 @@ describe("sponsor email route", () => {
     const doneLinkedIn = (await getTask(client, linkedin.id))!;
     const reopened = await updateTask(client, linkedin.id, { expectedVersion: doneLinkedIn.version, patch: { status: "todo" } });
     await updateTask(client, linkedin.id, { expectedVersion: reopened.version, patch: { status: "skipped", skipReason: "No social stats available" } });
-    const ready = await invoke("GET", reportPath);
-    assert.equal(ready.statusCode, 200, ready.body);
+    const skipped = await invoke("GET", reportPath);
+    assert.equal(skipped.statusCode, 409, skipped.body);
+    assert.match(data(skipped).error, /missing metrics for LinkedIn \(collection skipped\)/);
+    assert.equal(data(skipped).report, undefined);
     setSponsorDocEmailDepsForTests({});
-    assert.match(data(ready).report.message, /40 views in Twitter/);
-    assert.doesNotMatch(data(ready).report.message, /LinkedIn|No social stats available|99 clicks/);
     const completed = await invoke("PUT", `/api/tasks/${send.id}`, { expectedVersion: newest.version, status: "done" });
     assert.equal(completed.statusCode, 200, completed.body);
     assert.equal(data(completed).status, "done");

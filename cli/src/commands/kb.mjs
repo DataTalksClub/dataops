@@ -92,6 +92,19 @@ export async function resolveDocument(api, ref) {
   return document;
 }
 
+export async function operatorNotesForDocument(api, ref) {
+  try {
+    return (await resolveDocument(api, ref)).operator_notes;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+
+export function printOperatorNotes(io, notes) {
+  if (notes) io.print(`Operator note — ${notes}\n`);
+}
+
 export async function search(args, io) {
   const query = args._.join(" ").trim();
   if (!query) throw new UsageError("Usage: dataops kb search <query...> [--type T] [--limit N]");
@@ -145,6 +158,7 @@ export async function show(args, io) {
   const doc = await api.get("/docs", { query: { path: document.path } });
   const result = { document, path: doc.path, revision: doc.revision, content: doc.content };
   if (args.json) return result;
+  printOperatorNotes(io, document.operator_notes);
   if (args.meta) {
     fields(io, [
       ["id", document.id],

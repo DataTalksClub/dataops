@@ -93,6 +93,21 @@ describe("kb browse", () => {
     assert.equal(io.text(), "# Schedule the newsletter\n");
   });
 
+  test("show leads with the operator note and keeps the original Markdown in JSON", async () => {
+    const content = "# Synthetic template\n\nTemplate body.";
+    fakePortal({
+      "GET /docs/resolve": { document: { path: "content/template.md", operator_notes: "Confirm all channels before sending." } },
+      "GET /docs": { content, path: "content/template.md" },
+    });
+    const io = captureIo();
+    assert.equal(await run(["kb", "show", "template.synthetic"], io), 0);
+    assert.equal(io.text(), `Operator note — Confirm all channels before sending.\n\n${content}`);
+    const json = captureIo();
+    assert.equal(await run(["kb", "show", "template.synthetic", "--json"], json), 0);
+    assert.equal(json.json().content, content);
+    assert.equal(json.json().document.operator_notes, "Confirm all channels before sending.");
+  });
+
   test("an unknown reference exits 4", async () => {
     fakePortal(docsRoutes);
     assert.equal(await run(["kb", "show", "missing.doc"], captureIo()), 4);

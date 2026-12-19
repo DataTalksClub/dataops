@@ -37,7 +37,7 @@ export function assessSponsorReport(
     x: stats?.xImpressions != null && stats?.xClicks != null,
     linkedin: stats?.linkedinImpressions != null && stats?.linkedinClicks != null,
   };
-  const skippedChannels: ReportChannel[] = [];
+  const skippedWithoutMetrics: string[] = [];
   const collectTasks: Task[] = [];
   const blockers: string[] = [];
   const tasksById = new Map(cardTasks.map(task => [task.id, task]));
@@ -51,7 +51,7 @@ export function assessSponsorReport(
       collectIds.add(task.id);
     }
     const skipped = task?.status === 'skipped' && Boolean(task.skipReason?.trim());
-    if (skipped && !hasMetrics[channel]) skippedChannels.push(channel);
+    if (skipped && !hasMetrics[channel]) skippedWithoutMetrics.push(label);
     const problems: string[] = [];
     if (!hasMetrics[channel] && !skipped) problems.push('missing metrics');
     if (!task) problems.push('collect Task missing');
@@ -70,6 +70,6 @@ export function assessSponsorReport(
   return {
     error: blockers.length ? `Sponsor report blocked for ${context}: ${blockers.join('; ')}.` : null,
     collectTasks,
-    skippedChannels,
+    skippedWithoutMetrics,
   };
 }

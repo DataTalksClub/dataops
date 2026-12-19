@@ -25,6 +25,7 @@ import {
 } from "./newsletterDraft.mjs";
 import { domainDocCommand } from "./sponsorDocs.mjs";
 import { multipart } from "./tasks.mjs";
+import { operatorNotesForDocument, printOperatorNotes } from "./kb.mjs";
 
 export const summary = "Plan newsletter issues, their sponsor slots, and their Cards";
 
@@ -612,6 +613,14 @@ function printRoute(io, route) {
   io.print(`threadRef: ${route.threadRef}`);
 }
 
+const PERFORMANCE_TEMPLATE = "template.newsletter.newsletter-performance";
+
+async function reportOperatorNotes(api, args, io) {
+  const notes = await operatorNotesForDocument(api, PERFORMANCE_TEMPLATE);
+  if (!args.json) printOperatorNotes(io, notes);
+  return notes ? { operator_notes: notes } : {};
+}
+
 function printReport(io, item) {
   io.print(`${item.label} · ${item.publicationDate} · ${item.slot} (${item.sponsor || "open"})`);
   printRoute(io, item.route);
@@ -637,8 +646,9 @@ export async function report(args, io) {
       ...(args.to ? { to: isoDate(args.to, "to") } : {}),
       ...(contactName ? { contactName } : {}),
     };
+    const operatorNotes = await reportOperatorNotes(api, args, io);
     const result = await api.get("/api/newsletter-issues/report", { query });
-    if (args.json) return result;
+    if (args.json) return { ...operatorNotes, ...result };
     if (!result.items?.length) {
       io.print("No matching sponsor newsletter placements found.");
       return result;
@@ -660,15 +670,17 @@ export async function report(args, io) {
   if (args.send) {
     if (!slot) throw new UsageError(`--send needs a slot. ${usage}`);
     if (!contactName) throw new UsageError("--send needs --contact NAME: the greeting is never sent as <NAME>.");
+    const operatorNotes = await reportOperatorNotes(api, args, io);
     const sent = await api.post(`/api/newsletter-issues/${enc(id)}/report/send`, { slot, contactName });
-    if (args.json) return sent;
+    if (args.json) return { ...operatorNotes, ...sent };
     const delivery = sent.emailDelivery;
     io.print(`Replied in thread ${sent.route.threadRef} from ${delivery.from} to ${delivery.to}${delivery.cc?.length ? ` (cc ${delivery.cc.join(", ")})` : ""} (Gmail message ${delivery.messageId}).`);
     io.print(`Closed task ${sent.taskId}.`);
     return sent;
   }
+  const operatorNotes = await reportOperatorNotes(api, args, io);
   const result = await api.get(`/api/newsletter-issues/${enc(id)}/report`, { query });
-  if (args.json) return result;
+  if (args.json) return { ...operatorNotes, ...result };
   for (const [index, item] of (result.reports || []).entries()) {
     if (index > 0) io.print("\n---\n");
     printReport(io, item);
