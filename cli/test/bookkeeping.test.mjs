@@ -772,3 +772,27 @@ test("accountant-report refuses a bad period or format before calling the portal
   assert.equal(await run(["bookkeeping", "accountant-report", "2043-02", "--format", "pdf"], captureIo()), 2);
   assert.equal(calls.length, 0);
 });
+
+test("vat-report prints VAT by month and passes --year", async () => {
+  const payload = {
+    months: [
+      { month: "2043-02", currency: "EUR", outputVat: 190, inputVat: 57, net: 133, transactionCount: 3 },
+      { month: "2043-01", currency: "EUR", outputVat: 95, inputVat: 19, net: 76, transactionCount: 2 },
+    ],
+    transactions: [{ id: "tx-a" }, { id: "tx-b" }, { id: "tx-c" }, { id: "tx-d" }, { id: "tx-e" }],
+  };
+  const calls = fakePortal({ "GET /api/bookkeeping/reports/vat": payload });
+  const io = captureIo();
+  assert.equal(await run(["bookkeeping", "vat-report", "--year", "2043"], io), 0);
+  assert.deepEqual(calls[0].query, { year: "2043" });
+  assert.match(io.text(), /2043-02\s+EUR\s+190\.00\s+57\.00\s+133\.00\s+3/);
+  assert.match(io.text(), /5 transactions with VAT in 2043\./);
+
+  const jsonIo = captureIo();
+  assert.equal(await run(["bookkeeping", "vat-report", "--json"], jsonIo), 0);
+  assert.deepEqual(calls[1].query, {});
+  assert.deepEqual(jsonIo.json(), payload);
+
+  assert.equal(await run(["bookkeeping", "vat-report", "--year", "43"], captureIo()), 2);
+  assert.equal(calls.length, 2);
+});

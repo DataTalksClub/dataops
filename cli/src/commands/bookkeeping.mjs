@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { UsageError } from "../errors.mjs";
+import { table } from "../format.mjs";
 import { fetchSheet, readSheetDir, planClassification, planSync, dataOpsReferences } from "../bookkeepingSheet.mjs";
 import { linkEvidence, storeDocument } from "../documentUpload.mjs";
 import { apiFor } from "../session.mjs";
@@ -35,6 +36,11 @@ Usage
       it (CSV by default, printed bare so it can be piped to a file).
       Refused while the month still has rows pending review or without a
       category; dataops bookkeeping review YYYY-MM lists them. Read-only.
+  dataops bookkeeping vat-report [--year YYYY] [--json]
+      VAT by month and currency, as the web VAT report shows it: output VAT
+      (income), input VAT (expenses) and the net. --year limits it to one
+      year; --json also returns the transactions behind the months.
+      Read-only.
   dataops bookkeeping mark-reviewed YYYY-MM (<row-id>... | --all) [--apply]
       Mark posted rows of the month reviewed, under your account. --all takes
       every row the review lists as ready to mark. An invoice draft is
@@ -609,6 +615,26 @@ export async function accountantReport(args, io) {
   return result;
 }
 
+export async function vatReport(args, io) {
+  const year = args.year === undefined ? "" : String(args.year);
+  if (args._.length || (year && !/^\d{4}$/.test(year)))
+    throw new UsageError("Usage: dataops bookkeeping vat-report [--year YYYY] [--json]");
+  const result = await apiFor(args).get("/api/bookkeeping/reports/vat", { query: { year: year || undefined } });
+  if (args.json) return result;
+  const money = (value) => Number(value || 0).toFixed(2);
+  table(io, result.months || [], [
+    ["MONTH", (row) => row.month],
+    ["CURRENCY", (row) => row.currency],
+    ["OUTPUT VAT", (row) => money(row.outputVat)],
+    ["INPUT VAT", (row) => money(row.inputVat)],
+    ["NET", (row) => money(row.net)],
+    ["ROWS", (row) => row.transactionCount],
+  ], `No VAT rows${year ? ` in ${year}` : ""}.`);
+  const transactions = result.transactions?.length ?? 0;
+  io.print(`${transactions} ${transactions === 1 ? "transaction" : "transactions"} with VAT${year ? ` in ${year}` : ""}.`);
+  return result;
+}
+
 async function changeReview(args, io, action) {
   const undo = action === "undo";
   const usage = undo
@@ -642,4 +668,4 @@ async function changeReview(args, io, action) {
 export const markReviewed = (args, io) => changeReview(args, io, "mark");
 export const unmarkReviewed = (args, io) => changeReview(args, io, "undo");
 
-export const commands = { list, show, set, review, "accountant-report": accountantReport, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
+export const commands = { list, show, set, review, "accountant-report": accountantReport, "vat-report": vatReport, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
