@@ -1,5 +1,6 @@
 """Infrastructure contract for the live bookkeeping document product."""
 
+import re
 from pathlib import Path
 
 
@@ -32,13 +33,22 @@ def test_bookkeeping_bucket_remains_private_versioned_kms_encrypted_and_retained
 
 def test_backend_has_only_required_bookkeeping_object_version_permissions():
     backend = _resource_block("BackendFunction")
-    for action in (
+    object_policy = re.search(
+        r"Action: \[([^\]]+)\]\s+Resource: !Sub \$\{BookkeepingDocumentsBucket\.Arn\}/\*",
+        backend,
+    )
+    assert object_policy is not None
+    assert {action.strip() for action in object_policy.group(1).split(",")} == {
         "s3:GetObject",
         "s3:GetObjectVersion",
         "s3:PutObject",
         "s3:DeleteObject",
         "s3:DeleteObjectVersion",
-        "s3:HeadObject",
-    ):
-        assert action in backend
+    }
+    # HeadObject uses GetObject. ListBucket on the bucket makes missing keys
+    # return 404, allowing cleanup to distinguish them from permission failures.
+    assert re.search(
+        r"Action: s3:ListBucket\s+Resource: !GetAtt BookkeepingDocumentsBucket\.Arn",
+        backend,
+    )
     assert "dynamodb:TransactWriteItems" in backend
