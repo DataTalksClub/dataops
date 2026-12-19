@@ -796,3 +796,24 @@ test("vat-report prints VAT by month and passes --year", async () => {
   assert.equal(await run(["bookkeeping", "vat-report", "--year", "43"], captureIo()), 2);
   assert.equal(calls.length, 2);
 });
+
+test("reports lists the existing monthly snapshots, newest month first", async () => {
+  const payload = {
+    items: [
+      { id: "report-a", month: "2043-01", status: "generated", archiveDocumentId: "doc-a", transactionIds: ["tx-a"], documentIds: ["doc-1", "doc-2"], reconciliation: { transactionCount: 4, excludedTransactionCount: 1, documentCount: 2, businessStatementCount: 2 } },
+      { id: "report-b", month: "2043-02", status: "ready", transactionIds: [], documentIds: [], reconciliation: { transactionCount: 2, excludedTransactionCount: 0, documentCount: 3, businessStatementCount: 2 } },
+    ],
+  };
+  const calls = fakePortal({ "GET /api/bookkeeping/reports": payload });
+  const io = captureIo();
+  assert.equal(await run(["bookkeeping", "reports"], io), 0);
+  assert.deepEqual(calls.map((call) => `${call.method} ${call.route}`), ["GET /api/bookkeeping/reports"]);
+  const lines = io.text().split("\n");
+  assert.match(lines[1], /2043-02\s+ready\s+2\s+0\s+3/);
+  assert.match(lines[2], /2043-01\s+generated\s+4\s+1\s+2\s+doc-a\s+report-a/);
+  assert.match(io.text(), /2 snapshots\./);
+
+  const jsonIo = captureIo();
+  assert.equal(await run(["bookkeeping", "reports", "--json"], jsonIo), 0);
+  assert.deepEqual(jsonIo.json(), payload);
+});

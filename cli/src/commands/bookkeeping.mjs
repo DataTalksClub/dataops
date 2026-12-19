@@ -41,6 +41,10 @@ Usage
       (income), input VAT (expenses) and the net. --year limits it to one
       year; --json also returns the transactions behind the months.
       Read-only.
+  dataops bookkeeping reports [--json]
+      The monthly report snapshots that already exist, as the web view lists
+      them: month, status and the reconciliation counts. Read-only; creating
+      a snapshot or its archive stays in the web monthly pack flow.
   dataops bookkeeping mark-reviewed YYYY-MM (<row-id>... | --all) [--apply]
       Mark posted rows of the month reviewed, under your account. --all takes
       every row the review lists as ready to mark. An invoice draft is
@@ -635,6 +639,24 @@ export async function vatReport(args, io) {
   return result;
 }
 
+export async function reports(args, io) {
+  if (args._.length) throw new UsageError("Usage: dataops bookkeeping reports [--json]");
+  const result = await apiFor(args).get("/api/bookkeeping/reports");
+  if (args.json) return result;
+  const items = [...(result.items || [])].sort((a, b) => String(b.month || "").localeCompare(String(a.month || "")));
+  table(io, items, [
+    ["MONTH", (item) => item.month],
+    ["STATUS", (item) => item.status],
+    ["TRANSACTIONS", (item) => item.reconciliation?.transactionCount ?? item.transactionIds?.length ?? ""],
+    ["EXCLUDED", (item) => item.reconciliation?.excludedTransactionCount ?? ""],
+    ["DOCUMENTS", (item) => item.reconciliation?.documentCount ?? item.documentIds?.length ?? ""],
+    ["ARCHIVE", (item) => item.archiveDocumentId || ""],
+    ["ID", (item) => item.id],
+  ], "No monthly report snapshots yet.");
+  io.print(`${items.length} ${items.length === 1 ? "snapshot" : "snapshots"}.`);
+  return result;
+}
+
 async function changeReview(args, io, action) {
   const undo = action === "undo";
   const usage = undo
@@ -668,4 +690,4 @@ async function changeReview(args, io, action) {
 export const markReviewed = (args, io) => changeReview(args, io, "mark");
 export const unmarkReviewed = (args, io) => changeReview(args, io, "undo");
 
-export const commands = { list, show, set, review, "accountant-report": accountantReport, "vat-report": vatReport, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
+export const commands = { list, show, set, review, "accountant-report": accountantReport, "vat-report": vatReport, reports, "mark-reviewed": markReviewed, "unmark-reviewed": unmarkReviewed, allocations, sync, classify, facts, "add-income": addIncome, "inventory-sync": inventorySync };
