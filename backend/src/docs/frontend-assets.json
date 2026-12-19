@@ -204,6 +204,7 @@
     "src/surfaces/operating-model.js",
     "src/surfaces/operations-overview.js",
     "src/surfaces/operations/admin.js",
+    "src/surfaces/operations/contract-sign-markdown.js",
     "src/surfaces/operations/contract-sign.js",
     "src/surfaces/operations/index.js",
     "src/surfaces/operations/newsletter-email-review.js",

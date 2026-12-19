@@ -77,6 +77,7 @@ function harness({
   initialError = null,
   hash = "",
   student = null,
+  markdown = null,
 } = {}) {
   const state = { contract: initialContract, blocks };
   const root = new FakeElement("article");
@@ -147,6 +148,7 @@ function harness({
         contract: state.contract,
         agreementBlocks: state.blocks,
         student,
+        markdown,
         viewer: { role: SIGNER.role, name: SIGNER.name, email: SIGNER.email },
         pendingRole: SIGNER.role,
       };
@@ -375,6 +377,47 @@ test("student form precedes QR and signing controls", async () => {
   assert.match(ready.root.innerHTML, /Show QR code/);
 });
 
+
+test("markdown template renders its fields inline inside the agreement text", async () => {
+  const blocks = [
+    { type: "h3", text: "Student Enrollment, Equity and Advisory Agreement" },
+    { type: "h4", text: "Student Details" },
+    { type: "p", segments: [{ text: "Full legal name: " }, { field: "name" }] },
+    { type: "p", segments: [{ text: "Full address: " }, { field: "address" }] },
+    { type: "p", segments: [{ text: "Selected Option: " }, { dropdown: "option" }] },
+    { type: "p", segments: [{ text: "Signature: " }, { signature: "student" }] },
+  ];
+  const markdown = {
+    choices: [{ option: "Option 1", tuition: "US$1,599" }, { option: "Option 2", tuition: "US$799" }],
+    details: {
+      name: "Test Student", address: "", email: SIGNER.email, project: "Demo project",
+      option: "Option 2", tuition: "US$799", deadline: "2027-01-05", company: "none",
+    },
+  };
+  const page = harness({ blocks, markdown });
+  await page.start();
+  const html = page.root.innerHTML;
+  // The form is the document itself: inputs sit inside the agreement text,
+  // after the document container opens — never in a panel above it.
+  assert.match(html, /<form id="markdown-details"/);
+  assert.doesNotMatch(html, /Your details/);
+  const docIndex = html.indexOf('id="contract-sign-text"');
+  assert.ok(docIndex > 0);
+  assert.ok(html.indexOf('name="address"') > docIndex, "address input inside the document flow");
+  assert.ok(html.indexOf('name="name"') > docIndex, "name input inside the document flow");
+  assert.ok(html.indexOf('name="option"') > docIndex, "option select inside the document flow");
+  assert.match(html, /<select class="contract-sign__md-input" name="option" required>/);
+  assert.match(html, /Generate filled PDF/);
+  assert.doesNotMatch(html, /Sign agreement<\/button>/);
+
+  const reviewed = harness({ blocks, markdown: { ...markdown, hash: "review-hash" } });
+  await reviewed.start();
+  const reviewHtml = reviewed.root.innerHTML;
+  assert.doesNotMatch(reviewHtml, /name="address"/);
+  assert.match(reviewHtml, /Open filled PDF/);
+  assert.match(reviewHtml, /id="edit-details"/);
+  assert.match(reviewHtml, /Sign agreement<\/button>/);
+});
 
 test("reopening a signed agreement keeps one download, even without signer metadata", async () => {
   for (const signers of [signedContract().signers, []]) {

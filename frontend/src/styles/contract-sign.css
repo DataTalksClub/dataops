@@ -655,3 +655,58 @@
     display: none;
   }
 }
+
+/* Markdown-template documents: fields live inside the agreement text. The
+   inputs inherit the document font and keep only a bottom rule, so they read
+   as blanks in the document rather than as a separate form. */
+.contract-sign__md-form {
+  display: grid;
+  gap: var(--dk-space-4);
+}
+
+.contract-sign__md-input {
+  display: inline-block;
+  width: auto;
+  min-width: 10ch;
+  max-width: 100%;
+  padding: 0 var(--dk-space-1);
+  border: 0;
+  border-bottom: 1px solid var(--dk-border-default);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+}
+
+.contract-sign__md-input[name="name"] { min-width: 22ch; }
+.contract-sign__md-input[name="address"] { min-width: 30ch; }
+.contract-sign__md-input[name="email"] { min-width: 26ch; }
+.contract-sign__md-input[name="project"] { min-width: 34ch; }
+.contract-sign__md-input[name="company"] { min-width: 24ch; }
+
+.contract-sign__md-input[readonly] {
+  color: var(--dk-text-muted);
+  border-bottom-style: dotted;
+}
+
+.contract-sign__md-value {
+  font-weight: var(--dk-weight-bold);
+}
+
+.contract-sign__md-signature {
+  font-style: italic;
+}
+
+.contract-sign__md-blank {
+  display: inline-block;
+  vertical-align: baseline;
+  border-bottom: 1px solid var(--dk-border-default);
+}
+
+.contract-sign__md-blank--signature { width: 11rem; }
+.contract-sign__md-blank--date { width: 7rem; }
+
+.contract-sign__md-hint {
+  color: var(--dk-text-muted);
+}

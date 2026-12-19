@@ -9,6 +9,7 @@
  * Layout: docs/contract-sign-page-design.md.
  */
 import { escapeHtml } from '../../core/html.js';
+import { markdownBlock, markdownBlockHtml, markdownFormHtml, markdownReviewActionsHtml, markdownSegmentText } from './contract-sign-markdown.js';
 
 const CONTACT_EMAIL = 'alexey@datatalks.club';
 const ELLIPSIS = String.fromCharCode(8230);
@@ -74,21 +75,6 @@ function keyTermRows(contract) {
     ['Fee', fee],
     ['Contract period', period],
   ].filter((row) => row[1]);
-}
-
-function markdownBlock(block) {
-  const row = cells => '| ' + cells.map(value => String(value).replaceAll('|', '\\|').replaceAll('\n', ' ')).join(' | ') + ' |';
-  switch (block.type) {
-    case 'h3': return '## ' + block.text;
-    case 'h4': return '### ' + block.text;
-    case 'p': return block.text;
-    case 'blockquote': return '> ' + block.text.replaceAll('\n', '\n> ');
-    case 'ul': return block.items.map(item => '- ' + item).join('\n');
-    case 'ol': return block.items.map((item, index) => (index + 1) + '. ' + item).join('\n');
-    case 'dl': return block.rows.map(([key, value]) => '- **' + key + '**: ' + value).join('\n');
-    case 'table': return [row(block.headers), row(block.headers.map(() => '---')), ...block.rows.map(row)].join('\n');
-    default: return '';
-  }
 }
 
 function renderParagraph(text) {
@@ -192,6 +178,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
 
   let student = null;
   let recipient = null;
+  let markdown = null;
   let ownerSigns = false, ownerApproval = false;
   let signatureProfile = null, drawingSignature = false, profileError = '';
   const ownerInk = [];
@@ -204,7 +191,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
   let recipientInkReady = false;
   let stopPhonePolling = () => {};
   const post = (action, payload) => request(apiBase() + '/' + action, { method: 'POST', body: JSON.stringify(payload) });
-  const detailsState = () => student || recipient;
+  const detailsState = () => student || recipient || markdown;
   const review = () => detailsState()?.hash ? { reviewHash: detailsState().hash } : {};
   const field = (key, label, value, type = 'text', extra = '') =>
     '<label class="contract-sign__field"><span class="dk-label contract-sign__label">' + label + '</span>'
@@ -275,26 +262,40 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       form.consent = false;
       render();
     });
-    const details = root.querySelector(student ? '#student-details' : '#recipient-details');
+    const details = root.querySelector(student ? '#student-details' : markdown ? '#markdown-details' : '#recipient-details');
     if (!details) return;
     const fields = details.elements;
-    fields.option?.addEventListener('change', () => {
-      fields.tuition.value = student.choices.find(c => c.option === fields.option.value)?.tuition || '';
-    });
+    const syncTuition = () => {
+      const choice = (student || markdown).choices.find(c => c.option === details.querySelector('[name=option]')?.value);
+      details.querySelectorAll('[name=tuition]').forEach(input => { input.value = choice?.tuition || ''; });
+    };
+    if (!markdown) fields.option?.addEventListener('change', syncTuition);
+    if (markdown) {
+      // A field can appear twice in the document (details section and the
+      // signature block); keep every copy of a field in sync while typing.
+      const mirror = (event) => {
+        const target = event.target;
+        if (!target.name) return;
+        details.querySelectorAll('[name="' + target.name + '"]').forEach(input => { if (input !== target) input.value = target.value; });
+        if (target.name === 'option') syncTuition();
+      };
+      details.addEventListener('input', mirror);
+      details.addEventListener('change', mirror);
+    }
     details.addEventListener('submit', async event => {
       event.preventDefault();
-      const submit = details.querySelector('button');
+      const submit = details.querySelector('button[type=submit]');
       if (submit.disabled) return;
       submit.disabled = true;
       const values = Object.fromEntries(new FormData(details));
       try {
-        const saved = await post(student ? 'student-details' : 'recipient-details', { token: token(), details: values });
+        const saved = await post(student ? 'student-details' : markdown ? 'markdown-details' : 'recipient-details', { token: token(), details: values });
         detailsState().details = values;
         detailsState().hash = saved.sha256;
         editing = false;
         form = { typedName: values.name, consent: false };
         await load();
-        root.querySelector(student ? '#open-filled-pdf' : '#contract-sign-doc-title')?.focus();
+        root.querySelector(student || markdown ? '#open-filled-pdf' : '#contract-sign-doc-title')?.focus();
       } catch (error) {
         details.querySelector('[role=alert]').textContent = error.message || 'Please check your details and try again.';
         submit.disabled = false;
@@ -613,8 +614,19 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + '</div></details>';
   };
 
+  /** Markdown-template documents carry their fields inside the agreement text
+   * (see contract-sign-markdown.js): editable inputs while the student fills
+   * the document in, the submitted values afterwards — no separate panel. */
+  const markdownEditable = () => Boolean(markdown && viewer && pendingRole === viewer.role
+    && contract.status !== 'signed' && contract.status !== 'declined'
+    && !(contract.signers || []).some((item) => item.signedAt) && (!markdown.hash || editing));
+  const markdownContext = () => ({ details: markdown.details || {}, choices: markdown.choices || [],
+    editable: markdownEditable(), viewer, signers: contract.signers || [], longDate });
+  const renderMarkdownBlock = (block) => markdownBlockHtml(block, markdownContext());
+
   const documentSection = () => {
     const rendered = agreementBlocks.map((block, index) => {
+      if (markdown && Array.isArray(block.segments)) return renderMarkdownBlock(block);
       if (recipient && typeof block.text === 'string') {
         if (index === 0 && block.type === 'h3' && block.text === documentTitle(contract)) return '';
         if (/^(Full legal name|Full address|Signature|Date)$/i.test(block.text.trim())) return '';
@@ -626,10 +638,15 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       return renderAgreementBlock(block);
     }).filter(Boolean).join('');
     const done = contract.status === 'signed' || contract.status === 'declined';
-    const body = rendered
+    let body = rendered
       ? '<div id="contract-sign-text" class="contract-sign__prose">' + rendered + '</div>'
       : '<p class="dk-muted">This PDF has no selectable text to display inline.'
         + ' Download the PDF to read the full agreement' + (done ? '.' : ' before signing.') + '</p>';
+    if (markdown && rendered && markdownEditable()) {
+      body = markdownFormHtml(body);
+    } else if (markdown && rendered && markdown.hash && !editing && viewer && pendingRole === viewer.role && !mySigner()?.signedAt) {
+      body += markdownReviewActionsHtml(pdfUrl(false));
+    }
     const heading = contract.status === 'signed' ? 'Signed agreement' : 'Agreement';
     return '<section class="contract-sign__document" aria-labelledby="contract-sign-doc-title">'
       + '<div class="contract-sign__doc-head">'
@@ -796,7 +813,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + '<h1 class="contract-sign__title">' + escapeHtml(title) + '</h1>'
       + intro()
       + downloadMenu()
-      + (open && !student && (!recipient || (recipient.hash && !editing))
+      + (open && !student && (!recipient || (recipient.hash && !editing)) && (!markdown || (markdown.hash && !editing))
         ? '<p><a href="#contract-sign-sign-title">Go to signature</a></p>' : '')
       + '</header>'
       + (open ? '' : stateBanner())
@@ -815,7 +832,14 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     stopPhonePolling();
     if (detailsState()) bindDetails();
     root.querySelector('#contract-sign-markdown')?.addEventListener('click', () => {
-      const blocks = agreementBlocks.map(markdownBlock).filter(Boolean);
+      const blocks = agreementBlocks.map((block) => {
+        if (markdown && Array.isArray(block.segments)) {
+          const context = { details: markdown.details || {}, signers: contract.signers || [], longDate };
+          const text = block.segments.map((segment) => markdownSegmentText(segment, context)).join('');
+          return markdownBlock({ type: 'p', text });
+        }
+        return markdownBlock(block);
+      }).filter(Boolean);
       if (recipient?.hash) {
         blocks.unshift('## Recipient details\n\n- Full legal name: ' + recipient.details.name
           + '\n- Full address: ' + recipient.details.address);
@@ -909,6 +933,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       contract = result.contract;
       student = result.student || null;
       recipient = result.recipientDetails || null;
+      markdown = result.markdown || null;
       ownerSigns = Boolean(result.ownerSigns);
       ownerApproval = Boolean(result.ownerApproval);
       const name = (ownerApproval ? result.viewer?.name : detailsState()?.details?.name) || result.viewer?.name;
