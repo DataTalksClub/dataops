@@ -217,6 +217,87 @@ describe("kb write", () => {
     assert.equal(calls.at(-1).body.expectedRevision, "rev-new");
   });
 
+  test("waits out a pending validation and publishes when the receipt lands", async () => {
+    let puts = 0;
+    fakePortal({
+      ...docsRoutes,
+      "PUT /docs": ({ query }) => {
+        puts += 1;
+        if (puts < 3) return { status: 422, body: { error: "Knowledge edit abc123 is pending the full authored-content gates.", validation: { id: "abc123", status: "pending", url: "https://example.com/runs/1" } } };
+        return { path: query.path, revision: "rev-2", warnings: [] };
+      },
+    });
+    const file = fileURLToPath(new URL("../package.json", import.meta.url));
+    const io = captureIo();
+    assert.equal(await run(["kb", "write", "newsletter/reference.md", "--file", file, "--wait", "5"], io), 0);
+    assert.equal(puts, 3);
+    assert.match(io.text(), /Edit abc123 is pending the authored-content gates/);
+    assert.match(io.text(), /Published content\/newsletter\/reference\.md \(revision rev-2\)\./);
+  });
+
+  test("a create waits out a pending validation too", async () => {
+    let posts = 0;
+    fakePortal({
+      "GET /docs": { status: 404, body: { error: "Document not found" } },
+      "GET /knowledge/publication": { revision: "rev-head" },
+      "POST /docs": ({ body }) => {
+        posts += 1;
+        if (posts === 1) return { status: 422, body: { error: "Knowledge edit def456 is pending the full authored-content gates.", validation: { id: "def456", status: "pending", url: null } } };
+        return { status: 201, body: { path: body.path, revision: "rev-new" } };
+      },
+      "PUT /docs": ({ query }) => ({ path: query.path, revision: "rev-3" }),
+    });
+    const file = fileURLToPath(new URL("../package.json", import.meta.url));
+    assert.equal(await run(["kb", "write", "new/doc.md", "--file", file, "--create", "--wait", "5"], captureIo()), 0);
+    assert.equal(posts, 2);
+  });
+
+  test("a failed validation is reported at once, without waiting", async () => {
+    let puts = 0;
+    fakePortal({
+      ...docsRoutes,
+      "PUT /docs": () => {
+        puts += 1;
+        return { status: 400, body: { error: "Knowledge edit abc123 was rejected by the authored-content gates.", validation: { id: "abc123", status: "failed", url: "https://example.com/runs/1" } } };
+      },
+    });
+    const file = fileURLToPath(new URL("../package.json", import.meta.url));
+    assert.equal(await run(["kb", "write", "newsletter/reference.md", "--file", file, "--wait", "5"], captureIo()), 6);
+    assert.equal(puts, 1);
+  });
+
+  test("gives up after the wait budget and reports the pending answer", async () => {
+    let puts = 0;
+    fakePortal({
+      ...docsRoutes,
+      "PUT /docs": () => {
+        puts += 1;
+        return { status: 422, body: { error: "Knowledge edit abc123 is pending the full authored-content gates.", validation: { id: "abc123", status: "pending", url: null } } };
+      },
+    });
+    const file = fileURLToPath(new URL("../package.json", import.meta.url));
+    assert.equal(await run(["kb", "write", "newsletter/reference.md", "--file", file, "--wait", "1"], captureIo()), 6);
+    assert.ok(puts >= 2, `expected retries within the budget, got ${puts}`);
+  });
+
+  test("refuses to overwrite a document someone else edited during the wait", async () => {
+    let gets = 0;
+    let puts = 0;
+    fakePortal({
+      "GET /docs": ({ query }) => {
+        gets += 1;
+        return { path: query.path, content: gets === 1 ? "# Original\n" : "# Someone else\n", revision: `rev-${gets}` };
+      },
+      "PUT /docs": () => {
+        puts += 1;
+        return { status: 422, body: { error: "Knowledge edit abc123 is pending the full authored-content gates.", validation: { id: "abc123", status: "pending", url: null } } };
+      },
+    });
+    const file = fileURLToPath(new URL("../package.json", import.meta.url));
+    assert.equal(await run(["kb", "write", "newsletter/reference.md", "--file", file, "--wait", "5"], captureIo()), 5);
+    assert.equal(puts, 1);
+  });
+
   test("dry run previews a write and publishes nothing", async () => {
     const calls = fakePortal({
       "POST /docs/preview-write": ({ body }) => ({

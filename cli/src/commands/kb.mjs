@@ -28,7 +28,10 @@ Usage
   dataops kb recent [--limit N]                Recently changed docs, newest first: one row
                                                per doc with who changed it and how often
   dataops kb write <path> --file F [--create] [--title T] [--type T] [--dry-run]
-                                               Publish new content (as the web editor does)
+      [--wait SECONDS]                         Publish new content (as the web editor does).
+                                               A save waits for the authored-content gates
+                                               and lands when they pass (default 1800s;
+                                               --wait 0 saves once and reports pending)
   dataops kb regenerate --all|<id>           Regenerate task views, indexes, and system pages
   dataops kb deprecate <doc-id> [--replaced-by ID]
   dataops kb archive <doc-id>                Mark a document archived
@@ -307,8 +310,31 @@ async function validateTemplate(content, document) {
   if (issues.length) throw new UsageError(`${document.path}: ${issues.map(issue => issue.message).join(" ")}`);
 }
 
+const VALIDATION_WAIT_DEFAULT_SECONDS = 1800;
+
+function validationWaitSeconds(args) {
+  const raw = optionalString(args, "wait");
+  if (raw === undefined) return VALIDATION_WAIT_DEFAULT_SECONDS;
+  const seconds = Number(raw);
+  if (!Number.isInteger(seconds) || seconds < 0) throw new UsageError("--wait must be a whole number of seconds (0 saves once, without waiting).");
+  return seconds;
+}
+
+// A save whose authored-content validation is still running, whose validation
+// dispatch failed, or whose base moved while the gates ran is not a rejection:
+// the same save lands once the receipt is recorded. Anything else (including a
+// failed receipt, which the API reports as a plain rejection) is final.
+function pendingValidation(error) {
+  if (!(error instanceof ApiError)) return undefined;
+  const body = error.body && typeof error.body === "object" ? error.body : undefined;
+  const validation = body?.validation && typeof body.validation === "object" ? body.validation : undefined;
+  if (validation && (validation.status === "pending" || validation.status === "unavailable")) return validation;
+  if (error.status === 409 && /Knowledge changed|awaiting validation/.test(error.message)) return { status: "conflict" };
+  return undefined;
+}
+
 export async function write(args, io) {
-  const usage = "dataops kb write <path> --file F [--create] [--title T] [--type T] [--dry-run]";
+  const usage = "dataops kb write <path> --file F [--create] [--title T] [--type T] [--dry-run] [--wait SECONDS]";
   const raw = positional(args, 0, usage);
   if (args.file === undefined || args.file === true) throw new UsageError(`--file is required. ${usage}`);
   const path = raw.startsWith(CONTENT) ? raw : `${CONTENT}${raw.replace(/^\/+/, "")}`;
@@ -328,31 +354,72 @@ export async function write(args, io) {
     for (const changed of result.changes || []) io.print(`would update ${changed}`);
     return result;
   }
-  let revision;
-  try {
-    const existing = await api.get("/docs", { query: { path } });
-    const { isTemplateDocument, documentType } = await templateParser();
-    await validateTemplate(content, { path, ...(!documentType(content) && isTemplateDocument(existing.content || "", existing) ? { doc_type: "template" } : {}) });
-    revision = existing.revision;
-  } catch (error) {
-    if (!(error instanceof ApiError) || error.status !== 404) throw error;
-    if (!args.create) throw new UsageError(`${path} does not exist. Pass --create to add it.`);
-    const { revision: head } = await api.get("/knowledge/publication");
-    const created = await api.post("/docs", {
-      path,
-      absent: true,
-      expectedRevision: head,
-      title: optionalString(args, "title"),
-      doc_type: optionalString(args, "type"),
-      content,
-    });
-    revision = created.revision;
+  // One save attempt, exactly as a single-shot write has always behaved. The
+  // guard remembers what the document looked like when the write started so a
+  // long validation wait never overwrites someone else's intervening edit.
+  const guard = {};
+  const saveOnce = async () => {
+    let revision;
+    try {
+      const existing = await api.get("/docs", { query: { path } });
+      if (guard.existed === undefined) {
+        guard.existed = true;
+        guard.content = existing.content;
+      } else if (!guard.existed && existing.content !== content) {
+        throw new ConflictError(`${path} was created while this write waited for validation. Re-run the write to review it before overwriting it.`);
+      } else if (guard.existed && existing.content !== guard.content && existing.content !== content) {
+        throw new ConflictError(`${path} changed while this write waited for validation. Re-run the write to review the new content before overwriting it.`);
+      }
+      const { isTemplateDocument, documentType } = await templateParser();
+      await validateTemplate(content, { path, ...(!documentType(content) && isTemplateDocument(existing.content || "", existing) ? { doc_type: "template" } : {}) });
+      revision = existing.revision;
+    } catch (error) {
+      if (error instanceof ConflictError) throw error;
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      if (!args.create) throw new UsageError(`${path} does not exist. Pass --create to add it.`);
+      guard.existed = false;
+      const { revision: head } = await api.get("/knowledge/publication");
+      const created = await api.post("/docs", {
+        path,
+        absent: true,
+        expectedRevision: head,
+        title: optionalString(args, "title"),
+        doc_type: optionalString(args, "type"),
+        content,
+      });
+      revision = created.revision;
+    }
+    return api.put("/docs", { content, expectedRevision: revision }, { query: { path } });
+  };
+  // The gates run in GitHub Actions and routinely take minutes; a save that
+  // exits at the first "pending" answer strands a validated edit until someone
+  // re-runs the identical command. Wait for the receipt instead, re-saving
+  // (which re-checks the receipt first) until the edit lands, the gates reject
+  // it, or the wait budget runs out and the pending answer is reported as-is.
+  const waitSeconds = validationWaitSeconds(args);
+  const deadline = Date.now() + waitSeconds * 1000;
+  const interval = Math.min(20_000, Math.max(250, Math.floor((waitSeconds * 1000) / 30)));
+  const announced = new Set();
+  for (;;) {
+    try {
+      const result = await saveOnce();
+      if (args.json) return result;
+      io.print(`Published ${result.path} (revision ${result.revision}).`);
+      for (const warning of result.warnings || []) io.print(`warning: ${warning}`);
+      return result;
+    } catch (error) {
+      const pending = pendingValidation(error);
+      if (!pending || Date.now() >= deadline) throw error;
+      const key = pending.id || pending.status;
+      if (!args.json && !announced.has(key)) {
+        announced.add(key);
+        io.print(pending.id
+          ? `Edit ${pending.id} is pending the authored-content gates${pending.url ? ` (${pending.url})` : ""}; waiting for the result, saving as soon as it lands (up to ${waitSeconds}s; --wait 0 disables waiting).`
+          : `The knowledge base changed while this write was being checked; retrying until the validation settles (up to ${waitSeconds}s).`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, interval));
+    }
   }
-  const result = await api.put("/docs", { content, expectedRevision: revision }, { query: { path } });
-  if (args.json) return result;
-  io.print(`Published ${result.path} (revision ${result.revision}).`);
-  for (const warning of result.warnings || []) io.print(`warning: ${warning}`);
-  return result;
 }
 
 export async function regenerate(args, io) {
