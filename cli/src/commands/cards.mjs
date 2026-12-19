@@ -121,6 +121,11 @@ Usage
                                                 without touching the calendar hold; preview by default
   dataops cards template-update <card-id> [--optional-groups a,b|none] [--count FIELD=N] [--apply]
                                                 Review Template and Card option changes
+  dataops cards template-updates-preview <card-id>... [--json]
+                                                Batch preview (1-25 Cards, as the Templates page
+                                                reviews them): which Cards are current and what a
+                                                Template update would change on the rest. Read-only;
+                                                nothing is applied.
 
 Every <card-id> also accepts a unique short id prefix (8+ characters, e.g. 97587f07);
 an ambiguous prefix is an error listing the matching Cards.
@@ -591,6 +596,43 @@ export async function templateUpdate(args, io) {
   return result;
 }
 
+/**
+ * The Templates page's batch review, read-only: preview a Template update
+ * for 1-25 Cards at once. Applying stays per Card (`template-update --apply`).
+ */
+export async function templateUpdatesPreview(args, io) {
+  const cardIds = args._.map((id) => String(id).trim());
+  if (!cardIds.length || cardIds.length > 25 || cardIds.some((id) => !id) || new Set(cardIds).size !== cardIds.length)
+    throw new UsageError("Usage: dataops cards template-updates-preview <card-id>... [--json]  (1-25 unique Card ids)");
+  const result = await apiFor(args).post("/api/cards/template-updates/preview", { cardIds });
+  if (args.json) return result;
+  const results = result.results || [];
+  const changes = (preview) => {
+    const counts = preview?.counts || {};
+    const parts = [
+      ["cardFields", "card field"],
+      ["added", "added"],
+      ["updated", "updated"],
+      ["skipped", "skipped"],
+      ["removed", "removed"],
+      ["reordered", "reordered"],
+    ].filter(([field]) => counts[field]).map(([field, label]) => `${counts[field]} ${label}`);
+    return parts.join(", ") || "no changes";
+  };
+  table(io, results, [
+    ["CARD", (entry) => entry.cardId],
+    ["STATUS", (entry) => entry.status],
+    ["STATE", (entry) => entry.preview?.state || ""],
+    ["TEMPLATE", (entry) => entry.preview ? `${entry.preview.templateId} v${entry.preview.sourceTemplateVersion} -> v${entry.preview.targetTemplateVersion}` : ""],
+    ["CHANGES", (entry) => entry.status === "ready" ? changes(entry.preview) : (entry.error || entry.code || "failed")],
+  ], "No Cards previewed.");
+  const ready = results.filter((entry) => entry.status === "ready");
+  const current = ready.filter((entry) => entry.preview?.state === "current").length;
+  const failed = results.length - ready.length;
+  io.print(`${ready.length} previewed: ${current} current, ${ready.length - current} can update${failed ? `, ${failed} failed` : ""}. Nothing was applied; apply one Card with: dataops cards template-update <card-id> --apply`);
+  return result;
+}
+
 /** A count change preview as the operator reads it: what is added, removed and kept. */
 function printCountPreview(io, preview) {
   const labels = new Map((preview.countFields || []).map((field) => [field.id, field.label]));
@@ -893,6 +935,7 @@ export const commands = {
   unarchive,
   delete: remove,
   "template-update": templateUpdate,
+  "template-updates-preview": templateUpdatesPreview,
 };
 
 /** Archive duplicate manual work through the ordinary versioned skip action. */
