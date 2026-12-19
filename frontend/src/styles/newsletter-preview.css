@@ -180,9 +180,15 @@
   cursor: pointer;
 }
 
+/* A status that is a sentence ("Approved by <name>, <time>") wraps: as one
+   unbreakable badge it widened the panel past a phone screen. */
+.newsletter-review__panel .dk-badge {
+  white-space: normal;
+}
+
 @media (max-width: 960px) {
   .newsletter-review__layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .newsletter-review__panel {

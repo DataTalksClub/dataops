@@ -268,14 +268,22 @@
     background: transparent;
     padding: 0;
   }
-  .period-nav { gap: var(--dk-space-1); flex-wrap: nowrap; }
-  .period-nav__picker { gap: var(--dk-space-1); flex-wrap: nowrap; }
+  /* The arrows are 44px targets with their glyph in the middle, so the row
+     needs no gaps of its own; that keeps "December 2026" on one line at 360px. */
+  .period-nav { gap: 0; flex-wrap: nowrap; }
+  .period-nav__picker { gap: 0; flex-wrap: nowrap; }
   .period-nav__today { padding-inline: var(--dk-space-2); }
   .period-nav__badge { display: none; }
   .period-nav__today,
   .period-nav__arrow { min-height: var(--dk-size-touch); }
-  .period-nav__title-btn { min-height: var(--dk-size-touch); padding-inline: var(--dk-space-1); }
+  .period-nav__title-btn { min-height: var(--dk-size-touch); gap: var(--dk-space-1); padding-inline: var(--dk-space-1); }
   .period-nav__title { font-size: var(--dk-text-lg); }
+  /* A long title ("Week of December 14, 2026") takes a second line instead
+     of pushing the row past the screen. */
+  .period-nav__picker,
+  .period-nav__heading,
+  .period-nav__title-btn { flex: 0 1 auto; min-width: 0; }
+  .period-nav__title { min-width: 0; white-space: normal; text-align: left; }
   /* The title sits at the row's end on a phone; open the picker leftwards. */
   .period-nav__popover { right: 0; left: auto; }
   .period-nav__year-btn,
@@ -284,6 +292,11 @@
   .period-nav__year-btn { width: var(--dk-size-touch); height: var(--dk-size-touch); }
 }
 
+/* The narrowest phones: "This month" gives up its side padding so the
+   month and year stay on one line beside it. */
+@media (max-width: 380px) {
+  .period-nav__today { padding-inline: var(--dk-space-1); }
+}
 @media (max-width: 359px) {
   .period-nav { flex-wrap: wrap; }
 }
