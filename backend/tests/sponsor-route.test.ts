@@ -12,7 +12,7 @@ import { handler } from "../src/handler";
 import { createTables, startLocal, stopLocal } from "../scripts/local-dynamodb";
 import { getClient } from "../src/db/client";
 import { createTemplate } from "../src/db/templates";
-import { getTask, listTasksByCard } from "../src/db/tasks";
+import { getTask, listTasksByCard, updateTask } from "../src/db/tasks";
 import { createCrmRecord, getCrmRecord } from "../src/db/sponsorCrm";
 import { getNewsletterIssue, updateNewsletterIssue } from "../src/db/newsletterIssues";
 import { recordSponsorRouteAfterSend, SponsorRouteError } from "../src/newsletter/sponsorRoute";
@@ -21,6 +21,9 @@ import { setSponsorDocEmailDepsForTests, type SponsorDocEmailDelivery } from "..
 const invoke = (method: string, pathName: string, body?: unknown) =>
   handler({ httpMethod: method, path: pathName, headers: {}, queryStringParameters: {}, body: body === undefined ? null : JSON.stringify(body) }, {});
 const data = (response: any) => JSON.parse(response.body);
+const collectRefs = ['collect-mailchimp-stats', 'collect-x-stats', 'collect-linkedin-stats'];
+const stats = { opens: 100, recordedAt: '2026-12-01T00:00:00Z' };
+const slotStats = { clicks: 10, xImpressions: 40, xClicks: 0, linkedinImpressions: 70, linkedinClicks: 2, recordedAt: stats.recordedAt };
 const addDays = (days: number) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
 
 const sent = (overrides: Partial<SponsorDocEmailDelivery> = {}): SponsorDocEmailDelivery => ({
@@ -38,7 +41,10 @@ describe("sponsor email route", () => {
       name: "Newsletter", type: "newsletter", cardTitle: "{date} · #{issue} · {sponsors}",
       taskDefinitions: [
         { refId: "write-issue", description: "Write the issue", offsetDays: -3 },
-        slotTask("email-sponsor"), slotTask("send-performance-to-sponsor"), slotTask("send-email-sponsor-publication-live"),
+        ...collectRefs.map(ref => ({ refId: ref, description: ref, offsetDays: 1 })),
+        slotTask("email-sponsor"),
+        { ...slotTask("send-performance-to-sponsor"), dependsOnRefs: collectRefs },
+        slotTask("send-email-sponsor-publication-live"),
       ],
     });
   });
@@ -60,6 +66,70 @@ describe("sponsor email route", () => {
     return { issue, byRef };
   };
 
+  const recordMetrics = async (issue: any) => {
+    const current = (await getNewsletterIssue(client, issue.id))!;
+    const response = await invoke("PUT", `/api/newsletter-issues/${issue.id}`, {
+      version: current.version,
+      stats,
+      slots: { primary: { ...current.slots.primary, stats: slotStats } },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+  };
+
+  it("blocks previews and sends until each collect Task is resolved with slot metrics or an explicit skip", async () => {
+    const { issue, byRef } = await bookedIssue("Incomplete Synthetic Report");
+    await recordSponsorRouteAfterSend(client, byRef("email-sponsor").id, sent());
+    setSponsorDocEmailDepsForTests({
+      fetchImpl: (async () => { throw new Error("Blocked report attempted Gmail delivery"); }) as typeof fetch,
+    });
+    const reportPath = `/api/newsletter-issues/${issue.id}/report`;
+    const send = byRef("send-performance-to-sponsor");
+    const x = byRef("collect-x-stats");
+    const linkedin = byRef("collect-linkedin-stats");
+    const newsletter = byRef("collect-mailchimp-stats");
+    const current = (await getNewsletterIssue(client, issue.id))!;
+    await updateNewsletterIssue(client, current, {
+      stats: { ...stats, clicks: 99 },
+      slots: { ...current.slots, primary: { ...current.slots.primary, stats: { xImpressions: 40 } } },
+    });
+
+    for (const response of [
+      await invoke("GET", reportPath),
+      await invoke("POST", `${reportPath}/send`, { slot: "primary", contactName: "Sam" }),
+    ]) {
+      assert.equal(response.statusCode, 409, response.body);
+      assert.equal(data(response).code, "sponsor_report_incomplete");
+      assert.equal(data(response).error,
+        `Sponsor report blocked for Card ${issue.cardId}, send Task ${send.id}: Newsletter (missing metrics, collect Task ${newsletter.id} is open); X (missing metrics, collect Task ${x.id} is open); LinkedIn (missing metrics, collect Task ${linkedin.id} is open).`);
+      assert.equal(data(response).report, undefined);
+    }
+
+    for (const task of [newsletter, x, linkedin]) {
+      await updateTask(client, task.id, { expectedVersion: task.version, patch: { status: "done" } });
+    }
+    const newest = (await getTask(client, send.id))!;
+    const completion = await invoke("PUT", `/api/tasks/${send.id}`, { expectedVersion: newest.version, status: "done" });
+    assert.equal(completion.statusCode, 409, completion.body);
+    assert.equal(data(completion).code, "sponsor-report-incomplete");
+    assert.match(data(completion).error, /Newsletter \(missing metrics\); X \(missing metrics\); LinkedIn \(missing metrics\)/);
+
+    const latest = (await getNewsletterIssue(client, issue.id))!;
+    await updateNewsletterIssue(client, latest, {
+      slots: { ...latest.slots, primary: { ...latest.slots.primary, stats: { clicks: 0, xImpressions: 40, xClicks: 0 } } },
+    });
+    const doneLinkedIn = (await getTask(client, linkedin.id))!;
+    const reopened = await updateTask(client, linkedin.id, { expectedVersion: doneLinkedIn.version, patch: { status: "todo" } });
+    await updateTask(client, linkedin.id, { expectedVersion: reopened.version, patch: { status: "skipped", skipReason: "No social stats available" } });
+    const ready = await invoke("GET", reportPath);
+    assert.equal(ready.statusCode, 200, ready.body);
+    setSponsorDocEmailDepsForTests({});
+    assert.match(data(ready).report.message, /40 views in Twitter/);
+    assert.doesNotMatch(data(ready).report.message, /LinkedIn|No social stats available|99 clicks/);
+    const completed = await invoke("PUT", `/api/tasks/${send.id}`, { expectedVersion: newest.version, status: "done" });
+    assert.equal(completed.statusCode, 200, completed.body);
+    assert.equal(data(completed).status, "done");
+  });
+
   it("sending email-sponsor records the route on the slot and copies it onto the send Tasks", async () => {
     const { issue, byRef } = await bookedIssue();
     await recordSponsorRouteAfterSend(client, byRef("email-sponsor").id, sent());
@@ -69,6 +139,7 @@ describe("sponsor email route", () => {
       assert.deepEqual((await getTask(client, byRef(ref).id))!.sponsorRoute, route, ref);
     }
     assert.equal((await getTask(client, byRef("email-sponsor").id))!.sponsorRoute, undefined);
+    await recordMetrics(issue);
     const report = data(await invoke("GET", `/api/newsletter-issues/${issue.id}/report`));
     assert.deepEqual(report.report.route, route);
   });
@@ -86,13 +157,7 @@ describe("sponsor email route", () => {
 
   it("report --send replies in the recorded thread, closes the Task with the Gmail message id, and refuses without a route", async () => {
     const { issue, byRef } = await bookedIssue();
-    const withStats = async () => {
-      const current = (await getNewsletterIssue(client, issue.id))!;
-      return updateNewsletterIssue(client, current, {
-        slots: { ...current.slots, primary: { ...current.slots.primary, stats: { clicks: 10, recordedAt: new Date().toISOString() } } },
-      });
-    };
-    await withStats();
+    await recordMetrics(issue);
 
     const missing = await invoke("POST", `/api/newsletter-issues/${issue.id}/report/send`, { slot: "primary", contactName: "Sam" });
     assert.equal(missing.statusCode, 422, missing.body);
@@ -161,10 +226,7 @@ describe("sponsor email route", () => {
     assert.equal(before.statsSentAt, undefined);
     assert.equal(before.channel, "main");
 
-    issue = (await getNewsletterIssue(client, issue.id))!;
-    await updateNewsletterIssue(client, issue, {
-      slots: { ...issue.slots, primary: { ...issue.slots.primary, stats: { clicks: 12, recordedAt: new Date().toISOString() } } },
-    });
+    await recordMetrics(issue);
     await recordSponsorRouteAfterSend(client, byRef("email-sponsor").id, sent());
     setSponsorDocEmailDepsForTests({
       brokerUrl: "https://dapier.example.test",

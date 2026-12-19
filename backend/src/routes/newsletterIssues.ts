@@ -84,7 +84,7 @@ import {
 } from '../newsletter/mailchimpMetrics';
 import { GmailMessageRouteError, resolveGmailMessageRoute } from '../sponsorDocs/gmailMessageRoute';
 import { applySponsorRoute, SponsorRouteError } from '../newsletter/sponsorRoute';
-import { ReportSendError, sendIssueReport } from '../newsletter/reportSend';
+import { prepareIssueReport, ReportSendError, sendIssueReport } from '../newsletter/reportSend';
 import { json, parseJsonObjectEvent } from '../http';
 import { handleNewsletterDraftRoutes, handleNewsletterImageUpload, isNewsletterOwner } from './newsletterDraft';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
@@ -1016,7 +1016,19 @@ async function sponsorReportRoute(event: LambdaEvent, client: DynamoDBDocumentCl
   if (slot && !['primary', 'secondary'].includes(slot)) return json(400, { error: 'Invalid slot' });
   const contactName = typeof query.contactName === 'string' ? query.contactName : undefined;
   const items = await listNewsletterIssues(client, from, to);
-  const reports = filterSponsorStatsReports(items, { sponsor, organizationId, slot, contactName });
+  const matches = filterSponsorStatsReports(items, { sponsor, organizationId, slot, contactName });
+  const issuesById = new Map(items.map(item => [item.id, item]));
+  const reports = [];
+  for (const match of matches) {
+    try {
+      reports.push(match.sponsor
+        ? (await prepareIssueReport(client, issuesById.get(match.issueId)!, match.slot, contactName)).report
+        : match);
+    } catch (error) {
+      if (error instanceof ReportSendError) return json(error.statusCode, { error: error.message, code: error.code });
+      throw error;
+    }
+  }
   return json(200, {
     sponsor: sponsor || null,
     organizationId: organizationId || null,
@@ -1034,7 +1046,14 @@ async function issueReportRoute(id: string, event: LambdaEvent, client: DynamoDB
     return json(400, { error: `A ${item.kind} issue has no ${slot} slot` });
   }
   const contactName = typeof query.contactName === 'string' ? query.contactName : undefined;
-  const reports = buildIssueStatsReports(item, { slot, contactName });
+  let reports;
+  try {
+    reports = await Promise.all(buildIssueStatsReports(item, { slot, contactName }).map(async report =>
+      report.sponsor ? (await prepareIssueReport(client, item, report.slot, contactName)).report : report));
+  } catch (error) {
+    if (error instanceof ReportSendError) return json(error.statusCode, { error: error.message, code: error.code });
+    throw error;
+  }
   return json(200, {
     issueId: item.id,
     label: issueLabel(item),

@@ -17,7 +17,8 @@ import {
   getCardConsistent,
   isActiveCardStage,
 } from './cards';
-import { TABLE_AUDIT_EVENTS, TABLE_CARDS, TABLE_TASKS } from './tableNames';
+import { issueKey } from './newsletterIssues';
+import { TABLE_AUDIT_EVENTS, TABLE_CARDS, TABLE_NEWSLETTER_SLOTS, TABLE_TASKS } from './tableNames';
 import { applyOpenQueueUpdateParts } from './taskOpenQueueIndex';
 import type { TaskDependencyPlan, TaskGuard } from './taskDependencies';
 import { compact } from './plannedWrite';
@@ -522,6 +523,10 @@ async function executeTestTransaction(
   if (!await guardsHold(client, mutation.guards || [])) {
     throw new TaskCardTransactionConflictError('card', task.id, conflictCardIds(cardsBefore.keys(), task));
   }
+  const issuePin = mutation.dependency?.newsletterIssuePin;
+  if (issuePin && (await rawItem(client, TABLE_NEWSLETTER_SLOTS, issueKey(issuePin.id)))?.version !== issuePin.version) {
+    throw new TaskCardTransactionConflictError('card', task.id, conflictCardIds(cardsBefore.keys(), task));
+  }
   for (const event of auditEvents) {
     if (await rawItem(client, TABLE_AUDIT_EVENTS, auditKey(event.id))) {
       throw new TaskCardTransactionConflictError('card', task.id, [...cardsBefore.keys()]);
@@ -657,6 +662,16 @@ async function executeTaskCardTransaction(
     });
   }
   for (const guard of mutation.guards || []) transaction.push(guardTransactionItem(guard));
+  const issuePin = mutation.dependency?.newsletterIssuePin;
+  if (issuePin) transaction.push({
+    ConditionCheck: {
+      TableName: TABLE_NEWSLETTER_SLOTS,
+      Key: issueKey(issuePin.id),
+      ConditionExpression: '#version = :expectedVersion',
+      ExpressionAttributeNames: { '#version': 'version' },
+      ExpressionAttributeValues: { ':expectedVersion': issuePin.version },
+    },
+  });
   if (transaction.length > 100) {
     throw new Error(`Task/Card lifecycle mutation requires ${transaction.length} transaction items; maximum is 100`);
   }

@@ -217,13 +217,14 @@ export async function listNewsletterIssues(
  * Issues linked to one Card. `issue.cardId` is the single canonical link, so
  * the reverse lookup scans; the table holds a few hundred issues at most.
  */
-export async function listNewsletterIssuesByCardId(client: DynamoDBDocumentClient, cardId: string) {
+export async function listNewsletterIssuesByCardId(client: DynamoDBDocumentClient, cardId: string, consistentRead = false) {
   const items: Record<string, unknown>[] = [];
   let ExclusiveStartKey: Record<string, unknown> | undefined;
   do {
     const page = await client.send(
       new ScanCommand({
         TableName: TABLE_NEWSLETTER_SLOTS,
+        ConsistentRead: consistentRead,
         FilterExpression: 'begins_with(PK,:prefix) AND cardId=:cardId',
         ExpressionAttributeValues: { ':prefix': 'ISSUE#', ':cardId': cardId },
         ...(ExclusiveStartKey ? { ExclusiveStartKey } : {}),

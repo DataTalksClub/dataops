@@ -15,6 +15,7 @@ import {
 import { getTaskConsistent, listTasksByCardConsistent, TaskVersionConflictError, updateTask } from '../db/tasks';
 import type { SponsorDocEmailDelivery } from '../sponsorDocs/emailDelivery';
 import type { Task } from '../types';
+import { REPORT_SEND_TASK_REFS } from './reportReadiness';
 
 /** The Task whose send fixes a slot's route. */
 export const ROUTE_SOURCE_TASK_REFS: Record<string, NewsletterSlotPosition> = {
@@ -24,8 +25,8 @@ export const ROUTE_SOURCE_TASK_REFS: Record<string, NewsletterSlotPosition> = {
 
 /** The send Tasks of a slot that reuse its route. */
 export const ROUTE_SEND_TASK_REFS: Record<NewsletterSlotPosition, string[]> = {
-  primary: ['send-performance-to-sponsor', 'send-email-sponsor-publication-live'],
-  secondary: ['secondary-send-performance-to-sponsor', 'secondary-send-email-sponsor-publication-live'],
+  primary: [REPORT_SEND_TASK_REFS.primary, 'send-email-sponsor-publication-live'],
+  secondary: [REPORT_SEND_TASK_REFS.secondary, 'secondary-send-email-sponsor-publication-live'],
 };
 
 export class SponsorRouteError extends Error {

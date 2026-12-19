@@ -5,6 +5,8 @@ import type { Task, TaskStatus } from '../types';
 import { getCardConsistent } from './cards';
 import { TABLE_BOOKKEEPING, TABLE_SPONSOR_CRM } from './tableNames';
 import { getTaskConsistent, listTasksByCardConsistent } from './tasks';
+import { listNewsletterIssuesByCardId } from './newsletterIssues';
+import { assessSponsorReport, reportSlotForTask } from '../newsletter/reportReadiness';
 import { sponsorDealOf } from '../sponsorCrm/adoptedDealTasks';
 
 /**
@@ -51,6 +53,7 @@ interface TaskDependencyPlan {
   cardPins: Record<string, number>;
   /** Card to bump for an edge edit that changes no open/resolved count. */
   touchCardId: string | null;
+  newsletterIssuePin?: { id: string; version: number };
 }
 
 type TaskDependencyErrorCode =
@@ -63,6 +66,7 @@ type TaskDependencyErrorCode =
   | 'dependencies-require-card'
   | 'dependencies-locked'
   | 'prerequisites-incomplete'
+  | 'sponsor-report-incomplete'
   | 'prerequisite-of-completed-task'
   | 'has-dependents';
 
@@ -246,7 +250,8 @@ async function planTaskDependencyChecks(
 
   // Pin the graph revision before reading any of the graph.
   const cardPins: Record<string, number> = {};
-  const graphRelevant = edgesChanged || (enteringDone && dependsOn.length > 0)
+  const reportSlot = enteringDone ? reportSlotForTask(after?.templateTaskRef) : undefined;
+  const graphRelevant = reportSlot !== undefined || edgesChanged || (enteringDone && dependsOn.length > 0)
     || reopening || deleting || movingCard;
   if (graphRelevant) {
     for (const id of new Set([cardId, priorCardId])) {
@@ -438,7 +443,20 @@ async function planTaskDependencyChecks(
     );
   }
 
-  return { guards: mergeGuards(guards), cardPins, touchCardId: edgesChanged ? cardId : null };
+  let newsletterIssuePin: TaskDependencyPlan['newsletterIssuePin'];
+  if (after && reportSlot) {
+    const issues = cardId ? await listNewsletterIssuesByCardId(client, cardId, true) : [];
+    const issue = issues.length === 1 ? issues[0] : undefined;
+    if (!issue?.slots[reportSlot]?.sponsor || issue.status === 'cancelled') {
+      throw new TaskDependencyError('sponsor-report-incomplete',
+        `Cannot complete sponsor report Task ${after.id}: no active newsletter booking for its ${reportSlot} slot`, 409);
+    }
+    const readiness = assessSponsorReport(issue, reportSlot, after, await listTasksByCardConsistent(client, cardId!));
+    if (readiness.error) throw new TaskDependencyError('sponsor-report-incomplete', readiness.error, 409);
+    newsletterIssuePin = { id: issue.id, version: issue.version };
+    for (const task of readiness.collectTasks) guards.push({ taskId: task.id, version: task.version });
+  }
+  return { guards: mergeGuards(guards), cardPins, touchCardId: edgesChanged ? cardId : null, newsletterIssuePin };
 }
 
 /** A transaction may touch an item once, so conditions on one Task are combined. */

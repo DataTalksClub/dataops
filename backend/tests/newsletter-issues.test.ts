@@ -9,7 +9,7 @@ import { createUserWithId } from "../src/db/users";
 import { humanBearer } from "./helpers/human-bearer";
 import { getCard, updateCard } from "../src/db/cards";
 import { createTemplate } from "../src/db/templates";
-import { listTasksByCard, updateTask } from "../src/db/tasks";
+import { createTask, listTasksByCard, updateTask } from "../src/db/tasks";
 import { TABLE_CARDS, TABLE_NEWSLETTER_SLOTS, TABLE_TASKS } from "../src/db/tableNames";
 import { createCrmRecord, getCrmRecord } from "../src/db/sponsorCrm";
 import { getNewsletterIssue, updateNewsletterIssue } from "../src/db/newsletterIssues";
@@ -469,10 +469,9 @@ describe("newsletter issues", () => {
   });
 
   it("records, updates, validates, and reports issue and slot performance stats", async () => {
-    let issue = await create(weekly({
-      publicationDate: "2026-10-05",
+    let issue = await createWithCard(weekly({
+      publicationDate: "2030-10-05",
       issueNumber: 297,
-      status: "sent",
       slots: {
         primary: {
           sponsor: "VectorAI DB",
@@ -548,6 +547,18 @@ describe("newsletter issues", () => {
     issue = data(updated);
     assert.equal(issue.slots.primary.stats.xClicks, 12);
     assert.equal(issue.slots.secondary.stats.clicks, 273);
+
+    const collect = (await listTasksByCard(client, issue.cardId))
+      .filter(task => task.templateTaskRef?.startsWith("collect-"));
+    for (const task of collect) {
+      if (task.status !== "done") await updateTask(client, task.id, {
+        expectedVersion: task.version, patch: { status: "done" },
+      });
+    }
+    for (const ref of ["send-performance-to-sponsor", "secondary-send-performance-to-sponsor"]) {
+      await createTask(client, { cardId: issue.cardId, date: issue.publicationDate, description: ref,
+        templateTaskRef: ref, dependsOn: collect.map(task => task.id) });
+    }
 
     // Report endpoint for a single slot omits "/ 0 clicks" when clicks are 0, and includes it when > 0
     const secondaryReport = data(
@@ -695,8 +706,8 @@ describe("newsletter issues", () => {
     assert.equal(data(updated).stats.sent, 131429);
 
     const report = await invoke("GET", "/api/newsletter-issues/391/report");
-    assert.equal(report.statusCode, 200, report.body);
-    assert.equal(data(report).issueId, created.id);
+    assert.equal(report.statusCode, 409, report.body);
+    assert.match(data(report).error, new RegExp(created.id));
   });
 
   it("pulls newsletter metrics and per-slot link clicks from Mailchimp and auto-closes collect tasks", async () => {

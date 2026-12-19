@@ -7,18 +7,39 @@
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import type { NewsletterIssue, NewsletterSlotPosition } from '../db/newsletterIssues';
-import { getTaskConsistent, listTasksByCardConsistent, updateTask } from '../db/tasks';
+import { listTasksByCardConsistent, updateTask } from '../db/tasks';
 import { updateDeliverableAtomic } from '../db/sponsorCrm';
 import { deliverRenderedEmail, SPONSOR_DOC_EMAIL_FROM } from '../sponsorDocs/emailDelivery';
 import { buildSponsorStatsReport } from './statsReport';
 import { issueDeliverables, SLOT_CHANNEL } from './slotBooking';
-import { requireSponsorRoute, ROUTE_SEND_TASK_REFS, SponsorRouteError } from './sponsorRoute';
+import { assessSponsorReport, REPORT_SEND_TASK_REFS } from './reportReadiness';
+import { requireSponsorRoute, SponsorRouteError } from './sponsorRoute';
 
 export class ReportSendError extends Error {
   constructor(readonly statusCode: number, message: string, readonly code: string, readonly detail: Record<string, unknown> = {}) {
     super(message);
     this.name = 'ReportSendError';
   }
+}
+
+export async function prepareIssueReport(
+  client: DynamoDBDocumentClient,
+  issue: NewsletterIssue,
+  position: NewsletterSlotPosition,
+  contactName?: string,
+) {
+  if (issue.status === 'cancelled') throw new ReportSendError(409, `Newsletter issue ${issue.id} is cancelled`, 'issue_cancelled');
+  const tasks = issue.cardId ? await listTasksByCardConsistent(client, issue.cardId) : [];
+  const task = tasks.find(candidate => candidate.templateTaskRef === REPORT_SEND_TASK_REFS[position]);
+  const readiness = assessSponsorReport(issue, position, task, tasks);
+  if (readiness.error || !task) {
+    throw new ReportSendError(409, readiness.error || 'Sponsor report send Task is missing', 'sponsor_report_incomplete');
+  }
+  if (readiness.skippedChannels.length === 3) {
+    throw new ReportSendError(409, `Sponsor report blocked for Card ${issue.cardId}, send Task ${task.id}: all channels were skipped and there are no complete metrics to report.`, 'sponsor_report_incomplete');
+  }
+  const report = buildSponsorStatsReport(issue, position, { contactName, skippedChannels: readiness.skippedChannels });
+  return { task, report };
 }
 
 export async function sendIssueReport(
@@ -31,8 +52,10 @@ export async function sendIssueReport(
   const slot = issue.slots?.[position];
   if (!slot?.sponsor) throw new ReportSendError(422, `${where} has no booked sponsor`, 'slot_not_booked');
   if (!contactName.trim()) throw new ReportSendError(400, 'contactName is required to send the report', 'contact_required');
-  const report = buildSponsorStatsReport(issue, position, { contactName });
-  if (!report.recordedAt) throw new ReportSendError(422, `${where} has no recorded stats; record them before sending the report`, 'stats_missing');
+  const { task, report } = await prepareIssueReport(client, issue, position, contactName);
+  if (task.status !== 'todo' && task.status !== 'waiting') {
+    throw new ReportSendError(409, `Task ${task.id} (${task.templateTaskRef}) is already ${task.status}; the report was not sent`, task.status === 'done' ? 'already_sent' : 'send_task_skipped');
+  }
 
   let route;
   try {
@@ -44,12 +67,6 @@ export async function sendIssueReport(
   if (route.sender !== SPONSOR_DOC_EMAIL_FROM) {
     throw new ReportSendError(422, `${where} route sender is ${route.sender}; reports are sent from ${SPONSOR_DOC_EMAIL_FROM}`, 'sponsor_route_sender');
   }
-  if (!issue.cardId) throw new ReportSendError(422, `${issue.id} has no Card, so there is no send task to close`, 'no_card');
-  const ref = ROUTE_SEND_TASK_REFS[position][0];
-  const task = (await listTasksByCardConsistent(client, issue.cardId)).find((item) => item.templateTaskRef === ref);
-  if (!task) throw new ReportSendError(422, `Card ${issue.cardId} has no ${ref} task`, 'send_task_missing');
-  if (task.status === 'done') throw new ReportSendError(409, `Task ${task.id} (${ref}) is already done; the report was not sent again`, 'already_sent');
-
   const delivery = await deliverRenderedEmail(client, {
     draft: { subject: 'Newsletter performance', body: report.message },
     recipientEmail: route.to,
@@ -62,14 +79,12 @@ export async function sendIssueReport(
     throw new ReportSendError(502, delivery.message || `The report was not sent (${delivery.reason || delivery.state})`, delivery.reason || 'not_sent', { emailDelivery: delivery });
   }
 
-  const current = await getTaskConsistent(client, task.id);
-  if (!current) throw new ReportSendError(500, `Task ${task.id} vanished after the report was sent (Gmail message ${delivery.messageId})`, 'task_missing', { emailDelivery: delivery });
   const now = new Date().toISOString();
   const comment = `Sponsor report sent in thread ${route.threadRef} to ${route.to} (Gmail message ID: ${delivery.messageId})`;
   try {
-    await updateTask(client, current.id, {
-      currentTask: current,
-      expectedVersion: current.version,
+    await updateTask(client, task.id, {
+      currentTask: task,
+      expectedVersion: task.version,
       actorId,
       triggerKind: 'sponsor-report-sent',
       patch: { status: 'done', completedAt: now, completedBy: actorId, comment, externalStatus: `Gmail message ${delivery.messageId}` },
