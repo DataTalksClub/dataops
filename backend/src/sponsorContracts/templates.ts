@@ -1,17 +1,15 @@
-import { GetCommand, PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, GetCommand, PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { validContractEmail } from '../db/sponsorContracts';
 import { TABLE_SPONSOR_CRM } from '../db/tableNames';
-import { realDate } from '../sponsorCrm/model';
-import type { StudentFields } from './studentDetails';
+import { REQUIRED_MARKERS, inspectMarkers } from './markdownTemplate';
 
-const fields = ['name', 'address', 'email', 'project', 'option', 'tuition', 'deadline', 'company'] as const;
-const placeholders = /\{\{([a-z]+)\}\}/g;
 const singleLine = (value: unknown, limit: number) => typeof value === 'string'
   && value.length <= limit && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value) ? value.trim() : '';
 
 export interface ContractTemplate {
   id: string;
   title: string;
+  /** Markdown agreement text with bracketed UI markers (markdownTemplate.ts). */
   text: string;
   countersigner: { name: string; email: string };
   tuitionByOption: Record<string, string>;
@@ -27,29 +25,21 @@ export function parseContractTemplate(id: string, body: Record<string, unknown>,
   const email = singleLine(countersigner?.email, 254).toLowerCase();
   const options = body.tuitionByOption as Record<string, unknown> | undefined;
   const tuitionByOption = Object.fromEntries(['1', '2', '3'].map(option => [option, singleLine(options?.[option], 32)]));
-  const names = new Set([...text.matchAll(placeholders)].map(match => match[1]));
   if (!title || !name || !validContractEmail(email)) return 'Provide a title and a valid countersigner name and email.';
   if (!text || Buffer.byteLength(text) > 60_000 || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text.replace(/\n/g, ''))) {
-    return 'Provide plain-text agreement terms up to 60 KB.';
+    return 'Provide the Markdown agreement text (up to 60 KB) with bracketed UI markers.';
   }
-  if (names.size !== fields.length || !fields.every(field => names.has(field)) || /\{\{|\}\}/.test(text.replaceAll(placeholders, ''))) {
-    return 'The template must include {{name}}, {{address}}, {{email}}, {{project}}, {{option}}, {{tuition}}, {{deadline}} and {{company}}.';
+  if (text.includes('{{') || text.includes('}}')) {
+    return 'The {{placeholder}} format is retired. Use bracketed UI markers: [field:name], [dropdown:option], [signature:student], [date:student] and the rest.';
+  }
+  const { markers, unknown } = inspectMarkers(text);
+  if (unknown.length) return 'Unknown UI marker ' + unknown[0] + '. Supported markers are [field:name], [field:address], [field:email], [field:project], [field:tuition], [field:deadline], [field:company], [dropdown:option], [signature:student], [signature:instructor], [date:student] and [date:instructor].';
+  const missing = REQUIRED_MARKERS.filter(marker => !markers.has(marker));
+  if (missing.length) {
+    return 'The template is missing required UI markers: ' + missing.map(marker => '[' + marker + ']').join(', ') + '.';
   }
   if (Object.values(tuitionByOption).some(value => !value)) return 'Set the upfront tuition for each of options 1, 2 and 3.';
   return { id, title, text, countersigner: { name, email }, tuitionByOption, createdAt: new Date().toISOString(), createdBy: actor };
-}
-
-export function templateStudentFields(input: Record<string, unknown>, template: ContractTemplate): StudentFields | undefined {
-  const [name, address, email, project, option, tuition, deadline, company] = fields.map(field => singleLine(input[field], field === 'email' ? 254 : 400));
-  if (!name || !address || !project || !company || !validContractEmail(email) || email.toLowerCase() === template.countersigner.email
-    || !/^[123]$/.test(option) || !realDate(deadline)) return;
-  const expectedTuition = template.tuitionByOption[option];
-  if (input.tuition !== undefined && tuition !== expectedTuition) return;
-  return { name, address, email: email.toLowerCase(), project, option, tuition: expectedTuition, deadline, company };
-}
-
-export function fillTemplate(template: ContractTemplate, details: StudentFields) {
-  return template.text.replaceAll(placeholders, (_placeholder, field: keyof StudentFields) => details[field]);
 }
 
 const templateKey = (id: string) => ({ PK: 'CONTRACT_TEMPLATE#' + id, SK: 'CONTRACT_TEMPLATE#' + id });
@@ -66,4 +56,11 @@ export async function getContractTemplate(client: DynamoDBDocumentClient, id: st
   if (!Item) return;
   const { PK: _pk, SK: _sk, ...template } = Item;
   return template as ContractTemplate;
+}
+
+export async function deleteContractTemplate(client: DynamoDBDocumentClient, id: string) {
+  await client.send(new DeleteCommand({
+    TableName: TABLE_SPONSOR_CRM, Key: templateKey(id),
+    ConditionExpression: 'attribute_exists(PK)',
+  }));
 }

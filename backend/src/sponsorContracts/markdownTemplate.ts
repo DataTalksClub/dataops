@@ -1,0 +1,331 @@
+import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import { liberationSerifRegular } from '../documents/fonts/liberationSerifRegular';
+import { liberationSerifBold } from '../documents/fonts/liberationSerifBold';
+import { realDate } from '../sponsorCrm/model';
+import { validContractEmail } from '../db/sponsorContracts';
+import { drawInk, type Ink } from './phoneSignature';
+import { UnsupportedAgreementText } from './pdf';
+import type { StudentFields } from './studentDetails';
+
+/**
+ * The one contract-template format: plain Markdown text with bracketed UI
+ * markers written inline, exactly where each element belongs in the document.
+ * The signing page renders an editable input at each field/dropdown marker,
+ * inside the flow of the text; the PDF renders the submitted values at the
+ * same positions. See the design note in the goal workspace
+ * (markdown-ui-template-design-2026-12-19.md).
+ */
+
+export const MARKDOWN_FIELDS = ['name', 'address', 'email', 'project', 'tuition', 'deadline', 'company'] as const;
+export type MarkdownField = (typeof MARKDOWN_FIELDS)[number];
+export type MarkerParty = 'student' | 'instructor';
+
+export type MarkerSegment =
+  | { text: string }
+  | { field: MarkdownField }
+  | { dropdown: 'option' }
+  | { signature: MarkerParty }
+  | { date: MarkerParty };
+
+export type MarkdownBlock =
+  | { type: 'h3'; text: string; gap: boolean }
+  | { type: 'h4'; text: string; gap: boolean }
+  | { type: 'p'; text: string; gap: boolean }
+  | { type: 'p'; segments: MarkerSegment[]; gap: boolean }
+  | { type: 'ul'; items: string[]; gap: boolean }
+  | { type: 'ol'; items: string[]; gap: boolean };
+
+const MARKER = /\[(field|dropdown|signature|date):([a-z]+)\]/g;
+const MARKER_PREFIX = /\[(?:field|dropdown|signature|date):/;
+
+export interface MarkerInspection { markers: Set<string>; unknown: string[] }
+
+/** Every bracketed UI marker in the text, plus any marker-shaped token whose
+ * name is not supported (a typo must fail template creation, not render). */
+export function inspectMarkers(text: string): MarkerInspection {
+  const markers = new Set<string>();
+  const unknown: string[] = [];
+  for (const match of text.matchAll(MARKER)) {
+    const [, kind, name] = match;
+    const valid = (kind === 'field' && (MARKDOWN_FIELDS as readonly string[]).includes(name))
+      || (kind === 'dropdown' && name === 'option')
+      || ((kind === 'signature' || kind === 'date') && (name === 'student' || name === 'instructor'));
+    if (valid) markers.add(kind + ':' + name);
+    else unknown.push(match[0]);
+  }
+  const rest = text.replaceAll(MARKER, '');
+  if (MARKER_PREFIX.test(rest)) unknown.push('[malformed marker]');
+  return { markers, unknown };
+}
+
+export const REQUIRED_MARKERS = [
+  ...MARKDOWN_FIELDS.map((field) => 'field:' + field),
+  'dropdown:option', 'signature:student', 'signature:instructor', 'date:student', 'date:instructor',
+];
+
+/** Splits one source line into text runs and marker segments, in order. */
+export function lineSegments(line: string): MarkerSegment[] {
+  const segments: MarkerSegment[] = [];
+  let last = 0;
+  for (const match of line.matchAll(MARKER)) {
+    if (match.index > last) segments.push({ text: line.slice(last, match.index) });
+    const [, kind, name] = match;
+    if (kind === 'field') segments.push({ field: name as MarkdownField });
+    else if (kind === 'dropdown') segments.push({ dropdown: 'option' });
+    else if (kind === 'signature') segments.push({ signature: name as MarkerParty });
+    else segments.push({ date: name as MarkerParty });
+    last = match.index + match[0].length;
+  }
+  if (last < line.length) segments.push({ text: line.slice(last) });
+  return segments.length ? segments : [{ text: line }];
+}
+
+const paragraph = (line: string, gap: boolean): MarkdownBlock => {
+  const segments = lineSegments(line);
+  return segments.length === 1 && 'text' in segments[0] ? { type: 'p', text: line, gap } : { type: 'p', segments, gap };
+};
+
+/** Parses the Markdown source into the block shapes the signing page renders.
+ * The source is line-oriented: one clause per line, blank lines between
+ * blocks, "- " bullets, and numbered items after a line that ends with ":".
+ * Each block records whether a blank line preceded it (gap), so the PDF
+ * keeps the source's own spacing instead of spreading every line out. */
+export function markdownBlocks(text: string): MarkdownBlock[] {
+  const blocks: MarkdownBlock[] = [];
+  let list: { type: 'ul' | 'ol'; items: string[]; gap: boolean } | null = null;
+  const flush = () => { if (list) { blocks.push(list); list = null; } };
+  let firstLine = true;
+  let prevEndsColon = false;
+  let gap = false;
+  const takeGap = () => { const value = gap && blocks.length > 0; gap = false; return value; };
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    // A blank line ends a list, but the "previous line ends with :" context
+    // carries over it: the source puts a blank line between an intro line
+    // like "6.5. Vesting:" and its numbered items.
+    if (!line) { flush(); gap = true; continue; }
+    if (firstLine) {
+      blocks.push({ type: 'h3', text: line, gap: false });
+      firstLine = false;
+      prevEndsColon = line.endsWith(':');
+      continue;
+    }
+    const bullet = line.match(/^-\s+(.*)$/);
+    if (bullet) {
+      if (list?.type !== 'ul') { flush(); list = { type: 'ul', items: [], gap: takeGap() }; }
+      list.items.push(bullet[1]);
+      prevEndsColon = false;
+      continue;
+    }
+    const numbered = line.match(/^(\d+)\.\s+(.*)$/);
+    if (numbered && line.length < 70 && !line.includes(':')) {
+      flush();
+      blocks.push({ type: 'h4', text: line, gap: takeGap() });
+      prevEndsColon = false;
+      continue;
+    }
+    if (line === 'Student Details') {
+      flush();
+      blocks.push({ type: 'h4', text: line, gap: takeGap() });
+      prevEndsColon = false;
+      continue;
+    }
+    if (numbered && (prevEndsColon || list?.type === 'ol')) {
+      if (list?.type !== 'ol') { flush(); list = { type: 'ol', items: [], gap: takeGap() }; }
+      list.items.push(numbered[2]);
+      prevEndsColon = line.endsWith(':');
+      continue;
+    }
+    flush();
+    blocks.push(paragraph(line, takeGap()));
+    prevEndsColon = line.endsWith(':');
+  }
+  flush();
+  return blocks;
+}
+
+export interface MarkdownChoice { option: string; tuition: string }
+
+export function markdownChoices(tuitionByOption: Record<string, string>): MarkdownChoice[] {
+  return ['1', '2', '3'].map((n) => ({ option: 'Option ' + n, tuition: tuitionByOption[n] }));
+}
+
+const singleLine = (value: unknown, limit: number) => typeof value === 'string'
+  && value.length <= limit && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value) ? value.trim() : '';
+
+interface TemplateLike { countersigner: { email: string }; tuitionByOption: Record<string, string> }
+
+/** Operator prefill at issue time. The address may be empty: the student
+ * completes it on the signing page. Everything else is required. */
+export function markdownPrefill(input: Record<string, unknown>, template: TemplateLike): StudentFields | undefined {
+  const name = singleLine(input.name, 400);
+  const address = input.address === undefined || input.address === '' ? '' : singleLine(input.address, 400);
+  const addressInvalid = input.address !== undefined && input.address !== '' && !address;
+  const email = singleLine(input.email, 254).toLowerCase();
+  const project = singleLine(input.project, 400);
+  const company = singleLine(input.company, 400);
+  const optionNumber = singleLine(input.option, 8);
+  const deadline = singleLine(input.deadline, 10);
+  if (!name || addressInvalid || !project || !company
+    || !validContractEmail(email) || email === template.countersigner.email
+    || !/^[123]$/.test(optionNumber) || !realDate(deadline)) return;
+  const tuition = template.tuitionByOption[optionNumber];
+  if (!tuition) return;
+  if (input.tuition !== undefined && singleLine(input.tuition, 32) !== tuition) return;
+  return { name, address, email, project, option: 'Option ' + optionNumber, tuition, deadline, company };
+}
+
+/** The student's own submission on the signing page. Every field is required
+ * here (this is where an address left empty at issue time gets supplied), the
+ * email must be the invited signer's, and tuition follows the chosen option. */
+export function markdownDetails(input: unknown, choices: MarkdownChoice[], signerEmail: string): StudentFields | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return;
+  const raw = input as Record<string, unknown>;
+  const value = (key: string) => typeof raw[key] === 'string' ? raw[key].trim() : '';
+  const choice = choices.find((item) => item.option === value('option'));
+  if (!choice) return;
+  const details: StudentFields = {
+    name: value('name'), address: value('address'), email: signerEmail, project: value('project'),
+    option: choice.option, tuition: choice.tuition, deadline: value('deadline'), company: value('company'),
+  };
+  if (value('email').toLowerCase() !== signerEmail.toLowerCase()) return;
+  if (!realDate(details.deadline)) return;
+  const entries = [details.name, details.address, details.email, details.project, details.option, details.tuition, details.deadline, details.company];
+  if (entries.some((entry) => !entry || entry.length > 160 || /[\x00-\x1f\x7f]/.test(entry))) return;
+  return details;
+}
+
+export interface MarkdownSignature { name?: string; ink?: Ink; date?: string }
+export type MarkdownSignatures = Partial<Record<MarkerParty, MarkdownSignature>>;
+
+const SIGNATURE_WIDTH = 180;
+const RULE_WIDTH = 110;
+
+interface Atom {
+  advance: number;
+  word?: string;
+  signature?: MarkerParty;
+  rule?: boolean;
+}
+
+interface Placement { page: PDFPage; x: number; y: number; signature?: MarkerParty; rule?: boolean }
+
+function atomsForSegments(
+  segments: MarkerSegment[], values: StudentFields, signatures: MarkdownSignatures,
+  font: PDFFont, size: number, maxWidth: number, drawn: string[],
+): Atom[] {
+  const atoms: Atom[] = [];
+  const words = (text: string) => {
+    drawn.push(text);
+    for (const part of text.split(/(\s+)/)) {
+      if (!part) continue;
+      if (/^\s+$/.test(part)) { atoms.push({ advance: font.widthOfTextAtSize(' ', size) }); continue; }
+      if (font.widthOfTextAtSize(part, size) <= maxWidth) { atoms.push({ advance: font.widthOfTextAtSize(part, size), word: part }); continue; }
+      for (const char of part) atoms.push({ advance: font.widthOfTextAtSize(char, size), word: char });
+    }
+  };
+  for (const segment of segments) {
+    if ('text' in segment) words(segment.text);
+    else if ('field' in segment) words(values[segment.field] || '');
+    else if ('dropdown' in segment) words(values.option);
+    else if ('date' in segment) {
+      const date = signatures[segment.date]?.date || '';
+      if (date) words(date);
+      else atoms.push({ advance: RULE_WIDTH, rule: true });
+    } else if ('signature' in segment) atoms.push({ advance: SIGNATURE_WIDTH, signature: segment.signature });
+  }
+  return atoms;
+}
+
+/** Renders the agreement from its Markdown source: submitted (or prefilled)
+ * values at the field and dropdown markers, signing dates at the date
+ * markers, and ink or "/s/ name" at the signature markers (a blank rule
+ * while a party has not signed). Throws UnsupportedAgreementText when the
+ * serif fonts cannot render a character. */
+export async function renderMarkdownPdf(
+  title: string, sourceText: string, values: StudentFields, signatures: MarkdownSignatures = {},
+): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  pdf.registerFontkit(fontkit);
+  const font = await pdf.embedFont(Buffer.from(liberationSerifRegular, 'base64'), { subset: true });
+  const bold = await pdf.embedFont(Buffer.from(liberationSerifBold, 'base64'), { subset: true });
+  const drawn: string[] = [title];
+  for (const party of ['student', 'instructor'] as const) {
+    const signature = signatures[party];
+    if (signature?.name) drawn.push('/s/ ' + signature.name);
+    if (signature?.date) drawn.push(signature.date);
+  }
+  const blocks = markdownBlocks(sourceText);
+  // Measure every atom first so the character check covers the whole render.
+  interface Row { atoms: Atom[]; face: PDFFont; size: number; indent: number; signatureRow: boolean; gapBefore: boolean }
+  const rows: Row[] = [];
+  const buildRow = (segments: MarkerSegment[], face: PDFFont, size: number, indent: number, gapBefore = false): Row => {
+    const atoms = atomsForSegments(segments, values, signatures, face, size, 495 - indent, drawn);
+    return { atoms, face, size, indent, signatureRow: atoms.some((atom) => atom.signature), gapBefore };
+  };
+  for (const block of blocks) {
+    if (block.type === 'h3') rows.push(buildRow([{ text: block.text }], bold, 12, 0, block.gap));
+    else if (block.type === 'h4') rows.push(buildRow([{ text: block.text }], bold, 11.5, 0, block.gap));
+    else if (block.type === 'ul') block.items.forEach((item, index) => rows.push(buildRow([{ text: '- ' }, ...lineSegments(item)], font, 10.5, 12, index === 0 && block.gap)));
+    else if (block.type === 'ol') block.items.forEach((item, index) => rows.push(buildRow([{ text: (index + 1) + '. ' }, ...lineSegments(item)], font, 10.5, 12, index === 0 && block.gap)));
+    else if ('segments' in block) rows.push(buildRow(block.segments, font, 10.5, 0, block.gap));
+    else rows.push(buildRow([{ text: block.text }], font, 10.5, 0, block.gap));
+  }
+  const regular = new Set(font.getCharacterSet());
+  const headings = new Set(bold.getCharacterSet());
+  if ([...drawn.join('')].some((char) => !regular.has(char.codePointAt(0)!) || !headings.has(char.codePointAt(0)!))) {
+    throw new UnsupportedAgreementText('The agreement uses characters the PDF font cannot render.');
+  }
+  let page = pdf.addPage([595.28, 841.89]);
+  let y = 790;
+  pdf.setTitle(title);
+  pdf.setSubject('Electronic signing agreement');
+  const placements: Placement[] = [];
+  const newPage = () => { page = pdf.addPage([595.28, 841.89]); y = 790; };
+  const writeTitle = () => {
+    page.drawText(title, { x: 50, y, font: bold, size: 14 });
+    y -= 20;
+  };
+  writeTitle();
+  for (const row of rows) {
+    if (row.gapBefore) { y -= 6; if (y < 60) newPage(); }
+    if (row.signatureRow) {
+      if (y - 30 < 60) newPage();
+      y -= 12;
+    }
+    const lineHeight = row.size + 4;
+    let x = 50 + row.indent;
+    const maxX = 50 + 495;
+    let rowStart = true;
+    const newline = () => { y -= lineHeight; if (y < 60) newPage(); x = 50 + row.indent; rowStart = true; };
+    for (const atom of row.atoms) {
+      if (!atom.word && !atom.signature && !atom.rule) {
+        if (!rowStart) x += atom.advance;
+        continue;
+      }
+      if (x + atom.advance > maxX && !rowStart) newline();
+      if (atom.word) page.drawText(atom.word, { x, y, font: row.face, size: row.size });
+      else placements.push({ page, x, y, signature: atom.signature, rule: atom.rule });
+      x += atom.advance;
+      rowStart = false;
+    }
+    y -= lineHeight;
+    if (y < 60) newPage();
+  }
+  for (const placement of placements) {
+    if (placement.rule) {
+      placement.page.drawLine({ start: { x: placement.x, y: placement.y - 2 }, end: { x: placement.x + RULE_WIDTH, y: placement.y - 2 }, thickness: 0.7, color: rgb(0.4, 0.4, 0.4) });
+      continue;
+    }
+    const signature = placement.signature ? signatures[placement.signature] : undefined;
+    if (signature?.ink) {
+      drawInk(placement.page, signature.ink, placement.x + 3, placement.y + 24, Math.min((SIGNATURE_WIDTH - 6) / 600, 24 / 200));
+    } else if (signature?.name) {
+      placement.page.drawText('/s/ ' + signature.name, { x: placement.x, y: placement.y, font, size: 10.5 });
+    } else {
+      placement.page.drawLine({ start: { x: placement.x, y: placement.y - 2 }, end: { x: placement.x + SIGNATURE_WIDTH, y: placement.y - 2 }, thickness: 0.7, color: rgb(0.4, 0.4, 0.4) });
+    }
+  }
+  return pdf.save();
+}

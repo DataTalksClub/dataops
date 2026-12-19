@@ -12,6 +12,7 @@ import { getClient } from '../src/db/client';
 import { createUserWithId } from '../src/db/users';
 import { setContractEmailDepsForTests } from '../src/sponsorContracts/emailDelivery';
 import { sha256Hex } from '../src/sponsorContracts/pdf';
+import { extractPdfAgreementBlocks } from '../src/documents/pdfAgreementBlocks';
 import { listDealAttachments } from '../src/db/dealAttachments';
 
 const USER_ID = '00000000-0000-0000-0000-00000000000d';
@@ -669,15 +670,46 @@ describe('esign request', () => {
     });
   }
 
-  it('creates an independent editable copy and sends its frozen agreement in order', async () => {
+  it('creates an independent editable copy and signs its Markdown agreement in order', async () => {
     const endpoint = '/api/contracts/templates/student-agreement-test';
     const template = {
       title: 'Test Student Agreement',
-      text: 'Student Details\n\nName: {{name}}\nAddress: {{address}}\nEmail: {{email}}\nProject: {{project}}\nOption: {{option}}\nTuition: {{tuition}}\nPayment deadline: {{deadline}}\nCompany: {{company}}\n\n1. Scope\n\nTest agreement.',
+      text: [
+        'Student Details',
+        '',
+        'Full legal name: [field:name]',
+        'Full address: [field:address]',
+        'Email: [field:email]',
+        'Course project: [field:project]',
+        'Selected Option: [dropdown:option]',
+        'Upfront tuition: [field:tuition]',
+        'Payment deadline: [field:deadline]',
+        'Existing company: [field:company]',
+        '',
+        '1. Scope',
+        '',
+        'Test agreement.',
+        '',
+        '12. Signatures',
+        '',
+        'Student',
+        '',
+        'Full legal name: [field:name]',
+        'Selected Option: [dropdown:option]',
+        'Date: [date:student]',
+        'Signature: [signature:student]',
+        '',
+        'Instructor',
+        '',
+        'Date: [date:instructor]',
+        'Signature: [signature:instructor]',
+      ].join('\n'),
       countersigner: { name: 'Esign Tester', email: 'staff@example.test' },
       tuitionByOption: { '1': 'US$15', '2': 'US$10', '3': 'US$5' },
     };
-    assert.equal((await invoke('PUT', endpoint, { ...template, text: '{{name}}' })).statusCode, 400);
+    // The retired {{placeholder}} format and incomplete marker sets are refused.
+    assert.equal((await invoke('PUT', endpoint, { ...template, text: 'Name: {{name}}' })).statusCode, 400);
+    assert.equal((await invoke('PUT', endpoint, { ...template, text: 'Student Details\n\nNo markers here.' })).statusCode, 400);
     const created = await invoke('PUT', endpoint, template);
     assert.equal(created.statusCode, 201, created.body);
     assert.equal(data(created).state, 'ready');
@@ -688,16 +720,18 @@ describe('esign request', () => {
     assert.equal(data(copy).status, 'draft');
     const base = '/api/contracts/' + data(copy).id;
     assert.equal((await invoke('POST', base + '/send')).statusCode, 409);
-    const details = {
-      name: 'Éva Test', address: 'Example Straße 1, Berlin', email: TEST_SIGNER, project: 'Demo project',
+    const prefill = {
+      name: 'Éva Test', address: '', email: TEST_SIGNER, project: 'Demo project',
       option: '2', deadline: '2027-01-05', company: 'none',
     };
-    assert.equal((await invoke('PATCH', base + '/draft', { ...details, tuition: 'US$5' })).statusCode, 400);
-    const filled = await invoke('PATCH', base + '/draft', details);
+    assert.equal((await invoke('PATCH', base + '/draft', { ...prefill, address: 'Example Straße 1, Berlin', tuition: 'US$5' })).statusCode, 400);
+    // The address may be left empty at issue time; the student completes it.
+    const filled = await invoke('PATCH', base + '/draft', prefill);
     assert.equal(filled.statusCode, 200, filled.body);
     assert.equal(data(filled).studentDetails.tuition, 'US$10');
+    assert.equal(data(filled).studentDetails.address, '');
     assert.equal((await invoke('GET', base + '/pdf?which=draft')).statusCode, 200);
-    const edited = await invoke('PATCH', base + '/draft', { ...details, project: 'Updated project' });
+    const edited = await invoke('PATCH', base + '/draft', { ...prefill, project: 'Updated project' });
     assert.equal(edited.statusCode, 200, edited.body);
     assert.deepEqual(data(await invoke('POST', endpoint + '/copy')).signers, []);
     assert.equal(data(await invoke('GET', endpoint)).text, template.text);
@@ -707,9 +741,13 @@ describe('esign request', () => {
     assert.equal(sent.statusCode, 200, sent.body);
     const { contract, signingUrls } = data(sent);
     assert.equal(contract.status, 'sent');
+    const stored = await getContract(client, contract.id);
+    assert.equal(stored?.document.markdown, true);
+    assert.equal(stored?.document.source, undefined);
+    assert.equal(typeof stored?.document.sourceText, 'string');
     assert.deepEqual(Object.keys(signingUrls), ['external']);
     assert.equal(sentMail.length, count + 2, 'student invitation and countersigner status notice');
-    assert.equal((await invoke('PATCH', base + '/draft', details)).statusCode, 409);
+    assert.equal((await invoke('PATCH', base + '/draft', prefill)).statusCode, 409);
     const token = new URL(signingUrls.external).searchParams.get('token');
     const page = await invoke('GET', base + '/signing?token=' + token);
     assert.equal(page.statusCode, 200, page.body);
@@ -717,12 +755,39 @@ describe('esign request', () => {
     assert.equal(review.pendingRole, 'external');
     assert.equal(review.student, undefined);
     assert.equal(review.recipientDetails, undefined);
-    assert.match(JSON.stringify(review.agreementBlocks), /Updated project/);
-    const bytes = Buffer.from((await invoke('GET', base + '/signing?pdf=1&token=' + token)).body, 'base64');
-    assert.equal(sha256Hex(bytes), contract.document.sha256);
+    // The fields ride inside the agreement blocks, at their marker positions.
+    assert.deepEqual(review.markdown.choices, [
+      { option: 'Option 1', tuition: 'US$15' }, { option: 'Option 2', tuition: 'US$10' }, { option: 'Option 3', tuition: 'US$5' },
+    ]);
+    assert.equal(review.markdown.details.project, 'Updated project');
+    assert.equal(review.markdown.details.address, '');
+    const segmentBlock = review.agreementBlocks.find((block: any) => Array.isArray(block.segments)
+      && block.segments.some((segment: any) => segment.field === 'address'));
+    assert.ok(segmentBlock, 'a block carries the address field inline');
+    assert.ok(segmentBlock.segments.some((segment: any) => segment.text?.includes('Full address')));
+    const prefillPdf = Buffer.from((await invoke('GET', base + '/signing?pdf=1&token=' + token)).body, 'base64');
+    assert.match(JSON.stringify(await extractPdfAgreementBlocks(prefillPdf)), /Updated project/);
 
     const ink = [[[18, 60], [42, 4], [85, 68], [120, 25]]];
-    const accepted = await invoke('POST', base + '/sign', { token, typedName: details.name, consent: true, drawnInk: ink });
+    // Signing before the details are submitted is refused.
+    assert.equal((await invoke('POST', base + '/sign', { token, typedName: prefill.name, consent: true, drawnInk: ink })).statusCode, 409);
+    const submitted = {
+      name: 'Éva Testova', address: 'Example Straße 1, Berlin', email: TEST_SIGNER, project: 'Final project',
+      option: 'Option 2', deadline: '2027-01-05', company: 'none',
+    };
+    assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, address: '' } })).statusCode, 400);
+    assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, email: 'other@example.test' } })).statusCode, 400);
+    const savedDetails = await invoke('POST', base + '/markdown-details', { token, details: submitted });
+    assert.equal(savedDetails.statusCode, 200, savedDetails.body);
+    const reviewHash = data(savedDetails).sha256;
+    const filledPdf = Buffer.from((await invoke('GET', base + '/signing?pdf=1&token=' + token)).body, 'base64');
+    const filledText = JSON.stringify(await extractPdfAgreementBlocks(filledPdf));
+    assert.match(filledText, /Éva Testova/);
+    assert.match(filledText, /Final project/);
+    assert.match(filledText, /Option 2/);
+    // The typed name must be the name from the submitted details, not the prefill.
+    assert.equal((await invoke('POST', base + '/sign', { token, typedName: prefill.name, consent: true, reviewHash, drawnInk: ink })).statusCode, 400);
+    const accepted = await invoke('POST', base + '/sign', { token, typedName: submitted.name, consent: true, reviewHash, drawnInk: ink });
     assert.equal(accepted.statusCode, 200, accepted.body);
     assert.equal(data(accepted).awaitingRole, 'external-2');
     assert.equal(sentMail.length, count + 3);
@@ -732,14 +797,23 @@ describe('esign request', () => {
     const before = process.env.E2E_TEMPLATE_ACTOR_ID;
     process.env.E2E_TEMPLATE_ACTOR_ID = USER_ID;
     try {
-      const completed = await invoke('POST', base + '/approve', { token: ownerToken, typedName: 'Esign Tester', consent: true, drawnInk: ink });
+      const completed = await invoke('POST', base + '/approve', { token: ownerToken, typedName: 'Esign Tester', consent: true, reviewHash, drawnInk: ink });
       assert.equal(completed.statusCode, 200, completed.body);
       assert.equal(data(completed).contract.status, 'signed');
       assert.equal(data(await invoke('POST', base + '/verify')).intact, true);
+      const signedPdf = Buffer.from((await invoke('GET', base + '/signing?pdf=1&token=' + ownerToken)).body, 'base64');
+      const signedText = JSON.stringify(await extractPdfAgreementBlocks(signedPdf));
+      assert.match(signedText, /Éva Testova/);
+      assert.match(signedText, /Example Straße 1, Berlin/);
+      assert.match(signedText, /Final project/);
+      assert.match(signedText, /Option 2/);
     } finally {
       if (before === undefined) delete process.env.E2E_TEMPLATE_ACTOR_ID;
       else process.env.E2E_TEMPLATE_ACTOR_ID = before;
     }
+    // A retired template can be deleted; copies already made are unaffected.
+    assert.equal((await invoke('DELETE', endpoint)).statusCode, 200);
+    assert.equal((await invoke('GET', endpoint)).statusCode, 404);
   });
 
 });

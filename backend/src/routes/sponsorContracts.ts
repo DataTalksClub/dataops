@@ -30,7 +30,7 @@ import {
 import { getUser } from '../db/users';
 import { deleteSignature, savedSignature, saveSignature } from '../sponsorContracts/signatureProfile';
 import { makeTransfer, validInk } from '../sponsorContracts/phoneSignature';
-import { filledStudentPdf, studentBlocks, studentFields, studentTemplate } from '../sponsorContracts/studentDetails';
+import { filledStudentPdf, studentBlocks, studentFields, studentTemplate, type StudentFields } from '../sponsorContracts/studentDetails';
 import { filledRecipientPdf, recipientDefaults, recipientFields, signedRecipientPdf } from '../sponsorContracts/recipientDetails';
 import { expiredRecipient, reserveRecovery } from '../sponsorContracts/linkRecovery';
 import { PDFDocument } from 'pdf-lib';
@@ -42,7 +42,8 @@ import { createDealAttachment } from '../db/dealAttachments';
 import { parseJsonObjectEvent as parse } from '../http';
 import { headerValue } from '../httpHeaders';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
-import { fillTemplate, getContractTemplate, parseContractTemplate, saveContractTemplate, templateStudentFields } from '../sponsorContracts/templates';
+import { deleteContractTemplate, getContractTemplate, parseContractTemplate, saveContractTemplate } from '../sponsorContracts/templates';
+import { markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, renderMarkdownPdf, type MarkdownSignatures } from '../sponsorContracts/markdownTemplate';
 
 // Kept separate from http.json: also sends Cache-Control: no-store and Referrer-Policy: no-referrer, plus optional extraHeaders.
 const json = (statusCode: number, body: unknown, extraHeaders?: Record<string, string>): LambdaResponse => ({ statusCode, headers: Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }, extraHeaders), body: JSON.stringify(body) });
@@ -99,7 +100,7 @@ function findSignerByToken(contract: Record<string, any>, token: string, now = n
 /** Anonymous external requests: token-gated signing page reads and actions. */
 export function isAnonymousSponsorContractRequest(method: string, path: string): boolean {
   const m = method.toUpperCase();
-  if (m === 'POST' && /^\/api\/contracts\/[^/]+\/(request-link|student-details|recipient-details|phone-link|phone-upload|phone-status)$/.test(path)) return true;
+  if (m === 'POST' && /^\/api\/contracts\/[^/]+\/(request-link|student-details|recipient-details|markdown-details|phone-link|phone-upload|phone-status)$/.test(path)) return true;
   return /^(GET|POST)$/.test(m) && /^\x2Fapi\x2Fcontracts\x2F[^\x2F]+\x2F(signing|sign|decline)\x2F?$/.test(path);
 }
 
@@ -307,7 +308,7 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   if (contractId && contractMatch?.[2] === '/request-link' && m === 'POST') {
     return requestSigningLink(client, event, contractId, body?.token, nowDate);
   }
-  if (contractId && m === 'POST' && ['/student-details', '/recipient-details', '/phone-link', '/phone-upload', '/phone-status'].includes(contractMatch?.[2] || '')) {
+  if (contractId && m === 'POST' && ['/student-details', '/recipient-details', '/markdown-details', '/phone-link', '/phone-upload', '/phone-status'].includes(contractMatch?.[2] || '')) {
     return handleSigningRequest(reqPath, m, event, client, contractId, body, today, nowDate);
   }
   // Anonymous token-gated signing endpoints never require a session.
@@ -325,10 +326,10 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
     if (contract.status !== 'draft' || contract.document.source) return json(409, { error: 'This agreement is locked for signing.' });
     const template = await getContractTemplate(client, contract.templateId);
     if (!template) return json(409, { error: 'The source template is unavailable.' });
-    const details = body && templateStudentFields(body, template);
-    if (!details) return json(400, { error: 'Provide the student details, a valid email and YYYY-MM-DD deadline, an option from 1 to 3, and matching tuition if supplied.' });
+    const details = body && markdownPrefill(body, template);
+    if (!details) return json(400, { error: 'Provide the student details, a valid email and YYYY-MM-DD deadline, and an option from 1 to 3 (the address may be left empty; matching tuition if supplied).' });
     try {
-      await renderTextPdf(template.title, fillTemplate(template, details), 'agreement');
+      await renderMarkdownPdf(template.title, template.text, details);
       const updated = await updateContract(client, contract, {
         studentDetails: details,
         signers: [
@@ -429,7 +430,7 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
       if (which === 'draft' && contract.templateId && !contract.document.source) {
         const template = await getContractTemplate(client, contract.templateId);
         if (!template || !contract.studentDetails) return json(409, { error: 'Fill in the draft before downloading a PDF.' });
-        const bytes = await renderTextPdf(template.title, fillTemplate(template, contract.studentDetails), 'agreement');
+        const bytes = await renderMarkdownPdf(template.title, template.text, contract.studentDetails);
         return pdfResponse(contract.id, bytes, 'draft', 'attachment');
       }
       return await respondPdf(client, contract, which);
@@ -483,13 +484,14 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
       if (Date.parse(contract.sendInProgressUntil || '') > Date.now()) return json(409, { error: 'Sending is already in progress.' });
       try {
         const changes: Record<string, unknown> = { sendInProgressUntil: new Date(Date.now() + 120_000).toISOString() };
-        if (!contract.document.source) {
+        if (!contract.document.markdown) {
           const template = await getContractTemplate(client, contract.templateId);
           if (!template) return json(409, { error: 'The source template is unavailable.' });
-          const bytes = Buffer.from(await renderTextPdf(template.title, fillTemplate(template, contract.studentDetails), 'agreement'));
-          const source = await saveFile(contract.id, 'document-source.pdf', bytes, 'application/pdf');
-          changes.document = { ...contract.document, source, sha256: sha256Hex(bytes),
-            sizeBytes: bytes.length, pages: (await PDFDocument.load(bytes)).getPageCount() };
+          // Markdown documents keep their source text and render on demand;
+          // the hash binds the exact text plus the operator prefill.
+          changes.document = { ...contract.document, markdown: true, sourceText: template.text,
+            sha256: sha256Hex(Buffer.from(template.text + '\n' + JSON.stringify(contract.studentDetails))),
+            choices: markdownChoices(template.tuitionByOption) };
           changes.linkOnly = body?.linkOnly === true ? true : undefined;
         }
         contract = await updateContract(client, contract, changes);
@@ -663,7 +665,10 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
     const template = parseContractTemplate(id, body, actor(event));
     if (typeof template === 'string') return json(400, { error: template });
     try {
-      await renderTextPdf(template.title, template.text, 'agreement');
+      await renderMarkdownPdf(template.title, template.text, {
+        name: 'Proof Student', address: '1 Proof Street', email: 'proof@example.test', project: 'Proof Project',
+        option: 'Option 1', tuition: template.tuitionByOption['1'], deadline: '2027-01-05', company: 'Proof Company',
+      });
       await saveContractTemplate(client, template);
     } catch (error) {
       if (error instanceof UnsupportedAgreementText) return json(422, { error: error.message });
@@ -675,6 +680,15 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
   const template = await getContractTemplate(client, id);
   if (!template) return json(404, { error: 'Template not found' });
   if (!copy && method === 'GET') return json(200, { ...template, state: 'ready' });
+  if (!copy && method === 'DELETE') {
+    try {
+      await deleteContractTemplate(client, id);
+    } catch (error) {
+      if ((error as Error).name === 'ConditionalCheckFailedException') return json(404, { error: 'Template not found' });
+      throw error;
+    }
+    return json(200, { deleted: id });
+  }
   if (copy && method === 'POST') {
     const record = await resolveEsignRecord(client, body?.recordId);
     if (record && 'statusCode' in record) return record;
@@ -961,6 +975,18 @@ async function handleSigningRequest(
       // Secondary PDF action: download=1 saves it; without download=1 serves inline.
       // Once complete the signer gets the signed copy with its certificate page.
       const disposition = event.queryStringParameters?.download === '1' ? 'attachment' : 'inline';
+      if (current.document?.markdown) {
+        // Markdown documents have no frozen source PDF: serve the signed copy,
+        // the stored filled review, or a fresh render of the prefill.
+        try {
+          if (current.signedPdf) return await respondPdf(client, current, 'signed', disposition);
+          if (current.document.review) {
+            return await respondPdf(client, { ...current, document: { ...current.document, source: current.document.review } }, 'draft', disposition);
+          }
+          const bytes = await renderMarkdownPdf(current.document.title, current.document.sourceText, current.studentDetails);
+          return pdfResponse(contractId, bytes, 'draft', disposition);
+        } catch { return json(503, { error: 'The document is unavailable', code: 'contract_pdf_unavailable' }); }
+      }
       if (current.document?.review && !current.signedPdf) {
         current = { ...current, document: { ...current.document, source: current.document.review } };
       }
@@ -982,10 +1008,16 @@ async function handleSigningRequest(
     const template = current.document && !current.templateId && studentTemplate(agreementBlocks, current.document.keyTerms?.option);
     const defaults = !current.templateId && !template && current.document && (ownerSigns || signers.length === 1)
       ? await recipientDefaults(await readFile(current.document.source), ownerSigns) : undefined;
+    const markdown = current.document?.markdown ? {
+      choices: current.document.choices || [],
+      details: current.document.review?.details || current.studentDetails,
+      hash: current.document.review?.sha256,
+    } : undefined;
     const pending = pendingSigner(current);
     return json(200, {
       contract: publicContract(current),
-      agreementBlocks: template?.supported ? studentBlocks(agreementBlocks, template, current.document.review?.details) : agreementBlocks,
+      agreementBlocks: markdown ? markdownBlocks(current.document.sourceText) : (template?.supported ? studentBlocks(agreementBlocks, template, current.document.review?.details) : agreementBlocks),
+      ...(markdown && { markdown }),
       ...(template && { student: {
         supported: template.supported, choices: template.choices.map(([option, tuition]: string[]) => ({ option, tuition })),
         details: current.document.review?.details, hash: current.document.review?.sha256,
@@ -1042,8 +1074,9 @@ async function handleSigningRequest(
   }
   const isStudentDetails = reqPath.endsWith('/student-details');
   const isRecipientDetails = reqPath.endsWith('/recipient-details');
+  const isMarkdownDetails = reqPath.endsWith('/markdown-details');
   let recipientReview: ReturnType<typeof recipientFields>;
-  if (isSign && contract.templateId && !ownerApproval && typedName !== signer.name) {
+  if (isSign && contract.templateId && !contract.document?.markdown && !ownerApproval && typedName !== signer.name) {
     return json(400, { error: 'Use the full legal name on the agreement.' });
   }
   if (!isDecline && contract.document && !contract.templateId) {
@@ -1086,7 +1119,39 @@ async function handleSigningRequest(
       }
     }
   }
-  if (isStudentDetails || isRecipientDetails) return json(409, { error: 'No editable fields for this document.' });
+  if (contract.document?.markdown) {
+    if (isMarkdownDetails) {
+      if (signers.some(s => s.signedAt)) return json(409, { error: 'Details cannot be changed.' });
+      const details = markdownDetails(body?.details, contract.document.choices || [], signer.email);
+      if (!details) return json(400, { error: 'Check the required agreement details.' });
+      let bytes: Buffer;
+      try {
+        bytes = Buffer.from(await renderMarkdownPdf(contract.document.title, contract.document.sourceText, details));
+      } catch {
+        return json(422, { error: 'The details do not fit this document. Shorten long entries or contact the sender.' });
+      }
+      const sha256 = sha256Hex(bytes);
+      const stored = await saveFile(contract.id, 'agreement-review-' + sha256 + '.pdf', bytes, 'application/pdf');
+      const review = { ...stored, details, sha256 };
+      await updateContract(client, contract, {
+        document: { ...contract.document, review },
+        signers: signers.map(({ phone: _phone, ...item }) => item),
+      }, { actorId: 'signer:' + signer.role, action: 'details-filled', role: signer.role, detail: 'Review SHA-256 ' + review.sha256 });
+      return json(200, { sha256 });
+    }
+    if (isSign) {
+      if (!contract.document.review || body?.reviewHash !== activeHash) {
+        return json(409, { error: 'Please complete your details and review the current PDF before signing.' });
+      }
+      if (!ownerApproval) {
+        const reviewDetails = contract.document.review?.details as StudentFields | undefined;
+        if (!reviewDetails || typedName !== reviewDetails.name) {
+          return json(400, { error: 'Use the full legal name from your agreement details.' });
+        }
+      }
+    }
+  }
+  if (isStudentDetails || isRecipientDetails || isMarkdownDetails) return json(409, { error: 'No editable fields for this document.' });
   if (reqPath.endsWith('/phone-link')) {
     const email = body?.emailLink === true;
     if (email && (contract.linkOnly || signer.emailDeliveryState !== 'sent')) return json(403, { error: 'Use the QR code instead.' });
@@ -1177,13 +1242,25 @@ async function handleSigningRequest(
   auditEvents.push({ action: 'signed', at: now, role: signer.role, detail: signDetail, ip, userAgent });
   auditEvents.push({ action: 'completed', at: now, detail: 'All signers have signed; document finalized and hashed' });
   const reviewed = contract.document?.review;
-  const sourceBytes = contract.document ? await readFile(reviewed || contract.document.source) : undefined;
-  if (reviewed && sha256Hex(sourceBytes!) !== reviewed.sha256) return json(409, { error: 'Review document changed.' });
+  const isMarkdownDocument = contract.document?.markdown === true;
+  const sourceBytes = contract.document && !isMarkdownDocument ? await readFile(reviewed || contract.document.source) : undefined;
+  if (!isMarkdownDocument && reviewed && sha256Hex(sourceBytes!) !== reviewed.sha256) return json(409, { error: 'Review document changed.' });
   const firstSignatureDate = nextSigners[0].signedAt || now;
-  const prepared = recipientReview && sourceBytes
+  let prepared = recipientReview && sourceBytes
     ? await signedRecipientPdf(sourceBytes, recipientReview, berlinDate(new Date(firstSignatureDate)),
       ownerInk && { date: berlinDate(nowDate), ink: ownerInk }, nextSigners[0].ink)
     : sourceBytes;
+  if (isMarkdownDocument) {
+    // The signed PDF renders from the same Markdown source the student saw:
+    // submitted values at the field markers, ink at the signature markers,
+    // Berlin signing dates at the date markers.
+    const byOrder = [...nextSigners].sort((a, b) => a.order - b.order);
+    const signatures: MarkdownSignatures = {
+      student: { name: byOrder[0].typedName || byOrder[0].name, ink: byOrder[0].ink, date: berlinDate(new Date(byOrder[0].signedAt || now)) },
+      instructor: { name: byOrder[1].typedName || byOrder[1].name, ink: byOrder[1].ink, date: berlinDate(new Date(byOrder[1].signedAt || now)) },
+    };
+    prepared = Buffer.from(await renderMarkdownPdf(contract.document!.title, contract.document!.sourceText, contract.document!.review.details, signatures));
+  }
   const bytes = contract.document
     ? await renderSignedDocumentPdf(prepared!, { contractId, title: contract.document.title, sourceSha256: reviewed?.sha256 || contract.document.sha256, alreadySignedBy: contract.document.alreadySignedBy || [], signers: nextSigners, auditEvents })
     : await renderContractPdf(contract.terms, { contractId, signers: nextSigners, auditEvents });
