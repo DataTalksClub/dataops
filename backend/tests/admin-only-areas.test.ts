@@ -138,7 +138,6 @@ const SIGNER_LOOKALIKES: RouteCase[] = [
   { method: 'GET', path: '/api/contracts/some-contract/phone-status?token=junk' },
   { method: 'POST', path: '/api/contracts', body: { token: 'junk', dealId: 'some-deal' } },
   { method: 'POST', path: '/api/contracts/some-contract/send', body: { token: 'junk' } },
-  { method: 'POST', path: '/api/contracts/esign', body: { token: 'junk' } },
 ];
 
 /** Routes a non-admin account works in every day. */

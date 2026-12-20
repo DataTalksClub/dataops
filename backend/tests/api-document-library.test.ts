@@ -9,6 +9,8 @@ import { getClient } from '../src/db/client';
 import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
 import type { LambdaResponse } from '../src/types';
 import { setContractEmailDepsForTests } from '../src/sponsorContracts/emailDelivery';
+import { createUploadedEsign } from './helpers/esign-fixture';
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 const TEST_UPLOAD_DIR = path.join(__dirname, '..', 'test-uploads-doclib-' + process.pid);
 const TEST_SIGNER = 'dev@example.test';
@@ -40,6 +42,7 @@ async function samplePdf(text: string): Promise<Buffer> {
 
 describe('API - Document library', () => {
   let handler: typeof import('../src/handler').handler;
+  let client: DynamoDBDocumentClient;
   const sentMail: any[] = [];
 
   const invoke = (method: string, path: string, body?: unknown, headers?: Record<string, string>) => {
@@ -57,7 +60,8 @@ describe('API - Document library', () => {
   before(async () => {
     process.env.UPLOAD_DIR = TEST_UPLOAD_DIR;
     const localPort = await startLocal();
-    await createTables(await getClient(localPort));
+    client = await getClient(localPort);
+    await createTables(client);
     process.env.IS_LOCAL = 'true';
     process.env.DAPIER_API_TOKEN = 'test-token';
     setContractEmailDepsForTests({ fetchImpl: (async (url: any, init: any) => {
@@ -220,7 +224,7 @@ describe('API - Document library', () => {
 
   it('files a signed contract once and keeps the audit trail on the contract', async () => {
     const pdf = await samplePdf('Honorarvertrag - signed by Alexey');
-    const created = data(await invoke('POST', '/api/contracts/esign', {
+    const created = data(await createUploadedEsign(client, {
       filename: 'honorarvertrag.pdf', pdfBase64: pdf.toString('base64'),
       title: 'Test Honorarvertrag', signers: [{ email: TEST_SIGNER, name: 'Test Signer' }], send: true,
     }));
@@ -263,7 +267,7 @@ describe('API - Document library', () => {
     assert.equal((await invoke('PATCH', '/api/document-library/no-such-id', { lifecycle: null })).statusCode, 400);
     const missing = await invoke('POST', '/api/document-library/file-from-task', { taskId: 'nope', fileId: 'nope' });
     assert.equal(missing.statusCode, 404);
-    const unsigned = data(await invoke('POST', '/api/contracts/esign', {
+    const unsigned = data(await createUploadedEsign(client, {
       filename: 'unsigned.pdf', pdfBase64: (await samplePdf('unsigned')).toString('base64'),
       signers: [{ email: TEST_SIGNER }], send: true,
     }));

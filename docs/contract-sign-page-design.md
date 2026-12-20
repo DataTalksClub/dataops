@@ -2,9 +2,10 @@
 
 The standalone document signing page an external signer opens from an emailed
 link: a student signing a course agreement, a speaker signing an honorarium
-contract, a sponsor or counter-signer signing a sponsorship agreement, or any
-PDF sent with `dataops esign request`. It has no portal session; the link token
-is the credential.
+contract, a sponsor or counter-signer signing a sponsorship agreement, or a
+document issued earlier (the uploaded-PDF creation flow was removed on
+2026-12-20; already-issued documents keep this page). It has no portal
+session; the link token is the credential.
 
 ## Design principles
 

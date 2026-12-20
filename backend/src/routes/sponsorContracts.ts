@@ -134,7 +134,7 @@ const KEY_TERM_FIELDS = ['option', 'courseDates', 'condition', 'nextSteps'] as c
 
 /** Optional plain-language terms shown on the signing page. Each is one line;
  * a field that does not apply to the document is simply left out. */
-function parseKeyTerms(raw: unknown): Record<string, string> | string {
+export function parseKeyTerms(raw: unknown): Record<string, string> | string {
   if (raw === undefined || raw === null) return {};
   if (typeof raw !== 'object' || Array.isArray(raw)) return 'keyTerms must be an object';
   const input = raw as Record<string, unknown>;
@@ -153,12 +153,6 @@ function parseKeyTerms(raw: unknown): Record<string, string> | string {
     terms.summaryUrl = parsed.toString();
   }
   return terms;
-}
-
-/** A readable title from a file name: "student-contract_v2.pdf" -> "Student contract v2". */
-function titleFromFilename(filename: string): string {
-  const words = filename.replace(/\.pdf$/i, '').replace(/[-_.]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Agreement';
 }
 
 const SPONSOR_EMAIL_SUBJECT = 'DataTalks.Club sponsorship agreement - signature requested';
@@ -215,7 +209,6 @@ function initialSigningNotice(contract: Record<string, any>, signer: ContractSig
   };
 }
 
-const MAX_ESIGN_PDF_BYTES = 4 * 1024 * 1024;
 const DEFAULT_PRESIGNER = 'Alexey Grigorev (DataTalks.Club)';
 
 function auditEventsOf(events: Record<string, any>[]): AuditEvent[] {
@@ -343,12 +336,6 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
       if (contractVersionConflict(error)) return json(409, { error: 'The draft changed. Reload it before trying again.' });
       throw error;
     }
-  }
-
-  // Staff: e-signature request for an uploaded PDF. Dry run unless explicitly requested.
-  if (reqPath === '/api/contracts/esign' && m === 'POST') {
-    if (!body) return json(400, { error: 'Invalid JSON' });
-    return await handleEsignRequest(body, event, client);
   }
 
   // Staff: short-lead Statement of Work generated from the knowledge template
@@ -657,10 +644,11 @@ function contractVersionConflict(error: unknown) {
 
 async function handleContractTemplate(path: string, method: string, event: LambdaEvent,
   client: DynamoDBDocumentClient, body: Record<string, unknown> | null): Promise<LambdaResponse> {
-  const match = path.match(/^\/api\/contracts\/templates\/([a-z0-9][a-z0-9-]{0,99})(\/copy)?$/);
+  const match = path.match(/^\/api\/contracts\/templates\/([a-z0-9][a-z0-9-]{0,99})(\/copy|\/preview)?$/);
   if (!match) return json(404, { error: 'Template route not found' });
-  const [, id, copy] = match;
-  if (!copy && method === 'PUT') {
+  const [, id, action] = match;
+  const copy = action === '/copy';
+  if (!action && method === 'PUT') {
     if (!body) return json(400, { error: 'Invalid JSON' });
     const template = parseContractTemplate(id, body, actor(event));
     if (typeof template === 'string') return json(400, { error: template });
@@ -679,8 +667,25 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
   }
   const template = await getContractTemplate(client, id);
   if (!template) return json(404, { error: 'Template not found' });
-  if (!copy && method === 'GET') return json(200, { ...template, state: 'ready' });
-  if (!copy && method === 'DELETE') {
+  if (!action && method === 'GET') return json(200, { ...template, state: 'ready' });
+  if (action === '/preview' && method === 'POST') {
+    // The operator's eyeball pass: render the PDF this template would
+    // produce (proof values unless a prefill is given) without issuing
+    // anything, so a broken layout is caught before a copy goes out.
+    const details = body ? markdownPrefill(body, template) : {
+      name: 'Proof Student', address: '1 Proof Street', email: 'proof@example.test', project: 'Proof Project',
+      option: 'Option 1', tuition: template.tuitionByOption['1'], deadline: '2027-01-05', company: 'Proof Company',
+    };
+    if (!details) return json(400, { error: 'Provide the student details, a valid email and YYYY-MM-DD deadline, and an option from 1 to 3 (the address may be left empty; matching tuition if supplied).' });
+    try {
+      const bytes = await renderMarkdownPdf(template.title, template.text, details);
+      return pdfResponse(id, bytes, 'preview', 'inline');
+    } catch (error) {
+      if (error instanceof UnsupportedAgreementText) return json(422, { error: error.message });
+      throw error;
+    }
+  }
+  if (!action && method === 'DELETE') {
     try {
       await deleteContractTemplate(client, id);
     } catch (error) {
@@ -705,7 +710,7 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
 interface EsignSigner { name: string; email: string }
 
 /** One to five signers, in signing order. */
-function parseEsignSigners(body: Record<string, unknown>): EsignSigner[] | string {
+export function parseEsignSigners(body: Record<string, unknown>): EsignSigner[] | string {
   const raw = Array.isArray(body.signers) ? body.signers : [];
   if (raw.length < 1 || raw.length > 5) return 'signers must list one to five signers';
   const signers: EsignSigner[] = [];
@@ -724,7 +729,7 @@ const signerRole = (index: number) => (index === 0 ? 'external' : 'external-' + 
 interface EsignPdf { bytes: Buffer; filename: string; title: string; keyTerms: Record<string, string>; alreadySignedBy: string[]; sow?: boolean; ownerSigns?: boolean }
 
 /** Resolves --record: a deal, organization, contact or tuition agreement. */
-async function resolveEsignRecord(client: DynamoDBDocumentClient, raw: unknown): Promise<{ recordId: string; recordKind: string; tuitionTitle: string } | LambdaResponse | null> {
+export async function resolveEsignRecord(client: DynamoDBDocumentClient, raw: unknown): Promise<{ recordId: string; recordKind: string; tuitionTitle: string } | LambdaResponse | null> {
   if (raw === undefined || raw === null || raw === '') return null;
   const recordId = String(raw);
   if (!ID.test(recordId)) return json(400, { error: 'Invalid recordId' });
@@ -746,8 +751,12 @@ async function resolveEsignRecord(client: DynamoDBDocumentClient, raw: unknown):
  * Dry run, or create the signing request for a PDF and mint the signing
  * links. `linkOnly` mints the links without emailing anyone: the caller
  * passes them on. Signers sign one after another in the order listed.
+ * There is no endpoint for creating a request from an uploaded PDF: new
+ * agreements are issued from Markdown templates (or generated, like the
+ * SoW). This issuer remains for the SoW flow and so tests can build
+ * already-issued documents whose signing lifecycle is still supported.
  */
-async function createEsignRequest(
+export async function createEsignRequest(
   event: LambdaEvent,
   client: DynamoDBDocumentClient,
   pdf: EsignPdf,
@@ -785,37 +794,6 @@ async function createEsignRequest(
     ...(pdf.ownerSigns && !linkOnly && index > 0 ? { waitingForTurn: true } : {}),
   }));
   return json(201, { id: withPdf.id, status: result.contract.status, link: links[0].link, links, ...(linkOnly ? { linkOnly: true } : {}), emailDelivery: result.emailDelivery, contract: result.contract });
-}
-
-async function handleEsignRequest(body: Record<string, unknown>, event: LambdaEvent, client: DynamoDBDocumentClient): Promise<LambdaResponse> {
-  const signers = parseEsignSigners(body);
-  if (typeof signers === 'string') return json(400, { error: signers });
-  const filename = typeof body.filename === 'string' ? body.filename.trim() : '';
-  if (!filename || filename.length > 200 || /[\x00-\x1f/\\]/.test(filename) || !/\.pdf$/i.test(filename)) return json(400, { error: 'filename must be a .pdf file name' });
-  if (typeof body.pdfBase64 !== 'string' || !body.pdfBase64) return json(400, { error: 'pdfBase64 is required' });
-  const pdfBytes = Buffer.from(body.pdfBase64, 'base64');
-  if (pdfBytes.length === 0 || pdfBytes.length > MAX_ESIGN_PDF_BYTES) return json(413, { error: 'The PDF must be between 1 byte and 4 MiB', code: 'file_too_large' });
-  if (pdfBytes.subarray(0, 5).toString('latin1') !== '%PDF-') return json(400, { error: 'The file is not a PDF', code: 'not_a_pdf' });
-  const keyTerms = parseKeyTerms(body.keyTerms);
-  if (typeof keyTerms === 'string') return json(400, { error: keyTerms });
-  const ownerTemplate = await recipientDefaults(pdfBytes, true);
-  const ownerSigns = body.ownerSigns === true || Boolean(ownerTemplate);
-  if (ownerSigns && (signers.length !== 2 || body.alreadySignedBy !== undefined || !ownerTemplate)) {
-    return json(400, { error: 'Provide the two-party PDF template and list the recipient first and the approver second.' });
-  }
-  const alreadySignedBy = ownerSigns ? [] : Array.isArray(body.alreadySignedBy) && body.alreadySignedBy.length
-    ? body.alreadySignedBy.filter((name) => typeof name === 'string' && name.trim()).map((name) => String(name).trim().slice(0, 200)).slice(0, 5)
-    : [];
-  const record = await resolveEsignRecord(client, body.recordId);
-  if (record && 'statusCode' in record) return record;
-  // The signer sees this title as the page heading: never the raw file name.
-  const title = (typeof body.title === 'string' && body.title.trim() ? body.title.trim()
-    : record?.tuitionTitle ? record.tuitionTitle + ': Student Agreement' : titleFromFilename(filename)).slice(0, 200);
-  const expiresDays = Number(body.expiresDays || DEFAULT_TOKEN_TTL_DAYS);
-  if (!Number.isInteger(expiresDays) || expiresDays < 1 || expiresDays > 60) return json(400, { error: 'expiresDays must be a whole number from 1 to 60' });
-  if (body.send === true && body.linkOnly === true) return json(400, { error: 'Choose send or linkOnly, not both' });
-  const mode = body.linkOnly === true ? 'link' : body.send === true ? 'send' : 'dry-run';
-  return await createEsignRequest(event, client, { bytes: pdfBytes, filename, title, keyTerms, alreadySignedBy, ownerSigns }, signers, { mode, expiresDays, record });
 }
 
 async function handleSowRequest(body: Record<string, unknown>, event: LambdaEvent, client: DynamoDBDocumentClient, today: string): Promise<LambdaResponse> {
@@ -1122,7 +1100,7 @@ async function handleSigningRequest(
   if (contract.document?.markdown) {
     if (isMarkdownDetails) {
       if (signers.some(s => s.signedAt)) return json(409, { error: 'Details cannot be changed.' });
-      const details = markdownDetails(body?.details, contract.document.choices || [], signer.email);
+      const details = markdownDetails(body?.details, contract.document.choices || [], signer.email, contract.studentDetails?.deadline);
       if (!details) return json(400, { error: 'Check the required agreement details.' });
       let bytes: Buffer;
       try {

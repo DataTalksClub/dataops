@@ -14,6 +14,7 @@ import { setContractEmailDepsForTests } from '../src/sponsorContracts/emailDeliv
 import { sha256Hex } from '../src/sponsorContracts/pdf';
 import { extractPdfAgreementBlocks } from '../src/documents/pdfAgreementBlocks';
 import { listDealAttachments } from '../src/db/dealAttachments';
+import { createUploadedEsign } from './helpers/esign-fixture';
 
 const USER_ID = '00000000-0000-0000-0000-00000000000d';
 // Test signer: never a real address. The mail transport is a fake, so nothing leaves the process.
@@ -60,7 +61,7 @@ describe('esign request', () => {
 
   it('is a dry run unless send is true: nothing stored, nothing emailed', async () => {
     const pdf = await samplePdf();
-    const response = await invoke('POST', '/api/contracts/esign', { filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }] });
+    const response = await createUploadedEsign(client, { filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }] });
     assert.equal(response.statusCode, 200, response.body);
     const body = data(response);
     assert.equal(body.dryRun, true);
@@ -73,9 +74,9 @@ describe('esign request', () => {
 
   it('rejects non-PDFs, bad signers and unknown records', async () => {
     const pdf = (await samplePdf()).toString('base64');
-    assert.equal((await invoke('POST', '/api/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signers: [{ email: 'nope' }] })).statusCode, 400);
-    assert.equal((await invoke('POST', '/api/contracts/esign', { filename: 'a.pdf', pdfBase64: Buffer.from('hello').toString('base64'), signers: [{ email: TEST_SIGNER }] })).statusCode, 400);
-    assert.equal((await invoke('POST', '/api/contracts/esign', { filename: 'a.pdf', pdfBase64: pdf, signers: [{ email: TEST_SIGNER }], recordId: 'missing-record' })).statusCode, 422);
+    assert.equal((await createUploadedEsign(client, { filename: 'a.pdf', pdfBase64: pdf, signers: [{ email: 'nope' }] })).statusCode, 400);
+    assert.equal((await createUploadedEsign(client, { filename: 'a.pdf', pdfBase64: Buffer.from('hello').toString('base64'), signers: [{ email: TEST_SIGNER }] })).statusCode, 400);
+    assert.equal((await createUploadedEsign(client, { filename: 'a.pdf', pdfBase64: pdf, signers: [{ email: TEST_SIGNER }], recordId: 'missing-record' })).statusCode, 422);
     assert.equal(sentMail.length, 0);
   });
 
@@ -83,7 +84,7 @@ describe('esign request', () => {
     const organization = data(await invoke('POST', '/api/sponsor-crm/organizations', { displayName: 'Davy Test' }));
     const deal = data(await invoke('POST', '/api/sponsor-crm/deals', { organizationId: organization.id, status: 'open' }));
     const pdf = await samplePdf();
-    const created = await invoke('POST', '/api/contracts/esign', {
+    const created = await createUploadedEsign(client, {
       filename: 'contract.pdf', pdfBase64: pdf.toString('base64'), title: 'Test Honorarvertrag', signers: [{ email: TEST_SIGNER, name: 'Test Signer' }], recordId: deal.id, send: true,
     });
     assert.equal(created.statusCode, 201, created.body);
@@ -167,19 +168,19 @@ describe('esign request', () => {
     const pdf = await samplePdf();
 
     // Without --title the signer sees the agreement's human title, never the file name.
-    const untitled = data(await invoke('POST', '/api/contracts/esign', {
+    const untitled = data(await createUploadedEsign(client, {
       filename: 'student-contract-test.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }], recordId: agreement.id,
     }));
     assert.equal(untitled.document.title, 'Product Shipping with AI Cohort 1: Student Agreement');
-    const unlinked = data(await invoke('POST', '/api/contracts/esign', {
+    const unlinked = data(await createUploadedEsign(client, {
       filename: 'student-contract_test.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }],
     }));
     assert.equal(unlinked.document.title, 'Student contract test');
-    assert.equal((await invoke('POST', '/api/contracts/esign', {
+    assert.equal((await createUploadedEsign(client, {
       filename: 'a.pdf', pdfBase64: pdf.toString('base64'), signers: [{ email: TEST_SIGNER }], keyTerms: { summaryUrl: 'http://example.test/summary' },
     })).statusCode, 400);
 
-    const dryRun = await invoke('POST', '/api/contracts/esign', {
+    const dryRun = await createUploadedEsign(client, {
       filename: 'tuition-agreement.pdf',
       pdfBase64: pdf.toString('base64'),
       title: 'Student Tuition Agreement',
@@ -193,7 +194,7 @@ describe('esign request', () => {
     assert.equal(dryBody.document.recordKind, 'tuition-agreement');
     assert.equal(sentMail.length, mailCountBefore, 'dry run must not send email');
 
-    const created = await invoke('POST', '/api/contracts/esign', {
+    const created = await createUploadedEsign(client, {
       filename: 'tuition-agreement.pdf',
       pdfBase64: pdf.toString('base64'),
       title: 'Student Tuition Agreement',
@@ -307,7 +308,7 @@ describe('esign request', () => {
     const long = await PDFDocument.create();
     for (let index = 1; index <= 65; index += 1) long.addPage().drawText('Clause ' + index + ' of the long agreement.');
     const pdf = Buffer.from(await long.save());
-    const created = data(await invoke('POST', '/api/contracts/esign', {
+    const created = data(await createUploadedEsign(client, {
       filename: 'long-agreement.pdf', pdfBase64: pdf.toString('base64'), title: 'Long Agreement', signers: [{ email: TEST_SIGNER, name: 'Test Signer' }], send: true,
     }));
     const token = new URL(created.link).searchParams.get('token');
@@ -390,7 +391,7 @@ describe('esign request', () => {
     page.drawText('over twelve months', { x: 310, y: 598, font: regular, size: 10 });
 
     const pdf = Buffer.from(await doc.save());
-    const created = data(await invoke('POST', '/api/contracts/esign', {
+    const created = data(await createUploadedEsign(client, {
       filename: 'compact-table.pdf',
       pdfBase64: pdf.toString('base64'),
       title: 'Student Enrollment Agreement',
@@ -418,7 +419,7 @@ describe('esign request', () => {
     });
   });
   it('renews an expired emailed link once without disclosing eligibility or accepting an address', async () => {
-    const created = data(await invoke('POST', '/api/contracts/esign', {
+    const created = data(await createUploadedEsign(client, {
       filename: 'test.pdf', pdfBase64: (await samplePdf()).toString('base64'),
       signers: [{ email: TEST_SIGNER }], send: true,
     }));
@@ -477,7 +478,7 @@ describe('esign request', () => {
     line('Student', true);
     line('Field: Value');
     line('Signature: ______________________________');
-    const created = data(await invoke('POST', '/api/contracts/esign', {
+    const created = data(await createUploadedEsign(client, {
       filename: 'student.pdf', pdfBase64: Buffer.from(await pdf.save()).toString('base64'),
       signers: [{ email: TEST_SIGNER }], send: true,
     }));
@@ -507,7 +508,7 @@ describe('esign request', () => {
   });
 
   it('isolates a single-use phone signature and requires separate final consent', async () => {
-    const created = data(await invoke('POST', '/api/contracts/esign', {
+    const created = data(await createUploadedEsign(client, {
       filename: 'test.pdf', pdfBase64: (await samplePdf()).toString('base64'),
       signers: [{ email: TEST_SIGNER }], send: true,
     }));
@@ -545,7 +546,7 @@ describe('esign request', () => {
     for (const [index, key] of ['name', 'address', 'signature', 'date'].entries()) {
       fields.createTextField('signer_' + key).addToPage(page, { x: 50, y: 600 - 40 * index, width: 410, height: 24 });
     }
-    const created = await invoke('POST', '/api/contracts/esign', {
+    const created = await createUploadedEsign(client, {
       filename: 'recipient-fields.pdf', pdfBase64: Buffer.from(await pdf.save()).toString('base64'),
       signers: [{ name: 'Test Recipient', email: TEST_SIGNER }], linkOnly: true,
     });
@@ -583,7 +584,7 @@ describe('esign request', () => {
       for (const [index, key] of keys.entries()) {
         form.createTextField(key).addToPage(page, { x: 50, y: 600 - 40 * index, width: 410, height: 24 });
       }
-      const created = await invoke('POST', '/api/contracts/esign', {
+      const created = await createUploadedEsign(client, {
         filename: 'owner-approval.pdf', pdfBase64: Buffer.from(await pdf.save()).toString('base64'),
         signers: [{ name: 'Test Recipient', email: TEST_SIGNER }, { name: 'Test Client', email: 'staff@example.test' }],
         ownerSigns: true, send: true,
@@ -682,7 +683,6 @@ describe('esign request', () => {
         'Email: [field:email]',
         'Course project: [field:project]',
         'Selected Option: [dropdown:option]',
-        'Upfront tuition: [field:tuition]',
         'Payment deadline: [field:deadline]',
         'Existing company: [field:company]',
         '',
@@ -707,9 +707,15 @@ describe('esign request', () => {
       countersigner: { name: 'Esign Tester', email: 'staff@example.test' },
       tuitionByOption: { '1': 'US$15', '2': 'US$10', '3': 'US$5' },
     };
-    // The retired {{placeholder}} format and incomplete marker sets are refused.
-    assert.equal((await invoke('PUT', endpoint, { ...template, text: 'Name: {{name}}' })).statusCode, 400);
-    assert.equal((await invoke('PUT', endpoint, { ...template, text: 'Student Details\n\nNo markers here.' })).statusCode, 400);
+    // Marker content never blocks a save: retired-format text and a text
+    // with no markers at all are accepted as plain Markdown. (The template
+    // above itself carries no [field:tuition] line and still issues/signs.)
+    const bracesEndpoint = endpoint + '-braces';
+    assert.equal((await invoke('PUT', bracesEndpoint, { ...template, text: 'Name: {{name}}' })).statusCode, 201);
+    assert.equal((await invoke('DELETE', bracesEndpoint)).statusCode, 200);
+    const plainEndpoint = endpoint + '-plain';
+    assert.equal((await invoke('PUT', plainEndpoint, { ...template, text: 'Student Details\n\nNo markers here.' })).statusCode, 201);
+    assert.equal((await invoke('DELETE', plainEndpoint)).statusCode, 200);
     const created = await invoke('PUT', endpoint, template);
     assert.equal(created.statusCode, 201, created.body);
     assert.equal(data(created).state, 'ready');
@@ -777,6 +783,12 @@ describe('esign request', () => {
     };
     assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, address: '' } })).statusCode, 400);
     assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, email: 'other@example.test' } })).statusCode, 400);
+    // The student cannot move the payment deadline: a submitted deadline is
+    // ignored, and the stored details keep the issue-time deadline.
+    const tampered = await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, deadline: '2027-03-01' } });
+    assert.equal(tampered.statusCode, 200, tampered.body);
+    const afterTamper = data(await invoke('GET', base + '/signing?token=' + token));
+    assert.equal(afterTamper.markdown.details.deadline, '2027-01-05');
     const savedDetails = await invoke('POST', base + '/markdown-details', { token, details: submitted });
     assert.equal(savedDetails.statusCode, 200, savedDetails.body);
     const reviewHash = data(savedDetails).sha256;
@@ -785,6 +797,8 @@ describe('esign request', () => {
     assert.match(filledText, /Éva Testova/);
     assert.match(filledText, /Final project/);
     assert.match(filledText, /Option 2/);
+    assert.match(filledText, /2027-01-05/);
+    assert.doesNotMatch(filledText, /2027-03-01/);
     // The typed name must be the name from the submitted details, not the prefill.
     assert.equal((await invoke('POST', base + '/sign', { token, typedName: prefill.name, consent: true, reviewHash, drawnInk: ink })).statusCode, 400);
     const accepted = await invoke('POST', base + '/sign', { token, typedName: submitted.name, consent: true, reviewHash, drawnInk: ink });
@@ -807,6 +821,7 @@ describe('esign request', () => {
       assert.match(signedText, /Example Straße 1, Berlin/);
       assert.match(signedText, /Final project/);
       assert.match(signedText, /Option 2/);
+      assert.match(signedText, /2027-01-05/);
     } finally {
       if (before === undefined) delete process.env.E2E_TEMPLATE_ACTOR_ID;
       else process.env.E2E_TEMPLATE_ACTOR_ID = before;
