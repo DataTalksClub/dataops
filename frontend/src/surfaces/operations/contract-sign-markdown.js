@@ -16,7 +16,10 @@ export function markdownSegmentHtml(segment, { details = {}, choices = [], edita
   if ('text' in segment) return escapeHtml(segment.text);
   if ('field' in segment) {
     const key = segment.field;
-    if (!editable) {
+    // The payment deadline is set by the operator in the offer, not by the
+    // student: it renders as plain text in the document flow in every state,
+    // exactly as in the PDF, never as an input.
+    if (key === 'deadline' || !editable) {
       return '<span class="contract-sign__md-value">' + escapeHtml(details[key] || '') + '</span>';
     }
     const value = key === 'email' ? viewer?.email
@@ -24,7 +27,6 @@ export function markdownSegmentHtml(segment, { details = {}, choices = [], edita
     const common = ' class="contract-sign__md-input" name="' + key + '" required maxlength="160" value="' + escapeHtml(value || '') + '"';
     if (key === 'email') return '<input type="email" readonly' + common + '>';
     if (key === 'tuition') return '<input type="text" readonly' + common + '>';
-    if (key === 'deadline') return '<input type="date"' + common + '>';
     return '<input type="text"' + (key === 'name' ? ' autocomplete="name"' : key === 'address' ? ' autocomplete="street-address"' : '') + common + '>';
   }
   if ('dropdown' in segment) {

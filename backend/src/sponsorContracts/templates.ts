@@ -1,7 +1,6 @@
 import { DeleteCommand, GetCommand, PutCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { validContractEmail } from '../db/sponsorContracts';
 import { TABLE_SPONSOR_CRM } from '../db/tableNames';
-import { REQUIRED_MARKERS, inspectMarkers } from './markdownTemplate';
 
 const singleLine = (value: unknown, limit: number) => typeof value === 'string'
   && value.length <= limit && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value) ? value.trim() : '';
@@ -29,15 +28,10 @@ export function parseContractTemplate(id: string, body: Record<string, unknown>,
   if (!text || Buffer.byteLength(text) > 60_000 || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text.replace(/\n/g, ''))) {
     return 'Provide the Markdown agreement text (up to 60 KB) with bracketed UI markers.';
   }
-  if (text.includes('{{') || text.includes('}}')) {
-    return 'The {{placeholder}} format is retired. Use bracketed UI markers: [field:name], [dropdown:option], [signature:student], [date:student] and the rest.';
-  }
-  const { markers, unknown } = inspectMarkers(text);
-  if (unknown.length) return 'Unknown UI marker ' + unknown[0] + '. Supported markers are [field:name], [field:address], [field:email], [field:project], [field:tuition], [field:deadline], [field:company], [dropdown:option], [signature:student], [signature:instructor], [date:student] and [date:instructor].';
-  const missing = REQUIRED_MARKERS.filter(marker => !markers.has(marker));
-  if (missing.length) {
-    return 'The template is missing required UI markers: ' + missing.map(marker => '[' + marker + ']').join(', ') + '.';
-  }
+  // The text is plain Markdown with bracketed UI markers. No marker is
+  // mandatory and no marker content blocks a save: known markers render as
+  // UI at their positions, anything else renders as literal text, so a
+  // missing or mistyped marker stays visible in the issued document.
   if (Object.values(tuitionByOption).some(value => !value)) return 'Set the upfront tuition for each of options 1, 2 and 3.';
   return { id, title, text, countersigner: { name, email }, tuitionByOption, createdAt: new Date().toISOString(), createdBy: actor };
 }

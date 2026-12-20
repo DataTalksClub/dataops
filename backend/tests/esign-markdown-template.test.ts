@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import {
-  inspectMarkers, lineSegments, markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, renderMarkdownPdf,
+  lineSegments, markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, renderMarkdownPdf,
 } from '../src/sponsorContracts/markdownTemplate';
 import { parseContractTemplate } from '../src/sponsorContracts/templates';
 import { extractPdfAgreementBlocks } from '../src/documents/pdfAgreementBlocks';
@@ -62,23 +62,21 @@ const VALUES: StudentFields = {
 };
 
 describe('markdown template markers', () => {
-  it('inspects valid markers and rejects unknown or malformed ones', () => {
-    const { markers, unknown } = inspectMarkers(TEXT);
-    assert.equal(unknown.length, 0);
-    for (const marker of ['field:name', 'field:address', 'dropdown:option', 'signature:student', 'date:instructor']) {
-      assert.ok(markers.has(marker), marker);
-    }
-    assert.deepEqual(inspectMarkers('Nickname: [field:nickname]').unknown, ['[field:nickname]']);
-    assert.deepEqual(inspectMarkers('Broken: [field:name').unknown, ['[malformed marker]']);
-    assert.deepEqual(inspectMarkers('Choice: [dropdown:plan]').unknown, ['[dropdown:plan]']);
-  });
-
   it('splits a line into text and marker segments in order', () => {
     assert.deepEqual(lineSegments('Full legal name: [field:name]'), [
       { text: 'Full legal name: ' }, { field: 'name' },
     ]);
     assert.deepEqual(lineSegments('Date: [date:student]'), [{ text: 'Date: ' }, { date: 'student' }]);
     assert.deepEqual(lineSegments('Plain line'), [{ text: 'Plain line' }]);
+  });
+
+  it('keeps unknown or malformed marker-shaped tokens as literal text', () => {
+    assert.deepEqual(lineSegments('Nickname: [field:nickname]'), [{ text: 'Nickname: [field:nickname]' }]);
+    assert.deepEqual(lineSegments('Broken: [field:name'), [{ text: 'Broken: [field:name' }]);
+    assert.deepEqual(lineSegments('Choice: [dropdown:plan]'), [{ text: 'Choice: [dropdown:plan]' }]);
+    assert.deepEqual(lineSegments('Name: [field:name], aka [field:nickname]'), [
+      { text: 'Name: ' }, { field: 'name' }, { text: ', aka [field:nickname]' },
+    ]);
   });
 
   it('parses blocks: title, headings, paragraphs, ordered and bullet lists', () => {
@@ -95,19 +93,19 @@ describe('markdown template markers', () => {
     assert.ok(blocks.some((block) => block.type === 'p' && !('segments' in block) && block.text.startsWith('1.1.')));
   });
 
-  it('validates templates through parseContractTemplate', () => {
-    const parsed = parseContractTemplate('proto', {
-      title: 'T', text: TEXT, countersigner: TEMPLATE.countersigner, tuitionByOption: TEMPLATE.tuitionByOption,
-    }, 'tester');
-    assert.equal(typeof parsed, 'object');
-    const missing = parseContractTemplate('proto', {
-      title: 'T', text: TEXT.replace('[field:address]\n', ''), countersigner: TEMPLATE.countersigner, tuitionByOption: TEMPLATE.tuitionByOption,
-    }, 'tester');
-    assert.match(String(missing), /\[field:address\]/);
-    const retired = parseContractTemplate('proto', {
-      title: 'T', text: TEXT + '\n\nName: {{name}}', countersigner: TEMPLATE.countersigner, tuitionByOption: TEMPLATE.tuitionByOption,
-    }, 'tester');
-    assert.match(String(retired), /retired/);
+  it('accepts templates through parseContractTemplate with any marker set', () => {
+    const body = (text: string) => ({
+      title: 'T', text, countersigner: TEMPLATE.countersigner, tuitionByOption: TEMPLATE.tuitionByOption,
+    });
+    assert.equal(typeof parseContractTemplate('proto', body(TEXT), 'tester'), 'object');
+    // No marker is mandatory: the tuition line, or every field line, may go.
+    assert.equal(typeof parseContractTemplate('proto', body(TEXT.replace('Upfront tuition: [field:tuition]\n', '')), 'tester'), 'object');
+    const bare = TEXT.split('\n').filter((line) => !/\[field:(address|email|project|tuition|deadline|company)\]/.test(line)).join('\n');
+    assert.equal(typeof parseContractTemplate('proto', body(bare), 'tester'), 'object');
+    assert.equal(typeof parseContractTemplate('proto', body('Student Details\n\nNo markers here.'), 'tester'), 'object');
+    // Unknown markers and retired-format text are plain text, not errors.
+    assert.equal(typeof parseContractTemplate('proto', body(TEXT + '\n\nNickname: [field:nickname]'), 'tester'), 'object');
+    assert.equal(typeof parseContractTemplate('proto', body(TEXT + '\n\nName: {{name}}'), 'tester'), 'object');
   });
 
   it('derives choices and validates prefill (address may be empty)', () => {
@@ -125,13 +123,24 @@ describe('markdown template markers', () => {
 
   it('validates the student submission (every field required, email bound)', () => {
     const choices = markdownChoices(TEMPLATE.tuitionByOption);
-    assert.deepEqual(markdownDetails({ ...VALUES }, choices, VALUES.email), VALUES);
-    assert.equal(markdownDetails({ ...VALUES, address: '' }, choices, VALUES.email), undefined);
-    assert.equal(markdownDetails({ ...VALUES, email: 'other@example.test' }, choices, VALUES.email), undefined);
-    assert.equal(markdownDetails({ ...VALUES, option: 'Option 9' }, choices, VALUES.email), undefined);
-    assert.equal(markdownDetails({ ...VALUES, deadline: '2027-02-30' }, choices, VALUES.email), undefined);
+    assert.deepEqual(markdownDetails({ ...VALUES }, choices, VALUES.email, VALUES.deadline), VALUES);
+    assert.equal(markdownDetails({ ...VALUES, address: '' }, choices, VALUES.email, VALUES.deadline), undefined);
+    assert.equal(markdownDetails({ ...VALUES, email: 'other@example.test' }, choices, VALUES.email, VALUES.deadline), undefined);
+    assert.equal(markdownDetails({ ...VALUES, option: 'Option 9' }, choices, VALUES.email, VALUES.deadline), undefined);
     // Tuition always follows the chosen option, never the submitted value.
-    assert.equal(markdownDetails({ ...VALUES, option: 'Option 1', tuition: 'US$1' }, choices, VALUES.email)?.tuition, 'US$1,599');
+    assert.equal(markdownDetails({ ...VALUES, option: 'Option 1', tuition: 'US$1' }, choices, VALUES.email, VALUES.deadline)?.tuition, 'US$1,599');
+  });
+
+  it('locks the payment deadline to the issue-time value', () => {
+    const choices = markdownChoices(TEMPLATE.tuitionByOption);
+    // A submitted deadline, different or bogus or absent, never wins.
+    assert.equal(markdownDetails({ ...VALUES, deadline: '2027-03-01' }, choices, VALUES.email, '2027-01-05')?.deadline, '2027-01-05');
+    assert.equal(markdownDetails({ ...VALUES, deadline: '2027-02-30' }, choices, VALUES.email, '2027-01-05')?.deadline, '2027-01-05');
+    const { deadline: _submitted, ...withoutDeadline } = VALUES;
+    assert.equal(markdownDetails(withoutDeadline, choices, VALUES.email, '2027-01-05')?.deadline, '2027-01-05');
+    // Without a valid issue-time deadline there is nothing to lock to.
+    assert.equal(markdownDetails({ ...VALUES }, choices, VALUES.email, undefined), undefined);
+    assert.equal(markdownDetails({ ...VALUES }, choices, VALUES.email, '2027-02-30'), undefined);
   });
 
   it('renders values at the marker positions, with signature and date handling', async () => {
@@ -152,5 +161,15 @@ describe('markdown template markers', () => {
       instructor: { ink: [[[18, 60], [42, 4], [85, 68], [120, 25]]], date: '2026-12-20' },
     });
     assert.ok(inked.length > 1000);
+  });
+
+  it('renders without the tuition line, and renders unknown markers literally', async () => {
+    const noTuition = TEXT.replace('Upfront tuition: [field:tuition]\n', '');
+    const rendered = JSON.stringify(await extractPdfAgreementBlocks(await renderMarkdownPdf('T', noTuition, VALUES)));
+    assert.match(rendered, /Selected Option/);
+    assert.match(rendered, /Option 2/);
+    assert.doesNotMatch(rendered, /Upfront tuition/);
+    const typo = JSON.stringify(await extractPdfAgreementBlocks(await renderMarkdownPdf('T', TEXT + '\n\nNickname: [field:nickname]', VALUES)));
+    assert.match(typo, /\[field:nickname\]/);
   });
 });

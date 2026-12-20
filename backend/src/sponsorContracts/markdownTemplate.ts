@@ -37,40 +37,22 @@ export type MarkdownBlock =
   | { type: 'ol'; items: string[]; gap: boolean };
 
 const MARKER = /\[(field|dropdown|signature|date):([a-z]+)\]/g;
-const MARKER_PREFIX = /\[(?:field|dropdown|signature|date):/;
 
-export interface MarkerInspection { markers: Set<string>; unknown: string[] }
+const isValidMarker = (kind: string, name: string) => (kind === 'field' && (MARKDOWN_FIELDS as readonly string[]).includes(name))
+  || (kind === 'dropdown' && name === 'option')
+  || ((kind === 'signature' || kind === 'date') && (name === 'student' || name === 'instructor'));
 
-/** Every bracketed UI marker in the text, plus any marker-shaped token whose
- * name is not supported (a typo must fail template creation, not render). */
-export function inspectMarkers(text: string): MarkerInspection {
-  const markers = new Set<string>();
-  const unknown: string[] = [];
-  for (const match of text.matchAll(MARKER)) {
-    const [, kind, name] = match;
-    const valid = (kind === 'field' && (MARKDOWN_FIELDS as readonly string[]).includes(name))
-      || (kind === 'dropdown' && name === 'option')
-      || ((kind === 'signature' || kind === 'date') && (name === 'student' || name === 'instructor'));
-    if (valid) markers.add(kind + ':' + name);
-    else unknown.push(match[0]);
-  }
-  const rest = text.replaceAll(MARKER, '');
-  if (MARKER_PREFIX.test(rest)) unknown.push('[malformed marker]');
-  return { markers, unknown };
-}
-
-export const REQUIRED_MARKERS = [
-  ...MARKDOWN_FIELDS.map((field) => 'field:' + field),
-  'dropdown:option', 'signature:student', 'signature:instructor', 'date:student', 'date:instructor',
-];
-
-/** Splits one source line into text runs and marker segments, in order. */
+/** Splits one source line into text runs and marker segments, in order.
+ * No marker is mandatory, and a marker-shaped token with an unknown kind or
+ * name is not a marker at all: it stays in the text run, so a typo remains
+ * visible in the issued document instead of blocking or vanishing. */
 export function lineSegments(line: string): MarkerSegment[] {
   const segments: MarkerSegment[] = [];
   let last = 0;
   for (const match of line.matchAll(MARKER)) {
-    if (match.index > last) segments.push({ text: line.slice(last, match.index) });
     const [, kind, name] = match;
+    if (!isValidMarker(kind, name)) continue;
+    if (match.index > last) segments.push({ text: line.slice(last, match.index) });
     if (kind === 'field') segments.push({ field: name as MarkdownField });
     else if (kind === 'dropdown') segments.push({ dropdown: 'option' });
     else if (kind === 'signature') segments.push({ signature: name as MarkerParty });
@@ -178,19 +160,22 @@ export function markdownPrefill(input: Record<string, unknown>, template: Templa
 
 /** The student's own submission on the signing page. Every field is required
  * here (this is where an address left empty at issue time gets supplied), the
- * email must be the invited signer's, and tuition follows the chosen option. */
-export function markdownDetails(input: unknown, choices: MarkdownChoice[], signerEmail: string): StudentFields | undefined {
+ * email must be the invited signer's, and tuition follows the chosen option.
+ * The payment deadline is NOT the student's to change: it is the one set at
+ * issue time (lockedDeadline, from the operator prefill) and any deadline in
+ * the submission is ignored. */
+export function markdownDetails(input: unknown, choices: MarkdownChoice[], signerEmail: string, lockedDeadline: string | undefined): StudentFields | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return;
   const raw = input as Record<string, unknown>;
   const value = (key: string) => typeof raw[key] === 'string' ? raw[key].trim() : '';
   const choice = choices.find((item) => item.option === value('option'));
   if (!choice) return;
+  if (!lockedDeadline || !realDate(lockedDeadline)) return;
   const details: StudentFields = {
     name: value('name'), address: value('address'), email: signerEmail, project: value('project'),
-    option: choice.option, tuition: choice.tuition, deadline: value('deadline'), company: value('company'),
+    option: choice.option, tuition: choice.tuition, deadline: lockedDeadline, company: value('company'),
   };
   if (value('email').toLowerCase() !== signerEmail.toLowerCase()) return;
-  if (!realDate(details.deadline)) return;
   const entries = [details.name, details.address, details.email, details.project, details.option, details.tuition, details.deadline, details.company];
   if (entries.some((entry) => !entry || entry.length > 160 || /[\x00-\x1f\x7f]/.test(entry))) return;
   return details;

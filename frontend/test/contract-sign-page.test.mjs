@@ -385,6 +385,8 @@ test("markdown template renders its fields inline inside the agreement text", as
     { type: "p", segments: [{ text: "Full legal name: " }, { field: "name" }] },
     { type: "p", segments: [{ text: "Full address: " }, { field: "address" }] },
     { type: "p", segments: [{ text: "Selected Option: " }, { dropdown: "option" }] },
+    { type: "p", segments: [{ text: "Upfront tuition: " }, { field: "tuition" }] },
+    { type: "p", segments: [{ text: "Payment deadline: " }, { field: "deadline" }] },
     { type: "p", segments: [{ text: "Signature: " }, { signature: "student" }] },
   ];
   const markdown = {
@@ -407,6 +409,11 @@ test("markdown template renders its fields inline inside the agreement text", as
   assert.ok(html.indexOf('name="name"') > docIndex, "name input inside the document flow");
   assert.ok(html.indexOf('name="option"') > docIndex, "option select inside the document flow");
   assert.match(html, /<select class="contract-sign__md-input" name="option" required>/);
+  assert.match(html, /<input type="text" readonly class="contract-sign__md-input" name="tuition" required/);
+  // The payment deadline is static text in the flow, never an input.
+  assert.doesNotMatch(html, /name="deadline"/);
+  assert.doesNotMatch(html, /type="date"/);
+  assert.ok(html.indexOf("2027-01-05") > docIndex, "deadline value shown as text inside the document flow");
   assert.match(html, /Generate filled PDF/);
   assert.doesNotMatch(html, /Sign agreement<\/button>/);
 
