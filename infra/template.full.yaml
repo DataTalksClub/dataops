@@ -1795,8 +1795,10 @@ Resources:
       Runtime: nodejs24.x
       Handler: dist/knowledge-worker-handler.handler
       Timeout: 900
-      MemorySize: 1024
-      EphemeralStorage: {Size: 1024}
+      # The worker processes one publication tree at a time but spools the
+      # full history to /tmp to compute its SHA-256 before uploading.
+      MemorySize: 2048
+      EphemeralStorage: {Size: 4096}
       Environment:
         Variables:
           KNOWLEDGE_BUCKET: !Ref KnowledgeBucketName
