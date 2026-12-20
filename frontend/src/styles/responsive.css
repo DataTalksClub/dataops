@@ -249,7 +249,13 @@ body[data-workspace-view="sponsors"] .library-view {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
-}/* Finance and Operations surface refinement.
+}
+
+@media (max-width: 820px) and (prefers-reduced-motion: reduce) {
+  /* The global reduced-motion duration still allows a transition to start.
+     Move the drawer into view in the same frame as the focus change. */
+  .dk-shell .dk-sidebar { transition-property: none; }
+}
 
 /* ==========================================================================
    Mobile second pass: reclaim the vertical space above primary content.

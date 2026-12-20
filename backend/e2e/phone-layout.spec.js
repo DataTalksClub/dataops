@@ -147,6 +147,7 @@ for (const phone of PHONES) {
       const shell = page.locator('.dk-shell');
       const drawer = page.locator('#sidebar');
 
+      await expect(drawer).toHaveCSS('transition-property', 'none');
       await menu.tap();
       await expect(shell).toHaveAttribute('data-drawer', 'open');
       await expect(menu).toHaveAttribute('aria-expanded', 'true');
@@ -154,6 +155,7 @@ for (const phone of PHONES) {
       expect(sheet.left).toBeGreaterThanOrEqual(0);
       expect(sheet.right).toBeLessThanOrEqual(phone.viewport.width);
       expect(sheet.bottom).toBeLessThanOrEqual(phone.viewport.height + 1);
+      await expect(drawer).toHaveCSS('transition-property', 'none');
       // Focus starts in the drawer and Tab never leaves it.
       for (let step = 0; step < 40; step += 1) {
         expect(await page.evaluate(() => document.querySelector('#sidebar').contains(document.activeElement))).toBe(true);
