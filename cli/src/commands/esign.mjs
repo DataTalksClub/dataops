@@ -1,12 +1,11 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { basename } from "node:path";
 import { UsageError } from "../errors.mjs";
 import { enc, fields, optionalString, positional, required, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
 
-export const summary = "Create agreement drafts from templates or send PDFs for ordered electronic signatures";
+export const summary = "Create agreements from Markdown templates and run their electronic signatures";
 
-export const help = `dataops esign - electronic signatures for a PDF
+export const help = `dataops esign - agreements from Markdown templates, signed electronically
 
 Usage
   dataops esign template-create <template-id> <template.json>
@@ -15,11 +14,16 @@ Usage
       [field:name], [field:address], [field:email], [field:project],
       [field:tuition], [field:deadline], [field:company], [dropdown:option],
       [signature:student], [signature:instructor], [date:student],
-      [date:instructor]; every marker is required at least once),
+      [date:instructor]; no marker is required, and text that is not a
+      known marker renders literally),
       countersigner {name,email}, tuitionByOption {"1":"…","2":"…","3":"…"}.
       An existing template ID is immutable.
   dataops esign template-show <template-id>
       Show the template state. Use --json to include its text and options.
+  dataops esign template-preview <template-id> [details.json] [--out FILE]
+      Render the PDF this template would produce, without issuing anything:
+      the eyeball pass before a copy goes out. Without details.json the proof
+      values are used; with it, the given prefill (same shape as fill).
   dataops esign template-delete <template-id>
       Delete a template (for retiring a superseded format). Copies already
       created from it are unaffected.
@@ -35,33 +39,6 @@ Usage
       Snapshot the Markdown source with the prefill and start signing. --send
       emails the student first and emails the countersigner their link after
       the student signs. --link starts a link-only request and sends no email.
-  dataops esign request <pdf> --signer EMAIL[,EMAIL...] [--name NAME[,NAME...]] [--title TEXT] [--record RECORD-ID]
-                              [--owner-signs | --signed-by "Alexey Grigorev (DataTalks.Club)"] [--expires-days N]
-                              [--option TEXT] [--course-dates TEXT] [--condition TEXT]
-                              [--summary-url URL] [--next-steps TEXT] [--send | --link]
-      Use --owner-signs with the two-party template and list the recipient first.
-      For a PDF that was signed outside DataOps, --signed-by records that signer;
-      each external signer adds a Simple Electronic Signature (eIDAS) on a
-      tokenized web page. Up to five signers sign one after another in the order
-      listed, each with their own link. With --owner-signs, DataOps emails the
-      approver a status notice first, then the signing link after the recipient signs. DRY RUN by default: validates the PDF and
-      signers and shows what would happen; nothing is created and no email goes out.
-      --send creates the signing request, emails signing links and records delivery
-      from orin@datatalks.club and prints the links and status.
-      --link creates the request and prints the signing links WITHOUT sending any
-      email (neither the links nor the signed copies): you pass the links on
-      yourself, e.g. in a reply to the sponsor's thread.
-      --record files the signed PDF on that CRM record or tuition agreement
-      (deal id: attached to the deal; tuition agreement id: attached as signed
-      PDF evidence on the tuition record; organization or contact id: linked
-      on the signing request).
-      --title is the heading the signer sees (default: the tuition agreement
-      title + ": Student Agreement", else a readable form of the file name).
-      Key terms shown to the signer in plain language, one line each; leave
-      out what does not apply: --option (the chosen option), --course-dates,
-      --condition (e.g. the equity or payment condition), --summary-url (https
-      link to a plain-language summary) and --next-steps (what happens after
-      signing, e.g. "We email you the payment link within a day.").
   dataops esign status <id>
       Status, signer progress, signed PDF hash, attachment and audit trail.
   dataops esign resend <id> --send [--expires-days N]
@@ -155,58 +132,6 @@ export function printCreated(io, result, label = "signing request") {
   io.print("Signers sign in the order listed. Check progress: dataops esign status " + result.id);
 }
 
-export async function request(args, io) {
-  const send = takeSend(args);
-  const link = takeLink(args);
-  if (send && link) throw new UsageError("Choose --send or --link, not both.");
-  const file = positional(args, 0, "dataops esign request <pdf> --signer EMAIL[,EMAIL...] [--record RECORD-ID] [--send | --link]");
-  const signers = signersFrom(args);
-  const bytes = await readFile(file).catch((error) => { throw new UsageError("Cannot read " + file + ": " + error.message); });
-  const days = optionalString(args, "expiresDays");
-  const body = {
-    filename: basename(file),
-    pdfBase64: bytes.toString("base64"),
-    signers,
-    send,
-    ...(link ? { linkOnly: true } : {}),
-  };
-  if (optionalString(args, "title")) body.title = optionalString(args, "title");
-  if (optionalString(args, "record")) body.recordId = optionalString(args, "record");
-  if (args.ownerSigns === true) {
-    if (signers.length !== 2 || optionalString(args, "signedBy")) throw new UsageError("--owner-signs requires the recipient first and the approver second.");
-    body.ownerSigns = true;
-  }
-  if (optionalString(args, "signedBy")) body.alreadySignedBy = [optionalString(args, "signedBy")];
-  const keyTerms = {};
-  for (const field of ["option", "courseDates", "condition", "summaryUrl", "nextSteps"]) {
-    if (optionalString(args, field)) keyTerms[field] = optionalString(args, field);
-  }
-  if (Object.keys(keyTerms).length) body.keyTerms = keyTerms;
-  if (days !== undefined) {
-    body.expiresDays = Number(days);
-    if (!Number.isInteger(body.expiresDays) || body.expiresDays < 1 || body.expiresDays > 60) throw new UsageError("--expires-days must be a whole number from 1 to 60.");
-  }
-  const result = await apiFor(args).post(PATH + "/esign", body);
-  if (!args.json) {
-    if (result.dryRun) {
-      const doc = result.document;
-      io.print("DRY RUN - nothing created, no email sent.");
-      fields(io, [
-        ["document", doc.title + " (" + doc.pages + " pages, " + doc.sizeBytes + " bytes)"],
-        ["sha256", doc.sha256],
-        ["Prior signatures on source PDF", doc.alreadySignedBy.join(", ")],
-        ["signers", doc.signers.map((item) => item.name + " <" + item.email + ">").join(" -> ")],
-        ["record", doc.recordId ? doc.recordKind + " " + doc.recordId : undefined],
-        ...Object.entries(doc.keyTerms || {}).map(([field, value]) => [field, value]),
-      ]);
-      io.print("Add --send to create the request and email " + doc.signers.map((item) => item.email).join(", ") + " their signing links, or --link to get the links without any email.");
-    } else {
-      printCreated(io, result);
-    }
-  }
-  return result;
-}
-
 export async function status(args, io) {
   const id = positional(args, 0, "dataops esign status <id>");
   const api = apiFor(args);
@@ -297,6 +222,18 @@ function printTemplate(io, result) {
   fields(io, [["id", result.id], ["state", result.state], ["title", result.title], ["countersigner", result.countersigner.email]]);
 }
 
+export async function templatePreview(args, io) {
+  const usage = "dataops esign template-preview <template-id> [details.json] [--out FILE]";
+  const id = positional(args, 0, usage);
+  const detailsFile = args._?.[1];
+  const body = detailsFile ? await readJsonFile(detailsFile) : {};
+  const bytes = await apiFor(args).post(templatePath(id) + "/preview", body, { responseType: "bytes" });
+  const out = optionalString(args, "out") || "esign-template-" + id + "-preview.pdf";
+  await writeFile(out, bytes);
+  if (!args.json) io.print("Saved " + out + " (" + bytes.length + " bytes). Nothing was issued.");
+  return { path: out, bytes: bytes.length };
+}
+
 export async function templateCreate(args, io) {
   const usage = "dataops esign template-create <template-id> <template.json>";
   const id = positional(args, 0, usage);
@@ -356,5 +293,5 @@ export async function send(args, io) {
   return result;
 }
 
-export const commands = { request, status, resend, pdf, verify, list, trash, restore,
-  "template-create": templateCreate, "template-show": templateShow, "template-delete": templateDelete, copy, fill, send };
+export const commands = { status, resend, pdf, verify, list, trash, restore,
+  "template-create": templateCreate, "template-show": templateShow, "template-delete": templateDelete, "template-preview": templatePreview, copy, fill, send };
