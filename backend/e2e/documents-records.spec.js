@@ -68,12 +68,26 @@ test('a signing request opens by its address with the signer it waits for and it
   const tag = Date.now().toString(36);
   const organization = await (await request.post('/api/sponsor-crm/organizations', { data: { displayName: `Synthetic Org ${tag}` } })).json();
   const title = `Synthetic agreement ${tag}`;
-  const created = await request.post('/api/contracts/esign', { data: {
-    filename: `agreement-${tag}.pdf`, pdfBase64: (await syntheticPdf(title)).toString('base64'), title,
-    signers: [{ name: 'Jonas Example', email: `jonas-${tag}@example.test` }], recordId: organization.id, linkOnly: true,
+  // Issued from a Markdown template: the uploaded-PDF creation flow is gone.
+  const templateId = `e2e-signing-${tag}`;
+  const template = await request.put(`/api/contracts/templates/${templateId}`, { data: {
+    title,
+    text: [title, '', 'Student Details', '', 'Student: [field:name]', 'Selected Option: [dropdown:option]', '',
+      'Signed: [signature:student] Date: [date:student]', 'Countersigned: [signature:instructor] Date: [date:instructor]'].join('\n'),
+    countersigner: { name: 'Alexey Grigorev (DataTalks.Club)', email: 'alexey@datatalks.club' },
+    tuitionByOption: { '1': 'US$1,599', '2': 'US$799', '3': 'US$100' },
   } });
-  expect(created.status()).toBe(201);
-  const { id } = await created.json();
+  expect(template.status()).toBe(201);
+  const copy = await request.post(`/api/contracts/templates/${templateId}/copy`, { data: { recordId: organization.id } });
+  expect(copy.status()).toBe(201);
+  const { id } = await copy.json();
+  const filled = await request.patch(`/api/contracts/${id}/draft`, { data: {
+    name: 'Jonas Example', address: '', email: `jonas-${tag}@example.test`, project: 'E2E Project',
+    option: '1', deadline: '2027-01-05', company: 'none',
+  } });
+  expect(filled.status()).toBe(200);
+  const sent = await request.post(`/api/contracts/${id}/send`, { data: { linkOnly: true } });
+  expect(sent.status()).toBe(200);
 
   const reads = [];
   page.on('request', (sent) => { if (sent.url().endsWith(`/api/contracts/${id}`)) reads.push(sent.url()); });
@@ -86,16 +100,16 @@ test('a signing request opens by its address with the signer it waits for and it
   await expect(record.locator('.dk-badge')).toHaveText(['Awaiting signature']);
   await expect(record.locator('.dk-next__text')).toHaveText('Waiting for Jonas Example to sign');
   await expect(record.locator('.dk-button--primary')).toHaveText(['Create new link']);
-  await expect(record.locator('.documents-signers__row')).toHaveCount(1);
+  await expect(record.locator('.documents-signers__row')).toHaveCount(2);
   // History is closed and loads when opened.
   const history = record.locator('details.dk-disclosure');
   await expect(history).not.toHaveAttribute('open', '');
   await history.locator('summary').click();
   await expect(history.locator('.documents-history__row').first()).toContainText('Request created');
-  // The new link is handed over with a Copy control, never printed.
+  // The new links are handed over with a Copy control per signer, never printed.
   await record.getByRole('button', { name: 'Create new link' }).click();
   const notice = record.locator('[data-record-notice="success"]');
-  await expect(notice.getByRole('button', { name: 'Copy link' })).toBeVisible();
+  await expect(notice.getByRole('button', { name: "Copy Jonas Example’s link" })).toBeVisible();
   await expect(notice).not.toContainText('token=');
 
   // The list names the same request as a link to this address.
