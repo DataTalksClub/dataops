@@ -444,8 +444,10 @@ test.describe('canonical frontend capability behavior', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     const title = unique('Synthetic home task');
+    const missingInstructionRef = 'sop.synthetic.missing-home';
+    const missingInstructionUrl = new URL(`/docs/resolve?ref=${missingInstructionRef}`, baseUrl(servers.admin)).href;
     const created = await context.request.post('/api/tasks', { data: {
-      description: title, date: today, assigneeId: ADMIN_ID, instructionDocId: 'sop.synthetic.missing-home',
+      description: title, date: today, assigneeId: ADMIN_ID, instructionDocId: missingInstructionRef,
     } });
     expect(created.status()).toBe(201);
     const createdTask = await json(created);
@@ -478,10 +480,15 @@ test.describe('canonical frontend capability behavior', () => {
       path: path.join(ISSUE_161_SCREENSHOTS, 'source-queue-ready-desktop-1440x900.png'),
       fullPage: true,
     });
+    const missingInstruction = page.waitForResponse((response) =>
+      response.request().method() === 'GET' && response.url() === missingInstructionUrl);
     await queueTaskRow.click();
     await expect(page).toHaveURL(new RegExp(`/\\?taskId=${createdTask.id}$`));
     await expect(page.locator('#task-panel-title')).toHaveText(title);
     await expect(page.locator('#task-panel-close')).toBeFocused();
+    expect((await missingInstruction).status()).toBe(404);
+    const instructions = page.locator('#task-panel .task-instructions');
+    await expect(instructions.locator('span.artifact-row-label')).toHaveText('Missing home');
     await page.locator('#task-panel-close').click();
     await expect(page.locator('#task-panel')).toBeHidden();
     await expect(page).toHaveURL(/\/$/);
@@ -541,7 +548,11 @@ test.describe('canonical frontend capability behavior', () => {
     );
     const unexpectedBrowserErrors = browserErrors.filter((entry) => {
       if (entry.kind === 'response') return false;
-      return !(entry.kind === 'console' && deliberateFailureUrls.has(entry.url));
+      if (entry.kind !== 'console') return true;
+      if (deliberateFailureUrls.has(entry.url)) return false;
+      // Chromium reports the fixture's HTTP miss even though the Task panel handles it.
+      return !(entry.url === missingInstructionUrl &&
+        entry.message === 'Failed to load resource: the server responded with a status of 404 (Not Found)');
     });
     expect(unexpectedBrowserErrors).toEqual([]);
     await context.close();
