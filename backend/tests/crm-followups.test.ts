@@ -8,6 +8,10 @@ import { createTables } from '../scripts/local-dynamodb';
 import { getClient } from '../src/db/client';
 import { startLocal, stopLocal } from '../scripts/local-dynamodb';
 const GRACE_USER_ID = '00000000-0000-0000-0000-000000000001';
+// Always 30 days ahead of the run date: a hard-coded "future" follow-up
+// date (2026-12-20) silently became overdue on 2026-12-21 and broke the
+// overdue assertion below.
+const FUTURE_FOLLOW_UP_AT = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
 
 const invoke = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
   const url = new URL(path, 'http://crm-followups.test');
@@ -72,7 +76,7 @@ describe('crm direct follow-ups on contacts and companies', () => {
       displayName: 'Open Followup Org', sourceKey: 'open-followup-org', follow_up_at: '2026-10-20', follow_up_status: 'open',
     }));
     const future = data(await invoke('POST', '/api/sponsor-crm/organizations', {
-      displayName: 'Future Followup Org', sourceKey: 'future-followup-org', follow_up_at: '2026-12-20', follow_up_status: 'open',
+      displayName: 'Future Followup Org', sourceKey: 'future-followup-org', follow_up_at: FUTURE_FOLLOW_UP_AT, follow_up_status: 'open',
     }));
     const settled = data(await invoke('POST', '/api/sponsor-crm/organizations', {
       displayName: 'Settled Followup Org', sourceKey: 'settled-followup-org', follow_up_at: '2026-10-10', follow_up_status: 'done',
