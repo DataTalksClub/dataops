@@ -70,10 +70,11 @@ export async function applyGuestPortalTimeChoice(
     }
   }
   await assertCurrent();
-  if (current.status === 'proposed') {
-    const approved = await approveEvent(db, card.id, { operationKey: acceptKey, expectedEventVersion: current.version, actor: 'guest-portal' });
-    if (approved.sync.state !== 'synced') throw new Error('Your acceptance is saved; Calendar synchronization is pending');
-  }
+  const approved = await approveEvent(db, card.id, {
+    operationKey: acceptKey, expectedEventVersion: current.version, actor: 'guest-portal',
+    approval: { via: 'guest-portal', attendeeEmail: job.guestEmail, generation: current.generation },
+  });
+  if (approved.sync.state !== 'synced') throw new Error('Your acceptance is saved; Calendar synchronization is pending');
 }
 
 export async function processGuestChoice(db: DynamoDBDocumentClient, item: Record<string, any>) {

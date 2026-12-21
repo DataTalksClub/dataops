@@ -14,7 +14,7 @@ import { guestIntakeKey, getGuestIntakeJob, saveGuestIntakeJob, claimGuestIntake
 import { proposeEvent, rescheduleEvent, retryEventOperation, resolveCardEventPolicy, pollEventCalendarAcceptances } from './service';
 import { guestEventSlots } from './guestIntakeSlots';
 import { loadGuestFirstContact } from './guestFirstContact';
-import { deliverGuestFirstContact, provenPreSendFailure } from './guestFirstContactDelivery';
+import { deliverGuestFirstContact, guestFirstContactCanResume } from './guestFirstContactDelivery';
 import { getSponsorDocTemplate } from '../sponsorDocs/templates';
 import { addDays } from '../podcast/recordingSlots';
 import { berlinToday } from '../calendar/ownerCalendarOverlay';
@@ -31,8 +31,7 @@ async function recordFailure(db: DynamoDBDocumentClient, job: GuestIntakeJob, er
   job.status = 'failed'; job.error = (error as Error).message || 'Invitation preparation failed';
   const task = await getTaskConsistent(db, job.taskId);
   // Any durable dispatch claim without proven pre-provider failure needs reconciliation, never a blind resend.
-  const prior = task?.podcastFirstContact;
-  job.retryable = !(prior && prior.state !== 'sent' && !(prior.state === 'deferred' && provenPreSendFailure(prior.delivery)));
+  job.retryable = guestFirstContactCanResume(task?.podcastFirstContact);
   job.lastReportedError = job.error;
   await saveGuestIntakeJob(db, job);
   await projectJob(db, job);
@@ -62,7 +61,8 @@ export async function processGuestIntake(db: DynamoDBDocumentClient, id: string)
   let job = await getGuestIntakeJob(db, id);
   // Already delivered (any status): only settle the record, never lease or send again.
   if (job?.messageId) { const changed = needsSentSettle(job); await settleSentGuestIntake(db, job); return changed; }
-  if (job && (await getTaskConsistent(db, job.taskId))?.status === 'done') return false;
+  const intakeTask = job ? await getTaskConsistent(db, job.taskId) : null;
+  if (!intakeTask || intakeTask.status === 'done') return false;
   if (!job || !APPROVED_GUEST_EVENT_TYPES.has(job.type) || ['sent', 'skipped', 'contact-pending', 'cancelled'].includes(job.status) || job.retryable === false) return false;
   if (!await claimGuestIntakeJob(db, job)) throw new Error('Invitation is already being prepared; retry after its lease');
   job = (await getGuestIntakeJob(db, id))!;
@@ -115,7 +115,9 @@ export async function processGuestIntake(db: DynamoDBDocumentClient, id: string)
       if (!allocator) throw new Error(`Another invitation is reserving ${dates.join(', ')}; retry after its short lease`);
       // Listing is advisory: refresh the chosen interval under its date lease.
       const slots = await guestEventSlots(db, { ...job, requestedDate: candidate.date, requestedTime: candidate.time, timeZone: 'Europe/Berlin' }, policy, 1);
-      const slot = slots[0]; job.selectedDate = slot.date; job.selectedTime = slot.time; job.selectedWindow = slot.window; job.startIso = slot.startIso;
+      const slot = slots[0];
+      if (!slot) throw new Error('The selected event time became unavailable; retry allocation');
+      job.selectedDate = slot.date; job.selectedTime = slot.time; job.selectedWindow = slot.window; job.startIso = slot.startIso;
       await saveGuestIntakeJob(db, job);
       // Validate the editable copy before the first guest-facing Calendar operation.
       if (!job.skipEmail) await loadGuestFirstContact(db, { type: job.type, templateId: job.policy.emailTemplateId, guestName: job.guestName, topic: job.topic, startIso: slot.startIso, guestTimezone: job.guestTimezone, formUrl, accessCode: created.accessCode });
@@ -135,9 +137,12 @@ export async function processGuestIntake(db: DynamoDBDocumentClient, id: string)
         if (result.sync.state !== 'synced') throw new Error(`Calendar invitation is pending: ${result.sync.reason || 'provider unavailable'}`);
         event = result.event;
       }
-      // An explicit initial invitation after skip reuses the same private event and restores guest notifications.
-      if (!job.skipEmail && !event.policy.guests.proposal && event.status === 'proposed') {
-        const notified = await rescheduleEvent(db, card.id, { date: event.date, time: event.time, guestEmails: [job.guestEmail], documentUrl: formUrl, operationKey: `guest-intake-notify-${id.slice(0,32)}`, actor: job.actorId });
+      // Activate a quiet hold or re-propose a legacy staff-approved hold that the intake never prepared.
+      const legacyApprovedHold = event.status === 'approved' && !event.guestAcceptance && !intakeTask.podcastFirstContact;
+      if (!job.skipEmail && ((!event.policy.guests.proposal && event.status === 'proposed') || legacyApprovedHold)) {
+        await loadGuestFirstContact(db, { type: job.type, templateId: job.policy.emailTemplateId, guestName: job.guestName, topic: job.topic && event.renderValues.topic, startIso: event.startIso, guestTimezone: job.guestTimezone, formUrl, accessCode: created.accessCode });
+        const notified = await rescheduleEvent(db, card.id, { date: event.date, time: event.time, title: card.title, topic: event.renderValues.topic, guestNames: job.guestName, guestTimezone: job.guestTimezone,
+          guestEmails: [job.guestEmail], documentUrl: formUrl, operationKey: `guest-intake-notify-${id.slice(0,32)}`, actor: job.actorId, expectedEventVersion: event.version, activateGuestIntake: true });
         if (notified.sync.state !== 'synced') throw new Error(`Calendar invitation is pending: ${notified.sync.reason || 'provider unavailable'}`);
         event = notified.event;
       }
@@ -148,14 +153,12 @@ export async function processGuestIntake(db: DynamoDBDocumentClient, id: string)
     if (job.skipEmail) {
       job.status = 'skipped'; await saveGuestIntakeJob(db, job); await projectJob(db, job); return true;
     }
-    const delivery = await deliverGuestFirstContact(db, { type: job.type, templateId: job.policy.emailTemplateId, guestName: job.guestName, topic: job.topic, startIso: event.startIso, guestTimezone: job.guestTimezone,
+    const delivery = await deliverGuestFirstContact(db, { type: job.type, templateId: job.policy.emailTemplateId, guestName: job.guestName, topic: job.topic && event.renderValues.topic, startIso: event.startIso, guestTimezone: job.guestTimezone,
       formUrl, accessCode: created.accessCode, taskId: job.taskId, holdId: event.id, docId: job.docId, recipient: job.guestEmail, actorId: job.actorId });
     if (delivery.state !== 'sent' || !delivery.messageId) throw new Error(`First-contact email is pending: ${delivery.reason || delivery.state}`);
     job.messageId = delivery.messageId; job.sentAt = delivery.sentAt || new Date().toISOString(); delete job.error;
     const task = await getTaskConsistent(db, job.taskId);
-    const latestEvent = await getEventRecord(db, event.id);
-    if (latestEvent?.status === 'approved') await resolveGuestAcceptanceTask(db, card.id, event.id, job.actorId);
-    else if (task) await updateTask(db, task.id, { currentTask: task, expectedVersion: task.version, patch: { status: 'waiting', waitingFor: job.guestEmail, followUpAt: addDays(berlinToday(), job.policy.followUpDays), comment: `Invitation sent to ${job.guestEmail}; Gmail message ID ${delivery.messageId}. Waiting for the guest's time choice.` }, historyEvents: task.status !== 'waiting' ? [makeTaskHistoryEvent('waiting-started', task, { actorId: job.actorId, createdAt: new Date().toISOString(), note: 'First invitation delivered; waiting for guest time choice.' })] : [], actorId: job.actorId, triggerKind: 'guest-intake-sent' });
+    if (task && task.status !== 'done') await updateTask(db, task.id, { currentTask: task, expectedVersion: task.version, patch: { status: 'waiting', waitingFor: job.guestEmail, followUpAt: addDays(berlinToday(), job.policy.followUpDays), comment: `Invitation sent to ${job.guestEmail}; Gmail message ID ${delivery.messageId}. Waiting for the guest's time choice.` }, historyEvents: task.status !== 'waiting' ? [makeTaskHistoryEvent('waiting-started', task, { actorId: job.actorId, createdAt: new Date().toISOString(), note: 'First invitation delivered; waiting for guest time choice.' })] : [], actorId: job.actorId, triggerKind: 'guest-intake-sent' });
     const proofUrl = `https://mail.google.com/mail/u/orin@datatalks.club/#all/${encodeURIComponent(delivery.messageId)}`;
     const sentCard = (await getCardConsistent(db, card.id))!;
     await updateCardAdditive(db, sentCard, c => ({ cardLinks: [...(c.cardLinks || []).filter(l => l.name !== 'Guest email'), { name: 'Guest email', url: proofUrl }] }));
@@ -166,6 +169,8 @@ export async function processGuestIntake(db: DynamoDBDocumentClient, id: string)
       await updateTask(db, manual.id, { currentTask: manual, expectedVersion: manual.version, patch: { status: 'done', completedAt: new Date().toISOString(), completedBy: job.actorId, link: proofUrl, comment: `First invitation delivered by intake Task ${job.taskId}; Gmail message ID ${delivery.messageId}; Calendar event ${event.id}.` }, historyEvents: [makeTaskHistoryEvent('completed', manual, { actorId: job.actorId, createdAt: new Date().toISOString(), note: `Automated invitation proof: ${proofUrl}` })], actorId: job.actorId, triggerKind: 'guest-intake-automated-step' });
     }
     job.status = 'sent'; delete job.lastReportedError; await saveGuestIntakeJob(db, job); await projectJob(db, job);
+    const latestEvent = await getEventRecord(db, event.id);
+    if (latestEvent) await resolveGuestAcceptanceTask(db, card.id, latestEvent);
     return true;
   } catch (error) { await recordFailure(db, job, error); throw error; }
   finally { if (allocator) await releaseAllocator(db, id, dates); await releaseGuestIntakeLease(db, job); }

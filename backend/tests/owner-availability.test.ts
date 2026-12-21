@@ -99,8 +99,8 @@ test('unknown freebusy, timeout and per-calendar errors fail closed; an own invi
   await assertOwnerAvailable(undefined, '2026-11-26T11:25:00Z', '2026-11-26T12:30:00Z', { [OWNER]: 'lunch' }, clock);
 });
 
-test('missing agreement and November selection outside a January agreement fail before any data/calendar access', async () => {
-  await assert.rejects(guestEventSlots({} as any, { policy: { enabled: true } } as GuestIntakeJob, {} as EventPolicy), /Propose a first-contact slot.*or record the guest agreement/);
+test('invalid requested date and selection outside a recorded agreement fail before any data/calendar access', async () => {
+  await assert.rejects(guestEventSlots({} as any, { policy: { enabled: true }, requestedDate: '2027-02-31' } as GuestIntakeJob, {} as EventPolicy), /Requested date must be a real/);
   await assert.rejects(guestEventSlots({} as any, { policy: { enabled: true }, requestedDate: '2027-01-10', agreedFrom: '2027-01-01' } as GuestIntakeJob, {} as EventPolicy), /Record the guest agreement/);
   await assert.rejects(guestEventSlots({} as any, { policy: { enabled: true }, requestedDate: '2026-11-26', agreedFrom: '2027-01-01', agreedTo: '2027-01-31' } as GuestIntakeJob, {} as EventPolicy), /outside the guest agreement/);
 });

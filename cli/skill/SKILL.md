@@ -404,7 +404,7 @@ Do not create a new Card/Task/key or send a direct email to bypass that conflict
 ```bash
 dataops cards invitation CARD_ID                # actual status, Task and Gmail receipt
 dataops cards invitation CARD_ID --preview      # read-only rendered email
-dataops cards invitation CARD_ID --send         # first invitation only, after skip
+dataops cards invitation CARD_ID --send         # first contact after skip or safe preparation failure
 dataops cards invitation CARD_ID --send-calendar --dry-run # plan only: event, attendees
 dataops cards invitation CARD_ID --send-calendar  # [Proposed] calendar invite ONLY, after skip
 dataops cards invitation CARD_ID --retry-pre-send # guarded, proven safe recovery
@@ -451,8 +451,10 @@ creating anything, use `dataops calendar day D --json` (`slots.midday.available`
 `slots.evening.available`, `slots.blockers`, `timeline`), which lists only items
 that actually cover that date.
 
-`--send` sends both email and the proposed calendar invite, only for a previously
-skipped first invitation. When first contact already happened in an existing
+`--send` sends both email and the proposed calendar invite after a skip or a proven
+safe failure while preparing that skipped invitation. Staff can approve the event
+after the invitation goes out. The intake Task closes when the guest responds
+through Google Calendar or explicitly confirms through the guest form. When first contact already happened in an existing
 Gmail thread (the reason for `--skip-email`), use `--send-calendar` instead: it
 adds the guest plus the required attendees to the same private Zoom event and
 lets Google Calendar notify them, and never sends the first-contact email.

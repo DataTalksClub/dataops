@@ -24,6 +24,7 @@ export interface EventOperation {
   transition: EventOperationTransition;
   /** True when a reschedule operation only activates guest notifications on a proposed quiet hold at the exact same instant. */
   quietHoldActivation?: boolean;
+  firstIntakeProposal?: boolean;
   /** `withdrawn`: never applied; an audited withdrawal restored the previous approved generation. */
   state: 'pending' | 'complete' | 'outcome-unknown' | 'withdrawn';
   result?: { googleEventIds: Record<string, string> };
@@ -60,6 +61,8 @@ export interface EventRecord {
   durationMinutes: number;
   guestTimezone?: string;
   autoAcceptancePoll?: boolean;
+  awaitingGuestAcceptance?: boolean;
+  guestAcceptance?: { generation: number; actor: string };
   expiresAt: string;
   policy: EventPolicy;
   renderValues: EventRenderValues;
@@ -110,7 +113,11 @@ export interface EventCommand {
    * replacement link on an update so nothing else about the hold changes.
    */
   zoomUrl?: string;
-  approval?: { via: 'calendar-accept'; attendeeEmail: string; acceptedEmails: string[]; generation: number };
+  approval?:
+    | { via: 'calendar-accept'; attendeeEmail: string; acceptedEmails: string[]; generation: number }
+    | { via: 'guest-portal'; attendeeEmail: string; generation: number };
+  trackGuestAcceptance?: boolean;
+  activateGuestIntake?: boolean;
 }
 export class EventConflictError extends Error {}
 const emails = (values: string[]) => [...new Set(values.map(v => v.trim().toLowerCase()))].sort();
@@ -163,7 +170,7 @@ export function isQuietHoldActivation(
  */
 export function operationRequiresRescheduleChecklist(event: EventRecord, op: EventOperation): boolean {
   if (op.transition !== 'reschedule') return false;
-  if (op.quietHoldActivation) return false;
+  if (op.quietHoldActivation || op.firstIntakeProposal) return false;
   const index = event.operations.findIndex((o) => o.key === op.key);
   if (index <= 0) return true;
   const prior = event.operations.slice(0, index).filter((o) => o.transition !== 'update').at(-1);
@@ -195,13 +202,18 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
   if (!current && transition !== 'propose') throw new EventConflictError('Propose an event before changing it');
   if (current && transition === 'propose' && current.status !== 'released') throw new EventConflictError('An active event already exists; use reschedule');
   if (current?.status === 'released' && transition !== 'propose' && transition !== 'release') throw new EventConflictError('Released events must be proposed again');
-  if (current && ((transition === 'approve' && current.status === 'approved') || (transition === 'release' && current.status === 'released'))) return structuredClone(current);
+  if (transition === 'release' && current?.status === 'released') return structuredClone(current);
+  const alreadyApproved = transition === 'approve' && current?.status === 'approved';
+  if (alreadyApproved && (!command.approval || current.guestAcceptance?.generation === current.generation)) {
+    return structuredClone(current);
+  }
   if (command.approval && transition !== 'approve') throw new Error('Calendar acceptance can only approve');
   const isProposal = transition === 'propose' || transition === 'reschedule';
   if (!isProposal && (command.date !== undefined || command.time !== undefined || command.window !== undefined || command.proposal !== undefined)) throw new Error('Only propose or reschedule can change event time or policy');
   if (transition !== 'update' && command.metadata !== undefined) throw new Error('Only update can reconcile event metadata');
   let next = structuredClone(current) as EventRecord;
   let quietHoldActivation = false;
+  let firstIntakeProposal = false;
   if (isProposal) {
     if (!command.proposal) throw new Error('The Card Template must supply event policy and render inputs');
     const proposal = command.proposal;
@@ -215,7 +227,9 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
     if (policy.calendarAcceptance.enabled && !guestEmails.length) throw new Error('Calendar acceptance requires at least one guest');
     // Rescheduling an approved event onto its own slot, guests unchanged, moves nothing:
     // no new generation, no return to proposed, no invitation write and no checklist.
-    if (transition === 'reschedule' && isSameApprovedSlot(current!, interval, policy, guestEmails)) return structuredClone(current!);
+    const sameApprovedSlot = transition === 'reschedule' && isSameApprovedSlot(current!, interval, policy, guestEmails);
+    firstIntakeProposal = sameApprovedSlot && command.activateGuestIntake === true;
+    if (sameApprovedSlot && !firstIntakeProposal) return structuredClone(current!);
     quietHoldActivation = transition === 'reschedule' && isQuietHoldActivation(current!, interval, policy, guestEmails);
     const generation = (current?.generation ?? 0) + 1;
     const freshIdentity = !current || current.status === 'released';
@@ -261,11 +275,22 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
   }
   if (command.approval) {
     const email = command.approval.attendeeEmail.toLowerCase();
-    const accepted = emails(command.approval.acceptedEmails);
-    const quorumMet = next.policy.calendarAcceptance.quorum === 'all'
-      ? next.guestEmails.length > 0 && next.guestEmails.every(guest => accepted.includes(guest))
-      : next.guestEmails.some(guest => accepted.includes(guest));
-    if (!quorumMet || !accepted.includes(email) || !next.policy.calendarAcceptance.enabled || next.generation !== command.approval.generation || !next.guestEmails.includes(email)) throw new EventConflictError('Calendar acceptance does not match the current proposal');
+    if (next.generation !== command.approval.generation || !next.guestEmails.includes(email)) {
+      throw new EventConflictError('Guest acceptance does not match the current proposal');
+    }
+    if (command.approval.via === 'calendar-accept') {
+      const accepted = emails(command.approval.acceptedEmails);
+      const quorumMet = next.policy.calendarAcceptance.quorum === 'all'
+        ? next.guestEmails.every(guest => accepted.includes(guest))
+        : next.guestEmails.some(guest => accepted.includes(guest));
+      if (!quorumMet || !accepted.includes(email) || !next.policy.calendarAcceptance.enabled) {
+        throw new EventConflictError('Calendar acceptance does not match the current proposal');
+      }
+    }
+    next.guestAcceptance = { generation: next.generation, actor: command.actor };
+    delete next.awaitingGuestAcceptance;
+  } else if (command.trackGuestAcceptance) {
+    next.awaitingGuestAcceptance = true;
   }
   const { policy, renderValues } = next;
   const approved = next.status === 'approved';
@@ -287,9 +312,11 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
       timeZone: next.timeZone, proposed: !approved, leadMinutes, zoomUrl: renderValues.zoomUrl,
     })
     : null;
+  const notifications = transition === 'update' || alreadyApproved ? null : policy.notifications[transition];
   next.operations.push({
     key: command.operationKey, fingerprint: hash, transition, state: 'pending',
     ...(quietHoldActivation ? { quietHoldActivation: true } : {}),
+    ...(firstIntakeProposal ? { firstIntakeProposal: true } : {}),
     desired: {
       ...(canonical ? {
         summary: canonical.summary, description: canonical.description, location: canonical.location, attendees: canonical.attendees,
@@ -301,8 +328,8 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
         startIso: new Date(Date.parse(next.startIso) - leadMinutes * 60000).toISOString(),
         endIso: next.endIso, timeZone: next.timeZone,
       }),
-      sendUpdates: transition === 'update' ? 'none' : policy.notifications[transition].calendar,
-      emails: transition === 'update' ? [] : policy.notifications[transition].emails.map(email => ({
+      sendUpdates: notifications?.calendar ?? 'none',
+      emails: (notifications?.emails ?? []).map(email => ({
         to: email.to === 'guests' ? [...next.guestEmails] : emails(policy.guests.requiredEmails),
         subject: render(email.subject), body: render(email.body),
       })),
@@ -314,7 +341,7 @@ export function planEventTransition(id: string, cardId: string, current: EventRe
   }
   next.history.push({
     transition, generation: next.generation, operationKey: command.operationKey, at: command.now, actor: command.actor,
-    ...(command.approval ? { note: 'approved via calendar accept', attendeeEmail: command.approval.attendeeEmail.toLowerCase() } : {}),
+    ...(command.approval ? { note: command.approval.via === 'calendar-accept' ? 'approved via calendar accept' : 'confirmed by guest through the guest form', attendeeEmail: command.approval.attendeeEmail.toLowerCase() } : {}),
   });
   return next;
 }

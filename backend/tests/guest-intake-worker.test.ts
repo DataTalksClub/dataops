@@ -1,6 +1,6 @@
 import { decodeMimeBody } from './helpers/raw-mime';
 import { withOwnerAvailability } from './helpers/owner-availability';
-import { rescheduleEvent, approveEvent, retryEventOperation } from '../src/events/service';
+import { proposeEvent, rescheduleEvent, approveEvent, retryEventOperation } from '../src/events/service';
 import { configureTaskChecklistStore, eventRescheduleTaskId } from '../src/taskChecklist';
 import { createTaskChecklistFixture } from './helpers/task-checklist-fixture';
 import { guestPortalSlots, recordGuestPortalTimeChoice, processGuestChoice } from '../src/events/guestIntakePortal';
@@ -10,7 +10,7 @@ import { PutCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk
 import { getClient } from '../src/db/client';
 import { createTables, startLocal, stopLocal } from '../scripts/local-dynamodb';
 import { createTemplate, getTemplate } from '../src/db/templates';
-import { getCardConsistent, parkCard, resumeCard } from '../src/db/cards';
+import { getCardConsistent, updateCardAdditive, parkCard, resumeCard } from '../src/db/cards';
 import { getTaskConsistent, updateTask, listTasksByCardConsistent } from '../src/db/tasks';
 import { getGuestIntakeJob, saveGuestIntakeJob } from '../src/events/guestIntakeStore';
 import { processGuestIntake, pollGuestIntakeAcceptances } from '../src/events/guestIntakeWorker';
@@ -34,6 +34,7 @@ let mails = 0;
 let sentMimes: string[] = [];
 let ownerEvents: unknown[] = [];
 let failMail = false;
+let failMailToken = false;
 let onMailSend: (() => Promise<void>) | undefined;
 const invoke = (method: string, path: string, body?: unknown) => handler({ httpMethod: method, path, headers: { 'x-user-id': 'synthetic-actor' }, body: body ? JSON.stringify(body) : null, queryStringParameters: null });
 before(async () => {
@@ -45,6 +46,7 @@ before(async () => {
   setSponsorDocEmailDepsForTests({ credential: 'synthetic', fetchImpl: async (url, init) => {
     if (String(url).endsWith('/messages/send')) { mails++; if (onMailSend) { const callback = onMailSend; onMailSend = undefined; await callback(); } if (failMail) throw new Error('synthetic ambiguous timeout'); sentMimes.push(Buffer.from(JSON.parse(String(init?.body)).raw, 'base64url').toString('utf8')); return new Response(JSON.stringify({ id: `synthetic-mail-${mails}` }), { status: 200 }); }
     if (String(url).includes('userinfo')) return new Response(JSON.stringify({ email: 'orin@datatalks.club' }), { status: 200 });
+    if (failMailToken) return new Response('{}', { status: 404 });
     return new Response(JSON.stringify({ access_token: 'synthetic', provider_account_id: 'orin@datatalks.club', scopes: ['https://www.googleapis.com/auth/gmail.send'] }), { status: 200 });
   } });
   await db.send(new PutCommand({ TableName: TABLE_USERS, Item: { PK: 'SETTINGS#text-templates', SK: 'SETTINGS#text-templates', version: 1, templates: ['podcast','webinar','workshop'].map(type => ({ id: `${type}.first-contact`, body: `Subject: <FIRST_NAME_SUBJECT_PREFIX>DataTalks.Club ${type}\n\n<GREETING>\nJoin us<TOPIC_CLAUSE>. Would <WEEKDAY_DATE> at <TIME_TIMEZONE> work?\n<GUEST_FORM_URL>\nAccess code: <ACCESS_CODE>`, title: type, updatedAt: '2030-01-01' })) } }));
@@ -208,9 +210,84 @@ test('an already-sent invitation with a stale lastReportedError is settled on re
   await invoke('GET', `/api/cards/${created.card.id}/guest-intake`);
   assert.equal(mails, beforeMails);
 });
-test('first contact without a proposed date or an agreement is refused rather than inventing a range', async () => {
-  const created = await card('podcast', { agreedFrom: undefined, agreedTo: undefined, skipEmail: true });
-  await assert.rejects(processGuestIntake(db, created.card.guestIntake.jobId), /Propose a first-contact slot/);
+test('workshop creation without a date or agreement allocates a silent slot; staff approval waits for delivery', async () => {
+  const created = await card('workshop', { agreedFrom: undefined, agreedTo: undefined, skipEmail: true });
+  const beforeMails = mails;
+  await processGuestIntake(db, created.card.guestIntake.jobId);
+  const job = (await getGuestIntakeJob(db, created.card.guestIntake.jobId))!;
+  const event = (await getEventRecord(db, job.holdId!))!;
+  assert.equal(job.status, 'skipped');
+  assert.equal(job.agreedFrom, undefined);
+  assert.equal(job.agreedTo, undefined);
+  assert.equal((await getCardConsistent(db, job.cardId))?.anchorDate, event.date);
+  assert.equal(event.operations.at(-1)?.desired.sendUpdates, 'none');
+  assert.equal(mails, beforeMails);
+  await assert.rejects(approveEvent(db, job.cardId), /Send the guest invitation before approving/);
+  assert.equal((await getTaskConsistent(db, job.taskId))?.status, 'todo');
+  assert.equal((await invoke('POST', `/api/cards/${job.cardId}/guest-intake/send`, {})).statusCode, 202);
+  await processGuestIntake(db, job.id);
+  const approved = await approveEvent(db, job.cardId, { actor: 'synthetic-staff' });
+  assert.equal(approved.event.status, 'approved');
+  assert.equal(approved.event.guestAcceptance, undefined);
+  assert.equal((await getTaskConsistent(db, job.taskId))?.status, 'waiting');
+  google.setAttendeeResponse(approved.event.googleEventIds[HOLD_ORGANIZER], created.body.guestEmail, 'accepted');
+  await pollGuestIntakeAcceptances(db);
+  assert.equal((await getTaskConsistent(db, job.taskId))?.status, 'done');
+  assert.equal(mails, beforeMails + 1);
+});
+
+test('failed skipped invitation on a legacy staff-approved workshop retries in place after the Task is reopened', async () => {
+  const created = await card('workshop', { agreedFrom: undefined, agreedTo: undefined, skipEmail: true, anchorDate: '2031-04-02', time: '12:00' });
+  const { id: cardId } = created.card;
+  const job = (await getGuestIntakeJob(db, created.card.guestIntake.jobId))!;
+  // Recreate the legacy records: a failed preparation, followed by a manual proposal and staff approval.
+  const snapshot = (await getCardConsistent(db, cardId))!;
+  await db.send(new UpdateCommand({ TableName: TABLE_CARDS, Key: { PK: `CARD#${cardId}`, SK: `CARD#${cardId}` }, UpdateExpression: 'REMOVE guestIntake' }));
+  const proposal = await proposeEvent(db, cardId, { date: '2031-04-02', time: '12:00', guestEmails: [created.body.guestEmail] });
+  const approved = await approveEvent(db, cardId, { actor: 'synthetic-staff' });
+  assert.equal(approved.event.status, 'approved');
+  await updateCardAdditive(db, approved.card, () => ({ guestIntake: snapshot.guestIntake }));
+  await saveGuestIntakeJob(db, { ...job, status: 'failed', requestedDate: undefined, requestedTime: undefined, error: 'Missing proposed date', retryable: true });
+  const task = (await getTaskConsistent(db, job.taskId))!;
+  await updateTask(db, task.id, { currentTask: task, expectedVersion: task.version, patch: { status: 'done' }, triggerKind: 'legacy-test' });
+  const route = `/api/cards/${cardId}/guest-intake`;
+  assert.equal((await invoke('POST', `${route}/send`, {})).statusCode, 409);
+  assert.equal((await invoke('POST', `${route}/retry`, {})).statusCode, 409);
+  const closed = (await getTaskConsistent(db, job.taskId))!;
+  await updateTask(db, closed.id, { currentTask: closed, expectedVersion: closed.version, patch: { status: 'todo' }, triggerKind: 'legacy-test-reopen' });
+
+  const beforeMails = mails;
+  const send = await invoke('POST', `${route}/send`, {});
+  assert.equal(send.statusCode, 202, send.body);
+  failMailToken = true;
+  try {
+    await assert.rejects(processGuestIntake(db, job.id), /dapier_token_http_404/);
+  } finally {
+    failMailToken = false;
+  }
+  assert.equal(mails, beforeMails);
+  assert.equal((await getGuestIntakeJob(db, job.id))?.retryable, true);
+  const notified = (await getEventRecord(db, proposal.event.id))!;
+  const retry = await invoke('POST', `${route}/retry`, {});
+  assert.equal(retry.statusCode, 202, retry.body);
+  await processGuestIntake(db, job.id);
+  const sent = (await getGuestIntakeJob(db, job.id))!;
+  assert.equal(sent.status, 'sent', sent.error);
+  assert.ok(sent.messageId);
+  assert.equal(mails, beforeMails + 1);
+  const repaired = (await getEventRecord(db, proposal.event.id))!;
+  assert.equal(repaired.status, 'proposed');
+  assert.equal(repaired.startIso, '2031-04-02T10:00:00.000Z');
+  assert.deepEqual(repaired.googleEventIds, proposal.event.googleEventIds);
+  assert.equal(repaired.generation, notified.generation, 'email retry reuses the already-notified proposal');
+  const calendar = repaired.operations.at(-1)!;
+  assert.match(calendar.desired.summary, /^\[Proposed\] /);
+  assert.ok(calendar.desired.attendees.includes(created.body.guestEmail));
+  assert.equal(calendar.desired.sendUpdates, 'all');
+  assert.equal((await getTaskConsistent(db, job.taskId))?.status, 'waiting');
+  assert.equal((await invoke('POST', `${route}/retry`, {})).statusCode, 409);
+  await processGuestIntake(db, job.id);
+  assert.equal(mails, beforeMails + 1);
 });
 test('an ambiguous Gmail timeout preserves one attempted send and blocks automatic resend', async () => {
   const created = await card('webinar'); const beforeMails = mails; failMail = true;
@@ -218,6 +295,7 @@ test('an ambiguous Gmail timeout preserves one attempted send and blocks automat
   failMail = false;
   const failed = (await getGuestIntakeJob(db, created.card.guestIntake.jobId))!;
   assert.equal(failed.status, 'failed'); assert.equal(failed.retryable, false);
+  assert.equal((await invoke('POST', `/api/cards/${failed.cardId}/guest-intake/retry`, {})).statusCode, 409);
   await processGuestIntake(db, failed.id); assert.equal(mails, beforeMails + 1);
 });
 
@@ -328,7 +406,12 @@ test('cards time normalizes a cross-date timezone move before an initial invitat
 });
 test('acceptance racing Gmail receipt bookkeeping leaves no waiting follow-up', async () => {
   const created = await card('webinar');
-  onMailSend = async () => { await approveEvent(db, created.card.id, { actor: 'synthetic-guest-accept', operationKey: 'accept-during-mail-send' }); };
+  onMailSend = async () => {
+    const event = (await getEventRecord(db, `hold_${created.card.id}`))!;
+    google.setAttendeeResponse(event.googleEventIds[HOLD_ORGANIZER], created.body.guestEmail, 'accepted');
+    await pollGuestIntakeAcceptances(db);
+    assert.equal((await getTaskConsistent(db, created.card.guestIntake.taskId))?.status, 'todo');
+  };
   await processGuestIntake(db, created.card.guestIntake.jobId);
   const job = (await getGuestIntakeJob(db, created.card.guestIntake.jobId))!;
   const task = (await getTaskConsistent(db, job.taskId))!;

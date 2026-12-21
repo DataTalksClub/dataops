@@ -1,6 +1,7 @@
 import type { SponsorDocEmailDelivery } from '../sponsorDocs/emailDelivery';
 import { randomUUID } from 'node:crypto';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import type { Task } from '../types';
 import { getTaskConsistent, updateTask } from '../db/tasks';
 import { OWNER_WORK_EMAIL } from '../identity/operatingIdentities';
 import { deliverRenderedEmail } from '../sponsorDocs/emailDelivery';
@@ -10,6 +11,10 @@ import { loadGuestFirstContact, type GuestFirstContactInput } from './guestFirst
 export function provenPreSendFailure(delivery: SponsorDocEmailDelivery | undefined): boolean {
   if (!delivery || delivery.state !== 'deferred' || delivery.messageId) return false;
   return ['missing_dapier_credential', 'dapier_unreachable', 'invalid_broker_json', 'empty_access_token', 'wrong_sender_identity', 'sender_identity_unverified', 'invalid_cc'].includes(delivery.reason || '') || /^dapier_token_http_\d+$/.test(delivery.reason || '');
+}
+
+export function guestFirstContactCanResume(prior: Task['podcastFirstContact']): boolean {
+  return !prior || prior.state === 'sent' || (prior.state === 'deferred' && provenPreSendFailure(prior.delivery));
 }
 
 /** Saved Task claim precedes provider dispatch. Unknown outcomes are never retried automatically. */

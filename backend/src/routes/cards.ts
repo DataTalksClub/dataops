@@ -7,11 +7,11 @@ import { collectOverlapFlags } from '../calendar/overlapFlags';
 import { getEventRecord } from '../events/store';
 import { rescheduleEvent, EventInputError, EventConflictError } from '../events/service';
 import { loadGuestFirstContact } from '../events/guestFirstContact';
-import { provenPreSendFailure } from '../events/guestFirstContactDelivery';
+import { guestFirstContactCanResume } from '../events/guestFirstContactDelivery';
 import { getTaskConsistent } from '../db/tasks';
 import { PutCommand } from '@aws-sdk/lib-dynamodb';
 import { TABLE_ARTIFACTS } from '../db/tableNames';
-import { getGuestIntakeJob, guestIntakeItem } from '../events/guestIntakeStore';
+import { getGuestIntakeJob, guestIntakeItem, requeueGuestIntake } from '../events/guestIntakeStore';
 import { settleSentGuestIntake } from '../events/guestIntakeWorker';
 import { cardEventInterval } from '../calendar/cardEventTime';
 import { adoptCardInvite, adoptEventDate, CardInviteConflictError, CardInviteGoogleError, CardInviteInputError, cardGuests, cardHasHoldInvite, effectiveInviteZoomUrl, isSilentPublicEvent, parseCardGuests, syncCardInvite, syncCardPublicEntry, unlinkCardInvite, verifyCardInvites } from '../calendar/cardInvite';
@@ -479,45 +479,41 @@ async function handleCardRoutes(
         if (event.queryStringParameters?.preview === '1' && job.docId && job.holdId && job.policy) {
           const [loaded, hold] = await Promise.all([getSponsorDocWithAuthMaterial(client, job.docId), getEventRecord(client, job.holdId)]);
           const code = loaded ? decryptSponsorDocAccessCode(job.docId, loaded.accessCodeCiphertext) : null;
-          if (loaded && hold && code) email = await loadGuestFirstContact(client, { type: job.type, templateId: job.policy.emailTemplateId, guestName: job.guestName, topic: job.topic, startIso: hold.startIso, guestTimezone: job.guestTimezone,
+          if (loaded && hold && code) email = await loadGuestFirstContact(client, { type: job.type, templateId: job.policy.emailTemplateId, guestName: job.guestName, topic: job.topic && hold.renderValues.topic, startIso: hold.startIso, guestTimezone: job.guestTimezone,
             formUrl: `${(process.env.DATAOPS_PORTAL_URL || 'https://ops.dtcdev.click').replace(/\/$/, '')}/${job.policy.formTemplate}-docs/${encodeURIComponent(job.docId)}?code=${encodeURIComponent(code)}`, accessCode: code });
         }
         return json(200, { invitation: job, ...(email ? { preview: true, email: { ...email, to: job.guestEmail, cc: [] } } : {}) });
       }
       if (!mayAdministerCard(actor.actor, card)) return workAdminForbidden('Sending this invitation requires the Card owner or an admin');
-      if (action === 'send' && (job.status !== 'skipped' || !job.skipEmail)) return json(409, { error: 'Only a skipped initial invitation can be sent here; existing delivery attempts must be reconciled' });
-      if (action === 'send' && job.calendarOnly) return json(409, { error: `The [Proposed] calendar invitation was already sent on ${job.calendarOnly.sentAt} without the first-contact email because first contact happened outside DataOps; refusing to send a duplicate first-contact email. Continue in the existing email thread.` });
-      if (action === 'retry') {
-        const task = await getTaskConsistent(client, job.taskId);
-        const prior = task?.podcastFirstContact;
-        if (task?.status === 'done') return json(409, { error: 'Invitation Task is completed; existing delivery must not be replayed' });
-        if (job.status !== 'failed' || job.retryable !== true || (prior && prior.state !== 'sent' && !provenPreSendFailure(prior.delivery))) return json(409, { error: 'Only a proven safe preparation or pre-send failure can be retried; reconcile uncertain delivery first' });
+      const task = await getTaskConsistent(client, job.taskId);
+      if (!task) return json(409, { error: 'Invitation Task is missing' });
+      if (task.status === 'done') return json(409, { error: 'Invitation Task is completed. If it was completed in error, reopen it after verifying the delivery records.' });
+      if (job.calendarOnly) return json(409, { error: `The [Proposed] calendar invitation was already sent on ${job.calendarOnly.sentAt} without the first-contact email because first contact happened outside DataOps; refusing to send a duplicate first-contact email. Continue in the existing email thread.` });
+      const safeFailure = job.status === 'failed' && job.retryable === true && guestFirstContactCanResume(task.podcastFirstContact);
+      if (action === 'send' && (!job.skipEmail || (job.status !== 'skipped' && !safeFailure))) {
+        return json(409, { error: 'First send requires a skipped invitation or a proven safe failure while preparing it; reconcile uncertain delivery first' });
       }
+      if (action === 'retry' && !safeFailure) return json(409, { error: 'Only a proven safe preparation or pre-send failure can be retried; reconcile uncertain delivery first' });
       const scheduling = parseObject(rawBody);
-      const agreedFrom = scheduling.agreedFrom ?? job.agreedFrom;
-      const agreedTo = scheduling.agreedTo ?? job.agreedTo;
-      const requestedDate = scheduling.date as string | undefined || card.anchorDate || job.requestedDate;
-      try { validateGuestAgreement({ agreedFrom: agreedFrom as string, agreedTo: agreedTo as string }, requestedDate); }
+      const retarget = action === 'retry' && (scheduling.date !== undefined || scheduling.time !== undefined);
+      if (retarget) {
+        if (typeof scheduling.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(scheduling.date)) return json(400, { error: 'date must be YYYY-MM-DD' });
+        if (scheduling.time !== undefined && (typeof scheduling.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(scheduling.time))) return json(400, { error: 'time must be HH:MM' });
+        if (job.holdId || card.eventTime?.eventKey === `hold_${card.id}`) return json(409, { error: 'This invitation already owns an event; move it with cards time instead' });
+      }
+      const agreedFrom = (scheduling.agreedFrom ?? job.agreedFrom) as string | undefined;
+      const agreedTo = (scheduling.agreedTo ?? job.agreedTo) as string | undefined;
+      const requestedDate = retarget ? scheduling.date as string : card.anchorDate || job.requestedDate;
+      try { validateGuestAgreement({ agreedFrom, agreedTo }, requestedDate); }
       catch (error) { return json(422, { error: (error as Error).message }); }
       if ((job.leaseUntil || 0) > Date.now()) return json(409, { error: 'Invitation worker is active; retry after its lease' });
       const skipEmail = action === 'send' ? false : job.skipEmail;
-      // A retry may move the requested slot, so a date the policy rejected is never replayed forever.
-      let retarget: { requestedDate?: string; requestedTime?: string } = {};
-      if (action === 'retry' && rawBody?.trim()) {
-        let body: Record<string, unknown>;
-        try { body = JSON.parse(rawBody); } catch { return json(400, { error: 'Invalid JSON body' }); }
-        if (body.date !== undefined || body.time !== undefined) {
-          if (typeof body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date)) return json(400, { error: 'date must be YYYY-MM-DD' });
-          if (body.time !== undefined && (typeof body.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.time))) return json(400, { error: 'time must be HH:MM' });
-          if (job.holdId) return json(409, { error: 'This invitation already owns an event; move it with cards time instead' });
-          retarget = { requestedDate: body.date, requestedTime: body.time };
-        }
-      }
-      await client.send(new PutCommand({ TableName: TABLE_ARTIFACTS, Item: guestIntakeItem({ ...job, agreedFrom: agreedFrom as string | undefined, agreedTo: agreedTo as string | undefined, requestedDate, ...(card.eventTime ? { requestedTime: berlinParts(card.eventTime.startIso).time, timeZone: 'Europe/Berlin' } : {}), ...retarget, status: 'queued', skipEmail, updatedAt: new Date().toISOString() }),
-
-        ConditionExpression: '#s = :prior AND updatedAt = :updated', ExpressionAttributeNames: { '#s': 'status' }, ExpressionAttributeValues: { ':prior': job.status, ':updated': job.updatedAt } }));
-      const updated = await updateCardAdditive(client, card, c => ({ ...(requestedDate ? { anchorDate: requestedDate } : {}), guestIntake: { ...c.guestIntake!, status: 'queued', skipEmail } }));
-      return json(202, { card: updated, invitation: { status: 'queued', recipient: job.guestEmail, taskId: job.taskId } });
+      const requestedSlot = retarget
+        ? { requestedTime: scheduling.time as string | undefined }
+        : card.eventTime ? { requestedTime: berlinParts(card.eventTime.startIso).time, timeZone: 'Europe/Berlin' } : {};
+      const queued = await requeueGuestIntake(client, card, job, { ...requestedSlot, agreedFrom, agreedTo, requestedDate, skipEmail });
+      if (!queued) return json(409, { error: 'Invitation or Card changed while requeuing; refresh and try again' });
+      return json(202, { card: queued, invitation: { status: 'queued', recipient: job.guestEmail, taskId: job.taskId } });
     }
 
     // Route: /api/cards/:id/tasks

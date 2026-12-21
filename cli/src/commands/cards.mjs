@@ -45,8 +45,8 @@ Usage
       [--guest-time-zone IANA_ZONE] [--window WINDOW] [--agreed-from DATE --agreed-to DATE] [--skip-email] [--key KEY]
                                                 Podcast, webinar and workshop guest Cards send email
                                                 and a [Proposed] calendar invite automatically. First contact proposes the slot
-                                                given by --date (and --time); --agreed-from/--agreed-to are optional and, when given,
-                                                bound it. No booking is made without a proposed date or an agreement range.
+                                                given by --date (and --time), or finds the next available slot.
+                                                Optional --agreed-from/--agreed-to bound the selection.
                                                 --skip-email prepares its event and form without
                                                 contacting the guest. Reuse --key for a safe retry.
                                                 --deal links a sponsored post Card (template sponsor-post) to its CRM deal;
@@ -57,7 +57,7 @@ Usage
   dataops cards invitation <card-id> [--preview | --send | --send-calendar [--guests EMAIL,EMAIL] [--dry-run] | --retry-pre-send [--date D [--time HH:MM]]] [--json]
                                                 Read first-invitation status; --preview renders without sending.
                                                 --send sends email AND a [Proposed] calendar invite only
-                                                for a previously skipped first invitation; never a resend.
+                                                after a skipped invitation or a proven safe failure preparing it.
                                                 --send-calendar sends ONLY the [Proposed] calendar invite
                                                 (guest + required attendees, Zoom, Google notifies) after
                                                 --skip-email, when first contact is in an existing email

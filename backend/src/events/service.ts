@@ -3,7 +3,7 @@ import { cardEventInterval } from '../calendar/cardEventTime';
 import { manualCalendarPolicy } from './manualCalendarPolicy';
 import { claimGuestSlotAllocator, releaseAllocator, allocationDates } from './guestIntakeAllocator';
 import { guestEventSlots } from './guestIntakeSlots';
-import type { GuestIntakeJob } from './guestIntakeStore';
+import { getGuestIntakeJob, type GuestIntakeJob } from './guestIntakeStore';
 import { resolveGuestAcceptanceTask } from './guestIntakeCompletion';
 import { randomUUID } from 'node:crypto';
 import {
@@ -744,6 +744,8 @@ export interface EventTransitionInput {
   now?: string;
   deps?: HoldGoogleDeps;
   approval?: EventCommand['approval'];
+  /** Re-propose the same legacy approved slot when committing its first intake invitation. */
+  activateGuestIntake?: boolean;
   /** Reserve silently: suppress both calendar invitations and transition emails. */
   suppressGuestNotifications?: boolean;
   /** Plan the transition and report it; commit nothing and notify nobody. */
@@ -839,6 +841,7 @@ async function runTransition(
       policy.guests.proposal = true;
       policy.calendarAcceptance.enabled = true;
       policy.notifications.propose.calendar = 'all';
+      if (input.activateGuestIntake) policy.notifications.reschedule.calendar = 'all';
     }
     const guestEmails = await resolveProposalGuests(
       client,
@@ -890,6 +893,7 @@ async function runTransition(
       transition,
       operationKey,
       expectedVersion: current?.version ?? 0,
+      ...(input.activateGuestIntake ? { activateGuestIntake: true } : {}),
       actor,
       now,
       ...(guestInvite ? { guestInvite } : {}),
@@ -988,6 +992,12 @@ async function runTransition(
     if (!current) {
       throw new EventConflictError('Propose an event before approving or releasing it');
     }
+    if (transition === 'approve' && card.guestIntake && !input.approval) {
+      const intake = await getGuestIntakeJob(client, card.guestIntake.jobId);
+      if (!intake?.messageId && !intake?.calendarOnly) {
+        throw new EventConflictError('Send the guest invitation before approving this event');
+      }
+    }
     // Allow supplying guestEmails or documentUrl right before approve if not set during propose
     if (transition === 'approve' && (input.guestEmails?.length || input.documentUrl !== undefined)) {
       const updatedGuests = input.guestEmails?.length
@@ -1005,7 +1015,7 @@ async function runTransition(
       actor,
       now,
       ...(guestInvite ? { guestInvite } : {}),
-      ...(input.approval ? { approval: input.approval } : {}),
+      ...(input.approval ? { approval: input.approval } : transition === 'approve' && card.guestIntake ? { trackGuestAcceptance: true } : {}),
     };
   }
 
@@ -1190,6 +1200,7 @@ async function buildResult(
 ): Promise<EventLifecycleResult> {
   const event = (await getEventRecord(client, holdId))!;
   const history = await getEventHistory(client, holdId);
+  if (sync.state === 'synced') await resolveGuestAcceptanceTask(client, cardId, event);
   const card = (await getCardConsistent(client, cardId))!;
   const episode = await findEpisodeForCard(client, cardId);
   const rawHold = (
@@ -1260,9 +1271,7 @@ export async function approveEvent(
   targetId: string,
   input: EventTransitionInput = {},
 ): Promise<EventLifecycleResult> {
-  const result = await runTransition(client, 'approve', targetId, input);
-  if (result.event.status === 'approved') await resolveGuestAcceptanceTask(client, result.card.id, result.event.id, input.actor || 'authenticated-operator');
-  return result;
+  return runTransition(client, 'approve', targetId, input);
 }
 
 export async function rescheduleEvent(
@@ -1385,8 +1394,8 @@ export interface CalendarAcceptancePollOutcome {
 }
 
 /**
- * Poll Google Calendar organizer events for proposed holds with calendarAcceptance.enabled.
- * Automatically approves when guest acceptance quorum is met (idempotent) and records declines without releasing.
+ * Poll organizer invitations for eligible proposals and staff-approved events still awaiting the guest.
+ * Record guest acceptance when quorum is met and record declines without releasing the event.
  */
 export async function pollEventCalendarAcceptances(
   client: DynamoDBDocumentClient,
@@ -1409,10 +1418,10 @@ export async function pollEventCalendarAcceptances(
       const page = await client.send(
         new ScanCommand({
           TableName: TABLE_CALENDAR,
-          FilterExpression: `begins_with(PK, :prefix) AND #status = :proposed${options.automaticOnly ? ' AND autoAcceptancePoll = :auto' : ''}`,
+          FilterExpression: `begins_with(PK, :prefix) AND (#status = :proposed OR (#status = :approved AND awaitingGuestAcceptance = :awaiting AND endIso >= :now))${options.automaticOnly ? ' AND autoAcceptancePoll = :auto' : ''}`,
           ExpressionAttributeNames: { '#status': 'status' },
           ExpressionAttributeValues: {
-            ':prefix': 'CALHOLD#', ':proposed': 'proposed',
+            ':prefix': 'CALHOLD#', ':proposed': 'proposed', ':approved': 'approved', ':awaiting': true, ':now': now,
             ...(options.automaticOnly ? { ':auto': true } : {}),
           },
           ...(cursor ? { ExclusiveStartKey: cursor } : {}),
@@ -1431,7 +1440,7 @@ export async function pollEventCalendarAcceptances(
   const outcomes: CalendarAcceptancePollOutcome[] = [];
   for (const record of candidates) {
     if (options.automaticOnly && record.autoAcceptancePoll !== true) continue;
-    if (record.status !== 'proposed') {
+    if (record.status !== 'proposed' && !(record.status === 'approved' && record.awaitingGuestAcceptance)) {
       outcomes.push({
         holdId: record.id,
         cardId: record.cardId,
@@ -1580,6 +1589,7 @@ export async function pollEventCalendarAcceptances(
       try {
         approved = await approveEvent(client, record.cardId, {
           operationKey: opKey,
+          expectedEventVersion: record.version,
           actor: `calendar-accept:${primaryAttendee}`,
           now,
           deps,

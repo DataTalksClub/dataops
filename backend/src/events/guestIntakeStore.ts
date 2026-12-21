@@ -1,5 +1,7 @@
 import { GetCommand, PutCommand, QueryCommand, UpdateCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { TABLE_ARTIFACTS } from '../db/tableNames';
+import { TABLE_ARTIFACTS, TABLE_CARDS } from '../db/tableNames';
+import { transactWrite } from '../db/transactWrite';
+import type { Card } from '../types';
 import type { GuestIntakePolicy } from './guestIntakePolicy';
 export type GuestIntakeStatus = 'queued' | 'preparing' | 'sent' | 'skipped' | 'failed' | 'contact-pending' | 'paused' | 'cancelled';
 export interface GuestIntakeJob {
@@ -77,4 +79,42 @@ export async function releaseGuestIntakeLease(db: DynamoDBDocumentClient, job: G
   await db.send(new UpdateCommand({ TableName: TABLE_ARTIFACTS, Key: guestIntakeKey(job.id), UpdateExpression: 'SET leaseUntil = :zero',
     ConditionExpression: 'leaseUntil = :lease', ExpressionAttributeValues: { ':lease': job.leaseUntil, ':zero': 0 } }));
   job.leaseUntil = 0;
+}
+
+/** Publish the queue marker to the Card stream atomically with the job the worker will claim. */
+export async function requeueGuestIntake(
+  db: DynamoDBDocumentClient, card: Card, job: GuestIntakeJob,
+  input: Pick<GuestIntakeJob, 'requestedDate' | 'requestedTime' | 'timeZone' | 'agreedFrom' | 'agreedTo' | 'skipEmail'>,
+): Promise<Card | null> {
+  const now = new Date();
+  const updatedAt = now.toISOString();
+  const guestIntake: NonNullable<Card['guestIntake']> = {
+    jobId: job.id, taskId: job.taskId, status: 'queued', skipEmail: input.skipEmail,
+    ...(job.guestEmail ? { recipient: job.guestEmail } : {}),
+  };
+  const slot = input.requestedDate ? { anchorDate: input.requestedDate } : {};
+  try {
+    await transactWrite(db, [
+      { Put: {
+        TableName: TABLE_ARTIFACTS,
+        Item: guestIntakeItem({ ...job, ...input, status: 'queued', updatedAt }),
+        ConditionExpression: '#s = :prior AND updatedAt = :updated AND (attribute_not_exists(leaseUntil) OR leaseUntil <= :now)',
+        ExpressionAttributeNames: { '#s': 'status' },
+        ExpressionAttributeValues: { ':prior': job.status, ':updated': job.updatedAt, ':now': now.getTime() },
+      } },
+      { Update: {
+        TableName: TABLE_CARDS, Key: { PK: `CARD#${card.id}`, SK: `CARD#${card.id}` },
+        UpdateExpression: `SET guestIntake = :intake, #v = :next, updatedAt = :now${input.requestedDate ? ', anchorDate = :date' : ''}`,
+        ConditionExpression: '#v = :version',
+        ExpressionAttributeNames: { '#v': 'version' },
+        ExpressionAttributeValues: { ':intake': guestIntake, ':version': card.version, ':next': card.version + 1,
+          ':now': updatedAt, ...(input.requestedDate ? { ':date': input.requestedDate } : {}) },
+      } },
+    ]);
+  } catch (error) {
+    const conflict = error as { name?: string; CancellationReasons?: Array<{ Code?: string }> };
+    if (conflict.name === 'TransactionCanceledException' && conflict.CancellationReasons?.some(reason => reason.Code === 'ConditionalCheckFailed')) return null;
+    throw error;
+  }
+  return { ...card, ...slot, guestIntake, version: card.version + 1, updatedAt };
 }
