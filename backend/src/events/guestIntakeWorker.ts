@@ -61,9 +61,9 @@ export async function processGuestIntake(db: DynamoDBDocumentClient, id: string)
   let job = await getGuestIntakeJob(db, id);
   // Already delivered (any status): only settle the record, never lease or send again.
   if (job?.messageId) { const changed = needsSentSettle(job); await settleSentGuestIntake(db, job); return changed; }
-  const intakeTask = job ? await getTaskConsistent(db, job.taskId) : null;
-  if (!intakeTask || intakeTask.status === 'done') return false;
   if (!job || !APPROVED_GUEST_EVENT_TYPES.has(job.type) || ['sent', 'skipped', 'contact-pending', 'cancelled'].includes(job.status) || job.retryable === false) return false;
+  const intakeTask = await getTaskConsistent(db, job.taskId);
+  if (intakeTask?.status === 'done') return false;
   if (!await claimGuestIntakeJob(db, job)) throw new Error('Invitation is already being prepared; retry after its lease');
   job = (await getGuestIntakeJob(db, id))!;
   let allocator = false;
@@ -75,8 +75,11 @@ export async function processGuestIntake(db: DynamoDBDocumentClient, id: string)
       await saveGuestIntakeJob(db, job); await projectJob(db, job); return true;
     }
     const card = await getCardConsistent(db, job.cardId);
-    if (!card || card.status === 'archived') {
-      job.status = 'cancelled'; job.retryable = false; job.error = 'Invitation cancelled because its Card was archived or removed';
+    if (!card || card.status === 'archived' || !intakeTask) {
+      job.status = 'cancelled'; job.retryable = false;
+      job.error = !card || card.status === 'archived'
+        ? 'Invitation cancelled because its Card was archived or removed'
+        : 'Invitation cancelled because its Task is missing';
       await saveGuestIntakeJob(db, job); if (card) await projectJob(db, job); return true;
     }
     if (card.status === 'parked') {
