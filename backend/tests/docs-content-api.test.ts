@@ -131,6 +131,30 @@ describe('S3 authenticated knowledge content routes',()=>{
   const readback=await call(ev('GET','/docs',{query:{path}}));
   assert.equal(readback.body.content,content);
  });
+ it('records an explicit republish only when the document bytes and revision match', async () => {
+  const path = 'content/newsletter/reference.md';
+  const save = (content: string, expectedRevision: string, republish = false) =>
+    call(ev('PUT', '/docs', { query: { path }, body: { content, expectedRevision, republish } }));
+
+  assert.equal((await save(REF, revision)).body.revision, revision);
+  assert.equal((await save(REF + '\nChanged.\n', revision, true)).status, 409);
+  const invalidPath = await call(ev('PUT', '/docs', {
+    query: { path: 'content/newsletter/invalid path.md' },
+    body: { content: REF, expectedRevision: revision, republish: true },
+  }));
+  assert.equal(invalidPath.status, 400);
+  assert.match(invalidPath.body.error, /Document path may only contain/);
+
+  const published = await save(REF, revision, true);
+  assert.equal(published.status, 200, JSON.stringify(published.body));
+  assert.notEqual(published.body.revision, revision);
+  assert.equal((await save(REF, revision, true)).status, 409);
+
+  const readback = await call(ev('GET', '/docs', { query: { path } }));
+  assert.equal(readback.body.content, REF);
+  const history = await call(ev('GET', '/knowledge/history', { query: { path } }));
+  assert.equal(history.body.versions[0].revision, published.body.revision);
+ });
  it('creates with absent precondition and restores a deleted document as a new revision',async()=>{
   const path='content/test/new.md';
   assert.equal((await call(ev('POST','/docs',{body:{path,expectedRevision:revision}}))).status,400);

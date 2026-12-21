@@ -190,6 +190,60 @@ describe("kb related", () => {
 });
 
 describe("kb write", () => {
+  test("resolves the sponsored-block SOP ID and preserves source metadata from kb show", async () => {
+    const id = "sop.newsletter.sponsorship.fill-in-the-sponsored-block-in-the-newsletter";
+    const document = { id, path: "content/newsletter/sops/complete-sponsored-block.md", doc_type: "sop" };
+    const content = [
+      "---",
+      `id: ${id}`,
+      "doc_type: sop",
+      "source: Processes/Newsletter archive/Sponsored block.docx",
+      "---",
+      "# Example newsletter SOP",
+      "",
+    ].join("\n");
+    const calls = fakePortal({
+      "GET /docs/resolve": ({ query }) => {
+        assert.deepEqual(query, { ref: id });
+        return { document };
+      },
+      "GET /docs": ({ query }) => {
+        if (query.path !== document.path) {
+          return { status: 400, body: { error: "Document path may only contain letters, numbers, slash, dash, underscore, and .md" } };
+        }
+        return { path: document.path, content, revision: "rev-1" };
+      },
+      "PUT /docs": ({ body }) => body.republish && body.content !== content
+        ? { status: 409, body: { error: "Republishing requires content identical to the current document" } }
+        : { path: document.path, revision: "rev-2" },
+      "POST /docs/preview-write": { dryRun: true, revision: "rev-1" },
+    });
+    const dir = mkdtempSync(path.join(tmpdir(), "kb-write-id-"));
+    try {
+      const file = path.join(dir, "show dump.md");
+      const shown = captureIo();
+      assert.equal(await run(["kb", "show", id, "--json"], shown), 0);
+      writeFileSync(file, shown.json().content);
+
+      const write = ["kb", "write", id, "--file", file];
+      assert.equal(await run(write, captureIo()), 0);
+      assert.deepEqual(calls.at(-1).query, { path: document.path });
+      assert.deepEqual(calls.at(-1).body, { content, expectedRevision: "rev-1" });
+
+      assert.equal(await run([...write, "--dry-run"], captureIo()), 0);
+      assert.equal(calls.at(-1).body.path, document.path);
+      assert.equal(calls.at(-1).body.content, content);
+
+      assert.equal(await run([...write, "--republish"], captureIo()), 0);
+      assert.deepEqual(calls.at(-1).body, { content, expectedRevision: "rev-1", republish: true });
+
+      writeFileSync(file, content + "\nUnexpected change.\n");
+      assert.equal(await run([...write, "--republish"], captureIo()), 5);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("publishes against the document's current revision", async () => {
     const calls = fakePortal({
       ...docsRoutes,

@@ -799,9 +799,14 @@ async function saveDoc(
 
   const current = await rt.store.pin();
   const expectedRevision = String(body.expectedRevision || '');
+  const unchanged = current.entries[repoPath]?.sha === checksum(Buffer.from(content));
+  const republish = body.republish === true;
+  if (republish) {
+    if (current.revision !== expectedRevision) throw new RevisionConflict();
+    if (!unchanged) throw new RevisionConflict('Republishing requires content identical to the current document');
+  }
   // The CLI issues a PUT with the same bytes after a successful create.
-  // An unchanged save has nothing to validate or publish.
-  if (current.revision === expectedRevision && current.entries[repoPath]?.sha === checksum(Buffer.from(content))) {
+  if (!republish && unchanged && current.revision === expectedRevision) {
     return jsonResponse(200, {
       path: repoPath, updated: rt.store.updatedAt(repoPath), warnings: [], revision: current.revision, regenerated: [],
     });

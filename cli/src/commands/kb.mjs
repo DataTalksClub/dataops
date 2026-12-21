@@ -27,8 +27,9 @@ Usage
   dataops kb history <doc-id|path>             Published versions of it
   dataops kb recent [--limit N]                Recently changed docs, newest first: one row
                                                per doc with who changed it and how often
-  dataops kb write <path> --file F [--create] [--title T] [--type T] [--dry-run]
-      [--wait SECONDS]                         Publish new content (as the web editor does).
+  dataops kb write <doc-id|path> --file F [--create] [--title T] [--type T] [--dry-run]
+      [--republish] [--wait SECONDS]           Publish content. Use --republish to record a
+                                               new revision of identical content.
                                                A save waits for the authored-content gates
                                                and lands when they pass (default 1800s;
                                                --wait 0 saves once and reports pending)
@@ -334,13 +335,19 @@ function pendingValidation(error) {
 }
 
 export async function write(args, io) {
-  const usage = "dataops kb write <path> --file F [--create] [--title T] [--type T] [--dry-run] [--wait SECONDS]";
+  const usage = "dataops kb write <doc-id|path> --file F [--create] [--title T] [--type T] [--dry-run] [--republish] [--wait SECONDS]";
   const raw = positional(args, 0, usage);
   if (args.file === undefined || args.file === true) throw new UsageError(`--file is required. ${usage}`);
-  const path = raw.startsWith(CONTENT) ? raw : `${CONTENT}${raw.replace(/^\/+/, "")}`;
+  if (args.republish && (args.create || args.dryRun)) {
+    throw new UsageError("--republish requires an existing document and cannot be combined with --create or --dry-run.");
+  }
   const content = String(args.file) === "-" ? readFileSync(0, "utf8") : readFileSync(String(args.file), "utf8");
-  await validateTemplate(content, { path, doc_type: optionalString(args, "type") });
   const api = apiFor(args);
+  const isPath = args.create || raw.endsWith(".md") || /[/\\]/.test(raw);
+  const path = isPath
+    ? (raw.startsWith(CONTENT) ? raw : `${CONTENT}${raw.replace(/^\/+/, "")}`)
+    : (await resolveDocument(api, raw)).path;
+  await validateTemplate(content, { path, doc_type: optionalString(args, "type") });
   if (args.dryRun) {
     const result = await api.post("/docs/preview-write", {
       path,
@@ -389,7 +396,7 @@ export async function write(args, io) {
       });
       revision = created.revision;
     }
-    return api.put("/docs", { content, expectedRevision: revision }, { query: { path } });
+    return api.put("/docs", { content, expectedRevision: revision, ...(args.republish ? { republish: true } : {}) }, { query: { path } });
   };
   // The gates run in GitHub Actions and routinely take minutes; a save that
   // exits at the first "pending" answer strands a validated edit until someone
