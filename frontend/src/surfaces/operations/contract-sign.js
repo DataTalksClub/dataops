@@ -9,7 +9,7 @@
  * Layout: docs/contract-sign-page-design.md.
  */
 import { escapeHtml } from '../../core/html.js';
-import { markdownBlock, markdownBlockHtml, markdownFormHtml, markdownReviewActionsHtml, markdownSegmentText } from './contract-sign-markdown.js';
+import { ensureMarkdownReview, markdownBlock, markdownBlockHtml, markdownFormHtml, markdownReviewActionsHtml, markdownSegmentText } from './contract-sign-markdown.js';
 
 const CONTACT_EMAIL = 'alexey@datatalks.club';
 const ELLIPSIS = String.fromCharCode(8230);
@@ -822,7 +822,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       + (open && recipient && !ownerApproval ? recipientForm() : '')
       + documentSection()
       + (open
-        ? (detailsState() && (!detailsState().hash || editing) ? '' : signBlock())
+        ? (detailsState() && (!detailsState().hash || editing) && !(markdown && markdownEditable()) ? '' : signBlock())
         : '<p class="contract-sign__contact">Questions? Email ' + mailto + '.</p>')
       + smallPrint();
     bind();
@@ -904,6 +904,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     button.setAttribute('aria-busy', 'true');
     announce(action === 'sign' ? 'Signing' + ELLIPSIS : 'Declining' + ELLIPSIS);
     try {
+      if (action === 'sign' && markdown && !await ensureMarkdownReview({ post, token, root, markdown })) { button.disabled = false; return; }
       const payload = action === 'sign'
         ? {
           token: token(), typedName: form.typedName.trim(), consent: true, ...review(),

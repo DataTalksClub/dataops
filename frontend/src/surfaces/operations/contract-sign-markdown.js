@@ -58,12 +58,38 @@ export const markdownBlockHtml = (block, context) => (
   '<p>' + block.segments.map((segment) => markdownSegmentHtml(segment, context)).join('') + '</p>'
 );
 
-/** Wraps the rendered document in the details form (editing state): the
- * submit generates the filled PDF the student reviews before signing. */
+/** Wraps the rendered document in the details form (editing state). The
+ * form's own submit generates the filled PDF as a preview; signing uses
+ * ensureMarkdownReview and does not need the preview step. */
 export const markdownFormHtml = (bodyHtml) => '<form id="markdown-details" class="contract-sign__md-form">' + bodyHtml
-  + '<p class="contract-sign__md-hint">Fill in the fields inside the agreement above, then generate the filled PDF to review before signing.</p>'
+  + '<p class="contract-sign__md-hint">Fill in the fields inside the agreement above, then sign in the signature section below. '
+  + 'Generating the filled PDF only previews the document; it is not needed to sign.</p>'
   + '<p role="alert" class="dk-field-error"></p>'
   + '<button class="dk-button dk-button--primary dk-button--lg" type="submit">Generate filled PDF</button></form>';
+
+/** Signing from the fill state: the signature block stands under the
+ * document while the student is still filling it in, so a sign request
+ * first saves the document form's current values through the
+ * markdown-details endpoint and only then signs against the review hash
+ * they produced. The filled-PDF button stays a preview. Resolves false
+ * when the details do not save (the error is shown in the document form)
+ * and signing must not proceed. */
+export async function ensureMarkdownReview({ post, token, root, markdown }) {
+  if (!markdown || markdown.hash) return true;
+  const form = root.querySelector('#markdown-details');
+  if (!form) return true;
+  try {
+    const values = Object.fromEntries(new FormData(form));
+    const saved = await post('markdown-details', { token: token(), details: values });
+    markdown.details = values;
+    markdown.hash = saved.sha256;
+    return true;
+  } catch (error) {
+    const alert = form.querySelector('[role=alert]');
+    if (alert) alert.textContent = error.message || 'Please check your details and try again.';
+    return false;
+  }
+}
 
 /** Actions shown under the document once the filled PDF exists. */
 export const markdownReviewActionsHtml = (pdfHref) => '<div class="contract-sign__doc-actions">'

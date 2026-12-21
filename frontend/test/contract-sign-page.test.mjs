@@ -97,6 +97,7 @@ function harness({
     if (["#signature-pad", "#clear-ink", "#upload-ink", "#phone-transfer", "#show-qr", "#email-phone"].includes(selector)) {
       return node(selector.slice(1), "div");
     }
+    if (selector === "#markdown-details") return node("markdown-details", "form");
     if (selector.startsWith("#contract-sign-")) return node(selector.slice(1), "div");
     return originalQuery.call(root, selector);
   };
@@ -114,6 +115,7 @@ function harness({
   named["contract-sign-form"] = form;
 
   const calls = [];
+  const bodies = [];
   const request = async (url, options = {}) => {
     const method = options.method || "GET";
     calls.push(`${method} ${url}`);
@@ -131,7 +133,12 @@ function harness({
       assert.deepEqual(JSON.parse(options.body), {token: "phone-test", ink: [[[10, 10], [100, 110]]]});
       return {uploaded: true};
     }
+    if (method === "POST" && url.endsWith("/markdown-details")) {
+      bodies.push({ url, body: JSON.parse(options.body) });
+      return { sha256: "review-hash" };
+    }
     if (method === "POST" && url.endsWith("/sign")) {
+      bodies.push({ url, body: JSON.parse(options.body) });
       state.contract = onSign();
       return { contract: state.contract };
     }
@@ -166,6 +173,7 @@ function harness({
     root,
     form,
     calls,
+    bodies,
     documentRef,
     start: async () => { page.start(); await nextTicks(); await nextTicks(); },
   };
@@ -415,7 +423,14 @@ test("markdown template renders its fields inline inside the agreement text", as
   assert.doesNotMatch(html, /type="date"/);
   assert.ok(html.indexOf("2027-01-05") > docIndex, "deadline value shown as text inside the document flow");
   assert.match(html, /Generate filled PDF/);
-  assert.doesNotMatch(html, /Sign agreement<\/button>/);
+  // The signature block stands under the document from the start, as on the
+  // freelancer agreement page: typed name, consent, phone QR — signing does
+  // not wait for the filled-PDF preview.
+  assert.match(html, /Sign this agreement<\/h2>/);
+  assert.match(html, /Sign agreement<\/button>/);
+  assert.match(html, /id="contract-sign-name"/);
+  assert.match(html, /id="contract-sign-consent"/);
+  assert.match(html, /Show QR code/);
 
   const reviewed = harness({ blocks, markdown: { ...markdown, hash: "review-hash" } });
   await reviewed.start();
@@ -424,6 +439,47 @@ test("markdown template renders its fields inline inside the agreement text", as
   assert.match(reviewHtml, /Open filled PDF/);
   assert.match(reviewHtml, /id="edit-details"/);
   assert.match(reviewHtml, /Sign agreement<\/button>/);
+});
+
+test("markdown signing saves the details first, then signs against their hash", async () => {
+  const blocks = [
+    { type: "h3", text: "Student Enrollment, Equity and Advisory Agreement" },
+    { type: "p", segments: [{ text: "Full legal name: " }, { field: "name" }] },
+    { type: "p", segments: [{ text: "Full address: " }, { field: "address" }] },
+    { type: "p", segments: [{ text: "Selected Option: " }, { dropdown: "option" }] },
+  ];
+  const markdown = {
+    choices: [{ option: "Option 1", tuition: "US$1,599" }, { option: "Option 2", tuition: "US$799" }],
+    details: {
+      name: "Test Student", address: "", email: SIGNER.email, project: "",
+      option: "Option 2", tuition: "US$799", deadline: "2027-01-05", company: "none",
+    },
+  };
+  const page = harness({ blocks, markdown });
+  await page.start();
+  const submitted = {
+    name: "Test Student", address: "1 Sample Street", email: SIGNER.email,
+    option: "Option 2", tuition: "US$799", company: "none",
+  };
+  const RealFormData = globalThis.FormData;
+  globalThis.FormData = class {
+    entries() { return Object.entries(submitted)[Symbol.iterator](); }
+    [Symbol.iterator]() { return this.entries(); }
+  };
+  try {
+    await page.form.dispatch("submit", {});
+    await nextTicks(); await nextTicks(); await nextTicks();
+  } finally {
+    globalThis.FormData = RealFormData;
+  }
+  const detailsCall = page.calls.findIndex((call) => call.endsWith("/markdown-details"));
+  const signCall = page.calls.findIndex((call) => call.endsWith("/sign"));
+  assert.ok(detailsCall >= 0, "details saved before signing");
+  assert.ok(signCall > detailsCall, "sign posted after the details save");
+  const signBody = page.bodies.find((entry) => entry.url.endsWith("/sign"))?.body;
+  assert.equal(signBody?.reviewHash, "review-hash");
+  assert.equal(signBody?.typedName, "Test Student");
+  assert.equal(signBody?.consent, true);
 });
 
 test("reopening a signed agreement keeps one download, even without signer metadata", async () => {
