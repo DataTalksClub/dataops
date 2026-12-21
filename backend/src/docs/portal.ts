@@ -183,7 +183,7 @@ function serveSecretViewerPage(): LambdaResponse {
 function serveFrontend(event: LambdaEvent, method: string, path: string): LambdaResponse | null {
   if (method !== 'GET') return null;
 
-  if (path === '/secrets' || path === '/secrets/') return serveSecretViewerPage();
+  if (/^\/secrets(?:\/[^/]+)?\/?$/.test(path)) return serveSecretViewerPage();
 
   if (/^\/document-review\/[^/]+\/?$/.test(path)) return serveIndex('src/document-review.html');
   if (/^\/contracts\/[^/]+\/?$/.test(path)) return serveIndex('src/contract-sign.html');

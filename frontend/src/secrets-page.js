@@ -13,6 +13,13 @@ const FIELD_KEY = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 /** Setup codes use these characters only: no 0, O, 1 or I. */
 const CODE_ALPHABET = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
 
+const linkedSegment = /^\/secrets\/([^/]+)\/?$/.exec(location.pathname)?.[1];
+const isDetail = linkedSegment !== undefined;
+let linkedName = linkedSegment;
+if (isDetail) {
+  try { linkedName = decodeURIComponent(linkedSegment); } catch { /* Invalid encoding cannot match a stored name. */ }
+}
+
 const state = {
   secrets: [], // [{ name, fields: [fieldName] }]
   passkeys: [],
@@ -79,7 +86,7 @@ async function call(path, body) {
   let data = {};
   try { data = await response.json(); } catch { data = {}; }
   if (response.status === 401 && data.code === 'sso_required') {
-    location.assign('/login?return_to=%2Fsecrets');
+    location.assign(`/login?return_to=${encodeURIComponent(location.pathname)}`);
     throw new RequestError('Signing you in…', 401, 'sso_required');
   }
   if (!response.ok) throw new RequestError(data.error || 'Something went wrong. Try again.', response.status, data.code || '');
@@ -439,7 +446,7 @@ function collectFields(form, nameInput) {
 
 function renderList() {
   const query = $('sv-filter').value.trim().toLowerCase();
-  const secrets = state.secrets.filter((secret) => secret.name.includes(query));
+  const secrets = state.secrets.filter((secret) => isDetail ? secret.name === linkedName : secret.name.includes(query));
   $('sv-count').textContent = String(state.secrets.length);
   const canUse = canUsePasskey();
   $('sv-add').disabled = !canUse;
@@ -447,7 +454,9 @@ function renderList() {
   const keep = state.open ? list.querySelector(`[data-secret="${CSS.escape(state.open.name)}"]`) : null;
   list.replaceChildren();
   if (secrets.length === 0) {
-    list.append(el('li', { class: 'sv-empty', text: state.secrets.length ? 'No secret matches that filter.' : 'No secrets are stored yet.' }));
+    const message = isDetail ? 'Secret not found.'
+      : state.secrets.length ? 'No secret matches that filter.' : 'No secrets are stored yet.';
+    list.append(el('li', { class: 'sv-empty', text: message }));
     return;
   }
   for (const { name, fields } of secrets) {
@@ -520,14 +529,15 @@ const BADGES = {
 };
 
 function renderAudit() {
+  const entries = isDetail ? state.audit.filter((entry) => entry.secretName === linkedName) : state.audit;
   const list = $('sv-audit-list');
   list.replaceChildren();
-  if (state.audit.length === 0) {
+  if (entries.length === 0) {
     list.append(el('li', { class: 'sv-empty', text: 'Nothing has been revealed or saved yet.' }));
     return;
   }
   const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
-  for (const entry of state.audit) {
+  for (const entry of entries) {
     list.append(el('li', { class: 'sv-audit__item' }, [
       el('div', { class: 'sv-audit__what' }, [
         el('span', { class: BADGES[entry.action] || 'dk-badge dk-badge--info', text: ACTIONS[entry.action] || entry.action }),
@@ -675,8 +685,15 @@ async function refresh({ keepOpen = false } = {}) {
   state.hideAfterSeconds = data.hideAfterSeconds || 30;
   $('sv-identity').textContent = data.user.name;
   if (!keepOpen) hideOpen();
-  renderEnroll();
   renderList();
+  const missing = isDetail && !state.secrets.some((secret) => secret.name === linkedName);
+  $('sv-audit').hidden = missing;
+  $('sv-passkeys').hidden = missing;
+  if (missing) {
+    $('sv-enroll').hidden = true;
+    return;
+  }
+  renderEnroll();
   renderAudit();
   // Re-rendering the passkey list would wipe a half-typed code in its form.
   if (!$('sv-passkeys').querySelector('details[open]')) renderPasskeys();
@@ -684,6 +701,11 @@ async function refresh({ keepOpen = false } = {}) {
 
 async function start() {
   applyTheme();
+  if (isDetail) {
+    $('sv-all-secrets').hidden = false;
+    $('sv-secrets-title').textContent = 'Requested secret';
+    for (const id of ['sv-count', 'sv-add', 'sv-filter-label', 'sv-filter']) $(id).hidden = true;
+  }
   $('sv-filter').addEventListener('input', renderList);
   $('sv-add').addEventListener('click', () => openEditor('create'));
   // A value never outlives the page being visible; typed values never

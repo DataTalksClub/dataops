@@ -87,14 +87,16 @@ test.describe('secret viewer on a phone', () => {
     await page.goto('/__e2e__/browser-session');
     const stored = await context.request.put(`/api/secrets/${SECRET}`, { data: { fields: { value: PLACEHOLDER } } });
     expect(stored.status()).toBe(200);
+    const other = await context.request.put(`/api/secrets/${SECRET}-other`, { data: { fields: { value: PLACEHOLDER } } });
+    expect(other.status()).toBe(200);
 
     const pageResponse = await page.goto('/secrets');
     expect(pageResponse.headers()['cache-control']).toContain('no-store');
     expect(await pageResponse.text()).not.toContain(PLACEHOLDER);
     await expect(page.getByRole('heading', { name: 'Secrets', level: 1 })).toBeVisible();
-    await expect(page.locator('.sv-row__name', { hasText: SECRET })).toBeVisible();
+    await expect(page.getByText(SECRET, { exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Set up your passkey' })).toBeVisible();
-    await expect(page.getByRole('button', { name: `Reveal ${SECRET}` })).toBeDisabled();
+    await expect(page.getByRole('button', { name: `Reveal ${SECRET}`, exact: true })).toBeDisabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await shot(page, '01-list-before-passkey');
 
@@ -114,6 +116,20 @@ test.describe('secret viewer on a phone', () => {
     await page.getByRole('button', { name: 'Set up passkey' }).click();
     await expect(page.getByText('Passkey added. You can reveal and save secrets now.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Your passkeys' })).toBeVisible();
+
+    const missingPage = await page.goto('/secrets/this-secret-does-not-exist.invalid');
+    expect(missingPage.headers()['content-type']).toContain('text/html');
+    await expect(page.getByText('Secret not found.')).toBeVisible();
+    await expect(page.locator('[data-secret]')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'All secrets' })).toHaveAttribute('href', '/secrets');
+    await shot(page, '01a-missing-secret');
+
+    await page.goto('/secrets/test%2Eviewer-demo/');
+    await expect(page.locator('[data-secret]')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: `Reveal ${SECRET}`, exact: true })).toBeVisible();
+    await expect(page.getByRole('searchbox')).toBeHidden();
+    await expect(page.locator('.sv-field__value')).toHaveCount(0);
+    await shot(page, '01b-direct-link-before-reveal');
 
     const options = page.waitForResponse((response) => response.url().endsWith('/api/secret-viewer/reveal/options'));
     await page.getByRole('button', { name: `Reveal ${SECRET}` }).click();

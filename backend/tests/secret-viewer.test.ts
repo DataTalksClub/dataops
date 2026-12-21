@@ -570,6 +570,22 @@ describe('secret viewer', () => {
   it('decodes CBOR the authenticator produced', () => {
     assert.deepStrictEqual(decodeCbor(cbor(new Map([['a', 1]]))).value, new Map([['a', 1]]));
   });
+
+  it('preserves deep links through sign-in and serves the protected portal shell for any secret name', async () => {
+    for (const path of [`/secrets/${TEST_SECRET}`, '/secrets/no-such.secret', '/secrets/no-such-secret']) {
+      const signedOut = await invoke(event('GET', path));
+      assert.strictEqual(signedOut.statusCode, 302);
+      assert.strictEqual(signedOut.headers!.location, `/login?return_to=${encodeURIComponent(path)}`);
+
+      const page = await invoke(event('GET', path, { cookie: ownerSession }));
+      assert.strictEqual(page.statusCode, 200);
+      assert.match(page.headers!['Content-Type'], /^text\/html/);
+      assert.match(page.headers!['Cache-Control'], /no-store/);
+      assert.match(page.headers!['Content-Security-Policy'], /frame-ancestors 'none'/);
+      assert.match(page.body, /secrets-page\.js/);
+      assert.ok(!page.body.includes(TEST_VALUE));
+    }
+  });
 });
 
 describe('phone sign-in', () => {
