@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {
   lineSegments, markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, markdownUsedFields, renderMarkdownPdf,
+  signatureInkTransform,
 } from '../src/sponsorContracts/markdownTemplate';
 import { parseContractTemplate } from '../src/sponsorContracts/templates';
 import { extractPdfAgreementBlocks } from '../src/documents/pdfAgreementBlocks';
@@ -184,6 +186,56 @@ describe('markdown template markers', () => {
       instructor: { ink: [[[18, 60], [42, 4], [85, 68], [120, 25]]], date: '2026-12-20' },
     });
     assert.ok(inked.length > 1000);
+  });
+
+  it('scales drawn ink to the signature box by its own bounding box', () => {
+    // A signature spanning most of the 600x200 pad, like the one on
+    // Vancesca Dinh's signed agreement: renders box-height tall and well
+    // over 100pt wide, not the ~24pt-high postage stamp the old
+    // whole-pad scale produced.
+    const flourish: [number, number][][] = [
+      [[60, 170], [150, 30], [240, 150], [330, 60], [430, 140], [540, 90]],
+      [[70, 185], [300, 178], [520, 188]],
+    ];
+    const transform = signatureInkTransform(flourish);
+    assert.ok(Math.abs(transform.height - 42) < 0.01, 'height ' + transform.height);
+    assert.ok(transform.width >= 120 && transform.width <= 222, 'width ' + transform.width);
+    // A signer who drew small on the pad gets the same box height: the
+    // size on paper does not depend on how much of the pad was used.
+    const small = signatureInkTransform([[[200, 90], [260, 40], [300, 95]]]);
+    assert.ok(Math.abs(small.height - 42) < 0.01, 'height ' + small.height);
+    assert.ok(small.width >= 70, 'width ' + small.width);
+  });
+
+  it('keeps each signature party block together on one page', async () => {
+    // 34 filler lines leave room on page 1 for the Instructor block but
+    // not for the whole Student block: the old flow stranded the Student
+    // heading and fields at the page bottom and put its signature line
+    // on the next page.
+    const filler = Array.from({ length: 34 }, () => 'Filler clause text.').join('\n');
+    const text = [
+      'Agreement Title', '', filler, '',
+      '12. Signatures', '',
+      'Instructor', 'Name: Alexey Grigorev', 'Email: alexey@datatalks.club', 'Date: [date:instructor]', 'Signature: [signature:instructor]', '',
+      'Student', 'Full legal name: [field:name]', 'Selected Option: [dropdown:option]', 'Date: [date:student]', 'Signature: [signature:student]',
+    ].join('\n');
+    const bytes = await renderMarkdownPdf('T', text, VALUES, {
+      student: { name: 'Jamie Example', date: '2026-12-19' },
+      instructor: { name: 'Alexey Grigorev', date: '2026-12-20' },
+    });
+    const pdf = await getDocument({ data: new Uint8Array(bytes), useSystemFonts: true }).promise;
+    const pages: string[] = [];
+    for (let index = 1; index <= pdf.numPages; index += 1) {
+      const content = await (await pdf.getPage(index)).getTextContent();
+      pages.push(content.items.map((item: any) => item.str).join('').replace(/\s/g, ''));
+    }
+    await pdf.destroy();
+    const pageOf = (needle: string) => pages.findIndex((page) => page.includes(needle.replace(/\s/g, ''))) + 1;
+    assert.ok(pdf.numPages >= 2);
+    assert.equal(pageOf('Instructor'), pageOf('Email: alexey@datatalks.club'));
+    assert.equal(pageOf('Student'), pageOf('Full legal name: Jamie Example'));
+    assert.equal(pageOf('Student'), pageOf('Selected Option: Option 2'));
+    assert.equal(pageOf('Student'), pageOf('Instructor') + 1);
   });
 
   it('renders without the tuition line, and renders unknown markers literally', async () => {

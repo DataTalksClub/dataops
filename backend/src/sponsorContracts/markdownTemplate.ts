@@ -228,8 +228,13 @@ export function markdownDetails(input: unknown, choices: MarkdownChoice[], signe
 export interface MarkdownSignature { name?: string; ink?: Ink; date?: string }
 export type MarkdownSignatures = Partial<Record<MarkerParty, MarkdownSignature>>;
 
-const SIGNATURE_WIDTH = 180;
-const RULE_WIDTH = 110;
+/** The signature area matches the form-field flow (signedRecipientPdf): a
+ * long rule the full width of a paper form's signature line, and room above
+ * it for the drawn signature at the size a signer actually draws. */
+const SIGNATURE_WIDTH = 230;
+const RULE_WIDTH = 230;
+const SIGNATURE_BOX_HEIGHT = 42;
+const SIGNATURE_SPACE_BEFORE = 32;
 
 interface Atom {
   advance: number;
@@ -239,6 +244,27 @@ interface Atom {
 }
 
 interface Placement { page: PDFPage; x: number; y: number; signature?: MarkerParty; rule?: boolean }
+
+export interface SignatureInkTransform { scale: number; width: number; height: number; minX: number; maxY: number }
+
+/** Fits a drawn signature into the signature box by its own bounding box:
+ * however much of the 600x200 pad the signer used, the ink renders
+ * SIGNATURE_BOX_HEIGHT tall (or SIGNATURE_WIDTH wide, whichever binds
+ * first), sitting on the rule — the size the form-field flow produces in
+ * signedRecipientPdf, where the field rectangle does the same job. */
+export function signatureInkTransform(ink: Ink): SignatureInkTransform {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const stroke of ink) for (const [a, b] of stroke) {
+    if (a < minX) minX = a;
+    if (a > maxX) maxX = a;
+    if (b < minY) minY = b;
+    if (b > maxY) maxY = b;
+  }
+  const inkWidth = Math.max(maxX - minX, 1);
+  const inkHeight = Math.max(maxY - minY, 1);
+  const scale = Math.min((SIGNATURE_WIDTH - 8) / inkWidth, SIGNATURE_BOX_HEIGHT / inkHeight, 1.5);
+  return { scale, width: inkWidth * scale, height: inkHeight * scale, minX, maxY };
+}
 
 function atomsForSegments(
   segments: MarkerSegment[], values: StudentFields, signatures: MarkdownSignatures,
@@ -306,6 +332,42 @@ export async function renderMarkdownPdf(
   if ([...drawn.join('')].some((char) => !regular.has(char.codePointAt(0)!) || !headings.has(char.codePointAt(0)!))) {
     throw new UnsupportedAgreementText('The agreement uses characters the PDF font cannot render.');
   }
+  // Measure each row with the same atom flow the draw pass uses, so a
+  // signature party's block (heading, name lines, date line, signature line)
+  // can be kept together on one page: a block that does not fit in the
+  // space left moves to the next page whole, instead of stranding its
+  // heading at a page bottom the way the v3 render did.
+  const wrappedLines = (row: Row): number => {
+    let x = 50 + row.indent;
+    const maxX = 50 + 495;
+    let lines = 1;
+    let rowStart = true;
+    for (const atom of row.atoms) {
+      if (!atom.word && !atom.signature && !atom.rule) {
+        if (!rowStart) x += atom.advance;
+        continue;
+      }
+      if (x + atom.advance > maxX && !rowStart) { lines += 1; x = 50 + row.indent; rowStart = true; }
+      x += atom.advance;
+      rowStart = false;
+    }
+    return lines;
+  };
+  const rowHeight = (row: Row) => (row.gapBefore ? 6 : 0)
+    + (row.signatureRow ? SIGNATURE_SPACE_BEFORE : 0) + wrappedLines(row) * (row.size + 4);
+  const keepTogether = new Map<number, number>();
+  rows.forEach((row, index) => {
+    if (!row.signatureRow) return;
+    let start = index;
+    for (let back = index - 1; back >= 0 && index - back <= 8; back -= 1) {
+      if (rows[back].signatureRow) break;
+      start = back;
+      if (rows[back].gapBefore) break;
+    }
+    let height = 0;
+    for (let i = start; i <= index; i += 1) height += rowHeight(rows[i]);
+    if (height <= 790 - 60) keepTogether.set(start, Math.max(keepTogether.get(start) || 0, height));
+  });
   let page = pdf.addPage([595.28, 841.89]);
   let y = 790;
   pdf.setTitle(title);
@@ -317,11 +379,13 @@ export async function renderMarkdownPdf(
     y -= 20;
   };
   writeTitle();
-  for (const row of rows) {
+  for (const [index, row] of rows.entries()) {
+    const keep = keepTogether.get(index);
+    if (keep !== undefined && y - keep < 60) newPage();
     if (row.gapBefore) { y -= 6; if (y < 60) newPage(); }
     if (row.signatureRow) {
-      if (y - 30 < 60) newPage();
-      y -= 12;
+      if (y - SIGNATURE_SPACE_BEFORE - (row.size + 4) < 60) newPage();
+      y -= SIGNATURE_SPACE_BEFORE;
     }
     const lineHeight = row.size + 4;
     let x = 50 + row.indent;
@@ -348,12 +412,13 @@ export async function renderMarkdownPdf(
       continue;
     }
     const signature = placement.signature ? signatures[placement.signature] : undefined;
+    const ruleY = placement.y - 2;
+    placement.page.drawLine({ start: { x: placement.x, y: ruleY }, end: { x: placement.x + SIGNATURE_WIDTH, y: ruleY }, thickness: 0.7, color: rgb(0.4, 0.4, 0.4) });
     if (signature?.ink) {
-      drawInk(placement.page, signature.ink, placement.x + 3, placement.y + 24, Math.min((SIGNATURE_WIDTH - 6) / 600, 24 / 200));
+      const transform = signatureInkTransform(signature.ink);
+      drawInk(placement.page, signature.ink, placement.x + 4 - transform.minX * transform.scale, ruleY + transform.maxY * transform.scale, transform.scale);
     } else if (signature?.name) {
-      placement.page.drawText('/s/ ' + signature.name, { x: placement.x, y: placement.y, font, size: 10.5 });
-    } else {
-      placement.page.drawLine({ start: { x: placement.x, y: placement.y - 2 }, end: { x: placement.x + SIGNATURE_WIDTH, y: placement.y - 2 }, thickness: 0.7, color: rgb(0.4, 0.4, 0.4) });
+      placement.page.drawText('/s/ ' + signature.name, { x: placement.x + 4, y: placement.y, font, size: 10.5 });
     }
   }
   return pdf.save();
