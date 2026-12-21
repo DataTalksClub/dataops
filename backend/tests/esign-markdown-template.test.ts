@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import {
-  lineSegments, markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, renderMarkdownPdf,
+  lineSegments, markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, markdownUsedFields, renderMarkdownPdf,
 } from '../src/sponsorContracts/markdownTemplate';
 import { parseContractTemplate } from '../src/sponsorContracts/templates';
 import { extractPdfAgreementBlocks } from '../src/documents/pdfAgreementBlocks';
@@ -54,7 +54,10 @@ const TEXT = [
 const TEMPLATE = {
   countersigner: { name: 'Alexey Grigorev', email: 'alexey@datatalks.club' },
   tuitionByOption: { '1': 'US$1,599', '2': 'US$799', '3': 'US$100' },
+  text: TEXT,
 };
+
+const USED = markdownUsedFields(TEXT);
 
 const VALUES: StudentFields = {
   name: 'Jamie Example', address: '1 Sample Street, Berlin', email: 'jamie@example.test',
@@ -123,24 +126,44 @@ describe('markdown template markers', () => {
 
   it('validates the student submission (every field required, email bound)', () => {
     const choices = markdownChoices(TEMPLATE.tuitionByOption);
-    assert.deepEqual(markdownDetails({ ...VALUES }, choices, VALUES.email, VALUES.deadline), VALUES);
-    assert.equal(markdownDetails({ ...VALUES, address: '' }, choices, VALUES.email, VALUES.deadline), undefined);
-    assert.equal(markdownDetails({ ...VALUES, email: 'other@example.test' }, choices, VALUES.email, VALUES.deadline), undefined);
-    assert.equal(markdownDetails({ ...VALUES, option: 'Option 9' }, choices, VALUES.email, VALUES.deadline), undefined);
+    assert.deepEqual(markdownDetails({ ...VALUES }, choices, VALUES.email, VALUES.deadline, USED), VALUES);
+    assert.equal(markdownDetails({ ...VALUES, address: '' }, choices, VALUES.email, VALUES.deadline, USED), undefined);
+    assert.equal(markdownDetails({ ...VALUES, email: 'other@example.test' }, choices, VALUES.email, VALUES.deadline, USED), undefined);
+    assert.equal(markdownDetails({ ...VALUES, option: 'Option 9' }, choices, VALUES.email, VALUES.deadline, USED), undefined);
     // Tuition always follows the chosen option, never the submitted value.
-    assert.equal(markdownDetails({ ...VALUES, option: 'Option 1', tuition: 'US$1' }, choices, VALUES.email, VALUES.deadline)?.tuition, 'US$1,599');
+    assert.equal(markdownDetails({ ...VALUES, option: 'Option 1', tuition: 'US$1' }, choices, VALUES.email, VALUES.deadline, USED)?.tuition, 'US$1,599');
+  });
+
+  it('requires only the fields the template contains (no project field)', () => {
+    // The 2026-12-21 student template v3 dropped the project field at the
+    // operator's request; validation still demanded it, so the signing page
+    // could never submit. A field with no marker is stored empty instead.
+    const noProject = TEXT.replace('Course project: [field:project]\n', '');
+    const template = { ...TEMPLATE, text: noProject };
+    const used = markdownUsedFields(noProject);
+    const choices = markdownChoices(TEMPLATE.tuitionByOption);
+    const prefill = markdownPrefill({
+      name: 'Jamie Example', email: 'jamie@example.test', option: '2', deadline: '2027-01-05', company: 'none',
+    }, template);
+    assert.deepEqual(prefill, { ...VALUES, address: '', project: '' });
+    const { project: _dropped, ...submitted } = VALUES;
+    assert.deepEqual(markdownDetails({ ...submitted }, choices, VALUES.email, VALUES.deadline, used),
+      { ...VALUES, project: '' });
+    // A field the template does contain is still required.
+    assert.equal(markdownDetails({ ...submitted, company: '' }, choices, VALUES.email, VALUES.deadline, used), undefined);
+    assert.equal(markdownDetails({ ...submitted, address: '' }, choices, VALUES.email, VALUES.deadline, used), undefined);
   });
 
   it('locks the payment deadline to the issue-time value', () => {
     const choices = markdownChoices(TEMPLATE.tuitionByOption);
     // A submitted deadline, different or bogus or absent, never wins.
-    assert.equal(markdownDetails({ ...VALUES, deadline: '2027-03-01' }, choices, VALUES.email, '2027-01-05')?.deadline, '2027-01-05');
-    assert.equal(markdownDetails({ ...VALUES, deadline: '2027-02-30' }, choices, VALUES.email, '2027-01-05')?.deadline, '2027-01-05');
+    assert.equal(markdownDetails({ ...VALUES, deadline: '2027-03-01' }, choices, VALUES.email, '2027-01-05', USED)?.deadline, '2027-01-05');
+    assert.equal(markdownDetails({ ...VALUES, deadline: '2027-02-30' }, choices, VALUES.email, '2027-01-05', USED)?.deadline, '2027-01-05');
     const { deadline: _submitted, ...withoutDeadline } = VALUES;
-    assert.equal(markdownDetails(withoutDeadline, choices, VALUES.email, '2027-01-05')?.deadline, '2027-01-05');
+    assert.equal(markdownDetails(withoutDeadline, choices, VALUES.email, '2027-01-05', USED)?.deadline, '2027-01-05');
     // Without a valid issue-time deadline there is nothing to lock to.
-    assert.equal(markdownDetails({ ...VALUES }, choices, VALUES.email, undefined), undefined);
-    assert.equal(markdownDetails({ ...VALUES }, choices, VALUES.email, '2027-02-30'), undefined);
+    assert.equal(markdownDetails({ ...VALUES }, choices, VALUES.email, undefined, USED), undefined);
+    assert.equal(markdownDetails({ ...VALUES }, choices, VALUES.email, '2027-02-30', USED), undefined);
   });
 
   it('renders values at the marker positions, with signature and date handling', async () => {

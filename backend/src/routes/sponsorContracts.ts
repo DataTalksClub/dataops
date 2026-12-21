@@ -43,7 +43,7 @@ import { parseJsonObjectEvent as parse } from '../http';
 import { headerValue } from '../httpHeaders';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
 import { deleteContractTemplate, getContractTemplate, parseContractTemplate, saveContractTemplate } from '../sponsorContracts/templates';
-import { markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, renderMarkdownPdf, type MarkdownSignatures } from '../sponsorContracts/markdownTemplate';
+import { markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, markdownUsedFields, renderMarkdownPdf, type MarkdownSignatures } from '../sponsorContracts/markdownTemplate';
 
 // Kept separate from http.json: also sends Cache-Control: no-store and Referrer-Policy: no-referrer, plus optional extraHeaders.
 const json = (statusCode: number, body: unknown, extraHeaders?: Record<string, string>): LambdaResponse => ({ statusCode, headers: Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }, extraHeaders), body: JSON.stringify(body) });
@@ -1100,7 +1100,7 @@ async function handleSigningRequest(
   if (contract.document?.markdown) {
     if (isMarkdownDetails) {
       if (signers.some(s => s.signedAt)) return json(409, { error: 'Details cannot be changed.' });
-      const details = markdownDetails(body?.details, contract.document.choices || [], signer.email, contract.studentDetails?.deadline);
+      const details = markdownDetails(body?.details, contract.document.choices || [], signer.email, contract.studentDetails?.deadline, markdownUsedFields(contract.document.sourceText));
       if (!details) return json(400, { error: 'Check the required agreement details.' });
       let bytes: Buffer;
       try {

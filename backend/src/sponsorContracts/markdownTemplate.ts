@@ -136,48 +136,92 @@ export function markdownChoices(tuitionByOption: Record<string, string>): Markdo
 const singleLine = (value: unknown, limit: number) => typeof value === 'string'
   && value.length <= limit && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value) ? value.trim() : '';
 
-interface TemplateLike { countersigner: { email: string }; tuitionByOption: Record<string, string> }
+/** The field/dropdown markers a template text actually uses. No marker is
+ * mandatory (see the format note at the top of this file), so validation
+ * requires exactly the fields the template contains: a field with no marker
+ * can never be submitted from the signing page, and requiring it dead-ends
+ * the student — the 2026-12-21 test copy of the template without a project
+ * field could never pass markdownDetails. */
+export interface MarkdownUsedFields { fields: ReadonlySet<MarkdownField>; option: boolean }
+
+export function markdownUsedFields(text: string): MarkdownUsedFields {
+  const fields = new Set<MarkdownField>();
+  let option = false;
+  for (const match of text.matchAll(MARKER)) {
+    const [, kind, name] = match;
+    if (!isValidMarker(kind, name)) continue;
+    if (kind === 'field') fields.add(name as MarkdownField);
+    else if (kind === 'dropdown') option = true;
+  }
+  return { fields, option };
+}
+
+interface TemplateLike { countersigner: { email: string }; tuitionByOption: Record<string, string>; text: string }
 
 /** Operator prefill at issue time. The address may be empty: the student
- * completes it on the signing page. Everything else is required. */
+ * completes it on the signing page. Every other value is required only when
+ * the template actually contains its marker; a field the template does not
+ * use is stored empty. Name and email are always required: they identify
+ * the signer, whatever the document shows. */
 export function markdownPrefill(input: Record<string, unknown>, template: TemplateLike): StudentFields | undefined {
+  const used = markdownUsedFields(template.text);
   const name = singleLine(input.name, 400);
   const address = input.address === undefined || input.address === '' ? '' : singleLine(input.address, 400);
   const addressInvalid = input.address !== undefined && input.address !== '' && !address;
   const email = singleLine(input.email, 254).toLowerCase();
-  const project = singleLine(input.project, 400);
-  const company = singleLine(input.company, 400);
-  const optionNumber = singleLine(input.option, 8);
-  const deadline = singleLine(input.deadline, 10);
-  if (!name || addressInvalid || !project || !company
+  const project = used.fields.has('project') ? singleLine(input.project, 400) : '';
+  const company = used.fields.has('company') ? singleLine(input.company, 400) : '';
+  const optionNumber = used.option ? singleLine(input.option, 8) : '';
+  const deadlineRaw = singleLine(input.deadline, 10);
+  const deadline = used.fields.has('deadline') ? deadlineRaw
+    : (deadlineRaw && realDate(deadlineRaw) ? deadlineRaw : '');
+  if (!name || addressInvalid
+    || (used.fields.has('project') && !project) || (used.fields.has('company') && !company)
     || !validContractEmail(email) || email === template.countersigner.email
-    || !/^[123]$/.test(optionNumber) || !realDate(deadline)) return;
-  const tuition = template.tuitionByOption[optionNumber];
-  if (!tuition) return;
-  if (input.tuition !== undefined && singleLine(input.tuition, 32) !== tuition) return;
-  return { name, address, email, project, option: 'Option ' + optionNumber, tuition, deadline, company };
+    || (used.option && !/^[123]$/.test(optionNumber))
+    || (used.fields.has('deadline') && !realDate(deadline))) return;
+  const tuition = used.option ? template.tuitionByOption[optionNumber] : '';
+  if (used.option && !tuition) return;
+  if (input.tuition !== undefined && used.option && singleLine(input.tuition, 32) !== tuition) return;
+  return { name, address, email, project, option: used.option ? 'Option ' + optionNumber : '', tuition, deadline, company };
 }
 
-/** The student's own submission on the signing page. Every field is required
- * here (this is where an address left empty at issue time gets supplied), the
- * email must be the invited signer's, and tuition follows the chosen option.
- * The payment deadline is NOT the student's to change: it is the one set at
- * issue time (lockedDeadline, from the operator prefill) and any deadline in
- * the submission is ignored. */
-export function markdownDetails(input: unknown, choices: MarkdownChoice[], signerEmail: string, lockedDeadline: string | undefined): StudentFields | undefined {
+/** The student's own submission on the signing page. A field is required
+ * here only when the template contains its marker (this is where an address
+ * left empty at issue time gets supplied); a field the template does not
+ * use is stored empty and can never block the submission. The email must
+ * be the invited signer's, and tuition follows the chosen option. The
+ * payment deadline is NOT the student's to change: it is the one set at
+ * issue time (lockedDeadline, from the operator prefill) and any deadline
+ * in the submission is ignored. */
+export function markdownDetails(input: unknown, choices: MarkdownChoice[], signerEmail: string, lockedDeadline: string | undefined, used: MarkdownUsedFields): StudentFields | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return;
   const raw = input as Record<string, unknown>;
   const value = (key: string) => typeof raw[key] === 'string' ? raw[key].trim() : '';
-  const choice = choices.find((item) => item.option === value('option'));
-  if (!choice) return;
-  if (!lockedDeadline || !realDate(lockedDeadline)) return;
+  const choice = used.option ? choices.find((item) => item.option === value('option')) : undefined;
+  if (used.option && !choice) return;
+  if (used.fields.has('deadline') && (!lockedDeadline || !realDate(lockedDeadline))) return;
   const details: StudentFields = {
-    name: value('name'), address: value('address'), email: signerEmail, project: value('project'),
-    option: choice.option, tuition: choice.tuition, deadline: lockedDeadline, company: value('company'),
+    name: value('name'),
+    address: value('address'),
+    email: signerEmail,
+    project: used.fields.has('project') ? value('project') : '',
+    option: used.option ? choice!.option : '',
+    tuition: used.option ? choice!.tuition : '',
+    deadline: used.fields.has('deadline') ? lockedDeadline!
+      : (lockedDeadline && realDate(lockedDeadline) ? lockedDeadline : ''),
+    company: used.fields.has('company') ? value('company') : '',
   };
-  if (value('email').toLowerCase() !== signerEmail.toLowerCase()) return;
+  if (used.fields.has('email') && value('email').toLowerCase() !== signerEmail.toLowerCase()) return;
+  const required = [details.name, details.email];
+  if (used.fields.has('address')) required.push(details.address);
+  if (used.fields.has('project')) required.push(details.project);
+  if (used.fields.has('company')) required.push(details.company);
+  if (used.option) required.push(details.option, details.tuition);
+  if (used.fields.has('deadline')) required.push(details.deadline);
+  if (required.some((entry) => !entry)) return;
   const entries = [details.name, details.address, details.email, details.project, details.option, details.tuition, details.deadline, details.company];
-  if (entries.some((entry) => !entry || entry.length > 160 || /[\x00-\x1f\x7f]/.test(entry))) return;
+  if (entries.some((entry) => entry.length > 160 || /[\x00-\x1f\x7f]/.test(entry))) return;
   return details;
 }
 
