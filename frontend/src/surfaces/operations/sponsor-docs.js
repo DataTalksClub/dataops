@@ -1,6 +1,7 @@
 import {
   appendGuestTimezoneSelector,
   appendTimeChoiceSave,
+  buildSponsorDocHeaderNotes,
   buildSponsorDocIntroCallout,
   buildSponsorDocStatusRow,
   guestEventMetadataRow,
@@ -344,7 +345,8 @@ export function createSponsorDocPage({
     render();
     try {
       const headers = accessCode ? { "x-sponsor-doc-code": accessCode } : {};
-      const body = { content: savableContent() };
+      const body = {};
+      if (!isNewsletterTemplate(doc.template) || autosave.isDirty()) body.content = savableContent();
       if (nextStatus) body.status = nextStatus;
       if (timeChoiceIntent) body.timeChoiceIntent = timeChoiceIntent;
       const payload = await request(`/api/sponsor-docs/${encodeURIComponent(docId)}`, {
@@ -536,10 +538,7 @@ export function createSponsorDocPage({
       }));
     }
 
-    if (!isTwoTab) {
-      const introCallout = buildSponsorDocIntroCallout(el, tDef);
-      if (introCallout) headerCard.append(introCallout);
-    }
+    if (!isTwoTab) headerCard.append(...buildSponsorDocHeaderNotes(el, tDef));
 
     root.append(headerCard);
 

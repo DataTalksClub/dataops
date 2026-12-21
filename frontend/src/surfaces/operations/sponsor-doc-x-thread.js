@@ -17,6 +17,7 @@ export function joinSponsorXThread(posts) {
  * so the auto-generated thread can replace the cards.
  */
 export function mountSponsorXThreadEditor({ el, fieldWrap, fieldDef, inputId, draftContent, busy, onChange }) {
+  const postLimit = fieldDef.maxCharsHint || MAX_X_POST_CHARS;
   let posts = splitSponsorXThread(draftContent[fieldDef.key]);
   if (posts.length === 0) posts = [""];
 
@@ -48,9 +49,9 @@ export function mountSponsorXThreadEditor({ el, fieldWrap, fieldDef, inputId, dr
       const card = el("div", "sponsor-x-thread__card");
       card.dataset.sponsorXTweetCard = String(index + 1);
       const top = el("div", "sponsor-doc-field__top");
-      const count = el("span", "sponsor-doc-field__count", `${text.length} / ${MAX_X_POST_CHARS}`);
+      const count = el("span", "sponsor-doc-field__count", `${text.length} / ${postLimit}`);
       count.dataset.sponsorXTweetCount = String(index + 1);
-      const over = text.length > MAX_X_POST_CHARS;
+      const over = text.length > postLimit;
       if (over) count.classList.add("is-over");
       const controls = el("span", "sponsor-x-thread__controls");
       controls.append(
@@ -70,8 +71,8 @@ export function mountSponsorXThreadEditor({ el, fieldWrap, fieldDef, inputId, dr
       if (over) area.setAttribute("aria-invalid", "true");
       area.addEventListener("input", () => {
         posts[index] = area.value;
-        count.textContent = `${area.value.length} / ${MAX_X_POST_CHARS}`;
-        const isOver = area.value.length > MAX_X_POST_CHARS;
+        count.textContent = `${area.value.length} / ${postLimit}`;
+        const isOver = area.value.length > postLimit;
         count.classList.toggle("is-over", isOver);
         if (isOver) area.setAttribute("aria-invalid", "true");
         else area.removeAttribute("aria-invalid");

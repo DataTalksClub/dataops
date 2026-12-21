@@ -93,7 +93,8 @@ export function createSponsorDocAutosave({
   }
 
   function fillStatus(node) {
-    const tone = { saved: "success", pending: "warning", saving: "info", error: "danger" }[state] || "info";
+    const warnings = state === "saved" ? ctx.doc()?.warnings || [] : [];
+    const tone = { saved: warnings.length ? "warning" : "success", pending: "warning", saving: "info", error: "danger" }[state] || "info";
     node.className = `dk-callout dk-callout--${tone} sponsor-doc-save-status`;
     node.dataset.sponsorSaveStatus = "";
     node.dataset.sponsorSaveState = state;
@@ -109,6 +110,11 @@ export function createSponsorDocAutosave({
     } else {
       const label = ctx.savedLabel();
       body.textContent = label ? `All changes saved · ${label}` : "Changes save automatically.";
+    }
+    if (warnings.length) {
+      const list = el("ul", "sponsor-doc-guidelines");
+      for (const warning of warnings) list.append(el("li", "", warning));
+      body.append(list);
     }
     node.replaceChildren(body);
   }
@@ -226,6 +232,6 @@ export function createSponsorDocAutosave({
   }
 
   return {
-    attach, clearTimer, fillStatus, flush, forgetBaseline, markClean, run, schedule, setError, setSaved, settle, statusNode,
+    attach, clearTimer, fillStatus, flush, forgetBaseline, isDirty, markClean, run, schedule, setError, setSaved, settle, statusNode,
   };
 }

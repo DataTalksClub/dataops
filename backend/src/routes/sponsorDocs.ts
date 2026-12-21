@@ -58,6 +58,8 @@ import { resolveInteractiveActor } from '../identity/actor';
 import { TeamDirectory } from '../identity/directory';
 import { projectCard } from '../identity/projections';
 import { recordRequestError } from '../requestErrorLog';
+import { sponsorTemplateWithFieldGuidelines } from '../newsletter/sponsorFieldGuidelines';
+import { sponsorGuidelineWarnings } from '../newsletter/sponsorGuidelines';
 import { newsletterSyncForDoc, summarizeSyncResults, syncSponsorDoc } from '../newsletter/sponsorBlocks';
 import { dataImageHost } from './newsletterDraft';
 import { BlocksError } from '../newsletter/blocksErrors';
@@ -510,7 +512,7 @@ async function buildDocResponsePayload(
   const base = sponsorDocPortalBaseUrl(event);
   const docPath = sponsorDocPathForTemplate(doc.template);
   const docUrl = `${base}${docPath}/${encodeURIComponent(doc.id)}`;
-  let templateDefinition = getSponsorDocTemplate(doc.template);
+  let templateDefinition = await sponsorTemplateWithFieldGuidelines(getSponsorDocTemplate(doc.template));
   let intakeSlots = null;
   if (['podcast', 'webinar', 'workshop'].includes(doc.template)) {
     try { intakeSlots = await guestPortalSlots(client, doc); } catch { /* Confirmation stays available when alternate availability is unavailable. */ }
@@ -1551,6 +1553,7 @@ export async function handleSponsorDocRoutes(
             doc: {
               ...(await buildDocResponsePayload(updated!, event, client, { viewerRole: 'staff', accessCode })),
               newsletterSync,
+              warnings: await sponsorGuidelineWarnings(updated!, sponsorDocPortalBaseUrl(event)),
             },
           });
         }
@@ -1588,7 +1591,10 @@ export async function handleSponsorDocRoutes(
           await syncSponsorDoc(client, updated, { id: 'sponsor-portal', name: updated.sponsorName || 'Sponsor' }, { hostDataImage: dataImageHost(event) });
         }
         return json(200, {
-          doc: await buildDocResponsePayload(updated!, event, client, { viewerRole: 'sponsor' }),
+          doc: {
+            ...(await buildDocResponsePayload(updated!, event, client, { viewerRole: 'sponsor' })),
+            warnings: await sponsorGuidelineWarnings(updated!, sponsorDocPortalBaseUrl(event)),
+          },
         });
       }
 

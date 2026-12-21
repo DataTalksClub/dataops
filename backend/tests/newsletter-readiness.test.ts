@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { SponsorDocValidationError, validateSubmittedContent } from '../src/sponsorDocs/templates';
 import { envelopeProblems, sponsorProblems, subjectCore } from '../src/newsletter/draftReadiness';
+import { sponsorGuidelineWarnings } from '../src/newsletter/sponsorGuidelines';
 import { ensureWeeklySubject } from '../src/newsletter/sponsorBlocks';
 import type { IssueBlock } from '../src/newsletter/blocks';
 
@@ -9,6 +10,7 @@ const READY_MAIN = {
   subjectLine: 'Build real-time data pipelines in minutes',
   previewText: 'A short summary next to the subject',
   title: 'Real-time pipelines without the ops work',
+  intro: 'Build your first pipeline.',
   bullets: '- One\n- Two\n- Three',
   closing: 'Try Acme today.',
   ctaText: 'Start free',
@@ -29,16 +31,24 @@ const block = (id: string, type: string, data: Record<string, string>): IssueBlo
   id, type, data, position: 0, version: 1, updatedAt: '', updatedBy: '', updatedByName: null,
 });
 
-describe('Newsletter readiness: hard limits at Ready/approval, drafts stay saveable', () => {
-  it('refuses a newsletter sponsor doc marked Ready with an over-long subject, preview or title', () => {
-    assert.deepStrictEqual(submitErrors(READY_MAIN), {});
-    const errors = submitErrors({ ...READY_MAIN, subjectLine: 'x'.repeat(66), previewText: 'y'.repeat(141), title: 'one two three four five six seven eight nine ten eleven twelve thirteen' });
-    assert.deepStrictEqual(Object.keys(errors).sort(), ['previewText', 'subjectLine', 'title']);
-    assert.match(errors.subjectLine, /66 characters; keep it to 65/);
-    assert.match(errors.title, /13 words; keep it to 12/);
-    assert.deepStrictEqual(submitErrors({ ...READY_MAIN, subjectLine: 'x'.repeat(65), previewText: 'y'.repeat(140) }), {});
-    const secondary = submitErrors({ title: 'one two three four five six seven eight nine ten eleven twelve thirteen', ctaUrl: 'https://acme.example/' }, 'newsletter-secondary');
-    assert.ok(secondary.title, JSON.stringify(secondary));
+describe('Newsletter readiness: sponsor document advisories and approval requirements', () => {
+  it('accepts a sponsor document with an overlong subject, preview and title and warns about each field', async () => {
+    const content = {
+      ...READY_MAIN,
+      subjectLine: 'x'.repeat(66),
+      previewText: 'y'.repeat(141),
+      title: 'one two three four five six seven eight nine ten eleven twelve thirteen',
+    };
+    assert.deepStrictEqual(submitErrors(content), {});
+    const portal = 'https://ops.dtcdev.click';
+    const warnings = await sponsorGuidelineWarnings({ template: 'newsletter-main', content }, portal);
+    assert.deepStrictEqual(warnings, [
+      'Please shorten the subject to at most 65 characters (currently 66).',
+      'Please shorten the preview to at most 140 characters (currently 141).',
+      'Please shorten the title to at most 12 words (currently 13).',
+    ]);
+    const withinLimits = { ...READY_MAIN, subjectLine: 'x'.repeat(65), previewText: 'y'.repeat(140) };
+    assert.deepStrictEqual(await sponsorGuidelineWarnings({ template: 'newsletter-main', content: withinLimits }, portal), []);
   });
 
   it('measures the subject without the weekly suffix and the preview text as is', () => {

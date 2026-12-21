@@ -69,6 +69,7 @@ export interface SponsorDocTemplateDefinition {
   intro: string;
   /** Only staff may access this template; external document codes are not valid for it. */
   staffOnly?: boolean;
+  guidelines?: readonly string[];
   guidelinesUrl?: string;
   guidelinesLabel?: string;
   exampleText?: string;
@@ -148,6 +149,24 @@ function guestEventSchedulingSection(): SponsorDocSectionDefinition {
   ] };
 }
 
+export const SPONSOR_COPY_MAX_LINES = 6;
+export const SPONSOR_GRAPHIC_WIDTH = 1200;
+export const SPONSOR_GRAPHIC_HEIGHT = 600;
+
+// These are also the document template defaults when knowledge is unavailable.
+export const NEWSLETTER_SPONSOR_FIELD_LIMITS = {
+  subjectChars: 65,
+  previewChars: 140,
+  titleWords: 12,
+  introMinSentences: 1,
+  introMaxSentences: 2,
+  bulletCount: 3,
+  closingSentences: 1,
+  graphicWidth: SPONSOR_GRAPHIC_WIDTH,
+  graphicHeight: SPONSOR_GRAPHIC_HEIGHT,
+  postChars: 280,
+};
+
 export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemplateDefinition> = {
   'newsletter-main': {
     key: 'newsletter-main',
@@ -164,25 +183,25 @@ export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemp
         fields: [
           {
             key: 'subjectLine',
-            label: 'Email Subject Line (≤ 65 characters)',
+            label: `Email Subject Line (≤ ${NEWSLETTER_SPONSOR_FIELD_LIMITS.subjectChars} characters)`,
             type: 'text',
             placeholder: 'e.g. Build real-time data pipelines in minutes',
             helpText: 'Appears in the inbox as: [Your text] | DataTalks.Club Weekly',
-            maxCharsHint: 65,
+            maxCharsHint: NEWSLETTER_SPONSOR_FIELD_LIMITS.subjectChars,
           },
           {
             key: 'previewText',
-            label: 'Email Preview Text (≤ 140 characters)',
+            label: `Email Preview Text (≤ ${NEWSLETTER_SPONSOR_FIELD_LIMITS.previewChars} characters)`,
             type: 'text',
             placeholder: 'Short summary shown next to the subject line in the inbox',
-            maxCharsHint: 140,
+            maxCharsHint: NEWSLETTER_SPONSOR_FIELD_LIMITS.previewChars,
           },
           {
             key: 'title',
-            label: 'Title (≤ 12 words)',
+            label: `Title (≤ ${NEWSLETTER_SPONSOR_FIELD_LIMITS.titleWords} words)`,
             type: 'text',
-            placeholder: 'Headline for your sponsored section (up to 12 words)',
-            maxWordsHint: 12,
+            placeholder: 'Headline for your sponsored section',
+            maxWordsHint: NEWSLETTER_SPONSOR_FIELD_LIMITS.titleWords,
           },
           {
             key: 'graphicsUrl',
@@ -193,23 +212,23 @@ export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemp
           },
           {
             key: 'intro',
-            label: 'Intro (1–2 sentences)',
+            label: 'Intro',
             type: 'textarea',
             rows: 3,
-            placeholder: '1–2 sentences introducing the problem, product, or resource.',
+            placeholder: 'Introduce the problem, product, or resource.',
           },
           {
             key: 'bullets',
-            label: 'Bullet Points (3 bullets)',
+            label: 'Bullet Points',
             type: 'bullets',
-            minItems: 3,
+            minItems: NEWSLETTER_SPONSOR_FIELD_LIMITS.bulletCount,
             maxItems: 5,
             bulletMarker: '•',
             placeholder: 'Bullet point',
           },
           {
             key: 'closing',
-            label: 'Closing (1 sentence with a call-to-action)',
+            label: 'Closing',
             type: 'textarea',
             rows: 2,
             placeholder: 'Use the specific name of your company or product instead of the pronouns "us" or "our".',
@@ -218,14 +237,12 @@ export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemp
             key: 'ctaText',
             label: 'CTA Button Text',
             type: 'text',
-            required: true,
             placeholder: 'e.g. Start Building For Free / Download the Guide',
           },
           {
             key: 'ctaUrl',
             label: 'CTA Button Link',
             type: 'text',
-            required: true,
             format: 'url',
             suggestNewsletterUtm: true,
             placeholder: 'https://... (e.g. https://example.com?utm_source=datatalksclub-newsletter)',
@@ -286,10 +303,10 @@ export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemp
         fields: [
           {
             key: 'title',
-            label: 'Title (≤ 12 words)',
+            label: `Title (≤ ${NEWSLETTER_SPONSOR_FIELD_LIMITS.titleWords} words)`,
             type: 'text',
             placeholder: 'e.g. A Data Engineer’s Guide to AI Orchestration with Airflow',
-            maxWordsHint: 12,
+            maxWordsHint: NEWSLETTER_SPONSOR_FIELD_LIMITS.titleWords,
           },
           {
             key: 'graphicsUrl',
@@ -300,23 +317,23 @@ export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemp
           },
           {
             key: 'intro',
-            label: 'Intro (1–2 sentences)',
+            label: 'Intro',
             type: 'textarea',
             rows: 3,
-            placeholder: '1–2 sentences introducing your guide, product, or event.',
+            placeholder: 'Introduce your guide, product, or event.',
           },
           {
             key: 'bullets',
-            label: 'Bullet Points (3 bullets)',
+            label: 'Bullet Points',
             type: 'bullets',
-            minItems: 3,
+            minItems: NEWSLETTER_SPONSOR_FIELD_LIMITS.bulletCount,
             maxItems: 5,
             bulletMarker: '→',
             placeholder: 'Key takeaway',
           },
           {
             key: 'closing',
-            label: 'Closing (1 sentence with a call-to-action)',
+            label: 'Closing',
             type: 'textarea',
             rows: 2,
             placeholder: 'Use the specific name of your company or product instead of the pronouns "us" or "our".',
@@ -388,28 +405,28 @@ export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemp
       {
         id: 'standalone-placement',
         title: '1) Stand-Alone Newsletter Copy',
-        description: 'Dedicated email blast copy with opening intro, early CTA button, main body with 3–4 bulleted takeaways, and closing CTA button.',
+        description: 'Dedicated email blast copy with opening intro, early CTA button, main body with bulleted takeaways, and closing CTA button.',
         fields: [
           {
             key: 'subjectLine',
-            label: 'Email Subject Line (≤ 65 characters)',
+            label: `Email Subject Line (≤ ${NEWSLETTER_SPONSOR_FIELD_LIMITS.subjectChars} characters)`,
             type: 'text',
             placeholder: 'e.g. Build real-time data pipelines in minutes',
-            maxCharsHint: 65,
+            maxCharsHint: NEWSLETTER_SPONSOR_FIELD_LIMITS.subjectChars,
           },
           {
             key: 'previewText',
-            label: 'Email Preview Text (≤ 140 characters)',
+            label: `Email Preview Text (≤ ${NEWSLETTER_SPONSOR_FIELD_LIMITS.previewChars} characters)`,
             type: 'text',
             placeholder: 'e.g. Unify streaming + batch. Move data from any source to any destination.',
-            maxCharsHint: 140,
+            maxCharsHint: NEWSLETTER_SPONSOR_FIELD_LIMITS.previewChars,
           },
           {
             key: 'title',
-            label: 'Title (≤ 12 words)',
+            label: `Title (≤ ${NEWSLETTER_SPONSOR_FIELD_LIMITS.titleWords} words)`,
             type: 'text',
-            placeholder: 'e.g. Real-time ETL and ELT pipelines, purpose-built for modern data teams',
-            maxWordsHint: 12,
+            placeholder: 'e.g. Real-time ETL for modern data teams',
+            maxWordsHint: NEWSLETTER_SPONSOR_FIELD_LIMITS.titleWords,
           },
           {
             key: 'graphicsUrl',
@@ -420,10 +437,10 @@ export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemp
           },
           {
             key: 'intro',
-            label: 'Intro (2 sentences)',
+            label: 'Intro',
             type: 'textarea',
             rows: 3,
-            placeholder: '2 sentences framing the problem or tradeoff and how your solution removes it.',
+            placeholder: 'Frame the problem or tradeoff and how your solution removes it.',
           },
           {
             key: 'earlyCtaText',
@@ -448,32 +465,30 @@ export const SPONSOR_DOC_TEMPLATES: Record<SponsorDocTemplateKey, SponsorDocTemp
           },
           {
             key: 'bullets',
-            label: 'Main Body — Bulleted List (3–4 bullets)',
+            label: 'Main Body — Bulleted List',
             type: 'bullets',
-            minItems: 3,
+            minItems: NEWSLETTER_SPONSOR_FIELD_LIMITS.bulletCount,
             maxItems: 6,
             bulletMarker: '•',
             placeholder: 'Takeaway or highlight',
           },
           {
             key: 'closing',
-            label: 'Closing (1–2 sentences)',
+            label: 'Closing',
             type: 'textarea',
             rows: 2,
-            placeholder: '1–2 closing sentences leading into the final CTA button.',
+            placeholder: 'Lead into the final CTA button.',
           },
           {
             key: 'closingCtaText',
             label: 'CTA Button — Closing Placement (Text)',
             type: 'text',
-            required: true,
             placeholder: 'e.g. SIGN ME UP',
           },
           {
             key: 'closingCtaUrl',
             label: 'CTA Button — Closing Placement (Link)',
             type: 'text',
-            required: true,
             format: 'url',
             suggestNewsletterUtm: true,
             placeholder: 'https://... (e.g. https://example.com?utm_source=datatalksclub-newsletter)',
@@ -1448,7 +1463,6 @@ export class SponsorDocValidationError extends Error {
 /** Drafts may be incomplete; ready documents must satisfy their template. */
 export function validateSubmittedContent(key: SponsorDocTemplateKey, content: Record<string, string>): void {
   const errors: Record<string, string> = {};
-  const newsletterPlacement = key.startsWith('newsletter-');
   for (const field of getSponsorDocTemplate(key).sections.flatMap((section) => section.fields)) {
     const value = (content[field.key] || '').trim();
     if (field.derived) continue;
@@ -1462,15 +1476,6 @@ export function validateSubmittedContent(key: SponsorDocTemplateKey, content: Re
     }
     if (value && field.maxChars && value.length > field.maxChars) {
       errors[field.key] = `${field.label} must be at most ${field.maxChars} characters.`;
-    }
-    // A newsletter placement's subject, preview text and title limits are hard
-    // at Ready (they shape the inbox line and the sponsor block); drafts may exceed them.
-    if (value && newsletterPlacement && field.type === 'text' && !field.allowVisualUpload && field.maxCharsHint && value.length > field.maxCharsHint) {
-      errors[field.key] = `${field.label.replace(/\s*\(≤[^)]*\)/, '')} is ${value.length} characters; keep it to ${field.maxCharsHint}.`;
-    }
-    const words = value.split(/\s+/).filter(Boolean).length;
-    if (value && newsletterPlacement && field.maxWordsHint && words > field.maxWordsHint) {
-      errors[field.key] = `${field.label.replace(/\s*\(≤[^)]*\)/, '')} has ${words} words; keep it to ${field.maxWordsHint}.`;
     }
     if (value && field.format === 'url') {
       try {

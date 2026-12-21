@@ -17,7 +17,6 @@
  */
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import {
-  BLOCK_TYPES,
   BlockValidationError,
   blockHash,
   newBlockId,
@@ -137,10 +136,6 @@ export interface SponsorSyncDeps {
   hostDataImage?: (dataUrl: string) => Promise<string>;
 }
 
-function missingRequired(type: string, data: BlockData): string[] {
-  return (BLOCK_TYPES[type]?.required || []).filter((name) => !data[name] && !BLOCK_TYPES[type].defaults[name]);
-}
-
 /** Where a newly created sponsor block goes: primary right after the intro, secondary after the primary. */
 function sponsorInsertIndex(ordered: IssueBlock[], slot: SponsorSlotKind): number {
   if (slot === 'secondary') {
@@ -202,16 +197,15 @@ export async function syncSponsorSlot(
   if (existing.length > 1) return fail(`The draft has ${existing.length} "${type}" blocks (${existing.map((b) => b.id).join(', ')}); expected one.`);
   const current = existing[0];
   if (current?.data.meta) data = { ...data, meta: current.data.meta };
-  const missing = missingRequired(type, data);
-  if (missing.length) {
-    return skip(`The sponsor doc is not complete enough to stage yet (missing: ${missing.join(', ')}); the draft was not changed.`);
+  if (!data.title) {
+    return skip('The sponsor doc is missing a title; the draft was not changed.');
   }
   try {
     if (/^data:/i.test(data.image_url || '')) {
       if (!deps.hostDataImage) return await fail('The doc has an uploaded graphics image but image hosting is unavailable here.');
       data = { ...data, image_url: await deps.hostDataImage(data.image_url) };
     }
-    data = validateBlockData(type, data);
+    data = validateBlockData(type, data, { draft: true });
   } catch (error) {
     if (error instanceof BlockValidationError) {
       return fail(`The sponsor doc content is not valid for a newsletter block: ${error.message}`);

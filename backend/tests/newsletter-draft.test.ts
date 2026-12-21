@@ -1,6 +1,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert';
 import { PutCommand } from '@aws-sdk/lib-dynamodb';
+import { createCanvas } from '@napi-rs/canvas';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 
 import { getClient } from '../src/db/client';
@@ -15,6 +16,8 @@ import { createUser } from '../src/db/users';
 import { setRelayDepsForTests } from '../src/newsletter/relayTransport';
 import { isNewsletterOwner } from '../src/routes/newsletterDraft';
 import { sponsorBlockData } from '../src/newsletter/sponsorBlocks';
+import { parseSponsorFieldGuidelines } from '../src/newsletter/sponsorFieldGuidelines';
+import { sponsorGuidelineWarnings } from '../src/newsletter/sponsorGuidelines';
 import type { VerifiedActor } from '../src/identity/actor';
 import type { LambdaEvent } from '../src/types';
 import { humanBearer } from './helpers/human-bearer';
@@ -64,6 +67,47 @@ it('stages an early CTA only for a stand-alone doc that has both CTAs', () => {
     sponsorBlockData({ template: 'newsletter-standalone', content: { ...standalone, closingCtaText: '', closingCtaUrl: '', ...early } }),
     { ...staged, cta_text: 'Start building for free', cta_url: 'https://example.com/early' },
   );
+});
+
+it('reads limits from the SOP field-guidelines section', () => {
+  const limits = parseSponsorFieldGuidelines(`## Procedure
+Subject: 5 characters.
+
+### Field guidelines
+- **Subject:** at most 64 characters
+- **Preview:** at most 139 characters
+- **Title:** at most 11 words
+- **Intro:** 1–3 sentences
+- **Bullets:** exactly 4 points
+- **Closing:** exactly 2 sentences
+- **Graphics:** 1300x700
+- **X (Twitter) Post:** at most 270 characters per tweet
+
+### Validation
+- Review with a colleague.
+`);
+  assert.deepStrictEqual(limits, {
+    subjectChars: 64, previewChars: 139, titleWords: 11,
+    introMinSentences: 1, introMaxSentences: 3, bulletCount: 4, closingSentences: 2,
+    graphicWidth: 1300, graphicHeight: 700, postChars: 270,
+  });
+});
+
+it('counts explicit lines and wrapped copy and checks graphic dimensions', async () => {
+  const withGraphic = (width: number, height: number) => ({
+    ...OWN_PROMO,
+    graphicsUrl: createCanvas(width, height).toDataURL('image/png'),
+  });
+  const doc = { template: 'newsletter-main' as const, content: withGraphic(1200, 600) };
+  assert.deepStrictEqual(await sponsorGuidelineWarnings(doc, 'https://ops.dtcdev.click'), []);
+
+  const over = { ...doc, content: { ...withGraphic(600, 300), intro: 'A short line.\n'.repeat(7) } };
+  const warnings = await sponsorGuidelineWarnings(over, 'https://ops.dtcdev.click');
+  assert.match(warnings[0], /too long/);
+  assert.match(warnings.at(-1) || '', /1200 × 600.*600 × 300/);
+
+  const linked = { ...doc, content: { ...doc.content, graphicsUrl: 'https://example.test/graphic.png' } };
+  assert.match((await sponsorGuidelineWarnings(linked, 'https://ops.dtcdev.click'))[0], /Could not verify.*1200 × 600/);
 });
 
 describe('Newsletter drafts: built in DataOps, approved by the owner, sent through Relay', () => {
@@ -468,6 +512,25 @@ describe('Newsletter drafts: built in DataOps, approved by the owner, sent throu
     const { render } = (await req('GET', issue.base + '/render')).body;
     assert.strictEqual(render.subject, 'Sponsor feature');
     assert.ok(render.html.indexOf('SPONSORED') < render.html.indexOf('<h2 class="last-child">Sponsor feature</h2>'), 'the card is the first content');
+  });
+
+  it('stages an incomplete sponsor CTA and long copy with warnings', async () => {
+    const issue = await newIssue({});
+    await req('POST', issue.base);
+    const { doc } = await createSponsorDoc(client, {
+      cardId: 'sponsor-warning-card', template: 'newsletter-main', title: 'Sponsor feature', createdBy: 'test',
+      content: { title: 'Sponsor feature', intro: 'This is a longer introductory sentence. '.repeat(15) },
+    });
+    const stored = (await getNewsletterIssue(client, issue.id))!;
+    await updateNewsletterIssue(client, stored, { slots: { ...stored.slots, primary: { documentUrl: DOC_BASE + doc.id } } });
+    const staged = await req('POST', issue.base + '/sponsor-sync', { slot: 'primary' });
+    assert.strictEqual(staged.status, 200, JSON.stringify(staged.body));
+    assert.strictEqual(staged.body.result.status, 'ok');
+    assert.match(staged.body.warnings[0], /carefully reconsider.*too long/);
+    assert.match(staged.body.warnings[1], /clear call to action/);
+    const block = staged.body.draft.blocks.find((block: any) => block.type === 'sponsor');
+    assert.strictEqual(block.data.title, 'Sponsor feature');
+    assert.ok(staged.body.draft.problems.some((problem: any) => problem.field === 'cta_url'));
   });
 
   it('refuses approval until sponsor content comes from a linked doc and the envelope and own promo are review-ready', async () => {

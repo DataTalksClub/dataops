@@ -1224,6 +1224,30 @@ test("UTM suggest button autosaves the helper-filled ctaUrl without a Save click
   h.controller.destroy();
 });
 
+test("newsletter header shows guidelines and an unchanged manual save displays advisories", async () => {
+  const warning = "Please carefully reconsider the sponsored block. It is too long.";
+  const doc = sampleDoc();
+  const h = harness({
+    request: async (_url, opts = {}) => {
+      if (opts.method === "PUT") {
+        assert.deepEqual(JSON.parse(opts.body), {}, "an unchanged save sends no copy changes");
+        return { doc: { ...doc, version: 2, lastEditedAt: "2026-10-17T20:30:00.000Z", warnings: [warning] } };
+      }
+      return { doc };
+    },
+  });
+  await h.controller.start();
+  const header = h.root.querySelector('[data-sponsor-view="editor"]');
+  assert.match(header.textContent, /Sponsored block guidelines.*Title max 80 characters/);
+  await findByText(h.root, "Save draft", "button").click();
+  await settle();
+  const status = h.root.querySelector("[data-sponsor-save-status]");
+  assert.equal(status.dataset.sponsorSaveState, "saved");
+  assert.match(status.textContent, /All changes saved/);
+  assert.ok(status.textContent.includes(warning));
+  h.controller.destroy();
+});
+
 test("typing autosaves after the debounce; a failed autosave is loud and Retry saves", async () => {
   let failPuts = true;
   const puts = [];

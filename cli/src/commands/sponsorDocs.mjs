@@ -435,6 +435,7 @@ export async function update(args, io) {
   if (args.json) return payload;
 
   io.print(`Updated sponsor doc ${doc.id} [${doc.status}] (version ${doc.version}).`);
+  for (const warning of doc.warnings || []) io.print(`Warning: ${warning}`);
   return payload;
 }
 

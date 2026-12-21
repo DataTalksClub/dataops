@@ -82,6 +82,8 @@ import { mergeEventsBlock, checkEventsBlock, eventsCheckMessage, eventsWindow, l
 import { docIdFromUrl, syncSponsorSlot } from '../newsletter/sponsorBlocks';
 import { syncStandaloneMarkdownTask } from '../newsletter/markdownTask';
 import { getSponsorDoc } from '../db/sponsorDocs';
+import { sponsorGuidelineWarnings } from '../newsletter/sponsorGuidelines';
+import { sponsorDocPortalBaseUrl } from './sponsorDocs';
 import { savePublicImage } from '../publicImages';
 import { FileStorageError } from '../storage';
 import { extractMultipartImageBuffer, publicImagePayload } from './publicImages';
@@ -338,6 +340,7 @@ export async function handleNewsletterDraftRoutes(
         issueId: issue.id,
         result,
         summary: result.message,
+        warnings: await sponsorGuidelineWarnings(doc, sponsorDocPortalBaseUrl(event)),
         ...(result.status === 'failed' ? { error: result.message, code: 'sponsor_sync_failed' } : {}),
         draft: view(current),
       });

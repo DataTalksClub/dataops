@@ -315,6 +315,7 @@ export async function sponsorSync(args, io) {
   const result = await apiFor(args).post(draftUrl(issue, "/sponsor-sync"), { slot, dryRun: Boolean(args.dryRun) });
   if (args.json) return result;
   io.print(`sponsor-sync ${slot}: ${result.summary}${args.dryRun ? " (dry run, nothing written)" : ""}`);
+  for (const warning of result.warnings || []) io.print(`Warning: ${warning}`);
   return result;
 }
 

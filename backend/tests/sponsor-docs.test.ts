@@ -519,13 +519,13 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
     assert.strictEqual(bulletsDef.type, 'bullets');
     const closingCtaTextDef = placementFields.find((f: { key: string }) => f.key === 'closingCtaText');
     const closingCtaUrlDef = placementFields.find((f: { key: string }) => f.key === 'closingCtaUrl');
-    assert.strictEqual(closingCtaTextDef.required, true);
-    assert.strictEqual(closingCtaUrlDef.required, true);
+    assert.strictEqual(closingCtaTextDef.required, undefined);
+    assert.strictEqual(closingCtaUrlDef.required, undefined);
     assert.strictEqual(closingCtaUrlDef.format, 'url');
     assert.strictEqual(closingCtaUrlDef.suggestNewsletterUtm, true);
   });
 
-  it('requires CTA button label and URL on newsletter templates when submitting and never rewrites non-UTM URLs silently', async () => {
+  it('warns about CTA and copy length on newsletter saves and never rewrites non-UTM URLs silently', async () => {
     const card = await createCard(client, {
       ...templateLink(),
       title: '[Newsletter] (09 NOV 2026) #311 - Modal',
@@ -542,8 +542,8 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
     const placementFields = doc.templateDefinition.sections[0].fields;
     const ctaTextDef = placementFields.find((f: { key: string }) => f.key === 'ctaText');
     const ctaUrlDef = placementFields.find((f: { key: string }) => f.key === 'ctaUrl');
-    assert.strictEqual(ctaTextDef.required, true);
-    assert.strictEqual(ctaUrlDef.required, true);
+    assert.strictEqual(ctaTextDef.required, undefined);
+    assert.strictEqual(ctaUrlDef.required, undefined);
     assert.strictEqual(ctaUrlDef.format, 'url');
     assert.strictEqual(ctaUrlDef.suggestNewsletterUtm, true);
 
@@ -557,7 +557,7 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
       body: {
         content: {
           title: 'Serverless GPU inference',
-          intro: 'Run AI workloads in seconds.',
+          intro: 'Run AI workloads in seconds. '.repeat(20).trim(),
           bullets: '- Fast cold starts\n- Per-second billing\n- Python SDK',
           closing: 'Start building today.',
           ctaText: '',
@@ -567,15 +567,23 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
     });
     assert.strictEqual(draftRes.statusCode, 200, draftRes.body);
 
-    // Submitting without CTA label and URL fails with 422
+    const draftWarnings = JSON.parse(draftRes.body).doc.warnings;
+    assert.equal(draftWarnings.length, 3);
+    assert.match(draftWarnings[0], /carefully reconsider.*too long/);
+    assert.match(draftWarnings[1], /clear call to action/);
+    assert.match(draftWarnings[2], /intro to 1–2 sentences/);
+
     const missingCtaSubmit = await anonReq('PUT', `/api/sponsor-docs/${doc.id}`, {
       codeHeader: doc.accessCode,
       body: { status: 'submitted' },
     });
-    assert.strictEqual(missingCtaSubmit.statusCode, 422, missingCtaSubmit.body);
-    const missingFields = JSON.parse(missingCtaSubmit.body).fields;
-    assert.ok(missingFields.ctaText);
-    assert.ok(missingFields.ctaUrl);
+    assert.strictEqual(missingCtaSubmit.statusCode, 200, missingCtaSubmit.body);
+    assert.deepStrictEqual(JSON.parse(missingCtaSubmit.body).doc.warnings, draftWarnings);
+    assert.deepStrictEqual(doc.templateDefinition.guidelines.slice(0, 3), [
+      'Keep the sponsored block to at most 6 short lines.',
+      'Include a clear call to action with a working link.',
+      'Use graphics sized 1200 × 600 pixels.',
+    ]);
 
     // Submitting with non-http(s) CTA URL fails with 422
     const invalidUrlSubmit = await anonReq('PUT', `/api/sponsor-docs/${doc.id}`, {
@@ -598,6 +606,8 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
         content: {
           ctaText: 'Try Modal Free',
           ctaUrl: 'https://modal.com/signup',
+          intro: 'Run AI workloads in seconds. Deploy without infrastructure. Scale on demand.',
+          bullets: ' ',
         },
         status: 'submitted',
       },
@@ -605,6 +615,10 @@ describe('Sponsor Content Docs API (/api/sponsor-docs)', () => {
     assert.strictEqual(validSubmit.statusCode, 200, validSubmit.body);
     const submittedDoc = JSON.parse(validSubmit.body).doc;
     assert.strictEqual(submittedDoc.status, 'submitted');
+    assert.deepStrictEqual(submittedDoc.warnings, [
+      'Please keep the intro to 1–2 sentences (currently 3).',
+      'Please include exactly 3 bullet points (currently 0).',
+    ]);
     assert.strictEqual(submittedDoc.content.ctaText, 'Try Modal Free');
     assert.strictEqual(
       submittedDoc.content.ctaUrl,

@@ -163,10 +163,25 @@ export function guestEventMetadataRow({ el, doc, tDef, draftContent, isSpeakerDo
   return { metaRow, secondaryRow, guestSchedule, guestZone };
 }
 
-/** The template's intro and guidelines, folded away under one summary line so the header stays compact. */
+/** Keep sponsor guidelines visible and place the longer template overview in a disclosure. */
+export function buildSponsorDocHeaderNotes(el, tDef) {
+  const notes = [];
+  if (tDef.guidelines?.length) {
+    const guidance = el("section", "dk-callout");
+    const body = el("div", "dk-callout__body");
+    const list = el("ul", "sponsor-doc-guidelines");
+    for (const item of tDef.guidelines) list.append(el("li", "", item));
+    body.append(el("h2", "sponsor-doc-section__title", "Sponsored block guidelines"), list);
+    guidance.append(body);
+    notes.push(guidance);
+  }
+  const intro = buildSponsorDocIntroCallout(el, tDef);
+  if (intro) notes.push(intro);
+  return notes;
+}
+
 export function buildSponsorDocIntroCallout(el, tDef) {
-  const hasGuidelines = Array.isArray(tDef.guidelines) && tDef.guidelines.length > 0;
-  if (!tDef.intro && !tDef.guidelinesUrl && !hasGuidelines) return null;
+  if (!tDef.intro && !tDef.guidelinesUrl) return null;
   const details = el("details", "sponsor-doc-intro");
   details.dataset.sponsorDocIntro = "";
   details.append(el("summary", "sponsor-doc-intro__summary", "About this document"));
@@ -181,11 +196,6 @@ export function buildSponsorDocIntroCallout(el, tDef) {
     guideLink.rel = "noopener noreferrer";
     guideP.append(guideLink);
     body.append(guideP);
-  }
-  if (hasGuidelines) {
-    const ul = el("ul", "sponsor-doc-guidelines");
-    for (const item of tDef.guidelines) ul.append(el("li", "", item));
-    body.append(ul);
   }
   callout.append(body);
   details.append(callout);
