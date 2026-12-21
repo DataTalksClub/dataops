@@ -235,7 +235,7 @@ test.describe("sponsor newsletter catalog", () => {
     await expect(page.locator(".entity-route-not-found:visible")).toContainText("missing-newsletter");
   });
 
-  test("sponsor newsletter content form renders card-as-email layout, keeps structured Opening / Bullets / Closing fields, requires CTA, softly suggests UTM, and updates live preview on typing and visual upload", async ({
+  test("sponsor newsletter content form renders card-as-email layout, keeps structured Opening / Bullets / Closing fields, warns about missing CTA, suggests UTM, and updates live preview on typing and visual upload", async ({
     page,
   }) => {
     test.setTimeout(60_000);
@@ -340,11 +340,13 @@ test.describe("sponsor newsletter catalog", () => {
     await expect(previewImg).toHaveAttribute("src", /\/api\/public-images\/[0-9a-f-]+\.png$/);
     await expect(preview.locator("[data-sponsor-preview-visual-caption]")).toContainText("estuary-banner.png");
 
-    // 5. Required CTA button label & URL validation blocks submission while empty
     await page.locator('[data-sponsor-action="submit-ready"]').click();
-    await expect(page.locator('[data-sponsor-field-error="closingCtaText"]')).toBeVisible();
-    await expect(page.locator('[data-sponsor-field-error="closingCtaUrl"]')).toBeVisible();
-    await expect(page.locator('[data-sponsor-doc-status="draft"]')).toBeVisible();
+    await expect(page.locator('[data-sponsor-doc-status="submitted"]')).toHaveText("Submitted / Ready");
+    const saveStatus = page.locator("[data-sponsor-save-status]");
+    await expect(saveStatus).toHaveAttribute("data-sponsor-save-state", "saved");
+    await expect(saveStatus).toContainText("Please include a clear call to action");
+    await expect(saveStatus).toContainText("Please include exactly 3 bullet points (currently 4).");
+    await expect(saveStatus).toContainText("This one is 1 × 1 pixels.");
 
     // 6. Filling CTA label and non-UTM URL updates the main preview; the duplicate editor CTA pill remains removed
     await page.locator("#sponsor-field-closingCtaText").fill("Register for Workshop");
@@ -366,8 +368,9 @@ test.describe("sponsor newsletter catalog", () => {
     await expect(page.locator("#sponsor-field-closingCtaUrl")).toHaveValue(/utm_source=datatalksclub-newsletter/);
     await expect(utmSuggestion).toBeHidden();
 
-    // 7. Submit succeeds once required CTA fields are valid
-    await page.locator('[data-sponsor-action="submit-ready"]').click();
-    await expect(page.locator('[data-sponsor-doc-status="submitted"]')).toHaveText("Submitted / Ready");
+    await page.getByRole("button", { name: "Save changes", exact: true }).click();
+    await expect(saveStatus).toHaveAttribute("data-sponsor-save-state", "saved");
+    await expect(saveStatus).not.toContainText("Please include a clear call to action");
+    await expect(saveStatus).toContainText("Please include exactly 3 bullet points (currently 4).");
   });
 });
