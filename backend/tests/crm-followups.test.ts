@@ -67,6 +67,7 @@ describe('crm direct follow-ups on contacts and companies', () => {
   });
 
   it('lists direct follow-ups, honors due/overdue, and excludes done and do-not-contact', async () => {
+    const today = '2026-11-15';
     const open = data(await invoke('POST', '/api/sponsor-crm/organizations', {
       displayName: 'Open Followup Org', sourceKey: 'open-followup-org', follow_up_at: '2026-10-20', follow_up_status: 'open',
     }));
@@ -89,11 +90,11 @@ describe('crm direct follow-ups on contacts and companies', () => {
     assert.ok(!recordIds.includes(dnc.id), 'do-not-contact is excluded');
     assert.equal(all.total, (all.items || []).length + (all.records || []).length);
 
-    const overdue = data(await invoke('GET', '/api/sponsor-crm/followups?overdue=true'));
+    const overdue = data(await invoke('GET', `/api/sponsor-crm/followups?overdue=true&today=${today}`));
     const overdueIds = (overdue.records || []).map((record: any) => record.id);
     assert.ok(!overdueIds.includes(future.id), 'future follow-up is not overdue');
 
-    const due = data(await invoke('GET', '/api/sponsor-crm/followups?due=true'));
+    const due = data(await invoke('GET', `/api/sponsor-crm/followups?due=true&today=${today}`));
     assert.ok((due.records || []).length >= 1, 'due filter returns open direct follow-ups');
   });
 
