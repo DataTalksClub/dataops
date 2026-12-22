@@ -683,7 +683,7 @@ describe('esign request', () => {
         'Email: [field:email]',
         'Course project: [field:project]',
         'Selected Option: [dropdown:option]',
-        'Payment deadline: [field:deadline]',
+        'Payment deadline: [field:deadline:fixed]',
         'Existing company: [field:company]',
         '',
         '1. Scope',
@@ -831,4 +831,61 @@ describe('esign request', () => {
     assert.equal((await invoke('GET', endpoint)).statusCode, 404);
   });
 
+  it('issues and signs a bilingual two-column agreement with no options and a signer-completed tax number', async () => {
+    const endpoint = '/api/contracts/templates/bilingual-agreement-test';
+    const template = {
+      title: 'Test Honorarvertrag / Test Freelance Agreement',
+      text: [
+        '# § 1 Vertragsparteien', '**Auftragnehmer:** [field:name], E-Mail [field:email]', 'Anschrift: [field:address]',
+        'Steuernummer: [field:taxNumber]', '|||',
+        '# § 1 Parties', '**Contractor:** [field:name], email [field:email]', 'Address: [field:address]', 'Tax number: [field:taxNumber]', '===',
+        '# § 4 Vergütung', '75 EUR pro Zeitstunde.', '|||', '# § 4 Fee', 'EUR 75 per clock hour.', '===',
+        'Ort, Datum: [date:student]', '[signature:student]', '|||', 'Place, date: [date:instructor]', '[signature:instructor]',
+      ].join('\n'),
+      countersigner: { name: 'Esign Tester', email: 'staff@example.test' },
+    };
+    const created = await invoke('PUT', endpoint, template);
+    assert.equal(created.statusCode, 201, created.body);
+    assert.equal((await invoke('PUT', endpoint + '-pair', { ...template, text: 'a\n|||\nb\n|||\nc' })).statusCode, 400);
+    const preview = await invoke('POST', endpoint + '/preview', {});
+    assert.equal(preview.statusCode, 200, preview.body);
+    const copy = await invoke('POST', endpoint + '/copy');
+    assert.equal(copy.statusCode, 201, copy.body);
+    const base = '/api/contracts/' + data(copy).id;
+    const filled = await invoke('PATCH', base + '/draft', { name: 'Robin Test', email: TEST_SIGNER });
+    assert.equal(filled.statusCode, 200, filled.body);
+    assert.deepEqual(data(filled).studentDetails, { name: 'Robin Test', email: TEST_SIGNER, address: '', taxNumber: '' });
+    const sent = await invoke('POST', base + '/send');
+    assert.equal(sent.statusCode, 200, sent.body);
+    const token = new URL(data(sent).signingUrls.external).searchParams.get('token');
+    const page = data(await invoke('GET', base + '/signing?token=' + token));
+    assert.deepEqual(page.markdown.choices, []);
+    assert.equal(page.agreementBlocks.filter((block: any) => block.type === 'row').length, 3);
+    const ink = [[[18, 60], [42, 4], [85, 68], [120, 25]]];
+    const submitted = { name: 'Robin Test', email: TEST_SIGNER, address: 'Musterweg 1, Berlin', taxNumber: '12/345/67890' };
+    assert.equal((await invoke('POST', base + '/markdown-details', { token, details: { ...submitted, taxNumber: '' } })).statusCode, 400);
+    const saved = await invoke('POST', base + '/markdown-details', { token, details: submitted });
+    assert.equal(saved.statusCode, 200, saved.body);
+    const reviewHash = data(saved).sha256;
+    const accepted = await invoke('POST', base + '/sign', { token, typedName: submitted.name, consent: true, reviewHash, drawnInk: ink });
+    assert.equal(accepted.statusCode, 200, accepted.body);
+    const ownerMail = decodeMimeBody(Buffer.from(sentMail.at(-1).raw, 'base64url').toString());
+    const ownerToken = ownerMail.match(/[?&]token=([\w-]+)/)?.[1];
+    assert.ok(ownerToken);
+    const before = process.env.E2E_TEMPLATE_ACTOR_ID;
+    process.env.E2E_TEMPLATE_ACTOR_ID = USER_ID;
+    try {
+      const completed = await invoke('POST', base + '/approve', { token: ownerToken, typedName: 'Esign Tester', consent: true, reviewHash, drawnInk: ink });
+      assert.equal(completed.statusCode, 200, completed.body);
+      const signedPdf = Buffer.from((await invoke('GET', base + '/signing?pdf=1&token=' + ownerToken)).body, 'base64');
+      const signedText = JSON.stringify(await extractPdfAgreementBlocks(signedPdf));
+      // The tax number rides in the final PDF, in both columns.
+      assert.equal(signedText.match(/12\/345\/67890/g)?.length, 2, signedText);
+      assert.match(signedText, /Musterweg/);
+    } finally {
+      if (before === undefined) delete process.env.E2E_TEMPLATE_ACTOR_ID;
+      else process.env.E2E_TEMPLATE_ACTOR_ID = before;
+    }
+    assert.equal((await invoke('DELETE', endpoint)).statusCode, 200);
+  });
 });

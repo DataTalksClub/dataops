@@ -2,11 +2,9 @@ import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { liberationSerifRegular } from '../documents/fonts/liberationSerifRegular';
 import { liberationSerifBold } from '../documents/fonts/liberationSerifBold';
-import { realDate } from '../sponsorCrm/model';
 import { validContractEmail } from '../db/sponsorContracts';
 import { drawInk, type Ink } from './phoneSignature';
 import { UnsupportedAgreementText } from './pdf';
-import type { StudentFields } from './studentDetails';
 
 /**
  * The one contract-template format: plain Markdown text with bracketed UI
@@ -17,13 +15,16 @@ import type { StudentFields } from './studentDetails';
  * (markdown-ui-template-design-2026-12-19.md).
  */
 
-export const MARKDOWN_FIELDS = ['name', 'address', 'email', 'project', 'tuition', 'deadline', 'company'] as const;
-export type MarkdownField = (typeof MARKDOWN_FIELDS)[number];
+/** The values an agreement carries, keyed by the field names its template
+ * declares with [field:name] markers. `name` and `email` identify the signer
+ * and are always present; `option` and `tuition` appear when the template
+ * uses the option dropdown. Nothing else is predefined. */
+export type AgreementValues = Record<string, string>;
 export type MarkerParty = 'student' | 'instructor';
 
 export type MarkerSegment =
-  | { text: string }
-  | { field: MarkdownField }
+  | { text: string; bold?: true }
+  | { field: string; fixed?: true }
   | { dropdown: 'option' }
   | { signature: MarkerParty }
   | { date: MarkerParty };
@@ -34,46 +35,69 @@ export type MarkdownBlock =
   | { type: 'p'; text: string; gap: boolean }
   | { type: 'p'; segments: MarkerSegment[]; gap: boolean }
   | { type: 'ul'; items: string[]; gap: boolean }
-  | { type: 'ol'; items: string[]; gap: boolean };
+  | { type: 'ol'; items: string[]; gap: boolean }
+  | { type: 'row'; cells: MarkdownBlock[][]; gap: boolean };
 
-const MARKER = /\[(field|dropdown|signature|date):([a-z]+)\]/g;
+/** A field marker is [field:key] (the signer completes it unless the
+ * operator filled it) or [field:key:fixed] (the operator sets it at issue
+ * time and the signer cannot change it). */
+const MARKER = /\[(field|dropdown|signature|date):([A-Za-z][A-Za-z0-9]*)(:fixed)?\]/g;
 
-const isValidMarker = (kind: string, name: string) => (kind === 'field' && (MARKDOWN_FIELDS as readonly string[]).includes(name))
-  || (kind === 'dropdown' && name === 'option')
-  || ((kind === 'signature' || kind === 'date') && (name === 'student' || name === 'instructor'));
+const isValidMarker = (kind: string, name: string, fixed: string | undefined) => (kind === 'field')
+  || (!fixed && kind === 'dropdown' && name === 'option')
+  || (!fixed && (kind === 'signature' || kind === 'date') && (name === 'student' || name === 'instructor'));
+
+/** Splits plain text into runs, marking **bold** spans. */
+function textRuns(text: string): MarkerSegment[] {
+  const runs: MarkerSegment[] = [];
+  let last = 0;
+  for (const match of text.matchAll(/\*\*(.+?)\*\*/g)) {
+    if (match.index > last) runs.push({ text: text.slice(last, match.index) });
+    runs.push({ text: match[1], bold: true });
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) runs.push({ text: text.slice(last) });
+  return runs;
+}
 
 /** Splits one source line into text runs and marker segments, in order.
- * No marker is mandatory, and a marker-shaped token with an unknown kind or
- * name is not a marker at all: it stays in the text run, so a typo remains
- * visible in the issued document instead of blocking or vanishing. */
+ * Any [field:key] is a field the template declares; a marker-shaped token
+ * of another kind or with a malformed name is not a marker at all: it stays
+ * in the text run, so a typo remains visible in the issued document instead
+ * of blocking or vanishing. */
 export function lineSegments(line: string): MarkerSegment[] {
   const segments: MarkerSegment[] = [];
   let last = 0;
   for (const match of line.matchAll(MARKER)) {
-    const [, kind, name] = match;
-    if (!isValidMarker(kind, name)) continue;
-    if (match.index > last) segments.push({ text: line.slice(last, match.index) });
-    if (kind === 'field') segments.push({ field: name as MarkdownField });
+    const [, kind, name, fixed] = match;
+    if (!isValidMarker(kind, name, fixed)) continue;
+    if (match.index > last) segments.push(...textRuns(line.slice(last, match.index)));
+    if (kind === 'field') segments.push(fixed ? { field: name, fixed: true } : { field: name });
     else if (kind === 'dropdown') segments.push({ dropdown: 'option' });
     else if (kind === 'signature') segments.push({ signature: name as MarkerParty });
     else segments.push({ date: name as MarkerParty });
     last = match.index + match[0].length;
   }
-  if (last < line.length) segments.push({ text: line.slice(last) });
+  if (last < line.length) segments.push(...textRuns(line.slice(last)));
   return segments.length ? segments : [{ text: line }];
 }
 
 const paragraph = (line: string, gap: boolean): MarkdownBlock => {
   const segments = lineSegments(line);
-  return segments.length === 1 && 'text' in segments[0] ? { type: 'p', text: line, gap } : { type: 'p', segments, gap };
+  return segments.length === 1 && 'text' in segments[0] && !segments[0].bold ? { type: 'p', text: line, gap } : { type: 'p', segments, gap };
 };
 
-/** Parses the Markdown source into the block shapes the signing page renders.
- * The source is line-oriented: one clause per line, blank lines between
- * blocks, "- " bullets, and numbered items after a line that ends with ":".
- * Each block records whether a blank line preceded it (gap), so the PDF
- * keeps the source's own spacing instead of spreading every line out. */
-export function markdownBlocks(text: string): MarkdownBlock[] {
+/** Parses one flow of Markdown source into the block shapes the signing page
+ * renders. The source is line-oriented: one clause per line, blank lines
+ * between blocks, "- " bullets. Each block records whether a blank line
+ * preceded it (gap), so the PDF keeps the source's own spacing.
+ *
+ * Plain flow (a whole single-column document) infers structure from the
+ * line shapes: the first line is the title, short numbered lines are
+ * headings, numbered lines after a line ending in ":" are a list. A cell of
+ * a paired row (explicit) infers nothing: a line starting "# " is a
+ * heading, every other line is a paragraph. */
+function flowBlocks(text: string, explicit: boolean): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
   let list: { type: 'ul' | 'ol'; items: string[]; gap: boolean } | null = null;
   const flush = () => { if (list) { blocks.push(list); list = null; } };
@@ -87,6 +111,19 @@ export function markdownBlocks(text: string): MarkdownBlock[] {
     // carries over it: the source puts a blank line between an intro line
     // like "6.5. Vesting:" and its numbered items.
     if (!line) { flush(); gap = true; continue; }
+    if (explicit) {
+      const heading = line.match(/^#\s+(.*)$/);
+      const bullet = line.match(/^-\s+(.*)$/);
+      if (heading) { flush(); blocks.push({ type: 'h4', text: heading[1], gap: takeGap() }); continue; }
+      if (bullet) {
+        if (list?.type !== 'ul') { flush(); list = { type: 'ul', items: [], gap: takeGap() }; }
+        list.items.push(bullet[1]);
+        continue;
+      }
+      flush();
+      blocks.push(paragraph(line, takeGap()));
+      continue;
+    }
     if (firstLine) {
       blocks.push({ type: 'h3', text: line, gap: false });
       firstLine = false;
@@ -127,101 +164,136 @@ export function markdownBlocks(text: string): MarkdownBlock[] {
   return blocks;
 }
 
+const ROW_SEPARATOR = '===';
+const CELL_SEPARATOR = '|||';
+
+/** Parses the Markdown source. A source with `===` / `|||` separator lines
+ * is a table of rows: `===` ends a row, `|||` ends a cell within it, so
+ * `German ||| English` pairs are written as two cells of one row (the PDF
+ * and the signing page lay a row's cells side by side, columns equal
+ * width, and never split a row across pages). A source without separators
+ * is one flowing column. */
+export function markdownBlocks(text: string): MarkdownBlock[] {
+  const lines = text.split('\n');
+  if (!lines.some((line) => [ROW_SEPARATOR, CELL_SEPARATOR].includes(line.trim()))) return flowBlocks(text, false);
+  const rows: string[][][] = [[[]]];
+  for (const line of lines) {
+    const mark = line.trim();
+    if (mark === ROW_SEPARATOR) rows.push([[]]);
+    else if (mark === CELL_SEPARATOR) rows[rows.length - 1].push([]);
+    else rows[rows.length - 1].at(-1)!.push(line);
+  }
+  return rows
+    .map((cells) => cells.map((cell) => flowBlocks(cell.join('\n'), true)).filter((cell) => cell.length))
+    .filter((cells) => cells.length)
+    .map((cells): MarkdownBlock => ({ type: 'row', cells, gap: false }));
+}
+
+/** Rows hold at most this many side-by-side cells. */
+export const MAX_CELLS = 2;
+
 export interface MarkdownChoice { option: string; tuition: string }
 
+/** The option dropdown's choices, from the template's optional
+ * tuition-per-option map (keys are the option numbers). */
 export function markdownChoices(tuitionByOption: Record<string, string>): MarkdownChoice[] {
-  return ['1', '2', '3'].map((n) => ({ option: 'Option ' + n, tuition: tuitionByOption[n] }));
+  return Object.keys(tuitionByOption).sort().map((n) => ({ option: 'Option ' + n, tuition: tuitionByOption[n] }));
 }
 
 const singleLine = (value: unknown, limit: number) => typeof value === 'string'
   && value.length <= limit && !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value) ? value.trim() : '';
 
-/** The field/dropdown markers a template text actually uses. No marker is
- * mandatory (see the format note at the top of this file), so validation
- * requires exactly the fields the template contains: a field with no marker
- * can never be submitted from the signing page, and requiring it dead-ends
- * the student — the 2026-12-21 test copy of the template without a project
- * field could never pass markdownDetails. */
-export interface MarkdownUsedFields { fields: ReadonlySet<MarkdownField>; option: boolean }
+/** The fields and features a template text actually declares. Nothing is
+ * mandatory: a template declares exactly the fields it needs, and the
+ * system fills, validates and renders exactly those. `fixed` are the
+ * fields the operator sets at issue time; `option` is the dropdown. */
+export interface MarkdownUsedFields { fields: ReadonlySet<string>; fixed: ReadonlySet<string>; option: boolean }
 
 export function markdownUsedFields(text: string): MarkdownUsedFields {
-  const fields = new Set<MarkdownField>();
+  const fields = new Set<string>();
+  const fixed = new Set<string>();
   let option = false;
   for (const match of text.matchAll(MARKER)) {
-    const [, kind, name] = match;
-    if (!isValidMarker(kind, name)) continue;
-    if (kind === 'field') fields.add(name as MarkdownField);
+    const [, kind, name, isFixed] = match;
+    if (!isValidMarker(kind, name, isFixed)) continue;
+    if (kind === 'field') { fields.add(name); if (isFixed) fixed.add(name); }
     else if (kind === 'dropdown') option = true;
   }
-  return { fields, option };
+  return { fields, fixed, option };
 }
 
 interface TemplateLike { countersigner: { email: string }; tuitionByOption: Record<string, string>; text: string }
 
-/** Operator prefill at issue time. The address may be empty: the student
- * completes it on the signing page. Every other value is required only when
- * the template actually contains its marker; a field the template does not
- * use is stored empty. Name and email are always required: they identify
- * the signer, whatever the document shows. */
-export function markdownPrefill(input: Record<string, unknown>, template: TemplateLike): StudentFields | undefined {
+/** Whether `tuition` is derived from the option dropdown rather than typed. */
+const derivedTuition = (used: MarkdownUsedFields) => used.option;
+
+/** The field values a template declares, apart from the signer's name and
+ * email, that are entered as text. */
+const textFields = (used: MarkdownUsedFields) => [...used.fields]
+  .filter((key) => !['name', 'email'].includes(key) && !(derivedTuition(used) && key === 'tuition'));
+
+/** Operator prefill at issue time. Name and email identify the signer and
+ * are always required. Every other declared field may be left empty for the
+ * signer to complete on the signing page, except a :fixed field, which only
+ * the operator can set. With the option dropdown, the option must be one the
+ * template defines and tuition follows it. Keys the template does not
+ * declare are ignored. */
+export function markdownPrefill(input: Record<string, unknown>, template: TemplateLike): AgreementValues | undefined {
   const used = markdownUsedFields(template.text);
   const name = singleLine(input.name, 400);
-  const address = input.address === undefined || input.address === '' ? '' : singleLine(input.address, 400);
-  const addressInvalid = input.address !== undefined && input.address !== '' && !address;
   const email = singleLine(input.email, 254).toLowerCase();
-  const project = used.fields.has('project') ? singleLine(input.project, 400) : '';
-  const company = used.fields.has('company') ? singleLine(input.company, 400) : '';
-  const optionNumber = used.option ? singleLine(input.option, 8) : '';
-  const deadlineRaw = singleLine(input.deadline, 10);
-  const deadline = used.fields.has('deadline') ? deadlineRaw
-    : (deadlineRaw && realDate(deadlineRaw) ? deadlineRaw : '');
-  if (!name || addressInvalid
-    || (used.fields.has('project') && !project) || (used.fields.has('company') && !company)
-    || !validContractEmail(email) || email === template.countersigner.email
-    || (used.option && !/^[123]$/.test(optionNumber))
-    || (used.fields.has('deadline') && !realDate(deadline))) return;
-  const tuition = used.option ? template.tuitionByOption[optionNumber] : '';
-  if (used.option && !tuition) return;
-  if (input.tuition !== undefined && used.option && singleLine(input.tuition, 32) !== tuition) return;
-  return { name, address, email, project, option: used.option ? 'Option ' + optionNumber : '', tuition, deadline, company };
+  if (!name || !validContractEmail(email) || email === template.countersigner.email) return;
+  const values: AgreementValues = { name, email };
+  for (const key of textFields(used)) {
+    const raw = input[key];
+    const value = raw === undefined || raw === '' ? '' : singleLine(raw, 400);
+    if (raw !== undefined && raw !== '' && !value) return;
+    if (used.fixed.has(key) && !value) return;
+    values[key] = value;
+  }
+  if (used.option) {
+    const optionNumber = singleLine(input.option, 8);
+    const tuition = Object.hasOwn(template.tuitionByOption, optionNumber) ? template.tuitionByOption[optionNumber] : '';
+    if (!tuition) return;
+    if (input.tuition !== undefined && singleLine(input.tuition, 32) !== tuition) return;
+    values.option = 'Option ' + optionNumber;
+    values.tuition = tuition;
+  }
+  return values;
 }
 
-/** The student's own submission on the signing page. A field is required
- * here only when the template contains its marker (this is where an address
- * left empty at issue time gets supplied); a field the template does not
- * use is stored empty and can never block the submission. The email must
- * be the invited signer's, and tuition follows the chosen option. The
- * payment deadline is NOT the student's to change: it is the one set at
- * issue time (lockedDeadline, from the operator prefill) and any deadline
- * in the submission is ignored. */
-export function markdownDetails(input: unknown, choices: MarkdownChoice[], signerEmail: string, lockedDeadline: string | undefined, used: MarkdownUsedFields): StudentFields | undefined {
+/** Stand-in values for rendering a template without issuing it: the signer
+ * identity, a sample for every :fixed field and the first option. Fields
+ * the signer completes stay blank, as in a freshly issued draft. */
+export function markdownProofValues(template: TemplateLike): AgreementValues {
+  const used = markdownUsedFields(template.text);
+  const values: AgreementValues = { name: 'Proof Signer', email: 'proof@example.test' };
+  for (const key of textFields(used)) values[key] = used.fixed.has(key) ? 'Proof ' + key : '';
+  const first = markdownChoices(template.tuitionByOption)[0];
+  if (used.option && first) { values.option = first.option; values.tuition = first.tuition; }
+  return values;
+}
+
+/** The signer's own submission on the signing page. Every declared field is
+ * required and is the signer's to complete, except a :fixed field (the
+ * operator's value from issue time, `prefilled`, always wins) and the
+ * derived ones: email is the invited signer's, tuition follows the chosen
+ * option. Keys the template does not declare are ignored. */
+export function markdownDetails(input: unknown, choices: MarkdownChoice[], signerEmail: string, prefilled: AgreementValues | undefined, used: MarkdownUsedFields): AgreementValues | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return;
   const raw = input as Record<string, unknown>;
   const value = (key: string) => typeof raw[key] === 'string' ? raw[key].trim() : '';
-  const choice = used.option ? choices.find((item) => item.option === value('option')) : undefined;
-  if (used.option && !choice) return;
-  if (used.fields.has('deadline') && (!lockedDeadline || !realDate(lockedDeadline))) return;
-  const details: StudentFields = {
-    name: value('name'),
-    address: value('address'),
-    email: signerEmail,
-    project: used.fields.has('project') ? value('project') : '',
-    option: used.option ? choice!.option : '',
-    tuition: used.option ? choice!.tuition : '',
-    deadline: used.fields.has('deadline') ? lockedDeadline!
-      : (lockedDeadline && realDate(lockedDeadline) ? lockedDeadline : ''),
-    company: used.fields.has('company') ? value('company') : '',
-  };
+  const details: AgreementValues = { name: value('name'), email: signerEmail };
   if (used.fields.has('email') && value('email').toLowerCase() !== signerEmail.toLowerCase()) return;
-  const required = [details.name, details.email];
-  if (used.fields.has('address')) required.push(details.address);
-  if (used.fields.has('project')) required.push(details.project);
-  if (used.fields.has('company')) required.push(details.company);
-  if (used.option) required.push(details.option, details.tuition);
-  if (used.fields.has('deadline')) required.push(details.deadline);
-  if (required.some((entry) => !entry)) return;
-  const entries = [details.name, details.address, details.email, details.project, details.option, details.tuition, details.deadline, details.company];
-  if (entries.some((entry) => entry.length > 160 || /[\x00-\x1f\x7f]/.test(entry))) return;
+  for (const key of textFields(used)) details[key] = used.fixed.has(key) ? prefilled?.[key] || '' : value(key);
+  if (used.option) {
+    const choice = choices.find((item) => item.option === value('option'));
+    if (!choice) return;
+    details.option = choice.option;
+    details.tuition = choice.tuition;
+  }
+  const entries = Object.values(details);
+  if (entries.some((entry) => !entry || entry.length > 160 || /[\x00-\x1f\x7f]/.test(entry))) return;
   return details;
 }
 
@@ -239,6 +311,7 @@ const SIGNATURE_SPACE_BEFORE = 32;
 interface Atom {
   advance: number;
   word?: string;
+  bold?: boolean;
   signature?: MarkerParty;
   rule?: boolean;
 }
@@ -267,23 +340,24 @@ export function signatureInkTransform(ink: Ink): SignatureInkTransform {
 }
 
 function atomsForSegments(
-  segments: MarkerSegment[], values: StudentFields, signatures: MarkdownSignatures,
-  font: PDFFont, size: number, maxWidth: number, drawn: string[],
+  segments: MarkerSegment[], values: AgreementValues, signatures: MarkdownSignatures,
+  fonts: { face: PDFFont; bold: PDFFont }, size: number, maxWidth: number, drawn: string[],
 ): Atom[] {
   const atoms: Atom[] = [];
-  const words = (text: string) => {
+  const words = (text: string, bold = false) => {
+    const font = bold ? fonts.bold : fonts.face;
     drawn.push(text);
     for (const part of text.split(/(\s+)/)) {
       if (!part) continue;
       if (/^\s+$/.test(part)) { atoms.push({ advance: font.widthOfTextAtSize(' ', size) }); continue; }
-      if (font.widthOfTextAtSize(part, size) <= maxWidth) { atoms.push({ advance: font.widthOfTextAtSize(part, size), word: part }); continue; }
-      for (const char of part) atoms.push({ advance: font.widthOfTextAtSize(char, size), word: char });
+      if (font.widthOfTextAtSize(part, size) <= maxWidth) { atoms.push({ advance: font.widthOfTextAtSize(part, size), word: part, bold }); continue; }
+      for (const char of part) atoms.push({ advance: font.widthOfTextAtSize(char, size), word: char, bold });
     }
   };
   for (const segment of segments) {
-    if ('text' in segment) words(segment.text);
+    if ('text' in segment) words(segment.text, segment.bold);
     else if ('field' in segment) words(values[segment.field] || '');
-    else if ('dropdown' in segment) words(values.option);
+    else if ('dropdown' in segment) words(values.option || '');
     else if ('date' in segment) {
       const date = signatures[segment.date]?.date || '';
       if (date) words(date);
@@ -293,13 +367,26 @@ function atomsForSegments(
   return atoms;
 }
 
+interface Row { atoms: Atom[]; face: PDFFont; size: number; lead: number; indent: number; width: number; signatureRow: boolean; gapBefore: boolean }
+
+const PAGE_WIDTH = 595.28;
+const PAGE_HEIGHT = 841.89;
+const TOP = 790;
+const BOTTOM = 60;
+const LEFT = 50;
+const CONTENT_WIDTH = 495;
+const COLUMN_GAP = 18;
+
 /** Renders the agreement from its Markdown source: submitted (or prefilled)
  * values at the field and dropdown markers, signing dates at the date
  * markers, and ink or "/s/ name" at the signature markers (a blank rule
- * while a party has not signed). Throws UnsupportedAgreementText when the
- * serif fonts cannot render a character. */
+ * while a party has not signed). A source written as rows of cells lays
+ * each row's cells out side by side as a table, with the same value shown
+ * wherever a field appears and no row split across pages. Throws
+ * UnsupportedAgreementText when the serif fonts cannot render a character
+ * or a row is taller than a page. */
 export async function renderMarkdownPdf(
-  title: string, sourceText: string, values: StudentFields, signatures: MarkdownSignatures = {},
+  title: string, sourceText: string, values: AgreementValues, signatures: MarkdownSignatures = {},
 ): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
@@ -312,21 +399,37 @@ export async function renderMarkdownPdf(
     if (signature?.date) drawn.push(signature.date);
   }
   const blocks = markdownBlocks(sourceText);
+  const table = blocks.some((block) => block.type === 'row');
+  // A table packs more text per line: smaller type, tighter leading.
+  const body = table ? 8.5 : 10.5;
+  const h3 = table ? 9.5 : 12;
+  const h4 = table ? 9.5 : 11.5;
+  const leadFor = (size: number) => table ? size * 1.3 : size + 4;
   // Measure every atom first so the character check covers the whole render.
-  interface Row { atoms: Atom[]; face: PDFFont; size: number; indent: number; signatureRow: boolean; gapBefore: boolean }
-  const rows: Row[] = [];
-  const buildRow = (segments: MarkerSegment[], face: PDFFont, size: number, indent: number, gapBefore = false): Row => {
-    const atoms = atomsForSegments(segments, values, signatures, face, size, 495 - indent, drawn);
-    return { atoms, face, size, indent, signatureRow: atoms.some((atom) => atom.signature), gapBefore };
+  const buildRows = (cell: MarkdownBlock[], width: number): Row[] => {
+    const rows: Row[] = [];
+    const add = (segments: MarkerSegment[], face: PDFFont, size: number, indent: number, gapBefore = false) => {
+      const atoms = atomsForSegments(segments, values, signatures, { face, bold }, size, width - indent, drawn);
+      rows.push({ atoms, face, size, lead: leadFor(size), indent, width, signatureRow: atoms.some((atom) => atom.signature), gapBefore });
+    };
+    for (const block of cell) {
+      if (block.type === 'row') continue;
+      if (block.type === 'h3') add([{ text: block.text }], bold, h3, 0, block.gap);
+      else if (block.type === 'h4') add([{ text: block.text }], bold, h4, 0, block.gap);
+      else if (block.type === 'ul') block.items.forEach((item, index) => add([{ text: '- ' }, ...lineSegments(item)], font, body, 12, index === 0 && block.gap));
+      else if (block.type === 'ol') block.items.forEach((item, index) => add([{ text: (index + 1) + '. ' }, ...lineSegments(item)], font, body, 12, index === 0 && block.gap));
+      else if ('segments' in block) add(block.segments, font, body, 0, block.gap);
+      else add([{ text: block.text }], font, body, 0, block.gap);
+    }
+    return rows;
   };
-  for (const block of blocks) {
-    if (block.type === 'h3') rows.push(buildRow([{ text: block.text }], bold, 12, 0, block.gap));
-    else if (block.type === 'h4') rows.push(buildRow([{ text: block.text }], bold, 11.5, 0, block.gap));
-    else if (block.type === 'ul') block.items.forEach((item, index) => rows.push(buildRow([{ text: '- ' }, ...lineSegments(item)], font, 10.5, 12, index === 0 && block.gap)));
-    else if (block.type === 'ol') block.items.forEach((item, index) => rows.push(buildRow([{ text: (index + 1) + '. ' }, ...lineSegments(item)], font, 10.5, 12, index === 0 && block.gap)));
-    else if ('segments' in block) rows.push(buildRow(block.segments, font, 10.5, 0, block.gap));
-    else rows.push(buildRow([{ text: block.text }], font, 10.5, 0, block.gap));
-  }
+  // A table is a list of rows of side-by-side cells (one cell spans the
+  // full width); a plain document is one full-width cell.
+  const layout = !table ? [[{ x: LEFT, rows: buildRows(blocks, CONTENT_WIDTH) }]] : blocks.flatMap((block) => block.type !== 'row' ? [] : [
+    block.cells.map((cell, index, cells) => {
+      const width = (CONTENT_WIDTH - COLUMN_GAP * (cells.length - 1)) / cells.length;
+      return { x: LEFT + index * (width + COLUMN_GAP), rows: buildRows(cell, width) };
+    })]);
   const regular = new Set(font.getCharacterSet());
   const headings = new Set(bold.getCharacterSet());
   if ([...drawn.join('')].some((char) => !regular.has(char.codePointAt(0)!) || !headings.has(char.codePointAt(0)!))) {
@@ -338,8 +441,7 @@ export async function renderMarkdownPdf(
   // space left moves to the next page whole, instead of stranding its
   // heading at a page bottom the way the v3 render did.
   const wrappedLines = (row: Row): number => {
-    let x = 50 + row.indent;
-    const maxX = 50 + 495;
+    let x = row.indent;
     let lines = 1;
     let rowStart = true;
     for (const atom of row.atoms) {
@@ -347,64 +449,85 @@ export async function renderMarkdownPdf(
         if (!rowStart) x += atom.advance;
         continue;
       }
-      if (x + atom.advance > maxX && !rowStart) { lines += 1; x = 50 + row.indent; rowStart = true; }
+      if (x + atom.advance > row.width && !rowStart) { lines += 1; x = row.indent; rowStart = true; }
       x += atom.advance;
       rowStart = false;
     }
     return lines;
   };
   const rowHeight = (row: Row) => (row.gapBefore ? 6 : 0)
-    + (row.signatureRow ? SIGNATURE_SPACE_BEFORE : 0) + wrappedLines(row) * (row.size + 4);
-  const keepTogether = new Map<number, number>();
-  rows.forEach((row, index) => {
-    if (!row.signatureRow) return;
-    let start = index;
-    for (let back = index - 1; back >= 0 && index - back <= 8; back -= 1) {
-      if (rows[back].signatureRow) break;
-      start = back;
-      if (rows[back].gapBefore) break;
-    }
-    let height = 0;
-    for (let i = start; i <= index; i += 1) height += rowHeight(rows[i]);
-    if (height <= 790 - 60) keepTogether.set(start, Math.max(keepTogether.get(start) || 0, height));
-  });
-  let page = pdf.addPage([595.28, 841.89]);
-  let y = 790;
+    + (row.signatureRow ? SIGNATURE_SPACE_BEFORE : 0) + wrappedLines(row) * row.lead;
+  const cellHeight = (rows: Row[]) => rows.reduce((sum, row) => sum + rowHeight(row), 0);
+  const keepTogetherFor = (rows: Row[]) => {
+    const keepTogether = new Map<number, number>();
+    rows.forEach((row, index) => {
+      if (!row.signatureRow) return;
+      let start = index;
+      for (let back = index - 1; back >= 0 && index - back <= 8; back -= 1) {
+        if (rows[back].signatureRow) break;
+        start = back;
+        if (rows[back].gapBefore) break;
+      }
+      let height = 0;
+      for (let i = start; i <= index; i += 1) height += rowHeight(rows[i]);
+      if (height <= TOP - BOTTOM) keepTogether.set(start, Math.max(keepTogether.get(start) || 0, height));
+    });
+    return keepTogether;
+  };
+  let page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+  let y = TOP;
   pdf.setTitle(title);
   pdf.setSubject('Electronic signing agreement');
   const placements: Placement[] = [];
-  const newPage = () => { page = pdf.addPage([595.28, 841.89]); y = 790; };
-  const writeTitle = () => {
-    page.drawText(title, { x: 50, y, font: bold, size: 14 });
-    y -= 20;
-  };
-  writeTitle();
-  for (const [index, row] of rows.entries()) {
-    const keep = keepTogether.get(index);
-    if (keep !== undefined && y - keep < 60) newPage();
-    if (row.gapBefore) { y -= 6; if (y < 60) newPage(); }
-    if (row.signatureRow) {
-      if (y - SIGNATURE_SPACE_BEFORE - (row.size + 4) < 60) newPage();
-      y -= SIGNATURE_SPACE_BEFORE;
-    }
-    const lineHeight = row.size + 4;
-    let x = 50 + row.indent;
-    const maxX = 50 + 495;
-    let rowStart = true;
-    const newline = () => { y -= lineHeight; if (y < 60) newPage(); x = 50 + row.indent; rowStart = true; };
-    for (const atom of row.atoms) {
-      if (!atom.word && !atom.signature && !atom.rule) {
-        if (!rowStart) x += atom.advance;
-        continue;
+  const newPage = () => { page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]); y = TOP; };
+  const titleSize = Math.min(14, CONTENT_WIDTH / bold.widthOfTextAtSize(title, 1));
+  page.drawText(title, { x: LEFT, y, font: bold, size: titleSize });
+  y -= 20;
+  /** Draws one cell's rows from the current y. With `paginate` a row that
+   * runs past the page bottom continues on a new page; without it the
+   * caller has already checked that the whole cell fits. */
+  const drawCell = (rows: Row[], x0: number, paginate: boolean) => {
+    const keepTogether = paginate ? keepTogetherFor(rows) : new Map<number, number>();
+    for (const [index, row] of rows.entries()) {
+      const keep = keepTogether.get(index);
+      if (keep !== undefined && y - keep < BOTTOM) newPage();
+      if (row.gapBefore) { y -= 6; if (paginate && y < BOTTOM) newPage(); }
+      if (row.signatureRow) {
+        if (paginate && y - SIGNATURE_SPACE_BEFORE - row.lead < BOTTOM) newPage();
+        y -= SIGNATURE_SPACE_BEFORE;
       }
-      if (x + atom.advance > maxX && !rowStart) newline();
-      if (atom.word) page.drawText(atom.word, { x, y, font: row.face, size: row.size });
-      else placements.push({ page, x, y, signature: atom.signature, rule: atom.rule });
-      x += atom.advance;
-      rowStart = false;
+      let x = x0 + row.indent;
+      const maxX = x0 + row.width;
+      let rowStart = true;
+      const newline = () => { y -= row.lead; if (paginate && y < BOTTOM) newPage(); x = x0 + row.indent; rowStart = true; };
+      for (const atom of row.atoms) {
+        if (!atom.word && !atom.signature && !atom.rule) {
+          if (!rowStart) x += atom.advance;
+          continue;
+        }
+        if (x + atom.advance > maxX && !rowStart) newline();
+        if (atom.word) page.drawText(atom.word, { x, y, font: atom.bold ? bold : row.face, size: row.size });
+        else placements.push({ page, x, y, signature: atom.signature, rule: atom.rule });
+        x += atom.advance;
+        rowStart = false;
+      }
+      y -= row.lead;
+      if (paginate && y < BOTTOM) newPage();
     }
-    y -= lineHeight;
-    if (y < 60) newPage();
+  };
+  for (const cells of layout) {
+    if (cells.length === 1) { drawCell(cells[0].rows, cells[0].x, true); continue; }
+    const height = Math.max(...cells.map((cell) => cellHeight(cell.rows)));
+    if (height > TOP - BOTTOM) throw new UnsupportedAgreementText('A row of the agreement is taller than one page.');
+    if (y - height < BOTTOM) newPage();
+    const top = y;
+    for (const cell of cells) { y = top; drawCell(cell.rows, cell.x, false); }
+    const rule = { thickness: 0.5, color: rgb(0.73, 0.73, 0.73) };
+    for (const cell of cells.slice(1)) {
+      const x = cell.x - COLUMN_GAP / 2;
+      page.drawLine({ start: { x, y: top + 8 }, end: { x, y: top - height + 8 }, ...rule });
+    }
+    y = top - height - 3;
   }
   for (const placement of placements) {
     if (placement.rule) {
@@ -418,7 +541,7 @@ export async function renderMarkdownPdf(
       const transform = signatureInkTransform(signature.ink);
       drawInk(placement.page, signature.ink, placement.x + 4 - transform.minX * transform.scale, ruleY + transform.maxY * transform.scale, transform.scale);
     } else if (signature?.name) {
-      placement.page.drawText('/s/ ' + signature.name, { x: placement.x + 4, y: placement.y, font, size: 10.5 });
+      placement.page.drawText('/s/ ' + signature.name, { x: placement.x + 4, y: placement.y, font, size: body });
     }
   }
   return pdf.save();

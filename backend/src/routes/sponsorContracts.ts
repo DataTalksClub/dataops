@@ -30,7 +30,7 @@ import {
 import { getUser } from '../db/users';
 import { deleteSignature, savedSignature, saveSignature } from '../sponsorContracts/signatureProfile';
 import { makeTransfer, validInk } from '../sponsorContracts/phoneSignature';
-import { filledStudentPdf, studentBlocks, studentFields, studentTemplate, type StudentFields } from '../sponsorContracts/studentDetails';
+import { filledStudentPdf, studentBlocks, studentFields, studentTemplate } from '../sponsorContracts/studentDetails';
 import { filledRecipientPdf, recipientDefaults, recipientFields, signedRecipientPdf } from '../sponsorContracts/recipientDetails';
 import { expiredRecipient, reserveRecovery } from '../sponsorContracts/linkRecovery';
 import { PDFDocument } from 'pdf-lib';
@@ -43,7 +43,7 @@ import { parseJsonObjectEvent as parse } from '../http';
 import { headerValue } from '../httpHeaders';
 import { sponsorDocPortalBaseUrl } from './sponsorDocs';
 import { deleteContractTemplate, getContractTemplate, parseContractTemplate, saveContractTemplate } from '../sponsorContracts/templates';
-import { markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, markdownUsedFields, renderMarkdownPdf, type MarkdownSignatures } from '../sponsorContracts/markdownTemplate';
+import { markdownBlocks, markdownChoices, markdownDetails, markdownPrefill, markdownProofValues, markdownUsedFields, renderMarkdownPdf, type AgreementValues, type MarkdownSignatures } from '../sponsorContracts/markdownTemplate';
 
 // Kept separate from http.json: also sends Cache-Control: no-store and Referrer-Policy: no-referrer, plus optional extraHeaders.
 const json = (statusCode: number, body: unknown, extraHeaders?: Record<string, string>): LambdaResponse => ({ statusCode, headers: Object.assign({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }, extraHeaders), body: JSON.stringify(body) });
@@ -320,7 +320,7 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
     const template = await getContractTemplate(client, contract.templateId);
     if (!template) return json(409, { error: 'The source template is unavailable.' });
     const details = body && markdownPrefill(body, template);
-    if (!details) return json(400, { error: 'Provide the student details, a valid email and YYYY-MM-DD deadline, and an option from 1 to 3 (the address may be left empty; matching tuition if supplied).' });
+    if (!details) return json(400, { error: PREFILL_ERROR });
     try {
       await renderMarkdownPdf(template.title, template.text, details);
       const updated = await updateContract(client, contract, {
@@ -638,6 +638,8 @@ export async function handleSponsorContractRoutes(reqPath: string, method: strin
   return json(404, { error: 'Not found' });
 }
 
+const PREFILL_ERROR = 'Provide the signer name and a valid email (not the countersigner\'s), a value for every :fixed field, and a defined option if the template has the option dropdown. Other declared fields may be left empty for the signer to complete.';
+
 function contractVersionConflict(error: unknown) {
   return ['ConditionalCheckFailedException', 'TransactionCanceledException'].includes((error as Error).name);
 }
@@ -653,10 +655,7 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
     const template = parseContractTemplate(id, body, actor(event));
     if (typeof template === 'string') return json(400, { error: template });
     try {
-      await renderMarkdownPdf(template.title, template.text, {
-        name: 'Proof Student', address: '1 Proof Street', email: 'proof@example.test', project: 'Proof Project',
-        option: 'Option 1', tuition: template.tuitionByOption['1'], deadline: '2027-01-05', company: 'Proof Company',
-      });
+      await renderMarkdownPdf(template.title, template.text, markdownProofValues(template));
       await saveContractTemplate(client, template);
     } catch (error) {
       if (error instanceof UnsupportedAgreementText) return json(422, { error: error.message });
@@ -672,11 +671,8 @@ async function handleContractTemplate(path: string, method: string, event: Lambd
     // The operator's eyeball pass: render the PDF this template would
     // produce (proof values unless a prefill is given) without issuing
     // anything, so a broken layout is caught before a copy goes out.
-    const details = body ? markdownPrefill(body, template) : {
-      name: 'Proof Student', address: '1 Proof Street', email: 'proof@example.test', project: 'Proof Project',
-      option: 'Option 1', tuition: template.tuitionByOption['1'], deadline: '2027-01-05', company: 'Proof Company',
-    };
-    if (!details) return json(400, { error: 'Provide the student details, a valid email and YYYY-MM-DD deadline, and an option from 1 to 3 (the address may be left empty; matching tuition if supplied).' });
+    const details = body && Object.keys(body).length ? markdownPrefill(body, template) : markdownProofValues(template);
+    if (!details) return json(400, { error: PREFILL_ERROR });
     try {
       const bytes = await renderMarkdownPdf(template.title, template.text, details);
       return pdfResponse(id, bytes, 'preview', 'inline');
@@ -1100,7 +1096,7 @@ async function handleSigningRequest(
   if (contract.document?.markdown) {
     if (isMarkdownDetails) {
       if (signers.some(s => s.signedAt)) return json(409, { error: 'Details cannot be changed.' });
-      const details = markdownDetails(body?.details, contract.document.choices || [], signer.email, contract.studentDetails?.deadline, markdownUsedFields(contract.document.sourceText));
+      const details = markdownDetails(body?.details, contract.document.choices || [], signer.email, contract.studentDetails, markdownUsedFields(contract.document.sourceText));
       if (!details) return json(400, { error: 'Check the required agreement details.' });
       let bytes: Buffer;
       try {
@@ -1122,7 +1118,7 @@ async function handleSigningRequest(
         return json(409, { error: 'Please complete your details and review the current PDF before signing.' });
       }
       if (!ownerApproval) {
-        const reviewDetails = contract.document.review?.details as StudentFields | undefined;
+        const reviewDetails = contract.document.review?.details as AgreementValues | undefined;
         if (!reviewDetails || typedName !== reviewDetails.name) {
           return json(400, { error: 'Use the full legal name from your agreement details.' });
         }
