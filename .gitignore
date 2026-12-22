@@ -25,3 +25,6 @@ backend/all-blob-reports/
 backend/e2e/.auth-state.json
 .knowledge/
 /DONE-*.md
+
+# DataOps CLI credential stores must never be committed
+credentials.json

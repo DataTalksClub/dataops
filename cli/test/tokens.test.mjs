@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, beforeEach, describe, test } from 'node:test';
@@ -170,9 +170,14 @@ describe('headless scoped agent tokens', () => {
       'POST /api/tokens': () => ({ body: { token: RAW_TOKEN, apiToken: { id: 'unsafe-target-token', label: 'unsafe', scopes: [] } } }),
       'DELETE /api/tokens/unsafe-target-token': () => ({ body: { revoked: true } }),
     });
+    // A regular file where the credential directory should be makes storage
+    // fail without touching the checkout (the in-repo guard is bypassed when
+    // the checkout itself lives under tmpdir or .tmp/, so cwd is not hermetic).
+    const blockedDir = path.join(tempRoot, 'blocked-target');
+    writeFileSync(blockedDir, 'not a directory\n');
     const io = ioCapture();
     await assert.rejects(() => tokens.commands.create({
-      label: 'unsafe-target', adminConfigDir: configDir, configDir: process.cwd(), url: PORTAL,
+      label: 'unsafe-target', adminConfigDir: configDir, configDir: blockedDir, url: PORTAL,
     }, io), /could not be stored outside the repository/);
     assert.deepEqual(calls.map(({ method, path: route }) => `${method} ${route}`), [
       'POST /api/tokens', 'DELETE /api/tokens/unsafe-target-token',

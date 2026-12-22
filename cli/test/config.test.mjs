@@ -3,9 +3,11 @@ import { chmodSync, mkdtempSync, readFileSync, readdirSync, statSync, rmSync, wr
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 const configModule = new URL('../src/config.mjs', import.meta.url).href;
+const cliDir = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]+$/, '');
 
 function fixture(run) {
   const dir = mkdtempSync(path.join(tmpdir(), 'dataops-config-'));
@@ -79,6 +81,8 @@ test('managed-engine sessions resolve the shared Hub DataOps credential director
     const engineConfig = path.join(root, 'managed-engines', 'hub-antigravity-1', 'home', '.config');
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
       import assert from 'node:assert/strict';
+      import path from 'node:path';
+      import { tmpdir } from 'node:os';
       const { hubSharedConfigDir, saveProfileToDir, resolveProfile, credentialsPath } = await import(${JSON.stringify(configModule)});
       assert.equal(hubSharedConfigDir(), ${JSON.stringify(sharedDir)});
       saveProfileToDir(${JSON.stringify(sharedDir)}, 'https://ops.dtcdev.click', {
@@ -93,10 +97,16 @@ test('managed-engine sessions resolve the shared Hub DataOps credential director
       assert.equal(profile.token, 'dops_shared_session_token');
       assert.equal(profile.label, 'hub-sessions@hetzner');
       assert.deepEqual(profile.scopes, ['kb:write', 'templates:write', 'cards:write', 'newsletter:write']);
-      assert.throws(
-        () => saveProfileToDir(process.cwd(), 'https://ops.dtcdev.click', { token: 'dops_x' }),
-        /Refusing to store DataOps credentials inside a git repository/,
-      );
+      // The guard exempts tmpdir and .tmp/ paths; when the checkout itself lives
+      // there, skip the refusal check rather than writing credentials into it.
+      const repoDir = ${JSON.stringify(cliDir)};
+      const exempt = repoDir.startsWith(path.resolve(tmpdir()) + path.sep) || repoDir.includes(path.sep + '.tmp' + path.sep);
+      if (!exempt) {
+        assert.throws(
+          () => saveProfileToDir(repoDir, 'https://ops.dtcdev.click', { token: 'dops_x' }),
+          /Refusing to store DataOps credentials inside a git repository/,
+        );
+      }
     `], {
       env: { ...process.env, DATAOPS_CONFIG_DIR: '', DATAOPS_TOKEN: '', DATAOPS_URL: '', XDG_CONFIG_HOME: engineConfig },
       encoding: 'utf8',
@@ -114,6 +124,8 @@ test('managed-engine sessions resolve shared Hub DataOps config even with forwar
     const engineConfig = path.join(root, 'managed-engines', 'hub-antigravity-1', 'home', '.config').replace(/\\/g, '/');
     const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
       import assert from 'node:assert/strict';
+      import path from 'node:path';
+      import { tmpdir } from 'node:os';
       const { hubSharedConfigDir, hostOperatorConfigDir, saveProfileToDir, resolveProfile, credentialsPath } = await import(${JSON.stringify(configModule)});
       assert.equal(hubSharedConfigDir(), ${JSON.stringify(sharedDir)});
       assert.equal(hostOperatorConfigDir(), ${JSON.stringify(path.join(path.dirname(root), 'dataops'))});
