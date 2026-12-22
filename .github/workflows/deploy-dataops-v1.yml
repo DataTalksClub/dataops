@@ -448,31 +448,6 @@ jobs:
           jq -c '(.body | fromjson) | {templates: {created: .templates.created, deleted: .templates.deleted, total: .templates.total, unchanged: .templates.unchanged, updated: .templates.updated}}' "$seed_response"
           echo "Authored workflow templates projected."
 
-      - name: Migrate existing promotion images to ordered lists
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          backend_function="$(aws cloudformation describe-stack-resource \
-            --stack-name dataops-v1 \
-            --logical-resource-id BackendFunction \
-            --query 'StackResourceDetail.PhysicalResourceId' \
-            --output text)"
-          payload="$RUNNER_TEMP/promotion-images-payload.json"
-          response="$RUNNER_TEMP/promotion-images-response.json"
-          printf '%s' '{"source":"dataops.deploy","detail-type":"Data Migration","detail":{"dataopsAction":"migrate-promotion-images"}}' > "$payload"
-          # Retry if a concurrent promotion write won the version check.
-          for attempt in 1 2 3 4 5; do
-            function_error="$(aws lambda invoke --function-name "$backend_function" \
-              --payload "fileb://$payload" --query FunctionError --output text "$response")"
-            if [ "$function_error" = "None" ] && jq -e '.statusCode == 200 and ((.body | fromjson).migrated | type == "number")' "$response" >/dev/null; then
-              jq -c '.body | fromjson' "$response"
-              exit 0
-            fi
-            sleep 3
-          done
-          echo "Could not migrate promotion images in the deployed Lambda" >&2
-          exit 1
-
       - name: Verify scheduled calendar hold expiry
         timeout-minutes: 5
         env:

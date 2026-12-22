@@ -4,11 +4,10 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DynamoDBDocumentClient, GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
-import { TABLE_CARDS, TABLE_MARKETING, TABLE_TEMPLATES, TABLE_USERS } from '../src/db/tableNames';
+import { TABLE_CARDS, TABLE_TEMPLATES, TABLE_USERS } from '../src/db/tableNames';
 import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
-import { migratePromotionImages } from '../src/promotion/store';
 import { openTypefully, type TypefullyDraftRecord } from '../src/promotion/typefully';
 import { savePublicImage } from '../src/publicImages';
 import { handlePromotionRoutes } from '../src/routes/promotion';
@@ -258,30 +257,6 @@ describe('Promotion plan', () => {
     assert.deepEqual(requests.map(({ method }) => method), ['POST', 'PATCH']);
     assert.equal(requests[1].url, 'https://api.typefully.com/v2/social-sets/188312/drafts/914');
     assert.equal(requests[1].payload.publish_at, '2090-07-12T07:00:00.000Z');
-  });
-
-  it('migrates the single attachment and its Typefully receipt together', async () => {
-    const created = (await unit({ channel: 'dtc-social', title: 'Image migration fixture' })).body.unit as PromoUnit;
-    const Key = { PK: 'PROMO', SK: `UNIT#${created.id}` };
-    const image = {
-      publicImageId: '4bf5adc7-8add-4bdf-b308-c4b7df71d6ae.png',
-      contentType: 'image/png', size: 700, sha256: '0'.repeat(64), attachedBy: 'test', attachedAt: '2026-01-01T00:00:00Z',
-    };
-    const imageMedia = { id: '3576a976-89d1-466d-8a6e-2d50d18a566a', sha256: image.sha256 };
-    const typefully = { draftId: '9001', socialSetId: '182343', syncedAt: '2026-01-01T00:00:00Z' };
-    await client.send(new PutCommand({
-      TableName: TABLE_MARKETING,
-      Item: { ...Key, ...created, image, typefully: { ...typefully, imageMedia } },
-    }));
-    assert.deepEqual((await call('GET', `/units/${created.id}`)).body.unit.images, [image]);
-    assert.deepEqual(await migratePromotionImages(client), { migrated: 1 });
-    const row = (await client.send(new GetCommand({ TableName: TABLE_MARKETING, Key, ConsistentRead: true }))).Item;
-    assert.equal(row?.image, undefined);
-    assert.deepEqual(row?.images, [image]);
-    assert.deepEqual(row?.typefully, { ...typefully, imageMedia: [imageMedia] });
-    assert.equal(row?.version, created.version + 1);
-    assert.deepEqual(await migratePromotionImages(client), { migrated: 0 });
-    assert.equal((await call('DELETE', `/units/${created.id}`, undefined, { version: String(row?.version) })).status, 200);
   });
 
   it('pins an existing image for review and retries the same Typefully draft before scheduling', async (t) => {
