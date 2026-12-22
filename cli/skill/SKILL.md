@@ -609,6 +609,8 @@ short without one, and a different video withdraws his approval. Nothing posts
 shorts automatically: after posting by hand, record each platform's link.
 
 ```bash
+dataops public-images upload ./cover.png --json            # PNG/JPEG/GIF/WebP up to 4 MiB -> { image: { id, url, path, ... } }
+dataops promotion attach-image <unit-id> <public-image-id> --json   # attach uploaded public image ID before approval
 dataops promotion attach-video <unit-id> clip.mp4 --json   # .mp4/.mov/.webm up to 1 GB, straight to storage
 dataops promotion mark-published <unit-id> --platform tiktok --link https://www.tiktok.com/@.../video/... --json
 ```

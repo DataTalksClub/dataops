@@ -44,7 +44,7 @@ Usage
       With ffprobe/ffmpeg installed it also records the duration and size and uploads a poster frame (--no-probe skips).
       A different video withdraws an approval.
   dataops promotion attach-image <unit-id> <public-image-id> [--version N] [--json]
-      Link an existing DataOps public image (UUID plus .png, .jpg, .webp, or .gif) before approval and Typefully linking.
+      Link an existing DataOps public image (UUID plus .png, .jpg, .webp, or .gif; upload one with \`dataops public-images upload <path>\`) before approval and Typefully linking.
   dataops promotion mark-published <unit-id> --platform tiktok|instagram|youtube --link URL [--json]
       Record where one platform of an alexey-shorts or dtc-shorts unit was posted by hand (--link= clears it).
       The unit is published once all three platforms have a link.
