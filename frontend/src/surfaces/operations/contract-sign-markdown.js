@@ -28,6 +28,14 @@ const derivedFrom = (elements, id) => {
   return source?.type === 'dropdown' ? { source, key: id.slice(dot + 1) } : null;
 };
 
+/** The data an item of a dropdown carries (for example a tuition) shows as
+ * text that follows the dropdown's selection. */
+export const syncDerivedValues = (form, elements) => form.querySelectorAll('[data-derive-from]').forEach((span) => {
+  const chosen = form.querySelector('[name="' + span.dataset.deriveFrom + '"]')?.value;
+  const item = elementFor(elements, span.dataset.deriveFrom)?.items?.find((entry) => entry.value === chosen);
+  span.textContent = item?.data?.[span.dataset.deriveKey] || '';
+});
+
 export function markdownSegmentHtml(segment, { details = {}, elements = [], editable = false, viewer = null, signers = [], longDate }) {
   if ('text' in segment) return segment.bold ? '<strong>' + escapeHtml(segment.text) + '</strong>' : escapeHtml(segment.text);
   if ('element' in segment) {
@@ -37,7 +45,8 @@ export function markdownSegmentHtml(segment, { details = {}, elements = [], edit
     if (!element) {
       const derived = derivedFrom(elements, id);
       return derived && editable
-        ? '<span class="contract-sign__md-value" data-derive-from="' + escapeHtml(derived.source.id) + '" data-derive-key="' + escapeHtml(derived.key) + '">' + escapeHtml(details[id] || '') + '</span>'
+        ? '<span class="contract-sign__md-value" data-derive-from="' + escapeHtml(derived.source.id)
+          + '" data-derive-key="' + escapeHtml(derived.key) + '">' + escapeHtml(details[id] || '') + '</span>'
         : plain(details[id]);
     }
     // An element the sender fills is set at issue time, not by the signer:

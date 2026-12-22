@@ -10,7 +10,7 @@
  */
 import { escapeHtml } from '../../core/html.js';
 import {
-  ensureMarkdownReview, markdownBlock, markdownBlockHtml, markdownBlockText, markdownFormHtml,
+  ensureMarkdownReview, syncDerivedValues, markdownBlock, markdownBlockHtml, markdownBlockText, markdownFormHtml,
   markdownReviewActionsHtml, markdownRowHtml, markdownSegmentText,
 } from './contract-sign-markdown.js';
 
@@ -272,13 +272,6 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
       const choice = student.choices.find(c => c.option === details.querySelector('[name=option]')?.value);
       details.querySelectorAll('[name=tuition]').forEach(input => { input.value = choice?.tuition || ''; });
     };
-    // The data an item of a dropdown carries (for example a tuition) shows
-    // as text that follows the dropdown's selection.
-    const syncDerived = () => details.querySelectorAll('[data-derive-from]').forEach((span) => {
-      const element = markdown.elements.find((item) => item.id === span.dataset.deriveFrom);
-      const chosen = details.querySelector('[name="' + span.dataset.deriveFrom + '"]')?.value;
-      span.textContent = element?.items?.find((item) => item.value === chosen)?.data?.[span.dataset.deriveKey] || '';
-    });
     if (!markdown) fields.option?.addEventListener('change', syncTuition);
     if (markdown) {
       // A field can appear twice in the document (details section and the
@@ -287,7 +280,7 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
         const target = event.target;
         if (!target.name) return;
         details.querySelectorAll('[name="' + target.name + '"]').forEach(input => { if (input !== target) input.value = target.value; });
-        syncDerived();
+        syncDerivedValues(details, markdown.elements);
       };
       details.addEventListener('input', mirror);
       details.addEventListener('change', mirror);
