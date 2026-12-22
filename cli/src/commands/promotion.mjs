@@ -7,6 +7,8 @@ import { UsageError } from "../errors.mjs";
 import { enc, fields, list as splitList, optionalString, positional, table } from "../format.mjs";
 import { apiFor } from "../session.mjs";
 import { attachVideo } from "../videoUpload.mjs";
+import { rewriteVerificationUri } from "./auth.mjs";
+import { multipart } from "./tasks.mjs";
 
 export const summary = "Promotion plan: occasions, promo units, approvals, Typefully sync";
 
@@ -43,8 +45,11 @@ Usage
       Upload an .mp4, .mov or .webm (up to 1 GB) as the video of an alexey-shorts or dtc-shorts unit, straight to storage.
       With ffprobe/ffmpeg installed it also records the duration and size and uploads a poster frame (--no-probe skips).
       A different video withdraws an approval.
+  dataops promotion upload-image <file> [--json]
+      Upload a PNG, JPEG, GIF, or WebP image (up to 4 MiB) to DataOps public image storage (POST /api/public-images)
+      and print the stored public image ID and immutable https:// URL for use with attach-image.
   dataops promotion attach-image <unit-id> <public-image-id> [--version N] [--json]
-      Link an existing DataOps public image (UUID plus .png, .jpg, .webp, or .gif; upload one with \`dataops public-images upload <path>\`) before approval and Typefully linking.
+      Link an existing DataOps public image (UUID plus .png, .jpg, .webp, or .gif; upload one with \`dataops promotion upload-image <file>\`) before approval and Typefully linking.
   dataops promotion mark-published <unit-id> --platform tiktok|instagram|youtube --link URL [--json]
       Record where one platform of an alexey-shorts or dtc-shorts unit was posted by hand (--link= clears it).
       The unit is published once all three platforms have a link.
@@ -562,6 +567,48 @@ export async function attachVideoCommand(args, io) {
       media.posterKey && "poster frame",
     ].filter(Boolean).join(", ");
     io.print(`Attached ${media.name} to ${id} (${facts}); status ${result.unit.status}.`);
+  }
+  return result;
+}
+
+export async function uploadImageCommand(args, io) {
+  const usage = "dataops promotion upload-image <file> [--json]";
+  const filePath = positional(args, 0, usage);
+  let bytes;
+  try {
+    bytes = readFileSync(filePath);
+  } catch (err) {
+    throw new UsageError(`Could not read image file "${filePath}": ${err.message}`);
+  }
+  if (!bytes || bytes.length === 0) {
+    throw new UsageError(`Image file "${filePath}" is empty.`);
+  }
+  const api = apiFor(args);
+  const { body, contentType } = multipart({}, { name: path.basename(filePath), bytes });
+  const rawResult = await api.post("/api/public-images", undefined, {
+    rawBody: body,
+    contentType,
+  });
+  const imageObj = rawResult?.image
+    ? {
+        ...rawResult.image,
+        url: rawResult.image.url ? rewriteVerificationUri(rawResult.image.url, api.base) : rawResult.image.url,
+      }
+    : rawResult?.image;
+  const result = { ...rawResult, image: imageObj };
+  if (!args.json) {
+    if (!imageObj?.id || !imageObj?.url) {
+      throw new UsageError("Upload succeeded but did not return a public image ID and URL.");
+    }
+    const dimensions = imageObj.width && imageObj.height ? `${imageObj.width}x${imageObj.height}` : undefined;
+    fields(io, [
+      ["id", imageObj.id],
+      ["url", imageObj.url],
+      ["path", imageObj.path],
+      ["contentType", imageObj.contentType],
+      ["sizeBytes", imageObj.sizeBytes],
+      ["dimensions", dimensions],
+    ]);
   }
   return result;
 }
@@ -1834,6 +1881,7 @@ export const commands = {
   resolve,
   restore,
   "attach-video": attachVideoCommand,
+  "upload-image": uploadImageCommand,
   "attach-image": attachImageCommand,
   "mark-published": markPublished,
   create,

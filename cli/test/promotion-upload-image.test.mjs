@@ -14,7 +14,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-describe("public-images upload", () => {
+describe("promotion upload-image", () => {
   test("uploads an image via POST /api/public-images and prints ID and URL for attach flows", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "dataops-pub-img-"));
     try {
@@ -62,7 +62,7 @@ describe("public-images upload", () => {
       });
 
       const io = captureIo();
-      const code = await run(["public-images", "upload", imgPath], io);
+      const code = await run(["promotion", "upload-image", imgPath], io);
       assert.equal(code, 0, io.errors.join("\n"));
       assert.equal(calls.length, 1);
       const output = io.text();
@@ -71,7 +71,7 @@ describe("public-images upload", () => {
       assert.match(output, /dimensions:\s+1x1/);
 
       const jsonIo = captureIo();
-      const jsonCode = await run(["public-images", "upload", imgPath, "--json"], jsonIo);
+      const jsonCode = await run(["promotion", "upload-image", imgPath, "--json"], jsonIo);
       assert.equal(jsonCode, 0, jsonIo.errors.join("\n"));
       const parsed = jsonIo.json();
       assert.equal(parsed.image.id, imageId);
@@ -92,19 +92,19 @@ describe("public-images upload", () => {
       fakePortal({});
 
       const usageIo = captureIo();
-      const usageCode = await run(["public-images", "upload"], usageIo);
+      const usageCode = await run(["promotion", "upload-image"], usageIo);
       assert.notEqual(usageCode, 0);
-      assert.match(usageIo.errors.join("\n"), /Usage: dataops public-images upload <path>/);
+      assert.match(usageIo.errors.join("\n"), /Usage: dataops promotion upload-image <file>/);
 
       const missingIo = captureIo();
-      const missingCode = await run(["public-images", "upload", path.join(dir, "nope.png")], missingIo);
+      const missingCode = await run(["promotion", "upload-image", path.join(dir, "nope.png")], missingIo);
       assert.notEqual(missingCode, 0);
       assert.match(missingIo.errors.join("\n"), /Could not read image file/);
 
       const emptyPath = path.join(dir, "empty.png");
       writeFileSync(emptyPath, Buffer.alloc(0));
       const emptyIo = captureIo();
-      const emptyCode = await run(["public-images", "upload", emptyPath], emptyIo);
+      const emptyCode = await run(["promotion", "upload-image", emptyPath], emptyIo);
       assert.notEqual(emptyCode, 0);
       assert.match(emptyIo.errors.join("\n"), /empty/i);
     } finally {
@@ -112,19 +112,20 @@ describe("public-images upload", () => {
     }
   });
 
-  test("is exposed in top-level help, family help, and help search", async () => {
+  test("is exposed in promotion help, subcommand help, and help search", async () => {
     fakePortal({});
 
-    const topIo = captureIo();
-    assert.equal(await run(["--help"], topIo), 0);
-    assert.match(topIo.text(), /public-images\s+Durable public images: upload/);
-
     const familyIo = captureIo();
-    assert.equal(await run(["public-images", "--help"], familyIo), 0);
-    assert.match(familyIo.text(), /dataops public-images upload <path>/);
+    assert.equal(await run(["promotion", "--help"], familyIo), 0);
+    assert.match(familyIo.text(), /dataops promotion upload-image <file>/);
+
+    const subHelpIo = captureIo();
+    assert.equal(await run(["promotion", "upload-image", "--help"], subHelpIo), 0);
+    assert.match(subHelpIo.text(), /dataops promotion upload-image <file>/);
 
     const searchIo = captureIo();
     assert.equal(await run(["help", "image"], searchIo), 0);
-    assert.match(searchIo.text(), /public-images/);
+    assert.match(searchIo.text(), /promotion/);
+    assert.match(searchIo.text(), /upload-image/);
   });
 });

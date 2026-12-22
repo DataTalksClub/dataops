@@ -22,7 +22,6 @@ import * as event from "./commands/event.mjs";
 import * as events from "./commands/events.mjs";
 import * as finance from "./commands/finance.mjs";
 import * as files from "./commands/files.mjs";
-import * as publicImages from "./commands/publicImages.mjs";
 import * as invoices from "./commands/invoices.mjs";
 import * as kb from "./commands/kb.mjs";
 import * as newsletter from "./commands/newsletter.mjs";
@@ -121,7 +120,6 @@ export const FAMILIES = {
   "email-queue": { group: "Work", summary: emailQueue.summary, help: emailQueue.help, commands: emailQueue.commands },
   files: { group: "Work", summary: files.filesSummary, help: files.filesHelp, commands: files.filesCommands },
   artifacts: { group: "Work", summary: files.artifactsSummary, help: files.artifactsHelp, commands: files.artifactsCommands },
-  "public-images": { group: "Work", summary: publicImages.summary, help: publicImages.help, commands: publicImages.commands },
   kb: { group: "Knowledge", summary: kb.summary, help: kb.help, commands: kb.commands },
   "operating-model": { group: "Knowledge", summary: operatingModel.summary, help: operatingModel.help, commands: operatingModel.commands },
   library: { group: "Knowledge", summary: library.librarySummary, help: library.libraryHelp, commands: library.libraryCommands },
