@@ -13,20 +13,21 @@ export const markdownSignerFor = (signers, party) => (
 );
 
 export function markdownSegmentHtml(segment, { details = {}, choices = [], editable = false, viewer = null, signers = [], longDate }) {
-  if ('text' in segment) return escapeHtml(segment.text);
+  if ('text' in segment) return segment.bold ? '<strong>' + escapeHtml(segment.text) + '</strong>' : escapeHtml(segment.text);
   if ('field' in segment) {
     const key = segment.field;
-    // The payment deadline is set by the operator in the offer, not by the
-    // student: it renders as plain text in the document flow in every state,
-    // exactly as in the PDF, never as an input.
-    if (key === 'deadline' || !editable) {
+    // A :fixed field is set by the operator at issue time, not by the
+    // signer: it renders as plain text in every state, exactly as in the
+    // PDF, never as an input.
+    if (segment.fixed || !editable) {
       return '<span class="contract-sign__md-value">' + escapeHtml(details[key] || '') + '</span>';
     }
     const value = key === 'email' ? viewer?.email
       : (details[key] ?? (key === 'name' && viewer?.name && !viewer.name.includes('@') ? viewer.name : ''));
-    const common = ' class="contract-sign__md-input" name="' + key + '" required maxlength="160" value="' + escapeHtml(value || '') + '"';
+    const common = ' class="contract-sign__md-input" name="' + escapeHtml(key) + '" required maxlength="160" value="' + escapeHtml(value || '') + '"';
     if (key === 'email') return '<input type="email" readonly' + common + '>';
-    if (key === 'tuition') return '<input type="text" readonly' + common + '>';
+    // With the option dropdown, tuition follows the chosen option.
+    if (key === 'tuition' && choices.length) return '<input type="text" readonly' + common + '>';
     return '<input type="text"' + (key === 'name' ? ' autocomplete="name"' : key === 'address' ? ' autocomplete="street-address"' : '') + common + '>';
   }
   if ('dropdown' in segment) {
@@ -57,6 +58,12 @@ export function markdownSegmentHtml(segment, { details = {}, choices = [], edita
 export const markdownBlockHtml = (block, context) => (
   '<p>' + block.segments.map((segment) => markdownSegmentHtml(segment, context)).join('') + '</p>'
 );
+
+/** A table row of the agreement: its cells side by side (German left,
+ * English right for a bilingual template), each cell rendered by `renderBlock`. */
+export const markdownRowHtml = (row, renderBlock) => '<div class="contract-sign__md-row">'
+  + row.cells.map((cell) => '<div class="contract-sign__md-cell">' + cell.map(renderBlock).join('') + '</div>').join('')
+  + '</div>';
 
 /** Wraps the rendered document in the details form (editing state). The
  * form's own submit generates the filled PDF as a preview; signing uses
@@ -116,10 +123,23 @@ export function markdownBlock(block) {
 
 /** Plain-text substitution of one segment, for the Download Markdown copy. */
 export function markdownSegmentText(segment, { details = {}, signers = [], longDate }) {
-  if ('text' in segment) return segment.text;
+  if ('text' in segment) return segment.bold ? '**' + segment.text + '**' : segment.text;
   if ('field' in segment) return details[segment.field] || '';
   if ('dropdown' in segment) return details.option || '';
   const signer = markdownSignerFor(signers, segment.signature || segment.date);
   if ('signature' in segment) return signer?.signedAt ? (signer.typedName || signer.name) : '';
   return signer?.signedAt ? longDate(signer.signedAt) : '';
+}
+
+/** Markdown text of one agreement block; with a `context` (a Markdown-template
+ * document) fields and dates are substituted and a row's cells follow each
+ * other, separated by a rule. */
+export function markdownBlockText(block, context) {
+  if (context && block.type === 'row') {
+    return block.cells.map((cell) => cell.map((item) => markdownBlockText(item, context)).filter(Boolean).join('\n\n')).join('\n\n---\n\n');
+  }
+  if (context && Array.isArray(block.segments)) {
+    return markdownBlock({ type: 'p', text: block.segments.map((segment) => markdownSegmentText(segment, context)).join('') });
+  }
+  return markdownBlock(block);
 }

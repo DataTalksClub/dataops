@@ -683,6 +683,7 @@
 .contract-sign__md-input[name="address"] { min-width: 30ch; }
 .contract-sign__md-input[name="email"] { min-width: 26ch; }
 .contract-sign__md-input[name="project"] { min-width: 34ch; }
+.contract-sign__md-input { min-width: 18ch; }
 .contract-sign__md-input[name="company"] { min-width: 24ch; }
 
 .contract-sign__md-input[readonly] {
@@ -706,6 +707,17 @@
 
 .contract-sign__md-blank--signature { width: 11rem; }
 .contract-sign__md-blank--date { width: 7rem; }
+
+/* Rows of side-by-side cells (a bilingual template: German left, English
+   right). Narrow screens stack the cells in reading order. */
+.contract-sign__md-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--dk-space-4);
+  break-inside: avoid;
+}
+
+.contract-sign__md-cell > :first-child { margin-top: 0; }
 
 .contract-sign__md-hint {
   color: var(--dk-text-muted);

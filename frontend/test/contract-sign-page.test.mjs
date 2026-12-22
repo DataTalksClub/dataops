@@ -394,7 +394,7 @@ test("markdown template renders its fields inline inside the agreement text", as
     { type: "p", segments: [{ text: "Full address: " }, { field: "address" }] },
     { type: "p", segments: [{ text: "Selected Option: " }, { dropdown: "option" }] },
     { type: "p", segments: [{ text: "Upfront tuition: " }, { field: "tuition" }] },
-    { type: "p", segments: [{ text: "Payment deadline: " }, { field: "deadline" }] },
+    { type: "p", segments: [{ text: "Payment deadline: " }, { field: "deadline", fixed: true }] },
     { type: "p", segments: [{ text: "Signature: " }, { signature: "student" }] },
   ];
   const markdown = {
@@ -489,4 +489,21 @@ test("reopening a signed agreement keeps one download, even without signer metad
     assert.equal(page.root.innerHTML.match(/<a [^>]* download>/g)?.length, 1);
     assert.match(page.root.innerHTML, /id="contract-sign-download-top"[^>]*download>Download signed PDF/);
   }
+});
+
+test("paired rows render side by side, a signer-completed field is an input and a fixed one is text", async () => {
+  const { markdownBlockHtml, markdownBlockText, markdownRowHtml } = await import("../src/surfaces/operations/contract-sign-markdown.js");
+  const row = { type: "row", gap: false, cells: [
+    [{ type: "p", gap: false, segments: [{ text: "Steuernummer: " }, { field: "taxNumber" }, { text: " ", bold: true }, { field: "rate", fixed: true }] }],
+    [{ type: "p", gap: false, text: "English" }],
+  ] };
+  const context = { details: { taxNumber: "", rate: "75 EUR" }, editable: true, signers: [], longDate: String };
+  const html = markdownRowHtml(row, (block) => block.segments ? markdownBlockHtml(block, context) : "<p>" + block.text + "</p>");
+  assert.match(html, /^<div class="contract-sign__md-row"><div class="contract-sign__md-cell">.*<\/div><div class="contract-sign__md-cell"><p>English<\/p><\/div><\/div>$/);
+  assert.match(html, /<input type="text" class="contract-sign__md-input" name="taxNumber"/);
+  assert.doesNotMatch(html, /name="rate"/);
+  assert.match(html, /<strong> <\/strong>/);
+  assert.match(html, /<span class="contract-sign__md-value">75 EUR<\/span>/);
+  assert.equal(markdownBlockText(row, { details: { taxNumber: "123", rate: "75 EUR" }, signers: [], longDate: String }),
+    "Steuernummer: 123** **75 EUR\n\n---\n\nEnglish");
 });

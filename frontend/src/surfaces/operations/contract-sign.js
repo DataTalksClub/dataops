@@ -9,7 +9,10 @@
  * Layout: docs/contract-sign-page-design.md.
  */
 import { escapeHtml } from '../../core/html.js';
-import { ensureMarkdownReview, markdownBlock, markdownBlockHtml, markdownFormHtml, markdownReviewActionsHtml, markdownSegmentText } from './contract-sign-markdown.js';
+import {
+  ensureMarkdownReview, markdownBlock, markdownBlockHtml, markdownBlockText, markdownFormHtml,
+  markdownReviewActionsHtml, markdownRowHtml, markdownSegmentText,
+} from './contract-sign-markdown.js';
 
 const CONTACT_EMAIL = 'alexey@datatalks.club';
 const ELLIPSIS = String.fromCharCode(8230);
@@ -624,19 +627,22 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     editable: markdownEditable(), viewer, signers: contract.signers || [], longDate });
   const renderMarkdownBlock = (block) => markdownBlockHtml(block, markdownContext());
 
-  const documentSection = () => {
-    const rendered = agreementBlocks.map((block, index) => {
-      if (markdown && Array.isArray(block.segments)) return renderMarkdownBlock(block);
-      if (recipient && typeof block.text === 'string') {
-        if (index === 0 && block.type === 'h3' && block.text === documentTitle(contract)) return '';
-        if (/^(Full legal name|Full address|Signature|Date)$/i.test(block.text.trim())) return '';
-        if (/^Signatures$/i.test(block.text.trim()) && block.type.startsWith('h') && recipient.hash && !editing
-          && contract.status !== 'signed' && pendingRole === viewer?.role) {
-          return renderAgreementBlock(block) + '<p><a href="#contract-sign-sign-title">Go to signature</a></p>';
-        }
+  const renderDocumentBlock = (block, index) => {
+    if (markdown && block.type === 'row') return markdownRowHtml(block, (cellBlock) => renderDocumentBlock(cellBlock, -1));
+    if (markdown && Array.isArray(block.segments)) return renderMarkdownBlock(block);
+    if (recipient && typeof block.text === 'string') {
+      if (index === 0 && block.type === 'h3' && block.text === documentTitle(contract)) return '';
+      if (/^(Full legal name|Full address|Signature|Date)$/i.test(block.text.trim())) return '';
+      if (/^Signatures$/i.test(block.text.trim()) && block.type.startsWith('h') && recipient.hash && !editing
+        && contract.status !== 'signed' && pendingRole === viewer?.role) {
+        return renderAgreementBlock(block) + '<p><a href="#contract-sign-sign-title">Go to signature</a></p>';
       }
-      return renderAgreementBlock(block);
-    }).filter(Boolean).join('');
+    }
+    return renderAgreementBlock(block);
+  };
+
+  const documentSection = () => {
+    const rendered = agreementBlocks.map(renderDocumentBlock).filter(Boolean).join('');
     const done = contract.status === 'signed' || contract.status === 'declined';
     let body = rendered
       ? '<div id="contract-sign-text" class="contract-sign__prose">' + rendered + '</div>'
@@ -832,14 +838,8 @@ export function createContractSignPage({ documentRef, request, locationRef }) {
     stopPhonePolling();
     if (detailsState()) bindDetails();
     root.querySelector('#contract-sign-markdown')?.addEventListener('click', () => {
-      const blocks = agreementBlocks.map((block) => {
-        if (markdown && Array.isArray(block.segments)) {
-          const context = { details: markdown.details || {}, signers: contract.signers || [], longDate };
-          const text = block.segments.map((segment) => markdownSegmentText(segment, context)).join('');
-          return markdownBlock({ type: 'p', text });
-        }
-        return markdownBlock(block);
-      }).filter(Boolean);
+      const context = { details: markdown?.details || {}, signers: contract.signers || [], longDate };
+      const blocks = agreementBlocks.map((block) => markdownBlockText(block, markdown ? context : null)).filter(Boolean);
       if (recipient?.hash) {
         blocks.unshift('## Recipient details\n\n- Full legal name: ' + recipient.details.name
           + '\n- Full address: ' + recipient.details.address);
