@@ -327,7 +327,7 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
     }
   }
 
-  async function uploadImage(image: PromoImage, setId: string): Promise<NonNullable<PromoTypefully['imageMedia']>> {
+  async function uploadImage(image: PromoImage, setId: string): Promise<NonNullable<PromoTypefully['imageMedia']>[number]> {
     const source = await loadPromotionImage(image.publicImageId);
     if (source.sha256 !== image.sha256 || source.data.length !== image.size || source.contentType !== image.contentType) {
       throw new PromotionError(409, 'promotion_image_changed', 'The stored image differs from the one attached for review');
@@ -361,9 +361,14 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
     throw new PromotionError(502, 'typefully_image_not_ready', 'Typefully did not finish processing the selected image; retry before scheduling');
   }
 
-  function hasImage(record: TypefullyDraftRecord, platform: string, imageId: string): boolean {
+  function imagesInOrder(media: string[], imageIds: string[]): boolean {
+    const attached = media.filter((id) => imageIds.includes(id));
+    return attached.length === imageIds.length && attached.every((id, index) => id === imageIds[index]);
+  }
+
+  function hasImages(record: TypefullyDraftRecord, platform: string, imageIds: string[]): boolean {
     const entry = record.platforms?.[platform];
-    return Boolean(entry?.enabled && entry.posts?.[0]?.media_ids?.includes(imageId));
+    return Boolean(entry?.enabled && imagesInOrder(entry.posts?.[0]?.media_ids || [], imageIds));
   }
 
   /**
@@ -373,9 +378,9 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
    * names are left alone: Typefully updates only the platforms a PATCH names.
    * When nothing changed on any platform, omit `platforms` so Typefully does
    * not reject an empty `platforms: {}` object with HTTP 422. The selected
-   * image goes on the lead post and other attachments stay on their posts.
+   * images go on the lead post and other attachments stay on their posts.
    */
-  function copyPayload(unit: PromoUnit, removed: string[] = [], skip: string[] = [], imageId?: string, current?: TypefullyDraftRecord) {
+  function copyPayload(unit: PromoUnit, removed: string[] = [], skip: string[] = [], imageIds: string[] = [], current?: TypefullyDraftRecord) {
     validateSocialBody(unit);
     const posts = Object.fromEntries(Object.entries(unitPosts(unit)).filter(([platform]) => !skip.includes(platform)));
     for (const [platform, list] of Object.entries(posts)) {
@@ -393,7 +398,9 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
           posts: list.map((text, index) => {
             const post = previous?.posts?.[index];
             const currentMedia = post?.media_ids || [];
-            const media = imageId && index === 0 ? [...new Set([...currentMedia, imageId])] : currentMedia;
+            const media = index === 0 && !imagesInOrder(currentMedia, imageIds)
+              ? [...currentMedia.filter((id) => !imageIds.includes(id)), ...imageIds]
+              : currentMedia;
             return {
               text,
               ...(media.length ? { media_ids: media } : {}),
@@ -468,14 +475,15 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
     getDraft,
     async create(unit: PromoUnit, setId: string): Promise<PromoTypefully> {
       // Create inert, then persist its ID before making a scheduling request.
-      if (unit.image && !unit.approval) throw new PromotionError(409, 'not_approved', 'The post and its image must be approved before Typefully delivery');
-      // Check the channel's text rules before any separate media upload.
-      if (unit.image) {
+      const images = unit.images || [];
+      if (images.length) {
+        if (!unit.approval) throw new PromotionError(409, 'not_approved', 'The post and its images must be approved before Typefully delivery');
+        // Validate the copy before uploading any media.
         validateSocialBody(unit);
         unitPosts(unit);
       }
-      const imageMedia = unit.image ? await uploadImage(unit.image, setId) : undefined;
-      const { payload, copyHashes } = copyPayload(unit, [], [], imageMedia?.id);
+      const imageMedia = await Promise.all(images.map((image) => uploadImage(image, setId)));
+      const { payload, copyHashes } = copyPayload(unit, [], [], imageMedia.map((image) => image.id));
       const draft = await draftRequest('POST', setId, undefined, payload);
       if (draft?.status !== 'draft' || draft.scheduled_date) {
         throw new PromotionError(502, 'typefully_sync_failed', 'Typefully did not confirm an unscheduled draft');
@@ -492,23 +500,26 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
         syncState: 'in_sync',
         syncedAt: new Date().toISOString(),
         copyHashes,
-        ...(imageMedia ? { imageMedia } : {}),
+        ...(imageMedia.length ? { imageMedia } : {}),
       };
     },
     /** Reschedule, and with `unit` send its copy too (`removed`: platforms to switch off; `skip`: platforms left as they are). */
     async update(link: PromoTypefully, at: string | null, unit?: PromoUnit, removed: string[] = [], skip: string[] = []): Promise<PromoTypefully> {
       const setId = link.socialSetId!;
       const id = link.draftId!;
-      const image = link.imageMedia;
-      if (unit?.image && (!image || image.sha256 !== unit.image.sha256)) {
-        throw new PromotionError(409, 'typefully_image_unlinked', 'The Typefully draft does not match the reviewed DataOps image');
+      const imageMedia = link.imageMedia || [];
+      const imageIds = imageMedia.map((image) => image.id);
+      const hasImageMedia = imageIds.length > 0;
+      const images = unit?.images || [];
+      if (unit && (imageMedia.length !== images.length || images.some((image, index) => image.sha256 !== imageMedia[index].sha256))) {
+        throw new PromotionError(409, 'typefully_image_unlinked', 'The Typefully draft does not match the reviewed DataOps images');
       }
-      const current = image && (unit || at) ? await getDraft(setId, id) : undefined;
-      if (current === null) throw new PromotionError(409, 'typefully_draft_missing', 'The Typefully draft carrying the image no longer exists');
+      const current = hasImageMedia && (unit || at) ? await getDraft(setId, id) : undefined;
+      if (current === null) throw new PromotionError(409, 'typefully_draft_missing', 'The Typefully draft carrying the images no longer exists');
       const expected = unit ? unitPlatforms(unit) : Object.entries(current?.platforms || {}).filter(([, entry]) => entry.enabled).map(([platform]) => platform);
-      const copy = unit ? copyPayload(unit, removed, image && current ? skip.filter((platform) => hasImage(current, platform, image.id)) : skip, image?.id, current) : null;
+      const copy = unit ? copyPayload(unit, removed, hasImageMedia && current ? skip.filter((platform) => hasImages(current, platform, imageIds)) : skip, imageIds, current) : null;
       let verifiedDraft: TypefullyDraftRecord | null | undefined = current;
-      if (image && copy && (copy.payload.platforms || current?.draft_title !== unit?.title)) {
+      if (hasImageMedia && copy && (copy.payload.platforms || current?.draft_title !== unit?.title)) {
         // Verify the exact media in an inert draft before any publish time is sent.
         const saved = await draftRequest('PATCH', setId, id, { ...copy.payload, publish_at: null });
         if (saved?.status !== 'draft' || saved.scheduled_date) {
@@ -516,23 +527,23 @@ export async function openTypefully(options: { sleep?: (ms: number) => Promise<v
         }
         verifiedDraft = await getDraft(setId, id);
       }
-      if (image && (at || unit) && (!verifiedDraft || !expected.length || expected.some((platform) => !hasImage(verifiedDraft, platform, image.id)))) {
-        throw new PromotionError(502, 'typefully_image_unconfirmed', 'Typefully did not confirm the selected image on every platform; the post was not scheduled');
+      if (hasImageMedia && (at || unit) && (!verifiedDraft || !expected.length || expected.some((platform) => !hasImages(verifiedDraft, platform, imageIds)))) {
+        throw new PromotionError(502, 'typefully_image_unconfirmed', 'Typefully did not confirm the selected images in order on every platform; the post was not scheduled');
       }
-      const draft = image && copy && !at && verifiedDraft?.status === 'draft' ? verifiedDraft
-        : await draftRequest('PATCH', setId, id, { ...(image ? {} : copy?.payload || {}), publish_at: at });
+      const draft = hasImageMedia && copy && !at && verifiedDraft?.status === 'draft' ? verifiedDraft
+        : await draftRequest('PATCH', setId, id, { ...(hasImageMedia ? {} : copy?.payload || {}), publish_at: at });
       if (!draft || (at ? draft.status !== 'scheduled' || Date.parse(draft.scheduled_date || '') !== Date.parse(at)
         : draft.status !== 'draft' || draft.scheduled_date)) {
         throw new PromotionError(502, 'typefully_sync_failed', 'Typefully did not confirm the requested draft schedule');
       }
-      if (image && at) {
+      if (hasImageMedia && at) {
         const scheduled = draft.platforms ? draft : await getDraft(setId, id).catch(() => null);
-        if (!scheduled || expected.some((platform) => !hasImage(scheduled, platform, image.id))) {
+        if (!scheduled || expected.some((platform) => !hasImages(scheduled, platform, imageIds))) {
           const reverted = await draftRequest('PATCH', setId, id, { publish_at: null }).catch(() => null);
           if (reverted?.status !== 'draft' || reverted.scheduled_date) {
-            throw new PromotionError(502, 'typefully_image_rollback_unconfirmed', `Could not verify the image or unschedule Typefully draft ${id}; check the draft immediately`);
+            throw new PromotionError(502, 'typefully_image_rollback_unconfirmed', `Could not verify the images or unschedule Typefully draft ${id}; check the draft immediately`);
           }
-          throw new PromotionError(502, 'typefully_image_unconfirmed', 'Could not verify the selected image after scheduling, so the draft was unscheduled');
+          throw new PromotionError(502, 'typefully_image_unconfirmed', 'Could not verify the selected images in order after scheduling, so the draft was unscheduled');
         }
       }
       const { scheduledAt: _previous, conflictDetail: _cd, conflictPlatforms: _cp, conflictSchedule: _cs, ...rest } = link;

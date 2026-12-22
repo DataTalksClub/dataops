@@ -610,7 +610,9 @@ shorts automatically: after posting by hand, record each platform's link.
 
 ```bash
 dataops promotion upload-image ./cover.png --json          # PNG/JPEG/GIF/WebP up to 4 MiB -> { image: { id, url, path, ... } }
-dataops promotion attach-image <unit-id> <public-image-id> --json   # attach uploaded public image ID before approval
+dataops promotion attach-image <unit-id> <public-image-id> --json   # append in post order before approval
+dataops promotion replace-image <unit-id> <attached-image-id> <new-public-image-id> --json
+dataops promotion remove-image <unit-id> <attached-image-id> --json
 dataops promotion attach-video <unit-id> clip.mp4 --json   # .mp4/.mov/.webm up to 1 GB, straight to storage
 dataops promotion mark-published <unit-id> --platform tiktok --link https://www.tiktok.com/@.../video/... --json
 ```

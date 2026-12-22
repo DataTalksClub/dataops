@@ -144,7 +144,7 @@ export interface PromoTypefully {
    * matches, or that was switched on or off, was changed in Typefully.
    */
   copyHashes?: Record<string, string>;
-  imageMedia?: { id: string; sha256: string };
+  imageMedia?: { id: string; sha256: string }[];
   remoteUpdatedAt?: string;
   remoteStatus?: 'draft' | 'scheduled' | 'planned' | 'publishing' | 'published' | 'error' | 'missing';
   publishState?: string;
@@ -323,7 +323,8 @@ export interface PromoUnit {
   format?: UnitFormat;
   /** The video of an `alexey-shorts` unit. */
   media?: PromoMedia;
-  image?: PromoImage;
+  /** Reviewed public images in lead-post order. */
+  images?: PromoImage[];
   /** Where each platform of an `alexey-shorts` unit was published by hand. */
   publishedUrls?: Partial<Record<ShortPlatform, string>>;
   comments?: PromoComment[];
@@ -953,7 +954,7 @@ export function patchUnit(
       throw bad(`Channel ${next.channel} has no safe DataOps automatic executor; use external or manual`, 'unsupported_auto_channel');
     }
   }
-  if (next.image && (effectiveScheduleMode(next) !== 'typefully' || !TYPEFULLY_CHANNELS[next.channel])) {
+  if (next.images?.length && (effectiveScheduleMode(next) !== 'typefully' || !TYPEFULLY_CHANNELS[next.channel])) {
     throw new PromotionError(409, 'promotion_image_channel', 'The attached image belongs to a Typefully promotion unit');
   }
 
@@ -1477,8 +1478,8 @@ export function linkTypefullyUnit(
   now: string,
   options?: { takeTypefully?: boolean },
 ): PromoUnit {
-  if (unit.image && (unit.typefully?.draftId !== draftId || unit.typefully?.socialSetId !== socialSetId)) {
-    throw new PromotionError(409, 'typefully_image_unlinked', 'Publish the reviewed image from DataOps before linking a Typefully draft');
+  if (unit.images?.length && (unit.typefully?.draftId !== draftId || unit.typefully?.socialSetId !== socialSetId)) {
+    throw new PromotionError(409, 'typefully_image_unlinked', 'Publish the reviewed images from DataOps before linking a Typefully draft');
   }
   const baseTypefully: PromoTypefully = strip({
     ...(unit.typefully || {}),

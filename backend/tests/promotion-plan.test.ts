@@ -4,10 +4,11 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { getClient } from '../src/db/client';
-import { TABLE_CARDS, TABLE_TEMPLATES, TABLE_USERS } from '../src/db/tableNames';
+import { TABLE_CARDS, TABLE_MARKETING, TABLE_TEMPLATES, TABLE_USERS } from '../src/db/tableNames';
 import { startLocal, stopLocal, createTables } from '../scripts/local-dynamodb';
+import { migratePromotionImages } from '../src/promotion/store';
 import { openTypefully, type TypefullyDraftRecord } from '../src/promotion/typefully';
 import { savePublicImage } from '../src/publicImages';
 import { handlePromotionRoutes } from '../src/routes/promotion';
@@ -259,6 +260,30 @@ describe('Promotion plan', () => {
     assert.equal(requests[1].payload.publish_at, '2090-07-12T07:00:00.000Z');
   });
 
+  it('migrates the single attachment and its Typefully receipt together', async () => {
+    const created = (await unit({ channel: 'dtc-social', title: 'Image migration fixture' })).body.unit as PromoUnit;
+    const Key = { PK: 'PROMO', SK: `UNIT#${created.id}` };
+    const image = {
+      publicImageId: '4bf5adc7-8add-4bdf-b308-c4b7df71d6ae.png',
+      contentType: 'image/png', size: 700, sha256: '0'.repeat(64), attachedBy: 'test', attachedAt: '2026-01-01T00:00:00Z',
+    };
+    const imageMedia = { id: '3576a976-89d1-466d-8a6e-2d50d18a566a', sha256: image.sha256 };
+    const typefully = { draftId: '9001', socialSetId: '182343', syncedAt: '2026-01-01T00:00:00Z' };
+    await client.send(new PutCommand({
+      TableName: TABLE_MARKETING,
+      Item: { ...Key, ...created, image, typefully: { ...typefully, imageMedia } },
+    }));
+    assert.deepEqual((await call('GET', `/units/${created.id}`)).body.unit.images, [image]);
+    assert.deepEqual(await migratePromotionImages(client), { migrated: 1 });
+    const row = (await client.send(new GetCommand({ TableName: TABLE_MARKETING, Key, ConsistentRead: true }))).Item;
+    assert.equal(row?.image, undefined);
+    assert.deepEqual(row?.images, [image]);
+    assert.deepEqual(row?.typefully, { ...typefully, imageMedia: [imageMedia] });
+    assert.equal(row?.version, created.version + 1);
+    assert.deepEqual(await migratePromotionImages(client), { migrated: 0 });
+    assert.equal((await call('DELETE', `/units/${created.id}`, undefined, { version: String(row?.version) })).status, 200);
+  });
+
   it('pins an existing image for review and retries the same Typefully draft before scheduling', async (t) => {
     const uploadDir = await mkdtemp(join(tmpdir(), 'promotion-image-'));
     const previousDir = process.env.UPLOAD_DIR;
@@ -326,7 +351,7 @@ describe('Promotion plan', () => {
     assert.equal(readback.body, created.body);
     assert.equal(readback.channel, created.channel);
     assert.equal(readback.taskId, created.taskId);
-    assert.equal(readback.image?.sha256, createHash('sha256').update(png).digest('hex'));
+    assert.equal(readback.images?.[0]?.sha256, createHash('sha256').update(png).digest('hex'));
     assert.equal((await call('PUT', `${base}/image`, { publicImageId: asset.id })).body.unit.version, readback.version);
     assert.equal((await call('POST', `${base}/approve`, { version: readback.version }, undefined, { 'x-user-id': 'mira' }, openTypefully)).status, 403);
     assert.deepEqual(requests, [], 'attaching and unapproved actions never contact Typefully');
@@ -357,11 +382,84 @@ describe('Promotion plan', () => {
     const approved = await call('POST', `${base}/approve`, { version: unscheduled.version }, undefined, undefined, openTypefully);
     assert.equal(approved.status, 200);
     assert.equal(approved.body.unit.status, 'scheduled');
-    assert.equal(approved.body.unit.typefully.imageMedia.id, imageMediaId);
-    assert.equal(approved.body.unit.typefully.imageMedia.sha256, readback.image?.sha256);
+    assert.equal(approved.body.unit.typefully.imageMedia[0].id, imageMediaId);
+    assert.equal(approved.body.unit.typefully.imageMedia[0].sha256, readback.images?.[0]?.sha256);
     assert.equal(remote.platforms?.x.posts?.[0].text, 'Exact draft copy');
     assert.equal(requests.filter((request) => request === 'POST /v2/social-sets/182343/drafts').length, 1);
     assert.equal(requests.filter((request) => request === 'PUT /upload').length, 1);
+  });
+
+  it('edits images by ID and delivers the final attachment order to Typefully', async (t) => {
+    const uploadDir = await mkdtemp(join(tmpdir(), 'promotion-images-'));
+    const previousDir = process.env.UPLOAD_DIR;
+    const previousKey = process.env.TYPEFULLY_API_KEY;
+    process.env.UPLOAD_DIR = uploadDir;
+    process.env.TYPEFULLY_API_KEY = 'synthetic-key';
+    t.after(async () => {
+      if (previousDir === undefined) delete process.env.UPLOAD_DIR;
+      else process.env.UPLOAD_DIR = previousDir;
+      if (previousKey === undefined) delete process.env.TYPEFULLY_API_KEY;
+      else process.env.TYPEFULLY_API_KEY = previousKey;
+      await rm(uploadDir, { recursive: true, force: true });
+    });
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=', 'base64');
+    const [first, second, third, replacement] = await Promise.all(Array.from({ length: 4 }, () => savePublicImage(png)));
+    const firstMediaId = 'c03266c0-4164-4e1d-9ec0-64233ed29424';
+    const replacementMediaId = '4080b649-caa9-4939-a2e4-e7d4486cf05a';
+    const expected = [firstMediaId, replacementMediaId];
+    const uploads = new Map([[first.id, firstMediaId], [replacement.id, replacementMediaId]]);
+    let remote: TypefullyDraftRecord = { id: 916, status: 'draft' };
+    let repaired = false;
+    t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      if (init.method === 'PUT') return new Response(null, { status: 204 });
+      if (url.endsWith('/media/upload')) {
+        const imageId = JSON.parse(String(init.body)).file_name;
+        assert.ok(uploads.has(imageId));
+        return Response.json({ media_id: uploads.get(imageId), upload_url: 'https://synthetic-bucket.s3.amazonaws.com/upload' });
+      }
+      if (url.includes('/media/')) {
+        const id = url.split('/').at(-1);
+        return Response.json({ media_id: id, status: 'ready' });
+      }
+      if (init.method === 'GET') return Response.json(remote);
+      const { draft_title, platforms, publish_at } = JSON.parse(String(init.body));
+      assert.ok(!publish_at, 'a date without a time leaves the draft unscheduled');
+      if (draft_title) remote.draft_title = draft_title;
+      assert.deepEqual(platforms.x.posts[0].media_ids, expected);
+      remote.platforms = { ...remote.platforms, ...platforms };
+      if (init.method === 'POST') {
+        assert.deepEqual(platforms.linkedin.posts[0].media_ids, expected);
+        // Membership alone is insufficient to confirm Typefully kept the order.
+        remote.platforms!.x.posts![0].media_ids = [...expected].reverse();
+      } else {
+        repaired = true;
+      }
+      return Response.json(remote);
+    });
+
+    const created = (await unit({ channel: 'dtc-social', title: 'Reviewed two images', body: 'Exact draft copy' })).body.unit as PromoUnit;
+    const base = `/units/${created.id}`;
+    const imageIds = (value: PromoUnit) => value.images?.map(({ publicImageId }) => publicImageId);
+    for (const asset of [first, second, third]) {
+      assert.equal((await call('PUT', `${base}/image`, { publicImageId: asset.id })).status, 200);
+    }
+    const attached = (await call('GET', base)).body.unit as PromoUnit;
+    assert.deepEqual(imageIds(attached), [first.id, second.id, third.id]);
+    assert.equal((await call('PUT', `${base}/image/${second.id}`, { publicImageId: first.id })).status, 409);
+    const replaced = await call('PUT', `${base}/image/${second.id}`, { publicImageId: replacement.id, version: attached.version });
+    assert.equal(replaced.status, 200);
+    assert.deepEqual(imageIds(replaced.body.unit), [first.id, replacement.id, third.id]);
+    assert.equal((await call('DELETE', `${base}/image/${third.id}`, undefined, { version: String(attached.version) })).status, 409);
+    const removed = await call('DELETE', `${base}/image/${third.id}`, undefined, { version: String(replaced.body.unit.version) });
+    assert.equal(removed.status, 200);
+    assert.deepEqual(imageIds(removed.body.unit), [first.id, replacement.id]);
+    const approved = await call('POST', `${base}/approve`, { version: removed.body.unit.version }, undefined, undefined, openTypefully);
+    assert.equal(approved.status, 200);
+    assert.equal(approved.body.unit.status, 'approved');
+    assert.deepEqual(approved.body.unit.typefully.imageMedia.map(({ id }: { id: string }) => id), expected);
+    assert.deepEqual(remote.platforms?.x.posts?.[0]?.media_ids, expected);
+    assert.deepEqual(remote.platforms?.linkedin.posts?.[0]?.media_ids, expected);
+    assert.ok(repaired);
   });
 
   it('links one unit to several occasions without duplicating queue entries or plan totals', async () => {

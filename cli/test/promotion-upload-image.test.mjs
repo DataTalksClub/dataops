@@ -54,7 +54,7 @@ describe("promotion upload-image", () => {
               unit: {
                 id: "u-1",
                 status: "draft",
-                image: { publicImageId: imageId, sha256: "a".repeat(64) },
+                images: [{ publicImageId: imageId, sha256: "a".repeat(64) }],
               },
             },
           };

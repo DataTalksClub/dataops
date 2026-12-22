@@ -61,20 +61,36 @@ test("promotion copy and gaps", async () => {
   assert.equal(result.gaps[0].code, "no-posts");
 });
 
-test("attach-image sends an existing DataOps image ID and shows its provenance", async () => {
-  const publicImageId = "e0519201-49dc-4e8d-a733-c17966122d8e.png";
-  const image = { publicImageId, sha256: "a".repeat(64) };
+test("promotion image commands preserve order and show each image and its provenance", async () => {
+  const first = { publicImageId: "e0519201-49dc-4e8d-a733-c17966122d8e.png", sha256: "a".repeat(64) };
+  const second = { publicImageId: "a0519201-49dc-4e8d-a733-c17966122d8e.png", sha256: "b".repeat(64) };
+  const replacement = { publicImageId: "b0519201-49dc-4e8d-a733-c17966122d8e.png", sha256: "c".repeat(64) };
+  const images = [];
   const calls = fakePortal({
-    "PUT /api/promotion/units/u-1/image": { unit: unit({ image }) },
-    "GET /api/promotion/units/u-1": { unit: unit({ image }) },
+    "PUT /api/promotion/units/u-1/image": ({ body }) => {
+      images.push(body.publicImageId === first.publicImageId ? first : second);
+      return { unit: unit({ images }) };
+    },
+    [`PUT /api/promotion/units/u-1/image/${first.publicImageId}`]: () => ({ unit: unit({ images: [replacement, second] }) }),
+    [`DELETE /api/promotion/units/u-1/image/${second.publicImageId}`]: () => ({ unit: unit({ images: [replacement] }) }),
+    "GET /api/promotion/units/u-1": () => ({ unit: unit({ images }) }),
   });
-  const attached = await promotion.commands["attach-image"]({ _: ["u-1", publicImageId], version: "3", json: true }, io);
-  assert.deepEqual(calls[0].body, { publicImageId, version: 3 });
-  assert.equal(attached.unit.status, "draft");
+  const attached = await promotion.commands["attach-image"]({ _: ["u-1", first.publicImageId], version: "3", json: true }, io);
+  assert.deepEqual(attached.unit.images, [first]);
+  assert.deepEqual(calls[0].body, { publicImageId: first.publicImageId, version: 3 });
+  const both = await promotion.commands["attach-image"]({ _: ["u-1", second.publicImageId], json: true }, io);
+  assert.deepEqual(both.unit.images, [first, second]);
   const display = [];
   await promotion.show({ _: ["u-1"] }, { print: (line) => display.push(line) });
-  assert.ok(display.some((line) => line.includes(publicImageId)));
-  assert.ok(display.some((line) => line.includes(image.sha256)));
+  const text = display.join("\n");
+  assert.ok(text.includes(first.sha256) && text.includes(second.sha256));
+  assert.ok(text.includes(first.publicImageId) && text.indexOf(first.publicImageId) < text.indexOf(second.publicImageId));
+  const replaced = await promotion.commands["replace-image"]({ _: ["u-1", first.publicImageId, replacement.publicImageId], version: "5", json: true }, io);
+  assert.deepEqual(calls[3].body, { publicImageId: replacement.publicImageId, version: 5 });
+  assert.deepEqual(replaced.unit.images, [replacement, second]);
+  const removed = await promotion.commands["remove-image"]({ _: ["u-1", second.publicImageId], version: "6", json: true }, io);
+  assert.deepEqual(removed.unit.images, [replacement]);
+  assert.equal(calls[4].query.version, "6");
 });
 
 test("promotion import reads Mira's Markdown inventory table", async () => {

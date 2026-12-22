@@ -49,7 +49,11 @@ Usage
       Upload a PNG, JPEG, GIF, or WebP image (up to 4 MiB) to DataOps public image storage (POST /api/public-images)
       and print the stored public image ID and immutable https:// URL for use with attach-image.
   dataops promotion attach-image <unit-id> <public-image-id> [--version N] [--json]
-      Link an existing DataOps public image (UUID plus .png, .jpg, .webp, or .gif; upload one with \`dataops promotion upload-image <file>\`) before approval and Typefully linking.
+      Append an existing DataOps public image before approval and Typefully linking. Attach order is post order.
+  dataops promotion replace-image <unit-id> <attached-image-id> <new-public-image-id> [--version N] [--json]
+      Replace one attached image in its current position before approval and Typefully linking.
+  dataops promotion remove-image <unit-id> <attached-image-id> [--version N] [--json]
+      Remove one attached image before approval and Typefully linking.
   dataops promotion mark-published <unit-id> --platform tiktok|instagram|youtube --link URL [--json]
       Record where one platform of an alexey-shorts or dtc-shorts unit was posted by hand (--link= clears it).
       The unit is published once all three platforms have a link.
@@ -390,8 +394,9 @@ function unitLine(unit) {
     ["format", unit.format],
     ["blocked by", unit.blockedBy],
     ["video", unit.media ? `${unit.media.name} (${(unit.media.size / 1024 ** 2).toFixed(1)} MB${unit.media.durationSec ? `, ${unit.media.durationSec}s` : ""}${unit.media.width ? `, ${unit.media.width}×${unit.media.height}` : ""})` : ""],
-    ["image", unit.image?.publicImageId],
-    ["image SHA-256", unit.image?.sha256],
+    ...(unit.images || []).map((image, index) => [
+      `image ${index + 1}`, `${image.publicImageId} (SHA-256 ${image.sha256})`,
+    ]),
     ["published", unit.publishedUrls ? Object.entries(unit.publishedUrls).map(([platform, url]) => `${platform} ${url}`).join(", ") : ""],
     ["typefully receipts", unit.typefully?.publishedUrls ? Object.entries(unit.typefully.publishedUrls).map(([platform, url]) => `${platform} ${url}`).join(", ") : ""],
     ["typefully failed", unit.typefully?.failedPlatforms?.length ? unit.typefully.failedPlatforms.join(", ") : ""],
@@ -621,7 +626,30 @@ export async function attachImageCommand(args, io) {
   const result = await apiFor(args).put(`/api/promotion/units/${enc(id)}/image`, {
     publicImageId, ...(version !== undefined ? { version } : {}),
   });
-  if (!args.json) io.print(`Attached ${result.unit.image.publicImageId} to ${id}; status ${result.unit.status}.`);
+  if (!args.json) io.print(`Attached ${publicImageId} to ${id}. ${result.unit.images.length} image(s).`);
+  return result;
+}
+
+export async function replaceImageCommand(args, io) {
+  const usage = "dataops promotion replace-image <unit-id> <attached-image-id> <new-public-image-id>";
+  const id = positional(args, 0, usage);
+  const attachedImageId = positional(args, 1, usage);
+  const publicImageId = positional(args, 2, usage);
+  const version = versionArg(args);
+  const result = await apiFor(args).put(`/api/promotion/units/${enc(id)}/image/${enc(attachedImageId)}`, {
+    publicImageId, ...(version !== undefined ? { version } : {}),
+  });
+  if (!args.json) io.print(`Replaced ${attachedImageId} with ${publicImageId} on ${id}.`);
+  return result;
+}
+
+export async function removeImageCommand(args, io) {
+  const usage = "dataops promotion remove-image <unit-id> <attached-image-id>";
+  const id = positional(args, 0, usage);
+  const attachedImageId = positional(args, 1, usage);
+  const version = versionArg(args);
+  const result = await apiFor(args).delete(`/api/promotion/units/${enc(id)}/image/${enc(attachedImageId)}`, undefined, { query: { version } });
+  if (!args.json) io.print(`Removed ${attachedImageId} from ${id}.`);
   return result;
 }
 
@@ -1883,6 +1911,8 @@ export const commands = {
   "attach-video": attachVideoCommand,
   "upload-image": uploadImageCommand,
   "attach-image": attachImageCommand,
+  "replace-image": replaceImageCommand,
+  "remove-image": removeImageCommand,
   "mark-published": markPublished,
   create,
   update,

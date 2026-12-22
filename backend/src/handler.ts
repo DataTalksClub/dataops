@@ -13,6 +13,7 @@ import { runWithRequestTiming, serverTimingHeader } from './requestTiming';
 import { withCrmReadSnapshot } from './db/sponsorCrm';
 import { runCron } from './cron/runner';
 import { drainEmailQueue } from './emailQueue/drain';
+import { migratePromotionImages } from './promotion/store';
 import { openTypefully } from './promotion/typefully';
 import { runTypefullyReconcile } from './promotion/typefullySyncJob';
 import { reconcileAutoDispatch } from './promotion/autoDispatch';
@@ -334,6 +335,14 @@ async function handleInvocation(
   }
 
   if (isDeploymentControlEvent(event)) {
+    const raw = event as { 'detail-type'?: string; detail?: { dataopsAction?: string } };
+    if (raw['detail-type'] === 'Data Migration' && raw.detail?.dataopsAction === 'migrate-promotion-images') {
+      return {
+        statusCode: 200,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(await migratePromotionImages(client!)),
+      };
+    }
     return {
       statusCode: 400,
       headers: { 'Content-Type': 'application/json' },

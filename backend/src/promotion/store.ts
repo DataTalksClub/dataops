@@ -16,6 +16,7 @@ import {
   unitVersions,
   withApprovalFields,
   withScheduleMode,
+  type PromoImage,
   type PromoOccasion,
   type PromoPlaybook,
   type PromoTypefully,
@@ -65,9 +66,47 @@ function clean<T>(item: Record<string, unknown>): T {
   return rest as T;
 }
 
+// Removed once the one-time deployment migration has converted the stored rows.
+function withOrderedImages(item: Record<string, unknown>): PromoUnit {
+  type ImageMedia = NonNullable<PromoTypefully['imageMedia']>;
+  type StoredTypefully = Omit<PromoTypefully, 'imageMedia'> & { imageMedia?: ImageMedia | ImageMedia[number] };
+  const { image, typefully, ...unit } = clean<Omit<PromoUnit, 'typefully'> & {
+    image?: PromoImage;
+    typefully?: StoredTypefully;
+  }>(item);
+  if (image && !unit.images) unit.images = [image];
+  if (!typefully) return unit;
+  const { imageMedia, ...link } = typefully;
+  return { ...unit, typefully: { ...link, ...(imageMedia ? { imageMedia: Array.isArray(imageMedia) ? imageMedia : [imageMedia] } : {}) } };
+}
+
+/** Convert the old image and Typefully receipt in one conditional write per unit. */
+export async function migratePromotionImages(client: DynamoDBDocumentClient): Promise<{ migrated: number }> {
+  let migrated = 0;
+  let cursor: Record<string, unknown> | undefined;
+  do {
+    const page = await client.send(new QueryCommand({
+      TableName: TABLE_MARKETING,
+      ConsistentRead: true,
+      KeyConditionExpression: 'PK = :pk AND begins_with(SK, :prefix)',
+      FilterExpression: 'attribute_exists(#image) OR attribute_type(#typefully.imageMedia, :map)',
+      ExpressionAttributeNames: { '#image': 'image', '#typefully': 'typefully' },
+      ExpressionAttributeValues: { ':pk': PK, ':prefix': 'UNIT#', ':map': 'M' },
+      ...(cursor ? { ExclusiveStartKey: cursor } : {}),
+    }));
+    for (const item of page.Items || []) {
+      const unit = withOrderedImages(item);
+      await putVersioned(client, unitSk(unit.id), { ...unit, version: unit.version + 1 });
+      migrated += 1;
+    }
+    cursor = page.LastEvaluatedKey;
+  } while (cursor);
+  return { migrated };
+}
+
 /** A unit as the API serves it: always with its copy history and scheduleMode. */
 function cleanUnit(item: Record<string, unknown>): PromoUnit {
-  const unit = clean<PromoUnit>(item);
+  const unit = withOrderedImages(item);
   return withScheduleMode(withApprovalFields({ ...unit, versions: unitVersions(unit) }));
 }
 

@@ -527,8 +527,8 @@ async function saveOutbound(
 ): Promise<PromoUnit> {
   const setId = typefullySet(next.channel);
   const managed = managedTypefully(current);
-  if (next.image && hasExternalDraft(current)) {
-    throw new PromotionError(409, 'typefully_image_unlinked', 'The reviewed image requires a DataOps-managed Typefully draft');
+  if (next.images?.length && hasExternalDraft(current)) {
+    throw new PromotionError(409, 'typefully_image_unlinked', 'The reviewed images require a DataOps-managed Typefully draft');
   }
   if (!setId || hasExternalDraft(current) || (!managed && (!next.body || next.blockedBy))) {
     await putUnit(client, next, undefined, log?.(next));
@@ -575,9 +575,9 @@ async function saveOutbound(
     } else {
       link = await remote.create(next, setId);
       await saveLink(link);
-      if (next.image) skip = unitPlatforms(next);
+      if (next.images?.length) skip = unitPlatforms(next);
     }
-    if (at || managed || next.image) link = await remote.update(link, at, sendCopy && outgoing.body ? outgoing : undefined, removed, skip);
+    if (at || managed || next.images?.length) link = await remote.update(link, at, sendCopy && outgoing.body ? outgoing : undefined, removed, skip);
     const saved: PromoUnit = { ...outgoing, typefully: link, status: at ? 'scheduled' : 'approved' };
     await putUnit(client, saved, lease, log?.(saved));
     return saved;
@@ -1293,22 +1293,37 @@ async function route(
     }
     return json(results.every((result) => result.ok) ? 200 : 207, { results });
   }
-  const imageMatch = /^\/units\/([^/]+)\/image$/.exec(rest);
-  if (imageMatch && method === 'PUT') {
-    const payload = body();
-    const unit = await requireUnit(client, decodeURIComponent(imageMatch[1]), payload.version);
-    const imageId = promotionImageInput(payload.publicImageId);
-    if (unit.image?.publicImageId === imageId) return json(200, { unit });
+  const imageMatch = /^\/units\/([^/]+)\/image(?:\/([^/]+))?$/.exec(rest);
+  if (imageMatch && (method === 'PUT' || (method === 'DELETE' && imageMatch[2]))) {
+    const payload = method === 'PUT' ? body() : {};
+    const unit = await requireUnit(client, decodeURIComponent(imageMatch[1]), method === 'PUT' ? payload.version : query.version);
+    const images = [...(unit.images || [])];
+    const targetId = imageMatch[2] ? promotionImageInput(decodeURIComponent(imageMatch[2])) : undefined;
+    const targetIndex = targetId === undefined ? -1 : images.findIndex((image) => image.publicImageId === targetId);
+    const imageId = method === 'PUT' ? promotionImageInput(payload.publicImageId) : undefined;
+    if (imageId !== undefined) {
+      const attached = images.some((image) => image.publicImageId === imageId);
+      if (attached && (targetId === undefined || targetId === imageId)) return json(200, { unit });
+      if (attached) throw new PromotionError(409, 'image_already_attached', 'The replacement image is already attached to this unit');
+    }
+    if (targetId !== undefined && targetIndex === -1) throw notFound(`Attached image ${targetId}`);
     if (effectiveScheduleMode(unit) !== 'typefully' || !typefullySet(unit.channel)) {
       throw new PromotionError(409, 'not_typefully_channel', 'This unit does not post through Typefully');
     }
     if (unit.approval || !['draft', 'changes-requested'].includes(unit.status) || unit.typefully?.draftId) {
-      throw new PromotionError(409, 'image_review_required', 'Attach the image to a DataOps review draft before approval and Typefully linking');
+      throw new PromotionError(409, 'image_review_required', 'Edit images on a DataOps review draft before approval and Typefully linking');
     }
-    const { contentType, data, sha256 } = await loadPromotionImage(imageId);
+    if (imageId === undefined) {
+      images.splice(targetIndex, 1);
+    } else {
+      const { contentType, data, sha256 } = await loadPromotionImage(imageId);
+      const image = { publicImageId: imageId, contentType, size: data.length, sha256, attachedAt: now, attachedBy: actor.id };
+      if (targetIndex === -1) images.push(image);
+      else images[targetIndex] = image;
+    }
     const next: PromoUnit = {
       ...unit,
-      image: { publicImageId: imageId, contentType, size: data.length, sha256, attachedAt: now, attachedBy: actor.id },
+      images,
       version: unit.version + 1,
       updatedAt: now,
       updatedBy: actor.id,
