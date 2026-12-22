@@ -193,6 +193,21 @@ unknown, ineligible and throttled requests. Each 15-minute window allows five
 recovery attempts per source, five QR requests and two phone emails per signing
 credential. A separate 15-minute reservation prevents repeat recovery mail.
 
+### Template fields, options and two-column layout
+
+A template declares everything it uses; nothing is mandatory. Every
+`[field:key]` is a text field (the signer completes it on the signing page,
+and it is bound into the final PDF hash with the rest of the details),
+`[field:key:fixed]` is set only by the operator at fill time, and the option
+dropdown with `tuitionByOption` is an optional feature. Name and email are the
+signer's identity and always required at fill time. A text with `===` (row)
+and `|||` (cell) separator lines is a table: the PDF and the signing page lay
+a row's cells side by side (German left, English right for a bilingual
+agreement), a row never splits across pages, and a field shows the same value
+wherever it appears. Issued contracts keep their text snapshot; a `:fixed`
+marker is the way to lock a value, so a template written before it existed
+(for example the student template's `[field:deadline]`) no longer locks it.
+
 ### Student agreement review
 
 For the supported eight-blank Student Details template the student completes

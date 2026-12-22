@@ -9,14 +9,23 @@ export const help = `dataops esign - agreements from Markdown templates, signed 
 
 Usage
   dataops esign template-create <template-id> <template.json>
-      Create a reusable student agreement. JSON keys: title, text (Markdown
-      with bracketed UI markers written inline where each element belongs:
-      [field:name], [field:address], [field:email], [field:project],
-      [field:tuition], [field:deadline], [field:company], [dropdown:option],
-      [signature:student], [signature:instructor], [date:student],
-      [date:instructor]; no marker is required, and text that is not a
-      known marker renders literally),
-      countersigner {name,email}, tuitionByOption {"1":"…","2":"…","3":"…"}.
+      Create a reusable agreement template. JSON keys: title, text (Markdown
+      with bracketed UI markers written inline where each element belongs),
+      countersigner {name,email}. The template declares its own fields:
+      [field:KEY] is any signer-completed text field (a tax number is
+      [field:taxNumber], an address [field:address]; the signer's name and
+      email are [field:name] and [field:email]); [field:KEY:fixed] is a value
+      only the operator sets at fill time; [signature:student] and
+      [date:student] are the first signer's, [signature:instructor] and
+      [date:instructor] the countersigner's; **bold** works inline. Text that
+      is not a marker renders literally. Optional feature: [dropdown:option]
+      with tuitionByOption {"1":"…","2":"…"} (a tuition per option; tuition
+      shows with [field:tuition]). Layout: plain text flows in one column.
+      With separator lines the text is a table: a line "===" ends a row, a
+      line "|||" ends a cell within it, so "German ||| English" pairs sit side
+      by side (columns equal width, a row never splits across pages, a
+      "# " line starts a cell heading, one cell spans the full width). Write
+      the signature area as a final row of two cells.
       An existing template ID is immutable.
   dataops esign template-show <template-id>
       Show the template state. Use --json to include its text and options.
@@ -30,11 +39,12 @@ Usage
   dataops esign copy <template-id> [--record RECORD-ID]
       Create a blank draft. The template is reusable and keeps its countersigner.
   dataops esign fill <draft-id> <details.json>
-      Fill or replace the draft fields: name, address (may be left empty; the
-      student completes it on the signing page), email, project, option
-      ("1", "2" or "3"), deadline (YYYY-MM-DD), company (name and country or
-      "none"). Tuition comes from the template. An optional tuition value must
-      match the selected option. Use pdf --original to preview before sending.
+      Fill or replace the draft fields: name and email always, then the
+      template's other fields by their keys (any left out or empty are
+      completed by the signer on the signing page; :fixed fields must be
+      given), and option ("1", "2", ...) when the template has the dropdown;
+      tuition comes from the template (a given value must match). Use pdf
+      --original to preview before sending.
   dataops esign send <draft-id> --send | --link
       Snapshot the Markdown source with the prefill and start signing. --send
       emails the student first and emails the countersigner their link after
