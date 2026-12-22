@@ -1,4 +1,5 @@
 import { readOwnerAvailability, isSoftEvent, canListOwnerCalendars, canQueryOwnerFreebusy, type OwnerCalendarAccess } from './ownerAvailability';
+import { HOST_COPY_CALENDAR } from './hostStreamControl';
 import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import type { CalendarOverlayConnection, CalendarOverlayItem, CalendarOverlayProjection, CalendarOverlayProvider } from './overlays';
 import {
@@ -27,6 +28,7 @@ export interface OwnerCalendarConfig {
   settings?: CalendarOverlaySettings;
   includeAll?: boolean;
   excludeEventIds?: Record<string, string>;
+  excludeHostEntryUid?: string;
   /** Berlin date the overlay counts as today; defaults to the current one. */
   today?: string;
   /** Free contiguous block length in minutes. Default 60; workshops use 90. */
@@ -515,7 +517,10 @@ export function ownerCalendarOverlay(config?: OwnerCalendarConfig): CalendarOver
       } catch (error) {
         return blank({ state: 'unavailable', reason: error instanceof Error ? error.message : 'Owner freebusy failed; availability is unknown.' });
       }
-      events = events.filter(e => !e.id || !e.calendarId || config?.excludeEventIds?.[e.calendarId] !== e.id);
+      events = events.filter(event => {
+        if (event.id && event.calendarId && config?.excludeEventIds?.[event.calendarId] === event.id) return false;
+        return !(config?.excludeHostEntryUid && event.calendarId === HOST_COPY_CALENDAR && event.iCalUID === config.excludeHostEntryUid);
+      });
 
       const includeAll = Boolean(config?.includeAll);
       const effectiveSettings: CalendarOverlaySettings = includeAll

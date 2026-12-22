@@ -2,7 +2,7 @@ import { OWNER_PERSONAL_CALENDAR } from '../identity/operatingIdentities';
 
 const GOOGLE = 'https://www.googleapis.com/calendar/v3';
 export type AvailabilityEvent = {
-  id?: string; summary?: string; status?: string; transparency?: string; htmlLink?: string;
+  id?: string; iCalUID?: string; summary?: string; status?: string; transparency?: string; htmlLink?: string;
   start?: { date?: string; dateTime?: string }; end?: { date?: string; dateTime?: string };
   calendarId?: string;
 };

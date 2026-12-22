@@ -1,3 +1,4 @@
+import { hostEntryUid } from '../src/calendar/hostCopySync';
 import { createHoldGoogleEvents, HOLD_ORGANIZER } from '../src/calendar/holdGoogleSync';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -97,6 +98,21 @@ test('unknown freebusy, timeout and per-calendar errors fail closed; an own invi
   await assert.rejects(assertOwnerAvailable(undefined, '2026-11-26T11:25:00Z', '2026-11-26T12:30:00Z', {}, clock), /Busy \(freebusy\)/);
   fixture({ [OWNER]: [{ ...lunch, summary: 'Own invite' }] });
   await assertOwnerAvailable(undefined, '2026-11-26T11:25:00Z', '2026-11-26T12:30:00Z', { [OWNER]: 'lunch' }, clock);
+});
+
+test('an in-place invitation update ignores its own host entry while preserving other owner conflicts', async () => {
+  const uid = hostEntryUid('synthetic-card');
+  const hostEntry = { ...lunch, id: 'host-entry', iCalUID: uid, summary: 'Workshop (host links)' };
+  const existingInvite = { ...lunch, id: 'organizer-mirror', summary: 'Workshop' };
+  const existingIds = { [OWNER]: existingInvite.id };
+  const interval = ['2026-11-26T11:25:00Z', '2026-11-26T12:30:00Z'] as const;
+  const freebusy = { calendars: { [OWNER]: { busy: [{ start: lunch.start.dateTime, end: lunch.end.dateTime }] } } };
+  fixture({ [OWNER]: [existingInvite, hostEntry] }, { freebusy });
+  await assert.rejects(assertOwnerAvailable(undefined, ...interval, existingIds, clock), /Workshop \(host links\)/);
+  await assertOwnerAvailable(undefined, ...interval, existingIds, clock, false, uid);
+
+  fixture({ [OWNER]: [existingInvite, hostEntry, { ...hostEntry, id: 'other-host-entry', iCalUID: hostEntryUid('another-card') }] });
+  await assert.rejects(assertOwnerAvailable(undefined, ...interval, existingIds, clock, false, uid), /Workshop \(host links\)/);
 });
 
 test('invalid requested date and selection outside a recorded agreement fail before any data/calendar access', async () => {

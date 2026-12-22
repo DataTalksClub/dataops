@@ -13,9 +13,15 @@ export type OwnerAvailabilityClock = { today?: string; now?: Date };
  * `allowBusyDay` is the explicit operator override (cards time --allow-busy-day): conflicts no longer refuse the
  * booking, but an unreadable owner calendar still does.
  */
-export async function assertOwnerAvailable(client: DynamoDBDocumentClient | undefined, startIso: string, endIso: string, existingEventIds: Record<string,string> = {}, clock: OwnerAvailabilityClock = {}, allowBusyDay = false): Promise<void> {
+export async function assertOwnerAvailable(
+  client: DynamoDBDocumentClient | undefined, startIso: string, endIso: string,
+  existingEventIds: Record<string, string> = {}, clock: OwnerAvailabilityClock = {},
+  allowBusyDay = false, excludeHostEntryUid?: string,
+): Promise<void> {
   const from = formatBerlinDate(startIso), to = formatBerlinDate(endIso);
-  const projection = await ownerCalendarOverlay({ client, includeAll: true, excludeEventIds: existingEventIds, today: clock.today, now: clock.now }).project(from, to);
+  const projection = await ownerCalendarOverlay({
+    client, includeAll: true, excludeEventIds: existingEventIds, excludeHostEntryUid, today: clock.today, now: clock.now,
+  }).project(from, to);
   if (projection.connection.state !== 'connected') throw new OwnerAvailabilityError(`Cannot book: owner freebusy unavailable. ${projection.connection.reason || ''}`, 503);
   const start = Date.parse(startIso), end = Date.parse(endIso);
   const conflicts = projection.items.filter(item => item.startsAt && item.endsAt

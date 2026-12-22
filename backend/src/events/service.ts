@@ -37,7 +37,7 @@ import {
 } from '../calendar/cardInvite';
 import { GuestInviteValidationError, isPodcastTemplateType, type GuestInvite } from '../calendar/guestInvite';
 import { checkHoldSuperseded } from '../calendar/supersededHold';
-import { removeCardHostEntry, syncHostCopyAfterInviteWrite } from '../calendar/hostCopySync';
+import { hostEntryUid, removeCardHostEntry, syncHostCopyAfterInviteWrite } from '../calendar/hostCopySync';
 import { reportGuestInviteFailure, writeGuestInvite } from '../calendar/guestInviteSync';
 import { isPodcastInviteTitle, podcastInviteTitle, HOLD_ZOOM_LOCATION } from '../calendar/holds';
 import { resolveHoldGoogleCalendars } from '../calendar/dapierBroker';
@@ -503,6 +503,7 @@ export async function reconcileEventOperation(
       startIso: op.desired.startIso, endIso: op.desired.endIso, timeZone: op.desired.timeZone,
     };
     const extras = {
+      hostEntryUid: hostEntryUid(current.cardId),
       extendedProperties: {
         private: {
           dataopsHoldId: current.id,

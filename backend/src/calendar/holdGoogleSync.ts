@@ -42,6 +42,8 @@ export interface HoldGoogleEvent {
   description: string;
   /** Host-only links for Alexey's personal copy. */
   hostLinks?: HostCopyLinks;
+  /** Private host entry belonging to the Card that owns this invitation. */
+  hostEntryUid?: string;
   /** Zoom meeting room (confirmed invites). Never Google Meet. */
   location?: string;
   /** Emails invited when the hold confirms; proposals stay attendee-free. */
@@ -272,7 +274,7 @@ async function syncEvents(
     if (calendars.includes('primary') || calendars.includes(HOLD_ORGANIZER)) {
       return deferred('Hold calendars must name personal calendars explicitly; primary is the Orin organizer calendar.');
     }
-    await assertOwnerAvailable(undefined, event.startIso, event.endIso, eventIds, deps.clock, deps.allowBusyDay === true);
+    await assertOwnerAvailable(undefined, event.startIso, event.endIso, eventIds, deps.clock, deps.allowBusyDay === true, event.hostEntryUid);
     // Stable opaque UID enables recovery after partial writes without leaking the hold id.
     const uid = holdEventUid(event.eventKey);
     const normNonOrganizerEmails = (values: string[]) =>

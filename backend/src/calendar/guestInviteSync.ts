@@ -22,7 +22,7 @@ export async function writeGuestInvite(
   deps: HoldGoogleDeps,
   extras: Pick<
     HoldGoogleEvent,
-    'extendedProperties' | 'resetAttendeeResponses' | 'preserveExistingIdentity' | 'metadataOnly'
+    'hostEntryUid' | 'extendedProperties' | 'resetAttendeeResponses' | 'preserveExistingIdentity' | 'metadataOnly'
   > = {},
   options: { validate?: boolean } = {},
 ): Promise<HoldGoogleResult> {
